@@ -237,11 +237,9 @@ test('people are grouped into one row each with a summary and an Access link', a
 	expect(html).toContain('3 packages, 2 credentials')
 	expect(html).toContain('href="/@zeta-co/-/grants/user/work-1"')
 	expect(html).toContain('No direct grants')
-	expect(html).toContain('Full access')
+	expect(html.match(/Resource access depends on grants/g)).toHaveLength(2)
 	expect(html).not.toContain('href="/@zeta-co/-/grants/user/owner-1"')
-	expect(html).toContain(
-		'Full access except deleting the organization or changing Owners',
-	)
+	expect(html).not.toContain('Full access')
 	expect(html).toContain('>Admin<')
 	// Four people plus the whole-organization row a manager can open.
 	expect(html.match(/data-testid="org-grant-person-summary"/g)).toHaveLength(5)

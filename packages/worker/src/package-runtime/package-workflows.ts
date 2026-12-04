@@ -1084,6 +1084,7 @@ export async function getPackageRunForUser(input: {
 	env: Pick<Env, 'DYNAMIC_CALLABLE_WORKFLOWS' | 'RUN_LOG'>
 	userId: OwnerId
 	id: string
+	canRead: (packageId: string | null) => boolean
 }): Promise<{
 	status: WorkflowRunStatus
 	progress: WorkflowProjectionProgress | null
@@ -1098,7 +1099,8 @@ export async function getPackageRunForUser(input: {
 	if (
 		!projection ||
 		projection.sourceType !== 'inline' ||
-		!packageRunWorkflowNames.has(projection.workflowName ?? '')
+		!packageRunWorkflowNames.has(projection.workflowName ?? '') ||
+		!input.canRead(projection.packageId)
 	) {
 		return null
 	}

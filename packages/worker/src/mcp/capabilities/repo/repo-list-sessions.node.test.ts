@@ -4,6 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 
@@ -46,7 +47,15 @@ const { repoListSessionsCapability } = await import('./repo-list-sessions.ts')
 
 function listSessions(args: Record<string, unknown> = {}) {
 	return repoListSessionsCapability.handler(args, {
-		env: { APP_DB: {} } as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: 'user-1',
+				personId: 'user-1',
+				resourceType: 'package',
+				resourceId: 'package-1',
+				permissions: ['package:read'],
+			}),
+		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://heykody.dev',

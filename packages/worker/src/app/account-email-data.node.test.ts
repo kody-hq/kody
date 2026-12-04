@@ -16,6 +16,10 @@ import { deriveRequestContext } from '#worker/request-context/request-context.ts
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { ensureOrgLimitOverridesTestTable } from '#worker/users-test-schema.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import {
+	createFixtureGrantDb,
+	insertFixtureOrg,
+} from '#worker/test-support/resource-grant-fixture.ts'
 
 const messageRecord = {
 	id: 'msg-1',
@@ -148,6 +152,19 @@ const authenticatedUser: AuthenticatedAppUser = {
 	request: sessionRequestContext('stable-user-1', 'test-user'),
 }
 
+function withMailboxRead(db: D1Database, orgId = 'stable-user-1') {
+	return createFixtureGrantDb(
+		{
+			orgId,
+			personId: 'stable-user-1',
+			resourceType: 'org',
+			resourceId: orgId,
+			permissions: ['email:read'],
+		},
+		db,
+	)
+}
+
 test('readAccountEmailData reads USER message graph only through owner Mailbox readers', async () => {
 	mocks.classifyInboundEmailSender.mockResolvedValue({
 		kind: 'unverified',
@@ -163,7 +180,7 @@ test('readAccountEmailData reads USER message graph only through owner Mailbox r
 	const prepare = vi.fn()
 	const meter = createInMemoryUserMeterEnv()
 	const env = {
-		APP_DB: { prepare } as unknown as D1Database,
+		APP_DB: withMailboxRead({ prepare } as unknown as D1Database),
 		APP_BASE_URL: 'https://example.com',
 		COOKIE_SECRET: 'secret',
 		...meter.env,
@@ -233,7 +250,7 @@ test('readAccountEmailData uses the org slug for a team inbox and exposes a memb
 	const meter = createInMemoryUserMeterEnv()
 	const orgId = ownerIdFromStored('team-org')
 	const env = {
-		APP_DB: { prepare } as unknown as D1Database,
+		APP_DB: withMailboxRead({ prepare } as unknown as D1Database, orgId),
 		APP_BASE_URL: 'https://example.com',
 		COOKIE_SECRET: 'secret',
 		...meter.env,
@@ -309,7 +326,7 @@ test('readAccountEmailData never offers package approval for a spam sender', asy
 	const orgId = ownerIdFromStored('team-org')
 	const result = await readAccountEmailData({
 		env: {
-			APP_DB: { prepare } as unknown as D1Database,
+			APP_DB: withMailboxRead({ prepare } as unknown as D1Database, orgId),
 			APP_BASE_URL: 'https://example.com',
 			COOKIE_SECRET: 'secret',
 			...meter.env,
@@ -421,6 +438,7 @@ async function usersAndOrgsDb() {
 			)`,
 		)
 		.run()
+	insertFixtureOrg(sqlite, 'stable-user-1')
 	return db
 }
 

@@ -510,7 +510,7 @@ test('an org grant with job:read lets a Member read run history org-wide, never 
 			{ run_ids: ['run-1'], triage: 'resolved' },
 			reader,
 		),
-	).rejects.toThrow(/Missing job:write/)
+	).rejects.toThrow(/Bulk run triage.*restricted to org Owners/)
 	await expect(
 		jobUpdateCapability.handler({ id: otherJobId, name: 'Renamed' }, reader),
 	).rejects.toThrow(/Missing job:write/)

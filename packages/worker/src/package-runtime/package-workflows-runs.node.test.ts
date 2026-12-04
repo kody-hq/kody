@@ -647,16 +647,44 @@ test('getPackageRunForUser follows check and publish runs only, refreshed from t
 	await seed('dynwf-other', 'nightly-sync', 'errored')
 
 	await expect(
-		getPackageRunForUser({ env, userId, id: 'dynwf-stopped' }),
+		getPackageRunForUser({
+			env,
+			userId,
+			id: 'dynwf-stopped',
+			canRead: () => true,
+		}),
 	).resolves.toMatchObject({ status: 'errored' })
 	await expect(
-		getPackageRunForUser({ env, userId, id: 'dynwf-creating' }),
+		getPackageRunForUser({
+			env,
+			userId,
+			id: 'dynwf-creating',
+			canRead: () => true,
+		}),
 	).resolves.toMatchObject({ status: 'queued' })
 	await expect(
-		getPackageRunForUser({ env, userId, id: 'dynwf-other' }),
+		getPackageRunForUser({
+			env,
+			userId,
+			id: 'dynwf-other',
+			canRead: () => true,
+		}),
 	).resolves.toBeNull()
 	await expect(
-		getPackageRunForUser({ env, userId, id: 'dynwf-missing' }),
+		getPackageRunForUser({
+			env,
+			userId,
+			id: 'dynwf-missing',
+			canRead: () => true,
+		}),
+	).resolves.toBeNull()
+	await expect(
+		getPackageRunForUser({
+			env,
+			userId,
+			id: 'dynwf-stopped',
+			canRead: () => false,
+		}),
 	).resolves.toBeNull()
 })
 

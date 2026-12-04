@@ -296,6 +296,15 @@ test('orgBinding round-trips on the wire so the org slug survives a user rename'
 	expect(rederived.request?.membership).toEqual({ role: 'member' })
 })
 
+test.each(['owner', 'admin', 'member', 'billing', null])(
+	'parses the persisted MCP caller context with org binding role %s',
+	(role) => {
+		const orgBinding = { org: { id: 'team-org', slug: 'team' }, role }
+		const wire = { baseUrl: 'https://kody.example', user, orgBinding }
+		expect(parseMcpCallerContextWire(wire).orgBinding).toEqual(orgBinding)
+	},
+)
+
 test('OAuth and CLI bearer grants carry their client id as the credential id', () => {
 	const clientId = 'https://kody.example/oauth/cli-client-metadata.json'
 	const cli = createMcpCallerContext({

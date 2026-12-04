@@ -1,7 +1,9 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { insertEnablement } from '#worker/enablements/repo.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import type { GrantResourceType } from '#worker/orgs/access-writes.ts'
 import {
 	ensureSavedPackageCodemodsOptedOutAtColumn,
 	ensureSavedPackageInternetVisibleColumn,
@@ -59,6 +61,48 @@ export async function ensureRbacTestSchema(db: D1Database) {
 	await db
 		.prepare(`INSERT OR IGNORE INTO roles (name) VALUES ('user'), ('admin')`)
 		.run()
+}
+
+export async function insertWorkerFixtureGrant(
+	db: D1Database,
+	input: {
+		orgId: string
+		personId: string
+		resourceType: GrantResourceType
+		resourceId: string
+		permissions: ReadonlyArray<OrgPermission>
+	},
+) {
+	const id = crypto.randomUUID()
+	const now = new Date().toISOString()
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type,
+				subject_id, created_by_user_id, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, 'user', ?, ?, ?, ?)`,
+			)
+			.bind(
+				id,
+				input.orgId,
+				input.resourceType,
+				input.resourceId,
+				input.personId,
+				input.personId,
+				now,
+				now,
+			),
+		...input.permissions.map((permission) =>
+			db
+				.prepare(
+					'INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)',
+				)
+				.bind(id, permission),
+		),
+		db
+			.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
+			.bind(input.orgId),
+	])
 }
 
 export async function ensurePackageSubscriptionTestSchema(db: D1Database) {

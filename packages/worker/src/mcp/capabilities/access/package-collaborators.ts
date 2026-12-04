@@ -5,21 +5,33 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { resolveSavedPackage } from '#worker/package-invocations/module-artifacts.ts'
-import { getGrantById } from '#worker/orgs/access-writes.ts'
+import { getGrantById, softDeleteGrant } from '#worker/orgs/access-writes.ts'
 import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { listPackageCollaborators } from '#worker/orgs/package-collaborators.ts'
 import {
 	grantPackageToProfile,
-	removePackageProfileGrant,
+	listPackageProfileGrants,
 } from '#worker/profiles/package-grants.ts'
 import type { PackageCollaboratorView } from '#universal/package-collaborators.ts'
 import {
+	permissionsForGrantPreset,
+	resolveGrantPermissions,
+} from '@kody-internal/shared/grant-presets.ts'
+import {
+	isOrgPermission,
+	type OrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
+import {
 	computeEffectivePermissions,
-	hasOwnerAuthority,
+	packageResource,
 } from '#worker/authorization/authorize.ts'
+import { assertCanConfer } from '#worker/authorization/assert-can-confer.ts'
+import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import {
 	allowUnmappableCredentialChangesDescription,
+	assertCanSetUnmappableCredentialChanges,
+	canAllowUnmappableCredentialChanges,
 	describeCollaboratorUnmappableCredentials,
 } from '#mcp/capabilities/access/unmappable-credential-warnings.ts'
 import {
@@ -140,7 +152,10 @@ async function decorateCollaborators(
 		packageId: managed.package.id,
 		packageName: managed.package.name,
 		collaborators,
-		viewerIsOwner: hasOwnerAuthority(access),
+		viewerCanAllowChanges: canAllowUnmappableCredentialChanges(
+			access,
+			packageResource({ id: managed.package.id, userId: managed.orgId }),
+		),
 		request,
 	})
 	return {
@@ -223,11 +238,6 @@ async function resolveCollaboratorSubject(
 	}
 	const userId = await resolvePersonId(db, { userId: userIdInput, username })
 	const membership = await getLiveOrgMembership(db, orgId, userId)
-	if (membership?.role === 'owner' || membership?.role === 'admin') {
-		throw new McpCallerError(
-			'Owners and Admins already have full access to every package in this organization.',
-		)
-	}
 	if (!membership && userIdInput) {
 		const user = await db
 			.prepare(
@@ -238,6 +248,49 @@ async function resolveCollaboratorSubject(
 		if (!user) throw new McpCallerError('No user with that user_id.')
 	}
 	return { type: 'user', id: userId }
+}
+
+/**
+ * Soft-deletes one profile grant on the package once the caller may currently
+ * revoke every permission it carries, fenced on that authority at commit.
+ */
+async function removeProfileGrant(
+	ctx: CapabilityContext,
+	managed: Awaited<ReturnType<typeof loadManagedPackage>>,
+	grantId: string,
+): Promise<boolean> {
+	const grants = await listPackageProfileGrants({
+		db: ctx.env.APP_DB,
+		orgId: managed.orgId,
+		packageId: managed.package.id,
+	})
+	if (!grants.some((grant) => grant.grantId === grantId)) return false
+	const request = requireMcpRequest(ctx.callerContext)
+	await softDeleteGrant({
+		db: ctx.env.APP_DB,
+		orgId: managed.orgId,
+		grantId,
+		audit: orgAuditWriterFromRequest(ctx.env, request),
+		authority: { actor: { env: ctx.env, request }, proofs: [] },
+	})
+	return true
+}
+
+/** Null when the request is malformed; `accessGrant` then names the problem. */
+function requestedPermissions(args: {
+	preset?: z.infer<typeof grantPresetSchema>
+	permissions?: Array<string>
+}): ReadonlyArray<OrgPermission> | null {
+	if (Boolean(args.preset) === Boolean(args.permissions)) return null
+	try {
+		return resolveGrantPermissions({
+			family: 'package',
+			preset: args.preset ?? null,
+			permissions: (args.permissions as Array<OrgPermission>) ?? null,
+		})
+	} catch {
+		return null
+	}
 }
 
 /** Shared write operation. MCP enriches its response separately; website writes
@@ -275,9 +328,16 @@ export async function setPackageCollaboratorAccess(
 				'allow_changes_despite_unmappable_credentials is per person or team. A profile follows the person it acts for.',
 			)
 		}
+		const request = requireMcpRequest(ctx.callerContext)
+		await assertCanConfer(
+			{ env: ctx.env, request },
+			packageResource({ id: managed.package.id, userId: managed.orgId }),
+			permissionsForGrantPreset('package', args.preset),
+			null,
+		)
 		await grantPackageToProfile({
 			env: ctx.env,
-			request: requireMcpRequest(ctx.callerContext),
+			request,
 			packageId: managed.package.id,
 			profileId,
 			preset: args.preset,
@@ -293,6 +353,21 @@ export async function setPackageCollaboratorAccess(
 		managed.orgId,
 		args,
 	)
+	await assertCanSetUnmappableCredentialChanges(ctx, {
+		resourceType: 'package',
+		resourceId: managed.package.id,
+		subjectType: subject.type,
+		allow: args.allow_changes_despite_unmappable_credentials,
+	})
+	const conferred = requestedPermissions(args)
+	if (conferred) {
+		await assertCanConfer(
+			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+			packageResource({ id: managed.package.id, userId: managed.orgId }),
+			conferred,
+			null,
+		)
+	}
 	const granted = await accessGrantCapability.handler(
 		{
 			resource_type: 'package',
@@ -372,7 +447,7 @@ export const packageCollaboratorSetCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'none',
 		description:
-			'Add a team, a person, or everyone in this organization as a collaborator on one package in the organization this request is bound to, or change the preset of one who already is. Pass exactly one of team_slug, team_id, username, user_id, everyone: true, or profile_id (an agent profile, profiles experiment), and a preset (read, use, contribute, or manage). read shares only the source: they can read, clone, and fork it into their own Kody (packageFork) but cannot run the package or open its app. A username outside this organization becomes an outside collaborator. everyone covers current and future members, resolved live, so someone who leaves loses it at once; the package stays private to everyone else. Owners already have full access. You need manage access on the package. Member, team, and org grants are audited like accessGrant; profile grants are not audited yet.',
+			'Add a team, a person, or everyone in this organization as a collaborator on one package in the organization this request is bound to, or change the preset of one who already is. Pass exactly one of team_slug, team_id, username, user_id, everyone: true, or profile_id (an agent profile, profiles experiment), and a preset (read, use, contribute, or manage). read shares only the source: they can read, clone, and fork it into their own Kody (packageFork) but cannot run the package or open its app. A username outside this organization becomes an outside collaborator. everyone covers current and future members, resolved live, so someone who leaves loses it at once. Owners and Admins can be explicit collaborators. You need manage access on the package and may give only permissions you hold yourself. Member, team, and org grants are audited like accessGrant; profile grants are not audited yet.',
 		keywords: [
 			'collaborators',
 			'package',
@@ -475,7 +550,7 @@ export const packageCollaboratorRemoveCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'none',
 		description:
-			'Remove one collaborator from a package in the organization this request is bound to, by the grant_id from packageCollaboratorList. Works for teams, org members, and outside collaborators. You need manage access on the package. Member, team, and org removals are audited like accessRevoke; profile grant removals are not audited yet.',
+			'Remove one collaborator from a package in the organization this request is bound to, by the grant_id from packageCollaboratorList. Works for teams, org members, and outside collaborators. You need manage access on the package and must still hold every permission the grant carries. Member, team, and org removals are audited like accessRevoke; profile grant removals are not audited yet.',
 		keywords: ['collaborators', 'package', 'access', 'revoke', 'remove'],
 		readOnly: false,
 		idempotent: false,
@@ -498,12 +573,7 @@ export const packageCollaboratorRemoveCapability = defineDomainCapability(
 				})
 				if (
 					!grant &&
-					(await removePackageProfileGrant({
-						db: ctx.env.APP_DB,
-						orgId: managed.orgId,
-						packageId: managed.package.id,
-						grantId: args.grant_id.trim(),
-					}))
+					(await removeProfileGrant(ctx, managed, args.grant_id.trim()))
 				) {
 					return { grant_id: args.grant_id.trim(), removed: true as const }
 				}
@@ -516,6 +586,12 @@ export const packageCollaboratorRemoveCapability = defineDomainCapability(
 						'That collaborator no longer has access to this package.',
 					)
 				}
+				await assertCanConfer(
+					{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+					packageResource({ id: managed.package.id, userId: managed.orgId }),
+					grant.permissions.filter(isOrgPermission),
+					'current',
+				)
 				await accessRevokeCapability.handler({ grant_id: grant.id }, ctx)
 				return { grant_id: grant.id, removed: true as const }
 			} catch (error) {

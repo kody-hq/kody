@@ -104,11 +104,9 @@ function memberCountLabel(count: number) {
 	return `${count} ${count === 1 ? 'member' : 'members'}`
 }
 
-/** Owners and Admins hold access through their role, not through grants. */
 function roleAccessSummary(role: OrgRole | null) {
-	if (role === 'owner') return 'Full access'
-	if (role === 'admin') {
-		return 'Full access except deleting the organization or changing Owners'
+	if (role === 'owner' || role === 'admin') {
+		return 'Resource access depends on grants'
 	}
 	return null
 }
@@ -344,6 +342,7 @@ function OrgGrantsContent({
 						kind="manage"
 						orgSlug={data.org.slug}
 						subjects={data.orgWideRead.subjects}
+						conferable={data.orgWideRead.conferable}
 						queryKey={queryKey}
 						canEdit={data.org.role === 'owner' || data.org.role === 'admin'}
 					/>
@@ -351,12 +350,14 @@ function OrgGrantsContent({
 						kind="create"
 						orgSlug={data.org.slug}
 						subjects={data.orgWideRead.subjects}
+						conferable={data.orgWideRead.conferable}
 						queryKey={queryKey}
 					/>
 					<OrgWideAccessForm
 						kind="read"
 						orgSlug={data.org.slug}
 						subjects={data.orgWideRead.subjects}
+						conferable={data.orgWideRead.conferable}
 						queryKey={queryKey}
 					/>
 				</>
@@ -383,7 +384,7 @@ function GiveAccessPicker({
 			<div css={formCss} data-testid="org-give-access">
 				<Field
 					label="Person"
-					description="Someone new? Invite them on Members first. Owners already have full access."
+					description="Someone new? Invite them on Members first."
 				>
 					<Select
 						value={userId}
@@ -500,12 +501,14 @@ function OrgWideAccessForm({
 	subjects,
 	queryKey,
 	canEdit = true,
+	conferable,
 }: {
 	kind: keyof typeof orgWideAccessForms
 	orgSlug: string
 	subjects: ReadonlyArray<OrgWideAccessSubject>
 	queryKey: QueryKey
 	canEdit?: boolean
+	conferable?: ReadonlyArray<string>
 }) {
 	const form = orgWideAccessForms[kind]
 	const capture = useSubmitterScope()
@@ -517,6 +520,27 @@ function OrgWideAccessForm({
 		text: string
 	} | null>(null)
 	const subject = subjects.find((entry) => entry.key === subjectKey) ?? null
+	const canConferOption = (permission: string) => {
+		if (!conferable) return true
+		const manage =
+			kind === 'manage' &&
+			orgWideManageAccessOptions.find(
+				(option) => option.permission === permission,
+			)
+		return manage
+			? [manage.read, ...manage.permissions].every((atom) =>
+					conferable.includes(atom),
+				)
+			: conferable.includes(permission)
+	}
+	const lockedChange =
+		subject &&
+		form.options.some(
+			({ permission }) =>
+				!canConferOption(permission) &&
+				selected.includes(permission) !==
+					form.held(subject).includes(permission),
+		)
 	const people = subjects.filter((entry) => entry.kind === 'user')
 	const teams = subjects.filter((entry) => entry.kind === 'team')
 	const unchanged =
@@ -536,7 +560,7 @@ function OrgWideAccessForm({
 					css={formCss}
 					onSubmit={(event) => {
 						event.preventDefault()
-						if (!subject) return
+						if (!subject || lockedChange) return
 						const isCurrent = capture()
 						setMessage(null)
 						mutation.mutate(
@@ -620,6 +644,7 @@ function OrgWideAccessForm({
 										name="permissions"
 										value={option.permission}
 										checked={checked}
+										disabled={!canConferOption(option.permission)}
 										css={checkboxCss}
 										onChange={() =>
 											setSelected((current) =>
@@ -656,7 +681,13 @@ function OrgWideAccessForm({
 						<Button
 							type="submit"
 							data-testid={`${form.testId}-save`}
-							disabled={!canEdit || !subject || unchanged || mutation.isPending}
+							disabled={
+								!canEdit ||
+								!subject ||
+								unchanged ||
+								!!lockedChange ||
+								mutation.isPending
+							}
 							variant="primary"
 						>
 							{renderIcon('check', { size: '1.05rem' })}

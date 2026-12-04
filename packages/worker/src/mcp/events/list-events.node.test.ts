@@ -5,6 +5,7 @@ import {
 import { afterEach, expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -24,7 +25,24 @@ vi.mock('#worker/package-registry/source.ts', () =>
 	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
 )
 
-const env = { APP_DB: {} } as Env
+const env = {
+	APP_DB: createFixtureGrantDb([
+		...['pkg-private', 'pkg-gateway', 'pkg-alerts'].map((resourceId) => ({
+			orgId: 'user-1',
+			personId: 'user-1',
+			resourceType: 'package' as const,
+			resourceId,
+			permissions: ['package:read'] as const,
+		})),
+		{
+			orgId: 'org-1',
+			personId: 'user-1',
+			resourceType: 'package',
+			resourceId: 'pkg-alerts',
+			permissions: ['package:read'],
+		},
+	]),
+} as Env
 function createCallerContext() {
 	return createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },

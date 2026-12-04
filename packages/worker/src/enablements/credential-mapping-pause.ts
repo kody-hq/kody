@@ -36,7 +36,10 @@ export function isEnablementMappingPause(pause: EnablementPause | null) {
 	)
 }
 
-async function loadTriggerPicks(db: D1Database, enablement: EnablementRecord) {
+export async function loadTriggerPicks(
+	db: D1Database,
+	enablement: EnablementRecord,
+) {
 	const result = await db
 		.prepare(
 			`SELECT need_key, credential_ids_json FROM credential_mappings
@@ -71,6 +74,7 @@ export async function checkEnablementMappedCredentials(input: {
 	env: Env
 	request: RequestContext
 	enablement: EnablementRecord
+	credentialIds?: Set<string>
 }): Promise<EnablementPauseInput | null> {
 	const { packageId } = input.enablement
 	const picks = await loadTriggerPicks(input.env.APP_DB, input.enablement)
@@ -101,6 +105,8 @@ export async function checkEnablementMappedCredentials(input: {
 	const declared = picks.filter(
 		(pick) => pick.ids.length > 0 && needs.has(pick.needKey),
 	)
+	for (const pick of declared)
+		for (const id of pick.ids) input.credentialIds?.add(id)
 	if (declared.length === 0 && requiredExecutorNeeds.length === 0) return null
 	const usable = new Map(
 		liveUsableCredentials(
@@ -135,7 +141,11 @@ export async function checkEnablementMappedCredentials(input: {
 				usable: usableCredentials,
 				accepts: (credential) => mappedCredentialFitsNeed(credential, need),
 			})
-			if (resolution?.status === 'ready') continue
+			if (resolution?.status === 'ready') {
+				for (const id of triggerIds ?? mapped('mine') ?? [])
+					input.credentialIds?.add(id)
+				continue
+			}
 			if (resolution) {
 				return {
 					reason: 'credential_access',
@@ -148,7 +158,11 @@ export async function checkEnablementMappedCredentials(input: {
 							: null,
 				}
 			}
-			if (resolveNeedCandidates(need, usableCredentials).autoPick) continue
+			const autoPick = resolveNeedCandidates(need, usableCredentials).autoPick
+			if (autoPick) {
+				input.credentialIds?.add(autoPick.id)
+				continue
+			}
 			return {
 				reason: 'credential_access',
 				permission: null,

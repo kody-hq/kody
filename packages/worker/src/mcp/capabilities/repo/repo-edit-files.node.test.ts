@@ -2,6 +2,7 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 
 const mocks = vi.hoisted(() => ({
 	repoSessionRpc: vi.fn(),
@@ -19,7 +20,15 @@ const { repoEditFilesCapability } = await import('./repo-edit-files.ts')
 
 function createContext() {
 	return {
-		env: {} as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: 'user-alice',
+				personId: 'user-alice',
+				resourceType: 'package',
+				resourceId: 'session-package',
+				permissions: ['package:write'],
+			}),
+		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://example.com',

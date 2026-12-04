@@ -4,6 +4,8 @@ import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
+import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { signLocalExecutePackageBinding } from '#worker/package-runtime/local-execute-package-binding.ts'
 import type { ApiInvocationContext } from './context.ts'
@@ -151,7 +153,7 @@ const packageOwnerId = 'b'.repeat(64)
 const ownedPackageId = 'owned-package'
 const otherOrgPackageId = 'other-org-package'
 
-function createDb() {
+async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, migrationsDirectory)
 	sqlite
@@ -161,6 +163,14 @@ function createDb() {
 			        ('package-owner', 'owner@example.com', 'hash', ?)`,
 		)
 		.run(callerUserId, packageOwnerId)
+	await provisionPersonalOrgForSqliteUser(sqlite, {
+		stableUserId: callerUserId,
+		username: 'local-caller',
+	})
+	await provisionPersonalOrgForSqliteUser(sqlite, {
+		stableUserId: packageOwnerId,
+		username: 'package-owner',
+	})
 	const packageRows: Array<[string, string]> = [
 		[ownedPackageId, callerUserId],
 		[otherOrgPackageId, packageOwnerId],
@@ -174,6 +184,13 @@ function createDb() {
 			)
 			.run(id, userId, id, id, 'Test package', `source-${id}`)
 	}
+	insertFixtureGrant(sqlite, {
+		orgId: callerUserId,
+		personId: callerUserId,
+		resourceType: 'package',
+		resourceId: ownedPackageId,
+		permissions: ['package:execute'],
+	})
 	return { sqlite, db: createD1FromSqlite(sqlite) }
 }
 
@@ -294,7 +311,7 @@ const packageOperations = [
 
 for (const operation of packageOperations) {
 	test(`${operation.name} only accepts graph-signed bindings for caller-owned packages`, async () => {
-		const { db } = createDb()
+		const { db } = await createDb()
 
 		await expect(
 			operation.run(db, await bindingFor(db, ownedPackageId)),
@@ -308,7 +325,7 @@ for (const operation of packageOperations) {
 	})
 
 	test(`${operation.name} refuses a claimed package identity (GHSA-5fv3-qv7j-rqf5)`, async () => {
-		const { db } = createDb()
+		const { db } = await createDb()
 		const valid = await bindingFor(db, ownedPackageId)
 		const [body, signature] = valid.slice('kpb1.'.length).split('.')
 		const forgedBody = btoa(
@@ -341,7 +358,7 @@ for (const operation of packageOperations) {
 }
 
 test('packageStorage acts as the verified package, not the wire value', async () => {
-	const { db } = createDb()
+	const { db } = await createDb()
 	storageToolCalls.length = 0
 	const binding = await bindingFor(db, ownedPackageId)
 	await expect(packageStorageGet(db, binding)).resolves.toEqual({
@@ -357,7 +374,7 @@ test('packageStorage acts as the verified package, not the wire value', async ()
 })
 
 test('authenticatedFetch config read and refresh act as the verified package, claimed (#4889)', async () => {
-	const { db } = createDb()
+	const { db } = await createDb()
 	authorityStamps.length = 0
 	await runCapabilityProxyAuthenticatedFetch({
 		ctx: createContext(db),
@@ -375,7 +392,7 @@ test('authenticatedFetch config read and refresh act as the verified package, cl
 })
 
 test('authenticatedFetch without a package binding acts as no package', async () => {
-	const { db } = createDb()
+	const { db } = await createDb()
 	authorityStamps.length = 0
 	await runCapabilityProxyAuthenticatedFetch({
 		ctx: createContext(db),
@@ -397,7 +414,7 @@ async function localMcpCall(db: D1Database, args: Array<unknown>) {
 }
 
 test('local kody.mcp calls act as the verified package binding, claimed', async () => {
-	const { db } = createDb()
+	const { db } = await createDb()
 	mcpToolCalls.length = 0
 	await expect(
 		localMcpCall(db, [
@@ -414,7 +431,7 @@ test('local kody.mcp calls act as the verified package binding, claimed', async 
 })
 
 test('local kody.mcp calls without a package binding act as no package', async () => {
-	const { db } = createDb()
+	const { db } = await createDb()
 	mcpToolCalls.length = 0
 	await localMcpCall(db, [{ room: 'office' }])
 	await localMcpCall(db, [{ room: 'den' }, {}])
@@ -425,7 +442,7 @@ test('local kody.mcp calls without a package binding act as no package', async (
 })
 
 test('local kody.mcp calls refuse a binding for another package or a bare claim', async () => {
-	const { db } = createDb()
+	const { db } = await createDb()
 	mcpToolCalls.length = 0
 	await expect(
 		localMcpCall(db, [
@@ -459,7 +476,7 @@ function resetHomeServer(refreshState = 'ready') {
 }
 
 test('a tool the server added after a restart works without a manual refresh', async () => {
-	const { db } = createDb()
+	const { db } = await createDb()
 	resetHomeServer()
 	await expect(
 		runCapabilityProxyCall({
@@ -471,7 +488,7 @@ test('a tool the server added after a restart works without a manual refresh', a
 })
 
 test('a connected server with no saved tools is asked for its first tool', async () => {
-	const { db } = createDb()
+	const { db } = await createDb()
 	resetHomeServer()
 	await expect(
 		runCapabilityProxyCall({
@@ -483,7 +500,7 @@ test('a connected server with no saved tools is asked for its first tool', async
 })
 
 test('a known tool never refreshes, and a truly unknown tool refreshes once then lists the fresh tools', async () => {
-	const { db } = createDb()
+	const { db } = await createDb()
 	resetHomeServer()
 	await localMcpCall(db, [{ room: 'office' }])
 	expect(homeServer.refreshes).toEqual([])
@@ -499,7 +516,7 @@ test('a known tool never refreshes, and a truly unknown tool refreshes once then
 })
 
 test('an unknown tool keeps the saved list when the server cannot be asked', async () => {
-	const { db } = createDb()
+	const { db } = await createDb()
 	resetHomeServer('failed')
 	await expect(
 		runCapabilityProxyCall({

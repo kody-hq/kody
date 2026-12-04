@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runUnifiedPermissions } from '../unified-permissions.ts'
 import {
 	isRetryableWranglerDeployFailure,
 	runWranglerDeployWithRetry,
@@ -366,6 +367,61 @@ export async function runSplitWorkerDeploy(
 	}
 
 	log(`Uploaded Worker version ${versionId} (tag ${tag}).`)
+	const cutoverWorker = env.KODY_UNIFIED_PERMISSIONS_WORKER
+	if (cutoverWorker) {
+		try {
+			const { COOKIE_SECRET, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN } = env
+			if (!COOKIE_SECRET || !CLOUDFLARE_ACCOUNT_ID || !CLOUDFLARE_API_TOKEN) {
+				throw new Error(
+					'Cloudflare deploy credentials and COOKIE_SECRET are required for permission cutover.',
+				)
+			}
+			const response = await fetch(
+				`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(CLOUDFLARE_ACCOUNT_ID)}/workers/workers/${encodeURIComponent(cutoverWorker)}`,
+				{
+					headers: { Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}` },
+					redirect: 'error',
+					signal: AbortSignal.timeout(30_000),
+				},
+			)
+			if (!response.ok)
+				throw new Error(
+					`Unable to resolve Worker preview URL (HTTP ${response.status}).`,
+				)
+			const worker = (await response.json()) as {
+				result?: {
+					subdomain?: {
+						previews_enabled?: boolean
+						preview_url_suffix?: string
+					}
+				}
+			}
+			const subdomain = worker.result?.subdomain
+			if (
+				!subdomain?.previews_enabled ||
+				!/^-[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(
+					subdomain.preview_url_suffix ?? '',
+				)
+			) {
+				throw new Error(
+					'An enabled workers.dev version preview URL is required before promotion.',
+				)
+			}
+			await runUnifiedPermissions({
+				url: `https://${versionId.slice(0, 8)}${subdomain.preview_url_suffix}`,
+				cookieSecret: COOKIE_SECRET,
+				mode: 'apply',
+				authRetrySeconds: 90,
+			})
+		} catch (error) {
+			const errorMessage =
+				error instanceof Error ? error.message : String(error)
+			log(
+				`Unified permissions cutover failed before promotion: ${errorMessage}`,
+			)
+			return finish({ status: 1, output: '', errorMessage }, versionId)
+		}
+	}
 	for (let attempt = 1; attempt <= deployAttempts; attempt += 1) {
 		log(
 			`Deploying Worker version ${versionId} at 100% (attempt ${attempt}/${deployAttempts}).`,

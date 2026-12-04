@@ -169,9 +169,8 @@ test('listMemoryReadersForOrgMemory includes owners and memory grant subjects', 
 		orgId: org!.id,
 		memoryId,
 	})
-	expect(new Set(readers)).toEqual(
-		new Set([personIdFromStored(ada), personIdFromStored(guest)]),
-	)
+	expect(new Set(readers)).toEqual(new Set([personIdFromStored(guest)]))
+	expect(readers).not.toContain(personIdFromStored(ada))
 	expect(readers).not.toContain(personIdFromStored(bob))
 })
 
@@ -203,6 +202,19 @@ test('runMemoryPersonalizeCopy copies to readers, skips content duplicates, and 
 			) VALUES (?, ?, 'active', 'Ship Fridays', 'Prefer Friday ships', 'detail', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
 		)
 		.run(memoryId, org!.id)
+	sqlite
+		.prepare(
+			`INSERT INTO grants (
+				id, org_id, resource_type, resource_id, subject_type, subject_id,
+				created_by_user_id, created_at, updated_at
+			) VALUES ('g-copy-ada', ?, 'memory', ?, 'user', ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+		)
+		.run(org!.id, memoryId, ada, ada)
+	sqlite
+		.prepare(
+			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-copy-ada', 'memory:read')`,
+		)
+		.run()
 
 	const meter = createInMemoryUserMeterEnv()
 	const env = {
@@ -260,6 +272,19 @@ test('runMemoryPersonalizeCopy copies to readers, skips content duplicates, and 
 		.run(dupMemoryId, org!.id)
 	sqlite
 		.prepare(
+			`INSERT INTO grants (
+				id, org_id, resource_type, resource_id, subject_type, subject_id,
+				created_by_user_id, created_at, updated_at
+			) VALUES ('g-copy-dup-ada', ?, 'memory', ?, 'user', ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+		)
+		.run(org!.id, dupMemoryId, ada, ada)
+	sqlite
+		.prepare(
+			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-copy-dup-ada', 'memory:read')`,
+		)
+		.run()
+	sqlite
+		.prepare(
 			`INSERT INTO mcp_memories (
 				id, user_id, status, subject, summary, details, created_at, updated_at
 			) VALUES (?, ?, 'active', 'Already mine', 'Same fact', 'same details', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
@@ -309,6 +334,19 @@ test('runMemoryPersonalizeCopy resumes an org via memoryCursor when memoryLimitP
 				) VALUES (?, ?, 'active', ?, ?, '', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
 			)
 			.run(id, org!.id, `Subject ${i}`, `Summary ${i}`)
+		sqlite
+			.prepare(
+				`INSERT INTO grants (
+					id, org_id, resource_type, resource_id, subject_type, subject_id,
+					created_by_user_id, created_at, updated_at
+				) VALUES (?, ?, 'memory', ?, 'user', ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+			)
+			.run(`g-page-${i}`, org!.id, id, ada, ada)
+		sqlite
+			.prepare(
+				`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, 'memory:read')`,
+			)
+			.run(`g-page-${i}`)
 	}
 	const meter = createInMemoryUserMeterEnv()
 	const env = {

@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	deploymentServesVersionFully,
 	findVersionIdByTag,
@@ -76,6 +76,60 @@ const baseInput = {
 	log: () => {},
 	readOutputFile: async () => '',
 }
+
+test.each([
+	{ failures: ['unexpected delta'], enablements: [] },
+	{ failures: [], enablements: [{ id: 'cron', change: 'lost' }] },
+])(
+	'a parity failure on the uploaded version prevents promotion (%j)',
+	async (parity) => {
+		const { calls, readRun, run } = harness({
+			upload: [ok(`Worker Version ID: ${versionId}`)],
+		})
+		const fetched: string[] = []
+		const fetchMock = vi
+			.spyOn(globalThis, 'fetch')
+			.mockImplementation(async (url, init) => {
+				fetched.push(String(url))
+				if (String(url).startsWith('https://api.cloudflare.com/')) {
+					return Response.json({
+						result: {
+							subdomain: {
+								previews_enabled: true,
+								preview_url_suffix: '-kody-production.example.workers.dev',
+							},
+						},
+					})
+				}
+				const body = JSON.parse(String(init?.body))
+				return Response.json(
+					body.verify ? parity : { orgId: 'org-a', nextCursor: null },
+				)
+			})
+		try {
+			const result = await runSplitWorkerDeploy({
+				...baseInput,
+				run,
+				readRun,
+				env: {
+					KODY_UNIFIED_PERMISSIONS_WORKER: 'kody-production',
+					COOKIE_SECRET: 'fixture',
+					CLOUDFLARE_ACCOUNT_ID: 'fixture',
+					CLOUDFLARE_API_TOKEN: 'fixture',
+				},
+			})
+			expect(result.errorMessage).toMatch(/Unified permissions parity failed/)
+			expect(fetched.slice(1)).toEqual(
+				Array(2).fill(
+					'https://3a6da96b-kody-production.example.workers.dev/__maintenance/unified-permissions',
+				),
+			)
+			expect(calls.some((args) => args[1] === 'deploy')).toBe(false)
+		} finally {
+			fetchMock.mockRestore()
+		}
+	},
+)
 
 test('splitDeployArgs keeps every flag for upload and only target flags for deploy', () => {
 	const split = splitDeployArgs([...deployArgs, '--env', 'production'])

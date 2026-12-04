@@ -295,6 +295,31 @@ async function setup() {
 		createdByUserId: ownerId,
 		audit: createTestOrgAuditWriter(),
 	})
+	for (const packageId of ['pkg-ops', 'pkg-private', 'pkg-shared']) {
+		await upsertGrant({
+			db,
+			orgId,
+			resourceType: 'package',
+			resourceId: packageId,
+			subject: { type: 'user', id: ownerId },
+			preset: 'manage',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		})
+	}
+	await upsertGrant({
+		db,
+		orgId,
+		resourceType: 'credential',
+		resourceId: teamTokenId ?? '',
+		family: 'secret',
+		subject: { type: 'user', id: ownerId },
+		preset: 'use',
+		permissions: null,
+		createdByUserId: ownerId,
+		audit: createTestOrgAuditWriter(),
+	})
 
 	mocks.loadPackageManifestBySourceId.mockImplementation(
 		async ({ sourceId }: { sourceId: string }) => ({

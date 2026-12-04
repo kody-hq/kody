@@ -682,7 +682,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageCollaboratorSet",
 					"domain": "access",
-					"description": "Add a team, a person, or everyone in this organization as a collaborator on one package in the organization this request is bound to, or change the preset of one who already is. Pass exactly one of team_slug, team_id, username, user_id, everyone: true, or profile_id (an agent profile, profiles experiment), and a preset (read, use, contribute, or manage). read shares only the source: they can read, clone, and fork it into their own Kody (packageFork) but cannot run the package or open its app. A username outside this organization becomes an outside collaborator. everyone covers current and future members, resolved live, so someone who leaves loses it at once; the package stays private to everyone else. Owners already have full access. You need manage access on the package. Member, team, and org grants are audited like accessGrant; profile grants are not audited yet.",
+					"description": "Add a team, a person, or everyone in this organization as a collaborator on one package in the organization this request is bound to, or change the preset of one who already is. Pass exactly one of team_slug, team_id, username, user_id, everyone: true, or profile_id (an agent profile, profiles experiment), and a preset (read, use, contribute, or manage). read shares only the source: they can read, clone, and fork it into their own Kody (packageFork) but cannot run the package or open its app. A username outside this organization becomes an outside collaborator. everyone covers current and future members, resolved live, so someone who leaves loses it at once. Owners and Admins can be explicit collaborators. You need manage access on the package and may give only permissions you hold yourself. Member, team, and org grants are audited like accessGrant; profile grants are not audited yet.",
 					"keywords": [
 						"collaborators",
 						"package",
@@ -934,7 +934,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageCollaboratorRemove",
 					"domain": "access",
-					"description": "Remove one collaborator from a package in the organization this request is bound to, by the grant_id from packageCollaboratorList. Works for teams, org members, and outside collaborators. You need manage access on the package. Member, team, and org removals are audited like accessRevoke; profile grant removals are not audited yet.",
+					"description": "Remove one collaborator from a package in the organization this request is bound to, by the grant_id from packageCollaboratorList. Works for teams, org members, and outside collaborators. You need manage access on the package and must still hold every permission the grant carries. Member, team, and org removals are audited like accessRevoke; profile grant removals are not audited yet.",
 					"keywords": [
 						"collaborators",
 						"package",
@@ -2287,6 +2287,176 @@ export const capabilityManifest = {
 									"member",
 									"billing"
 								]
+							},
+							"access_review": {
+								"type": "object",
+								"properties": {
+									"issuedGrants": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"resourceType": {
+													"type": "string"
+												},
+												"resourceId": {
+													"type": "string"
+												},
+												"subjectType": {
+													"type": "string"
+												},
+												"subjectId": {
+													"type": "string"
+												},
+												"issuedByUserId": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"backfillSource": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"permissions": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												}
+											},
+											"required": [
+												"id",
+												"resourceType",
+												"resourceId",
+												"subjectType",
+												"subjectId",
+												"issuedByUserId",
+												"expiresAt",
+												"backfillSource",
+												"permissions"
+											],
+											"additionalProperties": false
+										}
+									},
+									"heldBackfillGrants": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"resourceType": {
+													"type": "string"
+												},
+												"resourceId": {
+													"type": "string"
+												},
+												"subjectType": {
+													"type": "string"
+												},
+												"subjectId": {
+													"type": "string"
+												},
+												"issuedByUserId": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"backfillSource": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"permissions": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												}
+											},
+											"required": [
+												"id",
+												"resourceType",
+												"resourceId",
+												"subjectType",
+												"subjectId",
+												"issuedByUserId",
+												"expiresAt",
+												"backfillSource",
+												"permissions"
+											],
+											"additionalProperties": false
+										}
+									},
+									"pendingInvites": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"kind": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"kind",
+												"expiresAt"
+											],
+											"additionalProperties": false
+										}
+									},
+									"activeInviteLinks": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"kind": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"kind",
+												"expiresAt"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"issuedGrants",
+									"heldBackfillGrants",
+									"pendingInvites",
+									"activeInviteLinks"
+								],
+								"additionalProperties": false
 							}
 						},
 						"required": [
@@ -2296,7 +2466,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type OrgMemberUpdateInput = {\n\tuser_id?: string\n\tusername?: string\n\trole: \"owner\" | \"admin\" | \"member\" | \"billing\"\n}",
-					"outputTypeDefinition": "type OrgMemberUpdateOutput = {\n\tuser_id: string\n\trole: \"owner\" | \"admin\" | \"member\" | \"billing\"\n}"
+					"outputTypeDefinition": "type OrgMemberUpdateOutput = {\n\tuser_id: string\n\trole: \"owner\" | \"admin\" | \"member\" | \"billing\"\n\taccess_review?: {\n\tissuedGrants: Array<{\n\tid: string\n\tresourceType: string\n\tresourceId: string\n\tsubjectType: string\n\tsubjectId: string\n\tissuedByUserId: string\n\texpiresAt: string | null\n\tbackfillSource: string | null\n\tpermissions: Array<string>\n}>\n\theldBackfillGrants: Array<{\n\tid: string\n\tresourceType: string\n\tresourceId: string\n\tsubjectType: string\n\tsubjectId: string\n\tissuedByUserId: string\n\texpiresAt: string | null\n\tbackfillSource: string | null\n\tpermissions: Array<string>\n}>\n\tpendingInvites: Array<{\n\tid: string\n\tkind: string\n\texpiresAt: string\n}>\n\tactiveInviteLinks: Array<{\n\tid: string\n\tkind: string\n\texpiresAt: string\n}>\n}\n}"
 				},
 				{
 					"name": "orgMemberRemove",
@@ -2339,6 +2509,176 @@ export const capabilityManifest = {
 							"removed": {
 								"type": "boolean",
 								"const": true
+							},
+							"access_review": {
+								"type": "object",
+								"properties": {
+									"issuedGrants": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"resourceType": {
+													"type": "string"
+												},
+												"resourceId": {
+													"type": "string"
+												},
+												"subjectType": {
+													"type": "string"
+												},
+												"subjectId": {
+													"type": "string"
+												},
+												"issuedByUserId": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"backfillSource": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"permissions": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												}
+											},
+											"required": [
+												"id",
+												"resourceType",
+												"resourceId",
+												"subjectType",
+												"subjectId",
+												"issuedByUserId",
+												"expiresAt",
+												"backfillSource",
+												"permissions"
+											],
+											"additionalProperties": false
+										}
+									},
+									"heldBackfillGrants": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"resourceType": {
+													"type": "string"
+												},
+												"resourceId": {
+													"type": "string"
+												},
+												"subjectType": {
+													"type": "string"
+												},
+												"subjectId": {
+													"type": "string"
+												},
+												"issuedByUserId": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"backfillSource": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"permissions": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												}
+											},
+											"required": [
+												"id",
+												"resourceType",
+												"resourceId",
+												"subjectType",
+												"subjectId",
+												"issuedByUserId",
+												"expiresAt",
+												"backfillSource",
+												"permissions"
+											],
+											"additionalProperties": false
+										}
+									},
+									"pendingInvites": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"kind": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"kind",
+												"expiresAt"
+											],
+											"additionalProperties": false
+										}
+									},
+									"activeInviteLinks": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"kind": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"kind",
+												"expiresAt"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"issuedGrants",
+									"heldBackfillGrants",
+									"pendingInvites",
+									"activeInviteLinks"
+								],
+								"additionalProperties": false
 							}
 						},
 						"required": [
@@ -2348,7 +2688,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type OrgMemberRemoveInput = {\n\tuser_id?: string\n\tusername?: string\n}",
-					"outputTypeDefinition": "type OrgMemberRemoveOutput = {\n\tuser_id: string\n\tremoved: true\n}"
+					"outputTypeDefinition": "type OrgMemberRemoveOutput = {\n\tuser_id: string\n\tremoved: true\n\taccess_review?: {\n\tissuedGrants: Array<{\n\tid: string\n\tresourceType: string\n\tresourceId: string\n\tsubjectType: string\n\tsubjectId: string\n\tissuedByUserId: string\n\texpiresAt: string | null\n\tbackfillSource: string | null\n\tpermissions: Array<string>\n}>\n\theldBackfillGrants: Array<{\n\tid: string\n\tresourceType: string\n\tresourceId: string\n\tsubjectType: string\n\tsubjectId: string\n\tissuedByUserId: string\n\texpiresAt: string | null\n\tbackfillSource: string | null\n\tpermissions: Array<string>\n}>\n\tpendingInvites: Array<{\n\tid: string\n\tkind: string\n\texpiresAt: string\n}>\n\tactiveInviteLinks: Array<{\n\tid: string\n\tkind: string\n\texpiresAt: string\n}>\n}\n}"
 				},
 				{
 					"name": "teamList",
@@ -7888,6 +8228,360 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminUserMeterParityInput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n}",
 					"outputTypeDefinition": "type AdminUserMeterParityOutput = {\n\treport: {\n\tgeneratedAt: string\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\t/** UserMeter-only daily counter reads. There is no D1 entitlement_daily_counters mirror, so no D1 comparison exists. */\n\tdaily: {\n\tday: string\n\tresources: Array<{\n\tresource: \"email_sends_per_day\" | \"email_receives_per_day\" | \"execute_unique_workers_per_day\" | \"outbound_fetches_per_day\" | \"job_runs_per_day\" | \"automation_invocations_per_day\"\n\tmeterCount: number | null\n\tneedsBootstrap: boolean\n}>\n}\n\tstorage: {\n\t/** Physical recompute from D1 payload tables (the reconcile-lane source), not a stored mirror. */\n\td1Bytes: number\n\tmeterBytes: number | null\n\tneedsBootstrap: boolean\n\tdelta: number | null\n\tparity: boolean\n}\n\tdeletion: {\n\td1DeletingAt: string | null\n\tmeterDeletingAt: string | null\n\t/** True when D1 users.deleting_at matches the UserMeter tombstone. */\n\tdeletingAtParity: boolean\n\t/** Count of active write leases in the authoritative UserMeter Durable Object. */\n\tactiveLeaseCount: number\n}\n} | null\n}"
+				},
+				{
+					"name": "adminUnifiedPermissionsBackfill",
+					"domain": "admin",
+					"description": "Plan tagged concrete grants for the active org, or apply one snapshot page. Requires an org Owner who is also a site admin. Defaults to dry run. Submit nextCursor to continue; use verify to report parity and enablement eligibility without writing.",
+					"keywords": [
+						"admin",
+						"permission",
+						"backfill",
+						"parity",
+						"enablement"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"apply": {
+								"type": "boolean"
+							},
+							"verify": {
+								"type": "boolean"
+							},
+							"cursor": {
+								"type": "object",
+								"properties": {
+									"orgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"afterGrant": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"orgId",
+									"afterGrant"
+								],
+								"additionalProperties": false
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"orgId": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"planned": {
+										"type": "number"
+									},
+									"written": {
+										"type": "number"
+									},
+									"applied": {
+										"type": "number"
+									},
+									"nextCursor": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"orgId": {
+														"type": "string",
+														"minLength": 1
+													},
+													"afterGrant": {
+														"type": [
+															"string",
+															"null"
+														]
+													}
+												},
+												"required": [
+													"orgId",
+													"afterGrant"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"grants": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"member": {
+													"type": "object",
+													"properties": {
+														"user_id": {
+															"type": "string"
+														},
+														"role": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"user_id",
+														"role"
+													],
+													"additionalProperties": false
+												},
+												"resource": {
+													"type": "object",
+													"properties": {
+														"type": {
+															"type": "string"
+														},
+														"id": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"type",
+														"id"
+													],
+													"additionalProperties": false
+												},
+												"permissions": {
+													"readOnly": true,
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												}
+											},
+											"required": [
+												"member",
+												"resource",
+												"permissions"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"orgId",
+									"planned",
+									"written",
+									"applied",
+									"nextCursor",
+									"grants"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"orgId": {
+										"type": "string"
+									},
+									"decisions": {
+										"type": "number"
+									},
+									"failures": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"userId": {
+													"type": "string"
+												},
+												"permission": {
+													"type": "string"
+												},
+												"resource": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"before": {
+													"type": "boolean"
+												},
+												"after": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"userId",
+												"permission",
+												"resource",
+												"before",
+												"after"
+											],
+											"additionalProperties": false
+										}
+									},
+									"expectedDeltas": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"userId": {
+													"type": "string"
+												},
+												"kind": {
+													"type": "string"
+												},
+												"permission": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"userId",
+												"kind"
+											],
+											"additionalProperties": false
+										}
+									},
+									"enablements": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"enablerUserId": {
+													"type": "string"
+												},
+												"triggerKind": {
+													"type": "string"
+												},
+												"state": {
+													"type": "string"
+												},
+												"eligible": {
+													"type": "boolean"
+												},
+												"legacyEligible": {
+													"type": [
+														"boolean",
+														"null"
+													]
+												},
+												"change": {
+													"type": "string",
+													"enum": [
+														"unchanged",
+														"lost",
+														"gained"
+													]
+												},
+												"packageId": {
+													"type": "string"
+												},
+												"instanceId": {
+													"type": "string"
+												},
+												"credentialIds": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												},
+												"pause": {
+													"anyOf": [
+														{
+															"type": "object",
+															"properties": {
+																"reason": {
+																	"type": "string"
+																},
+																"permission": {
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"resourceType": {
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"resourceId": {
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"credentialId": {
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"reason",
+																"permission",
+																"resourceType",
+																"resourceId",
+																"credentialId"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "null"
+														}
+													]
+												}
+											},
+											"required": [
+												"id",
+												"enablerUserId",
+												"triggerKind",
+												"state",
+												"eligible",
+												"legacyEligible",
+												"change",
+												"packageId",
+												"instanceId",
+												"credentialIds",
+												"pause"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"orgId",
+									"decisions",
+									"failures",
+									"expectedDeltas",
+									"enablements"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type AdminUnifiedPermissionsBackfillInput = {\n\tapply?: boolean\n\tverify?: boolean\n\tcursor?: {\n\torgId: string\n\tafterGrant: string | null\n}\n}",
+					"outputTypeDefinition": "type AdminUnifiedPermissionsBackfillOutput = {\n\torgId: string | null\n\tplanned: number\n\twritten: number\n\tapplied: number\n\tnextCursor: {\n\torgId: string\n\tafterGrant: string | null\n} | null\n\tgrants: Array<{\n\tmember: {\n\tuser_id: string\n\trole: string\n}\n\tresource: {\n\ttype: string\n\tid: string\n}\n\tpermissions: Array<string>\n}>\n} | {\n\torgId: string\n\tdecisions: number\n\tfailures: Array<{\n\tuserId: string\n\tpermission: string\n\tresource: string | null\n\tbefore: boolean\n\tafter: boolean\n}>\n\texpectedDeltas: Array<{\n\tuserId: string\n\tkind: string\n\tpermission?: string\n}>\n\tenablements: Array<{\n\tid: string\n\tenablerUserId: string\n\ttriggerKind: string\n\tstate: string\n\teligible: boolean\n\tlegacyEligible: boolean | null\n\tchange: \"unchanged\" | \"lost\" | \"gained\"\n\tpackageId: string\n\tinstanceId: string\n\tcredentialIds: Array<string>\n\tpause: {\n\treason: string\n\tpermission: string | null\n\tresourceType: string | null\n\tresourceId: string | null\n\tcredentialId: string | null\n} | null\n}>\n}"
 				},
 				{
 					"name": "adminRunLogSqlBilling",
@@ -51786,7 +52480,10 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "job:read",
+					"orgPermission": [
+						"job:read",
+						"package:read"
+					],
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -52051,7 +52748,7 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": true,
 					"destructive": true,
-					"orgPermission": "job:execute",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -70513,7 +71210,10 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "job:write",
+					"orgPermission": [
+						"job:write",
+						"package:write"
+					],
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -70840,7 +71540,7 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "job:write",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",

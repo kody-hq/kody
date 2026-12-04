@@ -61,10 +61,45 @@ vi.mock('#worker/outbound/typed-failure.ts', () => ({
 
 const { loadPackagePage } = await import('./package-page.ts')
 
+const now = '2026-01-01T00:00:00.000Z'
+const creatorPermissions = [
+	'package:read',
+	'package:execute',
+	'package:write',
+	'package:publish',
+	'package:delete',
+	'package:manage_access',
+	'app:read',
+	'app:execute',
+]
+
+function grantOrgWide(
+	sqlite: DatabaseSync,
+	orgId: string,
+	personId: string,
+	permissions: ReadonlyArray<string>,
+) {
+	const id = `org-grant-${orgId}-${personId}`
+	sqlite
+		.prepare(
+			`INSERT INTO grants (
+			   id, org_id, resource_type, resource_id, subject_type, subject_id,
+			   created_by_user_id, created_at, updated_at
+			 ) VALUES (?, ?, 'org', ?, 'user', ?, ?, ?, ?)`,
+		)
+		.run(id, orgId, orgId, personId, personId, now, now)
+	for (const permission of permissions) {
+		sqlite
+			.prepare(
+				`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
+			)
+			.run(id, permission)
+	}
+}
+
 function createEnv() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
-	const now = '2026-01-01T00:00:00.000Z'
 	for (const personId of ['owner-1', 'guest-1']) {
 		sqlite
 			.prepare(
@@ -79,6 +114,7 @@ function createEnv() {
 			)
 			.run(personId, personId, now)
 	}
+	grantOrgWide(sqlite, 'owner-1', 'owner-1', creatorPermissions)
 	return { APP_DB: createD1FromSqlite(sqlite) } as unknown as Env
 }
 
