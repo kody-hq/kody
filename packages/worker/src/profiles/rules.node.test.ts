@@ -122,25 +122,11 @@ const packageGrant = (
 	permissions,
 })
 
-test('a profile grant beyond what the creator holds is refused', () => {
-	expect(
-		checkProfileGrants({
-			grants: [packageGrant(['package:read', 'package:write'])],
-			parentGrants: null,
-			callerHolds: (_type, _id, permission) => permission === 'package:read',
-		}),
-	).toMatchObject({
-		code: 'profile_grant_exceeds_caller',
-		permission: 'package:write',
-	})
-})
-
 test('a sub-profile grant beyond its parent chain is refused', () => {
 	expect(
 		checkProfileGrants({
 			grants: [packageGrant(['package:execute'])],
 			parentGrants: new Map([['package:pkg_1', new Set(['package:read'])]]),
-			callerHolds: () => true,
 		}),
 	).toMatchObject({
 		code: 'profile_grant_exceeds_parent',
@@ -150,7 +136,6 @@ test('a sub-profile grant beyond its parent chain is refused', () => {
 		checkProfileGrants({
 			grants: [packageGrant(['package:read'])],
 			parentGrants: new Map([['package:pkg_1', new Set(['package:read'])]]),
-			callerHolds: () => true,
 		}),
 	).toBeNull()
 })
@@ -166,14 +151,12 @@ test('org-wide and cross-kind grants are refused', () => {
 				},
 			],
 			parentGrants: null,
-			callerHolds: () => true,
 		}),
 	).toMatchObject({ code: 'profile_grant_not_allowed' })
 	expect(
 		checkProfileGrants({
 			grants: [packageGrant(['app:read'])],
 			parentGrants: null,
-			callerHolds: () => true,
 		}),
 	).toMatchObject({ code: 'profile_grant_not_allowed' })
 	expect(
@@ -186,7 +169,6 @@ test('org-wide and cross-kind grants are refused', () => {
 				},
 			],
 			parentGrants: null,
-			callerHolds: () => true,
 		}),
 	).toMatchObject({ code: 'profile_grant_not_allowed' })
 })

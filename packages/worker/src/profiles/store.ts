@@ -7,6 +7,7 @@
  * do not bump `orgs.access_epoch`.
  */
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import type { conferBatchGuard } from '#worker/authorization/assert-can-confer.ts'
 import {
 	maxProfileDepth,
 	profilePurgeAfterDays,
@@ -229,6 +230,7 @@ export async function insertProfile(
 	db: D1Database,
 	input: {
 		row: ProfileRow
+		guard: ReturnType<typeof conferBatchGuard>
 		/** `orgId` is the org that owns the resource; the profile's org when absent. */
 		grants: ReadonlyArray<RequestedProfileGrant & { orgId?: string }>
 	},
@@ -288,7 +290,7 @@ export async function insertProfile(
 			)
 		}
 	}
-	await db.batch(statements)
+	await db.batch([...input.guard.before, ...statements, input.guard.after])
 }
 
 /** Shorten-only: the WHERE clause refuses an extension a racing write made. */
