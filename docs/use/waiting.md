@@ -27,7 +27,9 @@ Typical items:
   this card goes only to the person who turned the automation on, never to the
   rest of the org. It clears on the next event once access is back
 - update an expired user-scope secret (up to three, then a “more” card)
-- review a locked package (published code stays put until you promote or unlock)
+- review open merge requests (one card per package with the open count;
+  [requires `package:publish` on that package](../../packages/worker/src/mcp/waiting/merge-request-signals.node.test.ts))
+- approve a publish held for new capabilities
 - confirm a pending email change
 - a plan resource at its cap
 - an elevated **open** error rate (one card that points at Activity; ignored and

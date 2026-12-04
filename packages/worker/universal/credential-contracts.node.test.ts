@@ -551,6 +551,16 @@ test('approval links round-trip a sender and reject a sender that cannot be stor
 		'"sender_kind=address" needs a sender_value that is an email address.',
 	])
 
+	const memberWithUsername = parseCredentialApprovalQuery(
+		new URLSearchParams(
+			'enable=subscription:email.message.received&sender_kind=member&sender_value=kody-dev',
+		),
+	)
+	expect(memberWithUsername.sender).toBeNull()
+	expect(memberWithUsername.errors).toEqual([
+		"\"sender_kind=member\" needs a sender_value that is an org member's person id. Turning a package on from a message on your org's Email page fills it in, and agents can read it as user_id from orgMemberList. Or use sender_kind=address with the member's email address.",
+	])
+
 	const missingKind = parseCredentialApprovalQuery(
 		new URLSearchParams('sender_value=receipts@shop.example'),
 	)

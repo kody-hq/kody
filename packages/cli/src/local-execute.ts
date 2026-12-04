@@ -83,6 +83,7 @@ import { ensureWorkerdBinary } from './workerd-binary.js'
 import { raiseSignal } from './process-tree.js'
 import type { PackageGraphCacheSlot } from './execution-context/package-graph-cache.js'
 import type { LocalWorkerTracker } from './execution-context/worker-tracker.js'
+import type { PackageGraphCacheMiss } from '@kody-internal/shared/execution-context-protocol/index.ts'
 
 export {
 	hasSavedPackageImports,
@@ -94,6 +95,7 @@ export type LocalExecuteTiming = {
 	/** Package-graph fetch (0 when served from the daemon's cache). */
 	packageGraphMs: number
 	packageGraphCached: boolean
+	packageGraphCacheMiss?: PackageGraphCacheMiss
 	/** From the start of the run until the module was ready in workerd. */
 	setupMs: number
 	executeMs: number
@@ -338,6 +340,15 @@ export async function runLocalExecute(
 		graphCache?.set(packageGraph)
 	}
 	const packageGraphMs = performance.now() - graphStartedMs
+	const packageGraphCacheMiss = packageGraph.reused
+		? undefined
+		: !graphCache
+			? 'no_cache'
+			: !packageGraph.revision
+				? 'no_revision'
+				: cachedGraph
+					? 'revision_changed'
+					: 'no_entry'
 
 	const workerdPath =
 		input.workerdPath ??
@@ -653,6 +664,7 @@ export async function runLocalExecute(
 		input.onTiming?.({
 			packageGraphMs: Math.round(packageGraphMs),
 			packageGraphCached: packageGraph.reused === true,
+			packageGraphCacheMiss,
 			setupMs: Math.round(executeStartedMs - setupStartedMs),
 			executeMs: Math.round(performance.now() - executeStartedMs),
 		})

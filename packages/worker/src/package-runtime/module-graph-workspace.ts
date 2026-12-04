@@ -18,6 +18,7 @@ import {
 import {
 	parseKodyPackageSpecifier,
 	packageSpecifierPrefix,
+	missingSavedPackageAdvice,
 	resolveSavedPackageImport,
 	SavedPackageNotFoundError,
 } from './package-import-resolution.ts'
@@ -343,7 +344,14 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 						buildPlainRepoPromotionErrorMessage(parsed.packageName),
 					)
 				}
-				throw new SavedPackageNotFoundError(parsed.packageName)
+				throw new SavedPackageNotFoundError(
+					parsed.packageName,
+					await missingSavedPackageAdvice({
+						db: input.env.APP_DB,
+						orgId: input.userId,
+						packageName: parsed.packageName,
+					}),
+				)
 			}
 			const { row } = resolution
 			const loaded =

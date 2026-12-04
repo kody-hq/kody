@@ -20,6 +20,7 @@ import {
 } from '#worker/repo/serving-commit.ts'
 import {
 	kodyDevClockOffsetMs,
+	isKodyDevStack,
 	kodyDevClockShimSource,
 	kodyDevColdIsolates,
 	kodyDevStorageLatencyMs,
@@ -365,6 +366,12 @@ function createPackageAppWorkerSource(input: {
 	packageAppCookiePrefix: string
 	/** `kody dev --clock` offset; zero leaves the module text unchanged. */
 	clockOffsetMs?: number
+	/**
+	 * Local `kody dev` stack only: a thrown handler error rides the internal
+	 * 500 as `{ name, message, stack }` JSON so serve can hand it to the dev
+	 * proxy. Hosted Kody keeps an empty body.
+	 */
+	exposeDevErrors?: boolean
 }) {
 	const mcpServerNamesExpr = input.preloadMcpServerNames
 		? 'await runtimeBridge.listMcpServerNames().catch(() => [])'
@@ -1730,7 +1737,21 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			if (runtimeRunId) {
 				headers.set(${JSON.stringify(packageAppRuntimeRunIdHeader)}, runtimeRunId);
 			}
-			return new Response(null, { status: 500, headers });
+			${
+				input.exposeDevErrors === true
+					? `headers.set('content-type', 'application/json');
+			return new Response(
+				JSON.stringify({
+					...serializedError,
+					stack:
+						enrichedError && typeof enrichedError.stack === 'string'
+							? enrichedError.stack
+							: '',
+				}),
+				{ status: 500, headers },
+			);`
+					: 'return new Response(null, { status: 500, headers });'
+			}
 		} finally {
 			consoleCapture.restore();
 		}
@@ -4612,6 +4633,7 @@ type PackageAppBuildRead = {
 	rawTemplate?: Promise<unknown>
 }
 
+/** Start request-independent package-app build reads before manifest work. */
 export function prefetchPackageAppBuild(input: {
 	env: Env
 	baseUrl: string
@@ -4830,6 +4852,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			}).map((origin) => origin.hostname),
 			packageAppCookiePrefix: publicContext.cookiePrefix,
 			clockOffsetMs: kodyDevClockOffsetMs(input.env),
+			exposeDevErrors: isKodyDevStack(input.env),
 		}),
 	}
 	// The cached template is identity-free: no visitor, request context, or

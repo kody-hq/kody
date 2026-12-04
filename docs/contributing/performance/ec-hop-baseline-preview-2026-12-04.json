@@ -1,0 +1,670 @@
+{
+	"version": 1,
+	"rows": [
+		{
+			"fixture": "noop",
+			"target": "context",
+			"reps": 5,
+			"hops": [0],
+			"calls": 0,
+			"metrics": {
+				"wallMs": {
+					"p50": 1996.25,
+					"p95": 2176.85
+				},
+				"executeMs": {
+					"p50": 2,
+					"p95": 2
+				},
+				"setupMs": {
+					"p50": 406,
+					"p95": 501
+				},
+				"hopMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopServerMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopWireMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopAccountStateMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopWriteLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopOperationMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopDispatchMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"packageGraphMs": {
+					"p50": 374,
+					"p95": 474
+				},
+				"hopSamplesDropped": {
+					"p50": 0,
+					"p95": 0
+				}
+			},
+			"cache": {
+				"no_revision": 5
+			}
+		},
+		{
+			"fixture": "noop",
+			"target": "cloud",
+			"reps": 5,
+			"hops": [0],
+			"calls": 0,
+			"metrics": {
+				"wallMs": {
+					"p50": 1906.86,
+					"p95": 2769.23
+				},
+				"executeMs": {
+					"p50": 472,
+					"p95": 595
+				},
+				"hopAccountStateMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopWriteLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopOperationMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopDispatchMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopSamplesDropped": {
+					"p50": 0,
+					"p95": 0
+				}
+			},
+			"cache": {}
+		},
+		{
+			"fixture": "serial-reads-50",
+			"target": "context",
+			"reps": 5,
+			"hops": [50],
+			"calls": 50,
+			"metrics": {
+				"wallMs": {
+					"p50": 11136.62,
+					"p95": 12663.49
+				},
+				"executeMs": {
+					"p50": 9093,
+					"p95": 10370
+				},
+				"setupMs": {
+					"p50": 408,
+					"p95": 548
+				},
+				"hopMs": {
+					"p50": 9017,
+					"p95": 10298
+				},
+				"hopServerMs": {
+					"p50": 7294,
+					"p95": 7508
+				},
+				"hopWireMs": {
+					"p50": 1723,
+					"p95": 2790
+				},
+				"hopAccountStateMs": {
+					"p50": 100,
+					"p95": 186
+				},
+				"hopWriteLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopOperationMs": {
+					"p50": 4587,
+					"p95": 4698
+				},
+				"hopDispatchMs": {
+					"p50": 4587,
+					"p95": 4698
+				},
+				"hopLeaseMs": {
+					"p50": 2373,
+					"p95": 2515
+				},
+				"hopNewConnections": {
+					"p50": 0,
+					"p95": 0
+				},
+				"packageGraphMs": {
+					"p50": 367,
+					"p95": 518
+				},
+				"hopSamplesDropped": {
+					"p50": 0,
+					"p95": 0
+				},
+				"callMs": {
+					"p50": 164,
+					"p95": 282
+				}
+			},
+			"cache": {
+				"no_revision": 5
+			}
+		},
+		{
+			"fixture": "serial-reads-50",
+			"target": "cloud",
+			"reps": 5,
+			"hops": [0],
+			"calls": 50,
+			"metrics": {
+				"wallMs": {
+					"p50": 6909.18,
+					"p95": 7148.96
+				},
+				"executeMs": {
+					"p50": 5375,
+					"p95": 5488
+				},
+				"hopAccountStateMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopWriteLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopOperationMs": {
+					"p50": 4762,
+					"p95": 4788
+				},
+				"hopDispatchMs": {
+					"p50": 4762,
+					"p95": 4788
+				},
+				"hopSamplesDropped": {
+					"p50": 0,
+					"p95": 0
+				},
+				"callMs": {
+					"p50": 94,
+					"p95": 111
+				}
+			},
+			"cache": {}
+		},
+		{
+			"fixture": "parallel-reads-6x10",
+			"target": "context",
+			"reps": 5,
+			"hops": [60],
+			"calls": 60,
+			"metrics": {
+				"wallMs": {
+					"p50": 8354.1,
+					"p95": 10445.6
+				},
+				"executeMs": {
+					"p50": 6178,
+					"p95": 8478
+				},
+				"setupMs": {
+					"p50": 395,
+					"p95": 482
+				},
+				"hopMs": {
+					"p50": 17818,
+					"p95": 20167
+				},
+				"hopServerMs": {
+					"p50": 10918,
+					"p95": 11022
+				},
+				"hopWireMs": {
+					"p50": 6900,
+					"p95": 10117
+				},
+				"hopAccountStateMs": {
+					"p50": 305,
+					"p95": 324
+				},
+				"hopWriteLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopOperationMs": {
+					"p50": 5651,
+					"p95": 5805
+				},
+				"hopDispatchMs": {
+					"p50": 5651,
+					"p95": 5805
+				},
+				"hopLeaseMs": {
+					"p50": 3416,
+					"p95": 3647
+				},
+				"hopNewConnections": {
+					"p50": 0,
+					"p95": 5
+				},
+				"packageGraphMs": {
+					"p50": 365,
+					"p95": 423
+				},
+				"hopSamplesDropped": {
+					"p50": 0,
+					"p95": 0
+				},
+				"callMs": {
+					"p50": 189,
+					"p95": 513
+				}
+			},
+			"cache": {
+				"no_revision": 5
+			}
+		},
+		{
+			"fixture": "parallel-reads-6x10",
+			"target": "cloud",
+			"reps": 5,
+			"hops": [0],
+			"calls": 60,
+			"metrics": {
+				"wallMs": {
+					"p50": 3183.14,
+					"p95": 4178.5
+				},
+				"executeMs": {
+					"p50": 1555,
+					"p95": 2159
+				},
+				"hopAccountStateMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopWriteLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopOperationMs": {
+					"p50": 6095,
+					"p95": 7381
+				},
+				"hopDispatchMs": {
+					"p50": 6095,
+					"p95": 7381
+				},
+				"hopSamplesDropped": {
+					"p50": 0,
+					"p95": 0
+				},
+				"callMs": {
+					"p50": 107,
+					"p95": 132
+				}
+			},
+			"cache": {}
+		},
+		{
+			"fixture": "serial-writes-20",
+			"target": "context",
+			"reps": 5,
+			"hops": [20],
+			"calls": 20,
+			"metrics": {
+				"wallMs": {
+					"p50": 10170.99,
+					"p95": 13863.58
+				},
+				"executeMs": {
+					"p50": 7468,
+					"p95": 8331
+				},
+				"setupMs": {
+					"p50": 1050,
+					"p95": 4000
+				},
+				"hopMs": {
+					"p50": 7440,
+					"p95": 8301
+				},
+				"hopServerMs": {
+					"p50": 6930,
+					"p95": 7545
+				},
+				"hopWireMs": {
+					"p50": 716,
+					"p95": 789
+				},
+				"hopAccountStateMs": {
+					"p50": 95,
+					"p95": 218
+				},
+				"hopWriteLeaseMs": {
+					"p50": 1040,
+					"p95": 1079
+				},
+				"hopOperationMs": {
+					"p50": 4744,
+					"p95": 5187
+				},
+				"hopDispatchMs": {
+					"p50": 4744,
+					"p95": 5187
+				},
+				"hopLeaseMs": {
+					"p50": 935,
+					"p95": 1020
+				},
+				"hopNewConnections": {
+					"p50": 0,
+					"p95": 0
+				},
+				"packageGraphMs": {
+					"p50": 1019,
+					"p95": 3954
+				},
+				"hopSamplesDropped": {
+					"p50": 0,
+					"p95": 0
+				},
+				"callMs": {
+					"p50": 278,
+					"p95": 591
+				}
+			},
+			"cache": {
+				"no_entry": 1,
+				"hit": 4
+			}
+		},
+		{
+			"fixture": "serial-writes-20",
+			"target": "cloud",
+			"reps": 5,
+			"hops": [0],
+			"calls": 20,
+			"metrics": {
+				"wallMs": {
+					"p50": 3630.93,
+					"p95": 5903.36
+				},
+				"executeMs": {
+					"p50": 1561,
+					"p95": 1576
+				},
+				"hopAccountStateMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopWriteLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopOperationMs": {
+					"p50": 1090,
+					"p95": 1093
+				},
+				"hopDispatchMs": {
+					"p50": 1090,
+					"p95": 1093
+				},
+				"hopSamplesDropped": {
+					"p50": 0,
+					"p95": 0
+				},
+				"callMs": {
+					"p50": 49,
+					"p95": 55
+				}
+			},
+			"cache": {}
+		},
+		{
+			"fixture": "package-export-fresh",
+			"target": "context",
+			"reps": 5,
+			"hops": [0],
+			"calls": 1,
+			"metrics": {
+				"wallMs": {
+					"p50": 2462.05,
+					"p95": 2556.89
+				},
+				"executeMs": {
+					"p50": 2,
+					"p95": 2
+				},
+				"setupMs": {
+					"p50": 834,
+					"p95": 980
+				},
+				"hopMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopServerMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopWireMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopAccountStateMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopWriteLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopOperationMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopDispatchMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"packageGraphMs": {
+					"p50": 804,
+					"p95": 925
+				},
+				"hopSamplesDropped": {
+					"p50": 0,
+					"p95": 0
+				},
+				"callMs": {
+					"p50": 0,
+					"p95": 0
+				}
+			},
+			"cache": {
+				"no_entry": 5
+			}
+		},
+		{
+			"fixture": "package-export-fresh",
+			"target": "cloud",
+			"reps": 5,
+			"hops": [0],
+			"calls": 1,
+			"metrics": {
+				"wallMs": {
+					"p50": 4478.34,
+					"p95": 5033.84
+				},
+				"executeMs": {
+					"p50": 457,
+					"p95": 494
+				},
+				"hopAccountStateMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopWriteLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopOperationMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopDispatchMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopSamplesDropped": {
+					"p50": 0,
+					"p95": 0
+				},
+				"callMs": {
+					"p50": 0,
+					"p95": 0
+				}
+			},
+			"cache": {}
+		},
+		{
+			"fixture": "package-export-repeat",
+			"target": "context",
+			"reps": 5,
+			"hops": [0],
+			"calls": 1,
+			"metrics": {
+				"wallMs": {
+					"p50": 2426.7,
+					"p95": 3777.84
+				},
+				"executeMs": {
+					"p50": 2,
+					"p95": 2
+				},
+				"setupMs": {
+					"p50": 848,
+					"p95": 2039
+				},
+				"hopMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopServerMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopWireMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopAccountStateMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopWriteLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopOperationMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopDispatchMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"packageGraphMs": {
+					"p50": 820,
+					"p95": 2001
+				},
+				"hopSamplesDropped": {
+					"p50": 0,
+					"p95": 0
+				},
+				"callMs": {
+					"p50": 0,
+					"p95": 0
+				}
+			},
+			"cache": {
+				"hit": 5
+			}
+		},
+		{
+			"fixture": "package-export-repeat",
+			"target": "cloud",
+			"reps": 5,
+			"hops": [0],
+			"calls": 1,
+			"metrics": {
+				"wallMs": {
+					"p50": 2313.3,
+					"p95": 2609.6
+				},
+				"executeMs": {
+					"p50": 429,
+					"p95": 448
+				},
+				"hopAccountStateMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopWriteLeaseMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopOperationMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopDispatchMs": {
+					"p50": 0,
+					"p95": 0
+				},
+				"hopSamplesDropped": {
+					"p50": 0,
+					"p95": 0
+				},
+				"callMs": {
+					"p50": 0,
+					"p95": 0
+				}
+			},
+			"cache": {}
+		}
+	]
+}

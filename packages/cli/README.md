@@ -326,7 +326,7 @@ kody search --target mock local
 
 ### Checking app quality (`kody app check`)
 
-Run `kody app check` during development and fix what it shows. It starts the
+Run `kody app check` during development and fix what it shows. It renders the
 `kody dev` preview for the package in the current directory (or the directory
 you pass), then writes `app-check.md` (a short summary), `app-check.json` (full
 results), and desktop and mobile screenshots in light and dark to
@@ -341,12 +341,16 @@ kody app check --json             # one JSON line: result, summary, report paths
 The report covers accessibility violations (axe-core), Lighthouse scores, and
 console errors from the browser and the dev server. Pass or fail is in the
 report; the command exits non-zero only when the preview or the browser cannot
-start. When `kody dev` (without `--port`) is already running for the package,
-the check renders that preview, including any mock data you seeded; otherwise it
-starts its own with separate local state. The first run installs Playwright,
-axe-core, Lighthouse, and the Playwright Chromium browser into the Kody cache
-(`KODY_CACHE_DIR`) and reuses them after that, so nothing extra ships with the
-CLI. See
+start, or when the package does not build: then it prints the build error
+instead of auditing the build-error page. When `kody dev` (without `--port`) is
+already running for the package with the same `--target` and `--org`, the check
+renders that preview, including any mock data you seeded; otherwise it starts
+its own with separate local state. An audit that could not run is reported as
+not run with its error, never as a clean result. The first run installs
+Playwright, axe-core, and Lighthouse into the Kody cache (`KODY_CACHE_DIR`) and
+the Playwright Chromium browser into Playwright's browsers folder
+(`PLAYWRIGHT_BROWSERS_PATH` when set), and reuses them after that, so nothing
+extra ships with the CLI. See
 [Check app quality](https://kody.codes/docs/package-apps#check-app-quality-with-kody-app-check).
 
 ### Testing from other devices (`--host`)
@@ -674,6 +678,11 @@ re-checked on every run.
 Every remote `execute` prints where it ran and the Worker compute units it
 charged (`Ran on my-laptop (your machine), 0 worker units.`); `--json` has them
 in `structuredContent.ranOn.workerUnits`. Execution-context runs are always 0.
+`execute --local` and `--target mock` runs print `Ran on this machine.` (with
+`via` naming the local Kody when one served the run) and report
+`structuredContent.ranOn` as
+`{ kind: "local", id: "local", name: "this machine" }`. They carry no `usage`,
+since local runs never count against hosted usage.
 
 Every context run reports where its time went in
 `structuredContent.ranOn.timing` on `execute`: `queueMs`, `setupMs` (including

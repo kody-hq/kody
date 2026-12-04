@@ -24,13 +24,6 @@ vi.mock('#worker/enablements/service.ts', () => ({
 	narrowEmailCatchAllForCaller: state.narrow,
 	planTriggerEnablementForCaller: state.plan,
 	runNewEnablementPlans: state.apply,
-	TriggerEnablementError: class extends Error {
-		code: string
-		constructor(code: string, message: string) {
-			super(message)
-			this.code = code
-		}
-	},
 }))
 vi.mock('#worker/credentials/package-credential-mapping-changes.ts', () => ({
 	resolveMappingChanges: state.resolve,

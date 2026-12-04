@@ -207,12 +207,15 @@ turns anything on.
   without a new approval while nothing changed since Approve: the same URL,
   credential picks, apply destination, and package capabilities and credential
   needs, called with scopes at least as broad as the approval's. An
-  inbound-email sender rule you turned off comes back the same way. Anything
-  else needs Approve again, and the refusal says what changed: a rotated URL,
-  different credentials, a different destination, a package version that asks
-  for more, or a deleted URL (which revokes the approval). Approvals made before
-  Kody started recording them are not on record, so the first turn-on after one
-  is turned off still goes through Approve.
+  inbound-email sender rule you turned off comes back the same way.
+  [`enablementEnable`](../../packages/worker/src/enablements/service.ts) also
+  returns your existing on row for an inbound-email topic if there is no off row
+  to restore and no re-enable refusal. Anything else needs Approve again, and
+  the refusal says what changed: a rotated URL, different credentials, a
+  different destination, a package version that asks for more, or a deleted URL
+  (which revokes the approval). Approvals made before Kody started recording
+  them are not on record, so the first turn-on after one is turned off still
+  goes through Approve.
 - If you lose access to the package, the org, or a credential the run uses, the
   enablement pauses and events are dropped. It resumes by itself on the next
   event once access is back.

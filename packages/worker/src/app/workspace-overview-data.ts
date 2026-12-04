@@ -31,6 +31,8 @@ import {
 export const overviewUpcomingJobsLimit = 4
 export const overviewRecentRunsLimit = 6
 export const overviewRepositoriesLimit = 5
+/** Enough tiles to fill a wide Overview rail; the rest scroll or live on the Apps page. */
+export const overviewAppsLimit = 12
 
 export type OverviewUpcomingJob = Pick<
 	AccountJobListItem,

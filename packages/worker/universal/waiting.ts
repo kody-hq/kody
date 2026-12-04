@@ -22,7 +22,6 @@ export const waitingItemKinds = [
 	'integration-auth',
 	'enablement-paused',
 	'secret-expired',
-	'publish-lock',
 	'publish-held',
 	'package-merge-requests',
 	'app-runs-as',
@@ -146,12 +145,6 @@ export type WaitingPausedEnablementSignal = {
 
 const waitingPausedEnablementCap = 3
 
-type WaitingLockedPackageSignal = {
-	id: string
-	name: string
-	kodyId: string
-}
-
 /** An internet-visible app whose latest publish waits for capability approval. */
 type WaitingHeldPublishSignal = {
 	id: string
@@ -197,7 +190,6 @@ export type WaitingSignals = {
 	integrationAuth: Array<WaitingIntegrationAuthSignal>
 	pausedEnablements: Array<WaitingPausedEnablementSignal>
 	expiredSecrets: Array<WaitingExpiredSecretSignal>
-	lockedPackages: Array<WaitingLockedPackageSignal>
 	heldPublishes?: Array<WaitingHeldPublishSignal>
 	mergeRequests?: Array<WaitingMergeRequestSignal>
 	appsWithoutRunsAs?: Array<WaitingAppRunsAsSignal>
@@ -239,7 +231,6 @@ const kindRank: Record<WaitingItemKind, number> = {
 	'integration-auth': 2,
 	'enablement-paused': 3,
 	'secret-expired': 4,
-	'publish-lock': 5,
 	'publish-held': 6,
 	'package-merge-requests': 7,
 	'app-runs-as': 7,
@@ -398,32 +389,6 @@ export function buildWaitingItems(
 		})
 	}
 
-	for (const pkg of signals.lockedPackages) {
-		const scope = packageScopeFromNameOrOwner({
-			packageName: pkg.name,
-			ownerUsername: signals.username,
-			kodyId: pkg.kodyId,
-		})
-		items.push({
-			id: `publish-lock:${pkg.id}`,
-			kind: 'publish-lock',
-			title: `${pkg.name} changes are protected`,
-			why: 'Review and merge a request to publish package changes.',
-			who: 'you',
-			doLabel: 'Review merge requests',
-			href: scope
-				? routes.communityPackageMergeRequests.href({
-						username: scope.ownerUsername,
-						kodyId: scope.kodyId,
-					})
-				: routes.communityPackageMergeRequests.href({
-						username: signals.username,
-						kodyId: pkg.kodyId,
-					}),
-			severity: 'block',
-		})
-	}
-
 	for (const pkg of signals.mergeRequests ?? []) {
 		const scope = packageScopeFromNameOrOwner({
 			packageName: pkg.name,
@@ -433,7 +398,7 @@ export function buildWaitingItems(
 		items.push({
 			id: `package-merge-requests:${pkg.id}`,
 			kind: 'package-merge-requests',
-			title: `${pkg.name} has ${String(pkg.count)} open merge requests`,
+			title: `${pkg.name} has ${String(pkg.count)} open merge ${pkg.count === 1 ? 'request' : 'requests'}`,
 			why: 'Review the proposed branch changes before they are merged into the default branch.',
 			who: 'you',
 			doLabel: 'Review merge requests',

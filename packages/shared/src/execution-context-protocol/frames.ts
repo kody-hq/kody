@@ -245,6 +245,7 @@ export const ecpHostOperatorOnlyFeature = 'host-operator-only'
  * feature here, and treats their lost runs as possibly started.
  */
 export const ecpRunStartAckFeature = 'run-start-ack'
+export const ecpCancelTimingFeature = 'cancel-timing'
 /**
  * The daemon transpiles execute code as TypeScript, like Kody cloud. Older
  * daemons run it as plain JavaScript, so TypeScript skips them.
@@ -302,6 +303,64 @@ export type EcpRunResultBody = {
 	timing?: EcpRunTiming
 }
 
+export const packageGraphCacheMissReasons = [
+	'no_entry',
+	'revision_changed',
+	'no_revision',
+	'no_cache',
+] as const
+
+export type PackageGraphCacheMiss =
+	(typeof packageGraphCacheMissReasons)[number]
+
+export type EcpHopOperation = {
+	op: string
+	count: number
+	totalMs: number
+	p50Ms: number
+	p95Ms: number
+	maxMs: number
+	serverMs: number
+	accountStateMs: number
+	writeLeaseMs: number
+	dispatchMs: number
+	failed: number
+}
+
+export type EcpSlowHop = {
+	op: string
+	ms: number
+	atMs: number
+	serverMs?: number
+	accountStateMs?: number
+	writeLeaseMs?: number
+	dispatchMs?: number
+	leaseMs?: number
+	newConnection?: boolean
+	failed: boolean
+}
+
+export const ecpHopAttributionMaxBytes = 8 * 1024
+export const ecpHopOpMaxLength = 80
+export const ecpHopOperationLimit = 20
+export const ecpSlowHopLimit = 10
+
+export function boundHopAttribution(
+	hopOps: Array<EcpHopOperation>,
+	hopSlowest: Array<EcpSlowHop>,
+) {
+	const attribution = { hopOps, hopSlowest }
+	const encoder = new TextEncoder()
+	while (
+		encoder.encode(JSON.stringify(attribution)).byteLength >
+		ecpHopAttributionMaxBytes
+	) {
+		if (hopSlowest.length > 0) hopSlowest.pop()
+		else hopOps.pop()
+	}
+	return attribution
+}
+
 /** Where a run's time went on the daemon, in ms on the daemon's clock. */
 export type EcpRunTiming = {
 	/** run.commit received until the run started. */
@@ -310,6 +369,7 @@ export type EcpRunTiming = {
 	setupMs: number
 	packageGraphMs?: number
 	packageGraphCached?: boolean
+	packageGraphCacheMiss?: PackageGraphCacheMiss
 	executeMs: number
 	/** Number of CapabilityProxy HTTP hops made during the run. */
 	hopCount?: number
@@ -317,6 +377,7 @@ export type EcpRunTiming = {
 	hopMs?: number
 	/** Median and slowest single hop, client wall time. */
 	hopP50Ms?: number
+	hopP95Ms?: number
 	hopMaxMs?: number
 	/** Hops that opened a new connection, and their total DNS / TCP / TLS ms. */
 	hopNewConnections?: number
@@ -329,7 +390,23 @@ export type EcpRunTiming = {
 	hopLeaseSessionP50Ms?: number
 	hopAccessP50Ms?: number
 	hopAccountP50Ms?: number
+	hopAccountStateP50Ms?: number
+	hopWriteLeaseP50Ms?: number
+	hopOperationP50Ms?: number
 	hopDispatchP50Ms?: number
+	hopServerMs?: number
+	hopWireMs?: number
+	hopAccountStateMs?: number
+	hopWriteLeaseMs?: number
+	hopOperationMs?: number
+	hopDispatchMs?: number
+	hopLeaseMs?: number
+	hopReadCount?: number
+	hopWriteCount?: number
+	hopFailedCount?: number
+	hopSamplesDropped?: number
+	hopOps?: Array<EcpHopOperation>
+	hopSlowest?: Array<EcpSlowHop>
 	/** run.commit received until the result was sent. */
 	daemonMs: number
 }

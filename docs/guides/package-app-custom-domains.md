@@ -27,6 +27,10 @@ There are two kinds of binding:
   `https://apps.example.com/{package-name}` (`/packages/{package-name}` serves
   the same app).
 
+For the canonical URL of an app with multiple verified app bindings, Kody
+[picks the first hostname in lexical order](../../packages/worker/src/package-app-custom-hostnames/lookup.ts).
+Verification requires both the hostname and its certificate to be active.
+
 ## Which hostnames are allowed
 
 Use a hostname on a domain you control. Kody refuses these up front:

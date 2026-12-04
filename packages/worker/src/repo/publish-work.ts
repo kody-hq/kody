@@ -27,6 +27,11 @@ import type {
 } from '#worker/package-registry/types.ts'
 import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
 import {
+	deleteStagedValue,
+	getStagedJson,
+	putStagedJson,
+} from './chunked-kv-staging.ts'
+import {
 	runRepoChecks,
 	scanPublishedCredentialStampInIsolation,
 	type RepoCheckKind,
@@ -76,15 +81,6 @@ import {
  */
 
 const stagingTtlSeconds = 15 * 60
-/** Below the 25 MiB KV value limit, with headroom. */
-const stagingChunkMaxBytes = 20 * 1024 * 1024
-
-type StagedPublishWorkManifest = {
-	version: 1
-	chunkCount: number
-	byteLength: number
-	kodyIgnoredDeclarationFiles?: Array<string>
-}
 
 /**
  * The tree every publish work step reads: `.kodyignore` already applied, so
@@ -123,14 +119,9 @@ export function createPublishWorkTree(input: {
 	}
 }
 
-function stagingChunkKey(stagingKey: string, index: number) {
-	return `${stagingKey}:chunk:${index}`
-}
-
 /**
  * Stage a file tree in KV for publish work isolates. Publish snapshots can be
- * up to the Artifacts pack ceiling, past one KV value, so the encoded JSON is
- * split into byte chunks under a small manifest entry.
+ * up to the Artifacts pack ceiling, past one KV value, so it is chunked.
  */
 export async function stagePublishWorkFiles(input: {
 	kv: KVNamespace
@@ -138,29 +129,10 @@ export async function stagePublishWorkFiles(input: {
 	tree: PublishWorkTree
 }) {
 	const stagingKey = isolatedCheckStagingKeyForUser(input.userId)
-	const bytes = new TextEncoder().encode(JSON.stringify(input.tree.files))
-	const chunkCount = Math.max(
-		1,
-		Math.ceil(bytes.byteLength / stagingChunkMaxBytes),
-	)
-	for (let index = 0; index < chunkCount; index += 1) {
-		const chunk = bytes.slice(
-			index * stagingChunkMaxBytes,
-			(index + 1) * stagingChunkMaxBytes,
-		)
-		await input.kv.put(stagingChunkKey(stagingKey, index), chunk.buffer, {
-			expirationTtl: stagingTtlSeconds,
-		})
-	}
-	const manifest: StagedPublishWorkManifest = {
-		version: 1,
-		chunkCount,
-		byteLength: bytes.byteLength,
-		...(input.tree.kodyIgnoredDeclarationFiles.length > 0
-			? { kodyIgnoredDeclarationFiles: input.tree.kodyIgnoredDeclarationFiles }
-			: {}),
-	}
-	await input.kv.put(stagingKey, JSON.stringify(manifest), {
+	await putStagedJson({
+		kv: input.kv,
+		key: stagingKey,
+		value: input.tree,
 		expirationTtl: stagingTtlSeconds,
 	})
 	return stagingKey
@@ -170,29 +142,14 @@ export async function loadStagedPublishWorkFiles(input: {
 	kv: KVNamespace
 	stagingKey: string
 }): Promise<PublishWorkTree | null> {
-	const manifest = await input.kv.get<StagedPublishWorkManifest>(
-		input.stagingKey,
-		'json',
-	)
-	if (!manifest || manifest.version !== 1) return null
-	const bytes = new Uint8Array(manifest.byteLength)
-	let offset = 0
-	for (let index = 0; index < manifest.chunkCount; index += 1) {
-		const chunk = await input.kv.get(
-			stagingChunkKey(input.stagingKey, index),
-			'arrayBuffer',
-		)
-		if (!chunk) return null
-		bytes.set(new Uint8Array(chunk), offset)
-		offset += chunk.byteLength
-	}
-	if (offset !== manifest.byteLength) return null
+	const tree = await getStagedJson<Partial<PublishWorkTree>>({
+		kv: input.kv,
+		key: input.stagingKey,
+	})
+	if (!tree?.files) return null
 	return {
-		files: JSON.parse(new TextDecoder().decode(bytes)) as Record<
-			string,
-			string
-		>,
-		kodyIgnoredDeclarationFiles: manifest.kodyIgnoredDeclarationFiles ?? [],
+		files: tree.files,
+		kodyIgnoredDeclarationFiles: tree.kodyIgnoredDeclarationFiles ?? [],
 	}
 }
 
@@ -201,14 +158,7 @@ async function discardStagedPublishWorkFiles(input: {
 	stagingKey: string
 }) {
 	try {
-		const manifest = await input.kv.get<StagedPublishWorkManifest>(
-			input.stagingKey,
-			'json',
-		)
-		await input.kv.delete(input.stagingKey)
-		for (let index = 0; index < (manifest?.chunkCount ?? 0); index += 1) {
-			await input.kv.delete(stagingChunkKey(input.stagingKey, index))
-		}
+		await deleteStagedValue({ kv: input.kv, key: input.stagingKey })
 	} catch (error) {
 		// Best effort: staging entries expire via their TTL anyway.
 		reportHandledError('discard-staged-publish-work-files-delete', error)

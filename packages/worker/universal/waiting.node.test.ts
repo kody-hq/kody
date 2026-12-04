@@ -10,7 +10,6 @@ const quiet: WaitingSignals = {
 	integrationAuth: [],
 	pausedEnablements: [],
 	expiredSecrets: [],
-	lockedPackages: [],
 	pendingEmailChange: null,
 	errorRate: null,
 	entitlementCaps: [],
@@ -32,28 +31,22 @@ test('a held publish waits on the owner with both commits and the approval page'
 					heldCommit: 'bbbbbbb2222222',
 				},
 			],
-			lockedPackages: [
-				{ id: 'pkg-locked', name: '@acme/locked', kodyId: 'locked' },
-			],
 		},
 		'acme',
 	)
 
-	// A locked package and a held publish are different items.
-	expect(items.map((item) => item.kind)).toEqual([
-		'publish-lock',
-		'publish-held',
+	expect(items).toEqual([
+		{
+			id: 'publish-held:pkg-site',
+			kind: 'publish-held',
+			title: '@acme/site has a publish held for approval',
+			why: 'Commit bbbbbbb asks for more capabilities than the version you approved. Everyone stays on aaaaaaa until an owner approves it.',
+			who: 'you',
+			doLabel: 'Review and approve',
+			href: '/@acme/site/approve-capabilities',
+			severity: 'block',
+		},
 	])
-	expect(items[1]).toEqual({
-		id: 'publish-held:pkg-site',
-		kind: 'publish-held',
-		title: '@acme/site has a publish held for approval',
-		why: 'Commit bbbbbbb asks for more capabilities than the version you approved. Everyone stays on aaaaaaa until an owner approves it.',
-		who: 'you',
-		doLabel: 'Review and approve',
-		href: '/@acme/site/approve-capabilities',
-		severity: 'block',
-	})
 })
 
 test('waiting groups open merge requests into one item per package', () => {
@@ -83,7 +76,7 @@ test('waiting groups open merge requests into one item per package', () => {
 		{
 			id: 'package-merge-requests:pkg-docs',
 			kind: 'package-merge-requests',
-			title: '@acme/docs has 1 open merge requests',
+			title: '@acme/docs has 1 open merge request',
 			why: 'Review the proposed branch changes before they are merged into the default branch.',
 			who: 'you',
 			doLabel: 'Review merge requests',

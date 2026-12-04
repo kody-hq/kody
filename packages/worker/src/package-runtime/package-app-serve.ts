@@ -12,6 +12,12 @@ import {
 	sandboxCpuLimitExecutionMessage,
 } from '#mcp/sandbox-cpu-limit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { parseJsonWithFallback } from '@kody-internal/shared/json-parsing.ts'
+import {
+	kodyDevErrorHeader,
+	type KodyDevSerializedError,
+} from '@kody-internal/shared/kody-dev-error.ts'
+import { isKodyDevStack } from '#worker/package-runtime/kody-dev-simulation.ts'
 import { html } from 'remix/html-template'
 import { createHtmlResponse } from 'remix/response/html'
 import {
@@ -594,6 +600,46 @@ async function resolveUnpublishedChanges(input: {
 function cloudflareRayIdOf(request: Request) {
 	const ray = request.headers.get('cf-ray')?.trim() ?? ''
 	return /^[0-9a-f]{16}(?:-[A-Z]{3})?$/i.test(ray) ? ray : null
+}
+
+function serializeKodyDevError(error: unknown): KodyDevSerializedError {
+	if (error instanceof Error) {
+		return {
+			name: error.name || 'Error',
+			message: error.message,
+			stack: error.stack ?? '',
+		}
+	}
+	return { name: 'Error', message: getErrorMessage(error), stack: '' }
+}
+
+/** The handler error the app isolate put on its internal 500 (local `kody dev` only). */
+async function readKodyDevError(
+	response: Response,
+): Promise<KodyDevSerializedError> {
+	const body = parseJsonWithFallback<Partial<
+		Record<keyof KodyDevSerializedError, unknown>
+	> | null>(await response.text(), null)
+	return {
+		name: typeof body?.name === 'string' ? body.name : 'Error',
+		message:
+			typeof body?.message === 'string'
+				? body.message
+				: 'The package app handler threw.',
+		stack: typeof body?.stack === 'string' ? body.stack : '',
+	}
+}
+
+/**
+ * Local `kody dev` stack only: hand an uncaught handler error to the dev
+ * proxy, which renders it with its stack, records it as the last error and
+ * prints it. Hosted Kody serves {@link createPackageAppErrorResponse}.
+ */
+function createKodyDevErrorResponse(error: KodyDevSerializedError) {
+	return Response.json(error, {
+		status: 500,
+		headers: { [kodyDevErrorHeader]: '1' },
+	})
 }
 
 function createPackageAppErrorResponse(input: {
@@ -1898,6 +1944,13 @@ async function servePackageAppRequestWithId(input: {
 					method: request.method,
 					error,
 				}))
+			if (isKodyDevStack(env)) {
+				return attachPackageAppServerTiming(
+					createKodyDevErrorResponse(serializeKodyDevError(error)),
+					serverTiming,
+					visitNonce,
+				)
+			}
 			const unpublishedChanges = await findUnpublishedChanges()
 			return attachPackageAppServerTiming(
 				createPackageAppErrorResponse({
@@ -1916,6 +1969,13 @@ async function servePackageAppRequestWithId(input: {
 			if (request.method === 'OPTIONS') {
 				return attachPackageAppServerTiming(
 					unhandledPackageAppOptionsResponse(),
+					serverTiming,
+					visitNonce,
+				)
+			}
+			if (isKodyDevStack(env)) {
+				return attachPackageAppServerTiming(
+					createKodyDevErrorResponse(await readKodyDevError(fetched)),
 					serverTiming,
 					visitNonce,
 				)

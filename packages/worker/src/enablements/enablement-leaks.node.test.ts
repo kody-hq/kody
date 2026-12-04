@@ -72,11 +72,8 @@ import {
 	insertEnablement,
 } from './repo.ts'
 import { type EnablementAudience, planEnablementRuns } from './run-gate.ts'
-import {
-	enableTriggerForCaller,
-	runNewEnablementPlans,
-	TriggerEnablementError,
-} from './service.ts'
+import { enableTriggerForCaller, runNewEnablementPlans } from './service.ts'
+import { TriggerEnablementError } from './trigger-enablement-error.ts'
 
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
@@ -585,6 +582,7 @@ async function setup() {
 			insertAccount(db, input),
 		runs,
 		grant,
+		sessionFor,
 		enable,
 		enableWebhook,
 		sendEmail,
@@ -1542,6 +1540,39 @@ test('enablementEnable refuses inbound email and points at Approve', async () =>
 		code: 'email_approval_required',
 	})
 	expect(await count()).toBe(before)
+})
+
+test('enablementEnable on inbound email the caller already approved returns that rule and changes nothing', async () => {
+	const t = await setup()
+	const approved = await t.enable('bea', 'subscription', emailTopic)
+	const rows = async () =>
+		await t.db
+			.prepare(
+				`SELECT id, state, sender_kind, sender_value FROM enablements ORDER BY id`,
+			)
+			.all()
+	const before = await rows()
+	const again = await enableTriggerForCaller({
+		env: t.env,
+		baseUrl: 'https://kody.example',
+		request: await t.sessionFor('bea'),
+		packageIdOrKodyId: 'pkg-shared',
+		kind: 'subscription',
+		name: emailTopic,
+	})
+	expect(again.id).toBe(approved.id)
+	expect(await rows()).toEqual(before)
+
+	await expect(
+		enableTriggerForCaller({
+			env: t.env,
+			baseUrl: 'https://kody.example',
+			request: await t.sessionFor('cy'),
+			packageIdOrKodyId: 'pkg-shared',
+			kind: 'subscription',
+			name: emailTopic,
+		}),
+	).rejects.toMatchObject({ code: 'email_approval_required' })
 })
 
 test('enablementEnable still turns a cron job and a subscription on', async () => {

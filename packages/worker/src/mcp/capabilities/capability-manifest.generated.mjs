@@ -3602,7 +3602,7 @@ export const capabilityManifest = {
 				{
 					"name": "waitingSummary",
 					"domain": "account",
-					"description": "List things currently waiting on the signed-in human: email verification, OAuth reconnects, your own paused automations (enablements whose run lost access it needs), expired secrets, MCP reconnects, locked-package publishes, plan caps, wizard resume, first-use setup (search, memory, execute, package, job, integration, secret, Discord membership), and an elevated open-error rate that still needs Activity triage. Ignored and resolved Activity errors do not keep that card around. This is a current-state queue, not run history — use runSummary for Activity. Vendor outages do not appear here.",
+					"description": "List things currently waiting on the signed-in human: email verification, OAuth reconnects, your own paused automations (enablements whose run lost access it needs), expired secrets, MCP reconnects, open package merge requests you can merge, publishes held for capability approval, plan caps, wizard resume, first-use setup (search, memory, execute, package, job, integration, secret, Discord membership), and an elevated open-error rate that still needs Activity triage. Ignored and resolved Activity errors do not keep that card around. This is a current-state queue, not run history — use runSummary for Activity. Vendor outages do not appear here.",
 					"keywords": [
 						"waiting",
 						"inbox",
@@ -3663,7 +3663,6 @@ export const capabilityManifest = {
 												"integration-auth",
 												"enablement-paused",
 												"secret-expired",
-												"publish-lock",
 												"publish-held",
 												"package-merge-requests",
 												"app-runs-as",
@@ -3726,7 +3725,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WaitingSummaryInput = Record<string, never>",
-					"outputTypeDefinition": "type WaitingSummaryOutput = {\n\tcount: number\n\twaiting_url: string\n\titems: Array<{\n\tid: string\n\tkind: \"verify-email\" | \"mcp-server\" | \"integration-auth\" | \"enablement-paused\" | \"secret-expired\" | \"publish-lock\" | \"publish-held\" | \"package-merge-requests\" | \"app-runs-as\" | \"app-call-denied\" | \"email-change\" | \"entitlement\" | \"error-rate\" | \"onboarding\" | \"first-use\" | \"context-elevation\" | \"context-misconfigured\" | \"context-open-shell\" | \"session-analytics-choice\"\n\ttitle: string\n\twhy: string\n\twho: \"you\"\n\tdo_label: string\n\thref: string\n\tseverity: \"block\" | \"degraded\" | \"setup\"\n}>\n}"
+					"outputTypeDefinition": "type WaitingSummaryOutput = {\n\tcount: number\n\twaiting_url: string\n\titems: Array<{\n\tid: string\n\tkind: \"verify-email\" | \"mcp-server\" | \"integration-auth\" | \"enablement-paused\" | \"secret-expired\" | \"publish-held\" | \"package-merge-requests\" | \"app-runs-as\" | \"app-call-denied\" | \"email-change\" | \"entitlement\" | \"error-rate\" | \"onboarding\" | \"first-use\" | \"context-elevation\" | \"context-misconfigured\" | \"context-open-shell\" | \"session-analytics-choice\"\n\ttitle: string\n\twhy: string\n\twho: \"you\"\n\tdo_label: string\n\thref: string\n\tseverity: \"block\" | \"degraded\" | \"setup\"\n}>\n}"
 				},
 				{
 					"name": "billingCheckoutLink",
@@ -39987,9 +39986,17 @@ export const capabilityManifest = {
 										"type": "object",
 										"properties": {
 											"timeoutMs": {
-												"type": "integer",
-												"minimum": 1000,
-												"maximum": 900000
+												"description": "Explicit per-run time limit in ms (1000 to 900000), overriding every surface budget including 5-minute workflows and jobs. Pass null to clear the override and follow each surface budget on Kody cloud (90s interactive, 5 min background).",
+												"anyOf": [
+													{
+														"type": "integer",
+														"minimum": 1000,
+														"maximum": 900000
+													},
+													{
+														"type": "null"
+													}
+												]
 											},
 											"memoryMb": {
 												"type": "integer",
@@ -40039,7 +40046,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type ExecutionContextUpdateInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tname?: string\n\t/** Server-side grant. The daemon intersects it with the machine local policy (`kody context policy` on that machine), so it can only narrow what the machine allows. fs entries are absolute host folders with mode ro or rw; a folder is mounted at its real path only where both layers allow it, with the narrower mode, and the context offers `requires: [\"fs\"]` only while at least one folder is mounted. */\n\tgrant?: {\n\tfs?: Array<{\n\tpath: string\n\tmode: \"ro\" | \"rw\"\n}>\n\tegress?: {\n\tmode: \"public\" | \"public-and-lan\" | \"allowlist\" | \"none\"\n\thosts?: Array<string>\n\tports?: Array<number>\n}\n\truntime?: {\n\tmode: \"all\"\n} | {\n\tmode: \"allowlist\"\n\tpaths: Array<string>\n}\n\tlimits?: {\n\ttimeoutMs?: number\n\tmemoryMb?: number\n\tmaxConcurrent?: number\n}\n\t/** Host commands (kody.command.*). Only `{ \"enabled\": false }` is accepted here: it turns commands off at once. Turning them on is a local action on the machine (`kody context commands on` or the desktop app), never an API call. */\n\tcommands?: {\n\tenabled: boolean\n}\n\t[key: string]: unknown\n}\n\t/** The team this machine is for (null clears). Grants nothing: Kody flags the machine when its login is not an agent profile assigned to that team. Needs Manage. */\n\tteam_slug?: string | null\n}"
+					"inputTypeDefinition": "type ExecutionContextUpdateInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tname?: string\n\t/** Server-side grant. The daemon intersects it with the machine local policy (`kody context policy` on that machine), so it can only narrow what the machine allows. fs entries are absolute host folders with mode ro or rw; a folder is mounted at its real path only where both layers allow it, with the narrower mode, and the context offers `requires: [\"fs\"]` only while at least one folder is mounted. */\n\tgrant?: {\n\tfs?: Array<{\n\tpath: string\n\tmode: \"ro\" | \"rw\"\n}>\n\tegress?: {\n\tmode: \"public\" | \"public-and-lan\" | \"allowlist\" | \"none\"\n\thosts?: Array<string>\n\tports?: Array<number>\n}\n\truntime?: {\n\tmode: \"all\"\n} | {\n\tmode: \"allowlist\"\n\tpaths: Array<string>\n}\n\tlimits?: {\n\t/** Explicit per-run time limit in ms (1000 to 900000), overriding every surface budget including 5-minute workflows and jobs. Pass null to clear the override and follow each surface budget on Kody cloud (90s interactive, 5 min background). */\n\ttimeoutMs?: number | null\n\tmemoryMb?: number\n\tmaxConcurrent?: number\n}\n\t/** Host commands (kody.command.*). Only `{ \"enabled\": false }` is accepted here: it turns commands off at once. Turning them on is a local action on the machine (`kody context commands on` or the desktop app), never an API call. */\n\tcommands?: {\n\tenabled: boolean\n}\n\t[key: string]: unknown\n}\n\t/** The team this machine is for (null clears). Grants nothing: Kody flags the machine when its login is not an agent profile assigned to that team. Needs Manage. */\n\tteam_slug?: string | null\n}"
 				},
 				{
 					"name": "executionContextNoticeDismiss",
@@ -78536,7 +78543,7 @@ export const capabilityManifest = {
 										]
 									},
 									"value": {
-										"description": "Person id, email address, or bare domain. Omit for any_authenticated.",
+										"description": "Person id (user_id from orgMemberList), email address, or bare domain. Omit for any_authenticated.",
 										"type": [
 											"string",
 											"null"
@@ -78998,7 +79005,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type CredentialMappingProposeInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\t/** Org default mappings, keyed by need key. */\n\tdefaults?: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n\t/** Your own default mappings, keyed by need key. */\n\tmine?: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n\ttriggers?: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\tname: string\n\t/** Mappings for your instance of this trigger, keyed by need key. */\n\tcredentials: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n}>\n\t/** Triggers to turn on for the approver even though they map nothing, such as a webhook with no credential needs. */\n\tenable?: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\tname: string\n}>\n\t/** Shown to the approver as an untrusted note. */\n\treason?: string\n\t/** Sender an inbound-email subscription runs for. Required when enabling email.message.received or email.message.quarantined. */\n\tsender?: {\n\tkind: \"member\" | \"address\" | \"domain\" | \"any_authenticated\"\n\t/** Person id, email address, or bare domain. Omit for any_authenticated. */\n\tvalue?: string | null\n}\n}",
+					"inputTypeDefinition": "type CredentialMappingProposeInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\t/** Org default mappings, keyed by need key. */\n\tdefaults?: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n\t/** Your own default mappings, keyed by need key. */\n\tmine?: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n\ttriggers?: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\tname: string\n\t/** Mappings for your instance of this trigger, keyed by need key. */\n\tcredentials: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n}>\n\t/** Triggers to turn on for the approver even though they map nothing, such as a webhook with no credential needs. */\n\tenable?: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\tname: string\n}>\n\t/** Shown to the approver as an untrusted note. */\n\treason?: string\n\t/** Sender an inbound-email subscription runs for. Required when enabling email.message.received or email.message.quarantined. */\n\tsender?: {\n\tkind: \"member\" | \"address\" | \"domain\" | \"any_authenticated\"\n\t/** Person id (user_id from orgMemberList), email address, or bare domain. Omit for any_authenticated. */\n\tvalue?: string | null\n}\n}",
 					"outputTypeDefinition": "type CredentialMappingProposeOutput = {\n\tapprovalUrl: string\n\tview: {\n\tok: true\n\tpackage: {\n\tid: string\n\tkodyId: string\n}\n\treason: string | null\n\tcanApprove: boolean\n\tfingerprint: string\n\tchanges: Array<{\n\ttarget: {\n\ttype: \"default\"\n\tlayer: \"org\" | \"mine\"\n} | {\n\ttype: \"trigger\"\n\ttrigger: {\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n}\n}\n\tneedKey: string\n\tneed: {\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | null\n\tprovider: string\n\tdescription: string\n\tmultiple: boolean\n} | null\n\t/** The stored override today; null means it inherits. */\n\tbefore: Array<{\n\tid: string\n\tname: string\n\tscope: \"org\" | \"personal\"\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n}> | null\n\t/** Stored credential ids left out of before because you can no longer use them (deleted or Use revoked). */\n\tbeforeUnusableIds: Array<string>\n\tafter: Array<{\n\tid: string\n\tname: string\n\tscope: \"org\" | \"personal\"\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n}>\n\t/** Approving turns this trigger on for the approver. */\n\twillEnable: boolean\n\terror: {\n\tcode: \"need_unknown\" | \"trigger_unknown\" | \"credential_not_found\" | \"credential_ambiguous\" | \"kind_mismatch\" | \"provider_mismatch\" | \"too_many\" | \"not_allowed\" | \"webhook_not_minted\" | \"webhook_ambiguous\" | \"webhook_other_enabler\" | \"email_approval_required\"\n\tmessage: string\n\tcreateUrl?: string\n} | null\n}>\n\t/** Sender stored when this proposal turns on an inbound-email subscription. Null when the link names no sender. */\n\tsender: {\n\tkind: \"member\" | \"address\" | \"domain\" | \"any_authenticated\"\n\tvalue: string | null\n} | null\n\tenable: Array<{\n\ttrigger: {\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n}\n\t/** False when it is already on for the approver. */\n\twillEnable: boolean\n\terror: {\n\tcode: \"need_unknown\" | \"trigger_unknown\" | \"credential_not_found\" | \"credential_ambiguous\" | \"kind_mismatch\" | \"provider_mismatch\" | \"too_many\" | \"not_allowed\" | \"webhook_not_minted\" | \"webhook_ambiguous\" | \"webhook_other_enabler\" | \"email_approval_required\"\n\tmessage: string\n} | null\n}>\n\terrors: Array<string>\n}\n\tmessage: string\n}"
 				},
 				{

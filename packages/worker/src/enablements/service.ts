@@ -8,6 +8,7 @@ import type { OrgAuditCause } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { TriggerEnablementError } from './trigger-enablement-error.ts'
 import {
 	authorize,
 	checkPermission,
@@ -83,26 +84,6 @@ import type {
 	EnablementSenderKind,
 	EnablementTriggerKind,
 } from './types.ts'
-
-export type TriggerEnablementErrorCode =
-	| 'trigger_unknown'
-	| 'webhook_not_minted'
-	| 'webhook_ambiguous'
-	| 'webhook_other_enabler'
-	| 'webhook_approval_required'
-	| 'email_approval_required'
-	| 'email_sender_conflict'
-
-/** A trigger the caller cannot turn on, with a code mapping surfaces can show. */
-export class TriggerEnablementError extends McpCallerError {
-	readonly code: TriggerEnablementErrorCode
-
-	constructor(code: TriggerEnablementErrorCode, message: string) {
-		super(message)
-		this.name = 'TriggerEnablementError'
-		this.code = code
-	}
-}
 
 function requireActor(request: RequestContext) {
 	if (!request.actor) {
@@ -804,7 +785,8 @@ function toEnablementJobOutcome(input: {
 
 /**
  * {@link enableTriggerForCaller} plus what happened to a cron enablement's job,
- * so a caller without `job:write` learns the job stayed off and why.
+ * so a caller without `job:write` learns the job stayed off and why. For
+ * inbound email, try to restore an approved off row before returning an on row.
  */
 export async function enableTriggerWithJobForCaller(input: {
 	env: Env
@@ -821,7 +803,7 @@ export async function enableTriggerWithJobForCaller(input: {
 	enablement: EnablementRecord
 	job: EnablementJobOutcome | null
 }> {
-	requireActor(input.request)
+	const actor = requireActor(input.request)
 	const savedPackage = await resolveOrgPackage({
 		db: input.env.APP_DB,
 		request: input.request,
@@ -851,6 +833,23 @@ export async function enableTriggerWithJobForCaller(input: {
 		if ('enablement' in reenabled) {
 			return { enablement: reenabled.enablement, job: null }
 		}
+		const approvedOn =
+			reenabled.refusal === null
+				? (
+						await listEnablementsForInstance({
+							db: input.env.APP_DB,
+							orgId: savedPackage.userId,
+							triggerKind: 'subscription',
+							instanceId: savedPackage.id,
+							triggerName: topic,
+						})
+					).find(
+						(row) =>
+							row.state === 'on' &&
+							String(row.enablerUserId) === String(actor.userId),
+					)
+				: undefined
+		if (approvedOn) return { enablement: approvedOn, job: null }
 		throw new TriggerEnablementError(
 			'email_approval_required',
 			`${emailApprovalRequiredMessage({

@@ -229,7 +229,7 @@ export async function finalizePublishedEntitySource(
 	try {
 		await work.refreshProjection({
 			source: input.source,
-			baseUrl: input.baseUrl ?? input.source.source_root,
+			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
 			rebuildArtifacts: input.rebuildPackageArtifacts ?? true,
 			firstPublish: !previousPublishedCommit,
 			creatorUserId: input.actorUserId ?? null,
@@ -265,7 +265,7 @@ export async function finalizePublishedEntitySource(
 		}
 		throw projectionError
 	}
-	const listingBaseUrl = input.baseUrl ?? input.source.source_root
+	const listingBaseUrl = input.baseUrl ?? getAppBaseUrl({ env: input.env })
 	// Best-effort: an active community listing must follow the runtime pin.
 	// Failures must not unwind an otherwise successful publish — the scheduled
 	// listing-behind backfill retries stuck rows.
@@ -356,7 +356,7 @@ async function preparePublishedAppPublisher(
 					source: input.source,
 					publishedCommit: input.publishedCommit,
 					publisherId,
-					baseUrl: input.baseUrl ?? input.source.source_root,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
 				})
 			: null
 		if (profile?.status === 'missing') {

@@ -171,8 +171,10 @@ Running the off-cloud build command again creates a new build.
 to that API, but not to local dev. This does not change hosted publish limits.
 
 For hosted publish, the persisted credential stamp uses the same chunk planner
-and throwaway runners as the credential check for large source trees. The stamp
-still covers the same source and is bound to the published commit. A single
+and throwaway runners as the credential check for large source trees. The
+[scan input](../../packages/worker/src/credentials/credential-stamp.ts) excludes
+files served only as static assets and keeps files reached by the server or
+browser runtime graph. The stamp is bound to the published commit. A single
 large module is scanned in one runner and can still hit an isolate limit.
 
 Building off the worker avoids Kody's bundling limits, not the finalization or

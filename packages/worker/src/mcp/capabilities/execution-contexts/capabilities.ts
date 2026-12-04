@@ -181,7 +181,11 @@ export const grantPatchSchema = z
 					.int()
 					.min(1000)
 					.max(15 * 60_000)
-					.optional(),
+					.nullable()
+					.optional()
+					.describe(
+						'Explicit per-run time limit in ms (1000 to 900000), overriding every surface budget including 5-minute workflows and jobs. Pass null to clear the override and follow each surface budget on Kody cloud (90s interactive, 5 min background).',
+					),
 				memoryMb: z.number().int().min(64).max(8192).optional(),
 				maxConcurrent: z.number().int().min(1).max(16).optional(),
 			})

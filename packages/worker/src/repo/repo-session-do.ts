@@ -168,6 +168,7 @@ import {
 	publishFromExternalRef as publishExternalRefSource,
 } from './external-publish.ts'
 import { PublishSupersededError } from './publish-superseded-error.ts'
+import { getStagedJson, putStagedJson } from './chunked-kv-staging.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import {
 	bindPublishHeavyWork,
@@ -2271,7 +2272,7 @@ class RepoSessionBase extends DurableObject<Env> {
 							mode: 'session',
 							manifestPath: source.manifest_path,
 							sourceRoot: source.source_root || '/',
-							baseUrl: source.source_root,
+							baseUrl: getAppBaseUrl({ env: this.env }),
 							sourceId: source.id,
 							...(input.expectedPackageScope !== undefined
 								? { expectedPackageScope: input.expectedPackageScope }
@@ -3131,7 +3132,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				mode: 'session',
 				manifestPath: source.manifest_path,
 				sourceRoot: source.source_root || '/',
-				baseUrl: source.source_root,
+				baseUrl: getAppBaseUrl({ env: this.env }),
 				sourceId: source.id,
 				// Honor an explicit scope even on a still-plain repo: promote
 				// runs package checks before flipping entity_kind.
@@ -3258,9 +3259,12 @@ class RepoSessionBase extends DurableObject<Env> {
 					'Isolated check phase staging key does not belong to the requesting user.',
 			}
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		const sourceFiles = staged?.sourceFiles
 		if (!sourceFiles) {
 			return {
@@ -3495,16 +3499,12 @@ class RepoSessionBase extends DurableObject<Env> {
 				input.publishedCommit,
 			)
 		const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
-		await stagingKv.put(
-			stagingKey,
-			JSON.stringify({
-				sourceFiles,
-				publishedCommit: input.publishedCommit,
-			}),
-			{
-				expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
-			},
-		)
+		await putStagedJson({
+			kv: stagingKv,
+			key: stagingKey,
+			value: { sourceFiles, publishedCommit: input.publishedCommit },
+			expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+		})
 		return { stagingKey }
 	}
 
@@ -3606,10 +3606,13 @@ class RepoSessionBase extends DurableObject<Env> {
 				results,
 			}
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
 			publishedCommit?: string
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		const sourceFiles = staged?.sourceFiles
 		if (!sourceFiles) {
 			const message =
@@ -3762,14 +3765,12 @@ class RepoSessionBase extends DurableObject<Env> {
 		})
 		if (!verified.ok) return verified
 		const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
-		await this.env.BUNDLE_ARTIFACTS_KV.put(
-			stagingKey,
-			JSON.stringify({
-				sourceFiles,
-				publishedCommit: input.publishedCommit,
-			}),
-			{ expirationTtl: isolatedArtifactRebuildStagingTtlSeconds },
-		)
+		await putStagedJson({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: stagingKey,
+			value: { sourceFiles, publishedCommit: input.publishedCommit },
+			expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+		})
 		return { ok: true, stagingKey, targets: verified.targets }
 	}
 
@@ -3816,10 +3817,13 @@ class RepoSessionBase extends DurableObject<Env> {
 				results,
 			}
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
 			publishedCommit?: string
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		if (
 			!staged?.sourceFiles ||
 			staged.publishedCommit !== input.publishedCommit
@@ -3987,7 +3991,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			buildAppBundle: async ({ entryPoint }) =>
 				await buildKodyAppBundle({
 					env: this.env,
-					baseUrl: input.baseUrl ?? input.source.source_root,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint,
@@ -4004,7 +4008,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			buildModuleBundle: async ({ entryPoint }) =>
 				await buildKodyModuleBundle({
 					env: this.env,
-					baseUrl: input.baseUrl ?? input.source.source_root,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint,
@@ -4014,7 +4018,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			buildImportableModuleBundle: async ({ entryPoint }) =>
 				await buildKodyImportableModuleBundle({
 					env: this.env,
-					baseUrl: input.baseUrl ?? input.source.source_root,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint,
@@ -4133,9 +4137,12 @@ class RepoSessionBase extends DurableObject<Env> {
 				'Isolated artifact build check staging key does not belong to the requesting user.',
 			)
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		if (!staged?.sourceFiles) {
 			return failAll(
 				'Isolated artifact build check staging data expired or is missing; run the check again.',
@@ -4195,9 +4202,12 @@ class RepoSessionBase extends DurableObject<Env> {
 					'Isolated artifact reuse scan staging key does not belong to the requesting user.',
 			}
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		if (!staged?.sourceFiles) {
 			return {
 				ok: false,
@@ -4237,7 +4247,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 		const builders = await this.publishedPackageArtifactBuilders({
 			userId: input.userId,
-			baseUrl: input.baseUrl ?? input.source.source_root,
+			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 			sourceFiles: input.sourceFiles,
 			rootPackageId: input.savedPackage.id,
 			prepareCache: input.prepareCache ?? new Map(),
@@ -4917,7 +4927,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				source,
 				publishedCommit,
 				work,
-				baseUrl: source.source_root,
+				baseUrl: getAppBaseUrl({ env: this.env }),
 				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
 				actorUserId: input.requestedByUserId ?? undefined,
 				actorProfileId: input.publisherRequest?.credential.profileId ?? null,
@@ -5127,7 +5137,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				mode: 'authoring',
 				manifestPath: source.manifest_path,
 				sourceRoot: source.source_root || '/',
-				baseUrl: input.baseUrl ?? source.source_root,
+				baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 				sourceId: source.id,
 				...(input.expectedPackageScope !== undefined
 					? { expectedPackageScope: input.expectedPackageScope }
@@ -5283,7 +5293,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				allowForce: input.allowForce,
 				destructiveOverwriteConfirmed: input.destructiveOverwriteConfirmed,
 				work,
-				baseUrl: input.baseUrl ?? source.source_root,
+				baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
 				expectedPackageScope: input.expectedPackageScope,
 				protectedMainMerge: input.protectedMainMerge,

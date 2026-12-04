@@ -191,29 +191,32 @@ those entries reach through a bundler-resolved import (`import` /
 `export … from`, `import()`, `require()`).
 
 Helpers are matched by name, comments are ignored, and an unparseable module
-falls back to a text match. The publish stamp gate is stricter: an unparseable
-server-runtime module that mentions `credential`, `credentials`, or `kody` fails
-with `non_literal`. An unsuffixed legacy secret placeholder still reads a
-package-scoped secret before the user one, and no static scan can see that, so
-`|scope=` findings undercount package-scoped buckets. Count those with the
-read-only `adminPackageScopedSecretReport` (live package-scope secrets by org
-and package) next to the 0010 fleet report. Publish seals literal credential
-uses into a credential stamp (issue #3836) and **fails the build** on
-non-literal or unstampable patterns. This module yields a publish gate failure
-for `index.ts` (computed integration/secret names and `|scope=`). Literal
-`kody.mcp.linear` is reported by this codemod as `kody.mcp` and is stampable
-once a `kind: "mcp"` slot is declared; dynamic `kody.mcp[variable]` in a scanned
-module fails the stamp gate. A module is omitted from those AST walks
-(`omitOversizedClientCredentialStampModules`) only by its path: it sits under
-the declared `kody.app.assets` directory, under the directory of the
-`kody.app.client` entry (when no server module lives there), or under a build
-output directory (`dist`, `build`, `out`, `.output`), no server runtime root
-reaches it, and it is over 256 KiB. That keeps prebuilt client bundles from
-blowing the Durable Object CPU budget. Every other module is walked whatever its
-size, and one that cannot be walked fails the check with its path. Larger trees
-are walked in throwaway isolates, and the cloud keeps each module's result
-(keyed by its content and `credentialScanCacheVersion`) so the next check walks
-only what changed. Server modules are walked whatever their size:
+falls back to a text match. The publish stamp gate reports `non_literal` for an
+unparseable server-runtime `.js`, `.mjs`, or `.cjs` module even if it has no
+credential mentions. For other extensions it reports this error when the module
+mentions `credential`, `credentials`, or `kody`. Rename JavaScript files that
+use TypeScript syntax to `.ts` or `.tsx`, or remove the TypeScript syntax. The
+[scan parser](../../packages/worker/src/module-source.ts) uses the compact
+JavaScript parser for these three JavaScript extensions and Babel for typed
+modules. An unsuffixed legacy secret placeholder still reads a package-scoped
+secret before the user one, and no static scan can see that, so `|scope=`
+findings undercount package-scoped buckets. Count those with the read-only
+`adminPackageScopedSecretReport` (live package-scope secrets by org and package)
+next to the 0010 fleet report. Publish seals literal credential uses into a
+credential stamp (issue #3836) and **fails the build** on non-literal or
+unstampable patterns. This module yields a publish gate failure for `index.ts`
+(computed integration/secret names and `|scope=`). Literal `kody.mcp.linear` is
+reported by this codemod as `kody.mcp` and is stampable once a `kind: "mcp"`
+slot is declared; dynamic `kody.mcp[variable]` in a scanned module fails the
+stamp gate. The
+[stamp scanner](../../packages/worker/src/credentials/credential-stamp.ts) skips
+unreferenced static assets. It also omits modules over 256 KiB under the assets
+directory, the app client directory (if it contains no server modules), or a
+build output directory (`dist`, `build`, `out`, `.output`) when no server
+runtime root reaches them. Larger trees are walked in throwaway isolates, and
+the cloud keeps each module's result (keyed by its content and
+`credentialScanCacheVersion`) so the next check walks only what changed. Server
+modules are walked whatever their size:
 
 Legacy source of this shape. These docs no longer show placeholder strings, so
 the sketch uses made-up helpers (`legacySecretRef`, `legacyPackageSecretRef`)

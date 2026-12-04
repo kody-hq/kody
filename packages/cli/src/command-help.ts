@@ -623,8 +623,9 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 					'kody app check [<package-dir>] [--out <dir>] [--target prod|mock] [--org <slug>] [--json]',
 				],
 				notes: [
-					'Writes app-check.md and app-check.json to <package>/.kody/app-check/ (or --out). Pass or fail is in the report; the exit code is 0 unless the preview or browser cannot start.',
-					'The first run installs Playwright, axe-core, Lighthouse, and Chromium into the Kody cache and reuses them after that.',
+					'Renders the kody dev preview already running for the package (started without --port, same --target and --org), or starts its own with separate local state when none is running.',
+					'Writes app-check.md and app-check.json to <package>/.kody/app-check/ (or --out). Pass or fail is in the report; the exit code is 0 unless the preview or browser cannot start, or the package does not build (it prints the build error instead of auditing the build-error page).',
+					'The first run installs Playwright, axe-core, and Lighthouse into the Kody cache and Chromium into the Playwright browsers folder (PLAYWRIGHT_BROWSERS_PATH when set), and reuses them after that.',
 				],
 				flags: [
 					[

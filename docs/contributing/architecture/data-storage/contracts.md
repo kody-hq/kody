@@ -441,6 +441,12 @@ for packages; plain `repo` sources are live-at-HEAD, have no manifest
 requirement, and are skipped by the external-push reconcile lane. Package-owned
 jobs live in the package repo.
 
+Combined app admission reads use the same row mappers as the standalone registry
+and source reads:
+[`mapSavedPackageRow`](../../../../packages/worker/src/package-registry/repo.ts)
+and
+[`mapEntitySourceRow`](../../../../packages/worker/src/repo/entity-sources.ts).
+
 Saved package imports in user code use `kody:@scope/name/export` specifiers:
 
 1. `packages/worker/src/package-runtime/package-import-resolution.ts` parses the
@@ -449,7 +455,10 @@ Saved package imports in user code use `kody:@scope/name/export` specifiers:
 2. Resolution is scoped to the caller's org. Ad hoc execute and saved packages
    must `communityFork` a package from another org (for example `@kody/github`
    from the `@kody` org) into the caller's org before importing or invoking it.
-   No scope grants cross-org imports.
+   For a missing name in the caller's scope, the
+   [resolver's tested guidance](../../../../packages/worker/src/package-runtime/package-import-resolution.node.test.ts)
+   advises checking the name or saving it there; for another scope, it advises
+   forking the package and importing the copy.
 3. `packages/worker/src/package-registry/manifest.ts` normalizes export keys and
    resolves them through `package.json#exports`.
 4. Static imports are pinned into bundle dependencies at publish time. Literal

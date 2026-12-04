@@ -14,3 +14,9 @@ test('executionContextUpdate still accepts a grant patch without credentials', (
 		grantPatchSchema.safeParse({ egress: { mode: 'public' } }).success,
 	).toBe(true)
 })
+
+test('executionContextUpdate accepts null grant.limits.timeoutMs to clear an override', () => {
+	expect(
+		grantPatchSchema.safeParse({ limits: { timeoutMs: null } }).success,
+	).toBe(true)
+})

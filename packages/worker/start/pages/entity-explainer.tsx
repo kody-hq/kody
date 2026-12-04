@@ -36,7 +36,7 @@ const entityExplainerDefinitions = [
 		id: 'overview',
 		question: 'What is this overview?',
 		paragraphs: [
-			'Overview brings together this workspace’s recent runs, repositories, and upcoming jobs.',
+			'Overview brings together this workspace’s recent runs, repositories, apps, and upcoming jobs.',
 		],
 		learnMore: [{ href: docHref('organizations'), label: 'Organizations' }],
 	},

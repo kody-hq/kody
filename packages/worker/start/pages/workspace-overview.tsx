@@ -12,6 +12,9 @@ import type {
 import type { PublicProfilePackageItem } from '#universal/community-public-types.ts'
 import { AccountManagementShell } from './account-management-components.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { Button } from '../components/button.tsx'
+import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
+import { routes } from '#universal/routes.ts'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -34,6 +37,8 @@ type OverviewData = {
 	runHistory: OverviewRunHistory | null
 	slug: string
 	repositories: Array<PublicProfilePackageItem>
+	/** Apps the viewer can open, newest `updatedAt` first. */
+	apps: Array<PublicProfilePackageItem & { appHref: string }>
 	upcomingJobs: Array<OverviewUpcomingJob>
 	canReadBilling: boolean
 }
@@ -64,6 +69,61 @@ export function WorkspaceOverview({
 					</h1>
 					{explainer ? <EntityExplainer copy={explainer} /> : null}
 				</div>
+				<section css={appsSectionCss} aria-labelledby="overview-apps">
+					<div css={appsHeaderCss}>
+						<h2 id="overview-apps" css={headingCss}>
+							Apps
+						</h2>
+						<SiteLink href={`${base}/apps`} css={moreCss}>
+							Show all
+						</SiteLink>
+					</div>
+					{data.apps.length ? (
+						<ul
+							css={appRailCss}
+							aria-label="Recent apps"
+							data-testid="overview-recent-apps"
+						>
+							{data.apps.map((app) => (
+								<li key={app.kodyId} css={appTileCss}>
+									<a href={app.appHref} css={appLinkCss}>
+										<IdentityIconMark
+											name={app.name}
+											iconUrl={app.iconUrl}
+											size="detail"
+										/>
+										<span css={appNameCss} title={app.name}>
+											{app.name}
+										</span>
+									</a>
+									{app.canOpenDetail !== false ? (
+										<Button
+											href={routes.communityPackage.href({
+												username: data.slug,
+												kodyId: app.kodyId,
+											})}
+											variant="ghost"
+											size="xs"
+											iconOnly
+											aria-label={`View ${app.name} package`}
+											title="View package"
+											css={appPackageLinkCss}
+										>
+											{renderIcon('settings')}
+										</Button>
+									) : null}
+								</li>
+							))}
+						</ul>
+					) : (
+						<div css={appsEmptyCss}>
+							<p>No apps yet.</p>
+							<SiteLink href={`${base}/apps`}>
+								Ask your agent to build one
+							</SiteLink>
+						</div>
+					)}
+				</section>
 				{runHistory ? (
 					<Stack as="section" gap="md" aria-labelledby="execution-summary">
 						<h2 id="execution-summary" css={headingCss}>
@@ -357,6 +417,63 @@ const rowCss: CSSObject = {
 	textDecoration: 'none',
 	'&:hover': { background: colors.primarySoftest },
 }
+const appsSectionCss: CSSObject = {
+	display: 'grid',
+	gap: spacing.sm,
+	minWidth: 0,
+	paddingBottom: spacing.lg,
+	borderBottom: `1px solid ${colors.border}`,
+}
+const appsHeaderCss: CSSObject = {
+	display: 'flex',
+	alignItems: 'baseline',
+	gap: spacing.md,
+}
+const appRailCss: CSSObject = {
+	display: 'flex',
+	gap: spacing.sm,
+	margin: 0,
+	padding: `${spacing.xs} ${spacing.xs} ${spacing.sm}`,
+	listStyle: 'none',
+	overflowX: 'auto',
+	overscrollBehaviorX: 'contain',
+	scrollbarWidth: 'thin',
+}
+const appTileCss: CSSObject = {
+	position: 'relative',
+	flex: '0 0 142px',
+	borderRadius: '10px',
+	'&:hover, &:focus-within': { background: colors.surface },
+	'@media (max-width: 700px)': { flexBasis: '120px' },
+}
+const appLinkCss: CSSObject = {
+	display: 'flex',
+	flexDirection: 'column',
+	alignItems: 'center',
+	gap: spacing.sm,
+	minHeight: '106px',
+	padding: `${spacing.sm} ${spacing.xs}`,
+	borderRadius: '10px',
+	color: colors.text,
+	textAlign: 'center',
+	textDecoration: 'none',
+}
+const appNameCss: CSSObject = {
+	display: '-webkit-box',
+	WebkitBoxOrient: 'vertical',
+	WebkitLineClamp: 2,
+	overflow: 'hidden',
+	fontSize: '0.875rem',
+	overflowWrap: 'anywhere',
+}
+const appPackageLinkCss: CSSObject = {
+	position: 'absolute',
+	top: '3px',
+	right: '3px',
+	opacity: 0,
+	'li:hover > &, li:focus-within > &': { opacity: 1 },
+	'@media (hover: none)': { opacity: 1 },
+}
 const copyCss: CSSObject = {
 	display: 'grid',
 	gap: spacing.xs,
@@ -385,4 +502,8 @@ const emptyCss: CSSObject = {
 	fontSize: '0.875rem',
 	color: colors.textMuted,
 	'& p': { margin: `0 0 ${spacing.sm}` },
+}
+const appsEmptyCss: CSSObject = {
+	...emptyCss,
+	padding: `${spacing.sm} 0`,
 }

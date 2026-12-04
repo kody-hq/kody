@@ -361,14 +361,21 @@ A run on an execution context gets the same time budget as the same surface on
 Kody cloud, on your own machine or one shared from another org: 90 s for
 `execute`, package export calls, and synchronous webhooks; 5 minutes for jobs,
 async webhooks, subscriptions, and package workflow steps. A grant `timeoutMs`
-you set (up to 15 minutes) replaces that budget; the 90 s grant default does
-not. Set it with
-`executionContextUpdate({ id, grant: { limits: { timeoutMs } } })`.
+you set (up to 15 minutes) replaces that budget for those runs on that machine;
+the 90 s grant default does not. Context publish builds use the
+[publish-build timeout](../../packages/worker/src/execution-contexts/routing.ts)
+instead. `executionContextGet` reports whether an override is active in
+`grantSummary.timeoutMsExplicit`. Set an override with
+`executionContextUpdate({ id, grant: { limits: { timeoutMs } } })`. Omit
+`timeoutMs` to leave the override unchanged, or pass `null` to clear it and
+follow the surface budget.
 
 A run that hits its budget is cancelled with `deadline`, and the error names the
-budget. When the machine reported hop timing it also names how many `kody.*`
-calls ran and how long they took: each call from a machine is an HTTPS round
-trip to Kody cloud, so the fix is usually fewer or batched calls.
+budget (and calls out `grant.limits.timeoutMs` when an explicit grant override
+differs from the surface's Kody cloud budget). When the machine reported hop
+timing it also names how many `kody.*` calls ran and how long they took: each
+call from a machine is an HTTPS round trip to Kody cloud, so the fix is usually
+fewer or batched calls.
 
 - **`execute`** waits for the result as long as its transport allows (about 45 s
   over MCP, about 105 s for the CLI's `kody execute --context`), then returns

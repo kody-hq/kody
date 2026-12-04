@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { loadPackageManifest } from '../package-manifest.js'
 import { resolveExecuteInvokeCode } from '../invoke-passthrough.js'
 import { runRemoteExecuteWithToken } from '../remote-execute.js'
+import { withLocalRanOn } from '../local-ran-on.js'
 import type { CredentialCallMapInput } from '../credential-call-map.js'
 import { resolveLocalKodySession } from './local-kody-session.js'
 import { localKodyStateDir } from './local-kody.js'
@@ -88,14 +89,17 @@ export async function executeLocalPackageExport(input: {
 		const code = resolveExecuteInvokeCode(
 			`kody:${input.export.manifest.name}${suffix}`,
 		)
-		return await runRemoteExecuteWithToken({
-			code,
-			params: input.params,
-			conversationId: input.conversationId,
-			credentials: input.credentials,
-			apiUrl: session.api.origin,
-			token: session.api.apiToken,
-		})
+		return withLocalRanOn(
+			await runRemoteExecuteWithToken({
+				code,
+				params: input.params,
+				conversationId: input.conversationId,
+				credentials: input.credentials,
+				apiUrl: session.api.origin,
+				token: session.api.apiToken,
+			}),
+			session.ranOn,
+		)
 	} finally {
 		await session.close()
 	}

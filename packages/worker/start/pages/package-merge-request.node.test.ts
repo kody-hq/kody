@@ -39,12 +39,14 @@ const data: PackageMergeRequestDetailLoaderData = {
 	viewerCanReject: true,
 }
 
-async function renderDetail() {
+async function renderDetail(
+	overrides: Partial<PackageMergeRequestDetailLoaderData> = {},
+) {
 	return await renderStartPage(
 		jsx(PackageMergeRequestDetailRoute, {
 			username: 'owner',
 			kodyId: 'package',
-			data,
+			data: { ...data, ...overrides },
 		}),
 		'/@owner/package/merge-requests/mr-1',
 	)
@@ -67,4 +69,13 @@ test('merge request detail does not add a nested main landmark', async () => {
 	expect(html).not.toMatch(
 		/<main[^>]*data-testid="package-merge-request-detail"/u,
 	)
+})
+
+test('merge button reads as an action, not the page subject', async () => {
+	const html = await renderDetail({ viewerCanPublish: true })
+	const button = html.match(
+		/<button[^>]*data-testid="package-merge-request-merge"[^>]*>([\s\S]*?)<\/button>/u,
+	)
+
+	expect(button?.[1]).toBe('Merge')
 })

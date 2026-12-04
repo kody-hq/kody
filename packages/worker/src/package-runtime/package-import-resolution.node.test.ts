@@ -7,7 +7,9 @@ import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
+import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import {
+	missingSavedPackageAdvice,
 	resolveSavedPackageImport,
 	SavedPackageNotFoundError,
 } from './package-import-resolution.ts'
@@ -78,8 +80,27 @@ test("resolveSavedPackageImport resolves only the caller's own org packages", as
 	]) {
 		await expect(resolve(db, 'caller-user', specifier)).resolves.toBeNull()
 	}
-	expect(new SavedPackageNotFoundError('@kody/github').message).toContain(
-		'communityFork it into this org',
+})
+
+test('a missing import gets advice for its cause: own scope vs another org', async () => {
+	const { db } = createHarness()
+	const orgId = ownerIdFromStored('caller-user')
+	await provisionPersonalOrg(db, { stableUserId: orgId, username: 'caller' })
+
+	const ownScope = await missingSavedPackageAdvice({
+		db,
+		orgId,
+		packageName: '@caller/other',
+	})
+	expect(ownScope).toBe(
+		'No package by that name is saved in @caller: check the name, or save it there first.',
+	)
+	expect(ownScope).not.toContain('communityFork')
+	await expect(
+		missingSavedPackageAdvice({ db, orgId, packageName: '@kody/github' }),
+	).resolves.toContain('communityFork it into this org')
+	expect(new SavedPackageNotFoundError('@caller/other', ownScope).message).toBe(
+		`Saved package "@caller/other" was not found in this org. ${ownScope}`,
 	)
 })
 

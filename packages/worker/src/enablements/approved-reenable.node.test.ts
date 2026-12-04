@@ -32,8 +32,8 @@ import { getEnablementById, insertEnablement } from './repo.ts'
 import {
 	disableEnablementForCaller,
 	enableTriggerForCaller,
-	TriggerEnablementError,
 } from './service.ts'
+import { TriggerEnablementError } from './trigger-enablement-error.ts'
 
 vi.mock(
 	'#worker/test-support/apply-all-migrations.ts',
@@ -530,6 +530,67 @@ test('an unchanged email sender rule comes back on', async () => {
 			name: emailTopic,
 		}),
 	).toMatchObject({ id: rule.id, state: 'on', senderKind: 'member' })
+})
+
+test('a live sender rule does not stop another approved sender rule coming back on', async () => {
+	const t = await setup()
+	const { manifest } = await mocks.loadPackageManifestBySourceId()
+	mocks.loadPackageManifestBySourceId.mockResolvedValue({
+		manifest: {
+			...manifest,
+			kody: {
+				...manifest.kody,
+				subscriptions: {
+					...manifest.kody.subscriptions,
+					[emailTopic]: { handler: './src/h.ts' },
+				},
+			},
+		},
+	})
+	const rule = (sender: {
+		senderKind: 'member' | 'address'
+		senderValue: string
+	}) =>
+		insertEnablement({
+			db: t.db,
+			enablement: {
+				orgId: t.acmeId,
+				packageId: t.savedPackage.id,
+				triggerKind: 'subscription',
+				triggerName: emailTopic,
+				instanceId: t.savedPackage.id,
+				enablerUserId: String(t.people.ann.personId),
+				origin: 'enabled',
+				...sender,
+			},
+		})
+	const live = await rule({
+		senderKind: 'address',
+		senderValue: 'ops@acme.test',
+	})
+	const off = await rule({
+		senderKind: 'member',
+		senderValue: String(t.people.ann.personId),
+	})
+	await recordEnablementApproval({
+		env: t.env,
+		baseUrl,
+		request: t.annAs(),
+		savedPackage: t.savedPackage,
+		enablement: off,
+	})
+	await t.disable(off.id)
+	expect(
+		await enableTriggerForCaller({
+			env: t.env,
+			baseUrl,
+			request: t.annAs(),
+			packageIdOrKodyId: t.savedPackage.id,
+			kind: 'subscription',
+			name: emailTopic,
+		}),
+	).toMatchObject({ id: off.id, state: 'on', senderKind: 'member' })
+	expect((await t.state(live.id)).state).toBe('on')
 })
 
 test('multiple live URLs for one webhook name require endpointId and turn back on the chosen URL', async () => {

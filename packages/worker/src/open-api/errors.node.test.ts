@@ -1,6 +1,7 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { expect, test } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import { ExecuteRateLimitedError } from '#mcp/execute-admission.ts'
 import { AccountDeletionWritersActiveError } from '#worker/account/deletion-state.ts'
 import {
@@ -529,6 +530,24 @@ test('the execute runaway brake answers 429 with Retry-After, not a server error
 			code: 'rate_limited',
 			message: brake.message,
 			details: { code: 'execute_rate_limited', retryAfterSeconds: 13 },
+		},
+	})
+})
+
+test('toApiError keeps a trigger refusal reason in details', () => {
+	const error = toApiError(
+		new TriggerEnablementError(
+			'email_approval_required',
+			'Subscription "email.message.received" runs only for a sender you approve.',
+		),
+	)
+	expect(error.status).toBe(400)
+	expect(error.toBody()).toEqual({
+		error: {
+			code: 'invalid_request',
+			message:
+				'Subscription "email.message.received" runs only for a sender you approve.',
+			details: { code: 'email_approval_required' },
 		},
 	})
 })

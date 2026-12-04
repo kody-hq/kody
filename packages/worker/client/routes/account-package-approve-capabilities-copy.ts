@@ -353,9 +353,8 @@ export function capabilityListLede(input: {
 	hasUnboundNeeds: boolean
 	isHeld: boolean
 }) {
-	// Entries are the currently published capability set. On credential-needs-only
-	// review, do not attribute them to the paused publish or imply they are
-	// already reachable via public requests.
+	// A separate credential-needs pause leaves the list on the serving
+	// version. A held capability review describes the newer version.
 	const lede = !input.mentionInternet
 		? 'The previously published version can use these.'
 		: input.isHeld

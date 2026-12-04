@@ -1,3 +1,4 @@
+import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -860,6 +861,7 @@ function collectPackageBundleTargets(manifest: AuthoredPackageJson) {
 	return Array.from(targets.values()).sort(compareBundleTargets)
 }
 
+/** Collect callable and module entrypoints that the package typecheck covers. */
 export function collectPackageTypecheckTargets(manifest: AuthoredPackageJson) {
 	const targets = new Map<string, PackageTypecheckTarget>()
 	const emittedEventTopics = Object.keys(manifest.kody.emits ?? {})
@@ -1822,6 +1824,7 @@ function isolatedCredentialTreeScanner(input: {
 	}
 }
 
+/** Scan a large published source tree's credential stamp in a throwaway isolate. */
 export async function scanPublishedCredentialStampInIsolation(input: {
 	sourceFiles: Record<string, string>
 	env: Env
@@ -2391,7 +2394,7 @@ export async function runRepoChecks(input: {
 	) {
 		const graph = await loadReachableStaticKodyDependencyEdges({
 			env: input.env,
-			baseUrl: input.baseUrl ?? input.sourceRoot,
+			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
 			userId: input.userId,
 			rootPackageName: manifest.name,
 			rootDependencies: getDeclaredStaticKodyPackageDependencies(manifest),
@@ -2458,7 +2461,7 @@ export async function runRepoChecks(input: {
 		input.env && input.userId
 			? {
 					env: input.env,
-					baseUrl: input.baseUrl ?? input.sourceRoot,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
 					userId: input.userId,
 				}
 			: null
