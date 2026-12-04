@@ -270,6 +270,165 @@ test(
 	},
 )
 
+test(
+	'kody dev --target mock refuses to save a mapped dep that imports a file outside its folder',
+	{
+		skip:
+			!devRuntimeBuilt &&
+			!process.env.KODY_REQUIRE_DEV_RUNTIME &&
+			'build @kodycodes/dev-runtime first',
+		timeout: 240_000,
+	},
+	async () => {
+		const scratch = await realpath(
+			await mkdtemp(join(tmpdir(), 'kody-dev-outside-import-')),
+		)
+		const cache = await mkdtemp(
+			join(tmpdir(), 'kody-dev-outside-import-cache-'),
+		)
+		const previousCache = process.env.KODY_CACHE_DIR
+		process.env.KODY_CACHE_DIR = cache
+		const appRoot = join(scratch, 'app')
+		await writeTree(scratch, {
+			'shared/greet.ts':
+				"export function greet(name: string) {\n\treturn 'hi ' + name\n}\n",
+		})
+		await writeTree(
+			join(scratch, 'greeter'),
+			packageFiles({
+				name: '@danj/greeter',
+				source: `import { greet } from '../../shared/greet.ts'\n\nexport function hello() {\n\treturn greet('app')\n}\n`,
+			}),
+		)
+		await writeTree(appRoot, {
+			...packageFiles({
+				name: '@danj/app',
+				source: "export default async function main() {\n\treturn 'ok'\n}\n",
+				extra: {
+					app: { entry: 'src/app.ts' },
+					dependencies: { '@danj/greeter': '*' },
+				},
+				files: {
+					'src/app.ts': `import { hello } from 'kody:@danj/greeter'\n\nexport default {\n\tasync fetch() {\n\t\treturn new Response(hello())\n\t}\n}\n`,
+				},
+			}),
+			'.kody/deps.json': `${JSON.stringify({ '@danj/greeter': '../greeter' })}\n`,
+		})
+		const manifest = await loadPackageManifest(appRoot)
+		const port = await reserveDevPort({
+			host: '127.0.0.1',
+			port: defaultDevPort(manifest.kodyId),
+			explicit: false,
+		})
+		const kody = await startLocalKody({ manifest, packageAppPort: port })
+		try {
+			const upstream = createLocalKodyUpstream({ kody, manifest })
+			await assert.rejects(upstream.sync(), (error: Error) => {
+				assert.match(
+					error.message,
+					/^Saving mapped local dep @danj\/greeter \(.*greeter\) into local Kody failed: /,
+				)
+				assert.match(
+					error.message,
+					/import relative module\(s\) outside the package folder: "\.\.\/\.\.\/shared\/greet\.ts" in "src\/index\.ts"\. A package only bundles files inside its own folder \(the one with its package\.json\), so move or copy the file\(s\) into the package, import them from there, then publish again\./,
+				)
+				return true
+			})
+		} finally {
+			await kody.close()
+			if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
+			else process.env.KODY_CACHE_DIR = previousCache
+			await rm(scratch, { recursive: true, force: true, maxRetries: 10 })
+			await rm(cache, { recursive: true, force: true, maxRetries: 10 })
+		}
+	},
+)
+
+test(
+	'kody dev --target mock shows an uncaught handler error with its stack on the 500 page and in status',
+	{
+		skip:
+			!devRuntimeBuilt &&
+			!process.env.KODY_REQUIRE_DEV_RUNTIME &&
+			'build @kodycodes/dev-runtime first',
+		timeout: 240_000,
+	},
+	async () => {
+		const scratch = await realpath(
+			await mkdtemp(join(tmpdir(), 'kody-dev-handler-throw-')),
+		)
+		const cache = await mkdtemp(join(tmpdir(), 'kody-dev-handler-throw-cache-'))
+		const previousCache = process.env.KODY_CACHE_DIR
+		process.env.KODY_CACHE_DIR = cache
+		const appRoot = join(scratch, 'app')
+		await writeTree(
+			appRoot,
+			packageFiles({
+				name: '@danj/app',
+				source: "export default async function main() {\n\treturn 'ok'\n}\n",
+				extra: { app: { entry: 'src/app.ts' } },
+				files: {
+					'src/app.ts': `function explode(): never {\n\tthrow new Error('boom from /throw')\n}\n\nexport default {\n\tasync fetch(request: Request) {\n\t\tif (new URL(request.url).pathname === '/throw-string') throw 'plain kaboom'\n\t\texplode()\n\t}\n}\n`,
+				},
+			}),
+		)
+		const manifest = await loadPackageManifest(appRoot)
+		const port = await reserveDevPort({
+			host: '127.0.0.1',
+			port: defaultDevPort(manifest.kodyId),
+			explicit: false,
+		})
+		const auth = await resolveDevAuth({
+			target: 'mock',
+			token: 'mock',
+			apiUrl: 'https://api.kody.codes',
+			resetStorage: true,
+			packageId: 'local:app',
+		})
+		const kody = await startLocalKody({ manifest, packageAppPort: port })
+		try {
+			const server = await startPackageAppDev({
+				manifest,
+				localKody: createLocalKodyUpstream({ kody, manifest }),
+				token: auth.token,
+				apiUrl: auth.apiUrl,
+				target: 'mock',
+				port,
+				debounceMs: 20,
+			})
+			try {
+				const host = new URL(server.hostedUrl).host
+				const crashed = await get(new URL('/throw', server.localUrl).href, host)
+				assert.equal(crashed.status, 500, crashed.body)
+				assert.match(crashed.body, /Error: boom from \/throw/)
+				assert.match(crashed.body, /\n\s+at explode /)
+				const lastError = server.status().lastError
+				assert.equal(lastError?.kind, 'runtime')
+				assert.equal(lastError?.message, 'Error: boom from /throw')
+				assert.match(
+					lastError?.stack ?? '',
+					/^Error: boom from \/throw\n\s+at explode /,
+				)
+				const thrownString = await get(
+					new URL('/throw-string', server.localUrl).href,
+					host,
+				)
+				assert.equal(thrownString.status, 500)
+				assert.match(thrownString.body, /plain kaboom/)
+			} finally {
+				await server.close()
+			}
+		} finally {
+			await kody.close()
+			await auth.closeMock?.()
+			if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
+			else process.env.KODY_CACHE_DIR = previousCache
+			await rm(scratch, { recursive: true, force: true, maxRetries: 10 })
+			await rm(cache, { recursive: true, force: true, maxRetries: 10 })
+		}
+	},
+)
+
 test('kody dev --target mock stops before saving when a mapped dep is from another scope', async () => {
 	const scratch = await realpath(
 		await mkdtemp(join(tmpdir(), 'kody-dev-foreign-dep-')),

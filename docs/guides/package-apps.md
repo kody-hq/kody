@@ -617,7 +617,10 @@ packages that import it. Like hosted Kody, local Kody only saves packages in the
 app's own scope, so a mapped dep from another scope (an `@danj` app mapping
 `kody:@someone/shared`) stops the save before anything is saved, with a message
 naming the dep and its mapped path. Fork the dep into the app's scope (for
-example as `@danj/shared`), then import and map that copy. Local Kody starts
+example as `@danj/shared`), then import and map that copy. A package only
+bundles files inside its own folder, so a mapped dep that imports a file outside
+it (`import { greet } from '../../shared/greet.ts'`) also fails the save, naming
+the dep and the import. Move or copy that file into the dep. Local Kody starts
 with an empty org, so importing a package from the app's own scope that is not
 mapped (an `@danj` app importing `kody:@danj/shared` with no map entry) fails
 the save with a tip to map it in `.kody/deps.json` or
@@ -835,8 +838,11 @@ While it runs, `kody dev`:
 - rebuilds on save without dropping requests. A request that arrives during a
   rebuild waits for it, so you never get a `503` or the previous build.
 - serves build errors (`file:line:col` plus a code frame) and uncaught handler
-  errors (stack mapped to your `.ts` sources) as dev-only `500` pages until they
-  are fixed.
+  errors (message and stack) as dev-only `500` pages until they are fixed, and
+  prints them with their stack and reports them as `lastError` in
+  `/__kody/dev/status`. Without `--target mock` the stack is mapped to your
+  `.ts` sources; with it, frames point at the bundle local Kody built. Hosted
+  Kody never sends a stack.
 - streams the app's `console.*` output to the terminal, tagged by request.
 - reloads open HTML pages after each rebuild and shows build errors in an
   overlay. There is no HMR; `--no-live-reload` turns this off.

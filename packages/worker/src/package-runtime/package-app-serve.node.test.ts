@@ -2,6 +2,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { kodyDevErrorHeader } from '@kody-internal/shared/kody-dev-error.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PackageSourceModule from '#worker/package-registry/source.ts'
 import type * as CredentialSuppliersFlag from '#worker/credentials/credential-suppliers-flag.ts'
@@ -340,6 +341,7 @@ async function serveHelloWorld(input?: {
 	profileId?: string
 	mount?: 'username-path' | 'user-subdomain'
 	externalVisitor?: { db: D1Database }
+	env?: Partial<Env>
 	/** Serve as an internet-visible outsider instead of the owner. */
 	outsider?: {
 		identity?: {
@@ -368,6 +370,7 @@ async function serveHelloWorld(input?: {
 		env: {
 			APP_DB: input?.externalVisitor?.db ?? {},
 			BUNDLE_ARTIFACTS_KV: {},
+			...input?.env,
 		} as Env,
 		owner: {
 			userId: ownerIdFromStored('user-1'),
@@ -1513,6 +1516,12 @@ test('an OPTIONS handler throw becomes a 204, not the package-entrypoint page', 
 	)
 })
 
+const thrownError = {
+	name: 'Error',
+	message: 'boom from /throw',
+	stack: 'Error: boom from /throw\n    at explode (bundle.js:13:9)',
+}
+
 test('a tagged runtime throw becomes the package-entrypoint page with the run id', async () => {
 	consoleError.mockImplementation(() => {})
 	seedFixture({ kodyId: 'runtime-throw-app' })
@@ -1522,7 +1531,7 @@ test('a tagged runtime throw becomes the package-entrypoint page with the run id
 		stub: {
 			getEntrypoint: () => ({
 				async fetch() {
-					return new Response(null, {
+					return Response.json(thrownError, {
 						status: 500,
 						headers: {
 							[packageAppRuntimeErrorHeader]: '1',
@@ -1541,10 +1550,14 @@ test('a tagged runtime throw becomes the package-entrypoint page with the run id
 	expect(response.status).toBe(500)
 	expect(response.headers.get(packageAppRuntimeErrorHeader)).toBeNull()
 	expect(response.headers.get(packageAppRuntimeRunIdHeader)).toBeNull()
-	await expect(response.json()).resolves.toMatchObject({
+	expect(response.headers.get(kodyDevErrorHeader)).toBeNull()
+	const body = await response.text()
+	expect(JSON.parse(body)).toMatchObject({
 		error: 'Package app crashed',
 		package: { kody_id: 'runtime-throw-app' },
 	})
+	expect(body).not.toContain('boom from /throw')
+	expect(body).not.toContain('at explode')
 	const logged = consoleError.mock.calls.find(
 		(call) => call[0] === 'package-app-http-error',
 	)
@@ -1553,6 +1566,37 @@ test('a tagged runtime throw becomes the package-entrypoint page with the run id
 		phase: 'package-entrypoint',
 		runtimeRunId: 'run-thrown-1',
 	})
+})
+
+test('on the local kody dev stack a tagged runtime throw hands its message and stack to the dev proxy', async () => {
+	consoleError.mockImplementation(() => {})
+	seedFixture({ kodyId: 'runtime-throw-app' })
+	mockModule.buildPackageAppWorker.mockResolvedValue({
+		entrypointName: 'PackageAppWorker',
+		visit: { ticket: null, nonce: null },
+		stub: {
+			getEntrypoint: () => ({
+				async fetch() {
+					return Response.json(thrownError, {
+						status: 500,
+						headers: {
+							[packageAppRuntimeErrorHeader]: '1',
+							[packageAppRuntimeRunIdHeader]: 'run-thrown-1',
+						},
+					})
+				},
+			}),
+		},
+	})
+
+	const response = await serveHelloWorld({
+		kodyId: 'runtime-throw-app',
+		env: { KODY_DEV_MOCK_SECRETS: 'true' },
+	})
+	expect(response.status).toBe(500)
+	expect(response.headers.get(kodyDevErrorHeader)).toBe('1')
+	expect(response.headers.get(packageAppRuntimeErrorHeader)).toBeNull()
+	await expect(response.json()).resolves.toEqual(thrownError)
 })
 
 test('an entrypoint rejection records an owner-visible error run and shows its id and ray on the crash page', async () => {

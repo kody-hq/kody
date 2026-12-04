@@ -180,15 +180,45 @@ export function formatWasmImportsMessage(
 	return `${unsupportedWasmImportMessage({ specifier: first.specifier, side: 'any' })} Imported from "${first.importer}".${more}`
 }
 
-export function formatUnresolvedRelativeImportsMessage(
-	unresolved: ReadonlyArray<UnresolvedRelativeImport>,
-) {
-	const shown = unresolved
+function escapesPackageRoot(entry: UnresolvedRelativeImport) {
+	let depth = 0
+	for (const segment of joinPath(
+		dirname(entry.importer),
+		entry.specifier,
+	).split('/')) {
+		if (segment === '..') depth -= 1
+		else if (segment && segment !== '.') depth += 1
+		if (depth < 0) return true
+	}
+	return false
+}
+
+function formatImportList(entries: ReadonlyArray<UnresolvedRelativeImport>) {
+	const shown = entries
 		.slice(0, 10)
 		.map((entry) => `"${entry.specifier}" in "${entry.importer}"`)
 	const more =
-		unresolved.length > shown.length
-			? ` (and ${unresolved.length - shown.length} more)`
+		entries.length > shown.length
+			? ` (and ${entries.length - shown.length} more)`
 			: ''
-	return `Package bundle target(s) import relative module(s) missing from the publish snapshot: ${shown.join(', ')}${more}. Add the file(s), fix the import path(s), or check .kodyignore, then publish again.`
+	return `${shown.join(', ')}${more}`
+}
+
+export function formatUnresolvedRelativeImportsMessage(
+	unresolved: ReadonlyArray<UnresolvedRelativeImport>,
+) {
+	const outside = unresolved.filter(escapesPackageRoot)
+	const missing = unresolved.filter((entry) => !escapesPackageRoot(entry))
+	const parts: Array<string> = []
+	if (outside.length > 0) {
+		parts.push(
+			`Package bundle target(s) import relative module(s) outside the package folder: ${formatImportList(outside)}. A package only bundles files inside its own folder (the one with its package.json), so move or copy the file(s) into the package, import them from there, then publish again.`,
+		)
+	}
+	if (missing.length > 0) {
+		parts.push(
+			`Package bundle target(s) import relative module(s) missing from the publish snapshot: ${formatImportList(missing)}. Add the file(s), fix the import path(s), or check .kodyignore, then publish again.`,
+		)
+	}
+	return parts.join(' ')
 }

@@ -53,23 +53,67 @@ const logLevels = new Set<DevLogLevel>([
 const ansiEscape = /\u001b\[[0-9;]*m/g
 const wranglerErrorLine = /^(?:\u2718\s+)?\[ERROR\]\s+(.+)$/
 
+type LocalKodyLogEvent = Extract<DevEvent, { type: 'log' }>
+
 /**
  * Local Kody (`--target mock`) runs the app inside wrangler, which prints a
- * worker's `console.error` as `✘ [ERROR] <message>`. Turn those lines into
- * error log events; everything else stays in `runtime.log` only.
+ * worker's `console.error` as `✘ [ERROR] <message>`, with objects, stacks and
+ * other multi-line values on the indented or blank lines after it. Feed it
+ * wrangler output one line at a time: each `[ERROR]` block becomes one error
+ * log event carrying every line of the block. Everything else stays in
+ * `runtime.log` only. A block ends at the next unindented line, or once
+ * `idleMs` passes without more output.
  */
-export function parseLocalKodyLogLine(
-	line: string,
-): Extract<DevEvent, { type: 'log' }> | null {
-	const match = wranglerErrorLine.exec(line.replace(ansiEscape, '').trim())
-	const message = match?.[1]?.trim()
-	if (!message) return null
+export function createLocalKodyLogParser(
+	onEvent: (event: LocalKodyLogEvent) => void,
+	options: { idleMs?: number } = {},
+) {
+	const idleMs = options.idleMs ?? 50
+	let block: Array<string> | null = null
+	let timer: ReturnType<typeof setTimeout> | null = null
+	const flush = () => {
+		if (timer) clearTimeout(timer)
+		timer = null
+		if (!block) return
+		const lines = block
+		block = null
+		while (lines.length > 1 && !lines.at(-1)?.trim()) lines.pop()
+		const indent = Math.min(
+			...lines
+				.slice(1)
+				.filter((line) => line.trim())
+				.map((line) => /^\s*/.exec(line)?.[0].length ?? 0),
+		)
+		onEvent({
+			type: 'log',
+			source: 'workerd',
+			level: 'error',
+			message: [
+				lines[0],
+				...lines
+					.slice(1)
+					.map((line) => (line.trim() ? line.slice(indent) : ''))
+					.filter((line, index) => index > 0 || line),
+			].join('\n'),
+			request: null,
+		})
+	}
 	return {
-		type: 'log',
-		source: 'workerd',
-		level: 'error',
-		message,
-		request: null,
+		push(raw: string) {
+			const line = raw.replace(ansiEscape, '').trimEnd()
+			if (block && (!line || /^\s/.test(line))) {
+				block.push(line)
+			} else {
+				flush()
+				const message = wranglerErrorLine.exec(line.trim())?.[1]?.trim()
+				if (message) block = [message]
+			}
+			if (!block) return
+			if (timer) clearTimeout(timer)
+			timer = setTimeout(flush, idleMs)
+			timer.unref?.()
+		},
+		flush,
 	}
 }
 

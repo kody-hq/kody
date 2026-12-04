@@ -124,6 +124,13 @@ test('formatUnpublishedBundleInputMessage mentions prebuild only when declared',
 	)
 })
 
+test('formatUnpublishedBundleInputMessage says to move a file imported from outside the package folder', () => {
+	assert.equal(
+		formatUnpublishedBundleInputMessage('../shared/greet.ts'),
+		'../shared/greet.ts is imported from outside the package folder, and a package only bundles files inside its own folder (the one with its package.json). Move or copy it into the package and import it from there.',
+	)
+})
+
 test('kody dev check --offline fails when an export imports a gitignored file', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'kody-check-gitignore-'))
 	try {

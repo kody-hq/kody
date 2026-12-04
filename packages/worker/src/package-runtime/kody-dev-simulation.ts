@@ -16,7 +16,8 @@ type KodyDevSimulationEnv = Pick<
 	| 'KODY_DEV_CLOCK_OFFSET_MS'
 >
 
-function isKodyDevStack(env: KodyDevSimulationEnv) {
+/** True only on the local `@kodycodes/dev-runtime` stack `kody dev` starts. */
+export function isKodyDevStack(env: Pick<Env, 'KODY_DEV_MOCK_SECRETS'>) {
 	return env.KODY_DEV_MOCK_SECRETS?.trim() === 'true'
 }
 
