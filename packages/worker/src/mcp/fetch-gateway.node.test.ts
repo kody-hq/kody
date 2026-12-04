@@ -3,6 +3,7 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	executeGatewayFetch,
 	expandSecretPlaceholders,
@@ -1250,11 +1251,11 @@ test('fetch gateway derives Basic Auth header and enforces host approval', async
 	expect(schemePrefixed.headers.get('Authorization')).toBe(expectedBasic)
 
 	mockPaypalSecrets({ paypalClientId: paypalHost })
-	await expect(expand(tokenRequest(placeholder))).rejects.toMatchObject({
-		code: 'missing_permission',
-		permission: 'secret:use',
-		resource: { label: 'paypalClientSecret' },
-	})
+	await expect(expand(tokenRequest(placeholder))).rejects.toSatisfy(
+		(error: unknown) =>
+			error instanceof McpCallerError &&
+			error.message === 'Secret "paypalClientSecret" was not found.',
+	)
 
 	const blockedCases: Array<[string, Record<string, Array<string>>]> = [
 		['paypalClientId', { paypalClientId: [], paypalClientSecret: paypalHost }],

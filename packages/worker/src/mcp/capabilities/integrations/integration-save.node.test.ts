@@ -438,7 +438,7 @@ test('integration capabilities deny cross-user reads and require authentication'
 	).resolves.toMatchObject({ integration: null })
 	await expect(
 		integrationDeleteCapability.handler({ name: 'spotify' }, userB),
-	).rejects.toThrow('Missing integration:delete')
+	).resolves.toEqual({ deleted: false })
 	const stillThere = await integrationGetCapability.handler(
 		{ name: 'spotify' },
 		ctx(env, 'user-a'),

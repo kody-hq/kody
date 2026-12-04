@@ -506,7 +506,7 @@ test('integrations API resolves named connections for connect OAuth, including m
 
 	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
 	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
-	mockModule.getOauthApp.mockResolvedValueOnce(null)
+	mockModule.findOauthAppForProviderSetup.mockResolvedValueOnce(null)
 	const missingResponse = await get('?name=missing')
 	expect(missingResponse.status).toBe(200)
 	expect(missingResponse.data).toEqual({
@@ -519,7 +519,7 @@ test('integrations API resolves named connections for connect OAuth, including m
 
 	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
 	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
-	mockModule.getOauthApp.mockResolvedValueOnce({
+	mockModule.findOauthAppForProviderSetup.mockResolvedValueOnce({
 		...mockModule.googleApp,
 		credentialId: 'spotify-app-id',
 		slug: 'spotify',
@@ -548,17 +548,17 @@ test('integrations API resolves named connections for connect OAuth, including m
 			},
 		},
 	})
-	expect(mockModule.getOauthApp).toHaveBeenCalledWith(
-		withEnv({ userId: 'stable-user-1' as OwnerId, slug: 'spotify' }),
+	expect(mockModule.findOauthAppForProviderSetup).toHaveBeenCalledWith(
+		withEnv({ userId: 'stable-user-1' as OwnerId, name: 'spotify' }),
 	)
 
 	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
 	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
-	mockModule.getOauthApp.mockResolvedValueOnce({
+	mockModule.findOauthAppForProviderSetup.mockResolvedValueOnce({
 		...mockModule.googleApp,
 		hasClientSecret: false,
 	} as never)
-	const familyResponse = await get('?name=google-calendar&app=google')
+	const familyResponse = await get('?name=google-calendar')
 	expect(familyResponse.status).toBe(200)
 	const familyPayload = familyResponse.data
 	expect(familyPayload).toMatchObject({
@@ -573,10 +573,10 @@ test('integrations API resolves named connections for connect OAuth, including m
 	expect(JSON.stringify(familyPayload)).not.toMatch(
 		/"access_token"\s*:|"refresh_token"\s*:|sk_|secret_value/,
 	)
-	expect(mockModule.getOauthApp).toHaveBeenCalledWith(
+	expect(mockModule.findOauthAppForProviderSetup).toHaveBeenCalledWith(
 		withEnv({
 			userId: 'stable-user-1' as OwnerId,
-			slug: 'google',
+			name: 'google-calendar',
 		}),
 	)
 })
@@ -668,12 +668,15 @@ test('integrations API rotates OAuth app credentials with auth scoping and valid
 		mockModule.saveSecret.mock.calls.length,
 	]
 	const beforeMissingApp = callCounts()
-	await expect(
-		rotate({
-			appSlug: 'missing-app',
-			clientSecret: 'secret-value',
-		}),
-	).rejects.toMatchObject({ status: 403, permission: 'integration:write' })
+	const missingAppResponse = await rotate({
+		appSlug: 'missing-app',
+		clientSecret: 'secret-value',
+	})
+	expect(missingAppResponse.status).toBe(404)
+	expect(missingAppResponse.data).toEqual({
+		ok: false,
+		error: 'OAuth app not found.',
+	})
 	expect(callCounts().slice(1)).toEqual(beforeMissingApp.slice(1))
 
 	const beforeInvalid = callCounts()
@@ -781,12 +784,11 @@ test('integrations API disconnects a connection and deletes a user-lane OAuth ap
 	)
 
 	mockModule.getOauthApp.mockResolvedValueOnce(null as never)
-	await expect(
-		post({
-			action: 'delete_oauth_app',
-			appSlug: 'missing',
-		}),
-	).rejects.toMatchObject({ status: 403, permission: 'integration:delete' })
+	const missingApp = await post({
+		action: 'delete_oauth_app',
+		appSlug: 'missing',
+	})
+	expect(missingApp.status).toBe(404)
 })
 
 test('integrations API sets usage, returns approval payload, and grants a package without widening any', async () => {
