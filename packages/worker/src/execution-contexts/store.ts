@@ -13,6 +13,11 @@ import {
 	type GrantSubjectChoices,
 	grantSubjectMatchSql,
 } from '#worker/authorization/grant-subjects.ts'
+import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
+import {
+	isOrgPermission,
+	type OrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
 
 /** D1 access for execution contexts (tables from migrations 0189 and 0190). */
 
@@ -67,6 +72,8 @@ export type ContextAccess = {
 	granted: boolean
 	optedIn: boolean
 	preset: 'use' | 'contribute' | 'manage' | null
+	/** Concrete execution_context:* atoms held on this context (excluding operator-only command). */
+	permissions: ReadonlySet<OrgPermission>
 	/**
 	 * May run host commands (`execution_context:command`, ADR 0093): the
 	 * operator only. Commands run as the machine's OS user with the machine's
@@ -313,6 +320,68 @@ export const contextGrantSubjects = {
 	},
 } as const satisfies GrantSubjectChoices
 
+const operatorPermissions = new Set<OrgPermission>(
+	permissionsForGrantPreset('execution_context', 'manage'),
+)
+const allMembersPermissions = new Set<OrgPermission>(
+	permissionsForGrantPreset('execution_context', 'use'),
+)
+
+function presetFromPermissions(
+	permissions: ReadonlySet<OrgPermission>,
+): ContextAccess['preset'] {
+	if (
+		permissions.has('execution_context:read') &&
+		permissions.has('execution_context:execute') &&
+		permissions.has('execution_context:write') &&
+		permissions.has('execution_context:delete') &&
+		permissions.has('execution_context:manage_access')
+	) {
+		return 'manage'
+	}
+	if (
+		permissions.has('execution_context:read') &&
+		permissions.has('execution_context:execute') &&
+		permissions.has('execution_context:write')
+	) {
+		return 'contribute'
+	}
+	if (
+		permissions.has('execution_context:read') &&
+		permissions.has('execution_context:execute')
+	) {
+		return 'use'
+	}
+	return null
+}
+
+function collectGrantPermissions(
+	rows: ReadonlyArray<{
+		preset: ContextAccess['preset']
+		permission?: string | null
+	}>,
+): Set<OrgPermission> {
+	const permissions = new Set<OrgPermission>()
+	for (const row of rows) {
+		if (row.permission) {
+			if (
+				row.permission !== executionContextCommandPermission &&
+				isOrgPermission(row.permission)
+			) {
+				permissions.add(row.permission)
+			}
+		} else if (row.preset) {
+			for (const perm of permissionsForGrantPreset(
+				'execution_context',
+				row.preset,
+			)) {
+				permissions.add(perm)
+			}
+		}
+	}
+	return permissions
+}
+
 /**
  * Assemble {@link ContextAccess} from preloaded rows. Shared by the single-
  * and batched loaders so list paths cannot drift from one-context checks.
@@ -322,7 +391,11 @@ export function assembleContextAccess(
 	input: { userId: string; orgId: string },
 	parts: {
 		attachRow: { all_members: number } | undefined
-		presets: Array<ContextAccess['preset']>
+		presets?: Array<ContextAccess['preset']>
+		grantRows?: ReadonlyArray<{
+			preset: ContextAccess['preset']
+			permission?: string | null
+		}>
 		isMember: boolean
 		optedIn: boolean
 		operatorLive: boolean
@@ -330,13 +403,23 @@ export function assembleContextAccess(
 ): ContextAccess {
 	const isOperator = context.operator_user_id === input.userId
 	const attached = context.org_id === input.orgId || Boolean(parts.attachRow)
-	const preset = strongestPreset(parts.presets)
 	const allMembers =
 		context.org_id === input.orgId
 			? context.all_members === 1
 			: parts.attachRow?.all_members === 1
-	const granted =
-		isOperator || preset !== null || (parts.isMember && allMembers === true)
+	const permissions = parts.grantRows
+		? collectGrantPermissions(parts.grantRows)
+		: collectGrantPermissions(
+				(parts.presets ?? []).map((preset) => ({ preset, permission: null })),
+			)
+	if (isOperator) {
+		for (const perm of operatorPermissions) permissions.add(perm)
+	}
+	if (parts.isMember && allMembers) {
+		for (const perm of allMembersPermissions) permissions.add(perm)
+	}
+	const preset = isOperator ? 'manage' : presetFromPermissions(permissions)
+	const granted = isOperator || permissions.has('execution_context:execute')
 	const optedIn = isOperator || parts.optedIn
 	const operatorLive = isOperator || parts.operatorLive
 	const unusableReason: UnusableReason | null = context.revoked_at
@@ -355,7 +438,8 @@ export function assembleContextAccess(
 		attached,
 		granted,
 		optedIn,
-		preset: isOperator ? 'manage' : (preset ?? (granted ? 'use' : null)),
+		preset,
+		permissions,
 		canRunCommands: isOperator,
 		usable: unusableReason === null,
 		unusableReason,
@@ -393,8 +477,9 @@ export async function loadContextAccess(
 				.bind(context.id, input.orgId),
 			db
 				.prepare(
-					`SELECT g.preset AS preset
+					`SELECT g.preset AS preset, gp.permission AS permission
 				 FROM grants g
+				 LEFT JOIN grant_permissions gp ON gp.grant_id = g.id
 				 WHERE g.resource_type = 'execution_context' AND g.resource_id = ?
 				   AND g.org_id = ? AND g.deleted_at IS NULL
 				   AND (g.expires_at IS NULL OR g.expires_at > ?)
@@ -424,9 +509,10 @@ export async function loadContextAccess(
 		])
 	return assembleContextAccess(context, input, {
 		attachRow: attachment?.results[0] as { all_members: number } | undefined,
-		presets: (grant?.results ?? []).map(
-			(row) => (row as { preset: ContextAccess['preset'] }).preset,
-		),
+		grantRows: (grant?.results ?? []) as Array<{
+			preset: ContextAccess['preset']
+			permission: string | null
+		}>,
 		isMember: (membership?.results.length ?? 0) > 0,
 		optedIn: (optIn?.results.length ?? 0) > 0,
 		operatorLive: (operatorMembership?.results.length ?? 0) > 0,
@@ -496,8 +582,9 @@ export async function loadContextsAccess(
 		statements.push(
 			db
 				.prepare(
-					`SELECT g.resource_id AS resource_id, g.preset AS preset
+					`SELECT g.resource_id AS resource_id, g.preset AS preset, gp.permission AS permission
 					 FROM grants g
+					 LEFT JOIN grant_permissions gp ON gp.grant_id = g.id
 					 WHERE g.resource_type = 'execution_context'
 					   AND g.resource_id IN (${placeholders})
 					   AND g.org_id = ? AND g.deleted_at IS NULL
@@ -539,16 +626,20 @@ export async function loadContextsAccess(
 			})
 		}
 	}
-	const presetsByContext = new Map<string, Array<ContextAccess['preset']>>()
+	const grantRowsByContext = new Map<
+		string,
+		Array<{ preset: ContextAccess['preset']; permission: string | null }>
+	>()
 	for (const index of grantChunkIndexes) {
 		for (const row of results[index]?.results ?? []) {
 			const typed = row as {
 				resource_id: string
 				preset: ContextAccess['preset']
+				permission: string | null
 			}
-			const list = presetsByContext.get(typed.resource_id) ?? []
-			list.push(typed.preset)
-			presetsByContext.set(typed.resource_id, list)
+			const list = grantRowsByContext.get(typed.resource_id) ?? []
+			list.push({ preset: typed.preset, permission: typed.permission })
+			grantRowsByContext.set(typed.resource_id, list)
 		}
 	}
 	const optedInIds = new Set<string>()
@@ -570,7 +661,7 @@ export async function loadContextsAccess(
 			context.id,
 			assembleContextAccess(context, input, {
 				attachRow: attachByContext.get(context.id),
-				presets: presetsByContext.get(context.id) ?? [],
+				grantRows: grantRowsByContext.get(context.id) ?? [],
 				isMember,
 				optedIn: optedInIds.has(context.id),
 				operatorLive: liveOperators.has(context.operator_user_id),
@@ -580,19 +671,19 @@ export async function loadContextsAccess(
 	return access
 }
 
-function strongestPreset(presets: Array<ContextAccess['preset']>) {
-	for (const level of ['manage', 'contribute', 'use'] as const) {
-		if (presets.includes(level)) return level
-	}
-	return presets.length > 0 ? 'use' : null
-}
-
 export function canManageContext(access: ContextAccess) {
-	return access.isOperator || access.preset === 'manage'
+	return (
+		access.isOperator ||
+		access.permissions.has('execution_context:manage_access')
+	)
 }
 
 export function canWriteContext(access: ContextAccess) {
-	return canManageContext(access) || access.preset === 'contribute'
+	return access.isOperator || access.permissions.has('execution_context:write')
+}
+
+export function canDeleteContext(access: ContextAccess) {
+	return access.isOperator || access.permissions.has('execution_context:delete')
 }
 
 export async function createRegistrationChallenge(

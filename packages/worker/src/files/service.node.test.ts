@@ -153,6 +153,17 @@ async function fixture() {
 			createdByUserId: owner,
 			audit,
 		})
+	await upsertGrant({
+		db,
+		orgId: owner,
+		resourceType: 'file',
+		resourceId: file.id,
+		subject: { type: 'user', id: owner },
+		preset: 'manage',
+		permissions: null,
+		createdByUserId: owner,
+		audit,
+	})
 	return {
 		sqlite,
 		db,
@@ -210,6 +221,7 @@ test('file collaborator lists use the same team, member, and outside subject mod
 			result.collaborators.map((person) => [person.kind, person.label]),
 		).toEqual([
 			['team', 'Writers'],
+			['member', '@file-owner'],
 			['outside', '@outside-reader'],
 		])
 		expect(result.options.teams).toEqual([])

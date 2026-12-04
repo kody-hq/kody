@@ -14,21 +14,16 @@ vi.mock('#worker/email/owner-email-reader.ts', () => ({
 	getOwnerEmailMessageById: async () => ({ id: 'message-1', inboxId: null }),
 }))
 
+import { createEmailCapabilityTestDb } from '#worker/test-support/create-email-capability-db.ts'
+
 const { emailDeliveryEventListCapability } =
 	await import('./email-delivery-event-list.ts')
 
-function createContext() {
+async function createContext() {
+	const { db } = await createEmailCapabilityTestDb({ userId: 'user-1' })
 	return {
 		env: {
-			APP_DB: {
-				prepare: () => ({
-					bind: () => ({
-						first: async () => ({
-							email_verified_at: '2026-01-01T00:00:00.000Z',
-						}),
-					}),
-				}),
-			} as unknown as D1Database,
+			APP_DB: db,
 		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
@@ -60,7 +55,7 @@ test('emailDeliveryEventList returns parsed events scoped to the signed-in user'
 		},
 	])
 
-	const context = createContext()
+	const context = await createContext()
 	const result = await emailDeliveryEventListCapability.handler(
 		{ message_id: 'message-1', event_type: 'bounced', limit: 10 },
 		context,

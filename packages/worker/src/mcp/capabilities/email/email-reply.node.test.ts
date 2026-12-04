@@ -19,26 +19,24 @@ vi.mock('#worker/email/outbound.ts', () => ({
 	sendOutboundEmail: mocks.sendOutboundEmail,
 }))
 
+import { createEmailCapabilityTestDb } from '#worker/test-support/create-email-capability-db.ts'
+
 const { emailReplyCapability } = await import('./email-reply.ts')
 
-function createUsersDb(emailVerifiedAt: string | null) {
-	return {
-		prepare: () => ({
-			bind: () => ({
-				first: async () => ({ email_verified_at: emailVerifiedAt }),
-			}),
-		}),
-	} as unknown as D1Database
-}
-
-function createContext(options: { emailVerifiedAt?: string | null } = {}) {
+async function createContext(
+	options: { emailVerifiedAt?: string | null } = {},
+) {
+	const { db } = await createEmailCapabilityTestDb({
+		userId: 'user-1',
+		inboxIds: ['inbox-1'],
+		emailVerifiedAt:
+			options.emailVerifiedAt === undefined
+				? '2026-01-01T00:00:00.000Z'
+				: options.emailVerifiedAt,
+	})
 	return {
 		env: {
-			APP_DB: createUsersDb(
-				options.emailVerifiedAt === undefined
-					? '2026-01-01T00:00:00.000Z'
-					: options.emailVerifiedAt,
-			),
+			APP_DB: db,
 		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
@@ -96,7 +94,7 @@ test('emailReply gates unverified accounts, surfaces failed delivery, and forwar
 				from: 'kody@heykody.dev',
 				text: 'Reply body',
 			},
-			createContext({ emailVerifiedAt: null }),
+			await createContext({ emailVerifiedAt: null }),
 		),
 	).rejects.toThrow(/Account email is not verified/)
 	expect(mocks.sendOutboundEmail).not.toHaveBeenCalled()
@@ -119,7 +117,7 @@ test('emailReply gates unverified accounts, surfaces failed delivery, and forwar
 				message_id: 'inbound-1',
 				text: 'Reply body',
 			},
-			createContext(),
+			await createContext(),
 		),
 	).rejects.toThrow(
 		'Email reply delivery failed: Invalid email address: Invalid input',
@@ -162,7 +160,7 @@ test('emailReply gates unverified accounts, surfaces failed delivery, and forwar
 				},
 			],
 		},
-		createContext(),
+		await createContext(),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -201,7 +199,7 @@ test('emailReply forwards an explicit from alias and dedupes References', async 
 			text: 'Reply body',
 			from: 'examplebot+support@inbox.kody.codes',
 		},
-		createContext(),
+		await createContext(),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -215,7 +213,7 @@ test('emailReply forwards an explicit from alias and dedupes References', async 
 	// Omitted from defers to the alias the original was sent to.
 	await emailReplyCapability.handler(
 		{ message_id: 'inbound-1', text: 'Reply body' },
-		createContext(),
+		await createContext(),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({ from: null }),
@@ -244,7 +242,7 @@ test('emailReply reply_all forwards drop_recipients and returns the recorded Cc'
 			reply_all: true,
 			drop_recipients: ['erin@example.com'],
 		},
-		createContext(),
+		await createContext(),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -259,7 +257,7 @@ test('emailReply reply_all forwards drop_recipients and returns the recorded Cc'
 
 	await emailReplyCapability.handler(
 		{ message_id: 'inbound-1', text: 'Reply body' },
-		createContext(),
+		await createContext(),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({ replyAll: null }),
@@ -278,7 +276,7 @@ test('emailReply input refuses caller recipients and Bcc, and drop_recipients wi
 					reply_all: true,
 					[key]: ['eve@example.com'],
 				} as never,
-				createContext(),
+				await createContext(),
 			),
 		).rejects.toThrow(
 			/recipients come only from the stored message, and Bcc is never used/,
@@ -291,7 +289,7 @@ test('emailReply input refuses caller recipients and Bcc, and drop_recipients wi
 				text: 'Reply body',
 				drop_recipients: ['dan@example.com'],
 			},
-			createContext(),
+			await createContext(),
 		),
 	).rejects.toThrow(/drop_recipients only applies with reply_all: true/)
 	expect(mocks.sendOutboundEmail).not.toHaveBeenCalled()

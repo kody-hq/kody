@@ -1,8 +1,11 @@
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
-import { authorizeEmailMessageChange } from '#worker/email/authorize-email-message.ts'
+import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
+import {
+	authorizeEmailMessageChange,
+	loadReadableEmailInboxIds,
+} from '#worker/email/authorize-email-message.ts'
 import { listOwnerEmailDeliveryEvents } from '#worker/email/owner-email-reader.ts'
 import { emailDeliveryEventTypeValues } from '#worker/email/types.ts'
 import {
@@ -68,6 +71,8 @@ export const emailDeliveryEventListCapability = defineDomainCapability(
 				env: ctx.env,
 				request: ctx.callerContext.request,
 			}
+			let readableInboxIds: Array<string> | null = null
+			let ownerInlineAllowed = false
 			if (args.message_id) {
 				// Events of one message need read on that message's inbox.
 				await authorizeEmailMessageChange({
@@ -77,8 +82,18 @@ export const emailDeliveryEventListCapability = defineDomainCapability(
 					permission: 'email:read',
 				})
 			} else {
-				// Events across the whole mailbox need read org-wide.
-				await authorizeOrgWide(authorization, 'email:read')
+				readableInboxIds = await loadReadableEmailInboxIds(authorization)
+				if (readableInboxIds !== null && authorization.request) {
+					const effective = await computeEffectivePermissions({
+						env: authorization.env,
+						request: authorization.request,
+					})
+					ownerInlineAllowed =
+						effective.isOwner &&
+						(effective.credentialScopes === null ||
+							effective.credentialScopes.has('email:read')) &&
+						!effective.profileChain?.inactive
+				}
 			}
 			const events = await listOwnerEmailDeliveryEvents({
 				env: ctx.env,
@@ -87,8 +102,16 @@ export const emailDeliveryEventListCapability = defineDomainCapability(
 				eventType: args.event_type ?? null,
 				limit: args.limit,
 			})
+			const visibleEvents =
+				readableInboxIds === null
+					? events
+					: events.filter((event) =>
+							event.inboxId
+								? readableInboxIds.includes(event.inboxId)
+								: ownerInlineAllowed,
+						)
 			return {
-				events: events.map((event) => ({
+				events: visibleEvents.map((event) => ({
 					id: event.id,
 					message_id: event.messageId,
 					inbox_id: event.inboxId,

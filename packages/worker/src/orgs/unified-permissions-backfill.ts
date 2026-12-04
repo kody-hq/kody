@@ -280,7 +280,10 @@ async function loadOrgPlan(env: Env, orgId: string) {
 	}
 	const plan: Array<PlannedGrant> = []
 	for (const resource of resources) {
-		const creator = resource.creator ? byId.get(resource.creator) : null
+		const creator =
+			resource.creator && resource.type !== 'execution_context'
+				? byId.get(resource.creator)
+				: null
 		const subjects =
 			creator && !privileged.includes(creator)
 				? [...privileged, creator]
@@ -601,6 +604,7 @@ const expectedOrgWideDeltas = [
 	'email:send',
 	'email:write',
 	'email:delete',
+	'file:manage_access',
 	'secret:use',
 	'secret:write',
 	'secret:delete',

@@ -34,6 +34,12 @@ function setup() {
 			 VALUES (?, 'acme', 0, ?, ?)`,
 		)
 		.run(orgId, now, now)
+	sqlite
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'member', ?)`,
+		)
+		.run(orgId, operator, now)
 	const db = createD1FromSqlite(sqlite)
 	const session = {
 		updateGrant: async () => {},

@@ -1,4 +1,9 @@
-import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
+import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
+import {
+	authorize,
+	authorizeOrgWide,
+	orgResource,
+} from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -99,7 +104,7 @@ export const runUpdateBulkCapability = defineDomainCapability(
 	{
 		name: 'runUpdateBulk',
 		contextRuns: 'allow',
-		orgPermission: 'job:write',
+		orgPermission: ['job:write', 'package:write'],
 		description:
 			'Non-destructively triage up to 100 retained error runs by explicit ids or safe exact-match filters. Use dry_run first for operational cleanup, then repeat filtered updates while has_more is true. Original error status, message, logs, and history remain inspectable.',
 		keywords: [
@@ -119,7 +124,31 @@ export const runUpdateBulkCapability = defineDomainCapability(
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
 			const request = requireMcpRequest(ctx.callerContext)
-			await authorizeOrgWide({ env: ctx.env, request }, 'job:write')
+			const auth = { env: ctx.env, request }
+			if (args.filter?.job_id) {
+				await authorize(
+					auth,
+					'job:write',
+					orgResource(request, 'job', args.filter.job_id),
+				)
+				const owningPackageId =
+					args.filter.package_id ?? packageIdFromJobId(args.filter.job_id)
+				if (owningPackageId) {
+					await authorize(
+						auth,
+						'package:write',
+						orgResource(request, 'package', owningPackageId),
+					)
+				}
+			} else if (args.filter?.package_id) {
+				await authorize(
+					auth,
+					'package:write',
+					orgResource(request, 'package', args.filter.package_id),
+				)
+			} else {
+				await authorizeOrgWide(auth, 'job:write')
+			}
 			const errorTriage = args.triage === 'open' ? null : args.triage
 			const result = await bulkUpdateRunErrorTriage({
 				env: ctx.env,

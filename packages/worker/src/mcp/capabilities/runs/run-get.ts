@@ -104,8 +104,18 @@ export const runGetCapability = defineDomainCapability(
 				request: requireMcpRequest(ctx.callerContext),
 			}
 			const scope = await loadResourceListScope(auth, 'job:read', 'job')
+			const packageScope = await loadResourceListScope(
+				auth,
+				'package:read',
+				'package',
+			)
 			const jobId = result.run.jobId
-			if (!jobId || !listScopeIncludes(scope, jobId)) {
+			const packageId = result.run.packageId
+			const allowedByJob = Boolean(jobId && listScopeIncludes(scope, jobId))
+			const allowedByPackage = Boolean(
+				packageId && listScopeIncludes(packageScope, packageId),
+			)
+			if (!allowedByJob && !allowedByPackage) {
 				await authorizeOrgWide(auth, 'job:read')
 			}
 			const retained = result.run.metadata['result']

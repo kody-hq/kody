@@ -109,6 +109,21 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 		storageContext: { packageId: 'package-test' },
 	})
 	insertOwnedJob('job-person-owned', owner, null)
+	sqlite
+		.prepare(`INSERT INTO execution_contexts
+		(id, org_id, operator_user_id, name, public_key_jwk, thumbprint, created_at)
+		VALUES ('context', ?, ?, 'context', '{}', 'thumbprint', ?),
+		       ('member-context', ?, ?, 'member-context', '{}', 'member-thumbprint', ?)`)
+		.run(orgId, owner, now, orgId, creator, now)
+	sqlite
+		.prepare(`INSERT INTO machine_capabilities
+		(id, context_id, org_id, operator_user_id, kind, name, created_at, updated_at)
+		VALUES ('operator-shell', 'context', ?, ?, 'shell', 'shell', ?, ?)`)
+		.run(orgId, owner, now, now)
+	sqlite
+		.prepare(`INSERT INTO email_inboxes (id, user_id, name, created_at, updated_at)
+		VALUES ('inbox', ?, 'inbox', ?, ?)`)
+		.run(orgId, now, now)
 	const inventoryCalls: Array<string> = []
 	const env = {
 		APP_DB: db,
@@ -213,7 +228,7 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 	const beforeEpoch = epoch()
 	const dry = await run('dry_run')
 	expect(dry).toMatchObject({
-		planned: 40,
+		planned: 45,
 		written: 0,
 		applied: 0,
 		nextCursor: null,
@@ -245,11 +260,11 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 		mode: 'apply',
 		cursor: first.nextCursor!,
 	})
-	expect(last).toMatchObject({ applied: 15, nextCursor: null })
+	expect(last).toMatchObject({ applied: 20, nextCursor: null })
 	expect(last.grants).toEqual(dry.grants.slice(25))
 	expect(inventoryCalls).toEqual([orgId])
 	const written = grants()
-	expect(written).toHaveLength(40)
+	expect(written).toHaveLength(45)
 	expect(written).toEqual(
 		written.map(() =>
 			expect.objectContaining({
@@ -275,6 +290,8 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 				resource_id: 'job-legacy-owner',
 				subject_id: owner,
 			}),
+			expect.objectContaining({ resource_id: 'inbox', subject_id: admin }),
+			expect.objectContaining({ resource_id: 'context', subject_id: admin }),
 			expect.objectContaining({
 				resource_id: 'package-test',
 				subject_id: creator,
@@ -284,9 +301,24 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 	expect(written).not.toContainEqual(
 		expect.objectContaining({ resource_id: 'job-owned-elsewhere' }),
 	)
+	expect(written).not.toContainEqual(
+		expect.objectContaining({
+			resource_id: 'context',
+			subject_id: owner,
+		}),
+	)
+	expect(written).not.toContainEqual(
+		expect.objectContaining({ resource_id: 'operator-shell' }),
+	)
+	expect(written).not.toContainEqual(
+		expect.objectContaining({
+			resource_id: 'member-context',
+			subject_id: creator,
+		}),
+	)
 	const nextEpoch = epoch()
 	expect(nextEpoch).not.toEqual(beforeEpoch)
-	expect(await run('apply')).toMatchObject({ applied: 0, written: 40 })
+	expect(await run('apply')).toMatchObject({ applied: 0, written: 45 })
 	expect(grants()).toEqual(written)
 	expect(epoch()).toEqual(nextEpoch)
 	expect(
@@ -296,7 +328,7 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 			)
 			.bind(orgId)
 			.first(),
-	).toEqual({ count: 40 })
+	).toEqual({ count: 45 })
 	expect(await verify()).toMatchObject({
 		failures: [],
 		enablements: [
