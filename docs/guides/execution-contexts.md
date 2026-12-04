@@ -257,16 +257,6 @@ are capabilities (`executionContextPause`, `executionContextResume`,
 `/v1/execution-contexts/{id}/pause`, `/resume` and `/daemon`. The context page's
 **Daemon** card and **This machine** in the desktop app use them too.
 
-The context operator can turn on **Hop recording** in the context's Daemon panel
-or run `kody daemon config set hop-recording on --context <name>`. It turns off
-after 24 hours. The panel and `kody daemon config show --context <name>` show
-the time left; use `off` to stop recording sooner. With a current daemon,
-finished runs can have a private timing artifact that lasts one day. It holds
-operation names and timings only. Anyone who can read the run can read its
-recording. See
-[hop performance](../contributing/execution-context-performance.md) for the run
-read command.
-
 ### Service environment: proxies and custom CAs
 
 The service file only carries what kody needs (`PATH`, the service marker and
@@ -686,6 +676,10 @@ Pick one:
 Turn it off the same way. It is only for your account.
 
 ## Related
+
+The context operator can turn on **Hop recording** in the Daemon card. It turns
+off after 24 hours. See
+[recording and reading hop timings](../contributing/execution-context-performance.md#read-the-run-record).
 
 - [Execute field reference](../use/execute.md) for `context`, `chain`,
   `fallback`, and `requires`
