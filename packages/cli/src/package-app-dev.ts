@@ -1131,7 +1131,11 @@ export async function startPackageAppDev(
 			// module and `__version.json` it names. Other assets come from disk.
 			if (
 				assetPath !== null &&
-				!(options.localKody && isPackageContextAssetPath(assetPath))
+				!(
+					options.localKody &&
+					clientBundler &&
+					isPackageContextAssetPath(assetPath)
+				)
 			) {
 				const client = active?.client ?? null
 				await serveDevAsset({
