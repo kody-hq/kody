@@ -121,7 +121,7 @@ test("an import resolved under another org's storage is wrong_org for the bound 
 		personId: 'caller-user',
 		resourceType: 'package',
 		resourceId: packageId,
-		permissions: ['package:read'],
+		permissions: ['package:execute'],
 	})
 	await seedPackage(db, {
 		userId: ownerIdFromStored('other-org'),

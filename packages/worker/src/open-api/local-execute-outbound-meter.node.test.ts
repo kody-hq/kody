@@ -18,6 +18,7 @@ import {
 } from '#worker/test-support/module-graph.ts'
 import { addInProcessPackageGraphIsolates } from '#worker/test-support/local-execute-package-graph.ts'
 import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 
 vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageRegistryRepoModule>()),
@@ -128,6 +129,13 @@ async function createApiWithExhaustedOutboundMeter() {
 test('package-graph resolves saved package modules with the daily outbound meter exhausted', async () => {
 	const { api, token } = await createApiWithExhaustedOutboundMeter()
 	stubPublishedGreetPackage(api.userId)
+	insertFixtureGrant(api.sqlite, {
+		orgId: personalOrgId(personIdFromStored(api.userId)),
+		personId: api.userId,
+		resourceType: 'package',
+		resourceId: 'pkg-1',
+		permissions: ['package:execute'],
+	})
 	const specifier = `kody:${packageName}/hello`
 
 	const response = await api.call('POST', '/v1/local-execute/package-graph', {

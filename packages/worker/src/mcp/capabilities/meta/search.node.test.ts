@@ -194,13 +194,22 @@ function createContext(
 ): CapabilityContext {
 	return {
 		env: {
-			APP_DB: createFixtureGrantDb({
-				orgId: user?.userId ?? 'user-1',
-				personId: user?.userId ?? 'user-1',
-				resourceType: 'org',
-				resourceId: user?.userId ?? 'user-1',
-				permissions: ['search:read'],
-			}),
+			APP_DB: createFixtureGrantDb([
+				{
+					orgId: user?.userId ?? 'user-1',
+					personId: user?.userId ?? 'user-1',
+					resourceType: 'org',
+					resourceId: user?.userId ?? 'user-1',
+					permissions: ['search:read'],
+				},
+				{
+					orgId: 'user-1',
+					personId: 'user-1',
+					resourceType: 'package',
+					resourceId: packageId,
+					permissions: ['package:read'],
+				},
+			]),
 			WRANGLER_IS_LOCAL_DEV: 'true',
 		} as unknown as Env,
 		callerContext: createMcpCallerContext({
