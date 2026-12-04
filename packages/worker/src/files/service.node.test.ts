@@ -257,6 +257,10 @@ test('grant management cannot bypass a restricted ancestor through a direct chil
 
 test('file reads are filtered, and a read grant never permits writing or deleting', async () => {
 	const f = await fixture()
+	expect(await listFileDirectory(f.context(), null)).toEqual({
+		files: [],
+		nextCursor: null,
+	})
 	expect(await listFiles(f.context())).toMatchObject({
 		files: [],
 		storage: { usedBytes: null },

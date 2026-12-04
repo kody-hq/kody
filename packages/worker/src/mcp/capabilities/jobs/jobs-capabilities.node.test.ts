@@ -492,6 +492,35 @@ test('jobRunNow refuses a caller without job:execute', async () => {
 	mockModule.authorize.mockResolvedValue(undefined)
 })
 
+test('jobList returns only jobs and alarm targets covered by job or package grants', async () => {
+	const packageJobId = 'package-job:pkg-1:nightly'
+	const hiddenJobId = 'package-job:pkg-other:nightly'
+	mockModule.inspectJobsForUser.mockResolvedValue({
+		jobs: [job(), job({ id: packageJobId }), job({ id: hiddenJobId })],
+		alarm: alarm({ nextRunnableJobId: hiddenJobId }),
+	})
+	const visible = await jobListCapability.handler({}, ctx)
+	expect(visible.jobs.map(({ id }) => id)).toEqual(['job-123', packageJobId])
+	expect(visible.alarm).toMatchObject({
+		next_runnable_job_id: null,
+		next_runnable_run_at: null,
+		alarm_scheduled_for: null,
+	})
+
+	const ungranted = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl: 'https://example.com',
+		user: { ...user, userId: personIdFromStored('no-job-grants') },
+	})
+	await provisionPersonalOrg(db, {
+		stableUserId: 'no-job-grants',
+		username: 'no-job-grants',
+	})
+	await expect(
+		jobListCapability.handler({}, { env, callerContext: ungranted }),
+	).resolves.toMatchObject({ jobs: [], alarm: { next_runnable_job_id: null } })
+})
+
 test('job inspection capabilities expose due-now state, history, alarm status, optional source code, and workflow runs', async () => {
 	vi.useFakeTimers()
 	vi.setSystemTime(new Date('2026-04-20T18:30:00.000Z'))
@@ -751,4 +780,22 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 	} finally {
 		vi.useRealTimers()
 	}
+})
+
+test('workflowRunList returns an empty page for a member without grants', async () => {
+	const member = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl: 'https://example.com',
+		user: { ...user, userId: personIdFromStored('no-workflow-grants') },
+		orgBinding: {
+			org: { id: ownerIdFromStored('user-123'), slug: 'user-123' },
+			role: 'member',
+		},
+	})
+	await expect(
+		workflowListCapability.handler(
+			{ limit: 5, package_id: 'pkg-1' },
+			{ env, callerContext: member },
+		),
+	).resolves.toEqual({ workflows: [], next_cursor: null })
 })

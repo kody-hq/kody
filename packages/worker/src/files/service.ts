@@ -754,6 +754,9 @@ export async function listFileDirectory(
 	const request = requireMcpRequest(ctx.callerContext)
 	requireMcpUser(ctx.callerContext)
 	const effective = await fileEffectivePermissions(ctx.env, request)
+	if (!parentId && !checkPermission(effective, 'file:read').allowed) {
+		return { files: [], nextCursor: null }
+	}
 	const store = fileStoreRpc(ctx.env, request.org.id)
 	const files = parentId
 		? await loadFileAncestors(

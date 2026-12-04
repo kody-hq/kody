@@ -499,6 +499,18 @@ test('team-org repo sessions are readable only by members who may read the packa
 		invitedByUserId: kentId,
 		audit,
 	})
+	const memberRequest = () =>
+		context({
+			personId: memberId,
+			username: 'member',
+			email: memberEmail,
+			org: { id: teamOrgId, slug: 'rocket-co', role: 'member' },
+		})
+	await expect(
+		listPackagesCapability.handler({}, memberRequest()),
+	).resolves.toEqual({
+		packages: [],
+	})
 	await upsertGrant({
 		db,
 		orgId: teamOrgId,
@@ -527,12 +539,11 @@ test('team-org repo sessions are readable only by members who may read the packa
 		createdByUserId: kentId,
 		audit,
 	})
-	const member = context({
-		personId: memberId,
-		username: 'member',
-		email: memberEmail,
-		org: { id: teamOrgId, slug: 'rocket-co', role: 'member' },
-	})
+	const member = memberRequest()
+	const listed = await listPackagesCapability.handler({}, member)
+	expect(new Set(listed.packages.map((pkg) => pkg.package_id))).toEqual(
+		new Set([team.packageId, executeOnly.packageId]),
+	)
 	const githubSession = await repoOpenSessionCapability.handler(
 		{ source_id: team.sourceId },
 		boundToTeam,

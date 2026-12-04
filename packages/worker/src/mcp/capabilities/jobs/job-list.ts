@@ -1,6 +1,8 @@
+import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
 import {
+	computeEffectivePermissions,
 	listScopeIncludes,
-	loadResourceListScope,
+	resourceListScope,
 } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -23,7 +25,7 @@ export const jobListCapability = defineDomainCapability(
 	{
 		name: 'jobList',
 		contextRuns: 'allow',
-		orgPermission: 'job:read',
+		orgPermission: 'none',
 		description:
 			"List existing scheduled jobs for the signed-in user with status, counters, and job-manager alarm state for debugging scheduling issues. Recurring schedules belong on a package (`kody.jobs`); deferred one-shots use `workflows.create`. recent_runs is empty here for efficiency; use jobGet for one job's recent runs or runList/runSummary for cross-job failure history.",
 		keywords: [
@@ -43,16 +45,21 @@ export const jobListCapability = defineDomainCapability(
 		async handler(_args, ctx) {
 			requireMcpUser(ctx.callerContext)
 			const request = requireMcpRequest(ctx.callerContext)
-			const [inspection, scope] = await Promise.all([
+			const [inspection, access] = await Promise.all([
 				inspectJobsForUser({
 					env: ctx.env,
 					userId: ownerIdFromCaller(ctx.callerContext),
 				}),
-				loadResourceListScope({ env: ctx.env, request }, 'job:read', 'job'),
+				computeEffectivePermissions({ env: ctx.env, request }),
 			])
-			const visibleJobs = inspection.jobs.filter((job) =>
-				listScopeIncludes(scope, job.id),
-			)
+			const jobScope = resourceListScope(access, 'job:read', 'job')
+			const packageScope = resourceListScope(access, 'package:read', 'package')
+			const canReadJob = (id: string) => {
+				if (listScopeIncludes(jobScope, id)) return true
+				const packageId = packageIdFromJobId(id)
+				return packageId !== null && listScopeIncludes(packageScope, packageId)
+			}
+			const visibleJobs = inspection.jobs.filter((job) => canReadJob(job.id))
 			const jobs = await Promise.all(
 				visibleJobs.map(async (job) => {
 					const enablementHint = await resolveCronJobEnablementHint({
@@ -70,7 +77,7 @@ export const jobListCapability = defineDomainCapability(
 			)
 			return {
 				jobs,
-				alarm: buildJobManagerDebugOutput(inspection.alarm, scope),
+				alarm: buildJobManagerDebugOutput(inspection.alarm, canReadJob),
 			}
 		},
 	},

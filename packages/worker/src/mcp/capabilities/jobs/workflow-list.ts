@@ -1,10 +1,7 @@
 import {
-	authorize,
-	checkPermission,
 	allowsTargetlessOwner,
 	computeEffectivePermissions,
 	listScopeIncludes,
-	orgResource,
 	resourceListScope,
 } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
@@ -185,10 +182,7 @@ export const workflowListCapability = defineDomainCapability(
 	{
 		name: 'workflowRunList',
 		contextRuns: 'allow',
-		orgPermission: {
-			targetlessOwner: 'job:read',
-			alternatives: ['package:read'],
-		},
+		orgPermission: 'none',
 		description:
 			'List recent Cloudflare Workflow runs created through kody:runtime workflows.create for durable work that may outlive execute timeouts, including source, status, and completion/error metadata. Newest first; filter with workflow_id (exact id), status, package_id, and/or since, and pass next_cursor back as cursor for older pages. Unknown input fields are rejected.',
 		keywords: [
@@ -219,23 +213,7 @@ export const workflowListCapability = defineDomainCapability(
 				effective.credentialScopes &&
 				!effective.credentialScopes.has('job:read')
 			) {
-				const decision = checkPermission(effective, 'job:read')
-				if (!decision.allowed) throw decision.error
-			}
-			if (args.package_id) {
-				const pkgOk = checkPermission(
-					effective,
-					'package:read',
-					orgResource(request, 'package', args.package_id),
-				).allowed
-				const orgJobOk = checkPermission(effective, 'job:read').allowed
-				if (!pkgOk && !orgJobOk) {
-					await authorize(
-						auth,
-						'package:read',
-						orgResource(request, 'package', args.package_id),
-					)
-				}
+				return { workflows: [], next_cursor: null }
 			}
 			const jobScope = resourceListScope(effective, 'job:read', 'job')
 			const packageScope = resourceListScope(
@@ -244,6 +222,15 @@ export const workflowListCapability = defineDomainCapability(
 				'package',
 			)
 			const ownerInlineAllowed = allowsTargetlessOwner(effective, 'job:read')
+			if (
+				!ownerInlineAllowed &&
+				jobScope.kind === 'granted' &&
+				jobScope.ids.size === 0 &&
+				packageScope.kind === 'granted' &&
+				packageScope.ids.size === 0
+			) {
+				return { workflows: [], next_cursor: null }
+			}
 			const { listWorkflowRunPageForUser } =
 				await import('#worker/package-runtime/package-workflows.ts')
 			const page = await listWorkflowRunPageForUser({

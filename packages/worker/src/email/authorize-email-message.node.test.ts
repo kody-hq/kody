@@ -33,6 +33,23 @@ vi.mock('./owner-email-reader.ts', () => ({
 }))
 
 vi.mock('./repo.ts', () => ({
+	listEmailInboxesForUser: async () =>
+		[supportInbox, billingInbox].map((id) => ({
+			id,
+			name: id,
+			description: null,
+			enabled: true,
+			createdAt: '2026-04-20T10:00:00.000Z',
+			updatedAt: '2026-04-20T10:00:00.000Z',
+		})),
+	listEmailInboxAddressesForUser: async () =>
+		[supportInbox, billingInbox].map((inboxId) => ({
+			id: inboxId,
+			inboxId,
+			address: inboxId + '@example.com',
+			enabled: true,
+			createdAt: '2026-04-20T10:00:00.000Z',
+		})),
 	getEmailInboxById: async (input: { id: string }) => ({
 		id: input.id,
 		name: input.id === supportInbox ? 'support' : 'billing',
@@ -57,6 +74,8 @@ const { emailMessageGetCapability } =
 	await import('#mcp/capabilities/email/email-message-get.ts')
 const { emailMessageListCapability } =
 	await import('#mcp/capabilities/email/email-message-list.ts')
+const { emailInboxListCapability } =
+	await import('#mcp/capabilities/email/email-inbox-list.ts')
 const { emailMessageSearchCapability } =
 	await import('#mcp/capabilities/email/email-message-search.ts')
 const { deleteAccountEmailMessage, classifyAccountEmailMessage } =
@@ -152,6 +171,7 @@ async function setup() {
 	return {
 		owner: contextFor(ownerId, 'owner'),
 		member: contextFor(memberId, 'member'),
+		ungranted: contextFor('no-inbox-grants', 'member'),
 	}
 }
 
@@ -300,4 +320,21 @@ test('emailMessageGet, emailMessageList and emailMessageSearch read only the inb
 	}
 	expect(ownerCall.inboxId).toBeNull()
 	expect(ownerCall.inboxIds).toEqual([supportInbox, billingInbox])
+})
+
+test('inbox lists expose only authorized inboxes and their addresses', async () => {
+	const { member, ungranted } = await setup()
+	const result = await emailInboxListCapability.handler({}, member)
+	expect(
+		result.inboxes.map(({ id, addresses }) => [
+			id,
+			addresses.map((a) => a.address),
+		]),
+	).toEqual([[supportInbox, [supportInbox + '@example.com']]])
+	await expect(
+		emailInboxListCapability.handler({}, ungranted),
+	).resolves.toEqual({ inboxes: [] })
+	await expect(
+		emailMessageListCapability.handler({ limit: 10 }, ungranted),
+	).resolves.toEqual({ messages: [] })
 })
