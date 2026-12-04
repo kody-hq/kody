@@ -4,7 +4,11 @@ import { loadPackageManifest } from '../package-manifest.js'
 import { resolveExecuteInvokeCode } from '../invoke-passthrough.js'
 import { runRemoteExecuteWithToken } from '../remote-execute.js'
 import type { CredentialCallMapInput } from '../credential-call-map.js'
-import { resolveLocalKodySession } from './local-kody-session.js'
+import type { ToolCallResult } from '../tool-result.js'
+import {
+	describeLocalKodyRun,
+	resolveLocalKodySession,
+} from './local-kody-session.js'
 import { localKodyStateDir } from './local-kody.js'
 import { StructuredCliError } from '../structured-error.js'
 
@@ -88,15 +92,48 @@ export async function executeLocalPackageExport(input: {
 		const code = resolveExecuteInvokeCode(
 			`kody:${input.export.manifest.name}${suffix}`,
 		)
-		return await runRemoteExecuteWithToken({
-			code,
-			params: input.params,
-			conversationId: input.conversationId,
-			credentials: input.credentials,
-			apiUrl: session.api.origin,
-			token: session.api.apiToken,
-		})
+		return asLocalKodyRun(
+			await runRemoteExecuteWithToken({
+				code,
+				params: input.params,
+				conversationId: input.conversationId,
+				credentials: input.credentials,
+				apiUrl: session.api.origin,
+				token: session.api.apiToken,
+			}),
+			session.ranOn,
+		)
 	} finally {
 		await session.close()
+	}
+}
+
+/**
+ * Local Kody runs the hosted workers, so its execute response says the run
+ * was on Kody cloud and carries the local account's execute allowance. Say
+ * where it ran instead, and drop the allowance: it is not hosted quota.
+ */
+function asLocalKodyRun(result: ToolCallResult, via: string): ToolCallResult {
+	const structured =
+		result.structuredContent !== null &&
+		typeof result.structuredContent === 'object' &&
+		!Array.isArray(result.structuredContent)
+			? (result.structuredContent as Record<string, unknown>)
+			: null
+	if (!structured) return result
+	const { usage: _usage, ...rest } = structured
+	return {
+		...result,
+		content: [
+			...result.content.filter(
+				(part) =>
+					!(part.type === 'text' && /^(Ran|Running) on /.test(part.text ?? '')),
+			),
+			{ type: 'text', text: `${describeLocalKodyRun(via)}.` },
+		],
+		structuredContent: {
+			...rest,
+			ranOn: { kind: 'local', id: 'local', name: 'local Kody', via },
+		},
 	}
 }

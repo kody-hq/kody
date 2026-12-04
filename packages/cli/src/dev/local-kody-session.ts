@@ -5,6 +5,11 @@ import { devCallPath, findRunningDevServer } from './dev-registry.js'
 
 export const devCallUnavailable = Symbol('devCallUnavailable')
 
+/** Where a call served by local Kody ran, e.g. "a one-shot local Kody". */
+export function describeLocalKodyRun(via: string) {
+	return `Ran on local Kody via ${via}`
+}
+
 export async function resolveLocalKodySession(input: {
 	manifest: KodyPackageManifest
 	onStatus?: (message: string) => void

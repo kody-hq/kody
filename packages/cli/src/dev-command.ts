@@ -45,6 +45,7 @@ import {
 import { formatDevEvent, type DevEvent } from './dev/dev-events.js'
 import { defaultDevPort, reserveDevPort } from './dev/dev-port.js'
 import {
+	describeLocalKodyRun,
 	devCallUnavailable,
 	resolveLocalKodySession,
 } from './dev/local-kody-session.js'
@@ -536,7 +537,7 @@ async function tryAttachedDevCall(input: {
 	}
 	if (first === devCallUnavailable) return null
 	await input.closeMock?.()
-	input.io.stderr(`Ran on local Kody via ${session.ranOn}\n`)
+	input.io.stderr(`${describeLocalKodyRun(session.ranOn)}\n`)
 	input.io.stdout(`${JSON.stringify(first, null, 2)}\n`)
 	const failed =
 		first &&
