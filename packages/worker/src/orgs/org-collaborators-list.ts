@@ -16,12 +16,15 @@ export type ListedOutsideCollaborator = {
 export async function listOutsideCollaborators(
 	db: D1Database,
 	orgId: string,
+	loadedGrants?: ReadonlyArray<GrantView>,
 ): Promise<Array<ListedOutsideCollaborator>> {
-	const grants = await listGrants({
-		db,
-		orgId,
-		subjectType: 'user',
-	})
+	const grants =
+		loadedGrants?.filter((grant) => grant.subjectType === 'user') ??
+		(await listGrants({
+			db,
+			orgId,
+			subjectType: 'user',
+		}))
 	if (grants.length === 0) return []
 
 	const byUser = new Map<string, Array<GrantView>>()

@@ -220,7 +220,9 @@ export async function resolvePackageAppLinks(input: {
 			packageAppOriginHref: null,
 		}
 	}
-	const publiclyServable = await appIsPubliclyServable(input)
+	if (!(await appIsPubliclyServable(input))) {
+		return { packageAppHref: null, packageAppOriginHref: null }
+	}
 	const canonical =
 		(
 			await resolvePublicPackageAppLocation({
@@ -229,13 +231,7 @@ export async function resolvePackageAppLinks(input: {
 				kodyId: input.kodyId,
 			})
 		)?.hostedUrl ?? null
-	if (publiclyServable && canonical) {
-		return {
-			packageAppHref: canonical,
-			packageAppOriginHref: null,
-		}
-	}
-	return { packageAppHref: null, packageAppOriginHref: null }
+	return { packageAppHref: canonical, packageAppOriginHref: null }
 }
 
 async function appIsPubliclyServable(input: {

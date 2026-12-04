@@ -416,4 +416,18 @@ test('listPublicProfilePackages attaches webhook, job, and app signifier counts'
 		webhookCount: 0,
 		jobCount: 1,
 	})
+
+	const withoutCounts = await listPublicProfilePackages({
+		env,
+		ownerStableUserId: owner.userId,
+		includeSignifierCounts: false,
+	})
+	expect(withoutCounts.find((pkg) => pkg.kodyId === 'notes-app')).toMatchObject(
+		{
+			hasApp: true,
+			webhookCount: 0,
+			jobCount: 0,
+		},
+	)
+	expect(withoutCounts.every((pkg) => !('sourceId' in pkg))).toBe(true)
 })

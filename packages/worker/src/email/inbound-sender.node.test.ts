@@ -712,6 +712,40 @@ test('a member who lost org access is denied at resolve time, with no fallback',
 	expect(t.runs).toEqual([])
 })
 
+test('mailbox classifications share sender lookups and still check each message', async () => {
+	const t = await setup()
+	const prepare = vi.spyOn(t.db, 'prepare')
+	const lookupCache = new Map()
+	const input = { db: t.db, orgId: t.orgId, lookupCache }
+	try {
+		const [aligned, unaligned] = await Promise.all([
+			classifyInboundEmailSender({
+				...input,
+				message: {
+					fromAddress: 'BEA@acme.example',
+					envelopeFrom: 'bea@acme.example',
+					authResults: dmarcPass,
+				},
+			}),
+			classifyInboundEmailSender({
+				...input,
+				message: {
+					fromAddress: 'bea@acme.example',
+					envelopeFrom: 'bounce@another.example',
+					authResults: 'mx; spf=pass; dkim=none',
+				},
+			}),
+		])
+		expect(aligned).toMatchObject({ kind: 'member' })
+		expect(unaligned).toMatchObject({ kind: 'unverified' })
+		expect(
+			prepare.mock.calls.filter(([sql]) => sql.includes('WHERE email = ?')),
+		).toHaveLength(1)
+	} finally {
+		prepare.mockRestore()
+	}
+})
+
 test('classification reads live account state for the inbox org', async () => {
 	const t = await setup()
 	const classify = (from: string, orgId: OwnerId = t.orgId) =>

@@ -63,7 +63,66 @@ export const loadOrgMembers = createServerFn({ method: 'GET' })
 			throw new PermissionDeniedError(access.error)
 		}
 
-		return loadOrgMembersData({ ...input, org: access.org })
+		return loadOrgMembersData({
+			...input,
+			org: access.org,
+			includeInvites: false,
+		})
+	})
+
+async function orgMemberInviteContext(slug: string) {
+	const [input, { resolveOrgManagementAccess, orgHasPermission }] =
+		await Promise.all([
+			orgContext(slug, 'members'),
+			import('../../src/app/org-management-access.ts'),
+		])
+	const access = await resolveOrgManagementAccess({
+		...input,
+		permission: 'member:read',
+	})
+	if (!access.ok && access.status === 404) throw notFound()
+	if (
+		!access.ok ||
+		access.org.personal ||
+		!(await orgHasPermission(input.env, input.user, 'member:write'))
+	) {
+		const { setResponseStatus } = await import('@tanstack/react-start/server')
+		setResponseStatus(403)
+		throw new PermissionDeniedError(
+			'You do not have permission to invite members to this organization.',
+		)
+	}
+	return { ...input, db: input.env.APP_DB, orgId: access.org.id }
+}
+
+export const loadOrgInviteTeamOptions = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const [input, { loadAssignableInviteTeams }] = await Promise.all([
+			orgMemberInviteContext(data.slug),
+			import('../../src/app/handlers/org-members.ts'),
+		])
+		return loadAssignableInviteTeams(input)
+	})
+
+export const loadOrgMemberInviteLinks = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const [{ db, orgId }, { loadOrgMemberInviteLinks }] = await Promise.all([
+			orgMemberInviteContext(data.slug),
+			import('../../src/app/handlers/org-members.ts'),
+		])
+		return loadOrgMemberInviteLinks(db, orgId)
+	})
+
+export const loadOrgPendingMemberInvites = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const [{ db, orgId }, { loadOrgPendingMemberInvites }] = await Promise.all([
+			orgMemberInviteContext(data.slug),
+			import('../../src/app/handlers/org-members.ts'),
+		])
+		return loadOrgPendingMemberInvites(db, orgId)
 	})
 
 export const loadOrgSettings = createServerFn({ method: 'GET' })
@@ -89,18 +148,18 @@ export const loadOrgSettings = createServerFn({ method: 'GET' })
 		return loadOrgSettingsData({ ...input, org: access.org })
 	})
 
-export const loadOrgSessionInsights = createServerFn({ method: 'GET' })
+export const loadOrgSettingsCustomDomains = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {
-		const input = await orgContext(data.slug, 'settings/session-insights')
-		const [{ resolveOrgManagementAccess }, { loadOrgSessionInsightsData }] =
+		const [input, { resolveOrgManagementAccess }, { loadCustomDomainsView }] =
 			await Promise.all([
+				orgContext(data.slug, 'settings'),
 				import('../../src/app/org-management-access.ts'),
-				import('../../src/app/handlers/session-insights.ts'),
+				import('../../src/app/handlers/org-settings.ts'),
 			])
 		const access = await resolveOrgManagementAccess({
 			...input,
-			permission: 'org:read',
+			permission: 'org:write',
 		})
 		if (!access.ok) {
 			if (access.status === 404) throw notFound()
@@ -108,8 +167,50 @@ export const loadOrgSessionInsights = createServerFn({ method: 'GET' })
 			setResponseStatus(403)
 			throw new PermissionDeniedError(access.error)
 		}
+		return loadCustomDomainsView(input.env, access.org.id)
+	})
 
-		return loadOrgSessionInsightsData({ ...input, org: access.org })
+async function sessionInsightsContext(
+	slug: string,
+	permission: 'org:read' | 'org:write',
+) {
+	const [input, { resolveOrgManagementAccess }] = await Promise.all([
+		orgContext(slug, 'settings/session-insights'),
+		import('../../src/app/org-management-access.ts'),
+	])
+	const access = await resolveOrgManagementAccess({ ...input, permission })
+	if (!access.ok) {
+		if (access.status === 404) throw notFound()
+		const { setResponseStatus } = await import('@tanstack/react-start/server')
+		setResponseStatus(403)
+		throw new PermissionDeniedError(access.error)
+	}
+	return { ...input, org: access.org }
+}
+
+export const loadOrgSessionInsights = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const [input, { loadOrgSessionInsightsData }] = await Promise.all([
+			sessionInsightsContext(data.slug, 'org:read'),
+			import('../../src/app/handlers/session-insights.ts'),
+		])
+		return loadOrgSessionInsightsData(input)
+	})
+
+export const loadOrganizationWideSessionInsights = createServerFn({
+	method: 'GET',
+})
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const [input, { loadSessionInsights }] = await Promise.all([
+			sessionInsightsContext(data.slug, 'org:write'),
+			import('#worker/session-analytics/insights.ts'),
+		])
+		return loadSessionInsights(input.env.APP_DB, {
+			owner: { orgId: input.org.id },
+			now: new Date(),
+		})
 	})
 
 export const loadOrgTeams = createServerFn({ method: 'GET' })
@@ -132,7 +233,93 @@ export const loadOrgTeams = createServerFn({ method: 'GET' })
 			throw new PermissionDeniedError(access.error)
 		}
 
-		return loadOrgTeamsData({ ...input, org: access.org })
+		return loadOrgTeamsData({
+			...input,
+			org: access.org,
+			includeMemberOptions: false,
+			includeInviteLinks: false,
+		})
+	})
+
+async function orgTeamManagementContext(
+	slug: string,
+	requireMemberWrite = false,
+) {
+	const [input, { resolveOrgManagementAccess, orgHasPermission }] =
+		await Promise.all([
+			orgContext(slug, 'teams'),
+			import('../../src/app/org-management-access.ts'),
+		])
+	const access = await resolveOrgManagementAccess({
+		...input,
+		permission: 'team:read',
+	})
+	if (!access.ok && access.status === 404) throw notFound()
+	if (
+		!access.ok ||
+		access.org.personal ||
+		!(await orgHasPermission(input.env, input.user, 'team:write')) ||
+		(requireMemberWrite &&
+			!(await orgHasPermission(input.env, input.user, 'member:write')))
+	) {
+		const { setResponseStatus } = await import('@tanstack/react-start/server')
+		setResponseStatus(403)
+		throw new PermissionDeniedError(
+			'You do not have permission to manage teams in this organization.',
+		)
+	}
+	return { ...input, orgId: access.org.id }
+}
+
+export const loadOrgTeamMemberOptions = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const [{ env, orgId }, { listOrgMembers }] = await Promise.all([
+			orgTeamManagementContext(data.slug),
+			import('../../src/orgs/org-members-list.ts'),
+		])
+		const members = await listOrgMembers(env.APP_DB, orgId)
+		return members.map(({ userId, username, displayName }) => ({
+			userId,
+			username,
+			displayName,
+		}))
+	})
+
+export const loadOrgTeamInviteLinks = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const [{ env, orgId }, { listActiveOrgInviteLinks }] = await Promise.all([
+			orgTeamManagementContext(data.slug, true),
+			import('../../src/orgs/invite-links.ts'),
+		])
+		const links = await listActiveOrgInviteLinks(env.APP_DB, orgId, undefined, {
+			kind: 'team',
+		})
+		return links.flatMap(
+			({
+				target,
+				id,
+				maxUses,
+				useCount,
+				expiresAt,
+				createdByUsername,
+				createdByDisplayName,
+			}) =>
+				target.kind === 'team'
+					? [
+							{
+								id,
+								teamId: target.teamId,
+								maxUses,
+								useCount,
+								expiresAt,
+								createdByUsername,
+								createdByDisplayName,
+							},
+						]
+					: [],
+		)
 	})
 
 export const loadOrgGrants = createServerFn({ method: 'GET' })
@@ -155,44 +342,93 @@ export const loadOrgGrants = createServerFn({ method: 'GET' })
 			throw new PermissionDeniedError(access.error)
 		}
 
-		return loadOrgGrantsData({ ...input, org: access.org })
+		return loadOrgGrantsData({
+			...input,
+			org: access.org,
+			includeOrgWideAccess: false,
+		})
 	})
 
-export const loadOrgSubjectAccess = createServerFn({ method: 'GET' })
-	.validator(
-		slugInput.extend({
-			/** `user:<id>`, `team:<id>`, or `org`. */
-			subject: z.string().trim().min(1).max(220),
-		}),
-	)
+export const loadOrgWideAccess = createServerFn({ method: 'GET' })
+	.validator(slugInput)
 	.handler(async ({ data }) => {
 		const input = await orgContext(data.slug, 'grants')
 		const [
-			{ resolveOrgManagementAccess },
-			{ loadOrgSubjectAccessData, parseOrgAccessSubjectKey },
+			{ resolveOrgManagementAccess, orgHasPermission },
+			{ loadOrgWideAccessSubjects },
 		] = await Promise.all([
 			import('../../src/app/org-management-access.ts'),
-			import('../../src/app/handlers/org-subject-access.ts'),
+			import('../../src/app/handlers/org-grants.ts'),
 		])
 		const access = await resolveOrgManagementAccess({
 			...input,
 			permission: 'member:read',
 		})
-		if (!access.ok) {
-			if (access.status === 404) throw notFound()
+		if (!access.ok && access.status === 404) throw notFound()
+		if (
+			!access.ok ||
+			access.org.personal ||
+			!(await orgHasPermission(input.env, input.user, 'member:write'))
+		) {
 			const { setResponseStatus } = await import('@tanstack/react-start/server')
 			setResponseStatus(403)
-			throw new PermissionDeniedError(access.error)
+			throw new PermissionDeniedError(
+				'You cannot manage access in this organization.',
+			)
 		}
-		const subject = parseOrgAccessSubjectKey(data.subject)
-		if (!subject) throw notFound()
+		return loadOrgWideAccessSubjects(input.env, input.user, access.org.id)
+	})
+
+const orgSubjectInput = slugInput.extend({
+	/** `user:<id>`, `team:<id>`, or `org`. */
+	subject: z.string().trim().min(1).max(220),
+})
+
+async function orgSubjectContext(data: z.infer<typeof orgSubjectInput>) {
+	const [input, { resolveOrgManagementAccess }, { parseOrgAccessSubjectKey }] =
+		await Promise.all([
+			orgContext(data.slug, 'grants'),
+			import('../../src/app/org-management-access.ts'),
+			import('../../src/app/handlers/org-subject-access.ts'),
+		])
+	const access = await resolveOrgManagementAccess({
+		...input,
+		permission: 'member:read',
+	})
+	if (!access.ok) {
+		if (access.status === 404) throw notFound()
+		const { setResponseStatus } = await import('@tanstack/react-start/server')
+		setResponseStatus(403)
+		throw new PermissionDeniedError(access.error)
+	}
+	const subject = parseOrgAccessSubjectKey(data.subject)
+	if (!subject) throw notFound()
+	return { ...input, org: access.org, subject }
+}
+
+export const loadOrgSubjectAccess = createServerFn({ method: 'GET' })
+	.validator(orgSubjectInput)
+	.handler(async ({ data }) => {
+		const [input, { loadOrgSubjectAccessData }] = await Promise.all([
+			orgSubjectContext(data),
+			import('../../src/app/handlers/org-subject-access.ts'),
+		])
 		const loaded = await loadOrgSubjectAccessData({
 			...input,
-			org: access.org,
-			subject,
+			includeOptions: false,
 		})
 		if (!loaded) throw notFound()
 		return loaded
+	})
+
+export const loadOrgSubjectAccessOptions = createServerFn({ method: 'GET' })
+	.validator(orgSubjectInput)
+	.handler(async ({ data }) => {
+		const [input, { loadOrgSubjectGrantOptions }] = await Promise.all([
+			orgSubjectContext(data),
+			import('../../src/app/handlers/org-subject-access.ts'),
+		])
+		return loadOrgSubjectGrantOptions(input)
 	})
 
 export const loadOrgCollaborators = createServerFn({ method: 'GET' })
@@ -250,25 +486,19 @@ async function overviewContext(slug: string) {
 	return { ...input, slug: input.binding.org.slug ?? slug }
 }
 
-/** Overview data awaited by the route loader: repositories, apps, upcoming jobs, and run history. */
+/** The first Overview panel needs apps, execution totals, charts, and billing visibility. */
 export const loadOrgOverview = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {
-		const input = await overviewContext(data.slug)
 		const [
-			{ loadOrgRepositoriesData },
+			input,
 			{ loadOrgOpenableAppsData },
-			{
-				loadOverviewRunHistory,
-				loadOverviewUpcomingJobs,
-				overviewAppsLimit,
-				overviewRepositoriesLimit,
-			},
+			{ loadOverviewRunHistory, overviewAppsLimit },
 			{ canReadOrgRunHistory },
 			{ canReadOrgBilling },
 			{ recordServerTiming },
 		] = await Promise.all([
-			import('../../src/app/org-repositories-data.ts'),
+			overviewContext(data.slug),
 			import('../../src/app/org-apps-data.ts'),
 			import('../../src/app/workspace-overview-data.ts'),
 			import('#app/run-history-access.ts'),
@@ -276,46 +506,112 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 			import('../../src/request-context.ts'),
 		])
 		const orgId = input.user.request.org.id
-		const [repositories, apps, upcomingJobs, runHistory, canReadBilling] =
-			await recordServerTiming(
-				'page',
-				() =>
-					Promise.all([
-						loadOrgRepositoriesData({
-							...input,
-							query: '',
-							limit: overviewRepositoriesLimit,
-						}),
-						loadOrgOpenableAppsData({ ...input, limit: overviewAppsLimit }),
-						loadOverviewUpcomingJobs({ env: input.env, userId: orgId }),
-						// Run history reads only after the org-wide job:read check passes.
-						canReadOrgRunHistory({
-							env: input.env,
-							request: input.user.request,
-						}).then((canReadRuns) =>
-							canReadRuns
-								? loadOverviewRunHistory({ env: input.env, userId: orgId })
-								: null,
-						),
-						canReadOrgBilling({
-							env: input.env,
-							user: input.user,
-							orgSlug: input.slug,
-						}).catch((error) => {
-							console.error('overview billing access check failed', error)
-							return true
-						}),
-					]),
-				input.request,
-			)
+		const [apps, runHistory, canReadBilling] = await recordServerTiming(
+			'page',
+			() =>
+				Promise.all([
+					loadOrgOpenableAppsData({ ...input, limit: overviewAppsLimit }),
+					// Run history reads only after the org-wide job:read check passes.
+					canReadOrgRunHistory({
+						env: input.env,
+						request: input.user.request,
+					}).then((canReadRuns) =>
+						canReadRuns
+							? loadOverviewRunHistory({ env: input.env, userId: orgId })
+							: null,
+					),
+					canReadOrgBilling({
+						env: input.env,
+						user: input.user,
+						orgSlug: input.slug,
+					}).catch((error) => {
+						console.error('overview billing access check failed', error)
+						return true
+					}),
+				]),
+			input.request,
+		)
 		return {
 			slug: input.slug,
 			runHistory,
-			repositories: repositories.packages,
 			apps: apps.apps,
-			upcomingJobs,
 			canReadBilling,
 		}
+	})
+
+export const loadOrgOverviewRepositories = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const [input, { loadOrgRepositoriesData }, { overviewRepositoriesLimit }] =
+			await Promise.all([
+				overviewContext(data.slug),
+				import('../../src/app/org-repositories-data.ts'),
+				import('../../src/app/workspace-overview-data.ts'),
+			])
+		const repositories = await loadOrgRepositoriesData({
+			...input,
+			query: '',
+			limit: overviewRepositoriesLimit,
+			includeSignifierCounts: false,
+		})
+		return repositories.packages
+	})
+
+export const loadOrgOverviewUpcomingJobs = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const [input, { loadOverviewUpcomingJobs }] = await Promise.all([
+			overviewContext(data.slug),
+			import('../../src/app/workspace-overview-data.ts'),
+		])
+		return loadOverviewUpcomingJobs({
+			env: input.env,
+			userId: input.user.request.org.id,
+		})
+	})
+
+export const loadOrgOverviewRecentRuns = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const [input, { canReadOrgRunHistory }, { loadOverviewRecentRuns }] =
+			await Promise.all([
+				overviewContext(data.slug),
+				import('#app/run-history-access.ts'),
+				import('../../src/app/workspace-overview-data.ts'),
+			])
+		if (
+			!(await canReadOrgRunHistory({
+				env: input.env,
+				request: input.user.request,
+			}))
+		)
+			throw notFound()
+		return loadOverviewRecentRuns({
+			env: input.env,
+			userId: input.user.request.org.id,
+		})
+	})
+
+export const loadOrgOverviewRunLocations = createServerFn({ method: 'GET' })
+	.validator(slugInput)
+	.handler(async ({ data }) => {
+		const [input, { canReadOrgRunHistory }, { loadOverviewRunLocations }] =
+			await Promise.all([
+				overviewContext(data.slug),
+				import('#app/run-history-access.ts'),
+				import('../../src/app/workspace-overview-data.ts'),
+			])
+		if (
+			!(await canReadOrgRunHistory({
+				env: input.env,
+				request: input.user.request,
+			}))
+		)
+			return null
+		return loadOverviewRunLocations({
+			env: input.env,
+			userId: input.user.request.org.id,
+		})
 	})
 
 /**
@@ -368,12 +664,13 @@ export const loadOrgRepositories = createServerFn({ method: 'GET' })
 		slugInput.extend({
 			query: z.string().default(''),
 			limit: z.number().int().positive().max(100).optional(),
+			includeSignifierCounts: z.boolean().optional(),
 		}),
 	)
 	.handler(async ({ data }) => {
-		const input = await orgContext(data.slug, 'repositories')
-		const [{ orgSectionDenial }, { loadOrgRepositoriesData }] =
+		const [input, { orgSectionDenial }, { loadOrgRepositoriesData }] =
 			await Promise.all([
+				orgContext(data.slug, 'repositories'),
 				import('../../src/app/org-request-binding.ts'),
 				import('../../src/app/org-repositories-data.ts'),
 			])
@@ -382,6 +679,27 @@ export const loadOrgRepositories = createServerFn({ method: 'GET' })
 			...input,
 			query: data.query,
 			limit: data.limit,
+			includeSignifierCounts: data.includeSignifierCounts,
+		})
+	})
+
+export const loadOrgRepositoryCounts = createServerFn({ method: 'GET' })
+	.validator(
+		slugInput.extend({
+			packageSlugs: z.array(z.string().min(1).max(200)).min(1).max(48),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [input, { orgSectionDenial }, { loadOrgRepositoryCounts }] =
+			await Promise.all([
+				orgContext(data.slug, 'repositories'),
+				import('../../src/app/org-request-binding.ts'),
+				import('../../src/app/org-repositories-data.ts'),
+			])
+		if (orgSectionDenial(input.binding, 'repositories')) throw notFound()
+		return loadOrgRepositoryCounts({
+			...input,
+			packageSlugs: data.packageSlugs,
 		})
 	})
 

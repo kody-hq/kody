@@ -17,6 +17,7 @@ export function createSessionHandler(env: Env) {
 			request,
 			env,
 			sessionOrgPathname(request),
+			{ includeInvites: true },
 		)
 		if (!loaded.session) {
 			return jsonResponse(

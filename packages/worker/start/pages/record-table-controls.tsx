@@ -95,6 +95,8 @@ export function RecordTableSelect(props: {
 	label: string
 	value: string
 	onChange: (value: string) => void
+	onOpenChange?: (open: boolean) => void
+	optionsStatus?: string
 	children: Slot
 }) {
 	const id = useId()
@@ -124,6 +126,8 @@ export function RecordTableSelect(props: {
 				placeholder={options.find((option) => option.id === '')?.label}
 				options={options}
 				onChange={props.onChange}
+				onOpenChange={props.onOpenChange}
+				optionsStatus={props.optionsStatus}
 			/>
 		</div>
 	)

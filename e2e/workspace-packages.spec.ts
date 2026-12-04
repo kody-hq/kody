@@ -64,7 +64,7 @@ test.beforeAll(async () => {
 						loader: 'tsx',
 						contents:
 							args.path === '@tanstack/react-router'
-								? `export function isNotFound(){return false} export function useRouter(){return {navigate:async({href})=>history.pushState({},'',href)}}`
+								? `export function isNotFound(){return false} export function isRedirect(){return false} export function useRouter(){return {navigate:async({href})=>history.pushState({},'',href)}}`
 								: // The fixture passes `query` in, so the page-query layer (and
 									// its server-aware imports) never runs here.
 									args.path.endsWith('page-query.ts')

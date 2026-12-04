@@ -141,8 +141,8 @@ export function parseOrgAccessSubjectKey(
 }
 
 async function loadAccessTeam(db: D1Database, orgId: string, teamId: string) {
-	const teams = await listTeams(db, orgId)
-	return teams.find((team) => team.id === teamId) ?? null
+	const [team] = await listTeams(db, orgId, [teamId])
+	return team ?? null
 }
 
 /**
@@ -158,6 +158,7 @@ export async function loadOrgSubjectAccessData(input: {
 	org: ManagedOrg
 	userId?: string
 	subject?: OrgAccessSubjectRef
+	includeOptions?: boolean
 }): Promise<OrgSubjectAccessLoaderData | null> {
 	const ref: OrgAccessSubjectRef | null =
 		input.subject ??
@@ -176,7 +177,7 @@ export async function loadOrgSubjectAccessData(input: {
 	const [canManage, allGrants, memberCount] = await Promise.all([
 		orgHasPermission(input.env, input.user, 'member:write'),
 		listOrgGrantsForView(db, input.org.id),
-		countOrgMembers(db, input.org.id),
+		team ? 0 : countOrgMembers(db, input.org.id),
 	])
 	const grants: Array<OrgSubjectAccessGrant> = []
 	for (const grant of allGrants) {
@@ -199,6 +200,7 @@ export async function loadOrgSubjectAccessData(input: {
 					: false,
 		})
 	}
+	if (canManage) await addCredentialEditPermissions(input, grants)
 	return {
 		ok: true,
 		org: input.org,
@@ -213,7 +215,13 @@ export async function loadOrgSubjectAccessData(input: {
 				}
 			: { kind: 'org', memberCount },
 		grants,
-		options: canManage ? await loadGrantOptions(input, grants) : null,
+		options:
+			canManage && input.includeOptions !== false
+				? await loadGrantOptions(
+						input,
+						grants.filter((grant) => grant.via === 'direct'),
+					)
+				: null,
 	}
 }
 
@@ -222,6 +230,7 @@ async function loadPersonAccess(input: {
 	user: AuthenticatedAppUser
 	org: ManagedOrg
 	userId: string
+	includeOptions?: boolean
 }): Promise<OrgSubjectAccessLoaderData | null> {
 	const db = input.env.APP_DB
 	const subject = await loadAccessSubject(db, input.org.id, input.userId)
@@ -251,9 +260,13 @@ async function loadPersonAccess(input: {
 					: false,
 		})
 	}
+	if (canManage) await addCredentialEditPermissions(input, grants)
 	const options =
-		canManage && subject.role !== 'owner'
-			? await loadGrantOptions(input, grants)
+		canManage && subject.role !== 'owner' && input.includeOptions !== false
+			? await loadGrantOptions(
+					input,
+					grants.filter((grant) => grant.via === 'direct'),
+				)
 			: null
 	return {
 		ok: true,
@@ -277,24 +290,26 @@ async function loadPersonAccess(input: {
 	}
 }
 
-/** Packages and credentials in this organization the viewer may share. */
-async function loadGrantOptions(
-	input: { env: Env; user: AuthenticatedAppUser; org: ManagedOrg },
-	grants: ReadonlyArray<OrgSubjectAccessGrant>,
-): Promise<{
-	packages: Array<OrgSubjectAccessOption>
-	credentials: Array<OrgSubjectAccessOption>
-}> {
+export async function loadOrgSubjectGrantOptions(input: {
+	env: Env
+	user: AuthenticatedAppUser
+	org: ManagedOrg
+	subject: OrgAccessSubjectRef
+}) {
+	if (!(await orgHasPermission(input.env, input.user, 'member:write')))
+		return null
 	const db = input.env.APP_DB
-	const direct = new Set(
-		grants
-			.filter((grant) => grant.via === 'direct')
-			.map((grant) => `${grant.resourceType}:${grant.resourceId}`),
-	)
-	const access = await computeEffectivePermissions({
-		env: input.env,
-		request: input.user.request,
-	})
+	const target = await resolveGrantTarget(db, input.org, input.subject)
+	if (!target.ok) return null
+	const direct = await listGrants({ db, orgId: input.org.id, ...target })
+	return loadGrantOptions(input, direct)
+}
+
+async function addCredentialEditPermissions(
+	input: { env: Env; user: AuthenticatedAppUser; org: ManagedOrg },
+	grants: Array<OrgSubjectAccessGrant>,
+) {
+	const db = input.env.APP_DB
 	const editable = grants.filter(
 		(grant) =>
 			grant.via === 'direct' &&
@@ -303,6 +318,10 @@ async function loadGrantOptions(
 			grant.preset === null,
 	)
 	if (editable.length > 0) {
+		const access = await computeEffectivePermissions({
+			env: input.env,
+			request: input.user.request,
+		})
 		const credentials = await listOrgCredentialsByIds(db, input.org.id, [
 			...new Set(editable.map((grant) => grant.resourceId)),
 		])
@@ -316,19 +335,40 @@ async function loadGrantOptions(
 			)
 		}
 	}
-	const packageRows = await db
-		.prepare(
-			`SELECT id, name, kody_id, has_app FROM saved_packages
+}
+
+/** Packages and credentials in this organization the viewer may share. */
+async function loadGrantOptions(
+	input: { env: Env; user: AuthenticatedAppUser; org: ManagedOrg },
+	grants: ReadonlyArray<{ resourceType: string; resourceId: string }>,
+): Promise<{
+	packages: Array<OrgSubjectAccessOption>
+	credentials: Array<OrgSubjectAccessOption>
+}> {
+	const db = input.env.APP_DB
+	const direct = new Set(
+		grants.map((grant) => `${grant.resourceType}:${grant.resourceId}`),
+	)
+	const access = await computeEffectivePermissions({
+		env: input.env,
+		request: input.user.request,
+	})
+	const [packageRows, credentials] = await Promise.all([
+		db
+			.prepare(
+				`SELECT id, name, kody_id, has_app FROM saved_packages
 			 WHERE user_id = ? AND deleted_at IS NULL
 			 ORDER BY name ASC LIMIT ?`,
-		)
-		.bind(input.org.id, maxPackageOptions)
-		.all<{
-			id: string
-			name: string | null
-			kody_id: string | null
-			has_app: number | null
-		}>()
+			)
+			.bind(input.org.id, maxPackageOptions)
+			.all<{
+				id: string
+				name: string | null
+				kody_id: string | null
+				has_app: number | null
+			}>(),
+		loadCredentialOptions(input, access, direct),
+	])
 	const packages: Array<OrgSubjectAccessOption> = []
 	for (const row of packageRows.results ?? []) {
 		if (direct.has(`package:${row.id}`)) continue
@@ -360,7 +400,7 @@ async function loadGrantOptions(
 	}
 	return {
 		packages,
-		credentials: await loadCredentialOptions(input, access, direct),
+		credentials,
 	}
 }
 

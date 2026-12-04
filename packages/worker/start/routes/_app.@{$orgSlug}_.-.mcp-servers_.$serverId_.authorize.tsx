@@ -14,6 +14,7 @@ export const Route = createFileRoute(
 	'/_app/@{$orgSlug}_/-/mcp-servers_/$serverId_/authorize',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: {
 			section: 'mcp-servers',
 			suffix: [{ param: 'serverId' }, 'authorize'],

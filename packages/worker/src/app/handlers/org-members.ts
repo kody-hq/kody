@@ -150,47 +150,95 @@ function toInviteLinkView(
 	]
 }
 
+export async function loadOrgPendingMemberInvites(
+	db: D1Database,
+	orgId: string,
+) {
+	return (await listPendingOrgInvites(db, orgId)).map(toInviteView)
+}
+
+export async function loadOrgMemberInviteLinks(db: D1Database, orgId: string) {
+	const links = await listActiveOrgInviteLinks(db, orgId)
+	const teams = await listTeams(db, orgId, [
+		...new Set(links.flatMap((link) => link.teamIds)),
+	])
+	const teamNames = new Map(teams.map((team) => [team.id, team.name]))
+	return links.flatMap((link) => toInviteLinkView(link, teamNames))
+}
+
+async function canAssignInviteTeam(
+	input: { env: Env; user: Parameters<typeof orgHasPermission>[1] },
+	teamId: string,
+) {
+	try {
+		await proveMembershipEffects({
+			actor: { env: input.env, request: input.user.request },
+			teamIds: [teamId],
+			operation: ['member:write'],
+		})
+		return true
+	} catch (error) {
+		if (error instanceof McpCallerError) return false
+		throw error
+	}
+}
+
+export async function loadAssignableInviteTeams(input: {
+	env: Env
+	user: Parameters<typeof orgHasPermission>[1]
+	orgId: string
+}) {
+	const teams = await listTeams(input.env.APP_DB, input.orgId)
+	const choices = await Promise.all(
+		teams.map(async ({ id, slug, name }) =>
+			(await canAssignInviteTeam(input, id)) ? { id, slug, name } : null,
+		),
+	)
+	return choices.filter((team) => team !== null)
+}
+
 export async function loadOrgMembersData(input: {
 	env: Env
 	user: Parameters<typeof orgHasPermission>[1]
 	org: ManagedOrg
+	includeInvites?: boolean
 }): Promise<OrgMembersLoaderData> {
 	// Signup orgs keep membership management off the web — invite flows there
 	// would let a second owner treat the account org like a team org.
 	const canManage =
 		!input.org.personal &&
 		(await orgHasPermission(input.env, input.user, 'member:write'))
+	const includeInvites = canManage && input.includeInvites !== false
 	const [members, invites, inviteLinks, teams] = await Promise.all([
 		listOrgMembers(input.env.APP_DB, input.org.id),
-		canManage
+		includeInvites
 			? listPendingOrgInvites(input.env.APP_DB, input.org.id)
 			: Promise.resolve([]),
-		canManage
+		includeInvites
 			? listActiveOrgInviteLinks(input.env.APP_DB, input.org.id)
 			: Promise.resolve([]),
-		canManage ? listTeams(input.env.APP_DB, input.org.id) : Promise.resolve([]),
+		includeInvites ? listTeams(input.env.APP_DB, input.org.id) : [],
 	])
 	const teamNamesById = new Map(teams.map((team) => [team.id, team.name]))
 	const roles: ReadonlyArray<OrgRole> = ['owner', 'admin', 'member', 'billing']
-	const optionsFor = (currentRole?: OrgRole, teamIds?: Array<string>) =>
+	const optionsFor = (currentRole?: OrgRole) =>
 		Promise.all(
-			(teamIds ? [null] : roles.filter((role) => role !== currentRole)).map(
-				async (role) => {
+			roles
+				.filter((role) => role !== currentRole)
+				.map(async (role) => {
 					try {
 						await proveMembershipEffects({
 							actor: { env: input.env, request: input.user.request },
-							role: role ?? undefined,
+							role,
 							currentRole,
-							teamIds,
 							operation: ['member:write'],
 						})
-						return role ?? 'member'
+						return role
 					} catch (error) {
 						if (error instanceof McpCallerError) return null
 						throw error
 					}
-				},
-			),
+				}),
 		).then((options) =>
 			options.filter((role): role is OrgRole => role !== null),
 		)
@@ -204,7 +252,7 @@ export async function loadOrgMembersData(input: {
 				).then(Object.fromEntries),
 				Promise.all(
 					teams.map(async (team) =>
-						(await optionsFor(undefined, [team.id])).length ? team.id : null,
+						(await canAssignInviteTeam(input, team.id)) ? team.id : null,
 					),
 				).then((ids) => ids.filter((id) => id !== null)),
 			])

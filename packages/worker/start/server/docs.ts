@@ -30,7 +30,6 @@ export const loadDoc = createServerFn({ method: 'GET' })
 			{ getRequest, setResponseHeader },
 			{ setAuthSessionSecret },
 			{ loadAccessibleDocDetail },
-			{ loadSessionInfo },
 			{ loadDocumentHead },
 		] = await Promise.all([
 			import('cloudflare:workers'),
@@ -38,22 +37,18 @@ export const loadDoc = createServerFn({ method: 'GET' })
 			import('@tanstack/react-start/server'),
 			import('../../src/app/auth-session.ts'),
 			import('../../src/app/handlers/docs.ts'),
-			import('../../src/app/session-info.ts'),
 			import('./document-head.ts'),
 		])
 		const bindings = getEnv(env)
 		setAuthSessionSecret(bindings.COOKIE_SECRET)
 		const request = getRequest()
-		// The envelope includes the viewer session, so it must never enter a shared cache.
+		// This endpoint also serves admin-only guides.
 		setResponseHeader('Cache-Control', 'private, no-store')
 		const detail = await loadAccessibleDocDetail(request, bindings, data.slug)
 		if (!detail) throw notFound()
 		const { doc } = detail
-		const { session, setCookie } = await loadSessionInfo(request, bindings)
-		if (setCookie) setResponseHeader('Set-Cookie', setCookie)
 		return {
 			doc,
-			session,
 			head: loadDocumentHead('docDetail', docHref(doc.slug), {
 				docDetail: doc,
 			}),

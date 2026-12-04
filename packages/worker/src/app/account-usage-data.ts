@@ -1,4 +1,3 @@
-import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { parseStoredPlanName, parseStripePlanName } from '#universal/plans.ts'
 import {
 	canBuyCreditsForUser,
@@ -8,7 +7,13 @@ import type { BillingPageOrg } from '#app/account-billing-data.ts'
 import {
 	loadAccountUsageStory,
 	presentAccountComputeStory,
+	readAccountActivity,
 } from '#app/account-usage-story.ts'
+import {
+	utcDayKey,
+	utcMonthKey,
+	utcWeekStart,
+} from '@kody-internal/shared/date-keys.ts'
 import { isBillingConfigured } from '#worker/billing/billing-config.ts'
 import { resolveGiftTrialCheckout } from '#worker/billing/gift-trial-checkout.ts'
 import {
@@ -45,7 +50,8 @@ import {
 	loadCreditAttributionSources,
 } from '#worker/usage/credit-attribution.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
-import type { WorkspaceBilling } from '#universal/workspace-charts.ts'
+
+export type UsagePageOrg = Pick<BillingPageOrg, 'id' | 'slug' | 'personal'>
 
 type PersonalUsageRow = UserEntitlementRow & {
 	id: number
@@ -54,11 +60,11 @@ type PersonalUsageRow = UserEntitlementRow & {
 	org_id: string
 	username: string
 	stripe_customer_id: string | null
+	signup_welcome_credits_pending: number
 }
 
 type TeamUsageRow = UserEntitlementRow & {
 	slug: string
-	display_name: string | null
 	stripe_customer_id: string | null
 }
 
@@ -67,6 +73,7 @@ type ResolvedUsageOrg = {
 	username: string
 	stripeCustomerId: string | null
 	row: UserEntitlementRow
+	welcomeCreditsPending?: boolean
 }
 
 async function readPersonalUsageOrg(
@@ -75,7 +82,7 @@ async function readPersonalUsageOrg(
 ): Promise<ResolvedUsageOrg | null> {
 	const row = await env.APP_DB.prepare(
 		`SELECT u.id, u.stable_user_id, u.personal_org_id, o.id AS org_id,
-		        u.username, o.stripe_customer_id, ${userEntitlementColumnsSql('o')}
+		        u.username, o.stripe_customer_id, o.signup_welcome_credits_pending, ${userEntitlementColumnsSql('o')}
 		 FROM users u
 		 INNER JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)
 		 WHERE u.id = ?${andLiveDeletedAtSql('u')}${andLiveDeletedAtSql('o')}`,
@@ -91,6 +98,7 @@ async function readPersonalUsageOrg(
 		// Usage / wallets / welcome credits are owner-keyed (personal org id).
 		usageUserId: ownerIdFromStored(orgId),
 		username: row.username,
+		welcomeCreditsPending: row.signup_welcome_credits_pending === 1,
 		stripeCustomerId: row.stripe_customer_id?.trim() || null,
 		row,
 	}
@@ -98,10 +106,10 @@ async function readPersonalUsageOrg(
 
 async function readTeamUsageOrg(
 	env: Env,
-	org: BillingPageOrg,
+	org: UsagePageOrg,
 ): Promise<ResolvedUsageOrg | null> {
 	const row = await env.APP_DB.prepare(
-		`SELECT slug, display_name, stripe_customer_id, ${userEntitlementColumnsSql()}
+		`SELECT slug, stripe_customer_id, ${userEntitlementColumnsSql()}
 		 FROM orgs
 		 WHERE id = ?${andLiveDeletedAtSql()}`,
 	)
@@ -125,10 +133,12 @@ export async function loadAccountUsageData(input: {
 	env: Env
 	/** `users.id` of the signed-in person (personal-org overlays). */
 	userId: number
-	org: BillingPageOrg
+	org: UsagePageOrg
 	now?: Date
 	notice?: string
 	error?: string
+	includeAttribution?: boolean
+	includeLimits?: boolean
 }): Promise<AccountUsageLoaderData | null> {
 	const now = input.now ?? new Date()
 	const resolved = input.org.personal
@@ -146,7 +156,7 @@ export async function loadAccountUsageData(input: {
 	// Best-effort: retry a creation-time welcome grant that failed earlier.
 	// No-ops unless signup_welcome_credits_pending is set (no pre-ship backfill).
 	// Team orgs never receive the signup welcome grant.
-	if (input.org.personal) {
+	if (resolved.welcomeCreditsPending) {
 		await reconcileSignupWelcomeCreditsIfPending({
 			db: input.env.APP_DB,
 			userId: usageUserId,
@@ -165,24 +175,6 @@ export async function loadAccountUsageData(input: {
 		now,
 		...(wallet ? { balanceMicroUsd: wallet.balanceMicroUsd } : {}),
 	})
-	const [snapshot, computeOverage] = await Promise.all([
-		readEntitlementUsageSnapshot({
-			db: input.env.APP_DB,
-			env: input.env,
-			usageUserId,
-			entitlement,
-			now,
-		}),
-		readAccountComputeOverage({
-			db: input.env.APP_DB,
-			stableUserId: usageUserId,
-			plan: entitlement.plan,
-			ladder: entitlement.ladder,
-			creditWallet: entitlement.creditWallet,
-			limitOverrides: entitlement.limitOverrides,
-			now,
-		}),
-	])
 	const canBuyCredits = canBuyCreditsForUser({
 		row,
 		entitlement,
@@ -190,57 +182,129 @@ export async function loadAccountUsageData(input: {
 	})
 	const hasPaidProSubscription = isPayingForCreditsPro(row)
 	const billingHref = orgBillingPath(input.org.slug)
-	const { credits, wallet: creditsWallet } = await loadAccountUsageCredits({
-		env: input.env,
+	const computeOverageRead = readAccountComputeOverage({
+		db: input.env.APP_DB,
 		stableUserId: usageUserId,
-		entitlement,
-		canBuyCredits,
-		hasPaidProSubscription,
-		computeOverage,
+		plan: entitlement.plan,
+		ladder: entitlement.ladder,
+		creditWallet: entitlement.creditWallet,
+		limitOverrides: entitlement.limitOverrides,
 		now,
-		billingHref,
-		...(wallet ? { wallet } : {}),
 	})
-	const [story, whereItWent] = await Promise.all([
-		loadAccountUsageStory({
-			db: input.env.APP_DB,
-			stableUserId: usageUserId,
-			plan: entitlement.plan,
-			creditWallet: entitlement.creditWallet,
-			canBuyCredits: canBuyCredits && isBillingConfigured(input.env),
-			hasPaidProSubscription,
-			computeOverage,
-			now,
-			...(creditsWallet ? { wallet: creditsWallet } : {}),
-		}),
-		loadCreditAttributionBreakdown({
-			db: input.env.APP_DB,
-			stableUserId: usageUserId,
-			username,
-			computeOverage,
-			now,
-		}),
-	])
+	const [snapshot, computeOverage, { credits, story }, whereItWent] =
+		await Promise.all([
+			input.includeLimits === false
+				? null
+				: readEntitlementUsageSnapshot({
+						db: input.env.APP_DB,
+						env: input.env,
+						usageUserId,
+						entitlement,
+						now,
+					}),
+			computeOverageRead,
+			Promise.all([
+				computeOverageRead.then((computeOverage) =>
+					loadAccountUsageCredits({
+						env: input.env,
+						stableUserId: usageUserId,
+						entitlement,
+						canBuyCredits,
+						hasPaidProSubscription,
+						computeOverage,
+						now,
+						billingHref,
+						...(wallet ? { wallet } : {}),
+					}),
+				),
+				readAccountActivity({
+					db: input.env.APP_DB,
+					stableUserId: usageUserId,
+					month: utcMonthKey(now),
+				}),
+				computeOverageRead,
+			]).then(
+				async ([
+					{ credits, wallet: creditsWallet },
+					activity,
+					computeOverage,
+				]) => {
+					const story = await loadAccountUsageStory({
+						db: input.env.APP_DB,
+						stableUserId: usageUserId,
+						plan: entitlement.plan,
+						creditWallet: entitlement.creditWallet,
+						canBuyCredits: canBuyCredits && isBillingConfigured(input.env),
+						hasPaidProSubscription,
+						computeOverage,
+						now,
+						activity,
+						...(creditsWallet ? { wallet: creditsWallet } : {}),
+					})
+					return { credits, story }
+				},
+			),
+			computeOverageRead.then((computeOverage) =>
+				input.includeAttribution === false
+					? undefined
+					: loadCreditAttributionBreakdown({
+							db: input.env.APP_DB,
+							stableUserId: usageUserId,
+							username,
+							computeOverage,
+							now,
+						}),
+			),
+		])
 
 	return {
 		ok: true,
-		plan: snapshot.plan,
+		plan: entitlement.plan,
 		manualPlan,
 		stripePlan,
 		...(giftTrialCheckout ? { giftTrialCheckout } : {}),
-		today: snapshot.today,
-		weekStart: snapshot.weekStart,
-		entitlementConsumption: snapshot.resources.map(toAccountUsageRow),
+		today: utcDayKey(now),
+		weekStart: utcWeekStart(now),
+		entitlementConsumption: snapshot?.resources.map(toAccountUsageRow) ?? [],
 		// Monthly include pressure is the credits alarm (`creditsAlarm`), not a
 		// warning row, so the page raises it once.
-		warnings: snapshot.warnings.map(toAccountUsageRow),
+		warnings: snapshot?.warnings.map(toAccountUsageRow) ?? [],
 		computeOverage,
 		canBuyCredits,
 		...story,
-		whereItWent,
+		...(whereItWent ? { whereItWent } : {}),
 		credits,
 		...(input.notice ? { notice: input.notice } : {}),
 		...(input.error ? { error: input.error } : {}),
+	}
+}
+
+export async function loadAccountUsageLimits(input: {
+	env: Env
+	userId: number
+	org: UsagePageOrg
+}) {
+	const now = new Date()
+	const resolved = input.org.personal
+		? await readPersonalUsageOrg(input.env, input.userId)
+		: await readTeamUsageOrg(input.env, input.org)
+	if (!resolved) return null
+	const entitlement = await resolveUserEntitlementFromRow({
+		db: input.env.APP_DB,
+		stableUserId: resolved.usageUserId,
+		row: resolved.row,
+		now,
+	})
+	const snapshot = await readEntitlementUsageSnapshot({
+		db: input.env.APP_DB,
+		env: input.env,
+		usageUserId: resolved.usageUserId,
+		entitlement,
+		now,
+	})
+	return {
+		entitlementConsumption: snapshot.resources.map(toAccountUsageRow),
+		warnings: snapshot.warnings.map(toAccountUsageRow),
 	}
 }
 
@@ -280,13 +344,17 @@ function toAccountUsageRow(row: {
  *
  * For usage meters and Credits details, see {@link loadAccountUsageData}.
  */
-export async function loadAccountBillingSummary(input: {
+type AccountBillingUsageInput = {
 	env: Env
-	/** `users.id` of the signed-in person (personal-org overlays). */
 	userId: number
-	org: BillingPageOrg
+	org: UsagePageOrg
 	now?: Date
-}): Promise<WorkspaceBilling | null> {
+}
+
+async function readAccountBillingUsage(
+	input: AccountBillingUsageInput,
+	includeBillingSummary: boolean,
+) {
 	const now = input.now ?? new Date()
 	const resolved = input.org.personal
 		? await readPersonalUsageOrg(input.env, input.userId)
@@ -312,15 +380,17 @@ export async function loadAccountBillingSummary(input: {
 			}),
 			walletRead,
 			readMonthlyComputeUsage({ db, stableUserId: usageUserId, month }),
-			creditsEligible
+			includeBillingSummary && creditsEligible
 				? sumCreditAutoRefillCents({ db, userId: usageUserId, month })
 				: 0,
-			loadCreditAttributionSources({
-				db,
-				stableUserId: usageUserId,
-				username,
-				month,
-			}),
+			includeBillingSummary
+				? loadCreditAttributionSources({
+						db,
+						stableUserId: usageUserId,
+						username,
+						month,
+					})
+				: null,
 		])
 	const computeOverage = toAccountComputeOverage({
 		usage,
@@ -329,6 +399,48 @@ export async function loadAccountBillingSummary(input: {
 		creditWallet: entitlement.creditWallet,
 		limitOverrides: entitlement.limitOverrides,
 	})
+	return {
+		now,
+		usageUserId,
+		username,
+		stripeCustomerId,
+		row,
+		entitlement,
+		computeOverage,
+		wallet,
+		refilledThisMonthCents,
+		sources,
+	}
+}
+
+export async function loadAccountCreditAttribution(
+	input: AccountBillingUsageInput,
+) {
+	const usage = await readAccountBillingUsage(input, false)
+	if (!usage) return null
+	return loadCreditAttributionBreakdown({
+		db: input.env.APP_DB,
+		stableUserId: usage.usageUserId,
+		username: usage.username,
+		computeOverage: usage.computeOverage,
+		now: usage.now,
+	})
+}
+
+export async function loadAccountBillingSummary(
+	input: AccountBillingUsageInput,
+) {
+	const usage = await readAccountBillingUsage(input, true)
+	if (!usage?.sources) return null
+	const {
+		wallet,
+		refilledThisMonthCents,
+		sources,
+		stripeCustomerId,
+		row,
+		entitlement,
+		computeOverage,
+	} = usage
 	const canBuyCredits = canBuyCreditsForUser({
 		row,
 		entitlement,

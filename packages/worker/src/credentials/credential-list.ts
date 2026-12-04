@@ -404,6 +404,8 @@ async function loadOwnerRows(input: {
 export async function listCredentialsForViewer(input: {
 	env: Env
 	request: RequestContext
+	/** The current actor's personal org ID, when already read by authentication. */
+	actorPersonalOrgId?: OwnerId | null
 	filters?: CredentialListFilters
 	now?: Date
 }): Promise<Array<CredentialListItem>> {
@@ -420,6 +422,7 @@ export async function listCredentialsForViewer(input: {
 			listPersonalCredentialCandidates({
 				db,
 				actorPersonId: actor,
+				actorPersonalOrgId: input.actorPersonalOrgId,
 				orgId: orgId as OwnerId,
 			}),
 		])
@@ -445,7 +448,8 @@ export async function listCredentialsForViewer(input: {
 		)
 		.map((row) => withScope(row, 'org'))
 	if (actor && personal.length > 0) {
-		const personalOrgId = await loadPersonalOrgIdForPerson(db, actor)
+		const personalOrgId =
+			input.actorPersonalOrgId ?? (await loadPersonalOrgIdForPerson(db, actor))
 		const binding = await loadOrgBindingForOrg(db, actor, personalOrgId)
 		if (binding) {
 			const request: RequestContext = {

@@ -5,6 +5,7 @@ import type { OnboardingLocation } from '#universal/onboarding-process.ts'
 import { documentHead } from '../components/document-head.ts'
 
 export const Route = createFileRoute('/onboarding/step-2_/$service')({
+	staticData: { sessionVerification: 'page-data' },
 	context: () => {
 		return {
 			onboardingSelection: {

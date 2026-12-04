@@ -1,9 +1,51 @@
+import { executeE2eD1Command } from './d1-utils.ts'
+import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 const viewports = [
 	{ name: 'desktop', width: 1440, height: 900 },
 	{ name: 'mobile', width: 390, height: 844 },
 ]
+
+test('Overview loads recent activity when the panel scrolls into view', async ({
+	page,
+	login,
+	seedE2eUser,
+}) => {
+	const id = Date.now() % 100_000_000
+	const user = await seedE2eUser({
+		email: `overview-activity-${id}@example.com`,
+		username: `overview-activity-${id}`,
+		password: 'overview-activity-password',
+	})
+	const ownerId = seedStableUserIdFromEmail(user.email)
+	const grantId = `overview-job-read-${ownerId}`
+	executeE2eD1Command(`
+		INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			created_by_user_id, created_at, updated_at
+		) VALUES (
+			'${grantId}', '${ownerId}', 'org', '${ownerId}', 'user', '${ownerId}',
+			'${ownerId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+		);
+		INSERT INTO grant_permissions (grant_id, permission) VALUES ('${grantId}', 'job:read');
+		UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = '${ownerId}';
+	`)
+	await login({ email: user.email, password: user.password, mode: 'login' })
+	await page.setViewportSize({ width: 1280, height: 420 })
+	await page.goto(`/@${user.username}/-/overview`)
+	await waitForClientHydration(page)
+	await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
+	const recent = page.getByRole('region', { name: 'Recent activity' })
+	await expect(recent).not.toBeInViewport()
+	await expect(
+		recent.getByText('No executions in the last 7 days.'),
+	).toHaveCount(0)
+	await recent.scrollIntoViewIfNeeded()
+	await expect(
+		recent.getByText('No executions in the last 7 days.'),
+	).toBeVisible()
+})
 
 async function readScroll(page: import('@playwright/test').Page) {
 	return page.evaluate(() => ({

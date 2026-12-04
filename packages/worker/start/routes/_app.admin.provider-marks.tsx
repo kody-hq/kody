@@ -12,6 +12,7 @@ const pageQuery = createPageQuery(
 
 export const Route = createFileRoute('/_app/admin/provider-marks')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'admin', item: 'provider-marks' },
 	},
 	context: () => ({ pageQueryInput: undefined }),

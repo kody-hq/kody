@@ -174,6 +174,12 @@ test('multi-org users are evaluated against the request org only', async () => {
 		enabled: true,
 		source: 'global',
 	})
+	await expect(
+		getFeatureFlagEvaluationsForUser(db, user.id, { orgSlug: 'beta' }),
+	).resolves.toEqual(bulkBeta)
+	await expect(
+		getFeatureFlagEvaluationsForUser(db, user.id, { orgSlug: 'missing' }),
+	).resolves.toEqual(bulkNone)
 })
 
 test('user overrides win over org rows in both directions', async () => {

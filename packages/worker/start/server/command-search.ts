@@ -19,7 +19,11 @@ export const searchCommands = createServerFn({ method: 'GET' })
 		if (data.kind === 'repository') {
 			const { loadOrgRepositories } = await import('./org-management.ts')
 			const result = await loadOrgRepositories({
-				data: { slug: data.orgSlug, query: '' },
+				data: {
+					slug: data.orgSlug,
+					query: '',
+					includeSignifierCounts: false,
+				},
 			})
 			commands = result.packages
 				.filter((item) => item.canOpenDetail !== false)

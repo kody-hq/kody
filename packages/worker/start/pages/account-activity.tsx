@@ -3,8 +3,19 @@ import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
-import { useInfiniteQuery, hashKey } from '@tanstack/react-query'
-import { activityQuery } from '../activity-query.ts'
+import { useInfiniteQuery, useQuery, hashKey } from '@tanstack/react-query'
+import { useState } from 'react'
+import {
+	loadActivityRanOnChoices,
+	loadActivitySupplement,
+} from '#start/server/account-collections'
+import { createPageQuery } from '../page-query.ts'
+import { PageSection } from '../components/page-section.tsx'
+import {
+	activityQuery,
+	activityRunQuery,
+	activitySummaryQuery,
+} from '../activity-query.ts'
 import { useRouter } from '@tanstack/react-router'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
@@ -57,6 +68,61 @@ import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 
 const clampedCellCss = recordCellClamp(30)
 
+const activitySupplementQuery = createPageQuery(
+	'loadActivitySupplement',
+	loadActivitySupplement,
+)
+
+const ranOnChoicesQuery = createPageQuery(
+	'loadActivityRanOnChoices',
+	loadActivityRanOnChoices,
+)
+
+function ActivityRanOnFilter({
+	actorKey,
+	orgSlug,
+	value,
+	currentContexts,
+	onChange,
+}: {
+	actorKey: string | null
+	orgSlug: string
+	value: string
+	currentContexts: Array<{ id: string; name: string }>
+	onChange: (value: string) => void
+}) {
+	const [open, setOpen] = useState(false)
+	const query = useQuery({
+		...ranOnChoicesQuery(actorKey, { orgSlug }),
+		enabled: open,
+	})
+	const options = activityRanOnOptions(
+		query.isError ? currentContexts : (query.data ?? currentContexts),
+		value,
+	)
+	return (
+		<RecordTableSelect
+			label="Ran on filter"
+			value={value}
+			onChange={onChange}
+			onOpenChange={setOpen}
+			optionsStatus={
+				query.isError
+					? 'Execution contexts could not load.'
+					: query.isFetching && !query.data
+						? 'Loading execution contexts…'
+						: undefined
+			}
+		>
+			{options.map((option) => (
+				<option key={option.value} value={option.value}>
+					{option.label}
+				</option>
+			))}
+		</RecordTableSelect>
+	)
+}
+
 export function AccountActivityPage({
 	actorKey,
 	pageQueryInput,
@@ -66,11 +132,7 @@ export function AccountActivityPage({
 	pageQueryInput: Parameters<typeof activityQuery>[1]
 	currentHref: string
 }) {
-	const filterScope = hashKey([
-		actorKey,
-		pageQueryInput.orgSlug,
-		pageQueryInput.selectedRunId,
-	])
+	const filterScope = hashKey([actorKey, pageQueryInput.orgSlug])
 	const query = useInfiniteQuery({
 		...activityQuery(actorKey, pageQueryInput),
 		meta: { actorKey, filterScope },
@@ -78,11 +140,24 @@ export function AccountActivityPage({
 			previous?.meta?.filterScope === filterScope ? data : undefined,
 		throwOnError: true,
 	})
+	const selectedId = pageQueryInput.selectedRunId
+	const { data: selectedRun } = useQuery({
+		...activityRunQuery(actorKey, pageQueryInput.orgSlug, selectedId),
+		enabled: selectedId !== null,
+		throwOnError: true,
+	})
+	const { data: summary } = useQuery(
+		activitySummaryQuery(actorKey, pageQueryInput.orgSlug),
+	)
 	const router = useRouter()
 	if (!query.data) return null
 	const first = query.data.pages[0]!.payload
 	// Access can be revoked between pages; any denied page means no history.
-	if (!first || query.data.pages.some((page) => !page.payload)) {
+	if (
+		summary === null ||
+		!first ||
+		query.data.pages.some((page) => !page.payload)
+	) {
 		return (
 			<AccountManagementShell layout="list" currentHref={currentHref}>
 				<AccountPageHeader
@@ -95,13 +170,8 @@ export function AccountActivityPage({
 			</AccountManagementShell>
 		)
 	}
-	const {
-		selectedRun,
-		summary,
-		retentionDays,
-		toggleChanges,
-		packageAppPerformance,
-	} = first
+	if (!('retentionDays' in first)) return null
+	const { retentionDays } = first
 	const seen = new Set<string>()
 	const runs = query.data.pages
 		.flatMap((page) => page.payload?.runs ?? [])
@@ -159,14 +229,11 @@ export function AccountActivityPage({
 		replaceLocation(activityRoute.buildListHref(search, currentHref))
 	}
 
-	const selectedId = pageQueryInput.selectedRunId
-
 	const viewFilter = readViewFilter(currentHref)
 	const statusFilter = readStatusFilter(currentHref)
 	const surfaceFilter = readSurfaceFilter(currentHref)
 	const triageFilter = readTriageFilter(currentHref)
 	const ranOnFilter = readRanOnFilter(currentHref)
-	const ranOnOptions = activityRanOnOptions(first.ranOnContexts, ranOnFilter)
 	const filterSearch = buildActivitySearch({
 		view: viewFilter,
 		status: statusFilter,
@@ -375,24 +442,13 @@ export function AccountActivityPage({
 										</option>
 									))}
 								</RecordTableSelect>
-								<RecordTableSelect
-									label="Ran on filter"
+								<ActivityRanOnFilter
+									actorKey={actorKey}
+									orgSlug={pageQueryInput.orgSlug}
 									value={ranOnFilter}
-									onChange={(value) => {
-										if (
-											!ranOnOptions.some((option) => option.value === value)
-										) {
-											return
-										}
-										updateFilters({ ranOn: value })
-									}}
-								>
-									{ranOnOptions.map((option) => (
-										<option key={option.value} value={option.value}>
-											{option.label}
-										</option>
-									))}
-								</RecordTableSelect>
+									currentContexts={first.ranOnContexts}
+									onChange={(value) => updateFilters({ ranOn: value })}
+								/>
 								<RecordTableSelect
 									label="Triage filter"
 									value={triageFilter}
@@ -496,14 +552,28 @@ export function AccountActivityPage({
 						}
 						record={detail ? renderActivityRunDetail(detail) : null}
 					/>
-					{packageAppPerformance ? (
-						<AccountActivityAppPerformance
-							performance={packageAppPerformance}
-						/>
-					) : null}
-					{toggleChanges ? (
-						<AccountActivityToggleChanges changes={toggleChanges} />
-					) : null}
+					<PageSection
+						query={activitySupplementQuery(actorKey, {
+							orgSlug: pageQueryInput.orgSlug,
+						})}
+						label="Activity reports"
+						minBlockSize={1}
+						placeholder={null}
+						loadWhenVisible
+					>
+						{({ packageAppPerformance, toggleChanges }) => (
+							<div css={{ display: 'grid', gap: spacing.md, minWidth: 0 }}>
+								{packageAppPerformance ? (
+									<AccountActivityAppPerformance
+										performance={packageAppPerformance}
+									/>
+								) : null}
+								{toggleChanges ? (
+									<AccountActivityToggleChanges changes={toggleChanges} />
+								) : null}
+							</div>
+						)}
+					</PageSection>
 				</>
 			) : null}
 		</AccountManagementShell>

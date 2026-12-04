@@ -43,7 +43,7 @@ export const loadExecutionContextsPage = createServerFn({ method: 'GET' })
 		const params = new URLSearchParams(data.search)
 		if (data.cursor) params.set('cursor', data.cursor)
 		const search = params.size ? `?${params}` : ''
-		const { bindings, request, user } = await loadScopedCollection({
+		const { bindings, request, user, binding } = await loadScopedCollection({
 			orgSlug: data.orgSlug,
 			section: 'execution-contexts',
 			returnTo: pathname + search,
@@ -52,6 +52,7 @@ export const loadExecutionContextsPage = createServerFn({ method: 'GET' })
 			env: bindings,
 			request,
 			user,
+			orgBinding: binding,
 			orgSlug: data.orgSlug,
 			contextId: data.contextId ?? null,
 			cursor: data.cursor ?? null,
@@ -236,6 +237,40 @@ export const setExecutionChain = createServerFn({ method: 'POST' })
 				ifMatch: data.ifMatch,
 			}),
 		)
+	})
+
+export const loadExecutionContextMachineAccess = createServerFn({
+	method: 'GET',
+})
+	.validator(z.object({ orgSlug, contextId: segment }))
+	.handler(async ({ data }) => {
+		const [
+			{ loadScopedCollection },
+			{ loadExecutionContextMachineAccessForUser },
+		] = await Promise.all([
+			import('./collection-context.ts'),
+			import('../../src/app/handlers/execution-contexts.ts'),
+		])
+		const {
+			bindings: env,
+			request,
+			user,
+			binding,
+		} = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'execution-contexts',
+			returnTo: routes.orgExecutionContexts.href({
+				orgSlug: data.orgSlug,
+				rest: data.contextId,
+			}),
+		})
+		return loadExecutionContextMachineAccessForUser({
+			env,
+			request,
+			user,
+			orgBinding: binding,
+			...data,
+		})
 	})
 
 export const loadExecutionContextRuns = createServerFn({ method: 'GET' })

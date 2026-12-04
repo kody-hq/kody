@@ -82,6 +82,7 @@ vi.mock('./document-head.ts', () => ({
 }))
 vi.mock('../../src/app/session-info.ts', () => ({
 	loadSessionInfo: async () => ({ session: null, setCookie: null }),
+	loadSessionViewer: async () => ({ user: null, setCookie: null }),
 }))
 vi.mock('../../universal/identity-icon-urls.ts', () => ({
 	resolvePackageListIconUrl: () => null,

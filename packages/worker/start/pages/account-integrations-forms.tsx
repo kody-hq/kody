@@ -24,7 +24,9 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
-import { useMutation } from '@tanstack/react-query'
+import { loadIntegrationUsagePackages } from '#start/server/account-collections'
+import { createPageQuery } from '../page-query.ts'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { usePageInvalidation } from '../page-invalidation.ts'
@@ -146,16 +148,25 @@ export function AddAccountForm(props: {
 	)
 }
 
+const usagePackagesQuery = createPageQuery(
+	'loadIntegrationUsagePackages',
+	loadIntegrationUsagePackages,
+)
+
 export function ConnectionUsageForm(props: {
 	connection: AccountIntegrationListItem
-	savedPackages: ReadonlyArray<{ id: string; kodyId: string }>
 	draft: IntegrationUsageDraft
 	saving: boolean
 	onDraftChange: (draft: IntegrationUsageDraft) => void
 	onSave: () => void
 }) {
-	const { connection, savedPackages, draft, saving, onDraftChange, onSave } =
-		props
+	const { connection, draft, saving, onDraftChange, onSave } = props
+	const { actorKey, orgSlug } = useMatchedPageScope()
+	const packages = useQuery({
+		...usagePackagesQuery(actorKey, { orgSlug: orgSlug ?? '' }),
+		enabled: draft.usageMode === 'packages',
+	})
+	const savedPackages = packages.data ?? []
 	return (
 		<section
 			data-testid="integration-usage"
@@ -214,7 +225,18 @@ export function ConnectionUsageForm(props: {
 				<span>Specific packages only</span>
 			</label>
 			{draft.usageMode === 'packages' ? (
-				savedPackages.length === 0 ? (
+				packages.isError ? (
+					<p role="alert" css={{ ...descriptionCss, margin: 0 }}>
+						Couldn’t load packages.{' '}
+						<Button type="button" onClick={() => void packages.refetch()}>
+							Retry
+						</Button>
+					</p>
+				) : packages.isPending ? (
+					<p role="status" css={{ ...descriptionCss, margin: 0 }}>
+						Loading packages…
+					</p>
+				) : savedPackages.length === 0 ? (
 					<p css={{ ...descriptionCss, margin: 0 }}>
 						Save a package first, then approve it here. Execute cannot use this
 						connection while it is limited to specific packages.

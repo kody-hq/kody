@@ -15,7 +15,10 @@ import { runWithRequestContext } from '#worker/request-context.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
-import { loadRepositoryCreateOptions } from './repository-create.ts'
+import {
+	loadDefaultRepositoryOwner,
+	loadRepositoryCreateOptions,
+} from './repository-create.ts'
 
 const now = '2026-11-18T00:00:00.000Z'
 const personId = testStableUserIdFromEmail('jane@example.com')
@@ -253,4 +256,19 @@ test('owner options prepare a fixed set of D1 statements however many orgs a per
 	const many = await countStatements(3)
 	expect(many).toEqual(few)
 	expect(few).toHaveLength(9)
+})
+
+test('the default owner costs fewer statements than the full picker', async () => {
+	const seed = await seedOrgs(3)
+	seed.queries.length = 0
+	const owner = await inRequest(() =>
+		loadDefaultRepositoryOwner(caller(seed.db)),
+	)
+	const defaultStatements = seed.queries.length
+	seed.queries.length = 0
+	const options = await inRequest(() =>
+		loadRepositoryCreateOptions(caller(seed.db)),
+	)
+	expect(owner).toEqual(options.owners[0])
+	expect(defaultStatements).toBeLessThan(seed.queries.length)
 })

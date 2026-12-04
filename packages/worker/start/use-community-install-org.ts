@@ -22,9 +22,14 @@ function requestedInstallOrg(searchStr: string): string | null {
  * org's Repositories page preselects it and the page data (install badges)
  * reloads for it. Personal is the default and drops the param.
  */
-export function useCommunityInstallOrg(loggedIn: boolean): {
+export function useCommunityInstallOrg(
+	loggedIn: boolean,
+	pickerOpen: boolean,
+): {
 	org: string | null
 	picker: CommunityInstallOrgPicker | null
+	pickerPending: boolean
+	pickerError: boolean
 	/** The forkable orgs, fetched now if the list has not loaded yet. */
 	loadOwners: () => Promise<Array<RepositoryOwnerOption>>
 } {
@@ -40,10 +45,15 @@ export function useCommunityInstallOrg(loggedIn: boolean): {
 	}
 	const query = useQuery({
 		...queryOptions,
-		enabled: loggedIn && actorKey != null,
+		enabled: pickerOpen && loggedIn && actorKey != null,
 	})
-	const loadOwners = async () =>
-		(await queryClient.fetchQuery(queryOptions)).owners
+	const loadOwners = async () => {
+		const { owners } = await queryClient.ensureQueryData({
+			...queryOptions,
+			revalidateIfStale: true,
+		})
+		return owners
+	}
 	const owners = query.data?.owners ?? []
 	const match = requested
 		? owners.find((owner) => owner.slug.toLowerCase() === requested)
@@ -54,10 +64,15 @@ export function useCommunityInstallOrg(loggedIn: boolean): {
 			? match.slug
 			: null
 		: requested
-	if (owners.length < 2) return { org, picker: null, loadOwners }
-	return {
+	const pickerState = {
 		org,
 		loadOwners,
+		pickerPending: query.isPending,
+		pickerError: query.isError,
+	}
+	if (owners.length < 2) return { ...pickerState, picker: null }
+	return {
+		...pickerState,
 		picker: {
 			owners,
 			selected: org,

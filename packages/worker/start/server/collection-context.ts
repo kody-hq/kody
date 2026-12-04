@@ -2,7 +2,7 @@ import { createServerOnlyFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 import type { OrgOwnedAccountSection } from '#universal/org-pages.ts'
 
-/** Resource scope is explicit. The request remains the authenticated RPC/document. */
+/** Resource scope is explicit. The app shell loads flags for the rendered page. */
 export const loadScopedCollection = createServerOnlyFn(
 	async (input: {
 		orgSlug: string
@@ -31,7 +31,7 @@ export const loadScopedCollection = createServerOnlyFn(
 		const authenticated = await requireAuthenticatedPageUser(
 			request,
 			bindings,
-			{ redirectTo: input.returnTo },
+			{ redirectTo: input.returnTo, prefetchFeatureFlags: false },
 		)
 		if (authenticated instanceof Response) {
 			const cookies = authenticated.headers.getSetCookie()
@@ -63,7 +63,7 @@ export const loadScopedCollection = createServerOnlyFn(
 		}
 
 		setResponseHeader('Cache-Control', 'private, no-store')
-		return { bindings, request, user }
+		return { bindings, request, user, binding }
 	},
 )
 
@@ -85,6 +85,7 @@ export const loadPersonalCollection = createServerOnlyFn(
 		const request = getRequest()
 		const user = await requireAuthenticatedPageUser(request, bindings, {
 			redirectTo: returnTo,
+			prefetchFeatureFlags: false,
 		})
 		if (user instanceof Response) {
 			const cookies = user.headers.getSetCookie()

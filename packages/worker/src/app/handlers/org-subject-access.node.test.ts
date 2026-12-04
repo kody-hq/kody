@@ -25,6 +25,7 @@ import { revokeOrganizationGrants } from './org-grants.ts'
 import {
 	grantOrganizationSubjectAccess,
 	loadOrgSubjectAccessData,
+	loadOrgSubjectGrantOptions,
 	parseOrgAccessSubjectKey,
 } from './org-subject-access.ts'
 
@@ -190,7 +191,7 @@ async function setup() {
 			userId: ids[subject],
 			items,
 		})
-	const loadSubject = async (viewer: Person, key: string) => {
+	const subjectInput = async (viewer: Person, key: string) => {
 		const user = await signIn(viewer)
 		const access = await resolveOrgManagementAccess({
 			env,
@@ -202,7 +203,7 @@ async function setup() {
 		if (!access.ok) throw new Error(access.error)
 		const subject = parseOrgAccessSubjectKey(key)
 		if (!subject) throw new Error(`bad subject ${key}`)
-		return loadOrgSubjectAccessData({ env, user, org: access.org, subject })
+		return { env, user, org: access.org, subject }
 	}
 	const grantTo = async (
 		viewer: Person,
@@ -232,14 +233,16 @@ async function setup() {
 		sqlite,
 		load,
 		grant,
-		loadSubject,
+		loadSubject: async (viewer: Person, key: string) =>
+			loadOrgSubjectAccessData(await subjectInput(viewer, key)),
+		subjectInput,
 		grantTo,
 		revokeMany,
 	}
 }
 
 test('an Owner gives a member several packages, an app, and a credential in one save', async () => {
-	const { load, grant, tokenId } = await setup()
+	const { load, grant, tokenId, ids, subjectInput } = await setup()
 	const before = await load('bea', 'ann')
 	expect(before?.subject).toMatchObject({ username: 'ann', role: 'member' })
 	expect(before?.grants).toEqual([])
@@ -262,6 +265,16 @@ test('an Owner gives a member several packages, an app, and a credential in one 
 	expect(results.map((result) => result.ok)).toEqual([true, true, true, false])
 
 	const after = await load('bea', 'ann')
+	const deferredInput = await subjectInput('bea', `user:${ids.ann}`)
+	const overview = await loadOrgSubjectAccessData({
+		...deferredInput,
+		includeOptions: false,
+	})
+	expect(overview?.options).toBeNull()
+	expect(overview?.grants).toEqual(after?.grants)
+	await expect(loadOrgSubjectGrantOptions(deferredInput)).resolves.toEqual(
+		after?.options,
+	)
 	expect(
 		after?.grants
 			.map((entry) => [

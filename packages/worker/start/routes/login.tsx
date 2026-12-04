@@ -7,7 +7,11 @@ import { loadAuthPage } from '#start/server/auth-page'
 import { loginDocumentPost } from '#start/server/auth-document-protocol'
 export const Route = createFileRoute('/login')({
 	server: { handlers: { POST: loginDocumentPost } },
-	staticData: { anonymousDocumentCache: 'marketing', shell: { mode: 'auth' } },
+	staticData: {
+		sessionVerification: 'page-data',
+		anonymousDocumentCache: 'marketing',
+		shell: { mode: 'auth' },
+	},
 	head: staticDocumentHead('login'),
 	loaderDeps: ({ search }) => search,
 	loader: ({ abortController, location }) =>

@@ -256,6 +256,24 @@ test('grant management cannot bypass a restricted ancestor through a direct chil
 	}
 })
 
+test('file listing reuses the permission tree and includes trash only on request', async () => {
+	const f = await fixture()
+	try {
+		const trashed = { ...f.file, trashedAt: '2026-12-01T00:00:00.000Z' }
+		f.store.list.mockResolvedValue([trashed, f.hidden])
+		await f.grant('file', trashed.id, ['file:read'])
+
+		expect((await listFiles(f.context())).files).toEqual([])
+		expect(f.store.list).toHaveBeenCalledTimes(1)
+		expect(
+			(await listFiles(f.context(), true)).files.map((file) => file.id),
+		).toEqual([trashed.id])
+		expect(f.store.list).toHaveBeenCalledTimes(2)
+	} finally {
+		f.sqlite.close()
+	}
+})
+
 test('file reads are filtered, and a read grant never permits writing or deleting', async () => {
 	const f = await fixture()
 	expect(await listFileDirectory(f.context(), null)).toEqual({

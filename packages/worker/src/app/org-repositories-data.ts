@@ -6,11 +6,135 @@ import {
 	computeEffectivePermissions,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
-import { listProfileRepositories } from '#worker/community/profile-service.ts'
+import {
+	listProfileRepositories,
+	listPublicProfilePackages,
+	readProfilePackageSignifierCounts,
+} from '#worker/community/profile-service.ts'
+import { listPublicProfilePackages as listPublicProfilePackageRows } from '#worker/community/profile-repo.ts'
 import { buildOrgAvatarUrl } from '#worker/orgs/org-avatar.ts'
 import type { OrgBinding } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import type { ProfileLoaderData } from '#universal/loader-data.ts'
+
+type OrgInventoryScope = {
+	env: Env
+	user: { mcpUser: McpUserContext }
+	binding: OrgBinding
+}
+
+type OrgInventoryPackage = Awaited<
+	ReturnType<typeof listPublicProfilePackages>
+>[number]
+
+function loadOrgInventoryAccess(input: OrgInventoryScope) {
+	return computeEffectivePermissions({
+		env: input.env,
+		request: deriveRequestContext({
+			user: input.user.mcpUser,
+			source: { kind: 'session' },
+			orgBinding: input.binding,
+		}),
+	})
+}
+
+function orgPackageItem(
+	pkg: OrgInventoryPackage,
+	access: Awaited<ReturnType<typeof loadOrgInventoryAccess>>,
+	orgId: string,
+	slug: string,
+) {
+	const resource = packageResource({
+		id: pkg.packageId,
+		userId: orgId,
+		label: pkg.name,
+	})
+	// A public listing can resolve without permission to read the saved package.
+	const canOpenDetail =
+		checkPermission(access, 'package:read', resource).allowed ||
+		Boolean(pkg.communityListingId)
+	const item = toPublicProfilePackageItem(pkg, {
+		includeOwnerVisibility: true,
+		username: slug,
+		canOpenDetail,
+	})
+	return !canOpenDetail && (pkg.isPrivate || pkg.hidden)
+		? { ...item, iconUrl: null }
+		: item
+}
+
+export async function loadOrgRepositoryCounts(
+	input: OrgInventoryScope & { packageSlugs: string[] },
+) {
+	const orgId = input.binding.org.id
+	const [access, packages] = await Promise.all([
+		loadOrgInventoryAccess(input),
+		listPublicProfilePackageRows(input.env.APP_DB, {
+			ownerStableUserId: orgId,
+			packageSlugs: input.packageSlugs,
+			includePrivate: true,
+		}),
+	])
+	const visible = packages.filter((pkg) =>
+		canSeeResource(
+			access,
+			packageResource({ id: pkg.packageId, userId: orgId, label: pkg.name }),
+		),
+	)
+	const counts = await readProfilePackageSignifierCounts({
+		env: input.env,
+		ownerStableUserId: orgId,
+		packages: visible,
+	})
+	return visible.map(({ packageId, kodyId }) => ({
+		kodyId,
+		...counts.get(packageId)!,
+	}))
+}
+
+export async function loadOrgAppListData(input: OrgInventoryScope) {
+	const orgId = input.binding.org.id
+	const username = input.binding.org.slug ?? ''
+	const [access, packages] = await Promise.all([
+		loadOrgInventoryAccess(input),
+		listPublicProfilePackages({
+			env: input.env,
+			ownerStableUserId: orgId,
+			includePrivate: true,
+			includeSignifierCounts: false,
+		}),
+	])
+	const executableApps = new Set<string>()
+	const apps = []
+	const seen = new Set<string>()
+	for (const pkg of packages) {
+		const leaf = pkg.kodyId.toLowerCase()
+		if (seen.has(leaf)) continue
+		seen.add(leaf)
+		if (!pkg.hasApp) continue
+		const mayRun = checkPermission(access, 'app:execute', {
+			type: 'app',
+			id: pkg.packageId,
+			orgId,
+		}).allowed
+		if (
+			!mayRun &&
+			!canSeeResource(
+				access,
+				packageResource({ id: pkg.packageId, userId: orgId, label: pkg.name }),
+			)
+		)
+			continue
+		if (mayRun) executableApps.add(pkg.kodyId)
+		apps.push(orgPackageItem(pkg, access, orgId, username))
+	}
+	apps.sort(
+		(left, right) =>
+			right.updatedAt.localeCompare(left.updatedAt) ||
+			left.kodyId.localeCompare(right.kodyId),
+	)
+	return { username, apps, executableApps }
+}
 
 /**
  * Repositories owned by an org, personal or team (`saved_packages` and `user_repos` with
@@ -19,14 +143,13 @@ import type { ProfileLoaderData } from '#universal/loader-data.ts'
  * surface — every org member who can open this page sees them (same inventory
  * as MCP `repoList` for the bound org).
  */
-export async function loadOrgRepositoriesData(input: {
-	env: Env
-	query: string
-	limit?: number
-	user: { mcpUser: McpUserContext }
-	binding: OrgBinding
-	includeAppGrants?: boolean
-}): Promise<ProfileLoaderData> {
+export async function loadOrgRepositoriesData(
+	input: OrgInventoryScope & {
+		query: string
+		limit?: number
+		includeSignifierCounts?: boolean
+	},
+): Promise<ProfileLoaderData> {
 	const orgId = input.binding.org.id
 	const slug = input.binding.org.slug ?? ''
 	const query = input.query.trim()
@@ -41,14 +164,7 @@ export async function loadOrgRepositoriesData(input: {
 				avatar_key: string | null
 				created_at: string
 			}>(),
-		computeEffectivePermissions({
-			env: input.env,
-			request: deriveRequestContext({
-				user: input.user.mcpUser,
-				source: { kind: 'session' },
-				orgBinding: input.binding,
-			}),
-		}),
+		loadOrgInventoryAccess(input),
 		// Apply the cap after authorization so hidden packages do not displace visible ones.
 		listProfileRepositories({
 			env: input.env,
@@ -56,23 +172,17 @@ export async function loadOrgRepositoriesData(input: {
 			ownerUsername: slug,
 			...(limit != null && query ? { query } : {}),
 			includePrivate: true,
+			includeSignifierCounts: input.includeSignifierCounts,
 		}),
 	])
-	const allVisible = repositories.filter((pkg) => {
-		if (!pkg.hasPackage) return true
-		return (
+	const allVisible = repositories.filter(
+		(pkg) =>
+			!pkg.hasPackage ||
 			canSeeResource(
 				access,
 				packageResource({ id: pkg.packageId, userId: orgId, label: pkg.name }),
-			) ||
-			(Boolean(input.includeAppGrants && pkg.hasApp) &&
-				checkPermission(access, 'app:execute', {
-					type: 'app',
-					id: pkg.packageId,
-					orgId,
-				}).allowed)
-		)
-	})
+			),
+	)
 	const visible = limit == null ? allVisible : allVisible.slice(0, limit)
 	return {
 		ok: true,
@@ -96,28 +206,7 @@ export async function loadOrgRepositoriesData(input: {
 					username: slug,
 				})
 			}
-			const resource = packageResource({
-				id: pkg.packageId,
-				userId: orgId,
-				label: pkg.name,
-			})
-			// List visibility is broader than the owner package page
-			// (read|execute|write). Link when the viewer can open that page
-			// (`package:read`), or when a public community listing makes the
-			// canonical `/@slug/kodyId` URL resolve without read.
-			const canOpenDetail =
-				checkPermission(access, 'package:read', resource).allowed ||
-				Boolean(pkg.communityListingId)
-			const item = toPublicProfilePackageItem(pkg, {
-				includeOwnerVisibility: true,
-				username: slug,
-				canOpenDetail,
-			})
-			// Private and hidden package icons require package read access. App-only
-			// viewers still get a monogram instead of an inaccessible image.
-			return !canOpenDetail && (pkg.isPrivate || pkg.hidden)
-				? { ...item, iconUrl: null }
-				: item
+			return orgPackageItem(pkg, access, orgId, slug)
 		}),
 		activity: null,
 		query: query || null,

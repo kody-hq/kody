@@ -19,6 +19,7 @@ import {
 	loadAccountIntegrationByName,
 	loadAccountIntegrationsData,
 	loadAccountOauthAppBySlug,
+	loadIntegrationPackageOptions,
 } from './account-integrations-data.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
@@ -59,10 +60,10 @@ async function fakeUser(env: Env, userId: string) {
 	} as LoaderUser
 }
 
-async function createEnv(userId: string) {
+async function createEnv(userId: string, queries?: Array<string>) {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, migrationsDirectory)
-	const env = { APP_DB: createD1FromSqlite(sqlite) } as Env
+	const env = { APP_DB: createD1FromSqlite(sqlite, { queries }) } as Env
 	const user = await fakeUser(env, userId)
 	return {
 		env,
@@ -302,4 +303,34 @@ test('loadAccountIntegrationsData includes OAuth apps with their connections', a
 			'google',
 		),
 	).toBeNull()
+})
+
+test('only reads saved packages for the usage picker or an approval', async () => {
+	const queries: Array<string> = []
+	const userId = ownerIdFromStored('user-integration-usage-picker')
+	const { env, user } = await createEnv(userId, queries)
+	await upsertIntegration({ env, userId, config: googleConfig, audit: null })
+
+	queries.length = 0
+	await loadAccountIntegrationsData(env, user, { includeSavedPackages: false })
+	expect(queries.some((query) => query.includes('FROM saved_packages'))).toBe(
+		false,
+	)
+
+	queries.length = 0
+	await loadIntegrationPackageOptions(env, user)
+	expect(
+		queries.filter((query) => query.includes('FROM saved_packages')),
+	).toHaveLength(1)
+
+	queries.length = 0
+	const payload = await loadAccountIntegrationsData(env, user, {
+		includeSavedPackages: false,
+		approvalName: 'google',
+		approvalPackageId: 'pkg-example',
+	})
+	expect(
+		queries.filter((query) => query.includes('FROM saved_packages')),
+	).toEqual([expect.stringMatching(/\bid IN \(\?\)/i)])
+	expect(payload.approval).toMatchObject({ packageId: 'pkg-example' })
 })

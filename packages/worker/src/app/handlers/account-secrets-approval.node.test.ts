@@ -145,6 +145,7 @@ const mockModule = vi.hoisted(() => ({
 	setSecretAllowedPackages: vi.fn<
 		typeof secretsService.setSecretAllowedPackages
 	>(async (input) => ({
+		credentialId: 'saved-credential-id',
 		name: input.name,
 		scope: input.scope,
 		description: '',
@@ -162,6 +163,7 @@ const mockModule = vi.hoisted(() => ({
 		typeof secretsService.setSecretsAllowedPackages
 	>(async (input) =>
 		input.updates.map((update) => ({
+			credentialId: `fixture-${update.name}`,
 			name: update.name,
 			scope: input.scope,
 			description: '',

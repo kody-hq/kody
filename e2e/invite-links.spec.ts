@@ -1,6 +1,21 @@
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command, packageCreatorGrantSql } from './d1-utils.ts'
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	createRequestGate,
+	expect,
+	test,
+	waitForClientHydration,
+} from './playwright-utils.ts'
+
+function isServerFunction(url: string, name: string) {
+	const path = new URL(url).pathname
+	return (
+		path.startsWith('/_serverFn/') &&
+		Buffer.from(path.slice('/_serverFn/'.length), 'base64url')
+			.toString()
+			.includes(name)
+	)
+}
 
 function sqlString(value: string) {
 	return `'${value.replaceAll("'", "''")}'`
@@ -36,6 +51,89 @@ ${packageCreatorGrantSql({ orgId, packageId: `pkg-links-${runId}`, creatorId: ow
 	return { orgSlug }
 }
 
+test('Teams loads member choices, invite links, and access options when needed', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const runId = Date.now()
+	const owner = await seedE2eUser({
+		email: `team-picker-${runId}@example.com`,
+		username: `team-picker-${runId}`,
+	})
+	const { orgSlug } = seedTeamOrg({
+		runId,
+		ownerId: seedStableUserIdFromEmail(owner.email),
+		packageName: `team-picker-package-${runId}`,
+	})
+	await login({ ...owner, mode: 'login' })
+	const reads: Array<string> = []
+	const inviteReads: Array<string> = []
+	page.on('request', (request) => {
+		if (isServerFunction(request.url(), 'loadOrgTeamMemberOptions'))
+			reads.push(request.url())
+		if (isServerFunction(request.url(), 'loadOrgTeamInviteLinks'))
+			inviteReads.push(request.url())
+	})
+	await page.setViewportSize({ width: 1280, height: 250 })
+	await page.goto(`/@${orgSlug}/-/teams`)
+	await waitForClientHydration(page)
+	const picker = page.getByRole('combobox', { name: 'Add member to Writers' })
+	await expect(picker).toBeVisible()
+	expect(reads).toHaveLength(0)
+	expect(inviteReads).toHaveLength(0)
+	const [response] = await Promise.all([
+		page.waitForResponse((response) =>
+			isServerFunction(response.url(), 'loadOrgTeamMemberOptions'),
+		),
+		picker.click(),
+	])
+	expect(response.ok()).toBe(true)
+	await expect(
+		page.getByRole('option', { name: `@${owner.username}` }),
+	).toBeVisible()
+	expect(reads).toHaveLength(1)
+	await page.keyboard.press('Escape')
+	const copy = page.getByTestId('org-team-invite-link-create')
+	await copy.scrollIntoViewIfNeeded()
+	await expect.poll(() => inviteReads.length).toBe(1)
+	await copy.click()
+	await expect(page.getByTestId('org-team-invite-link-url')).toBeVisible()
+	const created = page.getByTestId('org-team-invite-link')
+	await created.getByRole('button', { name: 'Revoke' }).click()
+	await expect(created).toHaveCount(0)
+
+	let orgWideAccessReads = 0
+	page.on('request', (request) => {
+		if (isServerFunction(request.url(), 'loadOrgWideAccess'))
+			orgWideAccessReads++
+	})
+	await page.goto(`/@${orgSlug}/-/grants`)
+	await waitForClientHydration(page)
+	await expect(
+		page.getByRole('heading', { name: 'Grants', exact: true }),
+	).toBeVisible()
+	expect(orgWideAccessReads).toBe(0)
+	await page.getByTestId('org-wide-access-section').scrollIntoViewIfNeeded()
+	await expect(page.getByTestId('org-wide-read-form')).toBeVisible()
+	expect(orgWideAccessReads).toBe(1)
+
+	let accessOptionReads = 0
+	page.on('request', (request) => {
+		if (isServerFunction(request.url(), 'loadOrgSubjectAccessOptions'))
+			accessOptionReads++
+	})
+	await page.goto(`/@${orgSlug}/-/grants/team/team-links-${runId}`)
+	await waitForClientHydration(page)
+	await expect(
+		page.getByRole('heading', { name: 'Access for Writers' }),
+	).toBeVisible()
+	expect(accessOptionReads).toBe(0)
+	await page.getByTestId('access-options-section').scrollIntoViewIfNeeded()
+	await expect(page.getByTestId('access-add-form')).toBeVisible()
+	expect(accessOptionReads).toBe(1)
+})
+
 test('package invite link: create on Collaborators, accept from Invites', async ({
 	page,
 	seedE2eUser,
@@ -63,6 +161,9 @@ test('package invite link: create on Collaborators, accept from Invites', async 
 	await login({ email: owner.email, password: owner.password, mode: 'login' })
 	await page.goto(`/@${orgSlug}/${packageName}/collaborators`)
 	await waitForClientHydration(page)
+	await page
+		.locator('[data-page-section="Invite links"]')
+		.scrollIntoViewIfNeeded()
 	const form = page.getByTestId('package-invite-link-form')
 	await form
 		.getByRole('combobox', { name: 'Access for the invite link' })
@@ -143,13 +244,27 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 	})
 
 	await login({ email: owner.email, password: owner.password, mode: 'login' })
+	let teamReads = 0
+	let linkReads = 0
+	let pendingInviteReads = 0
+	page.on('request', (request) => {
+		if (isServerFunction(request.url(), 'loadOrgInviteTeamOptions')) teamReads++
+		if (isServerFunction(request.url(), 'loadOrgMemberInviteLinks')) linkReads++
+		if (isServerFunction(request.url(), 'loadOrgPendingMemberInvites'))
+			pendingInviteReads++
+	})
+	await page.setViewportSize({ width: 1280, height: 250 })
 	await page.goto(`/@${orgSlug}/-/members`)
 	await waitForClientHydration(page)
+	expect(linkReads).toBe(0)
+	expect(pendingInviteReads).toBe(0)
 
 	// Create an org member invite link from the default Invite link tab:
 	// opening focuses Role, Cancel returns focus to Create invite link, and an
 	// email invite does not clear the one-time URL until the link is revoked.
 	const openCreateButton = page.getByTestId('org-invite-link-open-create')
+	await openCreateButton.scrollIntoViewIfNeeded()
+	await expect.poll(() => linkReads).toBe(1)
 	await openCreateButton.click()
 	const linkForm = page.getByTestId('org-invite-link-form')
 	await expect(linkForm.getByLabel('Invite link role')).toBeFocused()
@@ -159,7 +274,10 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 	await openCreateButton.click()
 	await expect(linkForm.getByLabel('Invite link role')).toBeFocused()
 	await linkForm.getByLabel('Label (optional)').fill('Onboarding link')
+	expect(teamReads).toBe(0)
 	await linkForm.getByText('Teams, domains, and use limit').click()
+	await linkForm.getByRole('checkbox', { name: 'Writers' }).check()
+	expect(teamReads).toBe(1)
 	await linkForm.getByLabel('Allowed email domains').fill('acme.com')
 	await linkForm.getByTestId('org-invite-link-copy').click()
 	await expect(page.getByTestId('invite-link-url')).toBeVisible()
@@ -167,6 +285,7 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 		.getByTestId('org-invite-link')
 		.filter({ hasText: 'Onboarding link' })
 	await expect(createdRow).toContainText('Domains acme.com')
+	await expect(createdRow).toContainText('Writers')
 
 	await page.getByRole('tab', { name: 'Email or username' }).click()
 	const form = page.getByTestId('org-invite-form')
@@ -196,12 +315,34 @@ test('addressed invite: listed and revocable on Members, accepted from Waiting',
 		password: recipient.password,
 		mode: 'login',
 	})
-	await page.goto(`/@${recipient.username}/-/waiting`)
-	await waitForClientHydration(page)
+	const gate = createRequestGate()
+	const statusRequested = createRequestGate()
+	const statusFinished = createRequestGate()
+	const isWaitingStatus = (url: URL) =>
+		isServerFunction(url.href, 'loadWaitingStatus')
+	await page.route(isWaitingStatus, async (route) => {
+		statusRequested.resolve()
+		await gate.promise
+		await route.continue()
+		statusFinished.resolve()
+	})
 	const card = page.getByTestId('waiting-invite')
-	await expect(card).toHaveCount(1)
-	await expect(card).toContainText('Join as Member')
-	await expect(card).toContainText('Links Org')
+	try {
+		await page.goto(`/@${recipient.username}/-/waiting`)
+		await waitForClientHydration(page)
+		await statusRequested.promise
+		await expect(card).toHaveCount(1)
+		await expect(card).toContainText('Join as Member')
+		await expect(card).toContainText('Links Org')
+		await expect(page.getByTestId('waiting-item-onboarding')).toHaveCount(0)
+	} finally {
+		gate.resolve()
+	}
+	await statusFinished.promise
+	await page.unroute(isWaitingStatus)
+	await expect(
+		page.getByTestId('waiting-item-onboarding').first(),
+	).toBeVisible()
 	await Promise.all([
 		page.waitForURL(new RegExp(`/@${orgSlug}/-/overview$`)),
 		card.getByTestId('pending-invite-accept').click(),

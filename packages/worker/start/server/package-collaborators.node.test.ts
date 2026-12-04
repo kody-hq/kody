@@ -107,7 +107,6 @@ const view = {
 	org: { slug: 'acme', personal: false },
 	collaborators: [],
 	invites: [],
-	options: { everyone: null, teams: [], members: [] },
 }
 
 const input = { data: { username: 'acme', kodyId: 'release-notes' } }

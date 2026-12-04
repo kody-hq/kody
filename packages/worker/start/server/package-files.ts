@@ -75,12 +75,14 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 		const parsed = data.resource
 		if (parsed.kind !== 'account-files') {
 			const request = original
+			const installOrg = url.searchParams.get('org')?.trim() || null
 			const target = await resolveCommunityFilesRoute({
 				env: bindings,
 				resource: parsed,
 				pathname: url.pathname,
 				queryRef: data.queryRef,
 				request,
+				installOrg,
 			})
 			if (!target || target.kind === 'invalid-path') throw notFound()
 			if (target.kind === 'no_access') {
@@ -105,7 +107,6 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 					statusCode: target.shared ? 301 : 302,
 				})
 			}
-			const installOrg = url.searchParams.get('org')?.trim() || null
 			const payload =
 				target.kind === 'package'
 					? await loadAccessiblePackageFilesData({
@@ -232,10 +233,11 @@ export const loadWorkspaceRepoFiles = createServerFn({ method: 'GET' })
 			kodyId: data.kodyId,
 			selectedPath: path,
 			ref: data.ref,
+			includeRepoActions: false,
 		})
 		if (!payload) throw notFound()
 		return {
-			paths: payload.paths,
+			paths: path ? [] : payload.paths,
 			commit: payload.viewedCommit ?? undefined,
 			content: payload.content,
 			rawHref: payload.rawHref,

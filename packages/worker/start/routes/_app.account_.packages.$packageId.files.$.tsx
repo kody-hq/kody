@@ -5,14 +5,13 @@ import { createFileRoute } from '@tanstack/react-router'
 import { loadPackageFiles } from '#start/server/package-files'
 import { PackageFilesExplorer } from '../components/package-files-explorer.tsx'
 import { documentHead } from '../components/document-head.ts'
-const pageQuery = createPageQuery('loadPackageFiles', loadPackageFiles, {
-	freshAuthorization: true,
-})
+const pageQuery = createPageQuery('loadPackageFiles', loadPackageFiles)
 
 export const Route = createFileRoute(
 	'/_app/account_/packages/$packageId/files/$',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'workspace', item: 'packages' },
 		shell: { gutters: 'page' },
 	},

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	loadOrgRepositoriesData: vi.fn(),
 	loadOrgOpenableAppsData: vi.fn(),
 	loadOverviewRunHistory: vi.fn(),
+	loadOverviewRunLocations: vi.fn(),
 	loadOverviewUpcomingJobs: vi.fn(),
 	canReadOrgBilling: vi.fn(),
 	loadOrgBillingSummary: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock('#app/org-apps-data.ts', () => ({
 vi.mock('#app/workspace-overview-data.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	loadOverviewRunHistory: mocks.loadOverviewRunHistory,
+	loadOverviewRunLocations: mocks.loadOverviewRunLocations,
 	loadOverviewUpcomingJobs: mocks.loadOverviewUpcomingJobs,
 }))
 
@@ -85,8 +87,14 @@ vi.mock('@tanstack/react-start/server', () => ({
 }))
 vi.mock('#app/env.ts', () => ({ getEnv: () => native.env }))
 
-const { loadOrgOverview, loadOrgOverviewBilling, loadOrgOverviewSkills } =
-	await import('../../../start/server/org-management.ts')
+const {
+	loadOrgOverview,
+	loadOrgOverviewBilling,
+	loadOrgOverviewRepositories,
+	loadOrgOverviewRunLocations,
+	loadOrgOverviewSkills,
+	loadOrgOverviewUpcomingJobs,
+} = await import('../../../start/server/org-management.ts')
 
 const adaId = 'person-ada'
 const bobId = 'person-bob'
@@ -209,7 +217,6 @@ test.each(['owner', 'member', 'billing'])(
 		const result = await getOverview(env, 'acme')
 		expect(result.slug).toBe('acme')
 		expect(result.canReadBilling).toBe(canReadBilling)
-		expect(result.repositories).toEqual([{ kodyId: 'team-repo' }])
 		expect(result.apps).toEqual([
 			{ kodyId: 'team-app', appHref: '/@acme/packages/team-app/open' },
 		])
@@ -225,6 +232,11 @@ test.each(['owner', 'member', 'billing'])(
 				limit: 12,
 			}),
 		)
+		expect(mocks.loadOrgRepositoriesData).not.toHaveBeenCalled()
+		expect(mocks.loadOverviewUpcomingJobs).not.toHaveBeenCalled()
+		await expect(
+			loadOrgOverviewRepositories({ data: { slug: 'acme' } }),
+		).resolves.toEqual([{ kodyId: 'team-repo' }])
 		expect(mocks.loadOrgRepositoriesData).toHaveBeenCalledWith(
 			expect.objectContaining({
 				binding: expect.objectContaining({
@@ -234,6 +246,7 @@ test.each(['owner', 'member', 'billing'])(
 				limit: 5,
 			}),
 		)
+		await loadOrgOverviewUpcomingJobs({ data: { slug: 'acme' } })
 		expect(mocks.loadOverviewUpcomingJobs).toHaveBeenCalledWith({
 			env,
 			userId: 'org-acme',
@@ -244,6 +257,7 @@ test.each(['owner', 'member', 'billing'])(
 test('the personal org overview reads repositories like any org', async () => {
 	const env = await createEnv()
 	await getOverview(env, 'ada')
+	await loadOrgOverviewRepositories({ data: { slug: 'ada' } })
 	expect(mocks.loadOrgRepositoriesData).toHaveBeenCalledWith(
 		expect.objectContaining({
 			binding: expect.objectContaining({
@@ -290,6 +304,7 @@ test.each(['member', 'billing'])(
 		expect(result.runHistory).toBeNull()
 		expect(mocks.loadOverviewRunHistory).not.toHaveBeenCalled()
 		// The rest of the dashboard still loads.
+		await loadOrgOverviewUpcomingJobs({ data: { slug: 'acme' } })
 		expect(mocks.loadOverviewUpcomingJobs).toHaveBeenCalled()
 	},
 )
@@ -306,11 +321,33 @@ test('a Member with an org job:read grant gets run history', async () => {
 	})
 })
 
+test('Run locations is deferred and checks run-history access on its own request', async () => {
+	const env = await createEnv()
+	await setAcmeRole(env, 'member')
+	await getOverview(env, 'acme')
+	await expect(
+		loadOrgOverviewRunLocations({ data: { slug: 'acme' } }),
+	).resolves.toBeNull()
+	expect(mocks.loadOverviewRunLocations).not.toHaveBeenCalled()
+
+	await grantOrgJobRead(env)
+	await getOverview(env, 'acme')
+	expect(mocks.loadOverviewRunLocations).not.toHaveBeenCalled()
+
+	mocks.loadOverviewRunLocations.mockResolvedValue(null)
+	await loadOrgOverviewRunLocations({ data: { slug: 'acme' } })
+	expect(mocks.loadOverviewRunLocations).toHaveBeenCalledExactlyOnceWith({
+		env,
+		userId: 'org-acme',
+	})
+})
+
 test('an org you do not belong to is a 404 for every overview read', async () => {
 	const env = await createEnv()
 	for (const read of [
 		loadOrgOverview,
 		loadOrgOverviewBilling,
+		loadOrgOverviewRunLocations,
 		loadOrgOverviewSkills,
 	]) {
 		native.env = env

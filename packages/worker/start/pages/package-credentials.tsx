@@ -21,7 +21,10 @@ import {
 import { cardCss, cardTitleCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { detailArticleCss } from '../components/community-detail-sections.tsx'
-import { packageCredentialsQueryFilter } from '../package-credentials-cache.ts'
+import {
+	packageCredentialsQueryFilter,
+	packageMappingPickerKey,
+} from '../package-credentials-cache.ts'
 import { postPackageCredentialChanges } from '../package-credential-changes.ts'
 import type {
 	PackageCredentialsEnablementAction,
@@ -101,6 +104,9 @@ export function PackageCredentialsRoute({
 	) => {
 		const filter = packageCredentialsQueryFilter(postedTo)
 		await client.cancelQueries(filter)
+		await client.resetQueries({
+			queryKey: packageMappingPickerKey(postedTo),
+		})
 		client.setQueriesData<{
 			payload: PackageCredentialsLoaderData
 		}>(filter, (cached) =>
@@ -150,6 +156,7 @@ export function PackageCredentialsRoute({
 				`${enablementMutation.variables?.action.trigger.kind}:${enablementMutation.variables?.action.trigger.name}`)
 			: null
 	const editor = usePackageMappingEditor(username, {
+		actorKey,
 		readPage: () => ({ username, kodyId, orgSlug: username }),
 		onSaved: (view, postedTo) => replaceView(view, { ...postedTo, actorKey }),
 	})

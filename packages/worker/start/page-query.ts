@@ -10,10 +10,11 @@ import {
 	type UseSuspenseQueryOptions,
 	type UseQueryOptions,
 } from '@tanstack/react-query'
-import { isNotFound, type AnyRoute } from '@tanstack/react-router'
+import { isNotFound, isRedirect, type AnyRoute } from '@tanstack/react-router'
 import { createIsomorphicFn } from '@tanstack/react-start'
 import type { ResolvedDocumentHead } from '#universal/document-head.ts'
 import { getRequestContext } from '#worker/request-context.ts'
+import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 
 export type PageQueryPolicy<TInput = unknown> = {
 	/** How long Query considers the data fresh. */
@@ -114,12 +115,17 @@ export function createPageQuery<TInput, TData>(
 		})
 }
 
-/** Surface not-found errors from background reads even when data is cached. */
+/** Surface access failures from background reads even when data is cached. */
 export function usePageQuery<TData, TKey extends QueryKey>(
 	options: UseSuspenseQueryOptions<TData, Error, TData, TKey>,
 ) {
 	const result = useSuspenseQuery(options)
-	if (isNotFound(result.error)) throw result.error
+	if (
+		isNotFound(result.error) ||
+		isPermissionDeniedError(result.error) ||
+		isRedirect(result.error)
+	)
+		throw result.error
 	return result
 }
 
@@ -217,8 +223,6 @@ export async function ensurePageQuery<TData, TKey extends QueryKey>(
 		await client.cancelQueries({ queryKey: options.queryKey, exact: true })
 		return client.fetchQuery({ ...options, staleTime: 0 })
 	}
-	// Explicit invalidation requires authoritative data; elapsed age alone is SWR.
-	if (state?.isInvalidated) return client.fetchQuery(options)
 	return client.ensureQueryData({ ...options, revalidateIfStale: true })
 }
 

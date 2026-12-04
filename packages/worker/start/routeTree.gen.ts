@@ -228,7 +228,6 @@ import { Route as AppAtChar123orgSlugChar125TeamsRouteImport } from './routes/_a
 import { Route as AppAtChar123orgSlugChar125UsageRouteImport } from './routes/_app.@{$orgSlug}_.-.usage'
 import { Route as AppAtChar123orgSlugChar125WaitingRouteImport } from './routes/_app.@{$orgSlug}_.-.waiting'
 import { Route as AppAtChar123orgSlugChar125WebhooksRouteImport } from './routes/_app.@{$orgSlug}_.-.webhooks'
-import { Route as AppAtChar123orgSlugChar125WorkflowsRouteImport } from './routes/_app.@{$orgSlug}_.-.workflows'
 import { Route as AppAtChar123usernameChar125KodyIdApproveCapabilitiesRouteImport } from './routes/_app.@{$username}_.$kodyId_.approve-capabilities'
 import { Route as AppAtChar123usernameChar125KodyIdApproveCredentialsRouteImport } from './routes/_app.@{$username}_.$kodyId_.approve-credentials'
 import { Route as AppAtChar123usernameChar125KodyIdApprovePublishRouteImport } from './routes/_app.@{$username}_.$kodyId_.approve-publish'
@@ -305,7 +304,7 @@ import { Route as AppAtChar123orgSlugChar125SecretProvidersApproveRouteImport } 
 import { Route as AppAtChar123orgSlugChar125SecretsApproveRouteImport } from './routes/_app.@{$orgSlug}_.-.secrets_.approve'
 import { Route as AppAtChar123orgSlugChar125SecretsNewRouteImport } from './routes/_app.@{$orgSlug}_.-.secrets_.new'
 import { Route as AppAtChar123orgSlugChar125SettingsSessionInsightsRouteImport } from './routes/_app.@{$orgSlug}_.-.settings_.session-insights'
-import { Route as AppAtChar123orgSlugChar125WorkflowsWorkflowIdRouteImport } from './routes/_app.@{$orgSlug}_.-.workflows_.$workflowId'
+import { Route as AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125RouteImport } from './routes/_app.@{$orgSlug}_.-.workflows_.{-$workflowId}'
 import { Route as AppAtChar123usernameChar125KodyIdFilesSplatRouteImport } from './routes/_app.@{$username}_.$kodyId_.files.$'
 import { Route as AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRouteImport } from './routes/_app.@{$username}_.$kodyId_.merge-requests_.$requestId'
 import { Route as AppAccountAgentsNewAgentRouteImport } from './routes/_app.account_.agents_.new_.$agent'
@@ -1490,12 +1489,6 @@ const AppAtChar123orgSlugChar125WebhooksRoute =
     path: '/@{$orgSlug}/-/webhooks',
     getParentRoute: () => AppRoute,
   } as any)
-const AppAtChar123orgSlugChar125WorkflowsRoute =
-  AppAtChar123orgSlugChar125WorkflowsRouteImport.update({
-    id: '/@{$orgSlug}_/-/workflows',
-    path: '/@{$orgSlug}/-/workflows',
-    getParentRoute: () => AppRoute,
-  } as any)
 const AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute =
   AppAtChar123usernameChar125KodyIdApproveCapabilitiesRouteImport.update({
     id: '/@{$username}_/$kodyId_/approve-capabilities',
@@ -1944,12 +1937,14 @@ const AppAtChar123orgSlugChar125SettingsSessionInsightsRoute =
     path: '/@{$orgSlug}/-/settings/session-insights',
     getParentRoute: () => AppRoute,
   } as any)
-const AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute =
-  AppAtChar123orgSlugChar125WorkflowsWorkflowIdRouteImport.update({
-    id: '/@{$orgSlug}_/-/workflows_/$workflowId',
-    path: '/@{$orgSlug}/-/workflows/$workflowId',
-    getParentRoute: () => AppRoute,
-  } as any)
+const AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route =
+  AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125RouteImport.update(
+    {
+      id: '/@{$orgSlug}_/-/workflows_/{-$workflowId}',
+      path: '/@{$orgSlug}/-/workflows/{-$workflowId}',
+      getParentRoute: () => AppRoute,
+    } as any,
+  )
 const AppAtChar123usernameChar125KodyIdFilesSplatRoute =
   AppAtChar123usernameChar125KodyIdFilesSplatRouteImport.update({
     id: '/@{$username}_/$kodyId_/files/$',
@@ -2314,7 +2309,6 @@ export interface FileRoutesByFullPath {
   '/@{$orgSlug}/-/usage': typeof AppAtChar123orgSlugChar125UsageRoute
   '/@{$orgSlug}/-/waiting': typeof AppAtChar123orgSlugChar125WaitingRoute
   '/@{$orgSlug}/-/webhooks': typeof AppAtChar123orgSlugChar125WebhooksRoute
-  '/@{$orgSlug}/-/workflows': typeof AppAtChar123orgSlugChar125WorkflowsRoute
   '/@{$username}/$kodyId/approve-capabilities': typeof AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute
   '/@{$username}/$kodyId/approve-credentials': typeof AppAtChar123usernameChar125KodyIdApproveCredentialsRoute
   '/@{$username}/$kodyId/approve-publish': typeof AppAtChar123usernameChar125KodyIdApprovePublishRoute
@@ -2391,7 +2385,7 @@ export interface FileRoutesByFullPath {
   '/@{$orgSlug}/-/secrets/approve': typeof AppAtChar123orgSlugChar125SecretsApproveRoute
   '/@{$orgSlug}/-/secrets/new': typeof AppAtChar123orgSlugChar125SecretsNewRoute
   '/@{$orgSlug}/-/settings/session-insights': typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
-  '/@{$orgSlug}/-/workflows/$workflowId': typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
+  '/@{$orgSlug}/-/workflows/{-$workflowId}': typeof AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route
   '/@{$username}/$kodyId/files/$': typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
   '/@{$username}/$kodyId/merge-requests/$requestId': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   '/account/agents/new/$agent': typeof AppAccountAgentsNewAgentRoute
@@ -2634,7 +2628,6 @@ export interface FileRoutesByTo {
   '/@{$orgSlug}/-/usage': typeof AppAtChar123orgSlugChar125UsageRoute
   '/@{$orgSlug}/-/waiting': typeof AppAtChar123orgSlugChar125WaitingRoute
   '/@{$orgSlug}/-/webhooks': typeof AppAtChar123orgSlugChar125WebhooksRoute
-  '/@{$orgSlug}/-/workflows': typeof AppAtChar123orgSlugChar125WorkflowsRoute
   '/@{$username}/$kodyId/approve-capabilities': typeof AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute
   '/@{$username}/$kodyId/approve-credentials': typeof AppAtChar123usernameChar125KodyIdApproveCredentialsRoute
   '/@{$username}/$kodyId/approve-publish': typeof AppAtChar123usernameChar125KodyIdApprovePublishRoute
@@ -2711,7 +2704,7 @@ export interface FileRoutesByTo {
   '/@{$orgSlug}/-/secrets/approve': typeof AppAtChar123orgSlugChar125SecretsApproveRoute
   '/@{$orgSlug}/-/secrets/new': typeof AppAtChar123orgSlugChar125SecretsNewRoute
   '/@{$orgSlug}/-/settings/session-insights': typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
-  '/@{$orgSlug}/-/workflows/$workflowId': typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
+  '/@{$orgSlug}/-/workflows/{-$workflowId}': typeof AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route
   '/@{$username}/$kodyId/files/$': typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
   '/@{$username}/$kodyId/merge-requests/$requestId': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   '/account/agents/new/$agent': typeof AppAccountAgentsNewAgentRoute
@@ -2957,7 +2950,6 @@ export interface FileRoutesById {
   '/_app/@{$orgSlug}_/-/usage': typeof AppAtChar123orgSlugChar125UsageRoute
   '/_app/@{$orgSlug}_/-/waiting': typeof AppAtChar123orgSlugChar125WaitingRoute
   '/_app/@{$orgSlug}_/-/webhooks': typeof AppAtChar123orgSlugChar125WebhooksRoute
-  '/_app/@{$orgSlug}_/-/workflows': typeof AppAtChar123orgSlugChar125WorkflowsRoute
   '/_app/@{$username}_/$kodyId_/approve-capabilities': typeof AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute
   '/_app/@{$username}_/$kodyId_/approve-credentials': typeof AppAtChar123usernameChar125KodyIdApproveCredentialsRoute
   '/_app/@{$username}_/$kodyId_/approve-publish': typeof AppAtChar123usernameChar125KodyIdApprovePublishRoute
@@ -3034,7 +3026,7 @@ export interface FileRoutesById {
   '/_app/@{$orgSlug}_/-/secrets_/approve': typeof AppAtChar123orgSlugChar125SecretsApproveRoute
   '/_app/@{$orgSlug}_/-/secrets_/new': typeof AppAtChar123orgSlugChar125SecretsNewRoute
   '/_app/@{$orgSlug}_/-/settings_/session-insights': typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
-  '/_app/@{$orgSlug}_/-/workflows_/$workflowId': typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
+  '/_app/@{$orgSlug}_/-/workflows_/{-$workflowId}': typeof AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route
   '/_app/@{$username}_/$kodyId_/files/$': typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
   '/_app/@{$username}_/$kodyId_/merge-requests_/$requestId': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   '/_app/account_/agents_/new_/$agent': typeof AppAccountAgentsNewAgentRoute
@@ -3280,7 +3272,6 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/usage'
     | '/@{$orgSlug}/-/waiting'
     | '/@{$orgSlug}/-/webhooks'
-    | '/@{$orgSlug}/-/workflows'
     | '/@{$username}/$kodyId/approve-capabilities'
     | '/@{$username}/$kodyId/approve-credentials'
     | '/@{$username}/$kodyId/approve-publish'
@@ -3357,7 +3348,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/secrets/approve'
     | '/@{$orgSlug}/-/secrets/new'
     | '/@{$orgSlug}/-/settings/session-insights'
-    | '/@{$orgSlug}/-/workflows/$workflowId'
+    | '/@{$orgSlug}/-/workflows/{-$workflowId}'
     | '/@{$username}/$kodyId/files/$'
     | '/@{$username}/$kodyId/merge-requests/$requestId'
     | '/account/agents/new/$agent'
@@ -3600,7 +3591,6 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/usage'
     | '/@{$orgSlug}/-/waiting'
     | '/@{$orgSlug}/-/webhooks'
-    | '/@{$orgSlug}/-/workflows'
     | '/@{$username}/$kodyId/approve-capabilities'
     | '/@{$username}/$kodyId/approve-credentials'
     | '/@{$username}/$kodyId/approve-publish'
@@ -3677,7 +3667,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/secrets/approve'
     | '/@{$orgSlug}/-/secrets/new'
     | '/@{$orgSlug}/-/settings/session-insights'
-    | '/@{$orgSlug}/-/workflows/$workflowId'
+    | '/@{$orgSlug}/-/workflows/{-$workflowId}'
     | '/@{$username}/$kodyId/files/$'
     | '/@{$username}/$kodyId/merge-requests/$requestId'
     | '/account/agents/new/$agent'
@@ -3922,7 +3912,6 @@ export interface FileRouteTypes {
     | '/_app/@{$orgSlug}_/-/usage'
     | '/_app/@{$orgSlug}_/-/waiting'
     | '/_app/@{$orgSlug}_/-/webhooks'
-    | '/_app/@{$orgSlug}_/-/workflows'
     | '/_app/@{$username}_/$kodyId_/approve-capabilities'
     | '/_app/@{$username}_/$kodyId_/approve-credentials'
     | '/_app/@{$username}_/$kodyId_/approve-publish'
@@ -3999,7 +3988,7 @@ export interface FileRouteTypes {
     | '/_app/@{$orgSlug}_/-/secrets_/approve'
     | '/_app/@{$orgSlug}_/-/secrets_/new'
     | '/_app/@{$orgSlug}_/-/settings_/session-insights'
-    | '/_app/@{$orgSlug}_/-/workflows_/$workflowId'
+    | '/_app/@{$orgSlug}_/-/workflows_/{-$workflowId}'
     | '/_app/@{$username}_/$kodyId_/files/$'
     | '/_app/@{$username}_/$kodyId_/merge-requests_/$requestId'
     | '/_app/account_/agents_/new_/$agent'
@@ -5714,13 +5703,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAtChar123orgSlugChar125WebhooksRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/@{$orgSlug}_/-/workflows': {
-      id: '/_app/@{$orgSlug}_/-/workflows'
-      path: '/@{$orgSlug}/-/workflows'
-      fullPath: '/@{$orgSlug}/-/workflows'
-      preLoaderRoute: typeof AppAtChar123orgSlugChar125WorkflowsRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/@{$username}_/$kodyId_/approve-capabilities': {
       id: '/_app/@{$username}_/$kodyId_/approve-capabilities'
       path: '/@{$username}/$kodyId/approve-capabilities'
@@ -6253,11 +6235,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/@{$orgSlug}_/-/workflows_/$workflowId': {
-      id: '/_app/@{$orgSlug}_/-/workflows_/$workflowId'
-      path: '/@{$orgSlug}/-/workflows/$workflowId'
-      fullPath: '/@{$orgSlug}/-/workflows/$workflowId'
-      preLoaderRoute: typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRouteImport
+    '/_app/@{$orgSlug}_/-/workflows_/{-$workflowId}': {
+      id: '/_app/@{$orgSlug}_/-/workflows_/{-$workflowId}'
+      path: '/@{$orgSlug}/-/workflows/{-$workflowId}'
+      fullPath: '/@{$orgSlug}/-/workflows/{-$workflowId}'
+      preLoaderRoute: typeof AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125RouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/@{$username}_/$kodyId_/files/$': {
@@ -6515,7 +6497,6 @@ interface AppRouteChildren {
   AppAtChar123orgSlugChar125UsageRoute: typeof AppAtChar123orgSlugChar125UsageRoute
   AppAtChar123orgSlugChar125WaitingRoute: typeof AppAtChar123orgSlugChar125WaitingRoute
   AppAtChar123orgSlugChar125WebhooksRoute: typeof AppAtChar123orgSlugChar125WebhooksRoute
-  AppAtChar123orgSlugChar125WorkflowsRoute: typeof AppAtChar123orgSlugChar125WorkflowsRoute
   AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute: typeof AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute
   AppAtChar123usernameChar125KodyIdApproveCredentialsRoute: typeof AppAtChar123usernameChar125KodyIdApproveCredentialsRoute
   AppAtChar123usernameChar125KodyIdApprovePublishRoute: typeof AppAtChar123usernameChar125KodyIdApprovePublishRoute
@@ -6579,7 +6560,7 @@ interface AppRouteChildren {
   AppAtChar123orgSlugChar125SecretsApproveRoute: typeof AppAtChar123orgSlugChar125SecretsApproveRoute
   AppAtChar123orgSlugChar125SecretsNewRoute: typeof AppAtChar123orgSlugChar125SecretsNewRoute
   AppAtChar123orgSlugChar125SettingsSessionInsightsRoute: typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
-  AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute: typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
+  AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route: typeof AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route
   AppAtChar123usernameChar125KodyIdFilesSplatRoute: typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
   AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute: typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   AppAccountAgentsNewAgentRoute: typeof AppAccountAgentsNewAgentRoute
@@ -6699,8 +6680,6 @@ const AppRouteChildren: AppRouteChildren = {
     AppAtChar123orgSlugChar125WaitingRoute,
   AppAtChar123orgSlugChar125WebhooksRoute:
     AppAtChar123orgSlugChar125WebhooksRoute,
-  AppAtChar123orgSlugChar125WorkflowsRoute:
-    AppAtChar123orgSlugChar125WorkflowsRoute,
   AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute:
     AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute,
   AppAtChar123usernameChar125KodyIdApproveCredentialsRoute:
@@ -6803,8 +6782,8 @@ const AppRouteChildren: AppRouteChildren = {
     AppAtChar123orgSlugChar125SecretsNewRoute,
   AppAtChar123orgSlugChar125SettingsSessionInsightsRoute:
     AppAtChar123orgSlugChar125SettingsSessionInsightsRoute,
-  AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute:
-    AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute,
+  AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route:
+    AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route,
   AppAtChar123usernameChar125KodyIdFilesSplatRoute:
     AppAtChar123usernameChar125KodyIdFilesSplatRoute,
   AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute:

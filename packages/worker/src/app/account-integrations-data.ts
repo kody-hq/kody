@@ -40,7 +40,10 @@ import {
 } from '#worker/integrations/provider-marks.ts'
 import type { JoinedIntegration } from '#worker/integrations/types.ts'
 import { getOauthAppClientSecretCiphertext } from '#worker/integrations/repo.ts'
-import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
+import {
+	listSavedPackagesByIds,
+	listSavedPackagesByUserId,
+} from '#worker/package-registry/repo.ts'
 
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
@@ -312,6 +315,24 @@ function buildOauthAppRecords(
 	})
 }
 
+export async function loadIntegrationPackageOptions(
+	env: Env,
+	user: AuthenticatedUser,
+	packageId?: string,
+) {
+	const userId = ownerIdFromCaller({
+		request: user.request,
+		user: user.mcpUser,
+	})
+	const packages = packageId
+		? await listSavedPackagesByIds(env.APP_DB, {
+				userId,
+				packageIds: [packageId],
+			})
+		: await listSavedPackagesByUserId(env.APP_DB, { userId })
+	return packages.map(({ id, kodyId }) => ({ id, kodyId }))
+}
+
 export async function loadAccountIntegrationsData(
 	env: Env,
 	user: AuthenticatedUser,
@@ -319,6 +340,8 @@ export async function loadAccountIntegrationsData(
 		waitUntil?: (promise: Promise<unknown>) => void
 		approvalName?: string
 		approvalPackageId?: string
+		includeSavedPackages?: boolean
+		includePlatformCatalog?: boolean
 	},
 ): Promise<{
 	ok: true
@@ -353,15 +376,23 @@ export async function loadAccountIntegrationsData(
 		),
 		marks: listPlatformProviderMarks({ db: env.APP_DB }),
 	}
+	const approvalName = options?.approvalName?.trim() ?? ''
+	const approvalPackageId = options?.approvalPackageId?.trim() ?? ''
 	const [joined, apps, savedPackages, marks, platformCatalog] =
 		await Promise.all([
 			reads.joined,
 			listOauthApps({ env, userId }).then((apps) =>
 				apps.filter((app) => listScopeIncludes(scope, app.credentialId)),
 			),
-			listSavedPackagesByUserId(env.APP_DB, { userId }),
+			options?.includeSavedPackages !== false
+				? loadIntegrationPackageOptions(env, user)
+				: approvalName && approvalPackageId
+					? loadIntegrationPackageOptions(env, user, approvalPackageId)
+					: [],
 			reads.marks,
-			loadPlatformIntegrationCatalog({ env, userId, reads }),
+			options?.includePlatformCatalog === false
+				? []
+				: loadPlatformIntegrationCatalog({ env, userId, reads }),
 		])
 	const integrations = joined
 		.map((entry) =>
@@ -381,12 +412,6 @@ export async function loadAccountIntegrationsData(
 		waitUntil: options?.waitUntil,
 	})
 
-	const packageRecords = savedPackages.map((entry) => ({
-		id: entry.id,
-		kodyId: entry.kodyId,
-	}))
-	const approvalName = options?.approvalName?.trim() ?? ''
-	const approvalPackageId = options?.approvalPackageId?.trim() ?? ''
 	let approval: {
 		name: string
 		packageId: string
@@ -397,7 +422,7 @@ export async function loadAccountIntegrationsData(
 	if (approvalName && approvalPackageId) {
 		const connection = integrations.find((entry) => entry.name === approvalName)
 		if (connection) {
-			const savedPackage = packageRecords.find(
+			const savedPackage = savedPackages.find(
 				(entry) => entry.id === approvalPackageId,
 			)
 			const usageMode = connection.usageMode === 'packages' ? 'packages' : 'any'
@@ -421,7 +446,7 @@ export async function loadAccountIntegrationsData(
 		apps: buildOauthAppRecords(apps, joined).map((app) =>
 			attachCatalogLogoPath(app, marks),
 		),
-		savedPackages: packageRecords,
+		savedPackages,
 		approval,
 		platformCatalog,
 	}

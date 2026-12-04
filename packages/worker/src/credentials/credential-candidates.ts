@@ -501,6 +501,7 @@ function usableCredentialsCacheKey(input: {
 export async function listUsableCredentials(input: {
 	env: Env
 	request: RequestContext
+	actorPersonalOrgId?: OwnerId
 	now?: Date
 	/**
 	 * When set, also include Keys bound to this package (never other packages'
@@ -552,6 +553,7 @@ function compareUsableCredentials(
 async function loadUsableCredentials(input: {
 	env: Env
 	request: RequestContext
+	actorPersonalOrgId?: OwnerId
 	now: string
 	packageId?: string | null
 }): Promise<Array<UsableCredential>> {
@@ -564,9 +566,10 @@ async function loadUsableCredentials(input: {
 	}
 	// Start the personal-org read in the same turn as listPersonalCredentialCandidates
 	// so both share one users SELECT (in-flight + request-scoped).
-	const personalOrgPromise = actor
-		? loadPersonalOrgIdForPerson(input.env.APP_DB, actor, input.request)
-		: Promise.resolve(null)
+	const personalOrgPromise =
+		actor && !input.actorPersonalOrgId
+			? loadPersonalOrgIdForPerson(input.env.APP_DB, actor, input.request)
+			: Promise.resolve(actor ? (input.actorPersonalOrgId ?? null) : null)
 	const [
 		secretScopeAuth,
 		integrationScope,
@@ -586,6 +589,7 @@ async function loadUsableCredentials(input: {
 		listPersonalCredentialCandidates({
 			db: input.env.APP_DB,
 			actorPersonId: actor,
+			actorPersonalOrgId: input.actorPersonalOrgId,
 			orgId: orgId as OwnerId,
 		}),
 		personalOrgPromise,

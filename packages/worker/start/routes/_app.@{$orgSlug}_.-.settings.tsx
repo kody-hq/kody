@@ -3,11 +3,10 @@ import { createFileRoute } from '@tanstack/react-router'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { loadOrgSettings } from '#start/server/org-management'
 import { OrgSettingsPage } from '../pages/org-management.tsx'
-const pageQuery = createPageQuery('loadOrgSettings', loadOrgSettings, {
-	freshAuthorization: true,
-})
+const pageQuery = createPageQuery('loadOrgSettings', loadOrgSettings)
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/settings')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'settings' },
 		navigation: { rail: 'workspace', item: 'settings' },
 		orgScope: {},

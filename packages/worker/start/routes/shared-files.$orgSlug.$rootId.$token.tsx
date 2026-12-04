@@ -29,7 +29,10 @@ const Markdown = lazy(
 	() => import('../pages/file-viewers/markdown-file-viewer.tsx'),
 )
 export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
-	staticData: { shell: { mode: 'standalone', gutters: 'page' } },
+	staticData: {
+		sessionVerification: 'page-data',
+		shell: { mode: 'standalone', gutters: 'page' },
+	},
 	preload: false,
 	staleTime: 0,
 	validateSearch: z.object({

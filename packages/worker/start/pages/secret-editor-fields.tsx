@@ -22,6 +22,7 @@ type SecretEditorFieldsProps = {
 	expiresAt: string
 	onExpiresAtChange: (value: string) => void
 	value: string
+	valueRequired: boolean
 	onValueChange: (value: string) => void
 	showSecretValue: boolean
 	onToggleShowSecretValue: () => void
@@ -110,7 +111,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 					{props.showSecretValue ? (
 						<Input
 							type="text"
-							required
+							required={props.valueRequired}
 							autoFocus={Boolean(autoFocusKey)}
 							id={valueId}
 							data-field="secret-value"
@@ -127,7 +128,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 					) : (
 						<Input
 							type="password"
-							required
+							required={props.valueRequired}
 							autoFocus={Boolean(autoFocusKey)}
 							id={valueId}
 							data-field="secret-value"

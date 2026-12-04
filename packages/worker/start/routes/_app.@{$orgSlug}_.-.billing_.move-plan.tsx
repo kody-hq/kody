@@ -11,6 +11,7 @@ const pageQuery = createPageQuery('loadMovePlanPage', loadMovePlanPage, {
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/billing_/move-plan')(
 	{
 		staticData: {
+			sessionVerification: 'page-data',
 			workspaceSwitch: { section: 'billing' },
 			navigation: { rail: 'workspace', item: 'billing' },
 			orgScope: {},

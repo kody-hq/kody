@@ -513,12 +513,15 @@ export async function deletePersonalCredentialOrgGrantsForMember(input: {
 export async function listPersonalCredentialCandidates(input: {
 	db: D1Database
 	actorPersonId: PersonId | null
+	actorPersonalOrgId?: OwnerId | null
 	orgId: OwnerId
 	now?: Date
 }): Promise<Array<PersonalCredential>> {
 	const actor = input.actorPersonId
 	if (!actor) return []
-	const actorPersonalOrgId = await loadPersonalOrgIdForPerson(input.db, actor)
+	const actorPersonalOrgId =
+		input.actorPersonalOrgId ??
+		(await loadPersonalOrgIdForPerson(input.db, actor))
 	if (input.orgId === actorPersonalOrgId) return []
 	if (!(await loadOrgBindingForOrg(input.db, actor, input.orgId))) return []
 	const rows = await input.db

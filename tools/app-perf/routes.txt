@@ -18,9 +18,16 @@
 /@{org}/-/workflows
 /@{org}/-/execution-contexts
 /@{org}/-/credentials
+# Old index links redirect to filtered views of Credentials. Legacy approval
+# and OAuth result links still open their own pages.
 /@{org}/-/secrets
+/@{org}/-/credentials?kind=secret
+/@{org}/-/secrets?package=perf-pkg-000
+/@{org}/-/secret-providers
 /@{org}/-/integrations
 /@{org}/-/mcp-servers
+/@{org}/-/credentials?kind=mcp
+/@{org}/-/mcp-servers?auth=success
 /@{org}/-/webhooks
 /@{org}/-/memories
 /@{org}/-/activity

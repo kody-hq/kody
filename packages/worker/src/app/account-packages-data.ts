@@ -296,42 +296,35 @@ async function toDetail(input: {
 	listingNeedsRepublish: boolean
 	ownerIsPersonal: boolean
 }): Promise<AccountPackageDetail> {
-	const [packageMetadata, sourceAndPending, communityFork, creditAttribution] =
-		await Promise.all([
-			loadPackageExportsAndPublishedVersion({
-				env: input.env,
-				requestUrl: input.requestUrl,
-				userId: input.userId,
-				sourceId: input.record.sourceId,
-			}),
-			getEntitySourceById(input.env.APP_DB, input.record.sourceId).then(
-				async (source) => {
-					const ownedSource = source?.user_id === input.userId ? source : null
-					const pending = await resolveOwnerPendingCommit({
-						env: input.env,
-						userId: input.userId,
-						source: ownedSource,
-					})
-					return {
-						ownedSource,
-						pendingCommit: pending.commit,
-						pendingCommitKnown: pending.known,
-					}
-				},
-			),
-			input.record.sourceListingId == null
-				? Promise.resolve(null)
-				: getCommunityForkByForkedPackageId(input.env.APP_DB, {
-						forkerUserId: input.userId,
-						forkedPackageId: input.record.id,
-					}),
-			loadPackageCreditAttributionRow({
-				env: input.env,
-				stableUserId: input.userId,
-				username: input.username ?? '',
-				packageId: input.record.id,
-			}),
-		])
+	const [packageMetadata, sourceAndPending, communityFork] = await Promise.all([
+		loadPackageExportsAndPublishedVersion({
+			env: input.env,
+			requestUrl: input.requestUrl,
+			userId: input.userId,
+			sourceId: input.record.sourceId,
+		}),
+		getEntitySourceById(input.env.APP_DB, input.record.sourceId).then(
+			async (source) => {
+				const ownedSource = source?.user_id === input.userId ? source : null
+				const pending = await resolveOwnerPendingCommit({
+					env: input.env,
+					userId: input.userId,
+					source: ownedSource,
+				})
+				return {
+					ownedSource,
+					pendingCommit: pending.commit,
+					pendingCommitKnown: pending.known,
+				}
+			},
+		),
+		input.record.sourceListingId == null
+			? Promise.resolve(null)
+			: getCommunityForkByForkedPackageId(input.env.APP_DB, {
+					forkerUserId: input.userId,
+					forkedPackageId: input.record.id,
+				}),
+	])
 	const publishedCommit = sourceAndPending.ownedSource?.published_commit ?? null
 	const pendingCommit = sourceAndPending.pendingCommit
 	const [unpublishedChangeCount, unpublishedCommits] = await Promise.all([
@@ -378,7 +371,6 @@ async function toDetail(input: {
 					adoptionNote: communityFork.adoptionNote,
 				}
 			: null,
-		creditAttribution,
 		...(unpublishedCommits ? { unpublishedCommits } : {}),
 	}
 }
@@ -498,7 +490,7 @@ async function loadPublishCompareTreeForCount(input: {
 	}
 }
 
-async function loadPackageCreditAttributionRow(input: {
+export async function loadPackageCreditAttributionRow(input: {
 	env: Env
 	stableUserId: string
 	username: string
@@ -564,16 +556,11 @@ async function loadPackageCreditAttributionRow(input: {
 	}
 }
 
-async function loadActiveCommunityListingState(input: {
-	db: D1Database
-	userId: string
-	packageId: string
+function activeCommunityListingState(input: {
+	listing: Awaited<ReturnType<typeof getCommunityListingByOwnerAndPackage>>
 	publishedCommit: string | null | undefined
 }) {
-	const listing = await getCommunityListingByOwnerAndPackage(input.db, {
-		ownerUserId: input.userId,
-		packageId: input.packageId,
-	})
+	const { listing } = input
 	const hasCommunityListing = listing?.status === 'active'
 	return {
 		hasCommunityListing,
@@ -591,10 +578,9 @@ export async function loadAccountPackageDetail(input: {
 	requestUrl: string
 	userId: string
 	/**
-	 * Owner username. Set it to load the package's credit attribution, which is
-	 * the owner's billing data, so only for viewers who can manage the package.
+	 * Owner username. Set it only for viewers who can manage the package.
 	 */
-	creditAttributionUsername?: string
+	ownerUsername?: string
 	packageId?: string
 	kodyId?: string
 }): Promise<AccountPackageDetail | null> {
@@ -621,7 +607,7 @@ export async function loadAccountPackageDetail(input: {
 			env: input.env,
 			requestUrl: input.requestUrl,
 			userId: input.userId,
-			username: input.creditAttributionUsername,
+			username: input.ownerUsername,
 			record: enriched,
 		}),
 	)
@@ -644,6 +630,8 @@ async function toDetailWithListingState(input: {
 		customDomains,
 		cookieWarnings,
 		unmappableCredentials,
+		listing,
+		heldForApproval,
 	] = await Promise.all([
 		resolveOwnerIsPersonal(input.env.APP_DB, input.userId),
 		toDetail({
@@ -656,8 +644,7 @@ async function toDetailWithListingState(input: {
 			listingNeedsRepublish: false,
 			ownerIsPersonal: true,
 		}),
-		// Owner-only, like credit attribution: `username` is set only for
-		// viewers who can manage the package.
+		// Owner-only: `username` is set only for viewers who can manage the package.
 		input.username
 			? loadPackageCustomDomains(input.env, input.record.id)
 			: Promise.resolve(undefined),
@@ -673,19 +660,19 @@ async function toDetailWithListingState(input: {
 					packageId: input.record.id,
 				}).then(knownUnmappableCredentials)
 			: Promise.resolve([]),
-	])
-	const [
-		listingState,
-		capabilityAllowance,
-		anonymousVisitorExposure,
-		heldForApproval,
-	] = await Promise.all([
-		loadActiveCommunityListingState({
-			db: input.env.APP_DB,
-			userId: input.userId,
+		getCommunityListingByOwnerAndPackage(input.env.APP_DB, {
+			ownerUserId: input.userId,
 			packageId: input.record.id,
-			publishedCommit: detailBase.publishedCommit,
 		}),
+		input.username && input.record.hasApp && input.record.isInternetVisible
+			? loadHeldForApprovalForOwner({
+					env: input.env,
+					packageId: input.record.id,
+					ownerUserId: input.userId,
+				})
+			: null,
+	])
+	const [capabilityAllowance, anonymousVisitorExposure] = await Promise.all([
 		input.username
 			? loadPackageCapabilityAllowanceForOwner({
 					env: input.env,
@@ -703,19 +690,15 @@ async function toDetailWithListingState(input: {
 					record: input.record,
 				})
 			: Promise.resolve(undefined),
-		input.username && input.record.hasApp && input.record.isInternetVisible
-			? loadHeldForApprovalForOwner({
-					env: input.env,
-					packageId: input.record.id,
-					ownerUserId: input.userId,
-				})
-			: Promise.resolve(null),
 	])
 	return {
 		...detailBase,
 		...(anonymousVisitorExposure ? { anonymousVisitorExposure } : {}),
 		...(heldForApproval ? { heldForApproval } : {}),
-		...listingState,
+		...activeCommunityListingState({
+			listing,
+			publishedCommit: detailBase.publishedCommit,
+		}),
 		ownerIsPersonal,
 		...(capabilityAllowance?.length ? { capabilityAllowance } : {}),
 		...(customDomains?.length ? { customDomains } : {}),

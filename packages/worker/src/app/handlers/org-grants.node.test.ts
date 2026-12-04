@@ -230,9 +230,17 @@ test('grants list includes outside collaborator grants; collaborators page lists
 
 	const collabReq = new Request('https://kody.test/@zeta-co/-/collaborators')
 	await signIn('ada', collabReq)
+	const prepare = vi.spyOn(db, 'prepare')
 	const collabRes = await readCollaborators(env, {
 		request: collabReq,
-	} as never)
+	}).finally(() => {
+		const grantReads = prepare.mock.calls
+			.map(([sql]) => sql)
+			.filter((sql) => sql.includes('LEFT JOIN grant_permissions'))
+		prepare.mockRestore()
+		expect(grantReads).toHaveLength(1)
+		expect(grantReads[0]).toContain('g.subject_type = ?')
+	})
 	expect(collabRes.status).toBe(200)
 	const collabPayload = collabRes.data as {
 		collaborators: Array<{ username: string; grants: Array<{ id: string }> }>

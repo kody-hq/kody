@@ -2,6 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	context: vi.fn(),
 	read: vi.fn(),
+	readText: vi.fn(),
 	audit: vi.fn(),
 	head: vi.fn(),
 }))
@@ -34,6 +35,9 @@ vi.mock('../../src/app/admin-community-reports-data.ts', () => ({
 vi.mock('../../src/admin/system-email-data.ts', () => ({
 	readAdminSystemEmailData: state.read,
 }))
+vi.mock('../../src/email/system-email-graph-store.ts', () => ({
+	getSystemEmailAdminMessageText: state.readText,
+}))
 vi.mock('../../src/app/admin-platform-integrations-data.ts', () => ({
 	loadAdminPlatformIntegrationsData: state.read,
 }))
@@ -45,7 +49,10 @@ vi.mock('../../src/admin/system-email-operations.ts', () => ({
 }))
 import { loadAdminPlatformFeedback } from './admin-platform-feedback.ts'
 import { loadAdminCommunityReports } from './admin-community-reports.ts'
-import { loadAdminSystemEmail } from './admin-system-email.ts'
+import {
+	loadAdminSystemEmail,
+	loadAdminSystemEmailText,
+} from './admin-system-email.ts'
 import { loadAdminPlatformIntegrations } from './admin-platform-integrations.ts'
 beforeEach(() => {
 	vi.clearAllMocks()
@@ -142,4 +149,28 @@ test('denied admin does not read or audit protected content', async () => {
 	expect(result.forbidden).toBe(true)
 	expect(state.read).not.toHaveBeenCalled()
 	expect(state.audit).not.toHaveBeenCalled()
+})
+
+test('system message text is fetched and audited only for an authorized admin', async () => {
+	state.readText.mockResolvedValueOnce({ text_body: 'fixture text' })
+	await expect(
+		loadAdminSystemEmailText({ data: { messageId: 'mail-id' } }),
+	).resolves.toBe('fixture text')
+	expect(state.context).toHaveBeenCalledWith(
+		'/admin/system-email?messageId=mail-id',
+	)
+	expect(state.readText).toHaveBeenCalledWith(
+		expect.objectContaining({ messageId: 'mail-id' }),
+	)
+	expect(state.audit).toHaveBeenCalledWith(
+		expect.objectContaining({
+			action: 'adminSystemEmailGet',
+			reason: 'target_message_id=mail-id;format=text',
+		}),
+	)
+	state.context.mockResolvedValueOnce({ user: null })
+	await expect(
+		loadAdminSystemEmailText({ data: { messageId: 'mail-id' } }),
+	).resolves.toBeNull()
+	expect(state.readText).toHaveBeenCalledOnce()
 })

@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	status: vi.fn(),
 	access: vi.fn(),
+	permission: vi.fn(),
 	read: vi.fn(),
 	usage: vi.fn(),
 }))
@@ -38,18 +39,21 @@ vi.mock('#worker/request-context/request-context.ts', () => ({
 }))
 vi.mock('../../src/app/org-management-access.ts', () => ({
 	resolveOrgManagementAccess: state.access,
+	orgHasPermission: state.permission,
 }))
 vi.mock('../../src/app/handlers/org-members.ts', () => ({
 	loadOrgMembersData: state.read,
 }))
 vi.mock('../../src/app/handlers/org-settings.ts', () => ({
 	loadOrgSettingsData: state.read,
+	loadCustomDomainsView: state.read,
 }))
 vi.mock('../../src/app/handlers/org-teams.ts', () => ({
 	loadOrgTeamsData: state.read,
 }))
 vi.mock('../../src/app/handlers/org-grants.ts', () => ({
 	loadOrgGrantsData: state.read,
+	loadOrgWideAccessSubjects: state.read,
 }))
 vi.mock('../../src/app/handlers/org-collaborators.ts', () => ({
 	loadOrgCollaboratorsData: state.read,
@@ -67,8 +71,10 @@ vi.mock('./document-head.ts', () => ({
 import {
 	loadOrgMembers,
 	loadOrgSettings,
+	loadOrgSettingsCustomDomains,
 	loadOrgTeams,
 	loadOrgGrants,
+	loadOrgWideAccess,
 	loadOrgCollaborators,
 } from './org-management.ts'
 import { loadBillingPage, loadUsagePage } from './account-collections.ts'
@@ -85,6 +91,10 @@ beforeEach(() => {
 const reads = [
 	['members', () => loadOrgMembers({ data: { slug: 'team' } })],
 	['settings', () => loadOrgSettings({ data: { slug: 'team' } })],
+	[
+		'custom domains',
+		() => loadOrgSettingsCustomDomains({ data: { slug: 'team' } }),
+	],
 	['teams', () => loadOrgTeams({ data: { slug: 'team' } })],
 	['grants', () => loadOrgGrants({ data: { slug: 'team' } })],
 	['collaborators', () => loadOrgCollaborators({ data: { slug: 'team' } })],
@@ -166,4 +176,26 @@ test('billing plan disappearing after access resolution becomes native not-found
 		loadBillingPage({ data: { orgSlug: 'team', billing: null, error: null } }),
 	).rejects.toMatchObject({ isNotFound: true })
 	expect(state.status).not.toHaveBeenCalledWith(500)
+})
+
+test('custom domain reads require organization write access', async () => {
+	await loadOrgSettingsCustomDomains({ data: { slug: 'team' } })
+	expect(state.access).toHaveBeenCalledWith(
+		expect.objectContaining({ orgSlug: 'team', permission: 'org:write' }),
+	)
+	expect(state.read).toHaveBeenCalledWith({ APP_DB: {} }, 'team')
+})
+
+test('organization-wide access choices require permission to manage members', async () => {
+	state.permission.mockResolvedValue(false)
+	await expect(loadOrgWideAccess({ data: { slug: 'team' } })).rejects.toThrow(
+		'You cannot manage access in this organization.',
+	)
+	expect(state.permission).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.anything(),
+		'member:write',
+	)
+	expect(state.status).toHaveBeenCalledWith(403)
+	expect(state.read).not.toHaveBeenCalled()
 })

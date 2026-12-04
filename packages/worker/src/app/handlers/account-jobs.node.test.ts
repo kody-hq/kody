@@ -7,6 +7,12 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { highlightJsonValue } from '#app/highlight-code.ts'
+
+vi.mock('#app/highlight-code.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('#app/highlight-code.ts')>()
+	return { ...actual, highlightJsonValue: vi.fn(actual.highlightJsonValue) }
+})
 
 const packageJob = {
 	id: 'package-job:pkg-1:nightly',
@@ -109,6 +115,8 @@ const mockModule = vi.hoisted(() => ({
 	})),
 	authorize: vi.fn(async (..._args: Array<unknown>) => undefined),
 	inspectJobsForUser: vi.fn(),
+	listJobs: vi.fn(),
+	findJob: vi.fn(),
 	updateJob: vi.fn(),
 	runJobNowViaManager: vi.fn(),
 	getAppBaseUrl: vi.fn<typeof appBaseUrl.getAppBaseUrl>(
@@ -169,6 +177,8 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
 })
 
 vi.mock('#worker/jobs/inspect.ts', () => ({
+	listJobs: mockModule.listJobs,
+	findJob: mockModule.findJob,
 	inspectJobsForUser: (...args: Array<unknown>) =>
 		mockModule.inspectJobsForUser(...args),
 }))
@@ -279,8 +289,41 @@ function createJobsClient() {
 	}
 }
 
+test('a direct link to a listed job shares its row and package lookup with the list', async () => {
+	const { loadAccountJobList } = await import('#app/account-jobs-data.ts')
+	const { env } = createJobsClient()
+	const user = await mockModule.readAuthenticatedAppUser(
+		new Request(jobsUrl),
+		env,
+	)
+	if (!user) throw new Error('Missing test user')
+	mockModule.listJobs.mockResolvedValue([packageJob])
+	mockModule.findJob.mockClear()
+	mockModule.listSavedPackagesByUserId.mockClear()
+	mockModule.listRunRecords.mockClear()
+
+	const page = await loadAccountJobList({ env, user, jobId: packageJob.id })
+	expect(page.jobs).toMatchObject([
+		{ id: packageJob.id, packageName: 'State Store' },
+	])
+	expect(page.selection).toMatchObject({
+		jobId: packageJob.id,
+		detail: {
+			id: packageJob.id,
+			packageName: 'State Store',
+			hasParams: true,
+			recentRuns: [],
+		},
+	})
+	expect(mockModule.findJob).not.toHaveBeenCalled()
+	expect(mockModule.listSavedPackagesByUserId).toHaveBeenCalledTimes(1)
+	expect(mockModule.listRunRecords).not.toHaveBeenCalled()
+})
+
 test('jobs API lists package jobs and selected detail', async () => {
 	const { get } = createJobsClient()
+	const highlight = vi.mocked(highlightJsonValue)
+	highlight.mockClear()
 
 	const listResponse = await get()
 	expect(listResponse.status).toBe(200)
@@ -365,6 +408,19 @@ test('jobs API lists package jobs and selected detail', async () => {
 			publishedCommit: 'commit-1',
 		}),
 	})
+	expect(highlight).toHaveBeenCalledExactlyOnceWith(
+		expect.anything(),
+		packageJob.params,
+		expect.anything(),
+	)
+	highlight.mockClear()
+	const withoutParams = await get(
+		`?selected=${encodeURIComponent(missingPackageJob.id)}`,
+	)
+	expect(withoutParams.data).toMatchObject({
+		selectedJob: { id: missingPackageJob.id, params: null },
+	})
+	expect(highlight).not.toHaveBeenCalled()
 })
 
 test('jobs API rejects unauthenticated, unsupported, and removed actions', async () => {

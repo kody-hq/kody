@@ -5,6 +5,7 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
+import type { Request as BrowserRequest } from 'playwright'
 import { fileURLToPath } from 'node:url'
 import { playwrightCookiesFromHeader } from '../control-kody/browse.ts'
 import { sessionForOrigin } from '../control-kody/session-cookie.ts'
@@ -40,6 +41,11 @@ const usage = `Usage: npm run app-perf -- <command> [options]
             <before.json> <after.json>
   nav       Requests sent on hover and on click, and click-to-URL time, in Chromium
             <path> <path> [...]   links are followed in order from the first path
+            --ready <selector>   time until content is visible on the last destination
+            --height <pixels>    override the viewport height
+            --click-immediately  click without waiting for a hover preload
+  reload    Cache-disabled document reload to visible content in Chromium
+            <path> --ready <selector> [--samples <count>]
   budget    Sequential round-trip depth per route against tools/app-perf/round-trip-budget.ts
             --org <slug> [--package <org>/<name>] [--routes <file>]
   bundle    Gzip size of what every page downloads, and what a route chunk adds
@@ -209,11 +215,18 @@ async function nav(options: Options, argv: Array<string>) {
 		allowPositionals: true,
 		options: {
 			viewport: { type: 'string', default: 'all' },
+			ready: { type: 'string' },
+			height: { type: 'string' },
+			'click-immediately': { type: 'boolean' },
 		},
 	})
 	if (paths.length < 2) throw new Error(usage)
 	if (!['all', 'desktop', 'mobile'].includes(values.viewport ?? 'all')) {
 		throw new Error('--viewport must be all, desktop, or mobile.')
+	}
+	const height = values.height === undefined ? undefined : Number(values.height)
+	if (height !== undefined && (!Number.isSafeInteger(height) || height < 1)) {
+		throw new Error('--height must be a positive integer.')
 	}
 	const { chromium } = await import('playwright')
 	const browser = await chromium.launch()
@@ -226,7 +239,7 @@ async function nav(options: Options, argv: Array<string>) {
 				values.viewport === 'all' || values.viewport === viewport.name,
 		)) {
 			const context = await browser.newContext({
-				viewport: { width: viewport.width, height: viewport.height },
+				viewport: { width: viewport.width, height: height ?? viewport.height },
 			})
 			await context.addCookies(
 				playwrightCookiesFromHeader(
@@ -238,9 +251,22 @@ async function nav(options: Options, argv: Array<string>) {
 			await page.addInitScript(() => {
 				type WindowWithShifts = Window & {
 					__appPerfNavShifts?: Array<NavigationShift>
+					__appPerfLongTasks?: Array<{ start: number; duration: number }>
 				}
 				const observed = window as WindowWithShifts
 				observed.__appPerfNavShifts = []
+				if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
+					const tasks: Array<{ start: number; duration: number }> = []
+					observed.__appPerfLongTasks = tasks
+					new PerformanceObserver((list) => {
+						for (const entry of list.getEntries()) {
+							tasks.push({
+								start: performance.timeOrigin + entry.startTime,
+								duration: entry.duration,
+							})
+						}
+					}).observe({ type: 'longtask', buffered: true })
+				}
 				const describe = (node: Node | null) => {
 					if (!(node instanceof Element)) return null
 					const identifier = node.id ? `#${node.id}` : ''
@@ -284,12 +310,34 @@ async function nav(options: Options, argv: Array<string>) {
 					}
 				}).observe({ type: 'layout-shift', buffered: true })
 			})
-			let requests: Array<{ at: number; label: string }> = []
+			let requests: Array<{
+				at: number
+				label: string
+				request: BrowserRequest
+			}> = []
+			const responses = new WeakMap<
+				BrowserRequest,
+				{ status: number; serverTiming?: string }
+			>()
 			page.on('request', (request) => {
 				if (!['fetch', 'xhr', 'script'].includes(request.resourceType())) return
 				requests.push({
 					at: Date.now(),
 					label: `${request.method()} ${requestLabel(new URL(request.url()))}`,
+					request,
+				})
+			})
+			page.on('response', (response) => {
+				const request = response.request()
+				const url = new URL(request.url())
+				if (
+					url.origin !== options.origin ||
+					!url.pathname.startsWith('/_serverFn/')
+				)
+					return
+				responses.set(request, {
+					status: response.status(),
+					serverTiming: response.headers()['server-timing'],
 				})
 			})
 			let unsettled = false
@@ -305,6 +353,9 @@ async function nav(options: Options, argv: Array<string>) {
 				}
 			}
 			await page.goto(options.origin + paths[0])
+			await page
+				.locator('html[data-hydrated="true"]')
+				.waitFor({ state: 'attached' })
 			await settle()
 			const steps = []
 			for (const target of paths.slice(1)) {
@@ -331,18 +382,31 @@ async function nav(options: Options, argv: Array<string>) {
 					continue
 				}
 				requests = []
-				await link.hover()
-				await page.waitForTimeout(600)
-				await settle()
-				const onHover = requests.map((request) => request.label)
+				if (!values['click-immediately']) {
+					await link.hover()
+					await page.waitForTimeout(600)
+					await settle()
+				}
+				const hoverRequests = requests
+				const onHover = hoverRequests.map((request) => request.label)
 				requests = []
 				await page.evaluate(() => {
 					const observed = window as Window & {
 						__appPerfNavShifts?: Array<NavigationShift>
+						__appPerfClickAt?: number
 					}
 					observed.__appPerfNavShifts = []
+					delete observed.__appPerfClickAt
+					window.addEventListener(
+						'click',
+						(event) => {
+							observed.__appPerfClickAt =
+								performance.timeOrigin + event.timeStamp
+						},
+						{ capture: true, once: true },
+					)
 				})
-				const clickedAt = Date.now()
+				const clickCommandAt = Date.now()
 				await link.click()
 				const destination = new URL(target, options.origin)
 				await page.waitForURL(
@@ -351,15 +415,48 @@ async function nav(options: Options, argv: Array<string>) {
 						url.search === destination.search,
 					{ timeout: 15_000 },
 				)
-				const clickToUrlMs = Date.now() - clickedAt
+				const urlObservedAt = Date.now()
+				const readyObservedAt =
+					values.ready && target === paths.at(-1)
+						? await page
+								.locator(values.ready)
+								.first()
+								.waitFor({ state: 'visible', timeout: 15_000 })
+								.then(
+									() => Date.now(),
+									(error: unknown) => {
+										if (
+											!(error instanceof Error) ||
+											error.name !== 'TimeoutError'
+										)
+											throw error
+										return null
+									},
+								)
+						: undefined
 				await settle()
 				await page.waitForTimeout(5000)
-				const shifts = await page.evaluate(() => {
-					const observed = window as Window & {
-						__appPerfNavShifts?: Array<NavigationShift>
-					}
-					return observed.__appPerfNavShifts ?? []
-				})
+				const { shifts, browserClickAt, longTasks } = await page.evaluate(
+					() => {
+						const observed = window as Window & {
+							__appPerfNavShifts?: Array<NavigationShift>
+							__appPerfClickAt?: number
+							__appPerfLongTasks?: Array<{ start: number; duration: number }>
+						}
+						return {
+							shifts: observed.__appPerfNavShifts ?? [],
+							browserClickAt: observed.__appPerfClickAt,
+							longTasks: observed.__appPerfLongTasks ?? [],
+						}
+					},
+				)
+				const clickedAt = browserClickAt ?? clickCommandAt
+				const clickToUrlMs = Math.round(urlObservedAt - clickedAt)
+				const observedUntil = readyObservedAt ?? urlObservedAt
+				const clickToReadyMs =
+					typeof readyObservedAt === 'number'
+						? Math.round(readyObservedAt - clickedAt)
+						: readyObservedAt
 				const moved = [
 					...new Set(
 						shifts.flatMap((shift) =>
@@ -370,15 +467,87 @@ async function nav(options: Options, argv: Array<string>) {
 						),
 					),
 				]
+				const scripts = [...hoverRequests, ...requests].flatMap(
+					({ request }) => {
+						if (request.resourceType() !== 'script') return []
+						const { startTime, responseEnd } = request.timing()
+						if (startTime <= 0 || responseEnd < 0) return []
+						return [
+							{
+								path: new URL(request.url()).pathname,
+								start: startTime,
+								end: startTime + responseEnd,
+							},
+						]
+					},
+				)
 				steps.push({
 					path: target,
 					onHover,
+					clickClock: browserClickAt === undefined ? 'automation' : 'browser',
+					automationToClickMs:
+						browserClickAt === undefined
+							? null
+							: Math.round(browserClickAt - clickCommandAt),
 					clickToUrlMs,
+					clickToReadyMs,
+					clientWork: {
+						scripts: scripts
+							.filter(
+								({ start, end }) => start <= observedUntil && end >= clickedAt,
+							)
+							.map(({ path, start, end }) => ({
+								path,
+								startMs: Math.round(start - clickedAt),
+								endMs: Math.round(end - clickedAt),
+							})),
+						longTasks: longTasks
+							.filter(
+								({ start, duration }) =>
+									start <= observedUntil && start + duration >= clickedAt,
+							)
+							.map(({ start, duration }) => ({
+								startMs: Math.round(start - clickedAt),
+								durationMs: Math.round(duration),
+							})),
+					},
 					cls: Number(sessionWindowMaxCls(shifts).toFixed(4)),
 					moved,
 					onClick: requests.map(
-						(request) => `+${request.at - clickedAt}ms ${request.label}`,
+						(request) =>
+							`+${Math.round(request.at - clickedAt)}ms ${request.label}`,
 					),
+					serverRequests: [
+						...hoverRequests.map((entry) => ({ ...entry, phase: 'hover' })),
+						...requests.map((entry) => ({ ...entry, phase: 'click' })),
+					].flatMap(({ request, label, phase }) => {
+						const response = responses.get(request)
+						if (!response) return []
+						const { startTime, requestStart, responseStart, responseEnd } =
+							request.timing()
+						const fromClick = (offset: number) =>
+							startTime > 0 && offset >= 0
+								? Math.round(startTime + offset - clickedAt)
+								: null
+						return [
+							{
+								phase,
+								request: label,
+								...response,
+								requestStartFromClickMs: fromClick(requestStart),
+								firstByteFromClickMs: fromClick(responseStart),
+								responseEndFromClickMs: fromClick(responseEnd),
+								waitMs:
+									requestStart >= 0 && responseStart >= requestStart
+										? Math.round(responseStart - requestStart)
+										: null,
+								downloadMs:
+									responseStart >= 0 && responseEnd >= responseStart
+										? Math.round(responseEnd - responseStart)
+										: null,
+							},
+						]
+					}),
 				})
 			}
 			console.log(JSON.stringify({ viewport: viewport.name, steps }, null, 1))
@@ -449,6 +618,86 @@ async function bundle(argv: Array<string>) {
 	}
 }
 
+async function reload(options: Options, argv: Array<string>) {
+	const { values, positionals } = parseArgs({
+		args: argv,
+		allowPositionals: true,
+		options: {
+			ready: { type: 'string' },
+			samples: { type: 'string', default: '5' },
+		},
+	})
+	const [route] = positionals
+	const ready = values.ready
+	const samples = Number(values.samples)
+	if (
+		positionals.length !== 1 ||
+		!route ||
+		!ready ||
+		!Number.isSafeInteger(samples) ||
+		samples < 1
+	)
+		throw new Error(usage)
+
+	const { chromium } = await import('playwright')
+	const browser = await chromium.launch()
+	try {
+		const context = await browser.newContext({
+			viewport: { width: 1440, height: 900 },
+		})
+		await context.addCookies(
+			playwrightCookiesFromHeader(
+				await readCookie(options.cookieFile, options.origin),
+				options.origin,
+			),
+		)
+		const page = await context.newPage()
+		const client = await context.newCDPSession(page)
+		await client.send('Network.enable')
+		await client.send('Network.setCacheDisabled', { cacheDisabled: true })
+		const destination = new URL(route, options.origin).href
+		await page.goto(destination, { waitUntil: 'domcontentloaded' })
+		const results = []
+		for (let sample = 0; sample < samples; sample++) {
+			const response = await page.reload({ waitUntil: 'commit' })
+			if (!response?.ok() || page.url() !== destination)
+				throw new Error(
+					`Reload did not reach ${destination}: ${response?.status()} ${page.url()}`,
+				)
+			await page.locator(ready).first().waitFor({ state: 'visible' })
+			results.push(
+				await page.evaluate(() => {
+					const readyMs = performance.now()
+					const [navigation] = performance.getEntriesByType(
+						'navigation',
+					) as PerformanceNavigationTiming[]
+					if (!navigation) throw new Error('No document navigation recorded')
+					return {
+						readyMs: Math.round(readyMs),
+						firstByteMs: Math.round(navigation.responseStart),
+						documentEndMs: Math.round(navigation.responseEnd),
+						firstContentfulPaintMs: (() => {
+							const [paint] = performance.getEntriesByName(
+								'first-contentful-paint',
+								'paint',
+							)
+							return paint ? Math.round(paint.startTime) : null
+						})(),
+						serverTiming: navigation.serverTiming.map(({ name, duration }) => ({
+							name,
+							duration,
+						})),
+					}
+				}),
+			)
+			await page.waitForLoadState('load')
+		}
+		console.log(JSON.stringify({ route, ready, results }, null, 2))
+	} finally {
+		await browser.close()
+	}
+}
+
 export async function main(argv = process.argv.slice(2)) {
 	const { values, positionals, tokens } = parseArgs({
 		args: argv,
@@ -490,6 +739,7 @@ export async function main(argv = process.argv.slice(2)) {
 	}
 	if (command === 'compare') return compare(rest)
 	if (command === 'nav') return nav(options, rest)
+	if (command === 'reload') return reload(options, rest)
 	if (command === 'bundle') return bundle(rest)
 	if (command === 'budget') return budget(options, rest)
 	console.log(usage)

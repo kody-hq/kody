@@ -5,7 +5,7 @@ import {
 	manualEmailClassificationReason,
 	type EmailClassification,
 } from '#universal/email-message-view.ts'
-import type { AccountEmailLoaderData } from '#universal/loader-data.ts'
+import type { EmailPageData } from './email-resources.ts'
 import {
 	emailKeys,
 	isEmailMissingGrant,
@@ -80,9 +80,9 @@ function triagePatch<T extends TriageFields>(
 /** Update known rows only. A newly matching filtered page needs its ordered,
  * paginated server result; guessing an insertion can duplicate or skip rows. */
 export function optimisticEmail(
-	payload: AccountEmailLoaderData,
+	payload: EmailPageData,
 	action: EmailAction,
-): AccountEmailLoaderData {
+): EmailPageData {
 	if (action.action === 'delete') return payload
 	let removed = 0
 	const messages = payload.messages.flatMap((message) => {

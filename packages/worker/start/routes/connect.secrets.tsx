@@ -10,6 +10,7 @@ import { documentHead } from '../components/document-head.ts'
  * Remove when: legacy `/connect/secrets` hits stay at zero.
  */
 export const Route = createFileRoute('/connect/secrets')({
+	staticData: { sessionVerification: 'page-data' },
 	validateSearch: (search: Record<string, unknown>) => search,
 	loaderDeps: ({ search }) => search,
 	loader: ({ location }) =>

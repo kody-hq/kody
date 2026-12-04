@@ -5,7 +5,6 @@ import { createPageQuery, ensurePageQuery } from './page-query.ts'
 import type { OnboardingPayload } from '#universal/onboarding-types.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
 import {
-	onboardingIndexRedirectHref,
 	onboardingWizardStepHref,
 	type OnboardingLocation,
 } from '#universal/onboarding-process.ts'
@@ -16,15 +15,20 @@ import {
 
 export const onboardingQuery = createPageQuery('loadOnboarding', loadOnboarding)
 
-export function onboardingNeedsRefresh(payload: OnboardingPayload | undefined) {
-	return Boolean(
-		payload?.loggedIn &&
-		!(
-			payload.hasMcpClient &&
-			payload.hasAccessWin &&
-			payload.hasSecondMcpClient
-		),
-	)
+export function onboardingNeedsRefresh(
+	payload: OnboardingPayload | undefined,
+	selection: OnboardingLocation | null,
+) {
+	if (!payload?.loggedIn || !payload.emailVerified || !selection?.valid)
+		return false
+	switch (selection.step) {
+		case 1:
+			return selection.agent !== null && !payload.hasMcpClient
+		case 2:
+			return !payload.hasAccessWin
+		case 3:
+			return selection.agent !== null && !payload.hasSecondMcpClient
+	}
 }
 
 export async function loadOnboardingRoute(
@@ -32,7 +36,7 @@ export async function loadOnboardingRoute(
 	options: ReturnType<typeof onboardingQuery>,
 	location: { pathname: string; searchStr: string },
 	preload: boolean,
-	selection: OnboardingLocation | 'index',
+	selection: OnboardingLocation,
 ) {
 	const { payload, canonicalBaseUrl } = await ensurePageQuery(
 		queryClient,
@@ -47,8 +51,6 @@ export async function loadOnboardingRoute(
 		throw redirect({
 			href: `/pending-verification${redirectTo ? `?redirectTo=${encodeURIComponent(redirectTo)}` : ''}`,
 		})
-	if (selection === 'index')
-		throw redirect({ href: onboardingIndexRedirectHref(search, payload) })
 	if (!selection.valid)
 		throw redirect({ href: onboardingWizardStepHref(selection.step, search) })
 	return {

@@ -1,5 +1,9 @@
 /** @jsxImportSource @emotion/react */
 import { useState } from 'react'
+import { useQueries } from '@tanstack/react-query'
+import { chunkArray } from '@kody-internal/shared/chunk.ts'
+import { loadOrgRepositoryCounts } from '#start/server/org-management'
+import { createPageQuery } from '../page-query.ts'
 import { stackCss } from './layout.tsx'
 import { Button } from './button.tsx'
 import { TextLink } from './text-link.tsx'
@@ -68,6 +72,7 @@ export type ProfileContentProps = {
 	isSelf: boolean
 	/** Server already applied `q` (capped inventory). Do not AND-filter again. */
 	queryAppliedByLoader?: boolean
+	repositoryCounts?: { orgSlug: string; actorKey: string | null }
 }
 
 /**
@@ -357,6 +362,10 @@ function renderProfilePackagesEmptyCopy(input: {
 }
 
 const profilePackagePageSize = 24
+const repositoryCountsQuery = createPageQuery(
+	'loadOrgRepositoryCounts',
+	loadOrgRepositoryCounts,
+)
 
 export function ProfileContent(props: ProfileContentProps) {
 	const { profile, packages, activity, query, isSelf } = props
@@ -380,6 +389,27 @@ export function ProfileContent(props: ProfileContentProps) {
 	const shownPackages = showAllPackages
 		? visiblePackages
 		: visiblePackages.slice(0, profilePackagePageSize)
+	const scope = props.repositoryCounts
+	const countQueries = useQueries({
+		queries: scope
+			? chunkArray(
+					shownPackages
+						.filter((pkg) => pkg.hasPackage)
+						.map((pkg) => pkg.kodyId),
+					48,
+				).map((packageSlugs) =>
+					repositoryCountsQuery(scope.actorKey, {
+						slug: scope.orgSlug,
+						packageSlugs,
+					}),
+				)
+			: [],
+	})
+	const counts = new Map(
+		countQueries.flatMap(({ data }) =>
+			(data ?? []).map((entry) => [entry.kodyId, entry] as const),
+		),
+	)
 	const hiddenPackageCount = visiblePackages.length - shownPackages.length
 	const showFilters =
 		isSelf || packages.length > 0 || Boolean(query) || toolbarActive
@@ -453,7 +483,10 @@ export function ProfileContent(props: ProfileContentProps) {
 													</span>
 												)}
 											</h3>
-											{renderProfilePackageSignifiers(pkg)}
+											{renderProfilePackageSignifiers({
+												...pkg,
+												...counts.get(pkg.kodyId),
+											})}
 										</div>
 									</div>
 									{pkg.description ? (

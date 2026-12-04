@@ -39,7 +39,7 @@ import {
 	packagesDirectoryHref,
 	repoWorkspaceHref,
 } from './workspace-packages.tsx'
-import { Combobox } from '../components/combobox.tsx'
+import { SelectCombobox } from '../components/select-combobox.tsx'
 import {
 	WorkspaceCreateMenu,
 	workspaceNewPageHref,
@@ -273,16 +273,21 @@ export function FilesPage({
 	const [explorerVisible, setExplorerVisible] = useState(true)
 	const [storageOpen, setStorageOpen] = useState(false)
 	const queryClient = useQueryClient()
+	const { actorKey } = useMatchedPageScope()
 	const storageUsage = useQuery({
-		queryKey: ['file-storage-usage', data.orgSlug],
+		queryKey: ['file-storage-usage', actorKey, data.orgSlug],
 		queryFn: async () =>
 			(await loadFilesPage({ data: { orgSlug: data.orgSlug } })).storage,
 		initialData: data.storage,
 		enabled: false,
+		meta: { actorKey },
 	})
 	useExternalInstanceSync(() => {
-		queryClient.setQueryData(['file-storage-usage', data.orgSlug], data.storage)
-	}, [queryClient, data.orgSlug, data.storage])
+		queryClient.setQueryData(
+			['file-storage-usage', actorKey, data.orgSlug],
+			data.storage,
+		)
+	}, [queryClient, actorKey, data.orgSlug, data.storage])
 	const storageControls = embedded ? undefined : (
 		<WorkspaceStorageControls
 			usage={storageUsage.data}
@@ -2652,10 +2657,14 @@ function WorkspaceRepoBrowser({
 	const repos = (query.data?.packages ?? []).filter(
 		(item) => item.canOpenDetail !== false,
 	)
-	const selectedRepo = repos.find((item) => item.kodyId === repo)
+	const selectedRepo = query.isError
+		? undefined
+		: repos.find((item) => item.kodyId === repo)
 	const tree = useQuery({
 		queryKey: ['workspace-repo-tree', actorKey, owner, repo],
 		enabled: !!selectedRepo,
+		meta: { actorKey },
+		retry: (count, error) => !isNotFound(error) && count < 3,
 		queryFn: () =>
 			loadWorkspaceRepoFiles({
 				data: { username: owner, kodyId: selectedRepo!.kodyId, path: '' },
@@ -2701,7 +2710,7 @@ function WorkspaceRepoBrowser({
 	}
 	for (const item of repos) {
 		const id = add(item, '', true, packagesFolder.id)
-		if (item.kodyId !== selectedRepo?.kodyId) continue
+		if (item.kodyId !== selectedRepo?.kodyId || tree.isError) continue
 		for (const filePath of tree.data?.paths ?? []) {
 			const parts = filePath.split('/')
 			let parentId = id
@@ -2955,6 +2964,8 @@ function WorkspaceRepoPreviewContent({
 	const { actorKey } = useMatchedPageScope()
 	const query = useQuery({
 		queryKey: ['workspace-repo-preview', actorKey, owner, repo, path, refName],
+		meta: { actorKey },
+		retry: (count, error) => !isNotFound(error) && count < 3,
 		queryFn: () =>
 			loadWorkspaceRepoFiles({
 				data: { username: owner, kodyId: repo, path, ref: refName },
@@ -3256,12 +3267,12 @@ function WorkspaceHome({
 						<span css={{ flex: 1 }} />
 					)}
 					{view !== 'list' && (
-						<Combobox
+						<SelectCombobox
 							id="workspace-sort"
 							compact
 							label="Sort workspace"
 							hideLabel
-							selectOnly
+
 							value={sort}
 							options={[
 								{ id: 'updated', label: 'Recently edited' },

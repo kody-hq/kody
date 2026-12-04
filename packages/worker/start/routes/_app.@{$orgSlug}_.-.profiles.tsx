@@ -11,6 +11,7 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/profiles')({
 	validateSearch: validateProfilesSearch,
 	loaderDeps: ({ search }) => ({ members: search.members }),
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'profiles' },
 		navigation: { rail: 'workspace', item: 'profiles' },
 		orgScope: { section: 'profiles' },

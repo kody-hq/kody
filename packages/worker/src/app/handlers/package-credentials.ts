@@ -308,11 +308,13 @@ async function applyEnablementActions(input: {
 export async function mutatePackageCredentialMappings({
 	scope,
 	body,
+	includePickerChoices,
 }: {
 	scope: NonNullable<
 		Awaited<ReturnType<typeof loadPackageMappingScopeForViewer>>
 	>
 	body: unknown
+	includePickerChoices?: boolean
 }) {
 	const env = scope.env
 	const parsed = packageCredentialChangesSchema.safeParse(body)
@@ -431,5 +433,7 @@ export async function mutatePackageCredentialMappings({
 		savedPackage: scope.savedPackage,
 		canManage: scope.canManage,
 	})
-	return operationResult(await buildPackageCredentialsView(fresh))
+	return operationResult(
+		await buildPackageCredentialsView(fresh, { includePickerChoices }),
+	)
 }

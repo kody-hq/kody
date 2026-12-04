@@ -1,7 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import { PageSection } from '../components/page-section.tsx'
 import { Button } from '../components/button.tsx'
 import { useQuery } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
+import { connectionsPageQuery } from '../connections-page-query.ts'
 import { connectionUsageQuery } from '../connection-usage-query.ts'
 import {
 	ConnectionUsageSummaryPanel,
@@ -40,6 +42,12 @@ import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 
 const connectYourAgentDocHref = docHref('connect-your-agent')
 
+const emptyConnections: AccountConnectedAgentsLoaderData = {
+	ok: true,
+	agents: [],
+	mcpServerUrl: '',
+}
+
 /**
  * `/@slug/-/agents` — the durable home for inbound MCP hosts. The
  * connected list is the same panel Overview used to host. Connect an agent
@@ -52,20 +60,41 @@ const connectYourAgentDocHref = docHref('connect-your-agent')
 export function AccountConnectionsPage({
 	orgSlug,
 	view,
-	payload,
+	payload = emptyConnections,
 	currentHref,
 }: {
-	payload: AccountConnectedAgentsLoaderData
+	payload?: AccountConnectedAgentsLoaderData
 	view: AccountConnectionsView | null
 	orgSlug: string
 	currentHref: string
 }) {
-	const connectedAgents = useAccountConnectedAgents(payload)
 	const { actorKey } = useRouteContext({ from: '__root__' })
-	const usage = useQuery({
-		...connectionUsageQuery(actorKey, orgSlug),
-		enabled: view?.kind === 'list' || view?.kind === 'usage',
+	const usageQuery = connectionUsageQuery(actorKey, orgSlug)
+	const usage = useQuery({ ...usageQuery, enabled: view?.kind === 'usage' })
+	const usageFocus =
+		view?.kind === 'usage'
+			? new URL(currentHref, 'https://kody.local').searchParams.get(
+					'connection',
+				)
+			: null
+	const needsConnectionNames =
+		view?.kind === 'usage' &&
+		usage.data?.connections.some(
+			(entry) =>
+				(!usageFocus || entry.id === usageFocus) &&
+				entry.credentialKind === 'mcp-oauth' &&
+				entry.credentialId,
+		)
+	const agentList = useQuery({
+		...connectionsPageQuery(actorKey, { orgSlug, view: 'list' }),
+		enabled: Boolean(
+			needsConnectionNames ||
+			(view?.kind === 'new' && view.agent === null && payload.mcpServerUrl),
+		),
 	})
+	const connectedAgents = useAccountConnectedAgents(
+		view?.kind === 'list' ? payload : (agentList.data?.payload ?? payload),
+	)
 	const usageState: ConnectionUsageState = usage.data
 		? { kind: 'ready', usage: usage.data }
 		: usage.isError
@@ -82,8 +111,9 @@ export function AccountConnectionsPage({
 			{renderReadyView({
 				view,
 				currentHref,
-				payload,
+				usageFocus,
 				usageState,
+				usageQuery,
 				connectedAgents,
 				mcpServerUrl: payload.mcpServerUrl,
 			})}
@@ -105,7 +135,8 @@ function renderBackToConnections(currentHref: string) {
 
 function renderReadyView(input: {
 	currentHref: string
-	payload: AccountConnectedAgentsLoaderData
+	usageFocus: string | null
+	usageQuery: ReturnType<typeof connectionUsageQuery>
 	usageState: ConnectionUsageState
 	view: AccountConnectionsView | null
 	connectedAgents: ReturnType<typeof useAccountConnectedAgents>
@@ -135,11 +166,21 @@ function renderReadyView(input: {
 							</Button>
 						),
 					})}
-					<ConnectionUsageSummaryPanel
-						state={input.usageState}
-						agents={input.connectedAgents.listAgents()}
-						pathname={input.currentHref}
-					/>
+					<PageSection
+						query={input.usageQuery}
+						label="Agent usage"
+						loadWhenVisible
+						minBlockSize="8rem"
+						placeholder={null}
+					>
+						{(usage) => (
+							<ConnectionUsageSummaryPanel
+								state={{ kind: 'ready', usage }}
+								agents={input.connectedAgents.listAgents()}
+								pathname={input.currentHref}
+							/>
+						)}
+					</PageSection>
 					{renderMcpUrlPanel({ mcpServerUrl: input.mcpServerUrl })}
 					{renderAdvancedPanel()}
 				</>
@@ -150,10 +191,7 @@ function renderReadyView(input: {
 					state={input.usageState}
 					agents={input.connectedAgents.listAgents()}
 					pathname={input.currentHref}
-					focus={new URL(
-						input.currentHref,
-						'https://kody.local',
-					).searchParams.get('connection')}
+					focus={input.usageFocus}
 				/>
 			)
 		case 'new':

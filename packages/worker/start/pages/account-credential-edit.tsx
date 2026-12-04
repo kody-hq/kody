@@ -10,7 +10,7 @@ import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { loadSecretsPage } from '#start/server/account-collections'
 import type { CredentialListItem } from '#universal/credential-contracts.ts'
 import type {
-	AccountSecretDetail,
+	AccountSecretListItem,
 	AccountSecretsLoaderData,
 } from '#universal/loader-data.ts'
 import { spacing } from '#universal/styles/tokens.ts'
@@ -146,7 +146,7 @@ function CredentialSecretEditor(props: {
 
 function LoadedCredentialSecretEditor(props: {
 	payload: AccountSecretsLoaderData
-	secret: AccountSecretDetail
+	secret: AccountSecretListItem
 	editOrgSlug: string
 	listHref: string
 	onClose: () => void

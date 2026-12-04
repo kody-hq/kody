@@ -54,3 +54,17 @@ test('renders the placeholder for a server-side section error', async () => {
 	expect(html).toContain('Loading metrics')
 	expect(html).not.toContain('Try again')
 })
+
+test('releases the reserved space when a loaded section has no content', async () => {
+	const element = createElement(SectionForTitle, {
+		query: { queryKey: query.queryKey, queryFn: query.queryFn },
+		label: 'Empty catalog',
+		minBlockSize: '12rem',
+		placeholder: null,
+		children: () => null,
+	})
+	const html = await renderStartPage(element, '/metrics', null, (client) => {
+		client.setQueryData(query.queryKey, { title: 'Ready' })
+	})
+	expect(html).not.toContain('data-page-section="Empty catalog"')
+})

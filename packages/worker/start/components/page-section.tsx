@@ -1,37 +1,81 @@
 /** @jsxImportSource @emotion/react */
-import type { ReactNode, CSSProperties } from 'react'
+import {
+	useCallback,
+	useState,
+	type ReactNode,
+	type CSSProperties,
+} from 'react'
 import {
 	isServer,
 	useQuery,
 	type QueryKey,
 	type UseQueryOptions,
 } from '@tanstack/react-query'
+import { isNotFound, isRedirect } from '@tanstack/react-router'
+import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 import { Button } from './button.tsx'
 import { colors, radius, spacing } from '#universal/styles/tokens.ts'
+
+export function usePageSectionVisibility(loadWhenVisible = true) {
+	const [hasBeenVisible, setHasBeenVisible] = useState(false)
+	const observeSection = useCallback(
+		(node: HTMLDivElement | null) => {
+			if (!node || !loadWhenVisible || hasBeenVisible) return
+			if (typeof IntersectionObserver === 'undefined') {
+				setHasBeenVisible(true)
+				return
+			}
+			const observer = new IntersectionObserver(([entry]) => {
+				if (entry?.isIntersecting) setHasBeenVisible(true)
+			})
+			observer.observe(node)
+			return () => observer.disconnect()
+		},
+		[hasBeenVisible, loadWhenVisible],
+	)
+	return { observeSection, shouldLoad: !loadWhenVisible || hasBeenVisible }
+}
 
 export function PageSection<TData, TKey extends QueryKey>({
 	query,
 	label,
+	id,
 	minBlockSize,
 	placeholder,
+	loadWhenVisible = false,
 	children,
 }: {
 	query: UseQueryOptions<TData, Error, TData, TKey>
 	label: string
+	id?: string
 	minBlockSize: CSSProperties['minBlockSize']
 	placeholder: ReactNode
+	loadWhenVisible?: boolean
 	children: (data: TData) => ReactNode
 }) {
+	const { observeSection, shouldLoad } =
+		usePageSectionVisibility(loadWhenVisible)
 	const { data, error, isPending, isFetching, refetch } = useQuery({
 		...query,
+		enabled: shouldLoad ? query.enabled : false,
 		retry: false,
 		retryOnMount: false,
 	})
 	const serverError = isServer && error !== null
 	const showError = !isServer && error !== null
 	const showPlaceholder = isPending || serverError
+	const accessRejected =
+		isNotFound(error) || isRedirect(error) || isPermissionDeniedError(error)
+	const content =
+		data !== undefined && !serverError && !accessRejected
+			? children(data)
+			: null
+	if (content == null && !showPlaceholder && !showError) return null
+
 	return (
 		<div
+			id={id}
+			ref={observeSection}
 			css={{
 				display: 'flex',
 				minBlockSize,
@@ -56,7 +100,7 @@ export function PageSection<TData, TKey extends QueryKey>({
 					</Button>
 				</section>
 			) : null}
-			{data !== undefined && !serverError ? children(data) : null}
+			{content}
 		</div>
 	)
 }

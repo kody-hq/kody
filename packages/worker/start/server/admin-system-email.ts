@@ -53,3 +53,34 @@ export const loadAdminSystemEmail = createServerFn({ method: 'GET' })
 			),
 		}
 	})
+
+export const loadAdminSystemEmailText = createServerFn({ method: 'GET' })
+	.validator(z.object({ messageId: z.string().trim().min(1) }))
+	.handler(async ({ data }) => {
+		const [
+			{ readAdminPageContext },
+			{ getSystemEmailAdminMessageText },
+			{ auditSystemEmailAccess },
+		] = await Promise.all([
+			import('./admin-page-context.ts'),
+			import('../../src/email/system-email-graph-store.ts'),
+			import('../../src/admin/system-email-operations.ts'),
+		])
+		const query = new URLSearchParams({ messageId: data.messageId })
+		const { bindings, request, user } = await readAdminPageContext(
+			`/admin/system-email?${query}`,
+		)
+		if (!user) return null
+		const message = await getSystemEmailAdminMessageText({
+			db: bindings.APP_DB,
+			messageId: data.messageId,
+		})
+		await auditSystemEmailAccess({
+			env: bindings,
+			request,
+			actorEmail: user.email,
+			action: 'adminSystemEmailGet',
+			reason: `target_message_id=${data.messageId};format=text${message ? '' : ';not_found'}`,
+		})
+		return message?.text_body ?? null
+	})

@@ -12,6 +12,7 @@ const pageQuery = createPageQuery(
 
 export const Route = createFileRoute('/_app/admin/insights_/sessions')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'admin', item: 'insights' },
 	},
 	context: () => ({ pageQueryInput: undefined }),

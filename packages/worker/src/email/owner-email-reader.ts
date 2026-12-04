@@ -32,10 +32,11 @@ function ownerMailbox(input: OwnerReadBase) {
 }
 
 export async function getOwnerEmailMessageById(
-	input: OwnerReadBase & { messageId: string },
+	input: OwnerReadBase & { messageId: string; includeTextBody?: boolean },
 ): Promise<EmailMessageRecord | null> {
 	const message = await ownerMailbox(input).getMessage({
 		messageId: input.messageId,
+		...(input.includeTextBody === false ? { includeTextBody: false } : {}),
 	})
 	return message
 		? mailboxMessageToEmailMessageRecord(message, input.ownerId)

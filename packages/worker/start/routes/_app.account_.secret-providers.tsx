@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { resolveOrgAlias } from '#start/server/org-alias'
 export const Route = createFileRoute('/_app/account_/secret-providers')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'workspace', item: 'secret-providers' },
 	},
 	preload: false,

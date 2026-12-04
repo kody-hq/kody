@@ -47,18 +47,31 @@ test('clicking a drifting agent mark navigates to its page', async ({
 	const x = box.x + box.width / 2
 	const y = box.y + box.height / 2
 	await page.mouse.move(x, y, { steps: 4 })
-	const href = await page.evaluate(
-		([px, py]) =>
-			document
-				.elementFromPoint(px, py)
-				?.closest('a.landing-agent')
-				?.getAttribute('href') ?? null,
-		[x, y] as const,
-	)
-	expect(href).toMatch(/^\/with\//)
-	await page.mouse.down()
-	await page.mouse.up()
-	await expect(page).toHaveURL(new RegExp(`${href}$`))
+	// Hover pauses the drift. Find a mark since the midpoint can be in a gap.
+	const target = await marquee.evaluate((row) => {
+		const bounds = row.getBoundingClientRect()
+		const center = bounds.x + bounds.width / 2
+		const links = Array.from(
+			row.querySelectorAll<HTMLAnchorElement>('a.landing-agent'),
+		)
+			.map((link) => {
+				const rect = link.getBoundingClientRect()
+				return { link, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+			})
+			.filter(
+				({ link, x, y }) =>
+					document.elementFromPoint(x, y)?.closest('a') === link,
+			)
+			.sort((a, b) => Math.abs(a.x - center) - Math.abs(b.x - center))
+		const mark = links[0]
+		return mark
+			? { x: mark.x, y: mark.y, href: mark.link.getAttribute('href') }
+			: null
+	})
+	if (!target?.href) throw new Error('marquee has no clickable mark')
+	expect(target.href).toMatch(/^\/with\//)
+	await page.mouse.click(target.x, target.y)
+	await expect(page).toHaveURL(new RegExp(`${target.href}$`))
 })
 
 test('dragging the agent marks scrolls the row without navigating', async ({

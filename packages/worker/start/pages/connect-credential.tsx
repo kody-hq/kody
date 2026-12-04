@@ -146,8 +146,7 @@ export function ConnectCredentialRoute({
 	const [seededReplaceLocksForId, setSeededReplaceLocksForId] = useState<
 		string | null
 	>(null)
-	const [savedName, setSavedName] = useState<string | null>(null)
-	const [savedPackageId, setSavedPackageId] = useState<string | null>(null)
+	const [saved, setSaved] = useState<{ id: string; name: string } | null>(null)
 	const [message, setMessage] = useState<string | null>(null)
 	const [manual, setManual] = useState(false)
 	const manualFormRef = useRef<HTMLElement>(null)
@@ -160,7 +159,7 @@ export function ConnectCredentialRoute({
 	)
 	const capture = useSubmitterScope()
 	const mutation = useCredentialMutation(
-		{ orgSlug: data.orgSlug },
+		{ orgSlug: data.orgSlug, refreshInBackground: true },
 		(fields: SaveSecretInput) =>
 			saveSecret({ data: { orgSlug: data.orgSlug, fields } }),
 	)
@@ -205,13 +204,15 @@ export function ConnectCredentialRoute({
 				(({ action: _action, ...fields }) => fields)(save.body),
 			)
 			if (!isCurrent()) return
-			const payload = response as {
-				providerLinkError?: string | null
-				renameCleanupError?: string | null
+			if (!response.ok) {
+				setMessage(response.error)
+				return
 			}
-			setSavedWarning(readAccountSecretsSaveWarning(payload))
-			setSavedName(current.name.trim())
-			setSavedPackageId(keyFormPackageId(current, kind))
+			setSavedWarning(readAccountSecretsSaveWarning(response))
+			setSaved({
+				id: response.credentialId,
+				name: response.selectedSecret.name,
+			})
 			setForm({ ...current, value: '', loginFields: {} })
 		} catch (error) {
 			if (!isCurrent()) return
@@ -256,19 +257,13 @@ export function ConnectCredentialRoute({
 		const update = (patch: Partial<KeyFormState>) => {
 			setForm({ ...state, ...patch })
 		}
-		if (savedName) {
-			const saved = findExistingOrgKey(
-				data?.credentials ?? [],
-				savedName,
-				savedPackageId,
-			)
-			const approvalHref =
-				saved && input.forNeed
-					? credentialNeedApprovalHref({
-							...input.forNeed,
-							credentialId: saved.id,
-						})
-					: null
+		if (saved) {
+			const approvalHref = input.forNeed
+				? credentialNeedApprovalHref({
+						...input.forNeed,
+						credentialId: saved.id,
+					})
+				: null
 			return (
 				<section css={cardCss} data-testid="connect-credential-saved">
 					{savedWarning ? (
@@ -281,7 +276,7 @@ export function ConnectCredentialRoute({
 						</p>
 					) : null}
 					<p css={{ margin: 0 }}>
-						<strong>{savedName}</strong> is saved. Return to your agent and
+						<strong>{saved.name}</strong> is saved. Return to your agent and
 						continue.
 					</p>
 					{approvalHref && input.forNeed ? (
@@ -297,19 +292,17 @@ export function ConnectCredentialRoute({
 							.
 						</p>
 					) : null}
-					{saved ? (
-						<Button
-							href={orgResourcePath(
-								input.orgSlug,
-								'credentials',
-								encodeURIComponent(saved.id),
-							)}
-							variant="secondary"
-							size="md"
-						>
-							View credential
-						</Button>
-					) : null}
+					<Button
+						href={orgResourcePath(
+							input.orgSlug,
+							'credentials',
+							encodeURIComponent(saved.id),
+						)}
+						variant="secondary"
+						size="md"
+					>
+						View credential
+					</Button>
 				</section>
 			)
 		}
@@ -505,6 +498,7 @@ export function ConnectCredentialRoute({
 					<PackageAccessField
 						state={state}
 						packages={input.packages}
+						orgSlug={input.orgSlug}
 						packageKeys={isKey}
 						update={update}
 					/>

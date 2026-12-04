@@ -7,6 +7,7 @@ import { documentHead } from '../components/document-head.ts'
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/activity')({
 	staticData: {
+		sessionVerification: 'page-data',
 		filterSearchKeys: [
 			'view',
 			'status',
@@ -26,12 +27,11 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/activity')({
 		pageQueryInput: activityInput(params.orgSlug, location.searchStr),
 	}),
 	shouldReload: ({ context }) => !context.inPlaceNavigation,
-	loader: ({ context, preload }) =>
+	loader: ({ context }) =>
 		loadActivityQuery(
 			context.queryClient,
 			context.actorKey,
 			context.pageQueryInput,
-			preload,
 		),
 	head: ({ loaderData }) => documentHead(loaderData?.head),
 	component: Page,

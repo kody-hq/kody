@@ -4,6 +4,7 @@ import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { Dialog, DialogActions } from '../components/dialog.tsx'
+import { useQuery } from '@tanstack/react-query'
 import type { CSSObject } from '@emotion/react'
 import {
 	type FormEvent,
@@ -16,6 +17,7 @@ import {
 	createProfile,
 	createProfileToken,
 	grantProfileAccess,
+	loadProfileGrantOptions,
 	revokeProfile,
 	revokeProfileGrant,
 	revokeProfileToken,
@@ -61,7 +63,12 @@ import {
 } from '#universal/styles/tokens.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { SiteLink } from '../components/site-link.tsx'
-import { useRefreshProfilesPage } from '../profiles-query.ts'
+import {
+	profileTokensQuery,
+	useRefreshProfilesPage,
+} from '../profiles-query.ts'
+import { createPageQuery } from '../page-query.ts'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
 	AccountManagementMessage,
 	AccountManagementPanel,
@@ -76,6 +83,15 @@ import { Input, Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
 type EnabledData = ProfilesPageData
+const grantOptionsQuery = createPageQuery(
+	'loadProfileGrantOptions',
+	loadProfileGrantOptions,
+)
+
+function useProfileGrantOptions(orgSlug: string, enabled: boolean) {
+	const { actorKey } = useMatchedPageScope()
+	return useQuery({ ...grantOptionsQuery(actorKey, { orgSlug }), enabled })
+}
 
 type MutationResult =
 	| ({ ok: true } & Record<string, unknown>)
@@ -97,6 +113,14 @@ type Composer = { parentId: string | null } | null
 
 function EnabledPage(props: { payload: EnabledData; currentHref: string }) {
 	const { payload, currentHref } = props
+	const { actorKey } = useMatchedPageScope()
+	const tokenQuery = useQuery({
+		...profileTokensQuery(actorKey, { orgSlug: payload.orgSlug }),
+		enabled: payload.profiles.some(
+			(profile) => profile.actingUserId === payload.viewer.userId,
+		),
+		refetchInterval: 60_000,
+	})
 	const tree = useMemo(
 		() => buildProfileTree(payload.profiles),
 		[payload.profiles],
@@ -113,6 +137,10 @@ function EnabledPage(props: { payload: EnabledData; currentHref: string }) {
 		composer?.parentId != null
 			? (findTreeNode(tree, composer.parentId)?.profile ?? null)
 			: null
+	const rootOptions = useProfileGrantOptions(
+		payload.orgSlug,
+		composer !== null && parent === null,
+	)
 
 	return (
 		<AccountManagementShell layout="list" currentHref={currentHref}>
@@ -164,7 +192,7 @@ function EnabledPage(props: { payload: EnabledData; currentHref: string }) {
 					the person a profile acts for can edit it or add sub-profiles.
 				</p>
 			) : null}
-			{composer ? (
+			{composer && (parent || rootOptions.isSuccess) ? (
 				<CreateProfilePanel
 					key={composer.parentId ?? 'root'}
 					orgSlug={payload.orgSlug}
@@ -172,7 +200,7 @@ function EnabledPage(props: { payload: EnabledData; currentHref: string }) {
 					grantOptions={
 						parent
 							? subProfileGrantOptions(parent, payload.profiles)
-							: payload.grantOptions
+							: (rootOptions.data ?? [])
 					}
 					onCancel={() => setComposer(null)}
 					onCreated={(id) => {
@@ -180,6 +208,17 @@ function EnabledPage(props: { payload: EnabledData; currentHref: string }) {
 						if (id) setSelectedId(id)
 					}}
 				/>
+			) : composer ? (
+				<AccountManagementPanel>
+					{rootOptions.isError ? (
+						<Button onClick={() => void rootOptions.refetch()}>
+							Retry loading grant options
+						</Button>
+					) : (
+						<p role="status">Loading grant options…</p>
+					)}
+					<Button onClick={() => setComposer(null)}>Cancel</Button>
+				</AccountManagementPanel>
 			) : null}
 			{tree.length === 0 && !payload.listError ? (
 				composer ? null : (
@@ -195,7 +234,7 @@ function EnabledPage(props: { payload: EnabledData; currentHref: string }) {
 							tree={tree}
 							selectedId={selected?.profile.id ?? null}
 							onSelect={setSelectedId}
-							tokens={payload.tokens}
+							tokens={tokenQuery.data ?? []}
 							showOwner={payload.allMembers}
 						/>
 						<StatusLegend />
@@ -205,6 +244,10 @@ function EnabledPage(props: { payload: EnabledData; currentHref: string }) {
 							key={selected.profile.id}
 							node={selected}
 							payload={payload}
+							tokens={tokenQuery.data}
+							retryTokens={
+								tokenQuery.isError ? () => void tokenQuery.refetch() : undefined
+							}
 							onAddSubProfile={() =>
 								setComposer({ parentId: selected.profile.id })
 							}
@@ -542,6 +585,8 @@ function failureText(result: MutationResult) {
 function ProfileDetail(props: {
 	node: ProfileTreeNode
 	payload: EnabledData
+	tokens?: Array<ProfileTokenItem>
+	retryTokens?: () => void
 	onAddSubProfile: () => void
 }) {
 	const { node, payload } = props
@@ -549,17 +594,24 @@ function ProfileDetail(props: {
 	const viewer = payload.viewer
 	const refresh = useRefreshProfilesPage()
 	const block = subProfileBlock(profile, viewer)
-	const tokens = tokensForProfile(payload.tokens, profile.id)
+	const tokens = props.tokens && tokensForProfile(props.tokens, profile.id)
 	const editable = canEditProfile(profile, viewer)
+	const [grantFormOpen, setGrantFormOpen] = useState(false)
 	const parent = profile.parentProfileId
 		? (payload.profiles.find((entry) => entry.id === profile.parentProfileId) ??
 			null)
 		: null
+	const rootOptions = useProfileGrantOptions(
+		payload.orgSlug,
+		!profile.parentProfileId &&
+			((editable && grantFormOpen) ||
+				profile.grants.some((grant) => !grant.label)),
+	)
 	const grantOptions = profile.parentProfileId
 		? parent
 			? subProfileGrantOptions(parent, payload.profiles)
 			: []
-		: payload.grantOptions
+		: (rootOptions.data ?? [])
 	const parentLimit =
 		profile.chain.length > 1
 			? (payload.profiles
@@ -657,6 +709,18 @@ function ProfileDetail(props: {
 					onRemoved={editable ? refresh : null}
 				/>
 				{editable ? (
+					<Button
+						type="button"
+						variant="secondary"
+						aria-expanded={grantFormOpen}
+						onClick={() => setGrantFormOpen(!grantFormOpen)}
+					>
+						{grantFormOpen ? 'Close grant form' : 'Give access'}
+					</Button>
+				) : null}
+				{editable &&
+				grantFormOpen &&
+				(profile.parentProfileId || rootOptions.isSuccess) ? (
 					<AddProfileGrantForm
 						orgSlug={payload.orgSlug}
 						profile={profile}
@@ -664,6 +728,12 @@ function ProfileDetail(props: {
 						options={grantOptions}
 						onDone={refresh}
 					/>
+				) : editable && grantFormOpen && rootOptions.isError ? (
+					<Button onClick={() => void rootOptions.refetch()}>
+						Retry loading grant options
+					</Button>
+				) : editable && grantFormOpen ? (
+					<p role="status">Loading grant options…</p>
 				) : null}
 				<div css={accountActionsCss}>
 					{block === null ? (
@@ -704,6 +774,7 @@ function ProfileDetail(props: {
 						orgSlug={payload.orgSlug}
 						profile={profile}
 						tokens={tokens}
+						retryTokens={props.retryTokens}
 						onChange={refresh}
 					/>
 				) : null}
@@ -1146,7 +1217,8 @@ const defaultTokenScopes = ['org:read', 'org:execute']
 function ProfileTokens(props: {
 	orgSlug: string
 	profile: ProfileItem
-	tokens: Array<ProfileTokenItem>
+	tokens?: Array<ProfileTokenItem>
+	retryTokens?: () => void
 	onChange: () => Promise<unknown>
 }) {
 	const { profile } = props
@@ -1210,7 +1282,13 @@ function ProfileTokens(props: {
 			css={{ display: 'grid', gap: spacing.sm }}
 		>
 			<h3 css={subheadCss}>Tokens</h3>
-			{props.tokens.length === 0 ? (
+			{props.tokens === undefined ? (
+				props.retryTokens ? (
+					<Button onClick={props.retryTokens}>Retry loading tokens</Button>
+				) : (
+					<p role="status">Loading tokens…</p>
+				)
+			) : props.tokens.length === 0 ? (
 				<p css={{ margin: 0, color: colors.textMuted }}>
 					No tokens act as this profile yet.
 				</p>

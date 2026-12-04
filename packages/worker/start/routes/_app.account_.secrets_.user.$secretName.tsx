@@ -4,6 +4,7 @@ export const Route = createFileRoute(
 	'/_app/account_/secrets_/user/$secretName',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'workspace', item: 'credentials' },
 	},
 	preload: false,

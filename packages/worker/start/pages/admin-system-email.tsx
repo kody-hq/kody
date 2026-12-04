@@ -1,9 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
-import {
-	buildAdminEmailHtmlPreviewDocument,
-	emailHtmlPreviewSandbox,
-} from '#client/email-html-preview.ts'
+import { EmailMessageBody } from '../components/email-message-body.tsx'
 import {
 	blockAdminSystemEmailSender,
 	classifyAdminSystemEmail,
@@ -28,7 +25,8 @@ import { useMutation } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
-import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
+import { loadAdminSystemEmailText } from '#start/server/admin-system-email'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
@@ -73,23 +71,6 @@ const blockOfferCss = css({
 	borderRadius: radius.md,
 	background: colors.primarySoftest,
 })
-const emailBodyPreCss = css({
-	margin: 0,
-	whiteSpace: 'pre-wrap',
-	overflowX: 'auto',
-})
-const emailBodyEmptyCss = css({
-	margin: 0,
-	color: colors.textMuted,
-})
-const emailHtmlPreviewIframeCss = css({
-	display: 'block',
-	width: '100%',
-	minHeight: '24rem',
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	background: colors.surface,
-})
 function formatByteCount(value: number) {
 	return new Intl.NumberFormat().format(value)
 }
@@ -122,6 +103,7 @@ export function AdminSystemEmailPage({
 	currentHref: string
 }) {
 	const router = useRouter()
+	const { actorKey } = useMatchedPageScope()
 	const captureSubmitter = useSubmitterScope()
 	const invalidate = usePageInvalidation(['loadAdminSystemEmail'])
 	const mutation = useMutation({
@@ -528,7 +510,7 @@ export function AdminSystemEmailPage({
 												},
 												{
 													label: 'Attachments',
-													value: String(selectedMessage.attachments.length),
+													value: String(selectedMessage.attachment_count),
 												},
 												{
 													label: 'Classification',
@@ -558,52 +540,26 @@ export function AdminSystemEmailPage({
 											>
 												Message body
 											</h3>
-											<Tabs defaultActiveTab="html">
-												<TabList aria-label="Email body">
-													<Tab name="html">HTML</Tab>
-													<Tab name="text">Text</Tab>
-													<Tab name="source">HTML Source</Tab>
-												</TabList>
-												<TabPanel name="html">
-													{selectedMessage.html_body ? (
-														<iframe
-															title="Email HTML preview"
-															sandbox={emailHtmlPreviewSandbox}
-															referrerPolicy="no-referrer"
-															srcDoc={buildAdminEmailHtmlPreviewDocument(
-																selectedMessage.html_body,
-															)}
-															css={emailHtmlPreviewIframeCss}
-														/>
-													) : (
-														<p css={emailBodyEmptyCss}>
-															No HTML body exists for this message.
-														</p>
-													)}
-												</TabPanel>
-												<TabPanel name="text">
-													{selectedMessage.text_body ? (
-														<pre css={emailBodyPreCss}>
-															{selectedMessage.text_body}
-														</pre>
-													) : (
-														<p css={emailBodyEmptyCss}>
-															No text exists in this tab content.
-														</p>
-													)}
-												</TabPanel>
-												<TabPanel name="source">
-													{selectedMessage.html_body ? (
-														<pre css={emailBodyPreCss}>
-															{selectedMessage.html_body}
-														</pre>
-													) : (
-														<p css={emailBodyEmptyCss}>
-															No HTML body exists for this message.
-														</p>
-													)}
-												</TabPanel>
-											</Tabs>
+											<EmailMessageBody
+												key={selectedMessage.id}
+												html={selectedMessage.html_body}
+												textQuery={{
+													queryKey: [
+														'page',
+														actorKey,
+														'loadAdminSystemEmail',
+														'text',
+														selectedMessage.id,
+													],
+													queryFn: ({ signal }) =>
+														loadAdminSystemEmailText({
+															data: { messageId: selectedMessage.id },
+															signal,
+														}),
+													meta: { actorKey },
+													gcTime: 0,
+												}}
+											/>
 										</section>
 									</div>
 								) : null

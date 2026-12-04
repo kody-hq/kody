@@ -145,8 +145,9 @@ async function scope(ctx: CapabilityContext, focusFileId?: string) {
 
 export async function listFiles(ctx: CapabilityContext, includeTrash = false) {
 	const s = await scope(ctx)
-	const files = (await s.store.list(s.request.org.id, includeTrash)).filter(
-		(file) => s.holds('file:read', file.id),
+	const files = Array.from(s.files.values()).filter(
+		(file) =>
+			(includeTrash || !file.trashedAt) && s.holds('file:read', file.id),
 	)
 	const storage = await s.store.storageUsage(s.request.org.id)
 	return {

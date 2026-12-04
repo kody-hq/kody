@@ -10,8 +10,12 @@ type WorkflowCancellationScope = {
 
 const resources: readonly PageResource[] = [
 	'loadWorkflowsPage',
+	'loadWorkflowDetail',
 	'loadWaitingPage',
+	'loadWaitingStatus',
 	'loadActivityPage',
+	'loadActivityRun',
+	'loadActivitySummary',
 ]
 
 export function workflowCancellationMutationOptions<

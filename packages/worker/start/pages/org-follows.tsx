@@ -5,6 +5,7 @@ import { Button } from '../components/button.tsx'
 import {
 	useIsMutating,
 	useMutation,
+	useQuery,
 	useQueryClient,
 } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -34,7 +35,13 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { resumeFollow, unfollowTarget } from '#start/server/follows'
-import { followMutationOptions } from '../follows-query.ts'
+import {
+	followMutationOptions,
+	orgFollowWarningsQuery,
+	orgFollowUpdatesQuery,
+} from '../follows-query.ts'
+import { PageSection } from '../components/page-section.tsx'
+import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { renderIcon } from '../components/icon.tsx'
@@ -94,9 +101,13 @@ export function OrgFollowsPage({
 		},
 	}
 	const busy = useIsMutating(mutationFilter) > 0
+	const warnings = useQuery({
+		...orgFollowWarningsQuery(actorKey, data.orgSlug),
+		enabled: data.follows.length > 0,
+	})
 	const unhandledEvents = normalizeFollowEvents(
 		data.follows.flatMap((follow) =>
-			followUnhandledEvents(follow, data.unhandledEvents),
+			followUnhandledEvents(follow, warnings.data ?? []),
 		),
 	)
 	function mutate(follow: OrgFollowRow, intent: 'unfollow' | 'resume') {
@@ -189,11 +200,21 @@ export function OrgFollowsPage({
 				ariaLabel="Recent updates"
 				description={`New versions and pushes no package handled. Each follow keeps its latest ${followRecentUpdatesPerFollow} for ${followRecentUpdatesRetentionDays} days.`}
 			>
-				<FollowRecentUpdatesList
-					updates={data.recentUpdates}
-					showName
-					emptyCopy="Nothing yet. Unhandled new versions and pushes from the things you follow show up here."
-				/>
+				<PageSection
+					query={orgFollowUpdatesQuery(actorKey, data.orgSlug)}
+					label="Recent updates"
+					minBlockSize="2rem"
+					loadWhenVisible
+					placeholder={<LoadingIndicator label="Loading recent updates" />}
+				>
+					{(updates) => (
+						<FollowRecentUpdatesList
+							updates={updates}
+							showName
+							emptyCopy="Nothing yet. Unhandled new versions and pushes from the things you follow show up here."
+						/>
+					)}
+				</PageSection>
 			</AccountManagementPanel>
 		</AccountManagementShell>
 	)

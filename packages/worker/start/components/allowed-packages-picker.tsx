@@ -142,6 +142,8 @@ export function AllowedPackagesPicker(props: {
 	emptyText?: ReactNode
 	allSelectedText: ReactNode
 	noOptionsText?: ReactNode
+	onOpenChoices?: () => void
+	choicesStatus?: ReactNode
 	/** Called with the full next allowed-package id list. */
 	onChange: (next: Array<string>) => void
 	/** Show the "Any package in this org" vs "Only selected packages" radios. */
@@ -242,10 +244,16 @@ export function AllowedPackagesPicker(props: {
 							type="button"
 							variant="secondary"
 							size="sm"
-							disabled={props.disabled || available.length === 0}
+							disabled={
+								props.disabled ||
+								(!props.onOpenChoices && available.length === 0)
+							}
 							aria-expanded={pickerOpen}
 							data-testid={`${props.id}-add-button`}
-							onClick={() => setPickerOpen((open) => !open)}
+							onClick={() => {
+								if (!pickerOpen) props.onOpenChoices?.()
+								setPickerOpen(!pickerOpen)
+							}}
 						>
 							Add packages
 						</Button>
@@ -267,7 +275,11 @@ export function AllowedPackagesPicker(props: {
 
 			{!props.readOnly && pickerOpen ? (
 				<div css={pickerBoxCss} data-testid={`${props.id}-picker-panel`}>
-					{available.length > 0 ? (
+					{props.choicesStatus ? (
+						<p css={mutedCss} role="status">
+							{props.choicesStatus}
+						</p>
+					) : available.length > 0 ? (
 						<Combobox
 							key={`${props.id}:${props.selected.length}`}
 							id={props.id}

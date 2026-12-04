@@ -6,6 +6,7 @@ import { loadDevMockups } from '#start/server/dev-mockups'
 /** Workspace-shell mockups: the real rail and content column, signed in. */
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/dev-mockups/$')({
 	staticData: {
+		sessionVerification: 'required',
 		navigation: { rail: 'workspace', item: 'overview', itemFromSearch: 'rail' },
 		orgScope: {},
 	},

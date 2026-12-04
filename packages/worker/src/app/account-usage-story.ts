@@ -61,6 +61,7 @@ export async function loadAccountUsageStory(input: {
 	hasPaidProSubscription?: boolean
 	computeOverage: AccountUsageComputeOverage | null
 	now: Date
+	activity?: AccountActivity
 	/** Already-read wallet state; read here when omitted and a wallet exists. */
 	wallet?: {
 		balanceMicroUsd: number
@@ -69,11 +70,12 @@ export async function loadAccountUsageStory(input: {
 }): Promise<AccountUsageStoryData> {
 	const month = utcMonthKey(input.now)
 	const [activity, wallet] = await Promise.all([
-		readAccountActivity({
-			db: input.db,
-			stableUserId: input.stableUserId,
-			month,
-		}),
+		input.activity ??
+			readAccountActivity({
+				db: input.db,
+				stableUserId: input.stableUserId,
+				month,
+			}),
 		input.wallet ??
 			(input.creditWallet === 'none'
 				? null

@@ -110,6 +110,7 @@ export async function loadOrgGrantsData(input: {
 	env: Env
 	user: AuthenticatedAppUser
 	org: ManagedOrg
+	includeOrgWideAccess?: boolean
 }): Promise<OrgGrantsLoaderData> {
 	const { env, org, user } = input
 	const db = env.APP_DB
@@ -122,16 +123,18 @@ export async function loadOrgGrantsData(input: {
 		countOrgMembers(db, org.id),
 	])
 	const canOfferOrgWide = canManage && !input.org.personal
+	const includeOrgWideAccess =
+		canOfferOrgWide && input.includeOrgWideAccess !== false
 	const targets = new Map<
 		string,
 		Promise<Awaited<ReturnType<typeof checkGrantRevokeTarget>>>
 	>()
 	const [conferable, orgWideSubjects, listedGrants, people, subjects, teams] =
 		await Promise.all([
-			canOfferOrgWide
+			includeOrgWideAccess
 				? listConferableOrgPermissions(actor, org.id, access)
 				: [],
-			canOfferOrgWide ? listOrgWideReadSubjects(db, org.id, grants) : [],
+			includeOrgWideAccess ? listOrgWideReadSubjects(db, org.id, grants) : [],
 			Promise.all(
 				grants.map(async (grant) => {
 					let canRevoke = false
@@ -184,7 +187,7 @@ export async function loadOrgGrantsData(input: {
 		ok: true,
 		org,
 		canManage,
-		orgWideRead: canOfferOrgWide
+		orgWideRead: includeOrgWideAccess
 			? { conferable, subjects: orgWideSubjects }
 			: null,
 		grants: listedGrants,
@@ -506,6 +509,23 @@ function memberLabel(member: {
  * Members (Owners already hold every permission) and teams an organization
  * grant can give read-only access to, with the reads each already holds.
  */
+export async function loadOrgWideAccessSubjects(
+	env: Env,
+	user: AuthenticatedAppUser,
+	orgId: string,
+) {
+	const actor = { env, request: user.request }
+	const [subjects, conferable] = await Promise.all([
+		listOrgGrantsForView(env.APP_DB, orgId).then((grants) =>
+			listOrgWideReadSubjects(env.APP_DB, orgId, grants),
+		),
+		computeEffectivePermissions(actor).then((current) =>
+			listConferableOrgPermissions(actor, orgId, current),
+		),
+	])
+	return { subjects, conferable }
+}
+
 async function listOrgWideReadSubjects(
 	db: D1Database,
 	orgId: string,

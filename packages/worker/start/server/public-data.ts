@@ -117,10 +117,17 @@ export const loadProfile = createServerFn({ method: 'GET' })
 
 /** The team org at `slug` when the signed-in viewer's switcher lists it. */
 async function loadMemberOrgHome(request: Request, env: Env, slug: string) {
-	const { loadSessionInfo } = await import('../../src/app/session-info.ts')
-	const { session, setCookie } = await loadSessionInfo(request, env)
+	const [{ loadSessionViewer }, { listAccountOrganizationsForViewer }] =
+		await Promise.all([
+			import('../../src/app/session-info.ts'),
+			import('../../src/app/account-organizations-data.ts'),
+		])
+	const { user, setCookie } = await loadSessionViewer(request, env)
+	const organizations = user
+		? await listAccountOrganizationsForViewer(env, user.mcpUser.userId)
+		: []
 	const org =
-		session?.organizations.find(
+		organizations.find(
 			(candidate) => candidate.slug === slug && !candidate.personal,
 		) ?? null
 	return { org, setCookie }
@@ -160,7 +167,6 @@ export const loadPackage = createServerFn({ method: 'GET' })
 			{ setAuthSessionSecret },
 			{ loadCommunityPackagePayload, loadCommunityDetailPayload },
 			{ loadDocumentHead },
-			{ loadSessionInfo },
 			{ resolvePackageListIconUrl },
 			{ routes },
 			{ redirect },
@@ -171,7 +177,6 @@ export const loadPackage = createServerFn({ method: 'GET' })
 			import('../../src/app/auth-session.ts'),
 			import('../../src/app/community-package-payload.ts'),
 			import('./document-head.ts'),
-			import('../../src/app/session-info.ts'),
 			import('../../universal/identity-icon-urls.ts'),
 			import('../../universal/routes.ts'),
 			import('@tanstack/react-router'),
@@ -228,6 +233,7 @@ export const loadPackage = createServerFn({ method: 'GET' })
 				username: data.username,
 				kodyId: data.kodyId,
 				installOrg,
+				settings: data.page === 'settings',
 			})
 		if (loaded.kind === 'redirect') {
 			const isPublic = loaded.shared
@@ -260,8 +266,6 @@ export const loadPackage = createServerFn({ method: 'GET' })
 			(!result.viewerCanManage || !result.ownerPackage)
 		)
 			throw notFound()
-		const { session, setCookie } = await loadSessionInfo(request, bindings)
-		if (setCookie) setResponseHeader('Set-Cookie', setCookie)
 		const listing = result.listing
 		const description =
 			listing?.description ?? result.ownerPackage?.description ?? ''
@@ -304,7 +308,6 @@ export const loadPackage = createServerFn({ method: 'GET' })
 			kind: 'page' as const,
 			data: result,
 			header,
-			session,
 			head: loadDocumentHead(
 				data.page === 'settings'
 					? 'communityPackageSettings'

@@ -866,17 +866,15 @@ export async function loadReferralProgramSummary(input: {
 	now?: Date
 }): Promise<ReferralProgramSummary> {
 	const now = input.now ?? new Date()
-	const creditRow = await input.db
-		.prepare(
-			`SELECT referral_standard_credit_expires_at
-			 FROM orgs
-			 WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.orgId)
-		.first<{ referral_standard_credit_expires_at: string | null }>()
-	const creditExpiresAt =
-		creditRow?.referral_standard_credit_expires_at?.trim() || null
-	const [rows, counts, referredBy] = await Promise.all([
+	const [creditRow, rows, counts, referredBy] = await Promise.all([
+		input.db
+			.prepare(
+				`SELECT referral_standard_credit_expires_at
+				 FROM orgs
+				 WHERE id = ? AND deleted_at IS NULL`,
+			)
+			.bind(input.orgId)
+			.first<{ referral_standard_credit_expires_at: string | null }>(),
 		input.db
 			.prepare(
 				`SELECT r.status, r.created_at, r.rewarded_at, u.username AS referee_username
@@ -914,6 +912,8 @@ export async function loadReferralProgramSummary(input: {
 				})
 			: ({ state: 'closed' } satisfies ReferredByState),
 	])
+	const creditExpiresAt =
+		creditRow?.referral_standard_credit_expires_at?.trim() || null
 	const referrals: Array<ReferralProgramListItem> = (rows.results ?? []).map(
 		(row) => ({
 			refereeUsername: row.referee_username,

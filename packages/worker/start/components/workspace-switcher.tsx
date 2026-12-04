@@ -1,5 +1,9 @@
 /** @jsxImportSource @emotion/react */
-import { useCallback, useRef } from 'react'
+import { useCallback, useRef, useState } from 'react'
+import { useRouteContext } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { loadWorkspaceInviteCount } from '#start/server/shell'
+import { createPageQuery } from '../page-query.ts'
 import { Menu, MenuTrigger, type MenuActions } from './menu.tsx'
 import { useCloseOnNavigation } from './close-on-navigation.ts'
 import { workspaceSwitchHref } from '#client/routes/account-rail.ts'
@@ -147,11 +151,22 @@ function workspaceSwitcherRows(data: WorkspaceSwitcherData) {
 	}
 }
 
+const workspaceInviteCountQuery = createPageQuery(
+	'loadWorkspaceInviteCount',
+	loadWorkspaceInviteCount,
+)
+
 /** The current organization opens the workspace switcher in the rail or drawer. */
 export function WorkspaceSwitcher(
 	props: WorkspaceSwitcherData & { placement: WorkspaceSwitcherPlacement },
 ) {
 	const menuActions = useRef<MenuActions>(null)
+	const { actorKey } = useRouteContext({ from: '__root__' })
+	const [open, setOpen] = useState(false)
+	const invites = useQuery({
+		...workspaceInviteCountQuery(actorKey, undefined),
+		enabled: open && actorKey !== null,
+	})
 	const trigger = useRef<HTMLButtonElement>(null)
 	const closeOnNavigation = useCloseOnNavigation(
 		useCallback(() => menuActions.current?.close(), []),
@@ -170,7 +185,12 @@ export function WorkspaceSwitcher(
 		}
 	}, [])
 	const { placement } = props
-	const { current, orgRows, actionRows } = workspaceSwitcherRows(props)
+	const { current, orgRows, actionRows } = workspaceSwitcherRows({
+		...props,
+		inviteCount: invites.isError
+			? props.inviteCount
+			: (invites.data ?? props.inviteCount),
+	})
 	const identity = current
 		? orgIdentity(current, {
 				displayName: props.displayName,
@@ -180,7 +200,11 @@ export function WorkspaceSwitcher(
 	const label = identity?.handle ?? `@${props.currentSlug}`
 	return (
 		<div ref={closeOnNavigation} data-account-nav-heading css={headingCss}>
-			<Menu key={props.placement} actionsRef={menuActions}>
+			<Menu
+				key={props.placement}
+				actionsRef={menuActions}
+				onOpenChange={setOpen}
+			>
 				<MenuTrigger
 					id={triggerTestId(placement)}
 					ref={triggerRef}

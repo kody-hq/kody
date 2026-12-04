@@ -13,6 +13,7 @@ export const Route = createFileRoute(
 )({
 	validateSearch: validateExecutionContextsSearch,
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: {
 			section: 'execution-contexts',
 			suffix: [{ param: 'contextId' }],

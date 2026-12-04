@@ -12,7 +12,10 @@ const credentialResources = new Set([
 	'loadSecretsPage',
 	'loadIntegrationsPage',
 	'loadJobsPage',
+	'loadJobDetail',
+	'loadJobParams',
 	'loadWorkflowsPage',
+	'loadWorkflowDetail',
 	'loadWebhooksPage',
 ])
 /** Both direct credential edits and approval decisions refresh the same consumers. */
@@ -39,7 +42,7 @@ export async function invalidateCredentialResources(
 
 /** Credential writes invalidate only the submitting actor and organization. */
 export function useCredentialMutation<TInput, TResult>(
-	scope: { orgSlug: string | null },
+	scope: { orgSlug: string | null; refreshInBackground?: boolean },
 	send: (input: TInput) => Promise<TResult>,
 ) {
 	const client = useQueryClient()
@@ -51,11 +54,12 @@ export function useCredentialMutation<TInput, TResult>(
 		onMutate: () => ({ actorKey, org }),
 		onSettled: async (_data, _error, _variables, submitted) => {
 			if (!submitted) return
-			await invalidateCredentialResources(
+			const refresh = invalidateCredentialResources(
 				client,
 				submitted.actorKey,
 				submitted.org,
 			)
+			if (!scope.refreshInBackground) await refresh
 		},
 	})
 }

@@ -331,14 +331,17 @@ async function loadGrantOptions(
 	orgSlug: string,
 ): Promise<Array<ProfileGrantOption>> {
 	const db = env.APP_DB
-	const packages = await db
-		.prepare(
-			`SELECT id, name FROM saved_packages
+	const [packages, secretOptions] = await Promise.all([
+		db
+			.prepare(
+				`SELECT id, name FROM saved_packages
 			 WHERE user_id = ?${andLiveDeletedAtSql()}
 			 ORDER BY name ASC LIMIT ?`,
-		)
-		.bind(orgId, maxPackageGrantOptions)
-		.all<{ id: string; name: string }>()
+			)
+			.bind(orgId, maxPackageGrantOptions)
+			.all<{ id: string; name: string }>(),
+		loadSecretGrantOptions(env, request),
+	])
 	return [
 		{
 			resourceType: 'org',
@@ -352,7 +355,7 @@ async function loadGrantOptions(
 			label: row.name,
 			permissions: [...packageCollaboratorPermissions],
 		})),
-		...(await loadSecretGrantOptions(env, request)),
+		...secretOptions,
 	]
 }
 
@@ -391,6 +394,17 @@ async function loadSecretGrantOptions(
 	]
 }
 
+export async function loadProfileGrantOptions(input: ScopedInput) {
+	const scope = await loadScope(input)
+	if (!scope) return { notFound: true } as const
+	return loadGrantOptions(
+		input.env,
+		scope.ctx.callerContext.request,
+		scope.binding.org.id,
+		input.orgSlug,
+	)
+}
+
 export async function loadProfilesPageData(
 	input: ScopedInput & { allMembers: boolean },
 ): Promise<ProfilesPageData | { notFound: true }> {
@@ -406,36 +420,24 @@ export async function loadProfilesPageData(
 	const allMembers = input.allMembers && isOwner && !scope.personal
 	const viewer = { userId, username: input.user.username, isOwner }
 	try {
-		const [listed, tokens, grantOptions] = await Promise.all([
-			callProfileCapability(
-				scope,
-				'profileList',
-				allMembers ? { all_members: true } : {},
-			),
-			callTokenOperation(scope, input.env, 'tokenList', {
-				include_inactive: true,
-			}),
-			loadGrantOptions(
-				input.env,
-				scope.ctx.callerContext.request,
-				org.id,
-				input.orgSlug,
-			),
-		])
+		const listed = await callProfileCapability(
+			scope,
+			'profileList',
+			allMembers ? { all_members: true } : {},
+		)
+		const profiles = await toProfileItems(
+			db,
+			input.orgSlug,
+			org.id,
+			rawProfiles(listed.profiles),
+		)
 		return {
 			orgSlug: input.orgSlug,
 			orgId: org.id,
 			personalOrg: scope.personal,
 			viewer,
 			allMembers,
-			profiles: await toProfileItems(
-				db,
-				input.orgSlug,
-				org.id,
-				rawProfiles(listed.profiles),
-			),
-			tokens: toTokenItems(tokens.tokens, org.id),
-			grantOptions,
+			profiles,
 			listError: null,
 		}
 	} catch (error) {
@@ -448,11 +450,18 @@ export async function loadProfilesPageData(
 			viewer,
 			allMembers,
 			profiles: [],
-			tokens: [],
-			grantOptions: [],
 			listError: failure.message,
 		}
 	}
+}
+
+export async function loadProfileTokens(input: ScopedInput) {
+	const scope = await loadScope(input)
+	if (!scope) return { notFound: true } as const
+	const result = await callTokenOperation(scope, input.env, 'tokenList', {
+		include_inactive: true,
+	})
+	return toTokenItems(result.tokens, scope.binding.org.id)
 }
 
 export type ProfileGrantInput = {

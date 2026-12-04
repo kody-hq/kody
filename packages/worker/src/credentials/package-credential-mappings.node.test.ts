@@ -23,7 +23,11 @@ import {
 	resolveMappingChanges,
 	writeMappingChanges,
 } from './package-credential-mapping-changes.ts'
-import { buildPackageCredentialsView } from './package-credential-mappings.ts'
+import {
+	buildPackageCredentialsView,
+	buildPackageMappingPickerChoices,
+} from './package-credential-mappings.ts'
+import * as credentialList from './credential-list.ts'
 import { mappingOptions } from '../../client/routes/package-credentials-editing.ts'
 
 vi.mock(
@@ -97,6 +101,29 @@ test('flag-off mapping writes keep accepting legacy needs', async () => {
 	).toMatchObject({
 		credentials: [{ id: prod }],
 	})
+})
+
+test('only the Credentials tab reads the full credential list', async () => {
+	const t = await setup()
+	const scope = await t.scopeFor('bea', 'owner')
+	const list = vi.spyOn(credentialList, 'listCredentialsForViewer')
+	try {
+		const mappings = await buildPackageCredentialsView(scope, {
+			tab: 'mappings',
+		})
+		const triggers = await buildPackageCredentialsView(scope, {
+			tab: 'triggers',
+		})
+		expect(list).not.toHaveBeenCalled()
+		expect(triggers.needs).toEqual(mappings.needs)
+		const credentials = await buildPackageCredentialsView(scope, {
+			tab: 'credentials',
+		})
+		expect(list).toHaveBeenCalledOnce()
+		expect(credentials.needs).toEqual(mappings.needs)
+	} finally {
+		list.mockRestore()
+	}
 })
 
 test('the view shows needs, options, triggers, and what is incomplete', async () => {
@@ -191,6 +218,25 @@ test('an expired provider-less key is not offered as a possible match', async ()
 	expect(
 		view.incomplete.find((item) => item.needKey === 'chat'),
 	).not.toHaveProperty('possibleMatches')
+})
+
+test('page views omit picker choices without changing the displayed mapping', async () => {
+	const t = await setup()
+	await t.storeKey('org-mail', 'resend')
+	const scope = await t.scopeFor('bea', 'owner')
+	const complete = await buildPackageCredentialsView(scope)
+	const overview = await buildPackageCredentialsView(scope, {
+		tab: 'mappings',
+		includePickerChoices: false,
+	})
+	const fullNeed = complete.needs.find(({ key }) => key === 'mail')!
+	const displayedNeed = overview.needs.find(({ key }) => key === 'mail')!
+	const need = scope.needs.find(({ key }) => key === 'mail')!
+	expect(fullNeed.options.map(({ name }) => name)).toContain('org-mail')
+	expect(displayedNeed).toEqual({ ...fullNeed, options: [] })
+	expect(buildPackageMappingPickerChoices(scope, need)).toEqual({
+		options: fullNeed.options,
+	})
 })
 
 test('publisher needs offer and auto-resolve only org credentials', async () => {

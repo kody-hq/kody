@@ -223,7 +223,6 @@ export type IntegrationRecordProps = {
 	selectedApp: AccountOauthAppListItem
 	integrations: ReadonlyArray<AccountIntegrationListItem>
 	apps: ReadonlyArray<AccountOauthAppListItem>
-	savedPackages: ReadonlyArray<{ id: string; kodyId: string }>
 	highlightedConnectionName: string | null
 	highlightedConnection: AccountIntegrationListItem | null
 	currentHref: string
@@ -260,7 +259,6 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 		selectedApp,
 		integrations,
 		apps,
-		savedPackages,
 		highlightedConnectionName,
 		highlightedConnection,
 		currentHref,
@@ -489,7 +487,6 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 									{connection ? (
 										<ConnectionUsageForm
 											connection={connection}
-											savedPackages={savedPackages}
 											draft={usageDraftFor(connection)}
 											saving={usageSavingName === connection.name}
 											onDraftChange={(draft) =>

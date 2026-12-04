@@ -230,7 +230,7 @@ test('loadPackagePage applies the owner / community / public visibility matrix',
 		ownerProfilePublic: true,
 	})
 	expect(mockModule.loadAccountPackageDetail).toHaveBeenCalledWith(
-		expect.objectContaining({ creditAttributionUsername: 'owner' }),
+		expect.objectContaining({ ownerUsername: 'owner' }),
 	)
 
 	// Unlisted renames only redirect the owner; listed renames redirect anyone.
@@ -251,6 +251,33 @@ test('loadPackagePage applies the owner / community / public visibility matrix',
 		to: '/@owner/notes',
 		shared: true,
 	})
+})
+
+test('package tabs keep access flags without loading full owner details', async () => {
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
+	mockModule.loadAccountPackageDetail.mockResolvedValue(ownerPackageDetail)
+	resolvesTo('package', pkg({ sourceId: 'src-1', name: 'Notes' }))
+	mockModule.loadAccountPackageDetail.mockClear()
+
+	expect(
+		await loadPackagePage({
+			env,
+			request,
+			username: 'owner',
+			kodyId: 'notes',
+			view: 'tab',
+		}),
+	).toMatchObject({
+		kind: 'page',
+		viewerCanManage: true,
+		viewerCanManageAccess: true,
+		ownerPackage: { id: 'pkg-1', name: 'Notes', publishedCommit: null },
+	})
+	expect(mockModule.loadAccountPackageDetail).not.toHaveBeenCalled()
+	await load()
+	expect(mockModule.loadAccountPackageDetail).toHaveBeenLastCalledWith(
+		expect.objectContaining({ ownerUsername: 'owner' }),
+	)
 })
 
 test('owner profile lookup rejection remains observable after early handling', async () => {

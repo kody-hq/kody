@@ -25,6 +25,16 @@ vi.mock('@tanstack/react-start', () => ({
 vi.mock('@tanstack/react-start/server', () => ({
 	setResponseStatus: state.status,
 }))
+vi.mock('./collection-context.ts', () => ({
+	loadScopedCollection: async () => ({
+		bindings: {},
+		user: {},
+		request: new Request('https://kody.test/@team/-/follows'),
+	}),
+}))
+vi.mock('#worker/follow/handlers.ts', () => ({
+	loadUnhandledFollowEvents: state.read,
+}))
 vi.mock('./mutation-context.ts', () => ({
 	withWebsiteMutation: async (
 		options: unknown,
@@ -46,9 +56,16 @@ vi.mock('../../src/app/follows-web.ts', () => ({
 	resumeOrgFollow: state.write,
 	unfollowOrgTarget: state.write,
 	loadOrgFollowsData: state.read,
+	loadOrgFollowRecentUpdates: state.read,
 	followOperationStatus: () => 403,
 }))
-import { followTarget, resumeFollow, unfollowTarget } from './follows.ts'
+import {
+	followTarget,
+	resumeFollow,
+	unfollowTarget,
+	loadOrgFollowUpdates,
+	loadOrgFollowWarnings,
+} from './follows.ts'
 beforeEach(() => {
 	vi.clearAllMocks()
 	state.access.mockResolvedValue({ ok: true, org: { id: 'org-id' } })
@@ -104,3 +121,19 @@ test('workspace denial prevents mutation and domain denial cannot resolve as suc
 		unfollowTarget({ data: { orgSlug: 'team', id: 'id' } }),
 	).rejects.toThrow('Target denied')
 })
+
+test.each([loadOrgFollowWarnings, loadOrgFollowUpdates])(
+	'additional follow data checks workspace access',
+	async (load) => {
+		state.access.mockResolvedValueOnce({
+			ok: false,
+			status: 403,
+			error: 'Denied',
+		})
+		await expect(load({ data: { orgSlug: 'team' } })).rejects.toThrow('Denied')
+		expect(state.access).toHaveBeenCalledWith(
+			expect.objectContaining({ orgSlug: 'team', permission: 'org:read' }),
+		)
+		expect(state.read).not.toHaveBeenCalled()
+	},
+)

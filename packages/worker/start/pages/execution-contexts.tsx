@@ -150,7 +150,7 @@ function EnabledPage(props: {
 	const { payload, selectedId, currentHref } = props
 	const desktop = useDesktopMachine()
 	const router = useRouter()
-	const { pageLocation } = useMatchedPageScope()
+	const { actorKey, pageLocation } = useMatchedPageScope()
 	const links = createListDetailLinks(
 		orgResourcePath(payload.orgSlug, 'execution-contexts'),
 	)
@@ -197,7 +197,7 @@ function EnabledPage(props: {
 	if (selected) {
 		return (
 			<ExecutionContextDetailPage
-				key={selected.id}
+				key={JSON.stringify([actorKey, payload.orgSlug, selected.id])}
 				orgSlug={payload.orgSlug}
 				context={selected}
 				chain={payload.chain}

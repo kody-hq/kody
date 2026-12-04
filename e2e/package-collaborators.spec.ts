@@ -87,6 +87,9 @@ ${packageCreatorGrantSql({ orgId, packageId: `pkg-collab-${runId}`, creatorId: o
 	await waitForClientHydration(page)
 	await expect(memberAccess).toHaveValue('manage')
 
+	await page
+		.locator('[data-page-section="Grant access"]')
+		.scrollIntoViewIfNeeded()
 	const addTeam = page.getByTestId('package-collaborators-add-team')
 	await addTeam
 		.getByRole('combobox', { name: 'Team', exact: true })

@@ -1,18 +1,20 @@
 /** @jsxImportSource @emotion/react */
-import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
+import { loadWorkflowsQuery, useWorkflowsPage } from '../workflows-query.ts'
 import { collectionSearch } from '../filter-search.ts'
 import { createFileRoute, stripSearchParams } from '@tanstack/react-router'
 import { AccountWorkflowsPage } from '../pages/account-workflows.tsx'
-import { loadWorkflowsPage } from '#start/server/account-collections'
 import { documentHead } from '../components/document-head.ts'
-const pageQuery = createPageQuery('loadWorkflowsPage', loadWorkflowsPage, {
-	staleTime: 10_000,
-})
 
-export const Route = createFileRoute('/_app/@{$orgSlug}_/-/workflows')({
+export const Route = createFileRoute(
+	'/_app/@{$orgSlug}_/-/workflows_/{-$workflowId}',
+)({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: ['q', 'view'],
-		workspaceSwitch: { section: 'workflows' },
+		workspaceSwitch: {
+			section: 'workflows',
+			suffix: [{ param: 'workflowId', optional: true }],
+		},
 		navigation: { rail: 'workspace', item: 'workflows' },
 		orgScope: { section: 'workflows' },
 	},
@@ -24,33 +26,29 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/workflows')({
 	beforeLoad: ({ params, search }) => ({
 		pageQueryInput: {
 			orgSlug: params.orgSlug,
-			workflowId: undefined,
-			selected: search.selected,
+			workflowId: params.workflowId?.trim() || search.selected?.trim() || null,
 		},
 	}),
 	shouldReload: ({ context }) => !context.inPlaceNavigation,
 	loader: ({ context, preload }) =>
-		loadPageQuery(
+		loadWorkflowsQuery(
 			context.queryClient,
-			pageQuery(context.actorKey, context.pageQueryInput),
+			context.actorKey,
+			context.pageQueryInput,
 			preload,
 		),
 	head: ({ loaderData }) => documentHead(loaderData?.head),
 	component: Page,
 })
 function Page() {
-	const { payload } = usePageData()
-	const { pageLocation: location, pageQueryInput } = Route.useRouteContext()
+	const { actorKey, pageLocation, pageQueryInput } = Route.useRouteContext()
+	const payload = useWorkflowsPage(actorKey, pageQueryInput)
 	return (
 		<AccountWorkflowsPage
-			selectedId={pageQueryInput.selected?.trim() || null}
+			key={JSON.stringify([actorKey, pageQueryInput.orgSlug])}
+			selectedId={pageQueryInput.workflowId}
 			payload={payload}
-			currentHref={location.href}
+			currentHref={pageLocation.href}
 		/>
 	)
-}
-
-function usePageData() {
-	const { actorKey, pageQueryInput } = Route.useRouteContext()
-	return usePageQuery(pageQuery(actorKey, pageQueryInput)).data
 }

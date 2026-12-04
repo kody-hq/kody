@@ -931,6 +931,10 @@ test('list and search omit bodies that getMessage returns', async () => {
 		throw new Error('Expected getMessage to return both stored messages.')
 	}
 
+	expect(
+		await mailbox.getMessage({ messageId: newer.id, includeTextBody: false }),
+	).toEqual({ ...newerFull, textBody: null })
+
 	function withoutBodies(message: NonNullable<typeof olderFull>) {
 		return { ...message, textBody: null, htmlBody: null }
 	}

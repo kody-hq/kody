@@ -73,10 +73,6 @@ test('renders unified Invite people panel with tabs, top Create invite link acti
 			slug: 'acme',
 			queryKey: ['org-members', 'acme'],
 			onMessage: () => {},
-			teams: [
-				{ id: 'team-1', slug: 'engineering', name: 'Engineering' },
-				{ id: 'team-2', slug: 'platform', name: 'Platform' },
-			],
 			links: [
 				sampleLink(),
 				sampleLink({
@@ -124,7 +120,6 @@ test('renders empty state when there are no active invite links', async () => {
 			slug: 'acme',
 			queryKey: ['org-members', 'acme'],
 			onMessage: () => {},
-			teams: [],
 			links: [],
 			emailTabContent: createElement('div', null, 'Email form'),
 		}),

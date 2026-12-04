@@ -25,7 +25,6 @@ import { filesWorkspaceOverride } from '#worker/files/feature.ts'
 
 import { recordFeatureFlagExposures } from '#worker/feature-flags/exposure.ts'
 import { getFeatureFlagEvaluationsForUser } from '#worker/feature-flags/service.ts'
-import { getOrgBySlug } from '#worker/orgs/repo.ts'
 import {
 	featureFlagDefinitions,
 	featureFlagKeys,
@@ -90,11 +89,10 @@ async function resolveRequestFeatureFlags(
 		return defaultFeatureFlags()
 	}
 	try {
-		const org = orgSlug ? await getOrgBySlug(env.APP_DB, orgSlug) : null
 		const evaluations = await getFeatureFlagEvaluationsForUser(
 			env.APP_DB,
 			user.userId,
-			org ? { orgId: org.id } : null,
+			orgSlug ? { orgSlug } : null,
 		)
 		await recordFeatureFlagExposures(env, {
 			stableUserId: user.stableUserId,

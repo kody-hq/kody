@@ -1,5 +1,10 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
-import { loadOrgFollows, loadPackageFollow } from '#start/server/follows'
+import {
+	loadOrgFollows,
+	loadOrgFollowWarnings,
+	loadOrgFollowUpdates,
+	loadPackageFollow,
+} from '#start/server/follows'
 import { invalidatePageResources } from './page-invalidation-cache.ts'
 
 export const followsKeys = {
@@ -19,6 +24,26 @@ export function orgFollowsQuery(actor: string | null, orgSlug: string) {
 		meta: { actorKey: actor },
 	})
 }
+export function orgFollowWarningsQuery(actor: string | null, orgSlug: string) {
+	return queryOptions({
+		queryKey: [...followsKeys.org(actor, orgSlug), 'warnings'] as const,
+		queryFn: ({ signal }) =>
+			loadOrgFollowWarnings({ data: { orgSlug }, signal }),
+		staleTime: 30_000,
+		meta: { actorKey: actor },
+	})
+}
+
+export function orgFollowUpdatesQuery(actor: string | null, orgSlug: string) {
+	return queryOptions({
+		queryKey: [...followsKeys.org(actor, orgSlug), 'updates'] as const,
+		queryFn: ({ signal }) =>
+			loadOrgFollowUpdates({ data: { orgSlug }, signal }),
+		staleTime: 30_000,
+		meta: { actorKey: actor },
+	})
+}
+
 export function packageFollowQuery(
 	actor: string | null,
 	target: { username: string; kodyId: string; kind?: 'package' | 'repo' },

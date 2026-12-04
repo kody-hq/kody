@@ -1,7 +1,13 @@
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { buildWaitingStatusItems } from '#universal/waiting.ts'
 import type { AccountWaitingLoaderData } from '#universal/loader-data.ts'
-import { deriveWaitingItems } from '#mcp/waiting/derive-waiting.ts'
+import {
+	collectWaitingStatus,
+	collectWaitingOnboardingItems,
+	deriveWaitingItems,
+	type DeriveWaitingUser,
+} from '#mcp/waiting/derive-waiting.ts'
 import { listPendingInvitesForViewer } from '#app/account-organizations-data.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 
@@ -9,33 +15,62 @@ type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
+function waitingActor(user: AuthenticatedUser): DeriveWaitingUser {
+	return {
+		userId: user.userId,
+		stableUserId: ownerIdFromCaller({
+			request: user.request,
+			user: user.mcpUser,
+		}),
+		actorStableUserId: personalOrgIdForPerson(user.mcpUser),
+		personId: user.mcpUser.userId,
+		email: user.email,
+		username: user.username,
+		emailVerified: user.emailVerified,
+	}
+}
+
+function waitingOrgSlug(user: AuthenticatedUser) {
+	const orgSlug = user.request.org.slug?.trim() || user.username.trim()
+	if (!orgSlug)
+		throw new Error('Waiting links need the signup organization slug.')
+	return orgSlug
+}
+
+export async function loadAccountWaitingStatus(input: {
+	env: Env
+	user: AuthenticatedUser
+}) {
+	const user = waitingActor(input.user)
+	const orgSlug = waitingOrgSlug(input.user)
+	const [{ firstJob, ...status }, onboarding] = await Promise.all([
+		collectWaitingStatus({ env: input.env, user }),
+		collectWaitingOnboardingItems({ env: input.env, user, orgSlug }),
+	])
+	return [
+		...buildWaitingStatusItems(
+			{ ...status, firstUseMissing: firstJob === false ? ['job'] : [] },
+			orgSlug,
+		),
+		...onboarding,
+	]
+}
+
 export async function loadAccountWaitingData(input: {
 	env: Env
 	user: AuthenticatedUser
 	now?: Date
+	includeStatus?: boolean
+	includeOnboarding?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<AccountWaitingLoaderData> {
-	const orgSlug =
-		input.user.request.org.slug?.trim() || input.user.username.trim()
-	if (!orgSlug) {
-		throw new Error('Waiting links need the signup organization slug.')
-	}
 	const [items, invites] = await Promise.all([
 		deriveWaitingItems({
 			env: input.env,
-			user: {
-				userId: input.user.userId,
-				stableUserId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				actorStableUserId: personalOrgIdForPerson(input.user.mcpUser),
-				personId: input.user.mcpUser.userId,
-				email: input.user.email,
-				username: input.user.username,
-				emailVerified: input.user.emailVerified,
-			},
-			orgSlug,
+			user: waitingActor(input.user),
+			orgSlug: waitingOrgSlug(input.user),
+			includeStatus: input.includeStatus,
+			includeOnboarding: input.includeOnboarding,
 			now: input.now,
 			waitUntil: input.waitUntil,
 		}),

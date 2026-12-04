@@ -1,6 +1,4 @@
-import { isPublicDocSlug } from './page-access.ts'
-
-export type SessionVerificationPolicy = 'required' | 'public' | 'public-doc'
+export type SessionVerificationPolicy = 'required' | 'public' | 'page-data'
 declare module '@tanstack/router-core' {
 	interface StaticDataRouteOption {
 		sessionVerification?: SessionVerificationPolicy
@@ -8,11 +6,14 @@ declare module '@tanstack/router-core' {
 }
 type VerificationMatch = {
 	staticData: { sessionVerification?: SessionVerificationPolicy }
-	params: unknown
 	globalNotFound?: boolean
 }
 
-/** Only the destination route may opt out. Parent public layouts do not grant access. */
+/**
+ * Only the destination may opt out of the separate browser check.
+ * A page-data route authorizes its own requests and can reuse actor-scoped data.
+ * Direct document requests still verify access at the server boundary.
+ */
 export function requiresSessionVerification(
 	matches: ReadonlyArray<VerificationMatch>,
 ) {
@@ -20,15 +21,8 @@ export function requiresSessionVerification(
 	const match = matches.at(-1)
 	switch (match?.staticData.sessionVerification) {
 		case 'public':
+		case 'page-data':
 			return false
-		case 'public-doc':
-			return (
-				!match.params ||
-				typeof match.params !== 'object' ||
-				!('slug' in match.params) ||
-				typeof match.params.slug !== 'string' ||
-				!isPublicDocSlug(match.params.slug)
-			)
 		default:
 			return true
 	}

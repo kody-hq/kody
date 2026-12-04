@@ -18,7 +18,10 @@ import {
 	listMcpServerSettings,
 	resolveMcpServerOAuthClientUrls,
 } from '#worker/mcp-client/settings-service.ts'
-import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
+import {
+	getSavedPackageById,
+	listSavedPackagesByUserId,
+} from '#worker/package-registry/repo.ts'
 
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
@@ -28,6 +31,9 @@ export async function loadAccountMcpServersData(input: {
 	env: Env
 	user: AuthenticatedUser
 	requestUrl?: string | URL | null
+	includeStatus?: boolean
+	/** Only approval links need a package label in the initial response. */
+	packageOptions?: { approvalPackageId?: string }
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<AccountMcpServersLoaderData> {
 	const userId = ownerIdFromCaller({
@@ -38,26 +44,36 @@ export async function loadAccountMcpServersData(input: {
 		env: input.env,
 		requestUrl: input.requestUrl,
 	})
-	const [storedSettings, savedPackages, marks, scope] = await Promise.all([
-		listMcpServerSettings({ env: input.env, userId }),
-		listSavedPackagesByUserId(input.env.APP_DB, { userId }),
-		listPlatformProviderMarks({ db: input.env.APP_DB }),
-		loadResourceListScope(
-			{ env: input.env, request: input.user.request },
-			'integration:view',
-			'credential',
+	const [settings, savedPackages] = await Promise.all([
+		Promise.all([
+			listMcpServerSettings({ env: input.env, userId }),
+			loadResourceListScope(
+				{ env: input.env, request: input.user.request },
+				'integration:view',
+				'credential',
+			),
+		]).then(([stored, scope]) =>
+			stored.filter((setting) => listScopeIncludes(scope, setting.id)),
 		),
+		input.packageOptions
+			? input.packageOptions.approvalPackageId
+				? getSavedPackageById(input.env.APP_DB, {
+						userId,
+						packageId: input.packageOptions.approvalPackageId,
+					}).then((entry) => (entry ? [entry] : []))
+				: []
+			: listSavedPackagesByUserId(input.env.APP_DB, { userId }),
 	])
-	const settings = storedSettings.filter((setting) =>
-		listScopeIncludes(scope, setting.id),
+	const [marks, snapshot] =
+		settings.length > 0 && input.includeStatus !== false
+			? await Promise.all([
+					listPlatformProviderMarks({ db: input.env.APP_DB }),
+					loadMcpClientHubReadSnapshotOrNull({ env: input.env, userId }),
+				])
+			: [[], null]
+	const snapshotsByServer = new Map(
+		snapshot?.servers.map((server) => [server.serverId, server]),
 	)
-	const snapshot =
-		settings.length > 0
-			? await loadMcpClientHubReadSnapshotOrNull({
-					env: input.env,
-					userId,
-				})
-			: null
 	return {
 		ok: true,
 		email: input.user.email,
@@ -66,8 +82,7 @@ export async function loadAccountMcpServersData(input: {
 		oauthCallbackUrl: oauth.callbackUrl,
 		oauthClientMetadataUrl: oauth.clientMetadataUrl,
 		servers: settings.map((setting) => {
-			const server =
-				snapshot?.servers.find((entry) => entry.serverId === setting.id) ?? null
+			const server = snapshotsByServer.get(setting.id) ?? null
 			return attachCatalogLogoPath(
 				{
 					...buildMcpServerStatusView({

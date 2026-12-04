@@ -28,7 +28,10 @@ import {
 } from '#worker/community/package-url.ts'
 import { isPlainRepoPackageShapedAtCommit } from '#mcp/capabilities/repo/plain-repo-package-shaped.ts'
 import { resolveCachedArtifactSourceHead } from '#worker/repo/artifact-head-cache.ts'
-import { getEntitySourceByEntity } from '#worker/repo/entity-sources.ts'
+import {
+	getEntitySourceByEntity,
+	getEntitySourceByIdForUser,
+} from '#worker/repo/entity-sources.ts'
 import { getUserRepoByName } from '#worker/repo/user-repos.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { viewerOrgsFollowTarget } from '#worker/follow/repo.ts'
@@ -48,7 +51,20 @@ type PackagePageManagePreload = (input: {
 	sourceId: string
 }) => void
 
-export type PackagePageAccess =
+type PackageTabOwner = { repoId?: string | null } & Pick<
+	AccountPackageDetail,
+	| 'id'
+	| 'name'
+	| 'description'
+	| 'isPrivate'
+	| 'hasApp'
+	| 'sourceId'
+	| 'lockedAt'
+	| 'hasCommunityListing'
+	| 'publishedCommit'
+>
+
+export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 	| { kind: 'redirect'; to: string; shared: boolean }
 	| { kind: 'not_found' }
 	| { kind: 'unauthorized' }
@@ -77,7 +93,7 @@ export type PackagePageAccess =
 			username: string
 			kodyId: string
 			listing: CommunityDetailLoaderData | null
-			ownerPackage: AccountPackageDetail | null
+			ownerPackage: OwnerPackage | null
 			/**
 			 * True when this URL resolves to a saved package (or its listing).
 			 * False for plain `user_repos` pages that share the same chrome.
@@ -169,15 +185,27 @@ function sameKodyId(left: string, right: string) {
  * blips to the public storage-unavailable message so the client never sees
  * the platform sentence.
  */
-async function loadPackagePageWithD1Retry(input: {
+type PackagePageInput = {
 	env: Env
 	request: Request
 	username: string
 	kodyId: string
+	/**
+	 * Viewer already authenticated another way (a `kody_at_` bearer on raw
+	 * file reads). Omit to read the session cookie. Null is anonymous.
+	 */
 	viewer?: McpUserContext | null
+	/** Org whose community installs badge the page (`?org=`). */
 	installOrg?: string | null
+	view?: 'tab' | 'files'
+	/** Include owner controls used by the Settings page. */
+	includeManagementDetails?: boolean
 	onManagePackage?: PackagePageManagePreload
-}): Promise<PackagePageAccess> {
+}
+
+async function loadPackagePageWithD1Retry(
+	input: PackagePageInput,
+): Promise<PackagePageAccess<PackageTabOwner>> {
 	try {
 		return await runD1WithRetry(() => loadPackagePageUncached(input))
 	} catch (error) {
@@ -192,27 +220,22 @@ async function loadPackagePageWithD1Retry(input: {
  * files loader that gates on the same access decision. Memoize per request so
  * the URL resolution, auth, and detail loads run once.
  */
-export function loadPackagePage(input: {
-	env: Env
-	request: Request
-	username: string
-	kodyId: string
-	/**
-	 * Viewer already authenticated another way (a `kody_at_` bearer on raw
-	 * file reads). Omit to read the session cookie; `null` is anonymous.
-	 */
-	viewer?: McpUserContext | null
-	/** Org whose community installs badge the page (`?org=`). */
-	installOrg?: string | null
-	onManagePackage?: PackagePageManagePreload
-}): Promise<PackagePageAccess> {
+export function loadPackagePage(
+	input: PackagePageInput & { view: 'tab' | 'files' },
+): Promise<PackagePageAccess<PackageTabOwner>>
+export function loadPackagePage(
+	input: PackagePageInput & { view?: undefined },
+): Promise<PackagePageAccess>
+export function loadPackagePage(
+	input: PackagePageInput,
+): Promise<PackagePageAccess<PackageTabOwner>> {
 	const viewerKey =
 		input.viewer === undefined
 			? 'session'
 			: `viewer:${input.viewer?.userId ?? 'anonymous'}`
 	return memoizePerRequest({
 		request: input.request,
-		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${input.installOrg ?? ''}`,
+		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${input.installOrg ?? ''}:${input.view ?? 'detail'}:${input.includeManagementDetails !== false}`,
 		load: () =>
 			recordServerTiming(
 				'package-page',
@@ -222,13 +245,11 @@ export function loadPackagePage(input: {
 	})
 }
 
-async function viewerCanAccessPlainRepo(input: {
+async function viewerIsPlainRepoOrgMember(input: {
 	env: Env
 	viewer: McpUserContext | null
 	ownerUserId: string
-	isPrivate: boolean
 }) {
-	if (!input.isPrivate) return true
 	if (!input.viewer) return false
 	const membership = await input.env.APP_DB.prepare(
 		`SELECT 1 AS ok FROM org_memberships
@@ -289,6 +310,7 @@ async function loadPlainRepoPage(input: {
 	username: string
 	kodyId: string
 	viewer: McpUserContext | null
+	view?: PackagePageInput['view']
 }): Promise<PackagePageAccess> {
 	const username = normalizeUsername(input.username.trim())
 	const slug = input.kodyId.trim().toLowerCase()
@@ -305,15 +327,12 @@ async function loadPlainRepoPage(input: {
 	if (!repo) return { kind: 'not_found' }
 
 	const viewer = input.viewer
-	const canAccess = await viewerCanAccessPlainRepo({
+	const viewerIsMember = await viewerIsPlainRepoOrgMember({
 		env: input.env,
 		viewer,
 		ownerUserId: identity.ownerId,
-		isPrivate: repo.isPrivate,
 	})
-	if (!canAccess) {
-		return repo.isPrivate ? { kind: 'not_found' } : { kind: 'unauthorized' }
-	}
+	if (repo.isPrivate && !viewerIsMember) return { kind: 'not_found' }
 
 	const source = await getEntitySourceByEntity(input.env.APP_DB, {
 		userId: identity.ownerId,
@@ -321,18 +340,10 @@ async function loadPlainRepoPage(input: {
 		entityId: repo.id,
 	})
 	const iconCommit = source?.indexed_commit ?? source?.published_commit ?? null
-	const viewerIsMember = viewer
-		? await viewerCanAccessPlainRepo({
-				env: input.env,
-				viewer,
-				ownerUserId: identity.ownerId,
-				isPrivate: true,
-			})
-		: false
 	// Match repoGet: probe package.json at live HEAD (not a possibly stale
 	// indexed icon commit). Fall back to iconCommit when HEAD resolve fails.
 	let headCommit = iconCommit
-	if (source?.repo_id) {
+	if (input.view !== 'files' && source?.repo_id) {
 		try {
 			const head = await resolveCachedArtifactSourceHead(
 				input.env,
@@ -346,7 +357,7 @@ async function loadPlainRepoPage(input: {
 		}
 	}
 	let packageShaped = false
-	if (viewerIsMember && source?.repo_id) {
+	if (input.view !== 'files' && viewerIsMember && source?.repo_id) {
 		try {
 			packageShaped = await isPlainRepoPackageShapedAtCommit({
 				env: input.env,
@@ -398,15 +409,9 @@ async function loadPlainRepoPage(input: {
 	}
 }
 
-async function loadPackagePageUncached(input: {
-	env: Env
-	request: Request
-	username: string
-	kodyId: string
-	viewer?: McpUserContext | null
-	installOrg?: string | null
-	onManagePackage?: PackagePageManagePreload
-}): Promise<PackagePageAccess> {
+async function loadPackagePageUncached(
+	input: PackagePageInput,
+): Promise<PackagePageAccess<PackageTabOwner>> {
 	// The URL lookup only needs the pair; the viewer lookup only needs the
 	// cookie. Neither waits on the other.
 	const [target, viewer] = await Promise.all([
@@ -431,7 +436,7 @@ async function loadPackagePageUncached(input: {
 			: input.viewer,
 	])
 	const page = await resolvePackagePageForViewer(input, target, viewer)
-	if (page.kind !== 'page' || !viewer) return page
+	if (page.kind !== 'page' || !viewer || input.view) return page
 	const followTarget = page.followTarget
 	if (!followTarget) return page
 	return {
@@ -450,17 +455,10 @@ async function loadPackagePageUncached(input: {
 }
 
 async function resolvePackagePageForViewer(
-	input: {
-		env: Env
-		request: Request
-		username: string
-		kodyId: string
-		installOrg?: string | null
-		onManagePackage?: PackagePageManagePreload
-	},
+	input: PackagePageInput,
 	target: Awaited<ReturnType<typeof resolvePackagePageUrl>>,
 	viewer: McpUserContext | null,
-): Promise<PackagePageAccess> {
+): Promise<PackagePageAccess<PackageTabOwner>> {
 	if (!target) {
 		return await loadPlainRepoPage({
 			env: input.env,
@@ -468,6 +466,7 @@ async function resolvePackagePageForViewer(
 			username: input.username,
 			kodyId: input.kodyId,
 			viewer,
+			view: input.view,
 		})
 	}
 
@@ -548,7 +547,8 @@ async function resolvePackagePageForViewer(
 	})
 
 	if (viewerIsOwner && target.savedPackage) {
-		const packageId = target.savedPackage.id
+		const pkg = target.savedPackage
+		const packageId = pkg.id
 		const ownerId = target.userId
 		const allows = (permission: OrgPermission) =>
 			savedPackageViewerAllows(viewerAccess, permission, { ownerId, packageId })
@@ -588,15 +588,41 @@ async function resolvePackagePageForViewer(
 						input.installOrg ?? null,
 					)
 				: Promise.resolve(null),
-			loadAccountPackageDetail({
-				env: input.env,
-				requestUrl: input.request.url,
-				userId: target.userId,
-				...(viewerCanManage
-					? { creditAttributionUsername: target.username }
-					: {}),
-				packageId: target.savedPackage.id,
-			}),
+			input.view
+				? recordServerTiming(
+						'owner-package',
+						async () => {
+							const source = await getEntitySourceByIdForUser(
+								input.env.APP_DB,
+								{
+									id: pkg.sourceId,
+									userId: target.userId,
+								},
+							)
+							return {
+								id: pkg.id,
+								name: pkg.name,
+								description: pkg.description,
+								isPrivate: pkg.isPrivate,
+								hasApp: pkg.hasApp,
+								lockedAt: pkg.lockedAt,
+								sourceId: pkg.sourceId,
+								hasCommunityListing: target.listingId !== null,
+								publishedCommit: source?.published_commit ?? null,
+								repoId: source?.repo_id ?? null,
+							} satisfies PackageTabOwner
+						},
+						input.request,
+					)
+				: loadAccountPackageDetail({
+						env: input.env,
+						requestUrl: input.request.url,
+						userId: target.userId,
+						...(viewerCanManage && input.includeManagementDetails !== false
+							? { ownerUsername: target.username }
+							: {}),
+						packageId,
+					}),
 		])
 		const ownerProfilePublic =
 			(await ownerProfilePublicPromise) ??

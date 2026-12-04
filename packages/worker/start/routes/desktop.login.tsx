@@ -10,7 +10,11 @@ import {
 	approveDesktopLogin,
 } from '#start/server/desktop-auth'
 export const Route = createFileRoute('/desktop/login')({
-	staticData: { shell: { mode: 'auth' }, documentNavigation: true },
+	staticData: {
+		sessionVerification: 'page-data',
+		shell: { mode: 'auth' },
+		documentNavigation: true,
+	},
 	loaderDeps: ({ search }) => search,
 	loader: ({ location }) =>
 		loadDesktopLogin({

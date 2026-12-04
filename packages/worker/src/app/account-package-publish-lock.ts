@@ -133,19 +133,54 @@ export async function loadAccountPackageApprovePublishData(input: {
 			error: `This package is protected. Push changes to a branch and open a merge request: ${mergeRequestsUrl}`,
 		}
 	}
-	// Listing auto-follows promote. A behind hint here means sync or backfill
-	// has not caught up yet — rare, and not a manual republish step.
-	const listing =
-		publishedCommit == null
-			? null
-			: await resolveListingBehindPublishHint({
-					db: input.env.APP_DB,
-					ownerUserId,
-					packageId: savedPackage.id,
-					ownerUsername,
-					kodyId: savedPackage.kodyId,
-					promotedCommit: publishedCommit,
-				})
+	// The listing, publish notices, and diff use the same resolved commits.
+	const [listing, secretMountCompatNotice, allowedPackagesPublishNotice, diff] =
+		await Promise.all([
+			publishedCommit == null
+				? null
+				: resolveListingBehindPublishHint({
+						db: input.env.APP_DB,
+						ownerUserId,
+						packageId: savedPackage.id,
+						ownerUsername,
+						kodyId: savedPackage.kodyId,
+						promotedCommit: publishedCommit,
+					}),
+			pendingCommit == null
+				? null
+				: loadSecretMountCompatNotice({
+						env: input.env,
+						userId: ownerUserId,
+						sourceId: source.id,
+						nextCommit: pendingCommit,
+						nextFiles: pendingFiles.files,
+						previousCommit: publishedCommit,
+						previousFiles: publishedFiles.files,
+						sourceRoot: source.source_root,
+					}),
+			pendingCommit == null
+				? null
+				: buildCredentialAllowedPackagesPublishWarningNotice({
+						env: input.env,
+						baseUrl: getAppBaseUrl({ env: input.env }),
+						userId: ownerUserId,
+						orgSlug: ownerUsername,
+						packageId: savedPackage.id,
+						packageDisplayName: savedPackage.name,
+						kodyId: savedPackage.kodyId,
+						files: pendingFiles.files,
+						sourceRoot: source.source_root,
+					}).catch((error: unknown) => {
+						reportHandledError(
+							'load-account-package-approve-publish-pending-checks',
+							error,
+						)
+						return null
+					}),
+			unpublishedCompare || pendingMissing
+				? { files: [], omittedCount: 0 }
+				: buildPublishCommitDiff(publishedFiles.files, pendingFiles.files),
+		])
 	return {
 		ok: true,
 		email: input.user.email,
@@ -169,46 +204,9 @@ export async function loadAccountPackageApprovePublishData(input: {
 			kodyId: savedPackage.kodyId,
 		}),
 		listing,
-		secretMountCompatNotice:
-			pendingCommit == null
-				? null
-				: await loadSecretMountCompatNotice({
-						env: input.env,
-						userId: ownerUserId,
-						sourceId: source.id,
-						nextCommit: pendingCommit,
-						nextFiles: pendingFiles.files,
-						previousCommit: publishedCommit,
-						previousFiles: publishedFiles.files,
-						sourceRoot: source.source_root,
-					}),
-		allowedPackagesPublishNotice:
-			pendingCommit == null
-				? null
-				: await buildCredentialAllowedPackagesPublishWarningNotice({
-						env: input.env,
-						baseUrl: getAppBaseUrl({ env: input.env }),
-						userId: ownerUserId,
-						orgSlug: ownerUsername,
-						packageId: savedPackage.id,
-						packageDisplayName: savedPackage.name,
-						kodyId: savedPackage.kodyId,
-						files: pendingFiles.files,
-						sourceRoot: source.source_root,
-					}).catch((error: unknown) => {
-						reportHandledError(
-							'load-account-package-approve-publish-pending-checks',
-							error,
-						)
-						return null
-					}),
-		diff:
-			unpublishedCompare || pendingMissing
-				? { files: [], omittedCount: 0 }
-				: await buildPublishCommitDiff(
-						publishedFiles.files,
-						pendingFiles.files,
-					),
+		secretMountCompatNotice,
+		allowedPackagesPublishNotice,
+		diff,
 	}
 }
 

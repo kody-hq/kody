@@ -91,7 +91,7 @@ export async function loadAdminInsightsData(
 		: null
 	if (!cache) return await queryAdminInsights(env, now)
 	return await cachified({
-		key: 'admin-insights:v13',
+		key: 'admin-insights:v15',
 		cache,
 		ttl: insightsCacheTtlMs,
 		getFreshValue: () => queryAdminInsights(env, now),
@@ -118,6 +118,7 @@ async function queryAdminInsights(
 	const dayCutoff =
 		listUtcDayKeys(now, adminInsightsActivityDays)[0] ?? utcDayKey(now)
 	const emailInsightsRows = loadEmailInsightsRows({ env, dayCutoff, now })
+	const totalsRead = queryTotals(db)
 
 	const [
 		totals,
@@ -135,8 +136,10 @@ async function queryAdminInsights(
 		launchSignals,
 		runLogInsights,
 		onboardingFunnel,
+		fleetUsage,
+		packageErrorRateSnapshot,
 	] = await Promise.all([
-		queryTotals(db),
+		totalsRead,
 		jobsData(env).getJobInsights(),
 		db
 			.prepare(
@@ -204,13 +207,10 @@ async function queryAdminInsights(
 			)
 			.bind(dayCutoff)
 			.all<HeatmapRow>(),
-		queryActivationBase(db),
+		queryActivationBase(db, totalsRead),
 		loadAdminLaunchSignals({ db, env, now }),
 		readAdminInsightsRunLogSnapshot(env.BUNDLE_ARTIFACTS_KV),
 		loadOnboardingFunnelSummary(env),
-	])
-
-	const [fleetUsage, packageErrorRateSnapshot] = await Promise.all([
 		loadFleetUsageInsights({ db, env, now }),
 		loadFleetPackageErrorRateSnapshot(env),
 	])
@@ -399,22 +399,20 @@ FORMAT JSON
  * `aggregateRunLogInsights` and
  * `packages/worker/src/run-records/package-activation-state.ts`.
  */
-async function queryActivationBase(db: D1Database): Promise<{
+async function queryActivationBase(
+	db: D1Database,
+	totals: Promise<Pick<AdminInsightsTotals, 'users' | 'verifiedUsers'>>,
+): Promise<{
 	steps: Array<AdminInsightsActivationStep>
 	forksByActor: AdminInsightsActivation['forksByActor']
 }> {
 	const [
-		signedUp,
-		emailVerified,
+		{ users: signedUp, verifiedUsers: emailVerified },
 		agentConnected,
 		packageForked,
 		forkActorRows,
 	] = await Promise.all([
-		countQuery(db, `SELECT COUNT(*) AS n FROM users`),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS n FROM users WHERE email_verified_at IS NOT NULL`,
-		),
+		totals,
 		countQuery(
 			db,
 			`SELECT COUNT(DISTINCT user_id) AS n FROM mcp_agent_sessions`,
@@ -476,50 +474,30 @@ function mergeActivation(
 	}
 }
 
-async function queryTotals(
-	db: D1Database,
-): Promise<
-	Omit<AdminInsightsTotals, 'scheduledJobs' | 'enabledJobs' | 'workflowRuns'>
-> {
-	const [
-		users,
-		verifiedUsers,
-		savedPackages,
-		activeMemories,
-		secrets,
-		activeCommunityListings,
-		passkeys,
-		oauthConnections,
-	] = await Promise.all([
-		countQuery(db, `SELECT COUNT(*) AS n FROM users`),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS n FROM users WHERE email_verified_at IS NOT NULL`,
-		),
-		countQuery(db, `SELECT COUNT(*) AS n FROM saved_packages`),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS n FROM mcp_memories WHERE status = 'active'`,
-		),
-		countQuery(db, `SELECT COUNT(*) AS n FROM secret_entries`),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS n FROM community_listings WHERE status = 'active'`,
-		),
-		countQuery(db, `SELECT COUNT(*) AS n FROM passkeys`),
-		countQuery(db, `SELECT COUNT(*) AS n FROM oauth_connections`),
-	])
-	return {
-		users,
-		verifiedUsers,
-		savedPackages,
-		activeMemories,
-		storedEmailMessages: null,
-		secrets,
-		activeCommunityListings,
-		passkeys,
-		oauthConnections,
-	}
+type AdminInsightCounts = Omit<
+	AdminInsightsTotals,
+	'scheduledJobs' | 'enabledJobs' | 'workflowRuns' | 'storedEmailMessages'
+>
+
+async function queryTotals(db: D1Database) {
+	const totals = await db
+		.prepare(
+			`WITH user_totals AS (
+			SELECT COUNT(*) AS users, COUNT(email_verified_at) AS verifiedUsers FROM users WHERE ${liveDeletedAtSql()}
+		)
+		SELECT users, verifiedUsers,
+			(SELECT COUNT(*) FROM saved_packages WHERE ${liveDeletedAtSql()}) AS savedPackages,
+			(SELECT COUNT(*) FROM mcp_memories WHERE status = 'active'${andLiveDeletedAtSql()}) AS activeMemories,
+			(SELECT COUNT(*) FROM secret_entries WHERE ${liveDeletedAtSql()}) AS secrets,
+			(SELECT COUNT(*) FROM community_listings WHERE status = 'active'${andLiveDeletedAtSql()}) AS activeCommunityListings,
+			(SELECT COUNT(*) FROM passkeys) AS passkeys,
+			(SELECT COUNT(*) FROM oauth_connections) AS oauthConnections
+		FROM user_totals`,
+		)
+		.first<AdminInsightCounts>()
+	// The aggregate always returns one row, including for an empty database.
+	if (!totals) throw new Error('Admin insights totals did not return a row.')
+	return { ...totals, storedEmailMessages: null }
 }
 
 async function countQuery(db: D1Database, query: string) {

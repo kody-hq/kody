@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { toast } from '#client/toast.ts'
 import {
@@ -37,6 +37,44 @@ import {
 } from './account-management-components.tsx'
 import { AccountConnectedAppDisconnectOptions } from './account-connected-apps-disconnect-options.tsx'
 
+import {
+	loadConnectedAppsSection,
+	loadConnectedAppRevokeOptions,
+} from '#start/server/account-collections'
+import { createPageQuery } from '../page-query.ts'
+import { usePageSectionVisibility } from '../components/page-section.tsx'
+
+const connectedAppsSectionQuery = createPageQuery(
+	'loadConnectedAppsSection',
+	loadConnectedAppsSection,
+)
+
+const disconnectOptionsQuery = createPageQuery(
+	'loadConnectedAppRevokeOptions',
+	loadConnectedAppRevokeOptions,
+)
+
+type DisconnectOptionsInput = {
+	actorKey: string | null
+	appKey: string
+	scope?: string
+}
+
+function useDisconnectOptions(armed: boolean, input?: DisconnectOptionsInput) {
+	const query = useQuery({
+		...disconnectOptionsQuery(input?.actorKey ?? null, {
+			appKey: input?.appKey ?? '',
+			scope: input?.scope,
+		}),
+		enabled: armed && Boolean(input),
+	})
+	return {
+		credentials: query.isError ? [] : (query.data ?? []),
+		loading: Boolean(input) && armed && query.isPending,
+		failed: Boolean(input) && armed && query.isError,
+	}
+}
+
 /**
  * `/account/connected-apps`: what can act with this person's Kody identity.
  * Package apps they signed in to with Kody, and agents they connected. Each
@@ -45,9 +83,11 @@ import { AccountConnectedAppDisconnectOptions } from './account-connected-apps-d
 export function AccountConnectedAppsPage({
 	payload,
 	currentHref,
+	actorKey,
 }: {
-	payload: AccountConnectedAppsLoaderData
+	payload: Pick<AccountConnectedAppsLoaderData, 'runApprovals'>
 	currentHref: string
+	actorKey: string | null
 }) {
 	const capture = useSubmitterScope()
 	const invalidate = usePageInvalidation('permissions')
@@ -91,9 +131,24 @@ export function AccountConnectedAppsPage({
 		onMutate: () => invalidate,
 		onSettled: (_result, _error, _input, reconcile) => reconcile?.(),
 	})
-	const apps = payload.apps.filter((app) => !removedApps.has(app.appKey))
+	const signInsVisibility = usePageSectionVisibility()
+	const agentsVisibility = usePageSectionVisibility()
+	const signIns = useQuery({
+		...connectedAppsSectionQuery(actorKey, { section: 'sign-ins' }),
+		enabled: signInsVisibility.shouldLoad,
+	})
+	const agents = useQuery({
+		...connectedAppsSectionQuery(actorKey, { section: 'agents' }),
+		enabled: agentsVisibility.shouldLoad,
+	})
+	const signInRows =
+		signIns.data && 'apps' in signIns.data ? signIns.data.apps : undefined
+	const agentData =
+		agents.data && 'agents' in agents.data ? agents.data : undefined
+	const agentRows = agentData?.agents
+	const apps = signInRows?.filter((app) => !removedApps.has(app.appKey)) ?? []
 	const agentGroups = groupConnectedAgents(
-		payload.agents.filter((agent) => !removedAgents.has(agent.clientId)),
+		agentRows?.filter((agent) => !removedAgents.has(agent.clientId)) ?? [],
 	)
 
 	function revokeApp(
@@ -237,134 +292,156 @@ export function AccountConnectedAppsPage({
 					<p css={emptyCss}>You have no approvals to run apps as you.</p>
 				)}
 			</AccountManagementPanel>
-			<AccountManagementPanel
-				title="Apps you signed in to"
-				description="Package apps that know who you are through Sign in with Kody. An app runs with its publisher's credentials; it uses your own data or credentials only where you allowed it."
-				ariaLabel="Apps you signed in to"
-			>
-				{apps.length > 0 ? (
-					<ul css={listCss} data-testid="connected-apps-list">
-						{apps.map((app) => {
-							const armKey = `app:${app.appKey}`
-							return (
-								<li key={app.appKey} css={rowCss} data-testid="connected-app">
-									<AppMark iconUrl={app.iconUrl} />
-									<div css={rowBodyCss}>
-										<span css={rowTitleCss}>{app.appName}</span>
-										<span css={mutedCss}>By {app.publisherName}</span>
-										<ul css={allowsCss} aria-label={`${app.appName} can`}>
-											{app.allows.map((allow, index) => {
-												const scope = allow.scope
-												const scopeArmKey = `scope:${app.appKey}:${scope}`
-												return (
-													<li
-														key={scope ?? `${allow.label}:${index}`}
-														css={scope ? scopeRowCss : undefined}
-													>
-														<span>{allow.label}</span>
-														{scope ? (
-															<ScopeRevokeButton
-																label={allow.label}
-																armed={armed === scopeArmKey}
-																disconnectableCredentials={
-																	allow.disconnectableCredentials ?? []
-																}
-																onArm={() => setArmed(scopeArmKey)}
-																onDisarm={() => setArmed(null)}
-																onConfirm={(ids) =>
-																	revokeAppScope(app, scope, ids)
-																}
-															/>
-														) : null}
-													</li>
+			<div ref={signInsVisibility.observeSection}>
+				<AccountManagementPanel
+					title="Apps you signed in to"
+					description="Package apps that know who you are through Sign in with Kody. An app runs with its publisher's credentials; it uses your own data or credentials only where you allowed it."
+					ariaLabel="Apps you signed in to"
+				>
+					{signIns.isError ? (
+						<p role="status" css={emptyCss}>
+							Signed-in apps could not load.
+						</p>
+					) : !signInRows ? (
+						<p role="status" css={emptyCss}>
+							Loading signed-in apps…
+						</p>
+					) : apps.length > 0 ? (
+						<ul css={listCss} data-testid="connected-apps-list">
+							{apps.map((app) => {
+								const armKey = `app:${app.appKey}`
+								return (
+									<li key={app.appKey} css={rowCss} data-testid="connected-app">
+										<AppMark iconUrl={app.iconUrl} />
+										<div css={rowBodyCss}>
+											<span css={rowTitleCss}>{app.appName}</span>
+											<span css={mutedCss}>By {app.publisherName}</span>
+											<ul css={allowsCss} aria-label={`${app.appName} can`}>
+												{app.allows.map((allow, index) => {
+													const scope = allow.scope
+													const scopeArmKey = `scope:${app.appKey}:${scope}`
+													return (
+														<li
+															key={scope ?? `${allow.label}:${index}`}
+															css={scope ? scopeRowCss : undefined}
+														>
+															<span>{allow.label}</span>
+															{scope ? (
+																<ScopeRevokeButton
+																	label={allow.label}
+																	armed={armed === scopeArmKey}
+																	disconnectOptions={
+																		scope.startsWith('need:')
+																			? { actorKey, appKey: app.appKey, scope }
+																			: undefined
+																	}
+																	onArm={() => setArmed(scopeArmKey)}
+																	onDisarm={() => setArmed(null)}
+																	onConfirm={(ids) =>
+																		revokeAppScope(app, scope, ids)
+																	}
+																/>
+															) : null}
+														</li>
+													)
+												})}
+											</ul>
+											<span css={mutedCss}>
+												Last used{' '}
+												<TimestampValue
+													value={app.lastUsedAt}
+													fallback="never"
+												/>
+												{' · '}
+												Signed in <TimestampValue value={app.connectedAt} />
+											</span>
+										</div>
+										<RevokeButton
+											name={app.appName}
+											armed={armed === armKey}
+											disconnectOptions={{ actorKey, appKey: app.appKey }}
+											onArm={() => setArmed(armKey)}
+											onDisarm={() => setArmed(null)}
+											onConfirm={(ids) => revokeApp(app, ids)}
+										/>
+									</li>
+								)
+							})}
+						</ul>
+					) : (
+						<p css={emptyCss}>
+							You have not signed in to any package apps with Kody.
+						</p>
+					)}
+				</AccountManagementPanel>
+			</div>
+			<div ref={agentsVisibility.observeSection}>
+				<AccountManagementPanel
+					title="Agents"
+					description="AI hosts you connected to Kody over MCP, in any of your organizations. Revoking one disconnects it everywhere."
+					ariaLabel="Connected agents"
+				>
+					{agentData?.agentsUnavailable || agents.isError ? (
+						<p css={emptyCss}>
+							Connected agents could not load. Try again soon.
+						</p>
+					) : !agentRows ? (
+						<p role="status" css={emptyCss}>
+							Loading agents…
+						</p>
+					) : agentGroups.length > 0 ? (
+						<ul css={listCss} data-testid="connected-app-agents-list">
+							{agentGroups.map((group) => {
+								const armKey = `agent:${group.label}`
+								return (
+									<li
+										key={group.label}
+										css={rowCss}
+										data-testid="connected-app-agent"
+									>
+										<AgentMark icon={group.icon} />
+										<div css={rowBodyCss}>
+											<span css={rowTitleCss}>
+												{group.label}
+												{group.members.length > 1
+													? ` (${group.members.length} connections)`
+													: ''}
+											</span>
+											<span css={mutedCss}>
+												Last used{' '}
+												<TimestampValue
+													value={group.lastUsedAt}
+													fallback="unknown"
+												/>
+												{' · '}
+												Connected{' '}
+												<TimestampValue
+													value={group.connectedAt}
+													fallback="at an unknown time"
+												/>
+											</span>
+										</div>
+										<RevokeButton
+											name={group.label}
+											armed={armed === armKey}
+											onArm={() => setArmed(armKey)}
+											onDisarm={() => setArmed(null)}
+											onConfirm={() =>
+												revokeAgent(
+													group.members.map((member) => member.clientId),
+													group.label,
 												)
-											})}
-										</ul>
-										<span css={mutedCss}>
-											Last used{' '}
-											<TimestampValue value={app.lastUsedAt} fallback="never" />
-											{' · '}
-											Signed in <TimestampValue value={app.connectedAt} />
-										</span>
-									</div>
-									<RevokeButton
-										name={app.appName}
-										armed={armed === armKey}
-										disconnectableCredentials={app.disconnectableCredentials}
-										onArm={() => setArmed(armKey)}
-										onDisarm={() => setArmed(null)}
-										onConfirm={(ids) => revokeApp(app, ids)}
-									/>
-								</li>
-							)
-						})}
-					</ul>
-				) : (
-					<p css={emptyCss}>
-						You have not signed in to any package apps with Kody.
-					</p>
-				)}
-			</AccountManagementPanel>
-			<AccountManagementPanel
-				title="Agents"
-				description="AI hosts you connected to Kody over MCP, in any of your organizations. Revoking one disconnects it everywhere."
-				ariaLabel="Connected agents"
-			>
-				{payload.agentsUnavailable ? (
-					<p css={emptyCss}>Connected agents could not load. Try again soon.</p>
-				) : agentGroups.length > 0 ? (
-					<ul css={listCss} data-testid="connected-app-agents-list">
-						{agentGroups.map((group) => {
-							const armKey = `agent:${group.label}`
-							return (
-								<li
-									key={group.label}
-									css={rowCss}
-									data-testid="connected-app-agent"
-								>
-									<AgentMark icon={group.icon} />
-									<div css={rowBodyCss}>
-										<span css={rowTitleCss}>
-											{group.label}
-											{group.members.length > 1
-												? ` (${group.members.length} connections)`
-												: ''}
-										</span>
-										<span css={mutedCss}>
-											Last used{' '}
-											<TimestampValue
-												value={group.lastUsedAt}
-												fallback="unknown"
-											/>
-											{' · '}
-											Connected{' '}
-											<TimestampValue
-												value={group.connectedAt}
-												fallback="at an unknown time"
-											/>
-										</span>
-									</div>
-									<RevokeButton
-										name={group.label}
-										armed={armed === armKey}
-										disconnectableCredentials={[]}
-										onArm={() => setArmed(armKey)}
-										onDisarm={() => setArmed(null)}
-										onConfirm={() =>
-											revokeAgent(
-												group.members.map((member) => member.clientId),
-												group.label,
-											)
-										}
-									/>
-								</li>
-							)
-						})}
-					</ul>
-				) : (
-					<p css={emptyCss}>No agents are connected to your Kody account.</p>
-				)}
-			</AccountManagementPanel>
+											}
+										/>
+									</li>
+								)
+							})}
+						</ul>
+					) : (
+						<p css={emptyCss}>No agents are connected to your Kody account.</p>
+					)}
+				</AccountManagementPanel>
+			</div>
 		</AccountManagementShell>
 	)
 }
@@ -372,11 +449,12 @@ export function AccountConnectedAppsPage({
 function RevokeButton(props: {
 	name: string
 	armed: boolean
-	disconnectableCredentials: Array<{ id: string; name: string }>
+	disconnectOptions?: DisconnectOptionsInput
 	onArm: () => void
 	onDisarm: () => void
 	onConfirm: (ids: Array<string>) => void
 }) {
+	const options = useDisconnectOptions(props.armed, props.disconnectOptions)
 	const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	)
@@ -389,8 +467,14 @@ function RevokeButton(props: {
 				}
 				variant="danger"
 				css={dangerButtonCss}
+				disabled={options.loading}
 				onClick={() => {
-					if (props.armed) props.onConfirm([...selectedIds])
+					if (props.armed)
+						props.onConfirm(
+							options.credentials
+								.filter(({ id }) => selectedIds.has(id))
+								.map(({ id }) => id),
+						)
 					else {
 						setSelectedIds(new Set())
 						props.onArm()
@@ -414,8 +498,15 @@ function RevokeButton(props: {
 			</Button>
 			{props.armed ? (
 				<>
+					{options.loading || options.failed ? (
+						<p role="status" css={emptyCss}>
+							{options.loading
+								? 'Loading credentials…'
+								: 'Credentials could not load. You can still revoke access.'}
+						</p>
+					) : null}
 					<AccountConnectedAppDisconnectOptions
-						credentials={props.disconnectableCredentials}
+						credentials={options.credentials}
 						selectedIds={selectedIds}
 						onChange={(ids) => setSelectedIds(ids)}
 					/>
@@ -431,18 +522,26 @@ function RevokeButton(props: {
 function ScopeRevokeButton(props: {
 	label: string
 	armed: boolean
-	disconnectableCredentials: Array<{ id: string; name: string }>
+	disconnectOptions?: DisconnectOptionsInput
 	onArm: () => void
 	onDisarm: () => void
 	onConfirm: (ids: Array<string>) => void
 }) {
+	const options = useDisconnectOptions(props.armed, props.disconnectOptions)
 	const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	)
 	return props.armed ? (
 		<div css={scopeRevokeActionsCss}>
+			{options.loading || options.failed ? (
+				<p role="status" css={emptyCss}>
+					{options.loading
+						? 'Loading credentials…'
+						: 'Credentials could not load. You can still revoke access.'}
+				</p>
+			) : null}
 			<AccountConnectedAppDisconnectOptions
-				credentials={props.disconnectableCredentials}
+				credentials={options.credentials}
 				selectedIds={selectedIds}
 				onChange={(ids) => setSelectedIds(ids)}
 			/>
@@ -451,7 +550,14 @@ function ScopeRevokeButton(props: {
 				aria-label={`Confirm revoke ${props.label}`}
 				variant="danger"
 				css={dangerButtonCss}
-				onClick={() => props.onConfirm([...selectedIds])}
+				disabled={options.loading}
+				onClick={() =>
+					props.onConfirm(
+						options.credentials
+							.filter(({ id }) => selectedIds.has(id))
+							.map(({ id }) => id),
+					)
+				}
 			>
 				Confirm revoke
 			</Button>

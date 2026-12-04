@@ -4,6 +4,7 @@ import { loadPendingVerification } from '#start/server/pending-verification'
 import { PendingVerificationPage } from '../pages/pending-verification.tsx'
 
 export const Route = createFileRoute('/pending-verification')({
+	staticData: { sessionVerification: 'page-data' },
 	loaderDeps: ({ search }) => search,
 	loader: ({ abortController, location }) =>
 		loadPendingVerification({

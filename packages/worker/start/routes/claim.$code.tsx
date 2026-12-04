@@ -17,9 +17,7 @@ export const Route = createFileRoute('/claim/$code')({
 			OPTIONS: rejectGuestClaimMethod,
 		},
 	},
-	staticData: {
-		documentNavigation: true,
-	},
+	staticData: { sessionVerification: 'page-data', documentNavigation: true },
 	head: () => ({
 		meta: [
 			{ title: 'Claim your Kody account' },

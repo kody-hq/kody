@@ -33,7 +33,10 @@ import {
 	AccountDeletionWritersActiveError,
 	softDeleteOrg,
 } from '#worker/orgs/soft-delete.ts'
-import type { OrgSettingsLoaderData } from '#universal/loader-data.ts'
+import type {
+	OrgSettingsCustomDomainsView,
+	OrgSettingsLoaderData,
+} from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
 import { packageAppCustomDomainsCnameTargetFromBaseUrl } from '#worker/package-app-custom-hostnames/cname-target.ts'
 import {
@@ -46,10 +49,10 @@ import {
 	syncPackageAppCustomHostname,
 } from '#worker/package-app-custom-hostnames/service.ts'
 
-async function loadCustomDomainsView(
+export async function loadCustomDomainsView(
 	env: Env,
 	orgId: string,
-): Promise<OrgSettingsLoaderData['customDomains']> {
+): Promise<OrgSettingsCustomDomainsView | null> {
 	try {
 		const listed = await listPackageAppCustomHostnames({ env, orgId })
 		return {
@@ -95,32 +98,33 @@ export async function loadOrgSettingsData(input: {
 	// Signup orgs keep identity and deletion on Account pages even when
 	// another owner somehow holds org:write on that org.
 	const teamOrg = !input.org.personal
-	const canWrite = await orgHasPermission(input.env, input.user, 'org:write')
-	const canManage = teamOrg && canWrite
+	const { env, user, org } = input
+	const db = env.APP_DB
+	const [
+		canWrite,
+		canDelete,
+		profileVisibility,
+		memberCreation,
+		usageWarnings,
+		analyticsState,
+	] = await Promise.all([
+		orgHasPermission(env, user, 'org:write'),
+		teamOrg && orgHasPermission(env, user, 'org:delete'),
+		teamOrg ? loadOrgProfileVisibility(db, org.id) : null,
+		teamOrg ? loadOrgMemberCreation(db, org.id) : null,
+		loadOrgUsageWarningsEnabled(db, org.id),
+		loadOrgSessionAnalyticsState(db, org.id),
+	])
 	return {
 		ok: true,
-		org: input.org,
-		canManage,
+		org,
+		canManage: teamOrg && canWrite,
 		canManageDomains: canWrite,
-		canDelete:
-			teamOrg && (await orgHasPermission(input.env, input.user, 'org:delete')),
-		profileVisibility: teamOrg
-			? await loadOrgProfileVisibility(input.env.APP_DB, input.org.id)
-			: null,
-		customDomains: canWrite
-			? await loadCustomDomainsView(input.env, input.org.id)
-			: null,
-		memberCreation: teamOrg
-			? await loadOrgMemberCreation(input.env.APP_DB, input.org.id)
-			: null,
-		usageWarnings: await loadOrgUsageWarningsEnabled(
-			input.env.APP_DB,
-			input.org.id,
-		),
-		sessionAnalytics: {
-			state: await loadOrgSessionAnalyticsState(input.env.APP_DB, input.org.id),
-			canChange: canWrite,
-		},
+		canDelete,
+		profileVisibility,
+		memberCreation,
+		usageWarnings,
+		sessionAnalytics: { state: analyticsState, canChange: canWrite },
 	}
 }
 

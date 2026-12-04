@@ -20,6 +20,7 @@ const pageQuery = createPageQuery('loadAdminOrgs', loadAdminOrgs, {
 
 export const Route = createFileRoute('/_app/admin/orgs')({
 	staticData: {
+		sessionVerification: 'page-data',
 		filterSearchKeys: ['q', 'status', 'kind', 'page'],
 		navigation: { rail: 'admin', item: 'orgs' },
 	},

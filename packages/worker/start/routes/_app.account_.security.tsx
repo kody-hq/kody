@@ -9,10 +9,11 @@ const pageQuery = createPageQuery('loadAccountPage', loadAccountPage, {
 
 export const Route = createFileRoute('/_app/account_/security')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'account', item: 'security' },
 	},
 	// Account data is independent of presentation and attribution parameters.
-	context: () => ({ pageQueryInput: '' }),
+	context: () => ({ pageQueryInput: { view: 'security' as const } }),
 	loader: ({ context, preload }) =>
 		loadPageQuery(
 			context.queryClient,

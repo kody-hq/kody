@@ -20,7 +20,10 @@ import {
 	listOwnerEmailMessagesPage,
 } from '#worker/email/owner-email-reader.ts'
 import { normalizeEmailAddress } from '#worker/email/address.ts'
-import { classifyInboundEmailSender } from '#worker/email/inbound-sender.ts'
+import {
+	classifyInboundEmailSender,
+	type InboundSenderLookupCache,
+} from '#worker/email/inbound-sender.ts'
 import {
 	buildPlatformEmailAddress,
 	getPlatformEmailDomain,
@@ -361,6 +364,7 @@ type ClassifiedSender = {
 async function classifyMessageSender(input: {
 	db: D1Database
 	orgId: OwnerId
+	lookupCache?: InboundSenderLookupCache
 	message: Pick<
 		EmailMessageRecord,
 		'direction' | 'fromAddress' | 'envelopeFrom' | 'authResults'
@@ -377,6 +381,7 @@ async function classifyMessageSender(input: {
 		db: input.db,
 		orgId: input.orgId,
 		message: input.message,
+		...(input.lookupCache ? { lookupCache: input.lookupCache } : {}),
 	})
 	switch (classified.kind) {
 		case 'member':
@@ -444,20 +449,19 @@ async function listOrgPackageKodyIds(db: D1Database, orgId: OwnerId) {
 		.map((kodyId) => ({ kody_id: kodyId }))
 }
 
-async function loadSelectedMessage(input: {
+async function readMailboxMessage(input: {
 	env: Env
 	stableUserId: OwnerId
-	/** The signed-in person; their own catch-all rules are offered for narrowing. */
-	viewerUserId: string
-	orgSlug: string | null
 	messageId: string
+	includeTextBody?: boolean
 	/** Inboxes the viewer can read; null when they can read the whole mailbox. */
 	readableInboxIds: ReadonlyArray<string> | null
-}): Promise<AccountEmailMessageDetail | null> {
+}) {
 	const message = await getOwnerEmailMessageById({
 		env: input.env,
 		ownerId: input.stableUserId,
 		messageId: input.messageId,
+		...(input.includeTextBody === false ? { includeTextBody: false } : {}),
 	})
 	if (!message) return null
 	if (
@@ -466,71 +470,114 @@ async function loadSelectedMessage(input: {
 	) {
 		return null
 	}
-	const [attachments, deliveryEvents] = await Promise.all([
+	return message
+}
+
+async function readDeliveryEvents(input: {
+	env: Env
+	stableUserId: OwnerId
+	messageId: string
+}) {
+	const events = await listOwnerEmailDeliveryEvents({
+		env: input.env,
+		ownerId: input.stableUserId,
+		messageId: input.messageId,
+		limit: deliveryEventsLimit,
+	})
+	return events.map((event) => ({
+		id: event.id,
+		event_type: event.eventType,
+		provider: event.provider,
+		provider_message_id: event.providerMessageId,
+		provider_event_id: event.providerEventId,
+		detail_json: event.detailJson,
+		created_at: event.createdAt,
+	}))
+}
+
+async function readSenderOptions(input: {
+	env: Env
+	ownerId: OwnerId
+	viewerUserId: string
+	topic: AccountEmailEnableSender['topic']
+}) {
+	const [packages, rules] = await Promise.all([
+		listOrgPackageKodyIds(input.env.APP_DB, input.ownerId),
+		listNarrowableEmailCatchAlls({
+			db: input.env.APP_DB,
+			orgId: input.ownerId,
+			enablerUserId: input.viewerUserId,
+			topic: input.topic,
+		}),
+	])
+	return { packages, rules }
+}
+
+function senderTopic(
+	message: Pick<EmailMessageRecord, 'classification'>,
+): AccountEmailEnableSender['topic'] {
+	return message.classification === 'quarantined'
+		? 'email.message.quarantined'
+		: 'email.message.received'
+}
+
+async function loadSelectedMessage(
+	input: Parameters<typeof readMailboxMessage>[0] & {
+		viewerUserId: string
+		orgSlug: string | null
+		includeDeliveryEvents?: boolean
+		includeSenderOptions?: boolean
+		lookupCache?: InboundSenderLookupCache
+	},
+): Promise<AccountEmailMessageDetail | null> {
+	const message = await readMailboxMessage(input)
+	if (!message) return null
+	const [attachments, deliveryEvents, sender] = await Promise.all([
 		listOwnerEmailAttachmentsForMessage({
 			env: input.env,
 			ownerId: input.stableUserId,
 			messageId: message.id,
 		}),
-		listOwnerEmailDeliveryEvents({
-			env: input.env,
-			ownerId: input.stableUserId,
-			messageId: message.id,
-			limit: deliveryEventsLimit,
+		input.includeDeliveryEvents === false ? [] : readDeliveryEvents(input),
+		classifyMessageSender({
+			db: input.env.APP_DB,
+			orgId: input.stableUserId,
+			lookupCache: input.lookupCache,
+			message,
 		}),
 	])
 	const detail = toMessageDetail(message, attachments)
-	const sender = await classifyMessageSender({
-		db: input.env.APP_DB,
-		orgId: input.stableUserId,
-		message,
-	})
-	const topic: AccountEmailEnableSender['topic'] =
-		message.classification === 'quarantined'
-			? 'email.message.quarantined'
-			: 'email.message.received'
-	const enable_sender =
+	const topic = senderTopic(message)
+	const enableSender =
 		sender.enableSender && input.orgSlug && message.classification !== 'spam'
-			? {
-					sender: sender.enableSender,
-					topic,
-					org_slug: input.orgSlug,
-					packages_href: packagesHrefForSender({
-						orgSlug: input.orgSlug,
-						sender: sender.enableSender,
-						topic,
-					}),
-					packages: await listOrgPackageKodyIds(
-						input.env.APP_DB,
-						input.stableUserId,
-					),
-				}
+			? { sender: sender.enableSender, orgSlug: input.orgSlug }
 			: null
-	const narrow_catch_alls = enable_sender
-		? await listNarrowableEmailCatchAlls({
-				db: input.env.APP_DB,
-				orgId: input.stableUserId,
-				enablerUserId: input.viewerUserId,
-				topic,
-			})
-		: []
+	const options =
+		enableSender && input.includeSenderOptions !== false
+			? await readSenderOptions({
+					env: input.env,
+					ownerId: input.stableUserId,
+					viewerUserId: input.viewerUserId,
+					topic,
+				})
+			: null
 	return {
 		...detail,
 		classification: message.classification,
 		classification_reason: message.classificationReason,
 		sender_classification: sender.sender_classification,
 		sender_classification_reason: sender.sender_classification_reason,
-		enable_sender,
-		narrow_catch_alls,
-		delivery_events: deliveryEvents.map((event) => ({
-			id: event.id,
-			event_type: event.eventType,
-			provider: event.provider,
-			provider_message_id: event.providerMessageId,
-			provider_event_id: event.providerEventId,
-			detail_json: event.detailJson,
-			created_at: event.createdAt,
-		})),
+		enable_sender: enableSender
+			? {
+					sender: enableSender.sender,
+					topic,
+					org_slug: enableSender.orgSlug,
+					packages_href: packagesHrefForSender({ ...enableSender, topic }),
+					packages: options?.packages ?? [],
+				}
+			: null,
+		narrow_catch_alls: options?.rules ?? [],
+		delivery_events: deliveryEvents,
 	}
 }
 
@@ -598,13 +645,10 @@ async function canReadAccountMailbox(input: {
 	return !(await isPersonalOrg(input.db, input.ownerId))
 }
 
-/** Read one message without reloading the inbox list, usage, or destinations.
- * The caller supplies an authenticated, organization-bound user. */
-export async function loadAccountEmailDetail(input: {
+async function readableMailboxOwner(input: {
 	env: Env
 	user: AuthenticatedUser
-	messageId: string
-}): Promise<AccountEmailMessageDetail | null> {
+}) {
 	await authorize({ env: input.env, request: input.user.request }, 'email:read')
 	const ownerId = ownerIdFromCaller({
 		request: input.user.request,
@@ -617,25 +661,118 @@ export async function loadAccountEmailDetail(input: {
 			email: input.user.email,
 			stableUserId: input.user.mcpUser.userId,
 		}))
-	if (
-		!(await canReadAccountMailbox({
-			db: input.env.APP_DB,
-			ownerId,
-			emailVerified,
-		}))
-	) {
-		return null
-	}
+	return (await canReadAccountMailbox({
+		db: input.env.APP_DB,
+		ownerId,
+		emailVerified,
+	}))
+		? ownerId
+		: null
+}
+
+export async function readAccountEmailUsage(input: {
+	env: Env
+	user: AuthenticatedUser
+}) {
+	const ownerId = await readableMailboxOwner(input)
+	return ownerId
+		? loadUsage({
+				db: input.env.APP_DB,
+				env: input.env,
+				userId: ownerId,
+				email: entitlementEmailForOwner({ user: input.user.mcpUser }, ownerId),
+			})
+		: null
+}
+
+/** Read one message without reloading the inbox list, usage, or destinations.
+ * The caller supplies an authenticated, organization-bound user. */
+export async function loadAccountEmailDetail(input: {
+	env: Env
+	user: AuthenticatedUser
+	messageId: string
+	includeTextBody?: boolean
+	includeDeliveryEvents?: boolean
+	includeSenderOptions?: boolean
+}): Promise<AccountEmailMessageDetail | null> {
+	const ownerId = await readableMailboxOwner(input)
+	if (!ownerId) return null
 	return loadSelectedMessage({
 		env: input.env,
 		stableUserId: ownerId,
 		viewerUserId: String(input.user.mcpUser.userId),
 		orgSlug: orgSlugFor(input.user),
 		messageId: input.messageId,
+		includeTextBody: input.includeTextBody,
+		includeDeliveryEvents: input.includeDeliveryEvents,
+		includeSenderOptions: input.includeSenderOptions,
 		readableInboxIds: await loadReadableEmailInboxIds({
 			env: input.env,
 			request: input.user.request,
 		}),
+	})
+}
+
+type MailboxMessageInput = {
+	env: Env
+	user: AuthenticatedUser
+	messageId: string
+}
+
+async function readMessageForUser(input: MailboxMessageInput) {
+	const ownerId = await readableMailboxOwner(input)
+	if (!ownerId) return null
+	const message = await readMailboxMessage({
+		env: input.env,
+		stableUserId: ownerId,
+		messageId: input.messageId,
+		readableInboxIds: await loadReadableEmailInboxIds({
+			env: input.env,
+			request: input.user.request,
+		}),
+	})
+	return message ? { ownerId, message } : null
+}
+
+export async function loadAccountEmailText(input: MailboxMessageInput) {
+	const read = await readMessageForUser(input)
+	return read?.message.textBody ?? null
+}
+
+export async function loadAccountEmailDeliveryEvents(
+	input: MailboxMessageInput,
+) {
+	const read = await readMessageForUser(input)
+	return read
+		? readDeliveryEvents({
+				env: input.env,
+				stableUserId: read.ownerId,
+				messageId: read.message.id,
+			})
+		: []
+}
+
+export async function loadAccountEmailSenderOptions(
+	input: MailboxMessageInput,
+) {
+	const read = await readMessageForUser(input)
+	if (
+		!read ||
+		read.message.classification === 'spam' ||
+		!orgSlugFor(input.user)
+	)
+		return null
+	const sender = await classifyMessageSender({
+		db: input.env.APP_DB,
+		orgId: read.ownerId,
+		message: read.message,
+	})
+	if (!sender.enableSender) return null
+	return readSenderOptions({
+		env: input.env,
+		ownerId: read.ownerId,
+		viewerUserId: String(input.user.mcpUser.userId),
+		topic: senderTopic(read.message),
 	})
 }
 
@@ -673,8 +810,9 @@ export async function readAccountEmailData(input: {
 	query: string
 	view: AccountEmailLoaderData['view']
 	selectedMessageId?: string | null
+	includeMailboxSummary?: boolean
 }): Promise<AccountEmailLoaderData> {
-	await authorize({ env: input.env, request: input.user.request }, 'email:read')
+	const userId = await readableMailboxOwner(input)
 	const page = Math.max(1, Math.floor(input.page))
 	const pageSize = Math.min(
 		maxPageSize,
@@ -683,25 +821,7 @@ export async function readAccountEmailData(input: {
 	const offset = (page - 1) * pageSize
 	const query = input.query.trim()
 	const view = input.view
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
-	const emailVerified =
-		input.user.emailVerified ||
-		(await isAccountEmailVerified({
-			db: input.env.APP_DB,
-			email: input.user.email,
-			stableUserId: input.user.mcpUser.userId,
-		}))
-
-	if (
-		!(await canReadAccountMailbox({
-			db: input.env.APP_DB,
-			ownerId: userId,
-			emailVerified,
-		}))
-	) {
+	if (!userId) {
 		return emptyVerifiedShell({
 			user: input.user,
 			env: input.env,
@@ -719,6 +839,7 @@ export async function readAccountEmailData(input: {
 		env: input.env,
 		request: input.user.request,
 	})
+	const lookupCache: InboundSenderLookupCache = new Map()
 	const [listResult, inboxes, usage, selectedMessage, deliveryPause] =
 		await Promise.all([
 			listOwnerEmailMessagesPage({
@@ -730,17 +851,24 @@ export async function readAccountEmailData(input: {
 				pageSize,
 				offset,
 			}),
-			loadInboxes({ db: input.env.APP_DB, userId }).then((all) =>
-				readableInboxIds
-					? all.filter((inbox) => readableInboxIds.includes(inbox.id))
-					: all,
-			),
-			loadUsage({
-				db: input.env.APP_DB,
-				env: input.env,
-				userId,
-				email: entitlementEmailForOwner({ user: input.user.mcpUser }, userId),
-			}),
+			input.includeMailboxSummary === false
+				? []
+				: loadInboxes({ db: input.env.APP_DB, userId }).then((all) =>
+						readableInboxIds
+							? all.filter((inbox) => readableInboxIds.includes(inbox.id))
+							: all,
+					),
+			input.includeMailboxSummary === false
+				? null
+				: loadUsage({
+						db: input.env.APP_DB,
+						env: input.env,
+						userId,
+						email: entitlementEmailForOwner(
+							{ user: input.user.mcpUser },
+							userId,
+						),
+					}),
 			selectedMessageId
 				? loadSelectedMessage({
 						env: input.env,
@@ -749,6 +877,7 @@ export async function readAccountEmailData(input: {
 						orgSlug,
 						messageId: selectedMessageId,
 						readableInboxIds,
+						lookupCache,
 					})
 				: Promise.resolve(null),
 			loadOutboundDeliveryPause({
@@ -761,6 +890,7 @@ export async function readAccountEmailData(input: {
 			const sender = await classifyMessageSender({
 				db: input.env.APP_DB,
 				orgId: userId,
+				lookupCache,
 				message,
 			})
 			return {

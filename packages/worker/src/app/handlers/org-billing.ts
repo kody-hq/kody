@@ -190,6 +190,7 @@ export async function loadOrgBillingPageData(input: {
 			userId: input.user.userId,
 			org: input.org,
 			seats: Math.max(1, await countLiveSeats(input.env.APP_DB, input.org.id)),
+			includeReferrals: false,
 			errorCode: input.errorCode,
 			noticeCode: input.noticeCode,
 		})

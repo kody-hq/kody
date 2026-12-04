@@ -141,7 +141,7 @@ export function AccountSecretsPage({
 		setSavedEditorState,
 		message,
 		setMessage,
-		setShowSecretValue,
+		hideSecretValue,
 		setDeleteArmed,
 		setDisconnectArmed,
 		saveState,
@@ -240,7 +240,7 @@ export function AccountSecretsPage({
 	) {
 		setDeleteArmed(false)
 		setDisconnectArmed(false)
-		setShowSecretValue(false)
+		hideSecretValue()
 		if (!preserveDraft) {
 			const freshEditor = selection.isCreating
 				? createEditorStateFromNewSecretQuery(

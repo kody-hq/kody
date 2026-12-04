@@ -45,3 +45,18 @@ export const loadAdminStarterTemplates = createServerFn({ method: 'GET' })
 			),
 		}
 	})
+
+export const loadAdminStarterCandidateChoices = createServerFn({
+	method: 'GET',
+}).handler(async () => {
+	const [{ readAdminPageContext }, { listAppStarterCandidates }] =
+		await Promise.all([
+			import('./admin-page-context.ts'),
+			import('../../src/app-starters/service.ts'),
+		])
+	const { bindings, user } = await readAdminPageContext(
+		'/admin/starter-templates/new',
+	)
+	if (!user) throw new Error('Forbidden')
+	return listAppStarterCandidates(bindings)
+})
