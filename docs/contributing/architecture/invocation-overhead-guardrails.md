@@ -1,13 +1,22 @@
 # Invocation overhead guardrails
 
-The static-first package model rests on a performance claim: static
-`kody:@scope/pkg/export` imports cost nothing at invocation time, and **package
-export runs** (webhooks, jobs, subscriptions, and apps) stay lean enough (tens
-of milliseconds of platform overhead) that agents never route around the
-contract-checked path. Author composition is static import / `import(specifier)`
-/ workflows ([0037](../decisions/0037-no-author-packages-invoke.md)). This
-document records the guardrails that keep the hot-path claim true. It is about
-platform overhead per call, not about what user code does inside the call.
+Static package imports add no per-call platform overhead. Keyless package export
+runs have a budget of tens of milliseconds; keyed runs pay for durability.
+Package-app HTTP shares the keyless performance constraints. These budgets cover
+platform work, not user code.
+
+- Changing a hot path? See the [per-call budgets](#per-call-overhead-budgets)
+  and
+  [budget justification for awaited D1 writes](#new-awaited-d1-writes-need-a-budget-justification).
+- Changing how calls resolve? See
+  [per-isolate caches and staleness bounds](#per-isolate-caches-and-their-staleness-bounds).
+- Investigating latency? See
+  [package-app Server-Timing](#package-app-server-timing), the
+  [cold first-dispatch sample](#cold-first-dispatch-sample), and
+  [which percentiles to watch](#watch-the-percentiles).
+
+For how authors compose packages, see
+[ADR 0037](../decisions/0037-no-author-packages-invoke.md).
 
 ## Per-call overhead budgets
 

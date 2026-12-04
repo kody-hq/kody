@@ -50,13 +50,14 @@ local filesystem and git access:
 - **Tool-only lane.** Without local filesystem/git access (MCP-only agents such
   as ChatGPT / Claude / Grok mobile apps), create with `packageSave` (complete
   UTF-8 text file set; no binary files). If a `publish:bundle` error names a
-  missing relative import, add the file, fix the import path, or check
-  `.kodyignore` before saving again. Edit through repo sessions
-  (`repoOpenSession`, `repoEditFiles`, `repoCommit`, then **`repoRunChecks`**
-  before `repoPublishSession`). `repoRunChecks` is the pre-publish validate for
-  hosts that cannot run the CLI. When a coding agent _can_ run `@kodycodes/cli`,
-  also use `kody dev` / `.kody/mocks.ts` / `--local` as optional local surface
-  tests — see `guide:package_lifecycle`.
+  relative import outside the package, move or copy the file into the package
+  and update the import. If it names a file missing from the publish snapshot,
+  add the file, fix the import path, or check `.kodyignore`. Edit through repo
+  sessions (`repoOpenSession`, `repoEditFiles`, `repoCommit`, then
+  **`repoRunChecks`** before `repoPublishSession`). `repoRunChecks` is the
+  pre-publish validate for hosts that cannot run the CLI. When a coding agent
+  _can_ run `@kodycodes/cli`, also use `kody dev` / `.kody/mocks.ts` / `--local`
+  as optional local surface tests — see `guide:package_lifecycle`.
 
 If a request needs binary assets, many-file changes, or local build/test loops
 and you are tool-only, tell the user the task fits a coding-capable agent better
