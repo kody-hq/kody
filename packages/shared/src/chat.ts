@@ -1,5 +1,6 @@
 import {
 	array,
+	enum_,
 	literal,
 	nullable,
 	number,
@@ -10,7 +11,11 @@ import {
 	union,
 } from 'remix/data-schema'
 import type { OwnerId, PersonId } from './owner-person-ids.ts'
-import type { OrgRole, RequestContext } from './request-context.ts'
+import {
+	orgRoles,
+	type OrgRole,
+	type RequestContext,
+} from './request-context.ts'
 
 export const mcpUserContextSchema = object({
 	userId: string(),
@@ -55,14 +60,7 @@ export const mcpOrgBindingSchema = object({
 		slug: nullable(string()),
 	}),
 	/** Null for grant-only outside collaborators. */
-	role: nullable(
-		union([
-			literal('owner'),
-			literal('admin'),
-			literal('member'),
-			literal('billing'),
-		]),
-	),
+	role: nullable(enum_(orgRoles)),
 })
 
 export const mcpCallerContextSchema = object({

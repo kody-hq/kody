@@ -67,15 +67,16 @@ import {
 } from '#worker/orgs/org-members-list.ts'
 import { syncSeatsAfterMembershipChange } from '#worker/orgs/seat-sync-after-membership.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
-import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
-
-const orgRoleValues = ['owner', 'admin', 'member', 'billing'] as const
 
 function isOrgRole(value: unknown): value is OrgRole {
 	return (
 		typeof value === 'string' &&
-		(orgRoleValues as ReadonlyArray<string>).includes(value)
+		(orgRoles as ReadonlyArray<string>).includes(value)
 	)
 }
 

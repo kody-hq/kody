@@ -536,7 +536,7 @@ export type AdminUserOrgMembership = {
 	slug: string
 	displayName: string | null
 	kind: 'personal' | 'team'
-	role: 'owner' | 'admin' | 'member' | 'billing'
+	role: OrgRole
 	effectivePlan: AdminPlanName
 	seats: number
 	membershipDeletedAt: string | null
@@ -1352,7 +1352,7 @@ export type AccountFormerEmail = {
 export type AccountOrganizationSummary = {
 	slug: string
 	displayName: string | null
-	role: 'owner' | 'admin' | 'member' | 'billing' | null
+	role: OrgRole | null
 	personal: boolean
 	avatarUrl?: string | null
 }
@@ -1423,7 +1423,7 @@ type OrgManagementOrg = {
 	displayName: string | null
 	avatarUrl: string | null
 	personal: boolean
-	role: 'owner' | 'admin' | 'member' | 'billing'
+	role: OrgRole
 }
 
 type OrgSettingsCustomHostnameDnsRecord = {
@@ -1479,14 +1479,14 @@ export type OrgMemberView = {
 	username: string | null
 	displayName: string | null
 	avatarUrl: string | null
-	role: 'owner' | 'admin' | 'member' | 'billing'
+	role: OrgRole
 	roleLabel: string
 }
 
 export type OrgInviteView = {
 	id: string
 	kind: string
-	role: 'owner' | 'admin' | 'member' | 'billing' | null
+	role: OrgRole | null
 	roleLabel: string | null
 	inviteeEmail: string | null
 	inviteeUsername: string | null
@@ -1731,7 +1731,7 @@ type OrgSubjectAccessSubject =
 			displayName: string | null
 			avatarUrl: string | null
 			/** Null for an outside collaborator. */
-			role: 'owner' | 'admin' | 'member' | 'billing' | null
+			role: OrgRole | null
 	  }
 	| {
 			kind: 'team'
@@ -3646,6 +3646,12 @@ export type AccountBillingLoaderData = {
 	 */
 	stripeInterval: 'month' | 'year' | null
 	effectivePlan: AdminPlanName
+	/**
+	 * When a temporary Pro overlay (second-agent trial, referral month) is
+	 * what makes the plan Pro: the organization has not paid, so it is
+	 * offered checkout and promo codes. Null otherwise.
+	 */
+	temporaryProEndsAt: string | null
 	hasStripeCustomer: boolean
 	cancelAt: string | null
 	/** Stripe subscription status from on-page refresh; null if unknown/unavailable. */
@@ -3659,6 +3665,8 @@ export type AccountBillingLoaderData = {
 	usageHref: string | null
 	referralProgram: ReferralProgramSummary | null
 	org: AccountBillingOrg
+	/** A running campaign code from the page's `?code=`, with its interval. */
+	promoFromLink?: { code: string; interval: 'month' | 'year' }
 	error?: string
 	/** Success notice mapped from `?billing=<code>` (e.g. a completed plan change). */
 	notice?: string
@@ -3908,6 +3916,8 @@ export type OrgBillingCheckoutLoaderData =
 			ok: true
 			org: { slug: string; displayName: string | null }
 			interval: 'month' | 'year'
+			/** Why the link's `?code=` was left out, when it was. */
+			codeNote: string | null
 			/** A running sale: its price, or why it does not apply. */
 			offer: { applies: boolean; message: string } | null
 	  }

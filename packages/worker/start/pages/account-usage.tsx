@@ -538,6 +538,7 @@ export function AccountUsagePage({
 							key={orgSlug}
 							orgSlug={orgSlug}
 							credits={usage.credits}
+							newSubscription={usage.stripePlan === null}
 							notice={usage.notice}
 							error={usage.error}
 						/>

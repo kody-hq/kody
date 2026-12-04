@@ -19,7 +19,7 @@ import {
 	type StripeEnv,
 } from '#worker/billing/stripe-client.ts'
 import {
-	resolveUserPlanFromRow,
+	hasPaidOrGrantedPlanFromRow,
 	userEntitlementColumnsSql,
 	type UserEntitlementRow,
 } from '#worker/entitlements/service.ts'
@@ -51,9 +51,10 @@ export type BlackFridayBanner =
 /**
  * The one eligibility rule, shared by the banner and by checkout. Returns the
  * ids among `orgIds` that can take the offer: the sale is running, the person
- * has no claim or live reservation for this campaign, and the org is on Free
- * with no plan-retaining Stripe subscription (`orgs.stripe_plan` is the
- * stored result of the same subscription filter checkout runs live).
+ * has no claim or live reservation for this campaign, and the org has not
+ * paid: Free or a Pro trial, with no plan-retaining Stripe subscription
+ * (`orgs.stripe_plan` is the stored result of the same subscription filter
+ * checkout runs live).
  */
 async function blackFridayOfferOrgIds(input: {
 	db: D1Database
@@ -82,9 +83,7 @@ async function blackFridayOfferOrgIds(input: {
 	])
 	if (claimed) return eligible
 	for (const row of rows.results ?? []) {
-		if (row.stripe_plan) continue
-		if (resolveUserPlanFromRow(row, input.now).plan !== 'free') continue
-		eligible.add(row.id)
+		if (!hasPaidOrGrantedPlanFromRow(row)) eligible.add(row.id)
 	}
 	return eligible
 }
@@ -191,7 +190,7 @@ export async function loadBlackFridayCheckoutOffer(input: {
 		applies: false,
 		reason: claimed
 			? promoClaimedRejection(claimKey)
-			: 'The sale price is for organizations on the Free plan with no subscription.',
+			: 'The sale price is for organizations on Free or a Pro trial, with no subscription.',
 	}
 }
 

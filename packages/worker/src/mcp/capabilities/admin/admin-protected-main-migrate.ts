@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { listSavedPackagesPage } from '#worker/package-registry/repo.ts'
@@ -79,7 +80,9 @@ export const adminProtectedMainMigrateCapability = defineDomainCapability(
 		async handler(args, ctx) {
 			const dryRun = args.dryRun !== false
 			if (!dryRun && !args.packageIds?.length) {
-				throw new Error('Apply requires packageIds.')
+				throw new McpCallerError(
+					'Apply requires packageIds. Run with dryRun first to list candidates.',
+				)
 			}
 			return auditAdminCapabilityInvocation(
 				ctx,

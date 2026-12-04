@@ -1,15 +1,16 @@
+import { orgRoles } from '@kody-internal/shared/request-context.ts'
 import { z } from 'zod'
 /** Role change on Members. Admin is selectable; only an Owner may assign Owner. */
 export const setOrganizationMemberRoleSchema = z.object({
 	userId: z.string(),
-	role: z.enum(['owner', 'admin', 'member', 'billing']),
+	role: z.enum(orgRoles),
 })
 export const removeOrganizationMemberSchema = z.object({ userId: z.string() })
 export const inviteOrganizationMemberSchema = z.object({
 	invitee: z.string().optional(),
 	email: z.string().optional(),
 	username: z.string().optional(),
-	role: z.enum(['owner', 'admin', 'member', 'billing']).optional(),
+	role: z.enum(orgRoles).optional(),
 	teamIds: z.array(z.string()).optional(),
 })
 /** Invite links cannot grant Owner or Admin; addressed invites can. */
