@@ -6,16 +6,17 @@ PRs touching `packages/cli/src/execution-context/`,
 `packages/worker/src/open-api/{http-handler,authenticate,capability-proxy}.ts`,
 or `packages/cli/src/{capability-proxy,local-execute}.ts` must include the
 `compare` table. Update the committed hop budget if the count moved
-intentionally, and explain why in the PR. Update the production baseline when
+intentionally, and explain why in the PR. Update the preview baseline when
 changing its expected numbers. Do not compare preview milliseconds to
 production.
 
 ## Run the fixtures
 
 Register and start a daemon on the target origin. Use a scoped API token for
-that origin (`org:execute` and `job:read` access), passed in `KODY_API_TOKEN`,
-not on the command line. Publish a dedicated benchmark package with the default
-export in `benchmarkPackageModule` from
+that origin with `org:execute`, `job:read`, `execution_context:execute`, and
+`package:execute`, passed in `KODY_API_TOKEN`, not on the command line. Publish
+a dedicated benchmark package with the default export in
+`benchmarkPackageModule` from
 [`fixtures.ts`](../../tools/ec-hop-bench/fixtures.ts) at `./ec-hop-bench`. Use
 the same package commit for both sides. The preview E2E provisions its own.
 
@@ -40,11 +41,12 @@ changes and exits nonzero when hop counts increase or a p50 exceeds the
 tolerance.
 
 The JSON captures fixture aggregates only, not package names, context names,
-operation keys, user data, or run IDs. Commit production baselines in
-[`performance/`](./performance/) with the date in the filename. Do not commit
-`report` output: it is for local investigation of real (potentially private) job
-names. Never paste private operation keys or raw records into PRs, docs, or CI
-summaries.
+operation keys, user data, or run IDs. Commit preview baselines in
+[`performance/`](./performance/) with `preview` and the date in the filename.
+See the [preview baseline](./performance/ec-hop-baseline-preview-2026-12-04.md).
+Do not commit `report` output: it is for local investigation of real
+(potentially private) job names. Never paste private operation keys or raw
+records into PRs, docs, or CI summaries.
 
 ## Read the run record
 
