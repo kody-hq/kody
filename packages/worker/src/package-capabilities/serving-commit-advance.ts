@@ -41,16 +41,13 @@ import { serializeDependencySnapshot } from './dependency-snapshot.ts'
  * (members, the owner, jobs and anonymous visitors) follows the serving
  * commit, so this is when everyone switches versions.
  *
- * For an internet-visible app with an approved commit that served:
- * - a commit whose capability set stays within that approval carries it
- *   forward in the same D1 transaction as the pointer move, so no request
- *   sees the new serving commit before its approval exists;
- * - a wider set (or one that could not be checked) does not serve. The
- *   source records it as `held_commit` and everyone stays on the approved
- *   commit until the owner approves it (`releaseHeldServingCommit`).
+ * An internet-visible app can advance with a matching approval. Otherwise,
+ * when a served approval covers the candidate, that approval is carried
+ * forward in the same D1 batch as the pointer move. A wider or unchecked set
+ * is held for review. A self-published public app also holds a candidate if
+ * its credential needs differ from the serving commit.
  *
- * Other apps and packages advance as soon as the build is complete
- * (ADR 0069).
+ * See ADR 0069 and `releaseHeldServingCommit`.
  */
 /** Who made the commit serve; jobs it adds are enabled as them. */
 export type ServingAdvanceActor = {
@@ -508,6 +505,7 @@ async function decideServingAdvance(input: {
 	}
 }
 
+/** Return whether every capability in a candidate is covered by an approval. */
 export function capabilitySetWithinApproval(
 	capabilitySet: CapabilitySet,
 	approval: PackageCapabilityApprovalRecord,

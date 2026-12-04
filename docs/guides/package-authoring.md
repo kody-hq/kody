@@ -30,8 +30,7 @@ package README and AGENTS.md files do not repeat it.
 
 ## Choose an authoring lane
 
-There are two lanes for writing package source. Pick based on whether you have
-local filesystem and git access:
+Choose a lane based on filesystem and Git access:
 
 - **Git lane (coding agents — preferred).** Call
   `packageGetGitRemote({ create: true, name: '@owner/leaf', description })` (or
@@ -48,16 +47,15 @@ local filesystem and git access:
   is coarser than the export (Gmail drafts without send), lock after the first
   publish — see [locked-gmail-drafts.md](./locked-gmail-drafts.md).
 - **Tool-only lane.** Without local git access, create with `packageSave`
-  (complete UTF-8 text files). For a `publish:bundle` error, move or copy
-  out-of-package files into the package and update the imports. For missing
-  snapshot files, add them, fix the paths, or check `.kodyignore`. Edit with
-  `repoOpenSession`, `repoEditFiles`, and `repoCommit`; run **`repoRunChecks`**
-  before `repoPublishSession`. For optional CLI smoke tests (`kody dev`,
+  (complete UTF-8 text files). Fix
+  [out-of-package imports or missing snapshot files](../contributing/packages-and-manifests.md#relative-imports)
+  before retrying a `publish:bundle` failure. Edit with `repoOpenSession`,
+  `repoEditFiles`, and `repoCommit`; run **`repoRunChecks`** before
+  `repoPublishSession`. For optional CLI smoke tests (`kody dev`,
   `.kody/mocks.ts`, `--local`), see `guide:package_lifecycle`.
 
-If a request needs binary assets, many-file changes, or local build/test loops
-and you are tool-only, tell the user the task fits a coding-capable agent better
-and confirm before proceeding.
+If you are tool-only and need binaries, many-file edits, or local build/test
+loops, recommend a coding agent and confirm before proceeding.
 
 ## Package docs (`README.md` + `AGENTS.md`)
 

@@ -134,6 +134,7 @@ export type IsolatedCheckPhaseOutcome = {
 	credentialDependencyNames?: Array<string>
 }
 
+/** Error carrying an incomplete or failed isolated credential phase result. */
 export class IsolatedCredentialScanFailure extends Error {
 	readonly outcome: IsolatedCheckPhaseOutcome
 
@@ -144,6 +145,7 @@ export class IsolatedCredentialScanFailure extends Error {
 	}
 }
 
+/** Execute a credential scan phase against the isolate's staged source files. */
 export async function runIsolatedCredentialPhase(
 	input: Extract<IsolatedCheckPhaseRequest, { phase: `credentials-${string}` }>,
 	sourceFiles: Record<string, string>,

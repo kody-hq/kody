@@ -17,6 +17,8 @@ import {
 } from './types.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+
+/** Parse a D1 entity-source row into the schema-validated domain record. */
 export function mapEntitySourceRow(
 	row: Record<string, unknown>,
 ): EntitySourceRow {
