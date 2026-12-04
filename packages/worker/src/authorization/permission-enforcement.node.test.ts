@@ -29,11 +29,12 @@ const vocabularyFiles = new Set([
  * Grantable but checked nowhere (kody-hq/kody#3739). App changes and deletion
  * are `package:write` / `package:delete` (an app shares its package's id), so
  * `app:write` / `app:delete` are in no preset and only an advanced app grant
- * can carry them.
+ * can carry them. No integration exposes its stored token as plaintext.
  */
 const unenforcedGrantablePermissions: ReadonlyArray<OrgPermission> = [
 	'app:delete',
 	'app:write',
+	'integration:read',
 ]
 
 function listSourceFiles(directory: string): Array<string> {

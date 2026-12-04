@@ -17,6 +17,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { generateKeyPairSync } from 'node:crypto'
 import { expect, test, vi } from 'vitest'
+import { personalOrgAccessD1 } from '#worker/test-support/org-binding-query.ts'
 const mockModule = vi.hoisted(() => ({
 	readAuthenticatedAppUser: vi.fn<
 		typeof authenticatedUserModule.readAuthenticatedAppUser
@@ -399,7 +400,42 @@ const userStorage = { sessionId: null, appId: null, packageId: null }
 
 function createHandler() {
 	const { execute } = testAccountSecretsApiHandler({
-		APP_DB: {} as D1Database,
+		APP_DB: personalOrgAccessD1({
+			orgId: 'stable-user-1',
+			grants: [
+				...[
+					'Henry',
+					'cloudflareToken',
+					'discordBotToken',
+					'gatewaySigningSecret',
+					'githubAccessToken',
+					'henry',
+					'myApiKey',
+					'newApiKey',
+					'oldApiKey',
+					'openaiApiKey',
+					'spotifyAccessToken',
+					'spotifyRefreshToken',
+					'teslaAccessToken',
+					'teslaRefreshToken',
+					'webhook',
+					'xAccessToken',
+					'saved',
+				].flatMap((name) =>
+					(
+						[
+							'secret:view',
+							'secret:read',
+							'secret:write',
+							'secret:delete',
+							'secret:use',
+						] as const
+					).map((permission) => ({ resourceId: `cred-${name}`, permission })),
+				),
+				{ resourceId: 'oauth-app-id', permission: 'integration:write' },
+				{ resourceId: 'cred-integration', permission: 'integration:write' },
+			],
+		}),
 		COOKIE_SECRET: 'secret',
 	} as Env)
 	return (request: Request) => execute({ request, params: {} } as never)
