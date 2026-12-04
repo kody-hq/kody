@@ -15,6 +15,7 @@ import {
 	grantCreatorAccess,
 } from '#worker/orgs/creator-access.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import { orgAuditWriterForPerson } from '#worker/orgs/org-audit.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import {
 	buildPackageAppWorker,
@@ -191,6 +192,10 @@ export async function setupServedPackageApp(input: {
 		orgId: appOwnerId,
 		creatorUserId: ownerId,
 		resources: createdPackageResources(savedPackage.id),
+		audit: {
+			...orgAuditWriterForPerson(env, { userId: ownerId }),
+			env: undefined,
+		},
 	})
 	await seedPackageAppPublisherProfile({
 		db: env.APP_DB,

@@ -351,7 +351,7 @@ test('the owner still approves hosts and packages on their own credentials', asy
 
 test('the creator can update and delete a package-scoped credential saved on the website', async () => {
 	const t = await setup()
-	const fields = { name: 'packageKey', packageId, scope: 'package' }
+	const fields = { name: 'packageKey', packageId, scope: 'package' } as const
 	const created = await saveAccountSecret({
 		...t.website(t.owner()),
 		fields: { ...fields, value: 'initial-value', placement: null },

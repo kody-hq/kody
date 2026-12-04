@@ -189,6 +189,13 @@ async function setupOwner(email: string, username: string) {
 		resourceId: 'pkg-1',
 		permissions: ['package:read', 'package:write'],
 	})
+	insertFixtureGrant(sqlite, {
+		orgId: userId,
+		personId: userId,
+		resourceType: 'credential',
+		resourceId: 'cred-legacy-webhook-secret',
+		permissions: ['secret:use'],
+	})
 	const input = {
 		env,
 		request: sessionRequestContext(userId),
@@ -496,8 +503,8 @@ test('mint/list/rotate webhooks are package-centered and user-scoped', async () 
 	expect(JSON.stringify(listed)).not.toContain(revealed.url)
 	expect(JSON.stringify(listed)).not.toContain(urlSecretOf(revealed.url))
 
-	// Mock returns the same packages for any userId — still no mint rows for other.
-	expect((await owner.list(otherUserId))[0]?.minted).toBe(false)
+	// The other user does not have access to the mocked package.
+	expect(await owner.list(otherUserId)).toEqual([])
 
 	const rotated = await owner.rotate()
 	expect(rotated.handle).toBe(minted.handle)
@@ -591,12 +598,7 @@ test('clearing rotate overlap ignores a stale current-hash snapshot', async () =
 })
 
 test('first mint that loses the id race retries with the persisted endpoint id', async () => {
-	const userId = testStableUserIdFromEmail('race@example.com')
-	const { env, db, sqlite } = createEnv()
-	await provisionPersonalOrgForSqliteUser(sqlite, {
-		stableUserId: userId,
-		username: 'racer',
-	})
+	const { env, db, userId } = await setupOwner('race@example.com', 'racer')
 	const winnerId = '11111111-1111-1111-1111-111111111111'
 	await db
 		.prepare(
@@ -668,12 +670,7 @@ test('first mint that loses the id race retries with the persisted endpoint id',
 })
 
 test('concurrent first mints converge on one handle', async () => {
-	const userId = testStableUserIdFromEmail('parallel@example.com')
-	const { env, sqlite } = createEnv()
-	await provisionPersonalOrgForSqliteUser(sqlite, {
-		stableUserId: userId,
-		username: 'parallel',
-	})
+	const { env, userId } = await setupOwner('parallel@example.com', 'parallel')
 	const mint = () =>
 		mintWebhookUrlForUser({
 			env,
