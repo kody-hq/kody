@@ -93,7 +93,7 @@ export function rethrowConferConflict(error: unknown): never {
 	throw error
 }
 
-function check(
+export function checkConferPermission(
 	access: EffectivePermissions,
 	resource: ConferResource,
 	permission: OrgPermission,
@@ -197,9 +197,9 @@ export async function assertCanConfer(
 		throw new McpCallerError('The entitlement cannot outlive this profile.')
 	}
 	for (const permission of permissions) {
-		const decision = check(access, resource, permission)
+		const decision = checkConferPermission(access, resource, permission)
 		if (!decision.allowed) throw decision.error
-		if (!check(atExpiry, resource, permission).allowed) {
+		if (!checkConferPermission(atExpiry, resource, permission).allowed) {
 			throw new McpCallerError(
 				`You cannot confer ${permission} for longer than you hold it.`,
 			)

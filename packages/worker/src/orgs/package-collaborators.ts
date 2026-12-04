@@ -152,12 +152,15 @@ export async function listResourceCollaborators(input: {
 			? listPackageProfileGrants({ db, orgId, packageId: resourceId })
 			: Promise.resolve([]),
 	])
-	const memberIds = new Set(members.map((member) => member.userId))
+	const membersById = new Map(members.map((member) => [member.userId, member]))
 	const teamsById = new Map(teams.map((team) => [team.id, team]))
 	const users = await loadUsers(db, [
 		...new Set(
 			grants
-				.filter((grant) => grant.subjectType === 'user')
+				.filter(
+					(grant) =>
+						grant.subjectType === 'user' && !membersById.has(grant.subjectId),
+				)
 				.map((grant) => grant.subjectId),
 		),
 	])
@@ -209,22 +212,25 @@ export async function listResourceCollaborators(input: {
 					},
 				]
 			}
-			const user = users.get(grant.subjectId)
-			const username = user?.username ?? null
+			const member = membersById.get(grant.subjectId)
+			const outside = users.get(grant.subjectId)
+			const username = member?.username ?? outside?.username ?? null
+			const displayName = member?.displayName ?? outside?.display_name ?? null
+			const avatarKey = member?.avatarKey ?? outside?.avatar_key ?? null
 			return [
 				{
 					...base,
 					subjectType: 'user',
-					kind: memberIds.has(grant.subjectId) ? 'member' : 'outside',
+					kind: member ? 'member' : 'outside',
 					label: username
 						? `@${username}`
-						: user?.display_name?.trim() || 'Deleted account',
+						: displayName?.trim() || 'Deleted account',
 					username,
-					displayName: user?.display_name ?? null,
+					displayName,
 					avatarUrl: username
 						? buildUserAvatarUrl({
 								username,
-								avatarKey: user?.avatar_key ?? null,
+								avatarKey,
 							})
 						: null,
 					teamSlug: null,

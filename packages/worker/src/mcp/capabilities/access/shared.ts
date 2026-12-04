@@ -391,6 +391,34 @@ async function grantTargetCheck(
 	}
 }
 
+export async function checkGrantRevokeTarget(
+	actor: ConferActor,
+	resourceType: GrantResourceType,
+	resourceId: string,
+) {
+	const { env, request } = actor
+	const check = await grantTargetCheck(
+		{ env, callerContext: { request } },
+		request.org.id,
+		resourceType,
+		resourceId,
+		'revoke',
+	)
+	if (resourceType === 'file') await requireFileGrantManage(actor, resourceId)
+	return { ...check, resource: check.resource ?? orgTarget(request.org.id) }
+}
+
+async function requireFileGrantManage(
+	{ env, request }: ConferActor,
+	resourceId: string,
+) {
+	const { fileCollaborationAccess } =
+		await import('#worker/files/collaboration-access.ts')
+	const { access } = await fileCollaborationAccess(env, request, resourceId)
+	if (!access.manage)
+		throw new McpCallerError('File access management is required.')
+}
+
 /**
  * Check the permission that allows changing who can use a resource, and
  * return the permission family its grants resolve against. Organization
@@ -478,13 +506,7 @@ export async function proveGrantOperation(
 		resourceId,
 		purpose,
 	)
-	if (resourceType === 'file') {
-		const { fileCollaborationAccess } =
-			await import('#worker/files/collaboration-access.ts')
-		const { access } = await fileCollaborationAccess(env, request, resourceId)
-		if (!access.manage)
-			throw new McpCallerError('File access management is required.')
-	}
+	if (resourceType === 'file') await requireFileGrantManage(actor, resourceId)
 	const proof = await assertCanConfer(
 		actor,
 		check.resource ?? orgTarget(request.org.id),
