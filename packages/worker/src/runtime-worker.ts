@@ -12,6 +12,7 @@ import { PackageRealtimeSession } from '#worker/package-runtime/realtime-session
 import { DynamicCallableWorkflow } from '#worker/package-runtime/package-workflows.ts'
 import { PackageAppRuntimeBridge } from '#worker/package-runtime/package-app.ts'
 import { servePackageAppRequest } from '#worker/package-runtime/package-app-serve.ts'
+import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import { KodyFetchGateway } from '#mcp/fetch-gateway.ts'
 import { DynamicWorkerUsageTail } from '#worker/usage/dynamic-worker-cpu.ts'
 import {
@@ -89,18 +90,22 @@ class RuntimeWorkerServiceEntrypoint
 	async servePackageApp(input: RuntimePackageAppServeInput): Promise<Response> {
 		return runWithDynamicWorkerEvaluationBudget(
 			async () =>
-				await servePackageAppRequest({
-					request: input.request,
-					env: this.env,
-					owner: input.owner,
-					visitor: input.visitor,
-					identity: input.identity ?? null,
-					consentPrincipal: input.consentPrincipal ?? null,
-					approvedPublishedCommit: input.approvedPublishedCommit,
-					visitSession: input.visitSession ?? null,
-					packagePath: input.packagePath,
-					dispatch: input.dispatch,
-				}),
+				await runWithDeferredWork(
+					(promise) => this.ctx.waitUntil(promise),
+					() =>
+						servePackageAppRequest({
+							request: input.request,
+							env: this.env,
+							owner: input.owner,
+							visitor: input.visitor,
+							identity: input.identity ?? null,
+							consentPrincipal: input.consentPrincipal ?? null,
+							approvedPublishedCommit: input.approvedPublishedCommit,
+							visitSession: input.visitSession ?? null,
+							packagePath: input.packagePath,
+							dispatch: input.dispatch,
+						}),
+				),
 		)
 	}
 }
@@ -171,7 +176,10 @@ async function fetchRuntimeWorkerRequest(
 	if (packageAppOriginResponse) return packageAppOriginResponse
 
 	if (isPackageAppRequestPath(url.pathname)) {
-		return handlePackageAppRequest(request, env)
+		return runWithDeferredWork(
+			(promise) => ctx.waitUntil(promise),
+			() => handlePackageAppRequest(request, env),
+		)
 	}
 
 	return new Response('Not Found', { status: 404 })

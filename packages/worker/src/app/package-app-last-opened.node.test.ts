@@ -9,7 +9,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	loadPackageAppLastOpened,
-	recordPackageAppOpen,
+	recordPackageAppLastOpened,
 } from './package-app-last-opened.ts'
 
 function fixture() {
@@ -33,23 +33,16 @@ function fixture() {
 		insertPackage.run(id, orgId, `@${orgId}/${kodyId}`, kodyId, `source-${id}`)
 	}
 	const db = createD1FromSqlite(sqlite)
-	const recapWrites: Array<unknown> = []
-	const env = {
-		APP_DB: db,
-		RECAP_EVENTS: {
-			writeDataPoint: (point: unknown) => recapWrites.push(point),
-		} as AnalyticsEngineDataset,
-	}
 	async function open(input: {
 		orgId?: string
 		personId?: string
-		packageId: string | null
+		packageId: string
 	}) {
 		const deferred: Array<Promise<unknown>> = []
 		runWithDeferredWork(
 			(promise) => deferred.push(promise),
 			() =>
-				recordPackageAppOpen(env, {
+				recordPackageAppLastOpened(db, {
 					orgId: input.orgId ?? 'org-acme',
 					personId: input.personId ?? 'person-ada',
 					packageId: input.packageId,
@@ -65,16 +58,16 @@ function fixture() {
 			)
 			.all()
 	}
-	return { sqlite, db, env, open, rows, recapWrites }
+	return { sqlite, db, open, rows }
 }
 
 afterEach(() => {
 	vi.useRealTimers()
 })
 
-test('an app launch upserts one row per app, org, and person in deferred work', async () => {
+test('an app open upserts one row per app, org, and person in deferred work', async () => {
 	vi.useFakeTimers({ toFake: ['Date'] })
-	const { db, open, rows, recapWrites } = fixture()
+	const { db, open, rows } = fixture()
 	vi.setSystemTime(new Date('2026-12-04T10:00:00.000Z'))
 	expect(await open({ packageId: 'pkg-a' })).toBe(1)
 	vi.setSystemTime(new Date('2026-12-04T11:00:00.000Z'))
@@ -96,14 +89,6 @@ test('an app launch upserts one row per app, org, and person in deferred work', 
 			['app-b', '2026-12-04T11:00:00.000Z'],
 		]),
 	)
-	expect(recapWrites).toHaveLength(3)
-})
-
-test('a launch without a person or app writes no row', async () => {
-	const { open, rows } = fixture()
-	expect(await open({ packageId: null })).toBe(0)
-	expect(await open({ personId: '', packageId: 'pkg-a' })).toBe(0)
-	expect(rows()).toEqual([])
 })
 
 test('a failed write never reaches the launch', async () => {

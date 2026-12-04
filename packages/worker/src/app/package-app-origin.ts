@@ -1,5 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { recordPackageAppOpen } from '#app/package-app-last-opened.ts'
+import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'
 import { buildPackageAppPathMountCutoverLocation } from '#worker/package-runtime/package-app-path-mount-cutover.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -1538,10 +1538,11 @@ async function servePackageAppForSession(input: {
 							packagePath.mount === 'custom-hostname'),
 				})
 			}
-			recordPackageAppOpen(env, {
+			recordRecapEvent(env, {
 				orgId: org.userId,
-				personId: claims.stableUserId,
-				packageId,
+				actorUserId: claims.stableUserId,
+				eventType: 'app_open',
+				entityId: packageId,
 			})
 			return redirectResponse({
 				location: withoutHandoffToken(url).toString(),
