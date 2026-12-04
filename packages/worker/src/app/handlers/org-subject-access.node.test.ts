@@ -134,6 +134,7 @@ async function setup() {
 			subject: { type: 'user', id: ids.bea },
 			preset: 'manage',
 			permissions: null,
+			extraPermissions: target.family === 'secret' ? ['secret:read'] : [],
 			createdByUserId: ids.bea,
 			audit: createTestOrgAuditWriter(),
 		})

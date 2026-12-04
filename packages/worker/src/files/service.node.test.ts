@@ -632,7 +632,7 @@ test('folder contributors can create inside their folder without root creation a
 		message: expect.stringMatching(/^Missing file:create\. An org Owner /),
 	})
 	await expect(createChild(f.hidden.id)).rejects.toThrow(
-		`Missing file:write on file "${f.hidden.id}". An org Owner can grant it.`,
+		`Missing file:write on file "${f.hidden.id}". An org Owner can grant it if they hold this permission.`,
 	)
 	await expect(createChild(crypto.randomUUID())).rejects.toThrow(
 		'Parent page or directory not found.',
@@ -678,7 +678,7 @@ test('file denials surface the authorizer message instead of a generic sentence'
 		f.store.metadata.mockResolvedValue(directory)
 		await f.grant('org', f.owner, ['file:read'])
 		await expect(listFileDirectory(f.context(), directory.id)).rejects.toThrow(
-			`Missing file:read on file "${directory.id}". An org Owner can grant it.`,
+			`Missing file:read on file "${directory.id}". An org Owner can grant it if they hold this permission.`,
 		)
 		f.store.metadata.mockResolvedValue(f.file)
 		await f.grant('file', f.file.id, ['file:read'])
@@ -689,11 +689,11 @@ test('file denials surface the authorizer message instead of a generic sentence'
 			content: 'unauthorized',
 		})
 		await expect(write).rejects.toThrow(
-			`Missing file:write on file "${f.file.id}". An org Owner can grant it.`,
+			`Missing file:write on file "${f.file.id}". An org Owner can grant it if they hold this permission.`,
 		)
 		await expect(write).rejects.not.toThrow(genericDenial)
 		await expect(deleteFile(f.context(), f.file.id)).rejects.toThrow(
-			`Missing file:delete on file "${f.file.id}". An org Owner can grant it.`,
+			`Missing file:delete on file "${f.file.id}". An org Owner can grant it if they hold this permission.`,
 		)
 		expect(f.store.write).not.toHaveBeenCalled()
 	} finally {

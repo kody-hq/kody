@@ -299,5 +299,5 @@ test('emailMessageGet, emailMessageList and emailMessageSearch read only the inb
 		inboxIds: Array<string> | null
 	}
 	expect(ownerCall.inboxId).toBeNull()
-	expect(ownerCall.inboxIds).toBeNull()
+	expect(ownerCall.inboxIds).toEqual([supportInbox, billingInbox])
 })

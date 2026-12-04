@@ -287,15 +287,9 @@ test.each([
 				/Missing package:/,
 			)
 		}
-		if (role === 'owner') {
-			await expect(grant(personId, 'package:write')).resolves.toMatchObject({
-				grant: { permissions: ['package:write'] },
-			})
-		} else {
-			await expect(grant(personId, 'package:write')).rejects.toThrow(
-				/Missing package:/,
-			)
-		}
+		await expect(grant(personId, 'package:write')).rejects.toThrow(
+			/Missing package:/,
+		)
 	},
 )
 
