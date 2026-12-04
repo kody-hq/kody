@@ -1150,6 +1150,7 @@ test('a run still going on a context says how to cancel it, by name only', async
 	routingMock.outcome = {
 		kind: 'pending',
 		runId: 'run-context-pending',
+		contextId: 'ec_box',
 		metadata: {
 			id: 'ec_box',
 			name: 'build-box',

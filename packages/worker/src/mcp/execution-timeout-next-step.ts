@@ -79,16 +79,17 @@ export function contextRunTimedOutNextStep(input: {
 }
 
 /**
- * An execution-context run its deadline cancelled. Other cancel reasons keep
- * the plain `The run was cancelled (<reason>).` summary.
+ * A cancelled execution-context run, named for its context when known. Only a
+ * deadline cancel adds the budget next step.
  */
 export function contextRunCancelledSummary(input: {
 	reason: string
+	context?: string | null
 	timeoutMs?: number | null
 	workflowStep?: boolean
 	timing?: ContextRunHopTiming | null
 }) {
-	const summary = `The run was cancelled (${input.reason}).`
+	const summary = `The run${input.context ? ` on ${input.context}` : ''} was cancelled (${input.reason}).`
 	if (input.reason !== 'deadline') return summary
 	return `${summary} ${contextRunTimedOutNextStep(input)}`
 }

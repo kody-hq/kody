@@ -1639,24 +1639,23 @@ export async function runBundledModuleWithRegistry(
 		}
 		if (routed.kind === 'done' && routed.deferred && routing.needsResult) {
 			// A retried step must not run alongside the attempt it replaces.
-			if (routed.deferred.contextId) {
-				await withDeadline(
-					{
-						label: 'session.cancel',
-						timeoutMs: outboundTimeoutMs.durableObject,
-					},
-					() =>
-						sessionStub(env, routed.deferred!.contextId!).cancel({
-							runId: routed.deferred!.runId,
-							reason: 'caller_cancelled',
-						}),
-				).catch((cancelError: unknown) =>
-					reportHandledError(
-						'run-kody-registry-deferred-step-cancel',
-						cancelError,
-					),
-				)
-			}
+			const { contextId, runId } = routed.deferred
+			await withDeadline(
+				{
+					label: 'session.cancel',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					sessionStub(env, contextId).cancel({
+						runId,
+						reason: 'caller_cancelled',
+					}),
+			).catch((cancelError: unknown) =>
+				reportHandledError(
+					'run-kody-registry-deferred-step-cancel',
+					cancelError,
+				),
+			)
 			const message = workflowStepContextPendingMessage({
 				context: routed.deferred.context,
 				runId: routed.deferred.runId,
@@ -1678,29 +1677,25 @@ export async function runBundledModuleWithRegistry(
 			])
 			if (runRecordHandle) {
 				let attached = false
-				if (routed.deferred.contextId) {
-					try {
-						const attachResult = await withDeadline(
-							{
-								label: 'session.attach_parent_run_record',
-								timeoutMs: outboundTimeoutMs.durableObject,
-							},
-							() =>
-								sessionStub(
-									env,
-									routed.deferred!.contextId!,
-								).attachParentRunRecord({
-									runId: routed.deferred!.runId,
-									parentRunRecord: runRecordHandle,
-								}),
-						)
-						attached = attachResult.attached === true
-					} catch (attachError: unknown) {
-						reportHandledError(
-							'run-kody-registry-attach-parent-run-record',
-							attachError,
-						)
-					}
+				const { contextId, runId } = routed.deferred
+				try {
+					const attachResult = await withDeadline(
+						{
+							label: 'session.attach_parent_run_record',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							sessionStub(env, contextId).attachParentRunRecord({
+								runId,
+								parentRunRecord: runRecordHandle,
+							}),
+					)
+					attached = attachResult.attached === true
+				} catch (attachError: unknown) {
+					reportHandledError(
+						'run-kody-registry-attach-parent-run-record',
+						attachError,
+					)
 				}
 				if (attached) {
 					runRecordFinished = true

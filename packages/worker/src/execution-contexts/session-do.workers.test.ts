@@ -833,6 +833,107 @@ test('a malformed ECP_FRAME_SIGNING_KEYS closes the socket loudly, then heals on
 	expect(welcome.t).toBe('welcome')
 })
 
+for (const busy of [false, true]) {
+	test(`a parent attached to a run queued ${busy ? 'after a busy offer' : 'while offline'} is held, then ends as the child did`, async () => {
+		const ecid = busy ? 'ec_queue_parent_busy' : 'ec_queue_parent'
+		const runId = 'run_queued_parent'
+		let stub = env.EXECUTION_CONTEXT_SESSION.get(
+			env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
+		)
+		if (busy) {
+			const connected = await connect(ecid)
+			stub = connected.stub
+			const offered = stub.dispatch({
+				request: runRequest(runId),
+				lease: lease(ecid, runId),
+				runRecord: null,
+				position: 1,
+			})
+			const request = await connected.next('run.request')
+			await connected.send(
+				'run.reject',
+				{ runId, code: 'busy' },
+				{ re: request.seq },
+			)
+			expect(await offered).toEqual({ outcome: 'busy' })
+			connected.ws.close()
+			await expect.poll(async () => (await stub.getStatus()).online).toBe(false)
+		} else {
+			await stub.issueConnectTicket({
+				snapshot: snapshot(ecid),
+				nonce: crypto.randomUUID(),
+			})
+		}
+		const owner = ownerIdFromStored('user_requester')
+		// Already past the 3-minute TTL, like a run queued behind a busy context.
+		const startedAt = new Date(
+			Date.now() - runRecordStaleRunningTtlMsShortLived - 1_000,
+		).toISOString()
+		const parent: RunRecordHandle = {
+			id: crypto.randomUUID(),
+			userId: owner,
+			startedAt,
+			persistence: 'eager',
+			context: { surface: 'subscription', name: 'on-event' },
+		}
+		const child: RunRecordHandle = {
+			...parent,
+			id: crypto.randomUUID(),
+			context: { ...parent.context, parentRunId: parent.id },
+		}
+		const expiresAt = Date.now() + 60 * 60_000
+		await stub.enqueue({
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: child,
+			requires: [],
+			position: 1,
+			expiresAt,
+		})
+		expect(
+			await stub.attachParentRunRecord({ runId, parentRunRecord: parent }),
+		).toEqual({ attached: true })
+		const held = new Date(
+			expiresAt +
+				ecpDeadlineCancelGraceMs +
+				runRecordStaleRunningTtlMsShortLived,
+		).toISOString()
+		for (const id of [child.id, parent.id]) {
+			expect(
+				(await getRunRecord({ env, userId: owner, runId: id }))?.run,
+			).toMatchObject({ status: 'running', finishedAt: null })
+			expect(
+				await runInDurableObject(
+					env.RUN_LOG.get(
+						env.RUN_LOG.idFromName(runLogDurableObjectName(owner)),
+					),
+					async (_instance, state) =>
+						state.storage.sql
+							.exec<{
+								stale_after: string | null
+							}>(`SELECT stale_after FROM runs WHERE id = ?`, id)
+							.one().stale_after,
+				),
+			).toBe(held)
+		}
+
+		await runInDurableObject(stub, async (instance, state) => {
+			state.storage.sql.exec(`UPDATE queued SET expires_at = ?`, Date.now() - 1)
+			await instance.alarm()
+		})
+		const childRun = (
+			await getRunRecord({ env, userId: owner, runId: child.id })
+		)?.run
+		expect(childRun).toMatchObject({
+			status: 'error',
+			errorMessage: expect.stringContaining('execution_context_queue_expired'),
+		})
+		expect(
+			(await getRunRecord({ env, userId: owner, runId: parent.id }))?.run,
+		).toMatchObject({ status: 'error', errorMessage: childRun?.errorMessage })
+	})
+}
+
 test('revoking a context fails its queued runs at once', async () => {
 	const ecid = 'ec_queue_revoked'
 	const stub = env.EXECUTION_CONTEXT_SESSION.get(
@@ -954,7 +1055,7 @@ test('history keeps a failure reason and error summary for failed, cancelled and
 		outcome: 'cancelled',
 		cancelReason: 'caller_cancelled',
 		failureReason: 'caller_cancelled',
-		errorSummary: 'The run was cancelled (caller_cancelled).',
+		errorSummary: 'The run on build-box was cancelled (caller_cancelled).',
 	})
 	expect(rows.get('run_lost')).toMatchObject({
 		outcome: 'lost',
@@ -1008,6 +1109,7 @@ test('a run that never started here is not returned as a started run', async () 
 test('a deadline stop is a cancel with cancelReason deadline and completes the main run record', async () => {
 	const deadlineSummary = contextRunCancelledSummary({
 		reason: 'deadline',
+		context: 'build-box',
 		timeoutMs: 300_000,
 	})
 	expect(deadlineSummary).toContain('used its full 300s')
@@ -1188,6 +1290,100 @@ test('a committed run holds its run record running until the context deadline', 
 		).toISOString(),
 	)
 })
+
+for (const failed of [false, true]) {
+	test(`a parent attached while its context run runs ends as the child ${failed ? 'failed' : 'succeeded'}`, async () => {
+		const ecid = failed ? 'ec_attach_running_failed' : 'ec_attach_running_ok'
+		const { stub, next, send } = await connect(ecid)
+		const owner = ownerIdFromStored('user_requester')
+		// Already past the 3-minute TTL, like a long deferred run.
+		const startedAt = new Date(
+			Date.now() - runRecordStaleRunningTtlMsShortLived - 1_000,
+		).toISOString()
+		const parent: RunRecordHandle = {
+			id: crypto.randomUUID(),
+			userId: owner,
+			startedAt,
+			persistence: 'eager',
+			context: { surface: 'subscription', name: 'on-event' },
+		}
+		const child: RunRecordHandle = {
+			id: crypto.randomUUID(),
+			userId: owner,
+			startedAt,
+			persistence: 'eager',
+			context: {
+				surface: 'subscription',
+				name: 'on-event',
+				parentRunId: parent.id,
+			},
+		}
+		const runId = failed ? 'run_attach_failed' : 'run_attach_ok'
+		const request = { ...runRequest(runId), deadline: Date.now() + 15 * 60_000 }
+		const dispatching = stub.dispatch({
+			request,
+			lease: { ...lease(ecid, runId), deadline: request.deadline },
+			runRecord: child,
+			position: 1,
+		})
+		const offered = await next('run.request')
+		await send('run.accept', { runId }, { re: offered.seq })
+		expect((await dispatching).outcome).toBe('committed')
+		await next('run.commit')
+
+		expect(
+			await stub.attachParentRunRecord({ runId, parentRunRecord: parent }),
+		).toEqual({ attached: true })
+		expect(
+			(await getRunRecord({ env, userId: owner, runId: parent.id }))?.run,
+		).toMatchObject({ status: 'running', finishedAt: null })
+		const staleAfter = await runInDurableObject(
+			env.RUN_LOG.get(env.RUN_LOG.idFromName(runLogDurableObjectName(owner))),
+			async (_instance, state) =>
+				state.storage.sql
+					.exec<{
+						stale_after: string | null
+					}>(`SELECT stale_after FROM runs WHERE id = ?`, parent.id)
+					.one().stale_after,
+		)
+		expect(staleAfter).toBe(
+			new Date(
+				request.deadline +
+					ecpDeadlineCancelGraceMs +
+					runRecordStaleRunningTtlMsShortLived,
+			).toISOString(),
+		)
+
+		await send(
+			'run.result',
+			failed
+				? {
+						runId,
+						isError: true,
+						content: [{ type: 'text', text: 'Error: boom' }],
+						structuredContent: { error: 'boom' },
+					}
+				: {
+						runId,
+						isError: false,
+						content: [{ type: 'text', text: '42' }],
+						structuredContent: { result: 42, logs: [] },
+					},
+		)
+		await next('run.result.ack')
+		const expected = failed
+			? { status: 'error', errorMessage: 'boom' }
+			: { status: 'success', errorMessage: null, metadata: { result: 42 } }
+		for (const id of [child.id, parent.id]) {
+			await expect
+				.poll(
+					async () =>
+						(await getRunRecord({ env, userId: owner, runId: id }))?.run,
+				)
+				.toMatchObject(expected)
+		}
+	})
+}
 
 test('a live session reports when it last heard from the daemon', async () => {
 	const before = Date.now()
@@ -1578,7 +1774,7 @@ test('a person cancels their own running run with user_cancelled, and only their
 		outcome: 'cancelled',
 		cancelReason: 'user_cancelled',
 		failureReason: 'user_cancelled',
-		errorSummary: 'The run was cancelled (user_cancelled).',
+		errorSummary: 'The run on build-box was cancelled (user_cancelled).',
 	})
 	if (!handle) throw new Error('run record handle')
 	await expect
@@ -1594,7 +1790,7 @@ test('a person cancels their own running run with user_cancelled, and only their
 		)
 		.toMatchObject({
 			status: 'error',
-			errorMessage: 'The run was cancelled (user_cancelled).',
+			errorMessage: 'The run on build-box was cancelled (user_cancelled).',
 			metadata: { executionContext: { timing: { hopCount: 1 } } },
 		})
 	await expect
