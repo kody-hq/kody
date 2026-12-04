@@ -63,9 +63,8 @@ export function credentialResource(
 }
 
 /**
- * The check target when the named credential does not exist. No grant can
- * name it, so only org-wide holders pass (and then see "not found"); anyone
- * else gets the same denial as for a credential they cannot use.
+ * The check target when the named credential does not exist. No grant on
+ * another credential can authorize this target.
  */
 export function missingCredentialResource(
 	orgId: OwnerId,

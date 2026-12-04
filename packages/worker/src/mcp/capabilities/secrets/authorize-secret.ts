@@ -28,8 +28,7 @@ export type SecretAuthorizationContext = {
 
 /**
  * Secrets are checked as the `credential` resource of the entry `name`
- * resolves to (the key `resolveCredential` checks). A missing secret is
- * checked against a target no grant names, so only org-wide holders pass.
+ * resolves to (the key `resolveCredential` checks).
  */
 export async function authorizeSecret(
 	ctx: SecretAuthorizationContext,
