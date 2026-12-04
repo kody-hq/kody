@@ -49,7 +49,6 @@ import {
 	loadCreditAttributionSources,
 } from '#worker/usage/credit-attribution.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
-import type { WorkspaceBilling } from '#universal/workspace-charts.ts'
 
 export type UsagePageOrg = Pick<BillingPageOrg, 'id' | 'slug' | 'personal'>
 
@@ -423,7 +422,7 @@ export async function loadAccountCreditAttribution(
 
 export async function loadAccountBillingSummary(
 	input: AccountBillingUsageInput,
-): Promise<WorkspaceBilling | null> {
+) {
 	const usage = await readAccountBillingUsage(input, true)
 	if (!usage?.sources) return null
 	const {
