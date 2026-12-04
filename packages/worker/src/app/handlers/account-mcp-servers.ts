@@ -88,7 +88,7 @@ async function callbackRequestForServer(input: {
 	await authorize(
 		{ env: input.env, request },
 		'integration:write',
-		credentialResource(ownerId, { id: serverId, name: serverId }),
+		credentialResource(request.org.id, { id: serverId, name: serverId }),
 	)
 	return request
 }
