@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -177,20 +178,23 @@ export async function setupPackageCredentialMappingFixture(input: {
 	const grantUse = async (
 		credentialId: string,
 		person: MappingFixturePerson,
+		options?: { permissions: Array<OrgPermission>; expiresAt?: string },
 	) => {
-		await upsertGrant({
+		const grant = await upsertGrant({
 			db,
 			orgId: acmeId,
 			resourceType: 'credential',
 			resourceId: credentialId,
 			family: 'secret',
 			subject: { type: 'user', id: people[person].stableUserId },
-			preset: 'use',
-			permissions: null,
+			preset: options ? null : 'use',
+			permissions: options?.permissions ?? null,
+			expiresAt: options?.expiresAt,
 			createdByUserId: people.bea.stableUserId,
 			audit: createTestOrgAuditWriter(),
 		})
 		await bumpAccessEpoch()
+		return grant
 	}
 	const packageId = crypto.randomUUID()
 	await insertSavedPackage(
