@@ -1,4 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { recordServerTiming } from '#worker/request-context.ts'
 import {
 	type AutomationExecution,
 	automationExecutionSchema,
@@ -1914,6 +1915,7 @@ export async function listWorkflowRunsForUser(input: {
 	env: Pick<Env, 'DYNAMIC_CALLABLE_WORKFLOWS' | 'RUN_LOG'>
 	userId: OwnerId
 	limit?: number
+	refreshStatus?: boolean
 	filter?: ListWorkflowRunsForUserFilter | null
 }): Promise<Array<WorkflowRunInspection>> {
 	return (await listWorkflowRunPageForUser(input)).workflows
@@ -1932,6 +1934,7 @@ export async function listWorkflowRunPageForUser(input: {
 	userId: OwnerId
 	limit?: number
 	cursor?: string | null
+	refreshStatus?: boolean
 	filter?: ListWorkflowRunsForUserFilter | null
 }): Promise<{
 	workflows: Array<WorkflowRunInspection>
@@ -1962,12 +1965,16 @@ export async function listWorkflowRunPageForUser(input: {
 		const rows = listed.projections.map((projection) =>
 			mapWorkflowProjectionToInspection(projection, input.userId),
 		)
-		await refreshListedWorkflowRunStatuses({
-			env,
-			userId: input.userId,
-			rows,
-			forceRefresh: false,
-		})
+		if (input.refreshStatus !== false) {
+			await recordServerTiming('workflow-status', () =>
+				refreshListedWorkflowRunStatuses({
+					env,
+					userId: input.userId,
+					rows,
+					forceRefresh: false,
+				}),
+			)
+		}
 		return { workflows: rows, nextCursor: listed.nextCursor }
 	}
 
@@ -2047,6 +2054,18 @@ async function listAllActiveWorkflowProjections(shared: {
 	return projections
 }
 
+export function workflowStatusNeedsRefresh(
+	row: Pick<WorkflowRunInspection, 'status' | 'updatedAt'>,
+	nowMs = Date.now(),
+) {
+	if (!row.status || !activeWorkflowStatuses.has(row.status)) return false
+	const updatedAtMs = new Date(row.updatedAt).getTime()
+	return (
+		!Number.isFinite(updatedAtMs) ||
+		nowMs - updatedAtMs >= workflowStatusRefreshTtlMs
+	)
+}
+
 async function refreshListedWorkflowRunStatuses(input: {
 	env: Env
 	userId: OwnerId
@@ -2057,15 +2076,11 @@ async function refreshListedWorkflowRunStatuses(input: {
 	await Promise.all(
 		input.rows.map(async (row) => {
 			if (!row.status || !activeWorkflowStatuses.has(row.status)) return
-			if (!input.forceRefresh) {
-				const updatedAtMs = new Date(row.updatedAt).getTime()
-				if (
-					Number.isFinite(updatedAtMs) &&
-					now.getTime() - updatedAtMs < workflowStatusRefreshTtlMs
-				) {
-					return
-				}
-			}
+			if (
+				!input.forceRefresh &&
+				!workflowStatusNeedsRefresh(row, now.getTime())
+			)
+				return
 			const workflowBinding = resolveWorkflowEngineBinding(
 				input.env,
 				row.bindingName,

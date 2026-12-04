@@ -18,11 +18,10 @@ import { renderIcon } from '../components/icon.tsx'
 import { filterWorkspaceApps } from '#universal/workspace-apps.ts'
 import { Input, Select } from '../components/input.tsx'
 
-const pageQuery = createPageQuery('loadOrgApps', loadOrgApps, {
-	freshAuthorization: true,
-})
+const pageQuery = createPageQuery('loadOrgApps', loadOrgApps)
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/apps')({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: ['q', 'visibility', 'sort', 'view'],
 		workspaceSwitch: { section: 'apps' },
 		navigation: { rail: 'workspace', item: 'apps' },

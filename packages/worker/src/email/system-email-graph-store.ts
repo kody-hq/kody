@@ -781,11 +781,20 @@ export async function listSystemEmailAdminMessages(input: {
 export async function getSystemEmailAdminMessageRow(input: {
 	db: D1Database
 	messageId: string
+	preview?: boolean
 }) {
 	await assertSystemEmailGraphAuthority(input.db)
+	const columns = input.preview
+		? `message.id, message.from_address, message.envelope_from, message.subject,
+			message.processing_status, message.raw_size, message.received_at,
+			message.created_at, message.to_addresses_json, message.classification,
+			message.classification_reason, message.archived_at,
+			message.reply_to_addresses_json, message.html_body,
+			(SELECT COUNT(*) FROM system_email_attachments WHERE message_id = message.id) AS attachment_count`
+		: 'message.*'
 	return await input.db
 		.prepare(
-			`SELECT message.*, inbox.name AS inbox_local_part
+			`SELECT ${columns}, inbox.name AS inbox_local_part
 			FROM system_email_messages AS message
 			${adminSystemInboxJoin}
 			WHERE message.id = ?
@@ -793,6 +802,18 @@ export async function getSystemEmailAdminMessageRow(input: {
 		)
 		.bind(systemEmailOwnerId, input.messageId)
 		.first<Record<string, unknown>>()
+}
+
+export async function getSystemEmailAdminMessageText(input: {
+	db: D1Database
+	messageId: string
+}) {
+	await assertSystemEmailGraphAuthority(input.db)
+	const row = await input.db
+		.prepare('SELECT text_body FROM system_email_messages WHERE id = ? LIMIT 1')
+		.bind(input.messageId)
+		.first<{ text_body: string | null }>()
+	return row
 }
 
 export function systemEmailAttachmentRecords(

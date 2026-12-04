@@ -12,6 +12,7 @@ const pageQuery = createPageQuery(
 
 export const Route = createFileRoute('/_app/admin/feature-flags')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'admin', item: 'feature-flags' },
 	},
 	validateSearch: (search: Record<string, unknown>) => search,

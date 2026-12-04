@@ -10,12 +10,11 @@ import { createFileRoute, stripSearchParams } from '@tanstack/react-router'
 import { AccountMemoriesPage } from '../pages/account-memories.tsx'
 import { loadMemoriesPage } from '#start/server/account-collections'
 import { documentHead } from '../components/document-head.ts'
-const pageQuery = createPageQuery('loadMemoriesPage', loadMemoriesPage, {
-	freshAuthorization: true,
-})
+const pageQuery = createPageQuery('loadMemoriesPage', loadMemoriesPage)
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/memories')({
 	staticData: {
+		sessionVerification: 'page-data',
 		filterSearchKeys: ['q', 'includeDeleted'],
 		workspaceSwitch: { section: 'memories' },
 		navigation: { rail: 'workspace', item: 'memories' },

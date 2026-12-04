@@ -26,7 +26,11 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import type { QueryKey } from '@tanstack/react-query'
+import { useQuery, type QueryKey } from '@tanstack/react-query'
+import { loadOrgSubjectAccessOptions } from '#start/server/org-management'
+import { createPageQuery } from '../page-query.ts'
+import { usePageSectionVisibility } from '../components/page-section.tsx'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import type { RowSelectionState } from '@tanstack/react-table'
 import { useMemo, useState } from 'react'
 import { renderIcon } from '../components/icon.tsx'
@@ -106,6 +110,11 @@ function subjectLabel(subject: AccessSubject) {
 		(subject.username ? `@${subject.username}` : subject.userId)
 	)
 }
+
+const subjectAccessOptionsQuery = createPageQuery(
+	'loadOrgSubjectAccessOptions',
+	loadOrgSubjectAccessOptions,
+)
 
 /** `user:<id>`, `team:<id>`, or `org`, as the grant mutation takes it. */
 function subjectKey(subject: AccessSubject) {
@@ -211,6 +220,20 @@ function OrgSubjectAccessContent({
 }) {
 	const [message, setMessage] = useState<Message | null>(null)
 	const subject = data.subject
+	const { actorKey } = useMatchedPageScope()
+	const { observeSection, shouldLoad } = usePageSectionVisibility()
+	const canAddAccess =
+		data.canManage &&
+		(subject.kind !== 'user' ||
+			(subject.role !== 'owner' && subject.role !== 'admin'))
+	const accessOptions = useQuery({
+		...subjectAccessOptionsQuery(actorKey, {
+			slug: data.org.slug,
+			subject: subjectKey(subject),
+		}),
+		enabled: canAddAccess && shouldLoad && !data.options,
+	})
+	const options = data.options ?? accessOptions.data
 	const label = subjectLabel(subject)
 	const href = subjectHref(subject, data.org.slug)
 	const direct = sortByGroup(
@@ -226,10 +249,9 @@ function OrgSubjectAccessContent({
 					grant.resourceId === result.resourceId &&
 					grant.resourceType === result.resourceType,
 			)?.resourceLabel ??
-			[
-				...(data.options?.packages ?? []),
-				...(data.options?.credentials ?? []),
-			].find((option) => option.resourceId === result.resourceId)?.label ??
+			[...(options?.packages ?? []), ...(options?.credentials ?? [])].find(
+				(option) => option.resourceId === result.resourceId,
+			)?.label ??
 			result.resourceId
 		return result.resourceType === 'app' ? `the ${known} app` : known
 	}
@@ -330,14 +352,25 @@ function OrgSubjectAccessContent({
 					/>
 				</AccountManagementPanel>
 			) : null}
-			{data.options ? (
-				<AddAccessForm
-					data={data}
-					options={data.options}
-					label={subject.kind === 'org' ? 'every member' : label}
-					queryKey={queryKey}
-					labelFor={labelFor}
-				/>
+			{canAddAccess ? (
+				<div
+					ref={observeSection}
+					css={{ minBlockSize: 1 }}
+					data-testid="access-options-section"
+				>
+					{accessOptions.isError ? (
+						<p role="status">Access options could not load.</p>
+					) : null}
+					{options ? (
+						<AddAccessForm
+							data={data}
+							options={options}
+							label={subject.kind === 'org' ? 'every member' : label}
+							queryKey={queryKey}
+							labelFor={labelFor}
+						/>
+					) : null}
+				</div>
 			) : null}
 		</AccountManagementShell>
 	)

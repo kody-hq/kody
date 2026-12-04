@@ -3,13 +3,10 @@ import { createFileRoute } from '@tanstack/react-router'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { loadOrgCollaborators } from '#start/server/org-management'
 import { OrgCollaboratorsPage } from '../pages/org-management.tsx'
-const pageQuery = createPageQuery(
-	'loadOrgCollaborators',
-	loadOrgCollaborators,
-	{ freshAuthorization: true },
-)
+const pageQuery = createPageQuery('loadOrgCollaborators', loadOrgCollaborators)
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/collaborators')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'collaborators' },
 		navigation: { rail: 'workspace', item: 'collaborators' },
 		orgScope: {},

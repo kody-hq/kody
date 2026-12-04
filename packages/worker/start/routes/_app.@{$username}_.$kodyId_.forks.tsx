@@ -8,6 +8,7 @@ import { NotFoundPage } from '../components/not-found-page.tsx'
 import { documentHead } from '../components/document-head.ts'
 export const Route = createFileRoute('/_app/@{$username}_/$kodyId_/forks')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceLayout: 'resource',
 		shell: { gutters: 'page' },
 	},

@@ -1,40 +1,37 @@
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import type { OrgBinding } from '#worker/orgs/repo.ts'
-import { loadOrgRepositoriesData } from '#app/org-repositories-data.ts'
+import { loadOrgAppListData } from '#app/org-repositories-data.ts'
+import { recordServerTiming } from '#worker/request-context.ts'
 import { resolvePackageAppLinks } from '#app/package-repo-actions.ts'
 
 type OrgAppsInput = {
 	env: Env
 	user: { mcpUser: McpUserContext }
 	binding: OrgBinding
+	request?: Request
 }
 
-async function loadVisibleApps(input: OrgAppsInput) {
-	const payload = await loadOrgRepositoriesData({
-		env: input.env,
-		user: input.user,
-		binding: input.binding,
-		query: '',
-		includeAppGrants: true,
-	})
-	return {
-		username: payload.profile.username,
-		visibleApps: payload.packages.filter((pkg) => pkg.hasApp),
-	}
+function loadVisibleApps(input: OrgAppsInput) {
+	return recordServerTiming(
+		'apps-list',
+		() => loadOrgAppListData(input),
+		input.request,
+	)
 }
 
 function withAppHrefs(
 	input: OrgAppsInput,
 	username: string,
-	apps: Awaited<ReturnType<typeof loadVisibleApps>>['visibleApps'],
+	apps: Awaited<ReturnType<typeof loadVisibleApps>>['apps'],
+	executableApps: ReadonlySet<string>,
 ) {
 	return mapWithConcurrency(apps, 6, async (pkg) => {
 		const links = await resolvePackageAppLinks({
 			env: input.env,
 			username,
 			kodyId: pkg.kodyId,
-			viewer: input.user.mcpUser,
+			viewerMayRun: executableApps.has(pkg.kodyId),
 			ownerUserId: input.binding.org.id,
 			hasPackage: true,
 			hasApp: true,
@@ -49,8 +46,17 @@ function withAppHrefs(
  * run it). Backs `/@slug/-/apps`.
  */
 export async function loadOrgAppsData(input: OrgAppsInput) {
-	const { username, visibleApps } = await loadVisibleApps(input)
-	return { username, apps: await withAppHrefs(input, username, visibleApps) }
+	const {
+		username,
+		apps: visibleApps,
+		executableApps,
+	} = await loadVisibleApps(input)
+	const apps = await recordServerTiming(
+		'apps-links',
+		() => withAppHrefs(input, username, visibleApps, executableApps),
+		input.request,
+	)
+	return { username, apps }
 }
 
 /**
@@ -61,7 +67,11 @@ export async function loadOrgAppsData(input: OrgAppsInput) {
 export async function loadOrgOpenableAppsData(
 	input: OrgAppsInput & { limit: number },
 ) {
-	const { username, visibleApps } = await loadVisibleApps(input)
+	const {
+		username,
+		apps: visibleApps,
+		executableApps,
+	} = await loadVisibleApps(input)
 	const apps: Array<(typeof visibleApps)[number] & { appHref: string }> = []
 	for (
 		let offset = 0;
@@ -72,6 +82,7 @@ export async function loadOrgOpenableAppsData(
 			input,
 			username,
 			visibleApps.slice(offset, offset + input.limit),
+			executableApps,
 		)
 		for (const app of page) {
 			if (app.appHref && apps.length < input.limit) {

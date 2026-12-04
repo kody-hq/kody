@@ -13,12 +13,7 @@ import { LandingHeroAgents } from '../components/landing-hero-agents.tsx'
 import { LandingHeroVideo } from '../components/landing-hero-video.tsx'
 import { LandingPrimitiveCards } from './landing-primitive-cards.tsx'
 import { LandingTestimonialsCarousel } from '../components/landing-testimonials-carousel.tsx'
-import {
-	LandingLoopPlayer,
-	LandingLoopPlayerPlaceholder,
-} from '../components/landing-loop-player.tsx'
-import { PageSection } from '../components/page-section.tsx'
-import { landingLoopHighlightsQuery } from '../landing-loop-highlights.ts'
+import { LandingLoopPlayer } from '../components/landing-loop-player.tsx'
 import { WalkthroughHostIntro } from './walkthrough-host-intro.tsx'
 import {
 	landingClosingBelieveLink,
@@ -244,19 +239,7 @@ export function HomeRoute({
 								/>
 							) : null}
 						</div>
-						<PageSection
-							query={landingLoopHighlightsQuery()}
-							label="Walkthrough"
-							minBlockSize="clamp(30rem, 40vw, 36rem)"
-							placeholder={<LandingLoopPlayerPlaceholder />}
-						>
-							{(highlights) => (
-								<LandingLoopPlayer
-									hosts={walkthroughHosts ?? undefined}
-									highlights={highlights}
-								/>
-							)}
-						</PageSection>
+						<LandingLoopPlayer hosts={walkthroughHosts ?? undefined} />
 					</div>
 				</div>
 			</section>

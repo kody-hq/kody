@@ -1008,24 +1008,18 @@ export async function listCommunityIndexOverview(input: {
 	categoryCounts: CommunityCategoryCounts
 }> {
 	const sort = resolveCommunityListingSort(input.sort)
-	const categoryCounts = await getCommunityCategoryCounts({ env: input.env })
+	const [categoryCounts, withAggregates] = await Promise.all([
+		getCommunityCategoryCounts({ env: input.env }),
+		listCommunityIndexOverviewCandidates(input.env.APP_DB, {
+			limitPerCategory:
+				sort === 'newest'
+					? communityIndexOverviewLimitPerCategory
+					: communityIndexOverviewCandidateLimitPerCategory,
+			categories: communityListingCategories,
+		}).then((rows) => attachListingAggregatesBatch(input.env.APP_DB, rows)),
+	])
 	const populated = communityListingCategories.filter(
 		(category) => categoryCounts[category] > 0,
-	)
-	if (populated.length === 0) {
-		return {
-			listings: [],
-			groups: [],
-			categoryCounts,
-		}
-	}
-	const rows = await listCommunityIndexOverviewCandidates(input.env.APP_DB, {
-		limitPerCategory: communityIndexOverviewCandidateLimitPerCategory,
-		categories: populated,
-	})
-	const withAggregates = await attachListingAggregatesBatch(
-		input.env.APP_DB,
-		rows,
 	)
 	const byCategory = new Map<
 		CommunityListingCategory,

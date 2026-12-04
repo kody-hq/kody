@@ -470,7 +470,7 @@ async function loadCommunityListingPublicTree(input: {
 	return { source, resolved, loaded, urlRef }
 }
 
-export async function loadAccountPackageFilesData(input: {
+async function loadAccountPackageFilesData(input: {
 	env: Env
 	request: Request
 	userId: string
@@ -480,6 +480,7 @@ export async function loadAccountPackageFilesData(input: {
 	ref?: string
 	serverTiming?: Array<ServerTimingEntry>
 	isListed?: boolean
+	ownerProfilePublic: boolean
 }): Promise<PackageFilesLoaderData | null> {
 	const record = await getSavedPackageById(input.env.APP_DB, {
 		userId: input.userId,
@@ -487,10 +488,7 @@ export async function loadAccountPackageFilesData(input: {
 	})
 	if (!record) return null
 
-	const [source, ownerRow] = await Promise.all([
-		getEntitySourceById(input.env.APP_DB, record.sourceId),
-		getUserSocialRowByUsername(input.env.APP_DB, input.username),
-	])
+	const source = await getEntitySourceById(input.env.APP_DB, record.sourceId)
 	const treeRef = input.ref?.trim() ?? ''
 	const resolved = await resolvePublicTreeCommit({
 		env: input.env,
@@ -575,7 +573,7 @@ export async function loadAccountPackageFilesData(input: {
 				})
 			: null,
 		description: record.description,
-		ownerProfilePublic: ownerRow?.profile_visibility === 'public',
+		ownerProfilePublic: input.ownerProfilePublic,
 	})
 }
 
@@ -709,15 +707,27 @@ export async function loadAccessiblePackageFilesData(input: {
 	serverTiming?: Array<ServerTimingEntry>
 	/** Org whose community installs badge the fork control (`?org=`). */
 	installOrg?: string | null
+	includeRepoActions?: boolean
 }): Promise<PackageFilesLoaderData | null> {
-	const page = await loadPackagePage({
+	const pageInput = {
 		env: input.env,
 		request: input.request,
 		username: input.username,
 		kodyId: input.kodyId,
 		installOrg: input.installOrg,
-	})
+		includeManagementDetails: false,
+	}
+	const detailPage =
+		input.includeRepoActions === false
+			? undefined
+			: await loadPackagePage(pageInput)
+	const page =
+		detailPage ?? (await loadPackagePage({ ...pageInput, view: 'files' }))
 	if (page.kind !== 'page') return null
+	const loadRepoActions = () =>
+		detailPage?.kind === 'page'
+			? buildPackageRepoActionsForPage(detailPage, input.env)
+			: undefined
 
 	if (page.listing?.listing) {
 		const data = await loadCommunityPackageFilesData({
@@ -740,7 +750,7 @@ export async function loadAccessiblePackageFilesData(input: {
 			kodyId: page.kodyId,
 			description: page.listing.listing.description,
 			ownerProfilePublic: page.ownerProfilePublic,
-			repoActions: await buildPackageRepoActionsForPage(page, input.env),
+			repoActions: await loadRepoActions(),
 		}
 	}
 
@@ -768,14 +778,12 @@ export async function loadAccessiblePackageFilesData(input: {
 		return data
 			? {
 					...data,
-					repoActions: await buildPackageRepoActionsForPage(page, input.env),
+					repoActions: await loadRepoActions(),
 				}
 			: null
 	}
 
 	if (!page.viewerIsOwner) return null
-	const user = await readAuthenticatedAppUser(input.request, input.env)
-	if (!user) return null
 	const data = await loadAccountPackageFilesData({
 		env: input.env,
 		request: input.request,
@@ -786,6 +794,7 @@ export async function loadAccessiblePackageFilesData(input: {
 		ref: input.ref,
 		serverTiming: input.serverTiming,
 		isListed: page.ownerPackage.hasCommunityListing,
+		ownerProfilePublic: page.ownerProfilePublic,
 	})
 	if (!data) return null
 	return {
@@ -794,8 +803,7 @@ export async function loadAccessiblePackageFilesData(input: {
 		viewerCanManageAccess: page.viewerCanManageAccess,
 		viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
 		description: page.ownerPackage.description,
-		ownerProfilePublic: page.ownerProfilePublic,
-		repoActions: await buildPackageRepoActionsForPage(page, input.env),
+		repoActions: await loadRepoActions(),
 	}
 }
 

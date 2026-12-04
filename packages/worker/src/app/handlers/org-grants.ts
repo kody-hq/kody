@@ -30,6 +30,7 @@ import {
 	softDeleteGrant,
 	upsertGrant,
 	type GrantSubject,
+	type GrantView,
 } from '#worker/orgs/access-writes.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import {
@@ -88,48 +89,56 @@ export async function loadOrgGrantsData(input: {
 	env: Env
 	user: AuthenticatedAppUser
 	org: ManagedOrg
+	includeOrgWideAccess?: boolean
 }): Promise<OrgGrantsLoaderData> {
-	const canManage = await orgHasPermission(
-		input.env,
-		input.user,
-		'member:write',
+	const db = input.env.APP_DB
+	const orgId = input.org.id
+	const grantsRead = listGrants({ db, orgId })
+	const canManageRead = orgHasPermission(input.env, input.user, 'member:write')
+	const grantViews = grantsRead.then((grants) =>
+		listOrgGrantsForView(db, orgId, grants),
 	)
-	const grants = await listOrgGrantsForView(input.env.APP_DB, input.org.id)
+	const [canManage, grants, members, outside, teams, grantsWithActions] =
+		await Promise.all([
+			canManageRead,
+			grantViews,
+			listOrgMembers(db, orgId),
+			grantsRead.then((grants) => listOutsideCollaborators(db, orgId, grants)),
+			canManageRead.then(async (canManage) => {
+				if (canManage && !input.org.personal) return listTeams(db, orgId)
+				const grants = await grantViews
+				const ids = [
+					...new Set(
+						grants
+							.filter((grant) => grant.subjectType === 'team')
+							.map((grant) => grant.subjectId),
+					),
+				]
+				return listTeams(db, orgId, ids)
+			}),
+			grantViews.then((grants) =>
+				Promise.all(
+					grants.map(async (grant) => ({
+						...grant,
+						canRevoke: await grantRevokeAllowed(input.env, input.user, grant),
+					})),
+				),
+			),
+		])
+	const includeEveryone = canManage && !input.org.personal
 	return {
 		ok: true,
 		org: input.org,
 		canManage,
 		orgWideRead:
-			canManage && !input.org.personal
-				? {
-						subjects: await listOrgWideReadSubjects(
-							input.env.APP_DB,
-							input.org.id,
-							grants,
-						),
-					}
+			includeEveryone && input.includeOrgWideAccess !== false
+				? { subjects: listOrgWideReadSubjects(orgId, grants, members, teams) }
 				: null,
-		grants: await Promise.all(
-			grants.map(async (grant) => ({
-				...grant,
-				canRevoke: await grantRevokeAllowed(input.env, input.user, grant),
-			})),
-		),
-		people:
-			canManage && !input.org.personal
-				? await listGrantPeople(input.env.APP_DB, input.org.id)
-				: [],
-		subjects: await listGrantSubjects(input.env.APP_DB, {
-			orgId: input.org.id,
-			grants,
-			includeEveryone: canManage && !input.org.personal,
-		}),
-		teams: await listGrantTeams(input.env.APP_DB, {
-			orgId: input.org.id,
-			grants,
-			includeEveryone: canManage && !input.org.personal,
-		}),
-		memberCount: await countOrgMembers(input.env.APP_DB, input.org.id),
+		grants: grantsWithActions,
+		people: includeEveryone ? listGrantPeople(members, outside) : [],
+		subjects: listGrantSubjects({ grants, includeEveryone, members, outside }),
+		teams: listGrantTeams({ grants, includeEveryone, teams }),
+		memberCount: members.length,
 	}
 }
 
@@ -149,22 +158,18 @@ export async function countOrgMembers(db: D1Database, orgId: string) {
  * Teams for the grouped Grants list. A manager sees every team so they can
  * open its access page; anyone else sees only teams that hold a grant here.
  */
-async function listGrantTeams(
-	db: D1Database,
-	input: {
-		orgId: string
-		grants: ReadonlyArray<ListedOrgGrant>
-		includeEveryone: boolean
-	},
-): Promise<Array<OrgGrantTeamView>> {
+function listGrantTeams(input: {
+	teams: Awaited<ReturnType<typeof listTeams>>
+	grants: ReadonlyArray<ListedOrgGrant>
+	includeEveryone: boolean
+}): Array<OrgGrantTeamView> {
 	const granted = new Set(
 		input.grants
 			.filter((grant) => grant.subjectType === 'team')
 			.map((grant) => grant.subjectId),
 	)
 	if (!input.includeEveryone && granted.size === 0) return []
-	const teams = await listTeams(db, input.orgId)
-	return teams
+	return input.teams
 		.filter((team) => input.includeEveryone || granted.has(team.id))
 		.map((team) => ({
 			teamId: team.id,
@@ -178,18 +183,13 @@ async function listGrantTeams(
  * People for the grouped Grants list. A manager sees every member and outside
  * collaborator; anyone else sees only people who hold a direct grant here.
  */
-async function listGrantSubjects(
-	db: D1Database,
-	input: {
-		orgId: string
-		grants: ReadonlyArray<ListedOrgGrant>
-		includeEveryone: boolean
-	},
-): Promise<Array<OrgGrantSubjectView>> {
-	const [members, outside] = await Promise.all([
-		listOrgMembers(db, input.orgId),
-		listOutsideCollaborators(db, input.orgId),
-	])
+function listGrantSubjects(input: {
+	members: Awaited<ReturnType<typeof listOrgMembers>>
+	outside: Awaited<ReturnType<typeof listOutsideCollaborators>>
+	grants: ReadonlyArray<ListedOrgGrant>
+	includeEveryone: boolean
+}): Array<OrgGrantSubjectView> {
+	const { members, outside } = input
 	const granted = new Set(
 		input.grants
 			.filter((grant) => grant.subjectType === 'user')
@@ -228,14 +228,10 @@ async function listGrantSubjects(
 }
 
 /** Non-owner members, then outside collaborators, for "Give someone access". */
-async function listGrantPeople(
-	db: D1Database,
-	orgId: string,
-): Promise<Array<OrgGrantPersonView>> {
-	const [members, outside] = await Promise.all([
-		listOrgMembers(db, orgId),
-		listOutsideCollaborators(db, orgId),
-	])
+function listGrantPeople(
+	members: Awaited<ReturnType<typeof listOrgMembers>>,
+	outside: Awaited<ReturnType<typeof listOutsideCollaborators>>,
+): Array<OrgGrantPersonView> {
 	return [
 		...members
 			.filter((member) => member.role !== 'owner' && member.role !== 'admin')
@@ -413,11 +409,30 @@ function memberLabel(member: {
  * Members (Owners already hold every permission) and teams an organization
  * grant can give read-only access to, with the reads each already holds.
  */
-async function listOrgWideReadSubjects(
-	db: D1Database,
+export async function loadOrgWideAccessSubjects(db: D1Database, orgId: string) {
+	const [grants, members, teams] = await Promise.all([
+		listGrants({ db, orgId, resourceType: 'org', resourceId: orgId }),
+		listOrgMembers(db, orgId),
+		listTeams(db, orgId),
+	])
+	return listOrgWideReadSubjects(orgId, grants, members, teams)
+}
+
+function listOrgWideReadSubjects(
 	orgId: string,
-	grants: ReadonlyArray<ListedOrgGrant>,
-): Promise<Array<OrgWideReadSubjectView>> {
+	grants: ReadonlyArray<
+		Pick<
+			GrantView,
+			| 'resourceType'
+			| 'resourceId'
+			| 'subjectType'
+			| 'subjectId'
+			| 'permissions'
+		>
+	>,
+	members: Awaited<ReturnType<typeof listOrgMembers>>,
+	teams: Awaited<ReturnType<typeof listTeams>>,
+): Array<OrgWideReadSubjectView> {
 	const readsBySubject = new Map<string, Array<string>>()
 	const createsBySubject = new Map<string, Array<string>>()
 	const managesBySubject = new Map<string, Array<string>>()
@@ -437,10 +452,6 @@ async function listOrgWideReadSubjects(
 			...grant.permissions.filter(isOrgWideManagePermission),
 		])
 	}
-	const [members, teams] = await Promise.all([
-		listOrgMembers(db, orgId),
-		listTeams(db, orgId),
-	])
 	const subjects: Array<OrgWideReadSubjectView> = []
 	for (const member of members) {
 		if (member.role === 'owner' || member.role === 'admin') continue

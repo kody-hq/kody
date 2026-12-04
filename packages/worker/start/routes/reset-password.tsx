@@ -4,6 +4,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { ResetPasswordRoute } from '../pages/reset-password.tsx'
 
 export const Route = createFileRoute('/reset-password')({
+	staticData: { sessionVerification: 'public' },
 	head: staticDocumentHead('resetPassword'),
 	component: ResetPassword,
 })

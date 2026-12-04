@@ -7,6 +7,7 @@ import { DiscordPage } from '../pages/discord.tsx'
 const pageQuery = createPageQuery('loadDiscord', loadDiscord)
 
 export const Route = createFileRoute('/discord')({
+	staticData: { sessionVerification: 'page-data' },
 	context: () => ({ pageQueryInput: undefined }),
 	loader: ({ context, preload }) =>
 		loadPageQuery(

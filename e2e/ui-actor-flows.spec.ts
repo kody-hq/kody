@@ -145,7 +145,7 @@ test('an admin can complete and repeat an empty dry-run', async ({
 	const submit = page.getByRole('button', { name: 'Run', exact: true })
 	let submissions = 0
 	page.on('request', (request) => {
-		if (requestHasMutationDataFields(request, { mode: 'dry-run' }))
+		if (requestHasMutationDataFields(request, { mode: 'dry-run' }, ['runId']))
 			submissions++
 	})
 	await submit.evaluate((button: HTMLButtonElement) => {

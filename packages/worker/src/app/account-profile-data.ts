@@ -66,6 +66,7 @@ export function buildAccountProfilePayload(
 export async function loadAccountProfileData(
 	user: AuthenticatedUser,
 	env?: Env,
+	options?: { includeFormerEmails?: boolean },
 ): Promise<AccountProfileLoaderData> {
 	if (!env) {
 		return buildAccountProfilePayload(user)
@@ -83,9 +84,12 @@ export async function loadAccountProfileData(
 		bio: row.bio,
 		avatarKey: row.avatar_key,
 		profileVisibility: asProfileVisibility(row.profile_visibility),
-		formerEmails: await listFormerEmailClaims(env.APP_DB, {
-			userId: user.userId,
-			currentEmail: user.email,
-		}),
+		formerEmails:
+			options?.includeFormerEmails === false
+				? []
+				: await listFormerEmailClaims(env.APP_DB, {
+						userId: user.userId,
+						currentEmail: user.email,
+					}),
 	})
 }

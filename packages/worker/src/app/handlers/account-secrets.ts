@@ -2088,6 +2088,7 @@ export async function saveAccountSecret(input: {
 		user: input.user.mcpUser,
 	}
 	let saved: Awaited<ReturnType<typeof saveSecret>>
+	let credentialId: string
 	try {
 		saved = await saveSecret({
 			env: input.env,
@@ -2166,7 +2167,7 @@ export async function saveAccountSecret(input: {
 				}),
 			})
 		}
-		await setSecretAllowedPackages({
+		const updated = await setSecretAllowedPackages({
 			env: input.env,
 			audit: orgAuditWriterFromRequest(input.env, input.user.request),
 			userId: ownerIdFromCaller({
@@ -2181,6 +2182,7 @@ export async function saveAccountSecret(input: {
 				packageId,
 			}),
 		})
+		credentialId = updated.credentialId
 	} catch (error) {
 		reportHandledError('save-account-secret-save', error)
 		const saveError =
@@ -2336,6 +2338,7 @@ export async function saveAccountSecret(input: {
 	}
 	return operationResult({
 		ok: true,
+		credentialId,
 		selectedSecret,
 		...(providerLinkError ? { providerLinkError } : {}),
 		...(renameCleanupError ? { renameCleanupError } : {}),

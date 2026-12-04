@@ -10,6 +10,7 @@ const pageQuery = createPageQuery('loadAdminRoles', loadAdminRoles, {
 
 export const Route = createFileRoute('/_app/admin/roles')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'admin', item: 'roles' },
 	},
 	loaderDeps: ({ search }) => search,

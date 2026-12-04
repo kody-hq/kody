@@ -5,6 +5,31 @@ const viewports = [
 	{ name: 'mobile', width: 390, height: 844 },
 ]
 
+test('Overview loads recent activity when the panel scrolls into view', async ({
+	page,
+	login,
+}) => {
+	const id = Date.now() % 100_000_000
+	const user = await login({
+		email: `overview-activity-${id}@example.com`,
+		username: `overview-activity-${id}`,
+		password: 'overview-activity-password',
+	})
+	await page.setViewportSize({ width: 1280, height: 420 })
+	await page.goto(`/@${user.username}/-/overview`)
+	await waitForClientHydration(page)
+	await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
+	const recent = page.getByRole('region', { name: 'Recent activity' })
+	await expect(recent).not.toBeInViewport()
+	await expect(
+		recent.getByText('No executions in the last 7 days.'),
+	).toHaveCount(0)
+	await recent.scrollIntoViewIfNeeded()
+	await expect(
+		recent.getByText('No executions in the last 7 days.'),
+	).toBeVisible()
+})
+
 async function readScroll(page: import('@playwright/test').Page) {
 	return page.evaluate(() => ({
 		windowY: window.scrollY,

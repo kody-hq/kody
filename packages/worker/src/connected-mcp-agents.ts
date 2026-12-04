@@ -20,6 +20,7 @@ import {
 	type OAuthGrantListItem,
 } from '#worker/oauth-grants.ts'
 import { grantMatchesConsentOrg } from '#worker/orgs/oauth-grant.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 
 export type ConnectedMcpAgentListItem = ConnectedMcpAgent & {
 	grantIds: Array<string>
@@ -29,6 +30,22 @@ export type InboundMcpConnectionState = {
 	uniqueClientCount: number
 	agents: Array<ConnectedMcpAgentListItem>
 	listingFailed?: boolean
+}
+
+export async function hasInboundMcpConnection(
+	helpers: OAuthGrantListHelpers | undefined,
+	userId: OwnerId,
+): Promise<boolean> {
+	if (!helpers) return false
+	let cursor: string | undefined
+	do {
+		const page = await helpers.listUserGrants(userId, { cursor })
+		if (page.items.some((grant) => grant.id && grant.clientId?.trim())) {
+			return true
+		}
+		cursor = page.cursor
+	} while (cursor)
+	return false
 }
 
 /**
@@ -108,10 +125,9 @@ export async function loadInboundMcpAgentKinds(
 		}
 		cursor = page.cursor
 	} while (cursor)
-	const clientCache = new Map<string, OAuthClientInfo | null>()
 	const kinds = new Array<Pick<ConnectedMcpAgent, 'kind'>>()
 	for (const [clientId, grantRedirectUri] of redirectUriByClient) {
-		const client = await lookupClientBestEffort(helpers, clientCache, clientId)
+		const client = await lookupClientBestEffort(helpers, clientId)
 		const labeled = labelInboundMcpClient({
 			clientId,
 			clientName: client?.clientName,
@@ -178,26 +194,28 @@ async function labelInboundMcpGrants(
 		else byClient.set(grant.clientId, [grant])
 	}
 
-	const clientCache = new Map<string, OAuthClientInfo | null>()
-	const agents = new Array<ConnectedMcpAgentListItem>()
-	for (const [clientId, clientGrants] of byClient) {
-		const client = await lookupClientBestEffort(helpers, clientCache, clientId)
-		const labeled = labelInboundMcpClient({
-			clientId,
-			clientName: client?.clientName,
-			redirectUris: client?.redirectUris,
-			clientUri: client?.clientUri,
-			grantRedirectUri: firstGrantRedirectUri(clientGrants),
-		})
-		agents.push({
-			clientId,
-			grantIds: clientGrants.map((grant) => grant.id),
-			label: labeled.label,
-			kind: labeled.kind,
-			connectedAt: earliestGrantCreatedAt(clientGrants),
-			lastUsedAt: lastUsedByClientId.get(clientId) ?? null,
-		})
-	}
+	const agents = await mapWithConcurrency(
+		[...byClient],
+		6,
+		async ([clientId, clientGrants]) => {
+			const client = await lookupClientBestEffort(helpers, clientId)
+			const labeled = labelInboundMcpClient({
+				clientId,
+				clientName: client?.clientName,
+				redirectUris: client?.redirectUris,
+				clientUri: client?.clientUri,
+				grantRedirectUri: firstGrantRedirectUri(clientGrants),
+			})
+			return {
+				clientId,
+				grantIds: clientGrants.map((grant) => grant.id),
+				label: labeled.label,
+				kind: labeled.kind,
+				connectedAt: earliestGrantCreatedAt(clientGrants),
+				lastUsedAt: lastUsedByClientId.get(clientId) ?? null,
+			}
+		},
+	)
 
 	agents.sort(compareConnectedAgents)
 	return {
@@ -208,21 +226,13 @@ async function labelInboundMcpGrants(
 
 async function lookupClientBestEffort(
 	helpers: OAuthGrantListHelpers,
-	cache: Map<string, OAuthClientInfo | null>,
 	clientId: string,
 ): Promise<OAuthClientInfo | null> {
-	if (cache.has(clientId)) return cache.get(clientId) ?? null
-	if (!helpers.lookupClient) {
-		cache.set(clientId, null)
-		return null
-	}
+	if (!helpers.lookupClient) return null
 	try {
-		const client = await helpers.lookupClient(clientId)
-		cache.set(clientId, client)
-		return client
+		return await helpers.lookupClient(clientId)
 	} catch (error) {
 		reportHandledError('lookup-client-best-effort', error)
-		cache.set(clientId, null)
 		return null
 	}
 }

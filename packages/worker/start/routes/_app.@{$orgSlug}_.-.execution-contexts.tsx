@@ -12,6 +12,7 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/execution-contexts')(
 	{
 		validateSearch: validateExecutionContextsSearch,
 		staticData: {
+			sessionVerification: 'page-data',
 			workspaceSwitch: { section: 'execution-contexts' },
 			navigation: { rail: 'workspace', item: 'execution-contexts' },
 			orgScope: { section: 'execution-contexts' },

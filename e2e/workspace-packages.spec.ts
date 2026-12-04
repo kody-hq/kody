@@ -64,7 +64,7 @@ test.beforeAll(async () => {
 						loader: 'tsx',
 						contents:
 							args.path === '@tanstack/react-router'
-								? `export function isNotFound(){return false} export function useRouter(){return {navigate:async({href})=>history.pushState({},'',href)}}`
+								? `export function isNotFound(){return false} export function isRedirect(){return false} export function useRouter(){return {navigate:async({href})=>history.pushState({},'',href)}}`
 								: args.path === '@tanstack/react-start'
 									? `export function createIsomorphicFn(){let handler;const chain={client(fn){handler=fn;return chain},server(){return handler}};return chain}`
 									: args.path === '#worker/request-context.ts'

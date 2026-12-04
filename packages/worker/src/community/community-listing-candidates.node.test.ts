@@ -6,6 +6,7 @@ import {
 	insertCommunityListing,
 	listCommunityListingCandidates,
 } from './repo.ts'
+import { listCommunityIndexOverview } from './service.ts'
 
 async function createListingsDb() {
 	const sqlite = new DatabaseSync(':memory:')
@@ -16,7 +17,7 @@ async function createListingsDb() {
 async function insertListing(
 	db: D1Database,
 	id: string,
-	input: { kodyId: string; description: string },
+	input: { kodyId: string; description: string; publishedAt?: string },
 ) {
 	await insertCommunityListing(db, {
 		id,
@@ -33,10 +34,33 @@ async function insertListing(
 		license: 'MIT',
 		pinned_commit: 'commit-1',
 		status: 'active',
-		// Same timestamp for every row: paging must still be deterministic.
-		published_at: '2026-10-01T00:00:00.000Z',
+		published_at: input.publishedAt ?? '2026-10-01T00:00:00.000Z',
 	})
 }
+
+test('newest overview shows six cards while counting the full category', async () => {
+	const db = await createListingsDb()
+	for (let day = 1; day <= 8; day++) {
+		await insertListing(db, `listing-${day}`, {
+			kodyId: `listing-${day}`,
+			description: 'A public package',
+			publishedAt: `2026-10-0${day}T00:00:00.000Z`,
+		})
+	}
+	const result = await listCommunityIndexOverview({
+		env: { APP_DB: db } as Env,
+		sort: 'newest',
+	})
+	expect(result.categoryCounts.other).toBe(8)
+	expect(result.listings.map((listing) => listing.id)).toEqual([
+		'listing-8',
+		'listing-7',
+		'listing-6',
+		'listing-5',
+		'listing-4',
+		'listing-3',
+	])
+})
 
 test('community search candidates prefilter on camelCase parts and page in a stable order', async () => {
 	const db = await createListingsDb()

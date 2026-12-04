@@ -22,7 +22,6 @@ import type {
 	PackageMergeRequestReviewData,
 	PackageMergeRequestsLoaderData,
 } from '#universal/loader-data.ts'
-import { PublishDiffList } from '../components/publish-diff-list.tsx'
 import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 import {
 	PublishChecksPanel,
@@ -145,6 +144,8 @@ export function PackageMergeRequestDetailRoute(props: {
 	username: string
 	kodyId: string
 	data: PackageMergeRequestDetailLoaderData
+	diff: ReactNode
+	onChanged: () => Promise<void>
 }) {
 	const router = useRouter()
 	const { data } = props
@@ -191,7 +192,7 @@ export function PackageMergeRequestDetailRoute(props: {
 					description,
 				},
 			})
-			await router.invalidate()
+			await props.onChanged()
 		} catch (error) {
 			setMessage(errorMessage(error, 'Unable to save the description.'))
 		} finally {
@@ -213,7 +214,7 @@ export function PackageMergeRequestDetailRoute(props: {
 				},
 			})
 			setMergeResult(result)
-			if (result.status === 'merged') await router.invalidate()
+			if (result.status === 'merged') await props.onChanged()
 		} catch (error) {
 			setMessage(errorMessage(error, 'Unable to merge this request.'))
 		} finally {
@@ -233,6 +234,7 @@ export function PackageMergeRequestDetailRoute(props: {
 					reason: rejectReason,
 				},
 			})
+			await props.onChanged()
 			await router.navigate({
 				href: mergeRequestsHref(props.username, props.kodyId),
 			})
@@ -314,17 +316,7 @@ export function PackageMergeRequestDetailRoute(props: {
 						locked={Boolean(data.package.lockedAt)}
 					/>
 				</section>
-				<PublishDiffList
-					files={data.diff.files}
-					omittedCount={data.diff.omittedCount}
-					heading="Published tree vs merge result"
-				/>
-				{!data.diffAvailable ? (
-					<p data-testid="package-merge-request-diff-unavailable" role="status">
-						{data.diffUnavailableNote ??
-							'The published tree or merge result could not be loaded for comparison.'}
-					</p>
-				) : null}
+				{props.diff}
 				{mergeResult ? <MergeResultNotice result={mergeResult} /> : null}
 				{message ? (
 					<p data-testid="package-merge-request-message" role="alert">

@@ -8,11 +8,11 @@ import { loadUsagePage } from '#start/server/account-collections'
 import { documentHead } from '../components/document-head.ts'
 const pageQuery = createPageQuery('loadUsagePage', loadUsagePage, {
 	staleTime: 10_000,
-	freshAuthorization: true,
 })
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/usage')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'usage' },
 		navigation: { rail: 'workspace', item: 'usage' },
 		orgScope: {},

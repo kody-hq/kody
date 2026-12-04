@@ -4,6 +4,8 @@ import { resolve } from 'node:path'
 import { spacingTokenCss } from './design-token-css.ts'
 let script: string
 const stubs: Record<string, string> = {
+	'../campaigns/black-friday-2026/banner.tsx':
+		'export function BlackFridayWorkspaceCard(){return null}',
 	'../commands/provider.tsx': `export function CommandTrigger(){return null}`,
 	'workspace-uploads.tsx': `export function WorkspaceUploads({children}){return children}`,
 	// Re-exports the real router so a new import in the layout still bundles;
@@ -40,7 +42,7 @@ test.beforeAll(async () => {
 					builder.onResolve(
 						{
 							filter:
-								/^(?:@tanstack\/react-router)$|(?:__root\.tsx|workspace-layout-policy\.ts|account-management-components\.tsx|account-management-link-nav\.tsx|workspace-uploads\.tsx|brand-context-menu\.tsx|demo-indicator\.tsx|org-switcher\.tsx|commands\/provider\.tsx|site-link\.tsx)$/,
+								/^(?:@tanstack\/react-router)$|(?:__root\.tsx|workspace-layout-policy\.ts|account-management-components\.tsx|account-management-link-nav\.tsx|workspace-uploads\.tsx|brand-context-menu\.tsx|demo-indicator\.tsx|org-switcher\.tsx|commands\/provider\.tsx|campaigns\/black-friday-2026\/banner\.tsx|site-link\.tsx)$/,
 						},
 						(args) =>
 							args.namespace === 'stub'

@@ -19,3 +19,16 @@ export function packageCredentialsQueryFilter(input: {
 		},
 	}
 }
+
+export function packageMappingPickerKey(input: {
+	actorKey: string | null
+	username: string
+	kodyId: string
+}) {
+	return [
+		'package-mapping-picker',
+		input.actorKey,
+		input.username,
+		input.kodyId,
+	] as const
+}

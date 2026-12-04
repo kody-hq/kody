@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { PageSection } from '../components/page-section.tsx'
+import { createPageQuery } from '../page-query.ts'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -11,6 +13,8 @@ import {
 } from '@tanstack/react-query'
 import { TextLink } from '../components/text-link.tsx'
 import {
+	loadPackageCollaboratorOptions,
+	loadPackageCollaboratorProfiles,
 	grantPackageCollaborator,
 	revokePackageCollaborator,
 	createPackageCollaboratorInvite,
@@ -30,11 +34,12 @@ import {
 import { renderIcon } from '../components/icon.tsx'
 import { resolvePackageListIconUrl } from '#universal/identity-icon-urls.ts'
 import {
+	type PackageCollaboratorProfileOption,
 	type PackageCollaboratorPermission,
 	type PackageCollaboratorPreset,
 	type PackageCollaboratorsChange,
 	type PackageCollaboratorsLoaderData,
-	type PackageCollaboratorsView,
+	type PackageCollaboratorOptions,
 	type PackageCollaboratorsWriteResult,
 	type PackageCollaboratorView,
 	packageCollaboratorPresetDescription,
@@ -48,6 +53,7 @@ import {
 	PackageRepoTabPanel,
 	renderPackageRepoChrome,
 } from '../components/package-repo-nav.tsx'
+import { spacing } from '#universal/styles/tokens.ts'
 import { routes } from '#universal/routes.ts'
 import { UserAvatar } from '../components/user-avatar.tsx'
 import { detailArticleCss } from '../components/community-detail-sections.tsx'
@@ -75,6 +81,14 @@ import { Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
 const collaboratorPreviewCount = 20
+const grantOptionsQuery = createPageQuery(
+	'loadPackageCollaboratorOptions',
+	loadPackageCollaboratorOptions,
+)
+const profilesQuery = createPageQuery(
+	'loadPackageCollaboratorProfiles',
+	loadPackageCollaboratorProfiles,
+)
 
 export function PackageCollaboratorsRoute({
 	payload,
@@ -223,10 +237,10 @@ export function PackageCollaboratorsRoute({
 
 	async function addEveryone(
 		event: FormEvent<HTMLFormElement>,
-		view: PackageCollaboratorsView,
+		options: PackageCollaboratorOptions,
 	) {
 		event.preventDefault()
-		const everyone = view.options.everyone
+		const everyone = options.everyone
 		if (!everyone) return
 		await postChange(
 			'add-everyone',
@@ -242,10 +256,10 @@ export function PackageCollaboratorsRoute({
 
 	async function addTeam(
 		event: FormEvent<HTMLFormElement>,
-		view: PackageCollaboratorsView,
+		options: PackageCollaboratorOptions,
 	) {
 		event.preventDefault()
-		const team = view.options.teams.find((option) => option.id === teamId)
+		const team = options.teams.find((option) => option.id === teamId)
 		if (!team) return
 		const accepted = await postChange(
 			'add-team',
@@ -265,12 +279,10 @@ export function PackageCollaboratorsRoute({
 
 	async function addMember(
 		event: FormEvent<HTMLFormElement>,
-		view: PackageCollaboratorsView,
+		options: PackageCollaboratorOptions,
 	) {
 		event.preventDefault()
-		const member = view.options.members.find(
-			(option) => option.userId === memberId,
-		)
+		const member = options.members.find((option) => option.userId === memberId)
 		if (!member) return
 		const accepted = await postChange(
 			'add-member',
@@ -290,12 +302,10 @@ export function PackageCollaboratorsRoute({
 
 	async function addProfile(
 		event: FormEvent<HTMLFormElement>,
-		view: PackageCollaboratorsView,
+		profiles: PackageCollaboratorProfileOption[],
 	) {
 		event.preventDefault()
-		const profile = view.options.profiles?.find(
-			(option) => option.id === profileId,
-		)
+		const profile = profiles.find((option) => option.id === profileId)
 		if (!profile) return
 		const accepted = await postChange(
 			'add-profile',
@@ -310,9 +320,7 @@ export function PackageCollaboratorsRoute({
 		if (accepted) setProfileId('')
 	}
 
-	function renderAddProfile(view: PackageCollaboratorsView) {
-		const profiles = view.options.profiles
-		if (!profiles) return null
+	function renderAddProfile(profiles: PackageCollaboratorProfileOption[]) {
 		return (
 			<AccountManagementPanel
 				title="Add one of your profiles"
@@ -330,7 +338,7 @@ export function PackageCollaboratorsRoute({
 					<form
 						data-testid="package-collaborators-add-profile"
 						css={formCss}
-						onSubmit={(event) => void addProfile(event, view)}
+						onSubmit={(event) => void addProfile(event, profiles)}
 					>
 						<Field label="Profile">
 							<Select
@@ -567,8 +575,8 @@ export function PackageCollaboratorsRoute({
 		)
 	}
 
-	function renderAddEveryone(view: PackageCollaboratorsView) {
-		const everyone = view.options.everyone
+	function renderAddEveryone(options: PackageCollaboratorOptions) {
+		const everyone = options.everyone
 		return (
 			<AccountManagementPanel
 				title="Everyone in this organization"
@@ -583,7 +591,7 @@ export function PackageCollaboratorsRoute({
 					<form
 						data-testid="package-collaborators-add-everyone"
 						css={formCss}
-						onSubmit={(event) => void addEveryone(event, view)}
+						onSubmit={(event) => void addEveryone(event, options)}
 					>
 						{renderPresetField({
 							label: 'Access for everyone in this organization',
@@ -611,11 +619,11 @@ export function PackageCollaboratorsRoute({
 		)
 	}
 
-	function renderAddTeam(view: PackageCollaboratorsView) {
+	function renderAddTeam(options: PackageCollaboratorOptions) {
 		const teamsHref = routes.orgTeams.href({ orgSlug: view.org.slug })
 		return (
 			<AccountManagementPanel title="Add a team">
-				{view.options.teams.length === 0 ? (
+				{options.teams.length === 0 ? (
 					<p css={mutedCopyCss}>
 						Every team in this organization already has access, or there are no
 						teams yet.{' '}
@@ -628,7 +636,7 @@ export function PackageCollaboratorsRoute({
 					<form
 						data-testid="package-collaborators-add-team"
 						css={formCss}
-						onSubmit={(event) => void addTeam(event, view)}
+						onSubmit={(event) => void addTeam(event, options)}
 					>
 						<Field label="Team">
 							<Select
@@ -641,7 +649,7 @@ export function PackageCollaboratorsRoute({
 								}}
 							>
 								<option value="">Choose a team</option>
-								{view.options.teams.map((team) => (
+								{options.teams.map((team) => (
 									<option key={team.id} value={team.id}>
 										{team.name} ({team.memberCount}{' '}
 										{team.memberCount === 1 ? 'member' : 'members'})
@@ -677,10 +685,10 @@ export function PackageCollaboratorsRoute({
 		)
 	}
 
-	function renderAddMember(view: PackageCollaboratorsView) {
+	function renderAddMember(options: PackageCollaboratorOptions) {
 		return (
 			<AccountManagementPanel title="Add an org member">
-				{view.options.members.length === 0 ? (
+				{options.members.length === 0 ? (
 					<p css={mutedCopyCss}>
 						No members left to add. Owners and Admins already have full access.
 					</p>
@@ -688,7 +696,7 @@ export function PackageCollaboratorsRoute({
 					<form
 						data-testid="package-collaborators-add-member"
 						css={formCss}
-						onSubmit={(event) => void addMember(event, view)}
+						onSubmit={(event) => void addMember(event, options)}
 					>
 						<Field label="Member">
 							<Select
@@ -701,7 +709,7 @@ export function PackageCollaboratorsRoute({
 								}}
 							>
 								<option value="">Choose a member</option>
-								{view.options.members.map((member) => (
+								{options.members.map((member) => (
 									<option key={member.userId} value={member.userId}>
 										{member.username ? `@${member.username}` : member.userId}
 										{member.displayName ? ` (${member.displayName})` : ''}
@@ -847,10 +855,32 @@ export function PackageCollaboratorsRoute({
 								</Button>
 							) : null}
 						</AccountManagementPanel>
-						{view.org.personal ? null : renderAddEveryone(view)}
-						{view.org.personal ? null : renderAddTeam(view)}
-						{view.org.personal ? null : renderAddMember(view)}
-						{renderAddProfile(view)}
+						{view.org.personal ? null : (
+							<PageSection
+								query={grantOptionsQuery(actorKey, page)}
+								label="Grant access"
+								loadWhenVisible
+								minBlockSize="8rem"
+								placeholder={null}
+							>
+								{(options) => (
+									<div css={{ display: 'grid', gap: spacing.lg }}>
+										{renderAddEveryone(options)}
+										{renderAddTeam(options)}
+										{renderAddMember(options)}
+									</div>
+								)}
+							</PageSection>
+						)}
+						<PageSection
+							query={profilesQuery(actorKey, page)}
+							label="Profiles"
+							loadWhenVisible
+							minBlockSize="8rem"
+							placeholder={null}
+						>
+							{renderAddProfile}
+						</PageSection>
 						{view.org.personal ? (
 							<PackageCollaboratorInvites
 								key={`${actorKey}/${username}/${kodyId}`}

@@ -5,9 +5,17 @@ import { Dialog, DialogActions } from '../components/dialog.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { css } from '@emotion/react'
 import { useQuery } from '@tanstack/react-query'
-import { useRefreshExecutionContextsPage } from '../execution-contexts-query.ts'
+import {
+	executionContextMachineAccessQuery,
+	useRefreshExecutionContextsPage,
+} from '../execution-contexts-query.ts'
 import { type ReactNode, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
+import {
+	PageSection,
+	usePageSectionVisibility,
+} from '../components/page-section.tsx'
 import { orgResourcePath } from '#universal/org-pages.ts'
 import {
 	cancelExecutionContextRun,
@@ -36,6 +44,7 @@ import {
 	type ExecutionChain,
 	type ExecutionContextAuditPage,
 	type ExecutionContextListItem,
+	type ExecutionContextMachineAccess,
 	type ExecutionContextMachineAccessEntry,
 	type ExecutionContextPreset,
 	type ExecutionContextRunPage,
@@ -146,6 +155,9 @@ export function ExecutionContextDetailPage(props: {
 	currentHref: string
 }) {
 	const { context, orgSlug } = props
+	const { actorKey } = useMatchedPageScope()
+	const runHistory = usePageSectionVisibility()
+	const [auditOpened, setAuditOpened] = useState(false)
 	const refresh = useRefreshExecutionContextsPage()
 	const status = contextDisplayStatus(context)
 	const position = chainPosition(props.chain.entries, context.id)
@@ -242,11 +254,29 @@ export function ExecutionContextDetailPage(props: {
 							<SharingPanel {...props} onChanged={refresh} />
 						) : null}
 						<OptInControls {...props} onChanged={refresh} />
-						<MachineAccessPanel
-							orgSlug={orgSlug}
-							context={context}
-							onChanged={refresh}
-						/>
+						{context.status !== 'revoked' ? (
+							<PageSection
+								query={executionContextMachineAccessQuery(actorKey, {
+									orgSlug,
+									contextId: context.id,
+								})}
+								label="Machine access"
+								minBlockSize={1}
+								placeholder={null}
+								loadWhenVisible
+							>
+								{(access) =>
+									access ? (
+										<MachineAccessPanel
+											orgSlug={orgSlug}
+											context={context}
+											access={access}
+											onChanged={refresh}
+										/>
+									) : null
+								}
+							</PageSection>
+						) : null}
 					</Stack>
 				</AccountManagementPanel>
 				<AccountManagementPanel
@@ -254,14 +284,29 @@ export function ExecutionContextDetailPage(props: {
 					headingId="context-activity-title"
 				>
 					<Stack gap="lg">
-						<RunHistory
-							orgSlug={orgSlug}
-							context={context}
-							nameForId={nameForId}
-						/>
-						<details css={accountDisclosureCss}>
+						<div
+							ref={runHistory.observeSection}
+							css={{ minBlockSize: 1 }}
+							data-testid="context-run-history-section"
+						>
+							{runHistory.shouldLoad ? (
+								<RunHistory
+									orgSlug={orgSlug}
+									context={context}
+									nameForId={nameForId}
+								/>
+							) : null}
+						</div>
+						<details
+							css={accountDisclosureCss}
+							onToggle={(event) => {
+								if (event.currentTarget.open) setAuditOpened(true)
+							}}
+						>
 							<summary>Audit log</summary>
-							<AuditLog orgSlug={orgSlug} context={context} />
+							{auditOpened ? (
+								<AuditLog orgSlug={orgSlug} context={context} />
+							) : null}
 						</details>
 					</Stack>
 				</AccountManagementPanel>
@@ -1642,13 +1687,12 @@ function formatNameList(names: Array<string>, max = 5) {
 function MachineAccessPanel(props: {
 	orgSlug: string
 	context: ExecutionContextListItem
+	access: ExecutionContextMachineAccess
 	onChanged: () => void
 }) {
-	const { context } = props
-	const access = context.machineAccess
+	const { context, access } = props
 	const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
 	const [error, setError] = useState<string | null>(null)
-	if (!access || context.status === 'revoked') return null
 	// Someone the machine is only shared with sees what their profiles hold.
 	if (!access.canGrant && access.capabilities.length === 0) return null
 
@@ -1814,6 +1858,7 @@ function MachineAccessPanel(props: {
 										<MachineAccessGrantForm
 											orgSlug={props.orgSlug}
 											context={context}
+											access={access}
 											entry={entry}
 											onChanged={props.onChanged}
 										/>
@@ -1831,11 +1876,11 @@ function MachineAccessPanel(props: {
 function MachineAccessGrantForm(props: {
 	orgSlug: string
 	context: ExecutionContextListItem
+	access: ExecutionContextMachineAccess
 	entry: ExecutionContextMachineAccessEntry
 	onChanged: () => void
 }) {
-	const { context, entry } = props
-	const access = context.machineAccess!
+	const { context, entry, access } = props
 	const kinds: Array<MachineAccessSubjectKind> = [
 		...(access.canGrant ? (['user', 'team', 'org'] as const) : []),
 		...(access.profiles.length > 0 ? (['profile'] as const) : []),
@@ -1967,6 +2012,7 @@ function RunHistory(props: {
 	context: ExecutionContextListItem
 	nameForId: (id: string) => string | undefined
 }) {
+	const { actorKey } = useMatchedPageScope()
 	const [cursors, setCursors] = useState<Array<string | undefined>>([undefined])
 	const [requester, setRequester] = useState('')
 	const [requesterDraft, setRequesterDraft] = useState('')
@@ -1980,6 +2026,7 @@ function RunHistory(props: {
 	const pages = useQuery({
 		queryKey: [
 			'execution-context-runs',
+			actorKey,
 			props.orgSlug,
 			props.context.id,
 			requester,
@@ -2212,10 +2259,12 @@ function AuditLog(props: {
 	orgSlug: string
 	context: ExecutionContextListItem
 }) {
+	const { actorKey } = useMatchedPageScope()
 	const [cursors, setCursors] = useState<Array<string | undefined>>([undefined])
 	const pages = useQuery({
 		queryKey: [
 			'execution-context-audit',
+			actorKey,
 			props.orgSlug,
 			props.context.id,
 			cursors,

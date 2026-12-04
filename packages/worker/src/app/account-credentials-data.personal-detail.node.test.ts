@@ -139,6 +139,25 @@ async function setup() {
 	return { env, user, credentialId, personalOrgId }
 }
 
+test('credential setup reads existing credentials and only the package labels named by the link', async () => {
+	const { env, user, credentialId } = await setup()
+	const plain = await loadAccountCredentialsData({
+		env,
+		user,
+		creationPackageLabelIds: [],
+	})
+	const scoped = await loadAccountCredentialsData({
+		env,
+		user,
+		creationPackageLabelIds: ['pkg-a', 'pkg-missing'],
+	})
+	expect(plain.credentials.map((item) => item.id)).toContain(credentialId)
+	expect(plain.packages).toEqual([])
+	expect(scoped.packages).toEqual([
+		{ id: 'pkg-a', kodyId: 'alpha', name: 'alpha' },
+	])
+})
+
 test('personal org credential detail keeps the list and local-reads pane', async () => {
 	mocks.detailError = null
 	mocks.localReadsError = null

@@ -29,7 +29,10 @@ async function listConnections(db: D1Database, userId: number) {
 	return result.results ?? []
 }
 
-async function hasUsablePassword(db: D1Database, userId: number) {
+export async function readAccountHasUsablePassword(
+	db: D1Database,
+	userId: number,
+) {
 	const row = await db
 		.prepare(
 			`SELECT password_hash FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
@@ -48,7 +51,7 @@ export async function loadAccountConnectionsData(input: {
 	const { env, userId } = input
 	const [connections, usablePassword, passkeys] = await Promise.all([
 		listConnections(env.APP_DB, userId),
-		hasUsablePassword(env.APP_DB, userId),
+		readAccountHasUsablePassword(env.APP_DB, userId),
 		listPasskeysForUser(env.APP_DB, userId),
 	])
 	// Disconnecting the last connection is only safe when another first

@@ -99,6 +99,8 @@ export async function loadOrgTeamsData(input: {
 	env: Env
 	user: Parameters<typeof orgHasPermission>[1]
 	org: ManagedOrg
+	includeMemberOptions?: boolean
+	includeInviteLinks?: boolean
 }): Promise<OrgTeamsLoaderData> {
 	const canManage =
 		!input.org.personal &&
@@ -109,10 +111,10 @@ export async function loadOrgTeamsData(input: {
 		canManage && (await orgHasPermission(input.env, input.user, 'member:write'))
 	const [teams, orgMembers, inviteLinks] = await Promise.all([
 		listTeamsWithMembers(input.env.APP_DB, input.org.id),
-		canManage
+		canManage && input.includeMemberOptions !== false
 			? listOrgMembers(input.env.APP_DB, input.org.id)
 			: Promise.resolve([]),
-		canCreateInviteLinks
+		canCreateInviteLinks && input.includeInviteLinks !== false
 			? listActiveOrgInviteLinks(
 					input.env.APP_DB,
 					input.org.id,

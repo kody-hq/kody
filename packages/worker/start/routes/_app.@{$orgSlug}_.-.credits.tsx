@@ -5,10 +5,10 @@ import { OrgCreditsPage } from '../pages/org-credits.tsx'
 import { documentHead } from '../components/document-head.ts'
 const pageQuery = createPageQuery('loadCreditsPage', loadCreditsPage, {
 	staleTime: 10_000,
-	freshAuthorization: true,
 })
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/credits')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'credits' },
 		navigation: { rail: 'workspace', item: 'credits' },
 		orgScope: {},

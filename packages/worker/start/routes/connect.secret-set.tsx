@@ -8,6 +8,7 @@ import { ConnectSecretSetRoute } from '../pages/connect-secret-set.tsx'
 import { documentHead } from '../components/document-head.ts'
 
 export const Route = createFileRoute('/connect/secret-set')({
+	staticData: { sessionVerification: 'page-data' },
 	beforeLoad: ({ location }) => {
 		const href = credentialRedirectFor(
 			new URL(location.href, 'https://kody.local'),

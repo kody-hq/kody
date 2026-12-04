@@ -483,6 +483,53 @@ export function buildWaitingItems(
 		})
 	}
 
+	return sortWaitingItems([
+		...items.map((item) => relocateWaitingHref(item, orgSlug)),
+		...buildWaitingOnboardingItems(signals, orgSlug),
+		...buildWaitingStatusItems(signals, orgSlug),
+	])
+}
+
+export function buildWaitingOnboardingItems(
+	signals: Pick<
+		WaitingSignals,
+		'onboardingDismissed' | 'onboardingRemaining' | 'emailVerified' | 'username'
+	>,
+	orgSlug: string,
+) {
+	if (signals.onboardingDismissed) return []
+	const items: Array<WaitingItem> = []
+	for (const step of signals.onboardingRemaining) {
+		if (step === 'verify-email' && !signals.emailVerified) continue
+		if (onboardingWaitingCoarseIdSet.has(step)) continue
+		items.push(
+			relocateWaitingHref(
+				{
+					id: `onboarding:${step}`,
+					kind: 'onboarding',
+					title: onboardingChecklistItemLabels[step],
+					why: 'Setup is still unfinished. Finish this step, or dismiss the checklist on Get started.',
+					who: 'you',
+					doLabel: 'Continue setup',
+					href: onboardingChecklistItemHref(step, signals.username),
+					severity: 'setup',
+				},
+				orgSlug,
+			),
+		)
+	}
+	return items
+}
+
+export function buildWaitingStatusItems(
+	signals: Pick<
+		WaitingSignals,
+		'entitlementCaps' | 'errorRate' | 'firstUseMissing'
+	>,
+	orgSlug: string,
+) {
+	const items: WaitingItem[] = []
+
 	for (const cap of signals.entitlementCaps) {
 		items.push({
 			id: `entitlement:${cap.resource}`,
@@ -515,42 +562,24 @@ export function buildWaitingItems(
 		})
 	}
 
-	if (!signals.onboardingDismissed) {
-		for (const step of signals.onboardingRemaining) {
-			if (step === 'verify-email' && !signals.emailVerified) continue
-			if (onboardingWaitingCoarseIdSet.has(step)) continue
-			items.push({
-				id: `onboarding:${step}`,
-				kind: 'onboarding',
-				title: onboardingChecklistItemLabels[step],
-				why: 'Setup is still unfinished. Finish this step, or dismiss the checklist on Get started.',
-				who: 'you',
-				doLabel: 'Continue setup',
-				href: onboardingChecklistItemHref(step, signals.username),
-				severity: 'setup',
-			})
-		}
-	}
-
-	for (const id of signals.firstUseMissing) {
+	for (const id of signals.firstUseMissing)
 		items.push(buildFirstUseWaitingItem(id))
-	}
+	return items.map((item) => relocateWaitingHref(item, orgSlug))
+}
 
-	return items
-		.map((item) => relocateWaitingHref(item, orgSlug))
-		.sort((left, right) => {
-			const severity =
-				severityRank[left.severity] - severityRank[right.severity]
-			if (severity !== 0) return severity
-			const kind = kindRank[left.kind] - kindRank[right.kind]
-			if (kind !== 0) return kind
-			if (left.kind === 'first-use' && right.kind === 'first-use') {
-				return firstUseItemRank(left.id) - firstUseItemRank(right.id)
-			}
-			if (left.id.endsWith('-more')) return 1
-			if (right.id.endsWith('-more')) return -1
-			return left.title.localeCompare(right.title)
-		})
+export function sortWaitingItems(items: ReadonlyArray<WaitingItem>) {
+	return [...items].sort((left, right) => {
+		const severity = severityRank[left.severity] - severityRank[right.severity]
+		if (severity !== 0) return severity
+		const kind = kindRank[left.kind] - kindRank[right.kind]
+		if (kind !== 0) return kind
+		if (left.kind === 'first-use' && right.kind === 'first-use') {
+			return firstUseItemRank(left.id) - firstUseItemRank(right.id)
+		}
+		if (left.id.endsWith('-more')) return 1
+		if (right.id.endsWith('-more')) return -1
+		return left.title.localeCompare(right.title)
+	})
 }
 
 function relocateWaitingHref(item: WaitingItem, orgSlug: string): WaitingItem {

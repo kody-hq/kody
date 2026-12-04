@@ -150,12 +150,15 @@ async function resolveOwnerPackageFilesTarget(input: {
 	selectedPath: string
 	ref: string | undefined
 	pathname: string
+	installOrg?: string | null
 }): Promise<CommunityFilesRouteTarget | null> {
 	const page = await loadPackagePage({
 		env: input.env,
 		request: input.request,
 		username: input.username,
 		kodyId: input.kodyId,
+		installOrg: input.installOrg,
+		includeManagementDetails: false,
 	})
 	if (page.kind === 'not_found') return null
 	// Files stay closed for no-access the same as unauthorized; the package
@@ -248,6 +251,7 @@ export async function resolveCommunityFilesRoute(input: {
 	pathname: string
 	queryRef?: string
 	request?: Request
+	installOrg?: string | null
 }): Promise<CommunityFilesRouteTarget | null> {
 	const parsed = input.resource
 	const detailMatch = parsed?.kind === 'listing-files' ? parsed : null
@@ -307,6 +311,7 @@ export async function resolveCommunityFilesRoute(input: {
 			selectedPath,
 			ref: input.queryRef ?? '',
 			pathname: input.pathname,
+			installOrg: input.installOrg,
 		})
 	}
 
@@ -356,6 +361,7 @@ export async function resolveCommunityFilesRoute(input: {
 		selectedPath,
 		ref: treeMatch.ref,
 		pathname: input.pathname,
+		installOrg: input.installOrg,
 	})
 }
 

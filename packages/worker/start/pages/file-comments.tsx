@@ -10,7 +10,7 @@ import {
 	formatForDisplay,
 } from '@tanstack/react-hotkeys'
 import { colors, spacing } from '#universal/styles/tokens.ts'
-import { Combobox } from '../components/combobox.tsx'
+import { SelectCombobox } from '../components/select-combobox.tsx'
 import {
 	type CollaborationActor,
 	videoTime,
@@ -850,12 +850,12 @@ export function FileComments({
 					)}
 				</strong>
 				{!selected && !composing ? (
-					<Combobox
+					<SelectCombobox
 						id={filterId}
 						compact
 						label="Filter discussions"
 						hideLabel
-						selectOnly
+
 						value={filter}
 						onChange={setFilter}
 						options={[

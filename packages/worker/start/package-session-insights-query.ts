@@ -3,5 +3,5 @@ import { loadPackageSessionInsights } from '#start/server/package-session-insigh
 export const packageSessionInsightsQuery = createPageQuery(
 	'loadPackageSessionInsights',
 	loadPackageSessionInsights,
-	{ staleTime: 60_000, freshAuthorization: true },
+	{ staleTime: 60_000 },
 )

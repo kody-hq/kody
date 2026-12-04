@@ -7,13 +7,17 @@ import {
 } from '#mcp/secrets/secret-providers/service.ts'
 import { tryCanonicalizeProviderRef } from '#mcp/secrets/secret-providers/canonicalize.ts'
 import { SecretProviderError } from '#mcp/secrets/secret-providers/errors.ts'
-import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
+import {
+	listSavedPackagesByIds,
+	listSavedPackagesByUserId,
+} from '#worker/package-registry/repo.ts'
 import type { AccountSecretProvidersLoaderData } from '#universal/loader-data.ts'
 
 export async function loadAccountSecretProvidersData(input: {
 	env: Env
 	userId: OwnerId
 	email: string
+	includeBindingOptions?: boolean
 	approval: {
 		provider?: string
 		ref?: string
@@ -21,7 +25,7 @@ export async function loadAccountSecretProvidersData(input: {
 		packageName?: string
 	}
 }): Promise<AccountSecretProvidersLoaderData> {
-	const [bindings, grants, packages, secrets] = await Promise.all([
+	const [bindings, grants, allPackages, secrets, approval] = await Promise.all([
 		listBoundSecretProviders({
 			env: input.env,
 			userId: input.userId,
@@ -30,20 +34,26 @@ export async function loadAccountSecretProvidersData(input: {
 			env: input.env,
 			userId: input.userId,
 		}),
-		listSavedPackagesByUserId(input.env.APP_DB, { userId: input.userId }),
-		listSecrets({
+		input.includeBindingOptions === false
+			? null
+			: listSavedPackagesByUserId(input.env.APP_DB, { userId: input.userId }),
+		input.includeBindingOptions === false ? [] : listProviderDoorSecrets(input),
+		loadApprovalCard({
 			env: input.env,
 			userId: input.userId,
-			scope: 'user',
-			storageContext: null,
+			approval: input.approval,
 		}),
 	])
+	const packages =
+		allPackages ??
+		(await listSavedPackagesByIds(input.env.APP_DB, {
+			userId: input.userId,
+			packageIds: [
+				...bindings.map(({ packageId }) => packageId),
+				...grants.map(({ packageId }) => packageId),
+			],
+		}))
 	const packagesById = new Map(packages.map((row) => [row.id, row]))
-	const approval = await loadApprovalCard({
-		env: input.env,
-		userId: input.userId,
-		approval: input.approval,
-	})
 	return {
 		ok: true,
 		email: input.email,
@@ -63,17 +73,26 @@ export async function loadAccountSecretProvidersData(input: {
 			kodyId: packagesById.get(grant.packageId)?.kodyId ?? grant.packageId,
 			createdAt: grant.createdAt,
 		})),
-		packages: packages.map((row) => ({
+		packages: (allPackages ?? []).map((row) => ({
 			id: row.id,
 			kodyId: row.kodyId,
 			name: row.name,
 		})),
-		doorSecrets: secrets.map((secret) => ({
-			id: secret.credentialId,
-			name: secret.name,
-		})),
+		doorSecrets: secrets,
 		approval,
 	}
+}
+
+export async function listProviderDoorSecrets(input: {
+	env: Env
+	userId: OwnerId
+}) {
+	const secrets = await listSecrets({
+		...input,
+		scope: 'user',
+		storageContext: null,
+	})
+	return secrets.map(({ credentialId: id, name }) => ({ id, name }))
 }
 
 async function loadApprovalCard(input: {

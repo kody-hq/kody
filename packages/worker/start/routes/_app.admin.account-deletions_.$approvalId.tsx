@@ -15,6 +15,7 @@ export const Route = createFileRoute(
 	'/_app/admin/account-deletions_/$approvalId',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'admin', item: 'users' },
 	},
 	loaderDeps: ({ search }) => search,

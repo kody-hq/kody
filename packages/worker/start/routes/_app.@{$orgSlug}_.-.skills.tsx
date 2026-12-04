@@ -4,12 +4,11 @@ import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { loadSkillsPage } from '#start/server/skills'
 import { SkillsPage, type SkillsSearch } from '../pages/skills.tsx'
 
-const pageQuery = createPageQuery('loadSkillsPage', loadSkillsPage, {
-	freshAuthorization: true,
-})
+const pageQuery = createPageQuery('loadSkillsPage', loadSkillsPage)
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/skills')({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: [
 			'q',
 			'page',

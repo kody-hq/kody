@@ -29,7 +29,11 @@ export async function requirePageSession(
 export async function requireAuthenticatedPageUser(
 	request: Request,
 	env: Env,
-	options: { redirectTo?: string; resourceRequest?: Request } = {},
+	options: {
+		redirectTo?: string
+		resourceRequest?: Request
+		prefetchFeatureFlags?: boolean
+	} = {},
 ): Promise<AuthenticatedAppUser | Response> {
 	const { session } = await readAuthSessionResult(request)
 	if (!session) {
@@ -37,7 +41,7 @@ export async function requireAuthenticatedPageUser(
 	}
 
 	const user = await readAuthenticatedAppUser(request, env, {
-		prefetchFeatureFlags: true,
+		prefetchFeatureFlags: options.prefetchFeatureFlags !== false,
 		resourceRequest: options.resourceRequest,
 	})
 	if (user) {

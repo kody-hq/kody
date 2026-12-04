@@ -1,4 +1,7 @@
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type {
+	OwnerId,
+	PersonId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { orgUsageCreditsPath, orgUsagePath } from '#universal/org-pages.ts'
 import type { AccountBillingLoaderData } from '#universal/loader-data.ts'
 import { getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
@@ -138,7 +141,7 @@ type PlanState = {
 	referral: {
 		orgId: OwnerId
 		handle: string
-		refereeStableUserId: OwnerId | null
+		refereeStableUserId: string | null
 	} | null
 }
 
@@ -225,6 +228,7 @@ export async function loadAccountBillingData(input: {
 	userId: number
 	org: BillingPageOrg
 	seats: number
+	includeReferrals?: boolean
 	errorCode?: string | null
 	noticeCode?: string | null
 	now?: Date
@@ -289,38 +293,10 @@ export async function loadAccountBillingData(input: {
 	}
 
 	const purchasablePlans = configured ? getPurchasablePlans(input.env) : []
-	const origin = getCanonicalAppBaseUrl({ env: input.env })
-	const referral = state.referral
-	const refereeStableUserId = referral?.refereeStableUserId ?? null
-	const referralProgram = referral
-		? await loadReferralProgramSummary({
-				db: input.env.APP_DB,
-				orgId: referral.orgId,
-				handle: referral.handle,
-				origin,
-				referee: refereeStableUserId
-					? {
-							stableUserId: refereeStableUserId,
-							personHasPaid: () =>
-								personHasPaidKodyInvoice({
-									db: input.env.APP_DB,
-									stableUserId: refereeStableUserId,
-									listPaidInvoices: referralPaidInvoiceLister(input.env),
-								}),
-						}
-					: undefined,
-				now,
-			}).catch((referralError) => {
-				console.error('account_billing_referral_failed', {
-					userId: input.userId,
-					error:
-						referralError instanceof Error
-							? referralError.message
-							: String(referralError),
-				})
-				return null
-			})
-		: null
+	const referralProgram =
+		input.includeReferrals === false
+			? null
+			: await loadBillingReferralSummary(input, state.referral, now)
 
 	return {
 		ok: true,
@@ -352,4 +328,63 @@ export async function loadAccountBillingData(input: {
 		...(error ? { error } : {}),
 		...(notice ? { notice } : {}),
 	}
+}
+
+async function loadBillingReferralSummary(
+	input: { env: Env; userId: number },
+	referral: PlanState['referral'],
+	now: Date,
+) {
+	const origin = getCanonicalAppBaseUrl({ env: input.env })
+	const refereeStableUserId = referral?.refereeStableUserId ?? null
+	return referral
+		? await loadReferralProgramSummary({
+				db: input.env.APP_DB,
+				orgId: referral.orgId,
+				handle: referral.handle,
+				origin,
+				referee: refereeStableUserId
+					? {
+							stableUserId: refereeStableUserId,
+							personHasPaid: () =>
+								personHasPaidKodyInvoice({
+									db: input.env.APP_DB,
+									stableUserId: refereeStableUserId,
+									listPaidInvoices: referralPaidInvoiceLister(input.env),
+								}),
+						}
+					: undefined,
+				now,
+			}).catch((referralError) => {
+				console.error('account_billing_referral_failed', {
+					userId: input.userId,
+					error:
+						referralError instanceof Error
+							? referralError.message
+							: String(referralError),
+				})
+				return null
+			})
+		: null
+}
+
+export async function loadAccountBillingReferrals(input: {
+	env: Env
+	userId: number
+	org: BillingPageOrg
+	username: string
+	stableUserId: PersonId
+}) {
+	const handle = input.org.personal ? input.username : input.org.slug
+	return loadBillingReferralSummary(
+		input,
+		handle
+			? {
+					orgId: input.org.id,
+					handle,
+					refereeStableUserId: input.org.personal ? input.stableUserId : null,
+				}
+			: null,
+		new Date(),
+	)
 }

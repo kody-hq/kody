@@ -33,8 +33,6 @@ const data: PackageMergeRequestDetailLoaderData = {
 		canEditDescription: true,
 	},
 	currentBaseCommit: 'base-1',
-	diff: { files: [], omittedCount: 0 },
-	diffAvailable: true,
 	viewerCanPublish: false,
 	viewerCanReject: true,
 }
@@ -47,6 +45,8 @@ async function renderDetail(
 			username: 'owner',
 			kodyId: 'package',
 			data: { ...data, ...overrides },
+			diff: null,
+			onChanged: async () => {},
 		}),
 		'/@owner/package/merge-requests/mr-1',
 	)

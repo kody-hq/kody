@@ -37,6 +37,9 @@ function createWaitingTestDb(input: {
 									normalized.includes('onboarding_checklist_dismissed_at')
 								) {
 									return {
+										first_search_at: '2026-01-02 00:00:00',
+										first_execute_at: '2026-01-02 00:00:00',
+										first_saved_package_at: '2026-01-02 00:00:00',
 										onboarding_checklist_dismissed_at: input.dismissedOnboarding
 											? '2026-01-02 00:00:00'
 											: null,

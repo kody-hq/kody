@@ -1,7 +1,11 @@
 import { expect, test, vi } from 'vitest'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { loadOnboarding } from '#start/server/onboarding'
-import { loadOnboardingRoute, onboardingQuery } from './onboarding-query.ts'
+import {
+	loadOnboardingRoute,
+	onboardingNeedsRefresh,
+	onboardingQuery,
+} from './onboarding-query.ts'
 import { canonicalOnboardingAgentChooser } from '#universal/onboarding-mcp-clients.ts'
 import type { OnboardingPayload } from '#universal/onboarding-types.ts'
 
@@ -36,6 +40,16 @@ test('wizard steps share refreshed progress and isolate it from another actor', 
 		accessWinMemorySubject: null,
 		checklist: null,
 	}
+	const picker = { step: 1, agent: null, valid: true } as const
+	const connect = { ...picker, agent: 'cursor' } as const
+	expect(onboardingNeedsRefresh(payload, picker)).toBe(false)
+	expect(onboardingNeedsRefresh(payload, connect)).toBe(true)
+	expect(
+		onboardingNeedsRefresh({ ...payload, hasMcpClient: true }, connect),
+	).toBe(false)
+	expect(onboardingNeedsRefresh(payload, { ...picker, step: 2 })).toBe(true)
+	expect(onboardingNeedsRefresh(payload, { ...picker, step: 3 })).toBe(false)
+	expect(onboardingNeedsRefresh(payload, { ...connect, step: 3 })).toBe(true)
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	})
@@ -87,15 +101,6 @@ test('wizard steps share refreshed progress and isolate it from another actor', 
 		expect(
 			client.getQueryData(onboardingQuery('bob', undefined).queryKey),
 		).toBeUndefined()
-		await expect(
-			loadOnboardingRoute(
-				client,
-				options,
-				{ pathname: '/onboarding', searchStr: '' },
-				false,
-				'index',
-			),
-		).rejects.toMatchObject({ options: { href: '/onboarding/step-2' } })
 		// Route selection owns redirect intent even if presentation location differs.
 		for (const step of [1, 2, 3] as const) {
 			await expect(
@@ -132,7 +137,7 @@ test('wizard steps share refreshed progress and isolate it from another actor', 
 					options,
 					{ pathname, searchStr: '?redirectTo=%2Faccount' },
 					false,
-					'index',
+					{ step: 1, agent: null, valid: true },
 				),
 			).rejects.toMatchObject({
 				options: { href: '/pending-verification?redirectTo=%2Faccount' },

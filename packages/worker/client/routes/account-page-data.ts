@@ -1,4 +1,3 @@
-import type { OnboardingPayload } from '#universal/onboarding-types.ts'
 import type {
 	AccountConnectionsLoaderData,
 	AccountProfileLoaderData,
@@ -6,6 +5,5 @@ import type {
 
 export type AccountPagePayloads = {
 	accountProfile: AccountProfileLoaderData
-	accountConnections: AccountConnectionsLoaderData
-	onboarding: OnboardingPayload | null
+	accountConnections: AccountConnectionsLoaderData | null
 }

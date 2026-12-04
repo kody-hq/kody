@@ -1,7 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { createPageQuery } from './page-query.ts'
-import { loadProfilesPage } from '#start/server/profiles'
+import { loadProfilesPage, loadProfileTokens } from '#start/server/profiles'
+import { useMatchedPageScope } from './use-matched-page-scope.ts'
+import { pageQueryInputOrg } from './page-query-scope.ts'
 
 export function validateProfilesSearch(search: Record<string, unknown>) {
 	return {
@@ -11,9 +13,14 @@ export function validateProfilesSearch(search: Record<string, unknown>) {
 
 // Profiles, statuses and tokens change outside this page (API, MCP, expiry).
 const pageQuery = createPageQuery('loadProfilesPage', loadProfilesPage, {
-	freshAuthorization: true,
 	staleTime: 5_000,
 })
+
+export const profileTokensQuery = createPageQuery(
+	'loadProfileTokens',
+	loadProfileTokens,
+	{ staleTime: 5_000 },
+)
 
 export function profilesPageQuery(
 	actorKey: string | null,
@@ -27,12 +34,22 @@ export function profilesPageQuery(
 export function useRefreshProfilesPage() {
 	const router = useRouter()
 	const queryClient = useQueryClient()
-	return () =>
-		queryClient
+	const { actorKey, orgSlug } = useMatchedPageScope()
+	return () => {
+		if (orgSlug) {
+			void queryClient.invalidateQueries({
+				queryKey: profileTokensQuery(actorKey, { orgSlug }).queryKey,
+				exact: true,
+			})
+		}
+		return queryClient
 			.invalidateQueries({
 				predicate: (query) =>
 					query.queryKey[0] === 'page' &&
-					query.queryKey[2] === 'loadProfilesPage',
+					query.queryKey[1] === actorKey &&
+					query.queryKey[2] === 'loadProfilesPage' &&
+					pageQueryInputOrg(query.queryKey[3]) === orgSlug,
 			})
 			.then(() => router.invalidate())
+	}
 }

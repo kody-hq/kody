@@ -1,4 +1,5 @@
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
@@ -19,6 +20,7 @@ export async function loadPackageMappingScopeForRequest(input: {
 	env: Env
 	baseUrl: string
 	request: RequestContext
+	actorPersonalOrgId?: OwnerId
 	packageIdOrKodyId: string
 }): Promise<PackageMappingScope | null> {
 	const { env, request } = input
@@ -41,6 +43,7 @@ export async function loadPackageMappingScopeForRequest(input: {
 		env,
 		baseUrl: input.baseUrl,
 		request,
+		actorPersonalOrgId: input.actorPersonalOrgId,
 		savedPackage,
 		canManage: checkPermission(access, 'package:write', resource).allowed,
 	})

@@ -4,6 +4,7 @@ export const Route = createFileRoute(
 	'/_app/account_/integrations_/apps/$appSlug',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'workspace', item: 'integrations' },
 	},
 	preload: false,

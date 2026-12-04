@@ -213,7 +213,6 @@ export type ExecutionContextListItem = {
 	isOperator: boolean
 	myPermissions: Array<ExecutionContextPermission>
 	sharing?: ExecutionContextSharing
-	machineAccess?: ExecutionContextMachineAccess
 	registeredBy?: { handle: string }
 	status: ExecutionContextStatus
 	acceptingRuns: boolean
@@ -373,8 +372,6 @@ export type ExecutionContextsPageData =
 			enabled: true
 			orgSlug: string
 			personalOrg: boolean
-			teams: Array<{ slug: string; name: string; orgSlug: string }>
-			attachableOrgs: Array<{ slug: string; name?: string }>
 			contexts: Array<ExecutionContextListItem>
 			/** The page's cursor; null on the first page. */
 			cursor: string | null

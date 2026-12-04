@@ -9,8 +9,9 @@ import {
 	disconnectSecret,
 	saveSecret,
 } from '#start/server/account-mutations'
+import { revealAccountSecret } from '#start/server/account-collections'
 import { fillPlacementViewFromDraft } from '#universal/credential-fill-placement.ts'
-import type { AccountSecretDetail } from '#universal/loader-data.ts'
+import type { AccountSecretListItem } from '#universal/loader-data.ts'
 import type { PageMutationDependencies } from '../page-invalidation-cache.ts'
 import { secretMutationOptions } from '../secret-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -42,7 +43,7 @@ export function useSecretEditor(input: {
 	initialMessage?: string | null
 	/** The current search, for rename recovery after a refused save. */
 	getSearch: () => string
-	onSaved: (secret: AccountSecretDetail | null, wasCreating: boolean) => void
+	onSaved: (secret: AccountSecretListItem | null, wasCreating: boolean) => void
 	onSaveRefused: (href: string) => void
 	onDeleted: () => void
 }) {
@@ -52,6 +53,12 @@ export function useSecretEditor(input: {
 		input.initialMessage ?? null,
 	)
 	const [showSecretValue, setShowSecretValue] = useState(false)
+	const [revealedValue, setRevealedValue] = useState<string | null>(null)
+
+	function hideSecretValue() {
+		setShowSecretValue(false)
+		setRevealedValue(null)
+	}
 	const [deleteArmed, setDeleteArmed] = useState(false)
 	const [disconnectArmed, setDisconnectArmed] = useState(false)
 	const runExclusiveActor = useActorRef(submissionGateState)
@@ -164,7 +171,7 @@ export function useSecretEditor(input: {
 			const savedEditor = createEditorStateFromSecret(payload.selectedSecret)
 			setEditorState(savedEditor)
 			setSavedEditorState(savedEditor)
-			setShowSecretValue(false)
+			hideSecretValue()
 			setDeleteArmed(false)
 			setDisconnectArmed(false)
 			setMessage(warning)
@@ -194,7 +201,28 @@ export function useSecretEditor(input: {
 				'Disconnected. The credential record and placement remain. Save a value to reconnect.',
 			)
 			setEditorState({ ...editorState, value: '' })
-			setShowSecretValue(false)
+			hideSecretValue()
+		})
+	}
+
+	function toggleSecretValue() {
+		if (showSecretValue) {
+			hideSecretValue()
+			return
+		}
+		const { currentId, value } = editorState
+		if (value || !currentId || !orgSlug) {
+			setShowSecretValue(true)
+			return
+		}
+		const isCurrent = capture()
+		void exclusive('Unable to show secret value.', async () => {
+			const revealed = await revealAccountSecret({
+				data: { orgSlug, secretId: currentId },
+			})
+			if (!isCurrent()) return
+			setRevealedValue(revealed)
+			setShowSecretValue(true)
 		})
 	}
 
@@ -206,7 +234,7 @@ export function useSecretEditor(input: {
 		message,
 		setMessage,
 		showSecretValue,
-		setShowSecretValue,
+		hideSecretValue,
 		deleteArmed,
 		setDeleteArmed,
 		disconnectArmed,
@@ -221,7 +249,12 @@ export function useSecretEditor(input: {
 			setEditorState,
 			saveState,
 			showSecretValue,
-			onToggleShowSecretValue: () => setShowSecretValue(!showSecretValue),
+			revealedValue: showSecretValue ? revealedValue : null,
+			onValueChange: (value: string) => {
+				setRevealedValue(null)
+				setEditorState((draft) => ({ ...draft, value }))
+			},
+			onToggleShowSecretValue: toggleSecretValue,
 			deleteArmed,
 			onDeleteArm: () => {
 				setDisconnectArmed(false)

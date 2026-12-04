@@ -2475,7 +2475,7 @@ export async function setSecretsAllowedPackages(input: {
 	updates: Array<{ name: string; allowedPackages: Array<string> }>
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
-}): Promise<Array<SecretMetadata>> {
+}): Promise<Array<ListedSecret>> {
 	if (input.updates.length === 0) return []
 	if (input.scope !== 'user') {
 		if (input.updates.some((update) => update.allowedPackages.length > 0)) {
@@ -2567,8 +2567,9 @@ export async function setSecretsAllowedPackages(input: {
 		await recordCredentialAudit(input.audit, auditChanges)
 	}
 
-	return prepared.map((entry) =>
-		toSecretMetadata({
+	return prepared.map((entry) => ({
+		credentialId: entry.existingEntry.id,
+		...toSecretMetadata({
 			name: entry.name,
 			scope: input.scope,
 			description: entry.existingEntry.description,
@@ -2586,7 +2587,7 @@ export async function setSecretsAllowedPackages(input: {
 			),
 			placementOrigin: entry.existingEntry.placement_origin ?? null,
 		}),
-	)
+	}))
 }
 
 export async function setSecretAllowedPackages(input: {
@@ -2700,14 +2701,16 @@ export async function lockSecretToPackage(input: {
 	if (state.alreadyGranted) {
 		return state.secret
 	}
-	return setSecretAllowedPackages({
-		env: input.env,
-		userId: input.userId,
-		name: input.name,
-		scope: 'user',
-		allowedPackages: [...state.secret.allowedPackages, state.savedPackage.id],
-		audit: input.audit,
-	})
+	const { credentialId: _credentialId, ...secret } =
+		await setSecretAllowedPackages({
+			env: input.env,
+			userId: input.userId,
+			name: input.name,
+			scope: 'user',
+			allowedPackages: [...state.secret.allowedPackages, state.savedPackage.id],
+			audit: input.audit,
+		})
+	return secret
 }
 
 function optInNeedsRow(

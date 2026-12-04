@@ -1,4 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { SelectCombobox } from '../components/select-combobox.tsx'
+import { createPageQuery } from '../page-query.ts'
+import { loadSecretProviderBindingOptions } from '#start/server/account-collections'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import {
@@ -15,7 +18,7 @@ import {
 	pageDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { secretMutationOptions } from '../secret-mutation.ts'
@@ -28,6 +31,52 @@ import {
 	AccountPageHeader,
 } from './account-management-components.tsx'
 import { Input, Select } from '../components/input.tsx'
+
+const bindingOptionsQuery = createPageQuery(
+	'loadSecretProviderBindingOptions',
+	loadSecretProviderBindingOptions,
+)
+
+function ProviderBindingPicker(props: {
+	kind: 'package' | 'door-secret'
+	label: string
+	placeholder: string
+	value: string
+	onChange: (value: string) => void
+	disabled: boolean
+}) {
+	const { actorKey, orgSlug } = useMatchedPageScope()
+	const [open, setOpen] = useState(false)
+	const options = useQuery({
+		...bindingOptionsQuery(actorKey, {
+			orgSlug: orgSlug ?? '',
+			kind: props.kind,
+		}),
+		enabled: open && Boolean(orgSlug),
+	})
+	return (
+		<SelectCombobox
+			id={`provider-bind-${props.kind}`}
+			label={props.label}
+			placeholder={props.placeholder}
+
+			value={props.value}
+			onChange={props.onChange}
+			onOpenChange={setOpen}
+			disabled={props.disabled}
+			options={options.data ?? []}
+			optionsStatus={
+				options.isError
+					? 'Options could not load.'
+					: options.isFetching && !options.data
+						? 'Loading options…'
+						: options.data?.length === 0
+							? 'No options available.'
+							: undefined
+			}
+		/>
+	)
+}
 
 export function AccountSecretProvidersPage({
 	payload,
@@ -420,38 +469,22 @@ export function AccountSecretProvidersPage({
 						disabled={disabled}
 					/>
 				</Field>
-				<Field label="Package">
-					<Select
-						onChange={(event) => {
-							setBindPackageId(event.currentTarget.value)
-						}}
-						value={bindPackageId}
-						disabled={disabled}
-					>
-						<option value="">Select a package</option>
-						{payload.packages.map((savedPackage) => (
-							<option key={savedPackage.id} value={savedPackage.id}>
-								{savedPackage.kodyId}
-							</option>
-						))}
-					</Select>
-				</Field>
-				<Field label="Door-key secret">
-					<Select
-						onChange={(event) => {
-							setBindDoorSecret(event.currentTarget.value)
-						}}
-						value={bindDoorSecret}
-						disabled={disabled}
-					>
-						<option value="">Select a user secret</option>
-						{payload.doorSecrets.map(({ id, name }) => (
-							<option key={id} value={id}>
-								{name}
-							</option>
-						))}
-					</Select>
-				</Field>
+				<ProviderBindingPicker
+					kind="package"
+					label="Package"
+					placeholder="Select a package"
+					value={bindPackageId}
+					onChange={setBindPackageId}
+					disabled={disabled}
+				/>
+				<ProviderBindingPicker
+					kind="door-secret"
+					label="Door-key secret"
+					placeholder="Select a user secret"
+					value={bindDoorSecret}
+					onChange={setBindDoorSecret}
+					disabled={disabled}
+				/>
 				<Field label="Optional config JSON (non-secret, for example a Connect base URL)">
 					<Input
 						onInput={(event) => {

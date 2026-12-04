@@ -42,37 +42,6 @@ vi.mock('#app/account-connections-data.ts', () => ({
 	})),
 }))
 
-vi.mock('#app/onboarding-data.ts', () => ({
-	loadOnboardingData: vi.fn(async () => ({
-		ok: true,
-		loggedIn: true,
-		username: 'account-user',
-		mcpServerUrl: 'https://example.com/mcp',
-		setupPrompt: '',
-		discoveryPrompt: '',
-		persistPrompt: '',
-		hasAccessWin: false,
-		hasSecondMcpClient: false,
-		hasMcpClient: false,
-		connectedAgents: [],
-		secondAgentStandardGift: {
-			received: false,
-			active: false,
-			status: 'none',
-			expiresAt: null,
-			grantedAt: null,
-		},
-		emailVerified: false,
-		needsOnboarding: true,
-		featuredListings: [],
-		featuredMcpServers: [],
-		customMcpServers: [],
-		persistedPackageName: null,
-		accessWinMemorySubject: null,
-		checklist: null,
-	})),
-}))
-
 const native = vi.hoisted(() => ({
 	env: {} as Env,
 	request: new Request('https://example.com/account'),
@@ -275,13 +244,11 @@ test('native account and session reads batch user/role, flag, and organization r
 	expect(Object.keys(response.payloads).sort()).toEqual([
 		'accountConnections',
 		'accountProfile',
-		'onboarding',
 	])
 	// Session batches: users+roles, then flags+overrides+experiments_opt_in
-	// alongside the organization list (memberships+grants). The session shell
-	// alone lists organizations, invites, and pending invite links; inviteCount
-	// derives from the listed invites and links, so there is no COUNT query.
+	// alongside the organization list (memberships+grants). The workspace
+	// switcher reads invites when opened.
 	expect(counts.batchSizes).toEqual([2, 3, 2])
-	expect(counts.prepare).toBe(10)
+	expect(counts.prepare).toBe(8)
 	expect(counts.batch).toBe(3)
 })

@@ -25,6 +25,7 @@ export function integrationMutationOptions(client: QueryClient) {
 		) =>
 			settleConnectionResources(client, actorKey, orgSlug, [
 				'loadIntegrationsPage',
+				'loadIntegrationPlatformCatalog',
 			]),
 	}
 }

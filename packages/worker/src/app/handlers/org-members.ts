@@ -141,25 +141,43 @@ function toInviteLinkView(
 	]
 }
 
+export async function loadOrgPendingMemberInvites(
+	db: D1Database,
+	orgId: string,
+) {
+	return (await listPendingOrgInvites(db, orgId)).map(toInviteView)
+}
+
+export async function loadOrgMemberInviteLinks(db: D1Database, orgId: string) {
+	const links = await listActiveOrgInviteLinks(db, orgId)
+	const teams = await listTeams(db, orgId, [
+		...new Set(links.flatMap((link) => link.teamIds)),
+	])
+	const teamNames = new Map(teams.map((team) => [team.id, team.name]))
+	return links.flatMap((link) => toInviteLinkView(link, teamNames))
+}
+
 export async function loadOrgMembersData(input: {
 	env: Env
 	user: Parameters<typeof orgHasPermission>[1]
 	org: ManagedOrg
+	includeInvites?: boolean
 }): Promise<OrgMembersLoaderData> {
 	// Signup orgs keep membership management off the web — invite flows there
 	// would let a second owner treat the account org like a team org.
 	const canManage =
 		!input.org.personal &&
 		(await orgHasPermission(input.env, input.user, 'member:write'))
+	const includeInvites = canManage && input.includeInvites !== false
 	const [members, invites, inviteLinks, teams] = await Promise.all([
 		listOrgMembers(input.env.APP_DB, input.org.id),
-		canManage
+		includeInvites
 			? listPendingOrgInvites(input.env.APP_DB, input.org.id)
 			: Promise.resolve([]),
-		canManage
+		includeInvites
 			? listActiveOrgInviteLinks(input.env.APP_DB, input.org.id)
 			: Promise.resolve([]),
-		canManage ? listTeams(input.env.APP_DB, input.org.id) : Promise.resolve([]),
+		includeInvites ? listTeams(input.env.APP_DB, input.org.id) : [],
 	])
 	const teamNamesById = new Map(teams.map((team) => [team.id, team.name]))
 	return {

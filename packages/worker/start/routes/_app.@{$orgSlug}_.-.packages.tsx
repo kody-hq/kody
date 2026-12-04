@@ -2,6 +2,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import { routes } from '#universal/routes.ts'
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/packages')({
 	staticData: {
+		sessionVerification: 'public',
 		navigation: { rail: 'workspace', item: 'packages' },
 		orgScope: {},
 	},

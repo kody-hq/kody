@@ -170,7 +170,6 @@ async function loadUsage(
 		org: {
 			id: stableUserId as never,
 			slug: 'usage-user',
-			displayName: null,
 			personal: true,
 		},
 		now,
@@ -447,7 +446,6 @@ test('team org usage loads plan and wallet by org id, not the viewer person', as
 		org: {
 			id: teamOrgId as never,
 			slug: 'acme',
-			displayName: 'Acme',
 			personal: false,
 		},
 		now,

@@ -23,7 +23,9 @@ export type ListedTeamWithMembers = ListedTeam & {
 export async function listTeams(
 	db: D1Database,
 	orgId: string,
+	ids?: ReadonlyArray<string>,
 ): Promise<Array<ListedTeam>> {
+	if (ids?.length === 0) return []
 	const rows = await db
 		.prepare(
 			`SELECT t.id AS id,
@@ -39,9 +41,10 @@ export async function listTeams(
 			 FROM teams t
 			 WHERE t.org_id = ?
 			   AND t.deleted_at IS NULL
+			   ${ids ? 'AND t.id IN (SELECT value FROM json_each(?))' : ''}
 			 ORDER BY t.slug ASC`,
 		)
-		.bind(orgId)
+		.bind(orgId, ...(ids ? [JSON.stringify(ids)] : []))
 		.all<{
 			id: string
 			slug: string

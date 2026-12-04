@@ -69,6 +69,7 @@ test('native trigger actions reach the same scoped business operation without ac
 	expect(state.mutate).toHaveBeenCalledWith({
 		scope: { savedPackage: { id: 'original-package' } },
 		body: { changes: undefined, enablements },
+		includePickerChoices: false,
 	})
 })
 

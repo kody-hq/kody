@@ -40,20 +40,12 @@ export async function getJob(input: {
 	userId: OwnerId
 	jobId: string
 }) {
-	const row = await jobsData(input.env).getJobById({
-		userId: input.userId,
-		jobId: input.jobId,
-	})
-	if (!row) {
-		// Caller-supplied job id that does not resolve for this user — keep it
-		// off Sentry via McpCallerError (agent typos / stale ids are routine).
+	const job = await findJob(input)
+	if (!job) {
+		// Caller-supplied ids can be stale or belong to a different organization.
 		throw new McpCallerError(`Job "${input.jobId}" was not found.`)
 	}
-	return hydrateJobViewFromRunLog({
-		env: input.env,
-		userId: input.userId,
-		job: toJobView(row.record),
-	})
+	return job
 }
 
 export async function inspectJobsForUser(
@@ -84,7 +76,11 @@ export async function inspectJobsForUser(
 	}
 }
 
-async function findJob(input: { env: Env; userId: OwnerId; jobId: string }) {
+export async function findJob(input: {
+	env: Env
+	userId: OwnerId
+	jobId: string
+}) {
 	const row = await jobsData(input.env).getJobById({
 		userId: input.userId,
 		jobId: input.jobId,

@@ -7,7 +7,8 @@ import {
 	buildJobInspectionOutput,
 	buildJobManagerDebugOutput,
 } from '#mcp/capabilities/jobs/shared.ts'
-import { inspectJobsForUser } from '#worker/jobs/inspect.ts'
+import { jobsData } from '#worker/jobs/jobs-data.ts'
+import { findJob, inspectJobsForUser, listJobs } from '#worker/jobs/inspect.ts'
 import type { JobManagerDebugState } from '#worker/jobs/manager-client.ts'
 import {
 	packageIdFromJobId,
@@ -184,23 +185,32 @@ async function toDetail(input: {
 	env: Env
 	userId: OwnerId
 	job: JobView
-	packagesById: ReadonlyMap<string, { name: string; kodyId: string }>
+	packagesById: Promise<ReadonlyMap<string, { name: string; kodyId: string }>>
+	includeExtras?: boolean
 	serverTiming?: Array<ServerTimingEntry>
 }): Promise<AccountJobDetail> {
 	const inspection = buildJobInspectionOutput(input.job)
-	const recentRuns = await loadRecentRunsForJob({
-		env: input.env,
-		userId: input.userId,
-		jobId: input.job.id,
-	})
+	const params =
+		input.includeExtras === false ? null : (input.job.params ?? null)
+	const [packagesById, recentRuns, paramsHighlighted] = await Promise.all([
+		input.packagesById,
+		input.includeExtras === false
+			? []
+			: loadRecentRunsForJob({
+					env: input.env,
+					userId: input.userId,
+					jobId: input.job.id,
+				}),
+		params
+			? highlightJsonValue(input.env, params, {
+					serverTiming: input.serverTiming,
+				})
+			: undefined,
+	])
 	return {
-		...toListItem(input.job, input.packagesById, inspection),
-		params: input.job.params ?? null,
-		paramsHighlighted: await highlightJsonValue(
-			input.env,
-			input.job.params ?? {},
-			{ serverTiming: input.serverTiming },
-		),
+		...toListItem(input.job, packagesById, inspection),
+		params,
+		paramsHighlighted,
 		schedule: input.job.schedule,
 		lastRunError: input.job.lastRunError ?? null,
 		lastDurationMs: input.job.lastDurationMs ?? null,
@@ -224,6 +234,138 @@ function toAlarm(state: JobManagerDebugState): AccountJobsAlarm {
 		nextRunnableRunAt: debug.next_runnable_run_at,
 		alarmInSync: debug.alarm_in_sync,
 	}
+}
+
+function loadJobPackageLabels(
+	env: Env,
+	userId: OwnerId,
+	jobs: ReadonlyArray<JobView>,
+) {
+	const packageIds = [
+		...new Set(
+			jobs.map((job) => packageIdFromJobId(job.id)).filter((id) => id !== null),
+		),
+	]
+	return listSavedPackagesByIds(env.APP_DB, { userId, packageIds }).then(
+		(packages) =>
+			new Map(
+				packages.map((pkg) => [pkg.id, { name: pkg.name, kodyId: pkg.kodyId }]),
+			),
+	)
+}
+
+export async function loadAccountJobList(input: {
+	env: Env
+	user: AuthenticatedUser
+	page?: number
+	jobId?: string
+}) {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const page = Math.max(1, Math.floor(input.page ?? 1))
+	const records = await listJobs({
+		env: input.env,
+		userId,
+		limit: accountJobsPageSize + 1,
+		offset: (page - 1) * accountJobsPageSize,
+	})
+	const jobs = records.slice(0, accountJobsPageSize)
+	const selected = input.jobId
+		? (records.find((job) => job.id === input.jobId) ??
+			(await findJob({ env: input.env, userId, jobId: input.jobId })))
+		: null
+	const labels = loadJobPackageLabels(
+		input.env,
+		userId,
+		selected ? [...jobs, selected] : jobs,
+	)
+	const [packagesById, detail] = await Promise.all([
+		labels,
+		selected
+			? toJobPageDetail({
+					env: input.env,
+					userId,
+					job: selected,
+					packagesById: labels,
+				})
+			: null,
+	])
+	return {
+		ok: true as const,
+		username: boundOrgSlugForUrls(input.user),
+		teamOrg: userId !== personalOrgIdForPerson(input.user.mcpUser),
+		jobs: jobs.map((job) => toListItem(job, packagesById)),
+		page,
+		pageSize: accountJobsPageSize,
+		hasNextPage: records.length > accountJobsPageSize,
+		...(input.jobId ? { selection: { jobId: input.jobId, detail } } : {}),
+	}
+}
+
+export async function loadAccountJobDetail(input: {
+	env: Env
+	user: AuthenticatedUser
+	jobId: string
+}) {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const job = await findJob({ env: input.env, userId, jobId: input.jobId })
+	if (!job) return null
+	return toJobPageDetail({
+		env: input.env,
+		userId,
+		job,
+		packagesById: loadJobPackageLabels(input.env, userId, [job]),
+	})
+}
+
+async function toJobPageDetail(input: Parameters<typeof toDetail>[0]) {
+	const {
+		params: _params,
+		paramsHighlighted: _highlighted,
+		...detail
+	} = await toDetail({ ...input, includeExtras: false })
+	return { ...detail, hasParams: input.job.params != null }
+}
+
+export async function loadAccountJobParams(input: {
+	env: Env
+	user: AuthenticatedUser
+	jobId: string
+}) {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const job = await jobsData(input.env).getJobById({
+		userId,
+		jobId: input.jobId,
+	})
+	const params = job?.record.params
+	if (!params) return null
+	return { params, highlighted: await highlightJsonValue(input.env, params) }
+}
+
+export async function loadAccountJobRecentRuns(input: {
+	env: Env
+	user: AuthenticatedUser
+	jobId: string
+}) {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const job = await jobsData(input.env).getJobById({
+		userId,
+		jobId: input.jobId,
+	})
+	return job
+		? loadRecentRunsForJob({ env: input.env, userId, jobId: job.record.id })
+		: null
 }
 
 /** Load one page of jobs and the selected job's details, even off-page. */
@@ -256,19 +398,23 @@ export async function loadAccountJobsData(input: {
 			inspection.includedJob ??
 			null)
 		: null
-	const packageIds = [...jobs, ...(selectedRecord ? [selectedRecord] : [])]
-		.map((job) => packageIdFromJobId(job.id))
-		.filter((id) => id !== null)
-	const savedPackages = await listSavedPackagesByIds(input.env.APP_DB, {
+	const packagesRead = loadJobPackageLabels(
+		input.env,
 		userId,
-		packageIds,
-	})
-	const packagesById = new Map(
-		savedPackages.map((savedPackage) => [
-			savedPackage.id,
-			{ name: savedPackage.name, kodyId: savedPackage.kodyId },
-		]),
+		selectedRecord ? [...jobs, selectedRecord] : jobs,
 	)
+	const [packagesById, selectedJob] = await Promise.all([
+		packagesRead,
+		selectedRecord
+			? toDetail({
+					env: input.env,
+					userId,
+					job: selectedRecord,
+					packagesById: packagesRead,
+					serverTiming: input.serverTiming,
+				})
+			: null,
+	])
 	return {
 		ok: true,
 		username: boundOrgSlugForUrls(input.user),
@@ -277,15 +423,7 @@ export async function loadAccountJobsData(input: {
 		page,
 		pageSize: accountJobsPageSize,
 		hasNextPage: inspection.jobs.length > accountJobsPageSize,
-		selectedJob: selectedRecord
-			? await toDetail({
-					env: input.env,
-					userId,
-					job: selectedRecord,
-					packagesById,
-					serverTiming: input.serverTiming,
-				})
-			: null,
+		selectedJob,
 		selectedJobId,
 		alarm: toAlarm(inspection.alarm),
 	}

@@ -13,6 +13,7 @@ const pageQuery = createPageQuery(
 
 export const Route = createFileRoute('/_app/account_/notifications')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'account', item: 'notifications' },
 	},
 	context: () => ({ pageQueryInput: {} }),

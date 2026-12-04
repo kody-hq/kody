@@ -19,7 +19,8 @@ import {
 } from '#universal/walkthrough-hosts.ts'
 import type { TranscriptLine } from '#client/routes/interactive-guide-transcript.ts'
 import { renderIcon } from './icon.tsx'
-import type { LandingLoopHighlights } from '../landing-loop-highlights.ts'
+import { useQueryClient } from '@tanstack/react-query'
+import { landingLoopHighlightsQuery } from '../landing-loop-highlights.ts'
 import {
 	createLandingLoopPlayer,
 	flattenTranscriptActs,
@@ -38,13 +39,8 @@ import { SiteLink } from './site-link.tsx'
 
 type LoopLineRenderer = (line: TranscriptLine, actId: string) => ReactNode
 
-export function LandingLoopPlayer({
-	hosts,
-	highlights,
-}: {
-	hosts?: WalkthroughHostPick
-	highlights: LandingLoopHighlights
-}) {
+export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
+	const queryClient = useQueryClient()
 	const [content, setContent] = useState<{
 		beats: LandingLoopBeat[]
 		renderLine: LoopLineRenderer
@@ -91,8 +87,14 @@ export function LandingLoopPlayer({
 		void Promise.all([
 			import('#client/routes/how-kody-works-transcript.ts'),
 			import('../pages/interactive-guide-walkthrough.tsx'),
+			queryClient
+				.ensureQueryData({
+					...landingLoopHighlightsQuery(),
+					revalidateIfStale: true,
+				})
+				.catch(() => ({})),
 		])
-			.then(([transcript, walkthrough]) => {
+			.then(([transcript, walkthrough, highlights]) => {
 				if (controller.signal.aborted) return
 				const beats = flattenTranscriptActs(
 					transcript.howKodyWorksTranscriptActs,
@@ -123,7 +125,7 @@ export function LandingLoopPlayer({
 				if (!controller.signal.aborted) setLoadRequested(false)
 			})
 		return () => controller.abort()
-	}, [loadRequested, hosts, highlights])
+	}, [loadRequested, hosts, queryClient])
 	const loopRef = useCallback(
 		(node: HTMLDivElement | null) => {
 			loop.current = node
@@ -326,19 +328,6 @@ export function LandingLoopPlayer({
 					Read the walkthrough
 				</SiteLink>
 			</p>
-		</div>
-	)
-}
-
-export function LandingLoopPlayerPlaceholder() {
-	return (
-		<div className="landing-loop" aria-hidden="true">
-			<div className="landing-loop-head">
-				<p className="landing-loop-title">Example conversation</p>
-				<span className="landing-loop-toggle-slot" />
-			</div>
-			<div className="landing-loop-chat" />
-			<p className="landing-loop-foot">Read the walkthrough</p>
 		</div>
 	)
 }

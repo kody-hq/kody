@@ -5,10 +5,7 @@ import {
 	QueryClient,
 	QueryObserver,
 } from '@tanstack/react-query'
-import type {
-	AccountEmailLoaderData,
-	AccountEmailMessageDetail,
-} from '#universal/loader-data.ts'
+import type { AccountEmailMessageDetail } from '#universal/loader-data.ts'
 import {
 	emailMutationOptions,
 	optimisticEmail,
@@ -21,6 +18,7 @@ import {
 	emailSearch,
 	emailResourceInput,
 	type EmailListData,
+	type EmailPageData,
 } from './email-resources.ts'
 
 const message: AccountEmailMessageDetail = {
@@ -54,7 +52,6 @@ const message: AccountEmailMessageDetail = {
 	references: [],
 	headers: null,
 	auth_results: null,
-	text_body: 'Hello',
 	html_body: null,
 	raw_size: null,
 	attachments: [],
@@ -62,9 +59,7 @@ const message: AccountEmailMessageDetail = {
 	enable_sender: null,
 	narrow_catch_alls: [],
 }
-const payload = (
-	overrides: Partial<AccountEmailLoaderData> = {},
-): AccountEmailLoaderData => ({
+const payload = (overrides: Partial<EmailPageData> = {}): EmailPageData => ({
 	ok: true,
 	emailVerified: true,
 	email: 'owner@example.com',
@@ -72,10 +67,8 @@ const payload = (
 	inboxAddress: null,
 	verificationMessage: null,
 	outboundDeliveryPausedAt: null,
-	inboxes: [],
 	messages: [message],
 	selectedMessage: message,
-	usage: null,
 	page: 1,
 	pageSize: 25,
 	total: 1,

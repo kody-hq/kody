@@ -90,10 +90,20 @@ function addressedInviteLabel(invite: PendingInviteSummary) {
  * Every invite waiting on this person, newest first within each source:
  * invites addressed to their email or username, then links they opened.
  */
-export async function listPendingInvitesForViewer(
+export function listPendingInvitesForViewer(
 	env: Env,
 	user: PendingInviteViewer,
 ): Promise<Array<AccountPendingInvite>> {
+	return memoizeReadPerRequest({
+		key: `account-invites:${user.mcpUser.userId}`,
+		load: () => readPendingInvitesForViewer(env, user),
+	})
+}
+
+async function readPendingInvitesForViewer(
+	env: Env,
+	user: PendingInviteViewer,
+) {
 	const now = new Date().toISOString()
 	const [invites, inviteLinks] = await Promise.all([
 		listPendingInvitesForPerson(env.APP_DB, {
@@ -129,24 +139,39 @@ export async function listPendingInvitesForViewer(
 	]
 }
 
+export async function listAccountOrganizationsForViewer(
+	env: Env,
+	userId: string,
+): Promise<Array<AccountOrganizationSummary>> {
+	const organizations = await memoizeReadPerRequest({
+		key: `account-organizations:${userId}`,
+		load: () => listOrganizationsForPerson(env.APP_DB, userId),
+	})
+	return organizations.map((org) => ({
+		slug: org.slug,
+		displayName: org.displayName,
+		role: org.role,
+		personal: org.personal,
+		avatarUrl: org.personal
+			? null
+			: buildOrgAvatarUrl({ slug: org.slug, avatarKey: org.avatarKey }),
+	}))
+}
+
 export async function loadAccountOrganizationSnapshot(
 	env: Env,
 	user: PendingInviteViewer,
-	options?: { includeRestorable?: boolean },
+	options?: { includeRestorable?: boolean; includeInvites?: boolean },
 ): Promise<AccountOrganizationSnapshot> {
 	const userId = user.mcpUser.userId
 	// The shell and a page's own session read both ask within one request;
 	// only the Organizations page adds the restorable list.
-	const [[organizations, pendingInvites], restorableOrganizations] =
+	const [organizations, pendingInvites, restorableOrganizations] =
 		await Promise.all([
-			memoizeReadPerRequest({
-				key: `account-organizations:${userId}`,
-				load: () =>
-					Promise.all([
-						listOrganizationsForPerson(env.APP_DB, userId),
-						listPendingInvitesForViewer(env, user),
-					]),
-			}),
+			listAccountOrganizationsForViewer(env, userId),
+			options?.includeInvites === false
+				? []
+				: listPendingInvitesForViewer(env, user),
 			options?.includeRestorable === true
 				? listRestorableOrganizationsForPerson({
 						db: env.APP_DB,
@@ -155,15 +180,7 @@ export async function loadAccountOrganizationSnapshot(
 				: Promise.resolve([]),
 		])
 	return {
-		organizations: organizations.map((org) => ({
-			slug: org.slug,
-			displayName: org.displayName,
-			role: org.role,
-			personal: org.personal,
-			avatarUrl: org.personal
-				? null
-				: buildOrgAvatarUrl({ slug: org.slug, avatarKey: org.avatarKey }),
-		})),
+		organizations,
 		restorableOrganizations: restorableOrganizations.map((org) => ({
 			slug: org.slug,
 			displayName: org.displayName,

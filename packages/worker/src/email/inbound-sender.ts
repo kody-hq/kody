@@ -71,6 +71,23 @@ async function loadSenderAccount(db: D1Database, address: string) {
 		.first<SenderAccountRow>()
 }
 
+async function loadSenderMembership(
+	db: D1Database,
+	orgId: string,
+	address: string,
+) {
+	const account = await loadSenderAccount(db, address)
+	const binding = account
+		? await loadOrgBindingForOrg(db, account.stable_user_id, orgId)
+		: null
+	return { account, binding }
+}
+
+export type InboundSenderLookupCache = Map<
+	string,
+	ReturnType<typeof loadSenderMembership>
+>
+
 /**
  * Decide who an inbound email to an org's inbox runs as.
  *
@@ -94,6 +111,8 @@ export async function classifyInboundEmailSender(input: {
 		EmailMessageRecord,
 		'fromAddress' | 'envelopeFrom' | 'authResults'
 	>
+	/** Share account and membership reads within one mailbox page response. */
+	lookupCache?: InboundSenderLookupCache
 }): Promise<InboundEmailSenderClassification> {
 	const verdict = resolveInboundEmailAuthVerdict(input.message.authResults)
 	if (verdict.suspect) {
@@ -108,10 +127,13 @@ export async function classifyInboundEmailSender(input: {
 	if (!fromAddress) {
 		return { kind: 'unverified', reason: 'Message has no From address.' }
 	}
-	const account = await loadSenderAccount(input.db, fromAddress)
-	const binding = account
-		? await loadOrgBindingForOrg(input.db, account.stable_user_id, input.orgId)
-		: null
+	const cacheKey = JSON.stringify([input.orgId, fromAddress])
+	let membership = input.lookupCache?.get(cacheKey)
+	if (!membership) {
+		membership = loadSenderMembership(input.db, input.orgId, fromAddress)
+		input.lookupCache?.set(cacheKey, membership)
+	}
+	const { account, binding } = await membership
 	if (!account || !binding?.role) {
 		if (
 			!authenticatesFromAddress({

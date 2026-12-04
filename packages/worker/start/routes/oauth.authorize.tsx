@@ -22,6 +22,7 @@ export const Route = createFileRoute('/oauth/authorize')({
 		},
 	},
 	staticData: {
+		sessionVerification: 'page-data',
 		documentNavigation: true,
 		shell: { preserveLoginReturn: true },
 	},

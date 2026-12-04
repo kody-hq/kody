@@ -2,9 +2,9 @@
 import { Stack } from '../components/layout.tsx'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
 import { WorkspaceCharts } from './workspace-charts.tsx'
-import { WorkspaceRunLocations } from './workspace-run-locations.tsx'
 import type { CSSObject } from '@emotion/react'
 import type { ReactNode } from 'react'
+import type { AccountActivityRunListItem } from '#app/account-activity-data.ts'
 import type {
 	OverviewRunHistory,
 	OverviewUpcomingJob,
@@ -36,20 +36,26 @@ type OverviewData = {
 	/** Null when the viewer lacks org-wide job:read. */
 	runHistory: OverviewRunHistory | null
 	slug: string
-	repositories: Array<PublicProfilePackageItem>
 	/** Apps the viewer can open, newest `updatedAt` first. */
 	apps: Array<PublicProfilePackageItem & { appHref: string }>
-	upcomingJobs: Array<OverviewUpcomingJob>
 	canReadBilling: boolean
 }
 
 export function WorkspaceOverview({
 	data,
 	billingSection,
+	runLocationsSection,
+	recentActivitySection,
+	repositoriesSection,
+	upcomingJobsSection,
 	skillsSection,
 }: {
 	data: OverviewData
 	billingSection: ReactNode
+	runLocationsSection: ReactNode
+	recentActivitySection: (activity: string) => ReactNode
+	repositoriesSection: (base: string) => ReactNode
+	upcomingJobsSection: (base: string) => ReactNode
 	skillsSection: ReactNode
 }) {
 	const explainer = resolveEntityExplainer('overview')
@@ -194,12 +200,7 @@ export function WorkspaceOverview({
 
 				<WorkspaceCharts charts={runHistory?.charts ?? null} base={base} />
 				{data.canReadBilling ? billingSection : null}
-				{runHistory ? (
-					<WorkspaceRunLocations
-						locations={runHistory.locations}
-						orgSlug={data.slug}
-					/>
-				) : null}
+				{runLocationsSection}
 				<div css={columnsCss}>
 					<div css={stackCss}>
 						<section css={panelCss} aria-labelledby="recent-repositories">
@@ -211,40 +212,7 @@ export function WorkspaceOverview({
 									View all
 								</SiteLink>
 							</div>
-							{data.repositories.length ? (
-								<ul css={listCss}>
-									{data.repositories.map((repo) => (
-										<li key={repo.kodyId}>
-											<SiteLink
-												href={`/@${encodeURIComponent(data.slug)}/${encodeURIComponent(repo.kodyId)}`}
-												css={rowCss}
-											>
-												<span aria-hidden="true" css={iconCss}>
-													{renderIcon('box', { size: '1.2rem' })}
-												</span>
-												<span css={copyCss}>
-													<strong css={nameCss} title={repo.name}>
-														{repo.name}
-													</strong>
-													<span css={mutedCss}>
-														Updated {formatTimestamp(repo.updatedAt)}
-													</span>
-												</span>
-												<span css={mutedCss}>
-													{repo.isPrivate ? 'Private' : 'Public'}
-												</span>
-											</SiteLink>
-										</li>
-									))}
-								</ul>
-							) : (
-								<div css={emptyCss}>
-									<p>No repositories yet.</p>
-									<SiteLink href={`${base}/agents`}>
-										Connect an agent to start building
-									</SiteLink>
-								</div>
-							)}
+							{repositoriesSection(base)}
 						</section>
 						<section css={panelCss} aria-labelledby="recent-activity">
 							<div css={panelHeaderCss}>
@@ -259,37 +227,8 @@ export function WorkspaceOverview({
 								<p css={emptyCss}>
 									Recent runs need read access to jobs across this organization.
 								</p>
-							) : runHistory.runs.length ? (
-								<ul css={listCss}>
-									{runHistory.runs.map((run) => (
-										<li key={run.id}>
-											<SiteLink
-												href={`${activity}&selected=${encodeURIComponent(run.id)}`}
-												css={rowCss}
-											>
-												<span css={copyCss}>
-													<strong css={nameCss} title={runDisplayName(run)}>
-														{runDisplayName(run)}
-													</strong>
-													<span css={mutedCss}>
-														{formatTimestamp(run.startedAt)}
-													</span>
-												</span>
-												<span
-													css={{
-														...statusCss,
-														color: statusColor(run.status),
-														background: `color-mix(in srgb, ${statusColor(run.status)} 8%, transparent)`,
-													}}
-												>
-													{statusLabel(run.status)}
-												</span>
-											</SiteLink>
-										</li>
-									))}
-								</ul>
 							) : (
-								<p css={emptyCss}>No executions in the last 7 days.</p>
+								recentActivitySection(activity)
 							)}
 						</section>
 					</div>
@@ -312,32 +251,7 @@ export function WorkspaceOverview({
 									View all
 								</SiteLink>
 							</div>
-							{data.upcomingJobs.length ? (
-								<ul css={listCss}>
-									{data.upcomingJobs.map((job) => (
-										<li key={job.id}>
-											<SiteLink
-												href={`${base}/jobs?selected=${encodeURIComponent(job.id)}`}
-												css={rowCss}
-											>
-												<span css={copyCss}>
-													<strong css={nameCss} title={job.name}>
-														{job.name}
-													</strong>
-													<span css={mutedCss}>
-														{job.dueNow
-															? 'Due now'
-															: formatTimestamp(job.nextRunAt)}
-													</span>
-													<span css={mutedCss}>{job.scheduleSummary}</span>
-												</span>
-											</SiteLink>
-										</li>
-									))}
-								</ul>
-							) : (
-								<p css={emptyCss}>No jobs scheduled.</p>
-							)}
+							{upcomingJobsSection(base)}
 						</section>
 					</div>
 				</div>
@@ -503,6 +417,122 @@ const emptyCss: CSSObject = {
 	color: colors.textMuted,
 	'& p': { margin: `0 0 ${spacing.sm}` },
 }
+
+export function WorkspaceRecentRuns({
+	runs,
+	activity,
+}: {
+	runs: Array<AccountActivityRunListItem>
+	activity: string
+}) {
+	return runs.length ? (
+		<ul css={listCss}>
+			{runs.map((run) => (
+				<li key={run.id}>
+					<SiteLink
+						href={`${activity}&selected=${encodeURIComponent(run.id)}`}
+						css={rowCss}
+					>
+						<span css={copyCss}>
+							<strong css={nameCss} title={runDisplayName(run)}>
+								{runDisplayName(run)}
+							</strong>
+							<span css={mutedCss}>{formatTimestamp(run.startedAt)}</span>
+						</span>
+						<span
+							css={{
+								...statusCss,
+								color: statusColor(run.status),
+								background: `color-mix(in srgb, ${statusColor(run.status)} 8%, transparent)`,
+							}}
+						>
+							{statusLabel(run.status)}
+						</span>
+					</SiteLink>
+				</li>
+			))}
+		</ul>
+	) : (
+		<p css={emptyCss}>No executions in the last 7 days.</p>
+	)
+}
+
+export function WorkspaceRecentRepositories({
+	repositories,
+	base,
+	slug,
+}: {
+	repositories: Array<PublicProfilePackageItem>
+	base: string
+	slug: string
+}) {
+	return repositories.length ? (
+		<ul css={listCss}>
+			{repositories.map((repo) => (
+				<li key={repo.kodyId}>
+					<SiteLink
+						href={`/@${encodeURIComponent(slug)}/${encodeURIComponent(repo.kodyId)}`}
+						css={rowCss}
+					>
+						<span aria-hidden="true" css={iconCss}>
+							{renderIcon('box', { size: '1.2rem' })}
+						</span>
+						<span css={copyCss}>
+							<strong css={nameCss} title={repo.name}>
+								{repo.name}
+							</strong>
+							<span css={mutedCss}>
+								Updated {formatTimestamp(repo.updatedAt)}
+							</span>
+						</span>
+						<span css={mutedCss}>{repo.isPrivate ? 'Private' : 'Public'}</span>
+					</SiteLink>
+				</li>
+			))}
+		</ul>
+	) : (
+		<div css={emptyCss}>
+			<p>No repositories yet.</p>
+			<SiteLink href={`${base}/agents`}>
+				Connect an agent to start building
+			</SiteLink>
+		</div>
+	)
+}
+
+export function WorkspaceUpcomingJobs({
+	upcomingJobs,
+	base,
+}: {
+	upcomingJobs: Array<OverviewUpcomingJob>
+	base: string
+}) {
+	return upcomingJobs.length ? (
+		<ul css={listCss}>
+			{upcomingJobs.map((job) => (
+				<li key={job.id}>
+					<SiteLink
+						href={`${base}/jobs?selected=${encodeURIComponent(job.id)}`}
+						css={rowCss}
+					>
+						<span css={copyCss}>
+							<strong css={nameCss} title={job.name}>
+								{job.name}
+							</strong>
+							<span css={mutedCss}>
+								{job.dueNow ? 'Due now' : formatTimestamp(job.nextRunAt)}
+							</span>
+							<span css={mutedCss}>{job.scheduleSummary}</span>
+						</span>
+					</SiteLink>
+				</li>
+			))}
+		</ul>
+	) : (
+		<p css={emptyCss}>No jobs scheduled.</p>
+	)
+}
+
 const appsEmptyCss: CSSObject = {
 	...emptyCss,
 	padding: `${spacing.sm} 0`,

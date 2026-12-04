@@ -20,9 +20,10 @@ import {
 } from '#start/server/account-mutations'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { cardTitleCss } from '#universal/styles/style-primitives.ts'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import { mcpServersStatusQuery } from '../mcp-servers-query.ts'
 import { mcpServerMutationOptions } from './account-mcp-server-mutation.ts'
 import { searchText, textSearch } from '../filter-search.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
@@ -82,7 +83,7 @@ export function AccountMcpServersPage({
 	currentHref: string
 	selection: { selectedId: string | null; isCreating: boolean }
 }) {
-	const { orgSlug, pageLocation } = useMatchedPageScope()
+	const { actorKey, orgSlug, pageLocation } = useMatchedPageScope()
 	const captureSubmitter = useSubmitterScope()
 	const addMutation = useMcpWrite(addMcpServer)
 	const reconnectMutation = useMcpWrite(reconnectMcpServer)
@@ -104,7 +105,46 @@ export function AccountMcpServersPage({
 	].some((mutation) => mutation.isPending)
 		? 'busy'
 		: 'idle'
-	const servers = payload.servers
+	const statusQuery = useQuery({
+		...mcpServersStatusQuery(actorKey, {
+			orgSlug: orgSlug ?? '',
+			includeStatus: true,
+		}),
+		enabled: Boolean(orgSlug) && payload.servers.length > 0,
+	})
+	const statusPending = statusQuery.isPending && Boolean(orgSlug)
+	const servers = useMemo(() => {
+		const details = statusQuery.data?.payload.servers
+		if (!details) return payload.servers
+		const byId = new Map(details.map((server) => [server.id, server]))
+		return payload.servers.map((server) => {
+			const detail = byId.get(server.id)
+			if (!detail || detail.updatedAt !== server.updatedAt) return server
+			const {
+				state,
+				connected,
+				toolCount,
+				authUrl,
+				error,
+				hasRefreshToken,
+				tools,
+				catalogLogoPath,
+				oauthClientId,
+			} = detail
+			return {
+				...server,
+				state,
+				connected,
+				toolCount,
+				authUrl,
+				error,
+				hasRefreshToken,
+				tools,
+				catalogLogoPath,
+				oauthClientId,
+			}
+		})
+	}, [payload.servers, statusQuery.data])
 	usePageCommands(
 		actionState === 'busy'
 			? []
@@ -438,7 +478,9 @@ export function AccountMcpServersPage({
 							name: renderNamedServer(item),
 							state: (
 								<span css={{ color: stateColor(item) }}>
-									{stateLabel(item)}
+									{statusPending && item.enabled
+										? 'Checking…'
+										: stateLabel(item)}
 								</span>
 							),
 							enabled: (
@@ -475,6 +517,7 @@ export function AccountMcpServersPage({
 						) : server ? (
 							renderMcpServerDetail({
 								server,
+								statusPending,
 								packageApproval: approvalPackageId
 									? {
 											packageId: approvalPackageId,
@@ -508,7 +551,6 @@ export function AccountMcpServersPage({
 										failureMessage: 'Unable to approve this package.',
 									})
 								},
-								savedPackages,
 								usageDraft: getUsageDraft(server),
 								usageSaving:
 									usageMutation.isPending &&

@@ -37,24 +37,35 @@ export function SiteLink({
 	reloadDocument?: boolean
 }) {
 	const router = useRouter()
-	const location = useRouterState({
-		select: (state) => state.resolvedLocation ?? state.location,
+	const destination =
+		!reloadDocument &&
+		href?.startsWith('/') &&
+		!href.startsWith('//') &&
+		(props.download === undefined || props.download === false)
+			? new URL(href, 'https://kody.local')
+			: null
+	const navigation = destination
+		? linkNavigation(router, destination.pathname)
+		: null
+	const destinationHash = destination?.hash.slice(1)
+	const scroll = useRouterState({
+		structuralSharing: true,
+		select: (state) => {
+			if (!destination || navigation?.reloadDocument) return null
+			const location = state.resolvedLocation ?? state.location
+			const samePath = location.pathname === destination.pathname
+			return {
+				viewTransition: samePath && location.pathname.endsWith('/-/files'),
+				// Filters, sorting and pagination keep the reader at the current control.
+				resetScroll:
+					resetScroll ??
+					(!samePath ||
+						location.hash !== destinationHash ||
+						location.searchStr === destination.search),
+			}
+		},
 	})
-	if (
-		reloadDocument ||
-		!href?.startsWith('/') ||
-		href.startsWith('//') ||
-		(props.download !== undefined && props.download !== false)
-	) {
-		return (
-			<a href={href} {...props}>
-				{children}
-			</a>
-		)
-	}
-	const destination = new URL(href, 'https://kody.local')
-	const navigation = linkNavigation(router, destination.pathname)
-	if (navigation.reloadDocument) {
+	if (!destination || !scroll) {
 		return (
 			<a href={href} {...props}>
 				{children}
@@ -63,25 +74,16 @@ export function SiteLink({
 	}
 	return (
 		<RouterAnchor
-			viewTransition={
-				location.pathname.endsWith('/-/files') &&
-				destination.pathname === location.pathname
-			}
+			viewTransition={scroll.viewTransition}
 			to={destination.pathname}
 			search={router.options.parseSearch!(destination.search)}
-			hash={destination.hash.slice(1)}
-			// Filters, sorting and pagination keep the reader at the current control.
-			resetScroll={
-				resetScroll ??
-				(location.pathname !== destination.pathname ||
-					location.hash !== destination.hash.slice(1) ||
-					location.searchStr === destination.search)
-			}
+			hash={destinationHash}
+			resetScroll={scroll.resetScroll}
 			current={props['aria-current']}
 			// Section navigation supplies its own current state for descendants.
 			// Ordinary links should not mark their parent URL as the current page.
 			activeOptions={{ exact: true }}
-			preload={navigation.preload === false ? false : preload}
+			preload={navigation?.preload === false ? false : preload}
 			{...props}
 		>
 			{children}

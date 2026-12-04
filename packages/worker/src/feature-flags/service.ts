@@ -290,15 +290,20 @@ export type FeatureFlagOrgContext = { orgId: string } | null
 
 function orgOverrideStatement(
 	db: D1Database,
-	input: { userId: number; orgId: string; key?: FeatureFlagKey },
+	input: { userId: number; key?: FeatureFlagKey } & (
+		| { orgId: string }
+		| { orgSlug: string }
+	),
 ) {
+	const bySlug = 'orgSlug' in input
+	const org = bySlug ? input.orgSlug : input.orgId
 	return db
 		.prepare(
 			`SELECT f.flag_key, f.enabled
 			 FROM feature_flag_org_overrides f
 			 JOIN users u ON u.id = ?${andLiveDeletedAtSql('u')}
 			 JOIN orgs o ON o.id = f.org_id${andActiveOrgSql('o')}
-			 WHERE f.org_id = ?${input.key ? ' AND f.flag_key = ?' : ''}
+			 WHERE ${bySlug ? 'o.slug' : 'f.org_id'} = ?${input.key ? ' AND f.flag_key = ?' : ''}
 			 AND (
 				u.personal_org_id = f.org_id
 				OR EXISTS (
@@ -308,11 +313,7 @@ function orgOverrideStatement(
 				)
 			 )`,
 		)
-		.bind(
-			...(input.key
-				? [input.userId, input.orgId, input.key]
-				: [input.userId, input.orgId]),
-		)
+		.bind(...(input.key ? [input.userId, org, input.key] : [input.userId, org]))
 }
 
 /**
@@ -454,7 +455,7 @@ function d1ResultRows<T>(result: D1Result<T> | undefined): Array<T> {
 export async function getFeatureFlagEvaluationsForUser(
 	db: D1Database,
 	userId: number | null,
-	orgContext: FeatureFlagOrgContext = null,
+	orgContext: FeatureFlagOrgContext | { orgSlug: string } = null,
 ): Promise<Record<FeatureFlagKey, FeatureFlagEvaluation>> {
 	const globalStatement = db.prepare(
 		`SELECT key, enabled, rollout_percent, audience
@@ -484,7 +485,7 @@ export async function getFeatureFlagEvaluationsForUser(
 					)
 					.bind(userId),
 				...(orgContext
-					? [orgOverrideStatement(db, { userId, orgId: orgContext.orgId })]
+					? [orgOverrideStatement(db, { userId, ...orgContext })]
 					: []),
 			])
 		orgRows = d1ResultRows<OverrideEnabledRow>(

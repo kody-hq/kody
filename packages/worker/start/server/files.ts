@@ -79,7 +79,13 @@ export const readFilePreview = createServerFn({ method: 'GET' })
 		)
 	})
 export const loadFilesPage = createServerFn({ method: 'GET' })
-	.validator(z.object({ orgSlug, fileId: fileIdSchema.optional() }))
+	.validator(
+		z.object({
+			orgSlug,
+			fileId: fileIdSchema.optional(),
+			includeTrash: z.literal(true).optional(),
+		}),
+	)
 	.handler(async ({ data }) => {
 		const [{ loadScopedCollection }, { loadDocumentHead }] = await Promise.all([
 			import('./collection-context.ts'),
@@ -93,14 +99,20 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 		} = await loadScopedCollection({
 			orgSlug: data.orgSlug,
 			section: 'files',
-			returnTo: path + (data.fileId ? `?file=${data.fileId}` : ''),
+			returnTo:
+				path +
+				(data.fileId
+					? `?file=${data.fileId}`
+					: data.includeTrash
+						? '?trash=1'
+						: ''),
 		})
 		const { fileCollaborationEnabled } =
 			await import('../../src/files/feature.ts')
 		if (!(await fileCollaborationEnabled(env, user.request))) throw notFound()
 		const input = { env, request, user }
 		const [files, selected] = await Promise.all([
-			call(input, 'fileList', { include_trash: true }),
+			call(input, 'fileList', { include_trash: data.includeTrash }),
 			data.fileId ? previewFile(input, data.fileId) : null,
 		])
 		const list = listSchema.parse(files)

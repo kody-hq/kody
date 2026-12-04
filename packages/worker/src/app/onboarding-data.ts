@@ -141,6 +141,24 @@ export function loadHomePageOnboardingData(input: {
 	}
 }
 
+/** The agent state does not depend on the featured chooser cards. */
+export function loadOnboardingAgentState(
+	env: OnboardingEnv,
+	personId: OwnerId,
+) {
+	return Promise.all([
+		loadInboundMcpConnectionState(env.OAUTH_PROVIDER, personId),
+		typeof env.APP_DB?.prepare === 'function'
+			? loadSecondAgentStandardGift(env.APP_DB, personId).catch(
+					(error: unknown) => {
+						console.warn('second-agent-standard-gift-read-failed', error)
+						return describeSecondAgentStandardGift({})
+					},
+				)
+			: describeSecondAgentStandardGift({}),
+	] as const)
+}
+
 export async function loadOnboardingData(input: {
 	env: OnboardingEnv
 	requestUrl: string | URL
@@ -171,22 +189,12 @@ export async function loadOnboardingData(input: {
 	checklist?: OnboardingChecklistLoaderData | null
 	/** First search, memory, execute, or saved package — a Step 2 win. */
 	hasAccessWin?: boolean
+	agentState?: Awaited<ReturnType<typeof loadOnboardingAgentState>>
 }): Promise<OnboardingLoaderData> {
-	const inbound = await loadInboundMcpConnectionState(
-		input.env.OAUTH_PROVIDER,
-		input.personId,
-	)
+	const [inbound, secondAgentStandardGift] =
+		input.agentState ??
+		(await loadOnboardingAgentState(input.env, input.personId))
 	const connectedAgents = toOnboardingConnectedAgents(inbound.agents)
-	const secondAgentStandardGift =
-		typeof input.env.APP_DB?.prepare === 'function'
-			? await loadSecondAgentStandardGift(
-					input.env.APP_DB,
-					input.personId,
-				).catch((error: unknown) => {
-					console.warn('second-agent-standard-gift-read-failed', error)
-					return describeSecondAgentStandardGift({})
-				})
-			: describeSecondAgentStandardGift({})
 	const hasMcpClient = inbound.uniqueClientCount > 0
 	// Known ecosystems, not raw grant count and not clientId count. Two
 	// Cursor auth contexts are one ecosystem.

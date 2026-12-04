@@ -73,7 +73,7 @@ declare module '@tanstack/router-core' {
 	interface StaticDataRouteOption {
 		navigation?: RouteNavigation
 		workspaceSwitch?: WorkspaceSwitchTarget & {
-			suffix?: readonly (string | { param: string })[]
+			suffix?: readonly (string | { param: string; optional?: true })[]
 		}
 	}
 }
@@ -82,7 +82,7 @@ export function pageNavigationForMatches(
 		staticData: {
 			navigation?: RouteNavigation
 			workspaceSwitch?: WorkspaceSwitchTarget & {
-				suffix?: readonly (string | { param: string })[]
+				suffix?: readonly (string | { param: string; optional?: true })[]
 			}
 		}
 		params: unknown
@@ -103,19 +103,24 @@ export function pageNavigationForMatches(
 		const target = match.staticData.workspaceSwitch
 		const values = (match.params ?? {}) as Record<string, unknown>
 		const rest = target?.suffix
-			?.map((segment) => {
-				if (typeof segment === 'string') return segment
+			?.flatMap((segment) => {
+				if (typeof segment === 'string') return [segment]
 				const value = values[segment.param]
-				if (typeof value !== 'string')
-					throw new Error(
-						`Missing workspace switch parameter: ${segment.param}`,
-					)
-				return encodeURIComponent(value)
+				if (typeof value === 'string') return [encodeURIComponent(value)]
+				if (segment.optional && value === undefined) return []
+				throw new Error(`Missing workspace switch parameter: ${segment.param}`)
 			})
 			.join('/')
 		return {
 			...navigation,
-			...(target ? { workspaceSwitch: { section: target.section, rest } } : {}),
+			...(target
+				? {
+						workspaceSwitch: {
+							section: target.section,
+							rest: rest || undefined,
+						},
+					}
+				: {}),
 			orgSlug: typeof params.orgSlug === 'string' ? params.orgSlug : null,
 			...(typeof params.username === 'string'
 				? { profileSlug: params.username }

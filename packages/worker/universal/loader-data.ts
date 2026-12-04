@@ -89,10 +89,7 @@ import type {
 	CreditsAlarm,
 	IncludedComputeMeter,
 } from '#universal/usage-presentation.ts'
-import type {
-	CreditAttributionBreakdown,
-	CreditAttributionRow,
-} from '#universal/credit-attribution.ts'
+import type { CreditAttributionBreakdown } from '#universal/credit-attribution.ts'
 import type {
 	AccountActivityStatusFilter,
 	AccountActivitySurfaceFilter,
@@ -685,7 +682,6 @@ export type AdminStarterTemplateCandidate = {
 export type AdminStarterTemplatesLoaderData = {
 	ok: true
 	starters: Array<AdminStarterTemplate>
-	candidates: Array<{ packageName: string; kodyId: string }>
 	candidate: AdminStarterTemplateCandidate | null
 	candidateError: string | null
 }
@@ -1258,22 +1254,9 @@ type AdminSystemEmailListItem = {
 }
 
 type AdminSystemEmailDetail = AdminSystemEmailListItem & {
-	cc_addresses: Array<string>
 	reply_to_addresses: Array<string>
-	headers: Record<string, Array<string>>
-	text_body: string | null
 	html_body: string | null
-	raw_mime: string | null
-	attachments: Array<{
-		id: string
-		filename: string | null
-		content_type: string | null
-		content_id: string | null
-		disposition: string | null
-		size: number
-		storage_kind: string
-		created_at: string
-	}>
+	attachment_count: number
 }
 
 export type AdminSystemEmailLoaderData = {
@@ -1449,7 +1432,7 @@ type OrgSettingsCustomHostnameView = {
 	updatedAt: string
 }
 
-type OrgSettingsCustomDomainsView = {
+export type OrgSettingsCustomDomainsView = {
 	/** False on free plans: custom domains need a paid org (ADR 0071). */
 	canAdd: boolean
 	hostnames: Array<OrgSettingsCustomHostnameView>
@@ -1466,7 +1449,6 @@ export type OrgSettingsLoaderData = {
 	/** Who sees `/@slug`; null for personal orgs (they follow the account profile). */
 	profileVisibility: 'public' | 'private' | null
 	/** Null for viewers who cannot manage the org's domains. */
-	customDomains: OrgSettingsCustomDomainsView | null
 	/** What every Member may create without a grant; null for personal orgs. */
 	memberCreation: { packages: boolean; credentials: boolean } | null
 	/** Usage emails and the execute heads-up; personal and team orgs alike. */
@@ -1510,7 +1492,7 @@ export type OrgInviteLinkView = {
 	createdByDisplayName: string | null
 }
 
-export type OrgMembersTeamOption = {
+type OrgMembersTeamOption = {
 	id: string
 	slug: string
 	name: string
@@ -2522,11 +2504,6 @@ export type AccountPackageDetail = AccountPackageListItem & {
 	/** Null for self-authored packages (no `community_forks` row). */
 	communityFork: AccountPackageCommunityFork | null
 	/**
-	 * This UTC month's past-include credits for this package only (owner
-	 * view). Always a row for owners (zero credits when nothing past include).
-	 */
-	creditAttribution?: CreditAttributionRow | null
-	/**
 	 * App-level custom hostnames bound to this package (owner view). Absent
 	 * or empty when the package has none.
 	 */
@@ -2623,12 +2600,6 @@ export type PackageMergeRequestDetailLoaderData = {
 	}
 	request: PackageMergeRequestReviewData
 	currentBaseCommit: string
-	diff: {
-		files: Array<AccountPackagePublishDiffFile>
-		omittedCount: number
-	}
-	diffAvailable: boolean
-	diffUnavailableNote?: string
 	viewerCanPublish: boolean
 	viewerCanReject: boolean
 }
@@ -2908,10 +2879,6 @@ export type AccountSecretListItem = {
 	disconnected: boolean
 }
 
-export type AccountSecretDetail = AccountSecretListItem & {
-	value: string
-}
-
 type AccountSecretProviderBindingItem = {
 	id: string
 	provider: string
@@ -2967,7 +2934,7 @@ export type AccountSecretsLoaderData = {
 		name: string
 	}>
 	secrets: Array<AccountSecretListItem>
-	selectedSecret: AccountSecretDetail | null
+	selectedSecret: AccountSecretListItem | null
 	approval: {
 		name: string
 		names: Array<string>
@@ -3394,7 +3361,6 @@ export type AccountEmailMessageDetail = AccountEmailMessageListItem & {
 	references: Array<string>
 	headers: { [key: string]: AccountLoaderJsonValue } | null
 	auth_results: string | null
-	text_body: string | null
 	html_body: string | null
 	raw_size: number | null
 	attachments: Array<AccountEmailAttachment>
@@ -3986,7 +3952,7 @@ export type AccountUsageLoaderData = AccountUsageStoryData & {
 	 * Past-include credits by package (and Ad hoc). Directly under the period
 	 * credit total on `/account/usage`.
 	 */
-	whereItWent: CreditAttributionBreakdown
+	whereItWent?: CreditAttributionBreakdown
 	/** Null for operator plans, which have no credits story. */
 	credits: AccountUsageCredits | null
 	/** Credits outcome (top-up added, settings saved) shown in that section. */
@@ -4019,9 +3985,7 @@ export type AccountConnectedAppView = {
 	allows: Array<{
 		label: string
 		scope: string | null
-		disconnectableCredentials?: Array<{ id: string; name: string }>
 	}>
-	disconnectableCredentials: Array<{ id: string; name: string }>
 	connectedAt: string
 	lastUsedAt: string | null
 }
@@ -4063,6 +4027,6 @@ export type OrgSessionInsightsLoaderData = {
 	org: { slug: string; displayName: string; personal: boolean }
 	state: SessionAnalyticsState
 	mine: SessionInsightsView
-	/** Null unless the viewer can change organization settings. */
-	organization: SessionInsightsView | null
+	/** Whether to offer the organization tab. */
+	canSeeOrg: boolean
 }

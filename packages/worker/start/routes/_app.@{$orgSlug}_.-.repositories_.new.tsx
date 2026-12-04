@@ -7,11 +7,11 @@ import { RepositoryCreatePage } from '../pages/repository-create.tsx'
 const pageQuery = createPageQuery(
 	'loadRepositoryCreatePage',
 	loadRepositoryCreatePage,
-	{ freshAuthorization: true },
 )
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/repositories_/new')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'repositories', suffix: ['new'] },
 		navigation: { rail: 'workspace', item: 'repositories' },
 		orgScope: { section: 'repositories' },
@@ -35,7 +35,7 @@ function Page() {
 	return (
 		<RepositoryCreatePage
 			key={`${actorKey}:${pageQueryInput.orgSlug}`}
-			payload={data.payload}
+			defaultOwner={data.owner}
 			orgSlug={pageQueryInput.orgSlug}
 			currentHref={pageLocation.href}
 		/>

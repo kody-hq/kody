@@ -72,12 +72,12 @@ vi.mock('#worker/orgs/package-collaborators.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof PackageCollaboratorsRepo>()
 	return {
 		...actual,
-		listPackageCollaborators: (
-			...args: Parameters<typeof actual.listPackageCollaborators>
+		listPackageCollaboratorRows: (
+			...args: Parameters<typeof actual.listPackageCollaboratorRows>
 		) => {
 			mocks.listReads++
 			if (mocks.failListReads) throw new Error('Collaborators list unavailable')
-			return actual.listPackageCollaborators(...args)
+			return actual.listPackageCollaboratorRows(...args)
 		},
 		listPendingPackageInvites: (
 			...args: Parameters<typeof actual.listPendingPackageInvites>
@@ -96,6 +96,8 @@ vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 
 const {
 	readPackageCollaborators,
+	readPackageCollaboratorProfiles,
+	readPackageCollaboratorOptions,
 	grantPackageCollaborator,
 	revokePackageCollaborator,
 	createPackageCollaboratorInvite,
@@ -235,14 +237,44 @@ async function auditActions() {
 	return rows.results.map((row) => row.action)
 }
 
+async function readGrantOptions(person: CollaboratorPerson) {
+	const result = await readPackageCollaboratorOptions({
+		user: signIn(person),
+		request: new Request('https://kody.test/_serverFn/options'),
+		env: { APP_DB: seed.db, AUDIT_DB: seed.auditDb } as Env,
+		username: 'zeta-co',
+		kodyId: 'demo-package',
+	})
+	if (!result.data.ok) throw new Error(result.data.error)
+	return result.data.options
+}
+
 test('an owner sees the teams and members they can add', async () => {
 	const loaded = view(await call('ada'))
 	expect(loaded.org).toEqual({ slug: 'zeta-co', personal: false })
 	expect(loaded.collaborators).toEqual([])
-	expect(loaded.options.teams.map((team) => team.slug)).toEqual(['design'])
-	expect(loaded.options.members.map((member) => member.username)).toEqual([
-		'bob',
+	expect(loaded).not.toHaveProperty('options')
+	const options = await readGrantOptions('ada')
+	expect(options.teams.map((team) => team.slug)).toEqual(['design'])
+	expect(options.members.map((member) => member.username)).toEqual(['bob'])
+})
+
+test('an organization-wide grant keeps its member count on the access list', async () => {
+	const { everyone } = await readGrantOptions('ada')
+	expect(everyone?.memberCount).toBeGreaterThan(0)
+	const updated = await changeAndRead('ada', {
+		intent: 'grant',
+		subjectType: 'org',
+		subjectId: everyone!.orgId,
+		preset: 'use',
+	})
+	expect(updated.collaborators).toEqual([
+		expect.objectContaining({
+			kind: 'org',
+			teamMemberCount: everyone!.memberCount,
+		}),
 	])
+	expect((await readGrantOptions('ada')).everyone).toBeNull()
 })
 
 test('adding a team and a member, changing a preset, and removing are audited', async () => {
@@ -259,7 +291,7 @@ test('adding a team and a member, changing a preset, and removing are audited', 
 			preset: 'contribute',
 		}),
 	])
-	expect(teamAdded.options.teams).toEqual([])
+	expect((await readGrantOptions('ada')).teams).toEqual([])
 
 	await changeAndRead('ada', {
 		intent: 'grant',
@@ -863,4 +895,30 @@ test('a package without unmappable credentials shows no notice or warnings', asy
 	expect(granted.warnings ?? []).toEqual([])
 	const read = view(await call('ada'))
 	expect(read.unmappableCredentials ?? null).toBeNull()
+})
+
+test('profile picker checks package access without loading the collaborators list', async () => {
+	insertCollaboratorGrant(seed, {
+		id: 'grant-bob',
+		packageId: 'pkg-1',
+		subjectType: 'user',
+		subjectId: collaboratorPeople.bob.personId,
+		preset: 'contribute',
+	})
+	const readProfiles = (person: CollaboratorPerson) =>
+		readPackageCollaboratorProfiles({
+			user: signIn(person),
+			request: new Request('https://kody.test/_serverFn/profiles'),
+			env: { APP_DB: seed.db, AUDIT_DB: seed.auditDb } as Env,
+			username: 'zeta-co',
+			kodyId: 'demo-package',
+		})
+
+	expect(await readProfiles('ada')).toMatchObject({
+		status: 200,
+		data: { ok: true, profiles: [] },
+	})
+	expect(await readProfiles('bob')).toMatchObject({ status: 403 })
+	expect(await readProfiles('erin')).toMatchObject({ status: 404 })
+	expect(mocks.listReads).toBe(0)
 })

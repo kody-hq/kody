@@ -87,8 +87,8 @@ export const Route = createRootRouteWithContext<{
 	getCommittedPage: () => CommittedPage | null
 }>()({
 	server: { middleware: [routeMethods, documentCache] },
-	// Query owns shell presentation freshness. Private foreground navigation
-	// independently verifies the immutable document actor before committing.
+	// Query owns shell presentation freshness. The destination determines whether
+	// a browser navigation also needs a separate session check.
 	preload: false,
 	shouldReload: true,
 	notFoundComponent: NotFoundPage,
@@ -154,9 +154,8 @@ export const Route = createRootRouteWithContext<{
 	loader: {
 		staleReloadMode: 'blocking',
 		handler: async ({ context, location, abortController }) => {
-			// Root and leaf loaders run concurrently. Every leaf RPC authorizes its
-			// own read; this gate additionally protects navigation to cached data.
-			// Router cannot commit the destination until both loaders succeed.
+			// Root and leaf loaders run concurrently. Routes that authorize their
+			// own reads can reuse data cached for this document's actor.
 			const [shell] = await Promise.all([
 				ensureShellQuery(
 					context.queryClient,

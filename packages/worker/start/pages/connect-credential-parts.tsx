@@ -1,4 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useRouteContext } from '@tanstack/react-router'
+import { credentialPackageChoicesQuery } from '../credentials-query.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
 import type { ComboboxOption } from '../components/combobox.tsx'
@@ -181,11 +185,20 @@ export function renderKindChooser(input: {
 export function PackageAccessField(input: {
 	state: KeyFormState
 	packages: AccountCredentialsResponse['packages']
+	orgSlug: string
 	/** Only a Key can belong to one package; other kinds can only be locked. */
 	packageKeys: boolean
 	update: (patch: Partial<KeyFormState>) => void
 }) {
 	const { state, packages, packageKeys, update } = input
+	const { actorKey } = useRouteContext({ from: '__root__' })
+	const [choicesOpened, setChoicesOpened] = useState(false)
+	const choices = useQuery({
+		...credentialPackageChoicesQuery(actorKey, { orgSlug: input.orgSlug }),
+		enabled:
+			choicesOpened ||
+			(state.replaceExisting && state.allowedPackages.length > 0),
+	})
 	if (packageKeys && state.packageScope === 'package') {
 		const owner = packages.find((entry) => entry.id === state.packageId)
 		return (
@@ -204,11 +217,13 @@ export function PackageAccessField(input: {
 			</div>
 		)
 	}
-	const options: Array<ComboboxOption> = packages.map((entry) => ({
-		id: entry.id,
-		label: entry.kodyId,
-		keywords: [entry.id, entry.name],
-	}))
+	const options: Array<ComboboxOption> = (choices.data ?? packages).map(
+		(entry) => ({
+			id: entry.id,
+			label: entry.kodyId,
+			keywords: [entry.id, entry.name],
+		}),
+	)
 	return (
 		<Stack gap="sm" data-testid="connect-credential-package-access">
 			<AllowedPackagesPicker
@@ -220,13 +235,28 @@ export function PackageAccessField(input: {
 				unknownLabel={
 					<>
 						Package{' '}
-						<span css={{ color: colors.textMuted, fontWeight: 'normal' }}>
-							(not found in this org)
-						</span>
+						{!state.replaceExisting || choices.data ? (
+							<span css={{ color: colors.textMuted, fontWeight: 'normal' }}>
+								(not found in this org)
+							</span>
+						) : null}
 					</>
 				}
 				allSelectedText="Every package in this org is selected."
-				noOptionsText="This org has no packages yet."
+				noOptionsText={
+					choices.data ? 'This org has no packages yet.' : undefined
+				}
+				onOpenChoices={() => {
+					setChoicesOpened(true)
+					if (choices.isError) void choices.refetch()
+				}}
+				choicesStatus={
+					choices.data
+						? undefined
+						: choices.isError
+							? 'Couldn’t load packages. Close and reopen to try again.'
+							: 'Loading packages…'
+				}
 				onChange={(allowedPackages) => update({ allowedPackages })}
 			/>
 			<span css={mutedCss}>

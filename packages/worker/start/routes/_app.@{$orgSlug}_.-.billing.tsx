@@ -4,12 +4,11 @@ import { createFileRoute } from '@tanstack/react-router'
 import { AccountBillingPage } from '../pages/account-billing.tsx'
 import { loadBillingPage } from '#start/server/account-collections'
 import { documentHead } from '../components/document-head.ts'
-const pageQuery = createPageQuery('loadBillingPage', loadBillingPage, {
-	freshAuthorization: true,
-})
+const pageQuery = createPageQuery('loadBillingPage', loadBillingPage)
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/billing')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'billing' },
 		navigation: { rail: 'workspace', item: 'billing' },
 		orgScope: {},

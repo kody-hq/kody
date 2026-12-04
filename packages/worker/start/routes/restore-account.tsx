@@ -7,7 +7,7 @@ import { RestoreAccountPage } from '../pages/restore-account.tsx'
 export const Route = createFileRoute('/restore-account')({
 	server: { handlers: { POST: restoreAccountDocumentPost } },
 	// Personalized: the account email and CSRF must not be publicly cached.
-	staticData: { shell: { mode: 'auth' } },
+	staticData: { sessionVerification: 'page-data', shell: { mode: 'auth' } },
 	loader: ({ abortController }) =>
 		loadRestoreAccountPage({ signal: abortController.signal }),
 	head: () => ({ meta: [{ title: 'Restore your account' }] }),

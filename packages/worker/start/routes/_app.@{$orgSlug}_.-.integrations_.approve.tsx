@@ -8,6 +8,7 @@ export const Route = createFileRoute(
 	'/_app/@{$orgSlug}_/-/integrations_/approve',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'integrations', suffix: ['approve'] },
 		navigation: { rail: 'workspace', item: 'integrations' },
 		orgScope: { section: 'integrations' },

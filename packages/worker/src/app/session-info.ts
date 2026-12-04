@@ -44,12 +44,8 @@ export type LoadedSessionResult = {
 	setCookie?: string | undefined
 }
 
-export async function loadSessionInfo(
-	request: Request,
-	env: Env,
-	/** Page path when it differs from `request.url`; supplies flag org context. */
-	pathname?: string,
-): Promise<LoadedSessionResult> {
+/** Resolve website identity without loading workspace presentation data. */
+export async function loadSessionViewer(request: Request, env: Env) {
 	const resolved = await loadResolvedRequestAuth(request, env)
 	// Suspended and deleting accounts are signed out in the SSR shell
 	// (matching readAuthenticatedAppUser). Soft-deleted people never resolve
@@ -61,12 +57,26 @@ export async function loadSessionInfo(
 		resolved.user.accountDeleting
 	) {
 		return {
-			session: null,
+			user: null,
 			setCookie: resolved.user?.accountDeleting
 				? await destroyAuthCookie(isSecureRequest(request))
 				: resolved.setCookie,
 		}
 	}
+
+	return { user: resolved.user, setCookie: resolved.setCookie }
+}
+
+export async function loadSessionInfo(
+	request: Request,
+	env: Env,
+	/** Page path when it differs from `request.url`; supplies flag org context. */
+	pathname?: string,
+	/** The desktop session endpoint includes the invite count in its response. */
+	options?: { includeInvites?: boolean },
+): Promise<LoadedSessionResult> {
+	const resolved = await loadSessionViewer(request, env)
+	if (!resolved.user) return { session: null, setCookie: resolved.setCookie }
 
 	const [featureFlags, organizations, guest] = await Promise.all([
 		loadRequestFeatureFlags(
@@ -78,7 +88,9 @@ export async function loadSessionInfo(
 			},
 			pathname,
 		),
-		loadAccountOrganizationSnapshot(env, resolved.user),
+		loadAccountOrganizationSnapshot(env, resolved.user, {
+			includeInvites: options?.includeInvites === true,
+		}),
 		resolved.user.email.endsWith(`@${guestEmailDomain}`)
 			? loadSessionGuestInfo(env, request, resolved.user.mcpUser.userId)
 			: null,

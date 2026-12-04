@@ -10,6 +10,7 @@ const pageQuery = createPageQuery('loadWebhooksPage', loadWebhooksPage, {
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/webhooks')({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: ['q'],
 		workspaceSwitch: { section: 'webhooks' },
 		navigation: { rail: 'workspace', item: 'webhooks' },

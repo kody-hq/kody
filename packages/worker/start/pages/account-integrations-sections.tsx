@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import type { ReactNode } from 'react'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { relocateAccountHref } from '#universal/org-pages.ts'
@@ -168,25 +169,11 @@ export function renderRecordNotFound(kind: 'connection' | 'integration') {
 
 export function renderIntegrationsSetupSections(
 	setupIntro: string,
-	platformCatalog: ReadonlyArray<PlatformIntegrationCatalogItem>,
+	platformCatalog: ReactNode,
 ) {
 	return (
 		<>
-			{platformCatalog.length > 0 ? (
-				<section css={{ display: 'grid', gap: spacing.lg }}>
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<h2 css={sectionTitleCss}>Connect with Kody</h2>
-						<p css={descriptionCss}>
-							These use Kody's built-in OAuth apps, so there is nothing to set
-							up first.
-						</p>
-					</div>
-					{renderPlatformIntegrationCatalog({
-						items: platformCatalog,
-						testId: 'integrations-platform-catalog',
-					})}
-				</section>
-			) : null}
+			{platformCatalog}
 
 			<details
 				css={advancedDetailsCss}
@@ -276,4 +263,24 @@ export function renderIntegrationsSetupSections(
 			</section>
 		</>
 	)
+}
+
+export function renderIntegrationsPlatformCatalog(
+	platformCatalog: ReadonlyArray<PlatformIntegrationCatalogItem>,
+) {
+	return platformCatalog.length > 0 ? (
+		<section css={{ display: 'grid', gap: spacing.lg }}>
+			<div css={{ display: 'grid', gap: spacing.xs }}>
+				<h2 css={sectionTitleCss}>Connect with Kody</h2>
+				<p css={descriptionCss}>
+					These use Kody's built-in OAuth apps, so there is nothing to set up
+					first.
+				</p>
+			</div>
+			{renderPlatformIntegrationCatalog({
+				items: platformCatalog,
+				testId: 'integrations-platform-catalog',
+			})}
+		</section>
+	) : null
 }

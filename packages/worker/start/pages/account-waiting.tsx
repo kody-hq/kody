@@ -1,4 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { useQuery } from '@tanstack/react-query'
+import { LoadingIndicator } from '../components/loading-indicator.tsx'
+import { createPageQuery } from '../page-query.ts'
+import { loadWaitingStatus } from '#start/server/account-collections'
 import { Button } from '../components/button.tsx'
 import {
 	usePendingInviteActions,
@@ -14,7 +18,7 @@ import type { AccountWaitingLoaderData } from '#universal/loader-data.ts'
 import { relocateAccountHref } from '#universal/org-pages.ts'
 import { getAccentCalloutCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
-import type { WaitingSeverity } from '#universal/waiting.ts'
+import { sortWaitingItems, type WaitingSeverity } from '#universal/waiting.ts'
 import {
 	AccountManagementPanel,
 	AccountManagementMessage,
@@ -29,6 +33,14 @@ const severityAccent: Record<WaitingSeverity, string> = {
 	setup: colors.border,
 }
 
+const waitingStatusQuery = createPageQuery(
+	'loadWaitingStatus',
+	loadWaitingStatus,
+	{
+		staleTime: 10_000,
+	},
+)
+
 export function AccountWaitingPage({
 	payload: initialPayload,
 	currentHref,
@@ -37,8 +49,19 @@ export function AccountWaitingPage({
 	currentHref: string
 }) {
 	const inviteActions = usePendingInviteActions()
-	const data = initialPayload
-	const { orgSlug } = useMatchedPageScope()
+	const { actorKey, orgSlug } = useMatchedPageScope()
+	const status = useQuery({
+		...waitingStatusQuery(actorKey, { orgSlug: orgSlug ?? '' }),
+		enabled: orgSlug !== null,
+		retry: false,
+	})
+	const data = status.data?.length
+		? {
+				...initialPayload,
+				items: sortWaitingItems([...initialPayload.items, ...status.data]),
+			}
+		: initialPayload
+	const checkedStatus = orgSlug === null || status.isSuccess
 
 	return (
 		<AccountManagementShell
@@ -58,9 +81,24 @@ export function AccountWaitingPage({
 					{inviteActions.message}
 				</AccountManagementMessage>
 			) : null}
-			{data
-				? renderWaitingBody(data, currentHref, orgSlug, inviteActions)
-				: null}
+			{renderWaitingBody(
+				data,
+				currentHref,
+				orgSlug,
+				inviteActions,
+				checkedStatus,
+			)}
+			{status.isError ? (
+				<AccountManagementMessage tone="error">
+					Some reminders could not load.
+				</AccountManagementMessage>
+			) : null}
+			{!checkedStatus &&
+			!status.isError &&
+			data.items.length === 0 &&
+			data.invites.length === 0 ? (
+				<LoadingIndicator label="Checking for more reminders" />
+			) : null}
 		</AccountManagementShell>
 	)
 }
@@ -70,9 +108,11 @@ function renderWaitingBody(
 	currentHref: string,
 	orgSlug: string | null,
 	inviteActions: PendingInviteActions,
+	checkedStatus: boolean,
 ) {
 	const items = data.items
 	if (items.length === 0 && data.invites.length === 0) {
+		if (!checkedStatus) return null
 		return (
 			<AccountManagementPanel
 				title="Nothing is waiting on you"

@@ -9,6 +9,7 @@ const pageQuery = createPageQuery('loadAccountPage', loadAccountPage, {
 
 export const Route = createFileRoute('/_app/account')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'account', item: 'profile' },
 	},
 	// Account data is independent of presentation and attribution parameters.

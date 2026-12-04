@@ -6,7 +6,7 @@ import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { ConnectSecretsRoute } from '../pages/connect-secrets.tsx'
 import { documentHead } from '../components/document-head.ts'
 export const Route = createFileRoute('/@{$orgSlug}_/-/connect/secrets')({
-	staticData: { orgScope: {} },
+	staticData: { sessionVerification: 'page-data', orgScope: {} },
 	validateSearch: (search: Record<string, unknown>) => search,
 	loaderDeps: ({ search }) => search,
 	context: ({ location, params }) => ({

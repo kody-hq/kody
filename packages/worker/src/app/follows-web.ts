@@ -163,21 +163,23 @@ export async function loadOrgFollowsData(input: {
 	env: Env
 	org: { id: string; slug: string }
 }): Promise<OrgFollowsLoaderData> {
-	const [follows, unhandledEvents, recentUpdates] = await Promise.all([
-		listFollowsByFollower(input.env.APP_DB, input.org.id),
-		loadUnhandledFollowEvents({ env: input.env, orgId: input.org.id }),
-		listFollowRecentUpdates(input.env.APP_DB, {
-			followerOrgId: input.org.id,
-			limit: orgFollowsRecentUpdatesLimit,
-		}),
-	])
+	const follows = await listFollowsByFollower(input.env.APP_DB, input.org.id)
 	return {
 		ok: true,
 		orgSlug: input.org.slug,
 		follows: follows.map(orgFollowRow),
-		unhandledEvents,
-		recentUpdates: recentUpdates.map(followRecentUpdateView),
 	}
+}
+
+export async function loadOrgFollowRecentUpdates(input: {
+	env: Env
+	orgId: string
+}) {
+	const rows = await listFollowRecentUpdates(input.env.APP_DB, {
+		followerOrgId: input.orgId,
+		limit: orgFollowsRecentUpdatesLimit,
+	})
+	return rows.map(followRecentUpdateView)
 }
 
 function followError(

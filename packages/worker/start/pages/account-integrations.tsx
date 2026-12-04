@@ -1,6 +1,9 @@
 /** @jsxImportSource @emotion/react */
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
+import { PageSection } from '../components/page-section.tsx'
+import { createPageQuery } from '../page-query.ts'
+import { loadIntegrationPlatformCatalog } from '#start/server/account-collections'
 import {
 	setIntegrationUsage,
 	approveIntegrationPackage,
@@ -59,9 +62,15 @@ import {
 } from './account-integrations-detail.tsx'
 import {
 	renderApprovalCard,
+	renderIntegrationsPlatformCatalog,
 	renderIntegrationsSetupSections,
 	renderRecordNotFound,
 } from './account-integrations-sections.tsx'
+
+const integrationCatalogQuery = createPageQuery(
+	'loadIntegrationPlatformCatalog',
+	loadIntegrationPlatformCatalog,
+)
 
 export function AccountIntegrationsPage({
 	payload,
@@ -89,7 +98,6 @@ export function AccountIntegrationsPage({
 	)
 	const integrations = projected.integrations
 	const apps = projected.apps
-	const savedPackages = payload.savedPackages ?? []
 	const platformCatalog = payload.platformCatalog ?? []
 	const approval = payload.approval ?? null
 	function updatePayload(
@@ -113,6 +121,7 @@ export function AccountIntegrationsPage({
 	function invalidatePages() {
 		return settleConnectionResources(queryClient, actorKey, orgSlug, [
 			'loadIntegrationsPage',
+			'loadIntegrationPlatformCatalog',
 		])
 	}
 	const [usageDrafts, setUsageDrafts] = useState(
@@ -542,7 +551,6 @@ export function AccountIntegrationsPage({
 										selectedApp,
 										integrations,
 										apps,
-										savedPackages,
 										highlightedConnectionName,
 										highlightedConnection,
 										currentHref,
@@ -568,7 +576,22 @@ export function AccountIntegrationsPage({
 				</>
 			}
 
-			{renderIntegrationsSetupSections(setupIntro, platformCatalog)}
+			{renderIntegrationsSetupSections(
+				setupIntro,
+				orgSlug ? (
+					<PageSection
+						query={integrationCatalogQuery(actorKey, { orgSlug })}
+						label="Built-in integrations"
+						loadWhenVisible
+						minBlockSize="12rem"
+						placeholder={null}
+					>
+						{renderIntegrationsPlatformCatalog}
+					</PageSection>
+				) : (
+					renderIntegrationsPlatformCatalog(platformCatalog)
+				),
+			)}
 
 			<p css={{ margin: 0 }}>
 				<TextLink href="/account">Back to account</TextLink>

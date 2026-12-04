@@ -77,6 +77,33 @@ export const loadSecretsPage = createServerFn({ method: 'GET' })
 		}
 	})
 
+export const revealAccountSecret = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+			secretId: z.string().min(1),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [{ loadScopedCollection }, { readAccountSecretValue }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/account-secrets-data.ts'),
+			])
+		const { bindings, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'secrets',
+			returnTo: routes.orgSecrets.href({ orgSlug: data.orgSlug }),
+		})
+		const value = await readAccountSecretValue({
+			env: bindings,
+			user,
+			secretId: data.secretId,
+		})
+		if (value === null) throw notFound()
+		return value
+	})
+
 export const loadMemoriesPage = createServerFn({ method: 'GET' })
 	.validator(
 		z.object({
@@ -127,101 +154,147 @@ export const loadMemoriesPage = createServerFn({ method: 'GET' })
 			),
 		}
 	})
+const jobsOrgInput = z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) })
+
+async function jobsScope(orgSlug: string, returnTo: string) {
+	const { loadScopedCollection } = await import('./collection-context.ts')
+	const { bindings, user } = await loadScopedCollection({
+		orgSlug,
+		section: 'jobs',
+		returnTo,
+	})
+	return { env: bindings, user }
+}
+
 export const loadJobsPage = createServerFn({ method: 'GET' })
 	.validator(
-		z.object({
-			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
-			jobId: z.string().optional(),
-			selected: z.string().optional(),
+		jobsOrgInput.extend({
 			page: z.number().int().positive().optional(),
+			jobId: z.string().trim().min(1).optional(),
 		}),
 	)
-	.handler(async ({ data: input }) => {
-		const { loadScopedCollection } = await import('./collection-context.ts')
-		const pathname =
-			routes.orgJobs.href({ orgSlug: input.orgSlug }) +
-			(input.jobId ? `/${encodeURIComponent(input.jobId)}` : '')
-		const search = input.selected
-			? `?${new URLSearchParams({ selected: input.selected })}`
-			: ''
-		const { bindings, user } = await loadScopedCollection({
-			orgSlug: input.orgSlug,
-			section: 'jobs',
-			returnTo: pathname + search,
-		})
-		const [{ loadAccountJobsData }, { loadDocumentHead }] = await Promise.all([
-			import('../../src/app/account-jobs-data.ts'),
-			import('./document-head.ts'),
-		])
-		const data = await loadAccountJobsData({
-			env: bindings,
-			user,
-			selectedJobId: input.jobId?.trim() || input.selected?.trim() || null,
-			page: input.page,
-		})
-		const payload = {
-			...data,
-			selectedJob: data.selectedJob
-				? {
-						...data.selectedJob,
-						params: data.selectedJob.params
-							? readJsonRecord(data.selectedJob.params)
-							: null,
-					}
-				: null,
-		}
+	.handler(async ({ data }) => {
+		const pathname = routes.orgJobs.href({ orgSlug: data.orgSlug })
+		const [scope, { loadAccountJobList }, { loadDocumentHead }] =
+			await Promise.all([
+				jobsScope(
+					data.orgSlug,
+					data.jobId
+						? pathname + `/${encodeURIComponent(data.jobId)}`
+						: pathname,
+				),
+				import('../../src/app/account-jobs-data.ts'),
+				import('./document-head.ts'),
+			])
 		return {
-			payload,
-			head: loadDocumentHead(
-				'orgJobs',
-				pathname,
-				{ accountJobs: payload },
-				search,
-			),
+			payload: await loadAccountJobList({
+				...scope,
+				page: data.page,
+				jobId: data.jobId,
+			}),
+			head: loadDocumentHead('orgJobs', pathname),
 		}
 	})
 
+export const loadJobDetail = createServerFn({ method: 'GET' })
+	.validator(jobsOrgInput.extend({ jobId: z.string().trim().min(1) }))
+	.handler(async ({ data }) => {
+		const pathname =
+			routes.orgJobs.href({ orgSlug: data.orgSlug }) +
+			`/${encodeURIComponent(data.jobId)}`
+		const [scope, { loadAccountJobDetail }] = await Promise.all([
+			jobsScope(data.orgSlug, pathname),
+			import('../../src/app/account-jobs-data.ts'),
+		])
+		return loadAccountJobDetail({ ...scope, jobId: data.jobId })
+	})
+
+export const loadJobRecentRuns = createServerFn({ method: 'GET' })
+	.validator(jobsOrgInput.extend({ jobId: z.string().trim().min(1) }))
+	.handler(async ({ data }) => {
+		const pathname =
+			routes.orgJobs.href({ orgSlug: data.orgSlug }) +
+			`/${encodeURIComponent(data.jobId)}`
+		const [scope, { loadAccountJobRecentRuns }] = await Promise.all([
+			jobsScope(data.orgSlug, pathname),
+			import('../../src/app/account-jobs-data.ts'),
+		])
+		return loadAccountJobRecentRuns({ ...scope, jobId: data.jobId })
+	})
+
+export const loadJobParams = createServerFn({ method: 'GET' })
+	.validator(jobsOrgInput.extend({ jobId: z.string().trim().min(1) }))
+	.handler(async ({ data }) => {
+		const pathname =
+			routes.orgJobs.href({ orgSlug: data.orgSlug }) +
+			`/${encodeURIComponent(data.jobId)}`
+		const [scope, { loadAccountJobParams }] = await Promise.all([
+			jobsScope(data.orgSlug, pathname),
+			import('../../src/app/account-jobs-data.ts'),
+		])
+		const result = await loadAccountJobParams({ ...scope, jobId: data.jobId })
+		return result ? { ...result, params: readJsonRecord(result.params) } : null
+	})
+
+const workflowOrgInput = z.object({
+	orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+})
+
+async function workflowsScope(orgSlug: string, returnTo: string) {
+	const { loadScopedCollection } = await import('./collection-context.ts')
+	const { bindings, user } = await loadScopedCollection({
+		orgSlug,
+		section: 'workflows',
+		returnTo,
+	})
+	return { env: bindings, user }
+}
+
 export const loadWorkflowsPage = createServerFn({ method: 'GET' })
 	.validator(
-		z.object({
-			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
-			workflowId: z.string().optional(),
-			selected: z.string().optional(),
+		workflowOrgInput.extend({
+			refreshStatus: z.boolean().optional(),
+			returnToWorkflowId: z.string().trim().min(1).optional(),
 		}),
 	)
-	.handler(async ({ data: input }) => {
-		const { loadScopedCollection } = await import('./collection-context.ts')
-		const pathname =
-			routes.orgWorkflows.href({ orgSlug: input.orgSlug }) +
-			(input.workflowId ? `/${encodeURIComponent(input.workflowId)}` : '')
-		const search = input.selected
-			? `?${new URLSearchParams({ selected: input.selected })}`
-			: ''
-		const { bindings, user } = await loadScopedCollection({
-			orgSlug: input.orgSlug,
-			section: 'workflows',
-			returnTo: pathname + search,
-		})
-		const [{ loadAccountWorkflowsData }, { loadDocumentHead }] =
+	.handler(async ({ data }) => {
+		const pathname = routes.orgWorkflows.href({ orgSlug: data.orgSlug })
+		const [scope, { loadAccountWorkflowsData }, { loadDocumentHead }] =
 			await Promise.all([
+				workflowsScope(
+					data.orgSlug,
+					data.returnToWorkflowId
+						? pathname + `/${encodeURIComponent(data.returnToWorkflowId)}`
+						: pathname,
+				),
 				import('../../src/app/account-workflows-data.ts'),
 				import('./document-head.ts'),
 			])
 		const payload = await loadAccountWorkflowsData({
-			env: bindings,
-			user,
+			...scope,
 			selectedWorkflowId:
-				input.workflowId?.trim() || input.selected?.trim() || null,
+				data.refreshStatus === false ? (data.returnToWorkflowId ?? null) : null,
+			refreshStatus: data.refreshStatus,
 		})
 		return {
 			payload,
-			head: loadDocumentHead(
-				'orgWorkflows',
-				pathname,
-				{ accountWorkflows: payload },
-				search,
-			),
+			head: loadDocumentHead('orgWorkflows', pathname, {
+				accountWorkflows: payload,
+			}),
 		}
+	})
+
+export const loadWorkflowDetail = createServerFn({ method: 'GET' })
+	.validator(workflowOrgInput.extend({ workflowId: z.string().trim().min(1) }))
+	.handler(async ({ data }) => {
+		const pathname =
+			routes.orgWorkflows.href({ orgSlug: data.orgSlug }) +
+			`/${encodeURIComponent(data.workflowId)}`
+		const [scope, { loadAccountWorkflowDetail }] = await Promise.all([
+			workflowsScope(data.orgSlug, pathname),
+			import('../../src/app/account-workflows-data.ts'),
+		])
+		return loadAccountWorkflowDetail({ ...scope, workflowId: data.workflowId })
 	})
 
 export const loadWaitingPage = createServerFn({ method: 'GET' })
@@ -243,6 +316,8 @@ export const loadWaitingPage = createServerFn({ method: 'GET' })
 			returnTo: pathname,
 		})
 		const payload = await loadAccountWaitingData({
+			includeStatus: false,
+			includeOnboarding: false,
 			env: bindings,
 			user,
 			waitUntil: (await import('cloudflare:workers')).waitUntil,
@@ -253,6 +328,22 @@ export const loadWaitingPage = createServerFn({ method: 'GET' })
 				accountWaiting: payload,
 			}),
 		}
+	})
+
+export const loadWaitingStatus = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
+	.handler(async ({ data }) => {
+		const [{ loadScopedCollection }, { loadAccountWaitingStatus }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/account-waiting-data.ts'),
+			])
+		const { bindings, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'waiting',
+			returnTo: routes.orgWaiting.href({ orgSlug: data.orgSlug }),
+		})
+		return loadAccountWaitingStatus({ env: bindings, user })
 	})
 
 export const loadExperimentsPage = createServerFn({ method: 'GET' })
@@ -286,7 +377,7 @@ export const loadConnectedAppsPage = createServerFn({ method: 'GET' })
 	.handler(async () => {
 		const [
 			{ loadPersonalCollection },
-			{ loadAccountConnectedAppsData },
+			{ loadConnectedAppRunApprovals },
 			{ loadDocumentHead },
 		] = await Promise.all([
 			import('./collection-context.ts'),
@@ -295,91 +386,183 @@ export const loadConnectedAppsPage = createServerFn({ method: 'GET' })
 		])
 		const pathname = '/account/connected-apps'
 		const { bindings, user } = await loadPersonalCollection(pathname)
-		const payload = await loadAccountConnectedAppsData({
-			env: bindings,
-			user,
-		})
+		const payload = {
+			runApprovals: await loadConnectedAppRunApprovals({ env: bindings, user }),
+		}
 		return {
 			payload,
-			head: loadDocumentHead('accountConnectedApps', pathname, {
-				accountConnectedApps: payload,
-			}),
+			head: loadDocumentHead('accountConnectedApps', pathname, {}),
 		}
 	})
 
-export const loadActivityPage = createServerFn({ method: 'GET' })
+export const loadConnectedAppsSection = createServerFn({ method: 'GET' })
+	.validator(z.object({ section: z.enum(['sign-ins', 'agents']) }))
+	.handler(async ({ data }) => {
+		const [
+			{ loadPersonalCollection },
+			{ loadConnectedAppSignIns, loadConnectedAppAgents },
+		] = await Promise.all([
+			import('./collection-context.ts'),
+			import('../../src/app/handlers/account-connected-apps.ts'),
+		])
+		const { bindings: env, user } = await loadPersonalCollection(
+			'/account/connected-apps',
+		)
+		return data.section === 'sign-ins'
+			? { apps: await loadConnectedAppSignIns({ env, user }) }
+			: await loadConnectedAppAgents({ env, user })
+	})
+
+export const loadConnectedAppRevokeOptions = createServerFn({ method: 'GET' })
+	.validator(
+		z.object({
+			appKey: z.string().trim().min(1).max(300),
+			scope: z.string().trim().min(1).max(260).optional(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [{ loadPersonalCollection }, { loadConnectedAppDisconnectOptions }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/handlers/account-connected-apps.ts'),
+			])
+		const { bindings: env, user } = await loadPersonalCollection(
+			'/account/connected-apps',
+		)
+		return loadConnectedAppDisconnectOptions({ env, user, ...data })
+	})
+
+async function activityScope(orgSlug: string) {
+	const [{ loadScopedCollection }, { canReadOrgRunHistory }] =
+		await Promise.all([
+			import('./collection-context.ts'),
+			import('../../src/app/run-history-access.ts'),
+		])
+	const { bindings, user } = await loadScopedCollection({
+		orgSlug,
+		section: 'activity',
+		returnTo: routes.orgActivity.href({ orgSlug }),
+	})
+	if (!(await canReadOrgRunHistory({ env: bindings, request: user.request })))
+		return null
+	return { env: bindings, user }
+}
+
+export const loadActivityRanOnChoices = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
+	.handler(async ({ data }) => {
+		const [scope, { loadActivityExecutionContexts }] = await Promise.all([
+			activityScope(data.orgSlug),
+			import('../../src/app/account-activity-data.ts'),
+		])
+		if (!scope) throw notFound()
+		return loadActivityExecutionContexts(scope)
+	})
+
+export const loadActivitySupplement = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
+	.handler(async ({ data }) => {
+		const [scope, { loadAccountActivitySupplement }] = await Promise.all([
+			activityScope(data.orgSlug),
+			import('../../src/app/account-activity-data.ts'),
+		])
+		if (!scope) throw notFound()
+		return loadAccountActivitySupplement(scope)
+	})
+
+function serializeActivityRun(
+	run:
+		| import('../../src/app/account-activity-data.ts').AccountActivityRunDetail
+		| null,
+) {
+	return run
+		? {
+				...run,
+				metadata: readJsonRecord(run.metadata),
+				logs: run.logs.map((log) => ({
+					...log,
+					fields: log.fields ? readJsonRecord(log.fields) : null,
+				})),
+			}
+		: null
+}
+
+export const loadActivityRun = createServerFn({ method: 'GET' })
 	.validator(
 		z.object({
 			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
-			selectedRunId: z.string().nullable(),
-			viewFilter: z.enum(['errors', 'recent']),
-			statusFilter: z.enum(['error', 'all', 'success', 'running']),
-			surfaceFilter: z.enum([
-				'all',
-				'execute',
-				'export',
-				'subscription',
-				'app_fetch',
-				'app_realtime',
-				'job',
-				'workflow',
-				'webhook',
-			]),
-			triageFilter: z.enum(['open', 'ignored', 'resolved', 'all']),
-			ranOnFilter: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-			cursor: z.string().nullable(),
+			runId: z.string().trim().min(1),
 		}),
 	)
-	.handler(async ({ data: input }) => {
-		const [
-			{ loadScopedCollection },
-			{ loadAccountActivityData },
-			{ canReadOrgRunHistory },
-			{ loadDocumentHead },
-		] = await Promise.all([
-			import('./collection-context.ts'),
+	.handler(async ({ data }) => {
+		const [scope, { loadAccountActivityRun }] = await Promise.all([
+			activityScope(data.orgSlug),
 			import('../../src/app/account-activity-data.ts'),
-			import('../../src/app/run-history-access.ts'),
-			import('./document-head.ts'),
 		])
-		const pathname = routes.orgActivity.href({ orgSlug: input.orgSlug })
-		const { bindings, user } = await loadScopedCollection({
-			orgSlug: input.orgSlug,
-			section: 'activity',
-			returnTo: pathname,
-		})
-		if (
-			!(await canReadOrgRunHistory({ env: bindings, request: user.request }))
-		) {
-			return {
-				payload: null,
-				head: loadDocumentHead('orgActivity', pathname),
-			}
-		}
-		const data = await loadAccountActivityData({
-			env: bindings,
-			user,
-			...input,
-		})
-		const payload = {
-			...data,
-			selectedRun: data.selectedRun
-				? {
-						...data.selectedRun,
-						metadata: readJsonRecord(data.selectedRun.metadata),
-						logs: data.selectedRun.logs.map((log) => ({
-							...log,
-							fields: log.fields ? readJsonRecord(log.fields) : null,
-						})),
-					}
-				: null,
-		}
+		if (!scope) return null
+		return serializeActivityRun(
+			await loadAccountActivityRun({ ...scope, runId: data.runId }),
+		)
+	})
 
+const activityListInput = z.object({
+	orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+	selectedRunId: z.string().nullable(),
+	viewFilter: z.enum(['errors', 'recent']),
+	statusFilter: z.enum(['error', 'all', 'success', 'running']),
+	surfaceFilter: z.enum([
+		'all',
+		'execute',
+		'export',
+		'subscription',
+		'app_fetch',
+		'app_realtime',
+		'job',
+		'workflow',
+		'webhook',
+	]),
+	triageFilter: z.enum(['open', 'ignored', 'resolved', 'all']),
+	ranOnFilter: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+	cursor: z.string().nullable(),
+})
+
+export const loadActivityRows = createServerFn({ method: 'GET' })
+	.validator(activityListInput.omit({ selectedRunId: true, viewFilter: true }))
+	.handler(async ({ data }) => {
+		const [scope, { loadAccountActivityRows }] = await Promise.all([
+			activityScope(data.orgSlug),
+			import('../../src/app/account-activity-data.ts'),
+		])
+		return scope ? loadAccountActivityRows({ ...scope, ...data }) : null
+	})
+
+export const loadActivitySummary = createServerFn({ method: 'GET' })
+	.validator(activityListInput.pick({ orgSlug: true }))
+	.handler(async ({ data }) => {
+		const [scope, { loadAccountActivitySummary }] = await Promise.all([
+			activityScope(data.orgSlug),
+			import('../../src/app/account-activity-data.ts'),
+		])
+		return scope ? loadAccountActivitySummary(scope) : null
+	})
+
+export const loadActivityPage = createServerFn({ method: 'GET' })
+	.validator(activityListInput)
+	.handler(async ({ data: input }) => {
+		const [scope, { loadAccountActivityListPage }, { loadDocumentHead }] =
+			await Promise.all([
+				activityScope(input.orgSlug),
+				import('../../src/app/account-activity-data.ts'),
+				import('./document-head.ts'),
+			])
 		return {
-			payload,
-			head: loadDocumentHead('orgActivity', pathname, {
-				accountActivity: payload,
-			}),
+			payload: scope
+				? await loadAccountActivityListPage({ ...scope, ...input })
+				: null,
+			head: loadDocumentHead(
+				'orgActivity',
+				routes.orgActivity.href({ orgSlug: input.orgSlug }),
+			),
 		}
 	})
 
@@ -443,6 +626,47 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 				search,
 			),
 		}
+	})
+
+export const loadBillingReferrals = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
+	.handler(async ({ data }) => {
+		const [
+			{ loadScopedCollection },
+			{ resolveOrgBillingAccess },
+			{ loadAccountBillingReferrals },
+			{ orgBillingPath },
+		] = await Promise.all([
+			import('./collection-context.ts'),
+			import('../../src/app/handlers/org-billing.ts'),
+			import('../../src/app/account-billing-data.ts'),
+			import('../../universal/org-pages.ts'),
+		])
+		const { bindings, request, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'billing',
+			returnTo: orgBillingPath(data.orgSlug),
+		})
+		const access = await resolveOrgBillingAccess({
+			orgSlug: data.orgSlug,
+			request,
+			env: bindings,
+			user,
+			permission: 'billing:read',
+		})
+		if (!access.ok) {
+			if (access.status === 404) throw notFound()
+			const { setResponseStatus } = await import('@tanstack/react-start/server')
+			setResponseStatus(access.status)
+			throw new PermissionDeniedError(access.error)
+		}
+		return loadAccountBillingReferrals({
+			env: bindings,
+			userId: user.userId,
+			username: user.username,
+			stableUserId: user.mcpUser.userId,
+			org: access.org,
+		})
 	})
 
 export const loadUsagePage = createServerFn({ method: 'GET' })
@@ -512,6 +736,8 @@ export const loadUsagePage = createServerFn({ method: 'GET' })
 		})
 		const result = await loadOrgUsagePageResult({
 			...data,
+			includeAttribution: false,
+			includeLimits: false,
 			orgSlug: data.orgSlug,
 			env: bindings,
 			user,
@@ -531,6 +757,57 @@ export const loadUsagePage = createServerFn({ method: 'GET' })
 				search,
 			),
 		}
+	})
+
+export const loadUsageAttribution = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
+	.handler(async ({ data }) => {
+		const [
+			{ loadScopedCollection },
+			{ loadOrgUsageAttribution },
+			{ orgUsagePath },
+		] = await Promise.all([
+			import('./collection-context.ts'),
+			import('../../src/app/handlers/org-usage.ts'),
+			import('../../universal/org-pages.ts'),
+		])
+		const { bindings, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'usage',
+			returnTo: orgUsagePath(data.orgSlug),
+		})
+		const result = await loadOrgUsageAttribution({
+			...data,
+			env: bindings,
+			user,
+		})
+		if (result.ok) return result.breakdown
+		if (result.status === 404) throw notFound()
+		const { setResponseStatus } = await import('@tanstack/react-start/server')
+		setResponseStatus(result.status)
+		throw new PermissionDeniedError(result.error)
+	})
+
+export const loadUsageLimits = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
+	.handler(async ({ data }) => {
+		const [{ loadScopedCollection }, { loadOrgUsageLimits }, { orgUsagePath }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/handlers/org-usage.ts'),
+				import('../../universal/org-pages.ts'),
+			])
+		const { bindings, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'usage',
+			returnTo: orgUsagePath(data.orgSlug),
+		})
+		const result = await loadOrgUsageLimits({ ...data, env: bindings, user })
+		if (result.ok) return result.limits
+		if (result.status === 404) throw notFound()
+		const { setResponseStatus } = await import('@tanstack/react-start/server')
+		setResponseStatus(result.status)
+		throw new PermissionDeniedError(result.error)
 	})
 
 export const loadConnectionsPage = createServerFn({ method: 'GET' })
@@ -568,6 +845,7 @@ export const loadConnectionsPage = createServerFn({ method: 'GET' })
 			env: bindings,
 			requestUrl: request.url,
 			user,
+			instructionsOnly: data.view === 'new',
 		})
 		return {
 			payload,
@@ -670,6 +948,7 @@ export const loadSecretProvidersPage = createServerFn({ method: 'GET' })
 			env: bindings,
 			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 			email: user.email,
+			includeBindingOptions: false,
 			approval: data,
 		})
 		return {
@@ -683,6 +962,40 @@ export const loadSecretProvidersPage = createServerFn({ method: 'GET' })
 		}
 	})
 
+export const loadSecretProviderBindingOptions = createServerFn({
+	method: 'GET',
+})
+	.validator(
+		z.object({
+			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+			kind: z.enum(['package', 'door-secret']),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const { loadScopedCollection } = await import('./collection-context.ts')
+		const { bindings, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'secret-providers',
+			returnTo: routes.orgSecretProviders.href(data),
+		})
+		const userId = ownerIdFromCaller({
+			request: user.request,
+			user: user.mcpUser,
+		})
+		if (data.kind === 'door-secret') {
+			const { listProviderDoorSecrets } =
+				await import('../../src/app/account-secret-providers-data.ts')
+			const secrets = await listProviderDoorSecrets({ env: bindings, userId })
+			return secrets.map(({ id, name }) => ({ id, label: name }))
+		}
+		const { listSavedPackagesByUserId } =
+			await import('#worker/package-registry/repo.ts')
+		const packages = await listSavedPackagesByUserId(bindings.APP_DB, {
+			userId,
+		})
+		return packages.map(({ id, kodyId }) => ({ id, label: kodyId }))
+	})
+
 export const loadMcpServersPage = createServerFn({ method: 'GET' })
 	.validator(
 		z.object({
@@ -690,6 +1003,7 @@ export const loadMcpServersPage = createServerFn({ method: 'GET' })
 			serverId: z.string().optional(),
 			packageId: z.string().optional(),
 			packageName: z.string().optional(),
+			includeStatus: z.boolean().default(false),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -716,6 +1030,8 @@ export const loadMcpServersPage = createServerFn({ method: 'GET' })
 			env: bindings,
 			user,
 			requestUrl: request.url,
+			includeStatus: data.includeStatus,
+			packageOptions: { approvalPackageId: data.packageId },
 			waitUntil,
 		})
 		return {
@@ -724,6 +1040,29 @@ export const loadMcpServersPage = createServerFn({ method: 'GET' })
 				accountMcpServers: payload,
 			}),
 		}
+	})
+
+export const loadMcpServerUsagePackages = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
+	.handler(async ({ data }) => {
+		const [{ loadScopedCollection }, { listSavedPackagesByUserId }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('#worker/package-registry/repo.ts'),
+			])
+		const { bindings, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'mcp-servers',
+			returnTo: routes.orgMcpServers.href(data),
+		})
+		const userId = ownerIdFromCaller({
+			request: user.request,
+			user: user.mcpUser,
+		})
+		const packages = await listSavedPackagesByUserId(bindings.APP_DB, {
+			userId,
+		})
+		return packages.map(({ id, kodyId }) => ({ id, kodyId }))
 	})
 
 export const loadIntegrationsPage = createServerFn({ method: 'GET' })
@@ -769,6 +1108,8 @@ export const loadIntegrationsPage = createServerFn({ method: 'GET' })
 		})
 		const payload = await loadAccountIntegrationsData(bindings, user, {
 			waitUntil,
+			includeSavedPackages: false,
+			includePlatformCatalog: false,
 			approvalName: data.name,
 			approvalPackageId: data.packageId,
 		})
@@ -781,6 +1122,41 @@ export const loadIntegrationsPage = createServerFn({ method: 'GET' })
 				search,
 			),
 		}
+	})
+
+export const loadIntegrationPlatformCatalog = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
+	.handler(async ({ data }) => {
+		const [{ loadScopedCollection }, { loadPlatformIntegrationCatalog }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/platform-integration-catalog.ts'),
+			])
+		const { bindings, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'integrations',
+			returnTo: routes.orgIntegrations.href({ orgSlug: data.orgSlug }),
+		})
+		return loadPlatformIntegrationCatalog({
+			env: bindings,
+			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+		})
+	})
+
+export const loadIntegrationUsagePackages = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/) }))
+	.handler(async ({ data }) => {
+		const [{ loadScopedCollection }, { loadIntegrationPackageOptions }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/account-integrations-data.ts'),
+			])
+		const { bindings, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'integrations',
+			returnTo: routes.orgIntegrations.href(data),
+		})
+		return loadIntegrationPackageOptions(bindings, user)
 	})
 
 export const loadMovePlanPage = createServerFn({ method: 'GET' })

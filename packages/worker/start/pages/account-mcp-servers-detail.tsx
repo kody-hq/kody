@@ -1,4 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { useQuery } from '@tanstack/react-query'
+import { loadMcpServerUsagePackages } from '#start/server/account-collections'
+import { createPageQuery } from '../page-query.ts'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { Button } from '../components/button.tsx'
 import {
 	McpServerOAuthClientSection,
@@ -37,15 +41,25 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import { Checkbox, Radio } from '../components/choice-controls.tsx'
 
+const usagePackagesQuery = createPageQuery(
+	'loadMcpServerUsagePackages',
+	loadMcpServerUsagePackages,
+)
+
 function McpServerUsageForm(props: {
 	server: McpServerListItem
-	savedPackages: ReadonlyArray<{ id: string; kodyId: string }>
 	draft: McpServerUsageDraft
 	saving: boolean
 	onDraftChange: (draft: McpServerUsageDraft) => void
 	onSave: () => void
 }) {
-	const { server, savedPackages, draft, saving, onDraftChange, onSave } = props
+	const { server, draft, saving, onDraftChange, onSave } = props
+	const { actorKey, orgSlug } = useMatchedPageScope()
+	const packages = useQuery({
+		...usagePackagesQuery(actorKey, { orgSlug: orgSlug ?? '' }),
+		enabled: orgSlug !== null && draft.usageMode === 'packages',
+	})
+	const savedPackages = packages.data ?? []
 	const choiceCss = {
 		display: 'flex',
 		gap: spacing.xs,
@@ -105,7 +119,18 @@ function McpServerUsageForm(props: {
 				</label>
 			</div>
 			{draft.usageMode === 'packages' ? (
-				savedPackages.length === 0 ? (
+				packages.isError ? (
+					<p role="alert" css={descriptionCss}>
+						Couldn’t load packages.{' '}
+						<Button type="button" onClick={() => void packages.refetch()}>
+							Retry
+						</Button>
+					</p>
+				) : packages.isPending ? (
+					<p role="status" css={descriptionCss}>
+						Loading packages…
+					</p>
+				) : savedPackages.length === 0 ? (
 					<p css={{ ...descriptionCss, fontSize: typography.fontSize.sm }}>
 						Save a package first, then approve it here. Execute cannot use this
 						server while it is limited to specific packages.
@@ -206,10 +231,10 @@ function McpServerPackageApprovalCard(props: {
 }
 
 export type McpServerDetailProps = {
+	statusPending?: boolean
 	server: McpServerListItem
 	packageApproval: McpServerPackageApproval | null
 	onPackageApprove: () => void
-	savedPackages: ReadonlyArray<{ id: string; kodyId: string }>
 	usageDraft: McpServerUsageDraft
 	usageSaving: boolean
 	isMutating: boolean
@@ -231,7 +256,6 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 		server,
 		packageApproval,
 		onPackageApprove,
-		savedPackages,
 		usageDraft,
 		usageSaving,
 		isMutating,
@@ -284,15 +308,20 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 								data-testid="mcp-server-status"
 								css={{ color: stateColor(server), fontWeight: 600 }}
 							>
-								{stateLabel(server)}
+								{props.statusPending && server.enabled
+									? 'Checking…'
+									: stateLabel(server)}
 							</span>
 						),
 					},
 					{
 						label: 'Tools',
-						value: server.connected
-							? `${server.toolCount} discovered`
-							: 'Available once connected',
+						value:
+							props.statusPending && server.enabled
+								? 'Checking…'
+								: server.connected
+									? `${server.toolCount} discovered`
+									: 'Available once connected',
 					},
 				]}
 			/>
@@ -421,7 +450,6 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 
 			<McpServerUsageForm
 				server={server}
-				savedPackages={savedPackages}
 				draft={usageDraft}
 				saving={usageSaving}
 				onDraftChange={onUsageDraftChange}

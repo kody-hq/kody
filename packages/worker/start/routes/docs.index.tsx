@@ -7,6 +7,7 @@ import { docsIntroSlug } from '#universal/docs-nav.ts'
 import { DocDetailRoute } from '../pages/doc-detail.tsx'
 import { documentHead } from '../components/document-head.ts'
 import { loadDoc } from '#start/server/docs'
+import { useShellData } from './__root.tsx'
 
 const pageQuery = createPageQuery('loadDoc', loadDoc, {
 	staleTime: 5 * 60_000,
@@ -31,7 +32,9 @@ export const Route = createFileRoute('/docs/')({
 	component: Doc,
 })
 function Doc() {
-	return <DocDetailRoute {...usePageData()} />
+	const { doc } = usePageData()
+	const { session } = useShellData()
+	return <DocDetailRoute doc={doc} session={session} />
 }
 
 function usePageData() {

@@ -15,7 +15,10 @@ const pageQuery = createPageQuery('loadAdminOrg', loadAdminOrg, {
 })
 
 export const Route = createFileRoute('/_app/admin/orgs_/$orgSlug')({
-	staticData: { navigation: { rail: 'admin', item: 'orgs' } },
+	staticData: {
+		sessionVerification: 'page-data',
+		navigation: { rail: 'admin', item: 'orgs' },
+	},
 	beforeLoad: ({ location, params, context }) => {
 		const pageQueryInput = {
 			slug: params.orgSlug,

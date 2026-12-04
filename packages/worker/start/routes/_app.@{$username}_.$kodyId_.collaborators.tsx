@@ -1,6 +1,6 @@
 import { PackageNoAccessPage } from '../components/package-no-access-page.tsx'
 import { createFileRoute } from '@tanstack/react-router'
-import { ensurePageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
+import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { collaboratorsPageQuery as pageQuery } from '../package-collaborators-query.ts'
 import { PackageCollaboratorsRoute } from '../pages/package-collaborators.tsx'
 import { documentHead } from '../components/document-head.ts'
@@ -14,23 +14,19 @@ export const Route = createFileRoute(
 	'/_app/@{$username}_/$kodyId_/collaborators',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceLayout: 'resource',
 		shell: { gutters: 'page' },
 	},
 	context: ({ params }) => ({
 		pageQueryInput: { username: params.username, kodyId: params.kodyId },
 	}),
-	loader: async ({ context, preload, route }) => {
-		const options = pageQuery(context.actorKey, context.pageQueryInput)
-		const result = await ensurePageQuery(context.queryClient, options, preload)
-		const canManageLinks = result.kind === 'page'
-		return loadPageQuery(context.queryClient, options, preload, {
-			sections: canManageLinks
-				? [packageInviteLinksQuery(context.actorKey, context.pageQueryInput)]
-				: [],
-			route,
-		})
-	},
+	loader: ({ context, preload }) =>
+		loadPageQuery(
+			context.queryClient,
+			pageQuery(context.actorKey, context.pageQueryInput),
+			preload,
+		),
 	head: ({ loaderData }) => documentHead(loaderData?.head),
 	component: Page,
 })
@@ -49,6 +45,7 @@ function Page() {
 				<PageSection
 					query={inviteLinksQuery}
 					label="Invite links"
+					loadWhenVisible
 					minBlockSize="30rem"
 					placeholder={<PackageInviteLinksPlaceholder />}
 				>

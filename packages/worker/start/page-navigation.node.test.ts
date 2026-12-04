@@ -63,6 +63,19 @@ test.each([
 		expect(resolve(path)).toMatchObject({ rail, item, orgSlug })
 	},
 )
+test('workflow list and detail share a route while retaining separate workspace destinations', () => {
+	const [list] = router.getMatchedRoutes('/@acme/-/workflows')
+	const [detail] = router.getMatchedRoutes('/@acme/-/workflows/run')
+	expect(list.at(-1)?.id).toBe(detail.at(-1)?.id)
+	expect(resolve('/@acme/-/workflows')?.workspaceSwitch).toEqual({
+		section: 'workflows',
+		rest: undefined,
+	})
+	expect(resolve('/@acme/-/workflows/run')?.workspaceSwitch).toEqual({
+		section: 'workflows',
+		rest: 'run',
+	})
+})
 test('workspace mockups highlight the rail item named by ?rail=', () => {
 	expect(resolve('/@acme/-/dev-mockups/x', { rail: 'settings' })).toMatchObject(
 		{ rail: 'workspace', item: 'settings', orgSlug: 'acme' },

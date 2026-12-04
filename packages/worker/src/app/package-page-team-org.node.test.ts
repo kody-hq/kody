@@ -149,15 +149,15 @@ test('team package pages open for viewers who can read the package in the team o
 	})
 	expect(mocks.packageDetailInputs).not.toHaveLength(0)
 	const manageable = mocks.packageDetailInputs.filter((input) =>
-		Object.hasOwn(input, 'creditAttributionUsername'),
+		Object.hasOwn(input, 'ownerUsername'),
 	)
 	const readOnly = mocks.packageDetailInputs.filter(
-		(input) => !Object.hasOwn(input, 'creditAttributionUsername'),
+		(input) => !Object.hasOwn(input, 'ownerUsername'),
 	)
 	expect(manageable.length).toBeGreaterThan(0)
 	expect(readOnly.length).toBeGreaterThan(0)
 	for (const input of manageable) {
-		expect(input).toMatchObject({ creditAttributionUsername: 'acme' })
+		expect(input).toMatchObject({ ownerUsername: 'acme' })
 	}
 })
 

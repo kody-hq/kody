@@ -24,7 +24,10 @@ import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { accountActivitySummaryWindowMs } from '#universal/account-activity-filters.ts'
 import { buildWaitingItems, waitingFirstUseIds } from '#universal/waiting.ts'
-import { collectWaitingSignals } from './derive-waiting.ts'
+import {
+	collectWaitingOnboardingItems,
+	collectWaitingSignals,
+} from './derive-waiting.ts'
 
 type CountJobsForUser = ReturnType<
 	typeof jobsDataModule.jobsData
@@ -188,6 +191,31 @@ test('waiting signals read MCP OAuth grants from OAUTH_KV when the provider help
 		user: { ...user, stableUserId: ownerIdFromStored('user-ccc') },
 	})
 	expect(disconnected.onboardingRemaining).toContain('connect-agent')
+
+	const env = { APP_DB: createStubDb(), OAUTH_KV: kv } as Env
+	const initialSignals = await collectWaitingSignals({
+		env,
+		user,
+		includeOnboarding: false,
+	})
+	expect(initialSignals.onboardingRemaining).toEqual([])
+	expect(
+		(
+			await collectWaitingOnboardingItems({ env, user, orgSlug: 'waiting' })
+		).map((item) => item.id),
+	).toEqual(['onboarding:connect-second-agent'])
+	expect(
+		await collectWaitingOnboardingItems({
+			env: {
+				...env,
+				APP_DB: createStubDb({
+					onboarding_checklist_dismissed_at: '2026-01-01',
+				}),
+			} as Env,
+			user,
+			orgSlug: 'waiting',
+		}),
+	).toEqual([])
 
 	const noOAuthSurface = await collectWaitingSignals({
 		env: { APP_DB: createStubDb() } as Env,

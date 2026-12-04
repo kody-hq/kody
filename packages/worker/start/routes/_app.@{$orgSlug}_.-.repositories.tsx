@@ -9,11 +9,10 @@ import {
 } from '../pages/account-management-components.tsx'
 import { ProfileRoute } from '../pages/profile.tsx'
 import { routes } from '#universal/routes.ts'
-const pageQuery = createPageQuery('loadOrgRepositories', loadOrgRepositories, {
-	freshAuthorization: true,
-})
+const pageQuery = createPageQuery('loadOrgRepositories', loadOrgRepositories)
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/repositories')({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: [
 			'q',
 			'sort',
@@ -37,6 +36,7 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/repositories')({
 	beforeLoad: ({ params, location }) => ({
 		pageQueryInput: {
 			slug: params.orgSlug,
+			includeSignifierCounts: false,
 			...repositoryInput(location.searchStr),
 		},
 	}),
@@ -85,6 +85,7 @@ function Page() {
 			/>
 			<ProfileRoute
 				data={data}
+				repositoryCountsOrg={orgSlug}
 				currentHref={href}
 				basePath={new URL(href, 'https://kody.local').pathname}
 			/>

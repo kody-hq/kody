@@ -9,11 +9,7 @@ import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 
-const packageQuery = createPageQuery(
-	'loadOrgRepositories',
-	loadOrgRepositories,
-	{ freshAuthorization: true },
-)
+const packageQuery = createPageQuery('loadOrgRepositories', loadOrgRepositories)
 export const packagesDirectoryHref = (orgSlug: string) =>
 	`/@${orgSlug}/-/files?collection=packages`
 export function useWorkspacePackages(orgSlug: string, enabled: boolean) {
@@ -21,7 +17,6 @@ export function useWorkspacePackages(orgSlug: string, enabled: boolean) {
 	return useQuery({
 		...packageQuery(actorKey, { slug: orgSlug, query: '' }),
 		enabled,
-		refetchOnMount: 'always',
 		refetchOnWindowFocus: true,
 		refetchInterval: enabled ? 30_000 : false,
 		retry: (count, error) => !isNotFound(error) && count < 3,

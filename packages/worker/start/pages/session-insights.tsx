@@ -2,9 +2,12 @@
 import {
 	useMutation,
 	useQueryClient,
+	useQuery,
 	type QueryKey,
 } from '@tanstack/react-query'
-import { useRouteContext } from '@tanstack/react-router'
+import { loadOrganizationWideSessionInsights } from '#start/server/org-management'
+import { createPageQuery } from '../page-query.ts'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useState } from 'react'
 import { deleteOrganizationSessionInsights } from '#start/server/org-settings-mutations'
 import type { OrgSessionInsightsLoaderData } from '#universal/loader-data.ts'
@@ -238,6 +241,11 @@ function ScopeInsights({
 	)
 }
 
+const organizationInsightsQuery = createPageQuery(
+	'loadOrganizationWideSessionInsights',
+	loadOrganizationWideSessionInsights,
+)
+
 export function SessionInsightsPage({
 	data,
 	queryKey,
@@ -246,27 +254,57 @@ export function SessionInsightsPage({
 	queryKey: QueryKey
 }) {
 	const client = useQueryClient()
-	const { actorKey } = useRouteContext({ from: '__root__' })
+	const { actorKey } = useMatchedPageScope()
 	const capture = useSubmitterScope()
 	const [selectedScope, setScope] = useState<SessionInsightsScope>('mine')
 	const [pendingTarget, setTarget] = useState<DeleteTarget | null>(null)
 	// Delete acts on the view that is shown: without the organization view the
 	// page shows "Mine", and a target picked on the organization tab is dropped.
-	const orgViewGone = selectedScope === 'org' && !data.organization
+	const orgViewGone = selectedScope === 'org' && !data.canSeeOrg
 	const scope: SessionInsightsScope = orgViewGone ? 'mine' : selectedScope
-	const target = orgViewGone ? null : pendingTarget
 	const [message, setMessage] = useState<{
 		text: string
 		tone: 'info' | 'error'
 	} | null>(null)
-	const mutation = useMutation(
-		orgSettingsMutationOptions(
-			client,
-			queryKey,
-			actorKey,
-			deleteOrganizationSessionInsights,
-		),
+	const organizationQuery = organizationInsightsQuery(actorKey, {
+		slug: data.org.slug,
+	})
+	const organization = useQuery({
+		...organizationQuery,
+		enabled: data.state === 'enabled' && scope === 'org',
+	})
+	const target =
+		orgViewGone ||
+		data.state !== 'enabled' ||
+		(scope === 'org' && !organization.isSuccess)
+			? null
+			: pendingTarget
+	const deleteOptions = orgSettingsMutationOptions(
+		client,
+		queryKey,
+		actorKey,
+		deleteOrganizationSessionInsights,
 	)
+	const mutation = useMutation({
+		...deleteOptions,
+		onSettled: async (...args) => {
+			await Promise.all([
+				deleteOptions.onSettled?.(...args),
+				client
+					.cancelQueries({
+						queryKey: organizationQuery.queryKey,
+						exact: true,
+						predicate: (query) => query.state.data !== undefined,
+					})
+					.then(() =>
+						client.invalidateQueries({
+							queryKey: organizationQuery.queryKey,
+							exact: true,
+						}),
+					),
+			])
+		},
+	})
 	const href = orgSessionInsightsPath(data.org.slug)
 	const settingsHref = `/@${data.org.slug}/-/settings`
 	const orgName = data.org.displayName
@@ -332,11 +370,12 @@ export function SessionInsightsPage({
 						.
 					</p>
 				</AccountManagementPanel>
-			) : data.organization ? (
+			) : data.canSeeOrg ? (
 				<Tabs
 					activeTab={scope}
 					onActiveTabChange={(next) => {
 						setMessage(null)
+						setTarget(null)
 						setScope(next === 'org' ? 'org' : 'mine')
 					}}
 				>
@@ -354,13 +393,25 @@ export function SessionInsightsPage({
 						/>
 					</TabPanel>
 					<TabPanel name="org">
-						<ScopeInsights
-							scope="org"
-							view={data.organization}
-							orgName={orgName}
-							disabled={mutation.isPending}
-							onDelete={setTarget}
-						/>
+						{scope === 'org' &&
+							(organization.isError ? (
+								<div role="alert">
+									Couldn’t load organization insights.{' '}
+									<Button onClick={() => void organization.refetch()}>
+										Retry
+									</Button>
+								</div>
+							) : organization.isPending ? (
+								<p role="status">Loading organization insights…</p>
+							) : (
+								<ScopeInsights
+									scope="org"
+									view={organization.data}
+									orgName={orgName}
+									disabled={mutation.isPending}
+									onDelete={setTarget}
+								/>
+							))}
 					</TabPanel>
 				</Tabs>
 			) : (

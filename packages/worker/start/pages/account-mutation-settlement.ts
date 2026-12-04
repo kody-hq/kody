@@ -17,8 +17,14 @@ export const accountConnectionResources = [
 ] as const
 export const jobResources = [
 	'loadJobsPage',
+	'loadJobDetail',
+	'loadJobParams',
+	'loadJobRecentRuns',
 	'loadActivityPage',
+	'loadActivityRun',
+	'loadActivitySummary',
 	'loadWorkflowsPage',
+	'loadWorkflowDetail',
 	'loadUsagePage',
 ] as const
 

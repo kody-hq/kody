@@ -3,6 +3,7 @@ import { communityListingState } from './community-listing-state.ts'
 import { communityReportState } from './community-report-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { d1ContainsLikePattern } from '#worker/d1-like-pattern.ts'
+import { memoizeReadPerRequest } from '#worker/request-context.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { parseTagsJson } from '@kody-internal/shared/tags-json.ts'
 import {
@@ -547,16 +548,21 @@ export async function getCommunityListingByOwnerAndPackage(
 		packageId: string
 	},
 ): Promise<CommunityListingRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${communityListingSelectColumns}
+	return memoizeReadPerRequest({
+		key: `community-listing:owner-package:${JSON.stringify([input.ownerUserId, input.packageId])}`,
+		load: async () => {
+			const row = await db
+				.prepare(
+					`SELECT ${communityListingSelectColumns}
 			FROM community_listings
 			${communityListingSourceJoin}
 			WHERE community_listings.owner_user_id = ? AND community_listings.package_id = ?${andLiveDeletedAtSql('community_listings')}`,
-		)
-		.bind(input.ownerUserId, input.packageId)
-		.first<Record<string, unknown>>()
-	return row ? mapCommunityListingRow(row) : null
+				)
+				.bind(input.ownerUserId, input.packageId)
+				.first<Record<string, unknown>>()
+			return row ? mapCommunityListingRow(row) : null
+		},
+	})
 }
 
 /**

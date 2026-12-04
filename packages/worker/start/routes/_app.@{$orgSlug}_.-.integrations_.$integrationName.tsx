@@ -15,6 +15,7 @@ export const Route = createFileRoute(
 	'/_app/@{$orgSlug}_/-/integrations_/$integrationName',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: ['q'],
 		workspaceSwitch: {
 			section: 'integrations',

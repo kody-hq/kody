@@ -10,5 +10,5 @@ export const packageInviteLinksQuery = createPageQuery(
 		data: { username: string; kodyId: string }
 		signal: AbortSignal
 	}) => (await loadPackageInviteLinks({ data, signal })).links,
-	{ staleTime: 10_000, freshAuthorization: true },
+	{ staleTime: 10_000 },
 )

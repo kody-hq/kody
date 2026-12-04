@@ -16,6 +16,7 @@ const pageQuery = createPageQuery(
 
 export const Route = createFileRoute('/_app/admin/community-reports')({
 	staticData: {
+		sessionVerification: 'page-data',
 		filterSearchKeys: ['status'],
 		navigation: { rail: 'admin', item: 'community-reports' },
 	},

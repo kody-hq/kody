@@ -5,7 +5,7 @@ import { SignupChooseUsernamePage } from '../pages/signup-choose-username.tsx'
 
 export const Route = createFileRoute('/signup_/choose-username')({
 	// Personalized: email, provider identity, and CSRF must not be publicly cached.
-	staticData: { shell: { mode: 'auth' } },
+	staticData: { sessionVerification: 'page-data', shell: { mode: 'auth' } },
 	loaderDeps: ({ search }) => search,
 	loader: ({ abortController, location }) =>
 		loadSignupChooseUsernamePage({

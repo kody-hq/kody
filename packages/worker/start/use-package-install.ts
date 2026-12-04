@@ -82,7 +82,7 @@ export function usePackageInstall(fork: PackageRepoForkAction | null) {
 		org,
 		picker: orgPicker,
 		loadOwners,
-	} = useCommunityInstallOrg(Boolean(fork?.loggedIn))
+	} = useCommunityInstallOrg(Boolean(fork?.loggedIn), false)
 	const forkStateQuery = useCommunityForkState(fork, org)
 	const liveForkState = forkStateQuery.data ?? null
 	const [forkTarget, setForkTarget] = useState<ForkTargetChoice | null>(null)

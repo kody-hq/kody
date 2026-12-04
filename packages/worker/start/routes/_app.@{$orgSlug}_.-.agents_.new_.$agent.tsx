@@ -1,18 +1,16 @@
 /** @jsxImportSource @emotion/react */
-import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
+import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { isAccountConnectionAgent } from '#universal/account-connections.ts'
 import { AccountConnectionsPage } from '../pages/account-connections.tsx'
-import { loadConnectionsPage } from '#start/server/account-collections'
+import { connectionsPageQuery as pageQuery } from '../connections-page-query.ts'
 import { documentHead } from '../components/document-head.ts'
-const pageQuery = createPageQuery('loadConnectionsPage', loadConnectionsPage, {
-	staleTime: 60_000,
-})
 
 export const Route = createFileRoute(
 	'/_app/@{$orgSlug}_/-/agents_/new_/$agent',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'agents', suffix: ['new', { param: 'agent' }] },
 		navigation: { rail: 'workspace', item: 'agents' },
 		orgScope: { section: 'agents' },

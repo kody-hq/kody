@@ -214,10 +214,6 @@ export type OrgFollowsLoaderData = {
 	ok: true
 	orgSlug: string
 	follows: Array<OrgFollowRow>
-	/** Follow events no enabled package subscription in this org handles. */
-	unhandledEvents: Array<FollowEvent>
-	/** Newest first, across every follow in the org. */
-	recentUpdates: Array<FollowRecentUpdate>
 }
 
 type FollowOperationErrorCode =

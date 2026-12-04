@@ -199,7 +199,7 @@ const overHundredPercent = /\b(?:1(?:0[1-9]|[1-9]\d)|[2-9]\d\d|\d{4,})%/
 const missing = (html: string, parts: Array<string>) =>
 	parts.filter((part) => !html.includes(part))
 
-test('usage page is the one money/caps page: Pro wallet shows balance, packs, limits, rate card, and credit history last', async () => {
+test('Pro Usage renders the wallet, rate card, and credit history while plan limits wait for visibility', async () => {
 	const { html } = await renderUsagePage(usage())
 	expect(html).toMatch(
 		/<a(?=[^>]*href="\/@jane\/-\/usage")(?=[^>]*aria-current="page")[^>]*>/,
@@ -207,7 +207,7 @@ test('usage page is the one money/caps page: Pro wallet shows balance, packs, li
 	const order = [
 		'Activity this month',
 		'Included compute',
-		'Daily rates',
+		'data-page-section="Plan limits"',
 		'id="credits"',
 		'How far credits go',
 		'How credits are charged',
@@ -215,6 +215,7 @@ test('usage page is the one money/caps page: Pro wallet shows balance, packs, li
 	].map((marker) => html.indexOf(marker))
 	for (const index of order) expect(index).toBeGreaterThan(-1)
 	expect(order).toEqual([...order].sort((a, b) => a - b))
+	expect(html).not.toContain('Daily rates')
 	// Activity and included compute render once, not again inside Credits.
 	expect(html.split('Activity this month')).toHaveLength(2)
 	expect(

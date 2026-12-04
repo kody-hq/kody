@@ -88,7 +88,9 @@ function renderCumulativeGraph(input: {
 
 export function WhereItWentPanel({
 	breakdown,
+	anchored = true,
 }: {
+	anchored?: boolean
 	breakdown: CreditAttributionBreakdown
 }) {
 	const [showAll, setShowAll] = useState(false)
@@ -101,7 +103,7 @@ export function WhereItWentPanel({
 	const rows = [...visiblePackages, ...(adHocRow ? [adHocRow] : [])]
 	return (
 		<AccountManagementPanel
-			id={whereItWentSectionId}
+			id={anchored ? whereItWentSectionId : undefined}
 			title="Where it went"
 			description={
 				breakdown.totalCreditsMicroUsd > 0

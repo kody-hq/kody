@@ -12,6 +12,7 @@ const pageQuery = createPageQuery('loadSecretsPage', loadSecretsPage, {
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/secrets_/new')({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: ['q'],
 		workspaceSwitch: { section: 'secrets', suffix: ['new'] },
 		navigation: { rail: 'workspace', item: 'credentials' },
@@ -19,14 +20,14 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/secrets_/new')({
 	},
 	validateSearch: secretsSearch,
 	loaderDeps: ({ search }) => withoutTextSearch(search),
-	beforeLoad: ({ params, location }) => ({
-		pageQueryInput: secretsInput(
-			params.orgSlug,
-			location.searchStr,
-			undefined,
-			true,
-		),
-	}),
+	beforeLoad: ({ params, location }) => {
+		const input = secretsInput(params.orgSlug, location.searchStr)
+		// Named links redirect into credential setup. The ordinary editor
+		// opens over the same results already shown on the Secrets page.
+		return {
+			pageQueryInput: { ...input, create: Boolean(input.creation.name) },
+		}
+	},
 	shouldReload: ({ context }) => !context.inPlaceNavigation,
 	loader: ({ context, preload }) =>
 		loadPageQuery(
@@ -47,7 +48,7 @@ function SecretsPage() {
 			currentHref={location.href}
 			selection={{
 				selectedId: pageQueryInput.selectedSecretId,
-				isCreating: pageQueryInput.create,
+				isCreating: true,
 			}}
 		/>
 	)

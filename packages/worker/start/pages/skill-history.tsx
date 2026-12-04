@@ -22,7 +22,6 @@ type History = Awaited<ReturnType<typeof loadSkillHistory>>
 const historyQuery = createPageQuery('loadSkillHistory', loadSkillHistory, {
 	staleTime: 0,
 	gcTime: 0,
-	freshAuthorization: true,
 })
 
 export function SkillHistory(props: {

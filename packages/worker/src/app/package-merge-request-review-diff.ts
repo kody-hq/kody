@@ -78,29 +78,29 @@ export async function loadPackageMergeRequestReviewDiff(input: {
 		}
 	}
 
-	let publishedFiles: Record<string, string> | null = input.publishedCommit
-		? null
-		: {}
-	let candidateFiles: Record<string, string> | null = null
-	if (input.repoId && input.publishedCommit) {
-		publishedFiles = await readArtifactTreeAtCommit({
-			env: input.env,
-			repoId: input.repoId,
-			commit: input.publishedCommit,
-		})
-	}
-	if (input.repoId) {
-		candidateFiles = await readPackageMergeCandidateTree({
-			env: input.env,
-			repoId: input.repoId,
-			defaultBranch: 'main',
-			baseCommit: input.currentBaseCommit,
-			branch: input.branch,
-			headCommit: input.headCommit,
-			requestId: input.requestId,
-			title: input.title,
-		})
-	}
+	const [publishedFiles, candidateFiles] = await Promise.all([
+		input.publishedCommit
+			? input.repoId
+				? readArtifactTreeAtCommit({
+						env: input.env,
+						repoId: input.repoId,
+						commit: input.publishedCommit,
+					})
+				: null
+			: {},
+		input.repoId
+			? readPackageMergeCandidateTree({
+					env: input.env,
+					repoId: input.repoId,
+					defaultBranch: 'main',
+					baseCommit: input.currentBaseCommit,
+					branch: input.branch,
+					headCommit: input.headCommit,
+					requestId: input.requestId,
+					title: input.title,
+				})
+			: null,
+	])
 	const diffAvailable = publishedFiles !== null && candidateFiles !== null
 	if (publishedFiles === null || candidateFiles === null) {
 		return {

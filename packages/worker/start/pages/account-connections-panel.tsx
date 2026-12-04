@@ -68,7 +68,7 @@ function discordMemberRoleMessage(status: string) {
 }
 
 export function useAccountConnections(
-	initial: AccountConnectionsLoaderData,
+	initial: AccountConnectionsLoaderData | null,
 	href: string,
 ) {
 	const startSocialSignIn = useSocialSignIn()
@@ -76,12 +76,12 @@ export function useAccountConnections(
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const [connecting, setConnectionsBusy] = useState(false)
 	const {
-		connections,
-		canDisconnect,
-		hasUsablePassword,
-		availableProviders,
-		canSyncDiscordRoles,
-	} = initial
+		connections = [],
+		canDisconnect = false,
+		hasUsablePassword = false,
+		availableProviders = [],
+		canSyncDiscordRoles = false,
+	} = initial ?? {}
 	const capture = useSubmitterScope()
 	const options = {
 		mutationKey: ['accountConnections', actorKey],
@@ -203,7 +203,7 @@ export function useAccountConnections(
 			queryClient.setQueriesData<Awaited<ReturnType<typeof loadAccountPage>>>(
 				{ queryKey: pageResourceKey(actorKey, 'loadAccountPage') },
 				(page) =>
-					page
+					page?.payloads.accountConnections
 						? {
 								...page,
 								payloads: {

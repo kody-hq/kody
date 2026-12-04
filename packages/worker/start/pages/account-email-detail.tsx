@@ -1,16 +1,18 @@
 /** @jsxImportSource @emotion/react */
+import { PageSection } from '../components/page-section.tsx'
+import { useState } from 'react'
+import {
+	emailDeliveryEventsQuery,
+	emailSenderOptionsQuery,
+	emailTextQuery,
+} from './email-resource-queries.ts'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { SiteLink } from '../components/site-link.tsx'
-import type { CSSObject } from '@emotion/react'
 import { buildCredentialApprovalHref } from '#universal/credential-contracts.ts'
-import {
-	buildAdminEmailHtmlPreviewDocument,
-	emailHtmlPreviewSandbox,
-} from '#client/email-html-preview.ts'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
 
-import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
+import { EmailMessageBody } from '../components/email-message-body.tsx'
 import {
 	MetadataGrid,
 	TimestampValue,
@@ -34,27 +36,9 @@ import {
 } from './account-email-shared.ts'
 import { Input, Select } from '../components/input.tsx'
 
-const emailBodyPreCss: CSSObject = {
-	margin: 0,
-	whiteSpace: 'pre-wrap',
-	overflowX: 'auto',
-}
-
-const emailBodyEmptyCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-}
-
-const emailHtmlPreviewIframeCss: CSSObject = {
-	display: 'block',
-	width: '100%',
-	minHeight: '24rem',
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	background: colors.surface,
-}
-
 export type AccountEmailDetailProps = {
+	actorKey: string | null
+	org: string | null
 	selectedMessage: AccountEmailMessageDetail
 	classifyState: ClassifyState
 	deleteState: DeleteState
@@ -262,143 +246,11 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 				</div>
 			) : null}
 			{selectedMessage.enable_sender ? (
-				<form
-					onSubmit={(event) => {
-						event.preventDefault()
-						const form = event.currentTarget
-						if (!(form instanceof HTMLFormElement)) return
-						const kodyId = new FormData(form).get('kodyId')
-						if (typeof kodyId !== 'string' || !kodyId.trim()) return
-						const enableSender = selectedMessage.enable_sender
-						if (!enableSender) return
-						props.onNavigate(
-							buildCredentialApprovalHref({
-								username: enableSender.org_slug,
-								kodyId: kodyId.trim(),
-								changes: [],
-								enable: [{ kind: 'subscription', name: enableSender.topic }],
-								sender: enableSender.sender,
-							}),
-						)
-					}}
-					css={{
-						display: 'flex',
-						flexWrap: 'wrap',
-						gap: spacing.sm,
-						alignItems: 'center',
-					}}
-				>
-					{selectedMessage.enable_sender.packages.length > 0 ? (
-						<Select
-							size="sm"
-							name="kodyId"
-							aria-label="Package to enable for this sender"
-						>
-							{selectedMessage.enable_sender.packages.map((pkg) => (
-								<option key={pkg.kody_id} value={pkg.kody_id}>
-									{pkg.kody_id}
-								</option>
-							))}
-						</Select>
-					) : (
-						<Input
-							size="sm"
-							name="kodyId"
-							required
-							aria-label="Package to enable for this sender"
-							placeholder="Package name"
-						/>
-					)}
-					<Button type="submit" variant="secondary">
-						Enable a package for this sender
-					</Button>
-					<SiteLink
-						href={selectedMessage.enable_sender.packages_href}
-						css={{
-							color: colors.textMuted,
-							fontSize: typography.fontSize.sm,
-						}}
-					>
-						Browse packages
-					</SiteLink>
-				</form>
-			) : null}
-			{selectedMessage.narrow_catch_alls.length > 0 ? (
-				<div
-					data-testid="email-narrow-catch-alls"
-					css={{ display: 'grid', gap: spacing.sm }}
-				>
-					{selectedMessage.narrow_catch_alls.map((rule) => (
-						<div
-							key={rule.enablement_id}
-							css={{
-								display: 'flex',
-								flexWrap: 'wrap',
-								gap: spacing.sm,
-								alignItems: 'center',
-							}}
-						>
-							<p css={{ margin: 0, fontSize: typography.fontSize.sm }}>
-								{rule.kody_id} runs for mail from any authenticated sender.
-							</p>
-							{props.narrowArmedId === rule.enablement_id ? (
-								<>
-									<p css={{ margin: 0, fontSize: typography.fontSize.sm }}>
-										This rule will stop running for mail from anyone else.
-									</p>
-									<Button
-										type="button"
-										size="sm"
-										disabled={props.narrowState.pendingId !== null}
-										aria-busy={
-											props.narrowState.pendingId === rule.enablement_id
-										}
-										onClick={() =>
-											props.onNarrowCatchAll({
-												kodyId: rule.kody_id,
-												enablementId: rule.enablement_id,
-											})
-										}
-									>
-										Limit to this sender
-									</Button>
-									<Button
-										type="button"
-										variant="secondary"
-										size="sm"
-										autoFocus
-										disabled={props.narrowState.pendingId !== null}
-										onClick={() => props.onNarrowArm(null)}
-									>
-										Cancel
-									</Button>
-								</>
-							) : (
-								<Button
-									type="button"
-									variant="secondary"
-									size="sm"
-									disabled={props.narrowState.pendingId !== null}
-									onClick={() => props.onNarrowArm(rule.enablement_id)}
-								>
-									Only run it for this sender
-								</Button>
-							)}
-						</div>
-					))}
-					{props.narrowState.error ? (
-						<p
-							role="alert"
-							css={{
-								margin: 0,
-								color: colors.danger,
-								fontSize: typography.fontSize.sm,
-							}}
-						>
-							{props.narrowState.error}
-						</p>
-					) : null}
-				</div>
+				<EmailSenderOptions
+					key={selectedMessage.id}
+					{...props}
+					enableSender={selectedMessage.enable_sender}
+				/>
 			) : null}
 			{selectedMessage.enable_sender ? null : selectedMessage.direction ===
 					'inbound' &&
@@ -513,77 +365,247 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 				>
 					Message body
 				</h3>
-				<Tabs defaultActiveTab="html">
-					<TabList aria-label="Email body">
-						<Tab name="html">HTML</Tab>
-						<Tab name="text">Text</Tab>
-						<Tab name="source">HTML Source</Tab>
-					</TabList>
-					<TabPanel name="html">
-						{selectedMessage.html_body ? (
-							<iframe
-								title="Email HTML preview"
-								sandbox={emailHtmlPreviewSandbox}
-								referrerPolicy="no-referrer"
-								srcDoc={buildAdminEmailHtmlPreviewDocument(
-									selectedMessage.html_body,
-								)}
-								css={emailHtmlPreviewIframeCss}
-							/>
-						) : (
-							<p css={emailBodyEmptyCss}>
-								No HTML body exists for this message.
-							</p>
-						)}
-					</TabPanel>
-					<TabPanel name="text">
-						{selectedMessage.text_body ? (
-							<pre css={emailBodyPreCss}>{selectedMessage.text_body}</pre>
-						) : (
-							<p css={emailBodyEmptyCss}>
-								No text body exists for this message.
-							</p>
-						)}
-					</TabPanel>
-					<TabPanel name="source">
-						{selectedMessage.html_body ? (
-							<pre css={emailBodyPreCss}>{selectedMessage.html_body}</pre>
-						) : (
-							<p css={emailBodyEmptyCss}>
-								No HTML body exists for this message.
-							</p>
-						)}
-					</TabPanel>
-				</Tabs>
+				<EmailMessageBody
+					key={selectedMessage.id}
+					html={selectedMessage.html_body}
+					textQuery={emailTextQuery(
+						props.actorKey,
+						props.org,
+						selectedMessage.id,
+					)}
+				/>
 			</section>
-			{selectedMessage.delivery_events.length > 0 ? (
-				<section css={{ display: 'grid', gap: spacing.sm }}>
-					<h3
-						css={{
-							margin: 0,
-							fontSize: typography.fontSize.base,
-						}}
-					>
-						Delivery events
-					</h3>
-					<ul
-						css={{
-							margin: 0,
-							paddingLeft: spacing.lg,
-							display: 'grid',
-							gap: spacing.xs,
-						}}
-					>
-						{selectedMessage.delivery_events.map((event) => (
-							<li key={event.id}>
-								{event.event_type} ·{' '}
-								{formatNullableTimestamp(event.created_at, 'Unknown')}
-								{event.provider ? ` · ${event.provider}` : ''}
-							</li>
-						))}
-					</ul>
-				</section>
-			) : null}
+			<PageSection
+				key={selectedMessage.id}
+				query={emailDeliveryEventsQuery(
+					props.actorKey,
+					props.org,
+					selectedMessage.id,
+				)}
+				label="Delivery events"
+				loadWhenVisible
+				minBlockSize="2rem"
+				placeholder={null}
+			>
+				{(events) =>
+					events.length > 0 ? (
+						<section css={{ display: 'grid', gap: spacing.sm }}>
+							<h3
+								css={{
+									margin: 0,
+									fontSize: typography.fontSize.base,
+								}}
+							>
+								Delivery events
+							</h3>
+							<ul
+								css={{
+									margin: 0,
+									paddingLeft: spacing.lg,
+									display: 'grid',
+									gap: spacing.xs,
+								}}
+							>
+								{events.map((event) => (
+									<li key={event.id}>
+										{event.event_type} ·{' '}
+										{formatNullableTimestamp(event.created_at, 'Unknown')}
+										{event.provider ? ` · ${event.provider}` : ''}
+									</li>
+								))}
+							</ul>
+						</section>
+					) : null
+				}
+			</PageSection>
 		</div>
+	)
+}
+
+function EmailSenderOptions(
+	props: AccountEmailDetailProps & {
+		enableSender: NonNullable<AccountEmailMessageDetail['enable_sender']>
+	},
+) {
+	const [open, setOpen] = useState(false)
+	const { enableSender, selectedMessage } = props
+	return (
+		<details onToggle={(event) => setOpen(event.currentTarget.open)}>
+			<summary>Package rules for this sender</summary>
+			{open ? (
+				<PageSection
+					query={emailSenderOptionsQuery(
+						props.actorKey,
+						props.org,
+						selectedMessage.id,
+					)}
+					label="Package rules for this sender"
+					minBlockSize="2rem"
+					placeholder={null}
+				>
+					{(options) =>
+						options ? (
+							<div
+								css={{
+									display: 'grid',
+									gap: spacing.sm,
+									marginTop: spacing.sm,
+								}}
+							>
+								<form
+									onSubmit={(event) => {
+										event.preventDefault()
+										const form = event.currentTarget
+										if (!(form instanceof HTMLFormElement)) return
+										const kodyId = new FormData(form).get('kodyId')
+										if (typeof kodyId !== 'string' || !kodyId.trim()) return
+										props.onNavigate(
+											buildCredentialApprovalHref({
+												username: enableSender.org_slug,
+												kodyId: kodyId.trim(),
+												changes: [],
+												enable: [
+													{ kind: 'subscription', name: enableSender.topic },
+												],
+												sender: enableSender.sender,
+											}),
+										)
+									}}
+									css={{
+										display: 'flex',
+										flexWrap: 'wrap',
+										gap: spacing.sm,
+										alignItems: 'center',
+									}}
+								>
+									{options.packages.length > 0 ? (
+										<Select
+											size="sm"
+											name="kodyId"
+											aria-label="Package to enable for this sender"
+										>
+											{options.packages.map((pkg) => (
+												<option key={pkg.kody_id} value={pkg.kody_id}>
+													{pkg.kody_id}
+												</option>
+											))}
+										</Select>
+									) : (
+										<Input
+											size="sm"
+											name="kodyId"
+											required
+											aria-label="Package to enable for this sender"
+											placeholder="Package name"
+										/>
+									)}
+									<Button type="submit" variant="secondary">
+										Enable a package for this sender
+									</Button>
+									<SiteLink
+										href={enableSender.packages_href}
+										css={{
+											color: colors.textMuted,
+											fontSize: typography.fontSize.sm,
+										}}
+									>
+										Browse packages
+									</SiteLink>
+								</form>
+								{options.rules.length > 0 ? (
+									<div
+										data-testid="email-narrow-catch-alls"
+										css={{ display: 'grid', gap: spacing.sm }}
+									>
+										{options.rules.map((rule) => (
+											<div
+												key={rule.enablement_id}
+												css={{
+													display: 'flex',
+													flexWrap: 'wrap',
+													gap: spacing.sm,
+													alignItems: 'center',
+												}}
+											>
+												<p
+													css={{ margin: 0, fontSize: typography.fontSize.sm }}
+												>
+													{rule.kody_id} runs for mail from any authenticated
+													sender.
+												</p>
+												{props.narrowArmedId === rule.enablement_id ? (
+													<>
+														<p
+															css={{
+																margin: 0,
+																fontSize: typography.fontSize.sm,
+															}}
+														>
+															This rule will stop running for mail from anyone
+															else.
+														</p>
+														<Button
+															type="button"
+															size="sm"
+															disabled={props.narrowState.pendingId !== null}
+															aria-busy={
+																props.narrowState.pendingId ===
+																rule.enablement_id
+															}
+															onClick={() =>
+																props.onNarrowCatchAll({
+																	kodyId: rule.kody_id,
+																	enablementId: rule.enablement_id,
+																})
+															}
+														>
+															Limit to this sender
+														</Button>
+														<Button
+															type="button"
+															variant="secondary"
+															size="sm"
+															autoFocus
+															disabled={props.narrowState.pendingId !== null}
+															onClick={() => props.onNarrowArm(null)}
+														>
+															Cancel
+														</Button>
+													</>
+												) : (
+													<Button
+														type="button"
+														variant="secondary"
+														size="sm"
+														disabled={props.narrowState.pendingId !== null}
+														onClick={() =>
+															props.onNarrowArm(rule.enablement_id)
+														}
+													>
+														Only run it for this sender
+													</Button>
+												)}
+											</div>
+										))}
+										{props.narrowState.error ? (
+											<p
+												role="alert"
+												css={{
+													margin: 0,
+													color: colors.danger,
+													fontSize: typography.fontSize.sm,
+												}}
+											>
+												{props.narrowState.error}
+											</p>
+										) : null}
+									</div>
+								) : null}
+							</div>
+						) : null
+					}
+				</PageSection>
+			) : null}
+		</details>
 	)
 }

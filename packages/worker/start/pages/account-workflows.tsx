@@ -31,7 +31,7 @@ import {
 	useQueryClient,
 } from '@tanstack/react-query'
 import { useRouteContext, useRouter } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { workflowCancellationMutationOptions } from '../workflow-cancellation-mutation.ts'
 import { collectionSearch } from '../filter-search.ts'
@@ -46,6 +46,7 @@ import {
 } from './account-management-components.tsx'
 import {
 	RecordTable,
+	type RecordTableColumn,
 	RecordTableSearch,
 	RecordTableSelect,
 	recordBodyCss,
@@ -57,6 +58,14 @@ import {
 } from './workflow-name-display.tsx'
 
 type MessageTone = 'info' | 'error'
+
+const workflowColumns: RecordTableColumn[] = [
+	{ key: 'name', label: 'Workflow', primary: true },
+	{ key: 'source', label: 'Source' },
+	{ key: 'status', label: 'Status' },
+	{ key: 'runAt', label: 'Run at' },
+	{ key: 'updated', label: 'Updated' },
+]
 
 const workflowsRoute = createListDetailLinks('/account/workflows')
 
@@ -193,7 +202,12 @@ export function AccountWorkflowsPage({
 	const message = feedback?.message ?? null
 	const messageTone = feedback?.tone ?? 'info'
 
-	const [cancelArmed, setCancelArmed] = useState(false)
+	const [cancelArmedId, setCancelArmedId] = useState<string | null>(null)
+	const cancelArmed = selectedId !== null && cancelArmedId === selectedId
+	const clearSelectionFeedback = useCallback(() => {
+		setCancelArmedId(null)
+		setFeedback(createUiFeedback(null, 'info'))
+	}, [])
 	const queryClient = useQueryClient()
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const { orgSlug, pageLocation } = useMatchedPageScope()
@@ -296,7 +310,7 @@ export function AccountWorkflowsPage({
 		if (queryClient.isMutating({ mutationKey })) return
 		const isCurrent = captureSubmitter()
 		showMessage(null)
-		setCancelArmed(false)
+		setCancelArmedId(null)
 		mutation.mutate(
 			{ ...input, actorKey, orgSlug },
 			{
@@ -313,10 +327,45 @@ export function AccountWorkflowsPage({
 	const filters = collectionSearch(pageLocation.search)
 	const search = filters.q?.trim() ?? ''
 	const view = filters.view
-	const filteredWorkflows = filterAccountWorkflows(workflows, {
-		view,
-		search,
-	})
+	const filteredWorkflows = useMemo(
+		() => filterAccountWorkflows(workflows, { view, search }),
+		[workflows, view, search],
+	)
+	const listHref = workflowsRoute.buildListHref(getCurrentSearch(), currentHref)
+	const listSearch = new URL(listHref, 'http://localhost').search
+	const rows = useMemo(
+		() =>
+			filteredWorkflows.map((item) => ({
+				id: item.id,
+				href: isMutating
+					? undefined
+					: workflowsRoute.buildDetailHref(item.id, listSearch, listHref),
+				cells: {
+					name: renderWorkflowNameCell({
+						name: item.workflowName,
+						idempotencyKey: item.idempotencyKey,
+					}),
+					source: sourceLabel(item),
+					status: (
+						<span css={{ color: statusColor(item.status) }}>
+							{statusLabel(item.status)}
+						</span>
+					),
+					runAt: (
+						<span css={recordStampCss}>
+							<TimestampValue value={item.runAt} />
+						</span>
+					),
+					updated: (
+						<span css={recordStampCss}>
+							<TimestampValue value={item.updatedAt} />
+						</span>
+					),
+				},
+			})),
+		[filteredWorkflows, isMutating, listHref, listSearch],
+	)
+
 	const listEmptyMessage = emptyWorkflowsMessage({
 		totalCount: workflows.length,
 		filteredCount: filteredWorkflows.length,
@@ -355,10 +404,7 @@ export function AccountWorkflowsPage({
 				mode="expand"
 				ariaLabel="Workflow runs"
 				selectedId={selectedId}
-				onNavigate={() => {
-					setCancelArmed(false)
-					showMessage(null)
-				}}
+				onNavigate={clearSelectionFeedback}
 				countLabel={`${filteredWorkflows.length} of ${workflows.length} shown`}
 				emptyLabel={
 					listEmptyMessage ?? 'No workflows match the current filters.'
@@ -395,45 +441,8 @@ export function AccountWorkflowsPage({
 						</RecordTableSelect>
 					</>
 				}
-				columns={[
-					{ key: 'name', label: 'Workflow', primary: true },
-					{ key: 'source', label: 'Source' },
-					{ key: 'status', label: 'Status' },
-					{ key: 'runAt', label: 'Run at' },
-					{ key: 'updated', label: 'Updated' },
-				]}
-				rows={filteredWorkflows.map((item) => ({
-					id: item.id,
-					href: isMutating
-						? undefined
-						: workflowsRoute.buildDetailHref(
-								item.id,
-								getCurrentSearch(),
-								currentHref,
-							),
-					cells: {
-						name: renderWorkflowNameCell({
-							name: item.workflowName,
-							idempotencyKey: item.idempotencyKey,
-						}),
-						source: sourceLabel(item),
-						status: (
-							<span css={{ color: statusColor(item.status) }}>
-								{statusLabel(item.status)}
-							</span>
-						),
-						runAt: (
-							<span css={recordStampCss}>
-								<TimestampValue value={item.runAt} />
-							</span>
-						),
-						updated: (
-							<span css={recordStampCss}>
-								<TimestampValue value={item.updatedAt} />
-							</span>
-						),
-					},
-				}))}
+				columns={workflowColumns}
+				rows={rows}
 				record={
 					detail ? (
 						<section css={recordBodyCss}>
@@ -542,10 +551,10 @@ export function AccountWorkflowsPage({
 										type="button"
 										disabled={isMutating}
 										variant="danger"
-										onBlur={() => setCancelArmed(false)}
+										onBlur={() => setCancelArmedId(null)}
 										onClick={() => {
 											if (!cancelArmed) {
-												setCancelArmed(true)
+												setCancelArmedId(detail.id)
 												return
 											}
 											void postAction({
@@ -565,7 +574,7 @@ export function AccountWorkflowsPage({
 											type="button"
 											disabled={isMutating}
 											onClick={() => {
-												setCancelArmed(false)
+												setCancelArmedId(null)
 											}}
 											variant="secondary"
 										>

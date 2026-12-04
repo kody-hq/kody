@@ -1,9 +1,14 @@
 /** @jsxImportSource @emotion/react */
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { formatAccessBadge } from '../components/allowed-packages-state.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
-import { validateCredentialSearch } from '../credentials-query.ts'
+import {
+	credentialPackageChoicesQuery,
+	validateCredentialSearch,
+} from '../credentials-query.ts'
 import { docHref } from '#universal/docs-nav.ts'
 
 import { css } from '@emotion/react'
@@ -218,6 +223,7 @@ function packageScopeFilters(
 function isPackageScopeOption(value: string): value is PackageScopeOption {
 	return (packageScopeOptions as ReadonlyArray<string>).includes(value)
 }
+
 /**
  * `/@slug/-/credentials`: every credential the org holds, whatever its kind
  * (Key, OAuth, MCP server, URL, login, signing, vault), in one searchable
@@ -233,7 +239,12 @@ export function AccountCredentialsRoute({
 	currentHref: string
 }) {
 	const router = useRouter()
-	const { pageLocation } = useMatchedPageScope()
+	const { pageLocation, actorKey } = useMatchedPageScope()
+	const [packageFilterOpen, setPackageFilterOpen] = useState(false)
+	const packageChoices = useQuery({
+		...credentialPackageChoicesQuery(actorKey, { orgSlug: payload.orgSlug }),
+		enabled: packageFilterOpen,
+	})
 	function readFilters(search: Record<string, unknown>) {
 		const params = new URLSearchParams()
 		for (const [key, value] of Object.entries(search)) {
@@ -321,12 +332,21 @@ export function AccountCredentialsRoute({
 			: filteredProviders
 	const packageOptions: Array<ComboboxOption> = [
 		{ id: '', label: 'Any package' },
-		...packages.map((pkg) => ({
+		...(packageChoices.isError
+			? packages
+			: (packageChoices.data ?? packages)
+		).map((pkg) => ({
 			id: pkg.id,
 			label: pkg.kodyId,
 			keywords: [pkg.id, pkg.name],
 		})),
 	]
+	if (
+		lockedPackageId &&
+		!packageOptions.some((option) => option.id === lockedPackageId)
+	) {
+		packageOptions.push({ id: lockedPackageId, label: lockedPackageId })
+	}
 	return (
 		<AccountManagementShell layout="list" currentHref={currentHref}>
 			<AccountPageHeader
@@ -498,7 +518,9 @@ export function AccountCredentialsRoute({
 							<option value="unscoped">Not package-scoped</option>
 							<option value="locked">Locked to a package</option>
 						</RecordTableSelect>
-						{packages.length > 0 ? (
+						{credentials.length > 0 ||
+						shownProviders.length > 0 ||
+						lockedPackageId ? (
 							<span css={packageFilterSlotCss}>
 								<Combobox
 									key={`credential-package-filter:${lockedPackageId}`}
@@ -508,6 +530,14 @@ export function AccountCredentialsRoute({
 									placeholder="Any package"
 									value={lockedPackageId}
 									options={packageOptions}
+									onOpenChange={setPackageFilterOpen}
+									optionsStatus={
+										packageChoices.isError
+											? 'Packages could not load.'
+											: packageChoices.isFetching && !packageChoices.data
+												? 'Loading packages…'
+												: undefined
+									}
 									onChange={(packageId) =>
 										updateFilters((current) => ({
 											...current,

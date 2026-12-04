@@ -8,10 +8,9 @@ import { documentHead } from '../components/document-head.ts'
 const pageQuery = createPageQuery(
 	'loadPackageCredentialsPage',
 	loadPackageCredentialsPage,
-	{ freshAuthorization: true },
 )
 export const Route = createFileRoute('/_app/@{$username}_/$kodyId_/triggers')({
-	staticData: { workspaceLayout: 'resource' },
+	staticData: { sessionVerification: 'page-data', workspaceLayout: 'resource' },
 	loaderDeps: ({ search }) => search,
 	context: ({ location, params }) => ({
 		pageQueryInput: {

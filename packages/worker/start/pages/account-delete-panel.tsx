@@ -1,8 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { loadAccountDeleteConfirmation } from '#start/server/account-page'
+import { createPageQuery } from '../page-query.ts'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { Dialog } from '../components/dialog.tsx'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { PasswordRevealInput } from '../components/password-reveal-input.tsx'
 import type { CSSObject } from '@emotion/react'
 import { useState, type FormEvent } from 'react'
@@ -22,11 +25,23 @@ import {
 import { accountActionsCss } from './account-management-components.tsx'
 import { Input } from '../components/input.tsx'
 
-export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
+const deleteConfirmationQuery = createPageQuery(
+	'loadAccountDeleteConfirmation',
+	loadAccountDeleteConfirmation,
+	{ staleTime: 0 },
+)
+
+export function AccountDeletePanel() {
 	const [confirmation, setConfirmation] = useState('')
 	const [password, setPassword] = useState('')
-	const queryClient = useQueryClient()
 	const [open, setOpen] = useState(false)
+	const { actorKey } = useMatchedPageScope()
+	const requirements = useQuery({
+		...deleteConfirmationQuery(actorKey, undefined),
+		enabled: open,
+	})
+	const ready = requirements.isSuccess && !requirements.isFetching
+	const hasUsablePassword = requirements.data?.hasUsablePassword === true
 
 	function closeDialog() {
 		if (deletion.isPending) return
@@ -61,10 +76,9 @@ export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
 
 			return accountDeletedHomePath()
 		},
-		onSuccess: async (href) => {
-			// Stop outstanding reads before discarding the signed-in browser cache.
-			await queryClient.cancelQueries()
-			queryClient.clear()
+		onSuccess: (href) => {
+			// A new document drops the old cache. Clearing it while this page is
+			// mounted can start protected reads after the session has been revoked.
 			window.location.assign(href)
 		},
 	})
@@ -72,14 +86,15 @@ export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
 	function handleDeleteSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
 		if (
+			!ready ||
 			deletion.isPending ||
 			confirmation.trim() !== accountDeletionConfirmationPhrase ||
-			(props.hasUsablePassword && !password)
+			(hasUsablePassword && !password)
 		)
 			return
 		deletion.mutate({
 			confirmation,
-			...(props.hasUsablePassword ? { password } : {}),
+			...(hasUsablePassword ? { password } : {}),
 		})
 	}
 
@@ -89,8 +104,9 @@ export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
 		const confirmationMatches =
 			confirmation.trim() === accountDeletionConfirmationPhrase
 		const canSubmit =
+			ready &&
 			confirmationMatches &&
-			(!props.hasUsablePassword || password.length > 0) &&
+			(!hasUsablePassword || password.length > 0) &&
 			!isDeleting
 
 		return (
@@ -137,6 +153,19 @@ export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
 									confirm.
 								</p>
 							</div>
+							{requirements.isError ? (
+								<p role="alert">
+									Couldn’t load confirmation requirements.{' '}
+									<Button
+										type="button"
+										onClick={() => void requirements.refetch()}
+									>
+										Retry
+									</Button>
+								</p>
+							) : !ready ? (
+								<p role="status">Loading confirmation requirements…</p>
+							) : null}
 							<Field label={<>Type {accountDeletionConfirmationPhrase}</>}>
 								<Input
 									type="text"
@@ -149,7 +178,7 @@ export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
 									onInput={updateConfirmation}
 								/>
 							</Field>
-							{props.hasUsablePassword ? (
+							{hasUsablePassword ? (
 								<div css={fieldCss}>
 									<label
 										htmlFor="delete-account-current-password"

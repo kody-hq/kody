@@ -20,14 +20,15 @@ import {
 } from '#universal/package-files.ts'
 import { AccountManagementMessage } from './account-management-components.tsx'
 import { AccountPackageOwnerDetails } from './account-package-owner-details.tsx'
-import { PackageCreditAttributionPanel } from './account-usage-where-it-went.tsx'
 import { PackageWebhookSettings } from './package-webhook-settings.tsx'
 export function PackageSettingsRoute({
 	data,
 	sessionInsights,
+	usage,
 }: {
 	data: CommunityDetailApiPayload
 	sessionInsights: ReactNode
+	usage?: ReactNode
 }) {
 	const ownerPackage = data.ownerPackage ?? null
 	const capture = useSubmitterScope()
@@ -122,13 +123,7 @@ export function PackageSettingsRoute({
 					}}
 					lockInFlight={lockBusy}
 					onToggleLock={() => void toggleLock()}
-					usage={
-						ownerPackage.creditAttribution ? (
-							<PackageCreditAttributionPanel
-								row={ownerPackage.creditAttribution}
-							/>
-						) : null
-					}
+					usage={usage}
 					webhooks={
 						<>
 							<PackageWebhookSettings

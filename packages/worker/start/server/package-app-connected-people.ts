@@ -31,6 +31,7 @@ export const loadPackageAppConnectedPeople = createServerFn({ method: 'GET' })
 		try {
 			return await withWebsiteRead({}, async ({ request, env, user }) => {
 				const page = await loadPackagePage({
+					view: 'tab',
 					env,
 					request,
 					username: data.username,

@@ -12,11 +12,9 @@ import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import {
 	getOrgBySlug,
-	listOrgsForPerson,
 	loadOrgBindingForSlug,
 	type OrgBinding,
 } from '#worker/orgs/repo.ts'
-import { listTeams } from '#worker/orgs/org-teams-list.ts'
 import { listGrantableProfiles } from '#worker/profiles/package-grants.ts'
 import type { AutomationExecutionSettingView } from '#universal/automation-execution.ts'
 import { executionContextsFlagKey } from '#universal/feature-flags/registry.ts'
@@ -115,12 +113,15 @@ export async function loadExecutionContextsScope(input: {
 	request: Request
 	user: AppUser
 	orgSlug: string
+	orgBinding?: OrgBinding
 }): Promise<ExecutionContextsScope | null> {
-	const binding = await loadOrgBindingForSlug(
-		input.env.APP_DB,
-		input.user.mcpUser.userId,
-		input.orgSlug,
-	)
+	const binding =
+		input.orgBinding ??
+		(await loadOrgBindingForSlug(
+			input.env.APP_DB,
+			input.user.mcpUser.userId,
+			input.orgSlug,
+		))
 	if (!binding) return null
 	return {
 		ctx: websiteCapabilityContext({ ...input, orgBinding: binding }),
@@ -138,7 +139,7 @@ export async function executionContextsCapabilitiesAvailable() {
 }
 
 async function callCapability(
-	scope: ExecutionContextsScope,
+	scope: Pick<ExecutionContextsScope, 'ctx'>,
 	name: CapabilityName,
 	args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
@@ -399,30 +400,26 @@ export async function loadExecutionContextsPageData(input: {
 	request: Request
 	user: AppUser
 	orgSlug: string
+	orgBinding?: OrgBinding
 	contextId: string | null
 	cursor: string | null
 }): Promise<ExecutionContextsPageData | { notFound: true }> {
 	const { env, user } = input
-	const pageOrg = await getOrgBySlug(env.APP_DB, input.orgSlug)
+	const pageOrgId =
+		input.orgBinding?.org.id ??
+		(await getOrgBySlug(env.APP_DB, input.orgSlug))?.id
 	const enabled =
 		(await isFeatureEnabled(
 			env.APP_DB,
 			executionContextsFlagKey,
 			user.userId,
-			pageOrg ? { orgId: pageOrg.id } : null,
+			pageOrgId ? { orgId: pageOrgId } : null,
 		)) && (await executionContextsCapabilitiesAvailable())
 	if (!enabled) return { enabled: false, orgSlug: input.orgSlug }
 	const scope = await loadExecutionContextsScope(input)
 	if (!scope) return { notFound: true }
 	try {
-		const [
-			listResult,
-			chainResult,
-			selectedResult,
-			teams,
-			orgs,
-			machineAccess,
-		] = await Promise.all([
+		const [listResult, chainResult, selectedResult] = await Promise.all([
 			callCapability(
 				scope,
 				executionContextCapabilityNames.list,
@@ -439,19 +436,10 @@ export async function loadExecutionContextsPageData(input: {
 						throw error
 					})
 				: Promise.resolve(null),
-			// Grant-only collaborators share a context, not the org's team roster.
-			scope.personal || scope.binding.role == null
-				? Promise.resolve([])
-				: listTeams(env.APP_DB, scope.org.id),
-			listOrgsForPerson(env.APP_DB, user.mcpUser.userId),
-			input.contextId
-				? loadMachineAccess(scope, input.contextId)
-				: Promise.resolve(null),
 		])
 		const orgSlug = scope.org.slug ?? input.orgSlug
 		const contexts = visibleContexts(readContexts(listResult), Date.now())
 		const selected = selectedResult ? readContext(selectedResult) : null
-		if (selected && machineAccess) selected.machineAccess = machineAccess
 		const chain = parseChain(record(chainResult.chain) ?? chainResult)
 		const listed = new Set(contexts.map((context) => context.id))
 		const chainContexts = (
@@ -485,18 +473,6 @@ export async function loadExecutionContextsPageData(input: {
 			enabled: true,
 			orgSlug,
 			personalOrg: scope.personal,
-			teams: teams.map((team) => ({
-				slug: team.slug,
-				name: team.name,
-				orgSlug,
-			})),
-			attachableOrgs: orgs
-				.filter(
-					(org) =>
-						org.id !== scope.org.id &&
-						(org.role === 'owner' || org.role === 'admin'),
-				)
-				.map((org) => ({ slug: org.slug })),
 			contexts: selected
 				? contexts.map((context) =>
 						context.id === selected.id ? { ...context, ...selected } : context,
@@ -976,25 +952,31 @@ function normalizeMachineAccessEntry(
 }
 
 async function readMachineAccess(
-	scope: ExecutionContextsScope,
+	scope: Pick<ExecutionContextsScope, 'ctx' | 'org'>,
 	result: Record<string, unknown>,
 ): Promise<ExecutionContextMachineAccess> {
 	const db = scope.ctx.env.APP_DB
 	const viewerId = scope.ctx.callerContext.request?.actor?.userId ?? null
-	const profiles = viewerId
-		? await listGrantableProfiles({
-				db,
-				orgId: scope.org.id,
-				actingUserId: viewerId,
-			})
+	const capabilities = Array.isArray(result.capabilities)
+		? result.capabilities.flatMap(
+				(entry) => normalizeMachineAccessEntry(entry) ?? [],
+			)
 		: []
+	const profiles =
+		viewerId &&
+		capabilities.some(
+			(entry) =>
+				entry.shareable && (entry.kind === 'command' || entry.kind === 'lan'),
+		)
+			? await listGrantableProfiles({
+					db,
+					orgId: scope.org.id,
+					actingUserId: viewerId,
+				})
+			: []
 	return {
 		canGrant: result.canGrant === true,
-		capabilities: Array.isArray(result.capabilities)
-			? result.capabilities.flatMap(
-					(entry) => normalizeMachineAccessEntry(entry) ?? [],
-				)
-			: [],
+		capabilities,
 		profiles: profiles.map((profile) => ({
 			id: profile.id,
 			name: profile.name,
@@ -1002,9 +984,18 @@ async function readMachineAccess(
 	}
 }
 
+export function loadExecutionContextMachineAccessForUser(
+	input: ScopedInput & { orgBinding: OrgBinding; contextId: string },
+) {
+	return loadMachineAccess(
+		{ ctx: websiteCapabilityContext(input), org: input.orgBinding.org },
+		input.contextId,
+	)
+}
+
 /** Null when the machine is not shared with the viewer, or is gone. */
 async function loadMachineAccess(
-	scope: ExecutionContextsScope,
+	scope: Pick<ExecutionContextsScope, 'ctx' | 'org'>,
 	contextId: string,
 ): Promise<ExecutionContextMachineAccess | null> {
 	try {

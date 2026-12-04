@@ -10,6 +10,8 @@ import {
 	loadPageQuery,
 	pageRenderBudgetMs,
 } from './page-query.ts'
+import { mcpServersPageQuery } from './mcp-servers-query.ts'
+import { connectedPeoplePageQuery } from './package-app-connected-people-query.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
 	getRequestContext,
@@ -36,7 +38,7 @@ function deferred<T>() {
 }
 
 describe('page query ownership', () => {
-	it('loads an invalidated resource independently of its pending write', async () => {
+	it('shows cached data while an invalidated resource refreshes independently of its pending write', async () => {
 		const cache = client()
 		const write = deferred<void>()
 		const nextRead = deferred<{ title: string }>()
@@ -53,12 +55,70 @@ describe('page query ownership', () => {
 			refetchType: 'none',
 		})
 		const navigation = ensurePageQuery(cache, options, false)
+		expect(await navigation).toEqual({ title: 'Previous title' })
 		await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
 		nextRead.resolve({ title: 'Server title' })
-		expect(await navigation).toEqual({ title: 'Server title' })
+		await vi.waitFor(() =>
+			expect(cache.getQueryData(options.queryKey)).toEqual({
+				title: 'Server title',
+			}),
+		)
 		expect(cache.isMutating()).toBe(1)
 		write.resolve()
 		await writing
+	})
+
+	it('opens Connected People from the current account and package cache while it refreshes', async () => {
+		const cache = client()
+		const input = { username: 'workspace', kodyId: 'package' }
+		const refresh = deferred<string>()
+		const read = vi.fn(() => refresh.promise)
+		const { queryKey, meta } = connectedPeoplePageQuery('actor-a', input)
+		const options = queryOptions({
+			queryKey: Array.from(queryKey),
+			meta,
+			queryFn: read,
+		})
+		cache.setQueryData(options.queryKey, 'previous list')
+		await cache.invalidateQueries({
+			queryKey: options.queryKey,
+			refetchType: 'none',
+		})
+
+		expect(await ensurePageQuery(cache, options, false)).toBe('previous list')
+		expect(read).toHaveBeenCalledTimes(1)
+		expect(
+			cache.getQueryData(connectedPeoplePageQuery('actor-b', input).queryKey),
+		).toBeUndefined()
+		refresh.resolve('updated list')
+		await vi.waitFor(() =>
+			expect(cache.getQueryData(options.queryKey)).toBe('updated list'),
+		)
+	})
+
+	it('shares MCP server lists across rows within the same account and workspace', () => {
+		const input = { orgSlug: 'workspace' }
+		const list = mcpServersPageQuery('actor-a', input)
+		const detail = mcpServersPageQuery('actor-a', {
+			...input,
+			serverId: 'server-a',
+		})
+		const approval = (packageId: string) =>
+			mcpServersPageQuery('actor-a', {
+				...input,
+				serverId: 'server-a',
+				packageId,
+			}).queryKey
+
+		expect(detail.queryKey).toEqual(list.queryKey)
+		expect(mcpServersPageQuery('actor-b', input).queryKey).not.toEqual(
+			list.queryKey,
+		)
+		expect(
+			mcpServersPageQuery('actor-a', { orgSlug: 'other' }).queryKey,
+		).not.toEqual(list.queryKey)
+		expect(approval('package-a')).not.toEqual(list.queryKey)
+		expect(approval('package-a')).not.toEqual(approval('package-b'))
 	})
 
 	it.each([false, true])(
@@ -244,26 +304,7 @@ describe('page query ownership', () => {
 		await ensurePageQuery(cache, query, true)
 		expect(read).toHaveBeenCalledTimes(2)
 	})
-	it('awaits an explicitly invalidated revision so Router metadata cannot reuse the old title', async () => {
-		const cache = client()
-		const next = deferred<{ title: string }>()
-		const read = vi.fn(() => next.promise)
-		const options = createPageQuery('loadProfile', read)('actor-a', undefined)
-		cache.setQueryData(options.queryKey, { title: 'Old title' })
-		await cache.invalidateQueries({
-			queryKey: options.queryKey,
-			refetchType: 'none',
-		})
-		let settled = false
-		const loading = ensurePageQuery(cache, options, false).then((value) => {
-			settled = true
-			return value
-		})
-		await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
-		expect(settled).toBe(false)
-		next.resolve({ title: 'New title' })
-		expect(await loading).toEqual({ title: 'New title' })
-	})
+
 	it('reuses fresh data and returns stale data before its background read completes', async () => {
 		const cache = client()
 		const next = deferred<{ revision: number }>()

@@ -8,17 +8,22 @@ import type { PublicCommunityListing } from '#universal/community-public-types.t
 
 const publicLocation = vi.hoisted(() => ({
 	hostedUrl: 'https://app.example.com/' as string | null,
+	approved: true,
+	lookups: 0,
 }))
 
 vi.mock('#worker/package-app-public-url.ts', () => ({
-	resolvePublicPackageAppLocation: async () =>
-		publicLocation.hostedUrl
+	resolvePublicPackageAppLocation: async () => {
+		publicLocation.lookups++
+		return publicLocation.hostedUrl
 			? { hostedUrl: publicLocation.hostedUrl, appBasePath: '' }
-			: null,
+			: null
+	},
 }))
 
 vi.mock('#app/package-app-internet-visible.ts', () => ({
-	resolveInternetVisibleApprovedCommit: async () => 'abc123',
+	resolveInternetVisibleApprovedCommit: async () =>
+		publicLocation.approved ? 'abc123' : null,
 }))
 
 vi.mock('#app/package-app-owner.ts', () => ({
@@ -170,6 +175,30 @@ test('open app for public readers prefers a verified custom domain URL', async (
 		packageAppHref: 'https://app.example.com/',
 		packageAppOriginHref: null,
 	})
+})
+
+test('private apps skip hosted URL lookup for viewers without run access', async () => {
+	publicLocation.approved = false
+	const lookups = publicLocation.lookups
+	try {
+		await expect(
+			resolvePackageAppLinks({
+				env: {
+					PACKAGE_APP_BASE_URL: 'https://kody.run',
+					APP_BASE_URL: 'https://kody.test',
+				} as unknown as Env,
+				username: 'pkg-owner',
+				kodyId: 'demo-app',
+				hasPackage: true,
+				hasApp: true,
+				ownerUserId: 'org-owner',
+				viewerMayRun: false,
+			}),
+		).resolves.toEqual({ packageAppHref: null, packageAppOriginHref: null })
+		expect(publicLocation.lookups).toBe(lookups)
+	} finally {
+		publicLocation.approved = true
+	}
 })
 
 test('open app for public readers falls back to the kody.run hosted URL', async () => {

@@ -32,6 +32,7 @@ test('?org evaluates flags with that org as the page org', async () => {
 			expect.any(Request),
 			expect.anything(),
 			pathname,
+			{ includeInvites: true },
 		)
 	}
 })
