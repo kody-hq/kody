@@ -3,6 +3,7 @@ import { mapWithConcurrency } from '#worker/concurrency.ts'
 import type { OrgBinding } from '#worker/orgs/repo.ts'
 import { loadOrgRepositoriesData } from '#app/org-repositories-data.ts'
 import { resolvePackageAppLinks } from '#app/package-repo-actions.ts'
+import { loadPackageAppLastOpened } from '#app/package-app-last-opened.ts'
 
 type OrgAppsInput = {
 	env: Env
@@ -54,14 +55,28 @@ export async function loadOrgAppsData(input: OrgAppsInput) {
 }
 
 /**
- * The first `limit` apps from {@link loadOrgAppsData} that the viewer may
- * open, resolving links a page at a time so apps the viewer cannot run never
- * take a slot. Backs the Overview Apps rail.
+ * The first `limit` apps the viewer may open: the ones they opened most
+ * recently first, then the rest most recently updated first. Links resolve a
+ * page at a time so apps the viewer cannot run never take a slot. Backs the
+ * Overview Apps rail.
  */
 export async function loadOrgOpenableAppsData(
 	input: OrgAppsInput & { limit: number },
 ) {
-	const { username, visibleApps } = await loadVisibleApps(input)
+	const [{ username, visibleApps: updatedOrder }, lastOpened] =
+		await Promise.all([
+			loadVisibleApps(input),
+			loadPackageAppLastOpened(input.env.APP_DB, {
+				orgId: input.binding.org.id,
+				personId: input.user.mcpUser.userId,
+			}),
+		])
+	const visibleApps = updatedOrder.toSorted((left, right) => {
+		const leftOpened = lastOpened.get(left.kodyId) ?? ''
+		const rightOpened = lastOpened.get(right.kodyId) ?? ''
+		if (leftOpened === rightOpened) return 0
+		return leftOpened < rightOpened ? 1 : -1
+	})
 	const apps: Array<(typeof visibleApps)[number] & { appHref: string }> = []
 	for (
 		let offset = 0;

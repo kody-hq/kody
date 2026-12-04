@@ -147,7 +147,11 @@ import {
 	refuseUnapprovedAnonymousServe,
 } from '#worker/package-runtime/package-app-anonymous-serve.ts'
 import { wantsJson } from '#worker/utils.ts'
-import { applyPackageAppDefaults } from '#worker/package-runtime/package-app-defaults.ts'
+import {
+	applyPackageAppDefaults,
+	isPackageAppPageVisit,
+} from '#worker/package-runtime/package-app-defaults.ts'
+import { recordPackageAppLastOpened } from '#app/package-app-last-opened.ts'
 import { refusePackageAppWriteOverRateLimit } from '#worker/package-runtime/package-app-default-rate-limit.ts'
 import {
 	pushServerTiming,
@@ -1234,6 +1238,20 @@ async function servePackageAppRequestWithId(input: {
 			}),
 			serverTiming,
 		)
+	}
+	// Every signed-in launch path (handoff, OAuth host, ticket, inline) ends
+	// here, so a person's page visit past consent is the app open.
+	if (
+		visitor &&
+		!visitor.profile &&
+		dispatch === undefined &&
+		isPackageAppPageVisit(request)
+	) {
+		recordPackageAppLastOpened(env.APP_DB, {
+			packageId: savedPackage.id,
+			orgId: owner.userId,
+			personId: visitor.userId,
+		})
 	}
 	const packageRealtimePath = parsePackageRealtimePath(packageRealtimeRestPath)
 	const cookiePrefix = await packageAppCookiePrefix(savedPackage.id)
