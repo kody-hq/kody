@@ -121,14 +121,27 @@ function asLocalKodyRun(result: ToolCallResult, via: string): ToolCallResult {
 			? (result.structuredContent as Record<string, unknown>)
 			: null
 	if (!structured) return result
-	const { usage: _usage, ...rest } = structured
+	const { usage: _usage, ranOn, ...rest } = structured
+	const content = [...result.content]
+	const hostedName =
+		ranOn !== null &&
+		typeof ranOn === 'object' &&
+		typeof (ranOn as { name?: unknown }).name === 'string'
+			? (ranOn as { name: string }).name
+			: null
+	const last = content.at(-1)
+	if (
+		hostedName &&
+		last?.type === 'text' &&
+		(last.text?.startsWith(`Ran on ${hostedName}`) ||
+			last.text?.startsWith(`Running on ${hostedName}`))
+	) {
+		content.pop()
+	}
 	return {
 		...result,
 		content: [
-			...result.content.filter(
-				(part) =>
-					!(part.type === 'text' && /^(Ran|Running) on /.test(part.text ?? '')),
-			),
+			...content,
 			{ type: 'text', text: `${describeLocalKodyRun(via)}.` },
 		],
 		structuredContent: {
