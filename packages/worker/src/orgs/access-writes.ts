@@ -745,6 +745,7 @@ export type TrustedBackfillGrantInput = Pick<
 	subject: Extract<GrantSubject, { type: 'user' }>
 	permissions: ReadonlyArray<OrgPermission>
 	backfillSource: 'unified-resource-permissions'
+	expectedRole: OrgRole
 }
 
 /** Migration-only writer; does not replace a creator or human grant. */
@@ -757,15 +758,25 @@ export async function insertBackfillGrant(input: TrustedBackfillGrantInput) {
 	const now = new Date().toISOString()
 	const id = crypto.randomUUID()
 	const permissions = [...new Set(input.permissions)]
-	await runAccessBatchWithAudit({
-		db: input.db,
+	const { changed } = await runAppDbBatchWithOrgAudit({
+		appDb: input.db,
 		audit: input.audit,
+		onlyIfChanged: true,
 		statements: [
 			input.db
 				.prepare(
 					`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type,
 					subject_id, created_by_user_id, created_at, updated_at, backfill_source)
-				VALUES (?, ?, ?, ?, 'user', ?, ?, ?, ?, ?)`,
+				SELECT ?1, ?2, ?3, ?4, 'user', ?5, ?6, ?7, ?8, ?9
+				WHERE NOT EXISTS (
+					SELECT 1 FROM grants
+					WHERE org_id = ?2 AND resource_type = ?3 AND resource_id = ?4
+						AND subject_type = 'user' AND subject_id = ?5 AND backfill_source = ?9
+				)
+				AND EXISTS (
+					SELECT 1 FROM org_memberships WHERE org_id = ?2 AND user_id = ?5
+						AND deleted_at IS NULL AND role = ?10
+				)`,
 				)
 				.bind(
 					id,
@@ -777,15 +788,18 @@ export async function insertBackfillGrant(input: TrustedBackfillGrantInput) {
 					now,
 					now,
 					input.backfillSource,
+					input.expectedRole,
 				),
 			...permissions.map((permission) =>
 				input.db
 					.prepare(
-						'INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)',
+						'INSERT INTO grant_permissions (grant_id, permission) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM grants WHERE id = ?1 AND deleted_at IS NULL)',
 					)
 					.bind(id, permission),
 			),
-			bumpAccessEpochStatement(input.db, input.orgId),
+			bumpAccessEpochStatement(input.db, input.orgId, {
+				onlyIfPreviousChanged: true,
+			}),
 		],
 		event: {
 			orgId: input.orgId,
@@ -800,7 +814,7 @@ export async function insertBackfillGrant(input: TrustedBackfillGrantInput) {
 			},
 		},
 	})
-	return { id }
+	return { id, changed }
 }
 
 export async function updateOrgMemberRole(input: {

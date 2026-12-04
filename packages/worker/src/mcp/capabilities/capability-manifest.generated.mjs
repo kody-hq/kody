@@ -7890,6 +7890,329 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminUserMeterParityOutput = {\n\treport: {\n\tgeneratedAt: string\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\t/** UserMeter-only daily counter reads. There is no D1 entitlement_daily_counters mirror, so no D1 comparison exists. */\n\tdaily: {\n\tday: string\n\tresources: Array<{\n\tresource: \"email_sends_per_day\" | \"email_receives_per_day\" | \"execute_unique_workers_per_day\" | \"outbound_fetches_per_day\" | \"job_runs_per_day\" | \"automation_invocations_per_day\"\n\tmeterCount: number | null\n\tneedsBootstrap: boolean\n}>\n}\n\tstorage: {\n\t/** Physical recompute from D1 payload tables (the reconcile-lane source), not a stored mirror. */\n\td1Bytes: number\n\tmeterBytes: number | null\n\tneedsBootstrap: boolean\n\tdelta: number | null\n\tparity: boolean\n}\n\tdeletion: {\n\td1DeletingAt: string | null\n\tmeterDeletingAt: string | null\n\t/** True when D1 users.deleting_at matches the UserMeter tombstone. */\n\tdeletingAtParity: boolean\n\t/** Count of active write leases in the authoritative UserMeter Durable Object. */\n\tactiveLeaseCount: number\n}\n} | null\n}"
 				},
 				{
+					"name": "adminUnifiedPermissionsBackfill",
+					"domain": "admin",
+					"description": "Plan or apply one page of tagged concrete grants for the active org. Requires an org Owner who is also a site admin. Defaults to dry run. Submit nextCursor to continue; use verify to report parity and enablement eligibility without writing.",
+					"keywords": [
+						"admin",
+						"permission",
+						"backfill",
+						"parity",
+						"enablement"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"apply": {
+								"type": "boolean"
+							},
+							"verify": {
+								"type": "boolean"
+							},
+							"cursor": {
+								"type": "object",
+								"properties": {
+									"orgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"afterGrant": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"orgId",
+									"afterGrant"
+								],
+								"additionalProperties": false
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"orgId": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"planned": {
+										"type": "number"
+									},
+									"written": {
+										"type": "number"
+									},
+									"applied": {
+										"type": "number"
+									},
+									"nextCursor": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"orgId": {
+														"type": "string",
+														"minLength": 1
+													},
+													"afterGrant": {
+														"type": [
+															"string",
+															"null"
+														]
+													}
+												},
+												"required": [
+													"orgId",
+													"afterGrant"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"grants": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"member": {
+													"type": "object",
+													"properties": {
+														"user_id": {
+															"type": "string"
+														},
+														"role": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"user_id",
+														"role"
+													],
+													"additionalProperties": false
+												},
+												"resource": {
+													"type": "object",
+													"properties": {
+														"type": {
+															"type": "string"
+														},
+														"id": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"type",
+														"id"
+													],
+													"additionalProperties": false
+												},
+												"permissions": {
+													"readOnly": true,
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												}
+											},
+											"required": [
+												"member",
+												"resource",
+												"permissions"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"orgId",
+									"planned",
+									"written",
+									"applied",
+									"nextCursor",
+									"grants"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"orgId": {
+										"type": "string"
+									},
+									"decisions": {
+										"type": "number"
+									},
+									"failures": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"userId": {
+													"type": "string"
+												},
+												"permission": {
+													"type": "string"
+												},
+												"resource": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"before": {
+													"type": "boolean"
+												},
+												"after": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"userId",
+												"permission",
+												"resource",
+												"before",
+												"after"
+											],
+											"additionalProperties": false
+										}
+									},
+									"expectedDeltas": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"userId": {
+													"type": "string"
+												},
+												"kind": {
+													"type": "string"
+												},
+												"permission": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"userId",
+												"kind"
+											],
+											"additionalProperties": false
+										}
+									},
+									"enablements": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"enablerUserId": {
+													"type": "string"
+												},
+												"triggerKind": {
+													"type": "string"
+												},
+												"state": {
+													"type": "string"
+												},
+												"eligible": {
+													"type": "boolean"
+												},
+												"pause": {
+													"anyOf": [
+														{
+															"type": "object",
+															"properties": {
+																"reason": {
+																	"type": "string"
+																},
+																"permission": {
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"resourceType": {
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"resourceId": {
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"credentialId": {
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"reason",
+																"permission",
+																"resourceType",
+																"resourceId",
+																"credentialId"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "null"
+														}
+													]
+												}
+											},
+											"required": [
+												"id",
+												"enablerUserId",
+												"triggerKind",
+												"state",
+												"eligible",
+												"pause"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"orgId",
+									"decisions",
+									"failures",
+									"expectedDeltas",
+									"enablements"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type AdminUnifiedPermissionsBackfillInput = {\n\tapply?: boolean\n\tverify?: boolean\n\tcursor?: {\n\torgId: string\n\tafterGrant: string | null\n}\n}",
+					"outputTypeDefinition": "type AdminUnifiedPermissionsBackfillOutput = {\n\torgId: string | null\n\tplanned: number\n\twritten: number\n\tapplied: number\n\tnextCursor: {\n\torgId: string\n\tafterGrant: string | null\n} | null\n\tgrants: Array<{\n\tmember: {\n\tuser_id: string\n\trole: string\n}\n\tresource: {\n\ttype: string\n\tid: string\n}\n\tpermissions: Array<string>\n}>\n} | {\n\torgId: string\n\tdecisions: number\n\tfailures: Array<{\n\tuserId: string\n\tpermission: string\n\tresource: string | null\n\tbefore: boolean\n\tafter: boolean\n}>\n\texpectedDeltas: Array<{\n\tuserId: string\n\tkind: string\n\tpermission?: string\n}>\n\tenablements: Array<{\n\tid: string\n\tenablerUserId: string\n\ttriggerKind: string\n\tstate: string\n\teligible: boolean\n\tpause: {\n\treason: string\n\tpermission: string | null\n\tresourceType: string | null\n\tresourceId: string | null\n\tcredentialId: string | null\n} | null\n}>\n}"
+				},
+				{
 					"name": "adminRunLogSqlBilling",
 					"domain": "admin",
 					"description": "Read-only content-free RunLog SQLite billing and schema snapshot for one user: per-statement rowsRead/rowsWritten since the object last started (SQL text with ? placeholders, highest rows read first), run_logs PRAGMA index_list/table_info, COUNT(*) for runs/run_logs/ledger/workflow_projections, EXPLAIN QUERY PLAN for run_id DELETE/SELECT, and run_count meta versus COUNT(*) FROM runs. Admin-only; never returns run rows, logs, or other user-authored content. Same as listRuns or getSqlBillingStats: the first RPC on an account that has never used RunLog instantiates that Durable Object and writes the empty schema. Prefer inspecting accounts that already have run history.",
@@ -55170,7 +55493,7 @@ export const capabilityManifest = {
 								"maxLength": 100
 							},
 							"scopes": {
-								"description": "Org-permission scopes for the eventual `kody_at_`. Omit for the same scopes `kody login` gets: every org permission, capped by your org role on each request and by a parent API token's own scopes. Pass a list only when you want a narrower token; it replaces the default. There is no write-implies-read hierarchy.\n`file:read`: Granted `file:read` in this org.\n`file:comment`: Granted `file:comment` in this org.\n`file:write`: Granted `file:write` in this org.\n`file:delete`: Granted `file:delete` in this org.\n`file:manage_access`: Granted `file:manage_access` in this org.\n`package:read`: Read saved packages and package-backed resources.\n`package:execute`: Execute saved packages.\n`package:write`: Change saved packages and package-backed resources.\n`package:delete`: Delete saved packages.\n`package:publish`: Publish packages to the community catalog.\n`package:manage_access`: Manage package access grants.\n`app:read`: Read package apps.\n`app:execute`: Run package apps.\n`app:write`: Granted `app:write` in this org.\n`app:delete`: Granted `app:delete` in this org.\n`app:manage_access`: Granted `app:manage_access` in this org.\n`job:read`: Read package jobs and workflow runs.\n`job:execute`: Run package jobs.\n`job:write`: Granted `job:write` in this org.\n`job:manage_access`: Granted `job:manage_access` in this org.\n`secret:use`: Use secrets without reading plaintext.\n`secret:read`: Granted `secret:read` in this org.\n`secret:read_local`: Read secret values on this machine with the Kody CLI, only for secrets a person turned on local reads for.\n`secret:write`: Change existing secrets (plaintext is never returned).\n`secret:delete`: Granted `secret:delete` in this org.\n`secret:manage_access`: Granted `secret:manage_access` in this org.\n`integration:use`: Use connected integrations.\n`integration:read`: Read OAuth integrations and connected MCP servers.\n`integration:write`: Granted `integration:write` in this org.\n`integration:delete`: Granted `integration:delete` in this org.\n`integration:manage_access`: Granted `integration:manage_access` in this org.\n`memory:read`: Read memories and MCP server instructions.\n`memory:write`: Change existing memories.\n`memory:delete`: Granted `memory:delete` in this org.\n`memory:manage_access`: Granted `memory:manage_access` in this org.\n`email:read`: Read inboxes and messages.\n`email:send`: Send email.\n`email:write`: Granted `email:write` in this org.\n`email:delete`: Granted `email:delete` in this org.\n`email:manage_access`: Granted `email:manage_access` in this org.\n`execution_context:read`: Granted `execution_context:read` in this org.\n`execution_context:execute`: Granted `execution_context:execute` in this org.\n`execution_context:command`: Granted `execution_context:command` in this org.\n`execution_context:write`: Granted `execution_context:write` in this org.\n`execution_context:delete`: Granted `execution_context:delete` in this org.\n`execution_context:manage_access`: Granted `execution_context:manage_access` in this org.\n`machine_capability:use`: Granted `machine_capability:use` in this org.\n`file:create`: Granted `file:create` in this org.\n`package:create`: Create saved packages.\n`secret:create`: Create new secrets.\n`integration:create`: Granted `integration:create` in this org.\n`memory:create`: Create new memories.\n`execution_context:create`: Granted `execution_context:create` in this org.\n`org:read`: Read this org’s profile, members, and billing summary.\n`org:write`: Change this org’s profile and settings.\n`org:delete`: Delete this org.\n`org:execute`: Run execute and local CapabilityProxy hops for this org (API tokens need this scope; CLI `kody login` OAuth is a separate credential).\n`search:read`: Run unified Kody search.\n`member:read`: Read org members.\n`member:write`: Invite and change org members.\n`member:delete`: Remove org members.\n`team:read`: Read teams.\n`team:write`: Create and change teams.\n`team:delete`: Delete teams.\n`billing:read`: Read billing and plan.\n`billing:write`: Change billing and plan.\n`audit:read`: Read the org audit log.\n`token:read`: List and inspect API tokens.\n`token:delete`: Revoke API tokens.\n`profile:manage`: Create, list, shorten, and revoke your profiles (Owners: list and revoke any profile in the org).",
+								"description": "Org-permission scopes for the eventual `kody_at_`. Omit for the same scopes `kody login` gets: every org permission, capped by your org role on each request and by a parent API token's own scopes. Pass a list only when you want a narrower token; it replaces the default. There is no write-implies-read hierarchy.\n`file:read`: Granted `file:read` in this org.\n`file:comment`: Granted `file:comment` in this org.\n`file:write`: Granted `file:write` in this org.\n`file:delete`: Granted `file:delete` in this org.\n`file:manage_access`: Granted `file:manage_access` in this org.\n`package:read`: Read saved packages and package-backed resources.\n`package:execute`: Execute saved packages.\n`package:write`: Change saved packages and package-backed resources.\n`package:delete`: Delete saved packages.\n`package:publish`: Publish packages to the community catalog.\n`package:manage_access`: Manage package access grants.\n`app:read`: Read package apps.\n`app:execute`: Run package apps.\n`app:write`: Granted `app:write` in this org.\n`app:delete`: Granted `app:delete` in this org.\n`app:manage_access`: Granted `app:manage_access` in this org.\n`job:read`: Read package jobs and workflow runs.\n`job:execute`: Run package jobs.\n`job:write`: Granted `job:write` in this org.\n`job:manage_access`: Granted `job:manage_access` in this org.\n`secret:use`: Use secrets without reading plaintext.\n`secret:view`: See secret metadata without reading plaintext.\n`secret:read`: Read secret values on this machine with the Kody CLI, only for secrets a person turned on local reads for.\n`secret:write`: Change existing secrets (plaintext is never returned).\n`secret:delete`: Granted `secret:delete` in this org.\n`secret:manage_access`: Granted `secret:manage_access` in this org.\n`integration:use`: Use connected integrations.\n`integration:view`: See OAuth integration and connected MCP server metadata.\n`integration:read`: Granted `integration:read` in this org.\n`integration:write`: Granted `integration:write` in this org.\n`integration:delete`: Granted `integration:delete` in this org.\n`integration:manage_access`: Granted `integration:manage_access` in this org.\n`memory:read`: Read memories and MCP server instructions.\n`memory:write`: Change existing memories.\n`memory:delete`: Granted `memory:delete` in this org.\n`memory:manage_access`: Granted `memory:manage_access` in this org.\n`email:read`: Read inboxes and messages.\n`email:send`: Send email.\n`email:write`: Granted `email:write` in this org.\n`email:delete`: Granted `email:delete` in this org.\n`email:manage_access`: Granted `email:manage_access` in this org.\n`execution_context:read`: Granted `execution_context:read` in this org.\n`execution_context:execute`: Granted `execution_context:execute` in this org.\n`execution_context:command`: Granted `execution_context:command` in this org.\n`execution_context:write`: Granted `execution_context:write` in this org.\n`execution_context:delete`: Granted `execution_context:delete` in this org.\n`execution_context:manage_access`: Granted `execution_context:manage_access` in this org.\n`machine_capability:use`: Granted `machine_capability:use` in this org.\n`file:create`: Granted `file:create` in this org.\n`package:create`: Create saved packages.\n`secret:create`: Create new secrets.\n`integration:create`: Granted `integration:create` in this org.\n`memory:create`: Create new memories.\n`execution_context:create`: Granted `execution_context:create` in this org.\n`org:read`: Read this org’s profile, members, and billing summary.\n`org:write`: Change this org’s profile and settings.\n`org:delete`: Delete this org.\n`org:execute`: Run execute and local CapabilityProxy hops for this org (API tokens need this scope; CLI `kody login` OAuth is a separate credential).\n`search:read`: Run unified Kody search.\n`member:read`: Read org members.\n`member:write`: Invite and change org members.\n`member:delete`: Remove org members.\n`team:read`: Read teams.\n`team:write`: Create and change teams.\n`team:delete`: Delete teams.\n`billing:read`: Read billing and plan.\n`billing:write`: Change billing and plan.\n`audit:read`: Read the org audit log.\n`token:read`: List and inspect API tokens.\n`token:delete`: Revoke API tokens.\n`profile:manage`: Create, list, shorten, and revoke your profiles (Owners: list and revoke any profile in the org).",
 								"minItems": 1,
 								"type": "array",
 								"items": {
@@ -55199,12 +55522,13 @@ export const capabilityManifest = {
 												"job:write",
 												"job:manage_access",
 												"secret:use",
+												"secret:view",
 												"secret:read",
-												"secret:read_local",
 												"secret:write",
 												"secret:delete",
 												"secret:manage_access",
 												"integration:use",
+												"integration:view",
 												"integration:read",
 												"integration:write",
 												"integration:delete",
@@ -55336,12 +55660,13 @@ export const capabilityManifest = {
 										"job:write",
 										"job:manage_access",
 										"secret:use",
+										"secret:view",
 										"secret:read",
-										"secret:read_local",
 										"secret:write",
 										"secret:delete",
 										"secret:manage_access",
 										"integration:use",
+										"integration:view",
 										"integration:read",
 										"integration:write",
 										"integration:delete",
@@ -55410,8 +55735,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type CliCredentialBootstrapInput = {\n\t/** Label for the eventual API token (default `kody-cli-bootstrap`). */\n\tname?: string\n\t/**\n\t * Org-permission scopes for the eventual `kody_at_`. Omit for the same scopes `kody login` gets: every org permission, capped by your org role on each request and by a parent API token's own scopes. Pass a list only when you want a narrower token; it replaces the default. There is no write-implies-read hierarchy.\n\t * `file:read`: Granted `file:read` in this org.\n\t * `file:comment`: Granted `file:comment` in this org.\n\t * `file:write`: Granted `file:write` in this org.\n\t * `file:delete`: Granted `file:delete` in this org.\n\t * `file:manage_access`: Granted `file:manage_access` in this org.\n\t * `package:read`: Read saved packages and package-backed resources.\n\t * `package:execute`: Execute saved packages.\n\t * `package:write`: Change saved packages and package-backed resources.\n\t * `package:delete`: Delete saved packages.\n\t * `package:publish`: Publish packages to the community catalog.\n\t * `package:manage_access`: Manage package access grants.\n\t * `app:read`: Read package apps.\n\t * `app:execute`: Run package apps.\n\t * `app:write`: Granted `app:write` in this org.\n\t * `app:delete`: Granted `app:delete` in this org.\n\t * `app:manage_access`: Granted `app:manage_access` in this org.\n\t * `job:read`: Read package jobs and workflow runs.\n\t * `job:execute`: Run package jobs.\n\t * `job:write`: Granted `job:write` in this org.\n\t * `job:manage_access`: Granted `job:manage_access` in this org.\n\t * `secret:use`: Use secrets without reading plaintext.\n\t * `secret:read`: Granted `secret:read` in this org.\n\t * `secret:read_local`: Read secret values on this machine with the Kody CLI, only for secrets a person turned on local reads for.\n\t * `secret:write`: Change existing secrets (plaintext is never returned).\n\t * `secret:delete`: Granted `secret:delete` in this org.\n\t * `secret:manage_access`: Granted `secret:manage_access` in this org.\n\t * `integration:use`: Use connected integrations.\n\t * `integration:read`: Read OAuth integrations and connected MCP servers.\n\t * `integration:write`: Granted `integration:write` in this org.\n\t * `integration:delete`: Granted `integration:delete` in this org.\n\t * `integration:manage_access`: Granted `integration:manage_access` in this org.\n\t * `memory:read`: Read memories and MCP server instructions.\n\t * `memory:write`: Change existing memories.\n\t * `memory:delete`: Granted `memory:delete` in this org.\n\t * `memory:manage_access`: Granted `memory:manage_access` in this org.\n\t * `email:read`: Read inboxes and messages.\n\t * `email:send`: Send email.\n\t * `email:write`: Granted `email:write` in this org.\n\t * `email:delete`: Granted `email:delete` in this org.\n\t * `email:manage_access`: Granted `email:manage_access` in this org.\n\t * `execution_context:read`: Granted `execution_context:read` in this org.\n\t * `execution_context:execute`: Granted `execution_context:execute` in this org.\n\t * `execution_context:command`: Granted `execution_context:command` in this org.\n\t * `execution_context:write`: Granted `execution_context:write` in this org.\n\t * `execution_context:delete`: Granted `execution_context:delete` in this org.\n\t * `execution_context:manage_access`: Granted `execution_context:manage_access` in this org.\n\t * `machine_capability:use`: Granted `machine_capability:use` in this org.\n\t * `file:create`: Granted `file:create` in this org.\n\t * `package:create`: Create saved packages.\n\t * `secret:create`: Create new secrets.\n\t * `integration:create`: Granted `integration:create` in this org.\n\t * `memory:create`: Create new memories.\n\t * `execution_context:create`: Granted `execution_context:create` in this org.\n\t * `org:read`: Read this org’s profile, members, and billing summary.\n\t * `org:write`: Change this org’s profile and settings.\n\t * `org:delete`: Delete this org.\n\t * `org:execute`: Run execute and local CapabilityProxy hops for this org (API tokens need this scope; CLI `kody login` OAuth is a separate credential).\n\t * `search:read`: Run unified Kody search.\n\t * `member:read`: Read org members.\n\t * `member:write`: Invite and change org members.\n\t * `member:delete`: Remove org members.\n\t * `team:read`: Read teams.\n\t * `team:write`: Create and change teams.\n\t * `team:delete`: Delete teams.\n\t * `billing:read`: Read billing and plan.\n\t * `billing:write`: Change billing and plan.\n\t * `audit:read`: Read the org audit log.\n\t * `token:read`: List and inspect API tokens.\n\t * `token:delete`: Revoke API tokens.\n\t * `profile:manage`: Create, list, shorten, and revoke your profiles (Owners: list and revoke any profile in the org).\n\t */\n\tscopes?: Array<\"file:read\" | \"file:comment\" | \"file:write\" | \"file:delete\" | \"file:manage_access\" | \"package:read\" | \"package:execute\" | \"package:write\" | \"package:delete\" | \"package:publish\" | \"package:manage_access\" | \"app:read\" | \"app:execute\" | \"app:write\" | \"app:delete\" | \"app:manage_access\" | \"job:read\" | \"job:execute\" | \"job:write\" | \"job:manage_access\" | \"secret:use\" | \"secret:read\" | \"secret:read_local\" | \"secret:write\" | \"secret:delete\" | \"secret:manage_access\" | \"integration:use\" | \"integration:read\" | \"integration:write\" | \"integration:delete\" | \"integration:manage_access\" | \"memory:read\" | \"memory:write\" | \"memory:delete\" | \"memory:manage_access\" | \"email:read\" | \"email:send\" | \"email:write\" | \"email:delete\" | \"email:manage_access\" | \"execution_context:read\" | \"execution_context:execute\" | \"execution_context:command\" | \"execution_context:write\" | \"execution_context:delete\" | \"execution_context:manage_access\" | \"machine_capability:use\" | \"file:create\" | \"package:create\" | \"secret:create\" | \"integration:create\" | \"memory:create\" | \"execution_context:create\" | \"org:read\" | \"org:write\" | \"org:delete\" | \"org:execute\" | \"search:read\" | \"member:read\" | \"member:write\" | \"member:delete\" | \"team:read\" | \"team:write\" | \"team:delete\" | \"billing:read\" | \"billing:write\" | \"audit:read\" | \"token:read\" | \"token:delete\" | \"profile:manage\" | \"app:create\" | \"email:create\" | \"job:create\" | \"job:delete\">\n\t/** Optional. Omit for the `kody login` lifetime (`long` = 14d idle / 3mo max, clamped to a parent API token). `short` = 1h idle / 24h max. Or set both idle_ttl_seconds and max_lifetime_seconds. */\n\tlifetime?: \"short\" | \"long\"\n\t/** Seconds without use before the eventual token expires. Set together with max_lifetime_seconds instead of lifetime. */\n\tidle_ttl_seconds?: number\n\t/** Absolute lifetime cap for the eventual token in seconds. Set together with idle_ttl_seconds instead of lifetime. */\n\tmax_lifetime_seconds?: number\n\t/** How long the one-shot bootstrap code stays redeemable (default 600). */\n\tredeem_ttl_seconds?: number\n}",
-					"outputTypeDefinition": "type CliCredentialBootstrapOutput = {\n\t/** One-shot code for the CLI (`kody_bc_…`). Not an API token. Run the returned `cli_command` — do not paste a `kody_at_` into chat. */\n\tbootstrap_code: string\n\t/** Absolute redeem deadline (ISO-8601). */\n\texpires_at: string\n\t/** Ready-to-run CLI command that redeems the code and saves it as the CLI credential, the same slot `kody login` uses, without a second interactive OAuth. Includes lifetime flags for older CLIs. */\n\tcli_command: string\n\tname: string\n\tscopes: Array<\"file:read\" | \"file:comment\" | \"file:write\" | \"file:delete\" | \"file:manage_access\" | \"package:read\" | \"package:execute\" | \"package:write\" | \"package:delete\" | \"package:publish\" | \"package:manage_access\" | \"app:read\" | \"app:execute\" | \"app:write\" | \"app:delete\" | \"app:manage_access\" | \"job:read\" | \"job:execute\" | \"job:write\" | \"job:manage_access\" | \"secret:use\" | \"secret:read\" | \"secret:read_local\" | \"secret:write\" | \"secret:delete\" | \"secret:manage_access\" | \"integration:use\" | \"integration:read\" | \"integration:write\" | \"integration:delete\" | \"integration:manage_access\" | \"memory:read\" | \"memory:write\" | \"memory:delete\" | \"memory:manage_access\" | \"email:read\" | \"email:send\" | \"email:write\" | \"email:delete\" | \"email:manage_access\" | \"execution_context:read\" | \"execution_context:execute\" | \"execution_context:command\" | \"execution_context:write\" | \"execution_context:delete\" | \"execution_context:manage_access\" | \"machine_capability:use\" | \"file:create\" | \"package:create\" | \"secret:create\" | \"integration:create\" | \"memory:create\" | \"execution_context:create\" | \"org:read\" | \"org:write\" | \"org:delete\" | \"org:execute\" | \"search:read\" | \"member:read\" | \"member:write\" | \"member:delete\" | \"team:read\" | \"team:write\" | \"team:delete\" | \"billing:read\" | \"billing:write\" | \"audit:read\" | \"token:read\" | \"token:delete\" | \"profile:manage\">\n\tidle_ttl_seconds: number\n\tmax_lifetime_seconds: number\n}"
+					"inputTypeDefinition": "type CliCredentialBootstrapInput = {\n\t/** Label for the eventual API token (default `kody-cli-bootstrap`). */\n\tname?: string\n\t/**\n\t * Org-permission scopes for the eventual `kody_at_`. Omit for the same scopes `kody login` gets: every org permission, capped by your org role on each request and by a parent API token's own scopes. Pass a list only when you want a narrower token; it replaces the default. There is no write-implies-read hierarchy.\n\t * `file:read`: Granted `file:read` in this org.\n\t * `file:comment`: Granted `file:comment` in this org.\n\t * `file:write`: Granted `file:write` in this org.\n\t * `file:delete`: Granted `file:delete` in this org.\n\t * `file:manage_access`: Granted `file:manage_access` in this org.\n\t * `package:read`: Read saved packages and package-backed resources.\n\t * `package:execute`: Execute saved packages.\n\t * `package:write`: Change saved packages and package-backed resources.\n\t * `package:delete`: Delete saved packages.\n\t * `package:publish`: Publish packages to the community catalog.\n\t * `package:manage_access`: Manage package access grants.\n\t * `app:read`: Read package apps.\n\t * `app:execute`: Run package apps.\n\t * `app:write`: Granted `app:write` in this org.\n\t * `app:delete`: Granted `app:delete` in this org.\n\t * `app:manage_access`: Granted `app:manage_access` in this org.\n\t * `job:read`: Read package jobs and workflow runs.\n\t * `job:execute`: Run package jobs.\n\t * `job:write`: Granted `job:write` in this org.\n\t * `job:manage_access`: Granted `job:manage_access` in this org.\n\t * `secret:use`: Use secrets without reading plaintext.\n\t * `secret:view`: See secret metadata without reading plaintext.\n\t * `secret:read`: Read secret values on this machine with the Kody CLI, only for secrets a person turned on local reads for.\n\t * `secret:write`: Change existing secrets (plaintext is never returned).\n\t * `secret:delete`: Granted `secret:delete` in this org.\n\t * `secret:manage_access`: Granted `secret:manage_access` in this org.\n\t * `integration:use`: Use connected integrations.\n\t * `integration:view`: See OAuth integration and connected MCP server metadata.\n\t * `integration:read`: Granted `integration:read` in this org.\n\t * `integration:write`: Granted `integration:write` in this org.\n\t * `integration:delete`: Granted `integration:delete` in this org.\n\t * `integration:manage_access`: Granted `integration:manage_access` in this org.\n\t * `memory:read`: Read memories and MCP server instructions.\n\t * `memory:write`: Change existing memories.\n\t * `memory:delete`: Granted `memory:delete` in this org.\n\t * `memory:manage_access`: Granted `memory:manage_access` in this org.\n\t * `email:read`: Read inboxes and messages.\n\t * `email:send`: Send email.\n\t * `email:write`: Granted `email:write` in this org.\n\t * `email:delete`: Granted `email:delete` in this org.\n\t * `email:manage_access`: Granted `email:manage_access` in this org.\n\t * `execution_context:read`: Granted `execution_context:read` in this org.\n\t * `execution_context:execute`: Granted `execution_context:execute` in this org.\n\t * `execution_context:command`: Granted `execution_context:command` in this org.\n\t * `execution_context:write`: Granted `execution_context:write` in this org.\n\t * `execution_context:delete`: Granted `execution_context:delete` in this org.\n\t * `execution_context:manage_access`: Granted `execution_context:manage_access` in this org.\n\t * `machine_capability:use`: Granted `machine_capability:use` in this org.\n\t * `file:create`: Granted `file:create` in this org.\n\t * `package:create`: Create saved packages.\n\t * `secret:create`: Create new secrets.\n\t * `integration:create`: Granted `integration:create` in this org.\n\t * `memory:create`: Create new memories.\n\t * `execution_context:create`: Granted `execution_context:create` in this org.\n\t * `org:read`: Read this org’s profile, members, and billing summary.\n\t * `org:write`: Change this org’s profile and settings.\n\t * `org:delete`: Delete this org.\n\t * `org:execute`: Run execute and local CapabilityProxy hops for this org (API tokens need this scope; CLI `kody login` OAuth is a separate credential).\n\t * `search:read`: Run unified Kody search.\n\t * `member:read`: Read org members.\n\t * `member:write`: Invite and change org members.\n\t * `member:delete`: Remove org members.\n\t * `team:read`: Read teams.\n\t * `team:write`: Create and change teams.\n\t * `team:delete`: Delete teams.\n\t * `billing:read`: Read billing and plan.\n\t * `billing:write`: Change billing and plan.\n\t * `audit:read`: Read the org audit log.\n\t * `token:read`: List and inspect API tokens.\n\t * `token:delete`: Revoke API tokens.\n\t * `profile:manage`: Create, list, shorten, and revoke your profiles (Owners: list and revoke any profile in the org).\n\t */\n\tscopes?: Array<\"file:read\" | \"file:comment\" | \"file:write\" | \"file:delete\" | \"file:manage_access\" | \"package:read\" | \"package:execute\" | \"package:write\" | \"package:delete\" | \"package:publish\" | \"package:manage_access\" | \"app:read\" | \"app:execute\" | \"app:write\" | \"app:delete\" | \"app:manage_access\" | \"job:read\" | \"job:execute\" | \"job:write\" | \"job:manage_access\" | \"secret:use\" | \"secret:view\" | \"secret:read\" | \"secret:write\" | \"secret:delete\" | \"secret:manage_access\" | \"integration:use\" | \"integration:view\" | \"integration:read\" | \"integration:write\" | \"integration:delete\" | \"integration:manage_access\" | \"memory:read\" | \"memory:write\" | \"memory:delete\" | \"memory:manage_access\" | \"email:read\" | \"email:send\" | \"email:write\" | \"email:delete\" | \"email:manage_access\" | \"execution_context:read\" | \"execution_context:execute\" | \"execution_context:command\" | \"execution_context:write\" | \"execution_context:delete\" | \"execution_context:manage_access\" | \"machine_capability:use\" | \"file:create\" | \"package:create\" | \"secret:create\" | \"integration:create\" | \"memory:create\" | \"execution_context:create\" | \"org:read\" | \"org:write\" | \"org:delete\" | \"org:execute\" | \"search:read\" | \"member:read\" | \"member:write\" | \"member:delete\" | \"team:read\" | \"team:write\" | \"team:delete\" | \"billing:read\" | \"billing:write\" | \"audit:read\" | \"token:read\" | \"token:delete\" | \"profile:manage\" | \"app:create\" | \"email:create\" | \"job:create\" | \"job:delete\">\n\t/** Optional. Omit for the `kody login` lifetime (`long` = 14d idle / 3mo max, clamped to a parent API token). `short` = 1h idle / 24h max. Or set both idle_ttl_seconds and max_lifetime_seconds. */\n\tlifetime?: \"short\" | \"long\"\n\t/** Seconds without use before the eventual token expires. Set together with max_lifetime_seconds instead of lifetime. */\n\tidle_ttl_seconds?: number\n\t/** Absolute lifetime cap for the eventual token in seconds. Set together with idle_ttl_seconds instead of lifetime. */\n\tmax_lifetime_seconds?: number\n\t/** How long the one-shot bootstrap code stays redeemable (default 600). */\n\tredeem_ttl_seconds?: number\n}",
+					"outputTypeDefinition": "type CliCredentialBootstrapOutput = {\n\t/** One-shot code for the CLI (`kody_bc_…`). Not an API token. Run the returned `cli_command` — do not paste a `kody_at_` into chat. */\n\tbootstrap_code: string\n\t/** Absolute redeem deadline (ISO-8601). */\n\texpires_at: string\n\t/** Ready-to-run CLI command that redeems the code and saves it as the CLI credential, the same slot `kody login` uses, without a second interactive OAuth. Includes lifetime flags for older CLIs. */\n\tcli_command: string\n\tname: string\n\tscopes: Array<\"file:read\" | \"file:comment\" | \"file:write\" | \"file:delete\" | \"file:manage_access\" | \"package:read\" | \"package:execute\" | \"package:write\" | \"package:delete\" | \"package:publish\" | \"package:manage_access\" | \"app:read\" | \"app:execute\" | \"app:write\" | \"app:delete\" | \"app:manage_access\" | \"job:read\" | \"job:execute\" | \"job:write\" | \"job:manage_access\" | \"secret:use\" | \"secret:view\" | \"secret:read\" | \"secret:write\" | \"secret:delete\" | \"secret:manage_access\" | \"integration:use\" | \"integration:view\" | \"integration:read\" | \"integration:write\" | \"integration:delete\" | \"integration:manage_access\" | \"memory:read\" | \"memory:write\" | \"memory:delete\" | \"memory:manage_access\" | \"email:read\" | \"email:send\" | \"email:write\" | \"email:delete\" | \"email:manage_access\" | \"execution_context:read\" | \"execution_context:execute\" | \"execution_context:command\" | \"execution_context:write\" | \"execution_context:delete\" | \"execution_context:manage_access\" | \"machine_capability:use\" | \"file:create\" | \"package:create\" | \"secret:create\" | \"integration:create\" | \"memory:create\" | \"execution_context:create\" | \"org:read\" | \"org:write\" | \"org:delete\" | \"org:execute\" | \"search:read\" | \"member:read\" | \"member:write\" | \"member:delete\" | \"team:read\" | \"team:write\" | \"team:delete\" | \"billing:read\" | \"billing:write\" | \"audit:read\" | \"token:read\" | \"token:delete\" | \"profile:manage\">\n\tidle_ttl_seconds: number\n\tmax_lifetime_seconds: number\n}"
 				},
 				{
 					"name": "experimentList",

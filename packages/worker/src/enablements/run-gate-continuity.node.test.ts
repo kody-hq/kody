@@ -17,7 +17,7 @@ test('continuity checks the persisted enabler and exact grants without pausing o
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
-	const orgId = ownerIdFromStored('person-enabler')
+	const orgId = ownerIdFromStored('org-enablement')
 	const enablerUserId = personIdFromStored('person-enabler')
 	insertTestUser(sqlite, {
 		id: 1,
@@ -28,6 +28,16 @@ test('continuity checks the persisted enabler and exact grants without pausing o
 		stableUserId: enablerUserId,
 		username: 'enabler',
 	})
+	sqlite
+		.prepare(
+			"INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, 'enablement-team', '2026-01-01', '2026-01-01')",
+		)
+		.run(orgId)
+	sqlite
+		.prepare(
+			"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'admin', '2026-01-01')",
+		)
+		.run(orgId, enablerUserId)
 	const packageId = 'target-package'
 	const env = { APP_DB: db } as Env
 	await insertEnablement({

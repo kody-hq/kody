@@ -52,6 +52,32 @@ function workspace() {
 	return { ownerId, store, input }
 }
 
+test('backfill inventory returns creator ids scoped to the FileStore owner', async () => {
+	const { store, input, ownerId } = workspace()
+	expect(await store.permissionBackfillInventory(ownerId)).toEqual([])
+	await store.write(input)
+	expect(await store.permissionBackfillInventory(ownerId)).toEqual([
+		{ id: input.fileId, creator: input.actorId },
+	])
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	const mismatch = await runInDurableObject(
+		stub,
+		async (instance: FileStore) => {
+			try {
+				await instance.permissionBackfillInventory(
+					ownerIdFromStored('org-other'),
+				)
+				return null
+			} catch (error) {
+				return String(error)
+			}
+		},
+	)
+	expect(mismatch).toContain('File storage owner mismatch')
+})
+
 test('immutable revisions survive retries and conflicting concurrent writes', async () => {
 	const { store, input, ownerId } = workspace()
 	const first = await store.write(input)

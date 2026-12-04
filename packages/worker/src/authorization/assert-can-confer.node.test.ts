@@ -58,7 +58,14 @@ function fixture(role: 'member' | 'admin' | 'owner' = 'member') {
 	return { sqlite, db, actor, grant }
 }
 
-test.each(['owner', 'admin', 'member'] as const)(
+test('owner can confer resource permissions without an explicit grant', async () => {
+	const { actor } = fixture('owner')
+	await expect(
+		assertCanConfer(actor, resource, ['secret:read'], null),
+	).resolves.toBeDefined()
+})
+
+test.each(['admin', 'member'] as const)(
 	'%s cannot confer resource permissions using only their role or Modify',
 	async (role) => {
 		const { actor, grant } = fixture(role)
@@ -119,6 +126,7 @@ test('delegation is capped by the exact resource and the expiry of the permissio
 		...grant,
 		permissions: ['secret:use'],
 		backfillSource: 'unified-resource-permissions',
+		expectedRole: 'member',
 	})
 	await expect(
 		assertCanConfer(actor, resource, ['secret:use'], null),

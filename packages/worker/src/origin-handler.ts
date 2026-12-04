@@ -66,6 +66,7 @@ import { discardUnreadRequestBody } from '#worker/request-body.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { handleCapabilityReindexRequest } from './capability-maintenance.ts'
 import { handleExecuteSmokeRequest } from './execute-maintenance.ts'
+import { handleUnifiedPermissionsMaintenance } from '#worker/orgs/unified-permissions-maintenance.ts'
 import {
 	executeHealthMaintenancePath,
 	handleExecuteHealthProbeRequest,
@@ -335,6 +336,9 @@ const appHandler = withCors({
 
 		if (url.pathname === '/__maintenance/reindex-capabilities') {
 			return handleCapabilityReindexRequest(request, env)
+		}
+		if (url.pathname === '/__maintenance/unified-permissions') {
+			return handleUnifiedPermissionsMaintenance(request, env)
 		}
 
 		if (url.pathname === '/__maintenance/execute-smoke') {

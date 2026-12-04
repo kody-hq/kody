@@ -19,7 +19,7 @@ test('an org permission audience needs that permission', () => {
 	const audience = { resource: null, orgPermission: 'member:read' as const }
 	expect(enablerCanSee(access(['member:read']), audience)).toBe(true)
 	expect(enablerCanSee(access(['package:read']), audience)).toBe(false)
-	expect(enablerCanSee(access([], true), audience)).toBe(false)
+	expect(enablerCanSee(access([], true), audience)).toBe(true)
 })
 
 test('no resource reaches owners only', () => {
@@ -27,7 +27,7 @@ test('no resource reaches owners only', () => {
 	expect(enablerCanSee(access([], true), { resource: null })).toBe(true)
 })
 
-test('Owners and Admins need access to the exact resource in an event', () => {
+test('Admins need exact resource access; Owners remain implicit and scopes narrow both roles', () => {
 	const audience = { resource: { type: 'package' as const, id: 'target' } }
 	for (const role of [{ isOwner: true }, { isAdmin: true }]) {
 		const effective = {
@@ -37,7 +37,7 @@ test('Owners and Admins need access to the exact resource in an event', () => {
 				['package:other', new Set(['package:read' as const])],
 			]),
 		}
-		expect(enablerCanSee(effective, audience)).toBe(false)
+		expect(enablerCanSee(effective, audience)).toBe('isOwner' in role)
 		effective.resourcePermissions.set(
 			'package:target',
 			new Set(['package:read']),

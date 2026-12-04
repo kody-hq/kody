@@ -1,10 +1,12 @@
 # Unified resource permissions: backfill cutover
 
-Do not deploy the explicit-resource-only compiler until the backfill covers the
-authoritative inventory and the parity check succeeds. The preview and
-production workflows run APP_DB migrations before deploying the application
-Workers. That ordering gates code on rows written by the migration; it does not
-make a partial inventory complete.
+The Worker writes one page of tagged grants at a time. APP_DB migrations create
+the schema and per-org completion markers, but don't write grants. The
+production split origin deploy runs apply and parity on the uploaded version
+before promoting it. The deploy job fails if the version preview is unavailable
+or parity reports unexpected differences. Preview and classic production deploys
+run apply and parity after deploy; Admins may briefly lose access until their
+grants are written. Owners retain implicit authorization.
 
 | Input                                                                                                                            | Authoritative source                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -13,13 +15,25 @@ make a partial inventory complete.
 | Files                                                                                                                            | The per-org FileStore Durable Object catalog. APP_DB file quotas and existing grants are not a file inventory.                                                       |
 | Historical package and credential creator attribution                                                                            | AUDIT_DB. The creator backfill uses the earliest first-publish or credential-created audit event in the org; APP_DB's audit outbox is a delivery queue, not history. |
 
-An APP_DB migration cannot query JOBS_DB, AUDIT_DB, or FileStore. To keep the
-audited grant writes in SQL, the cross-store inputs must be collected before the
-migration and staged in APP_DB, with a completion check. Do not infer creators
-or a complete list of resources from current grants, pending audit events, or
-enabled jobs. Keep active enablements' recorded users, scopes, profiles and
-approvals unchanged. Verify coverage at cutover, including resources created by
-the old Worker between inventory capture and activation.
+Use `adminUnifiedPermissionsBackfill` as an Owner who is also a site admin. It
+defaults to a dry run of the active org. Pass `apply: true` to write; continue
+with each returned `nextCursor`. Pass `verify: true` to inspect parity and
+enablement eligibility without writing. Active enablements retain their recorded
+users, scopes, profiles and approvals.
+
+Deployment automation (and local operators with the environment's
+`COOKIE_SECRET` already in the environment) can use the origin maintenance route
+via the following script. Omit `--org` to walk all active orgs.
+
+```sh
+node tools/unified-permissions.ts --url "$ORIGIN_URL" --org "$ORG_ID"
+node tools/unified-permissions.ts --url "$ORIGIN_URL" --org "$ORG_ID" --apply
+node tools/unified-permissions.ts --url "$ORIGIN_URL" --org "$ORG_ID" --verify
+```
+
+Apply also verifies parity. Re-running doesn't re-create revoked backfill grants
+or repeat audit events. A completed org no longer receives migration grants; the
+creator-grant path covers new resources.
 
 ## Known compatibility deltas
 

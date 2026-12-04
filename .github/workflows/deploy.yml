@@ -1270,6 +1270,9 @@ jobs:
           APP_DEPLOY_INFO: ${{ steps.deploy_info.outputs.app_deploy_info }}
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
           KODY_RETAIN_CLIENT_ASSETS: '1'
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          COOKIE_SECRET: ${{ secrets.COOKIE_SECRET }}
+          KODY_UNIFIED_PERMISSIONS_WORKER: kody-production
           # Split deploy (tools/ci/split-worker-deploy.ts): versions upload
           # tagged with this run, then versions deploy of that same id. A
           # retry redeploys the uploaded version instead of uploading again.
@@ -1327,6 +1330,15 @@ jobs:
           if [ -n "$DEPLOY_URL" ]; then
             echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Backfill and verify unified resource permissions
+        if: steps.deploy.outcome == 'success'
+        env:
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+          COOKIE_SECRET: ${{ secrets.COOKIE_SECRET }}
+        run:
+          node tools/unified-permissions.ts --url "$DEPLOY_URL" --apply
+          --auth-retry-seconds 90
 
       - name: Save deployed production client assets
         if: steps.deploy.outcome == 'success'
