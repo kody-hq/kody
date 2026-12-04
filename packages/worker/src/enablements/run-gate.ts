@@ -15,6 +15,7 @@ import {
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
 import type { PersonId } from '@kody-internal/shared/owner-person-ids.ts'
+import { withoutDerivedAccessCache } from '#worker/authorization/access-compile.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
@@ -343,6 +344,10 @@ export async function checkEnablementContinuity(input: {
 	env: Env
 	orgId: string
 }) {
+	return withoutDerivedAccessCache(() => loadEnablementContinuity(input))
+}
+
+async function loadEnablementContinuity(input: { env: Env; orgId: string }) {
 	const enablements = await listEnablementsForOrg({
 		db: input.env.APP_DB,
 		orgId: input.orgId,

@@ -5,6 +5,7 @@
  * `compileAccessForRequests` to batch reads across orgs. Grant-based compiles
  * use the derived access_cache keyed by access_epoch.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	chunkArray,
@@ -652,6 +653,12 @@ export async function compileAccessForActor(input: {
 	return compiled
 }
 
+const bypassAccessCache = new AsyncLocalStorage<true>()
+
+export function withoutDerivedAccessCache<T>(run: () => Promise<T>) {
+	return bypassAccessCache.run(true, run)
+}
+
 /**
  * {@link compileAccessForActor} for one person in many orgs, in input order.
  * The orgs that need a compile share one set of reads instead of paying
@@ -664,6 +671,7 @@ export async function compileAccessForActorInOrgs(input: {
 	orgs: ReadonlyArray<{ orgId: OwnerId; role: OrgRole | null }>
 }): Promise<Array<CompiledAccess>> {
 	const { db, userId } = input
+	const cacheEnabled = !bypassAccessCache.getStore()
 	let queued: Array<{ orgId: OwnerId; role: OrgRole | null }> = []
 	let batch: Promise<Map<string, CompiledAccess | Error>> | null = null
 	const load = async (org: { orgId: OwnerId; role: OrgRole | null }) => {
@@ -674,7 +682,7 @@ export async function compileAccessForActorInOrgs(input: {
 			const orgs = queued
 			queued = []
 			batch = null
-			return compileUncached(db, userId, orgs)
+			return compileUncached(db, userId, orgs, cacheEnabled)
 		})
 		const result = (await batch).get(org.orgId)
 		if (!result) throw new Error(`No compile for org ${org.orgId}.`)
@@ -687,6 +695,7 @@ export async function compileAccessForActorInOrgs(input: {
 	// long run recompiles once a grant it used expires.
 	return await Promise.all(
 		input.orgs.map(async (org) => {
+			if (!cacheEnabled) return load(org)
 			return await memoizePerRequest({
 				key: `compiled-access:${org.orgId}:${userId}:${org.role ?? 'none'}`,
 				load: () => load(org),
@@ -746,6 +755,7 @@ async function compileUncached(
 	db: D1Database,
 	userId: string,
 	orgs: ReadonlyArray<{ orgId: OwnerId; role: OrgRole | null }>,
+	cacheEnabled: boolean,
 ): Promise<Map<string, CompiledAccess | Error>> {
 	const roles = new Map(orgs.map((org) => [org.orgId, org.role]))
 	const orgIds = [...roles.keys()]
@@ -762,7 +772,9 @@ async function compileUncached(
 	const epochs = new Map([...orgRows].map(([orgId, row]) => [orgId, row.epoch]))
 	if (epochs.size === 0) return results
 	const now = new Date().toISOString()
-	const cached = await readAccessCaches(db, userId, epochs, now)
+	const cached = cacheEnabled
+		? await readAccessCaches(db, userId, epochs, now)
+		: new Map<string, CompiledAccess>()
 	for (const [orgId, compiled] of cached) results.set(orgId, compiled)
 	const misses = [...epochs.keys()].filter((orgId) => !cached.has(orgId))
 	if (misses.length === 0) return results
@@ -787,6 +799,7 @@ async function compileUncached(
 		}),
 	)
 	for (const entry of compiled) results.set(entry.orgId, entry)
+	if (!cacheEnabled) return results
 	try {
 		await writeAccessCaches(db, compiled, userId)
 	} catch (error) {

@@ -52,6 +52,8 @@ test('continuity checks the persisted enabler and exact grants without pausing o
 			trigger: { kind: 'cron', instanceId: 'daily-job' },
 		})
 	const read = () => listEnablementsForOrg({ db, orgId })
+	const readCache = () =>
+		sqlite.prepare('SELECT compiled_json FROM access_cache').all()
 	const denied = {
 		eligible: false,
 		pause: {
@@ -64,6 +66,7 @@ test('continuity checks the persisted enabler and exact grants without pausing o
 	expect(await report()).toMatchObject([
 		{ ...denied, id: 'enablement', enablerUserId, state: 'on' },
 	])
+	expect(readCache()).toEqual([])
 	expect(await read()).toMatchObject([{ state: 'on', pause: null }])
 	expect((await plan()).skipped).toMatchObject([{ reason: 'paused' }])
 	expect(await read()).toMatchObject([{ state: 'paused', pause: denied.pause }])
@@ -79,9 +82,11 @@ test('continuity checks the persisted enabler and exact grants without pausing o
 		createdByUserId: enablerUserId,
 		audit: createTestOrgAuditWriter(),
 	})
+	const cacheBeforeReport = readCache()
 	expect(await report()).toMatchObject([
 		{ eligible: true, enablerUserId, state: 'paused', pause: null },
 	])
+	expect(readCache()).toEqual(cacheBeforeReport)
 	expect(await read()).toMatchObject([{ state: 'paused' }])
 	expect((await plan()).runs).toMatchObject([
 		{ id: 'enablement', enabler: { userId: enablerUserId } },
