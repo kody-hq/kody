@@ -31,7 +31,8 @@ import {
 } from './service.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
-const userId = ownerIdFromStored('stable-user-1')
+const stableUserKey = 'stable-user-1'
+const userId = ownerIdFromStored(stableUserKey)
 const start = new Date('2026-09-30T12:00:00.000Z')
 const shortLife = apiTokenLifetimeAliases.short
 
@@ -293,7 +294,7 @@ test('minted scopes narrow live grants without writing any of their own', async 
 	const { db, sqlite } = createDb()
 	const now = new Date()
 	const orgId = ownerIdFromStored('team-1')
-	const personId = personIdFromStored(userId)
+	const personId = personIdFromStored(stableUserKey)
 	sqlite
 		.prepare(
 			"INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, 'team', ?, ?)",
