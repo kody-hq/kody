@@ -895,6 +895,7 @@ primitives:
       - packages/worker/src/mcp/capabilities/execution-contexts/
     docs:
       - docs/contributing/architecture/execution-contexts.md
+      - docs/contributing/execution-context-performance.md
     adrs:
       - docs/contributing/decisions/0083-context-runs-never-see-credential-values.md
       - docs/contributing/decisions/0086-automation-execution-contexts.md

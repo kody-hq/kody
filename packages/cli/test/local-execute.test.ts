@@ -16,6 +16,10 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { after, before, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import {
+	capabilityProxyGatewayFetchPath,
+	ecpGatewayHopTimingHeader,
+} from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { runCli } from '../src/cli.js'
 import {
 	egressPolicyFromGrant,
@@ -952,6 +956,68 @@ export default async function main() {
 			false,
 			'gatewayFetchStream must not use the JSON /call hop',
 		)
+	},
+)
+
+test(
+	'execution-context gatewayFetchStream returns origin timing and attributes only Kody phases',
+	{ timeout: 180_000 },
+	async () => {
+		const { runScopedFetch, summarizeHops } =
+			await import('../src/execution-context/daemon.js')
+		const { generateContextKey, importContextKey } =
+			await import('../src/execution-context/client.js')
+		const { privateKeyJwk } = await generateContextKey()
+		const originTiming =
+			'operation;dur=999;desc="origin, operation", dispatch;dur=999, lease;dur=999'
+		const hopStats = { count: 0, totalMs: 0 }
+		const fetchFn = runScopedFetch({
+			apiUrl,
+			ecid: 'ec_test',
+			runId: 'run_test',
+			privateKey: await importContextKey(privateKeyJwk),
+			hopStats,
+			fetchFn: async (resource, init) => {
+				const request = new Request(resource, init)
+				if (new URL(request.url).pathname !== capabilityProxyGatewayFetchPath) {
+					request.headers.set('authorization', `Bearer ${goodToken}`)
+					return fetch(request)
+				}
+				return new Response('origin body', {
+					headers: {
+						'Server-Timing': originTiming,
+						[ecpGatewayHopTimingHeader]: 'operation;dur=12, dispatch;dur=7',
+					},
+				})
+			},
+		})
+		const result = await runLocalExecute({
+			apiUrl,
+			token: 'execution-context-run',
+			fetchFn,
+			code: `
+import { kody } from 'kody:runtime'
+export default async function main() {
+	const response = await kody.gatewayFetchStream({ request: { url: 'https://example.com' } })
+	return {
+		originTiming: response.headers.get('Server-Timing'),
+		internalTiming: response.headers.get(${JSON.stringify(ecpGatewayHopTimingHeader)}),
+		body: await response.text(),
+	}
+}`,
+		})
+		assert.equal(result.isError, false, JSON.stringify(result))
+		assert.deepEqual((result.structuredContent as { result: unknown }).result, {
+			originTiming,
+			internalTiming: null,
+			body: 'origin body',
+		})
+		const timing = summarizeHops(hopStats)
+		assert.equal(hopStats.count, 1)
+		assert.equal(timing.hopOperationMs, 12)
+		assert.equal(timing.hopServerMs, 12)
+		assert.equal(timing.hopDispatchMs, 7)
+		assert.equal(timing.hopLeaseP50Ms, undefined)
 	},
 )
 

@@ -1,4 +1,6 @@
 import { parseJsonText } from '#worker/outbound/typed-failure.ts'
+import { formatServerTimingHeader } from '#worker/server-timing.ts'
+import { ecpGatewayHopTimingHeader } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
 	executeGatewayFetch,
 	secretResolutionHeaderName,
@@ -38,6 +40,23 @@ export const gatewayFetchHeadersHeaderName = 'X-Kody-Gateway-Headers'
 export const gatewayFetchCredentialsHeaderName = 'X-Kody-Gateway-Credentials'
 /** Set on Kody's own error responses for this route; the value is the error code. */
 export const gatewayFetchErrorHeaderName = 'X-Kody-Gateway-Error'
+
+export function capabilityProxyGatewayFetchResponse(
+	upstream: Response,
+	ctx: Pick<ApiInvocationContext, 'principal' | 'serverTiming'>,
+) {
+	if (ctx.principal.kind !== 'execution-context-run') return upstream
+	const headers = new Headers(upstream.headers)
+	headers.set(
+		ecpGatewayHopTimingHeader,
+		formatServerTimingHeader(ctx.serverTiming ?? []),
+	)
+	return new Response(upstream.body, {
+		status: upstream.status,
+		statusText: upstream.statusText,
+		headers,
+	})
+}
 
 export function gatewayFetchUploadLimitMessage() {
 	return `Request body exceeds the Worker upload limit of ${maxGatewayFetchUploadBytes} bytes (100 MiB).`

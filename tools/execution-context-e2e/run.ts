@@ -7,7 +7,13 @@
  */
 import { execFileSync, fork, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+	appendFileSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -18,6 +24,15 @@ import {
 	readStringAt,
 } from '../preview-rehearsal/cli-token.ts'
 import { usernameFromEmail } from '../../packages/worker/src/identity/username.ts'
+import {
+	benchmarkClient,
+	compare,
+	runBenchmark,
+} from '../ec-hop-bench/bench.ts'
+import {
+	benchmarkPackageExport,
+	benchmarkPackageModule,
+} from '../ec-hop-bench/fixtures.ts'
 import {
 	executionContextE2eEmail,
 	executionContextE2eName,
@@ -180,7 +195,10 @@ async function runWorkflowStepOnContext(session: RehearsalSession) {
 		name: workflowPackageName,
 		version: '1.0.0',
 		description: 'Execution context e2e workflow step',
-		exports: { './on-context': './src/on-context.ts' },
+		exports: {
+			'./on-context': './src/on-context.ts',
+			[`./${benchmarkPackageExport}`]: './src/ec-hop-bench.ts',
+		},
 		kody: { description: 'Execution context e2e workflow step' },
 	}
 	const saved = await callCapability(session, 'packageSave', {
@@ -198,6 +216,10 @@ async function runWorkflowStepOnContext(session: RehearsalSession) {
 				path: 'AGENTS.md',
 				content:
 					'# Agents\n\nThrowaway package for `tools/execution-context-e2e/run.ts`. `./on-context` takes `{ folder }` and returns `{ read }`.\n',
+			},
+			{
+				path: 'src/ec-hop-bench.ts',
+				content: benchmarkPackageModule,
 			},
 			{
 				path: 'src/on-context.ts',
@@ -568,6 +590,30 @@ export default async function main() {
 		log(`named local network destination ok on ${process.platform}`)
 
 		await runWorkflowStepOnContext(session)
+		const bench = await runBenchmark({
+			client: benchmarkClient({ origin: apiOrigin, token }),
+			context: name,
+			packageName: workflowPackageName,
+			cloud: false,
+			writes: true,
+			reps: 1,
+			budget: true,
+		})
+		const summary = process.env.GITHUB_STEP_SUMMARY
+		if (summary) {
+			const { markdown } = compare(
+				{
+					version: 1,
+					rows: bench.rows.map((row) => ({ ...row, metrics: {}, cache: {} })),
+				},
+				bench,
+			)
+			appendFileSync(
+				summary,
+				`\n### Execution-context hop budget\n\n${markdown}\n`,
+			)
+		}
+		log('execution-context fixture hop counts matched the budget')
 
 		daemon.send('stop')
 		const [code] = await Promise.race([

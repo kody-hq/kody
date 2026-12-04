@@ -1,10 +1,12 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { ecpGatewayHopTimingHeader } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { ApiError } from './errors.ts'
 import { nativeApiOperationDefinitions } from './native-operations.ts'
 import {
 	assertGatewayFetchContentLength,
+	capabilityProxyGatewayFetchResponse,
 	gatewayFetchCredentialsHeaderName,
 	gatewayFetchHeadersHeaderName,
 	gatewayFetchMethodHeaderName,
@@ -213,6 +215,48 @@ test('runCapabilityProxyGatewayFetchStream forwards the body stream and returns 
 	)
 	expect(gatewayArg.request.headers.get('x-kody-secret-authority')).toBeNull()
 	expect(await gatewayArg.request.text()).toBe('raw-bytes')
+})
+
+test('gateway responses preserve origin timing and overwrite the reserved hop timing header', async () => {
+	const originTiming =
+		'operation;dur=999;desc="origin, operation", dispatch;dur=999, lease;dur=999'
+	const upstream = () =>
+		new Response('upstream-body', {
+			status: 201,
+			statusText: 'Created',
+			headers: {
+				'Content-Type': 'text/plain',
+				'Server-Timing': originTiming,
+				[ecpGatewayHopTimingHeader]: 'operation;dur=999',
+			},
+		})
+	const serverTiming = [{ name: 'operation', durationMs: 12 }]
+	const response = capabilityProxyGatewayFetchResponse(upstream(), {
+		principal: {
+			kind: 'execution-context-run',
+			ecid: 'ec-1',
+			runId: 'run-1',
+			deadline: 123,
+			scopes: null,
+			runtime: { mode: 'all' },
+			byOperator: true,
+		},
+		serverTiming,
+	})
+	expect(response.headers.get('Server-Timing')).toBe(originTiming)
+	expect(response.headers.get(ecpGatewayHopTimingHeader)).toBe(
+		'operation;dur=12',
+	)
+	expect(response.headers.get('Content-Type')).toBe('text/plain')
+	expect(response.status).toBe(201)
+	expect(response.statusText).toBe('Created')
+	expect(await response.text()).toBe('upstream-body')
+	expect(
+		capabilityProxyGatewayFetchResponse(upstream(), {
+			principal: { kind: 'mcp' },
+			serverTiming,
+		}).headers.get('Server-Timing'),
+	).toBe(originTiming)
 })
 
 test('runCapabilityProxyGatewayFetchStream propagates missing-secret caller errors', async () => {

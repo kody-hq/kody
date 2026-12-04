@@ -100,6 +100,7 @@ export type ExecutionContextRunMetadata = {
 	yours?: boolean
 	/** Where the run's time went, when the context reported it. */
 	timing?: ExecutionContextRunTiming
+	timingMissing?: 'daemon_lost'
 }
 
 /** Where a run happened: Kody cloud or one execution context. */
@@ -1173,6 +1174,19 @@ export function withRunTiming(
 		| undefined
 	if (!context) return metadata
 	return { ...metadata, executionContext: { ...context, timing } }
+}
+
+export function withLostRunTiming(
+	metadata: Record<string, unknown>,
+): Record<string, unknown> {
+	const context = metadata.executionContext as
+		| ExecutionContextRunMetadata
+		| undefined
+	if (!context) return metadata
+	return {
+		...metadata,
+		executionContext: { ...context, timingMissing: 'daemon_lost' },
+	}
 }
 
 function markQueuedAttempt(

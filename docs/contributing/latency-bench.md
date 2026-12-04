@@ -4,6 +4,9 @@
 underlying call for the hosted MCP paths. It is the number to compare with
 per-call MCP gateways: Kody round trip minus the same call made directly.
 
+For a daemon vs. cloud comparison, use the
+[execution-context hop benchmark](./execution-context-performance.md) instead.
+
 ```bash
 npm run latency-bench -- --origin http://localhost:3742 --n 30
 npm run latency-bench -- --origin <preview> --email me@kentcdodds.com --password ilikecode \
