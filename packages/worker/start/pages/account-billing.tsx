@@ -395,7 +395,7 @@ export function AccountBillingPage({
 								tone="muted"
 								href={billing.usageHref ?? orgOverviewPath(billing.org.slug)}
 							>
-								view usage
+								View usage
 							</TextLink>
 						</div>
 						{statusInfo && statusInfo.tone !== 'action' ? (
