@@ -16,10 +16,14 @@ import { joinWebsiteOrganization } from '#app/handlers/org-invite-join.ts'
 import {
 	createOrganizationInviteLink,
 	inviteOrganizationMember,
+	loadOrgMembersData,
 	setOrganizationMemberRole,
 } from '#app/handlers/org-members.ts'
 import { grantOrganizationSubjectAccess } from '#app/handlers/org-subject-access.ts'
-import { addOrganizationTeamMember } from '#app/handlers/org-teams.ts'
+import {
+	addOrganizationTeamMember,
+	loadOrgTeamsData,
+} from '#app/handlers/org-teams.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { rolePresets } from '#worker/authorization/access-compile.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -357,6 +361,27 @@ async function allowed<T>(promise: Promise<T>) {
 		},
 	)
 }
+
+test('web options hide billing and teams that a delegated member cannot confer', async () => {
+	const { ui } = fixture({ role: 'member', holdings: [] })
+	const org = {
+		id: orgId,
+		slug: 'delegation',
+		displayName: null,
+		avatarUrl: null,
+		personal: false,
+		role: 'member' as const,
+	}
+	const members = await loadOrgMembersData({ ...ui, org })
+	expect(members.inviteRoles).toContain('member')
+	expect(members.inviteRoles).not.toContain('billing')
+	expect(members.roleOptions?.member).not.toContain('billing')
+	expect(members.inviteTeamIds).not.toContain(teamId)
+	const teams = await loadOrgTeamsData({ ...ui, org })
+	expect(teams.teams.map(({ id }) => id)).toContain(teamId)
+	expect(teams.addMemberTeamIds).not.toContain(teamId)
+	expect(teams.createInviteLinkTeamIds).not.toContain(teamId)
+})
 
 test.each(actors)('resource grant/revoke caps $label', async (actor) => {
 	const t = fixture(actor)

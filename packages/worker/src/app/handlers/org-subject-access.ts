@@ -538,7 +538,7 @@ async function resolveGrantTarget(
 	if (subject.role === 'owner') {
 		return {
 			ok: false,
-			error: 'Owners already have full access to this organization.',
+			error: 'Choose a non-Owner subject on this page.',
 		}
 	}
 	return { ok: true, subjectType: 'user', subjectId: subject.userId }

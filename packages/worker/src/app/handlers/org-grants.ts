@@ -107,20 +107,51 @@ export async function loadOrgGrantsData(input: {
 		'member:write',
 	)
 	const grants = await listOrgGrantsForView(input.env.APP_DB, input.org.id)
+	const canOfferOrgWide = canManage && !input.org.personal
+	const conferable = canOfferOrgWide
+		? await Promise.all(
+				[
+					...orgWideReadPermissions,
+					...orgCreateAccessOptions.map(({ permission }) => permission),
+					...orgWideManagePermissions,
+				].map(async (permission) => {
+					try {
+						await assertCanConfer(
+							{ env: input.env, request: input.user.request },
+							{
+								type: 'org',
+								id: input.org.id,
+								orgId: input.user.request.org.id,
+							},
+							isOrgWideManagePermission(permission)
+								? [permission, ...orgWideReadsFor([permission])]
+								: [permission],
+							null,
+						)
+						return permission
+					} catch (error) {
+						if (error instanceof McpCallerError) return null
+						throw error
+					}
+				}),
+			).then((permissions) =>
+				permissions.filter((permission) => permission !== null),
+			)
+		: []
 	return {
 		ok: true,
 		org: input.org,
 		canManage,
-		orgWideRead:
-			canManage && !input.org.personal
-				? {
-						subjects: await listOrgWideReadSubjects(
-							input.env.APP_DB,
-							input.org.id,
-							grants,
-						),
-					}
-				: null,
+		orgWideRead: canOfferOrgWide
+			? {
+					conferable,
+					subjects: await listOrgWideReadSubjects(
+						input.env.APP_DB,
+						input.org.id,
+						grants,
+					),
+				}
+			: null,
 		grants: await Promise.all(
 			grants.map(async (grant) => ({
 				...grant,

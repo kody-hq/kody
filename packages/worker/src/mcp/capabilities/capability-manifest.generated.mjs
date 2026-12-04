@@ -71530,10 +71530,7 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": [
-						"job:write",
-						"package:write"
-					],
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",

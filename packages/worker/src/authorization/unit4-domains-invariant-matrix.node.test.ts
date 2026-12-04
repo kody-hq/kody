@@ -66,6 +66,11 @@ const jobMocks = vi.hoisted(() => {
 			outcome: 'cancelled' as const,
 			run: { id: 'wf-1', status: 'cancelled' as const },
 		})),
+		bulkUpdateRunErrorTriage: vi.fn(async () => ({
+			matchedRunIds: ['run-1'],
+			updatedCount: 1,
+			hasMore: false,
+		})),
 	}
 })
 
@@ -82,6 +87,9 @@ vi.mock('#worker/package-runtime/package-workflows.ts', () => ({
 	listWorkflowRunPageForUser: jobMocks.listWorkflowRunPageForUser,
 	cancelWorkflowRunForUser: jobMocks.cancelWorkflowRunForUser,
 }))
+vi.mock('#worker/run-records/service.ts', () => ({
+	bulkUpdateRunErrorTriage: jobMocks.bulkUpdateRunErrorTriage,
+}))
 
 const { jobRunNowCapability } =
 	await import('#mcp/capabilities/jobs/job-run-now.ts')
@@ -89,6 +97,8 @@ const { jobUpdateCapability } =
 	await import('#mcp/capabilities/jobs/job-update.ts')
 const { workflowCancelCapability } =
 	await import('#mcp/capabilities/jobs/workflow-cancel.ts')
+const { runUpdateBulkCapability } =
+	await import('#mcp/capabilities/runs/run-update-bulk.ts')
 const { runAccountJobNow, setAccountJobKillSwitch } =
 	await import('#worker/app/handlers/account-jobs.ts')
 
@@ -712,6 +722,93 @@ test('restricted file ancestor blocks ungranted Admin and memory reader list exc
 		memoryId: 'mem-1',
 	})
 	expect(readers).toEqual([personIdFromStored(f.memberId)])
+
+	f.sqlite.close()
+})
+
+test('runUpdateBulk without job_id or package_id filter is Owner-only and instructs others to filter by job or package', async () => {
+	const f = await createTeamFixture()
+	const packageId = 'pkg-bulk'
+	const jobId = buildPackageJobId(packageId, 'nightly')
+
+	// Unfiltered (run_ids or surface-only filter) succeeds for Owner
+	await expect(
+		runUpdateBulkCapability.handler(
+			{ run_ids: ['run-1'], triage: 'ignored' },
+			f.mcpCtxFor(f.ownerId, 'owner'),
+		),
+	).resolves.toMatchObject({ updated_count: 1 })
+	await expect(
+		runUpdateBulkCapability.handler(
+			{ filter: { surface: 'job' }, triage: 'ignored' },
+			f.mcpCtxFor(f.ownerId, 'owner'),
+		),
+	).resolves.toMatchObject({ updated_count: 1 })
+
+	// Unfiltered is denied for Owner when token lacks job:write scope
+	await expect(
+		runUpdateBulkCapability.handler(
+			{ run_ids: ['run-1'], triage: 'ignored' },
+			f.mcpCtxFor(f.ownerId, 'owner', { scopes: ['job:read'] }),
+		),
+	).rejects.toThrow(/job:write|scope|Missing/i)
+
+	// Unfiltered is denied for Admin and Member with clear guidance to filter by job or package
+	await expect(
+		runUpdateBulkCapability.handler(
+			{ run_ids: ['run-1'], triage: 'ignored' },
+			f.mcpCtxFor(f.adminId, 'admin'),
+		),
+	).rejects.toThrow(/filter\.job_id or filter\.package_id/i)
+	await expect(
+		runUpdateBulkCapability.handler(
+			{ filter: { surface: 'job' }, triage: 'ignored' },
+			f.mcpCtxFor(f.memberId, 'member'),
+		),
+	).rejects.toThrow(/filter\.job_id or filter\.package_id/i)
+
+	// Filtered by job_id requires both job:write and owning package:write
+	await upsertGrant({
+		db: f.db,
+		orgId: f.org.id,
+		resourceType: 'job',
+		resourceId: jobId,
+		subject: { type: 'user', id: f.memberId },
+		preset: null,
+		permissions: ['job:write'],
+		createdByUserId: f.ownerId,
+		audit: f.audit,
+	})
+	await expect(
+		runUpdateBulkCapability.handler(
+			{ filter: { job_id: jobId }, triage: 'ignored' },
+			f.mcpCtxFor(f.memberId, 'member'),
+		),
+	).rejects.toThrow(/Missing package:write/)
+
+	await upsertGrant({
+		db: f.db,
+		orgId: f.org.id,
+		resourceType: 'package',
+		resourceId: packageId,
+		subject: { type: 'user', id: f.memberId },
+		preset: null,
+		permissions: ['package:write'],
+		createdByUserId: f.ownerId,
+		audit: f.audit,
+	})
+	await expect(
+		runUpdateBulkCapability.handler(
+			{ filter: { job_id: jobId }, triage: 'ignored' },
+			f.mcpCtxFor(f.memberId, 'member'),
+		),
+	).resolves.toMatchObject({ updated_count: 1 })
+	await expect(
+		runUpdateBulkCapability.handler(
+			{ filter: { package_id: packageId }, triage: 'ignored' },
+			f.mcpCtxFor(f.memberId, 'member'),
+		),
+	).resolves.toMatchObject({ updated_count: 1 })
 
 	f.sqlite.close()
 })

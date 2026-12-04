@@ -77,8 +77,9 @@ person just because of their role.
 Do not widen org grants to preserve a former floor. Backfill grants on existing
 concrete targets. Operations that have a target should authorize on it; lack of
 permission on such a backfilled target is a parity failure, not an expected
-delta. The following are the org-wide checks on the integration base; confirm
-which calls remain org-wide after the domain changes land.
+delta. The following deltas cover the remaining targetless or org-wide cases,
+not runs that resolve a job or package or email operations that resolve an
+inbox.
 
 | Atom and operation                                                                                                                                                                | Admin behavior without the former floor                                                                                                                                                                                                 |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

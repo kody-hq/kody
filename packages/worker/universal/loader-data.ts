@@ -1524,6 +1524,9 @@ export type OrgMembersLoaderData = {
 	inviteLinks: Array<OrgInviteLinkView>
 	teams: Array<OrgMembersTeamOption>
 	canManage: boolean
+	inviteRoles?: Array<OrgRole>
+	roleOptions?: Partial<Record<OrgRole, Array<OrgRole>>>
+	inviteTeamIds?: Array<string>
 }
 
 /** What accepting an invite link gives, as the join page describes it. */
@@ -1631,6 +1634,8 @@ export type OrgTeamsLoaderData = {
 	canRemoveMembers: boolean
 	/** True when the viewer may create team invite links (team and member write). */
 	canCreateInviteLinks: boolean
+	addMemberTeamIds?: Array<string>
+	createInviteLinkTeamIds?: Array<string>
 	inviteLinks: Array<ScopedInviteLinkView>
 }
 
@@ -1671,6 +1676,7 @@ export type OrgGrantsLoaderData = {
 	 */
 	orgWideRead: {
 		subjects: Array<OrgWideReadSubjectView>
+		conferable?: Array<string>
 	} | null
 	/** Non-owner members and outside collaborators, when the viewer can manage. */
 	people: Array<OrgGrantPersonView>

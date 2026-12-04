@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { proveMembershipEffects } from '#worker/orgs/access-delegation.ts'
 import {
 	hasMemberAccessReview,
@@ -169,6 +170,44 @@ export async function loadOrgMembersData(input: {
 		canManage ? listTeams(input.env.APP_DB, input.org.id) : Promise.resolve([]),
 	])
 	const teamNamesById = new Map(teams.map((team) => [team.id, team.name]))
+	const roles: ReadonlyArray<OrgRole> = ['owner', 'admin', 'member', 'billing']
+	const optionsFor = (currentRole?: OrgRole, teamIds?: Array<string>) =>
+		Promise.all(
+			(teamIds ? [null] : roles.filter((role) => role !== currentRole)).map(
+				async (role) => {
+					try {
+						await proveMembershipEffects({
+							actor: { env: input.env, request: input.user.request },
+							role: role ?? undefined,
+							currentRole,
+							teamIds,
+							operation: ['member:write'],
+						})
+						return role ?? 'member'
+					} catch (error) {
+						if (error instanceof McpCallerError) return null
+						throw error
+					}
+				},
+			),
+		).then((options) =>
+			options.filter((role): role is OrgRole => role !== null),
+		)
+	const [inviteRoles, roleOptions, inviteTeamIds] = canManage
+		? await Promise.all([
+				optionsFor(),
+				Promise.all(
+					[...new Set(members.map((member) => member.role))].map(
+						async (role) => [role, await optionsFor(role)] as const,
+					),
+				).then(Object.fromEntries),
+				Promise.all(
+					teams.map(async (team) =>
+						(await optionsFor(undefined, [team.id])).length ? team.id : null,
+					),
+				).then((ids) => ids.filter((id) => id !== null)),
+			])
+		: ([[], {}, []] as const)
 	return {
 		ok: true,
 		org: input.org,
@@ -183,6 +222,9 @@ export async function loadOrgMembersData(input: {
 			name: team.name,
 		})),
 		canManage,
+		inviteRoles: [...inviteRoles],
+		roleOptions,
+		inviteTeamIds: [...inviteTeamIds],
 	}
 }
 
