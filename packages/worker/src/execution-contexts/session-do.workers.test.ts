@@ -962,12 +962,24 @@ test('revoking a context fails its queued runs at once', async () => {
 	expect(await stub.listQueued()).toEqual([])
 })
 
-test.each(['on', 'off', 'expired', 'r2 failure', 'attached parent'] as const)(
+test.each([
+	'on',
+	'off',
+	'expired',
+	'r2 failure',
+	'attached parent',
+	'cancelled',
+] as const)(
 	'hop recording %s does not change the terminal run outcome',
 	async (mode) => {
 		const ecid = `ec_record_hops_${mode.replaceAll(' ', '_')}`
 		await seedRunnableContext(ecid, ecid)
-		const { stub, next, send, ws } = await connect(ecid)
+		const { stub, next, send, ws } = await connect(
+			ecid,
+			mode === 'cancelled'
+				? { capabilities: { features: ['cancel-timing'] } }
+				: {},
+		)
 		const owner = ownerIdFromStored('org_test')
 		const handle = beginRunRecord({
 			env,
@@ -1050,6 +1062,15 @@ test.each(['on', 'off', 'expired', 'r2 failure', 'attached parent'] as const)(
 				)
 			})
 		}
+		const cancel =
+			mode === 'cancelled'
+				? await (async () => {
+						expect(
+							await stub.cancel({ runId, reason: 'caller_cancelled' }),
+						).toEqual({ cancelled: true })
+						return await next('run.cancel')
+					})()
+				: null
 		await send('run.result', {
 			runId,
 			isError: false,
@@ -1071,7 +1092,7 @@ test.each(['on', 'off', 'expired', 'r2 failure', 'attached parent'] as const)(
 				)
 				.toEqual([])
 		}
-		const samples = Array.from({ length: 2_050 }, (_, atMs) => ({
+		const samples = Array.from({ length: cancel ? 1 : 2_050 }, (_, atMs) => ({
 			op: 'kody.storageSet',
 			atMs,
 			ms: 10,
@@ -1093,7 +1114,19 @@ test.each(['on', 'off', 'expired', 'r2 failure', 'attached parent'] as const)(
 			})
 		}
 		const getRecord = () => getRunRecord({ env, userId: owner, runId })
-		await expect.poll(getRecord).toMatchObject({ run: { status: 'success' } })
+		if (cancel) {
+			await send('run.accept', { runId })
+			await next('run.abort')
+			expect(await getRecord()).toMatchObject({ run: { status: 'running' } })
+			await send(
+				'run.cancel.ack',
+				{ runId, timing: { daemonMs: 25 } },
+				{ re: cancel.seq },
+			)
+		}
+		await expect
+			.poll(getRecord)
+			.toMatchObject({ run: { status: cancel ? 'error' : 'success' } })
 		const key = hopRecordingKey(ecid, owner, runId)
 		if (mode === 'r2 failure') {
 			await expect.poll(() => writes).toBe(1)
@@ -1105,7 +1138,7 @@ test.each(['on', 'off', 'expired', 'r2 failure', 'attached parent'] as const)(
 				)
 			})
 		}
-		if (mode === 'on' || parent) {
+		if (mode === 'on' || parent || cancel) {
 			await expect.poll(getRecord).toMatchObject({
 				run: { metadata: { executionContext: { hopRecording: { key } } } },
 			})

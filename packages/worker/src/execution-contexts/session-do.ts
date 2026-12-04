@@ -314,6 +314,10 @@ type RunRow = {
 
 type Waiter<T> = { resolve: (value: T) => void }
 type HopRecordingRunIdentity = Pick<RunRecordHandle, 'id' | 'userId'>
+type RunRecordOutcome =
+	| ExecutionContextRunResult
+	| { lost: true }
+	| { cancelled: string; timing?: ExecutionContextRunTiming }
 
 function randomId(prefix: string) {
 	const bytes = new Uint8Array(16)
@@ -2083,7 +2087,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		})
 	}
 
-	#runResultSettlements = new Map<string, Promise<void>>()
+	#settlingRunRecords = new Set<string>()
 	#pendingHopRecordings = new Map<
 		string,
 		{
@@ -2091,6 +2095,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			offset: number
 			bytes: number
 			chunks: Array<string>
+			done: boolean
 		}
 	>()
 	#bufferedHopRecordingBytes = 0
@@ -2098,17 +2103,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	async #onRunResult(ws: WebSocket, frame: EcpFramePayload) {
 		const runId = typeof frame.body.runId === 'string' ? frame.body.runId : ''
 		const receivedAt = Date.now()
-		const settle = this.#send(ws, 'run.result.ack', { runId }, frame.seq).then(
-			() => this.#applyRunResult(frame.body, receivedAt),
-		)
-		if (!this.#runResultSettlements.has(runId))
-			this.#runResultSettlements.set(runId, settle)
-		try {
-			await settle
-		} finally {
-			if (this.#runResultSettlements.get(runId) === settle)
-				this.#runResultSettlements.delete(runId)
-		}
+		await this.#send(ws, 'run.result.ack', { runId }, frame.seq)
+		await this.#applyRunResult(frame.body, receivedAt)
 	}
 
 	#discardHopRecording(runId: string) {
@@ -2142,7 +2138,9 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			offset: 0,
 			bytes: 0,
 			chunks: [],
+			done: false,
 		}
+		if (pending.done) return
 		const samples = readHopRecordingChunk(body.samples)
 		if (
 			pending.expiresAt !== expiresAt ||
@@ -2168,16 +2166,23 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		pending.chunks.push(chunk)
 		pending.bytes += bytes
 		pending.offset += samples.length
+		pending.done = done
 		this.#bufferedHopRecordingBytes += bytes
 		this.#pendingHopRecordings.set(runId, pending)
-		if (done) {
-			this.#discardHopRecording(runId)
-			this.ctx.waitUntil(
-				this.#publishHopRecording(runId, expiresAt, pending.chunks).catch(() =>
-					countHopRecordingFailure('publish'),
-				),
-			)
-		}
+		if (done && run.state !== 'committed')
+			this.#publishSettledHopRecording(runId)
+	}
+
+	#publishSettledHopRecording(runId: string) {
+		const pending = this.#pendingHopRecordings.get(runId)
+		if (!pending?.done || this.#settlingRunRecords.has(runId)) return
+		this.#discardHopRecording(runId)
+		if (pending.expiresAt <= Date.now()) return
+		this.ctx.waitUntil(
+			this.#publishHopRecording(runId, pending.expiresAt, pending.chunks).catch(
+				() => countHopRecordingFailure('publish'),
+			),
+		)
 	}
 
 	async #publishHopRecording(
@@ -2185,7 +2190,6 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		expiresAt: number,
 		chunks: Array<string>,
 	) {
-		await this.#runResultSettlements.get(runId)
 		const run = this.#run(runId)
 		const contextId = this.#snapshot()?.ecid
 		if (
@@ -2376,7 +2380,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				),
 			})
 			if (ended) {
-				await this.#finishRunRecord(run, { cancelled: 'deadline', timing })
+				await this.#settleRunRecord(run, { cancelled: 'deadline', timing })
 			}
 			return
 		}
@@ -2388,7 +2392,17 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				...(finalResult.isError ? summarizeRunFailure(finalResult) : {}),
 			},
 		)
-		if (finished) await this.#finishRunRecord(run, finalResult)
+		if (finished) await this.#settleRunRecord(run, finalResult)
+	}
+
+	async #settleRunRecord(run: RunRow, result: RunRecordOutcome) {
+		this.#settlingRunRecords.add(run.run_id)
+		try {
+			await this.#finishRunRecord(run, result)
+		} finally {
+			this.#settlingRunRecords.delete(run.run_id)
+			this.#publishSettledHopRecording(run.run_id)
+		}
 	}
 
 	#pendingCancelRecords = new Map<string, () => void>()
@@ -2412,13 +2426,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		return JSON.parse(run.result_json ?? '{}').timing
 	}
 
-	async #finishRunRecord(
-		run: RunRow,
-		result:
-			| ExecutionContextRunResult
-			| { lost: true }
-			| { cancelled: string; timing?: ExecutionContextRunTiming },
-	) {
+	async #finishRunRecord(run: RunRow, result: RunRecordOutcome) {
 		const outcome = this.#runRecordInputForResult(result, run)
 		const updateMetadata = outcome.timing
 			? (metadata: Record<string, unknown>) =>
@@ -2535,7 +2543,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				return { attached: settled }
 			}
 			if (run.state === 'cancelled') {
-				if (this.#pendingCancelRecords.has(input.runId)) {
+				if (this.#settlingRunRecords.has(input.runId)) {
 					return { attached: true }
 				}
 				const outcome = this.#runRecordInputForResult(
@@ -2795,6 +2803,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			failureReason: input.reason,
 			errorSummary: cancelledSummary(this.#contextName(), input.reason, run),
 		})
+		if (ended) this.#settlingRunRecords.add(input.runId)
 		const ws = this.#socket()
 		const ack =
 			ended &&
@@ -2811,7 +2820,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				if (!ended) return
 				const finish = async () => {
 					this.#pendingCancelRecords.delete(input.runId)
-					await this.#finishRunRecord(run, {
+					await this.#settleRunRecord(run, {
 						cancelled: input.reason,
 						timing: this.#cancelledRunTiming(this.#run(input.runId) ?? run),
 					})
