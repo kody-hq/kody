@@ -146,7 +146,7 @@ export default mergeConfig(
 		test: {
 			name: 'node-unit',
 			environment: 'node',
-			include: ['**/*.node.test.ts'],
+			include: ['**/*.node.test.ts', '**/*.node.test.tsx'],
 			exclude: [...sharedTestExclude],
 			globalSetup: [resolve(rootDir, 'tools/vitest-global-setup-node.ts')],
 			// Merged with the shared setupFiles (console spies). Routes the
