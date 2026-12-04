@@ -3,13 +3,16 @@ import {
 	buildRepoApplyPatchParseCallerMessage,
 	buildRepoSearchEmptyPatternCallerMessage,
 	buildRepoSessionDirectoryTargetMessage,
+	buildRepoSessionEmptyPublishMessage,
 	externalPathFromRawWorkspaceEisdirMessage,
 	isGitPushNotFastForwardError,
 	isGitPushNotFastForwardMessage,
 	isRawWorkspaceEisdirMessage,
+	isRepoRestorePathNotFoundMessage,
 	isRepoSearchEmptyPatternMessage,
 	isRepoSessionApplyPatchCallerMessage,
 	isRepoSessionDirectoryTargetCallerMessage,
+	isRepoSessionEmptyPublishMessage,
 	isRepoSessionInactiveMessage,
 	isRepoSessionNotFoundMessage,
 	isRepoSessionRebaseStoppedMessage,
@@ -266,4 +269,23 @@ test('toRepoSessionRebaseCallerError maps only conflict errors', () => {
 			Object.assign(new Error('raw'), { code: 'NotFoundError' }),
 		),
 	).toBeNull()
+})
+
+test('empty-publish and restore-path matchers match their caller phrases only', () => {
+	expect(
+		isRepoSessionEmptyPublishMessage(
+			buildRepoSessionEmptyPublishMessage('session-1'),
+		),
+	).toBe(true)
+	expect(isRepoSessionEmptyPublishMessage('Publish failed: no files.')).toBe(
+		false,
+	)
+	expect(
+		isRepoRestorePathNotFoundMessage(
+			'Path "src/index.ts" was not found at commit abc123.',
+		),
+	).toBe(true)
+	expect(isRepoRestorePathNotFoundMessage('Source "abc" was not found.')).toBe(
+		false,
+	)
 })

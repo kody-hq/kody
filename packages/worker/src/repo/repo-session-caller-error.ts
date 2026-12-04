@@ -459,3 +459,31 @@ export function isRepoSessionApplyPatchCallerMessage(message: string) {
 export function buildRepoApplyPatchParseCallerMessage(parseMessage: string) {
 	return `${repoApplyPatchCallerMessagePrefix} is malformed: ${parseMessage}. ${repoApplyPatchMalformedGuidance}`
 }
+
+/**
+ * Stable phrase when a session opened on an empty plain repo publishes before
+ * any file exists, so there is no commit to make the repo's first. Matched in
+ * MCP observability so the expected workflow miss stays out of Sentry.
+ */
+export const repoSessionEmptyPublishMessagePhrase =
+	'" has no files to publish yet.'
+
+export function buildRepoSessionEmptyPublishMessage(sessionId: string) {
+	return `Repo session "${sessionId}${repoSessionEmptyPublishMessagePhrase} Add files with repoEditFiles, then call repoPublishSession again.`
+}
+
+export function isRepoSessionEmptyPublishMessage(message: string) {
+	return (
+		message.startsWith('Repo session "') &&
+		message.includes(repoSessionEmptyPublishMessagePhrase)
+	)
+}
+
+/**
+ * Stable phrase from RepoSession DO `restoreFiles` when a requested path does
+ * not exist at the restore commit (agents guess paths or restore files they
+ * just created). Caller-correctable, so it stays out of Sentry.
+ */
+export function isRepoRestorePathNotFoundMessage(message: string) {
+	return message.startsWith('Path "') && message.includes('" was not found at ')
+}

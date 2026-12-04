@@ -218,11 +218,13 @@ import {
 import {
 	buildRepoApplyPatchParseCallerMessage,
 	buildRepoSessionDirectoryTargetMessage,
+	buildRepoSessionEmptyPublishMessage,
 	buildRepoSessionNotFoundForUserMessage,
 	buildRepoSessionNotFoundMessage,
 	externalPathFromRawWorkspaceEisdirMessage,
 	isGitPushNotFastForwardError,
 	isRawWorkspaceEisdirMessage,
+	repoSessionRebaseStoppedMessagePrefix,
 	type RepoSessionDirectoryTargetKind,
 } from './repo-session-caller-error.ts'
 import { mergeSourceIntoSessionBranch } from './repo-session-rebase-merge.ts'
@@ -239,7 +241,10 @@ import {
 	readPublishGitNoteFromArtifactsRepo,
 	type KodyPublishGitNoteChecks,
 } from './publish-git-notes.ts'
-import { createIsomorphicGitFs } from './isomorphic-git-fs.ts'
+import {
+	createIsomorphicGitFs,
+	isGitObjectNotFoundError,
+} from './isomorphic-git-fs.ts'
 import { loadIsomorphicGit, type IsomorphicGit } from './isomorphic-git-lazy.ts'
 import {
 	isTransientArtifactsGitError,
@@ -883,13 +888,40 @@ class RepoSessionBase extends DurableObject<Env> {
 	}
 
 	private async getHeadCommit() {
-		const log = await (
-			await this.ensureGit()
-		).log({
-			dir: repoSessionWorkspacePrefix,
-			depth: 1,
-		})
+		const log = await this.readSessionLog(1)
 		return log[0]?.oid ?? null
+	}
+
+	/** Empty when HEAD is unborn (a session opened on an empty plain repo). */
+	private async readSessionLog(depth?: number) {
+		try {
+			return await (
+				await this.ensureGit()
+			).log({
+				dir: repoSessionWorkspacePrefix,
+				depth,
+			})
+		} catch (error) {
+			if (isGitObjectNotFoundError(error) && !(await this.hasHeadCommit())) {
+				return []
+			}
+			throw error
+		}
+	}
+
+	private async hasHeadCommit() {
+		const { git } = await loadIsomorphicGit()
+		try {
+			await git.resolveRef({
+				fs: this.rawGitFileSystem,
+				dir: repoSessionWorkspacePrefix,
+				ref: 'HEAD',
+			})
+			return true
+		} catch (error) {
+			if (isGitObjectNotFoundError(error)) return false
+			throw error
+		}
 	}
 
 	/**
@@ -1922,11 +1954,11 @@ class RepoSessionBase extends DurableObject<Env> {
 				source.entity_kind === 'repo'
 					? await resolveLiveSourceHeadCommit(this.env, source)
 					: source.published_commit
-			if (!baseCommit) {
+			// A plain repo with no commits (fresh from repoCreate) opens on an
+			// empty tree; the first publish becomes the repo's initial commit.
+			if (!baseCommit && source.entity_kind !== 'repo') {
 				throw new Error(
-					source.entity_kind === 'repo'
-						? `Plain repo "${source.repo_id}" has no commits yet. Push an initial commit through the git lane before opening a session.`
-						: `Source "${source.id}" has no published commit yet. Bootstrap the source repo before opening a repo session.`,
+					`Source "${source.id}" has no published commit yet. Bootstrap the source repo before opening a repo session.`,
 				)
 			}
 			const sourceHead =
@@ -1970,33 +2002,54 @@ class RepoSessionBase extends DurableObject<Env> {
 				)
 			}
 			const sessionBranch = buildSessionBranchName(input.sessionId)
-			await this.cloneArtifactsRepoWithRetry({
-				remote: sourceAccess.remote,
-				token: sourceAccess.token,
-				branch: sourceBranch,
-				resetBeforeFirstAttempt: true,
-			})
-			await (
-				await this.ensureGit()
-			).checkout({
-				dir: repoSessionWorkspacePrefix,
-				ref: baseCommit,
-				force: true,
-			})
-			await (
-				await this.ensureGit()
-			).checkout({
-				dir: repoSessionWorkspacePrefix,
-				branch: sessionBranch,
-			})
-			await (
-				await this.ensureGit()
-			).push({
-				dir: repoSessionWorkspacePrefix,
-				remote: 'origin',
-				ref: sessionBranch,
-				...buildArtifactsGitAuth({ token: sourceAccess.token }),
-			})
+			if (baseCommit) {
+				await this.cloneArtifactsRepoWithRetry({
+					remote: sourceAccess.remote,
+					token: sourceAccess.token,
+					branch: sourceBranch,
+					resetBeforeFirstAttempt: true,
+				})
+				await (
+					await this.ensureGit()
+				).checkout({
+					dir: repoSessionWorkspacePrefix,
+					ref: baseCommit,
+					force: true,
+				})
+				await (
+					await this.ensureGit()
+				).checkout({
+					dir: repoSessionWorkspacePrefix,
+					branch: sessionBranch,
+				})
+				await (
+					await this.ensureGit()
+				).push({
+					dir: repoSessionWorkspacePrefix,
+					remote: 'origin',
+					ref: sessionBranch,
+					...buildArtifactsGitAuth({ token: sourceAccess.token }),
+				})
+			} else {
+				// Nothing to clone or push yet: the session branch is unborn
+				// until the first commit.
+				await this.resetWorkspace()
+				await this.workspace.mkdir(repoSessionWorkspacePrefix, {
+					recursive: true,
+				})
+				await (
+					await this.ensureGit()
+				).init({
+					dir: repoSessionWorkspacePrefix,
+					defaultBranch: sessionBranch,
+				})
+				await (
+					await this.ensureGit()
+				).remote({
+					dir: repoSessionWorkspacePrefix,
+					add: { name: 'origin', url: sourceAccess.remote },
+				})
+			}
 			try {
 				const now = nowIso()
 				const newSessionRow: RepoSessionRow = {
@@ -2899,10 +2952,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		depth?: number
 	}) {
 		await this.getSessionState(input.sessionId, input.userId)
-		return (await this.ensureGit()).log({
-			dir: repoSessionWorkspacePrefix,
-			depth: input.depth,
-		})
+		return this.readSessionLog(input.depth)
 	}
 
 	async sessionCommit(input: {
@@ -3004,6 +3054,11 @@ class RepoSessionBase extends DurableObject<Env> {
 			throw new Error('Provide at least one path to restore.')
 		}
 		const commit = input.commit ?? sessionRow.base_commit
+		if (!commit) {
+			throw new Error(
+				`Path "${input.paths[0]?.trim() ?? ''}" was not found at the session base: this session opened on an empty repo. Pass commit with an oid from repoLog, or delete the file with repoEditFiles.`,
+			)
+		}
 		const { git } = await loadIsomorphicGit()
 		const plannedRestores: Array<{
 			path: string
@@ -4294,6 +4349,23 @@ class RepoSessionBase extends DurableObject<Env> {
 		await this.commitIfDirty(
 			`Save repo session ${sessionRow.id} changes before rebase`,
 		)
+		if (!sessionRow.base_commit && source.entity_kind === 'repo') {
+			if (await resolveLiveSourceHeadCommit(this.env, source)) {
+				// Unrelated histories: the session root cannot merge onto commits
+				// another writer pushed after it opened on the empty repo.
+				throw new Error(
+					`${repoSessionRebaseStoppedMessagePrefix}this session opened on an empty repo and the repo now has commits from another writer. Open a new repo session on the latest source and reapply your changes there.`,
+				)
+			}
+			// Still empty: nothing to merge.
+			return {
+				ok: true,
+				sessionId: sessionRow.id,
+				baseCommit: '',
+				headCommit: await this.getHeadCommit(),
+				merged: false,
+			}
+		}
 		const { git, http } = await loadIsomorphicGit()
 		const fetchAuth = buildArtifactsGitAuth({ token: sessionAccess.token })
 		const { fetchHead } = await withDeadline(
@@ -4406,6 +4478,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				input.commitMessage?.trim() ||
 					`Publish repo session ${input.sessionRow.id}`,
 			)) ?? (await this.getHeadCommit())
+		if (!sessionHeadCommit) {
+			throw new Error(buildRepoSessionEmptyPublishMessage(input.sessionRow.id))
+		}
 		await (
 			await this.ensureGit()
 		).push({
@@ -4421,7 +4496,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				remoteRef: input.sessionRow.source_branch,
 				remote: input.sessionAccess.remote,
 				token: input.sessionAccess.token,
-				expectedCommit: sessionHeadCommit ?? input.sessionRow.base_commit,
+				expectedCommit: sessionHeadCommit,
 			})
 		} catch (error) {
 			if (isGitPushNotFastForwardError(error)) {
@@ -4437,7 +4512,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 			throw error
 		}
-		const publishedCommit = sessionHeadCommit ?? input.sessionRow.base_commit
+		const publishedCommit = sessionHeadCommit
 		await this.attachSourcePublishGitNote({
 			source: input.source,
 			commitOid: publishedCommit,

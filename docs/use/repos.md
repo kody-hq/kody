@@ -83,13 +83,15 @@ push—HEAD is live.
 
 Open with `repoOpenSession` using `target: { kind: "repo", name: "<name>" }` or
 `source_id`. Session base is the current default-branch HEAD (not a publish
-pointer). Pass `conversation_id` to resume that conversation's active session.
-Omitting `conversation_id` always mints a new session: never-checkpointed is not
-the same as abandoned, and two callers of the same source must not share a
-workspace that has not checkpointed yet. `repoPublishSession` on a plain repo
-runs only the source size walk (manifest, bundle, typecheck, and lint checks are
-skipped). When the published tree contains root `package.json`, the result
-includes `package_shaped: true` and a promote notice.
+pointer). A repo with no commits yet (fresh from `repoCreate`) opens on an empty
+tree, and the first `repoPublishSession` becomes its initial commit. Pass
+`conversation_id` to resume that conversation's active session. Omitting
+`conversation_id` always mints a new session: never-checkpointed is not the same
+as abandoned, and two callers of the same source must not share a workspace that
+has not checkpointed yet. `repoPublishSession` on a plain repo runs only the
+source size walk (manifest, bundle, typecheck, and lint checks are skipped).
+When the published tree contains root `package.json`, the result includes
+`package_shaped: true` and a promote notice.
 
 ## Promote flow
 
