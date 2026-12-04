@@ -318,6 +318,7 @@ beforeEach(async () => {
 		id,
 		status: 'expired',
 		payment_status: 'unpaid',
+		subscription: null,
 		metadata: null,
 		customer: null,
 		client_reference_id: null,
