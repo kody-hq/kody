@@ -197,7 +197,7 @@ export function sourceRowCacheVersion() {
 	return sourceRowCache.snapshotVersion()
 }
 
-/** Cache a source row only when no newer invalidation was observed. */
+/** Cache the source row unless the key already has a newer entry. */
 export function cacheSourceRow(
 	source: EntitySourceRow,
 	version: number,

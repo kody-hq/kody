@@ -114,7 +114,7 @@ export function sameDependencySnapshotPin(
 	)
 }
 
-/** Parse and validate a stored snapshot, returning null for invalid input. */
+/** Read a versioned snapshot with a complete root, normalizing optional data. */
 export function parseDependencySnapshotJson(
 	raw: string | null | undefined,
 ): PackageDependencySnapshot | null {

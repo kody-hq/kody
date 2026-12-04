@@ -169,7 +169,7 @@ const emptyCommunityProvenance: SavedPackageCommunityProvenance = {
 /**
  * Inserts a saved-package row. Returns whether this insert newly claimed
  * `users.first_saved_package_at` for the actor (or the owning user when no
- * actor is passed). Callers that stamp before a projection refresh must sync
+ * actor is passed). Callers that stamp before a projection refresh sync Kit
  * when this returns true — refresh sees an existing row and will not.
  *
  * `kody_id` is always the leaf of `name` (#1909 phase 2). Callers must not
@@ -540,7 +540,7 @@ export type SavedPackageRefLookup = {
 /** SQL expression selecting the leaf slug from a saved package name. */
 export const savedPackageSlugSql = `substr(saved_packages.name, instr(saved_packages.name, '/') + 1)`
 
-/** Build the parameterized query selecting the best retired-slug target. */
+/** Prefer a retired slug match over a retired Kody ID match in the same org. */
 export function packageAppSlugRedirectTargetSql(owner: string, slug: string) {
 	return `SELECT package_id FROM (
 				SELECT package_id, 0 AS priority FROM package_slug_redirects

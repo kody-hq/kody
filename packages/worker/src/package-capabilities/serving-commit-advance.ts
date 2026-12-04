@@ -41,15 +41,13 @@ import { serializeDependencySnapshot } from './dependency-snapshot.ts'
  * (members, the owner, jobs and anonymous visitors) follows the serving
  * commit, so this is when everyone switches versions.
  *
- * For an internet-visible app, a commit with its own matching approval, or a
- * capability set within the approval that served, moves in the same D1
- * transaction as its carried-forward approval. A wider or unchecked set, and
- * a serving commit whose credential needs changed, is recorded as
- * `held_commit`; everyone stays on the approved commit until it is approved
- * (`releaseHeldServingCommit`).
+ * An internet-visible app can advance with a matching approval. Otherwise,
+ * when a served approval covers the candidate, that approval is carried
+ * forward in the same D1 batch as the pointer move. A wider or unchecked set
+ * is held for review. A self-published public app also holds a candidate if
+ * its credential needs differ from the serving commit.
  *
- * Other apps and packages advance as soon as the build is complete
- * (ADR 0069).
+ * See ADR 0069 and `releaseHeldServingCommit`.
  */
 /** Who made the commit serve; jobs it adds are enabled as them. */
 export type ServingAdvanceActor = {

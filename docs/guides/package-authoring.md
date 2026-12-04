@@ -30,8 +30,7 @@ package README and AGENTS.md files do not repeat it.
 
 ## Choose an authoring lane
 
-There are two lanes for writing package source. Pick based on whether you have
-local filesystem and git access:
+Choose a lane based on filesystem and Git access:
 
 - **Git lane (coding agents — preferred).** Call
   `packageGetGitRemote({ create: true, name: '@owner/leaf', description })` (or
@@ -47,21 +46,15 @@ local filesystem and git access:
   Isolate-limit bundling: `guide:publish_large_packages`. When the OAuth token
   is coarser than the export (Gmail drafts without send), lock after the first
   publish — see [locked-gmail-drafts.md](./locked-gmail-drafts.md).
-- **Tool-only lane.** Without local filesystem/git access (MCP-only agents such
-  as ChatGPT / Claude / Grok mobile apps), create with `packageSave` (complete
-  UTF-8 text file set; no binary files). If a `publish:bundle` error names a
-  missing relative import, add the file, fix the import path, or check
-  `.kodyignore` before saving again. See the contributor
-  [relative-import details](../contributing/packages-and-manifests.md#relative-imports).
-  Edit through repo sessions (`repoOpenSession`, `repoEditFiles`, `repoCommit`,
-  then **`repoRunChecks`** before `repoPublishSession`). `repoRunChecks` is the
-  pre-publish validate for hosts that cannot run the CLI. When a coding agent
-  _can_ run `@kodycodes/cli`, also use `kody dev` / `.kody/mocks.ts` / `--local`
-  as optional local surface tests — see `guide:package_lifecycle`.
+- **Tool-only lane.** Create with `packageSave` (all UTF-8 text files, no
+  binaries). Fix
+  [missing relative imports](../contributing/packages-and-manifests.md#relative-imports)
+  before retrying. Edit with `repoOpenSession`, `repoEditFiles`, and
+  `repoCommit`; validate with **`repoRunChecks`** before `repoPublishSession`.
+  For optional local CLI tests, see `guide:package_lifecycle`.
 
-If a request needs binary assets, many-file changes, or local build/test loops
-and you are tool-only, tell the user the task fits a coding-capable agent better
-and confirm before proceeding.
+If you are tool-only and need binaries, many-file edits, or local build/test
+loops, recommend a coding agent and confirm before proceeding.
 
 ## Package docs (`README.md` + `AGENTS.md`)
 

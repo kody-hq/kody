@@ -76,7 +76,7 @@ export async function getUnconfirmedSelfPublish(
 		: null
 }
 
-/** Link an approved self-publish request to the capability approval it used. */
+/** Link an approved self-publish request to the owner's review of a change. */
 export async function recordSelfPublishCapabilityApproval(
 	env: Env,
 	request: PackageApprovalRequest,

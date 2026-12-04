@@ -119,14 +119,14 @@ Contributor guidance:
 
 ### Relative imports
 
-> Missing relative imports fail package checks before publish.
+Missing static relative imports fail bundle validation.
 
-The bundler resolves each `./` and `../` import from the package source. If it
-cannot include the target file, the check reports the importer and specifier so
-the author can add the file or correct the path; it does not leave an external
-import for runtime to discover. The
-[package authoring guide](../guides/package-authoring.md) links here from its
-short publish-failure advice.
+The
+[relative-import resolver](../../packages/worker/src/package-runtime/package-bundle-unsupported-imports.ts)
+runs after the plugins that externalize modules Kody supplies at load time. When
+the bundler would leave a static `./` or `../` import external because it could
+not resolve it, the resolver reports the importer and specifier instead. Add the
+target file, correct the path, or check whether `.kodyignore` excluded it.
 
 ## Mental model
 
@@ -712,10 +712,33 @@ website.
 
 Cloud rebuilds and offloaded uploads use different paths through the
 [isolated artifact runner](../../packages/worker/src/repo/isolated-artifact-rebuild.ts).
-A cloud rebuild bundles up to four targets per disposable RepoSession isolate
-from staged source. An offloaded publish reads, verifies, links, and persists up
-to eight distinct builds per isolate without bundling them again. See
+A cloud rebuild bundles up to four distinct builds per disposable RepoSession
+isolate from staged source. An offloaded publish groups targets by build and
+uses both a byte budget and an eight-build limit per isolate. A single build
+that exceeds the byte budget gets its own batch. The isolate reads, verifies,
+links, and persists the uploaded builds without bundling them again. See
 [Publish packages too big for Kody cloud](../guides/publish-large-packages.md#what-runs-where).
+
+For large published trees, the
+[credential stamp scanner](../../packages/worker/src/repo/checks.ts) stages
+source and splits planning, module scanning, and static dependency collection
+into [isolated phases](../../packages/worker/src/repo/isolated-check-phases.ts).
+If the isolated path is unavailable, the caller uses the in-process scanner. The
+[app profile scan](../../packages/worker/src/package-runtime/package-app-profile-publish.ts)
+is separate: it reports capabilities and scan uncertainty from the app and its
+imports without reconciling grants.
+
+The package typecheck treats job and subscription handlers as callable
+entrypoints. It also checks importable modules and authored TypeScript `exports`
+type targets other than declaration files. When a path is both callable and
+importable, the callable check takes precedence.
+
+The [merge engine](../../packages/worker/src/repo/package-merge-engine.ts) uses
+the publish pipeline for its candidate commit. It returns check failures and
+credential review requests as structured outcomes. Other publish failures before
+the candidate reaches the base ref surface as `PackageMergePublishFailedError`;
+if a publish throws after the base ref reaches the candidate, the outcome is
+`finish_publishing`.
 
 When publish succeeds, `packagePublishExternalPush` decorates the response with
 `static_dependents`, a bounded summary of direct saved packages whose published

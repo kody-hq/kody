@@ -21,12 +21,15 @@ credentials, credentials granted to it (`allowed_packages`), and package storage
 when its published source uses it or the published source cannot be read.
 Implicit user-credential read for self-authored packages is not a declaration
 and adds nothing, so account-wide credentials do not move the fingerprint.
-Approving the capability set **records** a lockfile-like dependency snapshot
-with the fingerprint and enqueues a `went_public` request on the shared
-`package_approval_requests` queue (same page as credential-needs pauses). The
-owner Approves that request to flip internet-visible on. Secret values never
-appear on that page or in package code. Regular packages keep floating on
-current `published_commit`
+Approving the capability set **records** a
+[dependency snapshot](../../packages/worker/src/package-capabilities/dependency-snapshot.ts)
+with the fingerprint. The snapshot pins the root and resolved dependency commits
+and stores the reviewed declarations for later review. Comparing dependency pins
+ignores those declarations. The visibility flow uses a `went_public` request on
+the shared `package_approval_requests` queue (same page as credential-needs
+pauses). The owner Approves that request to flip internet-visible on. Secret
+values never appear on that page or in package code. Regular packages keep
+floating on current `published_commit`
 ([ADR 0069](./decisions/0069-internet-visible-capability-pinning.md)).
 
 Turning internet-visible on (settings toggle or `packageUpdate`) records the
@@ -71,8 +74,8 @@ an approved commit that served (`getServedPackageCapabilityApproval`), it
 computes the new commit's capability set first:
 
 - When every entry is already in that approval (the same set or a narrower one),
-  it inserts the carried forward approval in the same D1 batch as the pointer
-  move, so no request sees the new serving commit without its approval.
+  it inserts the carried-forward approval and advances the pointer in the
+  [same D1 batch](../../packages/worker/src/package-capabilities/serving-commit-advance.node.test.ts).
 - When the set asks for more, or cannot be checked, the pointer does not move.
   The source records the commit as `entity_sources.held_commit` and everyone
   stays on the approved commit. Approving it (`approvePackageCapabilitySet`) or
@@ -81,6 +84,11 @@ computes the new commit's capability set first:
   replaces the hold.
 - A commit that already has its own approval (approved while it built) advances
   and is marked served.
+
+A public app that went live through self-publish also
+[holds a commit with changed credential needs](../../packages/worker/src/package-capabilities/serving-commit-advance.ts)
+for review against the serving commit, including when the capability comparison
+would otherwise allow it to advance.
 
 Anonymous HTTP visitors still read the commit their cached approval names
 (`toPinnedSourceView`), which only differs from the serving commit while that
@@ -151,11 +159,8 @@ public themselves when `evaluateSelfPublish`
   capability fingerprint;
 - the caller has `package:publish` on the package.
 
-It does not wait on the `credential-need-enforcement` flag. The credential door
-refuses every credential to a self-published package
-(`self-published-package-guard.ts`), so declaring nothing stays equivalent to
-using nothing while public this way. Agents still cannot self-approve a
-non-empty capability set.
+It does not wait on the `credential-need-enforcement` flag. See the credential
+guard below for what happens before the owner reviews a change.
 
 It is evaluated in three places, all through `attemptSelfPublish`: when
 `packageUpdate` sets `internet_visible: true` (again on every re-toggle), when
@@ -178,14 +183,15 @@ pending for the owner and an owner Approve never reads as self-publish;
 request the audit saw and never enqueues one, so a request the owner withdrew
 meanwhile is not replaced.
 
-The credential door (`resolveCredential`) refuses every credential to a package
-that is internet-visible and whose latest approved `went_public` request is a
-self-publish one, with `credential_need_undeclared`
-(`self-published-package-guard.ts`). That covers by-name helpers that
-credential-need enforcement does not limit (`secretJwtSign`,
-`integrationTokenRefresh`, `kody.mcp`). It holds whatever the package declares
-later, and whether or not credential-need enforcement is on, until the owner
-approves going public again (turn internet-visible off, then on).
+The
+[credential guard](../../packages/worker/src/credentials/self-published-package-guard.ts)
+rejects package credential resolution with `credential_need_undeclared` while
+the app is internet-visible and its latest approved `went_public` request is a
+self-publish without a linked owner capability approval. This applies even with
+credential-need enforcement off. When the owner approves a reviewed change, the
+[approval service](../../packages/worker/src/package-capabilities/capability-approval-service.ts)
+links the owner approval to that request; the guard then defers to normal
+credential resolution.
 
 ## Publisher-supplied credentials in apps
 
