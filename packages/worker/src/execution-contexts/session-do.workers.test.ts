@@ -1047,11 +1047,9 @@ test.each([
 		let writes = 0
 		if (mode === 'r2 failure') {
 			await runInDurableObject(stub, (instance) => {
-				Object.defineProperty(
-					(instance as unknown as { env: Env }).env,
-					'REPO_SESSION_BLOBS',
-					{
-						configurable: true,
+				const session = instance as unknown as { env: Env }
+				session.env = Object.create(session.env, {
+					REPO_SESSION_BLOBS: {
 						value: {
 							put: async () => {
 								writes++
@@ -1059,7 +1057,7 @@ test.each([
 							},
 						},
 					},
-				)
+				})
 			})
 		}
 		const cancel =
@@ -1130,13 +1128,6 @@ test.each([
 		const key = hopRecordingKey(ecid, owner, runId)
 		if (mode === 'r2 failure') {
 			await expect.poll(() => writes).toBe(1)
-			await runInDurableObject(stub, (instance) => {
-				Object.defineProperty(
-					(instance as unknown as { env: Env }).env,
-					'REPO_SESSION_BLOBS',
-					{ configurable: true, value: bucket },
-				)
-			})
 		}
 		if (mode === 'on' || parent || cancel) {
 			await expect.poll(getRecord).toMatchObject({
