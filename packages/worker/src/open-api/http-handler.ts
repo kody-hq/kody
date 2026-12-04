@@ -15,6 +15,7 @@ import {
 } from '#worker/guest/guest-accounts.ts'
 import { guestRestrictionError } from '#worker/guest/guest-policy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { ifNoneMatchHits } from '@kody-internal/shared/if-none-match.ts'
 import {
 	capabilityProxyGatewayFetchPath,
 	ecpGatewayHopTimingHeader,
@@ -186,22 +187,6 @@ async function sha256Hex(text: string) {
 	return Array.from(new Uint8Array(digest), (byte) =>
 		byte.toString(16).padStart(2, '0'),
 	).join('')
-}
-
-/**
- * RFC 9110 If-None-Match: `*` or 1#entity-tag. Opaque tags are quoted and may
- * contain commas, so the list is not split on every comma. Weak and strong
- * tags compare by opaque value.
- */
-function etagMatches(ifNoneMatch: string | null, etag: string) {
-	if (!ifNoneMatch) return false
-	const trimmed = ifNoneMatch.trim()
-	if (trimmed === '*') return true
-	const target = etag.trim().replace(/^W\//, '')
-	for (const match of trimmed.matchAll(/(?:W\/)?"[^"]*"/g)) {
-		if (match[0].replace(/^W\//, '') === target) return true
-	}
-	return false
 }
 
 function json(body: unknown, init: ResponseInit = {}) {
@@ -647,7 +632,7 @@ export async function handleOpenApiRequest(input: {
 			}
 			const { text, etag } = await openApiResponseBody(url.origin)
 			const headers = { 'Cache-Control': 'public, max-age=300', ETag: etag }
-			if (etagMatches(input.request.headers.get('If-None-Match'), etag)) {
+			if (ifNoneMatchHits(input.request.headers.get('If-None-Match'), etag)) {
 				return new Response(null, { status: 304, headers })
 			}
 			return new Response(text, {
