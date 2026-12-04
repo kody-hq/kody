@@ -41,9 +41,9 @@ first paint, and hides the banner for a visitor who dismissed it.
 4. `packages/worker/start/server/shell.ts`: remove the `loadBlackFridayBanner`
    import and the `blackFridayBanner` field of the shell data.
 5. `packages/worker/src/app/handlers/org-billing.ts` (`startWebsiteCheckout`):
-   remove the `isBlackFridayYearlyCode` fallback and the
-   `resolveBlackFridayCheckoutPromo` import and its `else` branch.
-   `promoIsOptional` is then always false: remove it, the `!reserved`
+   remove the `isBlackFridayYearlyCode` fallback, `isExpiredBlackFridayCode`
+   guard, and the `resolveBlackFridayCheckoutPromo` import and its `else`
+   branch. `promoIsOptional` is then always false: remove it, the `!reserved`
    fallthrough, and the full-price retry in the `catch`.
 6. `packages/worker/src/billing/checkout-promo.ts`: remove
    `hasBlockingPromoClaim` (only this campaign reads it).

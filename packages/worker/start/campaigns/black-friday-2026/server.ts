@@ -41,6 +41,15 @@ export function isBlackFridayYearlyCode(code: string) {
 	return code.trim().toUpperCase() === promotionCodes.year
 }
 
+export function isExpiredBlackFridayCode(code: string, now: Date) {
+	const normalized = code.trim().toUpperCase()
+	return (
+		(normalized === promotionCodes.month ||
+			normalized === promotionCodes.year) &&
+		!isBlackFridayActive(now.getTime())
+	)
+}
+
 /** Both codes carry `kody_campaign=blackfriday-2026`: one claim per person. */
 const claimKey = `campaign:${blackFridayCampaignId}`
 

@@ -43,6 +43,7 @@ import {
 } from '#worker/billing/checkout-link.ts'
 import {
 	existingSubscriptionPromoRejection,
+	expiredPromoRejection,
 	parsePromoCodeInput,
 	prepareAttachPromoReservationSession,
 	promoClaimMetadata,
@@ -68,6 +69,7 @@ import {
 } from '#worker/billing/subscription-sync.ts'
 import {
 	isBlackFridayYearlyCode,
+	isExpiredBlackFridayCode,
 	resolveBlackFridayCheckoutPromo,
 } from '../../../start/campaigns/black-friday-2026/server.ts'
 import { enqueuePlatformFeedbackDispatch } from '#worker/platform-feedback/dispatch-queue-producer.ts'
@@ -591,6 +593,29 @@ export async function startWebsiteCheckout(input: {
 			}
 		}
 
+		let promoClaim:
+			| { promotionCodeId: string; claimKey: string; singleInvoice: boolean }
+			| undefined
+		if (promo.code) {
+			const now = new Date()
+			if (isExpiredBlackFridayCode(promo.code, now)) {
+				return operationResult({ ok: false, error: expiredPromoRejection }, 400)
+			}
+			const resolved = await resolveCheckoutPromotionCode(env, {
+				code: promo.code,
+				interval,
+				now,
+			})
+			if (!resolved.ok) {
+				return operationResult({ ok: false, error: resolved.error }, 400)
+			}
+			promoClaim = {
+				promotionCodeId: resolved.id,
+				claimKey: resolved.claimKey,
+				singleInvoice:
+					resolved.singleInvoice ?? isBlackFridayYearlyCode(promo.code),
+			}
+		}
 		const retryCheckout = (status: 409 | 502) =>
 			operationResult(
 				{ ok: false, error: 'Unable to start checkout. Try again shortly.' },
@@ -625,29 +650,11 @@ export async function startWebsiteCheckout(input: {
 			return retryCheckout(502)
 		}
 
-		let promoClaim:
-			| { promotionCodeId: string; claimKey: string; singleInvoice: boolean }
-			| undefined
 		// A code the person did not type must never fail their checkout.
 		// Remove when: the Black Friday 2026 campaign folder is deleted (any
 		// time after 2026-12-04); see its README.
 		let promoIsOptional = false
-		if (promo.code) {
-			const resolved = await resolveCheckoutPromotionCode(env, {
-				code: promo.code,
-				interval,
-				now: new Date(),
-			})
-			if (!resolved.ok) {
-				return operationResult({ ok: false, error: resolved.error }, 400)
-			}
-			promoClaim = {
-				promotionCodeId: resolved.id,
-				claimKey: resolved.claimKey,
-				singleInvoice:
-					resolved.singleInvoice ?? isBlackFridayYearlyCode(promo.code),
-			}
-		} else {
+		if (!promo.code) {
 			promoClaim =
 				(await resolveBlackFridayCheckoutPromo({
 					env,

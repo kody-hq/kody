@@ -53,7 +53,7 @@ export const promoClaimMetadataKeys = {
 } as const
 
 const unknownPromoRejection = "That promo code isn't valid."
-const expiredPromoRejection = 'That promo code has expired.'
+export const expiredPromoRejection = 'That promo code has expired.'
 const redeemedPromoRejection = 'That promo code has already been used.'
 
 /** Customer-facing promo code text: trimmed, or null when the field was empty. */

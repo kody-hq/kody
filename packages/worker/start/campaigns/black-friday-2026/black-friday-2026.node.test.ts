@@ -424,6 +424,44 @@ function stripeSession(id: string, status: string, payment_status = 'unpaid') {
 	}
 }
 
+test.each([
+	{
+		code: 'NOPE',
+		interval: 'year',
+		now: duringSale,
+		error: "That promo code isn't valid.",
+	},
+	{
+		code: 'BLACKFRIDAY-YEARLY',
+		interval: 'year',
+		now: saleEnd,
+		error: 'That promo code has expired.',
+	},
+] as const)(
+	'an invalid typed promo leaves the open checkout and its claim alone ($code)',
+	async ({ code, interval, now, error }) => {
+		await checkout('ada', 'acme', { interval: 'month' })
+		const sessionId = String(orgCheckoutSessionId())
+		const before = claimRows()
+		mocks.getCheckoutSession.mockResolvedValueOnce(
+			stripeSession(sessionId, 'open'),
+		)
+		vi.setSystemTime(now)
+
+		expect(
+			await checkout('ada', 'acme', { interval, promoCode: code }),
+		).toMatchObject({
+			status: 400,
+			data: { ok: false, error },
+		})
+		expect(mocks.getCheckoutSession).not.toHaveBeenCalled()
+		expect(mocks.expireCheckoutSession).not.toHaveBeenCalled()
+		expect(mocks.createCheckoutSession).toHaveBeenCalledTimes(1)
+		expect(orgCheckoutSessionId()).toBe(sessionId)
+		expect(claimRows()).toEqual(before)
+	},
+)
+
 test.each(['Free', 'Pro trial'])(
 	'%s org gets the yearly sale price after backing out of monthly Checkout',
 	async (plan) => {
