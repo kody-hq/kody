@@ -3,6 +3,7 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	authorize,
 	authorizeOrgWide,
+	authorizeSurface,
 	allowsTargetlessOwner,
 	computeEffectivePermissions,
 	loadResourceListScope,
@@ -130,7 +131,10 @@ export async function authorizeEmailMessageChange(input: {
 	messageId: string
 	permission: EmailMessagePermission
 }): Promise<EmailMessageRecord | null> {
-	await authorize({ env: input.env, request: input.request }, input.permission)
+	await authorizeSurface(
+		{ env: input.env, request: input.request },
+		{ targetlessOwner: input.permission },
+	)
 	const message = await getOwnerEmailMessageById({
 		env: input.env,
 		ownerId: input.ownerId,

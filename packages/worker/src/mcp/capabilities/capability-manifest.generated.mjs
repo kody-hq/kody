@@ -38079,7 +38079,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "email:read",
+					"orgPermission": {
+						"targetlessOwner": "email:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -38169,7 +38171,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "email:read",
+					"orgPermission": {
+						"targetlessOwner": "email:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -39179,7 +39183,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": true,
-					"orgPermission": "email:delete",
+					"orgPermission": {
+						"targetlessOwner": "email:delete"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -39236,7 +39242,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": false,
-					"orgPermission": "email:write",
+					"orgPermission": {
+						"targetlessOwner": "email:write"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
