@@ -113,4 +113,18 @@ test('large account billing seed applies to the schema with this month of attrib
 		.prepare('SELECT COUNT(*) AS count FROM usage_rollups WHERE user_id = ?')
 		.get(ownerId) as { count: number }
 	expect(rollups.count).toBe(2)
+
+	sqlite.exec(
+		buildLargeAccountBillingSql({
+			ownerId,
+			shape: { ...shape, packages: 4 },
+			now,
+		}),
+	)
+	const packages = sqlite
+		.prepare(
+			'SELECT COUNT(DISTINCT package_id) AS count FROM usage_attribution_daily WHERE user_id = ?',
+		)
+		.get(ownerId) as { count: number }
+	expect(packages.count).toBe(4 + 20 + 1)
 })

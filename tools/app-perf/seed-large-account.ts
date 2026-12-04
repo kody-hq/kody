@@ -135,6 +135,8 @@ export function buildLargeAccountBillingSql(input: {
 VALUES (${owner}, 25000000, 1, 500, 2000, 10000, ${nowIso}, ${nowIso});`,
 		`INSERT OR REPLACE INTO credit_ledger_entries (id, user_id, kind, amount_micro_usd, month, created_at)
 VALUES (${quoteSqlString(seedId('refill', input.ownerId, 0))}, ${owner}, 'auto_refill', 20000000, ${quoteSqlString(month)}, ${nowIso});`,
+		`DELETE FROM usage_attribution_daily WHERE user_id = ${owner} AND day LIKE ${quoteSqlString(`${month}-%`)};`,
+		`DELETE FROM package_app_visitor_attribution_daily WHERE user_id = ${owner} AND day LIKE ${quoteSqlString(`${month}-%`)};`,
 	]
 	let workerDays = 0
 	let rowsRead = 0
