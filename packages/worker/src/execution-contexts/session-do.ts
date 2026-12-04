@@ -37,6 +37,7 @@ import {
 	ecpGrantMaximums,
 	ecpRunReadyWindowMs,
 	ecpRunStartAckFeature,
+	ecpCancelTimingFeature,
 	ecpMaxConcurrentRunsCap,
 	ecpMaxRunLogLines,
 	ecpCancelReasons,
@@ -80,6 +81,7 @@ import {
 	markQueuedAttemptRan,
 	queuedProfileRefusal,
 	withRunTiming,
+	withLostRunTiming,
 } from './routing.ts'
 import { contextRunCancelledSummary } from '#mcp/execution-timeout-next-step.ts'
 import {
@@ -235,6 +237,7 @@ type SocketAttachment = {
 	welcomed?: boolean
 	/** The daemon starts a run on `run.start`, after its `run.ready`. */
 	startAck?: boolean
+	cancelTiming?: boolean
 	/** When getStatus last wrote last_seen_at; survives hibernation. */
 	lastSeenWrittenAt?: number
 	/** Open API origin the daemon connected through; run requests name it. */
@@ -959,6 +962,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					Array.isArray(features) && features.includes(daemonControlFeature)
 				attachment.startAck =
 					Array.isArray(features) && features.includes(ecpRunStartAckFeature)
+				attachment.cancelTiming =
+					Array.isArray(features) && features.includes(ecpCancelTimingFeature)
 				ws.serializeAttachment(attachment)
 				this.#updateStatus(ws, body.status)
 				await this.#reconcileHeldRuns(ws, body)
@@ -1006,6 +1011,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				this.#onControlResult(frame.body)
 				return
 			case 'run.cancel.ack':
+				this.#rememberCancelTiming(runId, body.timing, Date.now())
+				return
 			case 'grant.ack':
 			case 'error':
 				return
@@ -2109,6 +2116,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					error: `The run's result was ${resultBytes} bytes; the maximum is ${limit} bytes (payload_too_large).`,
 					errorCode: 'payload_too_large',
 				},
+				...(timing ? { timing } : {}),
 			} satisfies ExecutionContextRunResult)
 		}
 		const finalResult = JSON.parse(resultJson) as ExecutionContextRunResult
@@ -2135,6 +2143,27 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		if (finished) await this.#finishRunRecord(run, finalResult)
 	}
 
+	#pendingCancelRecords = new Map<string, () => void>()
+
+	#rememberCancelTiming(runId: string, reported: unknown, receivedAt: number) {
+		const acknowledge = this.#pendingCancelRecords.get(runId)
+		if (!acknowledge) return
+		const run = this.#run(runId)
+		const timing = run && runTiming(reported, run.started_at, receivedAt)
+		if (timing) {
+			this.ctx.storage.sql.exec(
+				`UPDATE runs SET result_json = ? WHERE run_id = ? AND state = 'cancelled' AND result_json IS NULL`,
+				JSON.stringify({ timing }),
+				runId,
+			)
+		}
+		acknowledge()
+	}
+
+	#cancelledRunTiming(run: RunRow): ExecutionContextRunTiming | undefined {
+		return JSON.parse(run.result_json ?? '{}').timing
+	}
+
 	async #finishRunRecord(
 		run: RunRow,
 		result:
@@ -2143,22 +2172,22 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			| { cancelled: string; timing?: ExecutionContextRunTiming },
 	) {
 		const outcome = this.#runRecordInputForResult(result, run)
+		const updateMetadata = outcome.timing
+			? (metadata: Record<string, unknown>) =>
+					withRunTiming(metadata, outcome.timing!)
+			: 'lost' in result
+				? withLostRunTiming
+				: undefined
 		if (run.run_record_json) {
 			const handle = JSON.parse(run.run_record_json) as RunRecordHandle
-			if (outcome.timing) {
-				handle.context.metadata = withRunTiming(
-					handle.context.metadata ?? {},
-					outcome.timing,
-				)
-			}
+			if (updateMetadata)
+				handle.context.metadata = updateMetadata(handle.context.metadata ?? {})
 			await this.#writeRunRecord(handle, outcome.input)
 		}
 		await this.#finishAttachedParentRunRecord(
 			run.run_id,
 			outcome.input,
-			outcome.timing
-				? (metadata) => withRunTiming(metadata, outcome.timing!)
-				: undefined,
+			updateMetadata,
 		)
 	}
 
@@ -2184,6 +2213,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		if ('cancelled' in result) {
 			return {
+				timing: result.timing,
 				input: {
 					status: 'error',
 					error: Object.assign(
@@ -2247,10 +2277,14 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			if (run.state === 'cancelled') {
 				const outcome = this.#runRecordInputForResult({
 					cancelled: run.cancel_reason ?? 'cancelled',
+					timing: this.#cancelledRunTiming(run),
 				})
 				const settled = await this.#finishAttachedParentRunRecord(
 					input.runId,
 					outcome.input,
+					outcome.timing
+						? (metadata) => withRunTiming(metadata, outcome.timing!)
+						: undefined,
 				)
 				return { attached: settled }
 			}
@@ -2259,6 +2293,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				const settled = await this.#finishAttachedParentRunRecord(
 					input.runId,
 					outcome.input,
+					withLostRunTiming,
 				)
 				return { attached: settled }
 			}
@@ -2463,11 +2498,40 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			errorSummary: cancelledSummary(input.reason, run),
 		})
 		const ws = this.#socket()
-		if (ws) await this.#send(ws, 'run.cancel', input)
+		const ack =
+			ended &&
+			ws &&
+			(ws.deserializeAttachment() as SocketAttachment).cancelTiming
+				? new Promise<void>((resolve) =>
+						this.#pendingCancelRecords.set(input.runId, resolve),
+					)
+				: undefined
+		const sent = ws && (await this.#send(ws, 'run.cancel', input))
 		return {
 			ended,
 			finishRecord: async () => {
-				if (ended) await this.#finishRunRecord(run, { cancelled: input.reason })
+				if (!ended) return
+				const finish = async () => {
+					this.#pendingCancelRecords.delete(input.runId)
+					await this.#finishRunRecord(run, {
+						cancelled: input.reason,
+						timing: this.#cancelledRunTiming(this.#run(input.runId) ?? run),
+					})
+				}
+				if (!sent || !ack) return finish()
+				this.ctx.waitUntil(
+					(async () => {
+						let timer: ReturnType<typeof setTimeout> | undefined
+						await Promise.race([
+							ack,
+							new Promise<void>((resolve) => {
+								timer = setTimeout(resolve, 1_000)
+							}),
+						])
+						clearTimeout(timer)
+						await finish()
+					})(),
+				)
 			},
 		}
 	}

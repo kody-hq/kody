@@ -1054,6 +1054,7 @@ export default async function main(p) {
 			'typescript-source',
 			'package-runtime-store',
 			'run-start-ack',
+			'cancel-timing',
 		],
 	)
 	const update = frames.find((frame) => frame.t === 'capabilities.update')
@@ -1064,6 +1065,7 @@ export default async function main(p) {
 			'typescript-source',
 			'package-runtime-store',
 			'run-start-ack',
+			'cancel-timing',
 			'fs',
 		],
 	)

@@ -978,6 +978,7 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 			context: {
 				surface: 'execute',
 				name: null,
+				metadata: { executionContext: { id: ecid } },
 				idempotencyKey: `key-${crypto.randomUUID()}`,
 				startedBy: {
 					userId,
@@ -1015,6 +1016,12 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 			error: 'Local execute was cancelled before it finished.',
 		},
 		cancelReason: 'deadline',
+		timing: {
+			daemonMs: 30,
+			hopCount: 1,
+			hopMs: 10,
+			hopOps: [{ op: 'kody.metaGetCurrentUser', count: 1, totalMs: 10 }],
+		},
 	})
 	await next('run.result.ack')
 
@@ -1041,12 +1048,19 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 			outcome: 'cancelled',
 			cancelReason: 'deadline',
 			failureReason: 'deadline',
-			errorSummary: deadlineSummary,
+			errorSummary:
+				runId === 'run_local_deadline'
+					? expect.stringContaining('Its 1 kody.* call took only 10ms')
+					: deadlineSummary,
 		})
 	}
 	expect(
 		await stub.awaitResult({ runId: 'run_local_deadline', waitMs: 0 }),
-	).toEqual({ state: 'cancelled', reason: 'deadline' })
+	).toMatchObject({
+		state: 'cancelled',
+		reason: 'deadline',
+		timing: { hopCount: 1 },
+	})
 
 	for (const handle of [local, server]) {
 		if (!handle) throw new Error('run record handle')
@@ -1060,9 +1074,18 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 			status: 'error',
 			idempotencyKey: handle.context.idempotencyKey,
 			startedBy: { userId, username: 'requester', client: 'cli' },
-			errorMessage: deadlineSummary,
+			errorMessage:
+				handle === local
+					? expect.stringContaining('Its 1 kody.* call took only 10ms')
+					: deadlineSummary,
 		})
 		expect(record?.run.finishedAt).toEqual(expect.any(String))
+		if (handle === local)
+			expect(record?.run.metadata).toMatchObject({
+				executionContext: {
+					timing: { hopOps: [{ op: 'kody.metaGetCurrentUser', count: 1 }] },
+				},
+			})
 	}
 })
 
@@ -1420,7 +1443,9 @@ test.each(['aborted', 'rejected'])(
 
 test('a person cancels their own running run with user_cancelled, and only theirs', async () => {
 	const ecid = 'ec_user_cancel'
-	const { stub, next, send } = await connect(ecid)
+	const { stub, next, send } = await connect(ecid, {
+		capabilities: { features: ['cancel-timing'] },
+	})
 	const userId = 'user_requester'
 	const pending: Array<Promise<unknown>> = []
 	const handle = beginRunRecord({
@@ -1429,6 +1454,7 @@ test('a person cancels their own running run with user_cancelled, and only their
 		context: {
 			surface: 'execute',
 			name: null,
+			metadata: { executionContext: { id: ecid } },
 			idempotencyKey: `key-${crypto.randomUUID()}`,
 			startedBy: {
 				userId,
@@ -1473,10 +1499,19 @@ test('a person cancels their own running run with user_cancelled, and only their
 			requesterUserId: userId,
 		}),
 	).toEqual({ status: 'cancelled', queued: false, requesterUserId: userId })
-	expect((await next('run.cancel')).body).toMatchObject({
+	const cancel = await next('run.cancel')
+	expect(cancel.body).toMatchObject({
 		runId: 'run_user_cancel',
 		reason: 'user_cancelled',
 	})
+	await send(
+		'run.cancel.ack',
+		{
+			runId: 'run_user_cancel',
+			timing: { daemonMs: 20, hopCount: 1 },
+		},
+		{ re: cancel.seq },
+	)
 	expect(
 		await stub.cancelRunFor({ runId: 'run_user_cancel', orgId: 'org_test' }),
 	).toEqual({ status: 'finished', state: 'cancelled' })
@@ -1492,15 +1527,22 @@ test('a person cancels their own running run with user_cancelled, and only their
 		errorSummary: 'The run was cancelled (user_cancelled).',
 	})
 	if (!handle) throw new Error('run record handle')
-	const record = await getRunRecord({
-		env,
-		userId: ownerIdFromStored(userId),
-		runId: handle.id,
-	})
-	expect(record?.run).toMatchObject({
-		status: 'error',
-		errorMessage: 'The run was cancelled (user_cancelled).',
-	})
+	await expect
+		.poll(
+			async () =>
+				(
+					await getRunRecord({
+						env,
+						userId: ownerIdFromStored(userId),
+						runId: handle.id,
+					})
+				)?.run,
+		)
+		.toMatchObject({
+			status: 'error',
+			errorMessage: 'The run was cancelled (user_cancelled).',
+			metadata: { executionContext: { timing: { hopCount: 1 } } },
+		})
 })
 
 test('cancelling a queued run drops it before it runs', async () => {
