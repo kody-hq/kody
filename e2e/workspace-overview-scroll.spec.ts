@@ -22,10 +22,10 @@ test('Overview loads recent activity when the panel scrolls into view', async ({
 	const grantId = `overview-job-read-${ownerId}`
 	executeE2eD1Command(`
 		INSERT INTO grants (
-			id, org_id, resource_type, resource_id, subject_type, subject_id, preset,
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
 			created_by_user_id, created_at, updated_at
 		) VALUES (
-			'${grantId}', '${ownerId}', 'org', '${ownerId}', 'user', '${ownerId}', 'custom',
+			'${grantId}', '${ownerId}', 'org', '${ownerId}', 'user', '${ownerId}',
 			'${ownerId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 		);
 		INSERT INTO grant_permissions (grant_id, permission) VALUES ('${grantId}', 'job:read');
