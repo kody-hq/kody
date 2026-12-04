@@ -7,6 +7,11 @@ import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtim
 import { uploadedBuildPersistBatchBytes } from '#worker/publish-offload/policy.ts'
 import type { UploadedPublishBuildTarget } from '#worker/publish-offload/types.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
+import {
+	deleteStagedValue,
+	putStagedJson,
+	touchStagedValue,
+} from './chunked-kv-staging.ts'
 import type { EntitySourceRow } from './types.ts'
 import {
 	isolatedRunnerResourceLimitAdvice,
@@ -285,9 +290,9 @@ export function createIsolatedArtifactRebuildRunner(
 	}
 	return {
 		async touch(stagingKey) {
-			const payload = await stagingKv.get(stagingKey, 'text')
-			if (payload == null) return
-			await stagingKv.put(stagingKey, payload, {
+			await touchStagedValue({
+				kv: stagingKv,
+				key: stagingKey,
 				expirationTtl: stagingTtlSeconds,
 			})
 		},
@@ -318,11 +323,12 @@ export function createIsolatedArtifactRebuildRunner(
 		},
 		async stage(input) {
 			const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
-			await stagingKv.put(
-				stagingKey,
-				JSON.stringify({ sourceFiles: input.sourceFiles }),
-				{ expirationTtl: stagingTtlSeconds },
-			)
+			await putStagedJson({
+				kv: stagingKv,
+				key: stagingKey,
+				value: { sourceFiles: input.sourceFiles },
+				expirationTtl: stagingTtlSeconds,
+			})
 			return stagingKey
 		},
 		async buildCheck(request) {
@@ -389,7 +395,7 @@ export function createIsolatedArtifactRebuildRunner(
 		},
 		async discard(stagingKey) {
 			try {
-				await stagingKv.delete(stagingKey)
+				await deleteStagedValue({ kv: stagingKv, key: stagingKey })
 			} catch (error) {
 				// Best effort: the staging entry expires via its TTL anyway.
 				reportHandledError('isolated-artifact-rebuild-discard-staging', error)
