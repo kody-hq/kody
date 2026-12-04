@@ -1251,10 +1251,8 @@ test('fetch gateway derives Basic Auth header and enforces host approval', async
 	expect(schemePrefixed.headers.get('Authorization')).toBe(expectedBasic)
 
 	mockPaypalSecrets({ paypalClientId: paypalHost })
-	await expect(expand(tokenRequest(placeholder))).rejects.toSatisfy(
-		(error: unknown) =>
-			error instanceof McpCallerError &&
-			error.message === 'Secret "paypalClientSecret" was not found.',
+	await expect(expand(tokenRequest(placeholder))).rejects.toThrow(
+		'Missing secret:use on secret paypalClientSecret.',
 	)
 
 	const blockedCases: Array<[string, Record<string, Array<string>>]> = [

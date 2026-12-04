@@ -347,7 +347,7 @@ test('a secret is not a url credential, and placeholders never fill a url creden
 	).rejects.toBeInstanceOf(CredentialNotFoundError)
 	await expect(
 		t.resolveUrl({ actor, credentialId: 'missing-id' }),
-	).rejects.toBeInstanceOf(CredentialNotFoundError)
+	).rejects.toBeInstanceOf(AuthorizationError)
 	await t.storeCredential({
 		ownerId: t.acmeId,
 		name: 'deploy-hook',
@@ -364,7 +364,7 @@ test('a secret is not a url credential, and placeholders never fill a url creden
 			storageContext: { sessionId: null, appId: null, packageId: null },
 		},
 	})
-	await expect(placeholder).resolves.toMatchObject({ found: false })
+	await expect(placeholder).rejects.toBeInstanceOf(AuthorizationError)
 	expect(valueReads.count).toBe(0)
 	// Existence and grant checks still see it, so a delete by name is held to
 	// the same package grant as any credential.
@@ -427,7 +427,7 @@ test("a personal url credential works only in its owner's runs, through a live o
 	// Not the org Owner, not another member: both see it exactly as a
 	// credential id that does not exist.
 	for (const [person, role, error] of [
-		['bea', 'owner', CredentialNotFoundError],
+		['bea', 'owner', AuthorizationError],
 		['cy', 'member', AuthorizationError],
 	] as const) {
 		for (const credentialId of [id, 'missing-id']) {

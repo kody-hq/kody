@@ -259,12 +259,7 @@ test('secretJwtSign resolves keys and never leaks key material', async () => {
 			},
 			ctx,
 		),
-	).rejects.toSatisfy(
-		(error: unknown) =>
-			error instanceof McpCallerError &&
-			isMcpCallerError(error) &&
-			error.message === 'Secret "missingKey" was not found.',
-	)
+	).rejects.toThrow('Missing secret:use on secret missingKey.')
 
 	const scopeUnavailableMessage = createSecretScopeUnavailableMessage([
 		{
@@ -279,6 +274,25 @@ test('secretJwtSign resolves keys and never leaks key material', async () => {
 	vi.spyOn(unresolvedSecret, 'createUnresolvedSecretMessage').mockResolvedValue(
 		scopeUnavailableMessage,
 	)
+	vi.spyOn(secretService, 'findSecretForUse').mockResolvedValue({
+		found: {
+			credentialId: 'cred-signing-key',
+			found: false,
+			scope: null,
+			allowedHosts: [],
+			allowedPackages: [],
+			placement: null,
+		},
+		readValue: async () => ({
+			credentialId: 'cred-signing-key',
+			found: false,
+			value: null,
+			scope: null,
+			allowedHosts: [],
+			allowedPackages: [],
+			placement: null,
+		}),
+	})
 	await expect(
 		jwtSignCapability.handler(
 			{

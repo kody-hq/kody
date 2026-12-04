@@ -658,5 +658,5 @@ test('deleting a login credential deletes its stored session', async () => {
 	resetIsolateState()
 	await expect(
 		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: id }),
-	).rejects.toBeInstanceOf(CredentialNotFoundError)
+	).rejects.toBeInstanceOf(AuthorizationError)
 })

@@ -618,13 +618,22 @@ test('buildKodyFns updates package jobs through production-shaped bindings', asy
 	const jobManagerSyncPayloads: Array<{ userId: string; source?: string }> = []
 	const env = createRunKodyRegistryTestEnv({
 		APP_DB: createFixtureGrantDb(
-			{
-				orgId: personalOrgId(userId),
-				personId: userId,
-				resourceType: 'job',
-				resourceId: jobId,
-				permissions: ['job:write'],
-			},
+			[
+				{
+					orgId: personalOrgId(userId),
+					personId: userId,
+					resourceType: 'job',
+					resourceId: jobId,
+					permissions: ['job:write'],
+				},
+				{
+					orgId: personalOrgId(userId),
+					personId: userId,
+					resourceType: 'package',
+					resourceId: 'pkg-1',
+					permissions: ['package:write'],
+				},
+			],
 			db,
 		),
 		SENTRY_ENVIRONMENT: 'production',

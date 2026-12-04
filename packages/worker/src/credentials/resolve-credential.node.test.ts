@@ -359,16 +359,16 @@ test('owner resolves an ad-hoc secret; the door schedules exactly one audit row 
 	await t.resolveSecretAs(owner)
 	await expect(
 		t.resolveSecretAs(owner, null, 'missingToken'),
-	).resolves.toMatchObject({ found: false })
+	).rejects.toBeInstanceOf(AuthorizationError)
 	const more = await t.auditRows()
 	expect(more.map((row) => [row.resource_id, row.result])).toEqual([
 		[credentialId, 'success'],
 		[credentialId, 'success'],
-		[null, 'failure'],
+		[null, 'denied'],
 	])
 	expect(details(more[2])).toMatchObject({
 		name: 'missingToken',
-		reason: 'not_found',
+		reason: 'missing_permission',
 	})
 })
 
@@ -1556,11 +1556,11 @@ test('a vault reference with no binding is checked for Use like any credential t
 
 	await expect(
 		resolveVaultAs(t.personRequest(t.ownerStableId, 'owner', 'owner')),
-	).rejects.toThrow(missingBinding)
+	).rejects.toThrow(/Missing secret:use on secret 1password\b/)
 
 	expect((await t.auditRows()).map((row) => row.result)).toEqual([
 		'denied',
-		'failure',
+		'denied',
 	])
 })
 
@@ -1622,12 +1622,12 @@ test('org-only storage resolution never decrypts a matching personal credential'
 				storageContext: { sessionId: null, appId: null },
 			},
 		}),
-	).resolves.toMatchObject({ found: false })
+	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(valueReads).toEqual([])
 	const rows = await t.auditRows()
 	expect(rows.at(-1)).toMatchObject({
 		credential_kind: 'file-storage',
 		credential_id: 'connection-fixture',
-		result: 'failure',
+		result: 'denied',
 	})
 })

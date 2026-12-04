@@ -336,12 +336,12 @@ test('a signing credential signs a JWT the same way secretJwtSign does', async (
 	).toBe(true)
 })
 
-test('HMAC refuses credentials without hosts; missing ids stay not-found', async () => {
+test('HMAC refuses credentials without hosts and denies Use on missing ids', async () => {
 	const t = await setup()
 	const actor = t.requestAs('bea', 'owner')
 	await expect(
 		t.sign({ actor, credentialId: 'missing-id' }),
-	).rejects.toBeInstanceOf(CredentialNotFoundError)
+	).rejects.toBeInstanceOf(AuthorizationError)
 	const noHosts = await t.storeCredential({
 		name: 'no-hosts',
 		value: hmacKey,

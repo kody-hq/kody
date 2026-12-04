@@ -232,7 +232,7 @@ test('resourceLock returns a secret approval URL without widening allowed_packag
 		)
 	expect(missingSecret).toBeInstanceOf(McpCallerError)
 	expect((missingSecret as Error).message).toContain(
-		'Secret "missing-secret" not found in user scope.',
+		'Missing secret:use on secret missing-secret.',
 	)
 	expect(await allowedPackagesFor(env, userId, 'openai-api-key')).toEqual([
 		'pkg-notes',

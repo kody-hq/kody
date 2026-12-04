@@ -446,7 +446,7 @@ test('the link capability refuses an unknown Key', async () => {
 			{ name: 'nope', parts: ['body'] },
 			t.owner,
 		),
-	).rejects.toThrow('No saved user Key named "nope" in this org.')
+	).rejects.toThrow('Missing secret:use on secret nope.')
 })
 
 const websiteUser = (as: {
