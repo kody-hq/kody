@@ -63,6 +63,7 @@ test('shouldFetchUserOauthAppFavicon skips explicit uploads and stale-host refet
 		label: null,
 		clientId: 'client',
 		hasClientSecret: false,
+		credentialId: 'oauth-app-id',
 		tokenUrl: 'https://api.dropboxapi.com/oauth2/token',
 		authorizeUrl: 'https://www.dropbox.com/oauth2/authorize',
 		deviceAuthorizationUrl: null,

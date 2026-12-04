@@ -1,4 +1,8 @@
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import {
+	listScopeIncludes,
+	loadResourceListScope,
+} from '#worker/authorization/authorize.ts'
 import type { AccountMcpServersLoaderData } from '#universal/loader-data.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -34,11 +38,19 @@ export async function loadAccountMcpServersData(input: {
 		env: input.env,
 		requestUrl: input.requestUrl,
 	})
-	const [settings, savedPackages, marks] = await Promise.all([
+	const [storedSettings, savedPackages, marks, scope] = await Promise.all([
 		listMcpServerSettings({ env: input.env, userId }),
 		listSavedPackagesByUserId(input.env.APP_DB, { userId }),
 		listPlatformProviderMarks({ db: input.env.APP_DB }),
+		loadResourceListScope(
+			{ env: input.env, request: input.user.request },
+			'integration:view',
+			'credential',
+		),
 	])
+	const settings = storedSettings.filter((setting) =>
+		listScopeIncludes(scope, setting.id),
+	)
 	const snapshot =
 		settings.length > 0
 			? await loadMcpClientHubReadSnapshotOrNull({

@@ -14,6 +14,8 @@ import {
 	lockIntegrationToPackage,
 	upsertIntegration,
 } from '#worker/integrations/service.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import { orgAuditWriterForPerson } from '#worker/orgs/org-audit.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import {
 	buildKodyImportableModuleBundle,
@@ -197,6 +199,17 @@ async function publishPackage(
 			now,
 		)
 		.run()
+	await upsertGrant({
+		db: env.APP_DB,
+		orgId: person.ownerId,
+		resourceType: 'package',
+		resourceId: packageId,
+		subject: { type: 'user', id: person.stableUserId },
+		permissions: ['package:read', 'package:execute'],
+		preset: null,
+		createdByUserId: person.stableUserId,
+		audit: orgAuditWriterForPerson(env, { userId: person.stableUserId }),
+	})
 	await env.APP_DB.prepare(
 		`INSERT INTO entity_sources (
 			id, user_id, entity_kind, entity_id, repo_id, published_commit,
@@ -278,7 +291,7 @@ async function connectLockedIntegration(
 	packageId: string,
 	options: { refreshToken?: string } = {},
 ) {
-	await upsertIntegration({
+	const integration = await upsertIntegration({
 		env,
 		userId: person.ownerId,
 		config: {
@@ -296,6 +309,19 @@ async function connectLockedIntegration(
 			},
 		},
 		audit: null,
+	})
+	if (!integration.credentialId) throw new Error('Missing credential id')
+	await upsertGrant({
+		db: env.APP_DB,
+		orgId: person.ownerId,
+		resourceType: 'credential',
+		resourceId: integration.credentialId,
+		family: 'integration',
+		subject: { type: 'user', id: person.stableUserId },
+		permissions: ['integration:use', 'integration:view'],
+		preset: null,
+		createdByUserId: person.stableUserId,
+		audit: orgAuditWriterForPerson(env, { userId: person.stableUserId }),
 	})
 	await persistIntegrationTokens({
 		env,

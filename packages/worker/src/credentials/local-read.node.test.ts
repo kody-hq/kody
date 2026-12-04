@@ -1,9 +1,10 @@
 /**
- * Local reads (ADR 0097) against a migrated APP_DB: the switch, Use, the
+ * Local reads (ADR 0097) against a migrated APP_DB: the switch, Reveal, the
  * token's local read scope, all-or-nothing reads, and the Local reads list.
  * The fixture value is synthetic; assertions check it never lands in a row.
  */
 import { DatabaseSync } from 'node:sqlite'
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -50,7 +51,7 @@ const now = '2026-11-02T00:00:00.000Z'
 
 function token(
 	createdVia: string,
-	scopes: Array<string> = ['secret:use'],
+	scopes: Array<OrgPermission> = ['secret:read'],
 ): ApiTokenRecord {
 	return {
 		id: `tok_${createdVia}`,
@@ -104,6 +105,26 @@ async function setup() {
 		if (!row) throw new Error(`No secret named ${name}.`)
 		return row.id
 	}
+	const grant = (
+		userId: string,
+		credentialId: string,
+		permissions: Array<OrgPermission>,
+	) =>
+		upsertGrant({
+			db,
+			orgId,
+			resourceType: 'credential',
+			resourceId: credentialId,
+			family: 'secret',
+			subject: { type: 'user', id: userId },
+			preset: null,
+			permissions,
+			createdByUserId: ownerStableId,
+			audit: createTestOrgAuditWriter(),
+		})
+	for (const name of ['databaseUrl', 'apiKey']) {
+		await grant(ownerStableId, await idOf(name), ['secret:read'])
+	}
 	const request = (
 		stableUserId: string,
 		username: string,
@@ -126,7 +147,10 @@ async function setup() {
 		readSecretsLocally({
 			env,
 			baseUrl: 'https://kody.example',
-			request: input.request,
+			request: {
+				...input.request,
+				credential: { ...input.request.credential, scopes: input.token.scopes },
+			},
 			token: input.token,
 			names: input.names,
 			command: 'get',
@@ -148,10 +172,12 @@ async function setup() {
 	return {
 		env,
 		db,
+		sqlite,
 		orgId,
 		ownerStableId,
 		memberId,
 		idOf,
+		grant,
 		request,
 		read,
 		turnOn,
@@ -213,31 +239,39 @@ test('a kody login token reads a secret with local reads on; the read is listed 
 	).toBeTruthy()
 })
 
-test('an agent-minted token needs secret:read_local', async () => {
-	const t = await setup()
-	await t.turnOn('databaseUrl')
-	const owner = t.request(t.ownerStableId, 'owner', 'owner')
-	const refused = await t.read({
-		request: owner,
-		token: token('cli-bootstrap', ['secret:use']),
-		names: ['databaseUrl'],
-	})
-	expect(refused).toMatchObject({
-		ok: false,
-		refusals: [{ reason: 'token_scope', approveUrl: null }],
-	})
-	const allowed = await t.read({
-		request: owner,
-		token: token('cli-bootstrap', ['secret:use', 'secret:read_local']),
-		names: ['databaseUrl'],
-	})
-	expect(allowed.ok).toBe(true)
-})
+test.each(['cli-bootstrap', 'cli-login'])(
+	'a %s token needs secret:read',
+	async (kind) => {
+		const t = await setup()
+		await t.turnOn('databaseUrl')
+		const owner = t.request(t.ownerStableId, 'owner', 'owner')
+		const refused = await t.read({
+			request: owner,
+			token: token(kind, ['secret:use']),
+			names: ['databaseUrl'],
+		})
+		expect(refused).toMatchObject({
+			ok: false,
+			refusals: [{ reason: 'token_scope', approveUrl: null }],
+		})
+		const allowed = await t.read({
+			request: owner,
+			token: token(kind, ['secret:read']),
+			names: ['databaseUrl'],
+		})
+		expect(allowed.ok).toBe(true)
+	},
+)
 
-test('a member without Use on the secret is refused even with local reads on', async () => {
+test('a member with Use or Modify but not Reveal cannot read the secret locally', async () => {
 	const t = await setup()
 	await t.turnOn('databaseUrl')
 	const member = t.request(t.memberId, 'member', 'member')
+	const credentialId = await t.idOf('databaseUrl')
+	await t.grant(t.memberId, credentialId, [
+		'secret:use',
+		'secret:manage_access',
+	])
 	const refused = await t.read({
 		request: member,
 		token: token('cli-login'),
@@ -247,18 +281,7 @@ test('a member without Use on the secret is refused even with local reads on', a
 		ok: false,
 		refusals: [{ reason: 'no_access', approveUrl: null }],
 	})
-	await upsertGrant({
-		db: t.db,
-		orgId: t.orgId,
-		resourceType: 'credential',
-		resourceId: await t.idOf('databaseUrl'),
-		family: 'secret',
-		subject: { type: 'user', id: t.memberId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: t.ownerStableId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await t.grant(t.memberId, credentialId, ['secret:read'])
 	const allowed = await t.read({
 		request: t.request(t.memberId, 'member', 'member'),
 		token: token('cli-login'),
@@ -300,7 +323,7 @@ test('the read API refuses the MCP api tool and execution-context runs', async (
 	}
 })
 
-test('only a website session with write access turns local reads on', async () => {
+test('only a website session with Reveal turns local reads on', async () => {
 	const t = await setup()
 	const credentialId = await t.idOf('databaseUrl')
 	const user = (request: ReturnType<typeof t.request>) =>
@@ -315,6 +338,7 @@ test('only a website session with write access turns local reads on', async () =
 		enabled: true,
 	})
 	expect(viaToken.status).toBe(403)
+	await t.grant(t.memberId, credentialId, ['secret:write'])
 	const memberSession = await setCredentialLocalReads({
 		env: t.env,
 		user: user(t.request(t.memberId, 'member', 'member', 'session')),
@@ -333,6 +357,33 @@ test('only a website session with write access turns local reads on', async () =
 	})
 	expect(ownerSession.status).toBe(200)
 	expect((await readLocalReadSetting(t.db, credentialId))?.enabled).toBe(true)
+})
+
+test('revoking Reveal before the toggle commits refuses the write', async () => {
+	const t = await setup()
+	const credentialId = await t.idOf('databaseUrl')
+	const prepare = t.db.prepare.bind(t.db)
+	vi.spyOn(t.db, 'prepare').mockImplementation((query) => {
+		if (query.includes('INSERT INTO credential_local_read_settings')) {
+			t.sqlite
+				.prepare(
+					`DELETE FROM grant_permissions WHERE permission = 'secret:read'`,
+				)
+				.run()
+			t.sqlite
+				.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
+				.run(t.orgId)
+		}
+		return prepare(query)
+	})
+	const result = await setCredentialLocalReads({
+		env: t.env,
+		user: sessionUser(t.request(t.ownerStableId, 'owner', 'owner', 'session')),
+		credentialId,
+		enabled: true,
+	})
+	expect(result.status).toBe(409)
+	expect(await readLocalReadSetting(t.db, credentialId)).toBeNull()
 })
 
 test('local-read list helpers tolerate nullish D1 results', async () => {
@@ -449,6 +500,7 @@ test('a package secret is refused with the reason and no link, and its page offe
 		scope: 'package',
 		bindingKey: 'pkg-wake',
 	})
+	await t.grant(t.ownerStableId, 'pkg-secret', ['secret:read', 'secret:view'])
 	const result = await t.read({
 		request: t.request(t.ownerStableId, 'owner', 'owner'),
 		token: token('cli-login'),
@@ -501,6 +553,7 @@ test('a secret URL page says only Keys can be read locally', async () => {
 		scope: 'user',
 		kind: 'url',
 	})
+	await t.grant(t.ownerStableId, 'url-secret', ['secret:view'])
 	const approval = await loadLocalReadsApproval({
 		env: t.env,
 		user: sessionUser(t.request(t.ownerStableId, 'owner', 'owner', 'session')),

@@ -1,8 +1,15 @@
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import {
 	upsertIntegration,
 	upsertOauthAppWithoutConnection,
@@ -21,19 +28,42 @@ const secretLeakPattern =
 type LoaderUser = Parameters<typeof loadAccountIntegrationByName>[1]
 type LookupOptions = Parameters<typeof loadAccountIntegrationByName>[3]
 
-function fakeUser(userId: string) {
+async function fakeUser(env: Env, userId: string) {
+	const personId = personIdFromStored(userId)
+	const orgId = ownerIdFromStored(userId)
+	await provisionPersonalOrg(env.APP_DB, {
+		stableUserId: userId,
+		username: userId,
+		createdAt: '2026-01-01T00:00:00.000Z',
+	})
+	await upsertGrant({
+		db: env.APP_DB,
+		orgId,
+		resourceType: 'org',
+		resourceId: orgId,
+		subject: { type: 'user', id: userId },
+		preset: null,
+		permissions: ['integration:view'],
+		createdByUserId: userId,
+		audit: createTestOrgAuditWriter(),
+	})
 	return {
 		email: 'user@example.com',
 		username: 'user',
-		mcpUser: { userId, email: 'user@example.com', username: 'user' },
+		mcpUser: { userId: personId, email: 'user@example.com', username: 'user' },
+		request: deriveRequestContext({
+			user: { userId: personId, username: 'user' },
+			source: { kind: 'session' },
+			orgBinding: { org: { id: orgId, slug: userId }, role: 'owner' },
+		}),
 	} as LoaderUser
 }
 
-function createEnv(userId: string) {
+async function createEnv(userId: string) {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, migrationsDirectory)
 	const env = { APP_DB: createD1FromSqlite(sqlite) } as Env
-	const user = fakeUser(userId)
+	const user = await fakeUser(env, userId)
 	return {
 		env,
 		user,
@@ -83,7 +113,7 @@ const githubAuthorizeUrl = 'https://github.com/login/oauth/authorize'
 
 test('loadAccountIntegrationByName covers setup prefill, reconnect, and exact-slug apps', async () => {
 	const userId = ownerIdFromStored('user-integrations-loader')
-	const { env, lookup } = createEnv(userId)
+	const { env, lookup } = await createEnv(userId)
 
 	expect(await lookup('linear')).toBeNull()
 
@@ -125,7 +155,7 @@ test('loadAccountIntegrationByName covers setup prefill, reconnect, and exact-sl
 	expect(
 		await loadAccountIntegrationByName(
 			env,
-			fakeUser('user-abandoned'),
+			await fakeUser(env, 'user-abandoned'),
 			'notion',
 		),
 	).toMatchObject({
@@ -137,7 +167,7 @@ test('loadAccountIntegrationByName covers setup prefill, reconnect, and exact-sl
 
 test('platform= never converts an existing connection and wins over a same-slug personal app only while published', async () => {
 	const userId = ownerIdFromStored('user-platform-precedence')
-	const { env, platformEnv, lookup } = createEnv(userId)
+	const { env, platformEnv, lookup } = await createEnv(userId)
 	const githubApp = {
 		slug: 'github-platform',
 		label: 'GitHub',
@@ -215,7 +245,7 @@ test('platform= never converts an existing connection and wins over a same-slug 
 
 test('loadAccountIntegrationsData includes OAuth apps with their connections', async () => {
 	const userId = ownerIdFromStored('user-integrations-apps-loader')
-	const { env, user } = createEnv(userId)
+	const { env, user } = await createEnv(userId)
 
 	await upsertIntegration({ env, userId, config: googleConfig, audit: null })
 	await upsertIntegration({
@@ -266,6 +296,10 @@ test('loadAccountIntegrationsData includes OAuth apps with their connections', a
 	})
 	expect(await loadAccountOauthAppBySlug(env, user, 'missing')).toBeNull()
 	expect(
-		await loadAccountOauthAppBySlug(env, fakeUser('other-user'), 'google'),
+		await loadAccountOauthAppBySlug(
+			env,
+			await fakeUser(env, 'other-user'),
+			'google',
+		),
 	).toBeNull()
 })

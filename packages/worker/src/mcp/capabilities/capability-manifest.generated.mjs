@@ -48967,7 +48967,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "integration:read",
+					"orgPermission": "integration:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -49296,7 +49296,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "integration:read",
+					"orgPermission": "integration:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -49650,7 +49650,7 @@ export const capabilityManifest = {
 				{
 					"name": "integrationMemberConnectionList",
 					"domain": "integrations",
-					"description": "List members' own OAuth connections made through this org's OAuth apps (ADR 0068). Each one belongs to the member and works only in this org, only in that member's runs. Shows the member, app, account label, and connected date; never tokens or scopes.",
+					"description": "List members' OAuth connections made through this org's OAuth apps on which you hold integration:manage_access. Each connection belongs to the member and works only in this org, only in that member's runs. Shows the member, app, account label, and connected date; never tokens or scopes.",
 					"keywords": [
 						"integration",
 						"oauth",
@@ -49769,7 +49769,7 @@ export const capabilityManifest = {
 				{
 					"name": "integrationMemberConnectionRevoke",
 					"domain": "integrations",
-					"description": "Revoke a member's own OAuth connection made through this org's OAuth app (ADR 0068). Wipes it from the member's personal org, removes its grant to this org, and revokes the token with the provider when the provider supports it. `upstream` says what the provider did; a provider failure never blocks the local wipe.",
+					"description": "Revoke a member's OAuth connection made through an app on which you hold integration:manage_access. Wipes it from the member's personal org, removes its grant to this org, and revokes the token with the provider when supported. `upstream` says what the provider did; a provider failure never blocks the local wipe.",
 					"keywords": [
 						"integration",
 						"oauth",
@@ -49831,7 +49831,7 @@ export const capabilityManifest = {
 				{
 					"name": "integrationOauthAppList",
 					"domain": "integrations",
-					"description": "List OAuth apps for the signed-in user with connection counts and the connection names that share each app. Use this before rotating client credentials so one write updates every sibling connection.",
+					"description": "List OAuth apps you can view, with their grantable credential IDs, connection counts, and the connection names that share each app. Use this before rotating client credentials so one write updates every sibling connection.",
 					"keywords": [
 						"integration",
 						"oauth",
@@ -49845,7 +49845,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "integration:read",
+					"orgPermission": "integration:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -49864,6 +49864,10 @@ export const capabilityManifest = {
 								"items": {
 									"type": "object",
 									"properties": {
+										"credential_id": {
+											"type": "string",
+											"minLength": 1
+										},
 										"slug": {
 											"type": "string",
 											"minLength": 1
@@ -50030,6 +50034,7 @@ export const capabilityManifest = {
 										}
 									},
 									"required": [
+										"credential_id",
 										"slug",
 										"provider",
 										"label",
@@ -50059,12 +50064,12 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type IntegrationOauthAppListInput = Record<string, never>",
-					"outputTypeDefinition": "type IntegrationOauthAppListOutput = {\n\tapps: Array<{\n\tslug: string\n\tprovider: string\n\tlabel: string | null\n\tclientId: string\n\thasClientSecret: boolean\n\ttokenUrl: string\n\tauthorizeUrl: string | null\n\tdeviceAuthorizationUrl: string | null\n\tapiBaseUrl: string | null\n\tflow: \"pkce\" | \"confidential\" | \"device\"\n\tusePkce: boolean | null\n\ttokenExchangeStyle: \"form\" | \"basic-json\" | \"basic-form\" | null\n\tscopeSeparator: string | null\n\textraAuthorizeParams: Record<string, string>\n\tconnectionCount: number\n\tconnections: Array<{\n\tname: string\n\taccountLabel: string | null\n}>\n\tlogoPath?: string | null\n\tautoLogoPath?: string | null\n\tlogoSource?: \"upload\" | \"favicon\" | null\n\tcreatedAt: string\n\tupdatedAt: string\n}>\n}"
+					"outputTypeDefinition": "type IntegrationOauthAppListOutput = {\n\tapps: Array<{\n\tcredential_id: string\n\tslug: string\n\tprovider: string\n\tlabel: string | null\n\tclientId: string\n\thasClientSecret: boolean\n\ttokenUrl: string\n\tauthorizeUrl: string | null\n\tdeviceAuthorizationUrl: string | null\n\tapiBaseUrl: string | null\n\tflow: \"pkce\" | \"confidential\" | \"device\"\n\tusePkce: boolean | null\n\ttokenExchangeStyle: \"form\" | \"basic-json\" | \"basic-form\" | null\n\tscopeSeparator: string | null\n\textraAuthorizeParams: Record<string, string>\n\tconnectionCount: number\n\tconnections: Array<{\n\tname: string\n\taccountLabel: string | null\n}>\n\tlogoPath?: string | null\n\tautoLogoPath?: string | null\n\tlogoSource?: \"upload\" | \"favicon\" | null\n\tcreatedAt: string\n\tupdatedAt: string\n}>\n}"
 				},
 				{
 					"name": "integrationOauthAppDelete",
 					"domain": "integrations",
-					"description": "Delete a user-registered OAuth app and every connection on it. Built-in (platform) apps cannot be deleted this way — disconnect their connections with integrationDelete instead.",
+					"description": "Delete a user-registered OAuth app you hold integration:delete on and every connection on it. Built-in (platform) apps cannot be deleted this way — disconnect their connections with integrationDelete instead.",
 					"keywords": [
 						"integration",
 						"oauth",
@@ -50121,7 +50126,7 @@ export const capabilityManifest = {
 				{
 					"name": "integrationOauthAppRotateCredentials",
 					"domain": "integrations",
-					"description": "Rotate the client id on a shared OAuth app. Every connection on that app sees the new client id on the next join — one write instead of updating each connection. A new client id drops the saved client secret; enter the new secret at /account/integrations.",
+					"description": "Rotate the client id on a shared OAuth app you hold integration:write on. Every connection on that app sees the new client id on the next join — one write instead of updating each connection. A new client id drops the saved client secret; enter the new secret at /account/integrations.",
 					"keywords": [
 						"integration",
 						"oauth",
@@ -50167,6 +50172,10 @@ export const capabilityManifest = {
 							"app": {
 								"type": "object",
 								"properties": {
+									"credential_id": {
+										"type": "string",
+										"minLength": 1
+									},
 									"slug": {
 										"type": "string",
 										"minLength": 1
@@ -50333,6 +50342,7 @@ export const capabilityManifest = {
 									}
 								},
 								"required": [
+									"credential_id",
 									"slug",
 									"provider",
 									"label",
@@ -50361,7 +50371,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type IntegrationOauthAppRotateCredentialsInput = {\n\t/** OAuth app slug whose client credentials should be rotated. */\n\tslug: string\n\t/** New OAuth client id (inline value). */\n\tclientId: string\n}",
-					"outputTypeDefinition": "type IntegrationOauthAppRotateCredentialsOutput = {\n\tapp: {\n\tslug: string\n\tprovider: string\n\tlabel: string | null\n\tclientId: string\n\thasClientSecret: boolean\n\ttokenUrl: string\n\tauthorizeUrl: string | null\n\tdeviceAuthorizationUrl: string | null\n\tapiBaseUrl: string | null\n\tflow: \"pkce\" | \"confidential\" | \"device\"\n\tusePkce: boolean | null\n\ttokenExchangeStyle: \"form\" | \"basic-json\" | \"basic-form\" | null\n\tscopeSeparator: string | null\n\textraAuthorizeParams: Record<string, string>\n\tconnectionCount: number\n\tconnections: Array<{\n\tname: string\n\taccountLabel: string | null\n}>\n\tlogoPath?: string | null\n\tautoLogoPath?: string | null\n\tlogoSource?: \"upload\" | \"favicon\" | null\n\tcreatedAt: string\n\tupdatedAt: string\n}\n}"
+					"outputTypeDefinition": "type IntegrationOauthAppRotateCredentialsOutput = {\n\tapp: {\n\tcredential_id: string\n\tslug: string\n\tprovider: string\n\tlabel: string | null\n\tclientId: string\n\thasClientSecret: boolean\n\ttokenUrl: string\n\tauthorizeUrl: string | null\n\tdeviceAuthorizationUrl: string | null\n\tapiBaseUrl: string | null\n\tflow: \"pkce\" | \"confidential\" | \"device\"\n\tusePkce: boolean | null\n\ttokenExchangeStyle: \"form\" | \"basic-json\" | \"basic-form\" | null\n\tscopeSeparator: string | null\n\textraAuthorizeParams: Record<string, string>\n\tconnectionCount: number\n\tconnections: Array<{\n\tname: string\n\taccountLabel: string | null\n}>\n\tlogoPath?: string | null\n\tautoLogoPath?: string | null\n\tlogoSource?: \"upload\" | \"favicon\" | null\n\tcreatedAt: string\n\tupdatedAt: string\n}\n}"
 				},
 				{
 					"name": "integrationPlatformAppList",
@@ -50379,7 +50389,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "integration:read",
+					"orgPermission": "integration:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -52962,7 +52972,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "integration:read",
+					"orgPermission": "integration:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -71690,7 +71700,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "secret:use",
+					"orgPermission": "secret:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -76139,7 +76149,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "secret:use",
+					"orgPermission": "secret:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -76520,7 +76530,7 @@ export const capabilityManifest = {
 				{
 					"name": "credentialList",
 					"domain": "secrets",
-					"description": "List every credential you can use in this org as one shape: Keys (secrets) and the opt-in url, login, and signing kinds, OAuth integrations, and MCP servers (kind \"mcp\"). Includes your own personal credentials granted to this org (scope \"personal\"). Filter by text, kind, scope, package-scoped Keys, or package locks. Metadata only: never values. To add one, send the person to /connect/credential (kind, kindMode=hint|required, name, provider, allowedHosts).",
+					"description": "List credentials you have permission to view as one shape: Keys (secrets) and the opt-in url, login, and signing kinds, OAuth integrations, and MCP servers (kind \"mcp\"). Includes your own viewable personal credentials granted to this org (scope \"personal\"). Filter by text, kind, scope, package-scoped Keys, or package locks. Metadata only: never values. To add one, send the person to /connect/credential (kind, kindMode=hint|required, name, provider, allowedHosts).",
 					"keywords": [
 						"credential",
 						"credentials",
@@ -79705,7 +79715,7 @@ export const capabilityManifest = {
 				{
 					"name": "credentialOrgGrant",
 					"domain": "secrets",
-					"description": "Grant one of your personal credentials (a secret, OAuth connection, or MCP server in your personal org) to an org you belong to (ADR 0068). It then works in that org only in your own runs: through scoped `credential(key)` clients for secrets and OAuth connections (when an org credential also matches the need, `credential(key)` reports it as ambiguous until a mapping picks one; personal MCP servers are not usable through `credential(key)` yet), and through legacy name references during migration (for those, an org credential with the same name wins first). Nobody else there can use it, Owners and Automation included. Granting again is a no-op. Needs Write on the credential (a token needs secret:write, or integration:write for OAuth connections and MCP servers) and a live person, and is audited in your personal org. Never takes or returns a value. This is not an \"assign to org\" move: credentials cannot be transferred between orgs. If a credential was created under the wrong workspace, reconnect or create it under the right org instead of granting or inventing a move control.",
+					"description": "Grant one of your personal credentials (a secret, OAuth connection, or MCP server in your personal org) to an org you belong to (ADR 0068). It then works in that org only in your own runs: through scoped `credential(key)` clients for secrets and OAuth connections (when an org credential also matches the need, `credential(key)` reports it as ambiguous until a mapping picks one; personal MCP servers are not usable through `credential(key)` yet), and through legacy name references during migration (for those, an org credential with the same name wins first). Nobody else there can use it, Owners and Automation included. Granting again is a no-op. Needs Write and permanent Use on the exact credential in your personal org, after profile and scope narrowing. An expiring API token cannot create this permanent grant. Audited in your personal org. Never takes or returns a value. This is not an \"assign to org\" move: credentials cannot be transferred between orgs. If a credential was created under the wrong workspace, reconnect or create it under the right org instead of granting or inventing a move control.",
 					"keywords": [
 						"credential",
 						"personal",

@@ -4,6 +4,7 @@
  * return values.
  */
 import { DatabaseSync } from 'node:sqlite'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -137,6 +138,19 @@ async function setup() {
 		)
 		.bind(acmeId, people.ann.stableUserId, '2026-10-16T00:00:00.000Z')
 		.run()
+	await grantCreatorAccess({
+		env,
+		orgId: acmeId,
+		creatorUserId: people.bea.stableUserId,
+		resources: [
+			{
+				resourceType: 'credential',
+				resourceId: serverId,
+				family: 'integration',
+			},
+		],
+		audit: createTestOrgAuditWriter(),
+	})
 	const requestAs = (person: keyof typeof people, role: OrgRole) =>
 		deriveRequestContext({
 			user: { userId: people[person].personId, username: person },

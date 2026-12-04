@@ -1,4 +1,7 @@
 import { expect, test, vi } from 'vitest'
+import { mintApiToken } from '#worker/api-tokens/service.ts'
+import { softDeleteGrant } from '#worker/orgs/access-writes.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import {
 	dailyTarget as daily,
@@ -39,6 +42,7 @@ vi.mock('#worker/package-registry/source.ts', () =>
 
 const setup = () =>
 	setupPackageCredentialMappingFixture({
+		grantCreator: true,
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 
@@ -57,6 +61,197 @@ function proposalOf(
 		new URL(href, 'https://kody.test').searchParams,
 	)
 }
+
+test.each([
+	{ role: 'owner', permissions: null, allowed: true },
+	{
+		role: 'admin',
+		permissions: ['secret:use', 'secret:manage_access'],
+		allowed: true,
+	},
+	{ role: 'admin', permissions: ['secret:use'], allowed: false },
+	{
+		role: 'member',
+		permissions: ['secret:use', 'secret:manage_access'],
+		allowed: true,
+	},
+	{ role: 'member', permissions: ['secret:manage_access'], allowed: false },
+	{
+		role: 'member',
+		permissions: ['secret:use', 'secret:manage_access'],
+		finite: true,
+		allowed: false,
+	},
+] as const)(
+	'direct writes and approval enforce delegation: $role $permissions $finite',
+	async ({ role, permissions, allowed, ...options }) => {
+		const t = await setup()
+		const credentialId = await t.storeKey('resend-prod', 'resend')
+		const person = role === 'owner' ? 'bea' : 'ann'
+		await t.db
+			.prepare(
+				'UPDATE org_memberships SET role = ? WHERE org_id = ? AND user_id = ?',
+			)
+			.bind(role, t.acmeId, t.people[person].stableUserId)
+			.run()
+		if (permissions)
+			await t.grantUse(credentialId, person, {
+				permissions: [...permissions],
+				expiresAt:
+					'finite' in options
+						? new Date(Date.now() + 60_000).toISOString()
+						: undefined,
+			})
+		const changes = [
+			{ target: mine, needKey: 'mail', credentials: [{ id: credentialId }] },
+		]
+		const proposal = proposalOf(changes)
+		const scope = await t.scopeFor(person, role)
+		const { view } = await resolveCredentialApproval(scope, proposal)
+		const approved = await approveCredentialProposal({
+			scope,
+			proposal,
+			fingerprint: view.fingerprint,
+		})
+		expect(approved.status === 'approved').toBe(allowed)
+		const { mutatePackageCredentialMappings } =
+			await import('#app/handlers/package-credentials.ts')
+		const result = await mutatePackageCredentialMappings({
+			scope,
+			body: { changes },
+		})
+		expect(result.data.ok).toBe(allowed)
+		const row = await t.db.prepare('SELECT 1 FROM credential_mappings').first()
+		expect(Boolean(row)).toBe(allowed)
+		expect(await t.mappingAudits()).toHaveLength(allowed ? 2 : 0)
+	},
+)
+
+test.each(['collaborator', 'profile', 'token'] as const)(
+	'a %s cannot delegate with only narrowed Use',
+	async (kind) => {
+		const t = await setup()
+		const id = await t.storeKey('resend-prod', 'resend')
+		const { stableUserId } = t.people.ann
+		await t.grantPackageUse('ann')
+		await t.grantUse(id, 'ann', {
+			permissions:
+				kind === 'collaborator'
+					? ['secret:use']
+					: ['secret:use', 'secret:manage_access'],
+		})
+		if (kind === 'collaborator') {
+			await t.db
+				.prepare('DELETE FROM org_memberships WHERE org_id = ? AND user_id = ?')
+				.bind(t.acmeId, stableUserId)
+				.run()
+		}
+		const scope = await t.scopeFor('ann', 'member')
+		if (kind === 'collaborator')
+			scope.request = { ...scope.request, membership: null }
+		if (kind === 'profile') {
+			const now = new Date().toISOString()
+			await t.db.batch([
+				t.db
+					.prepare(`INSERT INTO profiles (id, org_id, acting_user_id, name, depth, created_by_user_id, created_at, updated_at)
+					VALUES ('p', ?, ?, 'limited', 1, ?, ?, ?)`)
+					.bind(t.acmeId, stableUserId, stableUserId, now, now),
+				t.db
+					.prepare(`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
+					VALUES ('g', ?, 'credential', ?, 'profile', 'p', ?, ?, ?)`)
+					.bind(t.acmeId, id, stableUserId, now, now),
+				t.db.prepare(
+					"INSERT INTO grant_permissions (grant_id, permission) VALUES ('g', 'secret:use')",
+				),
+			])
+			scope.request = {
+				...scope.request,
+				credential: { ...scope.request.credential, profileId: 'p' },
+			}
+		}
+		if (kind === 'token') {
+			const token = await mintApiToken({
+				db: t.db,
+				userId: stableUserId,
+				orgId: t.acmeId,
+				name: 'limited',
+				scopes: ['secret:use'],
+				idleTtlSeconds: 3600,
+				maxLifetimeSeconds: 86400,
+				createdVia: 'api',
+			})
+			scope.request = {
+				...scope.request,
+				credential: {
+					...scope.request.credential,
+					kind: 'api-token',
+					id: token.id,
+					scopes: ['secret:use'],
+				},
+			}
+		}
+		const changes = [{ target: mine, needKey: 'mail', credentials: [{ id }] }]
+		const proposal = proposalOf(changes)
+		const { view } = await resolveCredentialApproval(scope, proposal)
+		await expect(
+			approveCredentialProposal({
+				scope,
+				proposal,
+				fingerprint: view.fingerprint,
+			}),
+		).resolves.toMatchObject({
+			status: 'refused',
+			message: expect.stringContaining('secret:manage_access'),
+		})
+		const { mutatePackageCredentialMappings } =
+			await import('#app/handlers/package-credentials.ts')
+		await expect(
+			mutatePackageCredentialMappings({ scope, body: { changes } }),
+		).resolves.toMatchObject({ status: 403 })
+		expect(
+			await t.db.prepare('SELECT 1 FROM credential_mappings').first(),
+		).toBeNull()
+		expect(await t.mappingAudits()).toEqual([])
+	},
+)
+
+test('approval loses its authority at commit without writing a mapping or audit', async () => {
+	const t = await setup()
+	const credentialId = await t.storeKey('resend-prod', 'resend')
+	const held = await t.grantUse(credentialId, 'ann', {
+		permissions: ['secret:use', 'secret:manage_access'],
+	})
+	const proposal = proposalOf([
+		{ target: mine, needKey: 'mail', credentials: [{ id: credentialId }] },
+	])
+	const scope = await t.scopeFor('ann', 'member')
+	const { view } = await resolveCredentialApproval(scope, proposal)
+	const batch = t.db.batch.bind(t.db)
+	t.db.batch = async (statements) => {
+		t.db.batch = batch
+		await softDeleteGrant({
+			db: t.db,
+			orgId: t.acmeId,
+			grantId: held.id,
+			audit: createTestOrgAuditWriter(),
+		})
+		return batch(statements)
+	}
+	await expect(
+		approveCredentialProposal({
+			scope,
+			proposal,
+			fingerprint: view.fingerprint,
+		}),
+	).resolves.toMatchObject({
+		status: 'conflict',
+		message: 'Access changed before the write. Refresh and try again.',
+	})
+	expect(
+		await t.db.prepare('SELECT 1 FROM credential_mappings').first(),
+	).toBeNull()
+	expect(await t.mappingAudits()).toEqual([])
+})
 
 test('one Approve writes default and trigger mappings and turns the trigger on', async () => {
 	const t = await setup()
@@ -200,9 +395,9 @@ test('a replaced credential with the same name changes the fingerprint', async (
 		await resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal)
 	).view
 	await t.db
-		.prepare(`UPDATE secret_entries SET id = ? WHERE name = 'resend-prod'`)
-		.bind(crypto.randomUUID())
+		.prepare(`DELETE FROM secret_entries WHERE name = 'resend-prod'`)
 		.run()
+	await t.storeKey('resend-prod', 'resend')
 	const after = (
 		await resolveCredentialApproval(await t.scopeFor('bea', 'owner'), proposal)
 	).view
@@ -504,7 +699,9 @@ test('an enable-only proposal turns a minted webhook on at Approve, once', async
 test('a webhook another person turns on between resolve and write is a conflict that writes nothing, not even its signing secret', async () => {
 	const t = await setup()
 	const prod = await t.storeKey('resend-prod', 'resend')
-	await t.grantUse(prod, 'ann')
+	await t.grantUse(prod, 'ann', {
+		permissions: ['secret:manage_access', 'secret:use'],
+	})
 	await t.db
 		.prepare(
 			`INSERT INTO webhook_endpoints

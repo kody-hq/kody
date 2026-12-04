@@ -14,6 +14,8 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import { saveSecret } from '#mcp/secrets/service.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -144,6 +146,17 @@ async function setup(packageCount: number) {
 		.prepare(`SELECT id FROM orgs WHERE slug = 'acme-bd'`)
 		.first<{ id: string }>()
 	const acmeId = ownerIdFromStored(acme!.id)
+	await upsertGrant({
+		db,
+		orgId: acmeId,
+		resourceType: 'org',
+		resourceId: acmeId,
+		subject: { type: 'user', id: stableUserId },
+		preset: null,
+		permissions: ['package:read'],
+		createdByUserId: stableUserId,
+		audit: createTestOrgAuditWriter(),
+	})
 
 	await saveSecret({
 		env,
@@ -165,13 +178,27 @@ async function setup(packageCount: number) {
 		.bind(JSON.stringify(['api.openai.com']), acmeId)
 		.first<{ id: string }>()
 
+	const mcpId = crypto.randomUUID()
 	await db
 		.prepare(
 			`INSERT INTO mcp_server_settings (id, user_id, name, url, enabled)
 			 VALUES (?, ?, 'linear', 'https://mcp.linear.app/sse', 1)`,
 		)
-		.bind(crypto.randomUUID(), acmeId)
+		.bind(mcpId, acmeId)
 		.run()
+	const grantCredential = (
+		resourceId: string,
+		family: 'secret' | 'integration',
+	) =>
+		grantCreatorAccess({
+			env,
+			orgId: acmeId,
+			creatorUserId: stableUserId,
+			resources: [{ resourceType: 'credential', resourceId, family }],
+			audit: createTestOrgAuditWriter(),
+		})
+	await grantCredential(orgKey!.id, 'secret')
+	await grantCredential(mcpId, 'integration')
 
 	const packages: Array<SavedPackageRecord & { boundKeyName: string }> = []
 	for (let index = 0; index < packageCount; index += 1) {
@@ -213,6 +240,11 @@ async function setup(packageCount: number) {
 			},
 			audit: null,
 		})
+		const boundKey = await db
+			.prepare('SELECT id FROM secret_entries WHERE name = ?')
+			.bind(boundKeyName)
+			.first<{ id: string }>()
+		await grantCredential(boundKey!.id, 'secret')
 		packages.push({
 			id: packageId,
 			userId: acmeId,
@@ -273,6 +305,7 @@ async function setup(packageCount: number) {
 		request,
 		acmeId,
 		orgKeyId: orgKey!.id,
+		grantCredential,
 		packages,
 	}
 }
@@ -439,6 +472,7 @@ test('package-bound Key batch chunks under maxD1BoundParameters (KODY-BD)', asyn
 			.bind(`entry-${packageId}`, bucketId, `${packageId}-key`)
 			.run()
 	}
+	await t.grantCredential(`entry-${packageIds[0]}`, 'secret')
 	t.queries.length = 0
 	const byPackage = await listUsableCredentialsByPackage({
 		env: t.env,

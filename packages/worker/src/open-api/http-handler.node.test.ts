@@ -1,4 +1,7 @@
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import * as integrationAuthorization from '#mcp/capabilities/integrations/authorize-integration.ts'
 import * as integrationService from '#worker/integrations/service.ts'
@@ -7,6 +10,8 @@ import {
 	mintApiToken,
 	apiTokenLifetimeAliases,
 } from '#worker/api-tokens/service.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import {
 	createOpenApiTestHarness as createApi,
 	openApiTestAppOrigin as appOrigin,
@@ -15,6 +20,26 @@ import {
 afterEach(() => {
 	vi.restoreAllMocks()
 })
+
+async function grantCredential(
+	api: Awaited<ReturnType<typeof createApi>>,
+	resourceId: string,
+	permission: 'secret:view' | 'integration:use',
+) {
+	const personId = personIdFromStored(api.userId)
+	await upsertGrant({
+		db: api.db,
+		orgId: ownerIdFromStored(api.userId),
+		resourceType: 'credential',
+		resourceId,
+		family: permission === 'secret:view' ? 'secret' : 'integration',
+		subject: { type: 'user', id: personId },
+		preset: null,
+		permissions: [permission],
+		createdByUserId: personId,
+		audit: createTestOrgAuditWriter({ appDb: api.db, db: api.env.AUDIT_DB }),
+	})
+}
 
 test('revalidates the OpenAPI document by content hash with If-None-Match', async () => {
 	const api = await createApi()
@@ -122,7 +147,7 @@ test('runs capability operations under the token scope and slides expiry', async
 	expect(denied.status).toBe(403)
 	expect(denied.body['error']).toMatchObject({
 		code: 'insufficient_scope',
-		details: { required_permission: 'secret:use' },
+		details: { required_permission: 'secret:view' },
 	})
 
 	const usage = api.sqlite
@@ -143,7 +168,15 @@ test('writes secrets through path params and never returns the value', async () 
 	expect(saved.status).toBe(200)
 	expect(JSON.stringify(saved.body)).not.toContain('super-secret-value')
 
-	const listed = await api.call('GET', '/v1/secrets?scope=user', { token })
+	const secret = api.sqlite
+		.prepare("SELECT id FROM secret_entries WHERE name = 'api-test-secret'")
+		.get()
+	if (typeof secret?.id !== 'string') throw new Error('Missing saved secret')
+	await grantCredential(api, secret.id, 'secret:view')
+	const viewer = await api.mint(['secret:view'])
+	const listed = await api.call('GET', '/v1/secrets?scope=user', {
+		token: viewer,
+	})
 	expect(listed.status).toBe(200)
 	expect(JSON.stringify(listed.body)).toContain('api-test-secret')
 	expect(JSON.stringify(listed.body)).not.toContain('super-secret-value')
@@ -165,9 +198,25 @@ test('writes secrets through path params and never returns the value', async () 
 test('forwards deprecated integration locks with the legacy body and deprecation headers', async () => {
 	const api = await createApi()
 	const token = await api.mint(['integration:use'])
-	const authorizeIntegration = vi
-		.spyOn(integrationAuthorization, 'authorizeIntegration')
-		.mockResolvedValue(undefined)
+	api.sqlite
+		.prepare(
+			`INSERT INTO platform_oauth_apps
+			 (slug, provider, client_id, token_url, authorize_url, flow)
+			 VALUES ('google', 'google', 'test-client', 'https://oauth.example/token',
+			         'https://oauth.example/authorize', 'pkce')`,
+		)
+		.run()
+	api.sqlite
+		.prepare(
+			`INSERT INTO user_integrations (id, user_id, name, platform_app_slug)
+			 VALUES ('cred-google', ?, 'google', 'google')`,
+		)
+		.run(api.userId)
+	await grantCredential(api, 'cred-google', 'integration:use')
+	const authorizeIntegration = vi.spyOn(
+		integrationAuthorization,
+		'authorizeIntegration',
+	)
 	const lockIntegrationToPackage = vi
 		.spyOn(integrationService, 'lockIntegrationToPackage')
 		.mockResolvedValue({
@@ -180,7 +229,7 @@ test('forwards deprecated integration locks with the legacy body and deprecation
 		body: { kind: 'secret', package_id: 'pkg-123' },
 	})
 
-	expect(response.status).toBe(200)
+	expect(response.status, response.body.error?.message).toBe(200)
 	expect(authorizeIntegration).toHaveBeenCalledWith(
 		expect.anything(),
 		'integration:use',
