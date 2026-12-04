@@ -292,8 +292,7 @@ export function AccountMemoriesPage({
 							fontSize: typography.fontSize.sm,
 						}}
 					>
-						Showing up to the 100 most recent personal memories. Agents create
-						them through verify and upsert.
+						Showing up to the 100 most recent personal memories.
 					</p>
 					<RecordTable
 						mode="expand"
@@ -306,7 +305,7 @@ export function AccountMemoriesPage({
 						countLabel={`${filteredMemories.length} of ${memories.length} shown`}
 						emptyLabel={
 							memories.length === 0
-								? 'No memories yet. Agents create them through verify and upsert.'
+								? 'No memories yet. Your agents save them as they work.'
 								: 'No memories match the current filters.'
 						}
 						toolbar={

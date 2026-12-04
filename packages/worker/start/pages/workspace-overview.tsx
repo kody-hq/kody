@@ -12,6 +12,7 @@ import type {
 import type { PublicProfilePackageItem } from '#universal/community-public-types.ts'
 import { AccountManagementShell } from './account-management-components.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { IdentityIconMark } from '../components/identity-icon-mark.tsx'
 import { routes } from '#universal/routes.ts'
@@ -118,9 +119,9 @@ export function WorkspaceOverview({
 					) : (
 						<div css={appsEmptyCss}>
 							<p>No apps yet.</p>
-							<SiteLink href={`${base}/apps`}>
+							<TextLink href={`${base}/apps`}>
 								Ask your agent to build one
-							</SiteLink>
+							</TextLink>
 						</div>
 					)}
 				</section>
@@ -240,9 +241,9 @@ export function WorkspaceOverview({
 							) : (
 								<div css={emptyCss}>
 									<p>No repositories yet.</p>
-									<SiteLink href={`${base}/agents`}>
+									<TextLink href={`${base}/agents`}>
 										Connect an agent to start building
-									</SiteLink>
+									</TextLink>
 								</div>
 							)}
 						</section>
