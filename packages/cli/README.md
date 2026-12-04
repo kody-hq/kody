@@ -678,6 +678,11 @@ re-checked on every run.
 Every remote `execute` prints where it ran and the Worker compute units it
 charged (`Ran on my-laptop (your machine), 0 worker units.`); `--json` has them
 in `structuredContent.ranOn.workerUnits`. Execution-context runs are always 0.
+`execute --local` and `--target mock` runs print `Ran on this machine.` (with
+`via` naming the local Kody when one served the run) and report
+`structuredContent.ranOn` as
+`{ kind: "local", id: "local", name: "this machine" }`. They carry no `usage`,
+since local runs never count against hosted usage.
 
 Every context run reports where its time went in
 `structuredContent.ranOn.timing` on `execute`: `queueMs`, `setupMs` (including

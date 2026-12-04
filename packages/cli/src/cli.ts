@@ -38,6 +38,7 @@ import {
 import { formatToolResult, type ToolCallResult } from './tool-result.js'
 import { publishCliExitCode, publishRefusalMessage } from './publish-exit.js'
 import { resolveLocalExecuteBearer } from './local-execute-auth.js'
+import { withLocalRanOn } from './local-ran-on.js'
 import { assertNoUnknownCliOptions } from './unknown-cli-option.js'
 import {
 	isPublishedPackageInvokeSpecifier,
@@ -1445,22 +1446,24 @@ async function dispatch(
 					token: string,
 					run: () => Promise<T>,
 				): Promise<T> =>
-					target === 'mock'
-						? await run()
-						: await (
-								await import('./local-execute-run-record.js')
-							).withLocalExecuteRunRecord(
-								{
-									apiUrl,
-									token,
-									...(org ? { org } : {}),
-									...(typeof args.conversationId === 'string'
-										? { conversationId: args.conversationId }
-										: {}),
-									onWarning: (message) => writeErr(`${message}\n`),
-								},
-								run,
-							)
+					withLocalRanOn(
+						target === 'mock'
+							? await run()
+							: await (
+									await import('./local-execute-run-record.js')
+								).withLocalExecuteRunRecord(
+									{
+										apiUrl,
+										token,
+										...(org ? { org } : {}),
+										...(typeof args.conversationId === 'string'
+											? { conversationId: args.conversationId }
+											: {}),
+										onWarning: (message) => writeErr(`${message}\n`),
+									},
+									run,
+								),
+					)
 				if (localPackageRun) {
 					const packageRun = localPackageRun
 					const { buildLocalPackageContext, runLocalPackageModule } =

@@ -124,8 +124,23 @@ test('declared exports execute through a private attached local Kody session', a
 				JSON.stringify({
 					content: [
 						{ type: 'text', text: fail ? 'Error: seed failed' : 'seeded' },
+						{ type: 'text', text: 'Ran on Kody cloud, 1 worker unit.' },
 					],
-					structuredContent: {},
+					structuredContent: {
+						result: 'seeded',
+						ranOn: {
+							kind: 'cloud',
+							id: 'cloud',
+							name: 'Kody cloud',
+							attempts: [],
+							fellBackToCloud: false,
+							workerUnits: 1,
+						},
+						usage: {
+							unit: 'unique execute workers',
+							day: { used: 1, limit: 150, remaining: 149 },
+						},
+					},
 					isError: fail,
 				}),
 			)
@@ -179,9 +194,55 @@ test('declared exports execute through a private attached local Kody session', a
 				output,
 			)
 			assert.match(output, /seeded/)
+			assert.doesNotMatch(output, /Kody cloud/)
+			assert.match(
+				output,
+				new RegExp(
+					`Ran on this machine, via running kody dev \\(pid ${process.pid}\\)\\.`,
+				),
+			)
 		}
+		let jsonOutput = ''
+		assert.equal(
+			await runCli(
+				[
+					'execute',
+					'--local',
+					'--target',
+					'mock',
+					'--invoke',
+					'./seed',
+					'--json',
+				],
+				{
+					stdout: (text) => {
+						jsonOutput += text
+					},
+					stderr: () => {},
+				},
+			),
+			0,
+			jsonOutput,
+		)
+		const json = JSON.parse(jsonOutput)
+		assert.deepEqual(json.structuredContent, {
+			result: 'seeded',
+			ranOn: {
+				kind: 'local',
+				id: 'local',
+				name: 'this machine',
+				via: `running kody dev (pid ${process.pid})`,
+			},
+		})
+		assert.deepEqual(
+			json.content.map((part: { text: string }) => part.text),
+			[
+				'seeded',
+				`Ran on this machine, via running kody dev (pid ${process.pid}).`,
+			],
+		)
 		const executes = calls.filter((call) => call.path === '/v1/execute')
-		assert.equal(executes.length, 2)
+		assert.equal(executes.length, 3)
 		const beforeReset = calls.length
 		let resetOutput = ''
 		assert.equal(
@@ -219,7 +280,7 @@ test('declared exports execute through a private attached local Kody session', a
 		}
 		assert.equal(
 			calls.filter((call) => call.body?.operation === 'sync').length,
-			2,
+			3,
 		)
 		assert.equal(
 			await findLocalPackageExport({ modulePath: './other.ts' }),
