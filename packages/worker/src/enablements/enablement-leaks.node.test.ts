@@ -256,6 +256,7 @@ async function setup() {
 				: { resourceType, resourceId }),
 		})
 	// Bea and Cy may run pkg-shared.
+	await grant(ownerId, 'package', 'pkg-shared')
 	await grant(beaId, 'package', 'pkg-shared')
 	await grant(cyId, 'package', 'pkg-shared')
 
@@ -274,7 +275,8 @@ async function setup() {
 		value: teamSecretValue,
 		audit: null,
 	})
-	// Only Cy holds Use on the team secret.
+	// Of the two members, only Cy holds Use on the team secret.
+	await grant(ownerId, 'secret', 'teamToken')
 	await grant(cyId, 'secret', 'teamToken')
 
 	mocks.loadPackageManifestBySourceId.mockImplementation(
@@ -1641,6 +1643,7 @@ test('an org-wide event reaches an enabler holding any permission on its resourc
 	await t.enable('owner', 'subscription', eventTopic)
 	await t.enable('bea', 'subscription', eventTopic)
 	await t.enable('cy', 'subscription', eventTopic)
+	await t.grant(t.people.owner.userId, 'package', 'pkg-other')
 	await upsertGrant({
 		db: t.db,
 		orgId: t.orgId,
@@ -1702,6 +1705,17 @@ test('mail from a non-member does not fall back to the next live Owner', async (
 
 test("a run as a member reads org mail only with that member's email:read", async () => {
 	const t = await setup()
+	await upsertGrant({
+		db: t.db,
+		orgId: t.orgId,
+		resourceType: 'org',
+		resourceId: t.orgId,
+		subject: { type: 'user', id: t.people.owner.userId },
+		preset: null,
+		permissions: ['email:read'],
+		createdByUserId: t.people.owner.userId,
+		audit: createTestOrgAuditWriter(),
+	})
 	await t.enable('bea', 'subscription', emailTopic)
 	const owners = await t.enable('owner', 'subscription', emailTopic)
 

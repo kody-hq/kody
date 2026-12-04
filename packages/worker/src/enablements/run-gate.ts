@@ -19,7 +19,6 @@ import {
 	checkPermission,
 	computeEffectivePermissions,
 	type EffectivePermissions,
-	hasOwnerAuthority,
 	type OrgResource,
 } from '#worker/authorization/authorize.ts'
 import {
@@ -43,6 +42,7 @@ import {
 import { vaultPauseResourceType } from './pause-on-denial.ts'
 import {
 	listEnablementsForInstance,
+	listEnablementsForOrg,
 	pauseEnablement,
 	resumeEnablement,
 	type EnablementPauseInput,
@@ -93,7 +93,8 @@ export type EnablementRunPlan = {
 
 /**
  * What an org-wide event is about, for the audience rule. `resource: null`
- * is something only Owners see (an ad hoc run with no package or job).
+ * without an org permission is an org administration event without a
+ * grantable target (for example an ad hoc run with no package or job).
  */
 export type EnablementAudience = {
 	resource: Pick<OrgResource, 'type' | 'id'> | null
@@ -113,11 +114,10 @@ export function enablerCanSee(
 	access: EffectivePermissions,
 	audience: EnablementAudience,
 ): boolean {
-	if (hasOwnerAuthority(access)) return true
 	if (audience.orgPermission) {
 		return checkPermission(access, audience.orgPermission).allowed
 	}
-	if (!audience.resource) return false
+	if (!audience.resource) return access.isOwner || access.isAdmin === true
 	const resource: OrgResource = { ...audience.resource, orgId: access.orgId }
 	const families: ReadonlyArray<string> =
 		resource.type === 'credential' ? ['secret', 'integration'] : [resource.type]
@@ -150,8 +150,8 @@ async function loadLiveEnabler(db: D1Database, userId: string) {
  * grant on a deleted credential never resumes the enablement. A vault
  * binding, or an id whose row is gone (vault bindings are hard-deleted), has
  * no name lane. A vault that had no binding resolves its provider id to the
- * live binding now. A name that still names nothing only Owners and org-wide
- * holders pass, and a name that names two integrations resumes on Use of
+ * live binding now. A name that still names nothing only org-wide holders
+ * pass, and a name that names two integrations resumes on Use of
  * either.
  */
 async function storedPauseResource(
@@ -332,6 +332,49 @@ async function checkEnablerAccess(input: {
 		run: profileChain?.length ? { ...run, profileChain } : run,
 		access,
 	}
+}
+
+/**
+ * Check each non-off enablement under its persisted run identity without
+ * dispatching an event or updating enablement state. Sender and audience
+ * filters need a particular event and are not part of this check.
+ */
+export async function checkEnablementContinuity(input: {
+	env: Env
+	orgId: string
+}) {
+	const enablements = await listEnablementsForOrg({
+		db: input.env.APP_DB,
+		orgId: input.orgId,
+	})
+	const report = []
+	for (const enablement of enablements) {
+		const check = await checkEnablerAccess({
+			env: input.env,
+			enablement,
+			packageResource: {
+				type: 'package',
+				id: enablement.packageId,
+				orgId: enablement.orgId,
+			},
+		})
+		const pause = check.ok ? null : (check.pause ?? enablement.pause)
+		report.push({
+			id: enablement.id,
+			enablerUserId: enablement.enablerUserId,
+			triggerKind: enablement.triggerKind,
+			state: enablement.state,
+			eligible: check.ok,
+			pause: pause && {
+				reason: pause.reason,
+				permission: pause.permission ?? null,
+				resourceType: pause.resourceType ?? null,
+				resourceId: pause.resourceId ?? null,
+				credentialId: pause.credentialId ?? null,
+			},
+		})
+	}
+	return report
 }
 
 function samePause(

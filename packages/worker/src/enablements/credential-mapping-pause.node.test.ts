@@ -19,6 +19,12 @@ async function setup() {
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
+	await t.grantPackageUse('bea')
+	const storeKey: typeof t.storeKey = async (...args) => {
+		const id = await t.storeKey(...args)
+		await t.grantUse(id, 'bea')
+		return id
+	}
 	// The run gate only runs live enablers.
 	for (const [username, person] of Object.entries(t.people)) {
 		await t.db
@@ -70,7 +76,7 @@ async function setup() {
 			.prepare(`UPDATE secret_entries SET deleted_at = ? WHERE id = ?`)
 			.bind(deleted ? '2026-10-13T01:00:00.000Z' : null, credentialId)
 			.run()
-	return { ...t, plan, readEnablement, setDeleted }
+	return { ...t, storeKey, plan, readEnablement, setDeleted }
 }
 
 test('the supplier flag off leaves unmapped trigger runs on the legacy path', async () => {
