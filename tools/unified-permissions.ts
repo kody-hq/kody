@@ -2,6 +2,7 @@ import { parseArgs } from 'node:util'
 import { createHmac } from 'node:crypto'
 
 type Cursor = { orgId: string; afterGrant: string | null }
+const verifyConcurrency = 4
 
 export async function runUnifiedPermissions(input: {
 	url: string
@@ -50,12 +51,15 @@ export async function runUnifiedPermissions(input: {
 	if (input.mode === 'verify' && input.orgId) orgs.add(input.orgId)
 	else
 		do {
-			const page: { orgId: string | null; nextCursor: Cursor | null } =
-				await request({
-					orgId: input.orgId,
-					apply: input.mode === 'apply',
-					cursor: cursor ?? undefined,
-				})
+			const page: {
+				orgId: string | null
+				nextCursor: Cursor | null
+				applied: number
+			} = await request({
+				orgId: input.orgId,
+				apply: input.mode === 'apply',
+				cursor: cursor ?? undefined,
+			})
 			if (page.orgId) {
 				orgs.add(page.orgId)
 				console.log(
@@ -65,6 +69,9 @@ export async function runUnifiedPermissions(input: {
 							: {
 									orgId: page.orgId,
 									nextCursor: page.nextCursor,
+									...(input.mode === 'apply'
+										? { grantsWritten: page.applied }
+										: {}),
 								},
 					),
 				)
@@ -73,18 +80,25 @@ export async function runUnifiedPermissions(input: {
 		} while (cursor)
 	if (input.mode === 'dry_run') return
 	let failed = false
-	for (const orgId of orgs) {
-		const report = await request<{
-			failures: Array<unknown>
-			enablements: Array<{
-				id: string
-				change: 'unchanged' | 'lost' | 'gained'
-			}>
-		}>({ orgId, verify: true })
-		console.log(JSON.stringify(report))
-		failed ||=
-			report.failures.length > 0 ||
-			report.enablements.some((enablement) => enablement.change === 'lost')
+	const orgIds = [...orgs]
+	for (let offset = 0; offset < orgIds.length; offset += verifyConcurrency) {
+		const reports = await Promise.all(
+			orgIds.slice(offset, offset + verifyConcurrency).map((orgId) =>
+				request<{
+					failures: Array<unknown>
+					enablements: Array<{
+						id: string
+						change: 'unchanged' | 'lost' | 'gained'
+					}>
+				}>({ orgId, verify: true }),
+			),
+		)
+		for (const report of reports) {
+			console.log(JSON.stringify(report))
+			failed ||=
+				report.failures.length > 0 ||
+				report.enablements.some((enablement) => enablement.change === 'lost')
+		}
 	}
 	if (failed)
 		throw new Error(

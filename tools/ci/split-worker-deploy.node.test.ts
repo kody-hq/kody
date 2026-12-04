@@ -10,6 +10,7 @@ import {
 	splitDeployArgs,
 } from './split-worker-deploy.ts'
 import type { WranglerDeployRunResult } from './retry-classifiers.ts'
+import { runUnifiedPermissions } from '../unified-permissions.ts'
 
 const versionId = '3a6da96b-6da8-4393-b906-8ede58c99374'
 const tag = 'gh-123-1'
@@ -76,6 +77,57 @@ const baseInput = {
 	log: () => {},
 	readOutputFile: async () => '',
 }
+
+test('logs grants written per apply page and verifies orgs with bounded concurrency', async () => {
+	const orgIds = ['org-a', 'org-b', 'org-c', 'org-d', 'org-e']
+	const pages = ['org-a', ...orgIds]
+	const verified: Array<string> = []
+	let pageIndex = 0
+	let activeVerifications = 0
+	let peakVerifications = 0
+	const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+	const fetchMock = vi
+		.spyOn(globalThis, 'fetch')
+		.mockImplementation(async (_url, init) => {
+			const body = JSON.parse(String(init?.body))
+			if (body.verify) {
+				expect(pageIndex).toBe(pages.length)
+				verified.push(body.orgId)
+				activeVerifications += 1
+				peakVerifications = Math.max(peakVerifications, activeVerifications)
+				await Promise.resolve()
+				activeVerifications -= 1
+				return Response.json({ failures: [], enablements: [] })
+			}
+			expect(body.apply).toBe(true)
+			const orgId = pages[pageIndex++]
+			return Response.json({
+				orgId,
+				nextCursor:
+					pageIndex < pages.length ? { orgId, afterGrant: null } : null,
+				applied: pageIndex === 1 ? 2 : 0,
+				written: 5,
+			})
+		})
+	try {
+		await runUnifiedPermissions({
+			url: 'https://example.test',
+			cookieSecret: 'fixture',
+			mode: 'apply',
+		})
+		expect(verified).toEqual(orgIds)
+		expect(peakVerifications).toBe(4)
+		expect(
+			log.mock.calls.slice(0, pages.length).map(([line]) => {
+				const { orgId, grantsWritten } = JSON.parse(line)
+				return [orgId, grantsWritten]
+			}),
+		).toEqual(pages.map((orgId, index) => [orgId, index === 0 ? 2 : 0]))
+	} finally {
+		fetchMock.mockRestore()
+		log.mockRestore()
+	}
+})
 
 test.each([
 	{ failures: ['unexpected delta'], enablements: [] },

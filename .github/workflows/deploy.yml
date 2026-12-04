@@ -703,7 +703,9 @@ jobs:
   deploy:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🚀 Deploy to production
-    timeout-minutes: 20
+    # The initial permissions apply was still running after 16 minutes;
+    # leave time for both pre- and post-promotion verification.
+    timeout-minutes: 120
     needs:
       - sha-guard
       - require-worker-tokens
