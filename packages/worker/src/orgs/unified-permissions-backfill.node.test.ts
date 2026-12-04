@@ -23,7 +23,8 @@ import {
 } from './unified-permissions-backfill.ts'
 
 const migrations = new URL('../../migrations/', import.meta.url)
-const cutoverMigration = '0334-unified-permission-global-cutover.sql'
+const cutoverMigration = '0342-unified-permission-global-cutover.sql'
+const replanMigration = '0343-replan-unified-permission-backfill.sql'
 
 test('an org created after cutover is never planned, applied, or verified against the legacy floor', async () => {
 	const sqlite = new DatabaseSync(':memory:')
@@ -445,6 +446,26 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 			'UPDATE unified_permission_backfill_progress SET captured_at = NULL, completed_at = ? WHERE org_id = ?',
 		)
 		.run(capturedAt, orgId)
+	expect((await verify()).failures).toEqual([])
+	const oauthGrant = written.find(
+		(grant) => grant.resource_id === 'oauth-org' && grant.subject_id === owner,
+	)!
+	const oauthGrantId = oauthGrant.id
+	if (typeof oauthGrantId !== 'string')
+		throw new Error('Missing OAuth grant ID')
+	sqlite
+		.prepare('DELETE FROM grant_permissions WHERE grant_id = ?')
+		.run(oauthGrantId)
+	sqlite.prepare('DELETE FROM grants WHERE id = ?').run(oauthGrantId)
+	expect(await run('apply')).toMatchObject({ applied: 0, written: 46 })
+	expect((await verify()).failures).toContainEqual(
+		expect.objectContaining({
+			resource: 'credential:oauth-org',
+			userId: owner,
+		}),
+	)
+	sqlite.exec(readFileSync(new URL(replanMigration, migrations), 'utf8'))
+	expect(await run('apply')).toMatchObject({ applied: 1, written: 46 })
 	expect((await verify()).failures).toEqual([])
 	sqlite
 		.prepare(`DELETE FROM grant_permissions WHERE permission = 'secret:use' AND grant_id IN (
