@@ -2292,6 +2292,11 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			JSON.stringify(input.parentRunRecord),
 		)
 		const run = this.#run(input.runId)
+		const queuedUntil = this.ctx.storage.sql
+			.exec<{
+				expires_at: number
+			}>(`SELECT expires_at FROM queued WHERE run_id = ?`, input.runId)
+			.toArray()[0]?.expires_at
 		if (run) {
 			if (run.state === 'succeeded' || run.state === 'failed') {
 				const parsed = JSON.parse(
@@ -2342,27 +2347,24 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					parseState(runDispatchState, run.state),
 				)
 			) {
-				// Still running: the child's terminal result settles the parent.
-				if (run.state === 'committed') {
+				// Still running or queued after a busy offer: the child's terminal
+				// result settles the parent.
+				const holdUntil = run.state === 'committed' ? run.deadline : queuedUntil
+				if (holdUntil !== undefined) {
 					await ensureRunRecordStarted({
 						env: this.env,
 						handle: input.parentRunRecord,
-						staleAfter: runRecordHoldUntil(run.deadline),
+						staleAfter: runRecordHoldUntil(holdUntil),
 					})
 				}
 				return { attached: true }
 			}
 		}
-		const queued = this.ctx.storage.sql
-			.exec<{
-				expires_at: number
-			}>(`SELECT expires_at FROM queued WHERE run_id = ?`, input.runId)
-			.toArray()[0]
-		if (queued) {
+		if (queuedUntil !== undefined) {
 			await ensureRunRecordStarted({
 				env: this.env,
 				handle: input.parentRunRecord,
-				staleAfter: runRecordHoldUntil(queued.expires_at),
+				staleAfter: runRecordHoldUntil(queuedUntil),
 			})
 			return { attached: true }
 		}
