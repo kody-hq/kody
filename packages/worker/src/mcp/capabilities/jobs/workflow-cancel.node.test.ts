@@ -59,6 +59,28 @@ test('workflowRunCancel maps service outcomes for the signed-in user', async () 
 	).rejects.toThrow('was not found for the current user')
 
 	mockModule.listWorkflowRunPageForUser.mockResolvedValueOnce({
+		workflows: [],
+		nextCursor: null,
+	})
+	await expect(
+		workflowCancelCapability.handler(
+			{ id: 'dynwf-missing' },
+			{
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://example.com',
+					user: callerContext.user,
+					scopes: ['job:read'],
+				}),
+			},
+		),
+	).rejects.toMatchObject({
+		name: 'AuthorizationError',
+		permission: 'job:execute',
+	})
+
+	mockModule.listWorkflowRunPageForUser.mockResolvedValueOnce({
 		workflows: [{ id: 'dynwf-123', packageId: null, sourceId: null }],
 		nextCursor: null,
 	})

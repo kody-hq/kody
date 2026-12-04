@@ -90,7 +90,7 @@ export const workflowCancelCapability = defineDomainCapability(
 				// unauthorized callers cannot distinguish missing from denied.
 				const effective = await computeEffectivePermissions(auth)
 				if (
-					!effective.isOwner &&
+					!allowsTargetlessOwner(effective, 'job:execute') &&
 					!checkPermission(effective, 'job:execute').allowed
 				) {
 					await authorizeOrgWide(auth, 'job:execute')
