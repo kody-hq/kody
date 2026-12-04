@@ -160,7 +160,7 @@ async function getRemote(
 				personId: 'user-1',
 				resourceType: 'package',
 				resourceId: 'package-1',
-				permissions: ['package:read'],
+				permissions: ['package:read', 'package:write'],
 			}),
 			COOKIE_SECRET: 'cookie-secret-for-package-git-remote-tests',
 			BUNDLE_ARTIFACTS_KV: {
