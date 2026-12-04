@@ -55,6 +55,8 @@ const credentialStampGateHeading =
 	'Credential stamp publish gate (issue #3836 phase 1):'
 const credentialStampGateFixIntro =
 	'Publish failed. Declare each need in kody.credentials with a real description. Use its literal key with credential(key) or credentials(key), or fill it by name with a placeholder or createAuthenticatedFetch: a name built at run time must match a slot key, or a "prefix": true slot\'s "<key>-<account>" names. Callers pick stable credential ids in a run or use stored mappings. Keep existing mount bindings until their static dependents migrate. Fix each item below, then publish again.'
+const serverEvalGateFixIntro =
+	'Publish failed. Server-runtime code must be statically analyzable so its credential uses can be stamped. Fix each item below, then publish again.'
 const credentialPatternFindingsHeading = `Credential placeholder references (${credentialPatternCheckLabel}):`
 const credentialPatternLabelsDoc =
 	'Labels are described under "Credential slots" in the packages docs.'
@@ -754,19 +756,25 @@ export async function buildCredentialPatternCheck(
 						`Missing kody.credentials keys (add these with a real description; publish seals them into the stamp and never overwrites a description you already wrote): ${merged.addedKeys.join(', ')}.`,
 					]
 				: []
+		const credentialFailure = stamp.failures.some(
+			(failure) => failure.code !== 'server_eval',
+		)
 		return {
 			kind: 'credentials',
 			ok: false,
 			message: [
 				credentialStampGateHeading,
-				credentialStampGateFixIntro,
+				credentialFailure
+					? credentialStampGateFixIntro
+					: serverEvalGateFixIntro,
 				...deprecation,
 				...failureLines,
 				...addedNote,
 				...staleNote,
 				...(mountNote ? [mountNote] : []),
-				credentialStampConversionFixGuidance,
-				...typeHintLines,
+				...(credentialFailure
+					? [credentialStampConversionFixGuidance, ...typeHintLines]
+					: []),
 			].join('\n'),
 			sourceFiles: merged.files,
 			stampKeys: stamp.keys,
