@@ -230,6 +230,35 @@ async function startDaemon(
 	return { kody, runs, lines, stop }
 }
 
+test('a graceful restart uploads the final run recording before closing', async () => {
+	const drain = new AbortController()
+	const { kody, runs, stop } = await startDaemon(1, {
+		drainSignal: drain.signal,
+	})
+	const runId = 'run_recording_drain'
+	const frames = runFrames(runId)
+	const expiresAt = Date.now() + 60_000
+	frames[0]!.body.hopRecordingExpiresAt = expiresAt
+	try {
+		kody.onConnect((socket) => {
+			for (const frame of frames) void socket.push(frame)
+		})
+		await until(() => runs.started.includes(runId), 'run started')
+		drain.abort()
+		runs.finish(runId)
+		const socket = kody.sockets[0]!
+		await until(() => socket.closed !== null, 'drain closed')
+		assert.deepEqual(socket.closed, { code: 1000, reason: 'shutdown' })
+		assert.equal(resultOf(socket, runId)?.body.isError, false)
+		assert.deepEqual(
+			socket.frames.find((frame) => frame.t === 'run.hops')?.body,
+			{ runId, expiresAt, offset: 0, samples: [], done: true },
+		)
+	} finally {
+		await stop()
+	}
+})
+
 test('a socket drop mid-run keeps the daemon up and reports the result over the next connection', async () => {
 	const { kody, runs, lines, stop } = await startDaemon()
 	kody.onConnect((socket) => {

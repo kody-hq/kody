@@ -638,6 +638,7 @@ const welcomeTimeoutMs = 15_000
 export const welcomeTimeoutCloseCode = 4000
 /** How long a client-initiated close may wait for the close event. */
 const closeSettleMs = 5_000
+const hopRecordingDrainMs = 5_000
 const connectTicketTimeoutMs = 30_000
 /** A restart is the last resort for a process that cannot reach Kody. */
 export const restartWhenOfflineMs = 30 * 60_000
@@ -841,6 +842,7 @@ export async function runDaemonConnection(
 
 	let outbound: Promise<void> = Promise.resolve()
 	let recordings: Promise<void> = Promise.resolve()
+	let uploadingRecordings = 0
 	let outboundFailed = false
 	const send = (t: string, body: Record<string, unknown>, re?: number) => {
 		// Signing is async; chain it so concurrent runs' frames reach the
@@ -1087,6 +1089,7 @@ export async function runDaemonConnection(
 				const recording = state.results.get(runId)?.recording
 				state.results.delete(runId)
 				if (recording) {
+					uploadingRecordings++
 					recordings = recordings
 						.then(async () => {
 							for (
@@ -1118,6 +1121,10 @@ export async function runDaemonConnection(
 							}
 						})
 						.catch(() => input.log('Hop recording upload did not finish.'))
+						.finally(() => {
+							uploadingRecordings--
+							closeWhenDrained()
+						})
 				}
 				return
 			}
@@ -1306,6 +1313,8 @@ export async function runDaemonConnection(
 		)
 		let settled = false
 		let settleTimer: ReturnType<typeof setTimeout> | undefined
+		let recordingDrainTimer: ReturnType<typeof setTimeout> | undefined
+		let recordingDrainExpired = false
 		const finish = (code: number, reason: string) => {
 			if (settled) return
 			settled = true
@@ -1315,6 +1324,7 @@ export async function runDaemonConnection(
 			clearTimeout(pongTimer)
 			clearTimeout(welcomeTimer)
 			clearTimeout(settleTimer)
+			clearTimeout(recordingDrainTimer)
 			clearInterval(holdTimer)
 			unsubscribeFs?.()
 			input.signal?.removeEventListener('abort', shutdown)
@@ -1359,7 +1369,7 @@ export async function runDaemonConnection(
 		input.signal?.addEventListener('abort', shutdown, { once: true })
 		let holdTimer: ReturnType<typeof setInterval> | undefined
 		closeWhenDrained = () => {
-			if (!input.drainSignal?.aborted) return
+			if (settled || !input.drainSignal?.aborted) return
 			if ([...runs.values()].some((run) => run.committed)) return
 			// A released run still reports its result before the socket closes.
 			if (state.executing.size > 0) return
@@ -1370,6 +1380,20 @@ export async function runDaemonConnection(
 					() => closeWhenDrained(),
 					input.drainHoldPollMs ?? 5_000,
 				)
+				return
+			}
+			if (
+				!recordingDrainExpired &&
+				(uploadingRecordings > 0 ||
+					[...state.results.values()].some(
+						(result) =>
+							result.recording && result.recording.expiresAt > Date.now(),
+					))
+			) {
+				recordingDrainTimer ??= setTimeout(() => {
+					recordingDrainExpired = true
+					closeWhenDrained()
+				}, hopRecordingDrainMs)
 				return
 			}
 			closeAndSettle(1000, 'shutdown')
