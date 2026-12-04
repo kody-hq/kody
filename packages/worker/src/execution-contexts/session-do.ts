@@ -1,4 +1,8 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 import { endRunAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type {
@@ -29,6 +33,7 @@ import {
 	ecpCommitGraceMs,
 	ecpContextKeyId,
 	ecpFramesPerSecond,
+	ecpHopRecordingChunkSize,
 	ecpHttpNonceWindowMs,
 	ecpHttpSignaturePrefix,
 	ecpLivenessFreshMs,
@@ -67,6 +72,7 @@ import {
 import {
 	ensureRunRecordStarted,
 	finishRunRecord,
+	runLogRpc,
 } from '#worker/run-records/service.ts'
 import type { CredentialCallMapJson } from '#worker/credentials/credential-call-map.ts'
 import {
@@ -92,6 +98,13 @@ import {
 } from './store.ts'
 import { isExecutionContextsEnabledFor } from './flag.ts'
 import { runTiming, type ExecutionContextRunTiming } from './run-timing.ts'
+import {
+	countHopRecordingFailure,
+	hopRecordingKey,
+	hopRecordingRetentionMs,
+	hopRecordingWindowMs,
+	readHopRecordingChunk,
+} from './hop-recording.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import {
 	type RunRecordHandle,
@@ -104,6 +117,7 @@ const ticketLifetimeMs = 30_000
 const historyRetentionMs = 30 * 24 * 60 * 60 * 1000
 const historyMaxRows = 1_000
 const maxRunOutcomeBytes = 1024 * 1024
+const maxBufferedHopRecordingBytes = 16 * 1024 * 1024
 const queuedRetryMs = 30_000
 const queuedAcceptWindowMs = 10_000
 
@@ -1028,6 +1042,9 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			case 'run.result':
 				await this.#onRunResult(ws, frame)
 				return
+			case 'run.hops':
+				this.#onRunHops(body)
+				return
 			case 'command.finished':
 				await this.#onCommandFinished(frame.body)
 				return
@@ -1223,6 +1240,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		request: EcpRunRequestBody
 		lease: ExecutionContextLease
 		runRecord: RunRecordHandle | null
+		hopRecordingExpiresAt?: number
 		position: number
 		/**
 		 * No caller waits on this run (a queued run), so nobody could send it
@@ -1319,6 +1337,10 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const sent = await this.#send(live.ws, 'run.request', {
 			...input.request,
 			apiUrl: live.attachment.apiOrigin ?? input.request.apiUrl,
+			...(input.hopRecordingExpiresAt !== undefined &&
+			input.hopRecordingExpiresAt > now
+				? { hopRecordingExpiresAt: input.hopRecordingExpiresAt }
+				: {}),
 		})
 		if (!sent) {
 			this.#acceptWaiters.delete(lease.runId)
@@ -1700,6 +1722,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 						}
 					: null,
 				position: queued.position,
+				hopRecordingExpiresAt: row.hop_recording_expires_at ?? undefined,
 				unattended: true,
 			})
 		} finally {
@@ -2056,11 +2079,181 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		})
 	}
 
+	#runResultSettlements = new Map<string, Promise<void>>()
+	#pendingHopRecordings = new Map<
+		string,
+		{
+			expiresAt: number
+			offset: number
+			bytes: number
+			chunks: Array<string>
+		}
+	>()
+	#bufferedHopRecordingBytes = 0
+
 	async #onRunResult(ws: WebSocket, frame: EcpFramePayload) {
 		const runId = typeof frame.body.runId === 'string' ? frame.body.runId : ''
 		const receivedAt = Date.now()
-		await this.#send(ws, 'run.result.ack', { runId }, frame.seq)
-		await this.#applyRunResult(frame.body, receivedAt)
+		const settle = this.#send(ws, 'run.result.ack', { runId }, frame.seq).then(
+			() => this.#applyRunResult(frame.body, receivedAt),
+		)
+		if (!this.#runResultSettlements.has(runId))
+			this.#runResultSettlements.set(runId, settle)
+		try {
+			await settle
+		} finally {
+			if (this.#runResultSettlements.get(runId) === settle)
+				this.#runResultSettlements.delete(runId)
+		}
+	}
+
+	#discardHopRecording(runId: string) {
+		const pending = this.#pendingHopRecordings.get(runId)
+		if (pending) this.#bufferedHopRecordingBytes -= pending.bytes
+		this.#pendingHopRecordings.delete(runId)
+	}
+
+	#onRunHops(body: Record<string, unknown>) {
+		const now = Date.now()
+		for (const [id, pending] of this.#pendingHopRecordings)
+			if (pending.expiresAt <= now) this.#discardHopRecording(id)
+		const { runId, expiresAt, offset, done } = body
+		if (
+			typeof runId !== 'string' ||
+			typeof expiresAt !== 'number' ||
+			!Number.isSafeInteger(expiresAt) ||
+			expiresAt <= now ||
+			expiresAt > now + hopRecordingWindowMs
+		)
+			return
+		const run = this.#run(runId)
+		if (
+			!run?.started_at ||
+			run.started_at < expiresAt - hopRecordingWindowMs ||
+			run.started_at >= expiresAt
+		)
+			return
+		const pending = this.#pendingHopRecordings.get(runId) ?? {
+			expiresAt,
+			offset: 0,
+			bytes: 0,
+			chunks: [],
+		}
+		const samples = readHopRecordingChunk(body.samples)
+		if (
+			pending.expiresAt !== expiresAt ||
+			offset !== pending.offset ||
+			!samples ||
+			typeof done !== 'boolean' ||
+			(!done && samples.length !== ecpHopRecordingChunkSize)
+		) {
+			this.#discardHopRecording(runId)
+			countHopRecordingFailure('chunk')
+			return
+		}
+		const chunk = JSON.stringify(samples).slice(1, -1)
+		const bytes = chunk.length + 1
+		if (
+			this.#bufferedHopRecordingBytes + bytes >
+			maxBufferedHopRecordingBytes
+		) {
+			this.#discardHopRecording(runId)
+			countHopRecordingFailure('buffer')
+			return
+		}
+		pending.chunks.push(chunk)
+		pending.bytes += bytes
+		pending.offset += samples.length
+		this.#bufferedHopRecordingBytes += bytes
+		this.#pendingHopRecordings.set(runId, pending)
+		if (done) {
+			this.#discardHopRecording(runId)
+			this.ctx.waitUntil(
+				this.#publishHopRecording(runId, expiresAt, pending.chunks).catch(() =>
+					countHopRecordingFailure('publish'),
+				),
+			)
+		}
+	}
+
+	async #publishHopRecording(
+		runId: string,
+		expiresAt: number,
+		chunks: Array<string>,
+	) {
+		await this.#runResultSettlements.get(runId)
+		const run = this.#run(runId)
+		const contextId = this.#snapshot()?.ecid
+		if (
+			!run ||
+			!contextId ||
+			!['succeeded', 'failed', 'cancelled'].includes(run.state)
+		)
+			return
+		const current = async () => {
+			const row = await getExecutionContext(this.env.APP_DB, contextId)
+			return (
+				row &&
+				!row.revoked_at &&
+				row.hop_recording_expires_at === expiresAt &&
+				expiresAt > Date.now()
+			)
+		}
+		if (!(await current())) return
+		const parent = this.#attachedParentRunRecord(runId)
+		const own = run.run_record_json
+			? (JSON.parse(run.run_record_json) as RunRecordHandle)
+			: null
+		const primary = parent ?? own
+		if (!primary) return
+		const handles = [
+			primary,
+			...(own && own.id !== primary.id && own.userId === primary.userId
+				? [own]
+				: []),
+		]
+		const bucket = this.env.REPO_SESSION_BLOBS
+		if (!bucket) throw new Error('Hop recording bucket is unavailable.')
+		const key = hopRecordingKey(contextId, primary.userId, primary.id)
+		const artifactExpiresAt = Date.now() + hopRecordingRetentionMs
+		const artifact = await withDeadline(
+			{ label: 'hop_recording.write', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				bucket.put(key, `[${chunks.filter(Boolean).join(',')}]`, {
+					onlyIf: { etagDoesNotMatch: '*' },
+					httpMetadata: { contentType: 'application/json' },
+				}),
+		)
+		if (!artifact) return
+		let linked = false
+		try {
+			if (!(await current())) return
+			for (const handle of handles) {
+				const result = await withDeadline(
+					{
+						label: 'hop_recording.link',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						runLogRpc({
+							env: this.env,
+							userId: handle.userId,
+						}).linkHopRecording({
+							runId: handle.id,
+							contextId,
+							key,
+							expiresAt: artifactExpiresAt,
+						}),
+				)
+				linked ||= result.linked
+			}
+		} finally {
+			if (!linked)
+				await withDeadline(
+					{ label: 'hop_recording.discard', timeoutMs: outboundTimeoutMs.r2 },
+					() => bucket.delete(key),
+				)
+		}
 	}
 
 	/**

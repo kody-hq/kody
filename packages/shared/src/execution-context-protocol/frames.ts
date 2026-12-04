@@ -63,6 +63,7 @@ export const ecpContextFrameTypes = [
 	'run.ready',
 	'run.log',
 	'run.result',
+	'run.hops',
 	'run.cancel.ack',
 	'grant.ack',
 	'command.finished',
@@ -264,6 +265,7 @@ export const ecpPublishBuildFeature = 'publish-build-server-plan'
 export const ecpPackageRuntimeStoreFeature = 'package-runtime-store'
 
 export type EcpRunRequestBody = {
+	hopRecordingExpiresAt?: number
 	runId: string
 	deadline: number
 	acceptBy: number
@@ -341,6 +343,27 @@ export type EcpSlowHop = {
 }
 
 export const ecpHopAttributionMaxBytes = 8 * 1024
+export const ecpHopRecordingChunkSize = 256
+
+export const ecpHopSampleTimingFields = [
+	'atMs',
+	'ms',
+	'connectMs',
+	'serverMs',
+	'leaseMs',
+	'leaseSessionMs',
+	'accessMs',
+	'accountStateMs',
+	'writeLeaseMs',
+	'operationMs',
+	'dispatchMs',
+] as const
+
+export type EcpHopSample = {
+	op: string
+	atMs: number
+	ms: number
+} & Partial<Record<(typeof ecpHopSampleTimingFields)[number], number>>
 export const ecpHopOpMaxLength = 80
 export const ecpHopOperationLimit = 20
 export const ecpSlowHopLimit = 10

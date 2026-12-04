@@ -223,6 +223,11 @@ export type ExecutionContextListItem = {
 	revokedAt: string | null
 	/** Server-side pause: routing skips the context until it is resumed. */
 	paused?: ExecutionContextPause | null
+	hopRecording?: {
+		enabled: boolean
+		expiresAt: string | null
+		remainingMs: number
+	}
 	canPause?: boolean
 	canResume?: boolean
 	canControlDaemon?: boolean

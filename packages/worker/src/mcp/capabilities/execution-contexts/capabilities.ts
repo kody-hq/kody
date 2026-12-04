@@ -945,13 +945,14 @@ export const executionContextDaemonConfigCapability = defineDomainCapability(
 		contextRuns: daemonContextRuns,
 		orgPermission: 'execution_context:write',
 		description:
-			'Change daemon config remotely: max_concurrent sets how many runs the daemon takes at once (stored by Kody, works while offline; a running daemon applies it live with no restart and runs in flight keep running) and auto_update turns automatic CLI updates on or off (needs the daemon online). Host folders and turning host commands on stay machine-side. Omit both to read the current values. Needs the operator or Manage on it.',
+			'Change daemon config remotely. max_concurrent sets concurrency, and auto_update controls automatic CLI updates (needs the daemon online). hop_recording turns full hop recording on or off for up to 24 hours. Only the context operator can change hop recording. Other settings need the operator or Manage. Omit all settings to read the current values.',
 		keywords: [
 			'execution context',
 			'daemon',
 			'config',
 			'concurrency',
 			'auto-update',
+			'hop-recording',
 		],
 		readOnly: false,
 		idempotent: true,
@@ -960,6 +961,7 @@ export const executionContextDaemonConfigCapability = defineDomainCapability(
 			id: idSchema,
 			max_concurrent: z.number().int().min(1).max(8).optional(),
 			auto_update: z.enum(['on', 'off']).optional(),
+			hop_recording: z.enum(['on', 'off']).optional(),
 		}),
 		async handler(args, ctx) {
 			return await daemonConfig(await caller(ctx), args.id, {
@@ -967,6 +969,7 @@ export const executionContextDaemonConfigCapability = defineDomainCapability(
 					? { maxConcurrent: args.max_concurrent }
 					: {}),
 				...(args.auto_update ? { autoUpdate: args.auto_update } : {}),
+				...(args.hop_recording ? { hopRecording: args.hop_recording } : {}),
 			})
 		},
 	},

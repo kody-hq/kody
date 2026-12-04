@@ -130,6 +130,18 @@ export const turnOffExecutionContextCommands = createServerFn({
 		)
 	})
 
+export const setExecutionContextHopRecording = createServerFn({
+	method: 'POST',
+})
+	.validator(z.object({ orgSlug, contextId: segment, enabled: z.boolean() }))
+	.handler(async ({ data }) => {
+		const { setExecutionContextHopRecordingForUser } =
+			await import('../../src/app/handlers/execution-contexts.ts')
+		return mutate(data.orgSlug, (input) =>
+			setExecutionContextHopRecordingForUser({ ...input, ...data }),
+		)
+	})
+
 /** Daemon card and desktop This machine: pause, resume, restart, update, logs. */
 export const runExecutionContextDaemonAction = createServerFn({
 	method: 'POST',

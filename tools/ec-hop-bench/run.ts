@@ -5,6 +5,7 @@ import {
 	benchmarkClient,
 	compare,
 	report,
+	reportRun,
 	runBenchmark,
 	type Benchmark,
 } from './bench.ts'
@@ -12,7 +13,7 @@ import {
 const usage = `Usage:
   ec-hop-bench run --origin <url> --context <name> --package <@scope/name> [--org <slug>] [--cloud] [--writes] [--reps 5] --out <file.json>
   ec-hop-bench compare <before.json> <after.json> [--tolerance 0.2]
-  ec-hop-bench report --org <slug> --since <ISO timestamp> [--origin <url>]
+  ec-hop-bench report --org <slug> (--since <ISO timestamp> | --run <id>) [--origin <url>]
 
 Set KODY_API_TOKEN for run and report. Use --writes only against local or PR preview origins.
 Package export fixture setup: docs/contributing/execution-context-performance.md.`
@@ -31,6 +32,7 @@ async function main() {
 			out: { type: 'string' },
 			tolerance: { type: 'string', default: '0.2' },
 			since: { type: 'string' },
+			run: { type: 'string' },
 			help: { type: 'boolean' },
 		},
 	})
@@ -81,12 +83,22 @@ async function main() {
 		org: values.org,
 	})
 	if (command === 'report') {
+		if (values.org && values.run && !values.since) {
+			console.error(
+				'Private operation names may follow. Do not share this output.',
+			)
+			console.log(JSON.stringify(await reportRun(client, values.run), null, 2))
+			return
+		}
 		if (
 			!values.org ||
+			values.run ||
 			!values.since ||
 			Number.isNaN(Date.parse(values.since))
 		) {
-			throw new Error('Report requires --org and --since.')
+			throw new Error(
+				'Report requires --org and exactly one of --since or --run.',
+			)
 		}
 		console.error('Private job names may follow. Do not share this output.')
 		console.log(

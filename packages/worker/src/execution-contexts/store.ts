@@ -51,6 +51,7 @@ export type ExecutionContextRow = {
 	paused_at?: string | null
 	paused_by_user_id?: string | null
 	pause_reason?: string | null
+	hop_recording_expires_at?: number | null
 }
 
 export type UnusableReason =
@@ -117,7 +118,7 @@ const contextColumns = `id, org_id, operator_user_id, all_members, name, public_
 	thumbprint, created_at, revoked_at, revoked_reason, last_seen_at, client_name,
 	client_version, capabilities_json, grant_json, grant_version, login_kind,
 	login_user_id, login_profile_id, login_token_id, login_checked_at, team_id,
-	paused_at, paused_by_user_id, pause_reason`
+	paused_at, paused_by_user_id, pause_reason, hop_recording_expires_at`
 const qualifiedContextColumns = contextColumns
 	.split(',')
 	.map((column) => `c.${column.trim()}`)

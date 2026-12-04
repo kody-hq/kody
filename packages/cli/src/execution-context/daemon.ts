@@ -24,6 +24,7 @@ import {
 	ecpGatewayHopTimingHeader,
 	ecpLostAfterDeadlineMs,
 	ecpHopOpMaxLength,
+	ecpHopRecordingChunkSize,
 	ecpHopOperationLimit,
 	ecpSlowHopLimit,
 	boundHopAttribution,
@@ -80,6 +81,7 @@ export type RunHopStats = {
 	connectMs?: number
 	/** Per-hop breakdown for medians, capped at {@link maxHopSamples} per run. */
 	samples?: Array<HopSample>
+	recording?: Array<HopSample>
 }
 
 /** One CapabilityProxy hop: client wall time, connection use, and Kody's Server-Timing phases. */
@@ -465,6 +467,7 @@ export function runScopedFetch(input: {
 				}
 				stats.wireMs = (stats.wireMs ?? 0) + (wireMs(sample) ?? 0)
 				const samples = (stats.samples ??= [])
+				stats.recording?.push(sample)
 				if (samples.length < maxHopSamples) {
 					samples.push(sample)
 				} else {
@@ -678,7 +681,14 @@ type DaemonRunState = {
 	/** Runs whose executor has not settled yet, including ones whose slot was already released. */
 	executing: Map<string, HeldRun>
 	/** Finished runs whose `run.result` Kody has not acked yet. */
-	results: Map<string, { body: Record<string, unknown>; expiresAt: number }>
+	results: Map<
+		string,
+		{
+			body: Record<string, unknown>
+			expiresAt: number
+			recording?: { expiresAt: number; samples: Array<HopSample> }
+		}
+	>
 	hostFs: EffectiveFs
 	grantFs: Array<{ path: string; mode: string }>
 	/** Sends a queued result over the live connection; null between sockets. */
@@ -830,6 +840,7 @@ export async function runDaemonConnection(
 	}
 
 	let outbound: Promise<void> = Promise.resolve()
+	let recordings: Promise<void> = Promise.resolve()
 	let outboundFailed = false
 	const send = (t: string, body: Record<string, unknown>, re?: number) => {
 		// Signing is async; chain it so concurrent runs' frames reach the
@@ -838,13 +849,12 @@ export async function runDaemonConnection(
 			if (outboundFailed) throw new Error('This connection already failed.')
 			if (ws.readyState !== ws.OPEN)
 				throw new Error('This connection is not open.')
-			outSeq += 1
 			const payload: EcpFramePayload = {
 				v: 1,
 				t,
 				ec: input.ecid,
 				sid,
-				seq: outSeq,
+				seq: outSeq + 1,
 				ts: Date.now(),
 				...(re === undefined ? {} : { re }),
 				body,
@@ -856,10 +866,12 @@ export async function runDaemonConnection(
 					payload,
 				}),
 			)
+			outSeq = payload.seq
 		})
 		// A failed send would leave a sequence gap the server rejects, so it
 		// ends this connection; the reconnect starts a fresh sequence.
 		outbound = sent.catch(() => {
+			if (t === 'run.hops') return
 			if (outboundFailed) return
 			outboundFailed = true
 			closeSocket(4000, 'send failed')
@@ -928,6 +940,9 @@ export async function runDaemonConnection(
 			count: 0,
 			totalMs: 0,
 			startedAt: performance.now(),
+			...(run.request.hopRecordingExpiresAt !== undefined
+				? { recording: [] }
+				: {}),
 		}
 		run.snapshotTiming = () => ({
 			queueMs: startedAt - committedAt,
@@ -1010,6 +1025,14 @@ export async function runDaemonConnection(
 				timing,
 			},
 			expiresAt: run.request.deadline + ecpLostAfterDeadlineMs,
+			...(hopStats.recording && run.request.hopRecordingExpiresAt !== undefined
+				? {
+						recording: {
+							expiresAt: run.request.hopRecordingExpiresAt,
+							samples: hopStats.recording,
+						},
+					}
+				: {}),
 		})
 		state.report?.(run.request.runId)
 	}
@@ -1060,9 +1083,44 @@ export async function runDaemonConnection(
 				}
 				input.log('Connected. Waiting for runs.')
 				return
-			case 'run.result.ack':
+			case 'run.result.ack': {
+				const recording = state.results.get(runId)?.recording
 				state.results.delete(runId)
+				if (recording) {
+					recordings = recordings
+						.then(async () => {
+							for (
+								let offset = 0;
+								offset <= recording.samples.length;
+								offset += ecpHopRecordingChunkSize
+							) {
+								await new Promise<void>((resolve) => setTimeout(resolve, 50))
+								if (Date.now() >= recording.expiresAt || connectionEnded) return
+								const samples = recording.samples
+									.slice(offset, offset + ecpHopRecordingChunkSize)
+									.map(
+										({
+											failed: _failed,
+											newConnection: _newConnection,
+											...sample
+										}) => sample,
+									)
+								const done =
+									offset + samples.length === recording.samples.length
+								await send('run.hops', {
+									runId,
+									expiresAt: recording.expiresAt,
+									offset,
+									samples,
+									done,
+								})
+								if (done) return
+							}
+						})
+						.catch(() => input.log('Hop recording upload did not finish.'))
+				}
 				return
+			}
 			case 'run.request': {
 				const request = body as unknown as EcpRunRequestBody
 				if (input.drainSignal?.aborted || runs.size >= state.maxConcurrent) {
