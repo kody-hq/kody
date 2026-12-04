@@ -3,16 +3,22 @@ import {
 	buildRepoApplyPatchParseCallerMessage,
 	buildRepoSearchEmptyPatternCallerMessage,
 	buildRepoSessionDirectoryTargetMessage,
+	buildRepoSessionEmptyBaseMovedMessage,
+	buildRepoSessionEmptyPublishMessage,
 	externalPathFromRawWorkspaceEisdirMessage,
 	isGitPushNotFastForwardError,
 	isGitPushNotFastForwardMessage,
 	isRawWorkspaceEisdirMessage,
+	isRepoRestorePathNotFoundMessage,
 	isRepoSearchEmptyPatternMessage,
 	isRepoSessionApplyPatchCallerMessage,
 	isRepoSessionDirectoryTargetCallerMessage,
+	isRepoSessionEmptyBaseMovedMessage,
+	isRepoSessionEmptyPublishMessage,
 	isRepoSessionInactiveMessage,
 	isRepoSessionNotFoundMessage,
 	isRepoSessionRebaseStoppedMessage,
+	isRepoSessionSourceBranchMismatchMessage,
 	isRepoSessionStructuralEditCallerMessage,
 	toRepoSessionRebaseCallerError,
 } from './repo-session-caller-error.ts'
@@ -266,4 +272,42 @@ test('toRepoSessionRebaseCallerError maps only conflict errors', () => {
 			Object.assign(new Error('raw'), { code: 'NotFoundError' }),
 		),
 	).toBeNull()
+})
+
+test('empty-publish and restore-path matchers match their caller phrases only', () => {
+	expect(
+		isRepoSessionEmptyPublishMessage(
+			buildRepoSessionEmptyPublishMessage('session-1'),
+		),
+	).toBe(true)
+	expect(isRepoSessionEmptyPublishMessage('Publish failed: no files.')).toBe(
+		false,
+	)
+	expect(
+		isRepoRestorePathNotFoundMessage(
+			'Path "src/index.ts" was not found at commit abc123.',
+		),
+	).toBe(true)
+	expect(isRepoRestorePathNotFoundMessage('Source "abc" was not found.')).toBe(
+		false,
+	)
+})
+
+test('empty-base moved and source branch mismatch messages are caller errors', () => {
+	expect(
+		isRepoSessionEmptyBaseMovedMessage(
+			buildRepoSessionEmptyBaseMovedMessage('session-1'),
+		),
+	).toBe(true)
+	expect(isRepoSessionEmptyBaseMovedMessage('Repo session "s" failed.')).toBe(
+		false,
+	)
+	expect(
+		isRepoSessionSourceBranchMismatchMessage(
+			'Source "source-1" is published from "main", not "trunk".',
+		),
+	).toBe(true)
+	expect(
+		isRepoSessionSourceBranchMismatchMessage('Source "source-1" failed.'),
+	).toBe(false)
 })

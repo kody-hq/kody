@@ -4,6 +4,9 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { authorizeRepoSessionPackageWrite } from './authorize-repo-session-package.ts'
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { isRepoRestorePathNotFoundMessage } from '#worker/repo/repo-session-caller-error.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import {
 	repoRestoreInputSchema,
@@ -43,19 +46,27 @@ export const repoRestoreCapability = defineDomainCapability(
 				userId: ownerId,
 				sessionId: args.session_id,
 			})
-			return withDeadline(
-				{
-					label: 'repo_session.restore_files',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() =>
-					repoSessionRpc(ctx.env, args.session_id).restoreFiles({
-						sessionId: args.session_id,
-						userId: ownerId,
-						paths: args.paths,
-						commit: args.commit,
-					}),
-			)
+			try {
+				return await withDeadline(
+					{
+						label: 'repo_session.restore_files',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						repoSessionRpc(ctx.env, args.session_id).restoreFiles({
+							sessionId: args.session_id,
+							userId: ownerId,
+							paths: args.paths,
+							commit: args.commit,
+						}),
+				)
+			} catch (error) {
+				const message = getErrorMessage(error)
+				if (isRepoRestorePathNotFoundMessage(message)) {
+					throw new McpCallerError(message, { cause: error })
+				}
+				throw error
+			}
 		},
 	},
 )
