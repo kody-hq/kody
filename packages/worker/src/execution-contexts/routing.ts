@@ -905,10 +905,11 @@ export async function routeExecute(input: {
 						result: failure(
 							contextRunCancelledSummary({
 								reason: settled.reason ?? 'cancelled',
+								context: row.name,
 								timeoutMs: effectiveTimeoutMs,
 								workflowStep: input.workflowStep === true,
 								timing: settled.timing ?? null,
-							}).replace(/^The run /, `The run on ${row.name} `),
+							}),
 							'execution_context_cancelled',
 						),
 						metadata: ran,

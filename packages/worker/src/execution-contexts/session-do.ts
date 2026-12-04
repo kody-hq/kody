@@ -397,6 +397,17 @@ export function summarizeRunFailure(result: ExecutionContextRunResult): {
 	}
 }
 
+/**
+ * This context ends a committed run by its deadline (the alarm), so the run's
+ * records and an attached parent's must not read as stranded at the surface's
+ * short TTL. They still heal one TTL later if that final write is lost.
+ */
+function runRecordHoldUntil(deadline: number) {
+	return new Date(
+		deadline + ecpDeadlineCancelGraceMs + runRecordStaleRunningTtlMsShortLived,
+	).toISOString()
+}
+
 const lostSummary =
 	'The execution context disconnected after the run started and did not report a result (execution_context_lost).'
 
@@ -404,6 +415,7 @@ const lostBeforeStartSummary =
 	'The execution context disconnected before it started the run (execution_context_lost).'
 
 function cancelledSummary(
+	context: string | null,
 	reason: string,
 	run?: Pick<RunRow, 'lease_json'> | null,
 	timing?: ExecutionContextRunTiming,
@@ -418,6 +430,7 @@ function cancelledSummary(
 	}
 	return contextRunCancelledSummary({
 		reason,
+		context,
 		timeoutMs: typeof lease.timeoutMs === 'number' ? lease.timeoutMs : null,
 		workflowStep: lease.workflowStep === true,
 		timing,
@@ -558,6 +571,10 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	// ---------- snapshot and keys ----------
+
+	#contextName(): string | null {
+		return this.#snapshot()?.name ?? null
+	}
 
 	#snapshot(): ExecutionContextSnapshot | null {
 		const row = this.ctx.storage.sql
@@ -1353,18 +1370,13 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			...(readySid ? { startAck: true } : {}),
 		})
 		if (readySid) await this.#ensureAlarm(Date.now() + ecpRunReadyWindowMs)
-		// This context ends the run by its deadline (the alarm below), so its
-		// run record must not read as stranded at the surface's short TTL. It
-		// still heals one TTL later if that final write is lost.
-		await ensureRunRecordStarted({
-			env: this.env,
-			handle: input.runRecord,
-			staleAfter: new Date(
-				input.request.deadline +
-					ecpDeadlineCancelGraceMs +
-					runRecordStaleRunningTtlMsShortLived,
-			).toISOString(),
-		})
+		const staleAfter = runRecordHoldUntil(input.request.deadline)
+		await Promise.all(
+			[input.runRecord, this.#attachedParentRunRecord(lease.runId)].map(
+				(handle) =>
+					ensureRunRecordStarted({ env: this.env, handle, staleAfter }),
+			),
+		)
 		await this.#ensureAlarm(input.request.deadline + ecpDeadlineCancelGraceMs)
 		return { outcome: 'committed' }
 	}
@@ -2127,7 +2139,12 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				resultJson,
 				cancelReason: 'deadline',
 				failureReason: 'deadline',
-				errorSummary: cancelledSummary('deadline', run, timing),
+				errorSummary: cancelledSummary(
+					this.#contextName(),
+					'deadline',
+					run,
+					timing,
+				),
 			})
 			if (ended) {
 				await this.#finishRunRecord(run, { cancelled: 'deadline', timing })
@@ -2219,7 +2236,14 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				input: {
 					status: 'error',
 					error: Object.assign(
-						new Error(cancelledSummary(result.cancelled, run, result.timing)),
+						new Error(
+							cancelledSummary(
+								this.#contextName(),
+								result.cancelled,
+								run,
+								result.timing,
+							),
+						),
 						{
 							name: 'ExecutionContextRunCancelled',
 						},
@@ -2266,7 +2290,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				const parsed = JSON.parse(
 					run.result_json ?? '{}',
 				) as ExecutionContextRunResult
-				const outcome = this.#runRecordInputForResult(parsed)
+				const outcome = this.#runRecordInputForResult(parsed, run)
 				const settled = await this.#finishAttachedParentRunRecord(
 					input.runId,
 					outcome.input,
@@ -2280,10 +2304,13 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				if (this.#pendingCancelRecords.has(input.runId)) {
 					return { attached: true }
 				}
-				const outcome = this.#runRecordInputForResult({
-					cancelled: run.cancel_reason ?? 'cancelled',
-					timing: this.#cancelledRunTiming(run),
-				})
+				const outcome = this.#runRecordInputForResult(
+					{
+						cancelled: run.cancel_reason ?? 'cancelled',
+						timing: this.#cancelledRunTiming(run),
+					},
+					run,
+				)
 				const settled = await this.#finishAttachedParentRunRecord(
 					input.runId,
 					outcome.input,
@@ -2302,7 +2329,20 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				)
 				return { attached: settled }
 			}
-			if (run.state === 'active') {
+			if (
+				isState(runDispatchState, run.state) &&
+				!finalStatesOf(runDispatchState).includes(
+					parseState(runDispatchState, run.state),
+				)
+			) {
+				// Still running: the child's terminal result settles the parent.
+				if (run.state === 'committed') {
+					await ensureRunRecordStarted({
+						env: this.env,
+						handle: input.parentRunRecord,
+						staleAfter: runRecordHoldUntil(run.deadline),
+					})
+				}
 				return { attached: true }
 			}
 		}
@@ -2321,7 +2361,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const message =
 			historyRow?.error_summary ??
 			(historyRow?.cancel_reason
-				? cancelledSummary(historyRow.cancel_reason)
+				? cancelledSummary(this.#contextName(), historyRow.cancel_reason)
 				: 'Execution context run ended before its terminal result could be attached.')
 		const settled = await this.#finishAttachedParentRunRecord(input.runId, {
 			status: 'error',
@@ -2332,6 +2372,16 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		return { attached: settled }
 	}
 
+	#attachedParentRunRecord(runId: string): RunRecordHandle | null {
+		const row = this.ctx.storage.sql
+			.exec<{ handle_json: string }>(
+				`SELECT handle_json FROM parent_run_records WHERE run_id = ?`,
+				runId,
+			)
+			.toArray()[0]
+		return row ? (JSON.parse(row.handle_json) as RunRecordHandle) : null
+	}
+
 	async #finishAttachedParentRunRecord(
 		runId: string,
 		input: Omit<Parameters<typeof finishRunRecord>[0], 'env' | 'handle'>,
@@ -2339,14 +2389,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			metadata: Record<string, unknown>,
 		) => Record<string, unknown>,
 	): Promise<boolean> {
-		const row = this.ctx.storage.sql
-			.exec<{ handle_json: string }>(
-				`SELECT handle_json FROM parent_run_records WHERE run_id = ?`,
-				runId,
-			)
-			.toArray()[0]
-		if (!row) return true
-		const parentHandle = JSON.parse(row.handle_json) as RunRecordHandle
+		const parentHandle = this.#attachedParentRunRecord(runId)
+		if (!parentHandle) return true
 		if (metadataTransform) {
 			parentHandle.context.metadata = metadataTransform(
 				parentHandle.context.metadata ?? {},
@@ -2500,7 +2544,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const ended = this.#finishRun(input.runId, 'cancelled', {
 			cancelReason: input.reason,
 			failureReason: input.reason,
-			errorSummary: cancelledSummary(input.reason, run),
+			errorSummary: cancelledSummary(this.#contextName(), input.reason, run),
 		})
 		const ws = this.#socket()
 		const ack =
@@ -2612,18 +2656,24 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				env: this.env,
 				handle,
 				status: 'error',
-				error: Object.assign(new Error(cancelledSummary('user_cancelled')), {
-					name: 'ExecutionContextRunCancelled',
-				}),
+				error: Object.assign(
+					new Error(cancelledSummary(this.#contextName(), 'user_cancelled')),
+					{
+						name: 'ExecutionContextRunCancelled',
+					},
+				),
 			})
 		}
 		await this.#finishAttachedParentRunRecord(
 			input.runId,
 			{
 				status: 'error',
-				error: Object.assign(new Error(cancelledSummary('user_cancelled')), {
-					name: 'ExecutionContextRunCancelled',
-				}),
+				error: Object.assign(
+					new Error(cancelledSummary(this.#contextName(), 'user_cancelled')),
+					{
+						name: 'ExecutionContextRunCancelled',
+					},
+				),
 			},
 			(metadata) => markQueuedAttemptExpired(metadata, 'user_cancelled'),
 		)
