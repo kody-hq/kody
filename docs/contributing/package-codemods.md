@@ -216,7 +216,19 @@ items in the same run step.
 A publish can land and still report an error, for example when the repo Durable
 Object is reset after it moved `published_commit`. Before recording `failed`,
 apply re-reads the source: if `published_commit` moved and the published tree
-equals the transformed tree, the item is `applied` with that commit.
+equals the transformed tree, the item is `applied` with that commit. That
+publish may have stopped before its credential needs and publish checks seal
+were written, so apply publishes the landed commit again from the codemod
+branch. A same-commit publish finishes an unsealed commit and is a no-op once it
+is sealed. If finishing fails, the item stays `applied` and its `error` says so.
+
+A publish can also land after apply recorded the item `failed` (a timed out call
+that finished later, or a step killed mid-publish). A later apply run then finds
+nothing left to transform (`clean`, or `needs_manual` with only manual
+findings); when its live `published_commit` is unsealed and is the tip of
+`kody/codemod-<id>`, apply finishes that publish the same way. Merging a codemod
+merge request on a locked package already recovers through the merge request's
+finish publishing retry.
 
 ### Run lifecycle
 

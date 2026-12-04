@@ -119,14 +119,21 @@ Contributor guidance:
 
 ### Relative imports
 
-Missing static relative imports fail bundle validation.
+Unresolved static relative imports fail bundle validation. The
+[publish bundle preflight](../../packages/worker/src/repo/unresolved-relative-imports.ts)
+distinguishes paths outside the package from files missing in the publish
+snapshot:
+
+- For an outside path, move or copy the file into the package and update the
+  import.
+- For a missing snapshot file, add it, correct the import path, or check whether
+  `.kodyignore` excluded it.
 
 The
 [relative-import resolver](../../packages/worker/src/package-runtime/package-bundle-unsupported-imports.ts)
 runs after the plugins that externalize modules Kody supplies at load time. When
 the bundler would leave a static `./` or `../` import external because it could
-not resolve it, the resolver reports the importer and specifier instead. Add the
-target file, correct the path, or check whether `.kodyignore` excluded it.
+not resolve it, the resolver reports the importer and specifier instead.
 
 ## Mental model
 
@@ -190,6 +197,12 @@ A saved package is a repo with the package extension activated. Four concepts:
   forked modules. The bundler rewrites non-literal `import(...)` expressions
   through a host `__kodyComputedPackageImport` bridge that loads `kody:@`
   specifiers. Prefer a static import when the name is known at write time.
+- The [publish preflight](#relative-imports) walks static and literal dynamic
+  relative imports from bundle entrypoints. Explicit type-only imports and
+  re-exports are skipped. When a TypeScript import has only a matching
+  declaration file, the preflight still reports it if esbuild retains the import
+  at runtime or the probe fails. Literal Wasm specifiers go to the
+  [separate Wasm gate](../../packages/worker/src/repo/checks.ts).
 - `kody:runtime` is a reserved host-external virtual module. The bundler may add
   a placeholder so author code can keep `import { kody } from "kody:runtime"`,
   but published bundle artifacts must not persist the host runtime

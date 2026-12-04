@@ -46,12 +46,13 @@ Choose a lane based on filesystem and Git access:
   Isolate-limit bundling: `guide:publish_large_packages`. When the OAuth token
   is coarser than the export (Gmail drafts without send), lock after the first
   publish — see [locked-gmail-drafts.md](./locked-gmail-drafts.md).
-- **Tool-only lane.** Create with `packageSave` (all UTF-8 text files, no
-  binaries). Fix
-  [missing relative imports](../contributing/packages-and-manifests.md#relative-imports)
-  before retrying. Edit with `repoOpenSession`, `repoEditFiles`, and
-  `repoCommit`; validate with **`repoRunChecks`** before `repoPublishSession`.
-  For optional local CLI tests, see `guide:package_lifecycle`.
+- **Tool-only lane.** Without local git access, create with `packageSave`
+  (complete UTF-8 text files). Fix
+  [out-of-package imports or missing snapshot files](../contributing/packages-and-manifests.md#relative-imports)
+  before retrying a `publish:bundle` failure. Edit with `repoOpenSession`,
+  `repoEditFiles`, and `repoCommit`; run **`repoRunChecks`** before
+  `repoPublishSession`. For optional CLI smoke tests (`kody dev`,
+  `.kody/mocks.ts`, `--local`), see `guide:package_lifecycle`.
 
 If you are tool-only and need binaries, many-file edits, or local build/test
 loops, recommend a coding agent and confirm before proceeding.
