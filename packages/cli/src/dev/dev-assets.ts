@@ -3,7 +3,9 @@
  * the browser bundle of `kody.app.client` (fingerprinted `client.<hash>.js`),
  * `__version.json`, and files from the `kody.app.assets` directory. Answered
  * by the Node proxy before the app's fetch handler, like the platform does.
- * Everything is `no-store` so a rebuild is always picked up.
+ * Everything is `no-store` so a rebuild is always picked up. With local Kody
+ * (`--target mock`) the proxy forwards `/_assets/` there instead: local Kody
+ * builds the client the app's `packageContext.clientModuleUrl` names.
  */
 
 import * as esbuild from 'esbuild'

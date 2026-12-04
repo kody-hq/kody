@@ -690,19 +690,22 @@ export async function startPackageAppDev(
 				}
 			}
 			await trackInputs()
-			// A mapped local dep or dep map edit leaves the bundle as is but still
-			// has to be saved into the local Kody.
-			const depChanged =
+			// Local Kody serves the saved tree (assets included), so a mapped
+			// local dep, dep map, asset or prebuild output edit has to be saved
+			// again even when the bundles are unchanged.
+			const savedTreeChanged =
 				options.localKody !== undefined &&
-				files.some(
-					(file) =>
-						depFiles.includes(file) ||
-						file === options.manifest.packageJsonPath,
-				)
+				(assetsChanged ||
+					prebuild !== undefined ||
+					files.some(
+						(file) =>
+							depFiles.includes(file) ||
+							file === options.manifest.packageJsonPath,
+					))
 			if (
 				active &&
 				!buildFailure &&
-				!depChanged &&
+				!savedTreeChanged &&
 				bundle.code === active.code &&
 				client?.name === active.client?.name
 			) {
@@ -1123,9 +1126,16 @@ export async function startPackageAppDev(
 			}
 			if (handleDevRoute(req, res)) return
 			await waitForBuild()
-			const assetPath = parseDevAssetPath(
-				stripMount(new URL(req.url ?? '/', hostedUrl).pathname, appBasePath),
-			)
+			// Local Kody builds the client and names it in packageContext, so it
+			// answers `/_assets/` itself, like the platform.
+			const assetPath = options.localKody
+				? null
+				: parseDevAssetPath(
+						stripMount(
+							new URL(req.url ?? '/', hostedUrl).pathname,
+							appBasePath,
+						),
+					)
 			if (assetPath !== null) {
 				const client = active?.client ?? null
 				await serveDevAsset({
