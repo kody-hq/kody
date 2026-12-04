@@ -116,7 +116,7 @@ export const adminFeatureFlagSchema = z.object({
 
 export function assertFeatureFlagKey(key: string): FeatureFlagKey {
 	if (!isFeatureFlagKey(key)) {
-		throw new Error(
+		throw new McpCallerError(
 			`Unknown feature flag key "${key}". Valid keys: ${featureFlagKeys.join(', ')}.`,
 		)
 	}
