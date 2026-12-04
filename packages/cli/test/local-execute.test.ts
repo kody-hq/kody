@@ -377,6 +377,12 @@ async function waitFor<T>(
 }
 
 /** os.tmpdir() reads TMPDIR on POSIX and TEMP/TMP on Windows. */
+function parseLocalRunStdout(stdout: string): unknown {
+	const ranOnLine = '\nRan on this machine.\n'
+	assert.ok(stdout.endsWith(ranOnLine), stdout)
+	return JSON.parse(stdout.slice(0, -ranOnLine.length))
+}
+
 function tmpEnv(dir: string) {
 	return { TMPDIR: dir, TEMP: dir, TMP: dir }
 }
@@ -1270,7 +1276,7 @@ export default async function main(p: { a?: string }) {
 			},
 		)
 		assert.equal(code, 0, stderr)
-		assert.deepEqual(JSON.parse(stdout), { value: 'kept' })
+		assert.deepEqual(parseLocalRunStdout(stdout), { value: 'kept' })
 	},
 )
 
@@ -1314,7 +1320,7 @@ export default async function main() {
 			},
 		)
 		assert.equal(code, 0, stderr)
-		assert.deepEqual(JSON.parse(stdout), { name: 'prod' })
+		assert.deepEqual(parseLocalRunStdout(stdout), { name: 'prod' })
 	},
 )
 
@@ -1425,7 +1431,7 @@ test(
 			if (previousMcpUrl === undefined) delete process.env.KODY_MCP_URL
 			else process.env.KODY_MCP_URL = previousMcpUrl
 		}
-		assert.deepEqual(JSON.parse(stdout), {
+		assert.deepEqual(parseLocalRunStdout(stdout), {
 			echoed: 'kody.emailSend',
 			args: [{ to: 'me@example.com' }],
 		})
