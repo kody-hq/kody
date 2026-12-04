@@ -1,5 +1,10 @@
 import { expect, test, vi } from 'vitest'
 import { mintApiToken } from '#worker/api-tokens/service.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import {
+	proposingAgentFor,
+	recordCredentialProposal,
+} from './agent-credential-proposals.ts'
 import { softDeleteGrant } from '#worker/orgs/access-writes.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -244,6 +249,149 @@ test.each([
 			await t.db.prepare('SELECT 1 FROM credential_mappings').first(),
 		).toBeNull()
 		expect(await t.mappingAudits()).toEqual([])
+	},
+)
+
+test.each(['collaborator', 'profile', 'token'] as const)(
+	'website approval and MCP pick replay reject a %s missing Modify, even with a recorded approval',
+	async (kind) => {
+		const t = await setup()
+		const { personId, stableUserId } = t.people.ann
+		const targetCredential = await t.storeKey('team-slack', 'slack')
+		await t.grantPackageUse('ann')
+		await t.grantUse(targetCredential, 'ann', {
+			permissions: ['secret:use', 'secret:manage_access'],
+		})
+		const scopes = ['package:execute', 'secret:use'] as const
+		const token =
+			kind === 'token'
+				? await mintApiToken({
+						db: t.db,
+						userId: stableUserId,
+						orgId: t.acmeId,
+						name: 'use only',
+						scopes,
+						idleTtlSeconds: 3600,
+						maxLifetimeSeconds: 86400,
+						createdVia: 'api',
+					})
+				: null
+		const callerContext = createMcpCallerContext({
+			baseUrl: 'https://kody.test',
+			user: {
+				userId: personId,
+				username: 'ann',
+				email: 'ann@example.test',
+				displayName: 'Ann',
+			},
+			source: token
+				? { kind: 'api-token', tokenId: token.id }
+				: { kind: 'mcp-oauth' },
+			oauthClientId: 'mapping-test',
+			orgBinding: {
+				org: { id: t.acmeId, slug: 'acme-clients' },
+				role: kind === 'collaborator' ? null : 'member',
+			},
+			scopes: token ? [...scopes] : undefined,
+			profileId: kind === 'profile' ? 'limited-profile' : undefined,
+		})
+		const request = callerContext.request!
+		const agent = proposingAgentFor(request)!
+		const changes = [
+			{
+				target: daily,
+				needKey: 'chat',
+				credentials: [{ id: targetCredential }],
+			},
+		]
+		const proposal = proposalOf(changes)
+		const scope = await t.scopeFor('ann', 'member')
+		const proposalId = await recordCredentialProposal({
+			db: t.db,
+			orgId: t.acmeId,
+			packageId: t.savedPackage.id,
+			agent,
+			proposal,
+		})
+		const { view: original } = await resolveCredentialApproval(scope, proposal)
+		await expect(
+			approveCredentialProposal({
+				scope,
+				proposal,
+				fingerprint: original.fingerprint,
+				proposalId,
+			}),
+		).resolves.toMatchObject({ status: 'approved' })
+		if (kind === 'collaborator') {
+			await t.db
+				.prepare('DELETE FROM org_memberships WHERE org_id = ? AND user_id = ?')
+				.bind(t.acmeId, stableUserId)
+				.run()
+			await t.grantUse(targetCredential, 'ann')
+		}
+		if (kind === 'profile') {
+			const now = new Date().toISOString()
+			await t.db.batch([
+				t.db
+					.prepare(`INSERT INTO profiles (id, org_id, acting_user_id, name, depth, created_by_user_id, created_at, updated_at)
+					VALUES ('limited-profile', ?, ?, 'limited', 1, ?, ?, ?)`)
+					.bind(t.acmeId, stableUserId, stableUserId, now, now),
+				...(
+					[
+						[
+							'profile-use-package',
+							'package',
+							t.savedPackage.id,
+							'package:execute',
+						],
+						[
+							'profile-use-credential',
+							'credential',
+							targetCredential,
+							'secret:use',
+						],
+					] as const
+				).flatMap(([id, family, resourceId, permission]) => [
+					t.db
+						.prepare(`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
+					VALUES (?, ?, ?, ?, 'profile', 'limited-profile', ?, ?, ?)`)
+						.bind(id, t.acmeId, family, resourceId, stableUserId, now, now),
+					t.db
+						.prepare(
+							'INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)',
+						)
+						.bind(id, permission),
+				]),
+			])
+		}
+		const audits = await t.mappingAudits()
+		scope.request =
+			kind === 'collaborator' ? { ...scope.request, membership: null } : request
+		const { view } = await resolveCredentialApproval(scope, proposal)
+		await expect(
+			approveCredentialProposal({
+				scope,
+				proposal,
+				fingerprint: view.fingerprint,
+			}),
+		).resolves.toMatchObject({
+			status: 'refused',
+			message: expect.stringContaining('secret:manage_access'),
+		})
+		const { credentialTriggerPickSetCapability } =
+			await import('#mcp/capabilities/secrets/credential-trigger-pick-set.ts')
+		await expect(
+			credentialTriggerPickSetCapability.handler(
+				{
+					packageId: t.savedPackage.id,
+					trigger: daily.trigger,
+					needKey: 'chat',
+					credentials: { id: targetCredential },
+				},
+				{ env: t.env, callerContext },
+			),
+		).rejects.toThrow(/secret:manage_access/)
+		expect(await t.mappingAudits()).toEqual(audits)
 	},
 )
 

@@ -90,6 +90,11 @@ const handWrittenSubjectMatches: Record<
 		reason:
 			"Profile subject identity (ADR 0092): checks the profile's own live creator grant.",
 	},
+	'profiles/service.ts': {
+		count: 1,
+		reason:
+			'Rechecks each ancestor profile’s own grant at commit, not grants reaching a person.',
+	},
 	'package-runtime/package-app-profile.ts': {
 		count: 1,
 		reason:

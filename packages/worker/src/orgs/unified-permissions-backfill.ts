@@ -124,6 +124,11 @@ async function inventory(env: Env, orgId: string): Promise<Array<Resource>> {
 			'integration',
 		],
 		[
+			`SELECT id, NULL AS creator FROM user_oauth_apps WHERE user_id = ? AND deleted_at IS NULL`,
+			'credential',
+			'integration',
+		],
+		[
 			`SELECT id, NULL AS creator FROM mcp_server_settings WHERE user_id = ? AND deleted_at IS NULL`,
 			'credential',
 			'integration',

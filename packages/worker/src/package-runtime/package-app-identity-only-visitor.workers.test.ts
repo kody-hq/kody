@@ -46,8 +46,6 @@ const notDeclared = /not listed in kody\.app\.capabilities/
 async function setup(input: { capabilities?: Array<string> } = {}) {
 	const t = await setupServedPackageApp({ ...input, appSource })
 	if (input.capabilities?.includes('secretList')) {
-		// A publish that scans a credential use grants secret:use on it, which
-		// is what lets secretList's org-wide check pass for the app profile.
 		await saveSecret({
 			env,
 			userId: t.appOwnerId,
@@ -66,7 +64,7 @@ async function setup(input: { capabilities?: Array<string> } = {}) {
 			orgId: t.appOwnerId,
 			packageId: t.packageId,
 			publisherId: t.ownerId,
-			grants: [grant],
+			grants: [{ ...grant, permissions: ['secret:view'] }],
 		})
 	}
 	return t

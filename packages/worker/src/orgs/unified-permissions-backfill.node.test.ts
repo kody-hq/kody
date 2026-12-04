@@ -124,6 +124,12 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 		.prepare(`INSERT INTO email_inboxes (id, user_id, name, created_at, updated_at)
 		VALUES ('inbox', ?, 'inbox', ?, ?)`)
 		.run(orgId, now, now)
+	const addOauthApp = sqlite.prepare(`INSERT INTO user_oauth_apps
+		(id, user_id, slug, provider, client_id, token_url, flow, deleted_at)
+		VALUES (?, ?, ?, 'custom', 'client', 'https://example.com/token', 'confidential', ?)`)
+	addOauthApp.run('oauth-org', orgId, 'oauth-org', null)
+	addOauthApp.run('oauth-removed', orgId, 'oauth-removed', now)
+	addOauthApp.run('oauth-other', other, 'oauth-other', null)
 	const inventoryCalls: Array<string> = []
 	const env = {
 		APP_DB: db,
@@ -228,7 +234,7 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 	const beforeEpoch = epoch()
 	const dry = await run('dry_run')
 	expect(dry).toMatchObject({
-		planned: 45,
+		planned: 47,
 		written: 0,
 		applied: 0,
 		nextCursor: null,
@@ -249,6 +255,28 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 		},
 	])
 	expect((await verify()).failures).not.toEqual([])
+	for (const userId of [owner, admin]) {
+		expect((await verify()).failures).toContainEqual({
+			userId,
+			resource: 'credential:oauth-org',
+			permission: 'integration:view',
+			before: true,
+			after: false,
+		})
+		expect(dry.grants).toContainEqual(
+			expect.objectContaining({
+				member: expect.objectContaining({ user_id: userId }),
+				resource: expect.objectContaining({ id: 'oauth-org' }),
+				permissions: [
+					'integration:use',
+					'integration:view',
+					'integration:write',
+					'integration:delete',
+					'integration:manage_access',
+				],
+			}),
+		)
+	}
 	expect(sqlite.prepare('SELECT * FROM access_cache').all()).toEqual([])
 	inventoryCalls.length = 0
 	const first = await run('apply')
@@ -260,11 +288,11 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 		mode: 'apply',
 		cursor: first.nextCursor!,
 	})
-	expect(last).toMatchObject({ applied: 20, nextCursor: null })
+	expect(last).toMatchObject({ applied: 22, nextCursor: null })
 	expect(last.grants).toEqual(dry.grants.slice(25))
 	expect(inventoryCalls).toEqual([orgId])
 	const written = grants()
-	expect(written).toHaveLength(45)
+	expect(written).toHaveLength(47)
 	expect(written).toEqual(
 		written.map(() =>
 			expect.objectContaining({
@@ -318,7 +346,7 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 	)
 	const nextEpoch = epoch()
 	expect(nextEpoch).not.toEqual(beforeEpoch)
-	expect(await run('apply')).toMatchObject({ applied: 0, written: 45 })
+	expect(await run('apply')).toMatchObject({ applied: 0, written: 47 })
 	expect(grants()).toEqual(written)
 	expect(epoch()).toEqual(nextEpoch)
 	expect(
@@ -328,7 +356,7 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 			)
 			.bind(orgId)
 			.first(),
-	).toEqual({ count: 45 })
+	).toEqual({ count: 47 })
 	expect(await verify()).toMatchObject({
 		failures: [],
 		enablements: [

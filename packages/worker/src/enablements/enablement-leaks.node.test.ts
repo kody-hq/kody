@@ -226,19 +226,18 @@ async function setup() {
 		.bind(orgId)
 		.run()
 
-	// A secret is granted by name, as accessGrant accepts it: the grant is
-	// stored on the secret's credential id.
+	// Resolve secret names to credential IDs before granting.
 	const grant = async (
 		subjectId: string,
-		resourceType: 'package' | 'secret',
+		resourceType: 'package' | 'secret' | 'org',
 		resourceId: string,
 	) =>
 		await upsertGrant({
 			db,
 			orgId,
 			subject: { type: 'user', id: subjectId },
-			preset: 'use',
-			permissions: null,
+			preset: resourceType === 'org' ? null : 'use',
+			permissions: resourceType === 'org' ? ['email:read'] : null,
 			createdByUserId: ownerId,
 			audit: createTestOrgAuditWriter(),
 			...(resourceType === 'secret'
@@ -255,10 +254,8 @@ async function setup() {
 					}
 				: { resourceType, resourceId }),
 		})
-	// Bea and Cy may run pkg-shared.
-	await grant(ownerId, 'package', 'pkg-shared')
-	await grant(beaId, 'package', 'pkg-shared')
-	await grant(cyId, 'package', 'pkg-shared')
+	for (const person of [ownerId, beaId, cyId])
+		await grant(person, 'package', 'pkg-shared')
 
 	const env = {
 		APP_DB: db,
@@ -275,7 +272,6 @@ async function setup() {
 		value: teamSecretValue,
 		audit: null,
 	})
-	// Of the two members, only Cy holds Use on the team secret.
 	await grant(ownerId, 'secret', 'teamToken')
 	await grant(cyId, 'secret', 'teamToken')
 
@@ -1705,17 +1701,7 @@ test('mail from a non-member does not fall back to the next live Owner', async (
 
 test("a run as a member reads org mail only with that member's email:read", async () => {
 	const t = await setup()
-	await upsertGrant({
-		db: t.db,
-		orgId: t.orgId,
-		resourceType: 'org',
-		resourceId: t.orgId,
-		subject: { type: 'user', id: t.people.owner.userId },
-		preset: null,
-		permissions: ['email:read'],
-		createdByUserId: t.people.owner.userId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await t.grant(t.people.owner.userId, 'org', t.orgId)
 	await t.enable('bea', 'subscription', emailTopic)
 	const owners = await t.enable('owner', 'subscription', emailTopic)
 
