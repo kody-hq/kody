@@ -35,7 +35,7 @@ test.each([
 		label: 'Owner without a grant',
 		role: 'owner',
 		permissions: [],
-		allowed: true,
+		allowed: false,
 	},
 	{
 		label: 'Admin with Reveal',
