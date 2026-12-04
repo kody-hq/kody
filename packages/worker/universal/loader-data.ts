@@ -536,7 +536,7 @@ export type AdminUserOrgMembership = {
 	slug: string
 	displayName: string | null
 	kind: 'personal' | 'team'
-	role: 'owner' | 'admin' | 'member' | 'billing'
+	role: OrgRole
 	effectivePlan: AdminPlanName
 	seats: number
 	membershipDeletedAt: string | null
@@ -1352,7 +1352,7 @@ export type AccountFormerEmail = {
 export type AccountOrganizationSummary = {
 	slug: string
 	displayName: string | null
-	role: 'owner' | 'admin' | 'member' | 'billing' | null
+	role: OrgRole | null
 	personal: boolean
 	avatarUrl?: string | null
 }
@@ -1423,7 +1423,7 @@ type OrgManagementOrg = {
 	displayName: string | null
 	avatarUrl: string | null
 	personal: boolean
-	role: 'owner' | 'admin' | 'member' | 'billing'
+	role: OrgRole
 }
 
 type OrgSettingsCustomHostnameDnsRecord = {
@@ -1479,14 +1479,14 @@ export type OrgMemberView = {
 	username: string | null
 	displayName: string | null
 	avatarUrl: string | null
-	role: 'owner' | 'admin' | 'member' | 'billing'
+	role: OrgRole
 	roleLabel: string
 }
 
 export type OrgInviteView = {
 	id: string
 	kind: string
-	role: 'owner' | 'admin' | 'member' | 'billing' | null
+	role: OrgRole | null
 	roleLabel: string | null
 	inviteeEmail: string | null
 	inviteeUsername: string | null
@@ -1722,7 +1722,7 @@ type OrgSubjectAccessSubject =
 			displayName: string | null
 			avatarUrl: string | null
 			/** Null for an outside collaborator. */
-			role: 'owner' | 'admin' | 'member' | 'billing' | null
+			role: OrgRole | null
 	  }
 	| {
 			kind: 'team'

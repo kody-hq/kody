@@ -22,6 +22,10 @@ import { resolveAdminPlanOverlay } from '#universal/referral-program.ts'
 import { resolveEffectivePlanWithSecondAgentGift } from '#universal/second-agent-standard-gift.ts'
 import { resolveUserPlanFromRow } from '#worker/entitlements/service.ts'
 import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 import type { AppEnv } from '#worker/env-schema.ts'
 
 type AdminOrgDb = AppEnv['APP_DB']
@@ -69,7 +73,11 @@ type AdminOrgMemberRow = {
 }
 
 export type AdminOrgKind = 'personal' | 'team'
-export type AdminOrgRole = 'owner' | 'admin' | 'member' | 'billing'
+export type AdminOrgRole = OrgRole
+
+function isAdminOrgRole(role: string): role is AdminOrgRole {
+	return (orgRoles as ReadonlyArray<string>).includes(role)
+}
 export type AdminOrgStatus = 'live' | 'deleted' | 'all'
 
 export type AdminOrgListItem = {
@@ -328,8 +336,7 @@ export async function listAdminUserOrgMemberships(
 		.bind(stableUserId)
 		.all<AdminOrgMembershipRow>()
 	return (rows.results ?? []).flatMap((row: AdminOrgMembershipRow) => {
-		if (row.role !== 'owner' && row.role !== 'member' && row.role !== 'billing')
-			return []
+		if (!isAdminOrgRole(row.role)) return []
 		return [
 			{
 				orgId: row.org_id,
@@ -471,12 +478,7 @@ export async function loadAdminOrgDetail(
 			comped: row.comped_seats,
 		},
 		members: (members.results ?? []).flatMap((member: AdminOrgMemberRow) => {
-			if (
-				member.role !== 'owner' &&
-				member.role !== 'member' &&
-				member.role !== 'billing'
-			)
-				return []
+			if (!isAdminOrgRole(member.role)) return []
 			const individualBudget = member.monthly_budget_micro_usd ?? null
 			return [
 				{

@@ -12,6 +12,7 @@ import {
 	type OrgResourceType,
 } from '@kody-internal/shared/org-permissions.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { orgRoles } from '@kody-internal/shared/request-context.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { z } from 'zod'
@@ -110,7 +111,7 @@ export async function resolveGrantTarget(
 }
 
 /** Org membership roles, including Admin (Owner authority without `org:delete`). */
-export const orgRoleSchema = z.enum(['owner', 'admin', 'member', 'billing'])
+export const orgRoleSchema = z.enum(orgRoles)
 
 /** Grant subjects `accessGrant`, `accessRevoke`, and `accessList` take. */
 export const accessSubjectTypes = [...grantSubjectTypes, 'profile'] as const
