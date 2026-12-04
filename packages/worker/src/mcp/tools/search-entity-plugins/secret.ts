@@ -63,9 +63,8 @@ export const secretSearchEntityPlugin = {
 			'',
 			'## Usage',
 			'',
-			`- Placeholder: \`${buildSecretUsage(detail.row.name)}\``,
-			'- Use placeholders only in execute-time fetch URL, header, or body fields.',
-			'- Do not place the literal placeholder token into visible content such as prompts, comments, issue bodies, logs, or returned strings.',
+			`- Ad hoc execute: \`const client = await credential.named(${JSON.stringify(detail.row.name)})\` (import \`credential\` from \`kody:runtime\`), then \`client.fetch(url, init)\`. The credential's approved hosts and placement decide where Kody sends the value; code never reads it.`,
+			`- Saved packages: declare a need in \`kody.credentials\`, map it to credential ID \`${detail.row.credentialId}\`, and call \`credential(key)\`. Callers pick it per run with \`--credential key=id:${detail.row.credentialId}\` (CLI) or \`credentials: { key: { id: ${JSON.stringify(detail.row.credentialId)} } }\` (execute).`,
 			'- List secret metadata with `kody.secretList(...)` inside `execute` when needed. Explicit listing includes caller-owned package-scoped metadata with `package_id`; search does not return or rank package-scoped secret references. Using a package secret still requires package context.',
 		]
 		return {
