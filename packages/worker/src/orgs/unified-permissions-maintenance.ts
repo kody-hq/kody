@@ -1,3 +1,5 @@
+import * as Sentry from '@sentry/cloudflare'
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { z } from 'zod'
 import {
 	handleSecretMaintenanceRequest,
@@ -48,6 +50,12 @@ export async function handleUnifiedPermissionsMaintenance(
 			? await maintenanceBearer(env.COOKIE_SECRET)
 			: undefined,
 		notConfiguredMessage: 'Unified permissions maintenance is not configured.',
+		captureUnexpectedError(error) {
+			Sentry.captureMessage('Unified permissions maintenance failed', {
+				level: 'error',
+				extra: { cause: getErrorMessage(error) },
+			})
+		},
 		async run() {
 			const input = inputSchema.safeParse(
 				await request.json().catch(() => {

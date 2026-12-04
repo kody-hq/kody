@@ -40,8 +40,19 @@ export async function runUnifiedPermissions(input: {
 				await new Promise((resolve) => setTimeout(resolve, 2000))
 				continue
 			}
+			const errorBody: unknown = await response.json().catch(() => null)
+			const detail =
+				errorBody &&
+				typeof errorBody === 'object' &&
+				'error' in errorBody &&
+				typeof errorBody.error === 'string'
+					? errorBody.error
+							.replace(/[\r\n]+/g, ' ')
+							.trim()
+							.slice(0, 1000)
+					: ''
 			throw new Error(
-				`Unified permissions maintenance returned HTTP ${response.status}.`,
+				`Unified permissions maintenance returned HTTP ${response.status}${detail ? `: ${detail}` : '.'}`,
 			)
 		}
 	}

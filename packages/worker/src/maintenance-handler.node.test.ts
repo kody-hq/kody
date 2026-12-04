@@ -18,6 +18,7 @@ function createRequest(
 
 test('handleSecretMaintenanceRequest enforces auth and reports maintenance results', async () => {
 	let runCount = 0
+	const captured: Array<unknown> = []
 	const run = async () => {
 		runCount += 1
 		return { upserted: runCount }
@@ -32,6 +33,7 @@ test('handleSecretMaintenanceRequest enforces auth and reports maintenance resul
 			secret,
 			notConfiguredMessage: 'Not configured',
 			run: runner,
+			captureUnexpectedError: (error) => captured.push(error),
 		})
 	const authorized = () => createRequest({ authorization: 'Bearer secret' })
 
@@ -83,4 +85,5 @@ test('handleSecretMaintenanceRequest enforces auth and reports maintenance resul
 			error: message,
 		})
 	}
+	expect(captured).toEqual([failures[0]![0]])
 })

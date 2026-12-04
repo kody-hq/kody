@@ -1593,6 +1593,20 @@ jobs:
           # ship gate.
           node tools/ci/reindex-capabilities.ts --url "$DEPLOY_URL" --phases capabilities
 
+      - name: 🚨 Production cutover rollback instructions
+        if: ${{ always() && (failure() || cancelled()) }}
+        shell: bash
+        run: |
+          echo '::error title=Production deploy incomplete::If any callee was promoted and rollback is safe, roll back first. Run npm run rollback:workers from a Wrangler-authenticated checkout with KODY_ROLLBACK_CANARY_PACKAGE configured; review the plan and type ROLL BACK in the terminal.'
+          {
+            echo '### Production cutover incomplete'
+            echo 'If callees moved, check automatic rollback. If the live tuple is wrong and rollback is safe, freeze the deploy queue and run:'
+            echo '```sh'
+            echo 'npm run rollback:workers'
+            echo '```'
+            echo 'Use a Wrangler-authenticated checkout with KODY_ROLLBACK_CANARY_PACKAGE configured. Verify the plan and type ROLL BACK. Start within 10 minutes; complete within 20.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: 🔎 Check for undeployed Worker versions (on failure)
         if: failure()
         continue-on-error: true
