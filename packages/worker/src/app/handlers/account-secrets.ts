@@ -1911,20 +1911,26 @@ export async function saveAccountSecret(input: {
 	}
 	// A same-placement rename keeps the credential id, so Write is enough.
 	// A new credential or a move lands at a free name, which needs Create.
+	let creating = false
 	if (!currentSecret || !samePlacement) {
 		await requireWebsitePermission({
 			user: input.user,
 			permission: 'secret:create',
 			action: 'add credentials',
-			check: () =>
-				authorizeSecretSet(websiteSecretAuthorization(input), {
-					name,
-					scope,
-					storageContext: getSecretContextForAccountSecret({
+			check: async () => {
+				const decision = await authorizeSecretSet(
+					websiteSecretAuthorization(input),
+					{
+						name,
 						scope,
-						packageId,
-					}),
-				}),
+						storageContext: getSecretContextForAccountSecret({
+							scope,
+							packageId,
+						}),
+					},
+				)
+				creating = decision.creating
+			},
 		})
 	}
 
@@ -2112,9 +2118,13 @@ export async function saveAccountSecret(input: {
 	}
 	let saved: Awaited<ReturnType<typeof saveSecret>>
 	try {
+		const audit = orgAuditWriterFromRequest(input.env, input.user.request)
 		saved = await saveSecret({
 			env: input.env,
-			audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			audit,
+			...(scope === 'package' && creating
+				? { packageCreator: audit, createOnly: true }
+				: {}),
 			userId: ownerIdFromCaller(secretCaller),
 			userEmail: entitlementEmailForOwner(
 				secretCaller,
