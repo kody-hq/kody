@@ -2,6 +2,7 @@ import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { authorizeRepoSessionPackageWrite } from './authorize-repo-session-package.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import {
@@ -18,7 +19,7 @@ export const repoDiscardSessionCapability = defineDomainCapability(
 	{
 		name: 'repoDiscardSession',
 		contextRuns: 'allow',
-		orgPermission: { targetlessOwner: 'package:write' },
+		orgPermission: 'none',
 		description:
 			'Discard a repo editing session and delete its tracked workspace state.',
 		keywords: ['repo', 'session', 'discard', 'delete', 'close'],
@@ -30,13 +31,23 @@ export const repoDiscardSessionCapability = defineDomainCapability(
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
 			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			await authorizeRepoSessionPackageWrite({
+			const canDiscard = await authorizeRepoSessionPackageWrite({
 				env: ctx.env,
 				request: ctx.callerContext.request,
 				userId: ownerId,
 				sessionId: args.session_id,
 				allowMissingSession: true,
+			}).catch((error: unknown) => {
+				if (error instanceof AuthorizationError) return false
+				throw error
 			})
+			if (!canDiscard) {
+				return {
+					ok: true as const,
+					session_id: args.session_id,
+					deleted: false,
+				}
+			}
 			const result = await withDeadline(
 				{
 					label: 'repo_session.discard_session',

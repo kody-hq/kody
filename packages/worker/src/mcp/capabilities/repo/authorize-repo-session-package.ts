@@ -25,7 +25,12 @@ async function loadRepoSessionSource(
 		userId: input.userId,
 		sessionId: input.sessionId,
 	})
-	if (!session) {
+	if (
+		!session ||
+		(input.allowMissingSession &&
+			session.expires_at !== null &&
+			Date.parse(session.expires_at) <= Date.now())
+	) {
 		if (input.allowMissingSession) return null
 		throw new McpCallerError('Repo session was not found.')
 	}
@@ -34,6 +39,7 @@ async function loadRepoSessionSource(
 		userId: input.userId,
 	})
 	if (!source) {
+		if (input.allowMissingSession) return null
 		throw new McpCallerError('Repo source was not found for this user.')
 	}
 	return source
@@ -51,16 +57,18 @@ export async function authorizeRepoSessionPackageWrite(
 		 */
 		allowMissingSession?: boolean
 	},
-): Promise<void> {
+): Promise<boolean> {
 	const source = await loadRepoSessionSource(input)
-	if (source?.entity_kind !== 'package') {
+	if (!source) return false
+	if (source.entity_kind !== 'package') {
 		await authorizeTargetlessPermission(input, 'package:write')
-		return
+		return true
 	}
 	await authorizePackageWrite(
 		{ env: input.env, request: input.request },
 		{ id: source.entity_id, userId: source.user_id },
 	)
+	return true
 }
 
 /**

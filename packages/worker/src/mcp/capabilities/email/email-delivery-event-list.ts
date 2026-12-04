@@ -100,17 +100,17 @@ export const emailDeliveryEventListCapability = defineDomainCapability(
 				messageId: args.message_id ?? null,
 				eventType: args.event_type ?? null,
 				limit: args.limit,
+				...(readableInboxIds === null
+					? {}
+					: {
+							inboxScope: {
+								ids: readableInboxIds,
+								includeInboxless: ownerInlineAllowed,
+							},
+						}),
 			})
-			const visibleEvents =
-				readableInboxIds === null
-					? events
-					: events.filter((event) =>
-							event.inboxId
-								? readableInboxIds.includes(event.inboxId)
-								: ownerInlineAllowed,
-						)
 			return {
-				events: visibleEvents.map((event) => ({
+				events: events.map((event) => ({
 					id: event.id,
 					message_id: event.messageId,
 					inbox_id: event.inboxId,

@@ -70296,9 +70296,7 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": true,
 					"destructive": true,
-					"orgPermission": {
-						"targetlessOwner": "package:write"
-					},
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
