@@ -252,19 +252,15 @@ async function main() {
 				verified_by_agent: true,
 			}),
 		)
-		for (const items of chunkArray(
-			Array.from({ length: size(2000) }, (_, i) => ({
+		await seedBatches('files', size(2000), 4, (i) =>
+			callCapability(session, 'fileCreate', {
 				file_id: randomUUID(),
 				write_id: randomUUID(),
 				name: `fixture-${i}.txt`,
 				media_type: 'text/plain',
 				content: 'fixture',
-			})),
-			16,
-		)) {
-			await callCapability(session, 'fileBatchWrite', { items })
-		}
-		console.log('files', size(2000))
+			}),
+		)
 	} finally {
 		await session.close()
 	}
