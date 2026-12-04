@@ -192,8 +192,18 @@ test('an Admin without a grant on the package cannot share it', async () => {
 	).toEqual([])
 })
 
-test('an Owner can share a package before the backfill creates a direct grant', async () => {
+test('an Owner needs an explicit package grant to share it', async () => {
 	const seed = await createSeed()
+	await expect(
+		packageCollaboratorSetCapability.handler(
+			giveDanUse,
+			context(seed, 'ada', 'owner'),
+		),
+	).rejects.toThrow(/Missing package:manage_access/)
+	expect(
+		await liveGrantPermissions(seed, collaboratorPeople.dan.personId),
+	).toEqual([])
+	grantPreset(seed, 'ada', 'manage')
 	await packageCollaboratorSetCapability.handler(
 		giveDanUse,
 		context(seed, 'ada', 'owner'),
