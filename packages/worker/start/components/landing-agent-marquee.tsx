@@ -313,11 +313,14 @@ function attachAgentMarqueeMotion(node: HTMLElement, signal: AbortSignal) {
 		(event) => {
 			if (!(event instanceof PointerEvent)) return
 			if (event.pointerType !== 'mouse' || event.button !== 0) return
-			takeOver()
+			// Take over only once the press becomes a drag (`pointermove`).
+			// Taking over here moves the view into the middle copy, so the
+			// pointerup would land on a different link and the browser would
+			// send the click to the track instead.
 			drag = {
 				id: event.pointerId,
 				startX: event.clientX,
-				startPos: pos,
+				startPos: 0,
 				moved: false,
 			}
 			pressed = true
@@ -355,6 +358,8 @@ function attachAgentMarqueeMotion(node: HTMLElement, signal: AbortSignal) {
 			if (!drag.moved) {
 				if (Math.abs(dx) < dragThreshold) return
 				drag.moved = true
+				takeOver()
+				drag.startPos = pos
 				try {
 					node.setPointerCapture(drag.id)
 				} catch {
