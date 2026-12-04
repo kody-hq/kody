@@ -644,6 +644,11 @@ test('the OAuth callback finishes in the org that owns the server when the perso
 			}),
 		}),
 		'integration:write',
+		expect.objectContaining({
+			type: 'credential',
+			id: 'server-1',
+			orgId: acmeId,
+		}),
 	)
 	expect(mockModule.hubOwners).toEqual([acmeId])
 	expect(mockModule.setMcpServerLastError).toHaveBeenCalledWith(
