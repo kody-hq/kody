@@ -415,7 +415,6 @@ export function AccountUsageCreditsSection(
 				title="Credits"
 				description="Credits are available on Pro. Pro usage past its monthly include runs on prepaid credits and stops when they run out."
 			>
-				{renderMessage()}
 				{credits.canSwitchToPro ? renderSwitchToProChoices() : null}
 				<div css={accountActionsCss}>
 					{credits.canSwitchToPro ? (
@@ -424,6 +423,7 @@ export function AccountUsageCreditsSection(
 						<TextLink href={credits.billingHref}>Go to billing</TextLink>
 					)}
 				</div>
+				{renderMessage()}
 				{renderLedgerLink('See your balance and credit history')}
 			</AccountManagementPanel>
 		)
