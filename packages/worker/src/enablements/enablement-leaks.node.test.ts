@@ -1563,18 +1563,16 @@ test('enablementEnable on inbound email the caller already approved returns that
 	expect(again.id).toBe(approved.id)
 	expect(await rows()).toEqual(before)
 
-	const cys = await enableTriggerForCaller({
-		env: t.env,
-		baseUrl: 'https://kody.example',
-		request: await t.sessionFor('cy'),
-		packageIdOrKodyId: 'pkg-shared',
-		kind: 'subscription',
-		name: emailTopic,
-	}).then(
-		() => null,
-		(error: unknown) => error,
-	)
-	expect(cys).toMatchObject({ code: 'email_approval_required' })
+	await expect(
+		enableTriggerForCaller({
+			env: t.env,
+			baseUrl: 'https://kody.example',
+			request: await t.sessionFor('cy'),
+			packageIdOrKodyId: 'pkg-shared',
+			kind: 'subscription',
+			name: emailTopic,
+		}),
+	).rejects.toMatchObject({ code: 'email_approval_required' })
 })
 
 test('enablementEnable still turns a cron job and a subscription on', async () => {
