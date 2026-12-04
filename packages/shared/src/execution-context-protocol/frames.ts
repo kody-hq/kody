@@ -352,11 +352,16 @@ export const ecpHopSampleTimingFields = [
 	'serverMs',
 	'leaseMs',
 	'leaseSessionMs',
+	'leaseOutsideSessionMs',
 	'accessMs',
 	'accountStateMs',
 	'writeLeaseMs',
 	'operationMs',
 	'dispatchMs',
+	'storageAuthorityMs',
+	'storageLimitMs',
+	'storageUsageMs',
+	'storageSetRpcMs',
 ] as const
 
 export type EcpHopSample = {

@@ -96,6 +96,13 @@ Use `runList` and read `metadata.executionContext.timing`:
   check and execution of the operation. `hopDispatchMs` nests in
   `hopOperationMs`, and `hopLeaseMs` is part of authentication. Do not add
   nested phase totals. `hopAccountP50Ms` is legacy; use the split fields.
+- Full recordings include `leaseSessionMs` for work inside run authorization and
+  `leaseOutsideSessionMs` for the rest of the lease RPC, including any routing,
+  queueing, or transport overhead. Storage set dispatch includes
+  `storageAuthorityMs` for package binding and tool setup, `storageLimitMs` for
+  the live entitlement read, `storageUsageMs` for outside-bucket usage, and
+  `storageSetRpcMs` for the limited write RPC. These optional slices are nested
+  and do not add to server totals.
 - `hopOps` ranks up to 20 operation keys by total sampled time, plus `other`.
   `hopSlowest` keeps up to ten slow hops with run-relative start offsets.
   Together these lists occupy at most 8 KiB. Operation keys contain no arguments
