@@ -302,6 +302,27 @@ test('a client holding the current revision gets only the freshly signed runtime
 	)
 })
 
+test('graph revalidation starts the artifact read before the source read finishes', async () => {
+	const hub = addPackage('@acme/hub')
+	const { env } = createEnv()
+	const first = await serve(env, hubCode)
+	mocks.listArtifacts.mockClear()
+	mocks.loadPackageSourceRowForUser.mockImplementationOnce(async () => {
+		await Promise.resolve()
+		expect(mocks.listArtifacts).toHaveBeenCalledWith(
+			env.APP_DB,
+			userId,
+			hub.sourceId,
+		)
+		return { published_commit: hub.commit, serving_commit: hub.commit }
+	})
+
+	const again = await serve(env, hubCode, 'actor-1', first.revision)
+
+	expect(again.unchanged).toBe(true)
+	expect(again.revision).toBe(first.revision)
+})
+
 test('a client holding an old revision gets the full graph after a new commit', async () => {
 	const hub = addPackage('@acme/hub', 'commit-1')
 	const { env } = createEnv()
