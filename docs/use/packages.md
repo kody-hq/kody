@@ -708,6 +708,40 @@ multi-key transaction or compare-and-swap. For indexes that concurrent writers
 share, see
 [Concurrency and multi-key updates](../guides/kody-factory.md#concurrency-and-multi-key-updates).
 
+### Storage size limits
+
+A package bucket is one SQLite-backed Durable Object, so it inherits the
+[Durable Object SQL limits](https://developers.cloudflare.com/durable-objects/platform/limits/)
+on top of Kody's own limits. A write past a limit fails as a whole and stores
+nothing.
+
+| Limit                                        | Value                     | Error the caller sees                                                                                                                                                                                                                                                              |
+| -------------------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One string, BLOB, or row (`sql`, `sqlBatch`) | 8 MiB                     | `Storage limit exceeded: one string, BLOB, or row (or one key and value together) can be at most 8 MiB. … string or blob too big: SQLITE_TOOBIG`                                                                                                                                   |
+| One key and value together (`set`)           | 8 MiB                     | Same as the row limit                                                                                                                                                                                                                                                              |
+| One SQL statement's text                     | 100,000 bytes             | `Storage limit exceeded: one SQL statement can be at most 100,000 bytes. … statement too long: SQLITE_TOOBIG`                                                                                                                                                                      |
+| Bound parameters per statement               | 100                       | `sql`: `Storage limit exceeded: one SQL statement can bind at most 100 parameters. … too many SQL variables at offset <n>: SQLITE_ERROR`. `sqlBatch` rejects the entry before it runs with `packageStorage().sqlBatch statement index <n>: Expected at most 100 bound parameters.` |
+| `sqlBatch` entries                           | 1–50                      | `packageStorage().sqlBatch allows at most 50 statements.`                                                                                                                                                                                                                          |
+| `sqlBatch` combined results                  | 1 MiB                     | `Batch results exceed 1048576 bytes.`                                                                                                                                                                                                                                              |
+| Rows returned by one `sql` call              | 1,000                     | No error: `truncated: true`                                                                                                                                                                                                                                                        |
+| Rows examined by one read                    | 1,000,000,000             | `storage.sql read stopped…`                                                                                                                                                                                                                                                        |
+| All storage in the account (`storage_bytes`) | Your plan's storage limit | `Kody plan limit reached for @<org>: your "<plan>" plan allows at most <limit> storage bytes and you currently have <current>. …`                                                                                                                                                  |
+| One bucket                                   | 10 GB                     | SQLite reports the bucket as full (`SQLITE_FULL`)                                                                                                                                                                                                                                  |
+
+In `sqlBatch`, a statement-level error starts with
+`packageStorage().sqlBatch statement index <n>: ` and the whole batch rolls
+back. Keep each value well under 8 MiB: split large JSON across rows or keys and
+page through it, and pass values as bound parameters instead of inlining them in
+the SQL text. A plan-limit error counts every bucket, job, and open repo session
+in the account; deleting data you no longer need frees room.
+
+Calls that go through the HTTP API (`storageQuery` over `/v1`, or
+`kody execute --local`) also cap one request body at 5 MiB with
+`Request body exceeds 5242880 bytes.` The local mock under
+`kody execute --target mock` and `kody dev` uses Node's SQLite, which does not
+enforce the Durable Object value, statement, or parameter limits; check large
+writes against hosted storage.
+
 `packageStorage()` identity comes from the bundler, not from source code: the
 publish pipeline stamps each module with the saved package it originated from,
 and execution grants bucket access only from that recorded provenance — the
