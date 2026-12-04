@@ -1,4 +1,7 @@
-import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import { deferWork } from '#worker/deferred-work.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -29,14 +32,13 @@ export type PackageAppAccessDecision = {
 	role: OrgRole | null
 }
 
-const orgRoles: ReadonlyArray<OrgRole> = ['owner', 'admin', 'member', 'billing']
-
 function isDecision(value: unknown): value is PackageAppAccessDecision {
 	if (!value || typeof value !== 'object') return false
 	const record = value as Record<string, unknown>
 	return (
 		typeof record.allowed === 'boolean' &&
-		(record.role === null || orgRoles.includes(record.role as OrgRole))
+		(record.role === null ||
+			(orgRoles as ReadonlyArray<string>).includes(record.role as OrgRole))
 	)
 }
 

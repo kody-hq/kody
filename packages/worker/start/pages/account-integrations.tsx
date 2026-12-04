@@ -1,5 +1,4 @@
 /** @jsxImportSource @emotion/react */
-import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { PageSection } from '../components/page-section.tsx'
 import { createPageQuery } from '../page-query.ts'
@@ -593,9 +592,6 @@ export function AccountIntegrationsPage({
 				),
 			)}
 
-			<p css={{ margin: 0 }}>
-				<TextLink href="/account">Back to account</TextLink>
-			</p>
 			{undoable.pending ? (
 				<UndoToast
 					message={undoable.pending.message}

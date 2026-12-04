@@ -51,6 +51,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 	onOpen,
 	renderIcon,
 	renderPreview,
+	emptyPreview,
 	onDestinationChange,
 	filter = 'all',
 	fullPreview = false,
@@ -79,6 +80,8 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 	itemHref?: (id: string) => string
 	renderIcon: (file: T) => ReactNode
 	renderPreview?: (file: T) => ReactNode
+	/** Shown in the preview pane while no file is selected. */
+	emptyPreview?: ReactNode
 	onDestinationChange?: (id: string | undefined) => void
 }) {
 	const files =
@@ -207,6 +210,11 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 		!files.some((file) => file.parentId === selected.id)
 			? selected.id
 			: loadingFolderId
+	const previewsSelected =
+		!!selected &&
+		selected.id !== pendingFolderId &&
+		(selected.mediaType !== workspaceDirectoryMediaType ||
+			!files.some((file) => file.parentId === selected.id))
 	const columns: Array<T | undefined> = [
 		undefined,
 		...path.filter(
@@ -582,68 +590,79 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 					</Fragment>
 				)
 			})}
-			{renderPreview &&
-				selected &&
-				selected.id !== pendingFolderId &&
-				(selected.mediaType !== workspaceDirectoryMediaType ||
-					!files.some((file) => file.parentId === selected.id)) && (
-					<section
-						aria-label={`Preview ${selected.name}`}
-						data-workspace-item={selected.id}
-						css={{
-							flex: '1 1 440px',
-							display: 'flex',
-							flexDirection: 'column',
-							gap: spacing.md,
-							minHeight: 0,
-							minWidth: 320,
-							padding: fullPreview ? 0 : 16,
-							overflow: 'auto',
-							scrollSnapAlign: 'start',
-						}}
-					>
-						{!fullPreview && (
-							<div
+			{emptyPreview && !previewsSelected && !pendingFolderId ? (
+				<section
+					aria-label="No file selected"
+					css={{
+						flex: '1 1 0',
+						display: 'flex',
+						flexDirection: 'column',
+						minHeight: 0,
+						minWidth: 0,
+						scrollSnapAlign: 'start',
+					}}
+				>
+					{emptyPreview}
+				</section>
+			) : null}
+			{renderPreview && selected && previewsSelected && (
+				<section
+					aria-label={`Preview ${selected.name}`}
+					data-workspace-item={selected.id}
+					css={{
+						flex: '1 1 440px',
+						display: 'flex',
+						flexDirection: 'column',
+						gap: spacing.md,
+						minHeight: 0,
+						minWidth: 320,
+						padding: fullPreview ? 0 : 16,
+						overflow: 'auto',
+						scrollSnapAlign: 'start',
+					}}
+				>
+					{!fullPreview && (
+						<div
+							css={{
+								display: 'flex',
+								alignItems: 'center',
+								gap: spacing.sm,
+								flexShrink: 0,
+							}}
+						>
+							{!fullPreview && (
+								<>
+									{renderIcon(selected)}
+									<strong
+										css={{
+											flex: 1,
+											overflow: 'hidden',
+											textOverflow: 'ellipsis',
+										}}
+									>
+										{selected.name}
+									</strong>
+								</>
+							)}
+							<SiteLink
+								href={href(selected.id)}
 								css={{
-									display: 'flex',
-									alignItems: 'center',
-									gap: spacing.sm,
-									flexShrink: 0,
+									color: colors.textMuted,
+									textDecoration: 'none',
+									fontSize: 12,
 								}}
 							>
-								{!fullPreview && (
-									<>
-										{renderIcon(selected)}
-										<strong
-											css={{
-												flex: 1,
-												overflow: 'hidden',
-												textOverflow: 'ellipsis',
-											}}
-										>
-											{selected.name}
-										</strong>
-									</>
-								)}
-								<SiteLink
-									href={href(selected.id)}
-									css={{
-										color: colors.textMuted,
-										textDecoration: 'none',
-										fontSize: 12,
-									}}
-								>
-									Open ↗
-								</SiteLink>
-							</div>
-						)}
-						{selected.mediaType === workspaceDirectoryMediaType ? (
-							<WorkspaceEmptyFolder />
-						) : (
-							renderPreview(selected)
-						)}
-					</section>
-				)}
+								Open ↗
+							</SiteLink>
+						</div>
+					)}
+					{selected.mediaType === workspaceDirectoryMediaType ? (
+						<WorkspaceEmptyFolder />
+					) : (
+						renderPreview(selected)
+					)}
+				</section>
+			)}
 		</div>
 	)
 }

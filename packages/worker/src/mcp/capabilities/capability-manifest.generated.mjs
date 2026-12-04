@@ -3730,7 +3730,7 @@ export const capabilityManifest = {
 				{
 					"name": "billingCheckoutLink",
 					"domain": "account",
-					"description": "Get a checkout link a person opens to upgrade an organization to Pro (start checkout, subscribe, apply a coupon or sale discount). Returns a kody.codes URL, never a payment page: hand it to the person. When they open it, Kody checks they are signed in and can manage billing for the organization, applies any running sale price they qualify for, and sends them to Stripe to pay. You cannot pay for them, and nothing is charged until they finish. Returns ok: false with a plain reason when checkout does not apply (already on a paid plan, no billing access, unknown organization, invalid plan or interval). An organization that already has a paid plan cannot use a promo: give the person `billingManageLink` instead. A new organization from `orgCreate` needs a connection to that organization first. `offer` says whether a running sale price will apply; when it will not, the link still works at the regular price.",
+					"description": "Get a checkout link a person opens to upgrade an organization to Pro (start checkout, subscribe, apply a coupon or sale discount). Returns a kody.codes URL, never a payment page: hand it to the person. When they open it, Kody checks they are signed in and can manage billing for the organization, applies any running sale price they qualify for, and sends them to Stripe to pay. You cannot pay for them, and nothing is charged until they finish. Returns ok: false with a plain reason when checkout does not apply (already on a paid plan, no billing access, unknown organization, invalid plan or interval). An organization on a Pro trial with no subscription has not paid, so it can check out. An organization that already has a paid plan cannot use a promo: give the person `billingManageLink` instead. A new organization from `orgCreate` needs a connection to that organization first. `offer` says whether a running sale price will apply; when it will not, the link still works at the regular price.",
 					"keywords": [
 						"billing",
 						"checkout",
@@ -3875,7 +3875,7 @@ export const capabilityManifest = {
 				{
 					"name": "billingManageLink",
 					"domain": "account",
-					"description": "Get the link to an organization's billing page, where a person changes or cancels a paid plan (manage a subscription, switch from a retired plan to current Pro, update billing). Returns a kody.codes URL to hand to the person. It starts no checkout and applies no promo: promos are for new subscriptions only, so use `billingCheckoutLink` for an organization on the Free plan. Returns ok: false with a plain reason when the caller cannot manage billing for the organization.",
+					"description": "Get the link to an organization's billing page, where a person changes or cancels a paid plan (manage a subscription, switch from a retired plan to current Pro, update billing). Returns a kody.codes URL to hand to the person. It starts no checkout and applies no promo: promos are for new subscriptions only, so use `billingCheckoutLink` for an organization on the Free plan or a Pro trial with no subscription. Returns ok: false with a plain reason when the caller cannot manage billing for the organization.",
 					"keywords": [
 						"billing",
 						"billing page",
@@ -39986,9 +39986,17 @@ export const capabilityManifest = {
 										"type": "object",
 										"properties": {
 											"timeoutMs": {
-												"type": "integer",
-												"minimum": 1000,
-												"maximum": 900000
+												"description": "Explicit per-run time limit in ms (1000 to 900000), overriding every surface budget including 5-minute workflows and jobs. Pass null to clear the override and follow each surface budget on Kody cloud (90s interactive, 5 min background).",
+												"anyOf": [
+													{
+														"type": "integer",
+														"minimum": 1000,
+														"maximum": 900000
+													},
+													{
+														"type": "null"
+													}
+												]
 											},
 											"memoryMb": {
 												"type": "integer",
@@ -40038,7 +40046,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type ExecutionContextUpdateInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tname?: string\n\t/** Server-side grant. The daemon intersects it with the machine local policy (`kody context policy` on that machine), so it can only narrow what the machine allows. fs entries are absolute host folders with mode ro or rw; a folder is mounted at its real path only where both layers allow it, with the narrower mode, and the context offers `requires: [\"fs\"]` only while at least one folder is mounted. */\n\tgrant?: {\n\tfs?: Array<{\n\tpath: string\n\tmode: \"ro\" | \"rw\"\n}>\n\tegress?: {\n\tmode: \"public\" | \"public-and-lan\" | \"allowlist\" | \"none\"\n\thosts?: Array<string>\n\tports?: Array<number>\n}\n\truntime?: {\n\tmode: \"all\"\n} | {\n\tmode: \"allowlist\"\n\tpaths: Array<string>\n}\n\tlimits?: {\n\ttimeoutMs?: number\n\tmemoryMb?: number\n\tmaxConcurrent?: number\n}\n\t/** Host commands (kody.command.*). Only `{ \"enabled\": false }` is accepted here: it turns commands off at once. Turning them on is a local action on the machine (`kody context commands on` or the desktop app), never an API call. */\n\tcommands?: {\n\tenabled: boolean\n}\n\t[key: string]: unknown\n}\n\t/** The team this machine is for (null clears). Grants nothing: Kody flags the machine when its login is not an agent profile assigned to that team. Needs Manage. */\n\tteam_slug?: string | null\n}"
+					"inputTypeDefinition": "type ExecutionContextUpdateInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tname?: string\n\t/** Server-side grant. The daemon intersects it with the machine local policy (`kody context policy` on that machine), so it can only narrow what the machine allows. fs entries are absolute host folders with mode ro or rw; a folder is mounted at its real path only where both layers allow it, with the narrower mode, and the context offers `requires: [\"fs\"]` only while at least one folder is mounted. */\n\tgrant?: {\n\tfs?: Array<{\n\tpath: string\n\tmode: \"ro\" | \"rw\"\n}>\n\tegress?: {\n\tmode: \"public\" | \"public-and-lan\" | \"allowlist\" | \"none\"\n\thosts?: Array<string>\n\tports?: Array<number>\n}\n\truntime?: {\n\tmode: \"all\"\n} | {\n\tmode: \"allowlist\"\n\tpaths: Array<string>\n}\n\tlimits?: {\n\t/** Explicit per-run time limit in ms (1000 to 900000), overriding every surface budget including 5-minute workflows and jobs. Pass null to clear the override and follow each surface budget on Kody cloud (90s interactive, 5 min background). */\n\ttimeoutMs?: number | null\n\tmemoryMb?: number\n\tmaxConcurrent?: number\n}\n\t/** Host commands (kody.command.*). Only `{ \"enabled\": false }` is accepted here: it turns commands off at once. Turning them on is a local action on the machine (`kody context commands on` or the desktop app), never an API call. */\n\tcommands?: {\n\tenabled: boolean\n}\n\t[key: string]: unknown\n}\n\t/** The team this machine is for (null clears). Grants nothing: Kody flags the machine when its login is not an agent profile assigned to that team. Needs Manage. */\n\tteam_slug?: string | null\n}"
 				},
 				{
 					"name": "executionContextNoticeDismiss",
@@ -41052,13 +41060,14 @@ export const capabilityManifest = {
 				{
 					"name": "executionContextDaemonConfig",
 					"domain": "executionContexts",
-					"description": "Change daemon config remotely: max_concurrent sets how many runs the daemon takes at once (stored by Kody, works while offline; a running daemon applies it live with no restart and runs in flight keep running) and auto_update turns automatic CLI updates on or off (needs the daemon online). Host folders and turning host commands on stay machine-side. Omit both to read the current values. Needs the operator or Manage on it.",
+					"description": "Change daemon config remotely. max_concurrent sets concurrency, and auto_update controls automatic CLI updates (needs the daemon online). hop_recording turns full hop recording on or off for up to 24 hours. Only the context operator can change hop recording. Other settings need the operator or Manage. Omit all settings to read the current values.",
 					"keywords": [
 						"execution context",
 						"daemon",
 						"config",
 						"concurrency",
-						"auto-update"
+						"auto-update",
+						"hop-recording"
 					],
 					"readOnly": false,
 					"idempotent": true,
@@ -41087,6 +41096,13 @@ export const capabilityManifest = {
 									"on",
 									"off"
 								]
+							},
+							"hop_recording": {
+								"type": "string",
+								"enum": [
+									"on",
+									"off"
+								]
 							}
 						},
 						"required": [
@@ -41094,7 +41110,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type ExecutionContextDaemonConfigInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tmax_concurrent?: number\n\tauto_update?: \"on\" | \"off\"\n}"
+					"inputTypeDefinition": "type ExecutionContextDaemonConfigInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tmax_concurrent?: number\n\tauto_update?: \"on\" | \"off\"\n\thop_recording?: \"on\" | \"off\"\n}"
 				},
 				{
 					"name": "executionContextDaemonLogs",
@@ -70015,6 +70031,10 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"description": "Run id from runList, jobGet recent_runs, or another run reference."
+							},
+							"include_hop_samples": {
+								"description": "Load the full hop recording if this run has a retained artifact.",
+								"type": "boolean"
 							}
 						},
 						"required": [
@@ -70343,6 +70363,63 @@ export const capabilityManifest = {
 									],
 									"additionalProperties": false
 								}
+							},
+							"hop_samples": {
+								"anyOf": [
+									{
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"atMs": {
+													"type": "number"
+												},
+												"ms": {
+													"type": "number"
+												},
+												"connectMs": {
+													"type": "number"
+												},
+												"serverMs": {
+													"type": "number"
+												},
+												"leaseMs": {
+													"type": "number"
+												},
+												"leaseSessionMs": {
+													"type": "number"
+												},
+												"accessMs": {
+													"type": "number"
+												},
+												"accountStateMs": {
+													"type": "number"
+												},
+												"writeLeaseMs": {
+													"type": "number"
+												},
+												"operationMs": {
+													"type": "number"
+												},
+												"dispatchMs": {
+													"type": "number"
+												},
+												"op": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"atMs",
+												"ms",
+												"op"
+											],
+											"additionalProperties": false
+										}
+									},
+									{
+										"type": "null"
+									}
+								]
 							}
 						},
 						"required": [
@@ -70351,8 +70428,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type RunGetInput = {\n\t/** Run id from runList, jobGet recent_runs, or another run reference. */\n\trun_id: string\n}",
-					"outputTypeDefinition": "type RunGetOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n\t/** Return value of a finished run (same bounded snapshot as run.metadata.result, capped at 4 KiB). Omitted while running or when the run kept none. */\n\tresult?: unknown\n\tlogs: Array<{\n\trun_id: string\n\tsequence: number\n\tlevel: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n\tmessage: string\n\tfields: Record<string, unknown> | null\n}>\n}"
+					"inputTypeDefinition": "type RunGetInput = {\n\t/** Run id from runList, jobGet recent_runs, or another run reference. */\n\trun_id: string\n\t/** Load the full hop recording if this run has a retained artifact. */\n\tinclude_hop_samples?: boolean\n}",
+					"outputTypeDefinition": "type RunGetOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n\t/** Return value of a finished run (same bounded snapshot as run.metadata.result, capped at 4 KiB). Omitted while running or when the run kept none. */\n\tresult?: unknown\n\tlogs: Array<{\n\trun_id: string\n\tsequence: number\n\tlevel: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n\tmessage: string\n\tfields: Record<string, unknown> | null\n}>\n\thop_samples?: Array<{\n\tatMs: number\n\tms: number\n\tconnectMs?: number\n\tserverMs?: number\n\tleaseMs?: number\n\tleaseSessionMs?: number\n\taccessMs?: number\n\taccountStateMs?: number\n\twriteLeaseMs?: number\n\toperationMs?: number\n\tdispatchMs?: number\n\top: string\n}> | null\n}"
 				},
 				{
 					"name": "runSummary",

@@ -1,3 +1,4 @@
+import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { endMemberExecutionContextLeases } from '#worker/execution-contexts/service.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -57,7 +58,7 @@ function toOrgMemberView(member: {
 	username: string | null
 	displayName: string | null
 	avatarKey: string | null
-	role: 'owner' | 'admin' | 'member' | 'billing'
+	role: OrgRole
 }): OrgMemberView {
 	return {
 		userId: member.userId,

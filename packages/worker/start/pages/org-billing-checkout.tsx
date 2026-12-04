@@ -69,7 +69,7 @@ function ConfirmPanel({
 	payload: Extract<OrgBillingCheckoutLoaderData, { ok: true }>
 }) {
 	const [error, setError] = useState<string | null>(null)
-	const { org, interval, offer } = payload
+	const { org, interval, offer, codeNote } = payload
 	const orgName = org.displayName
 		? `${org.displayName} (@${org.slug})`
 		: `@${org.slug}`
@@ -99,6 +99,11 @@ function ConfirmPanel({
 			title={`Pro for ${orgName}`}
 			description={`Billed ${interval === 'year' ? 'annually' : 'monthly'}, for every owner and member of the organization.`}
 		>
+			{codeNote ? (
+				<AccountManagementMessage tone="info">
+					{codeNote}
+				</AccountManagementMessage>
+			) : null}
 			{offer ? (
 				<p css={{ margin: 0, color: colors.text }}>
 					{offer.applies

@@ -572,6 +572,7 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
 			billing: z.string().nullable(),
 			error: z.string().nullable(),
+			code: z.string().max(64).nullish(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -580,16 +581,19 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 			{ loadOrgBillingPageData, resolveOrgBillingAccess },
 			{ loadDocumentHead },
 			{ orgBillingPath },
+			{ applyPromoCodeFromLink },
 		] = await Promise.all([
 			import('./collection-context.ts'),
 			import('../../src/app/handlers/org-billing.ts'),
 			import('./document-head.ts'),
 			import('../../universal/org-pages.ts'),
+			import('../../src/billing/checkout-link.ts'),
 		])
 		const pathname = orgBillingPath(data.orgSlug)
 		const params = new URLSearchParams()
 		if (data.billing !== null) params.set('billing', data.billing)
 		if (data.error !== null) params.set('error', data.error)
+		if (data.code) params.set('code', data.code)
 		const search = params.size ? `?${params}` : ''
 		const { bindings, request, user } = await loadScopedCollection({
 			orgSlug: data.orgSlug,
@@ -609,14 +613,24 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 			setResponseStatus(access.status)
 			throw new PermissionDeniedError(access.error)
 		}
-		const payload = await loadOrgBillingPageData({
+		const loaded = await loadOrgBillingPageData({
 			env: bindings,
 			user,
 			org: access.org,
 			errorCode: data.error,
 			noticeCode: data.billing,
 		})
-		if (!payload) throw notFound()
+		if (!loaded) throw notFound()
+		const payload = data.code
+			? await applyPromoCodeFromLink({
+					env: bindings,
+					userId: user.mcpUser.userId,
+					orgId: access.org.id,
+					billing: loaded,
+					code: data.code,
+					now: new Date(),
+				})
+			: loaded
 		return {
 			payload,
 			head: loadDocumentHead(
@@ -1234,6 +1248,7 @@ export const loadCheckoutLinkPage = createServerFn({ method: 'GET' })
 			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
 			plan: z.string().max(64).nullable(),
 			interval: z.string().max(64).nullable(),
+			code: z.string().max(64).nullish(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -1254,6 +1269,7 @@ export const loadCheckoutLinkPage = createServerFn({ method: 'GET' })
 		const params = new URLSearchParams()
 		if (data.plan !== null) params.set('plan', data.plan)
 		if (data.interval !== null) params.set('interval', data.interval)
+		if (data.code) params.set('code', data.code)
 		const search = params.size ? `?${params}` : ''
 		// Signed-out visitors sign in and come back to this same link.
 		const { bindings, user } = await loadPersonalCollection(pathname + search)
@@ -1263,6 +1279,7 @@ export const loadCheckoutLinkPage = createServerFn({ method: 'GET' })
 			org: data.orgSlug,
 			plan: data.plan ?? 'pro',
 			interval: data.interval ?? 'month',
+			promoCode: data.code,
 			baseUrl: getRequest().url,
 			now: new Date(),
 		})
@@ -1274,6 +1291,7 @@ export const loadCheckoutLinkPage = createServerFn({ method: 'GET' })
 						displayName: decision.org.displayName,
 					},
 					interval: decision.interval,
+					codeNote: decision.codeNote,
 					offer: decision.offer
 						? {
 								applies: decision.offer.applies,

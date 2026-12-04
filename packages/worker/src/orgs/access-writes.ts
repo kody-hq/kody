@@ -21,7 +21,10 @@ import {
 	type OrgResourceType,
 } from '@kody-internal/shared/org-permissions.ts'
 import { mintPersonId } from '@kody-internal/shared/owner-person-ids.ts'
-import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import {
@@ -181,10 +184,8 @@ export function isGrantResourceType(value: string): value is GrantResourceType {
 	return (grantResourceTypes as ReadonlyArray<string>).includes(value)
 }
 
-const orgRoleValues = ['owner', 'admin', 'member', 'billing'] as const
-
 function isOrgRole(value: string): value is OrgRole {
-	return (orgRoleValues as ReadonlyArray<string>).includes(value)
+	return (orgRoles as ReadonlyArray<string>).includes(value)
 }
 
 function isGrantPreset(value: string): value is GrantPreset {

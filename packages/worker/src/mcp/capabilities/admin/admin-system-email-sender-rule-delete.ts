@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { deleteEmailSenderRule } from '#worker/email/sender-rules.ts'
@@ -50,7 +51,9 @@ export const adminSystemEmailSenderRuleDeleteCapability =
 						ruleId: args.rule_id,
 					})
 					if (!deleted) {
-						throw new Error(`Email sender rule not found: ${args.rule_id}`)
+						throw new McpCallerError(
+							`Email sender rule not found: ${args.rule_id}`,
+						)
 					}
 					return {
 						ownerId: systemEmailOwnerId,

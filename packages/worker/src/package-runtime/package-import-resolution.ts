@@ -10,9 +10,8 @@ import {
 export const packageSpecifierPrefix = 'kody:@'
 
 /**
- * What to do about a `kody:@scope/pkg` import missing from the caller's org.
- * A package in the org's own scope is just not saved there; one from another
- * scope has to be `communityFork`ed in first.
+ * Explain a missing `kody:@scope/pkg` import. Same-org misses need saving;
+ * another org's package must be forked into the caller's org first.
  */
 export async function missingSavedPackageAdvice(input: {
 	db: D1Database

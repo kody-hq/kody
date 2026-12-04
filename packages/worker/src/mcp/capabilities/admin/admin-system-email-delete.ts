@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { deleteSystemEmailMessageById } from '#worker/email/system-email-graph-store.ts'
@@ -60,7 +61,7 @@ export const adminSystemEmailDeleteCapability = defineDomainCapability(
 						messageId: args.message_id,
 					})
 					if (!deletion.messageFound) {
-						throw new Error(
+						throw new McpCallerError(
 							`System email message not found: ${args.message_id}`,
 						)
 					}

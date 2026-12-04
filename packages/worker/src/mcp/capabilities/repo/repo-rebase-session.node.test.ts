@@ -2,7 +2,10 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { toRepoSessionRebaseCallerError } from '#worker/repo/repo-session-caller-error.ts'
+import {
+	toRepoSessionRebaseCallerError,
+	buildRepoSessionEmptyBaseMovedMessage,
+} from '#worker/repo/repo-session-caller-error.ts'
 
 const mocks = vi.hoisted(() => ({
 	repoSessionRpc: vi.fn(),
@@ -62,4 +65,11 @@ test('repoRebaseSession keeps platform failures as plain errors', async () => {
 	const platform = new Error('Artifacts storage read failed')
 	const thrown = await rebase(vi.fn().mockRejectedValue(platform))
 	expect(thrown).toBe(platform)
+})
+
+test('repoRebaseSession maps an empty-base session overtaken by another writer to McpCallerError', async () => {
+	const message = buildRepoSessionEmptyBaseMovedMessage('session-1')
+	const thrown = await rebase(vi.fn().mockRejectedValue(new Error(message)))
+	expect(thrown).toBeInstanceOf(McpCallerError)
+	expect((thrown as Error).message).toBe(message)
 })

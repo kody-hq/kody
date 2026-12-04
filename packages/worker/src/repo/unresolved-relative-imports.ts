@@ -84,11 +84,12 @@ async function collectRetainedStaticImports(
 }
 
 /**
- * Static relative imports reachable from the entrypoints that resolve to no
- * file in `files`, and `.wasm` imports, the way the bundler would fail on
- * them. Declaration-backed imports are probed with esbuild to distinguish
- * runtime imports from those erased by the TypeScript loader. Files that do
- * not parse are skipped: other checks report them.
+ * Finds unresolved static relative specifiers and collects literal Wasm
+ * specifiers for the Wasm gate. The scan follows resolved static and literal
+ * dynamic relative imports. It skips explicit type-only imports and re-exports,
+ * declaration files, and unparseable source. For a missing static target with
+ * a matching TypeScript declaration, esbuild probes whether the import
+ * survives transpilation; probe failures leave the import unresolved.
  */
 export async function collectUnbundleableImports(input: {
 	files: Record<string, string>
@@ -138,8 +139,8 @@ export async function collectUnbundleableImports(input: {
 				files: input.files,
 				path,
 			})
-			// esbuild bundles literal `import()` targets too, so walk them for
-			// `.wasm`; only static imports must resolve.
+			// Scan resolved literal `import()` targets too; this check doesn't
+			// report a missing dynamic target as an unresolved static import.
 			if (resolved) {
 				stack.push(resolved)
 			} else if (node.kind === 'static') {

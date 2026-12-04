@@ -6,10 +6,7 @@ import {
 	AdminOrgBillingMutationError,
 	setAdminOrgPlan,
 } from '#worker/admin/org-billing-mutations.ts'
-import {
-	AdminOrgLimitOverrideError,
-	orgLimitOverrideReasonMaxLength,
-} from '#worker/admin/org-limit-overrides.ts'
+import { orgLimitOverrideReasonMaxLength } from '#worker/admin/org-limit-overrides.ts'
 import { FreeOrgLimitError } from '#worker/orgs/billing.ts'
 import {
 	orgAuditWriterForPerson,
@@ -76,7 +73,6 @@ export const adminOrgPlanSetCapability = defineDomainCapability(
 					} catch (error) {
 						if (
 							error instanceof FreeOrgLimitError ||
-							error instanceof AdminOrgLimitOverrideError ||
 							error instanceof AdminOrgBillingMutationError
 						) {
 							throw new McpCallerError(error.message, { cause: error })

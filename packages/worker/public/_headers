@@ -4,3 +4,8 @@
 /office-viewers/*
   Cache-Control: public, max-age=31536000, immutable
   X-Content-Type-Options: nosniff
+
+# Kody pages on package-app hosts (handoff, open-link states) link
+# styles.css from the Kody origin; cross-origin @font-face needs CORS.
+/fonts/*
+  Access-Control-Allow-Origin: *

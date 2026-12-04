@@ -166,6 +166,20 @@ export function resolveUserPlanFromRow(
 }
 
 /**
+ * Whether the organization pays for a plan or holds a manual grant: a
+ * plan-retaining Stripe subscription (`stripe_plan`) or a non-Free base
+ * plan. A temporary Pro overlay (second-agent trial, referral month) is not
+ * paid, so that organization can still check out and use a promo code.
+ */
+export function hasPaidOrGrantedPlanFromRow(row: UserEntitlementRow): boolean {
+	return (
+		Boolean(row.stripe_plan) ||
+		resolveEffectivePlan(parseStoredPlanName(row.plan), row.stripe_plan) !==
+			'free'
+	)
+}
+
+/**
  * Subscribed on the purchasable Pro Stripe price (not a gift or referral
  * overlay). Only these accounts can buy credits or use auto-refill.
  */
@@ -246,7 +260,7 @@ export async function resolveUserEntitlementFromRow(input: {
 	row: UserEntitlementRow
 	now?: Date
 	/** When set, skip the credit_wallets balance query. */
-	balanceMicroUsd?: number
+	balanceMicroUsd?: number | Promise<number>
 }): Promise<UserEntitlement> {
 	const { plan, ladder, creditsEligible } = resolveUserPlanFromRow(
 		input.row,

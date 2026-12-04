@@ -4633,6 +4633,7 @@ type PackageAppBuildRead = {
 	rawTemplate?: Promise<unknown>
 }
 
+/** Start request-independent package-app build reads before manifest work. */
 export function prefetchPackageAppBuild(input: {
 	env: Env
 	baseUrl: string

@@ -6,6 +6,7 @@ import {
 import type { CSSObject } from '@emotion/react'
 import type { ReactNode } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
+import { ExperimentBadge } from '../components/experiment-badge.tsx'
 import { renderIcon, type IconName } from '../components/icon.tsx'
 import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
 import {
@@ -26,8 +27,8 @@ type AccountManagementLinkNavItem = {
 	label: string
 	active: boolean
 	icon?: IconName
-	/** Short marker after the label, e.g. `Experiment`. */
-	badge?: string
+	/** Marks a feature that is still an experiment. */
+	experiment?: boolean
 }
 
 type AccountManagementLinkNavGroup = {
@@ -146,8 +147,6 @@ function renderRailGroups(
 /** `.account-nav a` — quiet link pills; only the current one goes green. */
 const accountNavLinkCss: CSSObject = {
 	position: 'relative',
-	'&:has([data-nav-badge])': { paddingTop: spacing.sm },
-	'& > [data-rail-badge]': { position: 'absolute', top: -3, right: 9 },
 	display: 'flex',
 	alignItems: 'center',
 	gap: spacing.sm,
@@ -236,9 +235,9 @@ function renderAccountNavLinks(
 		>
 			{item.icon ? renderIcon(item.icon, { size: '1.05em' }) : null}
 			<span data-rail-label>{item.label}</span>
-			{item.badge ? (
+			{item.experiment ? (
 				<span data-rail-label data-rail-badge>
-					<NavItemBadge label={item.badge} />
+					<ExperimentBadge id={`experiment-rail-${item.href}`} />
 				</span>
 			) : null}
 		</SiteLink>
@@ -349,28 +348,11 @@ export function AccountManagementInlineLinkNav(
 					css={accountMobileNavLinkCss}
 				>
 					{item.label}
-					{item.badge ? <NavItemBadge label={item.badge} /> : null}
+					{item.experiment ? (
+						<ExperimentBadge id={`experiment-menu-${item.href}`} />
+					) : null}
 				</SiteLink>
 			))}
 		</nav>
 	)
-}
-
-function NavItemBadge({ label }: { label: string }) {
-	return (
-		<span data-nav-badge css={navItemBadgeCss}>
-			{label}
-		</span>
-	)
-}
-
-const navItemBadgeCss: CSSObject = {
-	color: colors.primaryText,
-	opacity: 0.7,
-	textTransform: 'uppercase',
-	fontSize: '0.5rem',
-	fontWeight: 750,
-	lineHeight: 1.5,
-	letterSpacing: '0.06em',
-	whiteSpace: 'nowrap',
 }

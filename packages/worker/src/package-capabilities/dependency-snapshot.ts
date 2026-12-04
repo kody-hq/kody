@@ -2,10 +2,9 @@ import type { BundleArtifactDependency } from '#worker/package-runtime/published
 import type { PackageCapabilityDeclarations } from './compute-package-capability-set.ts'
 
 /**
- * Lockfile-like pin recorded with an internet-visible capability approval.
- * Reuses published bundle dependency fields so serving/retention (PR3) can
- * match without a parallel schema. Regular packages keep floating; only
- * internet-visible approvals persist this snapshot.
+ * Lockfile-like dependency and review pin recorded with an internet-visible
+ * capability approval. It reuses published bundle dependency fields and keeps
+ * the declarations reviewed for that commit; regular packages keep floating.
  */
 export type PackageDependencySnapshot = {
 	version: 1
@@ -19,6 +18,7 @@ export type PackageDependencySnapshot = {
 	reviewDeclarations?: PackageCapabilityDeclarations
 }
 
+/** Create a snapshot with no static dependencies for a published root. */
 export function emptyDependencySnapshot(root: {
 	packageId: string
 	kodyId: string
@@ -37,6 +37,7 @@ export function emptyDependencySnapshot(root: {
 	}
 }
 
+/** Normalize dependency records, dropping incomplete entries and sorting them. */
 export function canonicalizeDependencySnapshot(
 	snapshot: PackageDependencySnapshot,
 ): PackageDependencySnapshot {
@@ -90,12 +91,14 @@ function canonicalizeDependency(
 	}
 }
 
+/** Serialize a snapshot in its canonical form for storage or comparison. */
 export function serializeDependencySnapshot(
 	snapshot: PackageDependencySnapshot,
 ): string {
 	return JSON.stringify(canonicalizeDependencySnapshot(snapshot))
 }
 
+/** Compare dependency pins while ignoring declarations stored for review. */
 export function sameDependencySnapshotPin(
 	archived: string,
 	current: PackageDependencySnapshot,
@@ -111,6 +114,7 @@ export function sameDependencySnapshotPin(
 	)
 }
 
+/** Read a versioned snapshot with a complete root, normalizing optional data. */
 export function parseDependencySnapshotJson(
 	raw: string | null | undefined,
 ): PackageDependencySnapshot | null {

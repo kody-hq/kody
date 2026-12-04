@@ -157,11 +157,18 @@ export function renderAccountBillingPlans(input: {
 					// Retired Standard/Pro subscribers are not on the Pro sold
 					// here, so the Pro card offers the switch instead of
 					// reading "Current plan".
+					// A temporary Pro overlay is not a subscription: the Pro card
+					// offers checkout and a promo code, as on Free.
+					const unpaidPro =
+						paidTier != null && billing.temporaryProEndsAt != null
 					const isCurrent =
-						billing.effectivePlan === tier.id && !(paidTier && retired)
+						billing.effectivePlan === tier.id &&
+						!(paidTier && retired) &&
+						!unpaidPro
 					const isIncluded =
 						!isCurrent &&
 						!(paidTier && retired) &&
+						!unpaidPro &&
 						planCoversTier(billing.effectivePlan, tier.id)
 					const purchasable =
 						paidTier != null &&

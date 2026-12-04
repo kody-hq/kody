@@ -1,5 +1,12 @@
 # Execution contexts
 
+The operator can enable full hop recording in daemon config for 24 hours. The
+daemon sends sample chunks separately after the terminal result. The session
+checks the current setting and expiry before storing and linking the private
+artifact in `REPO_SESSION_BLOBS`. The run result never waits for this. See
+[hop performance](../execution-context-performance.md) for retention and read
+access.
+
 An execution context is a machine running `kody daemon` that registered with
 Kody. Execute runs can go there instead of Kody cloud. Everything is behind the
 `execution-contexts` feature flag (off by default, audience

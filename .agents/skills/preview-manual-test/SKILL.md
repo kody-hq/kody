@@ -57,6 +57,9 @@ permission fixes are verified on the preview; see
 - `/mcp` 401 and `/admin` 403 are expected. Admin-gated states (suspension,
   outbound-email pause, account deletion) need the local admin seed plus Workers
   or unit tests.
+- Every package fixture needs `kody.description` (an app needs it as well as
+  `kody.app.entry`); `packageSave` rejects a manifest without it (see
+  `tools/preview-rehearsal/rehearsal-packages.ts`).
 - Two `packageSave` packages on the seed account share implicit user-secret
   read; locked-secret denial needs an unadopted community fork.
 

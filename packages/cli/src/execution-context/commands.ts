@@ -41,8 +41,10 @@ import {
 	supervisedEnvVar,
 } from './auto-update.js'
 import {
+	formatHopRecording,
 	isRemoteDaemonCommand,
 	runRemoteDaemonCommand,
+	type HopRecordingState,
 } from './daemon-remote.js'
 import {
 	DaemonControlError,
@@ -498,6 +500,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 				status: string
 				usable: boolean
 				unusableReason?: string
+				hopRecording?: HopRecordingState
 			}
 		>
 		const local = new Set(storedContextIds(input.apiUrl))
@@ -529,6 +532,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 						.map((c) =>
 							[
 								`${c.name} (${c.id}) ${c.status}${c.usable ? '' : `, not usable: ${c.unusableReason}`}${c.grantSummary ? `; server grant: ${c.grantSummary.fs} host folder${c.grantSummary.fs === 1 ? '' : 's'}, LAN ${lanState(c.grantSummary.egress.mode)}` : ''}${local.has(c.id) ? ' (this machine)' : ''}`,
+								`  ${formatHopRecording(c.hopRecording)}`,
 								...notesFor(c).map((note) => `  ${note}`),
 							].join('\n'),
 						)

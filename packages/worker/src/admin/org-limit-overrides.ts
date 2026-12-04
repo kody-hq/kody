@@ -5,6 +5,7 @@
  * same org audit event (admin, old and new values, reason).
  */
 import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	limitForOverrideKey,
 	limitOverrideKeyLabels,
@@ -37,7 +38,8 @@ export const orgLimitOverrideAuditActions = {
 	removed: 'limit_override.removed',
 } as const
 
-export class AdminOrgLimitOverrideError extends Error {
+/** Caller mistakes only (bad input, unknown org), so MCP keeps them off Sentry. */
+export class AdminOrgLimitOverrideError extends McpCallerError {
 	readonly status: 400 | 404
 	constructor(status: 400 | 404, message: string) {
 		super(message)

@@ -23,7 +23,7 @@ export const billingManageLinkCapability = defineDomainCapability(
 		// a plain reason in the result instead of a permission error.
 		orgPermission: 'none',
 		description:
-			"Get the link to an organization's billing page, where a person changes or cancels a paid plan (manage a subscription, switch from a retired plan to current Pro, update billing). Returns a kody.codes URL to hand to the person. It starts no checkout and applies no promo: promos are for new subscriptions only, so use `billingCheckoutLink` for an organization on the Free plan. Returns ok: false with a plain reason when the caller cannot manage billing for the organization.",
+			"Get the link to an organization's billing page, where a person changes or cancels a paid plan (manage a subscription, switch from a retired plan to current Pro, update billing). Returns a kody.codes URL to hand to the person. It starts no checkout and applies no promo: promos are for new subscriptions only, so use `billingCheckoutLink` for an organization on the Free plan or a Pro trial with no subscription. Returns ok: false with a plain reason when the caller cannot manage billing for the organization.",
 		keywords: [
 			'billing',
 			'billing page',

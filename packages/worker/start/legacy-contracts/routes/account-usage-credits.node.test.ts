@@ -396,6 +396,24 @@ test('Free sees one short credits CTA with no balance or purchase UI', async () 
 	expect(html).toContain('id="credits"')
 	expect(text).toContain('Credits are available on Pro.')
 	expect(html).toContain('>Switch to Pro<')
+	// A Pro trial pays here too: pick the interval and enter a promo code.
+	expect(text).toContain('Promo code (optional)')
+	expect(text).toContain('Annual')
+	// A subscriber switching plans keeps its subscription, so no promo code.
+	const subscriber = await renderUsagePage(
+		usage({
+			plan: 'pro',
+			manualPlan: 'free',
+			stripePlan: 'pro',
+			credits: {
+				eligible: false,
+				canSwitchToPro: true,
+				billingHref: '/account/billing',
+			},
+		}),
+	)
+	expect(subscriber.html).toContain('>Switch to Pro<')
+	expect(subscriber.text).not.toContain('Promo code (optional)')
 	expect(
 		[
 			'data-credits-balance',

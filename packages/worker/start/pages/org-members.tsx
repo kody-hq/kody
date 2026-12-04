@@ -30,6 +30,10 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 import type { CSSObject } from '@emotion/react'
 import { useQuery, type QueryKey } from '@tanstack/react-query'
 import { loadOrgPendingMemberInvites } from '#start/server/org-management'
@@ -56,7 +60,6 @@ import {
 	useListWindow,
 } from './org-list-window.tsx'
 import { Input, Select } from '../components/input.tsx'
-const memberRoles = ['owner', 'admin', 'member', 'billing'] as const
 const adminLimitsCopy =
 	'Admins can do everything an Owner can, except remove, demote, or change an Owner, make anyone an Owner, or delete the organization.'
 function memberName(member: OrgMemberView) {
@@ -107,9 +110,7 @@ function OrgMembersContent({
 		tone: 'info' | 'error'
 	} | null>(null)
 	const [invitee, setInvitee] = useState(''),
-		[inviteRole, setInviteRole] = useState<
-			'owner' | 'admin' | 'member' | 'billing'
-		>('member'),
+		[inviteRole, setInviteRole] = useState<OrgRole>('member'),
 		[invitePrompt, setInvitePrompt] = useState<string | null>(null),
 		[confirmed, setConfirmed] = useState<string | null>(null)
 	const args = { orgSlug: data.org.slug }
@@ -132,7 +133,7 @@ function OrgMembersContent({
 	).length
 	const viewerIsOwner = data.org.role === 'owner'
 	const viewerHasOwnerAuthority = viewerIsOwner || data.org.role === 'admin'
-	function roleLocked(role: (typeof memberRoles)[number]) {
+	function roleLocked(role: OrgRole) {
 		if (role === 'owner') return !viewerIsOwner
 		if (role === 'admin') return !viewerHasOwnerAuthority
 		return false
@@ -269,7 +270,7 @@ function OrgMembersContent({
 													)
 												}
 											>
-												{memberRoles.map((role) => (
+												{orgRoles.map((role) => (
 													<option
 														key={role}
 														value={role}
@@ -372,7 +373,7 @@ function OrgMembersContent({
 										)
 									}
 								>
-									{memberRoles.map((role) => (
+									{orgRoles.map((role) => (
 										<option key={role} value={role} disabled={roleLocked(role)}>
 											{orgRoleLabel(role)}
 										</option>

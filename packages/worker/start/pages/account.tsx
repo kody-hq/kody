@@ -520,7 +520,7 @@ export function AccountPage({
 					</AccountManagementPanel>
 					<AccountManagementPanel
 						title="Delete account"
-						description="Permanently delete this Kody account and every isolated store attached to it. This cannot be undone."
+						description="Permanently delete this Kody account. This cannot be undone."
 					>
 						<AccountDeletePanel />
 					</AccountManagementPanel>

@@ -21,7 +21,7 @@ import {
 	type PlanName,
 } from '#universal/plans.ts'
 import { laterIsoTimestamp } from '#universal/referral-program.ts'
-import { resolveEffectivePlanWithSecondAgentGift } from '#universal/second-agent-standard-gift.ts'
+import { resolvePlanOverlay } from '#universal/second-agent-standard-gift.ts'
 import {
 	loadReferralProgramSummary,
 	personHasPaidKodyInvoice,
@@ -298,18 +298,20 @@ export async function loadAccountBillingData(input: {
 			? null
 			: await loadBillingReferralSummary(input, state.referral, now)
 
+	const overlay = resolvePlanOverlay(
+		state.manualPlan,
+		refreshed.stripePlan,
+		state.overlayExpiresAt,
+		now,
+	)
 	return {
 		ok: true,
 		configured,
 		manualPlan: state.manualPlan,
 		stripePlan: refreshed.stripePlan,
 		stripeInterval: refreshed.stripeInterval,
-		effectivePlan: resolveEffectivePlanWithSecondAgentGift(
-			state.manualPlan,
-			refreshed.stripePlan,
-			state.overlayExpiresAt,
-			now,
-		),
+		effectivePlan: overlay.plan,
+		temporaryProEndsAt: overlay.isProOverlay ? state.overlayExpiresAt : null,
 		hasStripeCustomer: Boolean(customerId),
 		cancelAt: refreshed.cancelAt,
 		subscriptionStatus: refreshed.subscriptionStatus,

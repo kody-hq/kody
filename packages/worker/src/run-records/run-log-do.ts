@@ -42,6 +42,11 @@ import {
 } from '#worker/dr/do-pitr.ts'
 import { terminalWorkflowStatusValues } from '#worker/package-runtime/workflow-statuses.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
+import {
+	countHopRecordingFailure,
+	deleteHopRecordingArtifacts,
+	isHopRecordingKey,
+} from '#worker/execution-contexts/hop-recording.ts'
 import type { RunLogAdminInsightsSnapshot } from './admin-insights-snapshot.ts'
 import {
 	emptyRunLogFailureCounts,
@@ -2073,12 +2078,30 @@ class RunLogBase extends DurableObject<Env> {
 	private deleteRunsByIds(ids: Array<string>) {
 		// Cap/age eviction deletes runs rows only. Durable run_day_counts keep
 		// Overview history for the retention window.
+		const keys: Array<string> = []
 		for (const id of ids) {
 			this.sql.exec(`DELETE FROM run_logs WHERE run_id = ?`, id)
-			this.sql.exec(`DELETE FROM runs WHERE id = ?`, id)
+			const deleted = this.sql
+				.exec<{ key: string | null }>(
+					`DELETE FROM runs WHERE id = ?
+				 RETURNING json_extract(metadata_json, '$.executionContext.hopRecording.key') AS key`,
+					id,
+				)
+				.toArray()[0]
+			if (isHopRecordingKey(deleted?.key)) keys.push(deleted.key)
 		}
+		this.scheduleHopRecordingDeletes(keys)
 		this.adjustRunCount(-ids.length)
 		if (ids.length > 0) this.invalidateReadMemos()
+	}
+
+	private scheduleHopRecordingDeletes(keys: Array<string>) {
+		if (!keys.length) return
+		this.ctx.waitUntil(
+			deleteHopRecordingArtifacts(this.env.REPO_SESSION_BLOBS, keys).catch(() =>
+				countHopRecordingFailure('run_delete'),
+			),
+		)
 	}
 
 	/**
@@ -3054,6 +3077,38 @@ class RunLogBase extends DurableObject<Env> {
 		const updated = cursor.rowsWritten > 0
 		if (updated) this.invalidateReadMemos()
 		return { updated }
+	}
+
+	async linkHopRecording(input: {
+		runId: string
+		contextId: string
+		key: string
+		expiresAt: number
+	}) {
+		if (!isHopRecordingKey(input.key)) return { linked: false }
+		const patch = `json_set(metadata_json, '$.executionContext.id', ?, '$.executionContext.hopRecording', json(?))`
+		const pointer = JSON.stringify({
+			key: input.key,
+			expiresAt: input.expiresAt,
+		})
+		const linked =
+			this.sql.exec(
+				`UPDATE runs SET metadata_json = ${patch}
+			 WHERE id = ? AND status != 'running'
+			 AND (json_type(metadata_json, '$.executionContext') IS NULL OR json_type(metadata_json, '$.executionContext') = 'object')
+			 AND COALESCE(json_extract(metadata_json, '$.executionContext.id'), ?) = ?
+			 AND length(CAST(${patch} AS BLOB)) <= ?`,
+				input.contextId,
+				pointer,
+				input.runId,
+				input.contextId,
+				input.contextId,
+				input.contextId,
+				pointer,
+				runRecordMaxJsonBytes,
+			).rowsWritten > 0
+		if (linked) this.invalidateReadMemos()
+		return { linked }
 	}
 
 	/**
@@ -5669,10 +5724,18 @@ class RunLogBase extends DurableObject<Env> {
 	}
 
 	async clearAll(): Promise<{ ok: true }> {
+		const keys = this.sql
+			.exec<{ key: string }>(
+				`SELECT json_extract(metadata_json, '$.executionContext.hopRecording.key') AS key
+			 FROM runs WHERE json_type(metadata_json, '$.executionContext.hopRecording.key') = 'text'`,
+			)
+			.toArray()
+			.map((row) => row.key)
 		await this.ctx.storage.deleteAlarm().catch(() => {
 			// Best effort: deleteAll below still clears persisted alarm state.
 		})
 		await this.ctx.storage.deleteAll()
+		this.scheduleHopRecordingDeletes(keys)
 		this.retentionAlarmArmed = false
 		this.retentionIdleConfirmed = true
 		this.runCountCache = null
@@ -5770,6 +5833,12 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		runId: string
 		metadataJson: string
 	}) => Promise<{ updated: boolean }>
+	linkHopRecording: (input: {
+		runId: string
+		contextId: string
+		key: string
+		expiresAt: number
+	}) => Promise<{ linked: boolean }>
 	recordExternalWrite: (input: {
 		runId: string
 		write: RunExternalWrite

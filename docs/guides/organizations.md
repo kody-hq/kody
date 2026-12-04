@@ -503,8 +503,10 @@ In a terminal: `kody billing checkout-link --org acme --interval year`.
 ### An org that already has a paid plan
 
 `billingCheckoutLink` refuses an org with a paid plan, including an older plan
-that is no longer sold. The reason names the org's billing page. Call
-`billingManageLink` and give the person that link:
+that is no longer sold. An org on a Pro trial with no subscription has not paid
+yet, so it gets a checkout link and any running sale price, like a Free org. The
+reason names the org's billing page. Call `billingManageLink` and give the
+person that link:
 
 ```ts
 const result = await codemode.billingManageLink({ org: 'acme' })

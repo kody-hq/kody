@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
@@ -46,7 +47,7 @@ export const adminReservedUsernameAddCapability = defineDomainCapability(
 						})
 					} catch (error) {
 						if (error instanceof InvalidReservedUsernameError) {
-							throw new Error(error.message)
+							throw new McpCallerError(error.message, { cause: error })
 						}
 						throw error
 					}

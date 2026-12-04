@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { loadPackageUnmappableCredentials } from '#worker/credentials/package-unmappable-credentials.ts'
@@ -190,8 +191,8 @@ export const adminUnmappableCredentialLockReportCapability =
 						? await ctx.env.BUNDLE_ARTIFACTS_KV.get<ReportState>(key, 'json')
 						: null
 					if (args.runId && !current) {
-						throw new Error(
-							'Unmappable credential lock report run was not found.',
+						throw new McpCallerError(
+							'Unmappable credential lock report run was not found. Omit runId to start a new run.',
 						)
 					}
 					const state: ReportState = current ?? {

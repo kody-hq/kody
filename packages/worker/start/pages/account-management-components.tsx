@@ -467,7 +467,7 @@ function railLinkGroups(
 			href: item.href,
 			label: item.label,
 			icon: item.icon,
-			...(item.badge ? { badge: item.badge } : {}),
+			...(item.experiment ? { experiment: true } : {}),
 			active: isAccountNavItemSelected(item, itemId),
 		})),
 	}))

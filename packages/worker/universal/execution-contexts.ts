@@ -160,6 +160,8 @@ export type ExecutionContextGrantSummary = {
 	egress: { mode: ExecutionContextEgressMode; hosts?: number }
 	runtime: 'all' | 'none' | { mode: 'allowlist'; count: number }
 	timeoutMs: number
+	/** True when an explicit grant.limits.timeoutMs overrides every surface budget. */
+	timeoutMsExplicit?: boolean
 	/** Host commands (ADR 0093): on only after the machine opted in locally. */
 	commands?: boolean
 }
@@ -220,6 +222,11 @@ export type ExecutionContextListItem = {
 	revokedAt: string | null
 	/** Server-side pause: routing skips the context until it is resumed. */
 	paused?: ExecutionContextPause | null
+	hopRecording?: {
+		enabled: boolean
+		expiresAt: string | null
+		remainingMs: number
+	}
 	canPause?: boolean
 	canResume?: boolean
 	canControlDaemon?: boolean
@@ -671,8 +678,12 @@ export function runtimeLabel(runtime: ExecutionContextGrantSummary['runtime']) {
 	return runtime.count === 0 ? 'none' : `${runtime.count} allowed`
 }
 
-function timeoutLabel(timeoutMs: number) {
-	return `${Math.round(timeoutMs / 1000)} s`
+function timeoutLabel(
+	grant: Pick<ExecutionContextGrantSummary, 'timeoutMs' | 'timeoutMsExplicit'>,
+) {
+	if (grant.timeoutMsExplicit === false) return 'matches cloud'
+	const seconds = `${Math.round(grant.timeoutMs / 1000)} s`
+	return grant.timeoutMsExplicit ? `${seconds} (override)` : seconds
 }
 
 /** Compact grants cell for the table. */
@@ -685,7 +696,7 @@ export function grantSummaryCell(grant: ExecutionContextGrantSummary) {
 		pluralize(grant.fs, 'path'),
 		egress,
 		`Kody APIs: ${runtimeLabel(grant.runtime)}`,
-		timeoutLabel(grant.timeoutMs),
+		timeoutLabel(grant),
 	].join(' · ')
 }
 
@@ -695,7 +706,7 @@ export function grantSummaryDetail(grant: ExecutionContextGrantSummary) {
 		`Filesystem: ${pluralize(grant.fs, 'path')}`,
 		`Egress: ${egressLabel(grant.egress.mode)}`,
 		`Kody APIs: ${runtimeLabel(grant.runtime)}`,
-		`Timeout: ${timeoutLabel(grant.timeoutMs)}`,
+		`Timeout: ${timeoutLabel(grant)}`,
 		`Commands: ${grant.commands ? 'on' : 'off'}`,
 	].join(' · ')
 }

@@ -9,6 +9,11 @@ import {
 	MenuTrigger,
 } from './menu.tsx'
 import { colors } from '#universal/styles/tokens.ts'
+/** The link the Create menu's New page item opens. */
+export function workspaceNewPageHref(orgSlug: string, parentId?: string) {
+	return `/@${orgSlug}/-/files?new=page${parentId ? `&parent=${parentId}` : ''}`
+}
+
 export function WorkspaceCreateMenu({
 	orgSlug,
 	parentId,
@@ -33,9 +38,7 @@ export function WorkspaceCreateMenu({
 				{renderIcon('plus', { size: '16px' })}
 			</MenuTrigger>
 			<MenuContent aria-label="Create item">
-				<MenuLinkItem
-					href={`/@${orgSlug}/-/files?new=page${parentId ? `&parent=${parentId}` : ''}`}
-				>
+				<MenuLinkItem href={workspaceNewPageHref(orgSlug, parentId)}>
 					New page
 				</MenuLinkItem>
 				<MenuLinkItem

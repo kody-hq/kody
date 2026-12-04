@@ -166,7 +166,7 @@ export function AccountBillingPage({
 }) {
 	const capture = useSubmitterScope()
 	const { actorKey } = useMatchedPageScope()
-	const [promoCode, setPromoCode] = useState('')
+	const [promoCode, setPromoCode] = useState(payload.promoFromLink?.code ?? '')
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(
 			payload.error ?? payload.notice ?? null,
@@ -208,7 +208,7 @@ export function AccountBillingPage({
 	>(null)
 	const [selectedIntervalByPlan, setSelectedIntervalByPlan] = useState<
 		Record<PaidTier, BillingInterval>
-	>({ pro: 'month' })
+	>({ pro: payload.promoFromLink?.interval ?? 'month' })
 	function applyPayload(payload: AccountBillingLoaderData) {
 		setFeedback(
 			createUiFeedback(
@@ -405,7 +405,7 @@ export function AccountBillingPage({
 								tone="muted"
 								href={billing.usageHref ?? orgOverviewPath(billing.org.slug)}
 							>
-								view usage
+								View usage
 							</TextLink>
 						</div>
 						{statusInfo && statusInfo.tone !== 'action' ? (
@@ -424,6 +424,14 @@ export function AccountBillingPage({
 							<p css={descriptionCss}>
 								Your subscription is scheduled to cancel on{' '}
 								{formatCancelDate(billing.cancelAt)}.
+							</p>
+						) : null}
+						{billing.temporaryProEndsAt ? (
+							<p css={descriptionCss}>
+								Your Pro trial ends on{' '}
+								{formatCancelDate(billing.temporaryProEndsAt)}. Subscribe to Pro
+								below to keep it. A promo code applies at checkout, and billing
+								starts the day you subscribe.
 							</p>
 						) : null}
 						{billing.creditsEligible && billing.creditsHref ? (

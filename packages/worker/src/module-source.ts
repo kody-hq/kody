@@ -120,9 +120,9 @@ const fallbackParserPlugins: Array<ParserPlugin[]> = [
 ]
 
 /**
- * Like `parseModuleSource`, but retries without JSX so `.ts` code that uses
- * `<T>value` type assertions (a JSX parse error) still yields an AST, and with
- * decorators so decorated classes are scanned instead of skipped.
+ * Scan plain JavaScript with the compact parser. For other extensions, retry
+ * with Babel grammars that support JSX, angle-bracket type assertions, or
+ * decorators.
  */
 export async function parseModuleSourceAllowingTypeAssertions(
 	source: string,

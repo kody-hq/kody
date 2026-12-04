@@ -359,8 +359,8 @@ export function grantTimeoutIsExplicit(grant: EcpGrant) {
 }
 
 /**
- * A context run's time limit: the surface's Kody cloud budget, unless the
- * operator set the grant timeout. The default grant timeout never applies.
+ * For ordinary context runs, use the surface budget unless the operator
+ * set a grant timeout. Publish builds use their own deadline.
  */
 export function contextRunTimeoutMs(input: {
 	grant: EcpGrant
@@ -732,11 +732,15 @@ export async function routeExecute(input: {
 		}
 		const publishSource = await input.publishBuild?.loadSource()
 		const now = Date.now()
+		const surfaceTimeoutMs =
+			input.publishBuild?.limits.timeoutMs ??
+			input.surfaceTimeoutMs ??
+			defaultExecutorTimeoutMs
 		const effectiveTimeoutMs =
 			input.publishBuild?.limits.timeoutMs ??
 			contextRunTimeoutMs({
 				grant,
-				surfaceTimeoutMs: input.surfaceTimeoutMs ?? defaultExecutorTimeoutMs,
+				surfaceTimeoutMs,
 			})
 		const deadline = now + effectiveTimeoutMs
 		const lease: ExecutionContextLease = {
@@ -754,6 +758,7 @@ export async function routeExecute(input: {
 			runtime: grant.runtime,
 			deadline,
 			timeoutMs: effectiveTimeoutMs,
+			surfaceTimeoutMs,
 			...(input.workflowStep ? { workflowStep: true } : {}),
 			sharedRun,
 			credentials: credentialCallMapToJson(input.credentials),
@@ -822,6 +827,7 @@ export async function routeExecute(input: {
 					request,
 					lease,
 					runRecord: input.runRecord,
+					hopRecordingExpiresAt: row.hop_recording_expires_at ?? undefined,
 					position: attempts.length + 1,
 				}),
 		)
@@ -912,6 +918,7 @@ export async function routeExecute(input: {
 								reason: settled.reason ?? 'cancelled',
 								context: row.name,
 								timeoutMs: effectiveTimeoutMs,
+								surfaceTimeoutMs,
 								workflowStep: input.workflowStep === true,
 								timing: settled.timing ?? null,
 							}),

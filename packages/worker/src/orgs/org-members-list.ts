@@ -1,4 +1,7 @@
-import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 
 export type ListedOrgMember = {
 	userId: string
@@ -18,10 +21,8 @@ export type ListedOrgInvite = {
 	createdAt: string
 }
 
-const orgRoleValues = ['owner', 'admin', 'member', 'billing'] as const
-
 function isOrgRole(value: string): value is OrgRole {
-	return (orgRoleValues as ReadonlyArray<string>).includes(value)
+	return (orgRoles as ReadonlyArray<string>).includes(value)
 }
 
 /**

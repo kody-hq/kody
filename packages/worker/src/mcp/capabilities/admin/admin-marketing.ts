@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { recordMarketingConsentChange } from '#worker/newsletter/consent-outbox.ts'
 import {
 	listMarketingDeliveryEvents,
@@ -119,7 +120,7 @@ export const adminMarketingOptInSetCapability = defineDomainCapability(
 				'adminMarketingOptInSet',
 				async () => {
 					if (args.occurred_at && Date.parse(args.occurred_at) > Date.now()) {
-						throw new Error('occurred_at must not be in the future.')
+						throw new McpCallerError('occurred_at must not be in the future.')
 					}
 					const result = await setMarketingOptIn({
 						db: ctx.env.APP_DB,
