@@ -129,14 +129,15 @@ function asLocalKodyRun(result: ToolCallResult, via: string): ToolCallResult {
 		typeof (ranOn as { name?: unknown }).name === 'string'
 			? (ranOn as { name: string }).name
 			: null
-	const last = content.at(-1)
-	if (
-		hostedName &&
-		last?.type === 'text' &&
-		(last.text?.startsWith(`Ran on ${hostedName}`) ||
-			last.text?.startsWith(`Running on ${hostedName}`))
-	) {
-		content.pop()
+	for (let index = content.length - 1; hostedName && index >= 0; index--) {
+		const text = content[index]?.type === 'text' ? content[index]?.text : null
+		if (
+			text?.startsWith(`Ran on ${hostedName}`) ||
+			text?.startsWith(`Running on ${hostedName}`)
+		) {
+			content.splice(index, 1)
+			break
+		}
 	}
 	return {
 		...result,

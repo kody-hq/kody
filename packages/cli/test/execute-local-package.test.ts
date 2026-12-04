@@ -126,6 +126,7 @@ test('declared exports execute through a private attached local Kody session', a
 						{ type: 'text', text: fail ? 'Error: seed failed' : 'seeded' },
 						{ type: 'text', text: 'Ran on the seed export.' },
 						{ type: 'text', text: 'Ran on Kody cloud, 1 worker unit.' },
+						{ type: 'text', text: 'Remembered: seeds are local.' },
 					],
 					structuredContent: {
 						result: 'seeded',
@@ -193,6 +194,7 @@ test('declared exports execute through a private attached local Kody session', a
 			)
 			assert.match(output, /seeded/)
 			assert.match(output, /Ran on the seed export\./)
+			assert.match(output, /Remembered: seeds are local\./)
 			assert.match(
 				output,
 				/Ran on local Kody via running kody dev \(pid \d+\)\.\n$/,
