@@ -866,6 +866,7 @@ export async function findOauthAppForProviderSetup(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	name: string
+	canView?: (app: UserOauthApp) => boolean
 }): Promise<OauthAppSetupPrefill | null> {
 	const slug = canonicalizeOauthAppSlug(input.name)
 	if (!slug) return null
@@ -875,14 +876,17 @@ export async function findOauthAppForProviderSetup(input: {
 		userId: input.userId,
 		slug,
 	})
-	if (exact) return oauthAppToSetupPrefill(exact)
+	if (exact && (!input.canView || input.canView(exact))) {
+		return oauthAppToSetupPrefill(exact)
+	}
 
 	const family = providerFromSlug(slug)
-	const candidates = await listOauthAppsByProvider({
+	const apps = await listOauthAppsByProvider({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		provider: family,
 	})
+	const candidates = input.canView ? apps.filter(input.canView) : apps
 	if (candidates.length === 0) return null
 	if (candidates.length === 1) {
 		const sole = candidates[0]

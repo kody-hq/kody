@@ -556,23 +556,13 @@ async function resolveAccountIntegrationByName(
 				: toBringYourOwnSetupFromPlatformConnection(platformSibling, name)
 		}
 	}
-	if (scope.kind !== 'all') {
-		const app = await getOauthApp({
-			env,
-			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
-			slug: name,
-		})
-		return app && listScopeIncludes(scope, app.credentialId)
-			? toAppOnlyIntegrationRecord(oauthAppToSetupPrefill(app), name)
-			: null
-	}
-
 	// 2–3. Exact app slug, else field-wise provider-family prefill (shared
 	// client id across github/github-kent, shared google app, etc.).
 	const prefill = await findOauthAppForProviderSetup({
 		env,
 		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 		name,
+		canView: (app) => listScopeIncludes(scope, app.credentialId),
 	})
 	if (prefill) {
 		return toAppOnlyIntegrationRecord(prefill, name)

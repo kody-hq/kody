@@ -549,7 +549,11 @@ test('integrations API resolves named connections for connect OAuth, including m
 		},
 	})
 	expect(mockModule.findOauthAppForProviderSetup).toHaveBeenCalledWith(
-		withEnv({ userId: 'stable-user-1' as OwnerId, name: 'spotify' }),
+		withEnv({
+			userId: 'stable-user-1' as OwnerId,
+			name: 'spotify',
+			canView: expect.any(Function),
+		}),
 	)
 
 	mockModule.getJoinedIntegration.mockResolvedValueOnce(null as never)
@@ -577,6 +581,7 @@ test('integrations API resolves named connections for connect OAuth, including m
 		withEnv({
 			userId: 'stable-user-1' as OwnerId,
 			name: 'google-calendar',
+			canView: expect.any(Function),
 		}),
 	)
 })
@@ -668,15 +673,9 @@ test('integrations API rotates OAuth app credentials with auth scoping and valid
 		mockModule.saveSecret.mock.calls.length,
 	]
 	const beforeMissingApp = callCounts()
-	const missingAppResponse = await rotate({
-		appSlug: 'missing-app',
-		clientSecret: 'secret-value',
-	})
-	expect(missingAppResponse.status).toBe(404)
-	expect(missingAppResponse.data).toEqual({
-		ok: false,
-		error: 'OAuth app not found.',
-	})
+	await expect(
+		rotate({ appSlug: 'missing-app', clientSecret: 'secret-value' }),
+	).rejects.toThrow('Missing integration:write on integration missing-app.')
 	expect(callCounts().slice(1)).toEqual(beforeMissingApp.slice(1))
 
 	const beforeInvalid = callCounts()
@@ -784,11 +783,9 @@ test('integrations API disconnects a connection and deletes a user-lane OAuth ap
 	)
 
 	mockModule.getOauthApp.mockResolvedValueOnce(null as never)
-	const missingApp = await post({
-		action: 'delete_oauth_app',
-		appSlug: 'missing',
-	})
-	expect(missingApp.status).toBe(404)
+	await expect(
+		post({ action: 'delete_oauth_app', appSlug: 'missing' }),
+	).rejects.toThrow('Missing integration:delete on integration missing.')
 })
 
 test('integrations API sets usage, returns approval payload, and grants a package without widening any', async () => {
