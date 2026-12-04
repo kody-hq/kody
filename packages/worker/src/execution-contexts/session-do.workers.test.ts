@@ -1492,25 +1492,29 @@ test('a person cancels their own running run with user_cancelled, and only their
 	})
 	const userId = 'user_requester'
 	const pending: Array<Promise<unknown>> = []
-	const handle = beginRunRecord({
-		env,
-		userId: ownerIdFromStored(userId),
-		context: {
-			surface: 'execute',
-			name: null,
-			metadata: { executionContext: { id: ecid } },
-			idempotencyKey: `key-${crypto.randomUUID()}`,
-			startedBy: {
-				userId,
-				username: 'requester',
-				client: 'cli',
-				label: 'example-token',
+	const startRecord = () =>
+		beginRunRecord({
+			env,
+			userId: ownerIdFromStored(userId),
+			context: {
+				surface: 'execute',
+				name: null,
+				metadata: { executionContext: { id: ecid } },
+				idempotencyKey: `key-${crypto.randomUUID()}`,
+				startedBy: {
+					userId,
+					username: 'requester',
+					client: 'cli',
+					label: 'example-token',
+				},
 			},
-		},
-		waitUntil: (promise) => {
-			pending.push(promise)
-		},
-	})
+			waitUntil: (promise) => {
+				pending.push(promise)
+			},
+		})
+	const handle = startRecord()
+	const parent = startRecord()
+	if (!parent) throw new Error('parent run record handle')
 	const dispatching = stub.dispatch({
 		request: runRequest('run_user_cancel'),
 		lease: lease(ecid, 'run_user_cancel'),
@@ -1548,6 +1552,12 @@ test('a person cancels their own running run with user_cancelled, and only their
 		runId: 'run_user_cancel',
 		reason: 'user_cancelled',
 	})
+	expect(
+		await stub.attachParentRunRecord({
+			runId: 'run_user_cancel',
+			parentRunRecord: parent,
+		}),
+	).toEqual({ attached: true })
 	await send(
 		'run.cancel.ack',
 		{
@@ -1585,6 +1595,21 @@ test('a person cancels their own running run with user_cancelled, and only their
 		.toMatchObject({
 			status: 'error',
 			errorMessage: 'The run was cancelled (user_cancelled).',
+			metadata: { executionContext: { timing: { hopCount: 1 } } },
+		})
+	await expect
+		.poll(
+			async () =>
+				(
+					await getRunRecord({
+						env,
+						userId: ownerIdFromStored(userId),
+						runId: parent.id,
+					})
+				)?.run,
+		)
+		.toMatchObject({
+			status: 'error',
 			metadata: { executionContext: { timing: { hopCount: 1 } } },
 		})
 })

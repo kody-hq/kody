@@ -2277,6 +2277,9 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				return { attached: settled }
 			}
 			if (run.state === 'cancelled') {
+				if (this.#pendingCancelRecords.has(input.runId)) {
+					return { attached: true }
+				}
 				const outcome = this.#runRecordInputForResult({
 					cancelled: run.cancel_reason ?? 'cancelled',
 					timing: this.#cancelledRunTiming(run),
