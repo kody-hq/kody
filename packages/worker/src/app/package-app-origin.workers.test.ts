@@ -35,6 +35,7 @@ import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import {
 	ensurePackageSubscriptionTestSchema,
 	ensureRbacTestSchema,
+	insertWorkerFixtureGrant,
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -127,6 +128,9 @@ async function seedOwnerSessionCookie() {
 		email: ownerEmail,
 		username: ownerUsername,
 	})
+	await ensureOrgsTestSchema(env.APP_DB)
+	const ownerId = testStableUserIdFromEmail(ownerEmail)
+	await seedCompanionAppGrant(ownerId, ownerId, ownerUsername)
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const setCookie = await createAuthCookie(
 		{
@@ -147,6 +151,29 @@ const teamReaderEmail = 'acme-reader@example.com'
 const teamGuestEmail = 'acme-guest@example.com'
 const teamOrgId = testStableUserIdFromEmail('acme-apps-org@example.com')
 const teamDemoAppOrigin = `https://demo--${teamOrgSlug}.packages.isolated.test`
+
+async function seedCompanionAppGrant(
+	orgId: string,
+	personId: string,
+	handle: string,
+) {
+	const id = `companion-app-${orgId}`
+	await env.APP_DB.prepare(
+		`INSERT OR IGNORE INTO saved_packages (
+			id, user_id, name, kody_id, description, source_id, has_app,
+			created_at, updated_at
+		) VALUES (?, ?, ?, 'companion', '', ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+	)
+		.bind(id, orgId, `@${handle}/companion`, `source-${id}`)
+		.run()
+	await insertWorkerFixtureGrant(env.APP_DB, {
+		orgId,
+		personId,
+		resourceType: 'app',
+		resourceId: id,
+		permissions: ['app:execute'],
+	})
+}
 
 async function sessionCookieFor(email: string) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
@@ -230,6 +257,8 @@ async function seedTeamOrgPackageAppFixture() {
 	)
 		.bind('grant-acme-apps-execute')
 		.run()
+	await seedCompanionAppGrant(teamOrgId, ownerId, teamOrgSlug)
+	await seedCompanionAppGrant(ownerId, ownerId, teamOwnerUsername)
 }
 
 async function outcome(response: Response) {

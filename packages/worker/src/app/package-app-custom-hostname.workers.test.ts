@@ -1,12 +1,14 @@
 import { env, exports } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
+import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import { packageAppHandoffQueryParam } from '#app/package-app-handoff.ts'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { silenceExpectedConsoleErrors } from '#worker/test-support/console-spies.ts'
 import {
 	ensurePackageSubscriptionTestSchema,
+	insertWorkerFixtureGrant,
 	ensureRbacTestSchema,
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
@@ -42,6 +44,7 @@ async function seedOwnerSessionCookie() {
 	await ensureAuditEventsTestSchema(env.AUDIT_DB)
 	await ensureRbacTestSchema(env.APP_DB)
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
+	await ensureOrgsTestSchema(env.APP_DB)
 	try {
 		await env.APP_DB.prepare(
 			`ALTER TABLE users ADD COLUMN password_changed_at TEXT`,
@@ -127,6 +130,18 @@ async function seedCustomHostnamePackage() {
 			now,
 		)
 		.run()
+	const owner = await env.APP_DB.prepare('SELECT id FROM orgs WHERE id = ?')
+		.bind(ownerId)
+		.first()
+	if (owner) {
+		await insertWorkerFixtureGrant(env.APP_DB, {
+			orgId: ownerId,
+			personId: ownerId,
+			resourceType: 'app',
+			resourceId: packageId,
+			permissions: ['app:execute'],
+		})
+	}
 	await env.APP_DB.prepare(
 		`INSERT INTO package_app_custom_hostnames (
 			id, hostname, binding_kind, package_id, org_id,
