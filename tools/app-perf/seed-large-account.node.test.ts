@@ -1,4 +1,6 @@
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
 	buildPublishedSourceManifestSnapshotKvKey,
@@ -6,6 +8,7 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	buildLargeAccountAppSql,
+	buildLargeAccountBillingSql,
 	buildLargeAccountBundleArtifactsKvEntries,
 	largeAccountPackageSourceInfo,
 } from './seed-large-account.ts'
@@ -74,4 +77,40 @@ test('large account seed emits matching entity_sources rows and published KV sna
 	expect(manifestSnapshot.manifestContent).toBe(
 		sourceSnapshot.files[sourceSnapshot.manifestPath],
 	)
+})
+
+test('large account billing seed applies to the schema with this month of attribution', () => {
+	const ownerId = 'owner-perf-billing'
+	const now = new Date('2026-12-04T12:00:00.000Z')
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(
+		sqlite,
+		new URL('../../packages/worker/migrations/', import.meta.url),
+	)
+	sqlite
+		.prepare(
+			`INSERT INTO orgs (id, slug, plan, created_at, updated_at)
+			 VALUES (?, 'perf', 'free', ?, ?)`,
+		)
+		.run(ownerId, now.toISOString(), now.toISOString())
+	const shape = { packages: 8, jobs: 0, runs: 0, ledger: 0, projections: 0 }
+	sqlite.exec(buildLargeAccountBillingSql({ ownerId, shape, now }))
+
+	expect(
+		sqlite
+			.prepare(
+				'SELECT plan, stripe_credits_eligible AS eligible FROM orgs WHERE id = ?',
+			)
+			.get(ownerId),
+	).toEqual({ plan: 'pro', eligible: 1 })
+	const days = sqlite
+		.prepare(
+			'SELECT COUNT(DISTINCT day) AS days FROM usage_attribution_daily WHERE user_id = ?',
+		)
+		.get(ownerId) as { days: number }
+	expect(days.days).toBe(4)
+	const rollups = sqlite
+		.prepare('SELECT COUNT(*) AS count FROM usage_rollups WHERE user_id = ?')
+		.get(ownerId) as { count: number }
+	expect(rollups.count).toBe(2)
 })
