@@ -395,6 +395,9 @@ test('Free sees one short credits CTA with no balance or purchase UI', async () 
 	expect(html).toContain('id="credits"')
 	expect(text).toContain('Credits are available on Pro.')
 	expect(html).toContain('>Switch to Pro<')
+	// A Pro trial pays here too: pick the interval and enter a promo code.
+	expect(text).toContain('Promo code (optional)')
+	expect(text).toContain('Annual')
 	expect(
 		[
 			'data-credits-balance',

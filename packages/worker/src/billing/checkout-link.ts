@@ -7,6 +7,7 @@
  * Stripe Checkout Session exists until the person confirms on the link page.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import type { AccountBillingLoaderData } from '#universal/loader-data.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
 	authorize,
@@ -244,6 +245,7 @@ export function evaluateCheckoutLinkForSession(input: {
 	org: unknown
 	plan: unknown
 	interval: unknown
+	promoCode?: unknown
 	baseUrl: string
 	now: Date
 }) {
@@ -258,8 +260,37 @@ export function evaluateCheckoutLinkForSession(input: {
 			}),
 		org: input.org,
 		plan: input.plan,
+		promoCode: input.promoCode,
 		interval: input.interval,
 		baseUrl: input.baseUrl,
 		now: input.now,
 	})
+}
+
+/**
+ * A `?code=` on the billing page, as from a sale email: a running campaign
+ * code fills the promo field and picks its billing interval. Any other code,
+ * or any code for an organization that already pays, is left out with a note.
+ */
+export async function applyPromoCodeFromLink(input: {
+	env: Env
+	billing: AccountBillingLoaderData
+	code: string
+	now: Date
+}): Promise<AccountBillingLoaderData> {
+	const { billing } = input
+	const code = input.code.trim().toUpperCase()
+	const unpaid = billing.stripePlan === null && billing.manualPlan === 'free'
+	const interval = unpaid
+		? await resolveBlackFridayCodeInterval({
+				env: input.env,
+				code,
+				now: input.now,
+			})
+		: null
+	if (interval) return { ...billing, promoFromLink: { code, interval } }
+	return {
+		...billing,
+		notice: billing.notice ?? checkoutLinkReasons.codeNotApplied,
+	}
 }

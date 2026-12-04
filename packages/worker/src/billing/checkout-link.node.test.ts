@@ -5,6 +5,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
+import type { AccountBillingLoaderData } from '#universal/loader-data.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import type * as StripeClient from '#worker/billing/stripe-client.ts'
@@ -40,7 +41,8 @@ const { billingCheckoutLinkCapability } =
 	await import('#mcp/capabilities/account/billing-checkout-link.ts')
 const { billingManageLinkCapability } =
 	await import('#mcp/capabilities/account/billing-manage-link.ts')
-const { evaluateCheckoutLinkForSession } = await import('./checkout-link.ts')
+const { applyPromoCodeFromLink, evaluateCheckoutLinkForSession } =
+	await import('./checkout-link.ts')
 
 const duringSale = new Date('2026-12-01T09:00:00-08:00')
 const afterSale = new Date('2026-12-05T00:00:00-08:00')
@@ -215,7 +217,7 @@ const acmeAsMember = { id: 'org-acme', slug: 'acme', role: 'member' } as const
 function openLink(
 	person: Person,
 	orgSlug: string,
-	query: { plan?: string; interval?: string } = {},
+	query: { plan?: string; interval?: string; code?: string } = {},
 	now = new Date(),
 ) {
 	return evaluateCheckoutLinkForSession({
@@ -224,6 +226,7 @@ function openLink(
 		org: orgSlug,
 		plan: query.plan ?? 'pro',
 		interval: query.interval ?? 'month',
+		promoCode: query.code,
 		baseUrl: 'https://kody.codes',
 		now,
 	})
@@ -744,4 +747,49 @@ test('billingManageLink returns the billing page, or the same plain reasons', as
 	).rejects.toThrow(
 		'billingManageLink runs for a person or their agent. Call it from an interactive MCP session, execute, the Open API, or the kody CLI. Package app and job code cannot call it.',
 	)
+})
+
+test('a ?code= on the checkout page picks the campaign interval or is left out with a note', async () => {
+	expect(
+		await openLink('ada', 'acme', { code: 'blackfriday-yearly' }),
+	).toMatchObject({
+		ok: true,
+		interval: 'year',
+		codeNote: null,
+	})
+	expect(await openLink('ada', 'acme', { code: 'SPRING' })).toMatchObject({
+		ok: true,
+		interval: 'month',
+		codeNote: expect.stringContaining('could not be applied'),
+	})
+})
+
+test('a ?code= on the billing page fills a running campaign code and drops others', async () => {
+	const unpaid = {
+		stripePlan: null,
+		manualPlan: 'free',
+		effectivePlan: 'pro',
+	} as unknown as AccountBillingLoaderData
+	const apply = (
+		billing: AccountBillingLoaderData,
+		code: string,
+		now = duringSale,
+	) => applyPromoCodeFromLink({ env, billing, code, now })
+	expect(await apply(unpaid, ' blackfriday-yearly ')).toMatchObject({
+		promoFromLink: { code: 'BLACKFRIDAY-YEARLY', interval: 'year' },
+	})
+	expect(await apply(unpaid, 'BLACKFRIDAY-MONTHLY')).toMatchObject({
+		promoFromLink: { code: 'BLACKFRIDAY-MONTHLY', interval: 'month' },
+	})
+	for (const dropped of [
+		await apply(unpaid, 'SPRING'),
+		await apply(unpaid, 'BLACKFRIDAY-YEARLY', afterSale),
+		await apply(
+			{ ...unpaid, stripePlan: 'pro' } as AccountBillingLoaderData,
+			'BLACKFRIDAY-YEARLY',
+		),
+	]) {
+		expect(dropped).not.toHaveProperty('promoFromLink')
+		expect(dropped.notice).toContain('could not be applied')
+	}
 })

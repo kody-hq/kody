@@ -54,7 +54,7 @@ import {
 	fieldDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
 import { Input } from '../components/input.tsx'
-import { Checkbox } from '../components/choice-controls.tsx'
+import { Checkbox, Radio } from '../components/choice-controls.tsx'
 
 /** Anchor for `/account/usage#credits` (`accountCreditsPath`). */
 const creditsSectionId = 'credits'
@@ -150,6 +150,10 @@ export function AccountUsageCreditsSection(
 	)
 	const saving = settingsMutation.isPending
 	const [switchPending, setSwitchPending] = useState(false)
+	const [switchInterval, setSwitchInterval] = useState<'month' | 'year'>(
+		'month',
+	)
+	const [switchPromoCode, setSwitchPromoCode] = useState('')
 
 	function applyCredits(credits: AccountUsageCredits) {
 		setAppliedCredits(credits)
@@ -231,7 +235,11 @@ export function AccountUsageCreditsSection(
 			return
 		}
 		const isCurrent = capture()
-		const result = await checkout({ orgSlug })
+		const result = await checkout({
+			orgSlug,
+			interval: switchInterval,
+			promoCode: switchPromoCode,
+		})
 		if (!result) return
 		if (!isCurrent()) return
 		if (result.ok) {
@@ -258,6 +266,59 @@ export function AccountUsageCreditsSection(
 				{message}
 			</AccountManagementMessage>
 		) : null
+	}
+
+	function renderSwitchToProChoices() {
+		return (
+			<div css={{ display: 'grid', gap: spacing.sm }}>
+				<fieldset
+					css={{
+						border: 0,
+						margin: 0,
+						padding: 0,
+						display: 'flex',
+						flexWrap: 'wrap',
+						gap: spacing.md,
+					}}
+				>
+					<legend css={fieldLabelCss}>Billing</legend>
+					{(['month', 'year'] as const).map((interval) => (
+						<label
+							key={interval}
+							css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}
+						>
+							<Radio
+								name="switch-to-pro-interval"
+								checked={switchInterval === interval}
+								disabled={switchPending}
+								onChange={() => setSwitchInterval(interval)}
+							/>
+							<span>{interval === 'year' ? 'Annual' : 'Monthly'}</span>
+						</label>
+					))}
+				</fieldset>
+				<div css={fieldCss}>
+					<label htmlFor="switch-to-pro-promo-code" css={fieldLabelCss}>
+						Promo code (optional)
+					</label>
+					<Input
+						id="switch-to-pro-promo-code"
+						type="text"
+						autoComplete="off"
+						spellCheck={false}
+						maxLength={64}
+						value={switchPromoCode}
+						disabled={switchPending}
+						onInput={(event) => {
+							setSwitchPromoCode(
+								(event.currentTarget as HTMLInputElement).value,
+							)
+						}}
+						css={{ maxWidth: '16rem' }}
+					/>
+				</div>
+			</div>
+		)
 	}
 
 	function renderSwitchToProButton(label: string) {
@@ -351,14 +412,10 @@ export function AccountUsageCreditsSection(
 				description="Credits are available on Pro. Pro usage past its monthly include runs on prepaid credits and stops when they run out."
 			>
 				{renderMessage()}
+				{credits.canSwitchToPro ? renderSwitchToProChoices() : null}
 				<div css={accountActionsCss}>
 					{credits.canSwitchToPro ? (
-						<>
-							{renderSwitchToProButton('Switch to Pro')}
-							<TextLink href={credits.billingHref}>
-								Pay yearly or use a promo code
-							</TextLink>
-						</>
+						renderSwitchToProButton('Switch to Pro')
 					) : (
 						<TextLink href={credits.billingHref}>Go to billing</TextLink>
 					)}

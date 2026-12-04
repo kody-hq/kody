@@ -156,7 +156,7 @@ export function AccountBillingPage({
 	currentHref: string
 }) {
 	const capture = useSubmitterScope()
-	const [promoCode, setPromoCode] = useState('')
+	const [promoCode, setPromoCode] = useState(payload.promoFromLink?.code ?? '')
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(
 			payload.error ?? payload.notice ?? null,
@@ -198,7 +198,7 @@ export function AccountBillingPage({
 	>(null)
 	const [selectedIntervalByPlan, setSelectedIntervalByPlan] = useState<
 		Record<PaidTier, BillingInterval>
-	>({ pro: 'month' })
+	>({ pro: payload.promoFromLink?.interval ?? 'month' })
 	function applyPayload(payload: AccountBillingLoaderData) {
 		setFeedback(
 			createUiFeedback(
