@@ -1,14 +1,25 @@
+import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { parseStoredPlanName, parseStripePlanName } from '#universal/plans.ts'
 import {
 	canBuyCreditsForUser,
 	loadAccountUsageCredits,
 } from '#app/account-credits-data.ts'
 import type { BillingPageOrg } from '#app/account-billing-data.ts'
-import { loadAccountUsageStory } from '#app/account-usage-story.ts'
+import {
+	loadAccountUsageStory,
+	presentAccountComputeStory,
+} from '#app/account-usage-story.ts'
 import { isBillingConfigured } from '#worker/billing/billing-config.ts'
-import { readCreditWallet } from '#worker/billing/credit-wallet.ts'
+import {
+	readCreditWallet,
+	sumCreditAutoRefillCents,
+} from '#worker/billing/credit-wallet.ts'
 import { reconcileSignupWelcomeCreditsIfPending } from '#worker/billing/signup-welcome-credits.ts'
-import { readAccountComputeOverage } from '#worker/billing/compute-overage-account.ts'
+import {
+	readAccountComputeOverage,
+	toAccountComputeOverage,
+} from '#worker/billing/compute-overage-account.ts'
+import { readMonthlyComputeUsage } from '#worker/billing/compute-overage-usage.ts'
 import {
 	isPayingForCreditsPro,
 	resolveUserEntitlementFromRow,
@@ -27,7 +38,11 @@ import type {
 	AccountUsageLoaderData,
 	AccountUsageWeekWindow,
 } from '#universal/loader-data.ts'
-import { loadCreditAttributionBreakdown } from '#worker/usage/credit-attribution.ts'
+import {
+	buildCreditAttributionSpend,
+	loadCreditAttributionBreakdown,
+	loadCreditAttributionSources,
+} from '#worker/usage/credit-attribution.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import type { WorkspaceBilling } from '#universal/workspace-charts.ts'
 
@@ -271,52 +286,63 @@ export async function loadAccountBillingSummary(input: {
 		: await readTeamUsageOrg(input.env, input.org)
 	if (!resolved) return null
 	const { usageUserId, username, stripeCustomerId, row } = resolved
+	const db = input.env.APP_DB
+	const month = utcMonthKey(now)
 	const { creditsEligible } = resolveUserPlanFromRow(row, now)
-	const wallet = creditsEligible
-		? await readCreditWallet(input.env.APP_DB, usageUserId)
-		: null
-	const entitlement = await resolveUserEntitlementFromRow({
-		db: input.env.APP_DB,
-		stableUserId: usageUserId,
-		row,
-		now,
-		...(wallet ? { balanceMicroUsd: wallet.balanceMicroUsd } : {}),
-	})
-	const computeOverage = await readAccountComputeOverage({
-		db: input.env.APP_DB,
-		stableUserId: usageUserId,
+	// Every read below depends only on the org row, so they share one round
+	// trip of depth (plus the package labels after the daily units).
+	const walletRead = creditsEligible ? readCreditWallet(db, usageUserId) : null
+	const [entitlement, wallet, usage, refilledThisMonthCents, sources] =
+		await Promise.all([
+			resolveUserEntitlementFromRow({
+				db,
+				stableUserId: usageUserId,
+				row,
+				now,
+				...(walletRead
+					? { balanceMicroUsd: walletRead.then((w) => w.balanceMicroUsd) }
+					: {}),
+			}),
+			walletRead,
+			readMonthlyComputeUsage({ db, stableUserId: usageUserId, month }),
+			creditsEligible
+				? sumCreditAutoRefillCents({ db, userId: usageUserId, month })
+				: 0,
+			loadCreditAttributionSources({
+				db,
+				stableUserId: usageUserId,
+				username,
+				month,
+			}),
+		])
+	const computeOverage = toAccountComputeOverage({
+		usage,
 		plan: entitlement.plan,
 		ladder: entitlement.ladder,
 		creditWallet: entitlement.creditWallet,
 		limitOverrides: entitlement.limitOverrides,
-		now,
 	})
 	const canBuyCredits = canBuyCreditsForUser({
 		row,
 		entitlement,
 		stripeCustomerId,
 	})
-	const [story, whereItWent] = await Promise.all([
-		loadAccountUsageStory({
-			db: input.env.APP_DB,
-			stableUserId: usageUserId,
-			plan: entitlement.plan,
-			creditWallet: entitlement.creditWallet,
-			canBuyCredits: canBuyCredits && isBillingConfigured(input.env),
-			hasPaidProSubscription: isPayingForCreditsPro(row),
-			computeOverage,
-			now,
-		}),
-		loadCreditAttributionBreakdown({
-			db: input.env.APP_DB,
-			stableUserId: usageUserId,
-			username,
-			computeOverage,
-			now,
-		}),
-	])
+	const story = presentAccountComputeStory({
+		plan: entitlement.plan,
+		creditWallet: entitlement.creditWallet,
+		canBuyCredits: canBuyCredits && isBillingConfigured(input.env),
+		hasPaidProSubscription: isPayingForCreditsPro(row),
+		computeOverage,
+		wallet:
+			wallet && entitlement.creditWallet !== 'none'
+				? {
+						balanceMicroUsd: wallet.balanceMicroUsd,
+						autoRefill: { ...wallet.autoRefill, refilledThisMonthCents },
+					}
+				: null,
+	})
 	return {
-		whereItWent,
+		whereItWent: buildCreditAttributionSpend({ sources, computeOverage }),
 		includedCompute: story.includedCompute,
 		creditsAlarm: story.creditsAlarm,
 	}

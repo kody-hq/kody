@@ -83,6 +83,27 @@ export async function loadAccountUsageStory(input: {
 						month,
 					})),
 	])
+	return {
+		activity,
+		...presentAccountComputeStory({ ...input, wallet }),
+	}
+}
+
+/**
+ * Included compute and the credits alarm from already-read meters and wallet.
+ * Pass `wallet: null` when there is no credits wallet.
+ */
+export function presentAccountComputeStory(input: {
+	plan: PlanName
+	creditWallet: CreditWalletState
+	canBuyCredits: boolean
+	hasPaidProSubscription?: boolean
+	computeOverage: AccountUsageComputeOverage | null
+	wallet: {
+		balanceMicroUsd: number
+		autoRefill: CreditsAlarmAutoRefill
+	} | null
+}): Omit<AccountUsageStoryData, 'activity'> {
 	const includedCompute = input.computeOverage
 		? presentIncludedCompute({
 				meters: input.computeOverage.meters,
@@ -91,7 +112,6 @@ export async function loadAccountUsageStory(input: {
 			})
 		: []
 	return {
-		activity,
 		includedCompute,
 		includedComputeSummary: includedComputeSummary({
 			plan: input.plan,
@@ -101,10 +121,10 @@ export async function loadAccountUsageStory(input: {
 		creditsAlarm: resolveCreditsAlarm({
 			creditWallet: input.creditWallet,
 			meters: includedCompute,
-			balanceMicroUsd: wallet?.balanceMicroUsd ?? 0,
+			balanceMicroUsd: input.wallet?.balanceMicroUsd ?? 0,
 			canBuyCredits: input.canBuyCredits,
 			hasPaidProSubscription: input.hasPaidProSubscription === true,
-			autoRefill: wallet?.autoRefill ?? null,
+			autoRefill: input.wallet?.autoRefill ?? null,
 		}),
 	}
 }
