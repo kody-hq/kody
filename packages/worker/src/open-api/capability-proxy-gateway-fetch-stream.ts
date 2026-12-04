@@ -1,5 +1,6 @@
 import { parseJsonText } from '#worker/outbound/typed-failure.ts'
-import { applyServerTimingHeader } from '#worker/server-timing.ts'
+import { formatServerTimingHeader } from '#worker/server-timing.ts'
+import { ecpGatewayHopTimingHeader } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
 	executeGatewayFetch,
 	secretResolutionHeaderName,
@@ -44,11 +45,12 @@ export function capabilityProxyGatewayFetchResponse(
 	upstream: Response,
 	ctx: Pick<ApiInvocationContext, 'principal' | 'serverTiming'>,
 ) {
+	if (ctx.principal.kind !== 'execution-context-run') return upstream
 	const headers = new Headers(upstream.headers)
-	if (ctx.principal.kind === 'execution-context-run') {
-		headers.delete('Server-Timing')
-	}
-	applyServerTimingHeader(headers, ctx.serverTiming)
+	headers.set(
+		ecpGatewayHopTimingHeader,
+		formatServerTimingHeader(ctx.serverTiming ?? []),
+	)
 	return new Response(upstream.body, {
 		status: upstream.status,
 		statusText: upstream.statusText,

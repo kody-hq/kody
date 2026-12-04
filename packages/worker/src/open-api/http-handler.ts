@@ -15,6 +15,11 @@ import {
 } from '#worker/guest/guest-accounts.ts'
 import { guestRestrictionError } from '#worker/guest/guest-policy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	capabilityProxyGatewayFetchPath,
+	ecpGatewayHopTimingHeader,
+	ecpSignatureHeader,
+} from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	assertAccountWritableDb,
@@ -676,14 +681,19 @@ export async function handleOpenApiRequest(input: {
 		})
 		// Auth and routing failures on the streaming gateway hop are Kody's
 		// own errors too, so mark them like the handler's.
-		if (url.pathname === '/v1/capability-proxy/gateway-fetch') {
+		const isGatewayFetch = url.pathname === capabilityProxyGatewayFetchPath
+		if (isGatewayFetch) {
 			apiError.headers[gatewayFetchErrorHeaderName] = apiError.code
 		}
 		if (
 			url.pathname.startsWith('/v1/capability-proxy/') &&
 			serverTiming.length
 		) {
-			apiError.headers['Server-Timing'] = formatServerTimingHeader(serverTiming)
+			const header =
+				isGatewayFetch && input.request.headers.has(ecpSignatureHeader)
+					? ecpGatewayHopTimingHeader
+					: 'Server-Timing'
+			apiError.headers[header] = formatServerTimingHeader(serverTiming)
 		}
 		return apiErrorResponse(apiError)
 	}

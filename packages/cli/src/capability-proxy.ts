@@ -5,6 +5,7 @@ import type {
 } from 'node:http'
 import type { Socket } from 'node:net'
 import { Readable } from 'node:stream'
+import { capabilityProxyGatewayFetchPath } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
 	capabilityProxyForbiddenMessage,
 	currentStoredTokenLifetimeAlias,
@@ -53,8 +54,6 @@ import { readPackageVersion } from './package-info.js'
  */
 const capabilityProxySessionPath = 'v1/capability-proxy/session'
 const capabilityProxyCallPath = 'v1/capability-proxy/call'
-/** Streaming ambient/secret fetch hop (raw body; not JSON `/call`). */
-const capabilityProxyGatewayFetchPath = 'v1/capability-proxy/gateway-fetch'
 
 /** Allowlisted metadata headers for {@link capabilityProxyGatewayFetchPath}. */
 export const gatewayFetchUrlHeaderName = 'X-Kody-Gateway-Url'
@@ -570,7 +569,7 @@ export async function callCapabilityProxyGatewayFetchStream(
 ): Promise<Response> {
 	assertTokenSafeApiUrl(input.apiUrl)
 	const url = withOrgQuery(
-		capabilityProxyUrl(input.apiUrl, capabilityProxyGatewayFetchPath),
+		capabilityProxyUrl(input.apiUrl, capabilityProxyGatewayFetchPath.slice(1)),
 		input.org,
 	)
 	if (input.fetchFn) {

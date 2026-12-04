@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { ecpGatewayHopTimingHeader } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { ApiError } from './errors.ts'
@@ -216,14 +217,17 @@ test('runCapabilityProxyGatewayFetchStream forwards the body stream and returns 
 	expect(await gatewayArg.request.text()).toBe('raw-bytes')
 })
 
-test('gateway responses expose only Kody timing to execution-context runs', async () => {
+test('gateway responses preserve origin timing and overwrite the reserved hop timing header', async () => {
+	const originTiming =
+		'operation;dur=999;desc="origin, operation", dispatch;dur=999, lease;dur=999'
 	const upstream = () =>
 		new Response('upstream-body', {
 			status: 201,
 			statusText: 'Created',
 			headers: {
 				'Content-Type': 'text/plain',
-				'Server-Timing': 'operation;dur=999, dispatch;dur=999, lease;dur=999',
+				'Server-Timing': originTiming,
+				[ecpGatewayHopTimingHeader]: 'operation;dur=999',
 			},
 		})
 	const serverTiming = [{ name: 'operation', durationMs: 12 }]
@@ -239,7 +243,10 @@ test('gateway responses expose only Kody timing to execution-context runs', asyn
 		},
 		serverTiming,
 	})
-	expect(response.headers.get('Server-Timing')).toBe('operation;dur=12')
+	expect(response.headers.get('Server-Timing')).toBe(originTiming)
+	expect(response.headers.get(ecpGatewayHopTimingHeader)).toBe(
+		'operation;dur=12',
+	)
 	expect(response.headers.get('Content-Type')).toBe('text/plain')
 	expect(response.status).toBe(201)
 	expect(response.statusText).toBe('Created')
@@ -249,7 +256,7 @@ test('gateway responses expose only Kody timing to execution-context runs', asyn
 			principal: { kind: 'mcp' },
 			serverTiming,
 		}).headers.get('Server-Timing'),
-	).toBe('operation;dur=999, dispatch;dur=999, lease;dur=999, operation;dur=12')
+	).toBe(originTiming)
 })
 
 test('runCapabilityProxyGatewayFetchStream propagates missing-secret caller errors', async () => {

@@ -20,6 +20,8 @@ import {
 	ecpPackageRuntimeStoreFeature,
 	ecpRunStartAckFeature,
 	ecpCancelTimingFeature,
+	capabilityProxyGatewayFetchPath,
+	ecpGatewayHopTimingHeader,
 	ecpLostAfterDeadlineMs,
 	ecpHopOpMaxLength,
 	ecpHopOperationLimit,
@@ -138,11 +140,13 @@ function hopOperationKey(
 	).slice(0, ecpHopOpMaxLength)
 }
 
-function hopSample(response: Response, base: HopSample): HopSample {
+function hopSample(
+	response: Response,
+	base: HopSample,
+	timingHeader: string,
+): HopSample {
 	const transport = readHopTransportTiming(response)
-	const timing = parseServerTimingDurations(
-		response.headers.get('server-timing'),
-	)
+	const timing = parseServerTimingDurations(response.headers.get(timingHeader))
 	const sample: HopSample = {
 		...base,
 		failed: !response.ok,
@@ -393,6 +397,7 @@ export function runScopedFetch(input: {
 			if (name !== 'authorization') headers[name] = value
 		})
 		const isCapabilityHop = url.pathname.startsWith('/v1/capability-proxy/')
+		const isGatewayFetch = url.pathname === capabilityProxyGatewayFetchPath
 		const hopStartedAt = isCapabilityHop ? performance.now() : 0
 		let response: Response | undefined
 		try {
@@ -408,6 +413,15 @@ export function runScopedFetch(input: {
 				fetchFn: base,
 				signal,
 			})
+			if (isGatewayFetch && response.headers.has(ecpGatewayHopTimingHeader)) {
+				const headers = new Headers(response.headers)
+				headers.delete(ecpGatewayHopTimingHeader)
+				return new Response(response.body, {
+					status: response.status,
+					statusText: response.statusText,
+					headers,
+				})
+			}
 			return response
 		} finally {
 			if (isCapabilityHop && input.hopStats) {
@@ -424,7 +438,13 @@ export function runScopedFetch(input: {
 					ms,
 					failed: true,
 				}
-				const sample: HopSample = response ? hopSample(response, base) : base
+				const sample: HopSample = response
+					? hopSample(
+							response,
+							base,
+							isGatewayFetch ? ecpGatewayHopTimingHeader : 'server-timing',
+						)
+					: base
 				stats.maxMs = Math.max(stats.maxMs ?? 0, ms)
 				if (sample.newConnection) {
 					stats.newConnections = (stats.newConnections ?? 0) + 1
