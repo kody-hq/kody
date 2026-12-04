@@ -332,6 +332,11 @@ function seedFixture(options?: FixtureOptions) {
 	return fixture
 }
 
+/** Accepts the deferred last-opened write a signed-in page visit makes. */
+const lastOpenedOnlyDb = {
+	prepare: () => ({ bind: () => ({ run: async () => ({}) }) }),
+}
+
 async function serveHelloWorld(input?: {
 	kodyId?: string
 	restPath?: string
@@ -368,7 +373,7 @@ async function serveHelloWorld(input?: {
 	return await servePackageAppRequest({
 		request: new Request(`${requestOrigin}${requestPath}`, input?.init),
 		env: {
-			APP_DB: input?.externalVisitor?.db ?? {},
+			APP_DB: input?.externalVisitor?.db ?? lastOpenedOnlyDb,
 			BUNDLE_ARTIFACTS_KV: {},
 			...input?.env,
 		} as Env,
