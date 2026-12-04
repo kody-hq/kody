@@ -80,7 +80,12 @@ test('uses the visible apps and execute permissions from the same inventory read
 })
 
 test('the Overview list fills its limit with apps the viewer may open', async () => {
-	const result = await loadOrgOpenableAppsData({ env, user, binding, limit: 2 })
+	const result = await loadOrgOpenableAppsData({
+		env,
+		user,
+		binding,
+		limit: 2,
+	})
 	expect(result.apps.map((app) => app.kodyId)).toEqual([
 		'newest-app',
 		'older-app',
@@ -89,15 +94,26 @@ test('the Overview list fills its limit with apps the viewer may open', async ()
 })
 
 test('the Overview list stops resolving links once it is full', async () => {
-	const result = await loadOrgOpenableAppsData({ env, user, binding, limit: 1 })
+	const result = await loadOrgOpenableAppsData({
+		env,
+		user,
+		binding,
+		limit: 1,
+	})
 	expect(result.apps.map((app) => app.kodyId)).toEqual(['newest-app'])
 	expect(mocks.resolvePackageAppLinks).toHaveBeenCalledTimes(1)
 })
 
 test('the Overview list puts apps the viewer opened first, newest open first', async () => {
-	mocks.loadOrgRepositoriesData.mockResolvedValue({
-		profile: { username: 'acme' },
-		packages: [
+	mocks.loadOrgAppListData.mockResolvedValue({
+		username: 'acme',
+		executableApps: new Set([
+			'newest-app',
+			'middle-app',
+			'older-app',
+			'oldest-app',
+		]),
+		apps: [
 			pkg('newest-app', true),
 			pkg('middle-app', true),
 			pkg('older-app', true),

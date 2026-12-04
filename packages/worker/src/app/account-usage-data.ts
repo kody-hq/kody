@@ -345,7 +345,10 @@ type AccountBillingUsageInput = {
 	now?: Date
 }
 
-async function readAccountBillingUsage(input: AccountBillingUsageInput) {
+async function readAccountBillingUsage(
+	input: AccountBillingUsageInput,
+	includeBillingSummary: boolean,
+) {
 	const now = input.now ?? new Date()
 	const resolved = input.org.personal
 		? await readPersonalUsageOrg(input.env, input.userId)
@@ -371,15 +374,17 @@ async function readAccountBillingUsage(input: AccountBillingUsageInput) {
 			}),
 			walletRead,
 			readMonthlyComputeUsage({ db, stableUserId: usageUserId, month }),
-			creditsEligible
+			includeBillingSummary && creditsEligible
 				? sumCreditAutoRefillCents({ db, userId: usageUserId, month })
 				: 0,
-			loadCreditAttributionSources({
-				db,
-				stableUserId: usageUserId,
-				username,
-				month,
-			}),
+			includeBillingSummary
+				? loadCreditAttributionSources({
+						db,
+						stableUserId: usageUserId,
+						username,
+						month,
+					})
+				: null,
 		])
 	const computeOverage = toAccountComputeOverage({
 		usage,
@@ -396,13 +401,16 @@ async function readAccountBillingUsage(input: AccountBillingUsageInput) {
 		row,
 		entitlement,
 		computeOverage,
+		wallet,
+		refilledThisMonthCents,
+		sources,
 	}
 }
 
 export async function loadAccountCreditAttribution(
 	input: AccountBillingUsageInput,
 ) {
-	const usage = await readAccountBillingUsage(input)
+	const usage = await readAccountBillingUsage(input, false)
 	if (!usage) return null
 	return loadCreditAttributionBreakdown({
 		db: input.env.APP_DB,
@@ -416,12 +424,12 @@ export async function loadAccountCreditAttribution(
 export async function loadAccountBillingSummary(
 	input: AccountBillingUsageInput,
 ): Promise<WorkspaceBilling | null> {
-	const usage = await readAccountBillingUsage(input)
-	if (!usage) return null
+	const usage = await readAccountBillingUsage(input, true)
+	if (!usage?.sources) return null
 	const {
-		now,
-		usageUserId,
-		username,
+		wallet,
+		refilledThisMonthCents,
+		sources,
 		stripeCustomerId,
 		row,
 		entitlement,
