@@ -103,7 +103,7 @@ export const executionContextsUnavailableCode = 'execution_contexts_unavailable'
 const ticketLifetimeMs = 30_000
 const historyRetentionMs = 30 * 24 * 60 * 60 * 1000
 const historyMaxRows = 1_000
-const maxRunResultBytes = 1024 * 1024
+const maxRunOutcomeBytes = 1024 * 1024
 const queuedRetryMs = 30_000
 const queuedAcceptWindowMs = 10_000
 
@@ -2094,12 +2094,11 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				body.structuredContent && typeof body.structuredContent === 'object'
 					? (body.structuredContent as Record<string, unknown>)
 					: {},
-			...(timing ? { timing } : {}),
 		}
 		let boundedResult: ExecutionContextRunResult = result
 		let resultJson = JSON.stringify(boundedResult)
 		let resultBytes = new TextEncoder().encode(resultJson).byteLength
-		const limit = maxRunResultBytes
+		const limit = maxRunOutcomeBytes
 		if (resultBytes > limit && !boundedResult.isError) {
 			boundedResult = limitExecutionContextRunResult(
 				boundedResult,
@@ -2116,8 +2115,11 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					error: `The run's result was ${resultBytes} bytes; the maximum is ${limit} bytes (payload_too_large).`,
 					errorCode: 'payload_too_large',
 				},
-				...(timing ? { timing } : {}),
 			} satisfies ExecutionContextRunResult)
+		}
+		// Sanitized timing has its own bounds and does not consume the outcome budget.
+		if (timing) {
+			resultJson = `${resultJson.slice(0, -1)},"timing":${JSON.stringify(timing)}}`
 		}
 		const finalResult = JSON.parse(resultJson) as ExecutionContextRunResult
 		if (finalResult.isError && body.cancelReason === 'deadline') {

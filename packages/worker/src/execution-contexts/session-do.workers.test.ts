@@ -855,6 +855,50 @@ test('revoking a context fails its queued runs at once', async () => {
 	expect(await stub.listQueued()).toEqual([])
 })
 
+test('hop timing does not consume the run outcome budget', async () => {
+	const ecid = 'ec_result_budget'
+	const { stub, next, send } = await connect(ecid)
+	const outcome = {
+		isError: false,
+		content: [{ type: 'text', text: '42' }],
+		structuredContent: { result: 42, logs: [''] },
+	}
+	const logBytes = 1024 * 1024 - JSON.stringify(outcome).length - 32
+	outcome.structuredContent.logs[0] = 'x'.repeat(logBytes)
+	const timing = {
+		daemonMs: 100,
+		hopCount: 5,
+		hopMs: 80,
+		hopOps: [{ op: 'kody.metaGetCurrentUser', count: 5, totalMs: 80 }],
+	}
+	for (const withTiming of [false, true]) {
+		const runId = withTiming ? 'run_timed' : 'run_untimed'
+		const dispatching = stub.dispatch({
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: null,
+			position: 1,
+		})
+		const request = await next('run.request')
+		await send('run.accept', { runId }, { re: request.seq })
+		expect(await dispatching).toEqual({ outcome: 'committed' })
+		await next('run.commit')
+		await send('run.result', {
+			runId,
+			...outcome,
+			...(withTiming ? { timing } : {}),
+		})
+		await next('run.result.ack')
+		expect(await stub.awaitResult({ runId, waitMs: 1000 })).toMatchObject({
+			state: 'succeeded',
+			result: {
+				...outcome,
+				...(withTiming ? { timing } : {}),
+			},
+		})
+	}
+})
+
 test('history keeps a failure reason and error summary for failed, cancelled and lost runs', async () => {
 	const ecid = 'ec_failures'
 	const { stub, next, send, ws } = await connect(ecid)
