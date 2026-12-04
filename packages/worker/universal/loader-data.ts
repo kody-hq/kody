@@ -3626,6 +3626,11 @@ type AccountBillingOrg = {
 	seats: number
 }
 
+export type GiftTrialCheckout = {
+	trialEndsAt: string
+	trialEndUnix: number | null
+}
+
 export type AccountBillingLoaderData = {
 	ok: true
 	configured: boolean
@@ -3643,6 +3648,7 @@ export type AccountBillingLoaderData = {
 	 * offered checkout and promo codes. Null otherwise.
 	 */
 	temporaryProEndsAt: string | null
+	giftTrialCheckout?: GiftTrialCheckout
 	hasStripeCustomer: boolean
 	cancelAt: string | null
 	/** Stripe subscription status from on-page refresh; null if unknown/unavailable. */
@@ -3846,6 +3852,7 @@ export type AccountUsageCreditsWallet = {
 }
 
 export type AccountBillingSuccessLoaderData = {
+	giftTrialFirstChargeAt?: string
 	ok: true
 	needsOnboarding: boolean
 	/** Set when this checkout paid for the target of a plan move. */
@@ -3909,6 +3916,7 @@ export type OrgBillingCheckoutLoaderData =
 			interval: 'month' | 'year'
 			/** Why the link's `?code=` was left out, when it was. */
 			codeNote: string | null
+			giftTrialCheckout?: GiftTrialCheckout
 			/** A running sale: its price, or why it does not apply. */
 			offer: { applies: boolean; message: string } | null
 	  }
@@ -3985,6 +3993,7 @@ export type AccountUsageLoaderData = AccountUsageStoryData & {
 	plan: AdminPlanName
 	manualPlan: AdminPlanName
 	stripePlan: AdminPlanName | null
+	giftTrialCheckout?: GiftTrialCheckout
 	today: string
 	weekStart: string
 	entitlementConsumption: Array<AccountUsageEntitlementConsumption>

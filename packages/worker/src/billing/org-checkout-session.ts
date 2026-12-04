@@ -14,6 +14,7 @@ export async function readOrgCheckoutState(db: D1Database, orgId: string) {
 	const { results } = await db
 		.prepare(
 			`SELECT o.stripe_customer_id, o.stripe_checkout_session_id AS current_id,
+			       o.plan, o.second_agent_standard_gift_expires_at,
 			       p.checkout_session_id AS promo_id
 			 FROM orgs o
 			 LEFT JOIN billing_promo_claims p ON p.org_id = o.id
@@ -24,6 +25,8 @@ export async function readOrgCheckoutState(db: D1Database, orgId: string) {
 		.bind(orgId)
 		.all<{
 			stripe_customer_id: string | null
+			plan: string
+			second_agent_standard_gift_expires_at: string | null
 			current_id: string | null
 			promo_id: string | null
 		}>()
@@ -34,20 +37,30 @@ export async function readOrgCheckoutState(db: D1Database, orgId: string) {
 	for (const { promo_id } of results) {
 		if (promo_id) sessionIds.add(promo_id)
 	}
-	return { customerId, currentId, sessionIds }
+	const giftTrialExpiresAt =
+		results[0]?.plan === 'free'
+			? results[0].second_agent_standard_gift_expires_at
+			: null
+	return { customerId, currentId, sessionIds, giftTrialExpiresAt }
 }
 
 export async function expireOrgCheckoutSession(input: {
 	env: StripeEnv & { APP_DB: D1Database }
 	sessionId: string
-}): Promise<'expired' | 'complete'> {
+	terminalSubscriptionIds?: ReadonlySet<string>
+}): Promise<'expired' | 'complete' | 'retired'> {
 	const { env, sessionId } = input
 	async function readStatus() {
 		const session = await getCheckoutSession(env, sessionId)
 		if (session.id !== sessionId) {
 			throw new Error('Stripe returned the wrong checkout session.')
 		}
-		if (session.payment_status === 'paid') return 'complete'
+		if (session.payment_status === 'paid' || session.status === 'complete') {
+			return session.subscription &&
+				input.terminalSubscriptionIds?.has(session.subscription)
+				? 'retired'
+				: 'complete'
+		}
 		return session.status
 	}
 	let status = await readStatus()
@@ -61,10 +74,11 @@ export async function expireOrgCheckoutSession(input: {
 			}
 			// Stripe can reject the expire if Checkout changed since our read.
 			status = await readStatus()
-			if (status !== 'complete' && status !== 'expired') throw error
+			if (status !== 'complete' && status !== 'expired' && status !== 'retired')
+				throw error
 		}
 	}
-	if (status === 'complete') return status
+	if (status === 'complete' || status === 'retired') return status
 	if (status !== 'expired') {
 		throw new Error('Stripe did not confirm checkout expiration.')
 	}

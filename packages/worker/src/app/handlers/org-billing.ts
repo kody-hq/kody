@@ -58,6 +58,10 @@ import {
 	readOrgCheckoutState,
 } from '#worker/billing/org-checkout-session.ts'
 import {
+	giftTrialCheckoutMetadataKey,
+	resolveGiftTrialCheckout,
+} from '#worker/billing/gift-trial-checkout.ts'
+import {
 	BillingLinkError,
 	linkStripeCustomerFromCheckoutSessionAttribution,
 } from '#worker/billing/subscription-sync.ts'
@@ -268,7 +272,7 @@ export async function completeOrgBillingCheckout({
 	try {
 		// Link the Stripe customer onto the request-bound org. The member
 		// is the authorizing actor only (audit email below).
-		await linkStripeCustomerFromCheckoutSessionAttribution({
+		const linked = await linkStripeCustomerFromCheckoutSessionAttribution({
 			env,
 			sessionId,
 			orgId: org.id,
@@ -298,7 +302,15 @@ export async function completeOrgBillingCheckout({
 			personalOrgIdForPerson(user.mcpUser),
 		)
 		const needsOnboarding = !user.emailVerified || !hasMcpClient
-		return { ok: true as const, needsOnboarding }
+		return {
+			ok: true as const,
+			needsOnboarding,
+			...(linked?.giftTrialFirstChargeAt
+				? {
+						giftTrialFirstChargeAt: linked.giftTrialFirstChargeAt,
+					}
+				: {}),
+		}
 	} catch (error) {
 		reportHandledError('complete-org-billing-checkout-link', error)
 		const code = error instanceof BillingLinkError ? error.code : 'link_failed'
@@ -453,16 +465,15 @@ export async function startWebsiteCheckout(input: {
 	}
 
 	const { org } = access
-	const { customerId, currentId, sessionIds } = await readOrgCheckoutState(
-		env.APP_DB,
-		org.id,
-	)
+	const { customerId, currentId, sessionIds, giftTrialExpiresAt } =
+		await readOrgCheckoutState(env.APP_DB, org.id)
 	const seatQuantity = Math.max(1, await countLiveSeats(env.APP_DB, org.id))
 	const billingUrl = orgBillingUrl(request, org.slug).toString()
 	const requestIp = getRequestIp(request) ?? undefined
 	const requestPath = new URL(request.url).pathname
 
 	try {
+		const terminalSubscriptionIds = new Set<string>()
 		if (customerId) {
 			// An existing subscriber must change plans on their current
 			// subscription. A second Checkout Session would create a second
@@ -472,10 +483,19 @@ export async function startWebsiteCheckout(input: {
 			// the Pro price so a retired price is never offered.
 			// Only Kody subscriptions. Never portal-update a shared-account
 			// product (for example GratiText Premium) onto a Kody price.
+			const subscriptions = await listSubscriptions(env, customerId)
 			const planRetaining = selectKodyPlanRetainingSubscriptions(
 				env,
-				await listSubscriptions(env, customerId),
+				subscriptions,
 			)
+			for (const subscription of subscriptions) {
+				if (
+					subscription.status === 'canceled' ||
+					subscription.status === 'incomplete_expired'
+				) {
+					terminalSubscriptionIds.add(subscription.id)
+				}
+			}
 			if (planRetaining.length > 0 && input.newSubscriptionOnly) {
 				return operationResult(
 					{
@@ -572,7 +592,11 @@ export async function startWebsiteCheckout(input: {
 		try {
 			for (const sessionId of sessionIds) {
 				if (
-					(await expireOrgCheckoutSession({ env, sessionId })) === 'complete'
+					(await expireOrgCheckoutSession({
+						env,
+						sessionId,
+						...(sessionId === currentId ? { terminalSubscriptionIds } : {}),
+					})) === 'complete'
 				) {
 					return operationResult(
 						{
@@ -640,6 +664,8 @@ export async function startWebsiteCheckout(input: {
 		// Org is the billing subject; the signed-in member only authorizes.
 		const clientReferenceId = await createBillingLinkReference(env, org.id)
 		const successUrl = `${orgBillingUrl(request, org.slug, 'success').toString()}?session_id={CHECKOUT_SESSION_ID}`
+		const giftTrial = resolveGiftTrialCheckout(giftTrialExpiresAt, new Date())
+		const trialEndUnix = giftTrial?.trialEndUnix
 		const createSession = (claim: typeof promoClaim) =>
 			createCheckoutSession(env, {
 				priceId,
@@ -649,11 +675,15 @@ export async function startWebsiteCheckout(input: {
 				quantity: seatQuantity,
 				...(customerId ? { customerId } : { customerEmail: user.email }),
 				...(claim ? { promotionCodeId: claim.promotionCodeId } : {}),
+				...(trialEndUnix ? { trialEndUnix } : {}),
 				// Org identity on Stripe objects (ADR 0065). HMAC client_reference_id
 				// is also org-backed and verified on link.
 				metadata: {
 					...buildOrgBillingMetadata(org.id),
 					kody_plan: plan,
+					...(trialEndUnix && giftTrial
+						? { [giftTrialCheckoutMetadataKey]: giftTrial.trialEndsAt }
+						: {}),
 					...(claim
 						? promoClaimMetadata({
 								userId: user.mcpUser.userId,

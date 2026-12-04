@@ -87,6 +87,7 @@ const checkoutSessionSchema = object({
 	metadata: optional(nullable(record(string(), string()))),
 	status: optional(nullable(string())),
 	payment_status: optional(nullable(string())),
+	subscription: optional(nullable(string())),
 })
 
 const createdCheckoutSessionSchema = object({
@@ -453,6 +454,7 @@ export async function createCheckoutSession(
 		quantity?: number
 		/** A promotion code Kody already validated (`promo_...`). */
 		promotionCodeId?: string
+		trialEndUnix?: number
 		/** Unix seconds; Stripe accepts 30 minutes to 24 hours from now. */
 		expiresAtUnix?: number
 	},
@@ -497,6 +499,9 @@ export async function createCheckoutSession(
 		// reverse charge.
 		'automatic_tax[enabled]': 'true',
 		'tax_id_collection[enabled]': 'true',
+	}
+	if (input.trialEndUnix !== undefined) {
+		form['subscription_data[trial_end]'] = String(input.trialEndUnix)
 	}
 	// No `allow_promotion_codes`: coupons can only be limited by product, and
 	// monthly and annual are one product, so Stripe's own code box would let a

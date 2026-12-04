@@ -169,6 +169,7 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 			// code box would let one-month codes apply to annual.
 			allow_promotion_codes: null,
 			'discounts[0][promotion_code]': null,
+			'subscription_data[trial_end]': null,
 			'customer_update[address]': null,
 			'customer_update[name]': null,
 		}
@@ -198,15 +199,18 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 		await createCheckoutSession(env, {
 			...checkoutInput,
 			promotionCodeId: 'promo_agency_1',
+			trialEndUnix: 1796860800,
 		})
 		expect(
 			formFields(fetchMock.mock.calls[0]?.[1], [
 				'discounts[0][promotion_code]',
 				'allow_promotion_codes',
+				'subscription_data[trial_end]',
 			]),
 		).toEqual({
 			'discounts[0][promotion_code]': 'promo_agency_1',
 			allow_promotion_codes: null,
+			'subscription_data[trial_end]': '1796860800',
 		})
 	}
 

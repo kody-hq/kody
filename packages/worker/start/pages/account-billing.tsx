@@ -8,6 +8,7 @@ import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.
 import { buildBillingFailureAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { formatTimestampDate as formatCancelDate } from '../components/local-timestamp.tsx'
+import { giftTrialCheckoutCopy } from './gift-trial-checkout-copy.tsx'
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import {
@@ -416,12 +417,15 @@ export function AccountBillingPage({
 								{formatCancelDate(billing.cancelAt)}.
 							</p>
 						) : null}
-						{billing.temporaryProEndsAt ? (
+						{billing.giftTrialCheckout ? (
 							<p css={descriptionCss}>
-								Your Pro trial ends on{' '}
-								{formatCancelDate(billing.temporaryProEndsAt)}. Subscribe to Pro
-								below to keep it. A promo code applies at checkout, and billing
-								starts the day you subscribe.
+								{giftTrialCheckoutCopy(billing.giftTrialCheckout)}
+							</p>
+						) : billing.temporaryProEndsAt ? (
+							<p css={descriptionCss}>
+								Your temporary Pro access ends on{' '}
+								{formatCancelDate(billing.temporaryProEndsAt)}. Subscribe below
+								to keep Pro.
 							</p>
 						) : null}
 						{billing.creditsEligible && billing.creditsHref ? (

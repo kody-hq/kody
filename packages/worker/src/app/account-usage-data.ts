@@ -10,6 +10,7 @@ import {
 	presentAccountComputeStory,
 } from '#app/account-usage-story.ts'
 import { isBillingConfigured } from '#worker/billing/billing-config.ts'
+import { resolveGiftTrialCheckout } from '#worker/billing/gift-trial-checkout.ts'
 import {
 	readCreditWallet,
 	sumCreditAutoRefillCents,
@@ -137,6 +138,11 @@ export async function loadAccountUsageData(input: {
 
 	const { usageUserId, username, stripeCustomerId, row } = resolved
 	const manualPlan = parseStoredPlanName(row.plan)
+	const stripePlan = parseStripePlanName(row.stripe_plan)
+	const giftTrialCheckout =
+		manualPlan === 'free' && stripePlan === null
+			? resolveGiftTrialCheckout(row.second_agent_standard_gift_expires_at, now)
+			: null
 	// Best-effort: retry a creation-time welcome grant that failed earlier.
 	// No-ops unless signup_welcome_credits_pending is set (no pre-ship backfill).
 	// Team orgs never receive the signup welcome grant.
@@ -220,7 +226,8 @@ export async function loadAccountUsageData(input: {
 		ok: true,
 		plan: snapshot.plan,
 		manualPlan,
-		stripePlan: parseStripePlanName(row.stripe_plan),
+		stripePlan,
+		...(giftTrialCheckout ? { giftTrialCheckout } : {}),
 		today: snapshot.today,
 		weekStart: snapshot.weekStart,
 		entitlementConsumption: snapshot.resources.map(toAccountUsageRow),

@@ -539,6 +539,7 @@ export function AccountUsagePage({
 							orgSlug={orgSlug}
 							credits={usage.credits}
 							newSubscription={usage.stripePlan === null}
+							giftTrialCheckout={usage.giftTrialCheckout}
 							notice={usage.notice}
 							error={usage.error}
 						/>

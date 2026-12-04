@@ -215,13 +215,14 @@ async function checkout(
 		body: { plan: 'pro', ...body },
 	})
 	const session = mocks.createCheckoutSession.mock.lastCall?.[1] as
-		| { priceId: string; promotionCodeId?: string }
+		| { priceId: string; promotionCodeId?: string; trialEndUnix?: number }
 		| undefined
 	return {
 		status: response.status,
 		data: response.data,
 		priceId: session?.priceId,
 		promotionCodeId: session?.promotionCodeId,
+		trialEndUnix: session?.trialEndUnix,
 	}
 }
 
@@ -424,12 +425,15 @@ function stripeSession(id: string, status: string, payment_status = 'unpaid') {
 test.each(['Free', 'Pro trial'])(
 	'%s org gets the yearly sale price after backing out of monthly Checkout',
 	async (plan) => {
+		const trialEnd = '2026-12-10T00:00:00.000Z'
+		const trialEndUnix =
+			plan === 'Pro trial' ? Date.parse(trialEnd) / 1000 : undefined
 		if (plan === 'Pro trial') {
 			sqlite
 				.prepare(
 					`UPDATE orgs SET second_agent_standard_gift_expires_at = ? WHERE id = 'org-acme'`,
 				)
-				.run('2026-12-10T00:00:00.000Z')
+				.run(trialEnd)
 		} else {
 			// Exercise the pre-deploy claim lookup for an org without a stored session.
 			mocks.createCheckoutSession.mockResolvedValueOnce({
@@ -441,6 +445,7 @@ test.each(['Free', 'Pro trial'])(
 		expect(monthly).toMatchObject({
 			status: 200,
 			promotionCodeId: 'promo_monthly',
+			trialEndUnix,
 		})
 		const monthlyId = String(orgCheckoutSessionId())
 		if (plan === 'Free') {
@@ -462,6 +467,7 @@ test.each(['Free', 'Pro trial'])(
 		expect(yearly).toMatchObject({
 			status: 200,
 			promotionCodeId: 'promo_yearly',
+			trialEndUnix,
 		})
 		expect(mocks.expireCheckoutSession).toHaveBeenCalledExactlyOnceWith(
 			env,
@@ -476,6 +482,19 @@ test.each(['Free', 'Pro trial'])(
 		])
 	},
 )
+
+test('a gift trial below the Checkout minimum still gets the sale without deferring billing', async () => {
+	sqlite
+		.prepare(
+			`UPDATE orgs SET second_agent_standard_gift_expires_at = ? WHERE id = 'org-acme'`,
+		)
+		.run(new Date(duringSale.getTime() + 47 * 60 * 60 * 1000).toISOString())
+	expect(await checkout('ada', 'acme', { interval: 'year' })).toMatchObject({
+		status: 200,
+		promotionCodeId: 'promo_yearly',
+		trialEndUnix: undefined,
+	})
+})
 
 test.each(['already paid', 'paid during expiration'])(
 	'%s checkout keeps its claim and blocks a replacement',
@@ -505,6 +524,52 @@ test.each(['already paid', 'paid during expiration'])(
 		expect(mocks.createCheckoutSession).toHaveBeenCalledTimes(1)
 		expect(claimRows()).toEqual(before)
 		expect(orgCheckoutSessionId()).toBe('cs_test')
+	},
+)
+
+test.each(['canceled', 'active', 'unrelated canceled'])(
+	'a stored completed checkout for subscription case %s is never expired',
+	async (status) => {
+		await checkout('ada', 'acme', { interval: 'month' })
+		sqlite
+			.prepare(
+				`UPDATE orgs SET stripe_customer_id = 'cus_acme' WHERE id = 'org-acme'`,
+			)
+			.run()
+		sqlite.prepare(`UPDATE billing_promo_claims SET status = 'claimed'`).run()
+		const before = claimRows()
+		mocks.getCheckoutSession.mockResolvedValueOnce({
+			...stripeSession('cs_test', 'complete', 'paid'),
+			subscription: 'sub_completed',
+		})
+		mocks.listSubscriptions.mockResolvedValueOnce([
+			{
+				id: status === 'unrelated canceled' ? 'sub_other' : 'sub_completed',
+				status: status === 'active' ? 'active' : 'canceled',
+				items: {
+					data: [
+						{
+							price: {
+								id: 'price_pro_yearly',
+								recurring: { interval: 'year' },
+							},
+						},
+					],
+				},
+			},
+		])
+		const result = await checkout('ada', 'acme', { interval: 'year' })
+		if (status === 'canceled') {
+			expect(result.status).toBe(200)
+			expect(result.promotionCodeId).toBeUndefined()
+			expect(orgCheckoutSessionId()).not.toBe('cs_test')
+		} else {
+			expect(result.status).toBe(409)
+			expect(orgCheckoutSessionId()).toBe('cs_test')
+		}
+		expect(result.trialEndUnix).toBeUndefined()
+		expect(mocks.expireCheckoutSession).not.toHaveBeenCalled()
+		expect(claimRows()).toEqual(before)
 	},
 )
 

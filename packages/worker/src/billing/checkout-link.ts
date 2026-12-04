@@ -7,7 +7,10 @@
  * Stripe Checkout Session exists until the person confirms on the link page.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import type { AccountBillingLoaderData } from '#universal/loader-data.ts'
+import type {
+	AccountBillingLoaderData,
+	GiftTrialCheckout,
+} from '#universal/loader-data.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
 	authorize,
@@ -18,6 +21,7 @@ import {
 	isBillingConfigured,
 	type BillingInterval,
 } from '#worker/billing/billing-config.ts'
+import { resolveGiftTrialCheckout } from '#worker/billing/gift-trial-checkout.ts'
 import {
 	hasPaidOrGrantedPlanFromRow,
 	userEntitlementColumnsSql,
@@ -60,6 +64,7 @@ export type CheckoutLinkDecision =
 			org: { id: string; slug: string; displayName: string | null }
 			plan: typeof checkoutLinkPlan
 			interval: BillingInterval
+			giftTrialCheckout?: GiftTrialCheckout
 			/** A running sale, and whether its price applies to this checkout. */
 			offer: CheckoutLinkOffer | null
 			/** Set when the caller passed a promo code that cannot be used. */
@@ -224,6 +229,10 @@ export async function evaluateCheckoutLink(input: {
 		interval,
 		now,
 	})
+	const giftTrialCheckout = resolveGiftTrialCheckout(
+		row.second_agent_standard_gift_expires_at,
+		input.now,
+	)
 	return {
 		ok: true,
 		org: {
@@ -233,6 +242,7 @@ export async function evaluateCheckoutLink(input: {
 		},
 		plan: checkoutLinkPlan,
 		interval,
+		...(giftTrialCheckout ? { giftTrialCheckout } : {}),
 		offer,
 		codeNote: code && !codeInterval ? checkoutLinkReasons.codeNotApplied : null,
 	}
