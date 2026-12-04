@@ -1,5 +1,6 @@
 import {
 	allowsTargetlessOwner,
+	checkPermission,
 	computeEffectivePermissions,
 	listScopeIncludes,
 	resourceListScope,
@@ -213,7 +214,8 @@ export const workflowListCapability = defineDomainCapability(
 				effective.credentialScopes &&
 				!effective.credentialScopes.has('job:read')
 			) {
-				return { workflows: [], next_cursor: null }
+				const decision = checkPermission(effective, 'job:read')
+				if (!decision.allowed) throw decision.error
 			}
 			const jobScope = resourceListScope(effective, 'job:read', 'job')
 			const packageScope = resourceListScope(
