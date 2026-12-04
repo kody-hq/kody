@@ -1137,10 +1137,14 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 				pending.push(promise)
 			},
 		})
-	const commit = async (runId: string, handle: RunRecordHandle | null) => {
+	const commit = async (
+		runId: string,
+		handle: RunRecordHandle | null,
+		leaseOverrides: Partial<ExecutionContextLease> = {},
+	) => {
 		const dispatching = stub.dispatch({
 			request: runRequest(runId),
-			lease: { ...lease(ecid, runId), timeoutMs: 300_000 },
+			lease: { ...lease(ecid, runId), timeoutMs: 300_000, ...leaseOverrides },
 			runRecord: handle,
 			position: 1,
 		})
@@ -1149,6 +1153,37 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 		expect((await dispatching).outcome).toBe('committed')
 		await next('run.commit')
 	}
+
+	const grantOverride = handleFor()
+	await commit('run_grant_override_deadline', grantOverride, {
+		timeoutMs: 90_000,
+		surfaceTimeoutMs: 300_000,
+		workflowStep: true,
+	})
+	await send('run.result', {
+		runId: 'run_grant_override_deadline',
+		isError: true,
+		content: [
+			{ type: 'text', text: 'Local execute was cancelled before it finished.' },
+		],
+		structuredContent: {
+			error: 'Local execute was cancelled before it finished.',
+		},
+		cancelReason: 'deadline',
+	})
+	await next('run.result.ack')
+	await drainWaitUntil(pending)
+	const overrideHistory = (await stub.listHistory({})).rows.find(
+		(row) => row.runId === 'run_grant_override_deadline',
+	)
+	expect(overrideHistory?.outcome).toBe('cancelled')
+	expect(overrideHistory?.errorSummary).toContain('grant.limits.timeoutMs')
+	expect(overrideHistory?.errorSummary).toContain(
+		'Kody cloud gives this surface 300s',
+	)
+	expect(overrideHistory?.errorSummary).not.toContain(
+		'the same as on Kody cloud',
+	)
 
 	const local = handleFor()
 	await commit('run_local_deadline', local)

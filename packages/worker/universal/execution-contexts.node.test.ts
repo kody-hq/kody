@@ -203,6 +203,24 @@ test('labels', () => {
 		}),
 	).toBe('2 paths · public and LAN egress · Kody APIs: 3 allowed · 120 s')
 	expect(
+		grantSummaryCell({
+			fs: 1,
+			egress: { mode: 'public' },
+			runtime: 'all',
+			timeoutMs: 90_000,
+			timeoutMsExplicit: false,
+		}),
+	).toBe('1 path · public egress · Kody APIs: all · matches cloud')
+	expect(
+		grantSummaryCell({
+			fs: 1,
+			egress: { mode: 'public' },
+			runtime: 'all',
+			timeoutMs: 90_000,
+			timeoutMsExplicit: true,
+		}),
+	).toBe('1 path · public egress · Kody APIs: all · 90 s (override)')
+	expect(
 		sharingSummary(
 			{
 				level: 'team',
