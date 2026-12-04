@@ -85,7 +85,11 @@ const tooltipCss = {
 	'[data-tooltip-dismissed] > &': { opacity: 0, visibility: 'hidden' as const },
 	// Anchor to the trigger without outranking a trigger's own `position`.
 	// A universal `*:has()` subject breaks Chrome scroll anchoring page-wide.
-	':where(a, button, span):has(> &)': { position: 'relative' as const },
+	// One key per tag: Emotion splits commas inside `:where()` and prefixes
+	// keys that start with `:`.
+	'a:where(:has(> &))': { position: 'relative' as const },
+	'button:where(:has(> &))': { position: 'relative' as const },
+	'span:where(:has(> &))': { position: 'relative' as const },
 }
 
 const sideCss = {
