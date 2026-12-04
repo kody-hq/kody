@@ -12,6 +12,7 @@ import {
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
 import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
+import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import type {
 	RunRecordContext,
 	RunRecordHandle,
@@ -33,11 +34,19 @@ const runLogSuiteTimeoutMs = 60_000
 async function createTenant(label: string, jobIds: ReadonlyArray<string> = []) {
 	const userId = `runs-cap-${label}-${crypto.randomUUID()}`
 	await ensureRbacTestSchema(env.APP_DB)
+	await ensureOrgsTestSchema(env.APP_DB)
 	await seedAccount({
 		db: env.APP_DB,
 		email: `${userId}@example.com`,
 		username: userId,
 		stableUserId: userId,
+	})
+	await insertWorkerFixtureGrant(env.APP_DB, {
+		orgId: userId,
+		personId: userId,
+		resourceType: 'org',
+		resourceId: userId,
+		permissions: ['job:read'],
 	})
 	for (const jobId of jobIds) {
 		await insertWorkerFixtureGrant(env.APP_DB, {
