@@ -1707,6 +1707,7 @@ export type OrgSubjectAccessGrant = OrgGrantView & {
 	via: 'direct' | 'team' | 'everyone'
 	/** Direct grants only: the viewer may change or remove it here. */
 	canRevoke: boolean
+	credentialEditPermissions?: Array<string>
 }
 
 /** A package or credential the viewer may share with this subject. */
@@ -1717,6 +1718,8 @@ export type OrgSubjectAccessOption = {
 	detail: string | null
 	/** Package has an app the viewer may also share (an app grant). */
 	appGrantable: boolean
+	/** Exact permissions the viewer may include in a credential grant. */
+	credentialPermissions?: Array<string>
 }
 
 /** Who an access page describes: a person, a team, or everyone in the organization. */
@@ -1760,7 +1763,7 @@ export type OrgGrantRevokeResult = { grantId: string } & (
 export type OrgSubjectAccessWriteResult = {
 	resourceType: 'package' | 'app' | 'credential'
 	resourceId: string
-	preset: 'read' | 'use' | 'contribute' | 'manage'
+	preset?: 'read' | 'use' | 'contribute' | 'manage'
 } & ({ ok: true; warnings: Array<string> } | { ok: false; error: string })
 
 /** Someone the Grants page can open an access page for. */

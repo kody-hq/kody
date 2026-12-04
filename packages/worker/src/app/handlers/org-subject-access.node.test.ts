@@ -291,6 +291,52 @@ test('an Owner gives a member several packages, an app, and a credential in one 
 	).toMatchObject({ presetLabel: 'Manage' })
 })
 
+test('credential sharing can grant Reveal without granting Use, Update, or Modify permissions', async () => {
+	const { load, grant, tokenId } = await setup()
+	const before = await load('bea', 'ann')
+	expect(before?.options?.credentials).toEqual([
+		expect.objectContaining({
+			resourceId: tokenId,
+			credentialPermissions: [
+				'secret:use',
+				'secret:view',
+				'secret:write',
+				'secret:read',
+				'secret:manage_access',
+			],
+		}),
+	])
+	const saved = await grant('bea', 'ann', [
+		{
+			resourceType: 'credential',
+			resourceId: tokenId,
+			permissions: ['secret:read'],
+		},
+	])
+	expect(saved.data).toMatchObject({ results: [{ ok: true }] })
+	expect((await load('bea', 'ann'))?.grants).toEqual([
+		expect.objectContaining({
+			permissions: ['secret:read'],
+			preset: null,
+			credentialEditPermissions: expect.arrayContaining([
+				'secret:read',
+				'secret:view',
+			]),
+		}),
+	])
+	const updated = await grant('bea', 'ann', [
+		{
+			resourceType: 'credential',
+			resourceId: tokenId,
+			permissions: ['secret:view'],
+		},
+	])
+	expect(updated.data).toMatchObject({ results: [{ ok: true }] })
+	expect((await load('bea', 'ann'))?.grants).toEqual([
+		expect.objectContaining({ permissions: ['secret:view'], preset: null }),
+	])
+})
+
 test('an outside collaborator with a grant has a page; a stranger and an Owner do not take grants', async () => {
 	const { load, grant } = await setup()
 	const cy = await load('bea', 'cy')
