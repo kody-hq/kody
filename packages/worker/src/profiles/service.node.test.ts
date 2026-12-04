@@ -220,6 +220,46 @@ test('a token cannot pass a missing scope to a profile', async () => {
 })
 
 test.each(['create', 'grant'] as const)(
+	'a token cannot %s a Reveal grant that outlives it',
+	async (operation) => {
+		const { db, callerFor, count } = setup()
+		const caller = callerFor({})
+		await giveCredential(db, ['secret:read'])
+		const profile = await createProfile(caller, { name: 'existing' })
+		const token = await mintApiToken({
+			db,
+			userId: caller.actor.userId,
+			orgId: caller.orgId,
+			name: 'finite',
+			scopes: ['profile:manage', 'secret:read'],
+			idleTtlSeconds: 3600,
+			maxLifetimeSeconds: 86400,
+			createdVia: 'api',
+		})
+		caller.request.credential = {
+			...caller.request.credential,
+			kind: 'api-token',
+			id: token.id,
+			scopes: ['profile:manage', 'secret:read'],
+		}
+		const attempt =
+			operation === 'create'
+				? createProfile(caller, { name: 'permanent', grants: [reveal] })
+				: grantToProfile(caller, {
+						profileId: profile.id,
+						grant: reveal,
+						preset: null,
+						label: 'secret-a',
+					})
+		await expect(attempt).rejects.toThrow(/cannot outlive this API token/)
+		expect(count('SELECT COUNT(*) AS n FROM profiles')).toBe(1)
+		expect(
+			count("SELECT COUNT(*) AS n FROM grants WHERE subject_type = 'profile'"),
+		).toBe(0)
+	},
+)
+
+test.each(['create', 'grant'] as const)(
 	'profile %s rolls back if the source grant is revoked at commit',
 	async (op) => {
 		const { db, callerFor, count } = setup()

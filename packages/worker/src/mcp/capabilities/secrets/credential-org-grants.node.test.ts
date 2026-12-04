@@ -419,44 +419,95 @@ test('a personal-org Owner can grant permanent Use despite an expiring explicit 
 	).toEqual({ credential_id: t.annToken, org_id: t.acmeId })
 })
 
-test('a profile cannot grant Use that only its acting person holds', async () => {
-	const t = await setup()
-	const home = t.personal('ann')
-	const caller = t.as('ann', home)
-	await t.db
-		.prepare(`INSERT INTO profiles
-		(id, org_id, acting_user_id, name, depth, created_by_user_id, created_at, updated_at)
-		VALUES ('limited-profile', ?, ?, 'limited', 1, ?, ?, ?)`)
-		.bind(home.id, t.ids.ann, t.ids.ann, now, now)
-		.run()
-	await t.db.batch([
-		t.db
-			.prepare(`INSERT INTO grants
+test.each(['admin', 'member'] as const)(
+	'a personal-org %s cannot make finite Use permanent',
+	async (role) => {
+		const t = await setup()
+		await t.db
+			.prepare(
+				'UPDATE org_memberships SET role = ? WHERE org_id = ? AND user_id = ?',
+			)
+			.bind(role, t.personal('ann').id, t.ids.ann)
+			.run()
+		await t.give(
+			'ann',
+			t.annToken,
+			'secret',
+			['secret:write', 'secret:use'],
+			new Date(Date.now() + 60_000).toISOString(),
+		)
+		await expect(
+			grant({ credential_id: t.annToken }, t.as('ann', t.acmeAs('member'))),
+		).rejects.toThrow(/cannot confer secret:use for longer/)
+		expect(await t.audits('credential.personal_org_granted')).toEqual([])
+		expect(
+			await t.db
+				.prepare('SELECT credential_id FROM credential_org_grants')
+				.first(),
+		).toBeNull()
+	},
+)
+
+test.each([false, true])(
+	'a profile cannot grant beyond narrowed holdings (finite: %s)',
+	async (finite) => {
+		const t = await setup()
+		const home = t.personal('ann')
+		const caller = t.as('ann', home)
+		await t.db
+			.prepare(`INSERT INTO profiles
+		(id, org_id, acting_user_id, name, depth, created_by_user_id, created_at, updated_at, expires_at)
+		VALUES ('limited-profile', ?, ?, 'limited', 1, ?, ?, ?, ?)`)
+			.bind(
+				home.id,
+				t.ids.ann,
+				t.ids.ann,
+				now,
+				now,
+				finite ? new Date(Date.now() + 3600_000).toISOString() : null,
+			)
+			.run()
+		await t.db.batch([
+			t.db
+				.prepare(`INSERT INTO grants
 			(id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
 			VALUES ('profile-grant', ?, 'credential', ?, 'profile', 'limited-profile', ?, ?, ?)`)
-			.bind(home.id, t.annToken, t.ids.ann, now, now),
-		t.db.prepare(
-			"INSERT INTO grant_permissions (grant_id, permission) VALUES ('profile-grant', 'secret:write')",
-		),
-	])
-	const request = caller.callerContext.request!
-	caller.callerContext.request = {
-		...request,
-		credential: { ...request.credential, profileId: 'limited-profile' },
-	}
-	await expect(
-		grant({ org: 'quillworks-co', credential_id: t.annToken }, caller),
-	).rejects.toMatchObject({
-		code: 'profile_grant',
-		permission: 'secret:use',
-	})
-	expect(await t.audits('credential.personal_org_granted')).toEqual([])
-	expect(
-		await t.db
-			.prepare('SELECT credential_id FROM credential_org_grants')
-			.first(),
-	).toBeNull()
-})
+				.bind(home.id, t.annToken, t.ids.ann, now, now),
+			t.db.prepare(
+				"INSERT INTO grant_permissions (grant_id, permission) VALUES ('profile-grant', 'secret:write')",
+			),
+			...(finite
+				? [
+						t.db.prepare(
+							"INSERT INTO grant_permissions (grant_id, permission) VALUES ('profile-grant', 'secret:use')",
+						),
+					]
+				: []),
+		])
+		const request = caller.callerContext.request!
+		caller.callerContext.request = {
+			...request,
+			credential: { ...request.credential, profileId: 'limited-profile' },
+		}
+		const attempt = grant(
+			{ org: 'quillworks-co', credential_id: t.annToken },
+			caller,
+		)
+		if (finite)
+			await expect(attempt).rejects.toThrow(/cannot outlive this profile/)
+		else
+			await expect(attempt).rejects.toMatchObject({
+				code: 'profile_grant',
+				permission: 'secret:use',
+			})
+		expect(await t.audits('credential.personal_org_granted')).toEqual([])
+		expect(
+			await t.db
+				.prepare('SELECT credential_id FROM credential_org_grants')
+				.first(),
+		).toBeNull()
+	},
+)
 
 test('an API token cannot create a permanent grant even with Write and Use scopes', async () => {
 	const t = await setup()

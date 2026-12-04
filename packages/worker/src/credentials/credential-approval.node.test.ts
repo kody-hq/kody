@@ -71,6 +71,12 @@ test.each([
 	},
 	{ role: 'admin', permissions: ['secret:use'], allowed: false },
 	{
+		role: 'admin',
+		permissions: ['secret:use', 'secret:manage_access'],
+		finite: true,
+		allowed: false,
+	},
+	{
 		role: 'member',
 		permissions: ['secret:use', 'secret:manage_access'],
 		allowed: true,
@@ -127,9 +133,15 @@ test.each([
 	},
 )
 
-test.each(['collaborator', 'profile', 'token'] as const)(
-	'a %s cannot delegate with only narrowed Use',
-	async (kind) => {
+test.each([
+	{ kind: 'collaborator', finite: false },
+	{ kind: 'profile', finite: false },
+	{ kind: 'token', finite: false },
+	{ kind: 'profile', finite: true },
+	{ kind: 'token', finite: true },
+] as const)(
+	'a $kind cannot delegate beyond narrowed holdings (finite: $finite)',
+	async ({ kind, finite }) => {
 		const t = await setup()
 		const id = await t.storeKey('resend-prod', 'resend')
 		const { stableUserId } = t.people.ann
@@ -151,11 +163,14 @@ test.each(['collaborator', 'profile', 'token'] as const)(
 			scope.request = { ...scope.request, membership: null }
 		if (kind === 'profile') {
 			const now = new Date().toISOString()
+			const expiry = finite
+				? new Date(Date.now() + 3600_000).toISOString()
+				: null
 			await t.db.batch([
 				t.db
-					.prepare(`INSERT INTO profiles (id, org_id, acting_user_id, name, depth, created_by_user_id, created_at, updated_at)
-					VALUES ('p', ?, ?, 'limited', 1, ?, ?, ?)`)
-					.bind(t.acmeId, stableUserId, stableUserId, now, now),
+					.prepare(`INSERT INTO profiles (id, org_id, acting_user_id, name, depth, created_by_user_id, created_at, updated_at, expires_at)
+					VALUES ('p', ?, ?, 'limited', 1, ?, ?, ?, ?)`)
+					.bind(t.acmeId, stableUserId, stableUserId, now, now, expiry),
 				t.db
 					.prepare(`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
 					VALUES ('g', ?, 'credential', ?, 'profile', 'p', ?, ?, ?)`)
@@ -163,6 +178,13 @@ test.each(['collaborator', 'profile', 'token'] as const)(
 				t.db.prepare(
 					"INSERT INTO grant_permissions (grant_id, permission) VALUES ('g', 'secret:use')",
 				),
+				...(finite
+					? [
+							t.db.prepare(
+								"INSERT INTO grant_permissions (grant_id, permission) VALUES ('g', 'secret:manage_access')",
+							),
+						]
+					: []),
 			])
 			scope.request = {
 				...scope.request,
@@ -170,12 +192,15 @@ test.each(['collaborator', 'profile', 'token'] as const)(
 			}
 		}
 		if (kind === 'token') {
+			const scopes = finite
+				? (['secret:use', 'secret:manage_access'] as const)
+				: (['secret:use'] as const)
 			const token = await mintApiToken({
 				db: t.db,
 				userId: stableUserId,
 				orgId: t.acmeId,
 				name: 'limited',
-				scopes: ['secret:use'],
+				scopes,
 				idleTtlSeconds: 3600,
 				maxLifetimeSeconds: 86400,
 				createdVia: 'api',
@@ -186,7 +211,7 @@ test.each(['collaborator', 'profile', 'token'] as const)(
 					...scope.request.credential,
 					kind: 'api-token',
 					id: token.id,
-					scopes: ['secret:use'],
+					scopes: [...scopes],
 				},
 			}
 		}
@@ -201,13 +226,20 @@ test.each(['collaborator', 'profile', 'token'] as const)(
 			}),
 		).resolves.toMatchObject({
 			status: 'refused',
-			message: expect.stringContaining('secret:manage_access'),
+			message: expect.stringContaining(
+				finite ? 'cannot outlive' : 'secret:manage_access',
+			),
 		})
 		const { mutatePackageCredentialMappings } =
 			await import('#app/handlers/package-credentials.ts')
 		await expect(
 			mutatePackageCredentialMappings({ scope, body: { changes } }),
-		).resolves.toMatchObject({ status: 403 })
+		).resolves.toMatchObject({
+			status: finite ? 409 : 403,
+			...(finite
+				? { data: { error: expect.stringContaining('cannot outlive') } }
+				: {}),
+		})
 		expect(
 			await t.db.prepare('SELECT 1 FROM credential_mappings').first(),
 		).toBeNull()
