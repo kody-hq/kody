@@ -1,4 +1,5 @@
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
+import { ensurePackageAppLastOpenedTestSchema } from '#worker/test-support/package-app-last-opened-test-schema.ts'
 import { env } from 'cloudflare:workers'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
 import { ensureOpenLinkTestSchema } from '#worker/app-visit/open-link-test-schema.ts'
@@ -62,12 +63,11 @@ export async function seedPackageAppAccessFixture() {
 	}
 	await applyD1Migrations(
 		env.APP_DB,
-		TEST_MIGRATIONS.filter(
-			({ name }) =>
-				name.endsWith('-package-app-run-consents.sql') ||
-				name.endsWith('-package-app-last-opened.sql'),
+		TEST_MIGRATIONS.filter(({ name }) =>
+			name.endsWith('-package-app-run-consents.sql'),
 		),
 	)
+	await ensurePackageAppLastOpenedTestSchema()
 	try {
 		await env.APP_DB.prepare(
 			`ALTER TABLE users ADD COLUMN password_changed_at TEXT`,
