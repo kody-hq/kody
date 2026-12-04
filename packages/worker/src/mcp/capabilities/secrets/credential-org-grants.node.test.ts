@@ -354,6 +354,7 @@ test('revoke removes the grant at once and audits it; a lost membership shows th
 
 test.each([
 	['owner', ['secret:write', 'secret:use'], true],
+	['owner', [], false],
 	['admin', ['secret:write', 'secret:use'], true],
 	['admin', [], false],
 	['member', ['secret:write', 'secret:use'], true],
@@ -399,27 +400,7 @@ test.each([
 	},
 )
 
-test('a personal-org Owner can grant permanent Use despite an expiring explicit grant', async () => {
-	const t = await setup()
-	await t.give(
-		'ann',
-		t.annToken,
-		'secret',
-		['secret:write', 'secret:use'],
-		new Date(Date.now() + 60_000).toISOString(),
-	)
-	await expect(
-		grant({ credential_id: t.annToken }, t.as('ann', t.acmeAs('member'))),
-	).resolves.toMatchObject({ created: true, credential_id: t.annToken })
-	expect(await t.audits('credential.personal_org_granted')).toHaveLength(1)
-	expect(
-		await t.db
-			.prepare('SELECT credential_id, org_id FROM credential_org_grants')
-			.first(),
-	).toEqual({ credential_id: t.annToken, org_id: t.acmeId })
-})
-
-test.each(['admin', 'member'] as const)(
+test.each(['owner', 'admin', 'member'] as const)(
 	'a personal-org %s cannot make finite Use permanent',
 	async (role) => {
 		const t = await setup()
