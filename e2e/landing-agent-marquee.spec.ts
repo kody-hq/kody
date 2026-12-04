@@ -44,14 +44,14 @@ test('landing agent marquee navigates on a mouse click', async ({ page }) => {
 	const y = box.y + box.height / 2
 	await page.mouse.move(x, y)
 	const { href, loopCopy } = await page.evaluate(
-		([px, py]) => {
+		({ px, py }) => {
 			const link = document.elementFromPoint(px, py)?.closest('a.landing-agent')
 			return {
 				href: link?.getAttribute('href') ?? null,
 				loopCopy: link?.closest('li')?.getAttribute('aria-hidden') ?? null,
 			}
 		},
-		[x, y],
+		{ px: x, py: y },
 	)
 	expect(href).toMatch(/^\/with\//)
 	// Freshly loaded, the drift is still in the first (aria-hidden) copy.
