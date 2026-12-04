@@ -71,7 +71,7 @@ export function parseGitCredentialRepoPath(path: string): {
  * Git auth is **user-wide across orgs** (ADR 0070 / `guide:auth_setup_git`):
  * there is no `?org=` on the git URL and the login org must not gate access.
  * Authz binds to the **resource owner's** org via membership or a live grant
- * (`loadOrgBindingForOrg(viewer, resourceOwnerId)`), plus the token's scopes.
+ * (`loadOrgBindingForOrg(viewer, resourceOwnerId)`), plus the token's profile and scopes.
  * A user-owned `setup-git` token (`org_binding: user`) must therefore open
  * every `@owner/name.git` the person can already access in any org.
  */
@@ -81,6 +81,7 @@ export async function resolveGitHttpTargetAccess(input: {
 	ownerHandle: string
 	repoName: string
 	scopes: ReadonlyArray<ApiTokenScope> | null
+	profile?: { id: string; orgId: string }
 	needWrite: boolean
 }): Promise<ResolvedGitHttpTarget | null> {
 	const hasReadScope = apiTokenScopesAllow(input.scopes, 'package:read')
@@ -110,6 +111,7 @@ export async function resolveGitHttpTargetAccess(input: {
 			viewer: input.viewer,
 			ownerId: packagePage.userId,
 			scopes: input.scopes,
+			profile: input.profile,
 		})
 		const resource = packageResource({
 			id: packagePage.savedPackage.id,
@@ -184,6 +186,7 @@ export async function resolveGitHttpTargetAccess(input: {
 		viewer: input.viewer,
 		ownerId: identity.ownerId,
 		scopes: input.scopes,
+		profile: input.profile,
 	})
 	// Use targetless authority (same as repoGetGitRemote).
 	// A single-package grant must not open every plain repo under the owner.
@@ -231,7 +234,9 @@ async function loadScopedPackageAccess(input: {
 	/** Resource owner org id (`@owner` of the git URL), never the login org. */
 	ownerId: string
 	scopes: ReadonlyArray<ApiTokenScope> | null
+	profile?: { id: string; orgId: string }
 }): Promise<EffectivePermissions | null> {
+	if (input.profile && input.profile.orgId !== input.ownerId) return null
 	// Bind to the resource owner's org — not token.org_id / MCP login org.
 	const binding = await loadOrgBindingForOrg(
 		input.env.APP_DB,
@@ -246,6 +251,7 @@ async function loadScopedPackageAccess(input: {
 			source: { kind: 'api-token', tokenId: 'git-http' },
 			orgBinding: binding,
 			scopes: input.scopes,
+			profileId: input.profile?.id,
 		}),
 	})
 }
