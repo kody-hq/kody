@@ -16,6 +16,10 @@ import {
 	resolvePackageModuleResolution,
 	resolveSavedPackageBySpecifier,
 } from './module-artifacts.ts'
+import {
+	missingSavedPackageAdvice,
+	parseKodyPackageSpecifier,
+} from '#worker/package-runtime/package-import-resolution.ts'
 
 function createPackageInvokeCheckFailure(input: {
 	message: string
@@ -101,7 +105,12 @@ export async function checkPackageInvokeForRuntimeWithPreloads(input: {
 		specifier: request.specifier,
 	})
 	if (!savedPackage) {
-		const message = `Kody package specifier ${JSON.stringify(request.specifier)} could not be resolved in this org. To use a package from another org, communityFork it into this org and import the copy.`
+		const advice = await missingSavedPackageAdvice({
+			db: input.env.APP_DB,
+			orgId: input.userId,
+			packageName: parseKodyPackageSpecifier(request.specifier).packageName,
+		})
+		const message = `Kody package specifier ${JSON.stringify(request.specifier)} could not be resolved in this org. ${advice}`
 		return {
 			result: createPackageInvokeCheckFailure({
 				message,

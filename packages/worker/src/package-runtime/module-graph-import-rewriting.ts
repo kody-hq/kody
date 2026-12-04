@@ -28,6 +28,7 @@ import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import {
 	parseKodyPackageSpecifier,
 	packageSpecifierPrefix,
+	missingSavedPackageAdvice,
 	resolveSavedPackageImport,
 	SavedPackageNotFoundError,
 } from './package-import-resolution.ts'
@@ -392,7 +393,14 @@ async function ensurePackageResolved(
 		specifier: parsed,
 	})
 	if (!resolution) {
-		throw new SavedPackageNotFoundError(parsed.packageName)
+		throw new SavedPackageNotFoundError(
+			parsed.packageName,
+			await missingSavedPackageAdvice({
+				db: state.env.APP_DB,
+				orgId: state.userId,
+				packageName: parsed.packageName,
+			}),
+		)
 	}
 	const { row } = resolution
 	const loaded = await loadServingPackageSourceBySourceId({

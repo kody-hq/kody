@@ -36,6 +36,10 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		mockModule.getSavedPackageByName(...args),
 }))
 
+vi.mock('#worker/orgs/repo.ts', () => ({
+	getOrgById: async () => null,
+}))
+
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
 		mockModule.getEntitySourceById(...args),
