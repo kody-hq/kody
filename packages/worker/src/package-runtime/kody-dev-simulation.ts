@@ -25,6 +25,14 @@ function readNonNegativeInteger(value: string | undefined) {
 	return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0
 }
 
+/**
+ * Whether an uncaught package-app error goes back to the `kody dev` CLI with
+ * its message and stack. Production never does; its crash page keeps them out.
+ */
+export function kodyDevReportsErrorDetails(env: KodyDevSimulationEnv) {
+	return isKodyDevStack(env)
+}
+
 export function kodyDevStorageLatencyMs(env: KodyDevSimulationEnv) {
 	if (!isKodyDevStack(env)) return 0
 	return readNonNegativeInteger(env.KODY_DEV_STORAGE_LATENCY_MS)

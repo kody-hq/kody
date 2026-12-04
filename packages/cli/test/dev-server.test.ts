@@ -15,7 +15,7 @@ import { test } from 'node:test'
 import psList from 'ps-list'
 import {
 	formatDevEvent,
-	parseLocalKodyLogLine,
+	createLocalKodyLogParser,
 	parseWorkerdStdoutLine,
 	runtimeErrorFix,
 } from '../src/dev/dev-events.js'
@@ -175,6 +175,7 @@ test('createStackMapper maps bundle frames to sources and drops runtime frames',
 			'    at Object.fetch (main.js:1:1)',
 			'    at __kodyRunInLocalRuntime (kody:runtime:12:3)',
 			'    at Object.fetch (__kody_local_entry.js:40:5)',
+			'    at async __kodyRunUserCode (package-app-entry.js:357:9)',
 			'    at async Promise.all (index 0)',
 			'    at kody:@scope/pkg/export:3:9',
 		].join('\n'),
@@ -225,26 +226,69 @@ test('parseWorkerdStdoutLine reads tagged app logs and passes plain lines throug
 	})
 })
 
-test('parseLocalKodyLogLine turns wrangler console.error lines into error logs', () => {
-	assert.deepEqual(
-		parseLocalKodyLogLine(
-			'\u001b[31m\u2718 \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mdb fallback used { code: 42 }\u001b[0m',
-		),
-		{
-			type: 'log',
-			source: 'workerd',
-			level: 'error',
-			message: 'db fallback used { code: 42 }',
-			request: null,
+test('local Kody log parser turns wrangler console.error lines into error logs', () => {
+	const messages: Array<string> = []
+	const parser = createLocalKodyLogParser((event) => {
+		assert.equal(event.source, 'workerd')
+		assert.equal(event.level, 'error')
+		messages.push(event.message)
+	})
+	for (const line of [
+		'\u001b[31m\u2718 \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mdb fallback used { code: 42 }\u001b[0m',
+		'plain console.log line',
+		'\u25b2 [WARNING] experimental API',
+		'[wrangler:info] GET / 200 OK (5ms)',
+		'',
+	]) {
+		parser.push(line)
+	}
+	parser.flush()
+	assert.deepEqual(messages, ['db fallback used { code: 42 }'])
+})
+
+test('local Kody log parser keeps the indented lines of a multi-line error', () => {
+	const messages: Array<string> = []
+	const parser = createLocalKodyLogParser((event) => {
+		messages.push(event.message)
+	})
+	for (const line of [
+		'\u001b[31m\u2718 \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mpackage-app-http-error {\u001b[0m',
+		'',
+		"    requestId: '01d9c861',",
+		'    status: 500,',
+		"    pathname: '/hello',",
+		"    phase: 'package-entrypoint'",
+		'  }',
+		'',
+		'',
+		'[wrangler:info] GET /hello 500 Internal Server Error (128ms)',
+	]) {
+		parser.push(line)
+	}
+	assert.deepEqual(messages, [
+		[
+			'package-app-http-error {',
+			"  requestId: '01d9c861',",
+			'  status: 500,',
+			"  pathname: '/hello',",
+			"  phase: 'package-entrypoint'",
+			'}',
+		].join('\n'),
+	])
+})
+
+test('local Kody log parser flushes a trailing error after a quiet period', async () => {
+	const messages: Array<string> = []
+	const parser = createLocalKodyLogParser(
+		(event) => {
+			messages.push(event.message)
 		},
+		{ quietMs: 5 },
 	)
-	assert.equal(parseLocalKodyLogLine('plain console.log line'), null)
-	assert.equal(parseLocalKodyLogLine('\u25b2 [WARNING] experimental API'), null)
-	assert.equal(
-		parseLocalKodyLogLine('[wrangler:info] GET / 200 OK (5ms)'),
-		null,
-	)
-	assert.equal(parseLocalKodyLogLine(''), null)
+	parser.push('\u2718 [ERROR] Error: boom')
+	parser.push('    at handler (app.ts:3:9)')
+	await new Promise((resolve) => setTimeout(resolve, 30))
+	assert.deepEqual(messages, ['Error: boom\nat handler (app.ts:3:9)'])
 })
 
 test('runtime errors from a CommonJS require() of a Node builtin carry a fix line', () => {

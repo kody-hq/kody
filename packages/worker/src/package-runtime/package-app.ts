@@ -22,6 +22,7 @@ import {
 	kodyDevClockOffsetMs,
 	kodyDevClockShimSource,
 	kodyDevColdIsolates,
+	kodyDevReportsErrorDetails,
 	kodyDevStorageLatencyMs,
 	withKodyDevStorageLatency,
 } from '#worker/package-runtime/kody-dev-simulation.ts'
@@ -365,6 +366,8 @@ function createPackageAppWorkerSource(input: {
 	packageAppCookiePrefix: string
 	/** `kody dev --clock` offset; zero leaves the module text unchanged. */
 	clockOffsetMs?: number
+	/** `kody dev` only: a thrown handler error's 500 carries its message and stack. */
+	devErrorDetails?: boolean
 }) {
 	const mcpServerNamesExpr = input.preloadMcpServerNames
 		? 'await runtimeBridge.listMcpServerNames().catch(() => [])'
@@ -1730,7 +1733,18 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			if (runtimeRunId) {
 				headers.set(${JSON.stringify(packageAppRuntimeRunIdHeader)}, runtimeRunId);
 			}
-			return new Response(null, { status: 500, headers });
+			${
+				input.devErrorDetails
+					? `headers.set('content-type', 'application/json');
+			return new Response(
+				JSON.stringify({
+					...serializedError,
+					stack: typeof enrichedError?.stack === 'string' ? enrichedError.stack : '',
+				}),
+				{ status: 500, headers },
+			);`
+					: 'return new Response(null, { status: 500, headers });'
+			}
 		} finally {
 			consoleCapture.restore();
 		}
@@ -4830,6 +4844,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			}).map((origin) => origin.hostname),
 			packageAppCookiePrefix: publicContext.cookiePrefix,
 			clockOffsetMs: kodyDevClockOffsetMs(input.env),
+			devErrorDetails: kodyDevReportsErrorDetails(input.env),
 		}),
 	}
 	// The cached template is identity-free: no visitor, request context, or

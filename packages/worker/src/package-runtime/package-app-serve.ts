@@ -12,6 +12,8 @@ import {
 	sandboxCpuLimitExecutionMessage,
 } from '#mcp/sandbox-cpu-limit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import type { KodyDevError } from '@kody-internal/shared/kody-dev-error.ts'
+import { kodyDevReportsErrorDetails } from '#worker/package-runtime/kody-dev-simulation.ts'
 import { html } from 'remix/html-template'
 import { createHtmlResponse } from 'remix/response/html'
 import {
@@ -64,8 +66,11 @@ import {
 	packageAppCookiePrefix,
 } from '#worker/package-runtime/package-app-cookie-prefix.ts'
 import {
+	createKodyDevErrorResponse,
 	isPackageAppRuntimeThrownResponse,
 	logPackageAppHttpError,
+	readPackageAppThrownError,
+	toKodyDevError,
 	packageAppDispatchTimingHeader,
 	packageAppRuntimeRunIdHeader,
 	runtimeRunIdFromError,
@@ -594,6 +599,21 @@ async function resolveUnpublishedChanges(input: {
 function cloudflareRayIdOf(request: Request) {
 	const ray = request.headers.get('cf-ray')?.trim() ?? ''
 	return /^[0-9a-f]{16}(?:-[A-Z]{3})?$/i.test(ray) ? ray : null
+}
+
+/** `kody dev` (local Kody) only: the crash goes to the CLI with its stack. */
+function respondWithKodyDevError(input: {
+	request: Request
+	runtimeRunId: string | null
+	error: KodyDevError
+}) {
+	logPackageAppHttpError({
+		request: input.request,
+		status: 500,
+		phase: 'package-entrypoint',
+		runtimeRunId: input.runtimeRunId,
+	})
+	return createKodyDevErrorResponse(input.error)
 }
 
 function createPackageAppErrorResponse(input: {
@@ -1898,6 +1918,13 @@ async function servePackageAppRequestWithId(input: {
 					method: request.method,
 					error,
 				}))
+			if (kodyDevReportsErrorDetails(env)) {
+				return respondWithKodyDevError({
+					request,
+					runtimeRunId,
+					error: toKodyDevError(error),
+				})
+			}
 			const unpublishedChanges = await findUnpublishedChanges()
 			return attachPackageAppServerTiming(
 				createPackageAppErrorResponse({
@@ -1919,6 +1946,16 @@ async function servePackageAppRequestWithId(input: {
 					serverTiming,
 					visitNonce,
 				)
+			}
+			const thrownError = kodyDevReportsErrorDetails(env)
+				? await readPackageAppThrownError(fetched)
+				: null
+			if (thrownError) {
+				return respondWithKodyDevError({
+					request,
+					runtimeRunId: fetched.headers.get(packageAppRuntimeRunIdHeader),
+					error: thrownError,
+				})
 			}
 			const unpublishedChanges = await findUnpublishedChanges()
 			return attachPackageAppServerTiming(

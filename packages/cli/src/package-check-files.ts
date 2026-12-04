@@ -163,6 +163,9 @@ export function formatUnpublishedBundleInputMessage(
 	relativePath: string,
 	options?: { hasPrebuild?: boolean },
 ): string {
+	if (relativePath === '..' || relativePath.startsWith('../')) {
+		return `${relativePath} is imported but is outside the package folder, and publish includes only files inside the folder that holds package.json. Move it into the package, or publish the shared code as its own package and import it with kody:@scope/name.`
+	}
 	const base = `${relativePath} is imported but will not be in the published snapshot (gitignored, untracked, or matched by .kodyignore). Commit it and keep it out of .kodyignore, or generate it somewhere publish can see.`
 	if (options?.hasPrebuild === true) {
 		return `${base} Note: kody.dev.prebuild runs only in \`kody dev\`; publish builds the git snapshot, so commit generated output.`

@@ -4,14 +4,18 @@ import {
 	consoleError,
 	consoleWarn,
 } from '#worker/test-support/console-spies.ts'
+import { kodyDevErrorHeader } from '@kody-internal/shared/kody-dev-error.ts'
 import {
+	createKodyDevErrorResponse,
 	forwardRuntimeWorkerFetch,
 	isPackageAppRuntimeThrownResponse,
 	logPackageAppAuthFailed,
 	packageAppRequestIdHeader,
 	packageAppRuntimeErrorHeader,
 	packageAppRuntimeRunIdHeader,
+	readPackageAppThrownError,
 	stripPackageAppRuntimeRunId,
+	toKodyDevError,
 	withPackageAppRequestId,
 } from './package-app-diagnostics.ts'
 
@@ -152,4 +156,31 @@ test('runtime worker forward logs thrown failures without the error message', as
 		}),
 	)
 	expect(JSON.stringify(consoleError.mock.calls)).not.toContain('do-not-log')
+})
+
+test('a kody dev thrown-error response carries the message and stack to the CLI', async () => {
+	const thrown = new TypeError('boom from /throw')
+	const fromRuntime = new Response(JSON.stringify(toKodyDevError(thrown)), {
+		status: 500,
+		headers: { [packageAppRuntimeErrorHeader]: '1' },
+	})
+	const error = await readPackageAppThrownError(fromRuntime)
+	expect(error).toMatchObject({
+		name: 'TypeError',
+		message: 'boom from /throw',
+	})
+	expect(error?.stack).toContain('boom from /throw')
+
+	const response = createKodyDevErrorResponse(error!)
+	expect(response.status).toBe(500)
+	expect(response.headers.get(kodyDevErrorHeader)).toBe('1')
+	expect(await response.json()).toEqual(error)
+})
+
+test('a production thrown-error response has no body to read', async () => {
+	const fromRuntime = new Response(null, {
+		status: 500,
+		headers: { [packageAppRuntimeErrorHeader]: '1' },
+	})
+	expect(await readPackageAppThrownError(fromRuntime)).toBeNull()
 })

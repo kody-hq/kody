@@ -621,8 +621,12 @@ example as `@danj/shared`), then import and map that copy. Local Kody starts
 with an empty org, so importing a package from the app's own scope that is not
 mapped (an `@danj` app importing `kody:@danj/shared` with no map entry) fails
 the save with a tip to map it in `.kody/deps.json` or
-`package.json#kody.localDeps`. Nothing is proxied to hosted Kody, and nothing
-you do locally touches your hosted account.
+`package.json#kody.localDeps`. A mapped dep is saved the way it publishes, so it
+can only import files inside its own folder (where its `package.json` is). An
+import that leaves the folder (`../shared/greet.ts`) fails the save with a
+message naming the import and the dep; move the file into the dep, or make the
+shared code its own package and import it with `kody:@scope/name`. Nothing is
+proxied to hosted Kody, and nothing you do locally touches your hosted account.
 
 So under `kody dev` the hosted code runs for:
 
@@ -883,8 +887,11 @@ target, and boots a one-shot server otherwise. To drive a long-running server,
 start `kody dev --json --ready-file .kody-dev.json`. It prints one JSON event
 per line (`ready`, `rebuild_start`, `rebuild_ok`, `build_error`,
 `runtime_error`, `log`), and `GET /__kody/dev/status` returns the current build
-id and last error. After local mock and prod both look right, publish, then use
-`appFetch` and the handed-off URL for the hosted proof.
+id and last error. When a request throws, the terminal, `runtime_error`,
+`lastError` and the local 500 page carry the error message and stack, under
+`--target mock` too. Hosted apps never send them; their crash page names only
+the request and run id. After local mock and prod both look right, publish, then
+use `appFetch` and the handed-off URL for the hosted proof.
 
 ### Check app quality with `kody app check`
 

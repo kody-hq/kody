@@ -1,4 +1,8 @@
 import { fetchPreservingWebSocketUpgrade } from '#worker/package-runtime/websocket-upgrade.ts'
+import {
+	kodyDevErrorHeader,
+	type KodyDevError,
+} from '@kody-internal/shared/kody-dev-error.ts'
 
 /** Correlation id for one inline package-app attempt. Never a cookie or token. */
 export const packageAppRequestIdHeader = 'x-kody-request-id'
@@ -140,6 +144,51 @@ export function stripPackageAppRuntimeRunId(response: Response): {
 			headers,
 		}),
 	}
+}
+
+/** An uncaught handler error as `kody dev` shows it. */
+export function toKodyDevError(error: unknown): KodyDevError {
+	const value = error instanceof Error ? error : new Error(String(error))
+	return {
+		name: value.name || 'Error',
+		message: value.message,
+		stack: value.stack ?? `${value.name || 'Error'}: ${value.message}`,
+	}
+}
+
+/**
+ * The error a dev runtime's tagged 500 carries in its body, or null when the
+ * body is empty (production never sends one) or not that shape. The body is
+ * the runtime wrapper's own JSON, so a parse failure is a bug and throws.
+ */
+export async function readPackageAppThrownError(
+	response: Response,
+): Promise<KodyDevError | null> {
+	const text = await response.text()
+	if (!text) return null
+	const parsed = JSON.parse(text) as {
+		name?: unknown
+		message?: unknown
+		stack?: unknown
+	} | null
+	if (!parsed || typeof parsed.message !== 'string') return null
+	const name = typeof parsed.name === 'string' ? parsed.name : 'Error'
+	return {
+		name,
+		message: parsed.message,
+		stack:
+			typeof parsed.stack === 'string' && parsed.stack
+				? parsed.stack
+				: `${name}: ${parsed.message}`,
+	}
+}
+
+/** The response the `kody dev` CLI proxy turns into its error page and events. */
+export function createKodyDevErrorResponse(error: KodyDevError): Response {
+	return Response.json(error, {
+		status: 500,
+		headers: { [kodyDevErrorHeader]: '1', 'cache-control': 'no-store' },
+	})
 }
 
 export function isPackageAppRuntimeThrownResponse(response: Response): boolean {

@@ -221,3 +221,12 @@ test('kody dev check --offline passes when the generated import is committed', a
 		await rm(root, { recursive: true, force: true, maxRetries: 10 })
 	}
 })
+
+test('formatUnpublishedBundleInputMessage explains an import outside the package folder', () => {
+	const message = formatUnpublishedBundleInputMessage('../shared/greet.ts')
+	assert.match(
+		message,
+		/^\.\.\/shared\/greet\.ts is imported but is outside the package folder/,
+	)
+	assert.match(message, /kody:@scope\/name/)
+})

@@ -11,6 +11,8 @@ const internalModules = new Set([
 	'.__kody_runtime__.js',
 	'runtime.js',
 	'entry.js',
+	// Local Kody (`--target mock`) wraps the app in this module.
+	'package-app-entry.js',
 ])
 
 const framePattern = /^(\s*at\s+)(?:(.*?)\s+\()?([^()\s]+?):(\d+):(\d+)\)?\s*$/

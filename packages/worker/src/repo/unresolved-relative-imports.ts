@@ -180,6 +180,16 @@ export function formatWasmImportsMessage(
 	return `${unsupportedWasmImportMessage({ specifier: first.specifier, side: 'any' })} Imported from "${first.importer}".${more}`
 }
 
+function escapesPackageRoot(entry: UnresolvedRelativeImport) {
+	let depth = entry.importer.split('/').length - 1
+	for (const part of entry.specifier.split('/')) {
+		if (part === '..') depth -= 1
+		else if (part !== '.' && part !== '') depth += 1
+		if (depth < 0) return true
+	}
+	return false
+}
+
 export function formatUnresolvedRelativeImportsMessage(
 	unresolved: ReadonlyArray<UnresolvedRelativeImport>,
 ) {
@@ -190,5 +200,8 @@ export function formatUnresolvedRelativeImportsMessage(
 		unresolved.length > shown.length
 			? ` (and ${unresolved.length - shown.length} more)`
 			: ''
-	return `Package bundle target(s) import relative module(s) missing from the publish snapshot: ${shown.join(', ')}${more}. Add the file(s), fix the import path(s), or check .kodyignore, then publish again.`
+	const outside = unresolved.some(escapesPackageRoot)
+		? ' A package publishes only the files inside its own folder (where package.json is), so an import that leaves that folder cannot resolve: move the file into the package, or publish the shared code as its own package and import it with kody:@scope/name.'
+		: ''
+	return `Package bundle target(s) import relative module(s) missing from the publish snapshot: ${shown.join(', ')}${more}.${outside} Add the file(s), fix the import path(s), or check .kodyignore, then publish again.`
 }

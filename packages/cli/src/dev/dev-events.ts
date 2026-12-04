@@ -55,21 +55,59 @@ const wranglerErrorLine = /^(?:\u2718\s+)?\[ERROR\]\s+(.+)$/
 
 /**
  * Local Kody (`--target mock`) runs the app inside wrangler, which prints a
- * worker's `console.error` as `✘ [ERROR] <message>`. Turn those lines into
- * error log events; everything else stays in `runtime.log` only.
+ * worker's `console.error` as `✘ [ERROR] <message>`, with an object or stack
+ * argument continuing on indented lines after it. Group each error into one
+ * log event; everything else stays in `runtime.log` only. Output arrives line
+ * by line, so an error flushes on its next unindented line or after a short
+ * quiet period.
  */
-export function parseLocalKodyLogLine(
-	line: string,
-): Extract<DevEvent, { type: 'log' }> | null {
-	const match = wranglerErrorLine.exec(line.replace(ansiEscape, '').trim())
-	const message = match?.[1]?.trim()
-	if (!message) return null
+export function createLocalKodyLogParser(
+	onEvent: (event: Extract<DevEvent, { type: 'log' }>) => void,
+	options: { quietMs?: number } = {},
+): { push: (line: string) => void; flush: () => void } {
+	let pending: Array<string> | null = null
+	let timer: ReturnType<typeof setTimeout> | null = null
+	const flush = () => {
+		if (timer) clearTimeout(timer)
+		timer = null
+		if (!pending) return
+		const [head = '', ...rest] = pending
+		pending = null
+		const body = rest.join('\n').replace(/^\s*\n|\s+$/g, '')
+		const indent = Math.min(
+			...body
+				.split('\n')
+				.filter((line) => line.trim())
+				.map((line) => /^\s*/.exec(line)?.[0].length ?? 0),
+		)
+		const dedented = body
+			.split('\n')
+			.map((line) => line.slice(Number.isFinite(indent) ? indent : 0))
+			.join('\n')
+		onEvent({
+			type: 'log',
+			source: 'workerd',
+			level: 'error',
+			message: dedented ? `${head}\n${dedented}` : head,
+			request: null,
+		})
+	}
 	return {
-		type: 'log',
-		source: 'workerd',
-		level: 'error',
-		message,
-		request: null,
+		push(line) {
+			const plain = line.replace(ansiEscape, '').trimEnd()
+			if (pending && (plain === '' || /^\s/.test(plain))) {
+				pending.push(plain)
+			} else {
+				flush()
+				const message = wranglerErrorLine.exec(plain.trim())?.[1]?.trim()
+				if (!message) return
+				pending = [message]
+			}
+			if (timer) clearTimeout(timer)
+			timer = setTimeout(flush, options.quietMs ?? 50)
+			timer.unref?.()
+		},
+		flush,
 	}
 }
 
