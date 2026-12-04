@@ -47,7 +47,7 @@ test('the error state keeps its reserved size and Try again refetches', async ()
 		isFetching: false,
 		refetch: mocks.refetch,
 	})
-	let element: ReactElement | undefined
+	let element: ReactElement | null | undefined
 	function CaptureSection() {
 		element = PageSection({
 			query: { queryKey: ['billing'] } as never,
