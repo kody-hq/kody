@@ -120,6 +120,8 @@ beforeEach(async () => {
 	mocks.getCheckoutSession.mockImplementation(async (_env, id) => ({
 		id,
 		status: 'expired',
+		payment_status: 'unpaid',
+		metadata: null,
 		customer: null,
 		client_reference_id: null,
 	}))

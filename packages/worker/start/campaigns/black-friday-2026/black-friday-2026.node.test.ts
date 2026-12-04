@@ -146,6 +146,8 @@ beforeEach(async () => {
 	mocks.getCheckoutSession.mockImplementation(async (_env, id) => ({
 		id,
 		status: 'expired',
+		payment_status: 'unpaid',
+		metadata: null,
 		customer: null,
 		client_reference_id: null,
 	}))
@@ -413,6 +415,7 @@ function stripeSession(id: string, status: string, payment_status = 'unpaid') {
 		id,
 		status,
 		payment_status,
+		metadata: null,
 		customer: null,
 		client_reference_id: null,
 	}
