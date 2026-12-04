@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
+import { callCapabilityProxy } from '../src/capability-proxy.js'
 import {
 	generateContextKey,
 	importContextKey,
@@ -171,7 +172,15 @@ test('serial hops reuse one connection and the run summary splits Kody time from
 		privateKey: await importContextKey(privateKeyJwk),
 		hopStats,
 	})
-	for (let i = 0; i < 4; i++) await hop(scoped, apiUrl, i)
+	for (let i = 0; i < 4; i++) {
+		await callCapabilityProxy({
+			apiUrl,
+			token: 'unused',
+			fetchFn: scoped,
+			path: ['kody', 'usageGet'],
+			args: [{}],
+		})
+	}
 
 	assert.equal(hopStats.count, 4)
 	assert.deepEqual(
@@ -229,21 +238,31 @@ test('write lease and operation are disjoint on new servers, with no arguments i
 				},
 			}),
 	})
-	await scoped('https://api.example/v1/capability-proxy/call?private=hidden', {
-		method: 'POST',
-		body: JSON.stringify({
+	await assert.rejects(
+		callCapabilityProxy({
+			apiUrl: 'https://api.example',
+			token: 'unused',
+			org: 'private',
+			fetchFn: scoped,
 			path: ['kody', 'x'.repeat(100)],
 			args: ['private'],
 		}),
+	)
+	await scoped('https://api.example/v1/capability-proxy/call?private=hidden', {
+		method: 'POST',
+		body: JSON.stringify({ path: ['kody', 'untrusted'], args: ['private'] }),
 	})
 	const summary = summarizeHops(hopStats)
-	assert.equal(summary.hopWriteCount, 1)
-	assert.equal(summary.hopFailedCount, 1)
-	assert.equal(summary.hopServerMs, 37)
-	assert.equal(summary.hopAccountStateMs, 5)
-	assert.equal(summary.hopWriteLeaseMs, 3)
-	assert.equal(summary.hopOperationMs, 20)
-	assert.equal(summary.hopOps[0]?.op, 'kody.' + 'x'.repeat(75))
+	assert.equal(summary.hopWriteCount, 2)
+	assert.equal(summary.hopFailedCount, 2)
+	assert.equal(summary.hopServerMs, 74)
+	assert.equal(summary.hopAccountStateMs, 10)
+	assert.equal(summary.hopWriteLeaseMs, 6)
+	assert.equal(summary.hopOperationMs, 40)
+	assert.deepEqual(summary.hopOps.map(({ op }) => op).sort(), [
+		'/v1/capability-proxy/call',
+		'kody.' + 'x'.repeat(75),
+	])
 	assert.equal(summary.hopSlowest[0]?.failed, true)
 })
 

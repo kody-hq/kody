@@ -407,6 +407,13 @@ export type CapabilityProxyCall = {
 	credentials?: CredentialCallMapInput
 }
 
+export const capabilityProxyOperationPath = Symbol(
+	'capabilityProxyOperationPath',
+)
+export type CapabilityProxyRequestInit = RequestInit & {
+	[capabilityProxyOperationPath]?: ReadonlyArray<string>
+}
+
 export type CapabilityProxyClientInput = {
 	apiUrl: string
 	token: string
@@ -516,6 +523,7 @@ export async function callCapabilityProxy(
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify(payload),
+		[capabilityProxyOperationPath]: input.path,
 	})
 	const body = await readJson(response)
 	if (!response.ok) {
@@ -828,7 +836,7 @@ export async function checkCredentialCallMap(
 async function send(
 	input: CapabilityProxyClientInput,
 	url: URL,
-	init: RequestInit,
+	init: CapabilityProxyRequestInit,
 ): Promise<Response> {
 	const fetchFn = input.fetchFn ?? capabilityProxyFetch()
 	try {

@@ -1,6 +1,8 @@
 import {
 	capabilityProxyFetch,
+	capabilityProxyOperationPath,
 	readHopTransportTiming,
+	type CapabilityProxyRequestInit,
 } from '../capability-proxy.js'
 import type { HostCommandFinished, HostCommands } from './host-commands.js'
 import { type EffectiveFs, emptyEffectiveFs, fsFeatures } from './fs-access.js'
@@ -69,7 +71,7 @@ export type RunHopStats = {
 	writeCount?: number
 	failedCount?: number
 	totals?: Partial<Record<(typeof hopSumFields)[number], number>>
-	slowest?: Array<HopSample>
+	slowestOverflow?: Array<HopSample>
 	/** Slowest hop, new connections, and connect time across every hop. */
 	maxMs?: number
 	newConnections?: number
@@ -125,21 +127,15 @@ const serverTopLevelPhases = [
 	'operation',
 ]
 
-function hopOperationKey(path: string, method: string, body: Uint8Array) {
-	if (path === '/v1/capability-proxy/call' && method === 'POST') {
-		try {
-			const { path: parts } = JSON.parse(new TextDecoder().decode(body))
-			if (
-				Array.isArray(parts) &&
-				parts.length &&
-				parts.every(
-					(part) => typeof part === 'string' && /^[\w@./:\x2D]+$/.test(part),
-				)
-			)
-				return parts.join('.').slice(0, ecpHopOpMaxLength)
-		} catch {}
-	}
-	return path.slice(0, ecpHopOpMaxLength)
+function hopOperationKey(
+	path: string,
+	parts: ReadonlyArray<string> | undefined,
+) {
+	return (
+		parts?.length && parts.every((part) => /^[\w@./:\x2D]+$/.test(part))
+			? parts.join('.')
+			: path
+	).slice(0, ecpHopOpMaxLength)
 }
 
 function hopSample(response: Response, base: HopSample): HopSample {
@@ -283,7 +279,8 @@ export function summarizeHops(stats: RunHopStats) {
 			),
 		)
 	}
-	const hopSlowest = (stats.slowest ?? [...samples].sort((a, b) => b.ms - a.ms))
+	const hopSlowest = [...samples, ...(stats.slowestOverflow ?? [])]
+		.sort((a, b) => b.ms - a.ms)
 		.slice(0, ecpSlowHopLimit)
 		.map(
 			({
@@ -382,7 +379,7 @@ export function runScopedFetch(input: {
 }): typeof fetch {
 	const apiOrigin = new URL(input.apiUrl).origin
 	const base = input.fetchFn ?? capabilityProxyFetch()
-	return async (resource, init) => {
+	return async (resource, init?: CapabilityProxyRequestInit) => {
 		const request = new Request(resource, init)
 		const signal = input.signal
 			? AbortSignal.any([input.signal, request.signal])
@@ -419,7 +416,10 @@ export function runScopedFetch(input: {
 				input.hopStats.totalMs += ms
 				const stats = input.hopStats
 				const base = {
-					op: hopOperationKey(url.pathname, request.method, body),
+					op: hopOperationKey(
+						url.pathname,
+						init?.[capabilityProxyOperationPath],
+					),
 					atMs: Math.max(0, hopStartedAt - (stats.startedAt ?? hopStartedAt)),
 					ms,
 					failed: true,
@@ -444,14 +444,17 @@ export function runScopedFetch(input: {
 					totals[field] = (totals[field] ?? 0) + (sample[field] ?? 0)
 				}
 				stats.wireMs = (stats.wireMs ?? 0) + (wireMs(sample) ?? 0)
-				const slowest = (stats.slowest ??= [])
-				if (slowest.length < ecpSlowHopLimit || ms > slowest.at(-1)!.ms) {
-					slowest.push(sample)
-					slowest.sort((a, b) => b.ms - a.ms)
-					if (slowest.length > ecpSlowHopLimit) slowest.pop()
-				}
 				const samples = (stats.samples ??= [])
-				if (samples.length < maxHopSamples) samples.push(sample)
+				if (samples.length < maxHopSamples) {
+					samples.push(sample)
+				} else {
+					const slowest = (stats.slowestOverflow ??= [])
+					if (slowest.length < ecpSlowHopLimit || ms > slowest.at(-1)!.ms) {
+						const at = slowest.findIndex((entry) => ms > entry.ms)
+						slowest.splice(at === -1 ? slowest.length : at, 0, sample)
+						if (slowest.length > ecpSlowHopLimit) slowest.pop()
+					}
+				}
 			}
 		}
 	}
