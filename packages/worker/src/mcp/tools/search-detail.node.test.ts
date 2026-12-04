@@ -5,6 +5,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
 import type * as IntegrationsService from '#worker/integrations/service.ts'
 import type { JoinedIntegration } from '#worker/integrations/types.ts'
@@ -91,6 +92,16 @@ function createAgent({
 		getEnv: () => ({ APP_DB: {}, ...env }) as Env,
 		getCallerContext: () => callerContext,
 	} as unknown as McpRegistrationAgent
+}
+
+function packageDetailDb(packageId: string) {
+	return createFixtureGrantDb({
+		orgId: 'user-1',
+		personId: 'user-1',
+		resourceType: 'package',
+		resourceId: packageId,
+		permissions: ['package:read'],
+	})
 }
 
 function emptySearchRows() {
@@ -401,7 +412,10 @@ test('resolveEntityDetail hostedUrl uses PACKAGE_APP_BASE_URL when configured', 
 	const detail = await resolve('package:demo', {
 		agent: createAgent({
 			baseUrl: 'https://heykody.dev',
-			env: { PACKAGE_APP_BASE_URL: 'https://kody.run' },
+			env: {
+				APP_DB: packageDetailDb('pkg-1'),
+				PACKAGE_APP_BASE_URL: 'https://kody.run',
+			},
 		}),
 		username: 'kentcdodds',
 	})
@@ -432,7 +446,10 @@ test('resolveEntityDetail hostedUrl uses the package name leaf when kodyId lags'
 	const detail = await resolve('package:stale-id', {
 		agent: createAgent({
 			baseUrl: 'https://heykody.dev',
-			env: { PACKAGE_APP_BASE_URL: 'https://kody.run' },
+			env: {
+				APP_DB: packageDetailDb('pkg-1'),
+				PACKAGE_APP_BASE_URL: 'https://kody.run',
+			},
 		}),
 		username: 'kentcdodds',
 	})
@@ -472,15 +489,18 @@ test('resolveEntityDetail passes package export fragments and hidden known-id pa
 		},
 	})
 
-	expect(await resolve('package:home-controls#bond-area-shades')).toMatchObject(
-		{
-			type: 'package',
-			id: 'home-controls',
-			section: 'bond-area-shades',
-			record: expect.objectContaining({ hidden: true }),
-		},
-	)
+	const agent = createAgent({ env: { APP_DB: packageDetailDb('pkg-hidden') } })
 	expect(
-		await resolve('package:home-controls#./bond-area-shades'),
+		await resolve('package:home-controls#bond-area-shades', {
+			agent,
+		}),
+	).toMatchObject({
+		type: 'package',
+		id: 'home-controls',
+		section: 'bond-area-shades',
+		record: expect.objectContaining({ hidden: true }),
+	})
+	expect(
+		await resolve('package:home-controls#./bond-area-shades', { agent }),
 	).toMatchObject({ type: 'package', section: './bond-area-shades' })
 })

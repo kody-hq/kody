@@ -16,6 +16,10 @@ import {
 import { checkEnablementMappedCredentials } from '#worker/enablements/credential-mapping-pause.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
+	insertFixtureGrant,
+	insertFixtureOrg,
+} from '#worker/test-support/resource-grant-fixture.ts'
+import {
 	buildWriteCredentialMappingStatement,
 	runCredentialMappingWrite,
 } from '#worker/credentials/credential-mappings.ts'
@@ -178,6 +182,13 @@ async function setupOwner(email: string, username: string) {
 		stableUserId: userId,
 		username,
 	})
+	insertFixtureGrant(sqlite, {
+		orgId: userId,
+		personId: userId,
+		resourceType: 'package',
+		resourceId: 'pkg-1',
+		permissions: ['package:read', 'package:write'],
+	})
 	const input = {
 		env,
 		request: sessionRequestContext(userId),
@@ -188,6 +199,7 @@ async function setupOwner(email: string, username: string) {
 	return {
 		env,
 		db,
+		sqlite,
 		userId,
 		mint: () => mintWebhookUrlForUser(input),
 		rotate: () => rotateWebhookUrlForUser(input),
@@ -421,6 +433,7 @@ test('mint/list/rotate webhooks are package-centered and user-scoped', async () 
 	const owner = await setupOwner('owner@example.com', 'owner')
 	const { env, userId } = owner
 	const otherUserId = testStableUserIdFromEmail('other@example.com')
+	insertFixtureOrg(owner.sqlite, otherUserId)
 
 	const listedBefore = await owner.list()
 	expect(listedBefore).toHaveLength(1)

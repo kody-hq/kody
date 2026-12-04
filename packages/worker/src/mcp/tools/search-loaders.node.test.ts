@@ -5,6 +5,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import type * as Authorize from '#worker/authorization/authorize.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -66,7 +67,24 @@ vi.mock('#worker/mcp-client/settings-service.ts', () => ({
 
 const { loadSearchRowsAndRegistry } = await import('./search-loaders.ts')
 
-const env = { APP_DB: {} } as Env
+const env = {
+	APP_DB: createFixtureGrantDb([
+		{
+			orgId: 'user-1',
+			personId: 'user-1',
+			resourceType: 'package',
+			resourceId: 'person-pkg',
+			permissions: ['package:read'],
+		},
+		{
+			orgId: 'org-1',
+			personId: 'user-1',
+			resourceType: 'package',
+			resourceId: 'org-pkg',
+			permissions: ['package:read'],
+		},
+	]),
+} as Env
 
 function savedPackage(id: string, userId: string) {
 	return {

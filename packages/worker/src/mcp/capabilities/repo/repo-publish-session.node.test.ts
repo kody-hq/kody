@@ -5,6 +5,12 @@ import {
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import {
+	createFixtureGrantDb,
+	insertFixtureGrant,
+	insertFixtureOrg,
+} from '#worker/test-support/resource-grant-fixture.ts'
+import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { CommunityActionError } from '#worker/community/errors.ts'
 import { buildPublishedPublishChecksKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
@@ -86,7 +92,15 @@ const { repoPublishSessionCapability } =
 
 function createCtx() {
 	return {
-		env: { APP_DB: {} } as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: 'user-1',
+				personId: 'user-1',
+				resourceType: 'package',
+				resourceId: 'package-1',
+				permissions: ['package:write'],
+			}),
+		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			user: {
@@ -332,6 +346,16 @@ test('repoPublishSession rolls a failed artifact rebuild back to the last built 
 		resetMocks()
 		const sqlite = new DatabaseSync(':memory:')
 		sqlite.exec(entitySourcesTableSql)
+		const db = createD1FromSqlite(sqlite)
+		await ensureOrgsTestSchema(db)
+		insertFixtureOrg(sqlite, ownerId)
+		insertFixtureGrant(sqlite, {
+			orgId: ownerId,
+			personId: 'user-1',
+			resourceType: 'package',
+			resourceId: 'package-1',
+			permissions: ['package:write'],
+		})
 		const { getEntitySourceByIdForUser } = await vi.importActual<
 			typeof EntitySourcesModule
 		>('#worker/repo/entity-sources.ts')
@@ -386,7 +410,7 @@ test('repoPublishSession rolls a failed artifact rebuild back to the last built 
 		)
 		const ctx = createCtx()
 		ctx.env = {
-			APP_DB: createD1FromSqlite(sqlite),
+			APP_DB: db,
 			BUNDLE_ARTIFACTS_KV: kv,
 		} as unknown as Env
 		const error = await repoPublishSessionCapability

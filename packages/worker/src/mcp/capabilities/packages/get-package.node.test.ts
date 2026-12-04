@@ -5,6 +5,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import type * as KodyCommit from '#worker/package-codemods/kody-commit.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import type * as SecretsService from '#mcp/secrets/service.ts'
 
 const mockModule = vi.hoisted(() => ({
@@ -80,7 +81,15 @@ function getPackage(
 	return getPackageCapability.handler(
 		{ package_id: 'package-1', ...args },
 		{
-			env: { APP_DB: {} } as Env,
+			env: {
+				APP_DB: createFixtureGrantDb({
+					orgId: owner?.ownerUserId ?? 'user-1',
+					personId: 'user-1',
+					resourceType: 'package',
+					resourceId: 'package-1',
+					permissions: ['package:read'],
+				}),
+			} as Env,
 			callerContext: createMcpCallerContext({
 				source: { kind: 'mcp-oauth' },
 				baseUrl: 'https://heykody.dev',
