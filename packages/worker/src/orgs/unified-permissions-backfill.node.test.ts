@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
 import {
@@ -21,9 +22,45 @@ import {
 	verifyUnifiedPermissions,
 } from './unified-permissions-backfill.ts'
 
+const migrations = new URL('../../migrations/', import.meta.url)
+const cutoverMigration = '0334-unified-permission-global-cutover.sql'
+
+test('an org created after cutover is never planned, applied, or verified against the legacy floor', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, migrations)
+	const cutoff = sqlite
+		.prepare('SELECT captured_at FROM unified_permission_cutover')
+		.get()!
+	const after = new Date(
+		Date.parse(String(cutoff.captured_at)) + 1,
+	).toISOString()
+	const orgId = 'new-org'
+	sqlite
+		.prepare(
+			'INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, ?, ?)',
+		)
+		.run(orgId, orgId, after, after)
+	const env = { APP_DB: createD1FromSqlite(sqlite) } as Env
+	for (const mode of ['dry_run', 'apply'] as const) {
+		expect(
+			await backfillUnifiedPermissions({ env, orgId, mode }),
+		).toMatchObject({
+			planned: 0,
+			written: 0,
+			applied: 0,
+			grants: [],
+		})
+	}
+	expect(await verifyUnifiedPermissions({ env, orgId })).toMatchObject({
+		decisions: 0,
+		failures: [],
+		expectedDeltas: [],
+	})
+})
+
 test('dry run and apply use authoritative inventories; reruns and cross-org grants are fenced', async () => {
 	const sqlite = new DatabaseSync(':memory:')
-	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	applyAllMigrations(sqlite, migrations, { before: cutoverMigration })
 	const db = createD1FromSqlite(sqlite)
 	const jobsSqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(
@@ -214,6 +251,7 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 		.prepare(`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, person_user_id, enablement_id, credential_ids_json, created_at, updated_at)
 		VALUES ('mapping', ?, 'package-test', 'chat', 'enablement', ?, ?, '["credential-test"]', ?, ?)`)
 		.run(orgId, admin, enablement.id, now, now)
+	sqlite.exec(readFileSync(new URL(cutoverMigration, migrations), 'utf8'))
 	expect(
 		(await backfillUnifiedPermissions({ env, orgId: owner, mode: 'dry_run' }))
 			.grants,

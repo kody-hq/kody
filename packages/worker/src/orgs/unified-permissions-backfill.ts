@@ -78,6 +78,14 @@ function existedAt(createdAt: string, cutoff: string) {
 	return !(Date.parse(timestamp) > Date.parse(cutoff))
 }
 
+async function loadCutover(db: D1Database) {
+	const snapshot = await db
+		.prepare('SELECT captured_at FROM unified_permission_cutover WHERE id = 1')
+		.first<{ captured_at: string }>()
+	if (!snapshot) throw new Error('Unified permissions cutover time is missing.')
+	return snapshot.captured_at
+}
+
 async function inventory(env: Env, orgId: string): Promise<Array<Resource>> {
 	const ownerId = ownerIdFromStored(orgId)
 	const creations = await listCreations(auditDatabaseFromEnvOrThrow(env), orgId)
@@ -338,6 +346,7 @@ async function snapshotPage(
 	env: Env,
 	orgId: string,
 	afterGrant: string | null,
+	capturedAt: string,
 ) {
 	const db = env.APP_DB
 	const read = () =>
@@ -350,7 +359,6 @@ async function snapshotPage(
 	if (saved) return JSON.parse(saved.plan_json) as SnapshotPage
 	if (afterGrant !== null)
 		throw new Error('Backfill snapshot cursor not found.')
-	const capturedAt = new Date().toISOString()
 	const { plan } = await loadOrgPlan(env, orgId, capturedAt)
 	const statements = []
 	let previous = ''
@@ -395,14 +403,14 @@ export async function backfillUnifiedPermissions(input: {
 	if (orgId && cursor && cursor.orgId !== orgId)
 		throw new Error('Backfill cursor org mismatch.')
 	const org = await db
-		.prepare(`SELECT o.id FROM orgs o WHERE
+		.prepare(`SELECT o.id, o.created_at FROM orgs o WHERE
 		((?1 IS NOT NULL AND o.id = ?1) OR (?1 IS NULL AND o.id > ?2))
 		${andActiveOrgSql('o')} ORDER BY o.id LIMIT 1`)
 		.bind(
 			orgId ?? (cursor?.afterGrant ? cursor.orgId : null),
 			cursor?.orgId ?? '',
 		)
-		.first<{ id: string }>()
+		.first<{ id: string; created_at: string }>()
 	if (!org)
 		return {
 			orgId: null,
@@ -412,23 +420,29 @@ export async function backfillUnifiedPermissions(input: {
 			nextCursor: null,
 			grants: [],
 		}
-	const complete = await db
-		.prepare(
-			'SELECT 1 FROM unified_permission_backfill_progress WHERE org_id = ?',
-		)
-		.bind(org.id)
-		.first()
+	const cutover = await loadCutover(db)
+	const complete =
+		!existedAt(org.created_at, cutover) ||
+		(await db
+			.prepare(
+				'SELECT 1 FROM unified_permission_backfill_progress WHERE org_id = ?',
+			)
+			.bind(org.id)
+			.first())
 	const snapshot: SnapshotPage | null = complete
 		? null
 		: input.mode === 'apply'
-			? await snapshotPage(input.env, org.id, cursor?.afterGrant ?? null)
-			: await loadOrgPlan(input.env, org.id, new Date().toISOString()).then(
-					({ plan }) => ({
-						planned: plan.length,
-						grants: plan,
-						next: null,
-					}),
+			? await snapshotPage(
+					input.env,
+					org.id,
+					cursor?.afterGrant ?? null,
+					cutover,
 				)
+			: await loadOrgPlan(input.env, org.id, cutover).then(({ plan }) => ({
+					planned: plan.length,
+					grants: plan,
+					next: null,
+				}))
 	const page = snapshot?.grants ?? []
 	let applied = 0
 	if (input.mode === 'apply' && snapshot) {
@@ -491,14 +505,24 @@ export async function verifyUnifiedPermissions(input: {
 }) {
 	const { env, orgId } = input
 	const db = env.APP_DB
-	const [resources, progress] = await Promise.all([
-		inventory(env, orgId),
+	const [cutover, org] = await Promise.all([
+		loadCutover(db),
 		db
-			.prepare(`SELECT COALESCE(captured_at, completed_at) AS cutoff
-			FROM unified_permission_backfill_progress WHERE org_id = ?`)
+			.prepare(
+				'SELECT created_at FROM orgs WHERE id = ? AND deleted_at IS NULL',
+			)
 			.bind(orgId)
-			.first<{ cutoff: string }>(),
+			.first<{ created_at: string }>(),
 	])
+	if (!org || !existedAt(org.created_at, cutover))
+		return {
+			orgId,
+			decisions: 0,
+			failures: [],
+			expectedDeltas: [],
+			enablements: [],
+		}
+	const resources = await inventory(env, orgId)
 	const now = new Date().toISOString()
 	const { results: privileged } = await db
 		.prepare(`SELECT m.user_id, m.role FROM org_memberships m
@@ -531,10 +555,7 @@ export async function verifyUnifiedPermissions(input: {
 	}
 	const floors = new Map(
 		resources
-			.filter(
-				(resource) =>
-					!progress || existedAt(resource.createdAt, progress.cutoff),
-			)
+			.filter((resource) => existedAt(resource.createdAt, cutover))
 			.map((resource) => [
 				resourceGrantKey(resource.type, resource.id),
 				new Set(floorPermissions(resource)),
