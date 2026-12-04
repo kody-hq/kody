@@ -80,6 +80,9 @@ test('accepted creation returns its one-time link without a postwrite list read'
 })
 test("creation confers the preset from the creator's current holdings first", async () => {
 	await createPackageInviteLink(input)
+	expect(mocks.create.mock.calls[0]?.[0].actor.request).toBe(
+		mocks.confer.mock.calls[0]?.[0].request,
+	)
 	expect(mocks.confer).toHaveBeenCalledWith(
 		expect.objectContaining({ request: { actor: 'request' } }),
 		expect.objectContaining({ type: 'package', id: 'package' }),

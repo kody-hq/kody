@@ -44,7 +44,10 @@ export function fixtureAccessRows(
 	orgId: string,
 	grants: Iterable<FixtureGrant>,
 ) {
-	if (query.startsWith('select id, access_epoch,') && params.includes(orgId)) {
+	if (
+		query.startsWith('select orgs.id, orgs.access_epoch,') &&
+		params.includes(orgId)
+	) {
 		return [{ id: orgId, access_epoch: 1 }]
 	}
 	if (

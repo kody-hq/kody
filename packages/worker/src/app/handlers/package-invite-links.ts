@@ -204,12 +204,12 @@ export async function createPackageInviteLink(
 				preset,
 			},
 			createdByUserId: user.mcpUser.userId,
-			actor: { env, request: user.request },
+			actor: { env, request: actorRequest },
 			tokenHash,
 			allowedEmailDomains,
 			maxUses,
 			expiresAt,
-			audit: orgAuditWriterFromRequest(env, user.request),
+			audit: orgAuditWriterFromRequest(env, actorRequest),
 		})
 		const warnings = await unmappableCredentialGrantWarnings({
 			env,

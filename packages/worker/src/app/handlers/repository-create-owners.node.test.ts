@@ -252,5 +252,5 @@ test('owner options prepare a fixed set of D1 statements however many orgs a per
 	const few = await countStatements(1)
 	const many = await countStatements(3)
 	expect(many).toEqual(few)
-	expect(few).toHaveLength(10)
+	expect(few).toHaveLength(9)
 })

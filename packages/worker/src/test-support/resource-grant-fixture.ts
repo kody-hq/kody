@@ -63,9 +63,8 @@ export function createFixtureGrantDb(
 			const sql = query.replace(/\s+/g, ' ').trim().toLowerCase()
 			if (
 				sql.startsWith(
-					'select id, access_epoch, members_can_create_packages',
+					'select orgs.id, orgs.access_epoch, orgs.members_can_create_packages',
 				) ||
-				sql.includes(' from access_cache ') ||
 				sql.startsWith('insert into access_cache ') ||
 				sql.startsWith(
 					'select g.org_id as org_id, g.resource_type as resource_type,',
