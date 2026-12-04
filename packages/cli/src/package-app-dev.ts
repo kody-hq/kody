@@ -31,6 +31,7 @@ import {
 import { apiTokenEnvVar } from './defaults.js'
 import {
 	createDevClientBundler,
+	isPackageContextAssetPath,
 	parseDevAssetPath,
 	serveDevAsset,
 	type DevClientBundle,
@@ -1126,7 +1127,16 @@ export async function startPackageAppDev(
 			const assetPath = parseDevAssetPath(
 				stripMount(new URL(req.url ?? '/', hostedUrl).pathname, appBasePath),
 			)
-			if (assetPath !== null) {
+			// Local Kody builds the package context, so it answers the client
+			// module and `__version.json` it names. Other assets come from disk.
+			if (
+				assetPath !== null &&
+				!(
+					options.localKody &&
+					clientBundler &&
+					isPackageContextAssetPath(assetPath)
+				)
+			) {
 				const client = active?.client ?? null
 				await serveDevAsset({
 					req,
