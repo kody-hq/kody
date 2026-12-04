@@ -13,6 +13,7 @@ import {
 	packageOwnerEntitlementEmail,
 	resolvePackageOwnerContext,
 } from '#worker/package-registry/package-owner.ts'
+import { isRepoSessionSourceBranchMismatchMessage } from '#worker/repo/repo-session-caller-error.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import {
 	countActiveRepoSessions,
@@ -61,6 +62,9 @@ function mapOpenSessionError(error: unknown): never {
 			buildPublishedCommitHeadMismatchCallerMessage(message),
 			{ cause: error },
 		)
+	}
+	if (isRepoSessionSourceBranchMismatchMessage(message)) {
+		throw new McpCallerError(message, { cause: error })
 	}
 	throw error
 }

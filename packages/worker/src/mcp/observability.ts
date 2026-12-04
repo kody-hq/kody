@@ -28,6 +28,10 @@ import {
 	isRepoSessionInactiveMessage,
 	isRepoSessionNotFoundMessage,
 	isRepoSessionRebaseStoppedMessage,
+	isRepoSessionEmptyBaseMovedMessage,
+	isRepoSessionEmptyPublishMessage,
+	isRepoSessionSourceBranchMismatchMessage,
+	isRepoRestorePathNotFoundMessage,
 	isRepoSessionStructuralEditCallerMessage,
 	isRawWorkspaceEisdirMessage,
 } from '#worker/repo/repo-session-caller-error.ts'
@@ -222,7 +226,11 @@ function isCallerFailure(payload: McpObservabilityPayload, cause?: unknown) {
 					isRepoSessionStructuralEditCallerMessage(entry.message) ||
 					isRepoSessionDirectoryTargetCallerMessage(entry.message) ||
 					isRepoSessionApplyPatchCallerMessage(entry.message) ||
-					isRepoSessionRebaseStoppedMessage(entry.message)),
+					isRepoSessionRebaseStoppedMessage(entry.message) ||
+					isRepoSessionEmptyPublishMessage(entry.message) ||
+					isRepoSessionEmptyBaseMovedMessage(entry.message) ||
+					isRepoSessionSourceBranchMismatchMessage(entry.message) ||
+					isRepoRestorePathNotFoundMessage(entry.message)),
 		)
 	) {
 		return true

@@ -262,6 +262,18 @@ test('repoOpenSession maps published HEAD mismatch to McpCallerError', async () 
 	expect(rpc.openSession).toHaveBeenCalled()
 })
 
+test('repoOpenSession maps a default_branch mismatch to McpCallerError', async () => {
+	const { rpc, open } = await setup({ email: 'branch-mismatch@example.com' })
+	rpc.openSession.mockRejectedValueOnce(
+		new Error('Source "source-1" is published from "main", not "trunk".'),
+	)
+
+	const error = await rejection(open())
+
+	expect(error).toBeInstanceOf(McpCallerError)
+	expect(error).toMatchObject({ message: expect.stringContaining('"main"') })
+})
+
 test('repoOpenSession allows below-limit usage and denies new sessions at the pro and max plan ceilings', async () => {
 	const below = await setup({ email: 'max@example.com', plan: 'max' })
 	below.rpc.openSession.mockResolvedValueOnce(createOpenSessionResult())
