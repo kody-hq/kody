@@ -66,7 +66,20 @@ for (const scenario of Object.keys(npmStderr) as Array<
 				}),
 				(error: unknown) => {
 					assert.ok(error instanceof StructuredCliError)
-					if (scenario === '404' || scenario === 'version missing') {
+					if (
+						(scenario === '404' || scenario === 'version missing') &&
+						readPackageVersion() === '0.0.0-semantically-released'
+					) {
+						assert.equal(
+							error.toJSON().message,
+							'@kodycodes/dev-runtime@0.0.0-semantically-released is an unreleased checkout version and is not on npm.',
+						)
+						assert.match(
+							error.fix ?? '',
+							/npm run build -w @kodycodes\/dev-runtime/,
+						)
+						assert.match(error.fix ?? '', /KODY_DEV_RUNTIME_DIR/)
+					} else if (scenario === '404' || scenario === 'version missing') {
 						assert.equal(
 							error.toJSON().message,
 							`@kodycodes/dev-runtime@${readPackageVersion()} is not on npm yet (release still propagating).`,

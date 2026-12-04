@@ -251,3 +251,17 @@ test('packageSecrets.get still fails the stamp gate when secretMounts remain', a
 	expect(result.message).toMatch(/packageSecrets\.get/)
 	expect(result.message).toMatch(/Publish failed/)
 })
+
+test('server_eval-only failures skip the credential declaration guidance', async () => {
+	const result = await buildCredentialPatternCheck({
+		'package.json': manifest(),
+		'src/index.ts':
+			'export default async (r: { module: string }) => import(r.module)',
+	})
+	expect(result.ok).toBe(false)
+	expect(result.message).toMatch(/^Credential stamp publish gate/)
+	expect(result.message).toMatch(/non-literal specifier/)
+	expect(result.message).toMatch(/statically analyzable/)
+	expect(result.message).not.toMatch(/Declare each need in kody.credentials/)
+	expect(result.message).not.toMatch(/Fix: declare every need/)
+})

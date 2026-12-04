@@ -284,6 +284,54 @@ test('fan-out signs one occurrence per allowed subscription and records outcomes
 	)
 })
 
+test('events from distinct personal org IDs reach only their owning person', async () => {
+	const { sqlite, env } = createEnv()
+	const orgId = ownerIdFromStored('org-personal-1')
+	sqlite.exec(`
+		INSERT INTO orgs (id, slug, plan, created_at, updated_at)
+		VALUES ('${orgId}', 'one-personal', 'free', '${now.toISOString()}', '${now.toISOString()}');
+		INSERT INTO org_memberships (org_id, user_id, role, created_at)
+		VALUES ('${orgId}', '${stableUserId}', 'owner', '${now.toISOString()}');
+		UPDATE users SET personal_org_id = '${orgId}' WHERE id = 1;
+	`)
+	const id = await subscribe(env, {
+		callbackUrl: 'https://hooks.example.com/ok',
+	})
+
+	await expect(
+		fanOutPackageEventToMcpSubscriptions({
+			env,
+			baseUrl,
+			message: message({ userId: orgId }),
+			now,
+		}),
+	).resolves.toEqual({
+		status: 'fanned_out',
+		delivered: 1,
+		failed: 0,
+		denied: 0,
+	})
+	expect(received).toHaveLength(1)
+	expect(received[0]?.headers['x-mcp-subscription-id']).toBe(id)
+	await expect(
+		getMcpEventSubscription({ db: env.APP_DB, userId: stableUserId, id }),
+	).resolves.toMatchObject({
+		lastDeliveryAt: expect.any(String),
+		lastError: null,
+	})
+
+	// A former equal-ID org must no longer reach the person's subscription.
+	await expect(
+		fanOutPackageEventToMcpSubscriptions({
+			env,
+			baseUrl,
+			message: message(),
+			now,
+		}),
+	).resolves.toMatchObject({ status: 'no_subscriptions' })
+	expect(received).toHaveLength(1)
+})
+
 test('queue redelivery re-sends with the same webhook-id for receiver dedupe', async () => {
 	const { env } = createEnv()
 	await subscribe(env, { callbackUrl: 'https://hooks.example.com/ok' })

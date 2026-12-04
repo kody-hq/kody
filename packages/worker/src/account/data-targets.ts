@@ -235,6 +235,15 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		columns: ['person_id'],
 	},
 	{
+		kind: 'user_columns',
+		table: 'package_app_last_opened',
+		columns: ['person_id', 'org_id'],
+		includeInExport: false,
+		surface: 'package_app_last_opened',
+		reason:
+			'Last-opened times that order the Overview Apps rail, not portable data. Account deletion removes the rows.',
+	},
+	{
 		kind: 'bucket_parent',
 		table: 'package_app_grant_credential_mappings',
 		parentTable: 'package_app_oauth_grants',

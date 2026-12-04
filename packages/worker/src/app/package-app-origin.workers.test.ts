@@ -827,6 +827,28 @@ test('shared app confirmation gates handoff and blocks a previously established 
 	).toBe(true)
 	const hostedUrl = exchange.headers.get('Location') ?? ''
 	const session = exchange.headers.getSetCookie()[0]?.split(';')[0] ?? ''
+	const lastOpened = () =>
+		env.APP_DB.prepare(
+			`SELECT package_id AS packageId, org_id AS orgId, person_id AS personId
+			 FROM package_app_last_opened`,
+		).all()
+	// The handoff only mints the session; the served page is the open.
+	await expect(lastOpened()).resolves.toMatchObject({ results: [] })
+	// Fixture packages have no source, so a page past consent reaches the
+	// runtime and fails there (500) instead of asking again.
+	consoleError.mockImplementation(() => {})
+	const served = await workerFetch(hostedUrl, {
+		headers: { Cookie: session, Accept: 'text/html' },
+	})
+	expect(served.status).toBe(500)
+	await vi.waitFor(async () => {
+		await expect(lastOpened()).resolves.toMatchObject({
+			results: [
+				{ packageId: privateApp.id, orgId: accessFixture.orgId, personId },
+			],
+		})
+	})
+	await env.APP_DB.prepare('DELETE FROM package_app_last_opened').run()
 
 	// An in-flight handoff must not mint another session after approval is removed.
 	const pendingHandoff = (await navigate()).headers.get('Location') ?? ''
@@ -852,6 +874,12 @@ test('shared app confirmation gates handoff and blocks a previously established 
 	await expect(blockedRequest.json()).resolves.toMatchObject({
 		error: 'app_run_confirmation_required',
 	})
+	// A page that stops at the confirmation is not an open.
+	const blockedPage = await workerFetch(hostedUrl, {
+		headers: { Cookie: session, Accept: 'text/html' },
+	})
+	expect(blockedPage.status).toBe(302)
+	await expect(lastOpened()).resolves.toMatchObject({ results: [] })
 })
 
 test('denied handoff for a real private package still redirects to the package page (no-access HTML is covered by package-page + e2e)', async () => {

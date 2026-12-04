@@ -400,42 +400,108 @@ test('a cross-org visit stays in the publisher Visitors list with no publisher c
 	expect(visitor?.creditsMicroUsd).toBe(workerDays?.creditsMicroUsd)
 })
 
-test('another org app shows up in the visiting org usage named as shared by its owner', async () => {
+test('package labels name own packages and shared apps in one round trip of depth', async () => {
 	const { loadPackageAttributionLabels } =
 		await import('./credit-attribution.ts')
-	const db = {
+	const { sqlite, db } = createMigratedDb()
+	const createdAt = '2026-10-01T00:00:00.000Z'
+	const insertOrg = sqlite.prepare(
+		`INSERT INTO orgs (id, slug, plan, created_at, updated_at, deleted_at)
+		 VALUES (?, ?, 'free', ?, ?, ?)`,
+	)
+	insertOrg.run('org-visitor', 'visitor', createdAt, createdAt, null)
+	insertOrg.run('org-publisher', 'publisher', createdAt, createdAt, null)
+	insertOrg.run('org-gone', 'gone', createdAt, createdAt, createdAt)
+	const insertPackage = sqlite.prepare(
+		`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, created_at, updated_at, deleted_at)
+		 VALUES (?, ?, ?, ?, '', ?, ?, ?, ?)`,
+	)
+	const ownIds = Array.from(
+		{ length: 120 },
+		(_, index) => `pkg-own-${String(index).padStart(3, '0')}`,
+	)
+	for (const id of ownIds) {
+		insertPackage.run(
+			id,
+			'org-visitor',
+			`@visitor/${id}`,
+			id,
+			id,
+			createdAt,
+			createdAt,
+			null,
+		)
+	}
+	insertPackage.run(
+		'pkg-shared',
+		'org-publisher',
+		'@publisher/tracker',
+		'tracker',
+		'src-shared',
+		createdAt,
+		createdAt,
+		null,
+	)
+	insertPackage.run(
+		'pkg-deleted',
+		'org-visitor',
+		'@visitor/old',
+		'old',
+		'src-deleted',
+		createdAt,
+		createdAt,
+		createdAt,
+	)
+	insertPackage.run(
+		'pkg-deleted-owner',
+		'org-gone',
+		'@gone/app',
+		'app',
+		'src-gone',
+		createdAt,
+		createdAt,
+		null,
+	)
+	const started: Array<number> = []
+	let inFlight = 0
+	const tracked = {
 		prepare(sql: string) {
+			const statement = db.prepare(sql)
 			return {
-				bind: () => ({
-					async all() {
-						if (sql.includes('INNER JOIN orgs')) {
-							return {
-								results: [
-									{
-										id: 'pkg-shared',
-										kody_id: 'tracker',
-										name: '@publisher/tracker',
-										owner_slug: 'publisher',
-									},
-								],
-							}
-						}
-						return { results: [] }
-					},
-				}),
+				bind: (...values: Array<unknown>) => {
+					const bound = statement.bind(...values)
+					return {
+						async all() {
+							started.push(inFlight++)
+							await new Promise((resolve) => setTimeout(resolve, 1))
+							inFlight -= 1
+							return bound.all()
+						},
+					}
+				},
 			}
 		},
 	} as unknown as D1Database
+
 	const labels = await loadPackageAttributionLabels({
-		db,
+		db: tracked,
 		stableUserId: 'org-visitor',
 		username: 'visitor',
-		packageIds: ['pkg-shared'],
+		packageIds: [...ownIds, 'pkg-shared', 'pkg-deleted', 'pkg-deleted-owner'],
 	})
+
+	// Two chunks of package ids, both in flight at once.
+	expect(started).toEqual([0, 1])
+	expect(labels.names.get('pkg-own-000')).toBe('@visitor/pkg-own-000')
+	expect(labels.names.get('pkg-own-119')).toBe('@visitor/pkg-own-119')
+	expect(labels.hrefs.get('pkg-own-119')).toContain('visitor')
 	expect(labels.names.get('pkg-shared')).toBe(
 		'@publisher/tracker (app shared by @publisher)',
 	)
 	expect(labels.hrefs.get('pkg-shared')).toContain('publisher')
+	expect(labels.names.has('pkg-deleted')).toBe(false)
+	expect(labels.names.has('pkg-deleted-owner')).toBe(false)
+	expect(labels.names.size).toBe(121)
 })
 
 test("an agent profile's visits stay under the person in Visitors and name the profile", async () => {

@@ -246,7 +246,7 @@ export async function resolveUserEntitlementFromRow(input: {
 	row: UserEntitlementRow
 	now?: Date
 	/** When set, skip the credit_wallets balance query. */
-	balanceMicroUsd?: number
+	balanceMicroUsd?: number | Promise<number>
 }): Promise<UserEntitlement> {
 	const { plan, ladder, creditsEligible } = resolveUserPlanFromRow(
 		input.row,

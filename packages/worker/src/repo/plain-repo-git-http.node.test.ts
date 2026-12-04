@@ -390,6 +390,9 @@ test('proxy requires auth and 404s unknown repos', async () => {
 		testEnv(),
 	)
 	expect(missingAuth!.status).toBe(401)
+	expect(missingAuth!.headers.get('WWW-Authenticate')).toBe(
+		'Basic realm="kody-git", Bearer realm="kody-git"',
+	)
 
 	getEntitySourceById.mockResolvedValue(null)
 	const missingRepo = await handlePlainRepoGitHttpRequest(

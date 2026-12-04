@@ -434,7 +434,10 @@ const appHandler = withCors({
 		// who may run the app). This handler returns 500 in production rather
 		// than executing package code if that routing invariant is broken.
 		if (isPackageAppRequestPath(url.pathname)) {
-			const response = await handlePackageAppRequest(request, env)
+			const response = await runWithDeferredWork(
+				(promise) => ctx.waitUntil(promise),
+				() => handlePackageAppRequest(request, env),
+			)
 			return stripPackageAppRuntimeRunId(response).response
 		}
 

@@ -25,7 +25,7 @@ export const fileSizeRatchetGroups: ReadonlyArray<FileSizeRatchetGroup> = [
 	},
 	{
 		id: 'node-tests',
-		description: '*.node.test.ts',
+		description: '*.node.test.ts(x)',
 		maxLines: 2000,
 	},
 ]
@@ -190,7 +190,7 @@ export async function listRatchetGroupFiles(
 			)
 		case 'node-tests':
 			return collectMatchingFiles(cwd, '.', (relativePath) =>
-				relativePath.endsWith('.node.test.ts'),
+				/\.node\.test\.tsx?$/.test(relativePath),
 			)
 		default: {
 			const _exhaustive: never = groupId

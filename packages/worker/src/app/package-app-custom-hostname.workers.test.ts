@@ -1,4 +1,5 @@
 import { env, exports } from 'cloudflare:workers'
+import { ensurePackageAppLastOpenedTestSchema } from '#worker/test-support/package-app-last-opened-test-schema.ts'
 import { expect, test } from 'vitest'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -42,6 +43,7 @@ async function workerFetch(url: string | URL, init: RequestInit = {}) {
 
 async function seedOwnerSessionCookie() {
 	await ensureAuditEventsTestSchema(env.AUDIT_DB)
+	await ensurePackageAppLastOpenedTestSchema()
 	await ensureRbacTestSchema(env.APP_DB)
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
 	await ensureOrgsTestSchema(env.APP_DB)

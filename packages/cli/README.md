@@ -299,6 +299,12 @@ On `--target prod` the working-tree package itself gets no hosted
 deps keep theirs). That is intentionally unsupported; see
 [Won't do](https://kody.codes/docs/package-apps#won-t-do-storage-secrets-email-events-and-packages-on-target-prod).
 
+`--target mock` runs `@kodycodes/dev-runtime` at the CLI's own version. A CLI
+built from a repo checkout (`0.0.0-semantically-released`) has no published
+runtime: run `npm run build -w @kodycodes/dev-runtime` so the CLI finds
+`packages/dev-runtime/dist`, or set `KODY_DEV_RUNTIME_DIR` to a directory that
+holds `dist/index.js` (for example a published runtime in the Kody cache).
+
 The mock is built into the CLI (no kody-celld). It refuses unimplemented routes
 with `not_implemented_in_mock` rather than faking success. `--reset-storage`
 wipes the mock session's scratch store. Share previews are out of scope;

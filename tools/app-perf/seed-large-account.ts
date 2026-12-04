@@ -1,6 +1,7 @@
 /**
  * Local-only large-account fixture for `npm run app-perf`: saved packages
- * with some community listings and webhooks, package jobs, and a RunLog
+ * with some community listings and webhooks, Pro billing with this month's
+ * credit attribution, package jobs, and a RunLog
  * Durable Object with runs, invocation ledger rows, and workflow projections.
  * See docs/contributing/app-performance.md.
  *
@@ -124,6 +125,69 @@ VALUES (${quoteSqlString(seedId('webhook', input.ownerId, index))}, ${owner}, ${
 			`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ${owner};`,
 		)
 	}
+	return statements.join('\n')
+}
+
+/**
+ * Billing for the Overview card and Usage page: a credits-eligible Pro plan
+ * with a funded wallet, this month's compute past the include, per-package
+ * attribution every day so far (including deleted package ids), and app
+ * visitors.
+ */
+export function buildLargeAccountBillingSql(input: {
+	ownerId: string
+	shape: LargeAccountShape
+	now: Date
+}) {
+	const owner = quoteSqlString(input.ownerId)
+	const nowIso = quoteSqlString(input.now.toISOString())
+	const month = input.now.toISOString().slice(0, 7)
+	const today = input.now.getUTCDate()
+	const packageIds = largeAccountPackageIds(input.ownerId, input.shape.packages)
+	const deletedPackageIds = Array.from({ length: 20 }, (_, index) =>
+		seedId('deleted-pkg', input.ownerId, index),
+	)
+	const statements = [
+		`UPDATE orgs SET plan = 'pro', stripe_plan = 'pro', stripe_credits_eligible = 1 WHERE id = ${owner};`,
+		`INSERT OR REPLACE INTO credit_wallets (user_id, balance_micro_usd, auto_refill_enabled, auto_refill_threshold_cents, auto_refill_amount_cents, auto_refill_monthly_cap_cents, created_at, updated_at)
+VALUES (${owner}, 25000000, 1, 500, 2000, 10000, ${nowIso}, ${nowIso});`,
+		`INSERT OR REPLACE INTO credit_ledger_entries (id, user_id, kind, amount_micro_usd, month, created_at)
+VALUES (${quoteSqlString(seedId('refill', input.ownerId, 0))}, ${owner}, 'auto_refill', 20000000, ${quoteSqlString(month)}, ${nowIso});`,
+		`DELETE FROM usage_attribution_daily WHERE user_id = ${owner} AND day LIKE ${quoteSqlString(`${month}-%`)};`,
+		`DELETE FROM package_app_visitor_attribution_daily WHERE user_id = ${owner} AND day LIKE ${quoteSqlString(`${month}-%`)};`,
+	]
+	let workerDays = 0
+	let rowsRead = 0
+	for (let day = 1; day <= today; day += 1) {
+		const dayKey = quoteSqlString(`${month}-${String(day).padStart(2, '0')}`)
+		;[...packageIds, ...deletedPackageIds, ''].forEach((packageId, index) => {
+			const units = 40 + (index % 17) * 25
+			const reads = 2_000_000 + (index % 11) * 500_000
+			workerDays += units
+			rowsRead += reads
+			statements.push(
+				`INSERT OR REPLACE INTO usage_attribution_daily (user_id, day, package_id, meter, units, updated_at)
+VALUES (${owner}, ${dayKey}, ${quoteSqlString(packageId)}, 'unique_worker_days', ${units}, ${nowIso}), (${owner}, ${dayKey}, ${quoteSqlString(packageId)}, 'durable_object_rows_read', ${reads}, ${nowIso});`,
+			)
+		})
+		packageIds
+			.filter((_, index) => index % 4 === 0)
+			.forEach((packageId, packageIndex) => {
+				for (let visitor = 0; visitor < 25; visitor += 1) {
+					const visitorId = quoteSqlString(
+						seedId('visitor', input.ownerId, packageIndex * 25 + visitor),
+					)
+					statements.push(
+						`INSERT OR REPLACE INTO package_app_visitor_attribution_daily (user_id, day, package_id, visitor_user_id, meter, units, updated_at)
+VALUES (${owner}, ${dayKey}, ${quoteSqlString(packageId)}, ${visitorId}, 'unique_worker_days', 1, ${nowIso});`,
+					)
+				}
+			})
+	}
+	statements.push(
+		`INSERT OR REPLACE INTO usage_rollups (user_id, metric, month, event_count, updated_at)
+VALUES (${owner}, 'dynamic_worker_day', ${quoteSqlString(month)}, ${workerDays}, ${nowIso}), (${owner}, 'durable_object_rows_read', ${quoteSqlString(month)}, ${rowsRead}, ${nowIso});`,
+	)
 	return statements.join('\n')
 }
 
@@ -476,6 +540,12 @@ async function main() {
 		persistTo,
 		wranglerEnv,
 		sql: buildLargeAccountAppSql({ ownerId, shape, now }),
+	})
+	runSql({
+		binding: 'APP_DB',
+		persistTo,
+		wranglerEnv,
+		sql: buildLargeAccountBillingSql({ ownerId, shape, now }),
 	})
 	runKvBulkPut({
 		binding: 'BUNDLE_ARTIFACTS_KV',
