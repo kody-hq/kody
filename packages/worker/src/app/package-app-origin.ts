@@ -6,7 +6,7 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RuntimePackageAppIdentity } from '@kody-internal/shared/runtime-worker.ts'
 import { html } from 'remix/html-template'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
-import { createHtmlResponse } from 'remix/response/html'
+import { renderKodyHostPage } from '#app/package-app-host-page.ts'
 import {
 	buildPackageAppCustomHostnameUrl,
 	buildPackageAppRootOrigin,
@@ -381,6 +381,7 @@ function buildAppOriginEntryUrl(input: {
  * can decide to start a new handoff, so a broken cookie cannot loop.
  */
 function createPackageAppSessionRequiredResponse(input: {
+	env: Env
 	request: Request
 	appOriginUrl: URL
 	handoffPresented: boolean
@@ -406,48 +407,34 @@ function createPackageAppSessionRequiredResponse(input: {
 	const troubleshooting = input.handoffPresented
 		? 'If Continue keeps bringing you back here with the handoff parameter still in the address bar, the package-app domain did not accept the token. That is not a cookie setting — try once more, and if it still fails this is a server-side handoff problem.'
 		: "If you keep landing here, your browser is refusing this site's cookie. Allow cookies for this domain and try again."
-	return createHtmlResponse(
-		html`<!doctype html>
-			<html lang="en">
-				<head>
-					<meta charset="utf-8" />
-					<meta name="viewport" content="width=device-width, initial-scale=1" />
-					<title>Open this package app from Kody</title>
-					<style>
-						:root {
-							color-scheme: light dark;
-							font-family: ui-sans-serif, system-ui, sans-serif;
-							line-height: 1.5;
-						}
-						main {
-							box-sizing: border-box;
-							max-width: 34rem;
-							margin: 0 auto;
-							padding: min(12vh, 6rem) 1.25rem;
-						}
-					</style>
-				</head>
-				<body>
-					<main>
-						<h1>Open this package app from Kody</h1>
-						<p>
-							Hosted package apps run on their own domain, so Kody has to hand
-							off your signed-in session before this app can load.
-						</p>
-						<p><a href="${openUrl}">Continue to this app</a></p>
-						<p>${troubleshooting}</p>
-					</main>
-				</body>
-			</html>`,
-		{ status: 403, headers },
-	)
+	return renderKodyHostPage({
+		env: input.env,
+		appBaseUrl: input.appOriginUrl.origin,
+		title: 'Open this package app from Kody',
+		testId: 'package-app-session-required',
+		body: html`<p>
+			Hosted package apps run on their own domain, so Kody has to hand off your
+			signed-in session before this app can load.
+		</p>`,
+		actions: [
+			{
+				href: openUrl,
+				label: 'Continue to this app',
+				variant: 'primary',
+				testId: 'package-app-continue',
+			},
+		],
+		footnote: troubleshooting,
+		status: 403,
+		headers,
+	})
 }
 
 /**
  * Terminal response for an open link that cannot start a visit: expired,
  * already used, minted for another app or host, or no longer authorized.
  */
-function createOpenLinkRejectedResponse(input: { request: Request }) {
+function createOpenLinkRejectedResponse(input: { env: Env; request: Request }) {
 	const headers = {
 		'Cache-Control': 'no-store',
 		'X-Kody-Open-Link': 'rejected',
@@ -462,37 +449,17 @@ function createOpenLinkRejectedResponse(input: { request: Request }) {
 			{ status: 403, headers },
 		)
 	}
-	return createHtmlResponse(
-		html`<!doctype html>
-			<html lang="en">
-				<head>
-					<meta charset="utf-8" />
-					<meta name="viewport" content="width=device-width, initial-scale=1" />
-					<title>This open link cannot be used</title>
-					<style>
-						:root {
-							color-scheme: light dark;
-							font-family: ui-sans-serif, system-ui, sans-serif;
-							line-height: 1.5;
-						}
-						main {
-							box-sizing: border-box;
-							max-width: 34rem;
-							margin: 0 auto;
-							padding: min(12vh, 6rem) 1.25rem;
-						}
-					</style>
-				</head>
-				<body>
-					<main>
-						<h1>This open link cannot be used</h1>
-						<p>${message}</p>
-						<p>${nextStep}</p>
-					</main>
-				</body>
-			</html>`,
-		{ status: 403, headers },
-	)
+	return renderKodyHostPage({
+		env: input.env,
+		appBaseUrl: getAppBaseUrl({ env: input.env }),
+		title: 'This open link cannot be used',
+		testId: 'package-app-open-link-rejected',
+		body: html`<p>${message}</p>
+			<p>${nextStep}</p>`,
+		actions: [],
+		status: 403,
+		headers,
+	})
 }
 
 function redirectToPackagePage(input: {
@@ -1107,6 +1074,7 @@ async function stayOnAppOriginPackagePage(input: {
 				})
 		target.search = withoutHandoffToken(input.url).search
 		return createPackageAppOriginLinkResponse({
+			env: input.env,
 			request: input.request,
 			appUrl: target.toString(),
 			packagePagePath: buildPackagePagePath({
@@ -1125,6 +1093,7 @@ async function stayOnAppOriginPackagePage(input: {
  * redirects them there.
  */
 function createPackageAppOriginLinkResponse(input: {
+	env: Env
 	request: Request
 	appUrl: string
 	packagePagePath: string
@@ -1137,47 +1106,31 @@ function createPackageAppOriginLinkResponse(input: {
 	if (input.request.method === 'HEAD') {
 		return new Response(null, { status: 200, headers })
 	}
-	return createHtmlResponse(
-		html`<!doctype html>
-			<html lang="en">
-				<head>
-					<meta charset="utf-8" />
-					<meta name="viewport" content="width=device-width, initial-scale=1" />
-					<title>${input.packageName}</title>
-					<style>
-						:root {
-							color-scheme: light dark;
-							font-family: ui-sans-serif, system-ui, sans-serif;
-							line-height: 1.5;
-						}
-						main {
-							box-sizing: border-box;
-							max-width: 34rem;
-							margin: 0 auto;
-							padding: min(12vh, 6rem) 1.25rem;
-						}
-					</style>
-				</head>
-				<body>
-					<main data-testid="package-app-landing">
-						<h1>${input.packageName}</h1>
-						<p>
-							This package app is hosted on its own site. Kody does not open it
-							for you.
-						</p>
-						<p>
-							<a href="${input.appUrl}" data-testid="package-app-origin-link"
-								>Open the app</a
-							>
-						</p>
-						<p>
-							<a href="${input.packagePagePath}">View the package on Kody</a>
-						</p>
-					</main>
-				</body>
-			</html>`,
-		{ status: 200, headers },
-	)
+	return renderKodyHostPage({
+		env: input.env,
+		appBaseUrl: getAppBaseUrl({ env: input.env }),
+		title: input.packageName,
+		testId: 'package-app-landing',
+		body: html`<p>
+			This package app is hosted on its own site. Kody does not open it for you.
+		</p>`,
+		actions: [
+			{
+				href: input.appUrl,
+				label: 'Open the app',
+				variant: 'primary',
+				testId: 'package-app-origin-link',
+			},
+			{
+				href: input.packagePagePath,
+				label: 'View the package on Kody',
+				variant: 'secondary',
+				testId: 'package-app-package-page-link',
+			},
+		],
+		status: 200,
+		headers,
+	})
 }
 
 /**
@@ -1468,7 +1421,7 @@ async function exchangePackageAppOpenLink(input: {
 				reason: 'open link: no app:execute',
 			})
 		}
-		return createOpenLinkRejectedResponse({ request })
+		return createOpenLinkRejectedResponse({ env, request })
 	}
 	logPackageAppAccessEvent({
 		env,
@@ -1690,7 +1643,7 @@ async function servePackageAppForSession(input: {
 			appSlug: packagePath.kodyId,
 			reason: 'open-link visit: no app:execute',
 		})
-		return createOpenLinkRejectedResponse({ request })
+		return createOpenLinkRejectedResponse({ env, request })
 	}
 
 	if (authorized.kind === 'ok') {
@@ -1770,6 +1723,7 @@ async function servePackageAppForSession(input: {
 	switch (authorized.kind) {
 		case 'session-required':
 			return createPackageAppSessionRequiredResponse({
+				env,
 				request,
 				appOriginUrl: buildAppOriginEntryUrl({
 					env,
@@ -1793,6 +1747,7 @@ async function servePackageAppForSession(input: {
 		default: {
 			authorized satisfies never
 			return createPackageAppSessionRequiredResponse({
+				env,
 				request,
 				appOriginUrl: buildAppOriginEntryUrl({
 					env,
