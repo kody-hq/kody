@@ -22,6 +22,7 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				plan TEXT NOT NULL DEFAULT 'free',
 				entitlement_ladder TEXT NOT NULL DEFAULT 'public',
 				stripe_customer_id TEXT,
+				stripe_checkout_session_id TEXT,
 				stripe_plan TEXT,
 				stripe_price_id TEXT,
 				stripe_plan_refreshed_at TEXT,
@@ -72,6 +73,7 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 		"session_analytics TEXT NOT NULL DEFAULT 'unset'",
 		'second_agent_gift_invoice_credit_requested_at TEXT',
 		'second_agent_gift_invoice_credit_id TEXT',
+		'stripe_checkout_session_id TEXT',
 	]) {
 		try {
 			await db.prepare(`ALTER TABLE orgs ADD COLUMN ${column}`).run()

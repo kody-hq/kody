@@ -916,6 +916,9 @@ export const loadCheckoutLinkPage = createServerFn({ method: 'GET' })
 					},
 					interval: decision.interval,
 					codeNote: decision.codeNote,
+					...(decision.giftTrialCheckout
+						? { giftTrialCheckout: decision.giftTrialCheckout }
+						: {}),
 					offer: decision.offer
 						? {
 								applies: decision.offer.applies,

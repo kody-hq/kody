@@ -86,6 +86,8 @@ const checkoutSessionSchema = object({
 	client_reference_id: nullable(string()),
 	metadata: optional(nullable(record(string(), string()))),
 	status: optional(nullable(string())),
+	payment_status: optional(nullable(string())),
+	subscription: optional(nullable(string())),
 })
 
 const createdCheckoutSessionSchema = object({
@@ -408,6 +410,26 @@ export async function getCheckoutSession(
 	return parsed.value
 }
 
+export async function expireCheckoutSession(
+	env: StripeEnv,
+	sessionId: string,
+): Promise<void> {
+	const body = await stripeRequest(env, {
+		method: 'POST',
+		path: `/v1/checkout/sessions/${encodeURIComponent(sessionId)}/expire`,
+	})
+	const parsed = parseSafe(object({ id: string(), status: string() }), body)
+	if (
+		!parsed.success ||
+		parsed.value.id !== sessionId ||
+		parsed.value.status !== 'expired'
+	) {
+		throw new StripeApiError('Stripe did not confirm checkout expiration.', {
+			status: 502,
+		})
+	}
+}
+
 /**
  * Creates a Stripe Checkout Session (mode=subscription) for an authenticated
  * subscribe flow. `success_url` must include the literal placeholder text
@@ -432,6 +454,7 @@ export async function createCheckoutSession(
 		quantity?: number
 		/** A promotion code Kody already validated (`promo_...`). */
 		promotionCodeId?: string
+		trialEndUnix?: number
 		/** Unix seconds; Stripe accepts 30 minutes to 24 hours from now. */
 		expiresAtUnix?: number
 	},
@@ -476,6 +499,9 @@ export async function createCheckoutSession(
 		// reverse charge.
 		'automatic_tax[enabled]': 'true',
 		'tax_id_collection[enabled]': 'true',
+	}
+	if (input.trialEndUnix !== undefined) {
+		form['subscription_data[trial_end]'] = String(input.trialEndUnix)
 	}
 	// No `allow_promotion_codes`: coupons can only be limited by product, and
 	// monthly and annual are one product, so Stripe's own code box would let a
@@ -541,6 +567,7 @@ const promotionCodeSchema = object({
 	id: string(),
 	code: string(),
 	active: boolean(),
+	coupon: optional(nullable(object({ duration: optional(string()) }))),
 	expires_at: optional(nullable(number())),
 	max_redemptions: optional(nullable(number())),
 	times_redeemed: optional(number()),

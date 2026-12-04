@@ -15,6 +15,7 @@ import { creditSettingsMutationOptions } from '../credit-settings-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { useState, type FormEvent } from 'react'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
+import { giftTrialCheckoutCopy } from './gift-trial-checkout-copy.tsx'
 import {
 	accountActionsCss,
 	AccountManagementMessage,
@@ -44,6 +45,7 @@ import { buyCreditsUnavailableGuidance } from '#universal/usage-presentation.ts'
 import type {
 	AccountUsageCredits,
 	AccountUsageCreditsWallet,
+	GiftTrialCheckout,
 } from '#universal/loader-data.ts'
 import { orgCreditsPath } from '#universal/org-pages.ts'
 import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
@@ -93,6 +95,7 @@ type AccountUsageCreditsSectionProps = {
 	orgSlug: string
 	/** No Stripe subscription yet, so Switch to Pro takes a promo code. */
 	newSubscription?: boolean
+	giftTrialCheckout?: GiftTrialCheckout
 	/** Page-load outcome for credits (top-up added, top-up failed). */
 	notice?: string
 	error?: string
@@ -416,6 +419,14 @@ export function AccountUsageCreditsSection(
 				description="Credits are available on Pro. Pro usage past its monthly include runs on prepaid credits and stops when they run out."
 			>
 				{credits.canSwitchToPro ? renderSwitchToProChoices() : null}
+				{credits.canSwitchToPro && props.giftTrialCheckout ? (
+					<p css={descriptionCss}>
+						{giftTrialCheckoutCopy(
+							props.giftTrialCheckout,
+							switchInterval === 'year' || Boolean(switchPromoCode.trim()),
+						)}
+					</p>
+				) : null}
 				<div css={accountActionsCss}>
 					{credits.canSwitchToPro ? (
 						renderSwitchToProButton('Switch to Pro')
@@ -624,6 +635,14 @@ export function AccountUsageCreditsSection(
 						<p css={descriptionCss}>
 							Start a Pro subscription if you want to buy credits yourself.
 						</p>
+						{props.giftTrialCheckout ? (
+							<p css={descriptionCss}>
+								{giftTrialCheckoutCopy(
+									props.giftTrialCheckout,
+									switchInterval === 'year' || Boolean(switchPromoCode.trim()),
+								)}
+							</p>
+						) : null}
 						<div css={accountActionsCss}>
 							{renderSwitchToProButton('Start a Pro subscription')}
 						</div>

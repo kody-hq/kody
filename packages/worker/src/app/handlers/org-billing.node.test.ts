@@ -28,6 +28,8 @@ import { consoleError } from '#worker/test-support/console-spies.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
+	getCheckoutSession: vi.fn<typeof StripeClient.getCheckoutSession>(),
+	expireCheckoutSession: vi.fn<typeof StripeClient.expireCheckoutSession>(),
 	readAuthenticatedAppUser: vi.fn(),
 	requireAuthenticatedPageUser: vi.fn(),
 	userHasMcpOAuthGrants: vi.fn(async (..._args: Array<unknown>) => false),
@@ -95,6 +97,8 @@ vi.mock('#worker/billing/stripe-client.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof StripeClient>()
 	return {
 		...actual,
+		getCheckoutSession: mocks.getCheckoutSession,
+		expireCheckoutSession: mocks.expireCheckoutSession,
 		createCheckoutSession: (...args: Array<unknown>) =>
 			mocks.createCheckoutSession(...args),
 		createBillingPortalSession: (...args: Array<unknown>) =>
@@ -305,10 +309,21 @@ function subscription(input: { id: string; status: string; priceId: string }) {
 beforeEach(async () => {
 	vi.clearAllMocks()
 	await seed()
-	mocks.createCheckoutSession.mockResolvedValue({
-		id: 'cs_test',
-		url: 'https://checkout.stripe.com/c/pay/cs_test',
+	let checkoutCount = 0
+	mocks.createCheckoutSession.mockImplementation(async () => {
+		const id = checkoutCount++ === 0 ? 'cs_test' : `cs_test_${checkoutCount}`
+		return { id, url: `https://checkout.stripe.com/c/pay/${id}` }
 	})
+	mocks.getCheckoutSession.mockImplementation(async (_env, id) => ({
+		id,
+		status: 'expired',
+		payment_status: 'unpaid',
+		subscription: null,
+		metadata: null,
+		customer: null,
+		client_reference_id: null,
+	}))
+	mocks.expireCheckoutSession.mockResolvedValue(undefined)
 	mocks.createBillingPortalSession.mockResolvedValue({
 		url: 'https://billing.stripe.com/p/session/test',
 	})
@@ -1019,6 +1034,15 @@ test('a campaign-scoped promo code is blocked only by a claim of the same campai
 					}),
 				}),
 			)
+			if (promotion.id === 'promo_fall_annual') {
+				await db
+					.prepare(
+						`UPDATE billing_promo_claims SET org_id = 'some-other-org', status = 'claimed'
+					 WHERE user_id = ? AND claim_key = ?`,
+					)
+					.bind(people.ada.personId, expected)
+					.run()
+			}
 		}
 	} finally {
 		consoleError.mockReset()

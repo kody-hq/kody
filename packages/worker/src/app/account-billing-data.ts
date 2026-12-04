@@ -7,6 +7,7 @@ import {
 	isBillingConfigured,
 	type BillingInterval,
 } from '#worker/billing/billing-config.ts'
+import { resolveGiftTrialCheckout } from '#worker/billing/gift-trial-checkout.ts'
 import { scheduleStripePlanRefreshBackstop } from '#worker/billing/stripe-plan-refresh-client.ts'
 import {
 	refreshStripePlanForOrg,
@@ -131,6 +132,7 @@ type PlanState = {
 	creditsEligible: boolean
 	customerId: string | null
 	overlayExpiresAt: string | null
+	giftTrialExpiresAt: string | null
 	/**
 	 * The referral link this page shows: it credits `orgId`. `refereeStableUserId`
 	 * is set on personal billing only, where the person can add who referred them.
@@ -175,6 +177,7 @@ async function readPersonalPlanState(
 		stripePlan: parseStripePlanName(row.stripe_plan),
 		creditsEligible: Number(row.stripe_credits_eligible) === 1,
 		customerId: row.stripe_customer_id?.trim() || null,
+		giftTrialExpiresAt: row.second_agent_standard_gift_expires_at,
 		overlayExpiresAt: laterIsoTimestamp(
 			row.second_agent_standard_gift_expires_at,
 			row.referral_standard_credit_expires_at,
@@ -211,6 +214,7 @@ async function readTeamPlanState(env: Env, orgId: OwnerId): Promise<PlanState> {
 		stripePlan: parseStripePlanName(row.stripe_plan),
 		creditsEligible: Number(row.stripe_credits_eligible) === 1,
 		customerId: row.stripe_customer_id?.trim() || null,
+		giftTrialExpiresAt: row.second_agent_standard_gift_expires_at,
 		overlayExpiresAt: laterIsoTimestamp(
 			row.second_agent_standard_gift_expires_at,
 			row.referral_standard_credit_expires_at,
@@ -328,6 +332,9 @@ export async function loadAccountBillingData(input: {
 		state.overlayExpiresAt,
 		now,
 	)
+	const giftTrialCheckout = overlay.isProOverlay
+		? resolveGiftTrialCheckout(state.giftTrialExpiresAt, now)
+		: null
 	return {
 		ok: true,
 		configured,
@@ -336,6 +343,7 @@ export async function loadAccountBillingData(input: {
 		stripeInterval: refreshed.stripeInterval,
 		effectivePlan: overlay.plan,
 		temporaryProEndsAt: overlay.isProOverlay ? state.overlayExpiresAt : null,
+		...(giftTrialCheckout ? { giftTrialCheckout } : {}),
 		hasStripeCustomer: Boolean(customerId),
 		cancelAt: refreshed.cancelAt,
 		subscriptionStatus: refreshed.subscriptionStatus,

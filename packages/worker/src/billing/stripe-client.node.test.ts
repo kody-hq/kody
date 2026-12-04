@@ -15,6 +15,7 @@ import {
 	creditNoteCapFitAttempts,
 	creditNoteListMaxPages,
 	deleteCustomer,
+	expireCheckoutSession,
 	findActivePromotionCode,
 	getCheckoutSession,
 	getCreditTopUpCheckoutSession,
@@ -86,6 +87,25 @@ async function expectStripeError(promise: Promise<unknown>, status: number) {
 	return error as StripeApiError
 }
 
+test('expireCheckoutSession posts the scoped session ID and requires confirmation', async () => {
+	{
+		using fetchMock = fetchReturning(
+			jsonResponse({ id: 'cs_test_1', status: 'expired' }),
+		)
+		await expireCheckoutSession(env, 'cs_test_1')
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+			'https://api.stripe.com/v1/checkout/sessions/cs_test_1/expire',
+			expect.objectContaining({ method: 'POST' }),
+		)
+	}
+	{
+		using _fetchMock = fetchReturning(
+			jsonResponse({ id: 'cs_test_1', status: 'open' }),
+		)
+		await expectStripeError(expireCheckoutSession(env, 'cs_test_1'), 502)
+	}
+})
+
 test('stripe client request contracts for checkout, subscriptions, and portal', async () => {
 	{
 		using fetchMock = fetchReturning(
@@ -149,6 +169,7 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 			// code box would let one-month codes apply to annual.
 			allow_promotion_codes: null,
 			'discounts[0][promotion_code]': null,
+			'subscription_data[trial_end]': null,
 			'customer_update[address]': null,
 			'customer_update[name]': null,
 		}
@@ -178,15 +199,18 @@ test('stripe client request contracts for checkout, subscriptions, and portal', 
 		await createCheckoutSession(env, {
 			...checkoutInput,
 			promotionCodeId: 'promo_agency_1',
+			trialEndUnix: 1796860800,
 		})
 		expect(
 			formFields(fetchMock.mock.calls[0]?.[1], [
 				'discounts[0][promotion_code]',
 				'allow_promotion_codes',
+				'subscription_data[trial_end]',
 			]),
 		).toEqual({
 			'discounts[0][promotion_code]': 'promo_agency_1',
 			allow_promotion_codes: null,
+			'subscription_data[trial_end]': '1796860800',
 		})
 	}
 
@@ -1181,7 +1205,7 @@ test('findActivePromotionCode looks up an active code by its customer-facing tex
 						expires_at: 1_800_000_000,
 						max_redemptions: 1,
 						times_redeemed: 0,
-						coupon: { id: 'kody-agency-first-month' },
+						coupon: { id: 'kody-agency-first-month', duration: 'once' },
 					},
 				],
 			}),
@@ -1193,6 +1217,7 @@ test('findActivePromotionCode looks up an active code by its customer-facing tex
 			expires_at: 1_800_000_000,
 			max_redemptions: 1,
 			times_redeemed: 0,
+			coupon: { duration: 'once' },
 		})
 		const [url, init] = fetchMock.mock.calls[0]!
 		expect(String(url)).toBe(
