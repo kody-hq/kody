@@ -91,6 +91,8 @@ type AccountUsageCreditsSectionProps = {
 	credits: AccountUsageCredits
 	/** Organization this usage page is showing (checkout + top-up target). */
 	orgSlug: string
+	/** No Stripe subscription yet, so Switch to Pro takes a promo code. */
+	newSubscription?: boolean
 	/** Page-load outcome for credits (top-up added, top-up failed). */
 	notice?: string
 	error?: string
@@ -238,7 +240,7 @@ export function AccountUsageCreditsSection(
 		const result = await checkout({
 			orgSlug,
 			interval: switchInterval,
-			promoCode: switchPromoCode,
+			promoCode: props.newSubscription ? switchPromoCode : '',
 		})
 		if (!result) return
 		if (!isCurrent()) return
@@ -297,26 +299,28 @@ export function AccountUsageCreditsSection(
 						</label>
 					))}
 				</fieldset>
-				<div css={fieldCss}>
-					<label htmlFor="switch-to-pro-promo-code" css={fieldLabelCss}>
-						Promo code (optional)
-					</label>
-					<Input
-						id="switch-to-pro-promo-code"
-						type="text"
-						autoComplete="off"
-						spellCheck={false}
-						maxLength={64}
-						value={switchPromoCode}
-						disabled={switchPending}
-						onInput={(event) => {
-							setSwitchPromoCode(
-								(event.currentTarget as HTMLInputElement).value,
-							)
-						}}
-						css={{ maxWidth: '16rem' }}
-					/>
-				</div>
+				{props.newSubscription ? (
+					<div css={fieldCss}>
+						<label htmlFor="switch-to-pro-promo-code" css={fieldLabelCss}>
+							Promo code (optional)
+						</label>
+						<Input
+							id="switch-to-pro-promo-code"
+							type="text"
+							autoComplete="off"
+							spellCheck={false}
+							maxLength={64}
+							value={switchPromoCode}
+							disabled={switchPending}
+							onInput={(event) => {
+								setSwitchPromoCode(
+									(event.currentTarget as HTMLInputElement).value,
+								)
+							}}
+							css={{ maxWidth: '16rem' }}
+						/>
+					</div>
+				) : null}
 			</div>
 		)
 	}
