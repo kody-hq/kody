@@ -661,12 +661,16 @@ test('credential gap: a profile visitor only reaches a visitor-need credential i
 		kodyId: 'board',
 		scopes: ['profile', 'need:github'],
 	})
-	const me = {
+	const me: ProfilesCaller = {
 		env: t.env,
+		request: deriveRequestContext({
+			user: { userId: personIdFromStored(t.outsider), username: 'outsider' },
+			source: { kind: 'mcp-oauth' },
+			orgBinding: { org: { id: personalOrg, slug: 'outsider' }, role: 'owner' },
+		}),
 		orgId: personalOrg,
 		actor: { userId: t.outsider, profileId: null, isOwner: true },
-		holds: () => true,
-	} as unknown as ProfilesCaller
+	}
 	const granted = await createProfile(me, {
 		name: 'with-github',
 		grants: [

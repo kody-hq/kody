@@ -188,8 +188,8 @@ test('a grant-only collaborator sees only granted secrets and integrations', asy
 		isOwner: false,
 		permissions: new Set<OrgPermission>(['search:read']),
 		resourcePermissions: new Map<string, ReadonlySet<OrgPermission>>([
-			['credential:cred-granted-secret', new Set(['secret:use'])],
-			['credential:cred-github', new Set(['integration:use'])],
+			['credential:cred-granted-secret', new Set(['secret:view'])],
+			['credential:cred-github', new Set(['integration:view'])],
 		]),
 		credentialScopes: null,
 	}

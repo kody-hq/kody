@@ -196,7 +196,7 @@ async function setup() {
 		subjectId: collaboratorId,
 		resourceType: 'credential',
 		resourceId: credentialIdOf(grantedIntegration),
-		permissions: ['integration:use', 'integration:read'],
+		permissions: ['integration:use', 'integration:view'],
 	})
 	await seedGrant({
 		db,
@@ -204,7 +204,7 @@ async function setup() {
 		subjectId: collaboratorId,
 		resourceType: 'credential',
 		resourceId: credentialIdOf(grantedSecret),
-		permissions: ['secret:use', 'secret:write', 'secret:delete'],
+		permissions: ['secret:use', 'secret:view', 'secret:write', 'secret:delete'],
 	})
 	const env = { APP_DB: db, AUDIT_DB: createAuditTestDb() } as unknown as Env
 	function contextFor(input: {

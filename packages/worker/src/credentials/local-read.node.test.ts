@@ -109,6 +109,7 @@ async function setup() {
 		userId: string,
 		credentialId: string,
 		permissions: Array<OrgPermission>,
+		expiresAt?: string,
 	) =>
 		upsertGrant({
 			db,
@@ -119,6 +120,7 @@ async function setup() {
 			subject: { type: 'user', id: userId },
 			preset: null,
 			permissions,
+			expiresAt,
 			createdByUserId: ownerStableId,
 			audit: createTestOrgAuditWriter(),
 		})
@@ -384,7 +386,107 @@ test('revoking Reveal before the toggle commits refuses the write', async () => 
 	})
 	expect(result.status).toBe(409)
 	expect(await readLocalReadSetting(t.db, credentialId)).toBeNull()
+	expect(
+		await t.env.AUDIT_DB.prepare(
+			"SELECT 1 FROM org_audit_events WHERE action = 'credential.local_reads_enabled'",
+		).first(),
+	).toBeNull()
 })
+
+test.each([
+	{
+		label: 'Admin with Reveal',
+		role: 'admin',
+		permissions: ['secret:read'],
+		allowed: true,
+	},
+	{
+		label: 'Admin without Reveal',
+		role: 'admin',
+		permissions: [],
+		allowed: false,
+	},
+	{
+		label: 'Member with Reveal',
+		role: 'member',
+		permissions: ['secret:read'],
+		allowed: true,
+	},
+	{
+		label: 'Member with only Modify',
+		role: 'member',
+		permissions: ['secret:manage_access'],
+		allowed: false,
+	},
+	{
+		label: 'outside collaborator with Reveal',
+		role: null,
+		permissions: ['secret:read'],
+		allowed: true,
+	},
+	{
+		label: 'Member with finite Reveal',
+		role: 'member',
+		permissions: ['secret:read'],
+		finite: true,
+		allowed: true,
+	},
+] as const)(
+	'the toggle requires current Reveal: $label',
+	async ({ role, permissions, allowed, ...options }) => {
+		const t = await setup()
+		const id = await t.idOf('databaseUrl')
+		if (role)
+			t.sqlite
+				.prepare(
+					'UPDATE org_memberships SET role = ? WHERE org_id = ? AND user_id = ?',
+				)
+				.run(role, t.orgId, t.memberId)
+		else
+			t.sqlite
+				.prepare('DELETE FROM org_memberships WHERE org_id = ? AND user_id = ?')
+				.run(t.orgId, t.memberId)
+		const expiry = new Date(Date.now() + 60_000).toISOString()
+		if (permissions.length)
+			await t.grant(
+				t.memberId,
+				id,
+				[...permissions],
+				'finite' in options ? expiry : undefined,
+			)
+		const result = await setCredentialLocalReads({
+			env: t.env,
+			user: sessionUser(t.request(t.memberId, 'member', role, 'session')),
+			credentialId: id,
+			enabled: true,
+		})
+		expect(result.status).toBe(allowed ? 200 : 403)
+		expect(Boolean((await readLocalReadSetting(t.db, id))?.enabled)).toBe(
+			allowed,
+		)
+		if ('finite' in options) {
+			const readToken = token('cli-login')
+			t.sqlite
+				.prepare(
+					"UPDATE grants SET expires_at = '2000-01-01T00:00:00.000Z' WHERE subject_id = ?",
+				)
+				.run(t.memberId)
+			t.sqlite
+				.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
+				.run(t.orgId)
+			await expect(
+				t.read({
+					request: t.request(t.memberId, 'member', 'member'),
+					token: readToken,
+					names: ['databaseUrl'],
+				}),
+			).resolves.toMatchObject({
+				ok: false,
+				refusals: [{ reason: 'no_access' }],
+			})
+		}
+	},
+)
 
 test('local-read list helpers tolerate nullish D1 results', async () => {
 	const db = {

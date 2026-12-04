@@ -379,11 +379,16 @@ test('an open-link visit session is checked as the profile and scopes that minte
 
 test('a member profile in the same org needs the app grant', async () => {
 	const t = await setup()
-	const me = {
-		...t.profilesCaller(memberId),
+	const me: ProfilesCaller = {
+		env: t.env,
+		request: deriveRequestContext({
+			user: { userId: memberId, username: 'member' },
+			source: { kind: 'mcp-oauth' },
+			orgBinding: { org: { id: teamId, slug: 'acme' }, role: 'member' },
+		}),
 		orgId: teamId,
-		holds: () => true,
-	} as ProfilesCaller
+		actor: { userId: memberId, profileId: null, isOwner: false },
+	}
 	const agent = await createProfile(me, {
 		name: 'agent',
 		grants: [useApp('pkg-board')],
