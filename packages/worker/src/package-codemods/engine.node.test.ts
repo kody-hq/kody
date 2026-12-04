@@ -1440,7 +1440,7 @@ test('a publish error is reconciled only when the transformed tree landed', asyn
 		afterCommit: 'commit-landed',
 	})
 	expect(retried.runSummary).toEqual({ applied: 1 })
-	expect(mocks.publishFromExternalRef).toHaveBeenCalledOnce()
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledTimes(2)
 
 	published = before
 	mocks.publishFromExternalRef.mockImplementationOnce(async () => {

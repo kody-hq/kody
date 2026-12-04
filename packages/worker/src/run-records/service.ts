@@ -1629,6 +1629,9 @@ async function dispatchTerminalRunRecordSideEffects(input: {
 }): Promise<void> {
 	if (input.status !== 'error') return
 	if (input.handle.context.surface === 'subscription') return
+	// A child run (an execution-context run) fails through its parent, whose
+	// record reports the same outcome, so each failed run notifies once.
+	if (input.handle.context.parentRunId) return
 	try {
 		// Dynamic import: a static edge to package-subscriptions pulls
 		// package-invocations and deepens the account-export cycle (see the

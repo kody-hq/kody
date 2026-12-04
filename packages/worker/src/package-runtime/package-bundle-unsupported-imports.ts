@@ -144,11 +144,8 @@ export function unresolvedRelativeImportMessage(input: {
 }
 
 /**
- * The bundler marks a relative import it cannot find external, which leaves
- * the bundle importing a module it does not contain. Fail the static import at
- * the import site instead. Registered after every plugin that externalizes
- * modules Kody supplies at load time, so only the bundler's own resolution is
- * left to answer.
+ * Reject unresolved static relative imports during bundling.
+ * See docs/contributing/packages-and-manifests.md#relative-imports.
  */
 export function createUnresolvedRelativeImportsPlugin() {
 	return {

@@ -628,29 +628,27 @@ export async function invokeSavedPackageModule(input: {
 					env: input.env,
 					handle: claimed.handle,
 				})
-				if (deferredContextRun.contextId) {
-					try {
-						const attachResult = await withDeadline(
-							{
-								label: 'session.attach_parent_run_record',
-								timeoutMs: outboundTimeoutMs.durableObject,
-							},
-							() =>
-								sessionStub(
-									input.env,
-									deferredContextRun.contextId!,
-								).attachParentRunRecord({
-									runId: deferredContextRun.runId,
-									parentRunRecord: claimed.handle!,
-								}),
-						)
-						parentAttached = attachResult.attached === true
-					} catch (attachError: unknown) {
-						reportHandledError(
-							'package-invocation-attach-parent-run-record',
-							attachError,
-						)
-					}
+				try {
+					const attachResult = await withDeadline(
+						{
+							label: 'session.attach_parent_run_record',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							sessionStub(
+								input.env,
+								deferredContextRun.contextId,
+							).attachParentRunRecord({
+								runId: deferredContextRun.runId,
+								parentRunRecord: claimed.handle!,
+							}),
+					)
+					parentAttached = attachResult.attached === true
+				} catch (attachError: unknown) {
+					reportHandledError(
+						'package-invocation-attach-parent-run-record',
+						attachError,
+					)
 				}
 			}
 			const finishDeferredParentAsError = Boolean(

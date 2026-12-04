@@ -48,6 +48,7 @@ export function isSelfPublishRequest(request: PackageApprovalRequest | null) {
 
 const ownerCapabilityApprovalKey = 'ownerCapabilityApprovalId'
 
+/** Return the approved self-publish request for an internet-visible package. */
 export async function getPublicSelfPublish(input: {
 	env: Env
 	savedPackage: SavedPackageRecord
@@ -64,6 +65,7 @@ export async function getPublicSelfPublish(input: {
 	return isSelfPublishRequest(request) ? request : null
 }
 
+/** Return the approved self-publish request that lacks its capability link. */
 export async function getUnconfirmedSelfPublish(
 	input: Parameters<typeof getPublicSelfPublish>[0],
 ) {
@@ -74,6 +76,7 @@ export async function getUnconfirmedSelfPublish(
 		: null
 }
 
+/** Link an approved self-publish request to the owner's review of a change. */
 export async function recordSelfPublishCapabilityApproval(
 	env: Env,
 	request: PackageApprovalRequest,

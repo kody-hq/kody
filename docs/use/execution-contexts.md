@@ -36,7 +36,9 @@ Execution contexts are an experiment. Turn them on at
   handler can run on a context without being a public package export. On any
   context, including one shared from another org, an automation run gets 5
   minutes when grant `timeoutMs` is not explicitly set; an explicit `timeoutMs`
-  still wins. See
+  still wins (check `grantSummary.timeoutMsExplicit` and pass
+  `grant: { limits: { timeoutMs: null } }` to `executionContextUpdate` to clear
+  an override). See
   [Time limits on a machine](../guides/execution-contexts.md#time-limits-on-a-machine).
 - Every run on a context uses the requester's own credentials exactly as in Kody
   cloud, and credentialed requests leave from Kody cloud, so credential values

@@ -1,6 +1,8 @@
 import { registerSkillRestoreTests } from '#worker/test-support/repo-session-skill-restore.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { getStagedJson, putStagedJson } from './chunked-kv-staging.ts'
 import { createWorkspaceStateBackend, type Workspace } from '@cloudflare/shell'
 import type git from 'isomorphic-git'
 import {
@@ -378,6 +380,19 @@ function repoSession(
 	state = createDurableObjectState(),
 ) {
 	return new RepoSession(state, env)
+}
+
+async function stagedKv(entries: Record<string, unknown> = {}) {
+	const { kv } = createMemoryKvNamespace()
+	for (const [key, value] of Object.entries(entries)) {
+		await putStagedJson({ kv, key, value, expirationTtl: 60 })
+	}
+	return {
+		kv,
+		get: vi.fn(kv.get.bind(kv)),
+		put: vi.fn(kv.put.bind(kv)),
+		delete: vi.fn(kv.delete.bind(kv)),
+	}
 }
 
 function kvEnv(kv: unknown = {}) {
@@ -1343,7 +1358,9 @@ test('readFile retries D1 reads and falls back to cached sessions when replicas 
 test('isolated check phases and artifact rebuilds load staged files from KV, skip built targets, and reject expired or cross-user staging keys', async () => {
 	restoreRepoSessionMockBaseline()
 	const staged = { sourceFiles: { 'package.json': '{"name":"@kody/demo"}' } }
-	const checkKv = { get: vi.fn(async () => staged) }
+	const checkKv = await stagedKv({
+		'repo-checks-staging:v1:user-1:abc': staged,
+	})
 	const checkRepo = repoSession(kvEnv(checkKv))
 	const typecheck = (stagingKey: string) =>
 		checkRepo.runIsolatedCheckPhase({
@@ -1380,15 +1397,14 @@ test('isolated check phases and artifact rebuilds load staged files from KV, ski
 		],
 	})
 
-	const rebuildKv = {
-		get: vi.fn(async () => ({
+	const rebuildKv = await stagedKv({
+		'repo-artifact-rebuild-staging:v1:user-1:abc': {
 			sourceFiles: {
 				'package.json': demoPackageJson,
 				'index.ts': 'export const ready = true\n',
 			},
-		})),
-		put: vi.fn(async () => undefined),
-	}
+		},
+	})
 	mockModule.getEntitySourceById.mockResolvedValue(sourceRow())
 	const rebuildRepo = repoSession(kvEnv(rebuildKv))
 	const target = {
@@ -1452,7 +1468,6 @@ test('isolated check phases and artifact rebuilds load staged files from KV, ski
 		],
 	] as const
 	for (const [kvGet, prefix, run] of stagedRunners) {
-		kvGet.mockResolvedValueOnce(null as never)
 		const expired = await run(`${prefix}:user-1:gone`)
 		expect(expired.ok).toBe(false)
 		if (run === typecheck)
@@ -1474,11 +1489,9 @@ test('published artifact rebuild stages the published snapshot first and falls b
 			userId: ownerIdFromStored('user-1'),
 		})
 	async function stagedSourceFiles(publishedCommit = 'commit-1') {
-		const put = vi.fn(
-			async (_key: string, _body: string, _options: unknown) => undefined,
-		)
+		const staging = await stagedKv()
 		const staged = await repoSession(
-			kvEnv({ put }),
+			kvEnv(staging),
 		).stagePublishedPackageArtifactRebuild({
 			sourceId: 'source-1',
 			userId: ownerIdFromStored('user-1'),
@@ -1487,14 +1500,15 @@ test('published artifact rebuild stages the published snapshot first and falls b
 		expect(
 			staged.stagingKey.startsWith('repo-artifact-rebuild-staging:v1:user-1:'),
 		).toBe(true)
-		expect(put).toHaveBeenCalledTimes(1)
-		expect(put).toHaveBeenCalledWith(staged.stagingKey, expect.any(String), {
-			expirationTtl: 15 * 60,
-		})
-		const payload = JSON.parse(put.mock.calls[0]![1]) as {
+		expect(staging.put).toHaveBeenCalledWith(
+			staged.stagingKey,
+			expect.any(String),
+			{ expirationTtl: 15 * 60 },
+		)
+		const payload = (await getStagedJson<{
 			sourceFiles: Record<string, string>
 			publishedCommit: string
-		}
+		}>({ kv: staging.kv, key: staged.stagingKey }))!
 		expect(payload.publishedCommit).toBe(publishedCommit)
 		return payload.sourceFiles
 	}

@@ -423,6 +423,13 @@ and add new sender rules through Approve, not `canAddInstance`. A webhook's
 `hasApprovedOffEnablement` indicates that an off row has an approval on record;
 it does not report whether the current settings still match.
 
+For webhook signing, the view checks org default mappings and mappings on the
+matching webhook instance against the
+[package's mapped-secret lookup](../../../packages/worker/src/credentials/webhook-secret-lookup.ts).
+An ineligible credential ID appears as unusable. The
+[webhook secret resolver](../../../packages/worker/src/credentials/secret-resolvers.ts)
+supports stored secrets and, for mappings by ID, stored signing credentials.
+
 `POST { changes?: Array<CredentialMappingChange>, enablements?: Array<{ trigger, state: 'on'|'off', enablementId?, createInstance? }> }`
 applies edits made directly on the website (a person editing a tab) and/or turns
 the viewer's enablements on or off, then returns the updated
@@ -747,7 +754,10 @@ A delivery that runs nothing answers 409:
 
 ### Paused on a trigger mapping
 
-Before each run, the run gate checks the credentials the instance's trigger
+The [run gate](../../../packages/worker/src/enablements/run-gate.ts) rebuilds
+the request using the live enabler and org binding plus the enablement's stored
+scopes and profile. It pauses for `org_access` when it cannot load that
+identity. Before each run, it checks the credentials the instance's trigger
 mapping names for needs the package declares (not the defaults, and not `[]`).
 If a named credential is deleted, the enabler lacks Use on it, or it does not
 fit its need's current kind or provider, the enablement pauses instead of

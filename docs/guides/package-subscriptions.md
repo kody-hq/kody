@@ -410,10 +410,12 @@ delivery history but do not dispatch after a newer status.
 
 When a user-scoped Activity / run record finishes with `status: 'error'`, Kody
 dispatches `run.error.recorded` to packages saved by that same user that declare
-the topic. Delivery is best-effort after a successful run-record Durable Object
-write — there is no Queue / DLQ for this topic. Failures during subscriber
-discovery or package-invocation infrastructure are logged and do not fail the
-observed run.
+the topic. A child run (one with a parent run, such as the run an execution
+context did for a job) does not dispatch: its parent's record fails with the
+same outcome, so each failed run dispatches once. Delivery is best-effort after
+a successful run-record Durable Object write — there is no Queue / DLQ for this
+topic. Failures during subscriber discovery or package-invocation infrastructure
+are logged and do not fail the observed run.
 
 Handlers receive a metadata-first payload:
 

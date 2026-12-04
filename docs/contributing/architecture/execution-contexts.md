@@ -8,6 +8,9 @@ Kody. Execute runs can go there instead of Kody cloud. Everything is behind the
 `requires` fails with `feature_disabled`, and runs without them run on Kody
 cloud.
 
+For measuring changes and attributing slow runs, see
+[Execution-context performance](../execution-context-performance.md).
+
 ## Pieces
 
 | Piece                                                                                     | Where                                                                                                       |

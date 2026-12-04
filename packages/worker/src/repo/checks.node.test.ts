@@ -1,6 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { getStagedJson } from './chunked-kv-staging.ts'
 
 const mockModule = vi.hoisted(() => ({
 	createFileSystemSnapshot: vi.fn(),
@@ -185,20 +187,11 @@ async function runChecks(
 function isolatedEnv(
 	runIsolatedCheckPhase: (request: Record<string, unknown>) => unknown,
 ) {
-	const stored = new Map<string, string>()
+	const { kv: memory } = createMemoryKvNamespace()
 	const kv = {
-		put: vi.fn(
-			async (key: string, value: string, _options: KVNamespacePutOptions) => {
-				stored.set(key, value)
-			},
-		),
-		get: vi.fn(async (key: string, _type: 'json') => {
-			const value = stored.get(key)
-			return value == null ? null : (JSON.parse(value) as unknown)
-		}),
-		delete: vi.fn(async (key: string) => {
-			stored.delete(key)
-		}),
+		put: vi.fn(memory.put.bind(memory)),
+		get: vi.fn(memory.get.bind(memory)),
+		delete: vi.fn(memory.delete.bind(memory)),
 	}
 	const namespace = {
 		idFromName: vi.fn((name: string) => ({ name })),
@@ -1139,14 +1132,19 @@ test('heavy check phases run in throwaway isolates when the env has the bindings
 
 	expect(result.ok).toBe(true)
 	// The staged snapshot is written once with a TTL and cleaned up after.
-	expect(kv.put).toHaveBeenCalledTimes(1)
-	const [stagingKey, stagedBody, stagedOptions] = kv.put.mock.calls[0]!
+	const stagedRequest = phaseRequests[0] as { stagingKey: string }
+	const stagingKey = stagedRequest.stagingKey
 	expect(stagingKey.startsWith('repo-checks-staging:v1:user-123:')).toBe(true)
-	expect(JSON.parse(stagedBody).sourceFiles['src/a.ts']).toContain(
-		'export default',
+	expect(kv.put.mock.calls.filter(([key]) => key === stagingKey)).toHaveLength(
+		1,
 	)
-	expect(stagedOptions.expirationTtl).toBeGreaterThan(0)
+	for (const [, , options] of kv.put.mock.calls) {
+		expect(options?.expirationTtl).toBeGreaterThan(0)
+	}
 	expect(kv.delete).toHaveBeenCalledWith(stagingKey)
+	await expect(
+		getStagedJson({ kv: kv as unknown as KVNamespace, key: stagingKey }),
+	).resolves.toBeNull()
 
 	// The language service and bundlers never run in this isolate.
 	expect(mockModule.createTypescriptLanguageService).not.toHaveBeenCalled()
@@ -1236,14 +1234,15 @@ function largeCredentialScanTree(indexSource: string) {
 }
 
 /** Runs the credential scan phases for real over the tree the run staged. */
-function credentialScanPhases(
-	kv: { put: { mock: { calls: Array<[string, string, unknown]> } } },
+async function credentialScanPhases(
+	kv: unknown,
 	request: Record<string, unknown>,
 ) {
-	const staged = kv.put.mock.calls.find(([key]) => key === request.stagingKey)
-	const { sourceFiles } = JSON.parse(staged![1]) as {
-		sourceFiles: Record<string, string>
-	}
+	const staged = await getStagedJson<{ sourceFiles: Record<string, string> }>({
+		kv: kv as KVNamespace,
+		key: request.stagingKey as string,
+	})
+	const sourceFiles = staged!.sourceFiles
 	if (request.phase === 'credentials-plan') {
 		return planCredentialTreeScan(
 			sourceFiles,

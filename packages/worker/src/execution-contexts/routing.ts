@@ -100,6 +100,7 @@ export type ExecutionContextRunMetadata = {
 	yours?: boolean
 	/** Where the run's time went, when the context reported it. */
 	timing?: ExecutionContextRunTiming
+	timingMissing?: 'daemon_lost'
 }
 
 /** Where a run happened: Kody cloud or one execution context. */
@@ -269,7 +270,12 @@ export type RoutingOutcome =
 			result: ExecutionContextRunResult
 			metadata: ExecutionContextRunMetadata
 	  }
-	| { kind: 'pending'; runId: string; metadata: ExecutionContextRunMetadata }
+	| {
+			kind: 'pending'
+			runId: string
+			contextId: string
+			metadata: ExecutionContextRunMetadata
+	  }
 
 /**
  * Pure: a committed run whose context dropped may go to a later target only
@@ -353,8 +359,8 @@ export function grantTimeoutIsExplicit(grant: EcpGrant) {
 }
 
 /**
- * A context run's time limit: the surface's Kody cloud budget, unless the
- * operator set the grant timeout. The default grant timeout never applies.
+ * For ordinary context runs, use the surface budget unless the operator
+ * set a grant timeout. Publish builds use their own deadline.
  */
 export function contextRunTimeoutMs(input: {
 	grant: EcpGrant
@@ -726,11 +732,15 @@ export async function routeExecute(input: {
 		}
 		const publishSource = await input.publishBuild?.loadSource()
 		const now = Date.now()
+		const surfaceTimeoutMs =
+			input.publishBuild?.limits.timeoutMs ??
+			input.surfaceTimeoutMs ??
+			defaultExecutorTimeoutMs
 		const effectiveTimeoutMs =
 			input.publishBuild?.limits.timeoutMs ??
 			contextRunTimeoutMs({
 				grant,
-				surfaceTimeoutMs: input.surfaceTimeoutMs ?? defaultExecutorTimeoutMs,
+				surfaceTimeoutMs,
 			})
 		const deadline = now + effectiveTimeoutMs
 		const lease: ExecutionContextLease = {
@@ -748,6 +758,7 @@ export async function routeExecute(input: {
 			runtime: grant.runtime,
 			deadline,
 			timeoutMs: effectiveTimeoutMs,
+			surfaceTimeoutMs,
 			...(input.workflowStep ? { workflowStep: true } : {}),
 			sharedRun,
 			credentials: credentialCallMapToJson(input.credentials),
@@ -904,10 +915,12 @@ export async function routeExecute(input: {
 						result: failure(
 							contextRunCancelledSummary({
 								reason: settled.reason ?? 'cancelled',
+								context: row.name,
 								timeoutMs: effectiveTimeoutMs,
+								surfaceTimeoutMs,
 								workflowStep: input.workflowStep === true,
 								timing: settled.timing ?? null,
-							}).replace(/^The run /, `The run on ${row.name} `),
+							}),
 							'execution_context_cancelled',
 						),
 						metadata: ran,
@@ -947,7 +960,12 @@ export async function routeExecute(input: {
 				case 'unknown':
 					return lostResult()
 				case 'pending':
-					return { kind: 'pending', runId: input.runId, metadata: ran }
+					return {
+						kind: 'pending',
+						runId: input.runId,
+						contextId: row.id,
+						metadata: ran,
+					}
 			}
 		} finally {
 			input.signal?.removeEventListener('abort', onAbort)
@@ -1173,6 +1191,19 @@ export function withRunTiming(
 		| undefined
 	if (!context) return metadata
 	return { ...metadata, executionContext: { ...context, timing } }
+}
+
+export function withLostRunTiming(
+	metadata: Record<string, unknown>,
+): Record<string, unknown> {
+	const context = metadata.executionContext as
+		| ExecutionContextRunMetadata
+		| undefined
+	if (!context) return metadata
+	return {
+		...metadata,
+		executionContext: { ...context, timingMissing: 'daemon_lost' },
+	}
 }
 
 function markQueuedAttempt(

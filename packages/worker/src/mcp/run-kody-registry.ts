@@ -1,6 +1,10 @@
 import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import {
+	createCloudCallTiming,
+	timeCloudDispatch,
+} from '#mcp/cloud-call-timing.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { executeModuleEntryFile } from '@kody-internal/shared/execute-module.ts'
@@ -561,24 +565,26 @@ export async function buildKodyToolContext(
 						toolArgs,
 						options?.trackSecretInputValue,
 					)
-					return await capability.handler(toolArgs, {
-						env,
-						callerContext,
-						...(options?.reportProgress
-							? { reportProgress: options.reportProgress }
-							: {}),
-						...(options?.waitUntil ? { waitUntil: options.waitUntil } : {}),
-						...(options?.openApiPrincipal
-							? { openApiPrincipal: options.openApiPrincipal }
-							: {}),
-						...(options?.localExecuteHop ? { localExecuteHop: true } : {}),
-						...(options?.localPackageStamp
-							? { localPackageStamp: options.localPackageStamp }
-							: {}),
-						...(options?.credentialClientBinding
-							? { credentialClientBinding: options.credentialClientBinding }
-							: {}),
-					})
+					return await timeCloudDispatch(() =>
+						capability.handler(toolArgs, {
+							env,
+							callerContext,
+							...(options?.reportProgress
+								? { reportProgress: options.reportProgress }
+								: {}),
+							...(options?.waitUntil ? { waitUntil: options.waitUntil } : {}),
+							...(options?.openApiPrincipal
+								? { openApiPrincipal: options.openApiPrincipal }
+								: {}),
+							...(options?.localExecuteHop ? { localExecuteHop: true } : {}),
+							...(options?.localPackageStamp
+								? { localPackageStamp: options.localPackageStamp }
+								: {}),
+							...(options?.credentialClientBinding
+								? { credentialClientBinding: options.credentialClientBinding }
+								: {}),
+						}),
+					)
 				} finally {
 					if (shouldSampleFirstDispatch) {
 						const durationMs = Date.now() - dispatchStartedAtMs
@@ -1433,6 +1439,7 @@ export async function runBundledModuleWithRegistry(
 	// provider assembly, and sandbox execution) so pre-executor failures are
 	// still counted as failed package runs.
 	const usageStartedAtMs = Date.now()
+	let cloudCallTiming: ReturnType<typeof createCloudCallTiming> | undefined
 	let usageRecorded = false
 	async function recordPackageExportUsage(
 		outcome: 'success' | 'error',
@@ -1463,6 +1470,14 @@ export async function runBundledModuleWithRegistry(
 	}) {
 		if (input.status === 'error') {
 			exposeRunId = Boolean(runRecordHandle)
+		}
+		if (runRecordHandle && cloudCallTiming) {
+			runRecordHandle.context.metadata = {
+				...runRecordHandle.context.metadata,
+				cloudCalls: cloudCallTiming.summary(
+					runServerTiming.find(({ name }) => name === 'sandbox')?.durationMs,
+				),
+			}
 		}
 		await finishRunRecord({
 			env,
@@ -1624,24 +1639,23 @@ export async function runBundledModuleWithRegistry(
 		}
 		if (routed.kind === 'done' && routed.deferred && routing.needsResult) {
 			// A retried step must not run alongside the attempt it replaces.
-			if (routed.deferred.contextId) {
-				await withDeadline(
-					{
-						label: 'session.cancel',
-						timeoutMs: outboundTimeoutMs.durableObject,
-					},
-					() =>
-						sessionStub(env, routed.deferred!.contextId!).cancel({
-							runId: routed.deferred!.runId,
-							reason: 'caller_cancelled',
-						}),
-				).catch((cancelError: unknown) =>
-					reportHandledError(
-						'run-kody-registry-deferred-step-cancel',
-						cancelError,
-					),
-				)
-			}
+			const { contextId, runId } = routed.deferred
+			await withDeadline(
+				{
+					label: 'session.cancel',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					sessionStub(env, contextId).cancel({
+						runId,
+						reason: 'caller_cancelled',
+					}),
+			).catch((cancelError: unknown) =>
+				reportHandledError(
+					'run-kody-registry-deferred-step-cancel',
+					cancelError,
+				),
+			)
 			const message = workflowStepContextPendingMessage({
 				context: routed.deferred.context,
 				runId: routed.deferred.runId,
@@ -1663,29 +1677,25 @@ export async function runBundledModuleWithRegistry(
 			])
 			if (runRecordHandle) {
 				let attached = false
-				if (routed.deferred.contextId) {
-					try {
-						const attachResult = await withDeadline(
-							{
-								label: 'session.attach_parent_run_record',
-								timeoutMs: outboundTimeoutMs.durableObject,
-							},
-							() =>
-								sessionStub(
-									env,
-									routed.deferred!.contextId!,
-								).attachParentRunRecord({
-									runId: routed.deferred!.runId,
-									parentRunRecord: runRecordHandle,
-								}),
-						)
-						attached = attachResult.attached === true
-					} catch (attachError: unknown) {
-						reportHandledError(
-							'run-kody-registry-attach-parent-run-record',
-							attachError,
-						)
-					}
+				const { contextId, runId } = routed.deferred
+				try {
+					const attachResult = await withDeadline(
+						{
+							label: 'session.attach_parent_run_record',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							sessionStub(env, contextId).attachParentRunRecord({
+								runId,
+								parentRunRecord: runRecordHandle,
+							}),
+					)
+					attached = attachResult.attached === true
+				} catch (attachError: unknown) {
+					reportHandledError(
+						'run-kody-registry-attach-parent-run-record',
+						attachError,
+					)
 				}
 				if (attached) {
 					runRecordFinished = true
@@ -1992,6 +2002,16 @@ export async function runBundledModuleWithRegistry(
 			waitUntil: options?.waitUntil,
 			...(credentialClientTools ? { credentialClientBinding } : {}),
 		})
+		if (runRecordHandle) {
+			const timing = createCloudCallTiming()
+			cloudCallTiming = timing
+			provider.fns = Object.fromEntries(
+				Object.entries(provider.fns).map(([name, fn]) => [
+					name,
+					(...args: Array<unknown>) => timing.measure(() => fn(...args)),
+				]),
+			)
+		}
 		runServerTiming.push({
 			name: 'provider-assembly',
 			durationMs: Date.now() - providerAssemblyStartedAtMs,

@@ -16,6 +16,7 @@ import {
 import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 import {
+	ecpDefaultGrant,
 	ecpMaxChainContexts,
 	type EcpCancelReason,
 	type EcpGrant,
@@ -71,7 +72,7 @@ import {
 } from './store.ts'
 import { optInTrustNotice, sharingTrustNotice } from './trust-copy.ts'
 import type { ExecutionContextPause, RunHistoryRow } from './session-do.ts'
-import { kodyCloudTarget } from './routing.ts'
+import { grantTimeoutIsExplicit, kodyCloudTarget } from './routing.ts'
 import { latestCliVersion } from './latest-cli-version.ts'
 import {
 	buildAccessRoster,
@@ -194,6 +195,7 @@ export function grantSummary(grant: EcpGrant) {
 					? ('none' as const)
 					: { mode: 'allowlist' as const, count: grant.runtime.paths.length },
 		timeoutMs: grant.limits.timeoutMs,
+		timeoutMsExplicit: grantTimeoutIsExplicit(grant),
 		commands: grant.commands?.enabled === true,
 	}
 }
@@ -827,10 +829,21 @@ export async function optOut(caller: ExecutionContextCaller, ref: string) {
 
 // ---------- management ----------
 
+/** A null timeout clears the override; an omitted timeout leaves it unchanged. */
+export type ExecutionContextGrantPatch = Omit<Partial<EcpGrant>, 'limits'> & {
+	limits?: Partial<Omit<EcpGrant['limits'], 'timeoutMs'>> & {
+		timeoutMs?: number | null
+	}
+}
+
 export async function updateContext(
 	caller: ExecutionContextCaller,
 	ref: string,
-	input: { name?: string; grant?: Partial<EcpGrant>; teamId?: string | null },
+	input: {
+		name?: string
+		grant?: ExecutionContextGrantPatch
+		teamId?: string | null
+	},
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
 	if (!canWriteContext(access)) {
@@ -956,21 +969,37 @@ export async function updateContext(
 	return await getContextDetail(caller, row.id)
 }
 
-/** Grant edits only narrow or reshape; the daemon intersects with local policy. */
+/** Merge the stored grant patch; the daemon applies its local policy separately. */
 export function mergeGrant(
 	current: EcpGrant,
-	patch: Partial<EcpGrant>,
+	patch: ExecutionContextGrantPatch,
 ): EcpGrant {
-	const timeoutMsExplicit =
-		patch.limits?.timeoutMs !== undefined
+	const clearingTimeout = patch.limits?.timeoutMs === null
+	const timeoutMsExplicit = clearingTimeout
+		? false
+		: patch.limits?.timeoutMs !== undefined
 			? true
 			: current.limits.timeoutMsExplicit
+	const {
+		timeoutMsExplicit: _ignored,
+		timeoutMs: currentTimeoutMs,
+		...currentOtherLimits
+	} = current.limits
+	const {
+		timeoutMsExplicit: _patchIgnored,
+		timeoutMs: patchTimeoutMs,
+		...patchOtherLimits
+	} = patch.limits ?? {}
+	const timeoutMs = clearingTimeout
+		? ecpDefaultGrant.limits.timeoutMs
+		: (patchTimeoutMs ?? currentTimeoutMs)
 	return {
 		...current,
 		...patch,
 		limits: {
-			...current.limits,
-			...patch.limits,
+			...currentOtherLimits,
+			...patchOtherLimits,
+			timeoutMs,
 			...(timeoutMsExplicit ? { timeoutMsExplicit: true } : {}),
 		},
 		payload: { ...current.payload, ...patch.payload },

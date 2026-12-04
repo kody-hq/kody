@@ -235,6 +235,7 @@ type AccessCheck =
 	| { ok: true; run: EnablementRun; access: EffectivePermissions }
 	| { ok: false; pause: EnablementPauseInput | null }
 
+/** Reconstruct the enabler's request context; permission checks are separate. */
 export async function loadEnablementRunIdentity(
 	db: D1Database,
 	enablement: EnablementRecord,

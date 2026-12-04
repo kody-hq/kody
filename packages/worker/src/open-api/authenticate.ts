@@ -453,8 +453,11 @@ async function authenticateWithExecutionContextLease(input: {
 	// has seen the run, its D1 access read starts alongside the session check.
 	// Its result is used only after the session accepts this call.
 	const known = knownRunLeases.get(`${signature.ec}:${input.runId}`)
+	const earlyTiming = input.serverTiming
+		? ([] as Array<ServerTimingEntry>)
+		: undefined
 	const earlyAccess = known
-		? loadExecutionContextRunAccess(input.env, known)
+		? loadExecutionContextRunAccess(input.env, known, earlyTiming)
 		: undefined
 	// Awaited below once the session accepts, which surfaces any failure.
 	earlyAccess?.catch(() => {})
@@ -509,10 +512,23 @@ async function authenticateWithExecutionContextLease(input: {
 			message,
 		})
 	}
-	const access = await pushServerTiming(input.serverTiming, 'run_access', () =>
-		earlyAccess && known && sameRunAccess(known, lease)
-			? earlyAccess
-			: loadExecutionContextRunAccess(input.env, lease),
+	const access = await pushServerTiming(
+		input.serverTiming,
+		'run_access',
+		async () => {
+			if (!earlyAccess || !known || !sameRunAccess(known, lease)) {
+				return loadExecutionContextRunAccess(
+					input.env,
+					lease,
+					input.serverTiming,
+				)
+			}
+			try {
+				return await earlyAccess
+			} finally {
+				if (earlyTiming) input.serverTiming?.push(...earlyTiming)
+			}
+		},
 	)
 	if (!access.ok) {
 		throw await accessLost(

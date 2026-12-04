@@ -1,0 +1,85 @@
+{
+	"version": 1,
+	"rows": [
+		{
+			"fixture": "serial-reads-50",
+			"target": "context",
+			"reps": 15,
+			"hops": [50],
+			"calls": 50,
+			"metrics": {
+				"wallMs": {
+					"p50": 10816.41,
+					"p95": 13074.4
+				},
+				"executeMs": {
+					"p50": 8684,
+					"p95": 9220
+				},
+				"callMs": {
+					"p50": 168,
+					"p95": 199
+				},
+				"hopMs": {
+					"p50": 8614,
+					"p95": 9132
+				}
+			},
+			"cache": {}
+		},
+		{
+			"fixture": "parallel-reads-6x10",
+			"target": "context",
+			"reps": 15,
+			"hops": [60],
+			"calls": 60,
+			"metrics": {
+				"wallMs": {
+					"p50": 4548.25,
+					"p95": 7213.59
+				},
+				"executeMs": {
+					"p50": 2287,
+					"p95": 4910
+				},
+				"callMs": {
+					"p50": 179,
+					"p95": 256
+				},
+				"hopMs": {
+					"p50": 11394,
+					"p95": 14895
+				}
+			},
+			"cache": {}
+		},
+		{
+			"fixture": "serial-writes-20",
+			"target": "context",
+			"reps": 15,
+			"hops": [20],
+			"calls": 20,
+			"metrics": {
+				"wallMs": {
+					"p50": 8176.36,
+					"p95": 8741.17
+				},
+				"executeMs": {
+					"p50": 5658,
+					"p95": 6198
+				},
+				"callMs": {
+					"p50": 262,
+					"p95": 498
+				},
+				"hopMs": {
+					"p50": 5628,
+					"p95": 6168
+				}
+			},
+			"cache": {
+				"hit": 15
+			}
+		}
+	]
+}
