@@ -38,9 +38,11 @@ type RunRecord = {
 type RunPage = { runs: Array<RunRecord>; next_cursor: string | null }
 type ExecuteResponse = {
 	isError: boolean
+	content?: Array<{ type: string; text?: string }>
 	structuredContent: {
 		runId?: string
-		ranOn?: { kind: Target }
+		ranOn?: { kind: Target; fellBackToCloud?: boolean }
+		error?: unknown
 		timing?: { serverTiming?: Array<{ name: string; durationMs: number }> }
 		result?: { calls?: Array<number> }
 	}
@@ -146,6 +148,17 @@ async function readRecord(client: Client, runId: string, since: string) {
 	throw new Error('Fixture did not settle in runList.')
 }
 
+function errorText(response: ExecuteResponse) {
+	const error = response.structuredContent?.error
+	const text =
+		typeof error === 'string'
+			? error
+			: error
+				? JSON.stringify(error)
+				: (response.content ?? []).map((part) => part.text ?? '').join('\n')
+	return text.slice(0, 2_000) || null
+}
+
 async function sample(
 	client: Client,
 	fixture: Fixture,
@@ -168,8 +181,15 @@ async function sample(
 		!reply?.runId ||
 		(reply.ranOn?.kind !== target && !(target === 'cloud' && !reply.ranOn))
 	) {
+		const detail = {
+			isError: response.isError,
+			runId: reply?.runId ?? null,
+			ranOn: reply?.ranOn?.kind ?? null,
+			fellBackToCloud: reply?.ranOn?.fellBackToCloud ?? null,
+			error: errorText(response),
+		}
 		throw new Error(
-			`${fixture.name} failed or ran on the wrong target (${target}).`,
+			`${fixture.name} failed or ran on the wrong target (${target}): ${JSON.stringify(detail)}`,
 		)
 	}
 	const record = await readRecord(client, reply.runId, since)

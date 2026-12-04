@@ -202,6 +202,8 @@ test('a page that arrives just after dimming stays dimmed briefly', async ({
 	// 250 ms after dimming: still inside the 300 ms minimum.
 	await page.clock.runFor(150)
 	await expect(html).toHaveAttribute('data-route-pending', '')
-	await page.clock.runFor(100)
+	// A load that settles after the last runFor schedules its un-dim timer on
+	// the paused clock, where even a 0 ms timeout never fires.
+	await page.clock.resume()
 	await expect(html).not.toHaveAttribute('data-route-pending')
 })

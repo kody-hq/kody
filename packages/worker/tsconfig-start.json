@@ -33,5 +33,5 @@
 		"start/pages/file-viewers/hosts/**/*.ts",
 		"client/types/**/*.d.ts"
 	],
-	"exclude": ["start/server/**/*.ts"]
+	"exclude": ["start/server/**/*.ts", "start/**/*.node.test.tsx"]
 }

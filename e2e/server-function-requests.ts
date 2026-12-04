@@ -19,13 +19,14 @@ export function requestHasDataFields(
 export function requestHasMutationDataFields(
 	request: Pick<Request, 'url' | 'method' | 'postData'>,
 	fields: Record<string, string | null | undefined>,
+	excludedFields: string[] = [],
 ) {
 	if (
 		request.method() !== 'POST' ||
 		!new URL(request.url()).pathname.startsWith('/_serverFn/')
 	)
 		return false
-	return serializedDataMatches(request.postData() ?? '', fields, [])
+	return serializedDataMatches(request.postData() ?? '', fields, excludedFields)
 }
 
 function serializedDataMatches(
