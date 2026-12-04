@@ -57,7 +57,7 @@ test('renders the placeholder for a server-side section error', async () => {
 
 test('releases the reserved space when a loaded section has no content', async () => {
 	const element = createElement(SectionForTitle, {
-		query: { queryKey: query.queryKey },
+		query: { queryKey: query.queryKey, queryFn: query.queryFn },
 		label: 'Empty catalog',
 		minBlockSize: '12rem',
 		placeholder: null,

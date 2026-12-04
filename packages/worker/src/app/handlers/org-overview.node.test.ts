@@ -323,6 +323,14 @@ test('a Member with an org job:read grant gets run history', async () => {
 
 test('Run locations is deferred and checks run-history access on its own request', async () => {
 	const env = await createEnv()
+	await setAcmeRole(env, 'member')
+	await getOverview(env, 'acme')
+	await expect(
+		loadOrgOverviewRunLocations({ data: { slug: 'acme' } }),
+	).resolves.toBeNull()
+	expect(mocks.loadOverviewRunLocations).not.toHaveBeenCalled()
+
+	await grantOrgJobRead(env)
 	await getOverview(env, 'acme')
 	expect(mocks.loadOverviewRunLocations).not.toHaveBeenCalled()
 
@@ -332,13 +340,6 @@ test('Run locations is deferred and checks run-history access on its own request
 		env,
 		userId: 'org-acme',
 	})
-
-	await setAcmeRole(env, 'member')
-	mocks.loadOverviewRunLocations.mockClear()
-	await expect(
-		loadOrgOverviewRunLocations({ data: { slug: 'acme' } }),
-	).resolves.toBeNull()
-	expect(mocks.loadOverviewRunLocations).not.toHaveBeenCalled()
 })
 
 test('an org you do not belong to is a 404 for every overview read', async () => {
