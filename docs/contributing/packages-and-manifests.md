@@ -117,6 +117,17 @@ Contributor guidance:
   published bundle artifact rebuild path, since both must agree on what the
   saved package can execute.
 
+### Relative imports
+
+> Missing relative imports fail package checks before publish.
+
+The bundler resolves each `./` and `../` import from the package source. If it
+cannot include the target file, the check reports the importer and specifier so
+the author can add the file or correct the path; it does not leave an external
+import for runtime to discover. The
+[package authoring guide](../guides/package-authoring.md) links here from its
+short publish-failure advice.
+
 ## Mental model
 
 Think in terms of:

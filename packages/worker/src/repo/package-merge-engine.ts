@@ -56,6 +56,7 @@ export class PackageMergeMainMovedError extends Error {
 	}
 }
 
+/** Error reported when a merge candidate could not be published. */
 export class PackageMergePublishFailedError extends Error {
 	constructor(reason: string) {
 		super(

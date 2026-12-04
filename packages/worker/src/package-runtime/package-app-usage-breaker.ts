@@ -179,6 +179,7 @@ function setLocalState(
 	rememberBounded(isolateState, scope, state)
 }
 
+/** A started anonymous usage read that a later gate call can await. */
 export type PackageAppUsageRead = {
 	kv: BreakerEnv['BUNDLE_ARTIFACTS_KV']
 	scope: string
@@ -187,6 +188,7 @@ export type PackageAppUsageRead = {
 	pending: Promise<unknown>
 }
 
+/** Start the anonymous usage-denial KV read used by a package-app request. */
 export function prefetchAnonymousPackageAppUsage(
 	env: BreakerEnv,
 	ownerId: OwnerId,

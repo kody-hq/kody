@@ -184,6 +184,7 @@ export async function loadSourceRowWithFreshnessCache(input: {
 	})
 }
 
+/** Read a source row already cached for this caller, without starting a load. */
 export function getCachedSourceRow(input: {
 	userId: string
 	sourceId: string
@@ -191,10 +192,12 @@ export function getCachedSourceRow(input: {
 	return sourceRowCache.get(sourceRowCacheKey(input))
 }
 
+/** Return the source-row cache version used for a race-safe cache write. */
 export function sourceRowCacheVersion() {
 	return sourceRowCache.snapshotVersion()
 }
 
+/** Cache a source row only when no newer invalidation was observed. */
 export function cacheSourceRow(
 	source: EntitySourceRow,
 	version: number,

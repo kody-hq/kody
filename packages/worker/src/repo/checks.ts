@@ -861,6 +861,7 @@ function collectPackageBundleTargets(manifest: AuthoredPackageJson) {
 	return Array.from(targets.values()).sort(compareBundleTargets)
 }
 
+/** Collect callable and module entrypoints that the package typecheck covers. */
 export function collectPackageTypecheckTargets(manifest: AuthoredPackageJson) {
 	const targets = new Map<string, PackageTypecheckTarget>()
 	const emittedEventTopics = Object.keys(manifest.kody.emits ?? {})
@@ -1823,6 +1824,7 @@ function isolatedCredentialTreeScanner(input: {
 	}
 }
 
+/** Scan a large published source tree's credential stamp in a throwaway isolate. */
 export async function scanPublishedCredentialStampInIsolation(input: {
 	sourceFiles: Record<string, string>
 	env: Env

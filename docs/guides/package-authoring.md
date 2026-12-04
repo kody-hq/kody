@@ -51,12 +51,13 @@ local filesystem and git access:
   as ChatGPT / Claude / Grok mobile apps), create with `packageSave` (complete
   UTF-8 text file set; no binary files). If a `publish:bundle` error names a
   missing relative import, add the file, fix the import path, or check
-  `.kodyignore` before saving again. Edit through repo sessions
-  (`repoOpenSession`, `repoEditFiles`, `repoCommit`, then **`repoRunChecks`**
-  before `repoPublishSession`). `repoRunChecks` is the pre-publish validate for
-  hosts that cannot run the CLI. When a coding agent _can_ run `@kodycodes/cli`,
-  also use `kody dev` / `.kody/mocks.ts` / `--local` as optional local surface
-  tests — see `guide:package_lifecycle`.
+  `.kodyignore` before saving again. See the contributor
+  [relative-import details](../contributing/packages-and-manifests.md#relative-imports).
+  Edit through repo sessions (`repoOpenSession`, `repoEditFiles`, `repoCommit`,
+  then **`repoRunChecks`** before `repoPublishSession`). `repoRunChecks` is the
+  pre-publish validate for hosts that cannot run the CLI. When a coding agent
+  _can_ run `@kodycodes/cli`, also use `kody dev` / `.kody/mocks.ts` / `--local`
+  as optional local surface tests — see `guide:package_lifecycle`.
 
 If a request needs binary assets, many-file changes, or local build/test loops
 and you are tool-only, tell the user the task fits a coding-capable agent better

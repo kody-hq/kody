@@ -175,6 +175,7 @@ type PackageAppProfileSource = Pick<
 	'id' | 'user_id' | 'entity_id' | 'manifest_path' | 'source_root'
 >
 
+/** Scan a published app's reachable source without changing profile grants. */
 export async function scanPublishedPackageAppProfile(input: {
 	env: Env
 	source: PackageAppProfileSource

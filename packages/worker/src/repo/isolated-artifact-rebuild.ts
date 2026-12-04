@@ -432,6 +432,7 @@ export function groupArtifactTargetsByBuild<
 	return sameBuild
 }
 
+/** Split uploaded targets by build, byte budget, and build-count limit. */
 export function batchUploadedBuildTargets(
 	targets: ReadonlyArray<UploadedPublishBuildTarget>,
 ) {

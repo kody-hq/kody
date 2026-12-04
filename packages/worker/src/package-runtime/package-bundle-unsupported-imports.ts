@@ -143,13 +143,7 @@ export function unresolvedRelativeImportMessage(input: {
 	return `Cannot resolve "${input.specifier}" imported from "${displayPath(input.importer)}": no file at that path is in the package. Add the file or fix the import path.`
 }
 
-/**
- * The bundler marks a relative import it cannot find external, which leaves
- * the bundle importing a module it does not contain. Fail the static import at
- * the import site instead. Registered after every plugin that externalizes
- * modules Kody supplies at load time, so only the bundler's own resolution is
- * left to answer.
- */
+/** Reject relative imports that the package bundle cannot include. */
 export function createUnresolvedRelativeImportsPlugin() {
 	return {
 		name: 'kody-unresolved-relative-imports',
