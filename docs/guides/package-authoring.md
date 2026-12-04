@@ -47,16 +47,13 @@ local filesystem and git access:
   Isolate-limit bundling: `guide:publish_large_packages`. When the OAuth token
   is coarser than the export (Gmail drafts without send), lock after the first
   publish — see [locked-gmail-drafts.md](./locked-gmail-drafts.md).
-- **Tool-only lane.** Without local filesystem/git access (MCP-only agents such
-  as ChatGPT / Claude / Grok mobile apps), create with `packageSave` (complete
-  UTF-8 text file set; no binary files). If a `publish:bundle` error names a
-  missing relative import, add the file, fix the import path, or check
-  `.kodyignore` before saving again. Edit through repo sessions
-  (`repoOpenSession`, `repoEditFiles`, `repoCommit`, then **`repoRunChecks`**
-  before `repoPublishSession`). `repoRunChecks` is the pre-publish validate for
-  hosts that cannot run the CLI. When a coding agent _can_ run `@kodycodes/cli`,
-  also use `kody dev` / `.kody/mocks.ts` / `--local` as optional local surface
-  tests — see `guide:package_lifecycle`.
+- **Tool-only lane.** Without local git access, create with `packageSave`
+  (complete UTF-8 text files). For a `publish:bundle` error, move or copy
+  out-of-package files into the package and update the imports. For missing
+  snapshot files, add them, fix the paths, or check `.kodyignore`. Edit with
+  `repoOpenSession`, `repoEditFiles`, and `repoCommit`; run **`repoRunChecks`**
+  before `repoPublishSession`. For optional CLI smoke tests (`kody dev`,
+  `.kody/mocks.ts`, `--local`), see `guide:package_lifecycle`.
 
 If a request needs binary assets, many-file changes, or local build/test loops
 and you are tool-only, tell the user the task fits a coding-capable agent better

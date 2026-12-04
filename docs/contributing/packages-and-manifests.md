@@ -179,6 +179,15 @@ A saved package is a repo with the package extension activated. Four concepts:
   forked modules. The bundler rewrites non-literal `import(...)` expressions
   through a host `__kodyComputedPackageImport` bridge that loads `kody:@`
   specifiers. Prefer a static import when the name is known at write time.
+- The
+  [publish bundle preflight](../../packages/worker/src/repo/unresolved-relative-imports.ts)
+  walks static and literal dynamic relative imports from bundle entrypoints. It
+  reports missing static targets, distinguishing paths outside the package from
+  files missing in the publish snapshot. Explicit type-only imports and
+  re-exports are skipped. When a TypeScript import has only a matching
+  declaration file, the preflight still reports it if esbuild retains the import
+  at runtime or the probe fails. Literal Wasm specifiers go to the
+  [separate Wasm gate](../../packages/worker/src/repo/checks.ts).
 - `kody:runtime` is a reserved host-external virtual module. The bundler may add
   a placeholder so author code can keep `import { kody } from "kody:runtime"`,
   but published bundle artifacts must not persist the host runtime
