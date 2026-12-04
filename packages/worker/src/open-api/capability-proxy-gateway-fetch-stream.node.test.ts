@@ -5,6 +5,7 @@ import { ApiError } from './errors.ts'
 import { nativeApiOperationDefinitions } from './native-operations.ts'
 import {
 	assertGatewayFetchContentLength,
+	capabilityProxyGatewayFetchResponse,
 	gatewayFetchCredentialsHeaderName,
 	gatewayFetchHeadersHeaderName,
 	gatewayFetchMethodHeaderName,
@@ -213,6 +214,42 @@ test('runCapabilityProxyGatewayFetchStream forwards the body stream and returns 
 	)
 	expect(gatewayArg.request.headers.get('x-kody-secret-authority')).toBeNull()
 	expect(await gatewayArg.request.text()).toBe('raw-bytes')
+})
+
+test('gateway responses expose only Kody timing to execution-context runs', async () => {
+	const upstream = () =>
+		new Response('upstream-body', {
+			status: 201,
+			statusText: 'Created',
+			headers: {
+				'Content-Type': 'text/plain',
+				'Server-Timing': 'operation;dur=999, dispatch;dur=999, lease;dur=999',
+			},
+		})
+	const serverTiming = [{ name: 'operation', durationMs: 12 }]
+	const response = capabilityProxyGatewayFetchResponse(upstream(), {
+		principal: {
+			kind: 'execution-context-run',
+			ecid: 'ec-1',
+			runId: 'run-1',
+			deadline: 123,
+			scopes: null,
+			runtime: { mode: 'all' },
+			byOperator: true,
+		},
+		serverTiming,
+	})
+	expect(response.headers.get('Server-Timing')).toBe('operation;dur=12')
+	expect(response.headers.get('Content-Type')).toBe('text/plain')
+	expect(response.status).toBe(201)
+	expect(response.statusText).toBe('Created')
+	expect(await response.text()).toBe('upstream-body')
+	expect(
+		capabilityProxyGatewayFetchResponse(upstream(), {
+			principal: { kind: 'mcp' },
+			serverTiming,
+		}).headers.get('Server-Timing'),
+	).toBe('operation;dur=999, dispatch;dur=999, lease;dur=999, operation;dur=12')
 })
 
 test('runCapabilityProxyGatewayFetchStream propagates missing-secret caller errors', async () => {

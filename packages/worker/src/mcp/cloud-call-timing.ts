@@ -35,18 +35,24 @@ export function createCloudCallTiming() {
 	] as const
 	let count = 0
 	let failed = 0
+	let pending = 0
 	return {
 		async measure<T>(run: () => Promise<T>): Promise<T> {
 			const timing: Array<ServerTimingEntry> = []
 			const start = Date.now()
+			let succeeded = false
+			pending++
 			try {
-				return await activeCall.run(timing, () =>
+				const result = await activeCall.run(timing, () =>
 					runWithHostedAccountTiming(timing, run),
 				)
+				succeeded = true
+				return result
 			} catch (error) {
 				failed++
 				throw error
 			} finally {
+				pending--
 				count++
 				const sum = (name: string) =>
 					timing.reduce(
@@ -59,7 +65,9 @@ export function createCloudCallTiming() {
 					operation,
 					dispatch: timing.some(({ name }) => name === 'dispatch')
 						? sum('dispatch')
-						: operation,
+						: succeeded
+							? operation
+							: 0,
 					accountState: sum('accountState'),
 					writeLease: sum('write_lease'),
 				}
@@ -77,6 +85,7 @@ export function createCloudCallTiming() {
 			return {
 				executeMs,
 				callCount: count,
+				pendingCallCount: pending,
 				hopFailedCount: failed,
 				hopSamplesDropped: count - samples.length,
 				hopAccountStateMs: totals.accountState,

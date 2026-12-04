@@ -5,7 +5,6 @@ import {
 import { readClientCapabilities } from './client-capabilities.ts'
 import {
 	formatServerTimingHeader,
-	applyServerTimingHeader,
 	pushServerTiming,
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
@@ -66,6 +65,7 @@ import {
 	isCliCredentialBootstrapRedeemOperation,
 } from './invoke.ts'
 import {
+	capabilityProxyGatewayFetchResponse,
 	gatewayFetchErrorHeaderName,
 	runCapabilityProxyGatewayFetchStream,
 } from './capability-proxy-gateway-fetch-stream.ts'
@@ -580,13 +580,7 @@ async function handleCapabilityProxyGatewayFetchStream(input: {
 			})
 		}
 		outcome = 'success'
-		const headers = new Headers(response.headers)
-		applyServerTimingHeader(headers, input.ctx.serverTiming)
-		return new Response(response.body, {
-			status: response.status,
-			statusText: response.statusText,
-			headers,
-		})
+		return capabilityProxyGatewayFetchResponse(response, input.ctx)
 	} catch (error) {
 		const apiError = toApiError(error)
 		failureCode = apiError.code

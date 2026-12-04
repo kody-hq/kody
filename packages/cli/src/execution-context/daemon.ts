@@ -656,7 +656,7 @@ type HeldRun = {
 type DaemonRunState = {
 	runs: Map<string, HeldRun>
 	/** Runs whose executor has not settled yet, including ones whose slot was already released. */
-	executing: Set<string>
+	executing: Map<string, HeldRun>
 	/** Finished runs whose `run.result` Kody has not acked yet. */
 	results: Map<string, { body: Record<string, unknown>; expiresAt: number }>
 	hostFs: EffectiveFs
@@ -672,7 +672,7 @@ type DaemonRunState = {
 function daemonRunState(): DaemonRunState {
 	return {
 		runs: new Map(),
-		executing: new Set(),
+		executing: new Map(),
 		results: new Map(),
 		hostFs: emptyEffectiveFs,
 		grantFs: [],
@@ -918,7 +918,7 @@ export async function runDaemonConnection(
 			...summarizeHops(hopStats),
 			daemonMs: Date.now() - committedAt,
 		})
-		state.executing.add(run.request.runId)
+		state.executing.set(run.request.runId, run)
 		let result: Awaited<ReturnType<ContextRunExecutor>>
 		try {
 			if (input.fs) state.hostFs = await effectiveFsNow()
@@ -1085,7 +1085,7 @@ export async function runDaemonConnection(
 			}
 			case 'run.abort':
 			case 'run.cancel': {
-				const run = runs.get(runId)
+				const run = runs.get(runId) ?? state.executing.get(runId)
 				run?.abort.abort()
 				releaseSlot(runId)
 				if (frame.t === 'run.cancel')

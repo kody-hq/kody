@@ -1575,10 +1575,13 @@ test('a drain waits for a run whose slot was released to report before closing',
 			},
 		},
 		{ t: 'run.commit', body: { runId } },
+		{ t: 'run.cancel', body: { runId } },
 	])
-	ServerSocket.frames = signed
+	ServerSocket.frames = signed.slice(0, -1)
 	const drain = new AbortController()
 	const activity = { runs: 0 }
+	let cancelAck: EcpFramePayload | undefined
+	let cancelSent = false
 	let finishedAt = 0
 	let finishExecutor = () => {}
 	const { input } = await daemonInput({
@@ -1600,7 +1603,23 @@ test('a drain waits for a run whose slot was released to report before closing',
 		if (activity.runs > 0) sawRunning = true
 		if (sawRunning && activity.runs === 0 && !drain.signal.aborted) {
 			drain.abort()
-			setTimeout(() => finishExecutor(), 100)
+			SilentSocket.instances[0]!.dispatchEvent(
+				new MessageEvent('message', { data: signed.at(-1)! }),
+			)
+			cancelSent = true
+		}
+		if (cancelSent && !cancelAck) {
+			const socket = SilentSocket.instances[0] as ServerSocket
+			cancelAck = socket.sent
+				.filter((data) => data !== ecpPingFrame)
+				.map(
+					(data) =>
+						decodeEnvelopePayload(
+							parseEnvelope(JSON.parse(data))!.p,
+						) as EcpFramePayload,
+				)
+				.find((frame) => frame.t === 'run.cancel.ack')
+			if (cancelAck) finishExecutor()
 		}
 	}, 5)
 	const giveUp = setTimeout(() => finishExecutor(), 5_000)
@@ -1610,6 +1629,8 @@ test('a drain waits for a run whose slot was released to report before closing',
 	clearTimeout(giveUp)
 	assert.deepEqual(closed, { code: 1000, reason: 'shutdown' })
 	assert.ok(drain.signal.aborted, 'the slot was released before the drain')
+	assert.equal(cancelAck?.body.runId, runId)
+	assert.equal((cancelAck?.body.timing as { hopCount?: number })?.hopCount, 0)
 	assert.ok(
 		finishedAt > 0 && closedAt >= finishedAt,
 		'the connection stayed open until the executor settled',
