@@ -84,13 +84,15 @@ function stubPackages(
 function listSubscriptions(args: { topic?: string } = {}) {
 	return listPackageSubscriptionsCapability.handler(args, {
 		env: {
-			APP_DB: createFixtureGrantDb({
-				orgId: 'user-1',
-				personId: 'user-1',
-				resourceType: 'package',
-				resourceId: 'package-1',
-				permissions: ['package:read'],
-			}),
+			APP_DB: createFixtureGrantDb(
+				['package-1', 'package-2'].map((resourceId) => ({
+					orgId: 'user-1',
+					personId: 'user-1',
+					resourceType: 'package',
+					resourceId,
+					permissions: ['package:read'],
+				})),
+			),
 		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },

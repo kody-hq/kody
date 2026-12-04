@@ -97,7 +97,7 @@ function update(
 					personId: userId ?? 'user-1',
 					resourceType: 'package',
 					resourceId: 'pkg-1',
-					permissions: ['package:write'],
+					permissions: ['package:write', 'package:publish'],
 				}),
 			} as Env,
 			callerContext: createMcpCallerContext({

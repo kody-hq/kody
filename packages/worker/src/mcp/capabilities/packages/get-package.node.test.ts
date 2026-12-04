@@ -87,7 +87,7 @@ function getPackage(
 					personId: 'user-1',
 					resourceType: 'package',
 					resourceId: 'package-1',
-					permissions: ['package:read'],
+					permissions: ['package:read', 'package:write'],
 				}),
 			} as Env,
 			callerContext: createMcpCallerContext({
