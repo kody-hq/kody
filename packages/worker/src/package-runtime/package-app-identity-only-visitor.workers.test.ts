@@ -2,6 +2,7 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { saveSecret } from '#mcp/secrets/service.ts'
+import { orgAuditWriterForPerson } from '#worker/orgs/org-audit.ts'
 import {
 	credentialGrant,
 	grantPackageAppProfile,
@@ -52,7 +53,7 @@ async function setup(input: { capabilities?: Array<string> } = {}) {
 			scope: 'user',
 			name: `app-credential-${t.packageId}`,
 			value: 'unused',
-			audit: null,
+			audit: orgAuditWriterForPerson(env, { userId: t.ownerId }),
 		} as never)
 		const grant = await credentialGrant(
 			env.APP_DB,
