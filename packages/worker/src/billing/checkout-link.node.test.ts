@@ -415,6 +415,32 @@ test('confirming monthly applies the monthly campaign code', async () => {
 	)
 })
 
+test('a Pro trial with no subscription checks out at the campaign price', async () => {
+	sqlite
+		.prepare(
+			`UPDATE orgs SET second_agent_standard_gift_expires_at = ? WHERE id = 'org-acme'`,
+		)
+		.run('2026-12-10T00:00:00.000Z')
+	expect(await link('ada', acmeAsOwner, { interval: 'year' })).toMatchObject({
+		ok: true,
+		offer: { applies: true },
+	})
+	expect(await confirm('ada', 'acme', 'year')).toMatchObject({
+		status: 200,
+		priceId: 'price_pro_yearly',
+		promotionCodeId: 'promo_year',
+	})
+	// Paying for Pro during the trial is still a paid plan.
+	mocks.createCheckoutSession.mockClear()
+	sqlite
+		.prepare(`UPDATE orgs SET stripe_plan = 'pro' WHERE id = 'org-acme'`)
+		.run()
+	expect(await link('ada', acmeAsOwner)).toMatchObject({
+		ok: false,
+		reason: expect.stringContaining('@acme already has a paid plan'),
+	})
+})
+
 test('a link issued while eligible is refused once the org has a subscription', async () => {
 	expect(await link('ada', acmeAsOwner)).toMatchObject({ ok: true })
 	const reason =

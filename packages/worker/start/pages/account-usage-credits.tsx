@@ -353,7 +353,12 @@ export function AccountUsageCreditsSection(
 				{renderMessage()}
 				<div css={accountActionsCss}>
 					{credits.canSwitchToPro ? (
-						renderSwitchToProButton('Switch to Pro')
+						<>
+							{renderSwitchToProButton('Switch to Pro')}
+							<TextLink href={credits.billingHref}>
+								Pay yearly or use a promo code
+							</TextLink>
+						</>
 					) : (
 						<TextLink href={credits.billingHref}>Go to billing</TextLink>
 					)}

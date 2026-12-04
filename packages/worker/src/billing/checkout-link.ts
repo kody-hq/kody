@@ -18,7 +18,7 @@ import {
 	type BillingInterval,
 } from '#worker/billing/billing-config.ts'
 import {
-	resolveUserPlanFromRow,
+	hasPaidOrGrantedPlanFromRow,
 	userEntitlementColumnsSql,
 	type UserEntitlementRow,
 } from '#worker/entitlements/service.ts'
@@ -194,8 +194,9 @@ export async function evaluateCheckoutLink(input: {
 		.first<UserEntitlementRow & { slug: string; display_name: string | null }>()
 	if (!row) return { ok: false, reason: checkoutLinkReasons.unknownOrg(slug) }
 	// `stripe_plan` is the stored result of the subscription filter checkout
-	// runs live against Stripe when the person confirms.
-	if (row.stripe_plan || resolveUserPlanFromRow(row, now).plan !== 'free') {
+	// runs live against Stripe when the person confirms. A Pro trial with no
+	// subscription has not paid yet, so it can check out.
+	if (hasPaidOrGrantedPlanFromRow(row)) {
 		return {
 			ok: false,
 			reason: checkoutLinkReasons.alreadySubscribed(

@@ -3637,6 +3637,12 @@ export type AccountBillingLoaderData = {
 	 */
 	stripeInterval: 'month' | 'year' | null
 	effectivePlan: AdminPlanName
+	/**
+	 * When a temporary Pro overlay (second-agent trial, referral month) is
+	 * what makes the plan Pro: the organization has not paid, so it is
+	 * offered checkout and promo codes. Null otherwise.
+	 */
+	temporaryProEndsAt: string | null
 	hasStripeCustomer: boolean
 	cancelAt: string | null
 	/** Stripe subscription status from on-page refresh; null if unknown/unavailable. */

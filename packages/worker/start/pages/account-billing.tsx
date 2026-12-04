@@ -416,6 +416,14 @@ export function AccountBillingPage({
 								{formatCancelDate(billing.cancelAt)}.
 							</p>
 						) : null}
+						{billing.temporaryProEndsAt ? (
+							<p css={descriptionCss}>
+								Your Pro trial ends on{' '}
+								{formatCancelDate(billing.temporaryProEndsAt)}. Subscribe to Pro
+								below to keep it. A promo code applies at checkout, and billing
+								starts the day you subscribe.
+							</p>
+						) : null}
 						{billing.creditsEligible && billing.creditsHref ? (
 							<p css={{ margin: 0 }}>
 								<TextLink href={billing.creditsHref}>Manage credits</TextLink>

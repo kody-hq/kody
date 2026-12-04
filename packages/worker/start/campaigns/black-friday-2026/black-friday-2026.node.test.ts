@@ -310,7 +310,7 @@ test('signed-out visitors get the bar until the sale ends', async () => {
 	expect(await offeredOrgs(null, saleEnd)).toBeNull()
 })
 
-test('the card is offered only for Free orgs the viewer can bill, with no subscription', async () => {
+test('the card is offered only for unpaid orgs the viewer can bill, Free or on a Pro trial', async () => {
 	expect(await offeredOrgs('ada')).toEqual(['acme', 'ada'])
 	// Bob is a member of acme without billing:write.
 	expect(await offeredOrgs('bob')).toEqual(['bob'])
@@ -323,12 +323,15 @@ test('the card is offered only for Free orgs the viewer can bill, with no subscr
 			.run(stripePlan)
 		expect(await offeredOrgs('ada')).toEqual(['ada'])
 	}
-	// A manual Max grant has no subscription but is not Free.
+	// A Pro trial has not paid yet, so it still gets the sale price.
 	sqlite
 		.prepare(
-			`UPDATE orgs SET stripe_plan = NULL, plan = 'max' WHERE id = 'org-acme'`,
+			`UPDATE orgs SET stripe_plan = NULL, second_agent_standard_gift_expires_at = ? WHERE id = 'org-acme'`,
 		)
-		.run()
+		.run('2026-12-10T00:00:00.000Z')
+	expect(await offeredOrgs('ada')).toEqual(['acme', 'ada'])
+	// A manual Max grant has no subscription but is not Free.
+	sqlite.prepare(`UPDATE orgs SET plan = 'max' WHERE id = 'org-acme'`).run()
 	expect(await offeredOrgs('ada')).toEqual(['ada'])
 	sqlite
 		.prepare(`UPDATE orgs SET stripe_plan = 'pro' WHERE id = 'person-ada'`)
