@@ -16,11 +16,6 @@ import { deriveRequestContext } from '#worker/request-context/request-context.ts
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { ensureOrgLimitOverridesTestTable } from '#worker/users-test-schema.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import {
-	createFixtureGrantDb,
-	insertFixtureGrant,
-	insertFixtureOrg,
-} from '#worker/test-support/resource-grant-fixture.ts'
 
 const messageRecord = {
 	id: 'msg-1',
@@ -153,19 +148,6 @@ const authenticatedUser: AuthenticatedAppUser = {
 	request: sessionRequestContext('stable-user-1', 'test-user'),
 }
 
-function withMailboxRead(db: D1Database, orgId = 'stable-user-1') {
-	return createFixtureGrantDb(
-		{
-			orgId,
-			personId: 'stable-user-1',
-			resourceType: 'org',
-			resourceId: orgId,
-			permissions: ['email:read'],
-		},
-		db,
-	)
-}
-
 test('readAccountEmailData reads USER message graph only through owner Mailbox readers', async () => {
 	mocks.classifyInboundEmailSender.mockResolvedValue({
 		kind: 'unverified',
@@ -181,7 +163,7 @@ test('readAccountEmailData reads USER message graph only through owner Mailbox r
 	const prepare = vi.fn()
 	const meter = createInMemoryUserMeterEnv()
 	const env = {
-		APP_DB: withMailboxRead({ prepare } as unknown as D1Database),
+		APP_DB: { prepare } as unknown as D1Database,
 		APP_BASE_URL: 'https://example.com',
 		COOKIE_SECRET: 'secret',
 		...meter.env,
@@ -251,7 +233,7 @@ test('readAccountEmailData uses the org slug for a team inbox and exposes a memb
 	const meter = createInMemoryUserMeterEnv()
 	const orgId = ownerIdFromStored('team-org')
 	const env = {
-		APP_DB: withMailboxRead({ prepare } as unknown as D1Database, orgId),
+		APP_DB: { prepare } as unknown as D1Database,
 		APP_BASE_URL: 'https://example.com',
 		COOKIE_SECRET: 'secret',
 		...meter.env,
@@ -327,7 +309,7 @@ test('readAccountEmailData never offers package approval for a spam sender', asy
 	const orgId = ownerIdFromStored('team-org')
 	const result = await readAccountEmailData({
 		env: {
-			APP_DB: withMailboxRead({ prepare } as unknown as D1Database, orgId),
+			APP_DB: { prepare } as unknown as D1Database,
 			APP_BASE_URL: 'https://example.com',
 			COOKIE_SECRET: 'secret',
 			...meter.env,
@@ -423,11 +405,7 @@ test('readAccountEmailData refuses a member without email:read', async () => {
 	expect(mocks.getOwnerEmailMessageById).not.toHaveBeenCalled()
 })
 
-async function usersAndOrgsDb(inboxReader?: {
-	orgId: string
-	viewerId: string
-	plan?: 'pro'
-}) {
+async function usersAndOrgsDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
 	await ensureOrgsTestSchema(db)
@@ -443,30 +421,6 @@ async function usersAndOrgsDb(inboxReader?: {
 			)`,
 		)
 		.run()
-	insertFixtureOrg(sqlite, 'stable-user-1')
-	if (inboxReader) {
-		const { orgId, viewerId, plan } = inboxReader
-		const now = new Date(0).toISOString()
-		sqlite
-			.prepare(
-				`INSERT INTO orgs (id, slug, plan, created_at, updated_at)
-				 VALUES (?, 'acme', ?, ?, ?)`,
-			)
-			.run(orgId, plan ?? 'free', now, now)
-		sqlite
-			.prepare(
-				`INSERT INTO users (stable_user_id, email, deleted_at, deleting_at)
-				 VALUES (?, 'ada@example.com', NULL, NULL)`,
-			)
-			.run(viewerId)
-		insertFixtureGrant(sqlite, {
-			orgId,
-			personId: viewerId,
-			resourceType: 'email',
-			resourceId: messageRecord.inboxId,
-			permissions: ['email:read'],
-		})
-	}
 	return db
 }
 
@@ -480,9 +434,24 @@ test('readAccountEmailData shows a team inbox to an unverified owner with email:
 		total: 1,
 		messages: [messageRecord],
 	})
+	const db = await usersAndOrgsDb()
 	const orgId = ownerIdFromStored('a'.repeat(64))
 	const viewerId = personIdFromStored('b'.repeat(64))
-	const db = await usersAndOrgsDb({ orgId, viewerId })
+	const now = new Date(0).toISOString()
+	await db
+		.prepare(
+			`INSERT INTO orgs (id, slug, created_at, updated_at)
+			 VALUES (?, 'acme', ?, ?)`,
+		)
+		.bind(orgId, now, now)
+		.run()
+	await db
+		.prepare(
+			`INSERT INTO users (stable_user_id, email, deleted_at, deleting_at)
+			 VALUES (?, 'ada@example.com', NULL, NULL)`,
+		)
+		.bind(viewerId)
+		.run()
 	const meter = createInMemoryUserMeterEnv()
 	const result = await readAccountEmailData({
 		env: {
@@ -538,9 +507,24 @@ test('readAccountEmailData shows a paid team plan instead of the viewer email fr
 		total: 0,
 		messages: [],
 	})
+	const db = await usersAndOrgsDb()
 	const orgId = ownerIdFromStored('c'.repeat(64))
 	const viewerId = personIdFromStored('d'.repeat(64))
-	const db = await usersAndOrgsDb({ orgId, viewerId, plan: 'pro' })
+	const now = new Date(0).toISOString()
+	await db
+		.prepare(
+			`INSERT INTO orgs (id, slug, plan, created_at, updated_at)
+			 VALUES (?, 'acme', 'pro', ?, ?)`,
+		)
+		.bind(orgId, now, now)
+		.run()
+	await db
+		.prepare(
+			`INSERT INTO users (stable_user_id, email, deleted_at, deleting_at)
+			 VALUES (?, 'ada@example.com', NULL, NULL)`,
+		)
+		.bind(viewerId)
+		.run()
 	const meter = createInMemoryUserMeterEnv()
 	const result = await readAccountEmailData({
 		env: {
@@ -618,9 +602,24 @@ test('detail shows a team inbox message to an unverified owner with email:read',
 	mocks.getOwnerEmailMessageById.mockResolvedValueOnce(messageRecord)
 	mocks.listOwnerEmailAttachmentsForMessage.mockResolvedValueOnce([])
 	mocks.listOwnerEmailDeliveryEvents.mockResolvedValueOnce([])
+	const db = await usersAndOrgsDb()
 	const orgId = ownerIdFromStored('a'.repeat(64))
 	const viewerId = personIdFromStored('b'.repeat(64))
-	const db = await usersAndOrgsDb({ orgId, viewerId })
+	const now = new Date(0).toISOString()
+	await db
+		.prepare(
+			`INSERT INTO orgs (id, slug, created_at, updated_at)
+			 VALUES (?, 'acme', ?, ?)`,
+		)
+		.bind(orgId, now, now)
+		.run()
+	await db
+		.prepare(
+			`INSERT INTO users (stable_user_id, email, deleted_at, deleting_at)
+			 VALUES (?, 'ada@example.com', NULL, NULL)`,
+		)
+		.bind(viewerId)
+		.run()
 	const detail = await loadAccountEmailDetail({
 		env: { APP_DB: db } as Env,
 		user: {

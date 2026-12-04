@@ -4,7 +4,6 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { isEntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { planLimits } from '#universal/plans.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import {
 	isLiveSeatCountQuery,
 	mockLiveSeatCountRow,
@@ -134,19 +133,6 @@ function createDatabase(
 const userEmail = 'repo-create@test.invalid'
 const stableUserId = testStableUserIdFromEmail(userEmail)
 
-function withRepoCreateGrant(db: D1Database) {
-	return createFixtureGrantDb(
-		{
-			orgId: stableUserId,
-			personId: stableUserId,
-			resourceType: 'org',
-			resourceId: stableUserId,
-			permissions: ['package:create'],
-		},
-		db,
-	)
-}
-
 test('repoCreate creates within entitlement, rejects duplicates, and gates side effects at the repos ceiling', async () => {
 	mockModule.ensureEntitySource.mockResolvedValue({
 		id: 'source-1',
@@ -156,7 +142,7 @@ test('repoCreate creates within entitlement, rejects duplicates, and gates side 
 		users: [{ email: userEmail, plan: 'free', stable_user_id: stableUserId }],
 	})
 	const ctx = {
-		env: { APP_DB: withRepoCreateGrant(db) } as Env,
+		env: { APP_DB: db } as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			user: {
@@ -197,7 +183,7 @@ test('repoCreate creates within entitlement, rejects duplicates, and gates side 
 		})),
 	})
 	const ceilingCtx = {
-		env: { APP_DB: withRepoCreateGrant(atCeiling) } as Env,
+		env: { APP_DB: atCeiling } as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			user: {

@@ -21,7 +21,7 @@ export const repoSearchCapability = defineDomainCapability(
 	{
 		name: 'repoSearch',
 		contextRuns: 'allow',
-		orgPermission: { targetlessOwner: 'package:read' },
+		orgPermission: 'package:read',
 		description:
 			'Search within a repo session using rg-style lexical matching over the live session workspace. This is scoped code/file search, not semantic retrieval. When mode=regex, patterns must be valid JavaScript RegExp syntax (not Python/PCRE inline flags). Whitespace-only patterns are rejected.',
 		keywords: ['repo', 'search', 'ripgrep', 'regex', 'literal', 'files'],

@@ -6,8 +6,6 @@ import {
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
-import { issuerActor } from '#worker/orgs/access-delegation.ts'
 import {
 	createOrgInviteLink,
 	generateInviteLinkToken,
@@ -101,7 +99,6 @@ async function seed() {
 		orgId,
 		target: { kind: 'membership', role: 'member' },
 		createdByUserId: owner.personId,
-		actor: issuerActor({ APP_DB: db } as Env, orgId, owner.personId),
 		tokenHash: await hashInviteLinkToken(token),
 		audit: createTestOrgAuditWriter({ db: auditDb }),
 	})
@@ -229,17 +226,6 @@ async function createPackageLink(options: { maxUses?: number } = {}) {
 		)
 		.run(owner.personId)
 	const packageToken = generateInviteLinkToken()
-	await upsertGrant({
-		db,
-		orgId: owner.personId,
-		resourceType: 'package',
-		resourceId: 'pkg-weather',
-		subject: { type: 'user', id: owner.personId },
-		preset: 'manage',
-		permissions: null,
-		createdByUserId: owner.personId,
-		audit: createTestOrgAuditWriter(),
-	})
 	const created = await createOrgInviteLink({
 		db,
 		orgId: owner.personId,
@@ -250,7 +236,6 @@ async function createPackageLink(options: { maxUses?: number } = {}) {
 			preset: 'contribute',
 		},
 		createdByUserId: owner.personId,
-		actor: issuerActor({ APP_DB: db } as Env, owner.personId, owner.personId),
 		tokenHash: await hashInviteLinkToken(packageToken),
 		maxUses: options.maxUses ?? null,
 		audit: createTestOrgAuditWriter({ db: auditDb }),
@@ -464,11 +449,6 @@ test('reopening an accepted link after its creator lost access shows your access
 			`UPDATE org_memberships SET role = 'member' WHERE org_id = ? AND user_id = ?`,
 		)
 		.run(owner.personId, owner.personId)
-	sqlite
-		.prepare(
-			"UPDATE grants SET deleted_at = ? WHERE subject_id = ? AND resource_id = 'pkg-weather'",
-		)
-		.run(new Date().toISOString(), owner.personId)
 	sqlite
 		.prepare(`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?`)
 		.run(owner.personId)

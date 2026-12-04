@@ -8,7 +8,6 @@ import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
@@ -167,56 +166,6 @@ async function setup() {
 			name: 'stripeKey',
 		})
 	)[0]!
-	const giveView = (
-		orgId: string,
-		userId: string,
-		resourceId: string,
-		family: 'secret' | 'integration',
-	) =>
-		upsertGrant({
-			db,
-			orgId,
-			resourceType: 'credential',
-			resourceId,
-			family,
-			subject: { type: 'user', id: userId },
-			preset: null,
-			permissions: [`${family}:view`],
-			createdByUserId: userId,
-			audit: createTestOrgAuditWriter(),
-		})
-	const packageToken = sqlite
-		.prepare("SELECT id FROM secret_entries WHERE name = 'packageToken'")
-		.get() as { id: string }
-	for (const id of [stripeKeyId, packageToken.id]) {
-		await giveView(acmeId, bea.personId, id, 'secret')
-	}
-	await giveView(annOrgId, ann.personId, annTokenId, 'secret')
-	const grantOwnerIntegrationView = (orgId: string, userId: string) =>
-		upsertGrant({
-			db,
-			orgId,
-			resourceType: 'org',
-			resourceId: orgId,
-			subject: { type: 'user', id: userId },
-			preset: null,
-			permissions: ['integration:view'],
-			createdByUserId: userId,
-			audit: createTestOrgAuditWriter(),
-		})
-	await grantOwnerIntegrationView(acmeId, bea.personId)
-	await grantOwnerIntegrationView(annOrgId, ann.personId)
-	await upsertGrant({
-		db,
-		orgId: acmeId,
-		resourceType: 'package',
-		resourceId: 'pkg-1',
-		subject: { type: 'user', id: bea.personId },
-		preset: 'read',
-		permissions: null,
-		createdByUserId: bea.personId,
-		audit: createTestOrgAuditWriter(),
-	})
 	const grantToAnn = (credentialId: string, permissions: Array<string>) => {
 		const insertPermission = sqlite.prepare(
 			`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
@@ -328,8 +277,8 @@ test('a member sees the org credentials granted to them plus their own granted p
 		})
 	expect(summary(await annItems())).toEqual(['personal:secret:annToken'])
 	expect((await annItems())[0]).toMatchObject({ id: t.annTokenId })
-	t.grantToAnn(t.stripeKeyId, ['secret:view'])
-	t.grantToAnn('i-github', ['integration:view'])
+	t.grantToAnn(t.stripeKeyId, ['secret:use'])
+	t.grantToAnn('i-github', ['integration:use', 'integration:read'])
 	expect(summary(await annItems())).toEqual([
 		'personal:secret:annToken',
 		'org:oauth:github',
@@ -337,33 +286,29 @@ test('a member sees the org credentials granted to them plus their own granted p
 	])
 })
 
-test('a scoped token without secret View drops personal Keys', async () => {
+test('a scoped token without secret Use drops personal Keys', async () => {
 	const t = await setup()
 	const items = await listCredentialsForViewer({
 		env: t.env,
 		request: t.requestAs(t.ann, 'member', [
-			'secret:view',
-			'integration:view',
+			'secret:use',
+			'integration:read',
 			'integration:use',
 		]),
 	})
 	expect(summary(items)).toContain('personal:secret:annToken')
-	const withoutSecretView = await listCredentialsForViewer({
+	const withoutSecretUse = await listCredentialsForViewer({
 		env: t.env,
-		request: t.requestAs(t.ann, 'member', [
-			'secret:read',
-			'secret:use',
-			'integration:view',
-		]),
+		request: t.requestAs(t.ann, 'member', ['secret:read', 'integration:read']),
 	})
-	expect(summary(withoutSecretView)).not.toContain('personal:secret:annToken')
+	expect(summary(withoutSecretUse)).not.toContain('personal:secret:annToken')
 })
 
-test('a package Key needs package read, not just secret View', async () => {
+test('a package Key needs package read, not just org-wide secret Use', async () => {
 	const t = await setup()
 	const items = await listCredentialsForViewer({
 		env: t.env,
-		request: t.requestAs(t.bea, 'owner', ['secret:view']),
+		request: t.requestAs(t.bea, 'owner', ['secret:use']),
 	})
 	expect(summary(items)).toEqual(['org:secret:stripeKey'])
 })

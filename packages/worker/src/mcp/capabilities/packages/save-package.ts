@@ -19,7 +19,6 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	authorizePackageWrite,
 	authorizePackageCreate,
-	invalidateEffectivePermissions,
 } from '#worker/authorization/authorize.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -301,10 +300,9 @@ export const savePackageCapability = defineDomainCapability(
 		}),
 		async handler(args, ctx) {
 			const user = requireMcpUser(ctx.callerContext)
-			const request = requireMcpRequest(ctx.callerContext)
 			const owner = await resolvePackageOwnerContext(ctx.env, {
 				user,
-				request,
+				request: requireMcpRequest(ctx.callerContext),
 			})
 			let files = normalizeFiles(args.files)
 			let packageJsonContent = files['package.json']
@@ -640,7 +638,6 @@ export const savePackageCapability = defineDomainCapability(
 				throw error
 			})
 			const saved = refreshed.record
-			if (!existing) invalidateEffectivePermissions(request)
 			await reportCapabilityProgress(ctx.reportProgress, {
 				progress: 3,
 				total: 4,

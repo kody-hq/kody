@@ -78,12 +78,12 @@ async function setup() {
 	return { env, ownerId, grant, requestFor }
 }
 
-test('org roles alone do not grant access to the entire run history', async () => {
+test('Owners can read org run history; Members and Billing cannot by role', async () => {
 	const { env, ownerId, requestFor } = await setup()
 	const memberId = testStableUserIdFromEmail('member@example.com')
 	await expect(
 		canReadOrgRunHistory({ env, request: requestFor(ownerId, 'owner') }),
-	).resolves.toBe(false)
+	).resolves.toBe(true)
 	await expect(
 		canReadOrgRunHistory({ env, request: requestFor(memberId, 'member') }),
 	).resolves.toBe(false)

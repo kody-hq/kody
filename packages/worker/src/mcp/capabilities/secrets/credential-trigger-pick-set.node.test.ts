@@ -26,7 +26,6 @@ vi.mock('#worker/package-registry/source.ts', () =>
 
 async function setup() {
 	const t = await setupPackageCredentialMappingFixture({
-		grantCreator: true,
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 	const team = await t.storeKey('team-slack', 'slack')
@@ -236,9 +235,7 @@ test('a proposal nobody approved, an edited link, or another approver grants not
 
 	// ann approves bea's agent's link for her own instance of the job.
 	await t.grantPackageUse('ann')
-	await t.grantUse(t.ops, 'ann', {
-		permissions: ['secret:manage_access', 'secret:use'],
-	})
+	await t.grantUse(t.ops, 'ann')
 	const forAnn = await t.propose('ops-slack')
 	await t.approve(forAnn, 'ann')
 	const row = await t.db

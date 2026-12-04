@@ -255,7 +255,7 @@ test('owner options prepare a fixed set of D1 statements however many orgs a per
 	const few = await countStatements(1)
 	const many = await countStatements(3)
 	expect(many).toEqual(few)
-	expect(few).toHaveLength(9)
+	expect(few).toHaveLength(8)
 })
 
 test('the default owner costs fewer statements than the full picker', async () => {

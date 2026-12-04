@@ -7,12 +7,6 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { resolvePackageOwnerContext } from '#worker/package-registry/package-owner.ts'
-import {
-	checkOrgWide,
-	checkPermission,
-	computeEffectivePermissions,
-	orgResource,
-} from '#worker/authorization/authorize.ts'
 import { packageRunResultKey } from '#worker/repo/package-check-upload.ts'
 import {
 	outboundTimeoutMs,
@@ -69,44 +63,23 @@ export const packageRunResultCapability = defineDomainCapability(
 		}),
 		async handler(args, ctx) {
 			const user = requireMcpUser(ctx.callerContext)
-			const request = requireMcpRequest(ctx.callerContext)
 			const owner = await resolvePackageOwnerContext(ctx.env, {
 				user,
-				request,
-			})
-			const access = await computeEffectivePermissions({
-				env: ctx.env,
-				request,
+				request: requireMcpRequest(ctx.callerContext),
 			})
 			const { getPackageRunForUser } =
 				await import('#worker/package-runtime/package-workflows.ts')
+			// package:read follows package runs only: any other workflow run
+			// stays behind job:read (workflowRunList).
 			const run = await getPackageRunForUser({
 				env: ctx.env,
 				userId: owner.ownerUserId,
 				id: args.workflow_id,
-				canRead: (packageId) =>
-					packageId
-						? checkPermission(
-								access,
-								'package:read',
-								orgResource(request, 'package', packageId),
-							).allowed
-						: checkOrgWide(access, 'package:read').allowed,
 			})
-			if (!run) {
-				return {
-					available: false,
-					kind: null,
-					result: null,
-					status: null,
-					progress: null,
-					last_error: null,
-				}
-			}
 			const state = {
-				status: run.status,
-				progress: run.progress,
-				last_error: run.lastError,
+				status: run?.status ?? null,
+				progress: run?.progress ?? null,
+				last_error: run?.lastError ?? null,
 			}
 			// Read after the status: a run seen terminal has already stored its
 			// result. The key embeds the owner, so another account's run id finds

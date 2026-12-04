@@ -5,7 +5,6 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import type * as CapabilityRegistry from '#mcp/capabilities/registry.ts'
 import type * as SecretsService from '#mcp/secrets/service.ts'
 import type * as DeriveWaiting from '#mcp/waiting/derive-waiting.ts'
@@ -299,13 +298,12 @@ const signedInUser = {
 async function getSearchHandler(
 	user: typeof signedInUser | null = signedInUser,
 	callerContext: unknown = { baseUrl: 'https://example.com', user },
-	db: D1Database | Record<string, never> = {},
 ) {
 	const registerTool = vi.fn()
 	const state: Record<string, unknown> = {}
 	await registerSearchTool({
 		server: { registerTool } as never,
-		getEnv: vi.fn(() => ({ APP_DB: db })),
+		getEnv: vi.fn(() => ({ APP_DB: {} })),
 		getCallerContext: vi.fn(() => callerContext),
 		state,
 		setState: vi.fn((nextState: typeof state) => {
@@ -860,27 +858,9 @@ test('entity batch returns package detail only for packages the caller can read'
 		]),
 		credentialScopes: null,
 	})
+	// The fixture env has no D1 for the session analytics write.
 	consoleWarn.mockImplementation(() => {})
-	const handler = await getSearchHandler(
-		signedInUser,
-		callerContext,
-		createFixtureGrantDb([
-			{
-				orgId: 'user-1',
-				personId: 'user-1',
-				resourceType: 'org',
-				resourceId: 'user-1',
-				permissions: ['search:read'],
-			},
-			{
-				orgId: 'user-1',
-				personId: 'user-1',
-				resourceType: 'package',
-				resourceId: 'pkg-a',
-				permissions: ['package:read'],
-			},
-		]),
-	)
+	const handler = await getSearchHandler(signedInUser, callerContext)
 
 	const response = await handler({
 		entity: [

@@ -66,7 +66,6 @@ import {
 	estimateEntitlementStorageEntryByteDelta,
 } from '#worker/entitlements/service.ts'
 import type { UserMeterEnv } from '#worker/entitlements/user-meter-client.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import type {
 	ListedSecret,
 	SecretMetadata,
@@ -133,7 +132,6 @@ type SaveSecretInput = SecretOwnerContext &
 		waitUntil?: (promise: Promise<unknown>) => void
 		credential?: SaveSecretCredential
 		createOnly?: boolean
-		packageCreator?: OrgAuditWriter
 		/**
 		 * Placement written only when inserting a new `(bucket, name)` row.
 		 * Omitted → headers-only default. Explicit `null` preserves anywhere when
@@ -472,10 +470,6 @@ export async function saveSecret(
 		description,
 		expiresAt: entryExpiresAt,
 	})
-	const packageCredentialId =
-		input.scope === 'package' && input.packageCreator
-			? crypto.randomUUID()
-			: null
 	const row = {
 		bucket_id: bucket.id,
 		name,
@@ -588,7 +582,6 @@ export async function saveSecret(
 		await upsertSecretEntry({
 			db: input.env.APP_DB,
 			row,
-			createOnlyId: packageCredentialId ?? undefined,
 			...('placementOnInsert' in input || placementOnInsert !== undefined
 				? {
 						placementOnInsert: placementOnInsert ?? null,
@@ -686,22 +679,6 @@ export async function saveSecret(
 	}
 	for (const pending of pendingAudits) {
 		await recordCredentialAudit(pending.writer, pending.change)
-	}
-	if (packageCredentialId && input.packageCreator) {
-		await grantCreatorAccess({
-			env: { APP_DB: input.env.APP_DB },
-			orgId: input.userId,
-			creatorUserId: input.packageCreator.actorUserId,
-			creatorProfileId: input.packageCreator.actorProfileId,
-			audit: input.packageCreator,
-			resources: [
-				{
-					resourceType: 'credential',
-					resourceId: packageCredentialId,
-					family: 'secret',
-				},
-			],
-		})
 	}
 	if (existingEntry == null && input.scope === 'user') {
 		await stampFirstSecret(
@@ -2166,14 +2143,13 @@ export async function listPackageSecretsByPackageIds(input: {
 		userId: input.userId,
 		packageIds: input.packageIds,
 	})
-	const grouped = new Map<string, Array<ListedSecret>>()
+	const grouped = new Map<string, Array<SecretMetadata>>()
 	for (const row of rows) {
 		if (isReservedSecretName(row.name)) continue
 		const packageId = row.binding_key
 		const current = grouped.get(packageId) ?? []
-		current.push({
-			credentialId: row.id,
-			...toSecretMetadata({
+		current.push(
+			toSecretMetadata({
 				name: row.name,
 				scope: row.scope,
 				description: row.description,
@@ -2187,7 +2163,7 @@ export async function listPackageSecretsByPackageIds(input: {
 				placementOrigin: row.placement_origin ?? null,
 				disconnected: row.disconnected,
 			}),
-		})
+		)
 		grouped.set(packageId, current)
 	}
 	return grouped

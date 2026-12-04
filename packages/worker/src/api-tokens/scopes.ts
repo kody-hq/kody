@@ -6,6 +6,8 @@
 import {
 	isOrgPermission,
 	orgPermissions,
+	readStoredOrgPermissions,
+	rollbackReadableOrgPermission,
 	withoutRetiredOrgPermissions,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
@@ -44,8 +46,7 @@ const keyScopeDescriptions: Partial<Record<OrgPermission, string>> = {
 	'package:publish': 'Publish packages to the community catalog.',
 	'package:manage_access': 'Manage package access grants.',
 	'secret:use': 'Use secrets without reading plaintext.',
-	'secret:view': 'See secret metadata without reading plaintext.',
-	'secret:read':
+	'secret:read_local':
 		'Read secret values on this machine with the Kody CLI, only for secrets a person turned on local reads for.',
 	'secret:write': 'Change existing secrets (plaintext is never returned).',
 	'secret:create': 'Create new secrets.',
@@ -56,8 +57,7 @@ const keyScopeDescriptions: Partial<Record<OrgPermission, string>> = {
 	'job:execute': 'Run package jobs.',
 	'email:read': 'Read inboxes and messages.',
 	'email:send': 'Send email.',
-	'integration:view':
-		'See OAuth integration and connected MCP server metadata.',
+	'integration:read': 'Read OAuth integrations and connected MCP servers.',
 	'integration:use': 'Use connected integrations.',
 	'app:read': 'Read package apps.',
 	'app:execute': 'Run package apps.',
@@ -85,7 +85,9 @@ export function apiTokenScopeIncludes(
  * throws on other unknown values.
  */
 export function normalizeApiTokenScopes(input: ReadonlyArray<unknown>) {
-	const values = withoutRetiredOrgPermissions(input)
+	const values = withoutRetiredOrgPermissions(input).map(
+		rollbackReadableOrgPermission,
+	)
 	const unknown = values.filter((value) => !isOrgPermission(value))
 	if (unknown.length > 0) {
 		throw new Error(
@@ -93,4 +95,11 @@ export function normalizeApiTokenScopes(input: ReadonlyArray<unknown>) {
 		)
 	}
 	return [...new Set(values as ReadonlyArray<ApiTokenScope>)].sort()
+}
+
+export function readStoredApiTokenScopes(json: string) {
+	const values: unknown = JSON.parse(json)
+	if (!Array.isArray(values))
+		throw new Error('Stored API token scopes must be an array.')
+	return readStoredOrgPermissions(values).sort()
 }

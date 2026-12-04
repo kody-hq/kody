@@ -6,7 +6,6 @@ import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import {
 	buildPackageSkillsIndex,
 	collectPackageSkills,
@@ -39,13 +38,7 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 
 const kvStore = new Map<string, string>()
 const env = {
-	APP_DB: createFixtureGrantDb({
-		orgId: 'user-1',
-		personId: 'user-1',
-		resourceType: 'package',
-		resourceId: 'pkg-1',
-		permissions: ['package:read'],
-	}),
+	APP_DB: {},
 	BUNDLE_ARTIFACTS_KV: {
 		get: async (key: string) => {
 			const value = kvStore.get(key)

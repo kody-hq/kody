@@ -19,7 +19,7 @@ export const repoDiffCapability = defineDomainCapability(
 	{
 		name: 'repoDiff',
 		contextRuns: 'allow',
-		orgPermission: { targetlessOwner: 'package:read' },
+		orgPermission: 'package:read',
 		description: [
 			'Return git diff for the active repo session workspace.',
 			fileLevelApiNote,

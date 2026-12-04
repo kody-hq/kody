@@ -28,7 +28,8 @@ export type SecretAuthorizationContext = {
 
 /**
  * Secrets are checked as the `credential` resource of the entry `name`
- * resolves to (the key `resolveCredential` checks).
+ * resolves to (the key `resolveCredential` checks). A missing secret is
+ * checked against a target no grant names, so only org-wide holders pass.
  */
 export async function authorizeSecret(
 	ctx: SecretAuthorizationContext,
@@ -85,13 +86,12 @@ export async function authorizeSecretSet(
 				name,
 			}),
 		)
-		return { creating: false }
+		return
 	}
 	await authorize(
 		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 		'secret:create',
 	)
-	return { creating: true }
 }
 
 export async function loadSecretListScope(

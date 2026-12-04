@@ -47,7 +47,6 @@ export type PinnedConnection = {
 	/** The org that owns the app, and the only org it works in. */
 	pinnedOrgId: OwnerId
 	appSlug: string
-	appCredentialId: string | null
 	appLabel: string | null
 	provider: string | null
 	accountLabel: string | null
@@ -73,7 +72,6 @@ type PinnedRow = {
 	user_id: string
 	app_owner_id: string
 	app_slug: string
-	app_credential_id: string | null
 	provider: string | null
 	account_label: string | null
 	connected_at: string | null
@@ -112,7 +110,7 @@ export async function listPinnedConnectionsForOrg(input: {
 	}
 	const result = await input.db
 		.prepare(
-			`SELECT i.id, i.name, i.user_id, i.app_owner_id, i.app_slug, a.id AS app_credential_id, i.provider,
+			`SELECT i.id, i.name, i.user_id, i.app_owner_id, i.app_slug, i.provider,
 				i.account_label, i.connected_at, i.created_at,
 				u.stable_user_id AS person_id, u.username, u.display_name,
 				a.label AS app_label
@@ -124,7 +122,7 @@ export async function listPinnedConnectionsForOrg(input: {
 					AND u.stable_user_id = i.user_id)
 			)
 			LEFT JOIN user_oauth_apps a
-				ON a.user_id = i.app_owner_id AND a.slug = i.app_slug AND a.deleted_at IS NULL
+				ON a.user_id = i.app_owner_id AND a.slug = i.app_slug
 			WHERE i.app_owner_id = ? AND i.app_owner_id <> i.user_id
 				AND i.app_slug IS NOT NULL AND i.deleted_at IS NULL
 				AND i.id IS NOT NULL${filters.map((filter) => ` AND ${filter}`).join('')}
@@ -141,7 +139,6 @@ export async function listPinnedConnectionsForOrg(input: {
 		ownerDisplayName: row.display_name,
 		pinnedOrgId: ownerIdFromStored(row.app_owner_id),
 		appSlug: row.app_slug,
-		appCredentialId: row.app_credential_id,
 		appLabel: row.app_label,
 		provider: row.provider,
 		accountLabel: row.account_label,

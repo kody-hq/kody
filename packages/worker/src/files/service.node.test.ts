@@ -87,9 +87,8 @@ async function fixture() {
 		})),
 		list: vi.fn(async () => [file, hidden]),
 		metadata: vi.fn(
-			async (_owner: string, _id: string): Promise<FileMetadata | null> => file,
+			async (_owner: string, _id: string): Promise<FileMetadata> => file,
 		),
-		directoryPage: vi.fn(async () => ({ files: [], nextCursor: null })),
 		read: vi.fn(
 			async (
 				_owner: string,
@@ -154,17 +153,6 @@ async function fixture() {
 			createdByUserId: owner,
 			audit,
 		})
-	await upsertGrant({
-		db,
-		orgId: owner,
-		resourceType: 'file',
-		resourceId: file.id,
-		subject: { type: 'user', id: owner },
-		preset: 'manage',
-		permissions: null,
-		createdByUserId: owner,
-		audit,
-	})
 	return {
 		sqlite,
 		db,
@@ -222,7 +210,6 @@ test('file collaborator lists use the same team, member, and outside subject mod
 			result.collaborators.map((person) => [person.kind, person.label]),
 		).toEqual([
 			['team', 'Writers'],
-			['member', '@file-owner'],
 			['outside', '@outside-reader'],
 		])
 		expect(result.options.teams).toEqual([])
@@ -276,10 +263,6 @@ test('file listing reuses the permission tree and includes trash only on request
 
 test('file reads are filtered, and a read grant never permits writing or deleting', async () => {
 	const f = await fixture()
-	expect(await listFileDirectory(f.context(), null)).toEqual({
-		files: [],
-		nextCursor: null,
-	})
 	expect(await listFiles(f.context())).toMatchObject({
 		files: [],
 		storage: { usedBytes: null },
@@ -655,7 +638,7 @@ test('folder contributors can create inside their folder without root creation a
 		message: expect.stringMatching(/^Missing file:create\. An org Owner /),
 	})
 	await expect(createChild(f.hidden.id)).rejects.toThrow(
-		`Missing file:write on file "${f.hidden.id}". An org Owner can grant it if they hold this permission.`,
+		`Missing file:write on file "${f.hidden.id}". An org Owner can grant it.`,
 	)
 	await expect(createChild(crypto.randomUUID())).rejects.toThrow(
 		'Parent page or directory not found.',
@@ -698,16 +681,11 @@ test('file denials surface the authorizer message instead of a generic sentence'
 			message: expect.stringMatching(/^Missing file:read\. An org Owner /),
 		})
 		const directory = { ...f.file, accessMode: 'restricted' as const }
-		f.store.metadata.mockImplementation(async (_owner, id) =>
-			id === directory.id ? directory : null,
-		)
+		f.store.metadata.mockResolvedValue(directory)
 		await f.grant('org', f.owner, ['file:read'])
-		for (const parentId of [directory.id, crypto.randomUUID()]) {
-			await expect(listFileDirectory(f.context(), parentId)).rejects.toThrow(
-				'Parent page or directory not found.',
-			)
-		}
-		expect(f.store.directoryPage).not.toHaveBeenCalled()
+		await expect(listFileDirectory(f.context(), directory.id)).rejects.toThrow(
+			`Missing file:read on file "${directory.id}". An org Owner can grant it.`,
+		)
 		f.store.metadata.mockResolvedValue(f.file)
 		await f.grant('file', f.file.id, ['file:read'])
 		const write = writeFile(f.context(), {
@@ -717,11 +695,11 @@ test('file denials surface the authorizer message instead of a generic sentence'
 			content: 'unauthorized',
 		})
 		await expect(write).rejects.toThrow(
-			`Missing file:write on file "${f.file.id}". An org Owner can grant it if they hold this permission.`,
+			`Missing file:write on file "${f.file.id}". An org Owner can grant it.`,
 		)
 		await expect(write).rejects.not.toThrow(genericDenial)
 		await expect(deleteFile(f.context(), f.file.id)).rejects.toThrow(
-			`Missing file:delete on file "${f.file.id}". An org Owner can grant it if they hold this permission.`,
+			`Missing file:delete on file "${f.file.id}". An org Owner can grant it.`,
 		)
 		expect(f.store.write).not.toHaveBeenCalled()
 	} finally {

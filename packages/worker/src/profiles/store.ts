@@ -6,8 +6,10 @@
  * type `profile`) never feed a person's roles or org binding, so these writes
  * do not bump `orgs.access_epoch`.
  */
-import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-import type { conferBatchGuard } from '#worker/authorization/assert-can-confer.ts'
+import {
+	readStoredOrgPermissions,
+	type OrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
 import {
 	maxProfileDepth,
 	profilePurgeAfterDays,
@@ -120,7 +122,6 @@ export type ProfileGrantRow = {
 	resourceType: string
 	resourceId: string
 	permissions: Array<OrgPermission>
-	expiresAt?: string
 }
 
 /**
@@ -154,11 +155,7 @@ export async function findLiveProfileGrant(
  */
 export async function loadProfileGrants(
 	db: D1Database,
-	input: {
-		orgId: string | null
-		profileIds: ReadonlyArray<string>
-		through?: string | null
-	},
+	input: { orgId: string | null; profileIds: ReadonlyArray<string> },
 ): Promise<Map<string, Array<ProfileGrantRow>>> {
 	const byProfile = new Map<string, Array<ProfileGrantRow>>()
 	if (input.profileIds.length === 0) return byProfile
@@ -169,7 +166,6 @@ export async function loadProfileGrants(
 		resource_type: string
 		resource_id: string
 		permission: OrgPermission
-		expires_at: string | null
 	}
 	const now = new Date().toISOString()
 	const { orgId } = input
@@ -182,24 +178,16 @@ export async function loadProfileGrants(
 			.prepare(
 				`SELECT g.id AS grant_id, g.org_id, g.subject_id, g.resource_type,
 					g.resource_id,
-					gp.permission, g.expires_at
+					gp.permission
 				 FROM grants g JOIN grant_permissions gp ON gp.grant_id = g.id
 				 WHERE g.subject_type = 'profile'
 				   ${orgId === null ? '' : 'AND g.org_id = ?'}
 				   AND g.deleted_at IS NULL
-				   AND (g.expires_at IS NULL OR (
-						g.expires_at > ? AND
-						(${input.through === undefined ? '1 = 1' : 'g.expires_at >= ?'})
-					))
+				   AND (g.expires_at IS NULL OR g.expires_at > ?)
 				   AND g.subject_id IN (${placeholders})
 				 ORDER BY g.created_at ASC, g.id ASC, gp.permission ASC`,
 			)
-			.bind(
-				...(orgId === null ? [] : [orgId]),
-				now,
-				...(input.through === undefined ? [] : [input.through]),
-				...batch,
-			)
+			.bind(...(orgId === null ? [] : [orgId]), now, ...batch)
 			.all<Row>()
 		rows.push(...result.results)
 	}
@@ -213,14 +201,16 @@ export async function loadProfileGrants(
 				resourceType: row.resource_type,
 				resourceId: row.resource_id,
 				permissions: [],
-				...(row.expires_at ? { expiresAt: row.expires_at } : {}),
 			}
 			byGrant.set(row.grant_id, grant)
 			const list = byProfile.get(row.subject_id) ?? []
 			list.push(grant)
 			byProfile.set(row.subject_id, list)
 		}
-		grant.permissions.push(row.permission)
+		for (const permission of readStoredOrgPermissions([row.permission])) {
+			if (!grant.permissions.includes(permission))
+				grant.permissions.push(permission)
+		}
 	}
 	return byProfile
 }
@@ -230,7 +220,6 @@ export async function insertProfile(
 	db: D1Database,
 	input: {
 		row: ProfileRow
-		guard: ReturnType<typeof conferBatchGuard>
 		/** `orgId` is the org that owns the resource; the profile's org when absent. */
 		grants: ReadonlyArray<RequestedProfileGrant & { orgId?: string }>
 	},
@@ -290,7 +279,7 @@ export async function insertProfile(
 			)
 		}
 	}
-	await db.batch([...input.guard.before, ...statements, input.guard.after])
+	await db.batch(statements)
 }
 
 /** Shorten-only: the WHERE clause refuses an extension a racing write made. */

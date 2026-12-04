@@ -3,8 +3,7 @@ import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
-import { loadIntegrationListScope } from '#mcp/capabilities/integrations/authorize-integration.ts'
-import { listScopeIncludes } from '#worker/authorization/authorize.ts'
+import { authorizeIntegrationOrgWide } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import {
 	emptyCapabilityInputSchema,
 	type CapabilityContext,
@@ -24,9 +23,9 @@ export const integrationOauthAppListCapability = defineDomainCapability(
 	{
 		name: 'integrationOauthAppList',
 		contextRuns: 'allow',
-		orgPermission: 'integration:view',
+		orgPermission: 'integration:read',
 		description:
-			'List OAuth apps you can view, with their grantable credential IDs, connection counts, and the connection names that share each app. Use this before rotating client credentials so one write updates every sibling connection.',
+			'List OAuth apps for the signed-in user with connection counts and the connection names that share each app. Use this before rotating client credentials so one write updates every sibling connection.',
 		keywords: [
 			'integration',
 			'oauth',
@@ -44,7 +43,7 @@ export const integrationOauthAppListCapability = defineDomainCapability(
 		outputSchema,
 		async handler(_args, ctx: CapabilityContext) {
 			requireMcpUser(ctx.callerContext)
-			const scope = await loadIntegrationListScope(ctx, 'integration:view')
+			await authorizeIntegrationOrgWide(ctx, 'integration:read')
 			const [apps, joined] = await Promise.all([
 				listOauthApps({
 					env: ctx.env,
@@ -69,11 +68,9 @@ export const integrationOauthAppListCapability = defineDomainCapability(
 				connectionsByAppSlug.set(entry.app.slug, existing)
 			}
 			return {
-				apps: apps
-					.filter((app) => listScopeIncludes(scope, app.credentialId))
-					.map((app) =>
-						toOauthAppPublic(app, connectionsByAppSlug.get(app.slug) ?? []),
-					),
+				apps: apps.map((app) =>
+					toOauthAppPublic(app, connectionsByAppSlug.get(app.slug) ?? []),
+				),
 			}
 		},
 	},

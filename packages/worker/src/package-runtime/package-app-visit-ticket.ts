@@ -34,6 +34,8 @@ import {
 import { toHex } from '@kody-internal/shared/hex.ts'
 import {
 	isOrgPermission,
+	readStoredOrgPermissions,
+	rollbackReadableOrgPermission,
 	withoutRetiredOrgPermissions,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
@@ -299,7 +301,9 @@ function isStoredVisitTicket(value: unknown): value is StoredVisitTicket {
 		(record.cs === undefined ||
 			record.cs === null ||
 			(Array.isArray(record.cs) &&
-				withoutRetiredOrgPermissions(record.cs).every(isOrgPermission))) &&
+				withoutRetiredOrgPermissions(record.cs)
+					.map(rollbackReadableOrgPermission)
+					.every(isOrgPermission))) &&
 		(record.cp === undefined || record.cp === null || isText(record.cp)) &&
 		(record.cpi === undefined || record.cpi === null || isText(record.cpi)) &&
 		(record.cpc === undefined ||
@@ -324,7 +328,7 @@ function claimsFromStored(stored: StoredVisitTicket): PackageAppVisitClaims {
 			...(stored.cs || stored.cpi
 				? {
 						credential: {
-							scopes: (stored.cs as Array<OrgPermission> | undefined) ?? null,
+							scopes: stored.cs ? readStoredOrgPermissions(stored.cs) : null,
 							...(stored.cpi
 								? {
 										profileId: stored.cpi,
@@ -355,7 +359,7 @@ function claimsFromStored(stored: StoredVisitTicket): PackageAppVisitClaims {
 		credentialClientBinding: stored.binding,
 		grantId: stored.grantId,
 		scopes: stored.scopes,
-		credentialScopes: (stored.cs as Array<OrgPermission> | undefined) ?? null,
+		credentialScopes: stored.cs ? readStoredOrgPermissions(stored.cs) : null,
 		credentialProfileId: stored.cpi ?? null,
 		...(stored.cpi && stored.cpc?.at(-1) === stored.cpi
 			? { credentialProfileChain: stored.cpc }

@@ -15,10 +15,7 @@ import {
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
-import {
-	requireWebsiteIntegrationPermission,
-	requireWebsiteOauthAppPermission,
-} from '#app/handlers/website-integration-access.ts'
+import { requireWebsiteIntegrationPermission } from '#app/handlers/website-integration-access.ts'
 import type { z } from 'zod'
 import type {
 	rotateOauthAppCredentialsSchema,
@@ -142,6 +139,12 @@ export async function deleteAccountOauthApp(input: {
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	appSlug: string
 }) {
+	await requireWebsiteIntegrationPermission({
+		env: input.env,
+		user: input.user,
+		permission: 'integration:delete',
+		action: 'delete OAuth apps',
+	})
 	const userId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
@@ -151,13 +154,6 @@ export async function deleteAccountOauthApp(input: {
 		userId,
 		slug: input.appSlug,
 	})
-	await requireWebsiteOauthAppPermission({
-		env: input.env,
-		user: input.user,
-		permission: 'integration:delete',
-		slug: input.appSlug,
-		credentialId: existing?.credentialId ?? null,
-	})
 	if (!existing) {
 		return operationResult({ ok: false, error: 'OAuth app not found.' }, 404)
 	}
@@ -165,7 +161,6 @@ export async function deleteAccountOauthApp(input: {
 		env: input.env,
 		userId,
 		slug: existing.slug,
-		credentialId: existing.credentialId,
 		audit: orgAuditWriterFromRequest(input.env, input.user.request),
 	})
 	if (!result.deleted) {
@@ -184,6 +179,12 @@ export async function rotateAccountOauthAppCredentials(
 		user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	} & z.infer<typeof rotateOauthAppCredentialsSchema>,
 ) {
+	await requireWebsiteIntegrationPermission({
+		env: input.env,
+		user: input.user,
+		permission: 'integration:write',
+		action: 'rotate OAuth app credentials',
+	})
 	const userId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
@@ -192,13 +193,6 @@ export async function rotateAccountOauthAppCredentials(
 		env: input.env,
 		userId,
 		slug: input.appSlug,
-	})
-	await requireWebsiteOauthAppPermission({
-		env: input.env,
-		user: input.user,
-		permission: 'integration:write',
-		slug: input.appSlug,
-		credentialId: existing?.credentialId ?? null,
 	})
 	if (!existing) {
 		return operationResult({ ok: false, error: 'OAuth app not found.' }, 404)
@@ -212,7 +206,6 @@ export async function rotateAccountOauthAppCredentials(
 			env: input.env,
 			userId,
 			slug: existing.slug,
-			credentialId: existing.credentialId,
 			clientId: nextClientId,
 			...(input.clientSecret
 				? {

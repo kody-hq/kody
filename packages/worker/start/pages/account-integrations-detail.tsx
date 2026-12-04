@@ -341,10 +341,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 			</header>
 
 			{isBuiltInApp(selectedApp) ? null : (
-				<OrgAppMemberConnections
-					appSlug={selectedApp.slug}
-					title={oauthAppTitle(selectedApp)}
-				/>
+				<OrgAppMemberConnections app={selectedApp} />
 			)}
 			<section css={{ display: 'grid', gap: spacing.sm }}>
 				<h3 css={sectionTitleCss}>Connections</h3>

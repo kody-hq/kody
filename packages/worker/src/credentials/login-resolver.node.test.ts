@@ -1,6 +1,5 @@
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -180,15 +179,6 @@ async function setup() {
 				acmeId,
 			)
 			.first<{ id: string }>()
-		await grantCreatorAccess({
-			env,
-			orgId: acmeId,
-			creatorUserId: people.bea.stableUserId,
-			resources: [
-				{ resourceType: 'credential', resourceId: row!.id, family: 'secret' },
-			],
-			audit: createTestOrgAuditWriter(),
-		})
 		return row!.id
 	}
 	const requestAs = (person: keyof typeof people, role: OrgRole) =>
@@ -389,30 +379,28 @@ test('an off-host or plain HTTP request, or a bad exchange URL, never runs the e
 		exchange: { ...jsonExchange, url: 'https://evil.example.net/login' },
 	})
 	await expect(
-		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: offHost }),
+		t.signIn({ actor, credentialId: offHost }),
 	).rejects.toMatchObject({ code: 'host_not_allowed' })
 	const plain = await t.storeCredential({
 		name: 'http-exchange',
 		exchange: { ...jsonExchange, url: 'http://api.example.com/login' },
 	})
-	await expect(
-		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: plain }),
-	).rejects.toMatchObject({
+	await expect(t.signIn({ actor, credentialId: plain })).rejects.toMatchObject({
 		code: 'insecure_transport',
 	})
 	const broken = await t.storeCredential({
 		name: 'broken-exchange',
 		exchange: { url: 'https://api.example.com/login' },
 	})
-	await expect(
-		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: broken }),
-	).rejects.toMatchObject({
-		code: 'invalid_request',
-	})
+	await expect(t.signIn({ actor, credentialId: broken })).rejects.toMatchObject(
+		{
+			code: 'invalid_request',
+		},
+	)
 	const key = await t.storeCredential({ name: 'plain-key', kind: 'secret' })
-	await expect(
-		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: key }),
-	).rejects.toBeInstanceOf(CredentialNotFoundError)
+	await expect(t.signIn({ actor, credentialId: key })).rejects.toBeInstanceOf(
+		CredentialNotFoundError,
+	)
 	expect(exchanges).toHaveLength(0)
 	expect(valueReads.count).toBe(0)
 })
@@ -658,5 +646,5 @@ test('deleting a login credential deletes its stored session', async () => {
 	resetIsolateState()
 	await expect(
 		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: id }),
-	).rejects.toBeInstanceOf(AuthorizationError)
+	).rejects.toBeInstanceOf(CredentialNotFoundError)
 })

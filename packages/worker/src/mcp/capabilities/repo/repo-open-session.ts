@@ -7,10 +7,7 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import {
-	authorizePackageWrite,
-	authorizeTargetlessPermission,
-} from '#worker/authorization/authorize.ts'
+import { authorizePackageWrite } from '#worker/authorization/authorize.ts'
 import { assertWithinEntitlement } from '#worker/entitlements/service.ts'
 import {
 	packageOwnerEntitlementEmail,
@@ -78,7 +75,7 @@ export const repoOpenSessionCapability = defineDomainCapability(
 		name: 'repoOpenSession',
 		walletGuard: 'repo_change',
 		contextRuns: 'allow',
-		orgPermission: { targetlessOwner: 'package:write' },
+		orgPermission: 'package:write',
 		description:
 			"Open or resume an MCP-native repo-backed editing session for a saved source artifact when editing through Kody tools instead of a local clone. Later repo capabilities can read, search, edit, validate, and publish against a mutable session branch. Pass conversation_id to resume that conversation's active session. Omitting conversation_id always mints a new session so concurrent callers of the same source do not share a workspace that has not checkpointed yet.",
 		keywords: ['repo', 'session', 'open', 'resume', 'artifact', 'source'],
@@ -99,22 +96,14 @@ export const repoOpenSessionCapability = defineDomainCapability(
 				args,
 				caller: { env: ctx.env, request: ctx.callerContext.request },
 			})
-			if (requested.source.entity_kind === 'package') {
+			if (requested.resolvedTarget.kind === 'package') {
 				await authorizePackageWrite(
 					{ env: ctx.env, request: ctx.callerContext.request },
 					{
-						id: requested.source.entity_id,
+						id: requested.resolvedTarget.package_id,
 						userId: requested.source.user_id,
-						label:
-							requested.resolvedTarget.kind === 'package'
-								? requested.resolvedTarget.name
-								: undefined,
+						label: requested.resolvedTarget.name,
 					},
-				)
-			} else {
-				await authorizeTargetlessPermission(
-					{ env: ctx.env, request: ctx.callerContext.request },
-					'package:write',
 				)
 			}
 			const existingSession =

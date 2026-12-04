@@ -71,10 +71,14 @@ export async function loadSearchRowsAndRegistry(input: {
 	const reveal = (pkg: { id: string; userId: OwnerId }) =>
 		!access || canSeeResource(access, packageResource(pkg))
 	const revealSecret = access
-		? resourceVisibility(access, 'credential', ['secret:view'])
+		? resourceVisibility(access, 'credential', ['secret:use', 'secret:write'])
 		: () => true
 	const revealIntegration = access
-		? resourceVisibility(access, 'credential', ['integration:view'])
+		? resourceVisibility(access, 'credential', [
+				'integration:use',
+				'integration:read',
+				'integration:write',
+			])
 		: () => true
 	return await runWithRequestPermissions(
 		{ env: input.env, request },

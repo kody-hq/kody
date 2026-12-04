@@ -163,7 +163,7 @@ export const secretSetCapability = defineDomainCapability(
 				authorityPackageId,
 				storageContext: callerStorageContext,
 			})
-			const { creating } = await authorizeSecretSet(ctx, {
+			await authorizeSecretSet(ctx, {
 				name: parsed.name,
 				scope: parsed.scope,
 				storageContext,
@@ -249,15 +249,6 @@ export const secretSetCapability = defineDomainCapability(
 			} else if (typeof parsed.value === 'string' && parsed.value.length > 0) {
 				saved = await saveSecret({
 					env: ctx.env,
-					...(parsed.scope === 'package' && creating
-						? {
-								packageCreator: orgAuditWriterFromCaller(
-									ctx.env,
-									ctx.callerContext,
-								),
-								createOnly: true,
-							}
-						: {}),
 					audit:
 						parsed.scope === 'user'
 							? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)

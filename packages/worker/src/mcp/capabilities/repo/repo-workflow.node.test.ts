@@ -4,7 +4,6 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import type * as RepoSessions from '#worker/repo/repo-sessions.ts'
 
 import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
@@ -84,26 +83,17 @@ const { repoRunChecksCapability } = await import('./repo-run-checks.ts')
 
 const ctx = {
 	env: {
-		APP_DB: createFixtureGrantDb(
-			{
-				orgId: 'user-1',
-				personId: 'user-1',
-				resourceType: 'package',
-				resourceId: 'package-1',
-				permissions: ['package:read', 'package:write'],
-			},
-			{
-				prepare: () => ({
-					bind: () => ({
-						first: async () => ({
-							username: 'user',
-							plan: 'max',
-							stripe_plan: null,
-						}),
+		APP_DB: {
+			prepare: () => ({
+				bind: () => ({
+					first: async () => ({
+						username: 'user',
+						plan: 'max',
+						stripe_plan: null,
 					}),
 				}),
-			} as unknown as D1Database,
-		),
+			}),
+		},
 	} as unknown as Env,
 	callerContext: createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },

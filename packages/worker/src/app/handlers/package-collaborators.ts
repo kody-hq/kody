@@ -10,15 +10,13 @@ import {
 } from '#mcp/capabilities/access/package-collaborators.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import {
-	canAllowUnmappableCredentialChanges,
-	describeCollaboratorUnmappableCredentials,
-} from '#mcp/capabilities/access/unmappable-credential-warnings.ts'
+import { describeCollaboratorUnmappableCredentials } from '#mcp/capabilities/access/unmappable-credential-warnings.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	AuthorizationError,
 	checkPermission,
 	computeEffectivePermissions,
+	hasOwnerAuthority,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 import { operationResult } from '../operation-result.ts'
@@ -148,15 +146,7 @@ async function buildCollaboratorsView(
 		packageId: scope.savedPackage.id,
 		packageName: scope.savedPackage.name,
 		collaborators,
-		viewerCanAllowChanges: access
-			? canAllowUnmappableCredentialChanges(
-					access,
-					packageResource({
-						id: scope.savedPackage.id,
-						userId: scope.org.id,
-					}),
-				)
-			: false,
+		viewerIsOwner: access ? hasOwnerAuthority(access) : false,
 		request,
 	})
 	return {

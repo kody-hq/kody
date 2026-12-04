@@ -1,4 +1,3 @@
-import { permissionsForCreator } from '@kody-internal/shared/grant-presets.ts'
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { ensurePackageAppLastOpenedTestSchema } from '#worker/test-support/package-app-last-opened-test-schema.ts'
 import { env } from 'cloudflare:workers'
@@ -11,7 +10,6 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import {
 	ensurePackageSubscriptionTestSchema,
 	ensureRbacTestSchema,
-	insertWorkerFixtureGrant,
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
 
@@ -173,23 +171,6 @@ export async function seedPackageAppAccessFixture() {
 			now,
 			now,
 		)
-		for (const resourceType of ['app', 'package'] as const) {
-			const existing = await env.APP_DB.prepare(
-				`SELECT id FROM grants
-				 WHERE org_id = ? AND resource_type = ? AND resource_id = ?
-				   AND subject_type = 'user' AND subject_id = ? AND deleted_at IS NULL`,
-			)
-				.bind(orgId, resourceType, app.id, ownerId)
-				.first()
-			if (existing) continue
-			await insertWorkerFixtureGrant(env.APP_DB, {
-				orgId,
-				personId: ownerId,
-				resourceType,
-				resourceId: app.id,
-				permissions: permissionsForCreator(resourceType),
-			})
-		}
 	}
 	// Anonymous visitors run an approval only against the app's live source.
 	await run(entitySourcesTableSql)

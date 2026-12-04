@@ -16,14 +16,10 @@ import {
 } from '@kody-internal/shared/org-permissions.ts'
 import type { PersonId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
-	withoutDerivedAccessCache,
-	withSimulatedAccessForRequest,
-	type CompiledAccess,
-} from '#worker/authorization/access-compile.ts'
-import {
 	checkPermission,
 	computeEffectivePermissions,
 	type EffectivePermissions,
+	hasOwnerAuthority,
 	type OrgResource,
 } from '#worker/authorization/authorize.ts'
 import {
@@ -47,7 +43,6 @@ import {
 import { vaultPauseResourceType } from './pause-on-denial.ts'
 import {
 	listEnablementsForInstance,
-	listEnablementsForOrg,
 	pauseEnablement,
 	resumeEnablement,
 	type EnablementPauseInput,
@@ -98,8 +93,7 @@ export type EnablementRunPlan = {
 
 /**
  * What an org-wide event is about, for the audience rule. `resource: null`
- * without an org permission is an org administration event without a
- * grantable target (for example an ad hoc run with no package or job).
+ * is something only Owners see (an ad hoc run with no package or job).
  */
 export type EnablementAudience = {
 	resource: Pick<OrgResource, 'type' | 'id'> | null
@@ -119,10 +113,11 @@ export function enablerCanSee(
 	access: EffectivePermissions,
 	audience: EnablementAudience,
 ): boolean {
+	if (hasOwnerAuthority(access)) return true
 	if (audience.orgPermission) {
 		return checkPermission(access, audience.orgPermission).allowed
 	}
-	if (!audience.resource) return access.isOwner || access.isAdmin === true
+	if (!audience.resource) return false
 	const resource: OrgResource = { ...audience.resource, orgId: access.orgId }
 	const families: ReadonlyArray<string> =
 		resource.type === 'credential' ? ['secret', 'integration'] : [resource.type]
@@ -155,8 +150,8 @@ async function loadLiveEnabler(db: D1Database, userId: string) {
  * grant on a deleted credential never resumes the enablement. A vault
  * binding, or an id whose row is gone (vault bindings are hard-deleted), has
  * no name lane. A vault that had no binding resolves its provider id to the
- * live binding now. A name that still names nothing only org-wide holders
- * pass, and a name that names two integrations resumes on Use of
+ * live binding now. A name that still names nothing only Owners and org-wide
+ * holders pass, and a name that names two integrations resumes on Use of
  * either.
  */
 async function storedPauseResource(
@@ -273,26 +268,12 @@ async function checkEnablerAccess(input: {
 	env: Env
 	enablement: EnablementRecord
 	packageResource: OrgResource
-	referenceAccess?: CompiledAccess
-	credentialIds?: Set<string>
 }): Promise<AccessCheck> {
 	const { enablement } = input
 	const db = input.env.APP_DB
 	const identity = await loadEnablementRunIdentity(db, enablement)
 	if (!identity) return { ok: false, pause: { reason: 'org_access' } }
 	const { request, run } = identity
-	const check = () => checkBoundEnablerAccess({ ...input, request, run })
-	return input.referenceAccess
-		? withSimulatedAccessForRequest(request, input.referenceAccess, check)
-		: check()
-}
-
-async function checkBoundEnablerAccess(
-	input: Parameters<typeof checkEnablerAccess>[0] &
-		NonNullable<Awaited<ReturnType<typeof loadEnablementRunIdentity>>>,
-): Promise<AccessCheck> {
-	const { enablement, request, run } = input
-	const db = input.env.APP_DB
 	// A profile chain never comes back once revoked or expired, so a
 	// profile pause never lifts here: an active credential must turn it on.
 	if (enablement.pause?.reason === 'profile_inactive') {
@@ -331,8 +312,6 @@ async function checkBoundEnablerAccess(
 		? null
 		: await storedPauseResource(db, enablement)
 	if (stored) {
-		for (const resource of stored.resources)
-			if (resource.id) input.credentialIds?.add(resource.id)
 		// Still blocked on the same credential: stay paused as is.
 		const allowed = stored.resources.some(
 			(resource) =>
@@ -344,7 +323,6 @@ async function checkBoundEnablerAccess(
 		env: input.env,
 		request,
 		enablement,
-		credentialIds: input.credentialIds,
 	})
 	if (mappingPause) return { ok: false, pause: mappingPause }
 	const profileChain = access.profileChain?.layers
@@ -355,75 +333,6 @@ async function checkBoundEnablerAccess(
 		run: profileChain?.length ? { ...run, profileChain } : run,
 		access,
 	}
-}
-
-/**
- * Check each non-off enablement under its persisted run identity without
- * dispatching an event or updating enablement state. Sender and audience
- * filters need a particular event and are not part of this check.
- */
-export async function checkEnablementContinuity(input: {
-	env: Env
-	orgId: string
-	referenceAccess?: (userId: string) => Promise<CompiledAccess>
-}) {
-	return withoutDerivedAccessCache(() => loadEnablementContinuity(input))
-}
-
-async function loadEnablementContinuity(
-	input: Parameters<typeof checkEnablementContinuity>[0],
-) {
-	const enablements = await listEnablementsForOrg({
-		db: input.env.APP_DB,
-		orgId: input.orgId,
-	})
-	const report = []
-	for (const enablement of enablements) {
-		const args = {
-			env: input.env,
-			enablement,
-			packageResource: {
-				type: 'package' as const,
-				id: enablement.packageId,
-				orgId: enablement.orgId,
-			},
-		}
-		const credentialIds = new Set<string>()
-		const legacy =
-			input.referenceAccess &&
-			(await checkEnablerAccess({
-				...args,
-				referenceAccess: await input.referenceAccess(enablement.enablerUserId),
-				credentialIds,
-			}))
-		const check = await checkEnablerAccess({ ...args, credentialIds })
-		const pause = check.ok ? null : (check.pause ?? enablement.pause)
-		report.push({
-			id: enablement.id,
-			enablerUserId: enablement.enablerUserId,
-			triggerKind: enablement.triggerKind,
-			state: enablement.state,
-			eligible: check.ok,
-			legacyEligible: legacy?.ok ?? null,
-			change:
-				!legacy || legacy.ok === check.ok
-					? ('unchanged' as const)
-					: legacy.ok
-						? ('lost' as const)
-						: ('gained' as const),
-			packageId: enablement.packageId,
-			instanceId: enablement.instanceId,
-			credentialIds: [...credentialIds].sort(),
-			pause: pause && {
-				reason: pause.reason,
-				permission: pause.permission ?? null,
-				resourceType: pause.resourceType ?? null,
-				resourceId: pause.resourceId ?? null,
-				credentialId: pause.credentialId ?? null,
-			},
-		})
-	}
-	return report
 }
 
 function samePause(

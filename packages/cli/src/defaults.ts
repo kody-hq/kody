@@ -12,7 +12,7 @@ export const localExecuteScopes = [
 	'app:read',
 	'email:read',
 	'email:send',
-	'integration:view',
+	'integration:read',
 	'integration:use',
 	'job:execute',
 	'job:read',

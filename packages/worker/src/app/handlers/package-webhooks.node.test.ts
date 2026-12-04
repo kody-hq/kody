@@ -12,7 +12,6 @@ import {
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import type {
 	PackageWebhooksActionPayload,
 	PackageWebhooksLoaderData,
@@ -189,16 +188,7 @@ async function setup(sessionUsername = 'owner') {
 	sqlite.prepare(`INSERT INTO orgs (id, slug) VALUES (?, 'owner')`).run(userId)
 	const db = createD1FromSqlite(sqlite)
 	const env = {
-		APP_DB: createFixtureGrantDb(
-			{
-				orgId: userId,
-				personId: userId,
-				resourceType: 'package',
-				resourceId: 'pkg-1',
-				permissions: ['package:read', 'package:write', 'package:manage_access'],
-			},
-			db,
-		),
+		APP_DB: db,
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 		SENTRY_ENVIRONMENT: 'test',
 	} as unknown as Env

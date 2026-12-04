@@ -18,7 +18,6 @@ vi.mock('#worker/package-registry/source.ts', () =>
 async function setup() {
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
-		grantCreator: true,
 	})
 	// The run gate only runs live enablers.
 	for (const [username, person] of Object.entries(t.people)) {
@@ -215,14 +214,12 @@ test('a stored credential-access pause stays in place while a mapping breaks and
 	const t = await setup()
 	const slack = await t.storeKey('team-slack', 'slack')
 	await t.grantPackageUse('ann')
-	await t.grantUse(slack, 'ann', {
-		permissions: ['secret:manage_access', 'secret:use'],
-	})
+	await t.grantUse(slack, 'ann')
 	const applied = await t.apply('ann', 'member', [
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'team-slack' }] },
 	])
 	expect(applied.map((change) => change.error)).toEqual([null])
-	// Paused at run time on Write, which Ann was not granted.
+	// Paused at run time on a permission ann lacks (she only has Use).
 	const storedPause = {
 		state: 'paused',
 		paused_reason: 'credential_access',

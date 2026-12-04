@@ -1,4 +1,3 @@
-import { permissionsForCreator } from '@kody-internal/shared/grant-presets.ts'
 import {
 	personIdFromStored,
 	type PersonId,
@@ -41,7 +40,6 @@ import { createMswWorkerServer } from '#worker/test-support/msw-worker-server.ts
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { ensureCommunityFlowSchema } from './community-flow-test-schema.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
-import { insertWorkerFixtureGrant } from '#worker/test-support/workers-seed.ts'
 
 const mockAccountId = 'cf_account_mock_123'
 const artifactsApiBaseUrl = 'http://127.0.0.1:1'
@@ -201,14 +199,6 @@ async function seedOwnerPackage(input: {
 		is_private: 0,
 		created_at: now,
 		updated_at: now,
-	})
-
-	await insertWorkerFixtureGrant(env.APP_DB, {
-		orgId: personalOrgId(input.owner.userId),
-		personId: input.owner.userId,
-		resourceType: 'package',
-		resourceId: input.packageId,
-		permissions: permissionsForCreator('package'),
 	})
 
 	const entitySource: EntitySourceRow = {
@@ -568,7 +558,7 @@ test('one-click install publishes clean listings and keeps unresolvable forks in
 		})
 		return communityPublishCapability.handler(
 			{ package_id: packageId },
-			createCapabilityContext(testEnv, owner),
+			ownerCtx,
 		)
 	}
 	const install = (listingId: string, expectedPinnedCommit: string) =>
@@ -576,7 +566,6 @@ test('one-click install publishes clean listings and keeps unresolvable forks in
 			env: testEnv,
 			baseUrl,
 			userId: personalOrgId(installer.userId),
-			creatorUserId: installer.userId,
 			userEmail: installer.email,
 			expectedPackageScope: installer.username,
 			listingId,

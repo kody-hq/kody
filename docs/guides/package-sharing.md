@@ -125,8 +125,7 @@ saved-package UUID or the package name leaf (`@owner/leaf` or `leaf`).
   or changes the preset of one already listed. Pass exactly one of `team_slug`,
   `team_id`, `username`, `user_id`, or `everyone: true`, plus a preset or an
   advanced `permissions` list. A person outside the org becomes an outside
-  collaborator. Owners and Admins are valid grant subjects, just like other org
-  members:
+  collaborator. Owners already have full access:
 
   ```json
   {
@@ -150,9 +149,8 @@ adds everyone in this organization, a team, or an org member, changes a preset,
 and removes access, using the package collaborator calls. **Advanced: choose
 permissions** under each preset picker sends an explicit permission list
 instead. Outside collaborators are listed and can be removed; their access is
-changed through `accessGrant` or `packageCollaboratorSet`. The list shows
-explicit package grants, including grants to Owners and Admins. A member without
-a direct package grant is eligible for the member picker.
+changed through `accessGrant` or `packageCollaboratorSet`. Org owners always
+have full access and are not listed.
 
 In a personal org there are no members or teams to add, so the tab invites
 people instead:

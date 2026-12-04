@@ -13,7 +13,6 @@ import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
@@ -258,20 +257,6 @@ async function setup() {
 		if (!row) throw new Error(`No secret entry named ${name}.`)
 		return row.id
 	}
-	await grantCreatorAccess({
-		env,
-		orgId,
-		creatorUserId: ownerStableId,
-		resources: [
-			{
-				resourceType: 'credential',
-				resourceId: await secretIdOf('orgToken'),
-				family: 'secret',
-			},
-			{ resourceType: 'package', resourceId: packageId },
-		],
-		audit: createTestOrgAuditWriter(),
-	})
 	const grantUse = (resourceId: string, userId: string) =>
 		upsertGrant({
 			db,
@@ -359,16 +344,16 @@ test('owner resolves an ad-hoc secret; the door schedules exactly one audit row 
 	await t.resolveSecretAs(owner)
 	await expect(
 		t.resolveSecretAs(owner, null, 'missingToken'),
-	).rejects.toBeInstanceOf(AuthorizationError)
+	).resolves.toMatchObject({ found: false })
 	const more = await t.auditRows()
 	expect(more.map((row) => [row.resource_id, row.result])).toEqual([
 		[credentialId, 'success'],
 		[credentialId, 'success'],
-		[null, 'denied'],
+		[null, 'failure'],
 	])
 	expect(details(more[2])).toMatchObject({
 		name: 'missingToken',
-		reason: 'missing_permission',
+		reason: 'not_found',
 	})
 })
 
@@ -641,19 +626,6 @@ test('a package app in a team org resolves as a person member, never as the org 
 		name: 'teamToken',
 		value: secretValue,
 		audit: null,
-	})
-	await grantCreatorAccess({
-		env: t.env,
-		orgId: teamOrgId,
-		creatorUserId: t.ownerStableId,
-		resources: [
-			{
-				resourceType: 'credential',
-				resourceId: await t.secretIdOf('teamToken'),
-				family: 'secret',
-			},
-		],
-		audit: createTestOrgAuditWriter(),
 	})
 	// What `PackageAppRuntimeBridge` builds for its Owner visitor.
 	const visitorRequest = () =>
@@ -998,17 +970,16 @@ test('a claimed package stamp is held to vault grants, and an invalid provider i
 			},
 		})
 
-	const binding = await t.db
-		.prepare(`SELECT id FROM secret_provider_bindings WHERE user_id = ?`)
-		.bind(t.orgId)
-		.first<{ id: string }>()
-	await t.grantUse(binding!.id, t.ownerStableId)
-	// The owner has Use on the binding; the claimed package has no grant.
+	// The owner has Use on the door key; the claimed package has no grant.
 	await expect(resolveVault('1password')).rejects.toBeInstanceOf(
 		SecretProviderGrantDeniedError,
 	)
 	await expect(resolveVault('x'.repeat(65))).rejects.toThrow(/is invalid/)
 
+	const binding = await t.db
+		.prepare(`SELECT id FROM secret_provider_bindings WHERE user_id = ?`)
+		.bind(t.orgId)
+		.first<{ id: string }>()
 	const rows = await t.auditRows()
 	expect(rows.map((row) => [row.resource_id, row.result])).toEqual([
 		[binding?.id, 'denied'],
@@ -1146,7 +1117,6 @@ test('a Use grant follows the credential id through a rename; a deleted and recr
 		audit: null,
 	})
 	expect(await t.secretIdOf('renamedToken')).not.toBe(originalId)
-	await t.grantUse(await t.secretIdOf('renamedToken'), t.ownerStableId)
 	const error = await denial(
 		t.resolveSecretAs(collaborator(), null, 'renamedToken'),
 	)
@@ -1396,25 +1366,6 @@ test('a host the integration does not allow never reads or refreshes its token',
 			),
 		)
 		.run()
-	const connection = await t.db
-		.prepare(
-			`SELECT id FROM user_integrations WHERE user_id = ? AND name = 'org-google'`,
-		)
-		.bind(t.orgId)
-		.first<{ id: string }>()
-	await grantCreatorAccess({
-		env: t.env,
-		orgId: t.orgId,
-		creatorUserId: t.ownerStableId,
-		resources: [
-			{
-				resourceType: 'credential',
-				resourceId: connection!.id,
-				family: 'integration',
-			},
-		],
-		audit: createTestOrgAuditWriter(),
-	})
 	const resolveToken = (requestHost: string) =>
 		resolveCredential({
 			env: t.env,
@@ -1556,11 +1507,11 @@ test('a vault reference with no binding is checked for Use like any credential t
 
 	await expect(
 		resolveVaultAs(t.personRequest(t.ownerStableId, 'owner', 'owner')),
-	).rejects.toThrow(/Missing secret:use on secret 1password\b/)
+	).rejects.toThrow(missingBinding)
 
 	expect((await t.auditRows()).map((row) => row.result)).toEqual([
 		'denied',
-		'denied',
+		'failure',
 	])
 })
 
@@ -1608,26 +1559,25 @@ test('org-only storage resolution never decrypts a matching personal credential'
 		scopes: ['secret:use'],
 	})
 	valueReads.length = 0
-	await expect(
-		resolveCredential({
-			env: t.env,
-			orgId,
-			actor,
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'secret',
-				orgOnly: true,
-				name: 'orgToken',
-				scope: 'user',
-				storageContext: { sessionId: null, appId: null },
-			},
-		}),
-	).rejects.toBeInstanceOf(AuthorizationError)
+	const result = await resolveCredential({
+		env: t.env,
+		orgId,
+		actor,
+		baseUrl: 'https://example.com',
+		credential: {
+			use: 'secret',
+			orgOnly: true,
+			name: 'orgToken',
+			scope: 'user',
+			storageContext: { sessionId: null, appId: null },
+		},
+	})
+	expect(result.found).toBe(false)
 	expect(valueReads).toEqual([])
 	const rows = await t.auditRows()
 	expect(rows.at(-1)).toMatchObject({
 		credential_kind: 'file-storage',
 		credential_id: 'connection-fixture',
-		result: 'denied',
+		result: 'failure',
 	})
 })

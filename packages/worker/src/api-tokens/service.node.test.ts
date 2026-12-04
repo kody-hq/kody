@@ -1,7 +1,4 @@
-import {
-	ownerIdFromStored,
-	personIdFromStored,
-} from '@kody-internal/shared/owner-person-ids.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import {
@@ -9,13 +6,9 @@ import {
 	redactApiTokens,
 } from '@kody-internal/shared/api-token-format.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { authorize } from '#worker/authorization/authorize.ts'
-import { softDeleteGrant, upsertGrant } from '#worker/orgs/access-writes.ts'
-import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { apiTokenScopeIncludes } from './scopes.ts'
+import { apiTokenScopeIncludes, normalizeApiTokenScopes } from './scopes.ts'
 import {
 	apiTokenLifetimeAliases,
 	apiTokenPolicy,
@@ -31,8 +24,7 @@ import {
 } from './service.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
-const stableUserKey = 'stable-user-1'
-const userId = ownerIdFromStored(stableUserKey)
+const userId = ownerIdFromStored('stable-user-1')
 const start = new Date('2026-09-30T12:00:00.000Z')
 const shortLife = apiTokenLifetimeAliases.short
 
@@ -102,6 +94,41 @@ test('resolveApiTokenLifetime rejects prototype keys as aliases', () => {
 	expect(() => resolveApiTokenLifetime({ lifetime: 'toString' })).toThrow(
 		/lifetime must be "short" or "long"/,
 	)
+})
+
+test('stored tokens accept both credential scope spellings without granting unknown scopes', async () => {
+	const { sqlite, db } = createDb()
+	const minted = await mintApiToken({
+		db,
+		userId,
+		name: 'compatibility',
+		scopes: ['integration:read', 'secret:read_local'],
+		idleTtlSeconds: shortLife.idleTtlSeconds,
+		maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
+		createdVia: 'api',
+		now: start,
+	})
+	const expected = ['integration:read', 'secret:read_local']
+	expect(normalizeApiTokenScopes(['integration:view', 'secret:read'])).toEqual(
+		expected,
+	)
+	expect(() => normalizeApiTokenScopes(['secret:view'])).toThrow(
+		/Unknown API token scope/,
+	)
+	for (const scopes of [
+		expected,
+		['integration:view', 'secret:read', 'secret:view'],
+	]) {
+		sqlite
+			.prepare('UPDATE api_tokens SET scopes_json = ? WHERE id = ?')
+			.run(JSON.stringify(scopes), minted.id)
+		const result = await authenticateApiToken({
+			db,
+			token: minted.token,
+			now: at(60),
+		})
+		expect(result.ok && result.record.scopes).toEqual(expected)
+	}
 })
 
 test('authentication rejects malformed, wrong-secret, expired, and revoked tokens', async () => {
@@ -288,84 +315,6 @@ test('mint validates scopes, ttl bounds, org:execute access, and parent limits',
 		parent,
 	})
 	expect(child.max_expires_at).toBe(at(3600).toISOString())
-})
-
-test('minted scopes narrow live grants without writing any of their own', async () => {
-	const { db, sqlite } = createDb()
-	const now = new Date()
-	const orgId = ownerIdFromStored('team-1')
-	const personId = personIdFromStored(stableUserKey)
-	sqlite
-		.prepare(
-			"INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, 'team', ?, ?)",
-		)
-		.run(orgId, now.toISOString(), now.toISOString())
-	sqlite
-		.prepare(
-			"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'member', ?)",
-		)
-		.run(orgId, personId, now.toISOString())
-	const options = {
-		db,
-		userId,
-		orgId,
-		idleTtlSeconds: shortLife.idleTtlSeconds,
-		maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
-		createdVia: 'api' as const,
-		now,
-	}
-	const parent = await mintApiToken({
-		...options,
-		name: 'parent',
-		scopes: ['secret:use'],
-	})
-	const child = await mintApiToken({
-		...options,
-		name: 'child',
-		scopes: ['secret:use'],
-		parent: { scopes: parent.scopes, maxExpiresAt: parent.max_expires_at },
-	})
-	expect(
-		sqlite.prepare('SELECT COUNT(*) AS n FROM grants').get(),
-	).toMatchObject({ n: 0 })
-	const auth = await authenticateApiToken({ db, token: child.token, now })
-	if (!auth.ok) throw new Error('Fixture token did not authenticate')
-	const caller = () => ({
-		env: { APP_DB: db } as Env,
-		request: deriveRequestContext({
-			source: { kind: 'api-token', tokenId: auth.record.id },
-			user: { userId: personId, username: 'actor' },
-			orgBinding: { org: { id: orgId, slug: 'team' }, role: 'member' },
-			scopes: auth.record.scopes,
-		}),
-	})
-	const resource = { type: 'credential' as const, orgId, id: 'secret-1' }
-	await expect(
-		authorize(caller(), 'secret:use', resource),
-	).rejects.toMatchObject({ code: 'missing_permission' })
-	const audit = createTestOrgAuditWriter()
-	const { id: grantId } = await upsertGrant({
-		db,
-		orgId,
-		resourceType: 'credential',
-		resourceId: resource.id,
-		family: 'secret',
-		subject: { type: 'user', id: personId },
-		preset: null,
-		permissions: ['secret:use', 'secret:read'],
-		createdByUserId: personId,
-		audit,
-	})
-	await expect(
-		authorize(caller(), 'secret:use', resource),
-	).resolves.toBeUndefined()
-	await expect(
-		authorize(caller(), 'secret:read', resource),
-	).rejects.toMatchObject({ code: 'credential_scope' })
-	await softDeleteGrant({ db, orgId, grantId, audit })
-	await expect(
-		authorize(caller(), 'secret:use', resource),
-	).rejects.toMatchObject({ code: 'missing_permission' })
 })
 
 test('at the active-token cap, mint reclaims the soonest-to-expire token', async () => {

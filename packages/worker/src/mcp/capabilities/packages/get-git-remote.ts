@@ -6,7 +6,6 @@ import {
 	authorizePackageCreate,
 	checkPermission,
 	computeEffectivePermissions,
-	invalidateEffectivePermissions,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -200,7 +199,6 @@ export const getGitRemoteCapability = defineDomainCapability(
 						kodyId: requestedKodyId,
 						description: args.description,
 					})
-					invalidateEffectivePermissions(request)
 					created = true
 				}
 			}

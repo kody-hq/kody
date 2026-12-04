@@ -744,21 +744,6 @@ test('findOauthAppForProviderSetup prefers an exact-slug setup app over family p
 		clientId: 'calendar-only-client',
 		tokenUrl: 'https://oauth2.googleapis.com/token/calendar-only',
 	})
-	const googleApp = await getOauthApp({ env, userId, slug: 'google' })
-	expect(googleApp?.credentialId).toBeTruthy()
-	const input = { env, userId, name: 'google-calendar' }
-	await expect(
-		findOauthAppForProviderSetup({
-			...input,
-			canView: (app) => app.credentialId === googleApp?.credentialId,
-		}),
-	).resolves.toMatchObject({
-		slug: 'google',
-		clientId: baseGoogleConfig.clientId,
-	})
-	await expect(
-		findOauthAppForProviderSetup({ ...input, canView: () => false }),
-	).resolves.toBeNull()
 })
 
 test('listJoinedIntegrations skips orphan OAuth joins; getJoinedIntegration still throws', async () => {

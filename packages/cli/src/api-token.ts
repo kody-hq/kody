@@ -134,7 +134,7 @@ export function isScopedApiToken(token: string): boolean {
  * prefer `cliCredentialBootstrap` → run returned `cli_command` instead.
  */
 function apiTokenMintInstructions(): string {
-	return `For CI/headless only: mint with the Kody MCP \`api\` tool \`tokenCreate\` (include \`org:execute\` plus the capability scopes this command needs, e.g. \`package:execute\` / \`integration:view\`) and set ${apiTokenEnvVar} (prefer env over --token).`
+	return `For CI/headless only: mint with the Kody MCP \`api\` tool \`tokenCreate\` (include \`org:execute\` plus the capability scopes this command needs, e.g. \`package:execute\` / \`integration:read\`) and set ${apiTokenEnvVar} (prefer env over --token).`
 }
 
 /**

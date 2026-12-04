@@ -25,7 +25,7 @@ export const repoRestoreCapability = defineDomainCapability(
 	{
 		name: 'repoRestore',
 		contextRuns: 'allow',
-		orgPermission: { targetlessOwner: 'package:write' },
+		orgPermission: 'package:write',
 		description: [
 			'Restore one or more workspace files to their content at a commit (default: the session base commit).',
 			fileLevelApiNote,

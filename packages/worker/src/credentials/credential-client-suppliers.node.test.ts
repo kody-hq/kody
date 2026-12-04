@@ -3,7 +3,6 @@ import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import { saveSecret } from '#mcp/secrets/service.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	mappingFixtureNow as now,
 	setupPackageCredentialMappingFixture,
@@ -55,7 +54,6 @@ vi.mock('#worker/package-registry/source.ts', async () => {
 
 const setup = () =>
 	setupPackageCredentialMappingFixture({
-		grantCreator: true,
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 
@@ -343,18 +341,6 @@ test('executor visitor credentials are isolated by grant and filtered against th
 		.first<{ id: string }>()
 	expect(visitorCredential).toBeTruthy()
 	const visitorCredentialIdResolved = visitorCredential!.id
-	await grantCreatorAccess({
-		env: t.env,
-		orgId: personalOrgIdForAnn,
-		creatorUserId: t.people.ann.stableUserId,
-		resources: [
-			{
-				resourceType: 'credential',
-				resourceId: visitorCredentialIdResolved,
-				family: 'secret',
-			},
-		],
-	})
 	const appX = t.savedPackage.id
 	const appY = await savePackage(t, t.acmeId, '@fixture/app-y')
 	const otherOrgApp = await savePackage(
@@ -591,14 +577,6 @@ test('an outside-org visitor with no acting request opens only their own executo
 		)
 		.bind(visitorOrg)
 		.first<{ id: string }>()
-	await grantCreatorAccess({
-		env: t.env,
-		orgId: visitorOrg,
-		creatorUserId: t.people.ann.stableUserId,
-		resources: [
-			{ resourceType: 'credential', resourceId: row!.id, family: 'secret' },
-		],
-	})
 	await t.storeKey('publisher-github', 'github')
 	const executor: SavedCredentialNeed = {
 		key: 'github',

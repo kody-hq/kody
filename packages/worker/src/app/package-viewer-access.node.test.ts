@@ -13,7 +13,7 @@ import {
 	viewerCanManageSavedPackage,
 	viewerCanManageSavedPackageAccess,
 	viewerCanPublishSavedPackage,
-	viewerCanAdoptSavedPackageFork,
+	viewerIsSavedPackageOrgOwner,
 } from './package-viewer-access.ts'
 
 const ownerId = personIdFromStored('person-owner')
@@ -162,9 +162,8 @@ function countAccessReads(env: Env) {
 	const counts = { epoch: 0, cache: 0 }
 	const prepare = db.prepare.bind(db)
 	db.prepare = (sql: string) => {
-		if (/SELECT orgs\.id, orgs\.access_epoch\b[^;]*FROM orgs/.test(sql))
-			counts.epoch += 1
-		if (/JOIN access_cache/.test(sql)) counts.cache += 1
+		if (/SELECT id, access_epoch\b[^;]*FROM orgs/.test(sql)) counts.epoch += 1
+		if (/FROM access_cache/.test(sql)) counts.cache += 1
 		return prepare(sql)
 	}
 	return counts
@@ -185,7 +184,7 @@ test('the package page viewer checks compile access once per request', async () 
 			viewerCanPublishSavedPackage(input),
 			viewerCanDeleteSavedPackage(input),
 			viewerCanManageSavedPackageAccess(input),
-			viewerCanAdoptSavedPackageFork(input),
+			viewerIsSavedPackageOrgOwner(input),
 			viewerCanExecutePackageApp({ ...input, appId: input.packageId }),
 		])
 

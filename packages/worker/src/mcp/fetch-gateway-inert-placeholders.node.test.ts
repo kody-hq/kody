@@ -7,7 +7,6 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { expandSecretPlaceholders } from '#mcp/fetch-gateway.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import {
-	fixtureAccessRows,
 	isActiveOrgQuery,
 	isOrgBindingMembershipQuery,
 	mockPersonalOrgBindingRow,
@@ -16,7 +15,6 @@ import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import * as providerService from '#mcp/secrets/secret-providers/service.ts'
 
 const userMeter = createInMemoryUserMeterEnv()
-const secretGrants = new Set<string>()
 const env = {
 	APP_DB: {
 		prepare(query: string) {
@@ -43,18 +41,7 @@ const env = {
 							return null
 						},
 						async all() {
-							return {
-								results: fixtureAccessRows(
-									normalizedQuery,
-									params,
-									'user-123',
-									Array.from(secretGrants, (resourceId) => ({
-										resourceId,
-										permission: 'secret:use' as const,
-									})),
-								),
-								meta: { changes: 0 },
-							}
+							return { results: [], meta: { changes: 0 } }
 						},
 					}
 				},
@@ -97,7 +84,6 @@ const expand = async (request: Request) => {
 }
 
 beforeEach(() => {
-	secretGrants.clear()
 	vi.restoreAllMocks()
 })
 
@@ -149,20 +135,7 @@ test('fetch gateway leaves metavariable {{secret/provider:ref}} untouched in an 
 test('fetch gateway still fills a live vault placeholder in a header', async () => {
 	const providerRef = 'i/dddddddd-dddd-4ddd-8ddd-dddddddddddd/password'
 	const canonical = `{{secret/1password:${providerRef}}}`
-	const credentialId = 'cred-vault-binding'
-	secretGrants.add(credentialId)
-	vi.spyOn(providerService, 'getSecretProviderBinding').mockResolvedValue({
-		credentialId,
-		userId: props.userId,
-		providerId: '1password',
-		packageId: 'pkg-vault',
-		doorSecretName: 'vault-door',
-		doorCredentialId: null,
-		config: {},
-		placement: null,
-		createdAt: new Date(0).toISOString(),
-		updatedAt: new Date(0).toISOString(),
-	})
+	vi.spyOn(providerService, 'getSecretProviderBinding').mockResolvedValue(null)
 	const resolveSpy = vi
 		.spyOn(providerService, 'resolveProviderSecret')
 		.mockResolvedValue({

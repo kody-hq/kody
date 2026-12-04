@@ -12,7 +12,6 @@ export const oauthAppFlowSchema = z.enum(integrationFlowValues)
 export const oauthTokenExchangeStyleSchema = z.enum(tokenExchangeStyleValues)
 
 export const userOauthAppSchema = z.object({
-	credentialId: z.string().min(1),
 	userId: z.string().min(1),
 	slug: z.string().min(1),
 	provider: z.string().min(1),
@@ -90,7 +89,6 @@ export type JoinedIntegration =
 	  }
 
 export type UserOauthAppRow = {
-	id: string
 	user_id: string
 	slug: string
 	provider: string

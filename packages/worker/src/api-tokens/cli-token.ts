@@ -9,8 +9,8 @@ import {
 /**
  * Scopes on a CLI credential (`kody login` device token or a redeemed
  * `cliCredentialBootstrap` code). The full org-permission vocabulary so
- * `kody api` can call every Open API operation the caller's grants allow.
- * `authorize` still intersects this list with live person and profile access.
+ * `kody api` can call every Open API operation the caller's role allows.
+ * `authorize` still intersects this list with the org role.
  */
 export const cliTokenScopes = orgPermissions
 

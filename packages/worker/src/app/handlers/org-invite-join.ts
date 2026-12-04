@@ -209,7 +209,8 @@ export async function loadJoinPageData(input: {
 		if (settled !== 'satisfied') return failure(settled ?? block)
 	}
 	if (
-		!(await inviteLinkCreatorStillValid(input.env, link)) &&
+		link.target.kind !== 'membership' &&
+		!(await inviteLinkCreatorStillValid(db, link)) &&
 		!(viewerId && (await inviteLinkAlreadySatisfied(db, link, viewerId)))
 	) {
 		if (viewerId) {

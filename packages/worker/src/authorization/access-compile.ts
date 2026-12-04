@@ -5,7 +5,6 @@
  * `compileAccessForRequests` to batch reads across orgs. Grant-based compiles
  * use the derived access_cache keyed by access_epoch.
  */
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	chunkArray,
@@ -14,8 +13,8 @@ import {
 import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import {
 	isOrgPermission,
+	readStoredOrgPermissions,
 	orgPermissions,
-	orgRolePermissions,
 	type OrgGrantResourceType,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
@@ -34,25 +33,22 @@ import {
 	memberCreationGrants,
 	type OrgMemberCreation,
 } from '#worker/authorization/member-creation-permissions.ts'
-import {
-	getRequestContext,
-	memoizePerRequest,
-} from '#worker/request-context.ts'
+import { memoizePerRequest } from '#worker/request-context.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 const allOrgPermissions: ReadonlySet<OrgPermission> = new Set(orgPermissions)
 
 /**
- * Admin holds every org-level Owner permission except deleting the org. The Owner-only
+ * Admin holds every Owner permission except deleting the org. The Owner-only
  * membership rules (no changing, removing, or promoting to Owner) live in the
  * membership writes, since they depend on the target, not on a permission.
  */
 const adminOrgPermissions: ReadonlySet<OrgPermission> = new Set(
-	orgRolePermissions.filter((permission) => permission !== 'org:delete'),
+	orgPermissions.filter((permission) => permission !== 'org:delete'),
 )
 
 export const rolePresets: Record<OrgRole, ReadonlySet<OrgPermission>> = {
-	owner: new Set(orgRolePermissions),
+	owner: allOrgPermissions,
 	admin: adminOrgPermissions,
 	member: new Set([
 		'org:read',
@@ -80,7 +76,7 @@ export type CompiledAccess = {
 	epoch: number
 	/** True when the actor is a live Owner of the org. */
 	isOwner: boolean
-	/** True when the actor is a live Admin. */
+	/** True when the actor is a live Admin: Owner authority without `org:delete`. */
 	isAdmin?: boolean
 	/** Org-level permissions from role + grants on the org resource. */
 	orgPermissions: ReadonlySet<OrgPermission>
@@ -125,15 +121,17 @@ type GrantRow = {
 }
 
 type AccessCacheRow = {
+	epoch: number
 	compiled_json: string
 	valid_until: string | null
 }
 
 /**
  * Bumped when a compile starts deriving permissions an older cache row lacks,
- * so those rows recompile instead of serving stale access.
+ * so those rows recompile instead of serving stale access. 2: Use on
+ * execution contexts shared with all members.
  */
-const compiledCacheFormat = 4
+const compiledCacheFormat = 5
 
 function parseCompiledJson(
 	json: string,
@@ -148,7 +146,6 @@ function parseCompiledJson(
 	const record = parsed as {
 		format?: unknown
 		isOwner?: unknown
-		isAdmin?: unknown
 		orgPermissions?: unknown
 		resourcePermissions?: unknown
 		unmappableChangesAllowed?: unknown
@@ -185,7 +182,6 @@ function parseCompiledJson(
 	}
 	return {
 		isOwner: record.isOwner,
-		...(record.isAdmin === true ? { isAdmin: true } : {}),
 		orgPermissions: orgPerms,
 		resourcePermissions,
 		unmappableChangesAllowed,
@@ -202,7 +198,6 @@ function serializeCompiled(
 	return JSON.stringify({
 		format: compiledCacheFormat,
 		isOwner: compiled.isOwner,
-		...(compiled.isAdmin ? { isAdmin: true } : {}),
 		orgPermissions: [...compiled.orgPermissions].sort(),
 		resourcePermissions,
 		unmappableChangesAllowed: [
@@ -218,10 +213,11 @@ function applyGrantRows(
 	resourcePermissionsOut: Map<string, Set<OrgPermission>>,
 ) {
 	for (const row of rows) {
-		if (!isOrgPermission(row.permission)) continue
+		const permissions = readStoredOrgPermissions([row.permission])
+		if (!permissions.length) continue
 		if (row.resource_type === 'org') {
 			if (row.resource_id !== orgId) continue
-			orgPermissionsOut.add(row.permission)
+			for (const permission of permissions) orgPermissionsOut.add(permission)
 			continue
 		}
 		const key = resourceGrantKey(
@@ -233,7 +229,7 @@ function applyGrantRows(
 			set = new Set()
 			resourcePermissionsOut.set(key, set)
 		}
-		set.add(row.permission)
+		for (const permission of permissions) set.add(permission)
 	}
 }
 
@@ -273,7 +269,6 @@ async function loadLiveGrantRows(
 	orgIds: ReadonlyArray<string>,
 	userId: string,
 	now: string,
-	excludeBackfillSource?: string,
 ): Promise<Map<string, Array<GrantRow>>> {
 	const rowsByOrg = new Map<string, Array<GrantRow>>()
 	const subjectMatch = grantSubjectMatchSql({
@@ -281,10 +276,7 @@ async function loadLiveGrantRows(
 		personId: userId,
 		now,
 	})
-	const excludedSource =
-		excludeBackfillSource === undefined ? [] : [excludeBackfillSource]
-	const chunkSize =
-		maxD1BoundParameters - subjectMatch.binds.length - excludedSource.length
+	const chunkSize = maxD1BoundParameters - subjectMatch.binds.length
 	for (const chunk of chunkArray(orgIds, chunkSize)) {
 		const result = await db
 			.prepare(
@@ -298,10 +290,9 @@ async function loadLiveGrantRows(
 				 INNER JOIN grant_permissions gp ON gp.grant_id = g.id
 				 WHERE g.org_id IN (${chunk.map(() => '?').join(', ')})
 				   AND g.deleted_at IS NULL
-				   AND ${subjectMatch.sql}
-				   ${excludedSource.length > 0 ? 'AND g.backfill_source IS NOT ?' : ''}`,
+				   AND ${subjectMatch.sql}`,
 			)
-			.bind(...chunk, ...subjectMatch.binds, ...excludedSource)
+			.bind(...chunk, ...subjectMatch.binds)
 			.all<GrantRow & { org_id: string }>()
 		for (const { org_id, ...row } of result.results ?? []) {
 			pushRow(rowsByOrg, org_id, row)
@@ -319,10 +310,6 @@ function pushRow<Row>(map: Map<string, Array<Row>>, key: string, row: Row) {
 const allMembersContextPermissions = permissionsForGrantPreset(
 	'execution_context',
 	'use',
-)
-const operatorContextPermissions = permissionsForGrantPreset(
-	'execution_context',
-	'manage',
 )
 
 /**
@@ -379,94 +366,6 @@ async function loadAllMembersContextGrantRows(
 	return rowsByOrg
 }
 
-/**
- * Operator holdings on execution contexts they operate (in the owning org and
- * any attached org) and on their machine capabilities. Derived rather than
- * stored as a `grants` row so operator shares stay distinct from collaborator
- * grants while still going through `authorize`, `assertCanConfer`, token
- * scopes, and profile chains.
- */
-async function loadOperatorContextGrantRows(
-	db: D1Database,
-	orgIds: ReadonlyArray<string>,
-	userId: string,
-): Promise<Map<string, Array<GrantRow>>> {
-	const rowsByOrg = new Map<string, Array<GrantRow>>()
-	if (orgIds.length === 0) return rowsByOrg
-	try {
-		for (const chunk of chunkArray(
-			orgIds,
-			Math.floor((maxD1BoundParameters - 2) / 2),
-		)) {
-			const placeholders = chunk.map(() => '?').join(', ')
-			const contexts = await db
-				.prepare(
-					`SELECT org_id, id AS context_id FROM execution_contexts
-					 WHERE org_id IN (${placeholders}) AND operator_user_id = ? AND revoked_at IS NULL
-					 UNION
-					 SELECT a.org_id, a.context_id FROM execution_context_org_attachments a
-					 INNER JOIN execution_contexts c ON c.id = a.context_id
-					 WHERE a.org_id IN (${placeholders}) AND c.operator_user_id = ? AND c.revoked_at IS NULL`,
-				)
-				.bind(...chunk, userId, ...chunk, userId)
-				.all<{ org_id: string; context_id: string }>()
-			for (const row of contexts.results ?? []) {
-				for (const permission of operatorContextPermissions) {
-					pushRow(rowsByOrg, row.org_id, {
-						resource_type: 'execution_context',
-						resource_id: row.context_id,
-						permission,
-						expires_at: null,
-					})
-				}
-			}
-		}
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error)
-		if (!/no such table:\s*execution_context/i.test(message)) throw error
-	}
-	try {
-		for (const chunk of chunkArray(
-			orgIds,
-			Math.floor((maxD1BoundParameters - 2) / 2),
-		)) {
-			const placeholders = chunk.map(() => '?').join(', ')
-			const capabilities = await db
-				.prepare(
-					`SELECT c.org_id AS org_id, mc.id AS capability_id
-					 FROM machine_capabilities mc
-					 INNER JOIN execution_contexts c ON c.id = mc.context_id
-					 WHERE c.org_id IN (${placeholders}) AND c.operator_user_id = ? AND c.revoked_at IS NULL AND mc.removed_at IS NULL
-					 UNION
-					 SELECT a.org_id AS org_id, mc.id AS capability_id
-					 FROM machine_capabilities mc
-					 INNER JOIN execution_contexts c ON c.id = mc.context_id
-					 INNER JOIN execution_context_org_attachments a ON a.context_id = c.id
-					 WHERE a.org_id IN (${placeholders}) AND c.operator_user_id = ? AND c.revoked_at IS NULL AND mc.removed_at IS NULL`,
-				)
-				.bind(...chunk, userId, ...chunk, userId)
-				.all<{ org_id: string; capability_id: string }>()
-			for (const row of capabilities.results ?? []) {
-				pushRow(rowsByOrg, row.org_id, {
-					resource_type: 'machine_capability',
-					resource_id: row.capability_id,
-					permission: 'machine_capability:use',
-					expires_at: null,
-				})
-			}
-		}
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error)
-		if (
-			!/no such table:\s*machine_capabilities/i.test(message) &&
-			!/no such table:\s*execution_context/i.test(message)
-		) {
-			throw error
-		}
-	}
-	return rowsByOrg
-}
-
 function dbCanPrepare(db: D1Database) {
 	return typeof db?.prepare === 'function'
 }
@@ -474,14 +373,12 @@ function dbCanPrepare(db: D1Database) {
 type OrgAccessRow = {
 	epoch: number
 	memberCreation: OrgMemberCreation
-	cache?: AccessCacheRow
 }
 
 /** Epoch and member-creation settings for each live org in `orgIds`. */
 async function readOrgEpochs(
 	db: D1Database,
 	orgIds: ReadonlyArray<string>,
-	cacheUserId?: string,
 ): Promise<Map<string, OrgAccessRow>> {
 	if (!dbCanPrepare(db)) {
 		throw new Error(
@@ -490,46 +387,25 @@ async function readOrgEpochs(
 	}
 	const rows = new Map<string, OrgAccessRow>()
 	try {
-		const withCache = cacheUserId !== undefined
-		for (const chunk of chunkArray(
-			orgIds,
-			maxD1BoundParameters - (withCache ? 1 : 0),
-		)) {
+		for (const chunk of chunkArray(orgIds, maxD1BoundParameters)) {
 			const result = await db
 				.prepare(
-					`SELECT orgs.id, orgs.access_epoch, orgs.members_can_create_packages,
-					        orgs.members_can_create_credentials
-					        ${withCache ? ', cache.compiled_json, cache.valid_until' : ''}
+					`SELECT id, access_epoch, members_can_create_packages,
+					        members_can_create_credentials
 					 FROM orgs
-					 ${
-							withCache
-								? `LEFT JOIN access_cache AS cache
-					   ON cache.org_id = orgs.id AND cache.user_id = ?
-					  AND cache.epoch = orgs.access_epoch`
-								: ''
-						}
-					 WHERE orgs.id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql('orgs')}`,
+					 WHERE id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
 				)
-				.bind(...(withCache ? [cacheUserId, ...chunk] : chunk))
+				.bind(...chunk)
 				.all<{
 					id: string
 					access_epoch: number
 					members_can_create_packages: number | null
 					members_can_create_credentials: number | null
-					compiled_json?: string | null
-					valid_until?: string | null
 				}>()
 			for (const row of result.results ?? []) {
 				rows.set(row.id, {
 					epoch: Number(row.access_epoch) || 0,
 					memberCreation: memberCreationFromRow(row),
-					cache:
-						row.compiled_json == null
-							? undefined
-							: {
-									compiled_json: row.compiled_json,
-									valid_until: row.valid_until ?? null,
-								},
 				})
 			}
 		}
@@ -547,22 +423,40 @@ async function readOrgEpochs(
 	return rows
 }
 
-function parseAccessCaches(
-	orgRows: ReadonlyMap<string, OrgAccessRow>,
+/** Fresh access_cache rows for `userId` at each org's current epoch. */
+async function readAccessCaches(
+	db: D1Database,
+	userId: string,
+	epochs: ReadonlyMap<string, number>,
 	now: string,
-): Map<string, CompiledAccess> {
+): Promise<Map<string, CompiledAccess>> {
 	const cached = new Map<string, CompiledAccess>()
-	for (const [orgId, { epoch, cache }] of orgRows) {
-		if (!cache || compiledAccessExpired({ validUntil: cache.valid_until }, now))
-			continue
-		const parsed = parseCompiledJson(cache.compiled_json)
-		if (!parsed) continue
-		cached.set(orgId, {
-			orgId: orgId as OwnerId,
-			epoch,
-			...parsed,
-			validUntil: cache.valid_until,
-		})
+	for (const chunk of chunkArray(
+		[...epochs.keys()],
+		maxD1BoundParameters - 1,
+	)) {
+		const result = await db
+			.prepare(
+				`SELECT org_id, epoch, compiled_json, valid_until
+				 FROM access_cache
+				 WHERE user_id = ? AND org_id IN (${chunk.map(() => '?').join(', ')})`,
+			)
+			.bind(userId, ...chunk)
+			.all<AccessCacheRow & { org_id: string }>()
+		for (const row of result.results ?? []) {
+			const epoch = epochs.get(row.org_id)
+			if (epoch === undefined || Number(row.epoch) !== epoch) continue
+			const validUntil = row.valid_until ?? null
+			if (compiledAccessExpired({ validUntil }, now)) continue
+			const parsed = parseCompiledJson(row.compiled_json)
+			if (!parsed) continue
+			cached.set(row.org_id, {
+				orgId: row.org_id as OwnerId,
+				epoch,
+				...parsed,
+				validUntil,
+			})
+		}
 	}
 	return cached
 }
@@ -610,6 +504,18 @@ function compileFromRoleAndGrants(input: {
 	/** The org's member-creation settings; they add to the Member preset. */
 	memberCreation?: OrgMemberCreation
 }): CompiledAccess {
+	const isOwner = input.role === 'owner'
+	if (isOwner) {
+		return {
+			orgId: input.orgId,
+			epoch: input.epoch,
+			isOwner: true,
+			orgPermissions: allOrgPermissions,
+			resourcePermissions: new Map(),
+			validUntil: null,
+		}
+	}
+
 	const orgPerms = new Set<OrgPermission>(
 		input.role ? rolePresets[input.role] : outsideCollaboratorBasics,
 	)
@@ -646,12 +552,23 @@ function compileFromRoleAndGrants(input: {
 	return {
 		orgId: input.orgId,
 		epoch: input.epoch,
-		isOwner: input.role === 'owner',
-		...(input.role === 'admin' ? { isAdmin: true } : {}),
+		isOwner: false,
 		orgPermissions: orgPerms,
 		resourcePermissions,
 		unmappableChangesAllowed,
 		validUntil,
+	}
+}
+
+function adminCompiledAccess(orgId: OwnerId, epoch: number): CompiledAccess {
+	return {
+		orgId,
+		epoch,
+		isOwner: false,
+		isAdmin: true,
+		orgPermissions: adminOrgPermissions,
+		resourcePermissions: new Map(),
+		validUntil: null,
 	}
 }
 
@@ -666,19 +583,30 @@ function noCompiledAccess(orgId: OwnerId): CompiledAccess {
 	}
 }
 
+function ownerCompiledAccess(orgId: OwnerId, epoch: number): CompiledAccess {
+	return {
+		orgId,
+		epoch,
+		isOwner: true,
+		orgPermissions: allOrgPermissions,
+		resourcePermissions: new Map(),
+		validUntil: null,
+	}
+}
+
 /**
  * Compile what `request`'s actor may do in `request.org`. Results are cached
  * in access_cache by epoch.
  *
- * Every role needs explicit grants for resources. A request with no person holds nothing:
+ * Owners and Admins hold their role's permissions without reading grants or
+ * access_epoch (the role alone decides). Member, Billing, and outside
+ * collaborator paths load grants and require a real APP_DB. A request with no person holds nothing:
  * every run acts as a real person (a trigger as its enabler).
  */
 export async function compileAccessForRequest(input: {
 	db: D1Database
 	request: RequestContext
 }): Promise<CompiledAccess> {
-	const simulation = simulatedAccess.getStore()
-	if (simulation?.request === input.request) return simulation.access
 	const [compiled] = await compileAccessForRequests({
 		db: input.db,
 		requests: [input.request],
@@ -758,45 +686,6 @@ export async function compileAccessForActor(input: {
 	return compiled
 }
 
-const bypassAccessCache = new AsyncLocalStorage<true>()
-const simulatedAccess = new AsyncLocalStorage<{
-	request: RequestContext
-	access: CompiledAccess
-}>()
-
-export function withSimulatedAccessForRequest<T>(
-	request: RequestContext,
-	access: CompiledAccess,
-	check: () => Promise<T>,
-) {
-	return withoutDerivedAccessCache(() =>
-		simulatedAccess.run({ request, access }, check),
-	)
-}
-
-export function withoutDerivedAccessCache<T>(run: () => Promise<T>) {
-	return bypassAccessCache.run(true, run)
-}
-
-function compiledAccessMemoKey(
-	orgId: OwnerId,
-	userId: string,
-	role: OrgRole | null,
-) {
-	return `compiled-access:${orgId}:${userId}:${role ?? 'none'}`
-}
-
-export function invalidateCompiledAccess(request: RequestContext) {
-	if (!request.actor) return
-	getRequestContext()?.memo.delete(
-		compiledAccessMemoKey(
-			request.org.id,
-			request.actor.userId,
-			request.membership?.role ?? null,
-		),
-	)
-}
-
 /**
  * {@link compileAccessForActor} for one person in many orgs, in input order.
  * The orgs that need a compile share one set of reads instead of paying
@@ -809,7 +698,6 @@ export async function compileAccessForActorInOrgs(input: {
 	orgs: ReadonlyArray<{ orgId: OwnerId; role: OrgRole | null }>
 }): Promise<Array<CompiledAccess>> {
 	const { db, userId } = input
-	const cacheEnabled = !bypassAccessCache.getStore()
 	let queued: Array<{ orgId: OwnerId; role: OrgRole | null }> = []
 	let batch: Promise<Map<string, CompiledAccess | Error>> | null = null
 	const load = async (org: { orgId: OwnerId; role: OrgRole | null }) => {
@@ -820,7 +708,7 @@ export async function compileAccessForActorInOrgs(input: {
 			const orgs = queued
 			queued = []
 			batch = null
-			return compileUncached(db, userId, orgs, cacheEnabled)
+			return compileUncached(db, userId, orgs)
 		})
 		const result = (await batch).get(org.orgId)
 		if (!result) throw new Error(`No compile for org ${org.orgId}.`)
@@ -833,9 +721,10 @@ export async function compileAccessForActorInOrgs(input: {
 	// long run recompiles once a grant it used expires.
 	return await Promise.all(
 		input.orgs.map(async (org) => {
-			if (!cacheEnabled) return load(org)
+			if (org.role === 'owner') return ownerCompiledAccess(org.orgId, 0)
+			if (org.role === 'admin') return adminCompiledAccess(org.orgId, 0)
 			return await memoizePerRequest({
-				key: compiledAccessMemoKey(org.orgId, userId, org.role),
+				key: `compiled-access:${org.orgId}:${userId}:${org.role ?? 'none'}`,
 				load: () => load(org),
 				isFresh: (compiled) => !compiledAccessExpired(compiled),
 			})
@@ -843,75 +732,16 @@ export async function compileAccessForActorInOrgs(input: {
 	)
 }
 
-export async function compileAccessForConfer(input: {
-	db: D1Database
-	orgId: OwnerId
-	userId: string
-	now: string
-	through: string | null
-	excludeBackfillSource?: string
-}) {
-	const { db, orgId, userId } = input
-	const state = (await readOrgEpochs(db, [orgId])).get(orgId)
-	if (!state) throw new Error('The organization is not active.')
-	const membership = await db
-		.prepare(`SELECT role FROM org_memberships
-			WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`)
-		.bind(orgId, userId)
-		.first<{ role: OrgRole }>()
-	const role = membership?.role ?? null
-	const [live, allMembers, operatorContexts] = await Promise.all([
-		loadLiveGrantRows(
-			db,
-			[orgId],
-			userId,
-			input.now,
-			input.excludeBackfillSource,
-		),
-		loadAllMembersContextGrantRows(db, role ? [orgId] : []),
-		loadOperatorContextGrantRows(db, role ? [orgId] : [], userId),
-	])
-	const grantRows = [
-		...(live.get(orgId) ?? []),
-		...(allMembers.get(orgId) ?? []),
-		...(operatorContexts.get(orgId) ?? []),
-	]
-	const compile = (grantRows: Array<GrantRow>) =>
-		compileFromRoleAndGrants({
-			orgId,
-			epoch: state.epoch,
-			role,
-			grantRows,
-			memberCreation: state.memberCreation,
-		})
-	return {
-		role,
-		current: compile(grantRows),
-		through: compile(
-			grantRows.filter(
-				(row) =>
-					row.expires_at === null ||
-					(input.through !== null && row.expires_at >= input.through),
-			),
-		),
-	}
-}
-
 /** Compile each org for `userId`, or the error that org's compile hit. */
 async function compileUncached(
 	db: D1Database,
 	userId: string,
 	orgs: ReadonlyArray<{ orgId: OwnerId; role: OrgRole | null }>,
-	cacheEnabled: boolean,
 ): Promise<Map<string, CompiledAccess | Error>> {
 	const roles = new Map(orgs.map((org) => [org.orgId, org.role]))
 	const orgIds = [...roles.keys()]
 	const results = new Map<string, CompiledAccess | Error>()
-	const orgRows = await readOrgEpochs(
-		db,
-		orgIds,
-		cacheEnabled ? userId : undefined,
-	)
+	const orgRows = await readOrgEpochs(db, orgIds)
 	for (const orgId of orgIds) {
 		if (!orgRows.has(orgId)) {
 			results.set(
@@ -923,16 +753,17 @@ async function compileUncached(
 	const epochs = new Map([...orgRows].map(([orgId, row]) => [orgId, row.epoch]))
 	if (epochs.size === 0) return results
 	const now = new Date().toISOString()
-	const cached = parseAccessCaches(orgRows, now)
+	const cached = await readAccessCaches(db, userId, epochs, now)
 	for (const [orgId, compiled] of cached) results.set(orgId, compiled)
 	const misses = [...epochs.keys()].filter((orgId) => !cached.has(orgId))
 	if (misses.length === 0) return results
 
-	const memberOrgs = misses.filter((orgId) => roles.get(orgId as OwnerId))
-	const [liveGrantRows, allMembersRows, operatorRows] = await Promise.all([
+	const [liveGrantRows, allMembersRows] = await Promise.all([
 		loadLiveGrantRows(db, misses, userId, now),
-		loadAllMembersContextGrantRows(db, memberOrgs),
-		loadOperatorContextGrantRows(db, memberOrgs, userId),
+		loadAllMembersContextGrantRows(
+			db,
+			misses.filter((orgId) => roles.get(orgId as OwnerId)),
+		),
 	])
 	const compiled = misses.map((orgId) =>
 		compileFromRoleAndGrants({
@@ -942,13 +773,11 @@ async function compileUncached(
 			grantRows: [
 				...(liveGrantRows.get(orgId) ?? []),
 				...(allMembersRows.get(orgId) ?? []),
-				...(operatorRows.get(orgId) ?? []),
 			],
 			memberCreation: orgRows.get(orgId)?.memberCreation,
 		}),
 	)
 	for (const entry of compiled) results.set(entry.orgId, entry)
-	if (!cacheEnabled) return results
 	try {
 		await writeAccessCaches(db, compiled, userId)
 	} catch (error) {

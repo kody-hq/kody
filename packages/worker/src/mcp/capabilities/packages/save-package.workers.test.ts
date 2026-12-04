@@ -56,12 +56,11 @@ test(
 		await seedAccount({ db: env.APP_DB, email, username, stableUserId })
 		const personId = personIdFromStored(stableUserId)
 		const userId = personalOrgId(personId)
-		const createCallerContext = () =>
-			createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl,
-				user: { userId: personId, email, displayName: username },
-			})
+		const callerContext = createMcpCallerContext({
+			source: { kind: 'mcp-oauth' },
+			baseUrl,
+			user: { userId: personId, email, displayName: username },
+		})
 		const apiBaseUrl = 'http://127.0.0.1:1'
 		const accountId = 'snapshot-tests'
 		using _artifacts = createMswWorkerServer(
@@ -74,11 +73,9 @@ test(
 			CLOUDFLARE_API_BASE_URL: apiBaseUrl,
 			CLOUDFLARE_API_SOURCE_SNAPSHOTS: 'true',
 		}
+		const ctx = { env: testEnv, callerContext }
 		const save = (args: Parameters<typeof savePackageCapability.handler>[0]) =>
-			savePackageCapability.handler(args, {
-				env: testEnv,
-				callerContext: createCallerContext(),
-			})
+			savePackageCapability.handler(args, ctx)
 		const readSource = (entityId: string) =>
 			getEntitySourceByEntity(env.APP_DB, {
 				userId,
@@ -141,7 +138,7 @@ test(
 		})
 		const run = await runBundledModuleWithRegistry(
 			testEnv,
-			createCallerContext(),
+			callerContext,
 			bundle,
 		)
 		expect(run.error).toBeUndefined()

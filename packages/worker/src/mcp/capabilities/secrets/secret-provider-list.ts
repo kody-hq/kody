@@ -1,4 +1,3 @@
-import { listScopeIncludes } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { credentialFillPlacementSchema } from '#worker/credentials/fill-placement.ts'
@@ -7,14 +6,14 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { listBoundSecretProviders } from '#mcp/secrets/secret-providers/service.ts'
-import { loadSecretListScope } from './authorize-secret.ts'
+import { authorizeSecretOrgWide } from './authorize-secret.ts'
 
 export const secretProviderListCapability = defineDomainCapability(
 	capabilityDomainNames.secrets,
 	{
 		name: 'secretProviderList',
 		contextRuns: 'allow',
-		orgPermission: 'secret:view',
+		orgPermission: 'secret:use',
 		description:
 			'List account-bound external secret providers (credential id for accessGrant, provider id, bound package, door-key secret name, fill placement, non-secret config). Never returns credential values or vault items. Search does not crawl vaults.',
 		keywords: ['secret', 'provider', '1password', 'binding', 'list'],
@@ -40,22 +39,20 @@ export const secretProviderListCapability = defineDomainCapability(
 		}),
 		async handler(_args, ctx: CapabilityContext) {
 			requireMcpUser(ctx.callerContext)
-			const scope = await loadSecretListScope(ctx, 'secret:view')
+			await authorizeSecretOrgWide(ctx, 'secret:use')
 			const bindings = await listBoundSecretProviders({
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),
 			})
 			return {
-				bindings: bindings
-					.filter((binding) => listScopeIncludes(scope, binding.credentialId))
-					.map((binding) => ({
-						credential_id: binding.credentialId,
-						provider: binding.providerId,
-						package_id: binding.packageId,
-						door_secret_name: binding.doorSecretName,
-						placement: binding.placement,
-						config: binding.config,
-					})),
+				bindings: bindings.map((binding) => ({
+					credential_id: binding.credentialId,
+					provider: binding.providerId,
+					package_id: binding.packageId,
+					door_secret_name: binding.doorSecretName,
+					placement: binding.placement,
+					config: binding.config,
+				})),
 			}
 		},
 	},

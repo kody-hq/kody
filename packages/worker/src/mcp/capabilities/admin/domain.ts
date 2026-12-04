@@ -93,7 +93,6 @@ import { adminAccountWriteLeaseListCapability } from './admin-account-write-leas
 import { adminAccountWriteLeaseRepairCapability } from './admin-account-write-lease-repair.ts'
 import { adminPersonalOrgRepairCapability } from './admin-personal-org-repair.ts'
 import { adminUserMeterParityCapability } from './admin-user-meter-parity.ts'
-import { adminUnifiedPermissionsBackfillCapability } from './admin-unified-permissions-backfill.ts'
 import { adminRunLogSqlBillingCapability } from './admin-run-log-sql-billing.ts'
 import { adminWorkflowStoppedAttemptsCloseCapability } from './admin-workflow-stopped-attempts-close.ts'
 import { adminUserMeterStorageReconcileCapability } from './admin-user-meter-storage-reconcile.ts'
@@ -227,7 +226,6 @@ export const adminDomain = defineDomain({
 		adminUserVerifyCapability,
 		adminEmailDestinationVerifyCapability,
 		adminUserMeterParityCapability,
-		adminUnifiedPermissionsBackfillCapability,
 		adminRunLogSqlBillingCapability,
 		adminWorkflowStoppedAttemptsCloseCapability,
 		adminPackagePlacementFailuresCapability,

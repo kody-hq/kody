@@ -1,8 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
-import { permissionsForCreator } from '@kody-internal/shared/grant-presets.ts'
-import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import {
 	buildDeleteUserAndPersonalOrgSql,
 	buildRoleAssignmentSql,
@@ -10,25 +8,6 @@ import {
 } from '../tools/seed-sql.ts'
 
 const projectRoot = path.resolve(import.meta.dirname, '..')
-
-export function packageCreatorGrantSql(input: {
-	orgId: string
-	packageId: string
-	creatorId: string
-}) {
-	const id = quoteSqlString(`creator-${input.packageId}`)
-	const creator = quoteSqlString(input.creatorId)
-	return `
-INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id,
-	preset, created_by_user_id, created_at, updated_at)
-VALUES (${id}, ${quoteSqlString(input.orgId)}, 'package', ${quoteSqlString(input.packageId)}, 'user',
-	${creator}, 'manage', ${creator}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
-INSERT INTO grant_permissions (grant_id, permission) VALUES
-	${permissionsForCreator('package')
-		.map((permission) => `(${id}, ${quoteSqlString(permission)})`)
-		.join(',\n	')};
-`
-}
 
 function sleepSync(ms: number) {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)

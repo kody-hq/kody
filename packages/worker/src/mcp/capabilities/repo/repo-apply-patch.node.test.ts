@@ -2,7 +2,6 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { buildRepoApplyPatchParseCallerMessage } from '#worker/repo/repo-session-caller-error.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -21,15 +20,7 @@ const { repoApplyPatchCapability } = await import('./repo-apply-patch.ts')
 
 function createContext() {
 	return {
-		env: {
-			APP_DB: createFixtureGrantDb({
-				orgId: 'user-alice',
-				personId: 'user-alice',
-				resourceType: 'package',
-				resourceId: 'session-package',
-				permissions: ['package:write'],
-			}),
-		} as Env,
+		env: {} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://example.com',

@@ -9,8 +9,6 @@ import { http, HttpResponse } from 'msw'
 import { beforeAll, expect, test } from 'vitest'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
-import { orgAuditWriterForPerson } from '#worker/orgs/org-audit.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import {
 	forgetPackageAppRunsAs,
@@ -84,7 +82,6 @@ const publisherNeed = {
 
 async function storeStubCredential(input: {
 	ownerId: string
-	creatorId: string
 	name: string
 	value: string
 }) {
@@ -96,24 +93,6 @@ async function storeStubCredential(input: {
 		value: input.value,
 		audit: null,
 	} as never)
-	const grant = await credentialGrant(env.APP_DB, input.name)
-	if (!grant) throw new Error('Missing fixture credential')
-	await grantCreatorAccess({
-		env,
-		orgId: input.ownerId,
-		creatorUserId: input.creatorId,
-		resources: [
-			{
-				resourceType: 'credential',
-				resourceId: grant.resourceId,
-				family: 'secret',
-			},
-		],
-		audit: {
-			...orgAuditWriterForPerson(env, { userId: input.creatorId }),
-			env: undefined,
-		},
-	})
 	await env.APP_DB.prepare(
 		`UPDATE secret_entries
 		 SET kind = 'secret', provider = 'publisher-stub', allowed_hosts = ?, inject_json = ?
@@ -169,7 +148,6 @@ async function setup(input: {
 	if (input.publisherCredential !== false) {
 		await storeStubCredential({
 			ownerId: t.appOwnerId,
-			creatorId: t.ownerId,
 			name: `publisher-stub-${t.packageId}`,
 			value: publisherSecret,
 		})
@@ -202,7 +180,6 @@ async function setup(input: {
 	if (input.visitorCredential) {
 		await storeStubCredential({
 			ownerId: outsiderId,
-			creatorId: outsiderId,
 			name: `visitor-stub-${t.packageId}`,
 			value: visitorSecret,
 		})
@@ -293,9 +270,9 @@ async function expectNoNewMembership(s: Awaited<ReturnType<typeof setup>>) {
 		{ org_id: s.outsiderId, role: 'owner' },
 	])
 	const { results } = await env.APP_DB.prepare(
-		`SELECT id FROM grants WHERE subject_id = ? AND org_id <> ?`,
+		`SELECT id FROM grants WHERE subject_id = ?`,
 	)
-		.bind(s.outsiderId, s.outsiderId)
+		.bind(s.outsiderId)
 		.all()
 	expect(results).toEqual([])
 }

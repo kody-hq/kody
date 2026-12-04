@@ -6,7 +6,6 @@ import {
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 
 const mockModule = vi.hoisted(() => ({
 	resolveOwnedUserRepo: vi.fn(),
@@ -201,25 +200,16 @@ function setup({
 	const deleted: Array<Array<unknown>> = []
 	const ctx = {
 		env: {
-			APP_DB: createFixtureGrantDb(
-				{
-					orgId: 'user-1',
-					personId: 'user-1',
-					resourceType: 'org',
-					resourceId: 'user-1',
-					permissions: ['package:create'],
-				},
-				{
-					prepare: (sql: string) => ({
-						bind: (...values: Array<unknown>) => ({
-							run: async () => {
-								deleted.push([sql, ...values])
-								return { meta: { changes: 1 } }
-							},
-						}),
+			APP_DB: {
+				prepare: (sql: string) => ({
+					bind: (...values: Array<unknown>) => ({
+						run: async () => {
+							deleted.push([sql, ...values])
+							return { meta: { changes: 1 } }
+						},
 					}),
-				} as unknown as D1Database,
-			),
+				}),
+			} as unknown as D1Database,
 		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },

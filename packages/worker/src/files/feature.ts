@@ -66,12 +66,21 @@ async function readFilesWorkspaceFlag(
 	}
 }
 
+/** Root file visibility is a workspace policy, not a change to unrelated authorization. */
 export async function fileEffectivePermissions(
 	env: Env,
 	request: RequestContext,
-	_collaborationEnabled?: () => Promise<boolean>,
+	/** Shared `fileCollaborationEnabled` lookup, so callers that also need the flag resolve it once. */
+	collaborationEnabled: () => Promise<boolean> = () =>
+		fileCollaborationEnabled(env, request),
 ) {
 	const { computeEffectivePermissions } =
 		await import('#worker/authorization/authorize.ts')
-	return await computeEffectivePermissions({ env, request })
+	const effective = await computeEffectivePermissions({ env, request })
+	return request.membership?.role === 'member' && (await collaborationEnabled())
+		? {
+				...effective,
+				permissions: new Set([...effective.permissions, 'file:read' as const]),
+			}
+		: effective
 }

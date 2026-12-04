@@ -4,8 +4,7 @@ import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
-	type EffectivePermissions,
-	type OrgResource,
+	hasOwnerAuthority,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 import {
@@ -74,17 +73,6 @@ export async function unmappableCredentialGrantWarnings(input: {
  * choice (a profile counts only when its chain also holds manage access on
  * the package). Turning it off only narrows, so any manager may.
  */
-/** The automatic bypass is an org Owner's alone, and only with Manage there. */
-export function canAllowUnmappableCredentialChanges(
-	access: EffectivePermissions,
-	resource: OrgResource,
-): boolean {
-	return (
-		access.isOwner &&
-		checkPermission(access, 'package:manage_access', resource).allowed
-	)
-}
-
 export async function assertCanSetUnmappableCredentialChanges(
 	ctx: CapabilityContext,
 	input: {
@@ -112,9 +100,12 @@ export async function assertCanSetUnmappableCredentialChanges(
 		id: input.resourceId,
 		userId: request.org.id,
 	})
-	if (!canAllowUnmappableCredentialChanges(access, resource)) {
+	if (
+		!hasOwnerAuthority(access) ||
+		!checkPermission(access, 'package:manage_access', resource).allowed
+	) {
 		throw new McpCallerError(
-			'Only an org Owner with Manage on this package can allow changes despite unmappable credentials. Ask an Owner of this organization to turn it on for this grant.',
+			'Only an org Owner or Admin can allow changes despite unmappable credentials. Ask an Owner or Admin of this organization to turn it on for this grant.',
 		)
 	}
 }
@@ -135,8 +126,7 @@ export async function describeCollaboratorUnmappableCredentials<
 	packageId: string
 	packageName: string
 	collaborators: ReadonlyArray<Collaborator>
-	/** Org Owner holding Manage on the package: may allow changes. */
-	viewerCanAllowChanges: boolean
+	viewerIsOwner: boolean
 	request?: object | null
 }): Promise<{
 	collaborators: Array<
@@ -181,7 +171,7 @@ export async function describeCollaboratorUnmappableCredentials<
 							packageLabel,
 							credentials,
 						}),
-						canAllowChanges: input.viewerCanAllowChanges,
+						canAllowChanges: input.viewerIsOwner,
 					}
 				: null,
 	}

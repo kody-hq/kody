@@ -21,9 +21,9 @@ import type { AppVisitSessionCredential } from '#worker/app-visit/session-creden
  * Whether a signed-in person may open the owner view of a saved package on
  * `/@owner/<kody-id>` (details, source files, private icon). The person must
  * belong to (or hold a grant in) the org that owns the package and hold
- * `package:read` on it there, the same check as `packageGet`. Every role,
- * Owner included, reads what their grants and teams give them (a creator
- * holds a Manage grant). An execute-only grant lists the package but
+ * `package:read` on it there, the same check as `packageGet`. The signup org
+ * owner reads every package it owns; team org members read what their role,
+ * teams, and grants give them. An execute-only grant lists the package but
  * does not open its source.
  */
 export async function viewerCanReadSavedPackage(input: {
@@ -167,17 +167,15 @@ export async function viewerCanManageSavedPackageAccess(input: {
 	)
 }
 
-/** Adopting a community fork changes the package's source: `package:write`. */
-export async function viewerCanAdoptSavedPackageFork(input: {
+/** Org Owner or Admin role on the package's owning org (personal or team). */
+export async function viewerIsSavedPackageOrgOwner(input: {
 	env: Env
 	viewer: Pick<McpUserContext, 'userId' | 'username'> | null
 	ownerId: string
-	packageId: string
 }): Promise<boolean> {
-	return savedPackageViewerAllows(
-		await loadSavedPackageViewerAccess(input),
-		'package:write',
-		input,
+	const resolved = await loadSavedPackageViewerAccess(input)
+	return (
+		resolved?.binding.role === 'owner' || resolved?.binding.role === 'admin'
 	)
 }
 

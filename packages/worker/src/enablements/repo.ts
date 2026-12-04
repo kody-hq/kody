@@ -2,7 +2,7 @@ import { isState, sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { enablementState } from './enablement-state.ts'
 import {
-	isOrgPermission,
+	readStoredOrgPermissions,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
@@ -108,7 +108,8 @@ function toPause(row: EnablementRow): EnablementPause | null {
 	}
 	return {
 		reason: row.paused_reason,
-		permission: row.paused_permission,
+		permission:
+			readStoredOrgPermissions([row.paused_permission]).at(-1) ?? null,
 		resourceType: row.paused_resource_type,
 		resourceId: row.paused_resource_id,
 		credentialId: row.paused_credential_id,
@@ -123,7 +124,7 @@ function parseEnablerScopes(
 	if (value == null) return null
 	try {
 		const parsed: unknown = JSON.parse(value)
-		if (Array.isArray(parsed)) return parsed.filter(isOrgPermission)
+		if (Array.isArray(parsed)) return readStoredOrgPermissions(parsed)
 	} catch {}
 	return []
 }

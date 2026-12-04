@@ -5,7 +5,6 @@ import {
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 
 const mocks = vi.hoisted(() => ({
 	repoSessionRpc: vi.fn(),
@@ -23,15 +22,7 @@ const { repoTreeCapability } = await import('./repo-tree.ts')
 
 function createContext() {
 	return {
-		env: {
-			APP_DB: createFixtureGrantDb({
-				orgId: 'user-alice',
-				personId: 'user-alice',
-				resourceType: 'package',
-				resourceId: 'session-package',
-				permissions: ['package:read'],
-			}),
-		} as Env,
+		env: {} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://example.com',

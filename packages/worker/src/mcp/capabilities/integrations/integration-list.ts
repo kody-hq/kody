@@ -21,7 +21,7 @@ export const integrationListCapability = defineDomainCapability(
 	{
 		name: 'integrationList',
 		contextRuns: 'allow',
-		orgPermission: 'integration:view',
+		orgPermission: 'integration:read',
 		description:
 			'List saved OAuth integration connections. Call createAuthenticatedFetch(name) to use one. Do not persist access or refresh tokens with secretSet.',
 		keywords: [
@@ -44,7 +44,7 @@ export const integrationListCapability = defineDomainCapability(
 					env: ctx.env,
 					userId: ownerIdFromCaller(ctx.callerContext),
 				}),
-				loadIntegrationListScope(ctx, 'integration:view'),
+				loadIntegrationListScope(ctx, 'integration:read'),
 			])
 			return {
 				integrations: integrations.filter((integration) =>

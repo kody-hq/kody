@@ -1,4 +1,3 @@
-import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -6,11 +5,6 @@ import {
 import type * as MemoryService from '#mcp/memory/service.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
-import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 const mockModule = vi.hoisted(() => ({
 	deleteMemory: vi.fn(),
 	getMemory: vi.fn(),
@@ -35,33 +29,9 @@ const { metaMemoryDeleteCapability } = await import('./meta-memory-delete.ts')
 const { metaMemorySearchCapability } = await import('./meta-memory-search.ts')
 const { metaMemoryVerifyCapability } = await import('./meta-memory-verify.ts')
 
-async function createSignedInCapabilityContext() {
-	const sqlite = new DatabaseSync(':memory:', {
-		enableForeignKeyConstraints: false,
-	})
-	applyAllMigrations(
-		sqlite,
-		new URL('../../../../migrations/', import.meta.url),
-	)
-	const db = createD1FromSqlite(sqlite)
-	const audit = createTestOrgAuditWriter({ appDb: db })
-	await provisionPersonalOrg(db, {
-		stableUserId: 'user-123',
-		username: 'user-123',
-	})
-	await upsertGrant({
-		db,
-		orgId: 'user-123',
-		resourceType: 'memory',
-		resourceId: 'memory-1',
-		subject: { type: 'user', id: 'user-123' },
-		preset: 'manage',
-		permissions: null,
-		createdByUserId: 'user-123',
-		audit,
-	})
+function createSignedInCapabilityContext() {
 	return {
-		env: { APP_DB: db } as unknown as Env,
+		env: {} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://heykody.dev',
@@ -102,7 +72,7 @@ test('memory capabilities support a verify-first mutation workflow', async () =>
 		{
 			query: 'theme preference',
 		},
-		await createSignedInCapabilityContext(),
+		createSignedInCapabilityContext(),
 	)
 
 	expect(mockModule.searchMemoryRecords).toHaveBeenCalledWith(
@@ -158,7 +128,7 @@ test('memory capabilities support a verify-first mutation workflow', async () =>
 			source_uris: ['https://docs.example.com/preferences/editor-theme'],
 			dedupe_key: 'pref:editor-theme',
 		},
-		await createSignedInCapabilityContext(),
+		createSignedInCapabilityContext(),
 	)
 
 	expect(mockModule.verifyMemoryCandidate).toHaveBeenCalledWith(
@@ -224,7 +194,7 @@ test('memory capabilities support a verify-first mutation workflow', async () =>
 			memory_id: 'memory-1',
 			verified_by_agent: true,
 		},
-		await createSignedInCapabilityContext(),
+		createSignedInCapabilityContext(),
 	)
 
 	expect(mockModule.getMemory).toHaveBeenCalledWith(

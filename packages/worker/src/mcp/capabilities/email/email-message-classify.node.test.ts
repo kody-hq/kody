@@ -22,16 +22,21 @@ vi.mock('#worker/email/authorize-email-message.ts', () => ({
 	}),
 }))
 
-import { createEmailCapabilityTestDb } from '#worker/test-support/create-email-capability-db.ts'
-
 const { emailMessageClassifyCapability, emailMessageTriageInputSchema } =
 	await import('./email-message-classify.ts')
 
-async function createContext() {
-	const { db } = await createEmailCapabilityTestDb({ userId: 'user-1' })
+function createContext() {
 	return {
 		env: {
-			APP_DB: db,
+			APP_DB: {
+				prepare: () => ({
+					bind: () => ({
+						first: async () => ({
+							email_verified_at: '2026-01-01T00:00:00.000Z',
+						}),
+					}),
+				}),
+			} as unknown as D1Database,
 		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
@@ -46,7 +51,7 @@ async function createContext() {
 }
 
 test('emailMessageClassify sets classification reasons and maps missing messages', async () => {
-	const context = await createContext()
+	const context = createContext()
 	mocks.setEmailMessageClassification.mockResolvedValueOnce(true)
 
 	await emailMessageClassifyCapability.handler(
@@ -83,7 +88,7 @@ test('emailMessageClassify sets classification reasons and maps missing messages
 })
 
 test('emailMessageClassify marks spam, archives independently, and audits each change', async () => {
-	const context = await createContext()
+	const context = createContext()
 	mocks.setEmailMessageClassification.mockResolvedValue(true)
 
 	await expect(
@@ -169,14 +174,10 @@ test('emailMessageClassify requires classification or archived', () => {
 })
 
 test('emailMessageClassify refuses the operator system inbox', async () => {
-	const { db } = await createEmailCapabilityTestDb({
-		userId: 'user-1',
-		orgId: systemEmailOwnerId,
-	})
-	const context = await createContext()
+	const context = createContext()
 	const request = context.callerContext.request!
 	const systemContext = {
-		env: { APP_DB: db } as Env,
+		...context,
 		callerContext: {
 			...context.callerContext,
 			request: { ...request, org: { ...request.org, id: systemEmailOwnerId } },

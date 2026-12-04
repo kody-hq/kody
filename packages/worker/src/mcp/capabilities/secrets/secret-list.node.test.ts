@@ -11,10 +11,7 @@ import {
 } from '#mcp/secrets/secret-authority.ts'
 import * as secretService from '#mcp/secrets/service.ts'
 import type { ListedSecret } from '#mcp/secrets/types.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
-import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { secretListCapability } from './secret-list.ts'
@@ -84,52 +81,11 @@ const listedSecrets = [
 	secretMetadata({ name: 'packageToken', scope: 'package' }),
 ]
 
-async function setup(userId: string) {
-	const sqlite = new DatabaseSync(':memory:')
-	applyRepositoryMigrations(
-		sqlite,
-		new URL('../../../../migrations/', import.meta.url),
-	)
-	const db = createD1FromSqlite(sqlite)
-	await provisionPersonalOrg(db, {
-		stableUserId: userId,
-		username: userId,
-		createdAt: '2026-01-01T00:00:00.000Z',
-	})
-	return {
-		APP_DB: db,
-		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
-		...createInMemoryUserMeterEnv().env,
-	} as Env
-}
-
-async function grantView(env: Env, userId: string, ids: Array<string>) {
-	for (const id of ids) {
-		await upsertGrant({
-			db: env.APP_DB,
-			orgId: userId,
-			resourceType: 'credential',
-			resourceId: id,
-			family: 'secret',
-			subject: { type: 'user', id: userId },
-			permissions: ['secret:view'],
-			preset: null,
-			createdByUserId: userId,
-			audit: createTestOrgAuditWriter(),
-		})
-	}
-}
-
 test('secretList matches implicit user-secret read access and still lists package secrets', async () => {
 	const listSecretsSpy = vi
 		.spyOn(secretService, 'listSecrets')
 		.mockResolvedValue(listedSecrets)
-	const env = await setup('user-1')
-	await grantView(
-		env,
-		'user-1',
-		listedSecrets.map((entry) => entry.credentialId),
-	)
+	const env = { APP_DB: {} } as Env
 	const executeContext = {
 		env,
 		callerContext: createMcpCallerContext({
@@ -211,8 +167,17 @@ test('secretList matches implicit user-secret read access and still lists packag
 })
 
 test('secretList from execute returns caller-owned package metadata with package_id', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyRepositoryMigrations(
+		sqlite,
+		new URL('../../../../migrations/', import.meta.url),
+	)
+	const env = {
+		APP_DB: createD1FromSqlite(sqlite),
+		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
+		...createInMemoryUserMeterEnv().env,
+	} as Env
 	const userId = ownerIdFromStored('user-execute-list')
-	const env = await setup(userId)
 	await secretService.saveSecret({
 		env,
 		userId,
@@ -227,13 +192,6 @@ test('secretList from execute returns caller-owned package metadata with package
 		},
 		audit: null,
 	})
-	await grantView(
-		env,
-		userId,
-		(await secretService.listSecrets({ env, userId, scope: 'package' })).map(
-			(entry) => entry.credentialId,
-		),
-	)
 
 	const listed = await secretListCapability.handler(
 		{ scope: 'package' },
@@ -263,8 +221,17 @@ test('secretList from execute returns caller-owned package metadata with package
 })
 
 test('secretList package scope uses declaring-package authority like secretSet', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyRepositoryMigrations(
+		sqlite,
+		new URL('../../../../migrations/', import.meta.url),
+	)
+	const env = {
+		APP_DB: createD1FromSqlite(sqlite),
+		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
+		...createInMemoryUserMeterEnv().env,
+	} as Env
 	const userId = ownerIdFromStored('user-cross-pkg-list')
-	const env = await setup(userId)
 	const providerPackageId = 'pkg-provider'
 	const consumerPackageId = 'pkg-consumer'
 	const secretValue = 'provider-secret-value-must-not-leak'
@@ -298,13 +265,6 @@ test('secretList package scope uses declaring-package authority like secretSet',
 		audit: null,
 	})
 
-	await grantView(
-		env,
-		userId,
-		(await secretService.listSecrets({ env, userId, scope: 'package' })).map(
-			(entry) => entry.credentialId,
-		),
-	)
 	const consumerContext = {
 		env,
 		callerContext: createMcpCallerContext({
@@ -401,7 +361,7 @@ test('secretList hides user secrets whose non-empty list excludes even an implic
 			}),
 		])
 	const ctx = {
-		env: await setup('user-1'),
+		env: { APP_DB: {} } as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://example.com',
@@ -418,11 +378,6 @@ test('secretList hides user secrets whose non-empty list excludes even an implic
 			},
 		}),
 	}
-	await grantView(ctx.env, 'user-1', [
-		...listedSecrets.map((entry) => entry.credentialId),
-		'cred-LockedSearch',
-		'cred-LockedNewSearch',
-	])
 	const names = async () =>
 		(await secretListCapability.handler({}, ctx)).secrets.map(
 			(secret) => secret.name,

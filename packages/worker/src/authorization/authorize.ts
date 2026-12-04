@@ -18,7 +18,6 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	compiledAccessExpired,
 	compileAccessForRequest,
-	invalidateCompiledAccess,
 	resourceGrantKey,
 	type CompiledAccess,
 } from './access-compile.ts'
@@ -156,7 +155,6 @@ export type AuthorizationDecision =
 async function loadProfileChainAccess(
 	env: Env,
 	request: RequestContext,
-	through?: string | null,
 ): Promise<{ chain: ProfileChainAccess; validUntil: string | null } | null> {
 	const profileId = request.credential.profileId
 	if (!profileId) return null
@@ -191,15 +189,11 @@ async function loadProfileChainAccess(
 	const inactiveRow = nearestFirst.find(
 		(row) =>
 			row.revoked_at !== null ||
-			(row.expires_at !== null &&
-				(row.expires_at <= now ||
-					through === null ||
-					(through !== undefined && row.expires_at < through))),
+			(row.expires_at !== null && row.expires_at <= now),
 	)
 	const grants = await loadProfileSnapshotGrants(env.APP_DB, {
 		orgId: request.org.id,
 		profileIds: rows.map((row) => row.id),
-		through,
 	})
 	const layers = nearestFirst.map((row): ProfileChainLayer => {
 		const orgLevel = new Set<OrgPermission>()
@@ -237,12 +231,7 @@ async function loadProfileChainAccess(
 				: null,
 			layers,
 		},
-		validUntil: [...grants.values()]
-			.flat()
-			.reduce<string | null>(
-				(expiry, grant) => earliest(expiry, grant.expiresAt),
-				chainExpiry(rows),
-			),
+		validUntil: chainExpiry(rows),
 	}
 }
 
@@ -302,7 +291,7 @@ async function loadUnmappableCredentialLocks(
 	compiled: CompiledAccess,
 	request: RequestContext,
 ): Promise<Map<string, ReadonlyArray<UnmappableCredential>> | null> {
-	if (compiled.isOwner) return null
+	if (hasOwnerAuthority(compiled)) return null
 	const packageIds = new Set<string>()
 	for (const [key, granted] of compiled.resourcePermissions) {
 		if (!key.startsWith('package:')) continue
@@ -351,7 +340,7 @@ function unmappableCredentialLock(
 	permission: OrgPermission,
 	resource: OrgResource | undefined,
 ) {
-	if (access.isOwner || resource?.type !== 'package') return null
+	if (hasOwnerAuthority(access) || resource?.type !== 'package') return null
 	if (!isUnmappableCredentialLockedPermission(permission)) return null
 	return (
 		access.unmappableCredentialLocks?.get(
@@ -375,11 +364,6 @@ const effectivePermissionsByRequest = new WeakMap<
 	RequestContext,
 	Promise<EffectivePermissions>
 >()
-
-export function invalidateEffectivePermissions(request: RequestContext) {
-	effectivePermissionsByRequest.delete(request)
-	invalidateCompiledAccess(request)
-}
 
 /**
  * Compile what `request` may do in its org. Cached per request context, so a
@@ -408,7 +392,12 @@ function loadEffectivePermissions(input: {
 			db: input.env.APP_DB,
 			request: input.request,
 		})
-		return loadEffectiveFromCompile(input, compiled)
+		const [profile, locks] = await Promise.all([
+			loadProfileChainAccess(input.env, input.request),
+			loadUnmappableCredentialLocks(input.env, compiled, input.request),
+		])
+		const effective = toEffective(compiled, input.request, profile, locks)
+		return effective
 	})().catch((error: unknown) => {
 		if (effectivePermissionsByRequest.get(input.request) === promise) {
 			effectivePermissionsByRequest.delete(input.request)
@@ -417,18 +406,6 @@ function loadEffectivePermissions(input: {
 	})
 	effectivePermissionsByRequest.set(input.request, promise)
 	return promise
-}
-
-export async function loadEffectiveFromCompile(
-	input: { env: Env; request: RequestContext },
-	compiled: CompiledAccess,
-	through?: string | null,
-) {
-	const [profile, locks] = await Promise.all([
-		loadProfileChainAccess(input.env, input.request, through),
-		loadUnmappableCredentialLocks(input.env, compiled, input.request),
-	])
-	return toEffective(compiled, input.request, profile, locks)
 }
 
 function describeResource(resource: OrgResource, permission: OrgPermission) {
@@ -443,6 +420,7 @@ function holdsPermission(
 	permission: OrgPermission,
 	resource: OrgResource | undefined,
 ) {
+	if (access.isOwner) return true
 	if (access.permissions.has(permission)) return true
 	if (resource) {
 		const granted = access.resourcePermissions.get(
@@ -554,19 +532,17 @@ function profileChainBlock(
 	return null
 }
 
-export function allowsTargetlessOwner(
+/**
+ * Only the profile layers: true when the request acts as no profile or every
+ * layer of its chain holds `permission` on `resource`. For a permission no
+ * role holds (`secret:read_local`), where `checkPermission` cannot apply.
+ */
+export function profileChainAllows(
 	access: EffectivePermissions,
 	permission: OrgPermission,
+	resource: OrgResource,
 ) {
-	return (
-		access.isOwner &&
-		(!access.credentialScopes || access.credentialScopes.has(permission)) &&
-		profileChainBlock(access, permission, undefined) === null &&
-		(!access.profileChain ||
-			access.profileChain.layers.every((layer) =>
-				layer.orgPermissions.has(permission),
-			))
-	)
+	return profileChainBlock(access, permission, resource) === null
 }
 
 function profileDenialMessage(
@@ -617,7 +593,7 @@ function ownerCanGrant(
 	permission: OrgPermission,
 	resource: OrgResource | undefined,
 ) {
-	if (resource) return 'An org Owner can grant it if they hold this permission.'
+	if (resource) return 'An org Owner can grant it.'
 	const creationKind = memberCreationKindFor(permission)
 	if (creationKind) {
 		const setting =
@@ -746,7 +722,7 @@ export function canSeeResource(
 
 /**
  * Which rows of one resource type a list, search, or history may return for
- * `permission`. Org-level holders see every row; anyone else sees
+ * `permission`. Owners and org-level holders see every row; anyone else sees
  * only resources they hold a grant on. The surface check passes on a single
  * resource grant, so a list that skips this returns the whole org.
  */
@@ -767,7 +743,7 @@ function holdsOrgWide(access: EffectivePermissions, permission: OrgPermission) {
 	) {
 		return false
 	}
-	return access.permissions.has(permission)
+	return access.isOwner || access.permissions.has(permission)
 }
 
 export function resourceListScope(
@@ -785,7 +761,7 @@ export function resourceListScope(
 	if (chain) {
 		const [self, ...ancestors] = chain.layers
 		if (chain.inactive || !self) return { kind: 'granted', ids }
-		const personAll = access.permissions.has(permission)
+		const personAll = access.isOwner || access.permissions.has(permission)
 		for (const [key, granted] of self.resourcePermissions) {
 			if (!key.startsWith(prefix) || !granted.has(permission)) continue
 			if (
@@ -818,7 +794,7 @@ function unmappableLockedKey(
 	key: string,
 ) {
 	return (
-		!access.isOwner &&
+		!hasOwnerAuthority(access) &&
 		isUnmappableCredentialLockedPermission(permission) &&
 		(access.unmappableCredentialLocks?.has(key) ?? false)
 	)
@@ -891,7 +867,7 @@ export function checkOrgWide(
 	permission: OrgPermission,
 ): AuthorizationDecision {
 	if (holdsOrgWide(access, permission)) return { allowed: true }
-	const roleHoldsOrgWide = access.permissions.has(permission)
+	const roleHoldsOrgWide = access.isOwner || access.permissions.has(permission)
 	const blocked = roleHoldsOrgWide
 		? profileChainBlock(access, permission, undefined)
 		: null
@@ -934,29 +910,6 @@ export function checkOrgWide(
 		access,
 		resource: undefined,
 		message: `Missing ${permission} across this org. A grant on one resource does not cover org-wide reads. ${ownerCanGrant(permission, undefined)}`,
-	})
-}
-
-export function checkTargetlessPermission(
-	access: EffectivePermissions,
-	permission: OrgPermission,
-): AuthorizationDecision {
-	if (allowsTargetlessOwner(access, permission)) return { allowed: true }
-	return checkOrgWide(
-		access.isOwner
-			? { ...access, permissions: new Set([...access.permissions, permission]) }
-			: access,
-		permission,
-	)
-}
-
-export async function authorizeTargetlessPermission(
-	ctx: { env: Env; request: RequestContext | null },
-	permission: OrgPermission,
-): Promise<void> {
-	await authorizeSurface(ctx, {
-		targetlessOwner: permission,
-		targetlessOnly: true,
 	})
 }
 
@@ -1129,18 +1082,11 @@ export type SurfacePermission =
 	| OrgPermission
 	| 'none'
 	| readonly [OrgPermission, OrgPermission, ...Array<OrgPermission>]
-	| {
-			targetlessOwner: OrgPermission
-			alternatives?: ReadonlyArray<OrgPermission>
-			targetlessOnly?: true
-	  }
 
 export function surfacePermissionList(
 	permission: SurfacePermission,
 ): ReadonlyArray<OrgPermission> {
 	if (permission === 'none') return []
-	if (typeof permission === 'object' && 'targetlessOwner' in permission)
-		return [permission.targetlessOwner, ...(permission.alternatives ?? [])]
 	return typeof permission === 'string' ? [permission] : permission
 }
 
@@ -1266,22 +1212,6 @@ export async function authorizeSurface(
 	ctx: { env: Env; request: RequestContext | null },
 	permission: SurfacePermission,
 ): Promise<void> {
-	if (typeof permission === 'object' && 'targetlessOwner' in permission) {
-		const request = requireRequest(ctx, permission.targetlessOwner)
-		const access = await computeEffectivePermissions({ env: ctx.env, request })
-		const decision = checkTargetlessPermission(
-			access,
-			permission.targetlessOwner,
-		)
-		if (decision.allowed) return
-		if (permission.targetlessOnly) throw decision.error
-		const ordinary = checkPermission(access, permission.targetlessOwner)
-		if (ordinary.allowed) return
-		for (const alternative of permission.alternatives ?? []) {
-			if (checkPermission(access, alternative).allowed) return
-		}
-		throw access.isOwner ? decision.error : ordinary.error
-	}
 	const [first, ...rest] = surfacePermissionList(permission)
 	if (!first) return
 	try {

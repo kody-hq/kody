@@ -13,6 +13,7 @@ import {
 	type ExecutionContextRow,
 	loadContextAccess,
 } from '#worker/execution-contexts/store.ts'
+import { outsideInviterGrantSubjects } from '#mcp/capabilities/access/invites.ts'
 import { grantSubjectTypes } from '#worker/orgs/access-writes.ts'
 import {
 	grantOnlyBindingSubjects,
@@ -45,6 +46,7 @@ const lookupSites: Record<string, GrantSubjectChoices> = {
 	'execution-contexts/machine-access.ts': machineAccessGrantSubjects,
 	'execution-contexts/store.ts': contextGrantSubjects,
 	'orgs/repo.ts': grantOnlyBindingSubjects,
+	'mcp/capabilities/access/invites.ts': outsideInviterGrantSubjects,
 }
 
 /**
@@ -55,11 +57,6 @@ const handWrittenSubjectMatches: Record<
 	string,
 	{ count: number; reason: string }
 > = {
-	'authorization/assert-can-confer.ts': {
-		count: 1,
-		reason:
-			"Rechecks a profile layer's own grant, not grants reaching a person.",
-	},
 	'execution-contexts/box-notices.ts': {
 		count: 2,
 		reason:
@@ -71,29 +68,14 @@ const handWrittenSubjectMatches: Record<
 			"Lists a capability's grantees by joining each user, team and profile grant to its handle, slug or name, and finds whose profile a grant belongs to on revoke. Neither matches a person to a grant.",
 	},
 	'orgs/access-writes.ts': {
-		count: 4,
+		count: 3,
 		reason:
-			'Exact subject identity: upsert and backfill deduplication, a subject filter, and exclusion of profile grants from person listings.',
-	},
-	'orgs/access-delegation.ts': {
-		count: 1,
-		reason:
-			'Inspects the grants to a specific team whose membership will change.',
-	},
-	'orgs/unified-permissions-backfill.ts': {
-		count: 1,
-		reason:
-			'Inventories existing direct person grants for backfill deduplication.',
+			'Exact subject identity: upsert dedupe and the list filter bind one subject type; listGrants keeps profile grants out of person listings.',
 	},
 	'profiles/creator-grants.ts': {
 		count: 1,
 		reason:
 			"Profile subject identity (ADR 0092): checks the profile's own live creator grant.",
-	},
-	'profiles/service.ts': {
-		count: 1,
-		reason:
-			'Rechecks each ancestor profile’s own grant at commit, not grants reaching a person.',
 	},
 	'package-runtime/package-app-profile.ts': {
 		count: 1,
@@ -111,9 +93,8 @@ const handWrittenSubjectMatches: Record<
 			"Profile subject identity (ADR 0092): loads and counts a profile chain's own grants and finds one profile grant by id.",
 	},
 	'orgs/offboarding.ts': {
-		count: 2,
-		reason:
-			"Reviews and revokes the departing member's direct user-subject rows.",
+		count: 1,
+		reason: "Revokes the departing member's own user-subject rows.",
 	},
 	'orgs/creator-access.ts': {
 		count: 1,

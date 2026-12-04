@@ -9,11 +9,9 @@ import {
 	missingCredentialResource,
 } from '#worker/credentials/credential-ids.ts'
 import { findIntegrationCredentialId } from '#worker/integrations/credentials.ts'
-import { authorizeOauthApp } from '#worker/integrations/oauth-app-access.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import {
 	findOauthAppReusedByConfig,
-	getOauthApp,
 	type OauthAppConfigInput,
 } from '#worker/integrations/service.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
@@ -79,29 +77,6 @@ export async function requireWebsiteIntegrationPermission(input: {
 	}
 }
 
-export function requireWebsiteOauthAppPermission(input: {
-	env: Env
-	user: WebsiteUser
-	permission: 'integration:write' | 'integration:delete'
-	slug: string
-	credentialId: string | null
-}) {
-	return requireWebsitePermission({
-		...input,
-		action:
-			input.permission === 'integration:write'
-				? 'change this OAuth app'
-				: 'delete this OAuth app',
-		check: () =>
-			authorizeOauthApp(
-				{ env: input.env, request: input.user.request },
-				input.permission,
-				input.slug,
-				input.credentialId,
-			),
-	})
-}
-
 /**
  * Connecting through an org's existing OAuth app stays open to members when it
  * adds a new connection. Replacing an existing connection's tokens, or creating
@@ -113,10 +88,6 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 	config: OauthAppConfigInput
 	clientSecret?: string | null
 }) {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
 	if (!input.clientSecret?.trim()) {
 		const reused = await findOauthAppReusedByConfig({
 			env: input.env,
@@ -155,43 +126,12 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 			return
 		}
 	}
-	const app =
-		(await findOauthAppReusedByConfig({
-			env: input.env,
-			userId,
-			config: input.config,
-		})) ??
-		(await getOauthApp({ env: input.env, userId, slug: input.config.name }))
-	if (app) {
-		await requireWebsiteOauthAppPermission({
-			...input,
-			permission: 'integration:write',
-			slug: app.slug,
-			credentialId: app.credentialId,
-		})
-	} else {
-		await requireWebsiteCreatePermission({
-			env: input.env,
-			user: input.user,
-			permission: 'integration:create',
-			action: 'add OAuth apps',
-		})
-	}
-	const connectionName = canonicalIntegrationName(input.config.name)
-	if (
-		await findIntegrationCredentialId({
-			env: input.env,
-			userId,
-			name: connectionName,
-		})
-	) {
-		await requireWebsiteIntegrationPermission({
-			...input,
-			permission: 'integration:write',
-			action: 'replace this connection',
-			connectionName,
-		})
-	}
+	await requireWebsiteIntegrationPermission({
+		env: input.env,
+		user: input.user,
+		permission: 'integration:write',
+		action: 'add or change OAuth apps',
+	})
 }
 
 /**

@@ -5,7 +5,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { createInvite, upsertGrant } from '#worker/orgs/access-writes.ts'
+import { createInvite } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -131,17 +131,6 @@ async function inviteJoinerToTeamOrg(options: { byEmail?: boolean } = {}) {
 }
 
 async function inviteJoinerToPackage() {
-	await upsertGrant({
-		db,
-		orgId: owner.personId,
-		resourceType: 'package',
-		resourceId: 'pkg-weather',
-		subject: { type: 'user', id: owner.personId },
-		preset: 'manage',
-		permissions: null,
-		createdByUserId: owner.personId,
-		audit: audit(),
-	})
 	const created = await createInvite({
 		db,
 		orgId: owner.personId,

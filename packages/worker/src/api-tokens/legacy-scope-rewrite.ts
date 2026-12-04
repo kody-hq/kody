@@ -17,6 +17,7 @@
  */
 import {
 	isOrgPermission,
+	rollbackReadableOrgPermission,
 	type OrgPermission,
 	withoutRetiredOrgPermissions,
 } from '@kody-internal/shared/org-permissions.ts'
@@ -31,8 +32,8 @@ export const localExecuteOrgPermissions = [
 	'app:read',
 	'email:read',
 	'email:send',
+	'integration:read',
 	'integration:use',
-	'integration:view',
 	'job:execute',
 	'job:read',
 	'memory:read',
@@ -112,7 +113,7 @@ const webhooksRead = [
 const emailRead = ['email:read'] as const satisfies ReadonlyArray<OrgPermission>
 
 const integrationsRead = [
-	'integration:view',
+	'integration:read',
 ] as const satisfies ReadonlyArray<OrgPermission>
 
 const runsRead = [
@@ -222,7 +223,9 @@ export function rewriteLegacyApiTokenScopes(
 ): Array<OrgPermission> {
 	const rewritten = new Set<OrgPermission>()
 	const unknown: Array<string> = []
-	for (const scope of withoutRetiredOrgPermissions(scopes)) {
+	for (const scope of withoutRetiredOrgPermissions(scopes).map(
+		rollbackReadableOrgPermission,
+	)) {
 		if (isLegacyApiTokenScope(scope)) {
 			for (const permission of legacyApiTokenScopeMap[scope]) {
 				rewritten.add(permission)

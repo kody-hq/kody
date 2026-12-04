@@ -63,8 +63,9 @@ export function credentialResource(
 }
 
 /**
- * The check target when the named credential does not exist. No grant on
- * another credential can authorize this target.
+ * The check target when the named credential does not exist. No grant can
+ * name it, so only org-wide holders pass (and then see "not found"); anyone
+ * else gets the same denial as for a credential they cannot use.
  */
 export function missingCredentialResource(
 	orgId: OwnerId,
@@ -97,13 +98,6 @@ const credentialQueries: ReadonlyArray<{
 		sql: (placeholders) =>
 			`SELECT id, name, (deleted_at IS NULL) AS live
 			FROM user_integrations
-			WHERE user_id = ? AND id IN (${placeholders})`,
-	},
-	{
-		kind: 'integration',
-		sql: (placeholders) =>
-			`SELECT id, slug AS name, (deleted_at IS NULL) AS live
-			FROM user_oauth_apps
 			WHERE user_id = ? AND id IN (${placeholders})`,
 	},
 	{

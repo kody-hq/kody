@@ -9,7 +9,6 @@ import * as registryModule from '#mcp/capabilities/registry.ts'
 import { buildCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import * as moduleGraph from '#worker/package-runtime/module-graph.ts'
 import {
 	buildKodyFns,
@@ -617,25 +616,7 @@ test('buildKodyFns updates package jobs through production-shaped bindings', asy
 	const repoSessionAccesses: Array<string> = []
 	const jobManagerSyncPayloads: Array<{ userId: string; source?: string }> = []
 	const env = createRunKodyRegistryTestEnv({
-		APP_DB: createFixtureGrantDb(
-			[
-				{
-					orgId: personalOrgId(userId),
-					personId: userId,
-					resourceType: 'job',
-					resourceId: jobId,
-					permissions: ['job:write'],
-				},
-				{
-					orgId: personalOrgId(userId),
-					personId: userId,
-					resourceType: 'package',
-					resourceId: 'pkg-1',
-					permissions: ['package:write'],
-				},
-			],
-			db,
-		),
+		APP_DB: db,
 		SENTRY_ENVIRONMENT: 'production',
 		CLOUDFLARE_ACCOUNT_ID: 'acct-test',
 		CLOUDFLARE_API_TOKEN: 'token-test',

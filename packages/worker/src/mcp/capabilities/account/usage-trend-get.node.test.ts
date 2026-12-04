@@ -276,25 +276,9 @@ test('usageTrendGet maps partial days and monthly rollups for the signed-in user
 })
 
 test('usageTrendGet on a team-bound connection reads the team org meter', async () => {
-	const { env, sqlite, stableUserId } = createTrendEnv()
+	const { env, stableUserId } = createTrendEnv()
 	const teamOrgId = 'b'.repeat(64)
 	const now = new Date()
-	sqlite
-		.prepare(
-			'INSERT INTO orgs (id, slug, plan, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-		)
-		.run(
-			teamOrgId,
-			'usage-trend-team',
-			'pro',
-			now.toISOString(),
-			now.toISOString(),
-		)
-	sqlite
-		.prepare(
-			"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)",
-		)
-		.run(teamOrgId, stableUserId, now.toISOString())
 	await admitExecuteCalls(env, stableUserId, now, 2)
 	await admitExecuteCalls(env, teamOrgId, now, 6)
 

@@ -1,7 +1,6 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { waitingSummaryCapability } from './waiting-summary.ts'
 
@@ -14,59 +13,46 @@ function createWaitingTestDb(input: {
 	const stableUserId = testStableUserIdFromEmail(input.email)
 	return {
 		stableUserId,
-		db: createFixtureGrantDb(
-			{
-				orgId: stableUserId,
-				personId: stableUserId,
-				resourceType: 'org',
-				resourceId: stableUserId,
-				permissions: ['org:read'],
+		db: {
+			prepare(query: string) {
+				const normalized = query.replace(/\s+/g, ' ').trim().toLowerCase()
+				return {
+					bind(...params: Array<unknown>) {
+						return {
+							async first<T>() {
+								if (input.missingUser) return null
+								if (
+									normalized.includes('from users') &&
+									normalized.includes('email_verified_at')
+								) {
+									return {
+										id: 11,
+										email_verified_at: input.emailVerified
+											? '2026-01-01 00:00:00'
+											: null,
+									} as T
+								}
+								if (
+									normalized.includes('from users') &&
+									normalized.includes('onboarding_checklist_dismissed_at')
+								) {
+									return {
+										onboarding_checklist_dismissed_at: input.dismissedOnboarding
+											? '2026-01-02 00:00:00'
+											: null,
+									} as T
+								}
+								void params
+								return null
+							},
+							async all() {
+								return { results: [] }
+							},
+						}
+					},
+				}
 			},
-			{
-				prepare(query: string) {
-					const normalized = query.replace(/\s+/g, ' ').trim().toLowerCase()
-					return {
-						bind(...params: Array<unknown>) {
-							return {
-								async first<T>() {
-									if (input.missingUser) return null
-									if (
-										normalized.includes('from users') &&
-										normalized.includes('email_verified_at')
-									) {
-										return {
-											id: 11,
-											email_verified_at: input.emailVerified
-												? '2026-01-01 00:00:00'
-												: null,
-										} as T
-									}
-									if (
-										normalized.includes('from users') &&
-										normalized.includes('onboarding_checklist_dismissed_at')
-									) {
-										return {
-											first_search_at: '2026-01-02 00:00:00',
-											first_execute_at: '2026-01-02 00:00:00',
-											first_saved_package_at: '2026-01-02 00:00:00',
-											onboarding_checklist_dismissed_at:
-												input.dismissedOnboarding
-													? '2026-01-02 00:00:00'
-													: null,
-										} as T
-									}
-									void params
-									return null
-								},
-								async all() {
-									return { results: [] }
-								},
-							}
-						},
-					}
-				},
-			} as unknown as D1Database,
-		),
+		} as unknown as D1Database,
 	}
 }
 

@@ -3,6 +3,7 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	executeGatewayFetch,
 	expandSecretPlaceholders,
@@ -19,7 +20,11 @@ import * as secretPlacement from '#mcp/secrets/secret-placement.ts'
 import * as secretService from '#mcp/secrets/service.ts'
 import * as communityRepo from '#worker/community/repo.ts'
 import * as credentialResolution from '#worker/credentials/resolve-credential.ts'
-import { createFetchGatewayAccessDb } from '#worker/test-support/fetch-gateway-access.ts'
+import {
+	isActiveOrgQuery,
+	isOrgBindingMembershipQuery,
+	mockPersonalOrgBindingRow,
+} from '#worker/test-support/org-binding-query.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import * as packageRepo from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -47,9 +52,39 @@ vi.mock(
 )
 
 const userMeter = createInMemoryUserMeterEnv()
-const secretGrants = new Set<string>()
 const env = {
-	APP_DB: createFetchGatewayAccessDb(secretGrants),
+	APP_DB: {
+		prepare(query: string) {
+			const normalizedQuery = query.replace(/\s+/g, ' ').trim().toLowerCase()
+			return {
+				bind(...params: Array<unknown>) {
+					return {
+						async run() {
+							return { meta: { changes: 1 } }
+						},
+						async first() {
+							if (isActiveOrgQuery(normalizedQuery)) return { ok: 1 }
+							if (isOrgBindingMembershipQuery(normalizedQuery)) {
+								return mockPersonalOrgBindingRow(String(params[1]), 'ada')
+							}
+							if (
+								normalizedQuery.includes('where stable_user_id') &&
+								params[0] !== 'user-123'
+							) {
+								throw new Error(
+									'Account reverse-resolution must bind the acting userId.',
+								)
+							}
+							return null
+						},
+						async all() {
+							return { results: [], meta: { changes: 0 } }
+						},
+					}
+				},
+			}
+		},
+	} as unknown as D1Database,
 	...userMeter.env,
 	COOKIE_SECRET: 'test-cookie-secret',
 	SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
@@ -71,10 +106,7 @@ type GatewayProps = Parameters<typeof expandSecretPlaceholders>[0]['props']
 const expand = async (request: Request, runProps: GatewayProps = props) => {
 	const { request: expanded, bodyFillDone } = await expandSecretPlaceholders({
 		request,
-		props: {
-			...runProps,
-			request: runProps.request && { ...runProps.request },
-		},
+		props: runProps,
 		env,
 	})
 	// Body placeholders resolve while the body streams. Drain a clone so
@@ -158,10 +190,8 @@ function userSecret(
 	allowedHosts: Array<string>,
 	allowedPackages: Array<string> = [],
 ): secretService.ResolvedSecret {
-	const credentialId = `cred-${value}`
-	secretGrants.add(credentialId)
 	return {
-		credentialId,
+		credentialId: `cred-${value}`,
 		found: true,
 		value,
 		scope: 'user',
@@ -202,8 +232,6 @@ const isPackageAccessRequiredFor = (packageName: string) => (error: unknown) =>
 	packageName
 
 beforeEach(() => {
-	secretGrants.clear()
-	props.request = sessionRequestContext('user-123', 'ada')
 	lookupSecretsThroughResolveSecret()
 })
 
@@ -314,10 +342,11 @@ test('fetch gateway URL fill keeps routing and unrelated query bytes as written'
 
 test('gateway warns on 4xx when a path fill encoded routing characters from a credential', async () => {
 	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
-	const webhookPath = userSecret('T000/B000/xxx', ['hooks.example.com'])
-	const plainToken = userSecret('plainToken-value', ['hooks.example.com'])
 	vi.spyOn(secretService, 'resolveSecret').mockImplementation(
-		async ({ name }) => (name === 'webhookPath' ? webhookPath : plainToken),
+		async ({ name }) =>
+			userSecret(name === 'webhookPath' ? 'T000/B000/xxx' : `${name}-value`, [
+				'hooks.example.com',
+			]),
 	)
 	const seen: Array<Request> = []
 	const globalFetch = vi.fn(async (outbound: Request) => {
@@ -505,11 +534,15 @@ test('fetch gateway fills placeholders in one pass across headers, URL, and body
 
 test('fetch gateway stream body keeps single-pass fill when a value recombines with the next chunk', async () => {
 	// Hosted and local (--local → gatewayFetchStream) share createPlaceholderFillStream.
-	// A naive carry of the filled bytes plus the next chunk would form {{secret:apiKey}}.
-	const token = userSecret('prefix-{{secret:api', ['api.example.com'])
-	const apiKey = userSecret('api-key-value', ['api.example.com'])
 	vi.spyOn(secretService, 'resolveSecret').mockImplementation(
-		async ({ name }) => (name === 'token' ? token : apiKey),
+		async ({ name }) => {
+			if (name === 'token') {
+				// Value ends with an unclosed opener so a naive carry of filled
+				// bytes plus the next chunk would form {{secret:apiKey}}.
+				return userSecret('prefix-{{secret:api', ['api.example.com'])
+			}
+			return userSecret('api-key-value', ['api.example.com'])
+		},
 	)
 
 	const encoder = new TextEncoder()
@@ -1250,8 +1283,10 @@ test('fetch gateway derives Basic Auth header and enforces host approval', async
 	expect(schemePrefixed.headers.get('Authorization')).toBe(expectedBasic)
 
 	mockPaypalSecrets({ paypalClientId: paypalHost })
-	await expect(expand(tokenRequest(placeholder))).rejects.toThrow(
-		'Missing secret:use on secret paypalClientSecret.',
+	await expect(expand(tokenRequest(placeholder))).rejects.toSatisfy(
+		(error: unknown) =>
+			error instanceof McpCallerError &&
+			error.message === 'Secret "paypalClientSecret" was not found.',
 	)
 
 	const blockedCases: Array<[string, Record<string, Array<string>>]> = [
@@ -1445,13 +1480,14 @@ test('gateway fetch records outbound_fetch usage metering', async () => {
 
 test('leak: a substituted secret the remote echoes back is redacted before the caller sees it', async () => {
 	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
-	const values: Record<string, secretService.ResolvedSecret> = {
-		apiToken: userSecret('sk_live_echo_123456', ['api.example.com']),
-		clientId: userSecret('client-id', ['api.example.com']),
-		clientSecret: userSecret('client-secret', ['api.example.com']),
+	const values: Record<string, string> = {
+		apiToken: 'sk_live_echo_123456',
+		clientId: 'client-id',
+		clientSecret: 'client-secret',
 	}
 	vi.spyOn(secretService, 'resolveSecret').mockImplementation(
-		async ({ name }: { name: string }) => values[name]!,
+		async ({ name }: { name: string }) =>
+			userSecret(values[name]!, ['api.example.com']),
 	)
 	const encoder = new TextEncoder()
 	const echoFetch = vi.fn(async (request: Request) => {
@@ -1876,20 +1912,7 @@ test('fetch gateway provider placeholders: normalize mixed case, deny wrong host
 	const providerRequest = (url: string, placeholder: string) =>
 		new Request(url, { headers: { Authorization: `Bearer ${placeholder}` } })
 	const canonical = `{{secret/1password:${providerRef}}}`
-	const credentialId = 'cred-vault-binding'
-	secretGrants.add(credentialId)
-	vi.spyOn(providerService, 'getSecretProviderBinding').mockResolvedValue({
-		credentialId,
-		userId: props.userId,
-		providerId: '1password',
-		packageId: 'pkg-vault',
-		doorSecretName: 'vault-door',
-		doorCredentialId: null,
-		config: {},
-		placement: null,
-		createdAt: new Date(0).toISOString(),
-		updatedAt: new Date(0).toISOString(),
-	})
+	vi.spyOn(providerService, 'getSecretProviderBinding').mockResolvedValue(null)
 	const resolveSpy = vi
 		.spyOn(providerService, 'resolveProviderSecret')
 		.mockResolvedValue({

@@ -2,7 +2,6 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import type * as PackageInvocations from '#worker/package-invocations/service.ts'
 
 const inboundEmailReceiptTopic = 'email.message.received'
@@ -99,15 +98,7 @@ function createCtx(
 		actorUserId: 'user-1',
 	})
 	return {
-		env: {
-			APP_DB: createFixtureGrantDb({
-				orgId: 'user-1',
-				personId: 'user-1',
-				resourceType: 'package',
-				resourceId: 'pkg-1',
-				permissions: ['package:execute'],
-			}),
-		} as Env,
+		env: { APP_DB: {} } as Env,
 		callerContext: {
 			baseUrl: 'https://heykody.dev',
 			executionOrigin: overrides?.executionOrigin ?? 'interactive',

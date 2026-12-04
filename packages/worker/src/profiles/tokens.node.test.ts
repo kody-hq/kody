@@ -3,12 +3,7 @@ import { expect, test } from 'vitest'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { createProfile, revokeProfile } from './service.ts'
-import {
-	profileTestCaller,
-	profileTestManageGrant,
-	seedProfileTestOrg,
-} from './caller.test-support.ts'
+import { createProfile, revokeProfile, type ProfilesCaller } from './service.ts'
 import { resolveProfileTokenTarget } from './tokens.ts'
 
 function setup() {
@@ -16,10 +11,18 @@ function setup() {
 		enableForeignKeyConstraints: false,
 	})
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
-	seedProfileTestOrg(sqlite)
 	const db = createD1FromSqlite(sqlite)
 	const callerFor = (input: { userId?: string; profileId?: string | null }) =>
-		profileTestCaller(db, input)
+		({
+			env: { APP_DB: db },
+			orgId: 'org_acme',
+			actor: {
+				userId: input.userId ?? 'user_kent',
+				profileId: input.profileId ?? null,
+				isOwner: false,
+			},
+			holds: () => true,
+		}) as unknown as ProfilesCaller
 	const requestFor = (input: { userId?: string; profileId?: string | null }) =>
 		({
 			org: { id: 'org_acme' },
@@ -33,12 +36,10 @@ async function chainOfThree() {
 	const ctx = setup()
 	const root = await createProfile(ctx.callerFor({}), {
 		name: 'root',
-		grants: [profileTestManageGrant],
 		expiresAt: '2099-01-01T00:00:00.000Z',
 	})
 	const child = await createProfile(ctx.callerFor({ profileId: root.id }), {
 		name: 'child',
-		grants: [profileTestManageGrant],
 		parentProfileId: root.id,
 		expiresAt: '2098-01-01T00:00:00.000Z',
 	})

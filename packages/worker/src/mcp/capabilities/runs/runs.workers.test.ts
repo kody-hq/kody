@@ -6,13 +6,7 @@ import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
-import {
-	ensureRbacTestSchema,
-	insertWorkerFixtureGrant,
-	seedAccount,
-} from '#worker/test-support/workers-seed.ts'
 import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
-import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import type {
 	RunRecordContext,
 	RunRecordHandle,
@@ -31,38 +25,8 @@ const runLogSuiteTimeoutMs = 60_000
 
 // Every test mints a fresh user id, so its RunLog Durable Object starts empty
 // and needs no clearing.
-async function createTenant(
-	label: string,
-	jobIds: ReadonlyArray<string> = [],
-	orgRead = true,
-) {
+function createTenant(label: string) {
 	const userId = `runs-cap-${label}-${crypto.randomUUID()}`
-	await ensureRbacTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
-	await seedAccount({
-		db: env.APP_DB,
-		email: `${userId}@example.com`,
-		username: userId,
-		stableUserId: userId,
-	})
-	if (orgRead) {
-		await insertWorkerFixtureGrant(env.APP_DB, {
-			orgId: userId,
-			personId: userId,
-			resourceType: 'org',
-			resourceId: userId,
-			permissions: ['job:read'],
-		})
-	}
-	for (const jobId of jobIds) {
-		await insertWorkerFixtureGrant(env.APP_DB, {
-			orgId: userId,
-			personId: userId,
-			resourceType: 'job',
-			resourceId: jobId,
-			permissions: ['job:read', 'job:write'],
-		})
-	}
 	const ctx = {
 		env,
 		callerContext: createMcpCallerContext({
@@ -116,26 +80,6 @@ async function createTenant(
 	}
 }
 
-test('runGet preserves Owner access only to targetless runs without a grant', async () => {
-	const owner = await createTenant('targetless', [], false)
-	const targetless = await owner.finishRun({
-		id: 'targetless',
-		offsetMs: 0,
-		context: {},
-	})
-	const scoped = await owner.finishRun({
-		id: 'scoped',
-		offsetMs: 1,
-		context: { jobId: 'unshared-job' },
-	})
-	await expect(owner.get(targetless.id)).resolves.toMatchObject({
-		run: { id: targetless.id },
-	})
-	await expect(owner.get(scoped.id)).rejects.toMatchObject({
-		permission: 'job:read',
-	})
-})
-
 test(
 	'run capabilities smoke: authentication, list, get, summary, and tenant isolation',
 	async () => {
@@ -169,8 +113,8 @@ test(
 			),
 		).rejects.toThrow(authRequired)
 
-		const owner = await createTenant('tenant', ['job-a'])
-		const other = await createTenant('other')
+		const owner = createTenant('tenant')
+		const other = createTenant('other')
 		const handle = await owner.finishRun({
 			id: 'run-job-err',
 			offsetMs: 0,
@@ -254,7 +198,7 @@ test(
 test(
 	'runUpdateBulk previews and exactly scopes bounded non-destructive triage',
 	async () => {
-		const owner = await createTenant('bulk-triage', ['job-a', 'job-b'])
+		const owner = createTenant('bulk-triage')
 		const cases = [
 			['job-a-duplicate-1', 'job-a', 'free plan limit reached'],
 			['job-a-duplicate-2', 'job-a', 'free plan limit reached'],
@@ -362,7 +306,7 @@ test(
 test(
 	'runUpdate triage: set/list/filter/summary/reopen and preserve error details',
 	async () => {
-		const owner = await createTenant('triage')
+		const owner = createTenant('triage')
 		const noise = {
 			id: 'err-noise',
 			offsetMs: 1000,
@@ -467,7 +411,7 @@ test(
 test(
 	'runList and runGet surface execute entry and workerId metadata',
 	async () => {
-		const owner = await createTenant('execute-attribution', ['job-1'])
+		const owner = createTenant('execute-attribution')
 		await owner.finishRun({
 			id: 'run-execute-attr',
 			offsetMs: 0,

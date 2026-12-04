@@ -110,13 +110,13 @@ async function setup() {
 				role,
 			},
 		})
+	const owner = callerContext(ownerId, 'owneruser', 'owner')
 	// A fresh session per call: permissions are memoized per request context.
-	const owner = () => callerContext(ownerId, 'owneruser', 'owner')
 	const member = () => callerContext(memberId, 'memberuser', 'member')
 	const set = async (name: string) => {
 		await secretSetCapability.handler(
 			{ name, scope: 'user', value: `${name}-value` } as never,
-			{ env, callerContext: owner() },
+			{ env, callerContext: owner },
 		)
 		const row = await db
 			.prepare(
@@ -153,7 +153,7 @@ async function setup() {
 			.bind(ownerId, name)
 			.first<{ allowed_hosts: string; allowed_packages: string }>()
 	const approve = (
-		as: ReturnType<typeof owner>,
+		as: typeof owner,
 		approval: {
 			selectedSecretId?: string
 			names?: Array<string>
@@ -175,7 +175,7 @@ async function setup() {
 				},
 			},
 		})
-	const website = (as: ReturnType<typeof owner>) => ({
+	const website = (as: typeof owner) => ({
 		request: new Request('https://heykody.dev/connect/secret-set'),
 		env,
 		user: { request: as.request, mcpUser: as.user } as never,
@@ -196,13 +196,13 @@ async function setup() {
 				role: 'owner',
 			},
 		})
-	const otherOrgs = (as: ReturnType<typeof owner>, names: Array<string>) =>
+	const otherOrgs = (as: typeof owner, names: Array<string>) =>
 		findApprovalSecretsInOtherOrgs({
 			env,
 			user: { request: as.request, mcpUser: as.user } as never,
 			names,
 		})
-	const ownerOrgs = (as: ReturnType<typeof owner>, names: Array<string>) =>
+	const ownerOrgs = (as: typeof owner, names: Array<string>) =>
 		findApprovalSecretOwnerOrgs({
 			env,
 			user: { request: as.request, mcpUser: as.user } as never,
@@ -324,7 +324,7 @@ test('the owner still approves hosts and packages on their own credentials', asy
 	await t.set('otherKey')
 	expect(
 		(
-			await t.approve(t.owner(), {
+			await t.approve(t.owner, {
 				selectedSecretId: 'user::::ownKey',
 				hosts: ['api.example.com'],
 			})
@@ -332,14 +332,14 @@ test('the owner still approves hosts and packages on their own credentials', asy
 	).toMatchObject({ ok: true, approvalKind: 'host' })
 	expect(
 		(
-			await t.approve(t.owner(), {
+			await t.approve(t.owner, {
 				names: ['ownKey', 'otherKey'],
 				hosts: ['api.other.example.com'],
 			})
 		).data,
 	).toMatchObject({ ok: true, approvalKind: 'host_bulk' })
 	expect(
-		(await t.approve(t.owner(), { names: ['ownKey', 'otherKey'], packageId }))
+		(await t.approve(t.owner, { names: ['ownKey', 'otherKey'], packageId }))
 			.data,
 	).toMatchObject({ ok: true, approvalKind: 'package_bulk' })
 	expect(hostsOf(await t.entry('ownKey'))).toEqual([
@@ -347,27 +347,6 @@ test('the owner still approves hosts and packages on their own credentials', asy
 		'api.other.example.com',
 	])
 	expect(packagesOf(await t.entry('otherKey'))).toEqual([packageId])
-})
-
-test('the creator can update and delete a package-scoped credential saved on the website', async () => {
-	const t = await setup()
-	const fields = { name: 'packageKey', packageId, scope: 'package' } as const
-	const created = await saveAccountSecret({
-		...t.website(t.owner()),
-		fields: { ...fields, value: 'initial-value', placement: null },
-	})
-	expect(created.data).toMatchObject({ ok: true })
-	const currentId = `package::${packageId}::packageKey`
-	const updated = await saveAccountSecret({
-		...t.website(t.owner()),
-		fields: { ...fields, currentId, value: 'updated-value' },
-	})
-	expect(updated.data).toMatchObject({ ok: true })
-	const deleted = await deleteAccountSecret({
-		...t.website(t.owner()),
-		fields: { currentId },
-	})
-	expect(deleted.data).toMatchObject({ ok: true })
 })
 
 test('a member with only Use cannot overwrite, delete, or disconnect an org credential', async () => {
@@ -460,12 +439,12 @@ test('a padded credential id is rejected before delete or disconnect', async () 
 	const t = await setup()
 	await t.set('paddedKey')
 	const deleted = await deleteAccountSecret({
-		...t.website(t.owner()),
+		...t.website(t.owner),
 		fields: { currentId: 'user::::paddedKey%20' },
 	})
 	expect(deleted.status).toBe(400)
 	const disconnected = await disconnectAccountSecret({
-		...t.website(t.owner()),
+		...t.website(t.owner),
 		fields: { currentId: 'user::::%20paddedKey' },
 	})
 	expect(disconnected.status).toBe(400)
@@ -476,7 +455,7 @@ test('the owner still saves and deletes their own credentials on the website', a
 	const t = await setup()
 	await t.set('ownKey')
 	const saved = await saveAccountSecret({
-		...t.website(t.owner()),
+		...t.website(t.owner),
 		fields: {
 			currentId: 'user::::ownKey',
 			name: 'ownKey',
@@ -487,12 +466,12 @@ test('the owner still saves and deletes their own credentials on the website', a
 	})
 	expect(saved.data).toMatchObject({ ok: true })
 	const created = await saveAccountSecret({
-		...t.website(t.owner()),
+		...t.website(t.owner),
 		fields: { name: 'brandNew', scope: 'user', value: 'v' },
 	})
 	expect(created.data).toMatchObject({ ok: true })
 	const deleted = await deleteAccountSecret({
-		...t.website(t.owner()),
+		...t.website(t.owner),
 		fields: { currentId: 'user::::ownKey' },
 	})
 	expect(deleted.data).toMatchObject({ ok: true, deleted: true })
@@ -510,7 +489,7 @@ test('a secret missing from the current org names the other org that holds it on
 	).toEqual([{ slug: 'owneruser', displayName: null, names: ['orgApiKey'] }])
 	expect(await t.otherOrgs(t.memberAtHome(), ['missingKey'])).toEqual([])
 	// The org the page already resolved is never offered as "another org".
-	expect(await t.otherOrgs(t.owner(), ['orgApiKey'])).toEqual([])
+	expect(await t.otherOrgs(t.owner, ['orgApiKey'])).toEqual([])
 	// Website reads require membership, so a grant-only org is not offered.
 	await t.dropMembership()
 	expect(await t.otherOrgs(t.memberAtHome(), ['orgApiKey'])).toEqual([])
@@ -519,7 +498,7 @@ test('a secret missing from the current org names the other org that holds it on
 test('a link without an org finds every org that holds the secret, the current one included', async () => {
 	const t = await setup()
 	const id = await t.set('orgApiKey')
-	expect(await t.ownerOrgs(t.owner(), ['orgApiKey'])).toEqual([
+	expect(await t.ownerOrgs(t.owner, ['orgApiKey'])).toEqual([
 		{ slug: 'owneruser', displayName: null, names: ['orgApiKey'] },
 	])
 	expect(await t.ownerOrgs(t.memberAtHome(), ['orgApiKey'])).toEqual([])

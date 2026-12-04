@@ -26,8 +26,6 @@ vi.mock('#worker/email/sender-rules.ts', async (importOriginal) => {
 	}
 })
 
-import { createEmailCapabilityTestDb } from '#worker/test-support/create-email-capability-db.ts'
-
 const { emailSenderRuleListCapability } =
 	await import('./email-sender-rule-list.ts')
 const { emailSenderRuleSetCapability } =
@@ -35,14 +33,17 @@ const { emailSenderRuleSetCapability } =
 const { emailSenderRuleDeleteCapability } =
 	await import('./email-sender-rule-delete.ts')
 
-async function createEnv() {
-	const { db } = await createEmailCapabilityTestDb({
-		userId: personId,
-		email: `${personId}@example.com`,
-		orgId: personalOrgId,
-	})
+function createEnv() {
 	return {
-		APP_DB: db,
+		APP_DB: {
+			prepare: () => ({
+				bind: () => ({
+					first: async () => ({
+						email_verified_at: '2026-01-01T00:00:00.000Z',
+					}),
+				}),
+			}),
+		},
 	} as unknown as Env
 }
 
@@ -63,7 +64,7 @@ function createUserContext() {
 }
 
 test('emailSenderRuleSet/list/delete scopes to the mailbox owner org and maps domain errors', async () => {
-	const env = await createEnv()
+	const env = createEnv()
 	const mailboxOwnerId = ownerIdFromStored(personalOrgId)
 	const rule = {
 		id: 'rule-1',

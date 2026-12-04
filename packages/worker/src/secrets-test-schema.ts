@@ -3,7 +3,8 @@
  * (which lists package-scoped secret metadata) need these tables. Keep this
  * helper aligned with `packages/worker/migrations` (including
  * `secret_entries.kind` from 0117) so tests do not hand-copy DDL (#3523).
- * The insert trigger matches migration 0110 for both omitted and null ids.
+ * Production assigns credential ids with an insert trigger (migration 0110); a
+ * column default gives inserts and upserts the same ids here.
  */
 import { isDuplicateColumnError } from '#worker/users-test-schema.ts'
 
@@ -26,7 +27,7 @@ export async function ensureSecretBucketsTestSchema(db: D1Database) {
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS secret_entries (
-				id TEXT UNIQUE,
+				id TEXT UNIQUE DEFAULT (lower(hex(randomblob(16)))),
 				bucket_id TEXT NOT NULL,
 				name TEXT NOT NULL,
 				description TEXT NOT NULL DEFAULT '',
@@ -45,17 +46,6 @@ export async function ensureSecretBucketsTestSchema(db: D1Database) {
 				placement_origin TEXT,
 				PRIMARY KEY (bucket_id, name)
 			)`,
-		)
-		.run()
-	await db
-		.prepare(
-			`CREATE TRIGGER IF NOT EXISTS secret_entries_assign_id
-			AFTER INSERT ON secret_entries
-			WHEN NEW.id IS NULL
-			BEGIN
-				UPDATE secret_entries SET id = lower(hex(randomblob(16)))
-				WHERE rowid = NEW.rowid AND id IS NULL;
-			END`,
 		)
 		.run()
 	// Suites that created secret_entries before placement_origin: add the column.

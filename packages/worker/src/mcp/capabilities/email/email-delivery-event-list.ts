@@ -1,14 +1,8 @@
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import {
-	allowsTargetlessOwner,
-	computeEffectivePermissions,
-} from '#worker/authorization/authorize.ts'
-import {
-	authorizeEmailMessageChange,
-	loadReadableEmailInboxIds,
-} from '#worker/email/authorize-email-message.ts'
+import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
+import { authorizeEmailMessageChange } from '#worker/email/authorize-email-message.ts'
 import { listOwnerEmailDeliveryEvents } from '#worker/email/owner-email-reader.ts'
 import { emailDeliveryEventTypeValues } from '#worker/email/types.ts'
 import {
@@ -45,7 +39,7 @@ export const emailDeliveryEventListCapability = defineDomainCapability(
 	{
 		name: 'emailDeliveryEventList',
 		contextRuns: 'allow',
-		orgPermission: { targetlessOwner: 'email:read' },
+		orgPermission: 'email:read',
 		description:
 			'List stored email delivery events, including outbound provider lifecycle updates and SMTP details.',
 		keywords: [
@@ -74,8 +68,6 @@ export const emailDeliveryEventListCapability = defineDomainCapability(
 				env: ctx.env,
 				request: ctx.callerContext.request,
 			}
-			let readableInboxIds: Array<string> | null = null
-			let ownerInlineAllowed = false
 			if (args.message_id) {
 				// Events of one message need read on that message's inbox.
 				await authorizeEmailMessageChange({
@@ -85,14 +77,8 @@ export const emailDeliveryEventListCapability = defineDomainCapability(
 					permission: 'email:read',
 				})
 			} else {
-				readableInboxIds = await loadReadableEmailInboxIds(authorization)
-				if (readableInboxIds !== null && authorization.request) {
-					const effective = await computeEffectivePermissions({
-						env: authorization.env,
-						request: authorization.request,
-					})
-					ownerInlineAllowed = allowsTargetlessOwner(effective, 'email:read')
-				}
+				// Events across the whole mailbox need read org-wide.
+				await authorizeOrgWide(authorization, 'email:read')
 			}
 			const events = await listOwnerEmailDeliveryEvents({
 				env: ctx.env,
@@ -100,14 +86,6 @@ export const emailDeliveryEventListCapability = defineDomainCapability(
 				messageId: args.message_id ?? null,
 				eventType: args.event_type ?? null,
 				limit: args.limit,
-				...(readableInboxIds === null
-					? {}
-					: {
-							inboxScope: {
-								ids: readableInboxIds,
-								includeInboxless: ownerInlineAllowed,
-							},
-						}),
 			})
 			return {
 				events: events.map((event) => ({

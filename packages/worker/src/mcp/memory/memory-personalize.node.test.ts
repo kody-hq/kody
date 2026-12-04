@@ -1,12 +1,9 @@
 import { DatabaseSync } from 'node:sqlite'
 import {
-	ownerIdFromStored,
 	personalOrgId,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import { compileAccessForActor } from '#worker/authorization/access-compile.ts'
-import { checkPermission } from '#worker/authorization/authorize.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	createInMemoryUserMeterEnv,
@@ -17,7 +14,6 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
-import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { legacyOrgMemoryProvenanceUri } from './memory-owner.ts'
 import {
@@ -105,7 +101,7 @@ function insertUser(
 		.run(input.id, input.username, input.email, input.personId)
 }
 
-test('memory readers match Owner read authorization before and after an explicit grant', async () => {
+test('listMemoryReadersForOrgMemory includes owners and memory grant subjects', async () => {
 	const { db, sqlite } = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
 	const bob = testStableUserIdFromEmail('bob@example.com')
@@ -173,39 +169,10 @@ test('memory readers match Owner read authorization before and after an explicit
 		orgId: org!.id,
 		memoryId,
 	})
-	expect(new Set(readers)).toEqual(new Set([personIdFromStored(guest)]))
-	expect(readers).not.toContain(personIdFromStored(ada))
+	expect(new Set(readers)).toEqual(
+		new Set([personIdFromStored(ada), personIdFromStored(guest)]),
+	)
 	expect(readers).not.toContain(personIdFromStored(bob))
-	const orgId = ownerIdFromStored(org!.id)
-	const ownerCanRead = async () => {
-		const access = await compileAccessForActor({
-			db,
-			orgId,
-			userId: ada,
-			role: 'owner',
-		})
-		return checkPermission(
-			{
-				...access,
-				permissions: access.orgPermissions,
-				credentialScopes: null,
-			},
-			'memory:read',
-			{ type: 'memory', id: memoryId, orgId },
-		).allowed
-	}
-	expect(await ownerCanRead()).toBe(false)
-	insertFixtureGrant(sqlite, {
-		orgId,
-		personId: ada,
-		resourceType: 'memory',
-		resourceId: memoryId,
-		permissions: ['memory:read'],
-	})
-	expect(await ownerCanRead()).toBe(true)
-	expect(
-		new Set(await listMemoryReadersForOrgMemory({ db, orgId, memoryId })),
-	).toEqual(new Set([personIdFromStored(guest), personIdFromStored(ada)]))
 })
 
 test('runMemoryPersonalizeCopy copies to readers, skips content duplicates, and is idempotent via provenance', async () => {
@@ -236,19 +203,6 @@ test('runMemoryPersonalizeCopy copies to readers, skips content duplicates, and 
 			) VALUES (?, ?, 'active', 'Ship Fridays', 'Prefer Friday ships', 'detail', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
 		)
 		.run(memoryId, org!.id)
-	sqlite
-		.prepare(
-			`INSERT INTO grants (
-				id, org_id, resource_type, resource_id, subject_type, subject_id,
-				created_by_user_id, created_at, updated_at
-			) VALUES ('g-copy-ada', ?, 'memory', ?, 'user', ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-		)
-		.run(org!.id, memoryId, ada, ada)
-	sqlite
-		.prepare(
-			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-copy-ada', 'memory:read')`,
-		)
-		.run()
 
 	const meter = createInMemoryUserMeterEnv()
 	const env = {
@@ -306,19 +260,6 @@ test('runMemoryPersonalizeCopy copies to readers, skips content duplicates, and 
 		.run(dupMemoryId, org!.id)
 	sqlite
 		.prepare(
-			`INSERT INTO grants (
-				id, org_id, resource_type, resource_id, subject_type, subject_id,
-				created_by_user_id, created_at, updated_at
-			) VALUES ('g-copy-dup-ada', ?, 'memory', ?, 'user', ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-		)
-		.run(org!.id, dupMemoryId, ada, ada)
-	sqlite
-		.prepare(
-			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-copy-dup-ada', 'memory:read')`,
-		)
-		.run()
-	sqlite
-		.prepare(
 			`INSERT INTO mcp_memories (
 				id, user_id, status, subject, summary, details, created_at, updated_at
 			) VALUES (?, ?, 'active', 'Already mine', 'Same fact', 'same details', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
@@ -368,19 +309,6 @@ test('runMemoryPersonalizeCopy resumes an org via memoryCursor when memoryLimitP
 				) VALUES (?, ?, 'active', ?, ?, '', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
 			)
 			.run(id, org!.id, `Subject ${i}`, `Summary ${i}`)
-		sqlite
-			.prepare(
-				`INSERT INTO grants (
-					id, org_id, resource_type, resource_id, subject_type, subject_id,
-					created_by_user_id, created_at, updated_at
-				) VALUES (?, ?, 'memory', ?, 'user', ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-			)
-			.run(`g-page-${i}`, org!.id, id, ada, ada)
-		sqlite
-			.prepare(
-				`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, 'memory:read')`,
-			)
-			.run(`g-page-${i}`)
 	}
 	const meter = createInMemoryUserMeterEnv()
 	const env = {

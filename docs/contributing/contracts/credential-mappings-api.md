@@ -307,7 +307,7 @@ export type CredentialListResponse = {
   from an `/@slug/-/…` page binds that org, and the Secrets section gate
   applies. Without such a Referer the signup org is used.
 - Org rows follow the viewer's grants: Keys need `secret:use`; OAuth and MCP
-  rows need `integration:view` (org-wide or granted on that credential).
+  rows need `integration:read` (org-wide or granted on that credential).
 - Package code cannot call `credentialList`.
 
 ## Package credentials API

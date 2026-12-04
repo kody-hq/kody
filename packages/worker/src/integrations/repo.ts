@@ -85,7 +85,7 @@ type UserOauthAppWithCountRow = UserOauthAppRow & {
 }
 
 const appSelectColumns = `
-	id, user_id, slug, provider, label, client_id,
+	user_id, slug, provider, label, client_id,
 	CASE
 		WHEN client_secret_encrypted IS NOT NULL
 			AND TRIM(client_secret_encrypted) != ''
@@ -100,7 +100,6 @@ const appSelectColumns = `
 
 const joinedSelectColumns = `
 	i.user_id AS user_id,
-	a.id AS a_id,
 	a.user_id AS a_user_id,
 	a.slug AS a_slug,
 	a.provider AS a_provider,
@@ -356,7 +355,7 @@ export async function listOauthAppsWithConnectionCounts(input: {
 	const result = await input.db
 		.prepare(
 			`SELECT
-				a.id, a.user_id, a.slug, a.provider, a.label, a.client_id,
+				a.user_id, a.slug, a.provider, a.label, a.client_id,
 				CASE
 					WHEN a.client_secret_encrypted IS NOT NULL
 						AND TRIM(a.client_secret_encrypted) != ''
@@ -431,10 +430,8 @@ END`
 
 export async function upsertOauthApp(input: {
 	db: D1Database
-	newCredentialId?: string
 	row: Omit<
 		UserOauthAppRow,
-		| 'id'
 		| 'created_at'
 		| 'updated_at'
 		| 'logo_key'
@@ -450,15 +447,12 @@ export async function upsertOauthApp(input: {
 	await input.db
 		.prepare(
 			`INSERT INTO user_oauth_apps (
-				id, user_id, slug, provider, label, client_id,
+				user_id, slug, provider, label, client_id,
 				token_url, authorize_url, device_authorization_url, api_base_url,
 				flow, use_pkce, token_exchange_style, scope_separator,
 				extra_authorize_params_json, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			${
-				input.newCredentialId
-					? ''
-					: `ON CONFLICT(user_id, slug)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(user_id, slug)
 			DO UPDATE SET
 				client_secret_encrypted = ${keepSecretWhenSameEndpointSql},
 				provider = excluded.provider,
@@ -473,11 +467,9 @@ export async function upsertOauthApp(input: {
 				token_exchange_style = excluded.token_exchange_style,
 				scope_separator = excluded.scope_separator,
 				extra_authorize_params_json = excluded.extra_authorize_params_json,
-				updated_at = excluded.updated_at`
-			}`,
+				updated_at = excluded.updated_at`,
 		)
 		.bind(
-			input.newCredentialId ?? null,
 			input.row.user_id,
 			input.row.slug,
 			input.row.provider,
@@ -502,7 +494,6 @@ export async function updateOauthAppClientCredentials(input: {
 	db: D1Database
 	userId: string
 	slug: string
-	credentialId?: string
 	clientId: string
 	/** Written with the new client id; otherwise a changed client id drops the old secret. */
 	clientSecretEncrypted?: string
@@ -517,7 +508,7 @@ export async function updateOauthAppClientCredentials(input: {
 				END),
 				client_id = ?,
 				updated_at = ?
-			WHERE user_id = ? AND slug = ? AND (? IS NULL OR id = ?)${andLiveDeletedAtSql()}`,
+			WHERE user_id = ? AND slug = ?${andLiveDeletedAtSql()}`,
 		)
 		.bind(
 			input.clientSecretEncrypted ?? null,
@@ -526,8 +517,6 @@ export async function updateOauthAppClientCredentials(input: {
 			input.updatedAt ?? new Date().toISOString(),
 			input.userId,
 			input.slug,
-			input.credentialId ?? null,
-			input.credentialId ?? null,
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
@@ -537,25 +526,15 @@ export async function deleteOauthApp(input: {
 	db: D1Database
 	userId: string
 	slug: string
-	credentialId?: string
 }): Promise<boolean> {
-	const liveApp = `FROM user_oauth_apps
-		WHERE user_id = ? AND slug = ? AND (? IS NULL OR id = ?)${andLiveDeletedAtSql()}`
-	const bindings = [
-		input.userId,
-		input.slug,
-		input.credentialId ?? null,
-		input.credentialId ?? null,
-	]
-	const results = await input.db.batch([
-		...credentialGrantCleanupStatements(input.db, {
-			ownerId: input.userId,
-			credentialIdSql: `SELECT id ${liveApp}`,
-			credentialIdBindings: bindings,
-		}),
-		input.db.prepare(`DELETE ${liveApp}`).bind(...bindings),
-	])
-	return (results.at(-1)?.meta.changes ?? 0) > 0
+	const result = await input.db
+		.prepare(
+			`DELETE FROM user_oauth_apps
+			WHERE user_id = ? AND slug = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.userId, input.slug)
+		.run()
+	return (result.meta.changes ?? 0) > 0
 }
 
 /** Fill placement for an integration connection; null means anywhere. */
@@ -1079,7 +1058,6 @@ export async function updateIntegrationUsage(input: {
 
 export function mapOauthAppRow(row: UserOauthAppRow): UserOauthApp {
 	return {
-		credentialId: row.id,
 		userId: row.user_id,
 		slug: row.slug,
 		provider: row.provider,
@@ -1455,7 +1433,7 @@ function mapJoinedRow(row: JoinedIntegrationRow): JoinedIntegration {
 			connection,
 		}
 	}
-	if (row.app_slug == null || row.a_slug == null || row.a_id == null) {
+	if (row.app_slug == null || row.a_slug == null) {
 		throw new Error(
 			`Integration "${row.connection_name}" references a missing OAuth app.`,
 		)
@@ -1463,7 +1441,6 @@ function mapJoinedRow(row: JoinedIntegrationRow): JoinedIntegration {
 	return {
 		lane: 'user',
 		app: mapOauthAppRow({
-			id: row.a_id,
 			user_id: row.a_user_id ?? row.app_owner_id ?? row.user_id,
 			slug: row.a_slug,
 			provider: row.a_provider ?? row.a_slug,

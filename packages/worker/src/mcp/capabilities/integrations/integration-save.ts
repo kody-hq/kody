@@ -10,7 +10,6 @@ import {
 } from '#mcp/capabilities/meta/require-user.ts'
 import { authorizeIntegration } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import { authorize } from '#worker/authorization/authorize.ts'
-import { authorizeOauthApp } from '#worker/integrations/oauth-app-access.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -96,13 +95,6 @@ export const integrationSaveCapability = defineDomainCapability(
 			}
 			const integration = await upsertIntegration({
 				env: ctx.env,
-				authorizeAppWrite: (app) =>
-					authorizeOauthApp(
-						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-						'integration:write',
-						app.slug,
-						app.credentialId,
-					),
 				userId: ownerIdFromCaller(ctx.callerContext),
 				config,
 				...(args.accountLabel !== undefined

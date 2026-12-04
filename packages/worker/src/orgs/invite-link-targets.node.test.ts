@@ -1,7 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
-import { issuerActor } from './access-delegation.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { withAccessEpochWriteGuard } from '#worker/test-support/access-epoch-write-guard.ts'
@@ -118,22 +117,6 @@ async function seed() {
 			 VALUES ('pkg-team', 'Team Tool', 'team-tool', ?)`,
 		)
 		.run(teamOrgId)
-	for (const [orgId, resourceId] of [
-		[owner.personId, 'pkg-weather'],
-		[teamOrgId, 'pkg-team'],
-	] as const) {
-		await upsertGrant({
-			db,
-			orgId,
-			resourceType: 'package',
-			resourceId,
-			subject: { type: 'user', id: owner.personId },
-			preset: 'manage',
-			permissions: null,
-			createdByUserId: owner.personId,
-			audit: audit(),
-		})
-	}
 }
 
 function audit(actorUserId = owner.personId) {
@@ -148,7 +131,6 @@ async function createLink(orgId: string, target: Target, maxUses?: number) {
 		orgId,
 		target,
 		createdByUserId: owner.personId,
-		actor: issuerActor({ APP_DB: db } as Env, orgId, owner.personId),
 		tokenHash,
 		maxUses,
 		audit: audit(),
@@ -518,11 +500,6 @@ test('links stop working when their creator can no longer share', async () => {
 		await recordInviteLinkPending({ db, linkId, userId: joiner.personId })
 	}
 	demoteOwnerToMember()
-	sqlite
-		.prepare(
-			`UPDATE grants SET deleted_at = ? WHERE org_id = ? AND resource_id = 'pkg-team' AND subject_id = ?`,
-		)
-		.run(now, teamOrgId, owner.personId)
 
 	expect(await redeemAsJoiner(team.tokenHash)).toMatchObject({
 		ok: false,

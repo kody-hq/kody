@@ -1,6 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { mailboxRpc, type MailboxEnv } from './mailbox-client.ts'
-import type { MailboxDeliveryEventFilter } from './mailbox-types.ts'
 import {
 	mailboxAttachmentToEmailAttachmentRecord,
 	mailboxDeliveryEventToEmailDeliveryEventRecord,
@@ -11,6 +10,7 @@ import type {
 	EmailAttachmentRecord,
 	EmailClassification,
 	EmailDeliveryEventRecord,
+	EmailDeliveryEventType,
 	EmailDeliveryStatus,
 	EmailDirection,
 	EmailMessageRecord,
@@ -179,24 +179,18 @@ export async function getOwnerEmailAttachmentById(
 }
 
 export async function listOwnerEmailDeliveryEvents(
-	input: OwnerReadBase & MailboxDeliveryEventFilter & { limit: number },
+	input: OwnerReadBase & {
+		messageId?: string | null
+		eventType?: EmailDeliveryEventType | null
+		limit: number
+	},
 ): Promise<Array<EmailDeliveryEventRecord>> {
 	const events = await ownerMailbox(input).listDeliveryEvents({
 		messageId: input.messageId,
 		eventType: input.eventType,
 		limit: input.limit,
-		inboxScope: input.inboxScope,
 	})
-	const scope = input.inboxScope
-	// A separately deployed mailbox may not implement the SQL filter yet.
-	const visible = scope
-		? events.filter((event) =>
-				event.inboxId === null
-					? scope.includeInboxless
-					: scope.ids.includes(event.inboxId),
-			)
-		: events
-	return visible.map((event) =>
+	return events.map((event) =>
 		mailboxDeliveryEventToEmailDeliveryEventRecord(event, input.ownerId),
 	)
 }

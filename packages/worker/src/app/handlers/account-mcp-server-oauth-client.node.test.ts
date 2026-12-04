@@ -10,7 +10,6 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
-import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
@@ -168,13 +167,6 @@ async function seed() {
 			`INSERT INTO mcp_server_settings (id, user_id, name, url) VALUES (?, ?, ?, ?)`,
 		)
 		.run('server-acme', 'org-acme', 'github', 'https://api.github.example/mcp')
-	insertFixtureGrant(sqlite, {
-		orgId: 'org-acme',
-		personId: personId('ada'),
-		resourceType: 'credential',
-		resourceId: 'server-acme',
-		permissions: ['integration:write', 'integration:view'],
-	})
 	mocks.setPreRegisteredOAuthClient.mockClear()
 	mocks.clientIds.clear()
 	mocks.snapshotFails = false
@@ -247,7 +239,7 @@ function hubCall(index: number) {
 	return call
 }
 
-test('a server writer saves, replaces, and removes a client; only the sealed secret reaches the hub and nothing echoes it', async () => {
+test('an org admin saves, replaces, and removes a client; only the sealed secret reaches the hub and nothing echoes it', async () => {
 	const { env, sqlite } = await seed()
 
 	const saved = await callApi(env, {

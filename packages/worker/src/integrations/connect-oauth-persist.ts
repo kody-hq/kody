@@ -7,7 +7,6 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { waitUntil } from 'cloudflare:workers'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { authorizeOauthApp } from './oauth-app-access.ts'
 import {
 	orgAuditWriterFromRequest,
 	type OrgAuditWriter,
@@ -187,7 +186,6 @@ export async function persistConnectOauthTokens(
 				).name
 			: await saveIntegrationConfig({
 					env: input.env,
-					request: input.request,
 					userId: ownerId,
 					provider: input.provider,
 					tokenUrl: input.tokenUrl,
@@ -365,7 +363,6 @@ export async function resolveTokenEndpointClientSecret(input: {
 
 async function saveIntegrationConfig(input: {
 	env: Env
-	request: RequestContext
 	userId: OwnerId
 	provider: string
 	tokenUrl: string
@@ -410,13 +407,6 @@ async function saveIntegrationConfig(input: {
 	}
 	const integration = await upsertIntegration({
 		env: input.env,
-		authorizeAppWrite: (app) =>
-			authorizeOauthApp(
-				{ env: input.env, request: input.request },
-				'integration:write',
-				app.slug,
-				app.credentialId,
-			),
 		userId: input.userId,
 		config: normalizeIntegrationConfig(parsed.data),
 		waitUntil,

@@ -1,11 +1,5 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeAll, expect, test, vi } from 'vitest'
-import { DatabaseSync } from 'node:sqlite'
-import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
-import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	runWithCurrentSecretAuthority,
@@ -15,6 +9,7 @@ import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
 import * as stampPresence from '#worker/credentials/credential-stamp-presence.ts'
 import * as packageRepo from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import { personalOrgAccessD1 } from '#worker/test-support/org-binding-query.ts'
 import { claimedPackageStamp } from '#worker/credentials/package-stamp.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import {
@@ -30,36 +25,10 @@ vi.mock('#worker/credentials/resolve-credential.ts', () => ({
 
 const packageId = 'pkg-mailer'
 
-let db: D1Database
-beforeAll(async () => {
-	const sqlite = new DatabaseSync(':memory:')
-	applyAllMigrations(
-		sqlite,
-		new URL('../../../../migrations/', import.meta.url),
-	)
-	db = createD1FromSqlite(sqlite)
-	await provisionPersonalOrg(db, {
-		stableUserId: 'user-alice',
-		username: 'alice',
-	})
-	await upsertGrant({
-		db,
-		orgId: 'user-alice',
-		resourceType: 'credential',
-		resourceId: 'fixture-integration',
-		family: 'integration',
-		subject: { type: 'user', id: 'user-alice' },
-		preset: null,
-		permissions: ['integration:use'],
-		createdByUserId: 'user-alice',
-		audit: createTestOrgAuditWriter(),
-	})
-})
-
 function context() {
 	return {
 		env: {
-			APP_DB: db,
+			APP_DB: personalOrgAccessD1(),
 		} as unknown as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },

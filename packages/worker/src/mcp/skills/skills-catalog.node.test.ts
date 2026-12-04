@@ -8,7 +8,6 @@ import {
 } from '@modelcontextprotocol/server'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import {
 	buildPackageSkillsIndex,
 	collectPackageSkills,
@@ -49,52 +48,7 @@ const {
 	readCatalogSkillResource,
 } = await import('./skills-catalog.ts')
 
-const env = {
-	APP_DB: createFixtureGrantDb([
-		{
-			orgId: 'user-1',
-			personId: 'user-1',
-			resourceType: 'package',
-			resourceId: 'pkg-1',
-			permissions: ['package:read'],
-		},
-		{
-			orgId: 'user-1',
-			personId: 'user-1',
-			resourceType: 'package',
-			resourceId: 'pkg-hidden',
-			permissions: ['package:read'],
-		},
-		{
-			orgId: 'user-1',
-			personId: 'user-1',
-			resourceType: 'package',
-			resourceId: 'pkg-none',
-			permissions: ['package:read'],
-		},
-		{
-			orgId: 'user-1',
-			personId: 'user-1',
-			resourceType: 'package',
-			resourceId: 'pkg-2',
-			permissions: ['package:read'],
-		},
-		{
-			orgId: 'user-1',
-			personId: 'user-1',
-			resourceType: 'package',
-			resourceId: 'pkg-broken',
-			permissions: ['package:read'],
-		},
-		{
-			orgId: 'org-1',
-			personId: 'user-1',
-			resourceType: 'package',
-			resourceId: 'pkg-1',
-			permissions: ['package:read'],
-		},
-	]),
-} as Env
+const env = { APP_DB: {} } as unknown as Env
 const callerContext = createMcpCallerContext({
 	source: { kind: 'mcp-oauth' },
 	baseUrl: 'https://kody.example',

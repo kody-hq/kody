@@ -9,7 +9,6 @@ import type { FileMetadata } from '#universal/files.ts'
 import { sealFileShareValue, openFileShareValue } from '#mcp/secrets/crypto.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
-import { assertCanConfer } from '#worker/authorization/assert-can-confer.ts'
 import { fileCollaborationAccess } from './collaboration-access.ts'
 import { fileCollaborationEnabled, fileLinkEnabled } from './feature.ts'
 import { fileStoreRpc } from './client.ts'
@@ -38,57 +37,34 @@ export async function changeFilePublicLink(
 	const { access } = await fileCollaborationAccess(ctx.env, request, fileId)
 	if (!access.manage || !(await fileCollaborationEnabled(ctx.env, request)))
 		throw new McpCallerError('File access management is required.')
-	if (enabled && !access.read)
-		throw new McpCallerError(
-			'File read permission is required to share a public link.',
-		)
 	if (enabled && !(await fileLinkEnabled(ctx.env, request.org.id)))
 		throw new McpCallerError(
 			'Sharing links requires Files to be enabled for the organization.',
 		)
-	const ancestors = await loadFileAncestors(
-		(id) =>
-			withDeadline(
-				{
-					label: 'file_store.metadata',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() =>
-					fileStoreRpc(ctx.env, request.org.id).metadata(request.org.id, id),
+	if (
+		enabled &&
+		!filePublicParentAllows(
+			await loadFileAncestors(
+				(id) =>
+					withDeadline(
+						{
+							label: 'file_store.metadata',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							fileStoreRpc(ctx.env, request.org.id).metadata(
+								request.org.id,
+								id,
+							),
+					),
+				fileId,
 			),
-		fileId,
+			fileId,
+		)
 	)
-	if (enabled && !filePublicParentAllows(ancestors, fileId))
 		throw new McpCallerError(
 			'A restricted parent blocks public links on this item.',
 		)
-	const requiredPermissions = enabled
-		? (['file:manage_access', 'file:read'] as const)
-		: (['file:manage_access'] as const)
-	const expiry = enabled ? null : ('current' as const)
-	let conferred = false
-	const conferErrors: Array<unknown> = []
-	let cursor: string | undefined = fileId
-	const seen = new Set<string>()
-	while (cursor && !seen.has(cursor)) {
-		seen.add(cursor)
-		try {
-			await assertCanConfer(
-				{ env: ctx.env, request },
-				{ type: 'file', id: cursor, orgId: request.org.id },
-				requiredPermissions,
-				expiry,
-			)
-			conferred = true
-			break
-		} catch (error) {
-			conferErrors.push(error)
-		}
-		const node = ancestors.get(cursor)
-		if (!node || node.accessMode === 'restricted') break
-		cursor = node.parentId
-	}
-	if (!conferred) throw conferErrors.at(-1)
 	const token = enabled
 		? crypto.randomUUID().replaceAll('-', '') +
 			crypto.randomUUID().replaceAll('-', '')

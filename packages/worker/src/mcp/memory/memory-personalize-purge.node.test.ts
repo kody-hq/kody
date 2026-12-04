@@ -134,19 +134,6 @@ test('runMemoryPersonalizePurge blocks when a reader is missing a personal copy'
 			) VALUES (?, ?, 'active', 'Keep me', 'No copy yet', '', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
 		)
 		.run(memoryId, org!.id)
-	sqlite
-		.prepare(
-			`INSERT INTO grants (
-				id, org_id, resource_type, resource_id, subject_type, subject_id,
-				created_by_user_id, created_at, updated_at
-			) VALUES ('g-block-ada', ?, 'memory', ?, 'user', ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-		)
-		.run(org!.id, memoryId, ada, ada)
-	sqlite
-		.prepare(
-			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-block-ada', 'memory:read')`,
-		)
-		.run()
 
 	const meter = createInMemoryUserMeterEnv()
 	const env = {
@@ -227,19 +214,6 @@ test('runMemoryPersonalizePurge soft-deletes only after copy, and revokes memory
 			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-purge-1', 'memory:read')`,
 		)
 		.run()
-	sqlite
-		.prepare(
-			`INSERT INTO grants (
-				id, org_id, resource_type, resource_id, subject_type, subject_id,
-				created_by_user_id, created_at, updated_at
-			) VALUES ('g-purge-ada', ?, 'memory', ?, 'user', ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-		)
-		.run(org!.id, memoryId, ada, ada)
-	sqlite
-		.prepare(
-			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-purge-ada', 'memory:read')`,
-		)
-		.run()
 
 	const meter = createInMemoryUserMeterEnv()
 	const env = {
@@ -264,7 +238,7 @@ test('runMemoryPersonalizePurge soft-deletes only after copy, and revokes memory
 	})
 	expect(dry.blockedMissingCopy).toBe(0)
 	expect(dry.wouldPurge).toBe(1)
-	expect(dry.grantsWouldRevoke).toBe(2)
+	expect(dry.grantsWouldRevoke).toBe(1)
 	expect(dry.rows[0]?.verifiedCopyCount).toBe(2)
 	expect(dry.rows[0]?.provenanceUrisChecked[0]).toBe(
 		legacyOrgMemoryProvenanceUri(org!.id, memoryId),
@@ -277,7 +251,7 @@ test('runMemoryPersonalizePurge soft-deletes only after copy, and revokes memory
 		orgIds: [org!.id],
 	})
 	expect(applied.purged).toBe(1)
-	expect(applied.grantsRevoked).toBe(2)
+	expect(applied.grantsRevoked).toBe(1)
 	expect(applied.blockedMissingCopy).toBe(0)
 
 	const teamRow = await db
@@ -513,19 +487,6 @@ test('failed soft-delete leaves the live memory grant in place', async () => {
 			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-fail-soft-1', 'memory:read')`,
 		)
 		.run()
-	sqlite
-		.prepare(
-			`INSERT INTO grants (
-				id, org_id, resource_type, resource_id, subject_type, subject_id,
-				created_by_user_id, created_at, updated_at
-			) VALUES ('g-fail-soft-ada', ?, 'memory', ?, 'user', ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-		)
-		.run(org!.id, memoryId, ada, ada)
-	sqlite
-		.prepare(
-			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-fail-soft-ada', 'memory:read')`,
-		)
-		.run()
 
 	const meter = createInMemoryUserMeterEnv()
 	const env = {
@@ -630,19 +591,6 @@ test('vector delete failure is surfaced, retried, and still counts the soft-dele
 			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-purge-vec-1', 'memory:read')`,
 		)
 		.run()
-	sqlite
-		.prepare(
-			`INSERT INTO grants (
-				id, org_id, resource_type, resource_id, subject_type, subject_id,
-				created_by_user_id, created_at, updated_at
-			) VALUES ('g-purge-vec-ada', ?, 'memory', ?, 'user', ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-		)
-		.run(org!.id, memoryId, ada, ada)
-	sqlite
-		.prepare(
-			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-purge-vec-ada', 'memory:read')`,
-		)
-		.run()
 
 	const meter = createInMemoryUserMeterEnv()
 	const env = {
@@ -668,7 +616,7 @@ test('vector delete failure is surfaced, retried, and still counts the soft-dele
 			orgIds: [org!.id],
 		})
 		expect(result.purged).toBe(1)
-		expect(result.grantsRevoked).toBe(2)
+		expect(result.grantsRevoked).toBe(1)
 		expect(result.vectorCleanupFailed).toBe(1)
 		expect(
 			result.warnings.some((warning) =>
@@ -1203,19 +1151,6 @@ test('soft_delete_failed is distinct from already_gone when the live row remains
 	sqlite
 		.prepare(
 			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-outcome-1', 'memory:read')`,
-		)
-		.run()
-	sqlite
-		.prepare(
-			`INSERT INTO grants (
-				id, org_id, resource_type, resource_id, subject_type, subject_id,
-				created_by_user_id, created_at, updated_at
-			) VALUES ('g-outcome-ada', ?, 'memory', ?, 'user', ?, ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-		)
-		.run(org!.id, memoryId, ada, ada)
-	sqlite
-		.prepare(
-			`INSERT INTO grant_permissions (grant_id, permission) VALUES ('g-outcome-ada', 'memory:read')`,
 		)
 		.run()
 

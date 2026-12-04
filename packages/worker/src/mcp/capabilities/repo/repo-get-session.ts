@@ -15,7 +15,7 @@ export const repoGetSessionCapability = defineDomainCapability(
 	{
 		name: 'repoGetSession',
 		contextRuns: 'allow',
-		orgPermission: { targetlessOwner: 'package:read' },
+		orgPermission: 'package:read',
 		description:
 			'Inspect one repo editing session by id so the model can resume work without reopening it. `last_publish` reports the latest repoPublishSession attempt (running, interrupted, published, not_published, failed), so after an error or dropped connection you can tell whether anything was published before retrying. `published` there means the commit was recorded; packageGet `serving_commit` and `held_commit` say whether it is live or held for approval.',
 		keywords: ['repo', 'session', 'inspect', 'resume'],
