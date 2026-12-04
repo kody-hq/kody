@@ -43,6 +43,7 @@ import {
 	PackageAppInstallDialog,
 } from '../components/package-app-install.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
+import { ExperimentBadge } from '../components/experiment-badge.tsx'
 import { AccountSectionTabs } from './account-section-tabs.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
@@ -367,6 +368,17 @@ const uiGallerySections: ReadonlyArray<{
 						Escape hides it until focus leaves.
 					</Tooltip>
 				</Button>
+			</GalleryRow>
+		),
+	},
+	{
+		id: 'experiment-badge',
+		title: 'Experiment badge',
+		render: () => (
+			<GalleryRow label="after a link label">
+				<a href="#experiment-badge" css={{ color: colors.text }}>
+					Files <ExperimentBadge id="gallery-experiment-badge" />
+				</a>
 			</GalleryRow>
 		),
 	},
