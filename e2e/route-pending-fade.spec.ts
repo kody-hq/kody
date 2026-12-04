@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { test, expect, waitForClientHydration } from './playwright-utils.ts'
 
+test.use({ reducedMotion: 'no-preference' })
+
 test('a slow page load keeps the current page on screen, dimmed', async ({
 	page,
 	seedE2eUser,
@@ -34,51 +36,54 @@ test('a slow page load keeps the current page on screen, dimmed', async ({
 
 	// The page stays at full opacity until the dimming delay passes.
 	await expect(main).toHaveCSS('opacity', '1')
-	const bar = page.locator('[data-navigation-progress] > div')
-	// Its 400ms fade-in can finish between expect polls, so watch every frame.
-	await page.waitForFunction(
-		() => document.querySelector('[data-navigation-progress] > div'),
+	// @starting-style plus a 400ms fade: the bar can exist a frame before
+	// CSSTransitions start, and the fade can finish before a later Playwright
+	// round trip. Sample both transitions on the frame they exist.
+	const samples = await page.waitForFunction(
+		() => {
+			const element = document.querySelector('[data-navigation-progress] > div')
+			if (!(element instanceof HTMLElement)) return null
+			const animations = element.getAnimations()
+			const width = animations.find(
+				(animation) =>
+					animation instanceof CSSTransition &&
+					animation.transitionProperty === 'transform',
+			)
+			const fade = animations.find(
+				(animation) =>
+					animation instanceof CSSTransition &&
+					animation.transitionProperty === 'opacity',
+			)
+			if (!width || !fade) return null
+			const widthTime = width.currentTime
+			const fadeTime = fade.currentTime
+			try {
+				const widths = [0, 1_000, 2_000].map((time) => {
+					width.currentTime = time
+					return element.getBoundingClientRect().width
+				})
+				const opacities = [0, 200, 400].map((time) => {
+					fade.currentTime = time
+					return Number(getComputedStyle(element).opacity)
+				})
+				return { widths, opacities }
+			} finally {
+				width.currentTime = widthTime
+				fade.currentTime = fadeTime
+			}
+		},
 		undefined,
 		{ polling: 'raf' },
 	)
-	const samples = await bar.evaluate((element) => {
-		const animations = element.getAnimations()
-		const width = animations.find(
-			(animation) =>
-				animation instanceof CSSTransition &&
-				animation.transitionProperty === 'transform',
-		)
-		const fade = animations.find(
-			(animation) =>
-				animation instanceof CSSTransition &&
-				animation.transitionProperty === 'opacity',
-		)
-		if (!width || !fade)
-			throw new Error('Expected the loader to grow and fade in')
-
-		const widthTime = width.currentTime
-		const fadeTime = fade.currentTime
-		try {
-			const widths = [0, 1_000, 2_000].map((time) => {
-				width.currentTime = time
-				return element.getBoundingClientRect().width
-			})
-			const opacities = [0, 200, 400].map((time) => {
-				fade.currentTime = time
-				return Number(getComputedStyle(element).opacity)
-			})
-			return { widths, opacities }
-		} finally {
-			width.currentTime = widthTime
-			fade.currentTime = fadeTime
-		}
-	})
-	const [start = 0, middle = 0, end = 0] = samples.widths
+	const samplesValue = await samples.jsonValue()
+	if (!samplesValue) throw new Error('Expected the loader to grow and fade in')
+	const { widths, opacities } = samplesValue
+	const [start = 0, middle = 0, end = 0] = widths
 	expect(start).toBe(0)
 	expect(middle).toBeGreaterThan(start)
 	expect(end).toBeGreaterThan(middle)
 	expect(middle - start).toBeGreaterThan(end - middle)
-	const [transparent, fadingIn = 0, opaque] = samples.opacities
+	const [transparent, fadingIn = 0, opaque] = opacities
 	expect(transparent).toBe(0)
 	expect(fadingIn).toBeGreaterThan(0)
 	expect(fadingIn).toBeLessThan(1)
