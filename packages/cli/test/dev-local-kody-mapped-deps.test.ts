@@ -368,7 +368,7 @@ test(
 				source: "export default async function main() {\n\treturn 'ok'\n}\n",
 				extra: { app: { entry: 'src/app.ts' } },
 				files: {
-					'src/app.ts': `function explode(): never {\n\tthrow new Error('boom from /throw')\n}\n\nexport default {\n\tasync fetch() {\n\t\texplode()\n\t}\n}\n`,
+					'src/app.ts': `function explode(): never {\n\tthrow new Error('boom from /throw')\n}\n\nexport default {\n\tasync fetch(request: Request) {\n\t\tif (new URL(request.url).pathname === '/throw-string') throw 'plain kaboom'\n\t\texplode()\n\t}\n}\n`,
 				},
 			}),
 		)
@@ -409,6 +409,12 @@ test(
 					lastError?.stack ?? '',
 					/^Error: boom from \/throw\n\s+at explode /,
 				)
+				const thrownString = await get(
+					new URL('/throw-string', server.localUrl).href,
+					host,
+				)
+				assert.equal(thrownString.status, 500)
+				assert.match(thrownString.body, /plain kaboom/)
 			} finally {
 				await server.close()
 			}

@@ -1315,7 +1315,7 @@ export async function startPackageAppDev(
 				stack?: string
 			}
 			message = `${parsed.name ?? 'Error'}: ${parsed.message ?? ''}`
-			stack = parsed.stack ?? message
+			stack = parsed.stack || message
 		} catch {
 			stack = raw
 		}
