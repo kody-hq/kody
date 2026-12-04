@@ -42,6 +42,19 @@ const promotionCodes: Record<BillingInterval, string> = {
 	year: 'BLACKFRIDAY-YEARLY',
 }
 
+export function isBlackFridayYearlyCode(code: string) {
+	return code.trim().toUpperCase() === promotionCodes.year
+}
+
+export function isExpiredBlackFridayCode(code: string, now: Date) {
+	const normalized = code.trim().toUpperCase()
+	return (
+		(normalized === promotionCodes.month ||
+			normalized === promotionCodes.year) &&
+		!isBlackFridayActive(now.getTime())
+	)
+}
+
 /** Both codes carry `kody_campaign=blackfriday-2026`: one claim per person. */
 const claimKey = `campaign:${blackFridayCampaignId}`
 
@@ -129,6 +142,7 @@ export async function loadBlackFridayBanner(input: {
 			now: input.now,
 		})
 		const candidates = bindings
+			.slice(0, maxOrgsChecked)
 			.filter(([, binding]) => eligible.has(binding.org.id))
 			.map(([slug, orgBinding]) => ({
 				slug,
@@ -248,7 +262,11 @@ export async function resolveBlackFridayCheckoutPromo(input: {
 	orgId: string
 	interval: BillingInterval
 	now: Date
-}): Promise<{ promotionCodeId: string; claimKey: string } | null> {
+}): Promise<{
+	promotionCodeId: string
+	claimKey: string
+	singleInvoice: boolean
+} | null> {
 	const eligible = await blackFridayOfferOrgIds({
 		db: input.env.APP_DB,
 		userId: input.userId,
@@ -263,7 +281,13 @@ export async function resolveBlackFridayCheckoutPromo(input: {
 			now: input.now,
 		})
 		if (resolved.ok && resolved.claimKey === claimKey) {
-			return { promotionCodeId: resolved.id, claimKey }
+			return {
+				promotionCodeId: resolved.id,
+				claimKey,
+				singleInvoice:
+					resolved.singleInvoice ??
+					isBlackFridayYearlyCode(promotionCodes[input.interval]),
+			}
 		}
 		console.info('billing_checkout_campaign_promo_unavailable', {
 			campaign: blackFridayCampaignId,

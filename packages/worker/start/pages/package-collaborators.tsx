@@ -689,9 +689,7 @@ export function PackageCollaboratorsRoute({
 		return (
 			<AccountManagementPanel title="Add an org member">
 				{options.members.length === 0 ? (
-					<p css={mutedCopyCss}>
-						No members left to add. Owners and Admins already have full access.
-					</p>
+					<p css={mutedCopyCss}>No members left to add.</p>
 				) : (
 					<form
 						data-testid="package-collaborators-add-member"
@@ -814,8 +812,8 @@ export function PackageCollaboratorsRoute({
 							title="Who has access"
 							description={
 								view.org.personal
-									? 'You always have full access to your own packages. People you invite show up here once they accept.'
-									: 'Organization owners always have full access.'
+									? 'People you invite show up here once they accept.'
+									: 'This list shows explicit grants on this package.'
 							}
 						>
 							{view.package.hasApp && !view.package.internetVisible ? (

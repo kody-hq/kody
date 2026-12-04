@@ -15,6 +15,7 @@ import { saveSecret, setSecretAllowedHosts } from '#mcp/secrets/service.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
 import { grantPersonalCredentialToOrg } from '#worker/credentials/personal-credentials.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { buildKodyModuleBundle } from '#worker/package-runtime/module-graph.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -138,13 +139,25 @@ async function savePersonalSecret(
 		allowedHosts: ['upstream.example.com'],
 		audit: null,
 	})
-	if (!grantToOrg) return
 	const [credentialId] = await findCredentialIdsByLegacyName(
 		env.APP_DB,
 		owner,
 		{ type: 'secret', name },
 	)
 	if (!credentialId) throw new Error('credential id not found')
+	await grantCreatorAccess({
+		env,
+		orgId: owner,
+		creatorUserId: person.stableUserId,
+		resources: [
+			{
+				resourceType: 'credential',
+				resourceId: credentialId,
+				family: 'secret',
+			},
+		],
+	})
+	if (!grantToOrg) return
 	await grantPersonalCredentialToOrg({
 		db: env.APP_DB,
 		ownerPersonId: person.personId,

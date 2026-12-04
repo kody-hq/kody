@@ -1,3 +1,4 @@
+import { loadReadableEmailInboxIds } from '#worker/email/authorize-email-message.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -16,7 +17,7 @@ export const emailInboxListCapability = defineDomainCapability(
 	{
 		name: 'emailInboxList',
 		contextRuns: 'allow',
-		orgPermission: 'email:read',
+		orgPermission: 'none',
 		description:
 			'List email inboxes and automatic platform addresses for the current org.',
 		keywords: ['email', 'inbox', 'address', 'list'],
@@ -28,15 +29,23 @@ export const emailInboxListCapability = defineDomainCapability(
 		async handler(_args, ctx) {
 			const user = await requireVerifiedEmailAccountUser(ctx)
 			const ownerId = emailOwnerOrgId(ctx, user)
-			const [inboxes, addresses] = await Promise.all([
+			const [inboxes, addresses, readableInboxIds] = await Promise.all([
 				listEmailInboxesForUser({ db: ctx.env.APP_DB, userId: ownerId }),
 				listEmailInboxAddressesForUser({
 					db: ctx.env.APP_DB,
 					userId: ownerId,
 				}),
+				loadReadableEmailInboxIds({
+					env: ctx.env,
+					request: ctx.callerContext.request,
+				}),
 			])
+			const visible =
+				readableInboxIds === null
+					? inboxes
+					: inboxes.filter((inbox) => readableInboxIds.includes(inbox.id))
 			return {
-				inboxes: inboxes.map((inbox) => ({
+				inboxes: visible.map((inbox) => ({
 					id: inbox.id,
 					name: inbox.name,
 					description: inbox.description,

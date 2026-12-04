@@ -162,5 +162,5 @@ test('a secret placeholder resolves a personal credential granted into the org',
 	// lookup misses in the org and in Bea's personal store.
 	await expect(
 		t.resolveSecret(t.requestAs('bea', 'owner')),
-	).resolves.toMatchObject({ found: false, value: null })
+	).rejects.toBeInstanceOf(AuthorizationError)
 })

@@ -44,7 +44,8 @@ const keyScopeDescriptions: Partial<Record<OrgPermission, string>> = {
 	'package:publish': 'Publish packages to the community catalog.',
 	'package:manage_access': 'Manage package access grants.',
 	'secret:use': 'Use secrets without reading plaintext.',
-	'secret:read_local':
+	'secret:view': 'See secret metadata without reading plaintext.',
+	'secret:read':
 		'Read secret values on this machine with the Kody CLI, only for secrets a person turned on local reads for.',
 	'secret:write': 'Change existing secrets (plaintext is never returned).',
 	'secret:create': 'Create new secrets.',
@@ -55,7 +56,8 @@ const keyScopeDescriptions: Partial<Record<OrgPermission, string>> = {
 	'job:execute': 'Run package jobs.',
 	'email:read': 'Read inboxes and messages.',
 	'email:send': 'Send email.',
-	'integration:read': 'Read OAuth integrations and connected MCP servers.',
+	'integration:view':
+		'See OAuth integration and connected MCP server metadata.',
 	'integration:use': 'Use connected integrations.',
 	'app:read': 'Read package apps.',
 	'app:execute': 'Run package apps.',

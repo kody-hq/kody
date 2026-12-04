@@ -1,3 +1,4 @@
+import { personalOrgAccessD1 } from '#worker/test-support/org-binding-query.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import type * as authSession from '#app/auth-session.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
@@ -295,7 +296,14 @@ const {
 } = await import('./account-mcp-servers.test-support.ts')
 
 const env = {
-	APP_DB: {} as D1Database,
+	APP_DB: personalOrgAccessD1({
+		orgId: 'stable-user-1',
+		grants: ['server-1', 'server-2'].flatMap((resourceId) =>
+			(
+				['integration:view', 'integration:write', 'integration:delete'] as const
+			).map((permission) => ({ resourceId, permission })),
+		),
+	}),
 	AUDIT_DB: createAuditTestDb(),
 } as Env
 const apiUrl = 'https://example.com/account/mcp-servers.json'
@@ -676,6 +684,11 @@ test('the OAuth callback finishes in the org that owns the server when the perso
 			}),
 		}),
 		'integration:write',
+		expect.objectContaining({
+			type: 'credential',
+			id: 'server-1',
+			orgId: acmeId,
+		}),
 	)
 	expect(mockModule.hubOwners).toEqual([acmeId])
 	expect(mockModule.setMcpServerLastError).toHaveBeenCalledWith(

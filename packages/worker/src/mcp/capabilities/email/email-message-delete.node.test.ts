@@ -20,26 +20,22 @@ vi.mock('#worker/email/authorize-email-message.ts', () => ({
 	}),
 }))
 
+import { createEmailCapabilityTestDb } from '#worker/test-support/create-email-capability-db.ts'
+
 const { emailMessageDeleteCapability } =
 	await import('./email-message-delete.ts')
 
-function createUsersDb(emailVerifiedAt: string | null) {
-	return {
-		prepare: () => ({
-			bind: () => ({
-				first: async () => ({ email_verified_at: emailVerifiedAt }),
-			}),
-		}),
-	} as unknown as D1Database
-}
-
-function createEnv(options: { emailVerifiedAt?: string | null } = {}) {
-	return {
-		APP_DB: createUsersDb(
+async function createEnv(options: { emailVerifiedAt?: string | null } = {}) {
+	const { db } = await createEmailCapabilityTestDb({
+		userId: 'user-1',
+		email: 'user-1@example.com',
+		emailVerifiedAt:
 			options.emailVerifiedAt === undefined
 				? '2026-01-01T00:00:00.000Z'
 				: options.emailVerifiedAt,
-		),
+	})
+	return {
+		APP_DB: db,
 	} as Env
 }
 
@@ -60,7 +56,7 @@ test('emailMessageDelete requires a signed-in, verified owner and deletes that m
 		emailMessageDeleteCapability.handler(
 			{ message_id: 'message-1' },
 			{
-				env: createEnv(),
+				env: await createEnv(),
 				callerContext: createMcpCallerContext({
 					source: { kind: 'mcp-oauth' },
 					baseUrl: 'https://example.com',
@@ -73,14 +69,14 @@ test('emailMessageDelete requires a signed-in, verified owner and deletes that m
 		emailMessageDeleteCapability.handler(
 			{ message_id: 'message-1' },
 			{
-				env: createEnv({ emailVerifiedAt: null }),
+				env: await createEnv({ emailVerifiedAt: null }),
 				callerContext: createUserContext(),
 			},
 		),
 	).rejects.toThrow(/Account email is not verified/)
 	expect(mocks.deleteEmailMessage).not.toHaveBeenCalled()
 
-	const env = createEnv()
+	const env = await createEnv()
 	mocks.deleteEmailMessage.mockResolvedValueOnce(true)
 	await expect(
 		emailMessageDeleteCapability.handler(
@@ -100,7 +96,7 @@ test('emailMessageDelete requires a signed-in, verified owner and deletes that m
 })
 
 test('emailMessageDelete fails fast on missing or foreign message ids', async () => {
-	const env = createEnv()
+	const env = await createEnv()
 	mocks.deleteEmailMessage.mockResolvedValueOnce(false)
 
 	await expect(

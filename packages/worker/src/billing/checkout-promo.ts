@@ -53,7 +53,7 @@ export const promoClaimMetadataKeys = {
 } as const
 
 const unknownPromoRejection = "That promo code isn't valid."
-const expiredPromoRejection = 'That promo code has expired.'
+export const expiredPromoRejection = 'That promo code has expired.'
 const redeemedPromoRejection = 'That promo code has already been used.'
 
 /** Customer-facing promo code text: trimmed, or null when the field was empty. */
@@ -135,7 +135,8 @@ export async function resolveCheckoutPromotionCode(
 	env: StripeEnv,
 	input: { code: string; interval: BillingInterval; now: Date },
 ): Promise<
-	{ ok: true; id: string; claimKey: string } | { ok: false; error: string }
+	| { ok: true; id: string; claimKey: string; singleInvoice?: boolean }
+	| { ok: false; error: string }
 > {
 	const promotion = await findActivePromotionCode(env, input.code)
 	if (!promotion || !promotion.active) {
@@ -171,7 +172,13 @@ export async function resolveCheckoutPromotionCode(
 	}
 	const mismatch = promoIntervalMismatch(codeInterval, input.interval)
 	if (mismatch) return { ok: false, error: mismatch }
-	return { ok: true, id: promotion.id, claimKey }
+	const duration = promotion.coupon?.duration
+	return {
+		ok: true,
+		id: promotion.id,
+		claimKey,
+		...(duration ? { singleInvoice: duration === 'once' } : {}),
+	}
 }
 
 /** Shown when Stripe still rejects a validated code at session creation. */
@@ -183,7 +190,7 @@ export const promoRejectedByStripe =
  * Session after 24 hours at most, and `checkout.session.expired` releases the
  * row when it arrives. The age bound covers a webhook that never did.
  */
-const promoReservationMaxAgeMs = 25 * 60 * 60 * 1000
+export const promoReservationMaxAgeMs = 25 * 60 * 60 * 1000
 
 /**
  * Reserve the person's claim under `claimKey` before the Checkout Session
@@ -261,20 +268,32 @@ export async function hasBlockingPromoClaim(input: {
 }
 
 /** Tie the reservation to the Checkout Session Stripe created for it. */
-export async function attachPromoReservationSession(input: {
+export function prepareAttachPromoReservationSession(input: {
 	db: D1Database
 	userId: string
 	claimKey: string
 	checkoutSessionId: string
-}): Promise<void> {
-	await input.db
+	currentOrgId?: string
+}): D1PreparedStatement {
+	return input.db
 		.prepare(
 			`UPDATE billing_promo_claims
 			 SET checkout_session_id = ?
-			 WHERE user_id = ? AND claim_key = ? AND status = 'reserved'`,
+			 WHERE user_id = ? AND claim_key = ? AND status = 'reserved'
+			   AND checkout_session_id IS NULL
+			   AND (? IS NULL OR EXISTS (
+			     SELECT 1 FROM orgs
+			     WHERE id = ? AND stripe_checkout_session_id = ? AND deleted_at IS NULL
+			   ))`,
 		)
-		.bind(input.checkoutSessionId, input.userId, input.claimKey)
-		.run()
+		.bind(
+			input.checkoutSessionId,
+			input.userId,
+			input.claimKey,
+			input.currentOrgId ?? null,
+			input.currentOrgId ?? null,
+			input.checkoutSessionId,
+		)
 }
 
 /** Release a reservation whose checkout never started (Stripe refused it). */

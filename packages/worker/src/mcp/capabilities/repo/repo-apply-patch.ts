@@ -29,7 +29,7 @@ export const repoApplyPatchCapability = defineDomainCapability(
 	{
 		name: 'repoApplyPatch',
 		contextRuns: 'allow',
-		orgPermission: 'package:write',
+		orgPermission: { targetlessOwner: 'package:write' },
 		description: [
 			'Apply a unified-diff patch to the active repo session workspace.',
 			fileLevelApiNote,

@@ -3,7 +3,11 @@ import {
 	loadUsageAttribution,
 	loadUsageLimits,
 } from '#start/server/account-collections'
-import { whereItWentSectionId } from '#universal/org-pages.ts'
+import {
+	whereItWentSectionId,
+	orgBillingPath,
+	orgUsageCreditsPath,
+} from '#universal/org-pages.ts'
 import { PageSection } from '../components/page-section.tsx'
 import { createPageQuery } from '../page-query.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
@@ -43,7 +47,6 @@ import {
 	getSquircleCss,
 } from '#universal/styles/style-primitives.ts'
 import { warningOffersCredits } from '#universal/compute-overage.ts'
-import { orgBillingPath, orgUsageCreditsPath } from '#universal/org-pages.ts'
 import { formatCappedPercent } from '#universal/usage-presentation.ts'
 import { creditsActionForWallet } from '#client/routes/account-usage-shared.ts'
 import { AccountUsageCreditsSection } from './account-usage-credits.tsx'
@@ -499,6 +502,7 @@ export function AccountUsagePage({
 							orgSlug={orgSlug}
 							credits={usage.credits}
 							newSubscription={usage.stripePlan === null}
+							giftTrialCheckout={usage.giftTrialCheckout}
 							notice={usage.notice}
 							error={usage.error}
 						/>

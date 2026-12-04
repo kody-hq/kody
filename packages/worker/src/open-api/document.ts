@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import type { BuiltCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
 import {
@@ -63,7 +64,7 @@ type OpenApiOperation = {
 	 * Org permission the caller must hold (`none`: touches no org data). A list
 	 * means any one of them; the handler picks per call (create vs update).
 	 */
-	'x-kody-permission': SurfacePermission
+	'x-kody-permission': OrgPermission | 'none' | ReadonlyArray<OrgPermission>
 	'x-kody-read-only': boolean
 	'x-kody-feature-flag'?: string
 }
@@ -357,6 +358,15 @@ function describeWithPermission(resolved: ResolvedApiOperation) {
 	return `${resolved.description}\n\nOrg permission: ${permission}.`
 }
 
+function publishedPermission(
+	permission: SurfacePermission,
+): OpenApiOperation['x-kody-permission'] {
+	const permissions = surfacePermissionList(permission)
+	if (permissions.length === 0) return 'none'
+	if (permissions.length === 1) return permissions[0]!
+	return permissions
+}
+
 function buildGatewayFetchStreamOperation(
 	resolved: ResolvedApiOperation,
 ): OpenApiOperation {
@@ -444,7 +454,7 @@ function buildGatewayFetchStreamOperation(
 			},
 		},
 		security: [{ apiToken: [] }],
-		'x-kody-permission': resolved.permission,
+		'x-kody-permission': publishedPermission(resolved.permission),
 		'x-kody-read-only': resolved.readOnly,
 	}
 }
@@ -568,7 +578,7 @@ function buildOperation(
 			...documentedErrorResponses(),
 		},
 		security: [{ apiToken: [] }],
-		'x-kody-permission': resolved.permission,
+		'x-kody-permission': publishedPermission(resolved.permission),
 		'x-kody-read-only': resolved.readOnly,
 		...(resolved.featureFlag
 			? { 'x-kody-feature-flag': resolved.featureFlag }

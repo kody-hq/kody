@@ -3,6 +3,7 @@ import {
 	collaboratorCapabilityContext,
 	collaboratorPeople,
 	insertCollaboratorGrant,
+	insertCreatorGrants,
 	type PackageCollaboratorsSeed,
 	seedPackageCollaborators,
 } from '#worker/test-support/package-collaborators-seed.ts'
@@ -22,6 +23,7 @@ const {
 
 async function createSeed(): Promise<PackageCollaboratorsSeed> {
 	const seed = await seedPackageCollaborators()
+	insertCreatorGrants(seed)
 	mocks.resolveSavedPackage.mockReset()
 	mocks.resolveSavedPackage.mockImplementation(
 		async (input: { userId: string; packageIdOrKodyId: string }) =>
@@ -92,6 +94,13 @@ test('lists team, member, and outside collaborators', async () => {
 			preset: 'contribute',
 		},
 		{
+			grant_id: 'creator-ada-pkg-1',
+			kind: 'member',
+			username: 'ada',
+			team_slug: null,
+			preset: 'manage',
+		},
+		{
 			grant_id: 'grant-bob',
 			kind: 'member',
 			username: 'bob',
@@ -130,6 +139,7 @@ test('an outside collaborator with Manage can list; Use cannot', async () => {
 		collaboratorCapabilityContext(seed, 'dan', null),
 	)
 	expect(listed.collaborators.map((row) => row.username)).toEqual([
+		'ada',
 		'dan',
 		'erin',
 	])
@@ -229,15 +239,9 @@ test('set takes an advanced permission list instead of a preset', async () => {
 	})
 })
 
-test('set refuses owners and ambiguous subjects', async () => {
+test('set refuses ambiguous subjects', async () => {
 	const seed = await createSeed()
 	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
-	await expect(
-		packageCollaboratorSetCapability.handler(
-			{ package_id: 'pkg-1', username: 'ada', preset: 'use' },
-			ctx,
-		),
-	).rejects.toThrow(/Owners and Admins already have full access/)
 	await expect(
 		packageCollaboratorSetCapability.handler(
 			{
@@ -332,6 +336,8 @@ test('remove revokes a grant on this package only', async () => {
 		{ package_id: 'pkg-1' },
 		ctx,
 	)
-	expect(listed.collaborators).toEqual([])
+	expect(listed.collaborators.map((row) => row.grant_id)).toEqual([
+		'creator-ada-pkg-1',
+	])
 	expect(await auditActions(seed)).toEqual(['grant.revoked'])
 })

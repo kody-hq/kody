@@ -12,9 +12,14 @@ import { expect, test } from 'vitest'
 import { z } from 'zod'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import {
+	createAuditTestDb,
+	createTestOrgAuditWriter,
+} from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
@@ -84,6 +89,18 @@ async function setup() {
 		name: 'apiKey',
 		value: 'secret-value',
 		audit: null,
+	})
+	const secret = sqlite
+		.prepare("SELECT id FROM secret_entries WHERE name = 'apiKey'")
+		.get()
+	if (typeof secret?.id !== 'string') throw new Error('Missing fixture secret')
+	await grantCreatorAccess({
+		env,
+		orgId,
+		creatorUserId: personIdFromStored(ownerId),
+		resources: [
+			{ resourceType: 'credential', resourceId: secret.id, family: 'secret' },
+		],
 	})
 	const ctx = (
 		userId: string,
@@ -275,7 +292,7 @@ test('a repeated permission is stored once on a profile grant', async () => {
 })
 
 test('accessGrant gives an existing profile run access on an execution context the caller operates', async () => {
-	const { owner, db, orgId, ownerId } = await setup()
+	const { env, owner, db, orgId, ownerId } = await setup()
 	await db
 		.prepare(
 			`INSERT INTO execution_contexts (id, org_id, operator_user_id, all_members, name,
@@ -284,6 +301,17 @@ test('accessGrant gives an existing profile run access on an execution context t
 		)
 		.bind(orgId, ownerId, now)
 		.run()
+	await upsertGrant({
+		db,
+		orgId,
+		resourceType: 'execution_context',
+		resourceId: 'ec_mac',
+		subject: { type: 'user', id: personIdFromStored(ownerId) },
+		preset: null,
+		permissions: ['execution_context:command'],
+		createdByUserId: ownerId,
+		audit: createTestOrgAuditWriter({ appDb: db, db: env.AUDIT_DB }),
+	})
 	const profileId = await createProfile(owner, 'runner-bot')
 	const { grant } = await accessGrantCapability.handler(
 		{

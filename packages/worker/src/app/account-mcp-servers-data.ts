@@ -1,4 +1,8 @@
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import {
+	listScopeIncludes,
+	loadResourceListScope,
+} from '#worker/authorization/authorize.ts'
 import type { AccountMcpServersLoaderData } from '#universal/loader-data.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -40,16 +44,17 @@ export async function loadAccountMcpServersData(input: {
 		env: input.env,
 		requestUrl: input.requestUrl,
 	})
-	const [serverData, savedPackages] = await Promise.all([
-		listMcpServerSettings({ env: input.env, userId }).then(async (settings) => {
-			if (settings.length === 0 || input.includeStatus === false)
-				return { settings, marks: [], snapshot: null }
-			const [marks, snapshot] = await Promise.all([
-				listPlatformProviderMarks({ db: input.env.APP_DB }),
-				loadMcpClientHubReadSnapshotOrNull({ env: input.env, userId }),
-			])
-			return { settings, marks, snapshot }
-		}),
+	const [settings, savedPackages] = await Promise.all([
+		Promise.all([
+			listMcpServerSettings({ env: input.env, userId }),
+			loadResourceListScope(
+				{ env: input.env, request: input.user.request },
+				'integration:view',
+				'credential',
+			),
+		]).then(([stored, scope]) =>
+			stored.filter((setting) => listScopeIncludes(scope, setting.id)),
+		),
 		input.packageOptions
 			? input.packageOptions.approvalPackageId
 				? getSavedPackageById(input.env.APP_DB, {
@@ -59,7 +64,13 @@ export async function loadAccountMcpServersData(input: {
 				: []
 			: listSavedPackagesByUserId(input.env.APP_DB, { userId }),
 	])
-	const { settings, marks, snapshot } = serverData
+	const [marks, snapshot] =
+		settings.length > 0 && input.includeStatus !== false
+			? await Promise.all([
+					listPlatformProviderMarks({ db: input.env.APP_DB }),
+					loadMcpClientHubReadSnapshotOrNull({ env: input.env, userId }),
+				])
+			: [[], null]
 	const snapshotsByServer = new Map(
 		snapshot?.servers.map((server) => [server.serverId, server]),
 	)

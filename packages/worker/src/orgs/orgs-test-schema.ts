@@ -5,6 +5,13 @@ import { isDuplicateColumnError } from '#worker/soft-delete/test-schema.ts'
 export async function ensureOrgsTestSchema(db: D1Database) {
 	await db
 		.prepare(
+			`CREATE TABLE IF NOT EXISTS access_write_guard (
+			ok INTEGER NOT NULL CONSTRAINT confer_authority_changed CHECK (ok = 1)
+		)`,
+		)
+		.run()
+	await db
+		.prepare(
 			`CREATE TABLE IF NOT EXISTS orgs (
 				id TEXT PRIMARY KEY NOT NULL,
 				slug TEXT NOT NULL UNIQUE,
@@ -15,6 +22,7 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				plan TEXT NOT NULL DEFAULT 'free',
 				entitlement_ladder TEXT NOT NULL DEFAULT 'public',
 				stripe_customer_id TEXT,
+				stripe_checkout_session_id TEXT,
 				stripe_plan TEXT,
 				stripe_price_id TEXT,
 				stripe_plan_refreshed_at TEXT,
@@ -65,6 +73,7 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 		"session_analytics TEXT NOT NULL DEFAULT 'unset'",
 		'second_agent_gift_invoice_credit_requested_at TEXT',
 		'second_agent_gift_invoice_credit_id TEXT',
+		'stripe_checkout_session_id TEXT',
 	]) {
 		try {
 			await db.prepare(`ALTER TABLE orgs ADD COLUMN ${column}`).run()
@@ -176,7 +185,8 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				deleted_at TEXT,
 				origin TEXT NOT NULL DEFAULT 'manual',
 				expires_at TEXT,
-				allow_unmappable_credential_changes INTEGER NOT NULL DEFAULT 0
+				allow_unmappable_credential_changes INTEGER NOT NULL DEFAULT 0,
+				backfill_source TEXT
 			)`,
 		)
 		.run()
@@ -202,6 +212,14 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				site_role TEXT,
 				CHECK (owner_kind <> 'person' OR acting_user_id IS NOT NULL),
 				CHECK ((parent_profile_id IS NULL) = (depth = 1))
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
+			`CREATE TABLE IF NOT EXISTS access_write_guard (
+				id INTEGER PRIMARY KEY,
+				ok INTEGER NOT NULL CONSTRAINT confer_authority_changed CHECK (ok = 1)
 			)`,
 		)
 		.run()

@@ -19,6 +19,7 @@ export const oauthAppConnectionRefSchema = z.object({
 })
 
 export const oauthAppPublicSchema = z.object({
+	credential_id: z.string().min(1),
 	slug: z.string().min(1),
 	provider: z.string().min(1),
 	label: z.string().nullable(),
@@ -52,6 +53,7 @@ export function toOauthAppPublic(
 		'connectionCount' in app ? app.connectionCount : connections.length
 	const logoPaths = buildUserOauthAppLogoPaths(app)
 	return {
+		credential_id: app.credentialId,
 		slug: app.slug,
 		provider: app.provider,
 		label: app.label,

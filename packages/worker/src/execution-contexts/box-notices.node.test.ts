@@ -63,7 +63,9 @@ test('excess is the box login minus the grantee, per permission and resource', (
 	expect(boxExcess(box, grantee)).toEqual([
 		{ permission: 'package:execute', resource: 'package:pkg_b' },
 	])
-	expect(boxExcess(box, compiled({ owner: true }))).toEqual([])
+	expect(boxExcess(box, compiled({ owner: true, org: ['org:read'] }))).toEqual(
+		box.slice(1),
+	)
 	expect(boxExcess([{ permission: 'owner', resource: null }], grantee)).toEqual(
 		[{ permission: 'owner', resource: null }],
 	)
@@ -197,7 +199,7 @@ test('refresh records an Owner box login as excess and flags team misconfigurati
 	const elevation = notices.find((notice) => notice.kind === 'elevation')
 	expect(elevation?.subjectUserId).toBe('user_friend')
 	expect(elevation?.detail).toMatchObject({
-		entries: [{ permission: 'owner', resource: null }],
+		entries: expect.arrayContaining([{ permission: 'owner', resource: null }]),
 	})
 	expect(
 		notices.find((notice) => notice.kind === 'misconfigured')?.detail,

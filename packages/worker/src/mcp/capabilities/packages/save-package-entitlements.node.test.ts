@@ -387,6 +387,22 @@ async function setup({
 	if (member) {
 		if (!teamOrg) throw new Error('A member needs a team org.')
 		await joinAsMaintainer({ db, orgId: teamOrg.id, userId, ...member })
+	} else {
+		const audit = createTestOrgAuditWriter({ actorUserId: userId })
+		for (const row of seedRows) {
+			await upsertGrant({
+				db,
+				orgId: ownerUserId,
+				resourceType: 'package',
+				resourceId: String(row['id']),
+				family: 'package',
+				subject: { type: 'user', id: userId },
+				preset: 'manage',
+				permissions: null,
+				createdByUserId: userId,
+				audit,
+			})
+		}
 	}
 	const ctx = {
 		env: { APP_DB: db } as Env,

@@ -89,23 +89,23 @@ test('rewrites each §5.3 legacy scope to the fixed org-permission set', () => {
 		'email:write',
 	])
 	expect(rewriteLegacyApiTokenScopes(['integrations:read'])).toEqual([
-		'integration:read',
+		'integration:view',
 	])
 	expect(rewriteLegacyApiTokenScopes(['mcp-servers:read'])).toEqual([
-		'integration:read',
+		'integration:view',
 	])
 	expect(rewriteLegacyApiTokenScopes(['integrations:write'])).toEqual([
 		'integration:create',
 		'integration:delete',
-		'integration:read',
 		'integration:use',
+		'integration:view',
 		'integration:write',
 	])
 	expect(rewriteLegacyApiTokenScopes(['mcp-servers:write'])).toEqual([
 		'integration:create',
 		'integration:delete',
-		'integration:read',
 		'integration:use',
+		'integration:view',
 		'integration:write',
 	])
 	expect(rewriteLegacyApiTokenScopes(['runs:read'])).toEqual([
@@ -140,8 +140,8 @@ test('rewrites each §5.3 legacy scope to the fixed org-permission set', () => {
 		'app:read',
 		'email:read',
 		'email:send',
-		'integration:read',
 		'integration:use',
+		'integration:view',
 		'job:execute',
 		'job:read',
 		'memory:read',
@@ -167,8 +167,8 @@ test('unionLocalExecuteParityScopes adds the parity set only when org:execute is
 		'billing:read',
 		'email:read',
 		'email:send',
-		'integration:read',
 		'integration:use',
+		'integration:view',
 		'job:execute',
 		'job:read',
 		'member:read',
@@ -190,8 +190,8 @@ test('unionLocalExecuteParityScopes adds the parity set only when org:execute is
 		'app:read',
 		'email:read',
 		'email:send',
-		'integration:read',
 		'integration:use',
+		'integration:view',
 		'job:execute',
 		'job:read',
 		'memory:read',

@@ -21,6 +21,8 @@ import {
 } from './offer.ts'
 
 const mocks = vi.hoisted(() => ({
+	getCheckoutSession: vi.fn<typeof StripeClient.getCheckoutSession>(),
+	expireCheckoutSession: vi.fn<typeof StripeClient.expireCheckoutSession>(),
 	createCheckoutSession:
 		vi.fn<(...args: Array<unknown>) => Promise<{ id: string; url: string }>>(),
 	listSubscriptions:
@@ -33,6 +35,8 @@ vi.mock('#worker/billing/stripe-client.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof StripeClient>()
 	return {
 		...actual,
+		getCheckoutSession: mocks.getCheckoutSession,
+		expireCheckoutSession: mocks.expireCheckoutSession,
 		createCheckoutSession: (...args: Array<unknown>) =>
 			mocks.createCheckoutSession(...args),
 		listSubscriptions: (...args: Array<unknown>) =>
@@ -134,10 +138,21 @@ beforeEach(async () => {
 		STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
 		APP_DB: db,
 	} as unknown as Env
-	mocks.createCheckoutSession.mockResolvedValue({
-		id: 'cs_test',
-		url: 'https://checkout.stripe.com/c/pay/cs_test',
+	let checkoutCount = 0
+	mocks.createCheckoutSession.mockImplementation(async () => {
+		const id = checkoutCount++ === 0 ? 'cs_test' : `cs_test_${checkoutCount}`
+		return { id, url: `https://checkout.stripe.com/c/pay/${id}` }
 	})
+	mocks.getCheckoutSession.mockImplementation(async (_env, id) => ({
+		id,
+		status: 'expired',
+		payment_status: 'unpaid',
+		subscription: null,
+		metadata: null,
+		customer: null,
+		client_reference_id: null,
+	}))
+	mocks.expireCheckoutSession.mockResolvedValue(undefined)
 	mocks.listSubscriptions.mockResolvedValue([])
 	stripeCodes()
 })
@@ -201,13 +216,14 @@ async function checkout(
 		body: { plan: 'pro', ...body },
 	})
 	const session = mocks.createCheckoutSession.mock.lastCall?.[1] as
-		| { priceId: string; promotionCodeId?: string }
+		| { priceId: string; promotionCodeId?: string; trialEndUnix?: number }
 		| undefined
 	return {
 		status: response.status,
 		data: response.data,
 		priceId: session?.priceId,
 		promotionCodeId: session?.promotionCodeId,
+		trialEndUnix: session?.trialEndUnix,
 	}
 }
 
@@ -386,6 +402,363 @@ test('a typed code wins over the campaign code and keeps its own validation', as
 		mocks.findActivePromotionCode.mock.calls.map((call) => call[1]),
 	).toEqual(['NOPE'])
 	expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
+})
+
+function orgCheckoutSessionId() {
+	return sqlite
+		.prepare(
+			`SELECT stripe_checkout_session_id FROM orgs WHERE id = 'org-acme'`,
+		)
+		.get()?.stripe_checkout_session_id
+}
+
+function stripeSession(id: string, status: string, payment_status = 'unpaid') {
+	return {
+		id,
+		status,
+		payment_status,
+		subscription: null,
+		metadata: null,
+		customer: null,
+		client_reference_id: null,
+	}
+}
+
+test.each([
+	{
+		code: 'NOPE',
+		interval: 'year',
+		now: duringSale,
+		error: "That promo code isn't valid.",
+	},
+	{
+		code: 'BLACKFRIDAY-YEARLY',
+		interval: 'year',
+		now: saleEnd,
+		error: 'That promo code has expired.',
+	},
+] as const)(
+	'an invalid typed promo leaves the open checkout and its claim alone ($code)',
+	async ({ code, interval, now, error }) => {
+		await checkout('ada', 'acme', { interval: 'month' })
+		const sessionId = String(orgCheckoutSessionId())
+		const before = claimRows()
+		mocks.getCheckoutSession.mockResolvedValueOnce(
+			stripeSession(sessionId, 'open'),
+		)
+		vi.setSystemTime(now)
+
+		expect(
+			await checkout('ada', 'acme', { interval, promoCode: code }),
+		).toMatchObject({
+			status: 400,
+			data: { ok: false, error },
+		})
+		expect(mocks.getCheckoutSession).not.toHaveBeenCalled()
+		expect(mocks.expireCheckoutSession).not.toHaveBeenCalled()
+		expect(mocks.createCheckoutSession).toHaveBeenCalledTimes(1)
+		expect(orgCheckoutSessionId()).toBe(sessionId)
+		expect(claimRows()).toEqual(before)
+	},
+)
+
+test.each(['Free', 'Pro trial'])(
+	'%s org gets the yearly sale price after backing out of monthly Checkout',
+	async (plan) => {
+		const trialEnd = '2026-12-10T00:00:00.000Z'
+		const trialEndUnix =
+			plan === 'Pro trial' ? Date.parse(trialEnd) / 1000 : undefined
+		if (plan === 'Pro trial') {
+			sqlite
+				.prepare(
+					`UPDATE orgs SET second_agent_standard_gift_expires_at = ? WHERE id = 'org-acme'`,
+				)
+				.run(trialEnd)
+		} else {
+			// Exercise the pre-deploy claim lookup for an org without a stored session.
+			mocks.createCheckoutSession.mockResolvedValueOnce({
+				id: 'cs_monthly',
+				url: 'https://checkout.stripe.com/c/pay/cs_monthly',
+			})
+		}
+		const monthly = await checkout('ada', 'acme', { interval: 'month' })
+		expect(monthly).toMatchObject({
+			status: 200,
+			promotionCodeId: 'promo_monthly',
+			trialEndUnix,
+		})
+		const monthlyId = String(orgCheckoutSessionId())
+		if (plan === 'Free') {
+			sqlite
+				.prepare(
+					`UPDATE orgs SET stripe_checkout_session_id = NULL WHERE id = 'org-acme'`,
+				)
+				.run()
+		}
+		mocks.getCheckoutSession.mockResolvedValueOnce(
+			stripeSession(monthlyId, 'open'),
+		)
+		mocks.expireCheckoutSession.mockImplementationOnce(async () => {
+			expect(claimRows()).toEqual([
+				expect.objectContaining({ promotion_code_id: 'promo_monthly' }),
+			])
+		})
+		const yearly = await checkout('ada', 'acme', { interval: 'year' })
+		expect(yearly).toMatchObject({
+			status: 200,
+			promotionCodeId: 'promo_yearly',
+			trialEndUnix: undefined,
+		})
+		const yearlyInput = mocks.createCheckoutSession.mock.lastCall?.[1] as
+			| { metadata: Record<string, string> }
+			| undefined
+		expect(yearlyInput?.metadata.kody_gift_trial_single_invoice_promo).toBe(
+			plan === 'Pro trial' ? 'true' : undefined,
+		)
+		expect(mocks.expireCheckoutSession).toHaveBeenCalledExactlyOnceWith(
+			env,
+			monthlyId,
+		)
+		expect(orgCheckoutSessionId()).not.toBe(monthlyId)
+		expect(claimRows()).toEqual([
+			expect.objectContaining({
+				promotion_code_id: 'promo_yearly',
+				status: 'reserved',
+			}),
+		])
+	},
+)
+
+test('a gift trial below the Checkout minimum still gets the sale without deferring billing', async () => {
+	sqlite
+		.prepare(
+			`UPDATE orgs SET second_agent_standard_gift_expires_at = ? WHERE id = 'org-acme'`,
+		)
+		.run(new Date(duringSale.getTime() + 47 * 60 * 60 * 1000).toISOString())
+	expect(await checkout('ada', 'acme', { interval: 'month' })).toMatchObject({
+		status: 200,
+		promotionCodeId: 'promo_monthly',
+		trialEndUnix: undefined,
+	})
+})
+
+test.each([
+	'campaign code',
+	'other once coupon',
+	'no promo',
+	'Stripe rejects auto promo',
+])(
+	'gift trial checkout with %s uses the billing terms of the applied discount',
+	async (scenario) => {
+		const trialEnd = '2026-12-10T00:00:00.000Z'
+		sqlite
+			.prepare(
+				`UPDATE orgs SET second_agent_standard_gift_expires_at = ? WHERE id = 'org-acme'`,
+			)
+			.run(trialEnd)
+		let promotionCodeId: string | undefined
+		let promoCode: string | undefined
+		let interval: 'month' | 'year' = 'year'
+		if (scenario === 'campaign code') {
+			promoCode = 'BLACKFRIDAY-YEARLY'
+			promotionCodeId = 'promo_yearly'
+		} else if (scenario === 'other once coupon') {
+			interval = 'month'
+			promoCode = 'OTHER'
+			promotionCodeId = 'promo_other_once'
+			mocks.findActivePromotionCode.mockResolvedValueOnce({
+				active: true,
+				id: promotionCodeId,
+				coupon: { duration: 'once' },
+			})
+		} else if (scenario === 'no promo') {
+			mocks.findActivePromotionCode.mockResolvedValueOnce(null)
+		} else {
+			consoleError.mockImplementation(() => {})
+			mocks.createCheckoutSession.mockRejectedValueOnce(
+				new StripeApiError('Coupon cannot be applied', { status: 400 }),
+			)
+		}
+		expect(
+			await checkout('ada', 'acme', { interval, promoCode }),
+		).toMatchObject({
+			status: 200,
+			promotionCodeId,
+			trialEndUnix: promotionCodeId ? undefined : Date.parse(trialEnd) / 1000,
+		})
+		if (scenario === 'Stripe rejects auto promo') {
+			expect(consoleError).toHaveBeenCalledWith(
+				'billing_checkout_promo_rejected',
+				expect.objectContaining({ orgId: 'org-acme' }),
+			)
+		}
+	},
+)
+
+test.each(['already paid', 'paid during expiration'])(
+	'%s checkout keeps its claim and blocks a replacement',
+	async (scenario) => {
+		await checkout('ada', 'acme', { interval: 'month' })
+		const before = claimRows()
+		if (scenario === 'paid during expiration') {
+			mocks.getCheckoutSession.mockResolvedValueOnce(
+				stripeSession('cs_test', 'open'),
+			)
+			mocks.expireCheckoutSession.mockRejectedValueOnce(
+				new StripeApiError('Session not open.', { status: 400 }),
+			)
+		}
+		mocks.getCheckoutSession.mockResolvedValueOnce(
+			stripeSession('cs_test', 'complete', 'paid'),
+		)
+		const result = await checkout('ada', 'acme', { interval: 'year' })
+		expect(result.status).toBe(409)
+		expect(result.data).toMatchObject({
+			ok: false,
+			error: expect.stringContaining('already has a paid plan'),
+		})
+		expect(mocks.expireCheckoutSession).toHaveBeenCalledTimes(
+			scenario === 'already paid' ? 0 : 1,
+		)
+		expect(mocks.createCheckoutSession).toHaveBeenCalledTimes(1)
+		expect(claimRows()).toEqual(before)
+		expect(orgCheckoutSessionId()).toBe('cs_test')
+	},
+)
+
+test.each(['canceled', 'active', 'unrelated canceled'])(
+	'a stored completed checkout for subscription case %s is never expired',
+	async (status) => {
+		await checkout('ada', 'acme', { interval: 'month' })
+		sqlite
+			.prepare(
+				`UPDATE orgs SET stripe_customer_id = 'cus_acme' WHERE id = 'org-acme'`,
+			)
+			.run()
+		sqlite.prepare(`UPDATE billing_promo_claims SET status = 'claimed'`).run()
+		const before = claimRows()
+		mocks.getCheckoutSession.mockResolvedValueOnce({
+			...stripeSession('cs_test', 'complete', 'paid'),
+			subscription: 'sub_completed',
+		})
+		mocks.listSubscriptions.mockResolvedValueOnce([
+			{
+				id: status === 'unrelated canceled' ? 'sub_other' : 'sub_completed',
+				status: status === 'active' ? 'active' : 'canceled',
+				items: {
+					data: [
+						{
+							price: {
+								id: 'price_pro_yearly',
+								recurring: { interval: 'year' },
+							},
+						},
+					],
+				},
+			},
+		])
+		const result = await checkout('ada', 'acme', { interval: 'year' })
+		if (status === 'canceled') {
+			expect(result.status).toBe(200)
+			expect(result.promotionCodeId).toBeUndefined()
+			expect(orgCheckoutSessionId()).not.toBe('cs_test')
+		} else {
+			expect(result.status).toBe(409)
+			expect(orgCheckoutSessionId()).toBe('cs_test')
+		}
+		expect(result.trialEndUnix).toBeUndefined()
+		expect(mocks.expireCheckoutSession).not.toHaveBeenCalled()
+		expect(claimRows()).toEqual(before)
+	},
+)
+
+test('already-expired checkouts can be replaced repeatedly without leaving extra holds', async () => {
+	await checkout('ada', 'acme', { interval: 'month' })
+	mocks.getCheckoutSession.mockResolvedValueOnce(
+		stripeSession('cs_test', 'open'),
+	)
+	mocks.expireCheckoutSession.mockRejectedValueOnce(
+		new StripeApiError('Session not open.', { status: 400 }),
+	)
+	expect(await checkout('ada', 'acme', { interval: 'year' })).toMatchObject({
+		status: 200,
+		promotionCodeId: 'promo_yearly',
+	})
+	expect(await checkout('ada', 'acme', { interval: 'year' })).toMatchObject({
+		status: 200,
+		promotionCodeId: 'promo_yearly',
+	})
+	expect(mocks.expireCheckoutSession).toHaveBeenCalledExactlyOnceWith(
+		env,
+		'cs_test',
+	)
+	expect(claimRows()).toEqual([
+		expect.objectContaining({ promotion_code_id: 'promo_yearly' }),
+	])
+})
+
+test.each([
+	new StripeApiError('Stripe unavailable.', { status: 503 }),
+	new TypeError('Connection lost.'),
+])(
+	'expiration error %s keeps the claim and returns a retryable error',
+	async (error) => {
+		consoleError.mockImplementation(() => {})
+		await checkout('ada', 'acme', { interval: 'month' })
+		const before = claimRows()
+		mocks.getCheckoutSession.mockResolvedValueOnce(
+			stripeSession('cs_test', 'open'),
+		)
+		mocks.expireCheckoutSession.mockRejectedValueOnce(error)
+		expect(await checkout('ada', 'acme', { interval: 'year' })).toMatchObject({
+			status: 502,
+			data: {
+				ok: false,
+				error: 'Unable to start checkout. Try again shortly.',
+			},
+		})
+		expect(consoleError).toHaveBeenCalledWith(
+			'billing_checkout_expiration_failed',
+			expect.objectContaining({ error: error.message }),
+		)
+		expect(claimRows()).toEqual(before)
+		expect(mocks.createCheckoutSession).toHaveBeenCalledTimes(1)
+		expect(orgCheckoutSessionId()).toBe('cs_test')
+	},
+)
+
+test('without a prior checkout, the usual discount applies and Stripe expiration is skipped', async () => {
+	expect(await checkout('ada', 'acme', { interval: 'year' })).toMatchObject({
+		status: 200,
+		promotionCodeId: 'promo_yearly',
+	})
+	expect(mocks.getCheckoutSession).not.toHaveBeenCalled()
+	expect(mocks.expireCheckoutSession).not.toHaveBeenCalled()
+	expect(orgCheckoutSessionId()).toBe('cs_test')
+})
+
+test('a checkout that loses compare-and-swap expires its own session and releases its claim', async () => {
+	mocks.createCheckoutSession.mockImplementationOnce(async () => {
+		sqlite
+			.prepare(
+				`UPDATE orgs SET stripe_checkout_session_id = 'cs_winner' WHERE id = 'org-acme'`,
+			)
+			.run()
+		return { id: 'cs_loser', url: 'https://checkout.stripe.com/c/pay/cs_loser' }
+	})
+	mocks.getCheckoutSession.mockResolvedValueOnce(
+		stripeSession('cs_loser', 'open'),
+	)
+	expect(await checkout('ada', 'acme', { interval: 'year' })).toMatchObject({
+		status: 409,
+		data: { ok: false, error: 'Unable to start checkout. Try again shortly.' },
+	})
+	expect(mocks.expireCheckoutSession).toHaveBeenCalledExactlyOnceWith(
+		env,
+		'cs_loser',
+	)
+	expect(orgCheckoutSessionId()).toBe('cs_winner')
+	expect(claimRows()).toEqual([])
 })
 
 test('checkout goes ahead at full price whenever the campaign code cannot be applied', async () => {

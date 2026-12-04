@@ -2,6 +2,11 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
+	listScopeIncludes,
+	loadResourceListScope,
+	type ResourceListScope,
+} from '#worker/authorization/authorize.ts'
+import {
 	buildAccountSecretId,
 	parseAccountSecretId,
 	parseAccountSecretPath,
@@ -11,6 +16,7 @@ import type { CredentialFillPlacementView } from '#universal/credential-fill-pla
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type { StorageContext } from '#mcp/storage.ts'
 import {
+	findSecret,
 	listPackageSecretsByPackageIds,
 	listSecrets,
 	resolveSecret,
@@ -146,6 +152,12 @@ export async function loadAccountSecretsSelection(input: {
 	const packageOptionsRead = savedPackages.then(
 		(packages) => input.packageOptions ?? toPackageOptions(packages),
 	)
+	const actor = { env: input.env, request: input.user.request }
+	const viewScopeRead = loadResourceListScope(
+		actor,
+		'secret:view',
+		'credential',
+	)
 	const hasApprovalTarget = Boolean(
 		requestedApprovalHosts.valid.length > 0 ||
 		rejectedApprovalHosts.length > 0 ||
@@ -165,14 +177,15 @@ export async function loadAccountSecretsSelection(input: {
 				env: input.env,
 				user: input.user,
 				packageOptions: packageOptionsRead,
+				viewScope: await viewScopeRead,
 			})
 			const selectedSecret =
 				secrets.find((secret) => secret.id === input.selectedSecretId) ?? null
 			return { secrets, selectedSecret }
 		})(),
 		hasApprovalSubject && hasApprovalTarget
-			? savedPackages
-					.then((packages) =>
+			? Promise.all([savedPackages, viewScopeRead])
+					.then(([packages, viewScope]) =>
 						resolveSecretApprovalView({
 							env: input.env,
 							userId,
@@ -184,6 +197,7 @@ export async function loadAccountSecretsSelection(input: {
 							requestedHostScope,
 							requestedHostStorageContext,
 							savedPackageIds: new Set(packages.map((entry) => entry.id)),
+							viewScope,
 						}),
 					)
 					.then((approval) => ({ approval, approvalError: null }))
@@ -227,6 +241,7 @@ async function listAccountSecrets(input: {
 	env: Env
 	user: AuthenticatedUser
 	packageOptions: Array<SavedPackageOption> | Promise<Array<SavedPackageOption>>
+	viewScope?: ResourceListScope
 }) {
 	const userId = ownerIdFromCaller({
 		request: input.user.request,
@@ -248,20 +263,20 @@ async function listAccountSecrets(input: {
 		packageOptions.map((option) => [option.id, option.title]),
 	)
 
-	return [
-		...userSecrets.map((secret) =>
-			toAccountSecretListItem(secret, packageTitles),
-		),
-		...Array.from(packageSecrets.values())
-			.flat()
-			.map((secret) => toAccountSecretListItem(secret, packageTitles)),
-	].sort((left, right) => {
-		return (
-			left.name.localeCompare(right.name) ||
-			left.scope.localeCompare(right.scope) ||
-			(left.packageTitle ?? '').localeCompare(right.packageTitle ?? '')
+	return [...userSecrets, ...Array.from(packageSecrets.values()).flat()]
+		.filter(
+			(secret) =>
+				!input.viewScope ||
+				listScopeIncludes(input.viewScope, secret.credentialId),
 		)
-	})
+		.map((secret) => toAccountSecretListItem(secret, packageTitles))
+		.sort((left, right) => {
+			return (
+				left.name.localeCompare(right.name) ||
+				left.scope.localeCompare(right.scope) ||
+				(left.packageTitle ?? '').localeCompare(right.packageTitle ?? '')
+			)
+		})
 }
 
 type ResolvedSecretApproval =
@@ -399,6 +414,7 @@ async function resolveSecretApprovalView(input: {
 	requestedHostScope: SecretScope
 	requestedHostStorageContext: StorageContext | null
 	savedPackageIds: Set<string>
+	viewScope: ResourceListScope
 }) {
 	const approval = resolveApprovalRequest({
 		secretId: input.secretId,
@@ -420,7 +436,11 @@ async function resolveSecretApprovalView(input: {
 		})
 		const byName = new Map(
 			secrets
-				.filter((secret) => secret.scope === 'user')
+				.filter(
+					(secret) =>
+						secret.scope === 'user' &&
+						listScopeIncludes(input.viewScope, secret.credentialId),
+				)
 				.map((secret) => [secret.name, secret]),
 		)
 		const foundNames: Array<string> = []
@@ -472,7 +492,11 @@ async function resolveSecretApprovalView(input: {
 		})
 		const byName = new Map(
 			secrets
-				.filter((secret) => secret.scope === approval.scope)
+				.filter(
+					(secret) =>
+						secret.scope === approval.scope &&
+						listScopeIncludes(input.viewScope, secret.credentialId),
+				)
 				.map((secret) => [secret.name, secret]),
 		)
 		const foundNames: Array<string> = []
@@ -502,7 +526,10 @@ async function resolveSecretApprovalView(input: {
 		storageContext: approval.storageContext,
 	})
 	const secret = secrets.find(
-		(item) => item.name === approval.name && item.scope === approval.scope,
+		(item) =>
+			item.name === approval.name &&
+			item.scope === approval.scope &&
+			listScopeIncludes(input.viewScope, item.credentialId),
 	)
 	if (!secret) {
 		throw new Error(secretNotFound)
@@ -540,17 +567,30 @@ export async function readAccountSecretValue(input: {
 	const packageOptions = listSavedPackagesByUserId(input.env.APP_DB, {
 		userId,
 	}).then(toPackageOptions)
-	const secrets = await listAccountSecrets({ ...input, packageOptions })
+	const actor = { env: input.env, request: input.user.request }
+	const [viewScope, revealScope] = await Promise.all([
+		loadResourceListScope(actor, 'secret:view', 'credential'),
+		loadResourceListScope(actor, 'secret:read', 'credential'),
+	])
+	const secrets = await listAccountSecrets({
+		...input,
+		packageOptions,
+		viewScope,
+	})
 	if (!secrets.some((secret) => secret.id === input.secretId)) return null
 
-	const resolved = await resolveSecret({
+	const lookup = {
 		env: input.env,
 		userId,
 		name: parsed.name,
 		scope: parsed.scope,
 		includeExpired: true,
 		storageContext: getSecretContextForAccountSecret(parsed),
-	})
+	}
+	const { credentialId } = await findSecret(lookup)
+	if (!credentialId || !listScopeIncludes(revealScope, credentialId))
+		return null
+	const resolved = await resolveSecret({ ...lookup, credentialId })
 	return resolved.found && resolved.value != null ? resolved.value : ''
 }
 

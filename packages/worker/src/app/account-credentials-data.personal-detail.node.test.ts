@@ -10,6 +10,8 @@ import {
 import { expect, test, vi } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -105,6 +107,18 @@ async function setup() {
 			name: 'annToken',
 		})
 	)[0]!
+	await upsertGrant({
+		db,
+		orgId: personalOrgId,
+		resourceType: 'credential',
+		resourceId: credentialId,
+		family: 'secret',
+		subject: { type: 'user', id: personId },
+		preset: null,
+		permissions: ['secret:view', 'secret:read'],
+		createdByUserId: personId,
+		audit: createTestOrgAuditWriter(),
+	})
 	for (const [id, kodyId] of [
 		['pkg-a', 'alpha'],
 		['pkg-b', 'beta'],

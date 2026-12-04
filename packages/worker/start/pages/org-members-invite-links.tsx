@@ -64,12 +64,16 @@ const memberInviteLinksQuery = createPageQuery(
 
 export function OrgMembersInviteLinks({
 	links: initialLinks,
+	roles = ['member', 'billing'],
+	inviteTeamIds,
 	slug,
 	queryKey,
 	onMessage,
 	emailTabContent,
 }: {
 	links?: ReadonlyArray<OrgInviteLinkView>
+	roles?: ReadonlyArray<'member' | 'billing'>
+	inviteTeamIds?: ReadonlyArray<string>
 	slug: string
 	queryKey: QueryKey
 	onMessage: (message: string, tone: 'info' | 'error') => void
@@ -89,9 +93,14 @@ export function OrgMembersInviteLinks({
 		...inviteTeamOptionsQuery(actorKey, { slug }),
 		enabled: activeTab === 'link' && formOpen && advancedOpen,
 	})
-	const teams = teamOptions.data ?? []
+	const teams = (teamOptions.data ?? []).filter(
+		(team) => inviteTeamIds?.includes(team.id) ?? true,
+	)
 	const [creatingLink, setCreatingLink] = useState(false)
-	const [role, setRole] = useState<'member' | 'billing'>('member')
+	const [selectedRole, setRole] = useState<'member' | 'billing'>('member')
+	const role = roles.includes(selectedRole)
+		? selectedRole
+		: (roles[0] ?? 'member')
 	const [label, setLabel] = useState('')
 	const [selectedTeamIds, setSelectedTeamIds] = useState<Array<string>>([])
 	const [domains, setDomains] = useState('')
@@ -371,7 +380,11 @@ export function OrgMembersInviteLinks({
 										}
 									>
 										{(['member', 'billing'] as const).map((value) => (
-											<option key={value} value={value}>
+											<option
+												key={value}
+												value={value}
+												disabled={!roles.includes(value)}
+											>
 												{orgRoleLabel(value)}
 											</option>
 										))}
@@ -464,7 +477,7 @@ export function OrgMembersInviteLinks({
 							<div css={accountActionsCss}>
 								<Button
 									type="submit"
-									disabled={pending}
+									disabled={pending || !roles.includes(role)}
 									variant="primary"
 									data-testid="org-invite-link-copy"
 								>

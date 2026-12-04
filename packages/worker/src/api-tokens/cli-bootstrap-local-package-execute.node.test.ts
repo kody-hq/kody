@@ -7,6 +7,7 @@ import {
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import {
@@ -16,6 +17,7 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import {
 	cliCredentialBootstrapPolicy,
 	mintCliCredentialBootstrap,
@@ -63,6 +65,17 @@ async function seedOwnedPackage(db: D1Database, userId: string) {
 		has_skills: 0,
 		hidden: 0,
 		is_private: 0,
+	})
+	await upsertGrant({
+		db,
+		orgId: userId,
+		resourceType: 'package',
+		resourceId: id,
+		subject: { type: 'user', id: userId },
+		preset: 'use',
+		permissions: null,
+		createdByUserId: userId,
+		audit: createTestOrgAuditWriter(),
 	})
 	return { id, name, specifier: `kody:${name}` as const }
 }
@@ -112,8 +125,25 @@ test('default CLI bootstrap scopes resolve an owned package for local execute', 
 	expect(resolved?.row.id).toBe(packageInfo.id)
 })
 
-test('default CLI bootstrap scopes authorize integration:read for local package execute', async () => {
+test('default CLI bootstrap scopes authorize integration:view for local package execute', async () => {
 	const { db, env, userId } = await createHarness()
+	for (const [family, id] of [
+		['secret', 'secret-demo'],
+		['integration', 'integration-demo'],
+	] as const) {
+		await upsertGrant({
+			db,
+			orgId: userId,
+			resourceType: 'credential',
+			resourceId: id,
+			family,
+			subject: { type: 'user', id: userId },
+			preset: 'contribute',
+			permissions: null,
+			createdByUserId: userId,
+			audit: createTestOrgAuditWriter(),
+		})
+	}
 	const minted = await mintCliCredentialBootstrap({
 		db,
 		userId: ownerIdFromStored(userId),
@@ -124,7 +154,7 @@ test('default CLI bootstrap scopes authorize integration:read for local package 
 		code: minted.bootstrap_code,
 		lifetime: 'short',
 	})
-	expect(redeemed.token.scopes).toContain('integration:read')
+	expect(redeemed.token.scopes).toContain('integration:view')
 	expect(redeemed.token.scopes).toContain('integration:use')
 	expect(redeemed.token.scopes).toContain('secret:use')
 
@@ -136,10 +166,10 @@ test('default CLI bootstrap scopes authorize integration:read for local package 
 		source: { kind: 'api-token', tokenId: redeemed.token.id },
 		scopes: redeemed.token.scopes,
 	})
-	// createAuthenticatedFetch → integrationGet checks integration:read on
+	// createAuthenticatedFetch → integrationGet checks integration:view on
 	// the CapabilityProxy hop; that is the #3104 / #3109 failure mode.
 	await expect(
-		authorize({ env, request }, 'integration:read'),
+		authorize({ env, request }, 'integration:view'),
 	).resolves.toBeUndefined()
 	await expect(
 		authorize({ env, request }, 'integration:use'),
@@ -167,12 +197,12 @@ test('default CLI bootstrap scopes authorize integration:read for local package 
 	})
 	const denied = await authorize(
 		{ env, request: narrowRequest },
-		'integration:read',
+		'integration:view',
 	).catch((caught: unknown) => caught)
 	expect(denied).toBeInstanceOf(AuthorizationError)
 	expect(denied).toMatchObject({
 		code: 'credential_scope',
-		permission: 'integration:read',
+		permission: 'integration:view',
 	})
 	expect(String(denied)).toMatch(/cliCredentialBootstrap/)
 })

@@ -97,6 +97,24 @@ async function seed() {
 			)
 			.run(personId(person), role, now)
 	}
+	const insertGrant = sqlite.prepare(
+		`INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			created_by_user_id, created_at, updated_at
+		) VALUES (?, ?, 'credential', ?, 'user', ?, ?, ?, ?)`,
+	)
+	const insertPermission = sqlite.prepare(
+		"INSERT INTO grant_permissions (grant_id, permission) VALUES (?, 'integration:write')",
+	)
+	for (const [orgId, serverId, userId] of [
+		['org-acme', 'server-acme', personId('ada')],
+		['org-acme', 'server-acme', personId('cara')],
+		[personId('ada'), 'server-ada', personId('ada')],
+	] as const) {
+		const grantId = `${orgId}:${userId}:integration-write`
+		insertGrant.run(grantId, orgId, serverId, userId, userId, now, now)
+		insertPermission.run(grantId)
+	}
 	for (const [id, ownerId, name] of [
 		['server-acme', 'org-acme', 'acme-docs'],
 		['server-ada', personId('ada'), 'ada-notes'],

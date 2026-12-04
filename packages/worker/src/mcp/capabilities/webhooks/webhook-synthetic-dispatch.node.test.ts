@@ -5,6 +5,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import type { McpStorageContext } from '@kody-internal/shared/chat.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -26,7 +27,15 @@ function createCtx(
 	}>,
 ) {
 	return {
-		env: { APP_DB: {} } as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: 'user-1',
+				personId: 'user-1',
+				resourceType: 'package',
+				resourceId: 'pkg-1',
+				permissions: ['package:execute'],
+			}),
+		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://heykody.dev',

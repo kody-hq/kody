@@ -5,6 +5,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { storageSqlReadCeilingMessage } from '@kody-internal/shared/storage-sql-read-policy.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 
@@ -46,6 +47,18 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
 })
 
 const { storageQueryCapability } = await import('./storage-query.ts')
+
+function storageQueryEnv(resourceId: string, orgId = 'user-1') {
+	return {
+		APP_DB: createFixtureGrantDb({
+			orgId,
+			personId: 'user-1',
+			resourceType: 'package',
+			resourceId,
+			permissions: ['package:write'],
+		}),
+	} as Env
+}
 
 function createCallerContext() {
 	return createMcpCallerContext({
@@ -92,7 +105,7 @@ test('storageQuery wraps Durable Object SQL caller mistakes and rethrows platfor
 				query: 'SELECT * FROM articles',
 			},
 			{
-				env: {} as Env,
+				env: storageQueryEnv('fixture-package'),
 				callerContext: createCallerContext(),
 			} as never,
 		),
@@ -117,7 +130,7 @@ test('storageQuery wraps Durable Object SQL caller mistakes and rethrows platfor
 				writable: true,
 			},
 			{
-				env: {} as Env,
+				env: storageQueryEnv('fixture-package'),
 				callerContext: createCallerContext(),
 			} as never,
 		),
@@ -138,7 +151,7 @@ test('storageQuery wraps Durable Object SQL caller mistakes and rethrows platfor
 				query: 'SELECT * FROM huge',
 			},
 			{
-				env: {} as Env,
+				env: storageQueryEnv('fixture-package'),
 				callerContext: createCallerContext(),
 			} as never,
 		),
@@ -159,7 +172,7 @@ test('storageQuery wraps Durable Object SQL caller mistakes and rethrows platfor
 				query: 'SELECT 1',
 			},
 			{
-				env: {} as Env,
+				env: storageQueryEnv('fixture-package'),
 				callerContext: createCallerContext(),
 			} as never,
 		),
@@ -178,7 +191,7 @@ test('storageQuery denies package runtimes buckets their package does not own', 
 				query: 'SELECT * FROM secrets',
 			},
 			{
-				env: {} as Env,
+				env: storageQueryEnv(packageId),
 				callerContext: createPackageCallerContext(packageId),
 			} as never,
 		),
@@ -209,7 +222,7 @@ test('storageQuery denies package runtimes buckets their package does not own', 
 			query: 'SELECT id FROM notes',
 		},
 		{
-			env: {} as Env,
+			env: storageQueryEnv(packageId),
 			callerContext: createPackageCallerContext(packageId),
 		} as never,
 	)
@@ -244,7 +257,7 @@ test('writable storageQuery entitlements use the bound org, not the personal pla
 			writable: true,
 		},
 		{
-			env: {} as Env,
+			env: storageQueryEnv(packageId, teamOrgId),
 			callerContext: createMcpCallerContext({
 				source: { kind: 'mcp-oauth' },
 				baseUrl: 'https://example.com',
@@ -256,8 +269,6 @@ test('writable storageQuery entitlements use the bound org, not the personal pla
 				},
 				orgBinding: {
 					org: { id: teamOrgId, slug: 'acme' },
-					// Owner compiles without APP_DB; the entitlement args are
-					// what this regression asserts.
 					role: 'owner',
 				},
 				storageContext: {

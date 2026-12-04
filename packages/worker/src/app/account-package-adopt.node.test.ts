@@ -14,7 +14,7 @@ const mockModule = vi.hoisted(() => ({
 		name: '@user/pkg',
 		kodyId: 'pkg',
 	},
-	viewerIsOrgOwner: true,
+	viewerCanWrite: true,
 }))
 
 vi.mock('#worker/community/service.ts', () => ({
@@ -28,7 +28,7 @@ vi.mock('#app/account-packages-data.ts', () => ({
 }))
 
 vi.mock('#app/package-viewer-access.ts', () => ({
-	viewerIsSavedPackageOrgOwner: vi.fn(async () => mockModule.viewerIsOrgOwner),
+	viewerCanAdoptSavedPackageFork: vi.fn(async () => mockModule.viewerCanWrite),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -92,13 +92,13 @@ test('the signed-in owner adopts a community fork from the account API', async (
 	expect(mockModule.reloadAccountPackagesAfterWrite).not.toHaveBeenCalled()
 })
 
-test('account adopt requires org owner role on the package owning org', async () => {
+test('account adopt requires package:write on the package', async () => {
 	const env = { APP_DB: {} } as Env
 	const user = createUser()
 	const request = new Request('https://example.com/account/packages.json', {
 		method: 'POST',
 	})
-	mockModule.viewerIsOrgOwner = false
+	mockModule.viewerCanWrite = false
 	const denied = await adoptAccountPackageFork({
 		env,
 		request,
@@ -108,5 +108,5 @@ test('account adopt requires org owner role on the package owning org', async ()
 	})
 	expect(denied?.status).toBe(404)
 	expect(mockModule.adoptCommunityFork).not.toHaveBeenCalled()
-	mockModule.viewerIsOrgOwner = true
+	mockModule.viewerCanWrite = true
 })

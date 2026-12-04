@@ -1,7 +1,7 @@
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { viewerCanReadSavedPackage } from '#worker/app/package-viewer-access.ts'
 import {
-	checkOrgWide,
+	checkTargetlessPermission,
 	checkPermission,
 	computeEffectivePermissions,
 	packageResource,
@@ -71,7 +71,7 @@ export function parseGitCredentialRepoPath(path: string): {
  * Git auth is **user-wide across orgs** (ADR 0070 / `guide:auth_setup_git`):
  * there is no `?org=` on the git URL and the login org must not gate access.
  * Authz binds to the **resource owner's** org via membership or a live grant
- * (`loadOrgBindingForOrg(viewer, resourceOwnerId)`), plus the token's scopes.
+ * (`loadOrgBindingForOrg(viewer, resourceOwnerId)`), plus the token's profile and scopes.
  * A user-owned `setup-git` token (`org_binding: user`) must therefore open
  * every `@owner/name.git` the person can already access in any org.
  */
@@ -81,6 +81,7 @@ export async function resolveGitHttpTargetAccess(input: {
 	ownerHandle: string
 	repoName: string
 	scopes: ReadonlyArray<ApiTokenScope> | null
+	profile?: { id: string; orgId: string }
 	needWrite: boolean
 }): Promise<ResolvedGitHttpTarget | null> {
 	const hasReadScope = apiTokenScopesAllow(input.scopes, 'package:read')
@@ -110,6 +111,7 @@ export async function resolveGitHttpTargetAccess(input: {
 			viewer: input.viewer,
 			ownerId: packagePage.userId,
 			scopes: input.scopes,
+			profile: input.profile,
 		})
 		const resource = packageResource({
 			id: packagePage.savedPackage.id,
@@ -184,13 +186,15 @@ export async function resolveGitHttpTargetAccess(input: {
 		viewer: input.viewer,
 		ownerId: identity.ownerId,
 		scopes: input.scopes,
+		profile: input.profile,
 	})
-	// Plain repos require org-wide package:read/write (same as repoGetGitRemote).
+	// Use targetless authority (same as repoGetGitRemote).
 	// A single-package grant must not open every plain repo under the owner.
 	if (!access) return null
 	const canWrite =
-		hasWriteScope && checkOrgWide(access, 'package:write').allowed
-	const canRead = hasReadScope && checkOrgWide(access, 'package:read').allowed
+		hasWriteScope && checkTargetlessPermission(access, 'package:write').allowed
+	const canRead =
+		hasReadScope && checkTargetlessPermission(access, 'package:read').allowed
 	if (input.needWrite) {
 		// Write access, or readable-without-write (caller returns 403).
 		if (!canWrite && !canRead) return null
@@ -230,7 +234,9 @@ async function loadScopedPackageAccess(input: {
 	/** Resource owner org id (`@owner` of the git URL), never the login org. */
 	ownerId: string
 	scopes: ReadonlyArray<ApiTokenScope> | null
+	profile?: { id: string; orgId: string }
 }): Promise<EffectivePermissions | null> {
+	if (input.profile && input.profile.orgId !== input.ownerId) return null
 	// Bind to the resource owner's org — not token.org_id / MCP login org.
 	const binding = await loadOrgBindingForOrg(
 		input.env.APP_DB,
@@ -245,6 +251,7 @@ async function loadScopedPackageAccess(input: {
 			source: { kind: 'api-token', tokenId: 'git-http' },
 			orgBinding: binding,
 			scopes: input.scopes,
+			profileId: input.profile?.id,
 		}),
 	})
 }

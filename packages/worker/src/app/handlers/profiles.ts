@@ -11,7 +11,7 @@ import {
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
-import { listCredentialProviderBindings } from '#worker/credentials/credential-provider-bindings.ts'
+import { listCredentialProviderBindingsForViewer } from '#worker/credentials/credential-provider-bindings.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { createApiInvocationContext } from '#worker/open-api/context.ts'
 import { invokeApiOperation } from '#worker/open-api/invoke.ts'
@@ -340,7 +340,7 @@ async function loadGrantOptions(
 			)
 			.bind(orgId, maxPackageGrantOptions)
 			.all<{ id: string; name: string }>(),
-		loadSecretGrantOptions(env, request, orgId),
+		loadSecretGrantOptions(env, request),
 	])
 	return [
 		{
@@ -359,18 +359,17 @@ async function loadGrantOptions(
 	]
 }
 
-/** Org secrets and vaults the person can use, with "read locally" (ADR 0097). */
+/** Org secrets and vaults the person can optionally grant to a profile. */
 async function loadSecretGrantOptions(
 	env: Env,
 	request: RequestContext | null | undefined,
-	orgId: string,
 ): Promise<Array<ProfileGrantOption>> {
 	if (!request) return []
 	const [credentials, providers] = await Promise.all([
 		listCredentialsForViewer({ env, request }),
-		listCredentialProviderBindings(env.APP_DB, orgId),
+		listCredentialProviderBindingsForViewer({ env, request }),
 	])
-	const permissions = ['secret:use', 'secret:read_local']
+	const permissions = ['secret:use', 'secret:read']
 	return [
 		...credentials
 			.filter(

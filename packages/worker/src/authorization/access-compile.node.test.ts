@@ -36,7 +36,7 @@ async function seedOwner(db: D1Database, email: string) {
 	return { userId, username }
 }
 
-test('owner compile returns every permission without reading grants', async () => {
+test('owner compiles org authority but no resource permissions without grants', async () => {
 	const db = await createDb()
 	const { userId, username } = await seedOwner(db, 'owner@example.com')
 	const request = deriveRequestContext({
@@ -52,7 +52,8 @@ test('owner compile returns every permission without reading grants', async () =
 	})
 	const compiled = await compileAccessForRequest({ db, request })
 	expect(compiled.isOwner).toBe(true)
-	expect(compiled.orgPermissions.has('package:write')).toBe(true)
+	expect(compiled.orgPermissions.has('org:delete')).toBe(true)
+	expect(compiled.orgPermissions.has('package:write')).toBe(false)
 	expect(compiled.resourcePermissions.size).toBe(0)
 })
 

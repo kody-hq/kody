@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { startCheckoutFromLink } from '#start/server/billing-mutations'
 import type { OrgBillingCheckoutLoaderData } from '#universal/loader-data.ts'
+import { giftTrialCheckoutCopy } from './gift-trial-checkout-copy.tsx'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import { colors } from '#universal/styles/tokens.ts'
 import {
@@ -69,7 +70,7 @@ function ConfirmPanel({
 	payload: Extract<OrgBillingCheckoutLoaderData, { ok: true }>
 }) {
 	const [error, setError] = useState<string | null>(null)
-	const { org, interval, offer, codeNote } = payload
+	const { org, interval, offer, codeNote, giftTrialCheckout } = payload
 	const orgName = org.displayName
 		? `${org.displayName} (@${org.slug})`
 		: `@${org.slug}`
@@ -99,6 +100,14 @@ function ConfirmPanel({
 			title={`Pro for ${orgName}`}
 			description={`Billed ${interval === 'year' ? 'annually' : 'monthly'}, for every owner and member of the organization.`}
 		>
+			{giftTrialCheckout ? (
+				<p css={{ margin: 0, color: colors.text }}>
+					{giftTrialCheckoutCopy(
+						giftTrialCheckout,
+						interval === 'year' && offer !== null,
+					)}
+				</p>
+			) : null}
 			{codeNote ? (
 				<AccountManagementMessage tone="info">
 					{codeNote}

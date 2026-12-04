@@ -750,7 +750,7 @@ test('checkout link replay skips Stripe subscription refresh when already linked
 	expect(subscriptionListCalls).toBe(2)
 })
 
-test('a completed checkout with promo metadata records the claim for that person once, under its claim key', async () => {
+test('a completed trial checkout activates Pro and records its promo claim once, before the first charge', async () => {
 	await ensureOrgsTestSchema(env.APP_DB)
 	const member = await seedUser('promo-member', { plan: 'free' })
 	const teamOrgId = testStableUserIdFromEmail(
@@ -783,22 +783,30 @@ test('a completed checkout with promo metadata records the claim for that person
 	using _fetch = stubStripeFetch({
 		checkout: {
 			id: 'cs_promo_org',
+			status: 'complete',
+			payment_status: 'no_payment_required',
 			customer: 'cus_promo_org',
 			client_reference_id: orgLinkReference,
 			metadata: {
 				kody_promo_user_id: member.stableUserId,
 				kody_promo_code_id: 'promo_agency_1',
 				kody_promo_claim_key: 'campaign:fall',
+				kody_gift_trial_end: '2026-07-25T12:00:00.000Z',
 			},
 		},
-		subscriptions: subscriptionList('sub_promo_org', 'active'),
+		subscriptions: subscriptionList('sub_promo_org', 'trialing'),
 	})
 
-	await linkStripeCustomerFromCheckoutSessionForOrg({
+	const result = await linkStripeCustomerFromCheckoutSessionForOrg({
 		env: createBillingEnv(),
 		orgId: ownerIdFromStored(teamOrgId),
 		sessionId: 'cs_promo_org',
 		now,
+	})
+	expect(result).toMatchObject({
+		stripePlan: 'pro',
+		subscriptionStatus: 'trialing',
+		giftTrialFirstChargeAt: '2026-07-25T12:00:00.000Z',
 	})
 	// A replay of the same link (success URL + webhook) keeps the first claim.
 	await linkStripeCustomerFromCheckoutSessionForOrg({

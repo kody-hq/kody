@@ -48,7 +48,7 @@ export const repoTreeCapability = defineDomainCapability(
 	{
 		name: 'repoTree',
 		contextRuns: 'allow',
-		orgPermission: 'package:read',
+		orgPermission: { targetlessOwner: 'package:read' },
 		description:
 			'Summarize a repo session subtree so the model can understand file layout before reading or editing specific files.',
 		keywords: ['repo', 'tree', 'workspace', 'files', 'directories', 'summary'],

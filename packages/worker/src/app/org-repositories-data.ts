@@ -139,7 +139,7 @@ export async function loadOrgAppListData(input: OrgInventoryScope) {
 /**
  * Repositories owned by an org, personal or team (`saved_packages` and `user_repos` with
  * `user_id = org.id`), for `/@slug/-/repositories`. Packages pass `canSeeResource`
- * (owners see everything; members see grants). Plain repos have no grant
+ * (viewers see packages they are granted). Plain repos have no grant
  * surface — every org member who can open this page sees them (same inventory
  * as MCP `repoList` for the bound org).
  */
@@ -165,15 +165,12 @@ export async function loadOrgRepositoriesData(
 				created_at: string
 			}>(),
 		loadOrgInventoryAccess(input),
-		// Owners see every package, so the merged list can take their cap.
-		// Anyone else reads uncapped: the cap applies after the visibility
-		// filter, or packages the viewer cannot see could hide ones they can.
+		// Apply the cap after authorization so hidden packages do not displace visible ones.
 		listProfileRepositories({
 			env: input.env,
 			ownerStableUserId: orgId,
 			ownerUsername: slug,
 			...(limit != null && query ? { query } : {}),
-			...(limit != null && input.binding.role === 'owner' ? { limit } : {}),
 			includePrivate: true,
 			includeSignifierCounts: input.includeSignifierCounts,
 		}),

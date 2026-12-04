@@ -5,7 +5,11 @@
 import { endMemberExecutionContextLeases } from '#worker/execution-contexts/service.ts'
 import { revokeProfilesForMember } from '#worker/profiles/store.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { offboardOrgMember } from '#worker/orgs/offboarding.ts'
+import {
+	hasMemberAccessReview,
+	offboardOrgMember,
+	reviewMemberAccess,
+} from '#worker/orgs/offboarding.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import type { OAuthGrantHelpers } from '#worker/oauth-grants.ts'
 import {
@@ -47,9 +51,12 @@ export async function readTombstonedOrgMembership(input: {
 	return { role: row.role, deletedAt: row.deleted_at }
 }
 
-export async function onMemberSoftRemoved(
-	input: MemberSoftRemovedInput,
-): Promise<void> {
+export async function onMemberSoftRemoved(input: MemberSoftRemovedInput) {
+	const accessReview = await reviewMemberAccess(
+		input.env.APP_DB,
+		input.orgId,
+		input.userId,
+	)
 	const oauthHelpers = (await resolveOAuthHelpers(input.env)) as
 		| OAuthGrantHelpers
 		| undefined
@@ -77,6 +84,11 @@ export async function onMemberSoftRemoved(
 		orgId: input.orgId,
 		action: 'member.removed',
 		targetUserId: input.userId,
-		details: { deletedAt: input.deletedAt, resumed: input.resume === true },
+		details: {
+			deletedAt: input.deletedAt,
+			resumed: input.resume === true,
+			...(hasMemberAccessReview(accessReview) ? { accessReview } : {}),
+		},
 	})
+	return hasMemberAccessReview(accessReview) ? accessReview : undefined
 }

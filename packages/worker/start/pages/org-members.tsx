@@ -17,10 +17,13 @@ import type {
 	OrgMembersLoaderData,
 	OrgMemberView,
 } from '#universal/loader-data.ts'
+import type { MemberAccessReview } from '#worker/orgs/offboarding.ts'
 import {
+	orgEveryoneGrantAccessPath,
 	orgGrantAccessPath,
 	orgIdentity,
 	orgRoleLabel,
+	orgTeamGrantAccessPath,
 } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import {
@@ -60,8 +63,74 @@ import {
 	useListWindow,
 } from './org-list-window.tsx'
 import { Input, Select } from '../components/input.tsx'
+import { SiteLink } from '../components/site-link.tsx'
 const adminLimitsCopy =
-	'Admins can do everything an Owner can, except remove, demote, or change an Owner, make anyone an Owner, or delete the organization.'
+	'Admins cannot change or remove an Owner, make anyone an Owner, or delete the organization. Resource access depends on their grants.'
+
+export function MemberGrantReview({
+	review,
+	slug,
+	removed,
+}: {
+	review: MemberAccessReview
+	slug: string
+	removed: boolean
+}) {
+	const sections = [
+		{
+			title: 'Grants they issued',
+			grants: review.issuedGrants,
+			revoked: false,
+		},
+		{
+			title: 'Backfill grants they held',
+			grants: review.heldBackfillGrants,
+			revoked: removed,
+		},
+	]
+	if (sections.every(({ grants }) => grants.length === 0)) return null
+	return (
+		<AccountManagementPanel title="Review resource grants" tone="attention">
+			<p>
+				{removed
+					? 'Removal revoked the backfill grants this member held. Grants they issued to others were not automatically revoked.'
+					: 'Changing this role did not revoke grants the member issued or backfill grants they hold.'}
+			</p>
+			{sections.map(({ title, grants, revoked }) =>
+				grants.length ? (
+					<section key={title}>
+						<h3>{title}</h3>
+						<ul>
+							{grants.map((grant) => {
+								const href =
+									grant.subjectType === 'team'
+										? orgTeamGrantAccessPath(slug, grant.subjectId)
+										: grant.subjectType === 'org'
+											? orgEveryoneGrantAccessPath(slug)
+											: orgGrantAccessPath(slug, grant.subjectId)
+								return (
+									<li key={grant.id}>
+										{grant.resourceType} {grant.resourceId} ·{' '}
+										{grant.permissions.join(', ')}{' '}
+										{revoked ? (
+											'— Revoked'
+										) : (
+											<SiteLink href={href}>
+												Review or revoke {grant.resourceType} grant for{' '}
+												{grant.subjectType} {grant.subjectId}
+											</SiteLink>
+										)}
+									</li>
+								)
+							})}
+						</ul>
+					</section>
+				) : null,
+			)}
+		</AccountManagementPanel>
+	)
+}
+
 function memberName(member: OrgMemberView) {
 	return (
 		member.displayName?.trim() ||
@@ -109,6 +178,10 @@ function OrgMembersContent({
 		text: string
 		tone: 'info' | 'error'
 	} | null>(null)
+	const [grantReview, setGrantReview] = useState<{
+		review: MemberAccessReview
+		removed: boolean
+	}>()
 	const [invitee, setInvitee] = useState(''),
 		[inviteRole, setInviteRole] = useState<OrgRole>('member'),
 		[invitePrompt, setInvitePrompt] = useState<string | null>(null),
@@ -134,6 +207,7 @@ function OrgMembersContent({
 	const viewerIsOwner = data.org.role === 'owner'
 	const viewerHasOwnerAuthority = viewerIsOwner || data.org.role === 'admin'
 	function roleLocked(role: OrgRole) {
+		if (data.inviteRoles) return !data.inviteRoles.includes(role)
 		if (role === 'owner') return !viewerIsOwner
 		if (role === 'admin') return !viewerHasOwnerAuthority
 		return false
@@ -145,6 +219,7 @@ function OrgMembersContent({
 	) {
 		const active = capture()
 		setMessage(null)
+		setGrantReview(undefined)
 		try {
 			const result = await perform()
 			if (!active()) return
@@ -176,6 +251,9 @@ function OrgMembersContent({
 					{message.text}
 				</AccountManagementMessage>
 			) : null}
+			{grantReview ? (
+				<MemberGrantReview {...grantReview} slug={data.org.slug} />
+			) : null}
 			{invitePrompt ? (
 				<pre css={promptCss} data-testid="invite-prompt">
 					{invitePrompt}
@@ -197,7 +275,10 @@ function OrgMembersContent({
 				<ul css={listCss} data-testid="org-members">
 					{members.shown.map((member) => {
 						const lastOwner = member.role === 'owner' && ownerCount <= 1
-						const targetLocked = roleLocked(member.role)
+						const targetLocked =
+							(member.role === 'owner' && !viewerIsOwner) ||
+							(member.role === 'admin' && !viewerHasOwnerAuthority)
+						const noRoleChange = data.roleOptions?.[member.role]?.length === 0
 						const lockedTitle = targetLocked
 							? member.role === 'owner'
 								? 'Only an Owner can change or remove an Owner.'
@@ -254,7 +335,9 @@ function OrgMembersContent({
 														? String(roleMutation.variables?.role)
 														: member.role
 												}
-												disabled={lastOwner || targetLocked || pending}
+												disabled={
+													lastOwner || targetLocked || noRoleChange || pending
+												}
 												title={lockedTitle}
 												css={selectCss}
 												onChange={(event) =>
@@ -267,6 +350,13 @@ function OrgMembersContent({
 																	.value as typeof member.role,
 															}),
 														'Role updated.',
+														(result) => {
+															if (result.accessReview)
+																setGrantReview({
+																	review: result.accessReview,
+																	removed: false,
+																})
+														},
 													)
 												}
 											>
@@ -274,7 +364,14 @@ function OrgMembersContent({
 													<option
 														key={role}
 														value={role}
-														disabled={role !== member.role && roleLocked(role)}
+														disabled={
+															role !== member.role &&
+															!(
+																data.roleOptions?.[member.role]?.includes(
+																	role,
+																) ?? !roleLocked(role)
+															)
+														}
 													>
 														{orgRoleLabel(role)}
 													</option>
@@ -299,6 +396,13 @@ function OrgMembersContent({
 																userId: member.userId,
 															}),
 														'Member removed.',
+														(result) => {
+															if (result.accessReview)
+																setGrantReview({
+																	review: result.accessReview,
+																	removed: true,
+																})
+														},
 													)
 												}}
 											>
@@ -322,6 +426,10 @@ function OrgMembersContent({
 			</AccountManagementPanel>
 			{data.canManage ? (
 				<OrgMembersInviteLinks
+					inviteTeamIds={data.inviteTeamIds}
+					roles={data.inviteRoles?.filter(
+						(role) => role === 'member' || role === 'billing',
+					)}
 					slug={data.org.slug}
 					queryKey={queryKey}
 					onMessage={(text, tone) => setMessage({ text, tone })}
@@ -390,7 +498,11 @@ function OrgMembersContent({
 							<div css={accountActionsCss}>
 								<Button
 									type="submit"
-									disabled={pending || invitee.trim().length === 0}
+									disabled={
+										pending ||
+										invitee.trim().length === 0 ||
+										roleLocked(inviteRole)
+									}
 									variant="primary"
 								>
 									{renderIcon('plus', { size: '1.05rem' })}
