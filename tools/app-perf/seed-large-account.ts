@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
+import { permissionsForCreator } from '@kody-internal/shared/grant-presets.ts'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { seedStableUserIdFromEmail } from '../seed-sql.ts'
@@ -92,6 +93,18 @@ VALUES (${quoteSqlString(sourceId)}, ${owner}, 'package', ${quoteSqlString(packa
 			`INSERT OR REPLACE INTO saved_packages (id, user_id, name, kody_id, description, tags_json, search_text, source_id, has_app, has_skills, hidden, is_private, is_internet_visible, created_at, updated_at)
 VALUES (${quoteSqlString(packageId)}, ${owner}, ${quoteSqlString(name)}, ${quoteSqlString(name)}, 'Large account perf fixture', '[]', ${quoteSqlString(name)}, ${quoteSqlString(sourceId)}, ${index % 4 === 0 ? 1 : 0}, ${index % 5 === 0 ? 1 : 0}, 0, ${isPublic ? 0 : 1}, ${isPublic ? 1 : 0}, ${quoteSqlString(updatedAt)}, ${quoteSqlString(updatedAt)});`,
 		)
+		const grantId = quoteSqlString(
+			seedId('package-grant', input.ownerId, index),
+		)
+		statements.push(
+			`INSERT OR IGNORE INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, preset, origin, created_by_user_id, created_at, updated_at)
+VALUES (${grantId}, ${owner}, 'package', ${quoteSqlString(packageId)}, 'user', ${owner}, 'manage', 'created', ${owner}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);`,
+			...permissionsForCreator('package').map(
+				(permission) =>
+					`INSERT OR IGNORE INTO grant_permissions (grant_id, permission)
+SELECT id, ${quoteSqlString(permission)} FROM grants WHERE id = ${grantId} AND deleted_at IS NULL;`,
+			),
+		)
 		if (isPublic) {
 			statements.push(
 				`INSERT OR REPLACE INTO community_listings (id, owner_user_id, package_id, source_id, kody_id, name, description, license, pinned_commit, status)
@@ -106,6 +119,11 @@ VALUES (${quoteSqlString(seedId('webhook', input.ownerId, index))}, ${owner}, ${
 			)
 		}
 	})
+	if (packageIds.length > 0) {
+		statements.push(
+			`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ${owner};`,
+		)
+	}
 	return statements.join('\n')
 }
 
