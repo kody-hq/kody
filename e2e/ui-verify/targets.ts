@@ -165,6 +165,13 @@ export const uiVerifyTargets: UiVerifyTarget[] = [
 					exact: true,
 				}),
 			).toBeVisible()
+			await page
+				.locator('[data-page-section="Get started with Kody"]')
+				.scrollIntoViewIfNeeded()
+			await expect(
+				page.getByRole('link', { name: 'Continue onboarding' }),
+			).toBeVisible()
+			await page.evaluate(() => window.scrollTo(0, 0))
 		},
 	},
 	{
