@@ -678,6 +678,22 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 			enqueued_commit: 'commit-a',
 			source_revision: 'pinned',
 		})
+		const ungrantedOwner = createMcpCallerContext({
+			source: { kind: 'mcp-oauth' },
+			baseUrl: 'https://example.com',
+			user: { ...user, userId: personIdFromStored('ungranted-owner') },
+		})
+		await provisionPersonalOrg(db, {
+			stableUserId: 'ungranted-owner',
+			username: 'ungranted-owner',
+		})
+		const ungranted = await workflowListCapability.handler(
+			{ limit: 5 },
+			{ env, callerContext: ungrantedOwner },
+		)
+		expect(ungranted.workflows.map((workflow) => workflow.id)).toEqual([
+			'dynwf-123',
+		])
 
 		mockModule.listWorkflowRunPageForUser.mockClear()
 		mockModule.listWorkflowRunPageForUser.mockResolvedValue({

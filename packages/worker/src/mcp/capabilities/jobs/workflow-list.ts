@@ -185,7 +185,10 @@ export const workflowListCapability = defineDomainCapability(
 	{
 		name: 'workflowRunList',
 		contextRuns: 'allow',
-		orgPermission: ['job:read', 'package:read'],
+		orgPermission: {
+			targetlessOwner: 'job:read',
+			alternatives: ['package:read'],
+		},
 		description:
 			'List recent Cloudflare Workflow runs created through kody:runtime workflows.create for durable work that may outlive execute timeouts, including source, status, and completion/error metadata. Newest first; filter with workflow_id (exact id), status, package_id, and/or since, and pass next_cursor back as cursor for older pages. Unknown input fields are rejected.',
 		keywords: [

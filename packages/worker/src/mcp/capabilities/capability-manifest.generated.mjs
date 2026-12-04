@@ -52488,10 +52488,12 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": [
-						"job:read",
-						"package:read"
-					],
+					"orgPermission": {
+						"targetlessOwner": "job:read",
+						"alternatives": [
+							"package:read"
+						]
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
