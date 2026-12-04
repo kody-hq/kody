@@ -1090,6 +1090,14 @@ export const packageRunStagingLifecyclePolicy: R2LifecyclePolicyDocument = {
 				condition: { type: 'Age', maxAge: 86_400 },
 			},
 		},
+		{
+			id: 'expire-execution-context-hops',
+			enabled: true,
+			conditions: { prefix: 'execution-context-hops/' },
+			deleteObjectsTransition: {
+				condition: { type: 'Age', maxAge: 86_400 },
+			},
+		},
 	],
 }
 

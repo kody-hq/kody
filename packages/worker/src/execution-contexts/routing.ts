@@ -827,6 +827,7 @@ export async function routeExecute(input: {
 					request,
 					lease,
 					runRecord: input.runRecord,
+					hopRecordingExpiresAt: row.hop_recording_expires_at ?? undefined,
 					position: attempts.length + 1,
 				}),
 		)

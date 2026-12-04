@@ -204,6 +204,7 @@ test('execution context tables exist with their columns and unique rules', () =>
 		'paused_at',
 		'paused_by_user_id',
 		'pause_reason',
+		'hop_recording_expires_at',
 	])
 	expect(columnNames(sqlite, 'execution_context_opt_ins')).toEqual([
 		'context_id',

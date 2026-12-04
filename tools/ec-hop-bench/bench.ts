@@ -369,6 +369,17 @@ export function compare(before: Benchmark, after: Benchmark, tolerance = 0.2) {
 	return { markdown: lines.join('\n'), regressions }
 }
 
+export async function reportRun(client: Client, runId: string) {
+	return client
+		.request(`/v1/runs/${encodeURIComponent(runId)}`, {
+			params: { include_hop_samples: 'true' },
+		})
+		.then((data) => {
+			const response = data as { hop_samples?: unknown }
+			return { hop_samples: response.hop_samples ?? null }
+		})
+}
+
 export async function report(client: Client, since: string) {
 	const jobs = new Map<
 		string,

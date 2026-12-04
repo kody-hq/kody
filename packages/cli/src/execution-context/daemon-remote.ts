@@ -1,6 +1,14 @@
 import { apiJson } from './client.js'
 import { localContextId } from './service-commands.js'
 
+export type HopRecordingState = { enabled: boolean; remainingMs: number }
+
+export function formatHopRecording(state: HopRecordingState | undefined) {
+	if (!state?.enabled) return 'Hop recording is off.'
+	const minutes = Math.ceil(state.remainingMs / 60_000)
+	return `Hop recording is on (${Math.floor(minutes / 60)}h ${minutes % 60}m left).`
+}
+
 /** Remote daemon management through the Open API (server-side pause, live control). */
 export type RemoteDaemonInput = {
 	sub: string
@@ -114,11 +122,13 @@ export async function runRemoteDaemonCommand(input: RemoteDaemonInput) {
 		}
 		case 'config': {
 			const [action, key, value] = input.args
+			const recording = (result: Record<string, unknown>) =>
+				formatHopRecording(result.hopRecording as HopRecordingState | undefined)
 			if (action === undefined || action === 'show') {
 				const result = await call('PATCH', '/daemon/config', {})
 				return print(
 					result,
-					`${name(result)}: max-concurrent ${String(result.maxConcurrent ?? 'unknown')}`,
+					`${name(result)}: max-concurrent ${String(result.maxConcurrent ?? 'unknown')}. ${recording(result)}`,
 				)
 			}
 			if (action === 'set' && key === 'max-concurrent') {
@@ -144,8 +154,16 @@ export async function runRemoteDaemonCommand(input: RemoteDaemonInput) {
 					`Auto-update is ${value} on ${name(result)}'s machine.`,
 				)
 			}
+			if (action === 'set' && key === 'hop-recording') {
+				if (value !== 'on' && value !== 'off')
+					throw new Error('hop-recording must be on or off.')
+				const result = await call('PATCH', '/daemon/config', {
+					hop_recording: value,
+				})
+				return print(result, `${name(result)}: ${recording(result)}`)
+			}
 			throw new Error(
-				'Usage: kody daemon config [show | set max-concurrent <n> | set auto-update on|off] [--context <name>]',
+				'Usage: kody daemon config [show | set max-concurrent <n> | set auto-update on|off | set hop-recording on|off] [--context <name>]',
 			)
 		}
 		default:

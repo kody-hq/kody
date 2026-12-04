@@ -21,11 +21,16 @@ import {
 	signDetached,
 	signFrame,
 	type EcpFramePayload,
+	ecpHopRecordingChunkSize,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import testKeys from '@kody-internal/shared/execution-context-protocol/vectors/test-keys.json'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { beginRunRecord, getRunRecord } from '#worker/run-records/service.ts'
+import {
+	beginRunRecord,
+	clearRunRecords,
+	getRunRecord,
+} from '#worker/run-records/service.ts'
 import {
 	type RunRecordHandle,
 	runRecordStaleRunningTtlMsShortLived,
@@ -33,6 +38,7 @@ import {
 import { runLogDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { executionContextsFlagKey } from './flag.ts'
 import { insertExecutionContext, setOptIn } from './store.ts'
+import { hopRecordingKey } from './hop-recording.ts'
 import {
 	ExecutionContextSessionV1,
 	type ExecutionContextLease,
@@ -169,7 +175,7 @@ function lease(ecid: string, runId: string): ExecutionContextLease {
  * context row, live org memberships for the requester and operator, the
  * requester's opt-in under all-members access, and the feature flag.
  */
-async function seedRunnableContext(ecid: string) {
+async function seedRunnableContext(ecid: string, contextName?: string) {
 	const { orgId, operatorUserId, name, publicKeyJwk, grant, grantVersion } =
 		snapshot(ecid)
 	const requester = lease(ecid, 'seed').requester.userId
@@ -180,7 +186,7 @@ async function seedRunnableContext(ecid: string) {
 			id: ecid,
 			org_id: orgId,
 			operator_user_id: operatorUserId,
-			name,
+			name: contextName ?? name,
 			public_key_jwk: JSON.stringify(publicKeyJwk),
 			thumbprint: `thumb-${ecid}`,
 			created_at: now,
@@ -955,6 +961,218 @@ test('revoking a context fails its queued runs at once', async () => {
 	await stub.revoke({ reason: 'test' })
 	expect(await stub.listQueued()).toEqual([])
 })
+
+test.each([
+	'on',
+	'off',
+	'expired',
+	'r2 failure',
+	'attached parent',
+	'cancelled',
+] as const)(
+	'hop recording %s does not change the terminal run outcome',
+	async (mode) => {
+		const ecid = `ec_record_hops_${mode.replaceAll(' ', '_')}`
+		await seedRunnableContext(ecid, ecid)
+		const { stub, next, send, ws } = await connect(
+			ecid,
+			mode === 'cancelled'
+				? { capabilities: { features: ['cancel-timing'] } }
+				: {},
+		)
+		const owner = ownerIdFromStored('org_test')
+		const handle = beginRunRecord({
+			env,
+			userId: owner,
+			context: {
+				surface: 'execute',
+				name: null,
+				metadata: { executionContext: { id: ecid } },
+			},
+		})
+		if (!handle) throw new Error('Expected a run record handle.')
+		const { id: runId } = handle
+		const expiresAt = Date.now() + 86_400_000
+		const configure = (expiry: number | null) =>
+			env.APP_DB.prepare(
+				`UPDATE execution_contexts SET hop_recording_expires_at = ? WHERE id = ?`,
+			)
+				.bind(expiry, ecid)
+				.run()
+		await configure(mode === 'off' ? null : expiresAt)
+		const dispatched = stub.dispatch({
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: handle,
+			hopRecordingExpiresAt: mode === 'off' ? undefined : expiresAt,
+			position: 1,
+		})
+		const request = await next('run.request')
+		expect(request.body.hopRecordingExpiresAt).toBe(
+			mode === 'off' ? undefined : expiresAt,
+		)
+		await send('run.accept', { runId }, { re: request.seq })
+		expect((await dispatched).outcome).toBe('committed')
+		await next('run.commit')
+		const parent =
+			mode === 'attached parent'
+				? beginRunRecord({
+						env,
+						userId: ownerIdFromStored('org_parent'),
+						context: {
+							surface: 'execute',
+							name: null,
+						},
+					})
+				: null
+		if (mode === 'attached parent') {
+			if (!parent) throw new Error('Expected a parent run record handle.')
+			expect(
+				await stub.attachParentRunRecord({ runId, parentRunRecord: parent }),
+			).toEqual({ attached: true })
+		}
+		let sampleExpiry = expiresAt
+		if (mode === 'expired') {
+			sampleExpiry = Date.now()
+			await configure(sampleExpiry)
+			await runInDurableObject(stub, (_instance, state) => {
+				state.storage.sql.exec(
+					`UPDATE runs SET started_at = ? WHERE run_id = ?`,
+					sampleExpiry - 1,
+					runId,
+				)
+			})
+		}
+		const bucket = env.REPO_SESSION_BLOBS
+		let writes = 0
+		if (mode === 'r2 failure') {
+			await runInDurableObject(stub, (instance) => {
+				const session = instance as unknown as { env: Env }
+				session.env = Object.create(session.env, {
+					REPO_SESSION_BLOBS: {
+						value: {
+							put: async () => {
+								writes++
+								throw new Error('R2 unavailable')
+							},
+						},
+					},
+				})
+			})
+		}
+		const cancel =
+			mode === 'cancelled'
+				? await (async () => {
+						expect(
+							await stub.cancel({ runId, reason: 'caller_cancelled' }),
+						).toEqual({ cancelled: true })
+						return await next('run.cancel')
+					})()
+				: null
+		await send('run.result', {
+			runId,
+			isError: false,
+			content: [],
+			structuredContent: { result: 42 },
+		})
+		await next('run.result.ack')
+		if (parent) {
+			await expect
+				.poll(() =>
+					runInDurableObject(stub, (_instance, state) =>
+						state.storage.sql
+							.exec(
+								`SELECT run_id FROM parent_run_records WHERE run_id = ?`,
+								runId,
+							)
+							.toArray(),
+					),
+				)
+				.toEqual([])
+		}
+		const samples = Array.from({ length: cancel ? 1 : 2_050 }, (_, atMs) => ({
+			op: 'kody.storageSet',
+			atMs,
+			ms: 10,
+			writeLeaseMs: 8,
+			payload: 'discarded',
+		}))
+		for (
+			let offset = 0;
+			offset < samples.length;
+			offset += ecpHopRecordingChunkSize
+		) {
+			const chunk = samples.slice(offset, offset + ecpHopRecordingChunkSize)
+			await send('run.hops', {
+				runId,
+				expiresAt: sampleExpiry,
+				offset,
+				samples: chunk,
+				done: offset + chunk.length === samples.length,
+			})
+		}
+		const getRecord = () => getRunRecord({ env, userId: owner, runId })
+		if (cancel) {
+			await send('run.accept', { runId })
+			await next('run.abort')
+			expect(await getRecord()).toMatchObject({ run: { status: 'running' } })
+			await send(
+				'run.cancel.ack',
+				{ runId, timing: { daemonMs: 25 } },
+				{ re: cancel.seq },
+			)
+		}
+		await expect
+			.poll(getRecord)
+			.toMatchObject({ run: { status: cancel ? 'error' : 'success' } })
+		const key = hopRecordingKey(ecid, owner, runId)
+		if (mode === 'r2 failure') {
+			await expect.poll(() => writes).toBe(1)
+		}
+		if (mode === 'on' || parent || cancel) {
+			await expect.poll(getRecord).toMatchObject({
+				run: { metadata: { executionContext: { hopRecording: { key } } } },
+			})
+			const artifact = await bucket.get(key)
+			expect(await artifact?.json()).toEqual(
+				samples.map(({ payload: _, ...sample }) => sample),
+			)
+			if (parent) {
+				const parentKey = hopRecordingKey(ecid, parent.userId, parent.id)
+				await expect
+					.poll(() =>
+						getRunRecord({ env, userId: parent.userId, runId: parent.id }),
+					)
+					.toMatchObject({
+						run: {
+							status: 'success',
+							metadata: {
+								executionContext: { hopRecording: { key: parentKey } },
+							},
+						},
+					})
+				expect(await (await bucket.get(parentKey))?.json()).toEqual(
+					samples.map(({ payload: _, ...sample }) => sample),
+				)
+				await clearRunRecords({ env, userId: parent.userId })
+				await expect.poll(() => bucket.head(parentKey)).toBeNull()
+				expect(await bucket.head(key)).not.toBeNull()
+			}
+			await clearRunRecords({ env, userId: owner })
+			await expect.poll(() => bucket.head(key)).toBeNull()
+		} else {
+			expect(await bucket.head(key)).toBeNull()
+			expect(
+				(await getRecord())?.run.metadata.executionContext,
+			).not.toHaveProperty('hopRecording')
+		}
+		const closed = new Promise<void>((resolve) =>
+			ws.addEventListener('close', () => resolve(), { once: true }),
+		)
+		ws.close()
+		await closed
+	},
+)
 
 test('hop timing does not consume the run outcome budget', async () => {
 	const ecid = 'ec_result_budget'

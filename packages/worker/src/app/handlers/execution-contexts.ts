@@ -644,6 +644,18 @@ export type ExecutionContextDaemonAction =
 	| 'update'
 	| 'logs'
 
+export async function setExecutionContextHopRecordingForUser(
+	input: ScopedInput & { contextId: string; enabled: boolean },
+) {
+	return runScoped(input, async (scope) => {
+		await callCapability(scope, executionContextCapabilityNames.daemonConfig, {
+			id: input.contextId,
+			hop_recording: input.enabled ? 'on' : 'off',
+		})
+		return { ok: true as const }
+	})
+}
+
 /** Daemon card actions: server-side pause/resume and live restart/update. */
 export async function runExecutionContextDaemonActionForUser(
 	input: ScopedInput & {

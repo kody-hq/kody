@@ -23,8 +23,8 @@ import {
 } from './unified-permissions-backfill.ts'
 
 const migrations = new URL('../../migrations/', import.meta.url)
-const cutoverMigration = '0342-unified-permission-global-cutover.sql'
-const replanMigration = '0343-replan-unified-permission-backfill.sql'
+const cutoverMigration = '0351-unified-permission-global-cutover.sql'
+const replanMigration = '0352-replan-unified-permission-backfill.sql'
 
 test('an org created after cutover is never planned, applied, or verified against the legacy floor', async () => {
 	const sqlite = new DatabaseSync(':memory:')

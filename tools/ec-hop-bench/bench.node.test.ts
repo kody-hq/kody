@@ -1,7 +1,8 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	benchmarkClient,
 	compare,
+	reportRun,
 	runBenchmark,
 	type Benchmark,
 } from './bench.ts'
@@ -20,6 +21,28 @@ const measured = (hops: number, p50: number): Benchmark => ({
 			cache: {},
 		},
 	],
+})
+
+test('reporting one run requests samples through runGet', async () => {
+	const hopSamples = [{ op: 'storageSet', atMs: 0, ms: 10, writeLeaseMs: 5 }]
+	const fetcher = vi
+		.spyOn(globalThis, 'fetch')
+		.mockResolvedValue(Response.json({ hop_samples: hopSamples }))
+	try {
+		const client = benchmarkClient({
+			origin: 'http://localhost:3742',
+			token: 'test-token',
+			org: 'team',
+		})
+		expect(await reportRun(client, 'run_1')).toEqual({
+			hop_samples: hopSamples,
+		})
+		expect(fetcher.mock.calls[0]?.[0]?.toString()).toBe(
+			'http://localhost:3742/v1/runs/run_1?org=team&include_hop_samples=true',
+		)
+	} finally {
+		fetcher.mockRestore()
+	}
 })
 
 test('comparison detects hop increases and p50 regressions, not p95 changes', () => {

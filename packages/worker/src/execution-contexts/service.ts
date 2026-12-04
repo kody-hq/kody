@@ -1,3 +1,8 @@
+import {
+	countHopRecordingFailure,
+	deleteContextHopRecordings,
+	hopRecordingWindowMs,
+} from './hop-recording.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	base64UrlToBytes,
@@ -297,6 +302,7 @@ export async function formatContexts(
 				lastSeenAt: live.lastSeenAt ?? row.last_seen_at,
 				revokedAt: row.revoked_at,
 				paused: await pauseView(db, row),
+				hopRecording: hopRecordingView(row),
 				canPause: !row.revoked_at && (access.isOperator || manage),
 				canResume: !row.revoked_at && (access.isOperator || manage),
 				canControlDaemon: !row.revoked_at && (access.isOperator || manage),
@@ -1263,6 +1269,9 @@ export async function deleteContext(
 			.bind(row.id),
 	])
 	await recordContextAudit(caller, row.id, 'deleted')
+	await deleteContextHopRecordings(caller.env.REPO_SESSION_BLOBS, row.id).catch(
+		() => countHopRecordingFailure('context_delete'),
+	)
 	return { deleted: true, id: row.id, name: row.name }
 }
 
@@ -2349,14 +2358,36 @@ export async function daemonUpdate(
 	return { id: row.id, name: row.name, ...data }
 }
 
-/** Remote config: concurrency cap (a grant limit, works offline) and auto-update (live). */
+export function hopRecordingView(row: ExecutionContextRow, now = Date.now()) {
+	const expiry = row.hop_recording_expires_at
+	return !row.revoked_at && expiry != null && expiry > now
+		? {
+				enabled: true,
+				expiresAt: new Date(expiry).toISOString(),
+				remainingMs: expiry - now,
+			}
+		: { enabled: false, expiresAt: null, remainingMs: 0 }
+}
+
+/** Remote config: concurrency, hop recording, and live auto-update. */
 export async function daemonConfig(
 	caller: ExecutionContextCaller,
 	ref: string,
-	input: { maxConcurrent?: number; autoUpdate?: 'on' | 'off' },
+	input: {
+		maxConcurrent?: number
+		autoUpdate?: 'on' | 'off'
+		hopRecording?: 'on' | 'off'
+	},
 ) {
 	const { row, access } = await liveContext(caller, ref)
 	requireManage(caller, access, 'Changing daemon config')
+	if (input.hopRecording !== undefined && !access.isOperator) {
+		throw new ExecutionContextError({
+			status: 403,
+			code: 'not_granted',
+			message: 'Only the context operator can change hop recording.',
+		})
+	}
 	if (input.maxConcurrent !== undefined) {
 		await updateContext(caller, row.id, {
 			grant: {
@@ -2374,11 +2405,29 @@ export async function daemonConfig(
 			autoUpdate: input.autoUpdate,
 		})
 	}
+	if (input.hopRecording !== undefined) {
+		const now = Date.now()
+		const expiry =
+			input.hopRecording === 'on' ? now + hopRecordingWindowMs : null
+		await caller.env.APP_DB.prepare(
+			`UPDATE execution_contexts
+			 SET hop_recording_expires_at = CASE
+			   WHEN ? IS NOT NULL AND hop_recording_expires_at > ? THEN hop_recording_expires_at
+			   ELSE ? END
+			 WHERE id = ? AND operator_user_id = ? AND revoked_at IS NULL`,
+		)
+			.bind(expiry, now, expiry, row.id, row.operator_user_id)
+			.run()
+		await recordContextAudit(caller, row.id, 'daemon_config_changed', {
+			hopRecording: input.hopRecording,
+		})
+	}
 	const fresh = (await getExecutionContext(caller.env.APP_DB, row.id)) ?? row
 	return {
 		id: row.id,
 		name: row.name,
 		maxConcurrent: parseGrant(fresh).limits.maxConcurrent,
+		hopRecording: hopRecordingView(fresh),
 		...(autoUpdate !== undefined ? { autoUpdate } : {}),
 	}
 }

@@ -50,6 +50,31 @@ records into PRs, docs, or CI summaries.
 
 ## Read the run record
 
+For a deeper investigation, turn on **Hop recording** in the context's Daemon
+panel or run `kody daemon config set hop-recording on --context <name>`. Only
+the operator can turn recording on or off. `kody daemon config show` and
+`GET /v1/execution-contexts/{id}` show the state, expiry and time left.
+Recording turns off automatically after 24 hours. A run that finishes after
+expiry does not produce an artifact.
+
+With recording on, a current daemon sends all individual hop timings after the
+run result. The private, per-run R2 artifact has operation keys and timing
+fields only, no arguments, queries, secrets, or payloads. It expires after one
+day and is removed on run or context deletion. Recording is best effort and a
+failed upload never changes the run result. The ordinary timing summary keeps
+its existing bounds.
+
+With the same access as the run, read the samples using
+`GET /v1/runs/{run_id}?include_hop_samples=true` or:
+
+```sh
+node tools/ec-hop-bench/run.ts report --org <slug> --run <run-id>
+```
+
+The run record links to the artifact at `metadata.executionContext.hopRecording`
+when upload succeeds. Do not share report output; operation keys can identify
+private capabilities or exports.
+
 Use `runList` and read `metadata.executionContext.timing`:
 
 - `queueMs`, `setupMs`, `executeMs`, and `daemonMs` describe the daemon

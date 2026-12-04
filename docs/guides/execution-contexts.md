@@ -677,6 +677,10 @@ Turn it off the same way. It is only for your account.
 
 ## Related
 
+The context operator can turn on **Hop recording** in the Daemon card. It turns
+off after 24 hours. See
+[recording and reading hop timings](../contributing/execution-context-performance.md#read-the-run-record).
+
 - [Execute field reference](../use/execute.md) for `context`, `chain`,
   `fallback`, and `requires`
 - [Execution contexts field reference](../use/execution-contexts.md)
