@@ -139,8 +139,9 @@ function createKv() {
 	return {
 		store,
 		namespace: {
-			async get(key: string) {
-				return store.get(key)?.value ?? null
+			async get(key: string, type?: string) {
+				const value = store.get(key)?.value ?? null
+				return type === 'json' && value != null ? JSON.parse(value) : value
 			},
 			async put(
 				key: string,
