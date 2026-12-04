@@ -15,7 +15,7 @@ import { test } from 'node:test'
 import psList from 'ps-list'
 import {
 	formatDevEvent,
-	parseLocalKodyLogLine,
+	createLocalKodyLogParser,
 	parseWorkerdStdoutLine,
 	runtimeErrorFix,
 } from '../src/dev/dev-events.js'
@@ -225,26 +225,46 @@ test('parseWorkerdStdoutLine reads tagged app logs and passes plain lines throug
 	})
 })
 
-test('parseLocalKodyLogLine turns wrangler console.error lines into error logs', () => {
+test('local Kody log parser keeps every line of a multi-line wrangler console.error', () => {
+	const events: Array<unknown> = []
+	const parser = createLocalKodyLogParser((event) => events.push(event))
+	for (const line of [
+		'\u001b[31m\u2718 \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mpackage-app-http-error {\u001b[0m',
+		'',
+		"    requestId: 'a15c',",
+		'    status: 500,',
+		"    phase: 'package-entrypoint'",
+		'  }',
+		'',
+		'',
+		'\u001b[31m\u2718 \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mcaught Error: boom\u001b[0m',
+		'      at explode (index.js:3:9)',
+		'      at Object.fetch (index.js:7:3)',
+		'[wrangler:info] GET /throw 500 Internal Server Error (96ms)',
+		'plain console.log line',
+		'\u25b2 [WARNING] experimental API',
+		'',
+		'\u2718 [ERROR] db fallback used { code: 42 }',
+	]) {
+		parser.push(line)
+	}
+	assert.equal(events.length, 2)
+	parser.flush()
 	assert.deepEqual(
-		parseLocalKodyLogLine(
-			'\u001b[31m\u2718 \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mdb fallback used { code: 42 }\u001b[0m',
-		),
-		{
-			type: 'log',
-			source: 'workerd',
-			level: 'error',
-			message: 'db fallback used { code: 42 }',
-			request: null,
-		},
+		events.map((event) => (event as { message: string }).message),
+		[
+			"package-app-http-error {\n  requestId: 'a15c',\n  status: 500,\n  phase: 'package-entrypoint'\n}",
+			'caught Error: boom\nat explode (index.js:3:9)\nat Object.fetch (index.js:7:3)',
+			'db fallback used { code: 42 }',
+		],
 	)
-	assert.equal(parseLocalKodyLogLine('plain console.log line'), null)
-	assert.equal(parseLocalKodyLogLine('\u25b2 [WARNING] experimental API'), null)
-	assert.equal(
-		parseLocalKodyLogLine('[wrangler:info] GET / 200 OK (5ms)'),
-		null,
-	)
-	assert.equal(parseLocalKodyLogLine(''), null)
+	assert.deepEqual(events[2], {
+		type: 'log',
+		source: 'workerd',
+		level: 'error',
+		message: 'db fallback used { code: 42 }',
+		request: null,
+	})
 })
 
 test('runtime errors from a CommonJS require() of a Node builtin carry a fix line', () => {

@@ -45,7 +45,7 @@ import {
 	packageAppHostEntryQueryParam,
 } from '@kody-internal/shared/public-urls.ts'
 import { localUsernameFor } from './dev-app-origin.js'
-import { parseLocalKodyLogLine, type DevEvent } from './dev-events.js'
+import { createLocalKodyLogParser, type DevEvent } from './dev-events.js'
 import { devWorkDirPrefix, startProcessReaper } from './process-reaper.js'
 
 const execFileAsync = promisify(execFile)
@@ -314,6 +314,8 @@ export async function startLocalKody(input: {
 	let outbound: Awaited<ReturnType<typeof startOutboundGateway>> | null = null
 	try {
 		outbound = gateway ? await startOutboundGateway(gateway) : null
+		const onEvent = input.onEvent
+		const errorLogs = onEvent ? createLocalKodyLogParser(onEvent) : null
 		const kody = await runtime.startDevRuntime({
 			stateDir,
 			username: localUsernameFor(input.manifest),
@@ -323,9 +325,7 @@ export async function startLocalKody(input: {
 			onStatus: input.onStatus,
 			onLog: (line) => {
 				log.write(`[${line.source}] ${line.line}\n`)
-				if (line.source !== 'wrangler' || !input.onEvent) return
-				const event = parseLocalKodyLogLine(line.line)
-				if (event) input.onEvent(event)
+				if (line.source === 'wrangler') errorLogs?.push(line.line)
 			},
 			onSpawn: (pid) => reaper?.trackGroup(pid),
 			onExit: (pid) => reaper?.untrackGroup(pid),
@@ -334,6 +334,7 @@ export async function startLocalKody(input: {
 			...kody,
 			close: async () => {
 				await kody.close()
+				errorLogs?.flush()
 				reaper?.close()
 				await outbound?.close()
 			},
