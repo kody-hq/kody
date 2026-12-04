@@ -294,6 +294,13 @@ test('events from distinct personal org IDs reach only their owning person', asy
 		VALUES ('${orgId}', '${stableUserId}', 'owner', '${now.toISOString()}');
 		UPDATE users SET personal_org_id = '${orgId}' WHERE id = 1;
 	`)
+	insertFixtureGrant(sqlite, {
+		orgId,
+		personId: stableUserId,
+		resourceType: 'package',
+		resourceId: 'pkg-gateway',
+		permissions: ['package:read'],
+	})
 	const id = await subscribe(env, {
 		callbackUrl: 'https://hooks.example.com/ok',
 	})
