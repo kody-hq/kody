@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -8,6 +9,7 @@ import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { acceptWebsiteInvite } from '#app/handlers/account-invites.ts'
+import { setExecutionContextShareForUser } from '#app/handlers/execution-contexts.ts'
 import {
 	grantOrganizationReadAccess,
 	revokeOrganizationGrants,
@@ -44,6 +46,7 @@ import {
 } from '#mcp/capabilities/access/invites.ts'
 import { orgMemberUpdateCapability } from '#mcp/capabilities/access/org-members.ts'
 import { teamMemberAddCapability } from '#mcp/capabilities/access/teams.ts'
+import { executionContextShareSetCapability } from '#mcp/capabilities/execution-contexts/capabilities.ts'
 
 vi.mock('#worker/orgs/seat-sync-after-membership.ts', () => ({
 	syncSeatsAfterMembershipChange: vi.fn(),
@@ -61,6 +64,7 @@ const guestId = personIdFromStored(
 )
 const packageId = 'delegated-package'
 const teamId = 'delegated-team'
+const contextId = 'ec_delegated'
 const now = new Date().toISOString()
 const expiry = new Date(Date.now() + 600_000).toISOString()
 const later = new Date(Date.now() + 1_200_000).toISOString()
@@ -101,12 +105,24 @@ function fixture({
 		}
 		return batch(statements)
 	}
-	const env = { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env
+	const env = {
+		APP_DB: db,
+		AUDIT_DB: createAuditTestDb(),
+		EXECUTION_CONTEXT_SESSION: {
+			idFromName: (name: string) => name,
+			get: () => ({
+				recordAudit: async () => {},
+				getStatus: async () => ({ online: false, acceptingRuns: false }),
+			}),
+		},
+	} as unknown as Env
 	const org = { id: orgId, slug: 'delegation' }
 	sqlite
-		.prepare(`INSERT INTO orgs
+		.prepare(
+			`INSERT INTO orgs
 		(id, slug, members_can_create_packages, members_can_create_credentials, created_at, updated_at)
-		VALUES (?, ?, 0, 0, ?, ?)`)
+		VALUES (?, ?, 0, 0, ?, ?)`,
+		)
 		.run(orgId, org.slug, now, now)
 	for (const [id, username] of [
 		[actorId, 'actor'],
@@ -114,8 +130,10 @@ function fixture({
 		[guestId, 'guest'],
 	] as const) {
 		sqlite
-			.prepare(`INSERT INTO users (stable_user_id, username, email, password_hash)
-			VALUES (?, ?, ?, 'x')`)
+			.prepare(
+				`INSERT INTO users (stable_user_id, username, email, password_hash)
+			VALUES (?, ?, ?, 'x')`,
+			)
 			.run(id, username, `${username}@example.com`)
 	}
 	sqlite
@@ -141,21 +159,27 @@ function fixture({
 		.run(packageId, orgId)
 	function seedGrant(
 		id: string,
-		resourceType: 'package' | 'org',
+		resourceType: 'package' | 'org' | 'execution_context',
 		subjectType: 'user' | 'team' | 'profile',
 		subjectId: string,
 		permissions: ReadonlyArray<OrgPermission>,
 		expiresAt: string | null = null,
 	) {
 		sqlite
-			.prepare(`INSERT INTO grants
+			.prepare(
+				`INSERT INTO grants
 			(id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at, expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			)
 			.run(
 				id,
 				orgId,
 				resourceType,
-				resourceType === 'org' ? orgId : packageId,
+				resourceType === 'org'
+					? orgId
+					: resourceType === 'execution_context'
+						? contextId
+						: packageId,
 				subjectType,
 				subjectId,
 				actorId,
@@ -198,9 +222,11 @@ function fixture({
 	]
 	if (credential === 'profile') {
 		sqlite
-			.prepare(`INSERT INTO profiles
+			.prepare(
+				`INSERT INTO profiles
 			(id, org_id, acting_user_id, name, depth, created_by_user_id, created_at, updated_at, expires_at)
-			VALUES ('profile', ?, ?, 'Delegator', 1, ?, ?, ?, ?)`)
+			VALUES ('profile', ?, ?, 'Delegator', 1, ?, ?, ?, ?)`,
+			)
 			.run(orgId, actorId, actorId, now, now, expiry)
 		seedGrant('profile-package', 'package', 'profile', 'profile', holdings)
 		seedGrant('profile-org', 'org', 'profile', 'profile', [
@@ -209,9 +235,11 @@ function fixture({
 	}
 	if (credential === 'token') {
 		sqlite
-			.prepare(`INSERT INTO api_tokens
+			.prepare(
+				`INSERT INTO api_tokens
 			(id, user_id, org_id, name, token_hash, scopes_json, idle_ttl_seconds, expires_at, max_expires_at, created_via, created_at, updated_at)
-			VALUES ('token', ?, ?, 'Delegator', 'fixture-hash', ?, 3600, ?, ?, 'test', ?, ?)`)
+			VALUES ('token', ?, ?, 'Delegator', 'fixture-hash', ?, 3600, ?, ?, 'test', ?, ?)`,
+			)
 			.run(actorId, orgId, JSON.stringify(scopes), expiry, expiry, now, now)
 	}
 	function context(
@@ -413,11 +441,196 @@ test.each(actors)('resource grant/revoke caps $label', async (actor) => {
 		expect(await allowed(grant(guestId, read, later))).toBe(false)
 	}
 	t.seedGrant('recipient-package', 'package', 'user', memberId, [read])
+	t.sqlite
+		.prepare(
+			"UPDATE grants SET deleted_at = ? WHERE subject_id = ? AND resource_type = 'package'",
+		)
+		.run(now, guestId)
+	t.sqlite.prepare('UPDATE orgs SET access_epoch = access_epoch + 1').run()
+	t.seedGrant('recipient-write', 'package', 'user', guestId, ['package:write'])
+	expect(
+		await allowed(
+			accessRevokeCapability.handler({ grant_id: 'recipient-write' }, t.mcp),
+		),
+	).toBe(implicitlyHoldsWrite)
 	expect(
 		await allowed(
 			accessRevokeCapability.handler({ grant_id: 'recipient-package' }, t.mcp),
 		),
 	).toBe(actor.grants || 'credential' in actor)
+})
+
+test.each(['grant', 'revoke'] as const)(
+	'access %s rechecks the grantor at commit and leaves the target untouched',
+	async (operation) => {
+		const t = fixture({ role: 'member' })
+		if (operation === 'revoke') {
+			t.seedGrant('recipient-package', 'package', 'user', memberId, [read])
+		}
+		t.beforeGuard(() => {
+			t.sqlite
+				.prepare(
+					"DELETE FROM grant_permissions WHERE grant_id = 'actor-package' AND permission = ?",
+				)
+				.run(read)
+			t.sqlite.prepare('UPDATE orgs SET access_epoch = access_epoch + 1').run()
+		})
+		const mutation =
+			operation === 'grant'
+				? accessGrantCapability.handler(
+						{
+							resource_type: 'package',
+							resource_id: packageId,
+							subject_type: 'user',
+							subject_id: memberId,
+							permissions: [read],
+						},
+						t.mcp,
+					)
+				: accessRevokeCapability.handler(
+						{ grant_id: 'recipient-package' },
+						t.mcp,
+					)
+		await expect(mutation).rejects.toThrow(/Access changed/)
+		expect(
+			t.sqlite
+				.prepare(
+					'SELECT id FROM grants WHERE subject_id = ? AND deleted_at IS NULL',
+				)
+				.all(memberId),
+		).toEqual(operation === 'grant' ? [] : [{ id: 'recipient-package' }])
+	},
+)
+
+function contextFixture(
+	actor: ActorFixture,
+	contextPermissions: ReadonlyArray<OrgPermission>,
+) {
+	const t = fixture(actor)
+	t.sqlite
+		.prepare(
+			`INSERT INTO execution_contexts (id, org_id, operator_user_id, all_members,
+			name, public_key_jwk, thumbprint, created_at)
+			VALUES (?, ?, ?, 0, 'box', '{}', 'thumb_box', ?)`,
+		)
+		.run(contextId, orgId, memberId, now)
+	t.sqlite
+		.exec(`INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
+		SELECT 'execution-contexts', id, 1 FROM users`)
+	if (contextPermissions.length > 0)
+		t.seedGrant(
+			'actor-context',
+			'execution_context',
+			'user',
+			actorId,
+			contextPermissions,
+			actor.finite ? expiry : null,
+		)
+	return t
+}
+
+test.each(actors)('context share caps delegation for $label', async (actor) => {
+	const manageContext = 'execution_context:manage_access'
+	const use = permissionsForGrantPreset('execution_context', 'use')
+	const hasUse = actor.grants && actor.role !== 'owner'
+	const holdings: ReadonlyArray<OrgPermission> = hasUse
+		? [...use, manageContext]
+		: 'holdings' in actor && actor.holdings.length > 0
+			? (['execution_context:read', manageContext] as const)
+			: []
+	for (const transport of 'credential' in actor ? ['mcp'] : ['ui', 'mcp']) {
+		const t = contextFixture(actor, holdings)
+		const share = async (
+			subjectId: string,
+			username: string,
+			preset: 'manage' | 'use',
+		) =>
+			transport === 'ui'
+				? (
+						await setExecutionContextShareForUser({
+							...t.ui,
+							contextId,
+							subject: { kind: 'user', username },
+							preset,
+						})
+					).ok
+				: executionContextShareSetCapability
+						.handler({ id: contextId, user_id: subjectId, preset }, t.mcp)
+						.then(
+							() => true,
+							(error: unknown) => {
+								expect(error).toMatchObject({
+									name: expect.stringMatching(
+										/^(ExecutionContextError|AuthorizationError|McpCallerError)$/,
+									),
+								})
+								return false
+							},
+						)
+		expect(await share(actorId, 'actor', 'manage')).toBe(false)
+		expect(await share(guestId, 'guest', 'manage')).toBe(false)
+		expect(await share(guestId, 'guest', 'use')).toBe(hasUse)
+	}
+})
+
+test.each(['ui', 'mcp'] as const)(
+	'%s cannot share a context permanently using a finite Use share',
+	async (transport) => {
+		const t = contextFixture({ role: 'member', finite: true }, [
+			...permissionsForGrantPreset('execution_context', 'use'),
+			'execution_context:manage_access',
+		])
+		if (transport === 'ui') {
+			expect(
+				await setExecutionContextShareForUser({
+					...t.ui,
+					contextId,
+					subject: { kind: 'org' },
+					preset: 'use',
+				}),
+			).toMatchObject({ ok: false })
+		} else {
+			await expect(
+				executionContextShareSetCapability.handler(
+					{ id: contextId, preset: 'use', all_members: true },
+					t.mcp,
+				),
+			).rejects.toThrow(/longer than you hold it/i)
+		}
+		expect(
+			t.sqlite
+				.prepare('SELECT all_members FROM execution_contexts WHERE id = ?')
+				.get(contextId),
+		).toEqual({ all_members: 0 })
+	},
+)
+
+test('context sharing aborts the write if Use is revoked before commit', async () => {
+	const t = contextFixture({ role: 'member' }, [
+		...permissionsForGrantPreset('execution_context', 'use'),
+		'execution_context:manage_access',
+	])
+	t.beforeGuard(() => {
+		t.sqlite
+			.prepare(
+				"DELETE FROM grant_permissions WHERE grant_id = 'actor-context' AND permission = 'execution_context:execute'",
+			)
+			.run()
+		t.sqlite.prepare('UPDATE orgs SET access_epoch = access_epoch + 1').run()
+	})
+	await expect(
+		executionContextShareSetCapability.handler(
+			{ id: contextId, user_id: guestId, preset: 'use' },
+			t.mcp,
+		),
+	).rejects.toThrow(/Access changed/)
+	expect(
+		t.sqlite
+			.prepare(
+				'SELECT id FROM grants WHERE resource_id = ? AND subject_id = ? AND deleted_at IS NULL',
+			)
+			.get(contextId, guestId),
+	).toBeUndefined()
 })
 
 test.each(actors)(
@@ -571,6 +784,11 @@ test.each(['ui', 'mcp'] as const)(
 				: (await inviteOrganizationMember({ ...t.ui, username: 'guest' })).data
 						.ok,
 		).toBe(false)
+		expect(
+			transport === 'mcp'
+				? await allowed(inviteLinkCreateCapability.handler({}, t.mcp))
+				: (await createOrganizationInviteLink(t.ui)).data.ok,
+		).toBe(false)
 		t.sqlite
 			.prepare("UPDATE grants SET expires_at = NULL WHERE id = 'actor-org'")
 			.run()
@@ -699,10 +917,52 @@ test.each(actors)(
 	},
 )
 
+test.each(actors)(
+	'resource invites and links cannot be issued above $label holdings',
+	async (actor) => {
+		const t = fixture(actor)
+		const ownerSession = actor.role === 'owner' && !('credential' in actor)
+		const invite = (username: string) =>
+			allowed(
+				inviteCreateCapability.handler(
+					{
+						kind: 'grant',
+						resource_type: 'package',
+						resource_id: packageId,
+						permissions: ['package:write'],
+						username,
+					},
+					t.mcp,
+				),
+			)
+		expect(await invite('guest')).toBe(ownerSession)
+		if (!ownerSession) expect(await invite('actor')).toBe(false)
+		expect(
+			await allowed(
+				inviteLinkCreateCapability.handler(
+					{
+						kind: 'resource',
+						resource_type: 'package',
+						resource_id: packageId,
+						preset: 'contribute',
+					},
+					t.mcp,
+				),
+			),
+		).toBe(ownerSession)
+		if (!ownerSession) {
+			expect(t.sqlite.prepare('SELECT id FROM invites').all()).toEqual([])
+			expect(t.sqlite.prepare('SELECT id FROM org_invite_links').all()).toEqual(
+				[],
+			)
+		}
+	},
+)
+
 test.each(['invite', 'link'] as const)(
 	'issuer authority changing at %s commit leaves no access',
 	async (kind) => {
-		const t = fixture({ role: 'owner' })
+		const t = fixture({ role: 'member' })
 		const guest = t.context(guestId, 'guest', 'mcp')
 		const invite =
 			kind === 'invite'
@@ -853,5 +1113,49 @@ test.each(actors.filter((actor) => actor.role !== null))(
 			expect(await grant(memberId)).toBe(ownerSession)
 			expect(await grant(actorId)).toBe(ownerSession && transport === 'mcp')
 		}
+	},
+)
+
+test.each(['ui', 'mcp'] as const)(
+	'%s caps an org grant at the lifetime of the held permission',
+	async (transport) => {
+		const t = fixture({ role: 'member', finite: true })
+		t.sqlite
+			.prepare(
+				"INSERT INTO grant_permissions (grant_id, permission) VALUES ('actor-org', 'job:read')",
+			)
+			.run()
+		const mcpGrant = (expires_at?: string) =>
+			allowed(
+				accessGrantCapability.handler(
+					{
+						resource_type: 'org',
+						resource_id: orgId,
+						subject_type: 'user',
+						subject_id: memberId,
+						permissions: ['job:read'],
+						expires_at,
+					},
+					t.mcp,
+				),
+			)
+		const grant = () =>
+			transport === 'mcp'
+				? mcpGrant()
+				: grantOrganizationReadAccess({
+						...t.ui,
+						subject: `user:${memberId}`,
+						permissions: ['job:read'],
+					}).then((result) => result.data.ok)
+		expect(await grant()).toBe(false)
+		if (transport === 'mcp') {
+			expect(await mcpGrant(later)).toBe(false)
+			expect(await mcpGrant(expiry)).toBe(true)
+		}
+		t.sqlite
+			.prepare("UPDATE grants SET expires_at = NULL WHERE id = 'actor-org'")
+			.run()
+		t.sqlite.prepare('UPDATE orgs SET access_epoch = access_epoch + 1').run()
+		expect(await grant()).toBe(true)
 	},
 )

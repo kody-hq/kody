@@ -979,3 +979,67 @@ test('the web handler and MCP refuse to confer what the manager lacks, alike', a
 		view(await call('ada')).collaborators.map((row) => row.username),
 	).toEqual(['bob'])
 })
+
+test.each([
+	{ person: 'bob', role: 'admin' },
+	{ person: 'bob', role: 'member' },
+	{ person: 'erin', role: null },
+] as const)(
+	'package sharing agrees across web and MCP for $role with finite and permanent Manage',
+	async ({ person, role }) => {
+		if (role === 'admin') {
+			seed.sqlite
+				.prepare(
+					'UPDATE org_memberships SET role = ? WHERE org_id = ? AND user_id = ?',
+				)
+				.run(role, seed.orgId, collaboratorPeople[person].personId)
+		}
+		insertCollaboratorGrant(seed, {
+			id: 'manage-fixture',
+			packageId: 'pkg-1',
+			subjectType: 'user',
+			subjectId: collaboratorPeople[person].personId,
+			preset: 'manage',
+		})
+		seed.sqlite
+			.prepare(
+				"UPDATE grants SET expires_at = '2999-01-01T00:00:00.000Z' WHERE id = 'manage-fixture'",
+			)
+			.run()
+		const webGrant = () =>
+			call(person, {
+				intent: 'grant',
+				subjectType: 'user',
+				subjectId: collaboratorPeople.dan.personId,
+				preset: 'use',
+			})
+		const { packageCollaboratorSetCapability } =
+			await import('#mcp/capabilities/access/package-collaborators.ts')
+		const mcpGrant = () =>
+			packageCollaboratorSetCapability.handler(
+				{ package_id: 'pkg-1', username: 'dan', preset: 'use' },
+				collaboratorCapabilityContext(seed, person, role),
+			)
+		expect((await webGrant()).body).toMatchObject({
+			ok: false,
+			error: expect.stringMatching(/longer than you hold it/i),
+		})
+		await expect(mcpGrant()).rejects.toThrow(/longer than you hold it/i)
+		expect(
+			view(await call('ada')).collaborators.map(({ username }) => username),
+		).toEqual([person])
+
+		seed.sqlite
+			.prepare(
+				"UPDATE grants SET expires_at = NULL WHERE id = 'manage-fixture'",
+			)
+			.run()
+		seed.sqlite
+			.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
+			.run(seed.orgId)
+		expect((await webGrant()).body).toMatchObject({ ok: true })
+		await expect(mcpGrant()).resolves.toMatchObject({
+			collaborator: { preset: 'use' },
+		})
+	},
+)
