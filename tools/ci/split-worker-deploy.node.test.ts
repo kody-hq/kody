@@ -131,6 +131,36 @@ test.each([
 	},
 )
 
+test('promotes without a version URL so the workflow can gate the deployed origin', async () => {
+	const { calls, readRun, run } = harness({
+		upload: [ok(`Worker Version ID: ${versionId}`)],
+		deploy: [ok('Deployed')],
+	})
+	const fetchMock = vi
+		.spyOn(globalThis, 'fetch')
+		.mockResolvedValue(
+			Response.json({ result: { subdomain: { previews_enabled: false } } }),
+		)
+	try {
+		const result = await runSplitWorkerDeploy({
+			...baseInput,
+			run,
+			readRun,
+			env: {
+				KODY_UNIFIED_PERMISSIONS_WORKER: 'kody-production',
+				COOKIE_SECRET: 'fixture',
+				CLOUDFLARE_ACCOUNT_ID: 'fixture',
+				CLOUDFLARE_API_TOKEN: 'fixture',
+			},
+		})
+		expect(result.status).toBe(0)
+		expect(calls.some((args) => args[1] === 'deploy')).toBe(true)
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+	} finally {
+		fetchMock.mockRestore()
+	}
+})
+
 test('splitDeployArgs keeps every flag for upload and only target flags for deploy', () => {
 	const split = splitDeployArgs([...deployArgs, '--env', 'production'])
 	expect(split.uploadArgs.slice(0, 2)).toEqual(['versions', 'upload'])

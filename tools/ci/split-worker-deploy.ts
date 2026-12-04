@@ -398,21 +398,22 @@ export async function runSplitWorkerDeploy(
 			}
 			const subdomain = worker.result?.subdomain
 			if (
-				!subdomain?.previews_enabled ||
-				!/^-[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(
+				subdomain?.previews_enabled &&
+				/^-[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(
 					subdomain.preview_url_suffix ?? '',
 				)
 			) {
-				throw new Error(
-					'An enabled workers.dev version preview URL is required before promotion.',
+				await runUnifiedPermissions({
+					url: `https://${versionId.slice(0, 8)}${subdomain.preview_url_suffix}`,
+					cookieSecret: COOKIE_SECRET,
+					mode: 'apply',
+					authRetrySeconds: 90,
+				})
+			} else {
+				log(
+					'No workers.dev version URL is available; the deploy workflow will verify unified permissions on the production origin after promotion.',
 				)
 			}
-			await runUnifiedPermissions({
-				url: `https://${versionId.slice(0, 8)}${subdomain.preview_url_suffix}`,
-				cookieSecret: COOKIE_SECRET,
-				mode: 'apply',
-				authRetrySeconds: 90,
-			})
 		} catch (error) {
 			const errorMessage =
 				error instanceof Error ? error.message : String(error)

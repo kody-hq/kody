@@ -1,12 +1,13 @@
 # Unified resource permissions: backfill cutover
 
-The Worker writes one page of tagged grants at a time. APP_DB migrations create
-the schema and per-org completion markers, but don't write grants. The
-production split origin deploy runs apply and parity on the uploaded version
-before promoting it. The deploy job fails if the version preview is unavailable
-or parity reports unexpected differences. Preview and classic production deploys
-run apply and parity after deploy; Admins may briefly lose access until their
-grants are written. Owners retain implicit authorization.
+The Worker writes one page of tagged grants at a time. APP_DB migrations record
+the global cutover and the privileged memberships at that instant, but don't
+write grants. A production split origin deploy runs apply and parity against the
+uploaded version if it has a Version URL; a failed parity check blocks
+promotion. Without a Version URL, the production workflow runs the gate on the
+live origin immediately after promotion, as it does for classic and preview
+deploys. Owners and Admins may briefly lose resource access until the grants are
+written.
 
 | Input                                                                                                                            | Authoritative source                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -47,12 +48,13 @@ key; the recorded person, not the profile, receives any creator grant.
 
 Re-running doesn't re-create revoked backfill grants or repeat audit events. A
 completed org no longer receives migration grants; the creator-grant path covers
-new resources. Verification applies the legacy floor only to resources that
-existed when the inventory snapshot started (or by completion for older runs
-without a recorded snapshot time). It still compares explicit permissions on new
-resources in both directions. The live grant indexes are scoped by org, so a
-shared execution context can have independent grants in its owning org and its
-attached orgs. Operator access to that context and its machine capabilities is
+new resources. The legacy floor applies only to orgs and resources that existed
+at the global cutover and to people who were Owners or Admins at that cutover
+and remain privileged. A later promotion does not create resource access. Within
+a legacy org the verifier still compares explicit permissions on new resources
+in both directions. The live grant indexes are scoped by org, so a shared
+execution context can have independent grants in its owning org and its attached
+orgs. Operator access to that context and its machine capabilities is
 compiler-derived in both sides of the comparison, not persisted by the backfill.
 The backfill never grants machine capability Use, context Execute, or context
 Command to a person just because of their role.
@@ -62,8 +64,8 @@ Command to a person just because of their role.
 1. Run the dry run against the target environment and review the proposed grants
    and orgs covered. The dry run doesn't write grants or snapshots.
 2. Apply APP_DB migrations before the application Worker serves the new code.
-   Run apply against the uploaded production version before promotion, or
-   immediately after deployment on preview and classic production.
+   Run apply against the uploaded production version before promotion when a
+   Version URL exists, or immediately after deployment otherwise.
 3. Require no unexpected parity changes in either direction and no lost
    enablement eligibility. If verification fails, stop promotion on a split
    deploy. On an already-serving deploy, investigate the reported org, user,
