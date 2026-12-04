@@ -33,7 +33,7 @@ export const repoDeleteCapability = defineDomainCapability(
 		name: 'repoDelete',
 		walletGuard: 'repo_change',
 		contextRuns: 'deny',
-		orgPermission: { targetlessOwner: 'package:delete' },
+		orgPermission: { targetlessOwner: 'package:delete', targetlessOnly: true },
 		description:
 			'Delete a plain repo in the org this connection is bound to. Removes the user_repos row, entity_sources mapping, and Artifacts repo (best-effort).',
 		keywords: ['repo', 'delete', 'plain', 'remove'],

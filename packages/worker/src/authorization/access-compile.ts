@@ -34,7 +34,10 @@ import {
 	memberCreationGrants,
 	type OrgMemberCreation,
 } from '#worker/authorization/member-creation-permissions.ts'
-import { memoizePerRequest } from '#worker/request-context.ts'
+import {
+	getRequestContext,
+	memoizePerRequest,
+} from '#worker/request-context.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 const allOrgPermissions: ReadonlySet<OrgPermission> = new Set(orgPermissions)
@@ -775,6 +778,25 @@ export function withoutDerivedAccessCache<T>(run: () => Promise<T>) {
 	return bypassAccessCache.run(true, run)
 }
 
+function compiledAccessMemoKey(
+	orgId: OwnerId,
+	userId: string,
+	role: OrgRole | null,
+) {
+	return `compiled-access:${orgId}:${userId}:${role ?? 'none'}`
+}
+
+export function invalidateCompiledAccess(request: RequestContext) {
+	if (!request.actor) return
+	getRequestContext()?.memo.delete(
+		compiledAccessMemoKey(
+			request.org.id,
+			request.actor.userId,
+			request.membership?.role ?? null,
+		),
+	)
+}
+
 /**
  * {@link compileAccessForActor} for one person in many orgs, in input order.
  * The orgs that need a compile share one set of reads instead of paying
@@ -813,7 +835,7 @@ export async function compileAccessForActorInOrgs(input: {
 		input.orgs.map(async (org) => {
 			if (!cacheEnabled) return load(org)
 			return await memoizePerRequest({
-				key: `compiled-access:${org.orgId}:${userId}:${org.role ?? 'none'}`,
+				key: compiledAccessMemoKey(org.orgId, userId, org.role),
 				load: () => load(org),
 				isFresh: (compiled) => !compiledAccessExpired(compiled),
 			})

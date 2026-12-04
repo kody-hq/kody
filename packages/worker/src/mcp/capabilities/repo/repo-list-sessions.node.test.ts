@@ -45,7 +45,7 @@ vi.mock('#worker/repo/repo-sessions.ts', () => ({
 
 const { repoListSessionsCapability } = await import('./repo-list-sessions.ts')
 
-function listSessions(args: Record<string, unknown> = {}) {
+function listSessions(args: Record<string, unknown> = {}, grant = true) {
 	return repoListSessionsCapability.handler(args, {
 		env: {
 			APP_DB: createFixtureGrantDb({
@@ -53,7 +53,7 @@ function listSessions(args: Record<string, unknown> = {}) {
 				personId: 'user-1',
 				resourceType: 'package',
 				resourceId: 'package-1',
-				permissions: ['package:read'],
+				permissions: grant ? ['package:read'] : [],
 			}),
 		} as Env,
 		callerContext: createMcpCallerContext({
@@ -400,7 +400,7 @@ test('repoListSessions uses source resolved_target for non-package entity kinds'
 		createSession('session-repo', { source_id: 'source-repo' }),
 	])
 
-	const result = await listSessions()
+	const result = await listSessions({}, false)
 
 	expect(mockModule.listSavedPackagesByIds).toHaveBeenCalledWith(
 		expect.anything(),

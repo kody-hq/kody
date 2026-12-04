@@ -464,7 +464,7 @@ export const filesDomain = defineDomain({
 		defineDomainCapability(domain, {
 			...common,
 			name: 'fileList',
-			orgPermission: 'file:read',
+			orgPermission: ['file:read', 'file:create'],
 			readOnly: true,
 			destructive: false,
 			description: 'List files you can read in this workspace.',

@@ -7,7 +7,10 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { authorizePackageWrite } from '#worker/authorization/authorize.ts'
+import {
+	authorizePackageWrite,
+	authorizeTargetlessPermission,
+} from '#worker/authorization/authorize.ts'
 import { assertWithinEntitlement } from '#worker/entitlements/service.ts'
 import {
 	packageOwnerEntitlementEmail,
@@ -92,14 +95,22 @@ export const repoOpenSessionCapability = defineDomainCapability(
 				args,
 				caller: { env: ctx.env, request: ctx.callerContext.request },
 			})
-			if (requested.resolvedTarget.kind === 'package') {
+			if (requested.source.entity_kind === 'package') {
 				await authorizePackageWrite(
 					{ env: ctx.env, request: ctx.callerContext.request },
 					{
-						id: requested.resolvedTarget.package_id,
+						id: requested.source.entity_id,
 						userId: requested.source.user_id,
-						label: requested.resolvedTarget.name,
+						label:
+							requested.resolvedTarget.kind === 'package'
+								? requested.resolvedTarget.name
+								: undefined,
 					},
+				)
+			} else {
+				await authorizeTargetlessPermission(
+					{ env: ctx.env, request: ctx.callerContext.request },
+					'package:write',
 				)
 			}
 			const existingSession =

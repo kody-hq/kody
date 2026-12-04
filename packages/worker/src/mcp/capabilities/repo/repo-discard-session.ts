@@ -18,7 +18,7 @@ export const repoDiscardSessionCapability = defineDomainCapability(
 	{
 		name: 'repoDiscardSession',
 		contextRuns: 'allow',
-		orgPermission: 'package:write',
+		orgPermission: { targetlessOwner: 'package:write' },
 		description:
 			'Discard a repo editing session and delete its tracked workspace state.',
 		keywords: ['repo', 'session', 'discard', 'delete', 'close'],

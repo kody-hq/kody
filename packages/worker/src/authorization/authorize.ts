@@ -18,6 +18,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	compiledAccessExpired,
 	compileAccessForRequest,
+	invalidateCompiledAccess,
 	resourceGrantKey,
 	type CompiledAccess,
 } from './access-compile.ts'
@@ -374,6 +375,11 @@ const effectivePermissionsByRequest = new WeakMap<
 	RequestContext,
 	Promise<EffectivePermissions>
 >()
+
+export function invalidateEffectivePermissions(request: RequestContext) {
+	effectivePermissionsByRequest.delete(request)
+	invalidateCompiledAccess(request)
+}
 
 /**
  * Compile what `request` may do in its org. Cached per request context, so a
@@ -942,6 +948,16 @@ export function checkTargetlessPermission(
 			: access,
 		permission,
 	)
+}
+
+export async function authorizeTargetlessPermission(
+	ctx: { env: Env; request: RequestContext | null },
+	permission: OrgPermission,
+): Promise<void> {
+	await authorizeSurface(ctx, {
+		targetlessOwner: permission,
+		targetlessOnly: true,
+	})
 }
 
 /** A resource in the request's own org, keyed the way grants store it. */

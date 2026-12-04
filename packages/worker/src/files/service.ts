@@ -26,7 +26,10 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { checkPermission } from '#worker/authorization/authorize.ts'
+import {
+	checkPermission,
+	invalidateEffectivePermissions,
+} from '#worker/authorization/authorize.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
@@ -369,8 +372,8 @@ export async function writeFile(
 				}),
 			)
 			if (result.ok) {
-				if (creating)
-					await grantCreatorAccess({
+				if (creating) {
+					const { granted } = await grantCreatorAccess({
 						env: ctx.env,
 						orgId: s.request.org.id,
 						creatorUserId: s.request.actor!.userId,
@@ -378,6 +381,8 @@ export async function writeFile(
 						neverRegrant: true,
 						resources: [{ resourceType: 'file', resourceId: input.file_id }],
 					})
+					if (granted) invalidateEffectivePermissions(s.request)
+				}
 				if (
 					result.file.mediaType !== workspaceDirectoryMediaType &&
 					(await fileCollaborationEnabled(ctx.env, s.request))
