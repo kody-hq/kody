@@ -1,5 +1,4 @@
 /** @jsxImportSource @emotion/react */
-import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import {
 	setIntegrationUsage,
@@ -570,9 +569,6 @@ export function AccountIntegrationsPage({
 
 			{renderIntegrationsSetupSections(setupIntro, platformCatalog)}
 
-			<p css={{ margin: 0 }}>
-				<TextLink href="/account">Back to account</TextLink>
-			</p>
 			{undoable.pending ? (
 				<UndoToast
 					message={undoable.pending.message}

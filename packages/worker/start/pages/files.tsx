@@ -20,7 +20,10 @@ import {
 	ThumbnailSizeControl,
 } from './workspace-view-controls.tsx'
 import { useFileBrowserPreferences } from '../components/use-file-browser-preferences.ts'
-import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
+import {
+	WorkspaceEmptyFolder,
+	WorkspaceEmptyPreview,
+} from './workspace-empty-folder.tsx'
 import { WorkspaceHeader } from './workspace-header.tsx'
 import { WorkspaceStorageControls } from './workspace-storage-controls.tsx'
 import { WorkspaceBreadcrumbs } from './workspace-breadcrumbs.tsx'
@@ -37,7 +40,10 @@ import {
 	repoWorkspaceHref,
 } from './workspace-packages.tsx'
 import { Combobox } from '../components/combobox.tsx'
-import { WorkspaceCreateMenu } from '../components/workspace-create-menu.tsx'
+import {
+	WorkspaceCreateMenu,
+	workspaceNewPageHref,
+} from '../components/workspace-create-menu.tsx'
 import { useWorkspaceUploads } from '../components/workspace-uploads.tsx'
 import { WorkspaceExplorerLayout } from '../components/workspace-explorer-layout.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -3332,6 +3338,17 @@ function WorkspaceHome({
 							setColumnParent(id)
 							onDestinationChange?.(id)
 						}}
+						emptyPreview={
+							repoBrowser ? undefined : (
+								<WorkspaceEmptyPreview
+									newFileHref={
+										canCreate(creationParent)
+											? workspaceNewPageHref(orgSlug, creationParent)
+											: undefined
+									}
+								/>
+							)
+						}
 						renderIcon={(file) => (
 							<FileGlyph mediaType={file.mediaType} name={file.name} />
 						)}
