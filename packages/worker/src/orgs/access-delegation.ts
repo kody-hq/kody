@@ -68,6 +68,7 @@ async function liveRoleGate(actor: ConferActor) {
 		.first<{ role: OrgRole }>()
 	const role = row?.role ?? null
 	return {
+		role,
 		isOwner: role === 'owner',
 		isAdmin: role === 'admin',
 		predicate: {
@@ -133,18 +134,31 @@ export async function proveMembershipEffects(input: {
 	const snapshot = await accessEffectSnapshot(actor)
 	const predicates = [snapshot.predicate] as Array<ConferPredicate>
 	const entryPermissions = [...operation]
-	if (role) {
+	if (role || input.teamIds?.length) {
 		const gate = await liveRoleGate(actor)
-		const denial = currentRole
-			? roleChangeDenial({ actor: gate, currentRole, nextRole: role })
-			: inviteRoleDenial({ actor: gate, role })
+		if (!gate.role)
+			throw new McpCallerError(
+				'Only organization members can change role or team access.',
+			)
+		const denial = !role
+			? null
+			: currentRole
+				? roleChangeDenial({ actor: gate, currentRole, nextRole: role })
+				: inviteRoleDenial({ actor: gate, role })
 		if (denial) throw new McpCallerError(denial)
 		predicates.push(gate.predicate)
 		if (role === 'billing' || currentRole === 'billing')
 			entryPermissions.push('billing:write')
 	}
 	const proofs = [
-		await assertCanConfer(actor, org, entryPermissions, 'current'),
+		await assertCanConfer(
+			actor,
+			org,
+			entryPermissions,
+			(role && role !== currentRole) || input.teamIds?.length
+				? null
+				: 'current',
+		),
 	]
 	if (role && role !== currentRole) {
 		proofs.push(
@@ -210,9 +224,6 @@ export async function proveMembershipEffects(input: {
 			}
 			entry.permissions.add(row.permission)
 		}
-	}
-	if (input.teamIds?.length) {
-		proofs.push(await assertCanConfer(actor, org, entryPermissions, null))
 	}
 	for (const { resource, permissions } of resources.values()) {
 		proofs.push(await assertCanConfer(actor, resource, [...permissions], null))

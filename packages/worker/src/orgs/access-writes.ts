@@ -275,6 +275,13 @@ export async function addTeamMember(input: {
 	actor?: ConferActor
 	audit: OrgAuditWriter
 }) {
+	const effects =
+		input.actor &&
+		(await proveMembershipEffects({
+			actor: input.actor,
+			teamIds: [input.teamId],
+			operation: ['team:write'],
+		}))
 	const membership = await input.db
 		.prepare(
 			`SELECT user_id FROM org_memberships
@@ -293,13 +300,6 @@ export async function addTeamMember(input: {
 		.bind(input.teamId, input.orgId)
 		.first<{ id: string }>()
 	if (!team) throw new Error('Team was not found in this org.')
-	const effects =
-		input.actor &&
-		(await proveMembershipEffects({
-			actor: input.actor,
-			teamIds: [input.teamId],
-			operation: ['team:write'],
-		}))
 	const alreadyLive = await input.db
 		.prepare(
 			'SELECT 1 AS ok FROM team_members WHERE team_id = ? AND user_id = ? AND deleted_at IS NULL',

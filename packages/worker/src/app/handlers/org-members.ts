@@ -411,6 +411,7 @@ export async function inviteOrganizationMember({
 	email?: unknown
 	username?: unknown
 	role?: unknown
+	teamIds?: ReadonlyArray<string>
 	orgSlug?: string
 }) {
 	const access = await resolveOrgManagementAccess({
@@ -471,6 +472,7 @@ export async function inviteOrganizationMember({
 			orgId: access.org.id,
 			kind: 'membership',
 			role,
+			teamIds: fields.teamIds,
 			inviteeEmail,
 			inviteeUsername,
 			invitedByUserId: user.mcpUser.userId,
@@ -478,6 +480,7 @@ export async function inviteOrganizationMember({
 			effects: await proveMembershipEffects({
 				actor: { env, request: user.request },
 				role,
+				teamIds: fields.teamIds,
 				operation: ['member:write'],
 			}),
 			audit: orgAuditWriterFromRequest(env, user.request),

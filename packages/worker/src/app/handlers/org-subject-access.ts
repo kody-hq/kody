@@ -10,7 +10,6 @@ import {
 } from '#app/org-management-access.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { accessGrantCapability } from '#mcp/capabilities/access/access-grants.ts'
-import { createMcpCallerContext } from '#mcp/context.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import type {
 	OrgSubjectAccessGrant,
@@ -19,6 +18,7 @@ import type {
 	OrgSubjectAccessWriteResult,
 } from '#universal/loader-data.ts'
 import type { OrgSubjectAccessItem } from '#universal/org-people-mutations.ts'
+import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
@@ -466,18 +466,16 @@ export async function grantOrganizationSubjectAccess({
 	if (!target.ok) {
 		return operationResult({ ok: false, error: target.error }, 400)
 	}
-	const ctx = {
+	const ctx: CapabilityContext = {
 		env,
-		callerContext: createMcpCallerContext({
+		callerContext: {
 			baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
-			source: { kind: 'session' },
 			executionOrigin: 'interactive',
+			repoContext: null,
+			storageContext: null,
 			user: user.mcpUser,
-			orgBinding: {
-				org: user.request.org,
-				role: user.request.membership?.role ?? null,
-			},
-		}),
+			request: user.request,
+		},
 	}
 	const results: Array<OrgSubjectAccessWriteResult> = []
 	for (const item of items) {
