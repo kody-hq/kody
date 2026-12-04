@@ -163,7 +163,7 @@ export type ContextRunDeferral = {
 	state: 'queued' | 'running'
 	runId: string
 	context: string
-	contextId?: string
+	contextId: string
 	expiresAt?: string
 }
 
@@ -250,7 +250,7 @@ export async function runAutomationOnContext(input: {
 					state: 'running',
 					runId: routed.runId,
 					context,
-					...(routed.metadata.id ? { contextId: routed.metadata.id } : {}),
+					contextId: routed.contextId,
 				},
 				metadata: routed.metadata,
 			}
@@ -274,6 +274,7 @@ export async function runAutomationOnContext(input: {
 					state: 'queued',
 					runId: routed.runId,
 					context: routed.contextName,
+					contextId: routed.contextId,
 					expiresAt,
 				},
 				metadata: routed.metadata,

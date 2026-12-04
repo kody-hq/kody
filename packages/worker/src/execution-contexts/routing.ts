@@ -270,7 +270,12 @@ export type RoutingOutcome =
 			result: ExecutionContextRunResult
 			metadata: ExecutionContextRunMetadata
 	  }
-	| { kind: 'pending'; runId: string; metadata: ExecutionContextRunMetadata }
+	| {
+			kind: 'pending'
+			runId: string
+			contextId: string
+			metadata: ExecutionContextRunMetadata
+	  }
 
 /**
  * Pure: a committed run whose context dropped may go to a later target only
@@ -949,7 +954,12 @@ export async function routeExecute(input: {
 				case 'unknown':
 					return lostResult()
 				case 'pending':
-					return { kind: 'pending', runId: input.runId, metadata: ran }
+					return {
+						kind: 'pending',
+						runId: input.runId,
+						contextId: row.id,
+						metadata: ran,
+					}
 			}
 		} finally {
 			input.signal?.removeEventListener('abort', onAbort)

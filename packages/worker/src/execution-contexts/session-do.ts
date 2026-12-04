@@ -398,9 +398,10 @@ export function summarizeRunFailure(result: ExecutionContextRunResult): {
 }
 
 /**
- * This context ends a committed run by its deadline (the alarm), so the run's
- * records and an attached parent's must not read as stranded at the surface's
- * short TTL. They still heal one TTL later if that final write is lost.
+ * This context ends a queued run by its expiry and a committed run by its
+ * deadline (the alarm), so the run's records and an attached parent's must not
+ * read as stranded at the surface's short TTL. They still heal one TTL later if
+ * that final write is lost.
  */
 function runRecordHoldUntil(deadline: number) {
 	return new Date(
@@ -1407,6 +1408,12 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			input.expiresAt,
 			Date.now(),
 		)
+		// Expiry or dispatch settles a queued run, so its record waits that long.
+		await ensureRunRecordStarted({
+			env: this.env,
+			handle: input.runRecord,
+			staleAfter: runRecordHoldUntil(input.expiresAt),
+		})
 		await this.#ensureAlarm(this.#queueRecheckAt(Date.now(), input.expiresAt))
 		// It may have come back between the offline probe and now.
 		if (this.#liveSocket()) this.ctx.waitUntil(this.#drainQueue())
@@ -2346,7 +2353,17 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				return { attached: true }
 			}
 		}
-		if (this.#stillQueued(input.runId)) {
+		const queued = this.ctx.storage.sql
+			.exec<{
+				expires_at: number
+			}>(`SELECT expires_at FROM queued WHERE run_id = ?`, input.runId)
+			.toArray()[0]
+		if (queued) {
+			await ensureRunRecordStarted({
+				env: this.env,
+				handle: input.parentRunRecord,
+				staleAfter: runRecordHoldUntil(queued.expires_at),
+			})
 			return { attached: true }
 		}
 		// Run already left `queued` (expired, rejected, cancelled, or dropped)

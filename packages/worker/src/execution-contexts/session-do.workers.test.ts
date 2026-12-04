@@ -833,6 +833,80 @@ test('a malformed ECP_FRAME_SIGNING_KEYS closes the socket loudly, then heals on
 	expect(welcome.t).toBe('welcome')
 })
 
+test('a parent attached to a queued run is held, then ends as the child did', async () => {
+	const ecid = 'ec_queue_parent'
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
+	)
+	await stub.issueConnectTicket({
+		snapshot: snapshot(ecid),
+		nonce: crypto.randomUUID(),
+	})
+	const owner = ownerIdFromStored('user_requester')
+	// Already past the 3-minute TTL, like a run queued behind a busy context.
+	const startedAt = new Date(
+		Date.now() - runRecordStaleRunningTtlMsShortLived - 1_000,
+	).toISOString()
+	const parent: RunRecordHandle = {
+		id: crypto.randomUUID(),
+		userId: owner,
+		startedAt,
+		persistence: 'eager',
+		context: { surface: 'subscription', name: 'on-event' },
+	}
+	const child: RunRecordHandle = {
+		...parent,
+		id: crypto.randomUUID(),
+		context: { ...parent.context, parentRunId: parent.id },
+	}
+	const runId = 'run_queued_parent'
+	const expiresAt = Date.now() + 60 * 60_000
+	await stub.enqueue({
+		request: runRequest(runId),
+		lease: lease(ecid, runId),
+		runRecord: child,
+		requires: [],
+		position: 1,
+		expiresAt,
+	})
+	expect(
+		await stub.attachParentRunRecord({ runId, parentRunRecord: parent }),
+	).toEqual({ attached: true })
+	const held = new Date(
+		expiresAt + ecpDeadlineCancelGraceMs + runRecordStaleRunningTtlMsShortLived,
+	).toISOString()
+	for (const id of [child.id, parent.id]) {
+		expect(
+			(await getRunRecord({ env, userId: owner, runId: id }))?.run,
+		).toMatchObject({ status: 'running', finishedAt: null })
+		expect(
+			await runInDurableObject(
+				env.RUN_LOG.get(env.RUN_LOG.idFromName(runLogDurableObjectName(owner))),
+				async (_instance, state) =>
+					state.storage.sql
+						.exec<{
+							stale_after: string | null
+						}>(`SELECT stale_after FROM runs WHERE id = ?`, id)
+						.one().stale_after,
+			),
+		).toBe(held)
+	}
+
+	await runInDurableObject(stub, async (instance, state) => {
+		state.storage.sql.exec(`UPDATE queued SET expires_at = ?`, Date.now() - 1)
+		await instance.alarm()
+	})
+	const childRun = (await getRunRecord({ env, userId: owner, runId: child.id }))
+		?.run
+	expect(childRun).toMatchObject({
+		status: 'error',
+		errorMessage: expect.stringContaining('execution_context_queue_expired'),
+	})
+	expect(
+		(await getRunRecord({ env, userId: owner, runId: parent.id }))?.run,
+	).toMatchObject({ status: 'error', errorMessage: childRun?.errorMessage })
+})
+
 test('revoking a context fails its queued runs at once', async () => {
 	const ecid = 'ec_queue_revoked'
 	const stub = env.EXECUTION_CONTEXT_SESSION.get(
