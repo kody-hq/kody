@@ -57,7 +57,7 @@ test('backfill inventory returns creator ids scoped to the FileStore owner', asy
 	expect(await store.permissionBackfillInventory(ownerId)).toEqual([])
 	await store.write(input)
 	expect(await store.permissionBackfillInventory(ownerId)).toEqual([
-		{ id: input.fileId, creator: input.actorId },
+		{ id: input.fileId, creator: input.actorId, createdAt: expect.any(String) },
 	])
 	const stub = env.FILE_STORE.get(
 		env.FILE_STORE.idFromName(fileStoreName(ownerId)),

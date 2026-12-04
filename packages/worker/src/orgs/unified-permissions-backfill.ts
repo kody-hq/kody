@@ -39,6 +39,7 @@ type Resource = {
 	id: string
 	family: OrgResourceType
 	creator: string | null
+	createdAt: string
 	reveal?: boolean
 }
 type PlannedGrant = {
@@ -51,6 +52,7 @@ type SnapshotPage = {
 	planned: number
 	grants: Array<PlannedGrant>
 	next: string | null
+	capturedAt?: string
 }
 
 const noImplicitPermission = new Set<OrgPermission>([
@@ -67,6 +69,13 @@ function floorPermissions(resource: Resource) {
 			!noImplicitPermission.has(permission) &&
 			(permission !== 'secret:read' || resource.reveal),
 	)
+}
+
+function existedAt(createdAt: string, cutoff: string) {
+	const timestamp = createdAt.includes('T')
+		? createdAt
+		: `${createdAt.replace(' ', 'T')}Z`
+	return !(Date.parse(timestamp) > Date.parse(cutoff))
 }
 
 async function inventory(env: Env, orgId: string): Promise<Array<Resource>> {
@@ -96,66 +105,66 @@ async function inventory(env: Env, orgId: string): Promise<Array<Resource>> {
 	}
 	const tables = [
 		[
-			`SELECT id, NULL AS creator FROM saved_packages WHERE user_id = ? AND deleted_at IS NULL`,
+			`SELECT id, NULL AS creator, created_at FROM saved_packages WHERE user_id = ? AND deleted_at IS NULL`,
 			'package',
 			'package',
 		],
 		[
-			`SELECT id, NULL AS creator FROM saved_packages WHERE user_id = ? AND has_app = 1 AND deleted_at IS NULL`,
+			`SELECT id, NULL AS creator, created_at FROM saved_packages WHERE user_id = ? AND has_app = 1 AND deleted_at IS NULL`,
 			'app',
 			'app',
 		],
 		[
-			`SELECT e.id, NULL AS creator FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
+			`SELECT e.id, NULL AS creator, e.created_at FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
 			WHERE b.user_id = ? AND b.deleted_at IS NULL AND e.deleted_at IS NULL`,
 			'credential',
 			'secret',
 			true,
 		],
 		[
-			`SELECT id, NULL AS creator FROM secret_provider_bindings WHERE user_id = ? AND deleted_at IS NULL`,
+			`SELECT id, NULL AS creator, created_at FROM secret_provider_bindings WHERE user_id = ? AND deleted_at IS NULL`,
 			'credential',
 			'secret',
 			true,
 		],
 		[
-			`SELECT id, NULL AS creator FROM user_integrations WHERE user_id = ? AND deleted_at IS NULL`,
+			`SELECT id, NULL AS creator, created_at FROM user_integrations WHERE user_id = ? AND deleted_at IS NULL`,
 			'credential',
 			'integration',
 		],
 		[
-			`SELECT id, NULL AS creator FROM user_oauth_apps WHERE user_id = ? AND deleted_at IS NULL`,
+			`SELECT id, NULL AS creator, created_at FROM user_oauth_apps WHERE user_id = ? AND deleted_at IS NULL`,
 			'credential',
 			'integration',
 		],
 		[
-			`SELECT id, NULL AS creator FROM mcp_server_settings WHERE user_id = ? AND deleted_at IS NULL`,
+			`SELECT id, NULL AS creator, created_at FROM mcp_server_settings WHERE user_id = ? AND deleted_at IS NULL`,
 			'credential',
 			'integration',
 		],
 		[
-			`SELECT id, NULL AS creator FROM mcp_memories WHERE user_id = ? AND deleted_at IS NULL AND status IN ('active', 'archived')`,
+			`SELECT id, NULL AS creator, created_at FROM mcp_memories WHERE user_id = ? AND deleted_at IS NULL AND status IN ('active', 'archived')`,
 			'memory',
 			'memory',
 		],
 		[
-			`SELECT id, NULL AS creator FROM email_inboxes WHERE user_id = ? AND deleted_at IS NULL`,
+			`SELECT id, NULL AS creator, created_at FROM email_inboxes WHERE user_id = ? AND deleted_at IS NULL`,
 			'email',
 			'email',
 		],
 		[
-			`SELECT id, operator_user_id AS creator FROM execution_contexts WHERE org_id = ? AND revoked_at IS NULL`,
+			`SELECT id, operator_user_id AS creator, created_at FROM execution_contexts WHERE org_id = ? AND revoked_at IS NULL`,
 			'execution_context',
 			'execution_context',
 		],
 		[
-			`SELECT c.id, NULL AS creator FROM execution_context_org_attachments a JOIN execution_contexts c ON c.id = a.context_id
+			`SELECT c.id, NULL AS creator, a.created_at FROM execution_context_org_attachments a JOIN execution_contexts c ON c.id = a.context_id
 			WHERE a.org_id = ? AND c.revoked_at IS NULL`,
 			'execution_context',
 			'execution_context',
 		],
 		[
-			`SELECT mc.id, NULL AS creator FROM machine_capabilities mc
+			`SELECT mc.id, NULL AS creator, mc.created_at FROM machine_capabilities mc
 			JOIN execution_contexts c ON c.id = mc.context_id
 			WHERE mc.removed_at IS NULL AND c.revoked_at IS NULL AND (
 				c.org_id = ?1 OR EXISTS (
@@ -169,6 +178,7 @@ async function inventory(env: Env, orgId: string): Promise<Array<Resource>> {
 	const results = await env.APP_DB.batch<{
 		id: string
 		creator: string | null
+		created_at: string
 	}>(tables.map(([sql]) => env.APP_DB.prepare(sql).bind(orgId)))
 	const resources = new Map<string, Resource>()
 	const add = (resource: Resource) => {
@@ -192,6 +202,7 @@ async function inventory(env: Env, orgId: string): Promise<Array<Resource>> {
 				type,
 				family,
 				id: row.id,
+				createdAt: row.created_at,
 				creator: row.creator ?? creators.get(auditKey) ?? null,
 				reveal,
 			})
@@ -210,6 +221,7 @@ async function inventory(env: Env, orgId: string): Promise<Array<Resource>> {
 			id: job.id,
 			type: 'job',
 			family: 'job',
+			createdAt: job.created_at,
 			creator:
 				job.created_by_user_id ??
 				creators.get(resourceGrantKey('job', job.id)) ??
@@ -219,7 +231,7 @@ async function inventory(env: Env, orgId: string): Promise<Array<Resource>> {
 	return [...resources.values()]
 }
 
-async function loadOrgPlan(env: Env, orgId: string) {
+async function loadOrgPlan(env: Env, orgId: string, capturedAt: string) {
 	const db = env.APP_DB
 	const [resources, membersResult, grantsResult, enablements] =
 		await Promise.all([
@@ -285,6 +297,7 @@ async function loadOrgPlan(env: Env, orgId: string) {
 	}
 	const plan: Array<PlannedGrant> = []
 	for (const resource of resources) {
+		if (!existedAt(resource.createdAt, capturedAt)) continue
 		const creator =
 			resource.creator && resource.type !== 'execution_context'
 				? byId.get(resource.creator)
@@ -337,13 +350,19 @@ async function snapshotPage(
 	if (saved) return JSON.parse(saved.plan_json) as SnapshotPage
 	if (afterGrant !== null)
 		throw new Error('Backfill snapshot cursor not found.')
-	const { plan } = await loadOrgPlan(env, orgId)
+	const capturedAt = new Date().toISOString()
+	const { plan } = await loadOrgPlan(env, orgId, capturedAt)
 	const statements = []
 	let previous = ''
 	for (let offset = 0; offset < Math.max(1, plan.length); offset += pageSize) {
 		const grants = plan.slice(offset, offset + pageSize)
 		const next = offset + pageSize < plan.length ? grants.at(-1)!.id : null
-		const page: SnapshotPage = { planned: plan.length, grants, next }
+		const page: SnapshotPage = {
+			planned: plan.length,
+			grants,
+			next,
+			capturedAt,
+		}
 		statements.push(
 			db
 				.prepare(`INSERT INTO unified_permission_backfill_snapshots (org_id, after_grant, plan_json)
@@ -399,15 +418,17 @@ export async function backfillUnifiedPermissions(input: {
 		)
 		.bind(org.id)
 		.first()
-	const snapshot = complete
+	const snapshot: SnapshotPage | null = complete
 		? null
 		: input.mode === 'apply'
 			? await snapshotPage(input.env, org.id, cursor?.afterGrant ?? null)
-			: await loadOrgPlan(input.env, org.id).then(({ plan }) => ({
-					planned: plan.length,
-					grants: plan,
-					next: null,
-				}))
+			: await loadOrgPlan(input.env, org.id, new Date().toISOString()).then(
+					({ plan }) => ({
+						planned: plan.length,
+						grants: plan,
+						next: null,
+					}),
+				)
 	const page = snapshot?.grants ?? []
 	let applied = 0
 	if (input.mode === 'apply' && snapshot) {
@@ -433,10 +454,10 @@ export async function backfillUnifiedPermissions(input: {
 			await db.batch([
 				db
 					.prepare(
-						`INSERT INTO unified_permission_backfill_progress (org_id, completed_at)
-				VALUES (?, ?) ON CONFLICT (org_id) DO NOTHING`,
+						`INSERT INTO unified_permission_backfill_progress (org_id, completed_at, captured_at)
+				VALUES (?, ?, ?) ON CONFLICT (org_id) DO NOTHING`,
 					)
-					.bind(org.id, new Date().toISOString()),
+					.bind(org.id, new Date().toISOString(), snapshot.capturedAt ?? null),
 				db
 					.prepare(
 						'DELETE FROM unified_permission_backfill_snapshots WHERE org_id = ?',
@@ -469,8 +490,15 @@ export async function verifyUnifiedPermissions(input: {
 	orgId: string
 }) {
 	const { env, orgId } = input
-	const resources = await inventory(env, orgId)
 	const db = env.APP_DB
+	const [resources, progress] = await Promise.all([
+		inventory(env, orgId),
+		db
+			.prepare(`SELECT COALESCE(captured_at, completed_at) AS cutoff
+			FROM unified_permission_backfill_progress WHERE org_id = ?`)
+			.bind(orgId)
+			.first<{ cutoff: string }>(),
+	])
 	const now = new Date().toISOString()
 	const { results: privileged } = await db
 		.prepare(`SELECT m.user_id, m.role FROM org_memberships m
@@ -502,10 +530,15 @@ export async function verifyUnifiedPermissions(input: {
 		return compile
 	}
 	const floors = new Map(
-		resources.map((resource) => [
-			resourceGrantKey(resource.type, resource.id),
-			new Set(floorPermissions(resource)),
-		]),
+		resources
+			.filter(
+				(resource) =>
+					!progress || existedAt(resource.createdAt, progress.cutoff),
+			)
+			.map((resource) => [
+				resourceGrantKey(resource.type, resource.id),
+				new Set(floorPermissions(resource)),
+			]),
 	)
 	const failures = []
 	const expectedDeltas = []

@@ -47,12 +47,15 @@ key; the recorded person, not the profile, receives any creator grant.
 
 Re-running doesn't re-create revoked backfill grants or repeat audit events. A
 completed org no longer receives migration grants; the creator-grant path covers
-new resources. The live grant indexes are scoped by org, so a shared execution
-context can have independent grants in its owning org and its attached orgs.
-Operator access to that context and its machine capabilities is compiler-derived
-in both sides of the comparison, not persisted by the backfill. The backfill
-never grants machine capability Use, context Execute, or context Command to a
-person just because of their role.
+new resources. Verification applies the legacy floor only to resources that
+existed when the inventory snapshot started (or by completion for older runs
+without a recorded snapshot time). It still compares explicit permissions on new
+resources in both directions. The live grant indexes are scoped by org, so a
+shared execution context can have independent grants in its owning org and its
+attached orgs. Operator access to that context and its machine capabilities is
+compiler-derived in both sides of the comparison, not persisted by the backfill.
+The backfill never grants machine capability Use, context Execute, or context
+Command to a person just because of their role.
 
 ## Cutover checklist
 

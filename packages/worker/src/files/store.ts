@@ -432,7 +432,11 @@ export class FileStore extends DurableObject<Env> {
 				]
 		return rows
 			.filter((file) => file.revisionId !== null)
-			.map((file) => ({ id: file.id, creator: file.createdBy ?? null }))
+			.map((file) => ({
+				id: file.id,
+				creator: file.createdBy ?? null,
+				createdAt: file.createdAt,
+			}))
 	}
 	async metadata(ownerId: OwnerId, fileId: string) {
 		await this.scope(ownerId)

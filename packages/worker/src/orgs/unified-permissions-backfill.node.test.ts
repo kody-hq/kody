@@ -142,10 +142,11 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 					inventoryCalls.push(id)
 					return id === orgId
 						? [
-								{ id: 'file-from-do', creator },
+								{ id: 'file-from-do', creator, createdAt: now },
 								...Array.from({ length: 7 }, (_, index) => ({
 									id: `file-${index}`,
 									creator,
+									createdAt: now,
 								})),
 							]
 						: []
@@ -282,6 +283,23 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 	const first = await run('apply')
 	expect(first.applied).toBe(25)
 	expect(first.grants).toEqual(dry.grants.slice(0, 25))
+	const { capturedAt } = JSON.parse(
+		(
+			sqlite
+				.prepare(`SELECT plan_json FROM unified_permission_backfill_snapshots
+			WHERE org_id = ? AND after_grant = ''`)
+				.get(orgId) as { plan_json: string }
+		).plan_json,
+	) as { capturedAt: string }
+	const afterCapture = new Date(Date.parse(capturedAt) + 1).toISOString()
+	sqlite
+		.prepare(`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, created_at)
+			VALUES ('new-package', ?, 'new-package', 'new-package', '', 'new-source', ?)`)
+		.run(orgId, afterCapture)
+	sqlite
+		.prepare(`INSERT INTO secret_entries (id, bucket_id, name, encrypted_value, provider, created_at)
+			VALUES ('new-secret', 'bucket', 'new-secret', 'non-empty-fixture', 'slack', ?)`)
+		.run(afterCapture)
 	const last = await backfillUnifiedPermissions({
 		env,
 		orgId,
@@ -369,6 +387,12 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 			},
 		],
 	})
+	sqlite
+		.prepare(
+			'UPDATE unified_permission_backfill_progress SET captured_at = NULL, completed_at = ? WHERE org_id = ?',
+		)
+		.run(capturedAt, orgId)
+	expect((await verify()).failures).toEqual([])
 	sqlite
 		.prepare(`DELETE FROM grant_permissions WHERE permission = 'secret:use' AND grant_id IN (
 		SELECT id FROM grants WHERE resource_id = 'credential-test' AND subject_id = ?
