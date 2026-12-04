@@ -6,6 +6,7 @@ import {
 	type CollaboratorPerson,
 	insertCollaboratorGrant,
 	type PackageCollaboratorsSeed,
+	insertCreatorGrants,
 	seedPackageCollaborators,
 } from '#worker/test-support/package-collaborators-seed.ts'
 
@@ -36,6 +37,7 @@ const {
 
 async function createSeed(): Promise<PackageCollaboratorsSeed> {
 	const seed = await seedPackageCollaborators()
+	insertCreatorGrants(seed)
 	await ensureUsersTestSchema({ db: seed.db, columns: ['profile_visibility'] })
 	seed.sqlite.exec(`
 		CREATE TABLE IF NOT EXISTS package_app_oauth_grants (

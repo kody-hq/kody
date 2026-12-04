@@ -49,6 +49,24 @@ Re-running doesn't re-create revoked backfill grants or repeat audit events. A
 completed org no longer receives migration grants; the creator-grant path covers
 new resources.
 
+## Cutover checklist
+
+1. Run the dry run against the target environment and review the proposed grants
+   and orgs covered. The dry run doesn't write grants or snapshots.
+2. Apply APP_DB migrations before the application Worker serves the new code.
+   Run apply against the uploaded production version before promotion, or
+   immediately after deployment on preview and classic production.
+3. Require no unexpected parity changes in either direction and no lost
+   enablement eligibility. If verification fails, stop promotion on a split
+   deploy. On an already-serving deploy, investigate the reported org, user,
+   resource, and permission before treating cutover as complete. Resume an
+   interrupted apply with its cursor; don't delete grants or completion markers
+   or change member roles to make a report pass.
+4. In preview, confirm that an Admin without a grant can't manage a private
+   package. In **Collaborators**, check that Owners and Admins without a direct
+   grant are selectable and appear in the list after a grant. Verify that a
+   previously eligible enablement still runs under its recorded enabler.
+
 ## Known compatibility deltas
 
 Do not widen org grants to preserve a former floor. Backfill grants on existing

@@ -134,8 +134,8 @@ export async function listPackageCollaborators(input: {
  * Shared subject projection for package and file access panels: everyone who
  * holds a live grant (org, teams, members, outside collaborators) and the
  * subjects a manager can still add. Profile grants appear only for packages.
- * Owners and admins are omitted from add-member options because they already
- * hold every permission. Callers authorize first.
+ * Every member without a direct grant is an add option: no role holds a
+ * resource implicitly. Callers authorize first.
  */
 export async function listResourceCollaborators(input: {
 	db: D1Database
@@ -281,15 +281,8 @@ export async function listResourceCollaborators(input: {
 					name: team.name,
 					memberCount: team.memberCount,
 				})),
-			// Owners and admins already hold every permission on every package
-			// and file, so they are not add-collaborator options.
 			members: members
-				.filter(
-					(member) =>
-						member.role !== 'owner' &&
-						member.role !== 'admin' &&
-						!grantedUsers.has(member.userId),
-				)
+				.filter((member) => !grantedUsers.has(member.userId))
 				.map((member) => ({
 					userId: member.userId,
 					username: member.username,

@@ -682,7 +682,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageCollaboratorSet",
 					"domain": "access",
-					"description": "Add a team, a person, or everyone in this organization as a collaborator on one package in the organization this request is bound to, or change the preset of one who already is. Pass exactly one of team_slug, team_id, username, user_id, everyone: true, or profile_id (an agent profile, profiles experiment), and a preset (read, use, contribute, or manage). read shares only the source: they can read, clone, and fork it into their own Kody (packageFork) but cannot run the package or open its app. A username outside this organization becomes an outside collaborator. everyone covers current and future members, resolved live, so someone who leaves loses it at once; the package stays private to everyone else. Owners already have full access. You need manage access on the package. Member, team, and org grants are audited like accessGrant; profile grants are not audited yet.",
+					"description": "Add a team, a person, or everyone in this organization as a collaborator on one package in the organization this request is bound to, or change the preset of one who already is. Pass exactly one of team_slug, team_id, username, user_id, everyone: true, or profile_id (an agent profile, profiles experiment), and a preset (read, use, contribute, or manage). read shares only the source: they can read, clone, and fork it into their own Kody (packageFork) but cannot run the package or open its app. A username outside this organization becomes an outside collaborator. everyone covers current and future members, resolved live, so someone who leaves loses it at once. Owners and Admins can be explicit collaborators. You need manage access on the package and may give only permissions you hold yourself. Member, team, and org grants are audited like accessGrant; profile grants are not audited yet.",
 					"keywords": [
 						"collaborators",
 						"package",
@@ -934,7 +934,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageCollaboratorRemove",
 					"domain": "access",
-					"description": "Remove one collaborator from a package in the organization this request is bound to, by the grant_id from packageCollaboratorList. Works for teams, org members, and outside collaborators. You need manage access on the package. Member, team, and org removals are audited like accessRevoke; profile grant removals are not audited yet.",
+					"description": "Remove one collaborator from a package in the organization this request is bound to, by the grant_id from packageCollaboratorList. Works for teams, org members, and outside collaborators. You need manage access on the package and must still hold every permission the grant carries. Member, team, and org removals are audited like accessRevoke; profile grant removals are not audited yet.",
 					"keywords": [
 						"collaborators",
 						"package",

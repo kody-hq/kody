@@ -8,6 +8,8 @@ import {
 	readInviteLinkOptions,
 } from '#app/invite-link-options.ts'
 import { operationResult } from '#app/operation-result.ts'
+import { assertCanConfer } from '#worker/authorization/assert-can-confer.ts'
+import { packageResource } from '#worker/authorization/authorize.ts'
 import {
 	createOrgInviteLink,
 	generateInviteLinkToken,
@@ -178,7 +180,20 @@ export async function createPackageInviteLink(
 	const { allowedEmailDomains, maxUses, expiresAt } = parsedOptions.options
 	const token = generateInviteLinkToken()
 	const tokenHash = await hashInviteLinkToken(token)
+	const permissions = resolveGrantPermissions({
+		family: 'package',
+		preset,
+		permissions: null,
+	})
 	try {
+		const actorRequest = scope.ctx.callerContext.request
+		if (!actorRequest) throw new Error('Sign in to share this package.')
+		await assertCanConfer(
+			{ env, request: actorRequest },
+			packageResource({ id: scope.savedPackage.id, userId: scope.org.id }),
+			permissions,
+			null,
+		)
 		const created = await createOrgInviteLink({
 			db,
 			orgId: scope.org.id,
@@ -200,11 +215,7 @@ export async function createPackageInviteLink(
 			orgId: scope.org.id,
 			resourceType: 'package',
 			resourceId: scope.savedPackage.id,
-			permissions: resolveGrantPermissions({
-				family: 'package',
-				preset,
-				permissions: null,
-			}),
+			permissions,
 			changesAllowed: false,
 		})
 		return operationResult({
