@@ -1,7 +1,7 @@
 /**
  * `kody dev --target mock` on the real local Kody: the URL the app reads from
  * `packageContext.clientModuleUrl` is the one the dev server serves, and
- * `kody.app.assets` edits reach `/_assets/` without restarting.
+ * `kody.app.assets` files (binary ones too) are served fresh from disk.
  */
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -44,23 +44,41 @@ async function writeTree(root: string, files: Record<string, string>) {
 }
 
 function get(url: string, host: string) {
-	return new Promise<{ status: number; contentType: string; body: string }>(
-		(resolve, reject) => {
-			const req = request(url, { headers: { host } }, (res) => {
-				let body = ''
-				res.on('data', (chunk) => (body += chunk))
-				res.on('end', () =>
-					resolve({
-						status: res.statusCode ?? 0,
-						contentType: String(res.headers['content-type'] ?? ''),
-						body,
-					}),
-				)
-			})
-			req.on('error', reject)
-			req.end()
-		},
-	)
+	return new Promise<{
+		status: number
+		contentType: string
+		cacheControl: string
+		body: string
+	}>((resolve, reject) => {
+		const req = request(url, { headers: { host } }, (res) => {
+			let body = ''
+			res.on('data', (chunk) => (body += chunk))
+			res.on('end', () =>
+				resolve({
+					status: res.statusCode ?? 0,
+					contentType: String(res.headers['content-type'] ?? ''),
+					cacheControl: String(res.headers['cache-control'] ?? ''),
+					body,
+				}),
+			)
+		})
+		req.on('error', reject)
+		req.end()
+	})
+}
+
+function getBytes(url: string, host: string) {
+	return new Promise<{ status: number; body: Buffer }>((resolve, reject) => {
+		const req = request(url, { headers: { host } }, (res) => {
+			const chunks: Array<Buffer> = []
+			res.on('data', (chunk: Buffer) => chunks.push(chunk))
+			res.on('end', () =>
+				resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }),
+			)
+		})
+		req.on('error', reject)
+		req.end()
+	})
 }
 
 test(
@@ -107,6 +125,8 @@ test(
 			'src/client.js': "document.body.dataset.client = 'v1'\n",
 			'public/app.css': 'body { color: red; }\n',
 		})
+		const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])
+		await writeFile(join(appRoot, 'public/logo.png'), png)
 		const manifest = await loadPackageManifest(appRoot)
 		const port = await reserveDevPort({
 			host: '127.0.0.1',
@@ -162,8 +182,27 @@ test(
 					60_000,
 				)
 
+				const version = await get(
+					new URL('/_assets/__version.json', server.localUrl).href,
+					host,
+				)
+				assert.equal(version.status, 200, version.body)
+				assert.equal(
+					JSON.parse(version.body).clientModuleUrl,
+					(await get(server.localUrl, host)).body,
+				)
+
+				const logo = await getBytes(
+					new URL('/_assets/logo.png', server.localUrl).href,
+					host,
+				)
+				assert.equal(logo.status, 200)
+				assert.deepEqual(logo.body, png)
+
 				const cssUrl = new URL('/_assets/app.css', server.localUrl).href
-				assert.equal((await get(cssUrl, host)).body, 'body { color: red; }\n')
+				const css = await get(cssUrl, host)
+				assert.equal(css.body, 'body { color: red; }\n')
+				assert.equal(css.cacheControl, 'no-store')
 				await writeTree(appRoot, {
 					'public/app.css': 'body { color: blue; }\n',
 				})

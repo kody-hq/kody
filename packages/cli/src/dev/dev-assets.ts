@@ -4,8 +4,8 @@
  * `__version.json`, and files from the `kody.app.assets` directory. Answered
  * by the Node proxy before the app's fetch handler, like the platform does.
  * Everything is `no-store` so a rebuild is always picked up. With local Kody
- * (`--target mock`) the proxy forwards `/_assets/` there instead: local Kody
- * builds the client the app's `packageContext.clientModuleUrl` names.
+ * (`--target mock`) the client module and `__version.json` come from local
+ * Kody instead, since local Kody builds the package context that names them.
  */
 
 import * as esbuild from 'esbuild'
@@ -141,6 +141,18 @@ function clientExternalsPlugin(
 			)
 		},
 	}
+}
+
+const clientModuleNamePattern = new RegExp(
+	`^client\\.[A-Za-z0-9_-]{${clientModuleHashLength}}\\.js$`,
+)
+
+/** The `/_assets/` paths that whoever builds `packageContext` must answer. */
+export function isPackageContextAssetPath(relativePath: string): boolean {
+	return (
+		relativePath === devVersionAssetName ||
+		clientModuleNamePattern.test(relativePath)
+	)
 }
 
 /** `/_assets/<rest>` → `<rest>` (percent-decoded), or null when not an asset path. */
