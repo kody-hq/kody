@@ -441,6 +441,8 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 		const payload = data.code
 			? await applyPromoCodeFromLink({
 					env: bindings,
+					userId: user.mcpUser.userId,
+					orgId: access.org.id,
 					billing: loaded,
 					code: data.code,
 					now: new Date(),

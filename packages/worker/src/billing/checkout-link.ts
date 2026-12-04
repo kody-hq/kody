@@ -274,23 +274,37 @@ export function evaluateCheckoutLinkForSession(input: {
  */
 export async function applyPromoCodeFromLink(input: {
 	env: Env
+	userId: string
+	orgId: string
 	billing: AccountBillingLoaderData
 	code: string
 	now: Date
 }): Promise<AccountBillingLoaderData> {
 	const { billing } = input
 	const code = input.code.trim().toUpperCase()
-	const unpaid = billing.stripePlan === null && billing.manualPlan === 'free'
-	const interval = unpaid
-		? await resolveBlackFridayCodeInterval({
-				env: input.env,
-				code,
+	const interval = await resolveBlackFridayCodeInterval({
+		env: input.env,
+		code,
+		now: input.now,
+	})
+	const offer = interval
+		? await loadBlackFridayCheckoutOffer({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				orgId: input.orgId,
+				interval,
 				now: input.now,
 			})
 		: null
-	if (interval) return { ...billing, promoFromLink: { code, interval } }
+	if (interval && offer?.applies) {
+		return { ...billing, promoFromLink: { code, interval } }
+	}
 	return {
 		...billing,
-		notice: billing.notice ?? checkoutLinkReasons.codeNotApplied,
+		notice:
+			billing.notice ??
+			(offer && !offer.applies
+				? offer.reason
+				: checkoutLinkReasons.codeNotApplied),
 	}
 }

@@ -765,31 +765,41 @@ test('a ?code= on the checkout page picks the campaign interval or is left out w
 })
 
 test('a ?code= on the billing page fills a running campaign code and drops others', async () => {
-	const unpaid = {
-		stripePlan: null,
-		manualPlan: 'free',
-		effectivePlan: 'pro',
-	} as unknown as AccountBillingLoaderData
-	const apply = (
-		billing: AccountBillingLoaderData,
-		code: string,
-		now = duringSale,
-	) => applyPromoCodeFromLink({ env, billing, code, now })
-	expect(await apply(unpaid, ' blackfriday-yearly ')).toMatchObject({
+	const billing = { notice: undefined } as unknown as AccountBillingLoaderData
+	const apply = (code: string, now = duringSale) =>
+		applyPromoCodeFromLink({
+			env,
+			userId: mcpUserFor('ada').userId,
+			orgId: 'org-acme',
+			billing,
+			code,
+			now,
+		})
+	expect(await apply(' blackfriday-yearly ')).toMatchObject({
 		promoFromLink: { code: 'BLACKFRIDAY-YEARLY', interval: 'year' },
 	})
-	expect(await apply(unpaid, 'BLACKFRIDAY-MONTHLY')).toMatchObject({
+	expect(await apply('BLACKFRIDAY-MONTHLY')).toMatchObject({
 		promoFromLink: { code: 'BLACKFRIDAY-MONTHLY', interval: 'month' },
 	})
 	for (const dropped of [
-		await apply(unpaid, 'SPRING'),
-		await apply(unpaid, 'BLACKFRIDAY-YEARLY', afterSale),
-		await apply(
-			{ ...unpaid, stripePlan: 'pro' } as AccountBillingLoaderData,
-			'BLACKFRIDAY-YEARLY',
-		),
+		await apply('SPRING'),
+		await apply('BLACKFRIDAY-YEARLY', afterSale),
 	]) {
 		expect(dropped).not.toHaveProperty('promoFromLink')
 		expect(dropped.notice).toContain('could not be applied')
 	}
+	// Once the sale is claimed, the link says so instead of filling a code
+	// checkout would refuse.
+	await confirm('ada', 'acme', 'year')
+	const claimed = await apply('BLACKFRIDAY-YEARLY')
+	expect(claimed).not.toHaveProperty('promoFromLink')
+	expect(claimed.notice).toBeTruthy()
+	// A paid organization is not offered the sale.
+	sqlite.prepare(`DELETE FROM billing_promo_claims`).run()
+	sqlite
+		.prepare(`UPDATE orgs SET stripe_plan = 'pro' WHERE id = 'org-acme'`)
+		.run()
+	const paid = await apply('BLACKFRIDAY-YEARLY')
+	expect(paid).not.toHaveProperty('promoFromLink')
+	expect(paid.notice).toContain('no subscription')
 })
