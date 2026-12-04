@@ -13,7 +13,7 @@ import {
 	viewerCanManageSavedPackage,
 	viewerCanManageSavedPackageAccess,
 	viewerCanPublishSavedPackage,
-	viewerIsSavedPackageOrgOwner,
+	viewerCanAdoptSavedPackageFork,
 } from './package-viewer-access.ts'
 
 const ownerId = personIdFromStored('person-owner')
@@ -184,7 +184,7 @@ test('the package page viewer checks compile access once per request', async () 
 			viewerCanPublishSavedPackage(input),
 			viewerCanDeleteSavedPackage(input),
 			viewerCanManageSavedPackageAccess(input),
-			viewerIsSavedPackageOrgOwner(input),
+			viewerCanAdoptSavedPackageFork(input),
 			viewerCanExecutePackageApp({ ...input, appId: input.packageId }),
 		])
 
