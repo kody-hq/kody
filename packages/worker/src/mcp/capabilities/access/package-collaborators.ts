@@ -27,6 +27,7 @@ import {
 } from '#worker/authorization/assert-can-confer.ts'
 import {
 	allowUnmappableCredentialChangesDescription,
+	assertCanSetUnmappableCredentialChanges,
 	canAllowUnmappableCredentialChanges,
 	describeCollaboratorUnmappableCredentials,
 } from '#mcp/capabilities/access/unmappable-credential-warnings.ts'
@@ -364,6 +365,12 @@ export async function setPackageCollaboratorAccess(
 		managed.orgId,
 		args,
 	)
+	await assertCanSetUnmappableCredentialChanges(ctx, {
+		resourceType: 'package',
+		resourceId: managed.package.id,
+		subjectType: subject.type,
+		allow: args.allow_changes_despite_unmappable_credentials,
+	})
 	const conferred = requestedPermissions(args)
 	if (conferred) {
 		await assertCanConfer(
