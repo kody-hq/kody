@@ -1,3 +1,4 @@
+import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import type { AccountCreditsLedgerItem } from '#universal/loader-data.ts'
 
 export function formatAdminCreditLedgerKind(
@@ -15,9 +16,7 @@ export function formatAdminEntitlementLadder(ladder: 'public' | 'legacy') {
 	return ladder === 'legacy' ? 'Legacy' : 'Public'
 }
 
-export function formatAdminOrganizationRole(
-	role: 'owner' | 'admin' | 'member' | 'billing',
-) {
+export function formatAdminOrganizationRole(role: OrgRole) {
 	return role === 'owner'
 		? 'Owner'
 		: role === 'admin'

@@ -1,3 +1,4 @@
+import { orgRoles } from '@kody-internal/shared/request-context.ts'
 import { z } from 'zod'
 import { loadAdminOrgDetail } from '#worker/admin/orgs-data.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -44,7 +45,7 @@ export const adminOrgDetailSchema = z.object({
 		z.object({
 			stableUserId: z.string(),
 			username: z.string(),
-			role: z.enum(['owner', 'admin', 'member', 'billing']),
+			role: z.enum(orgRoles),
 			joinedAt: z.string(),
 			membershipDeletedAt: z.string().nullable(),
 			userDeletedAt: z.string().nullable(),
