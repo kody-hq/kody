@@ -1076,6 +1076,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 						usage: [
 							'kody daemon config set max-concurrent <n> [--context <name>] [--json]',
 							'kody daemon config set auto-update on|off [--context <name>] [--json]',
+							'kody daemon config set hop-recording on|off [--context <name>] [--json]',
 						],
 						flags: [ecContextFlag, jsonFlag],
 						notes: [

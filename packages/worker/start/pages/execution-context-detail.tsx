@@ -7,6 +7,7 @@ import { css } from '@emotion/react'
 import { useQuery } from '@tanstack/react-query'
 import { useRefreshExecutionContextsPage } from '../execution-contexts-query.ts'
 import { type ReactNode, useState } from 'react'
+import { useNow } from '../lib/use-now.ts'
 import { useRouter } from '@tanstack/react-router'
 import { orgResourcePath } from '#universal/org-pages.ts'
 import {
@@ -22,6 +23,7 @@ import {
 	removeExecutionContextShare,
 	revokeExecutionContextMachineAccess,
 	runExecutionContextDaemonAction,
+	setExecutionContextHopRecording,
 	setExecutionChain,
 	shareExecutionContext,
 	turnOffExecutionContextCommands,
@@ -800,6 +802,7 @@ function useDaemonControls(props: {
 			}
 		>
 			<Stack gap="sm" data-testid="context-daemon">
+				<HopRecordingControl {...props} />
 				{paused ? (
 					<p css={mutedCss} data-testid="context-daemon-paused">
 						Paused {formatTimestamp(paused.at)}
@@ -842,6 +845,72 @@ function useDaemonControls(props: {
 		headerActions,
 		panel: visible || context.client?.version ? panel : null,
 	}
+}
+
+function HopRecordingControl(props: {
+	orgSlug: string
+	context: ExecutionContextListItem
+	onChanged: () => void
+}) {
+	const { context } = props
+	const now = useNow(1000)
+	const [busy, setBusy] = useState(false)
+	const [error, setError] = useState(false)
+	const expiry = context.hopRecording?.expiresAt
+	const remaining = expiry ? Math.max(0, Date.parse(expiry) - now) : 0
+	const enabled = remaining > 0
+	const minutes = Math.ceil(remaining / 60_000)
+
+	async function toggle() {
+		setBusy(true)
+		setError(false)
+		try {
+			const result = await setExecutionContextHopRecording({
+				data: {
+					orgSlug: props.orgSlug,
+					contextId: context.id,
+					enabled: !enabled,
+				},
+			})
+			if (result.ok) props.onChanged()
+			else setError(true)
+		} catch {
+			setError(true)
+		} finally {
+			setBusy(false)
+		}
+	}
+
+	return (
+		<Stack gap="xs" data-testid="context-hop-recording">
+			<strong>Hop recording</strong>
+			<p css={mutedCss} aria-live="polite">
+				{enabled
+					? `On · ${Math.floor(minutes / 60)}h ${minutes % 60}m left`
+					: 'Off'}
+			</p>
+			<p css={mutedCss}>Save full hop timings for up to 24 hours of runs.</p>
+			{context.isOperator && context.status !== 'revoked' ? (
+				<div>
+					<Button
+						type="button"
+						variant="secondary"
+						size="sm"
+						disabled={busy}
+						aria-busy={busy}
+						onClick={() => void toggle()}
+					>
+						{enabled ? 'Turn off' : 'Turn on'}
+					</Button>
+				</div>
+			) : null}
+			{error ? (
+				<AccountManagementMessage tone="error">
+					Could not change hop recording.
+				</AccountManagementMessage>
+			) : null}
+		</Stack>
+	)
 }
 
 function daemonStatusLine(context: ExecutionContextListItem) {

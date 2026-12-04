@@ -10,7 +10,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	executionContextAttachCapability,
 	executionContextDetachCapability,
@@ -29,7 +29,9 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import {
 	type ExecutionContextCaller,
 	attachContext,
+	daemonConfig,
 	detachContext,
+	getContextDetail,
 	removeShare,
 	setSharing,
 } from './service.ts'
@@ -47,6 +49,47 @@ const mutations = {
 	executionContextShareRemove: executionContextShareRemoveCapability,
 	executionContextNoticeDismiss: executionContextNoticeDismissCapability,
 }
+
+test('only the operator can change recording and reads show when the window expires', async () => {
+	const { callerFor } = setup()
+	const own = callerFor(operator)
+	await setSharing(own, 'ec_box', {
+		add: [{ subject: { type: 'user', id: manager }, preset: 'manage' }],
+	})
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const started = Date.now()
+		const expiry = started + 86_400_000
+		await expect(
+			daemonConfig(own, 'ec_box', { hopRecording: 'on' }),
+		).resolves.toMatchObject({
+			hopRecording: {
+				enabled: true,
+				expiresAt: new Date(expiry).toISOString(),
+				remainingMs: 86_400_000,
+			},
+		})
+		for (const hopRecording of ['on', 'off'] as const) {
+			await expect(
+				daemonConfig(callerFor(manager), 'ec_box', { hopRecording }),
+			).rejects.toMatchObject({ code: 'not_granted' })
+		}
+		vi.setSystemTime(expiry - 1)
+		await expect(getContextDetail(own, 'ec_box')).resolves.toMatchObject({
+			context: { hopRecording: { enabled: true, remainingMs: 1 } },
+		})
+		vi.setSystemTime(expiry)
+		await expect(daemonConfig(own, 'ec_box', {})).resolves.toMatchObject({
+			hopRecording: { enabled: false, expiresAt: null, remainingMs: 0 },
+		})
+		await daemonConfig(own, 'ec_box', { hopRecording: 'on' })
+		await expect(
+			daemonConfig(own, 'ec_box', { hopRecording: 'off' }),
+		).resolves.toMatchObject({ hopRecording: { enabled: false } })
+	} finally {
+		vi.useRealTimers()
+	}
+})
 
 function setup() {
 	const sqlite = new DatabaseSync(':memory:', {

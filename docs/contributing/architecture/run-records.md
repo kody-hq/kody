@@ -1,5 +1,10 @@
 # Run records
 
+An execution-context run can receive a hop recording pointer after its terminal
+record is written. The samples are not run metadata. They live in a private R2
+artifact scoped to the run record owner and are read through `runGet` with the
+same authorization as the run itself.
+
 Kody records what each runtime surface ran and how it ended so users (and their
 agents) can debug failures without scanning platform logs. This document
 describes the contract, the per-user Durable Object store, persistence policy,
