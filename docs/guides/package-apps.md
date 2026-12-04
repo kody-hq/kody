@@ -661,7 +661,11 @@ To seed local package state, run
 directory, with the seed module declared in `package.json#exports`.
 `--file <path>` also works when the file is a declared package export. Execute
 attaches to a running `kody dev --target mock` for that package, or starts
-one-shot local Kody using the same persistent dev-state store. Inline code and
+one-shot local Kody using the same persistent dev-state store. The result ends
+with `Ran on this machine, via running kody dev (pid <pid>).` or
+`Ran on this machine, via a one-shot local Kody.`, and its `ranOn` is
+`{ kind: "local", id: "local", name: "this machine", via }`. These runs have no
+`usage` and never count toward your hosted execute allowance. Inline code and
 non-export files cannot directly access local package state; put storage
 operations in a package export and invoke it instead.
 
