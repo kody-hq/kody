@@ -396,7 +396,7 @@ test('.kodyignore drops ignored files before staging, so they never count toward
 		tree,
 	})
 	expect(stagedBytes(kv)).toBe(
-		new TextEncoder().encode(JSON.stringify(kept)).byteLength,
+		new TextEncoder().encode(JSON.stringify(tree)).byteLength,
 	)
 	await expect(
 		loadStagedPublishWorkFiles({

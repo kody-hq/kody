@@ -1,4 +1,6 @@
 import { expect, test, vi } from 'vitest'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { getStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { storePublishedCredentialStamp } from './credential-stamp-store.ts'
@@ -158,28 +160,11 @@ test.each([false, true])(
 				]),
 			),
 		}
-		const staging = new Map<string, string>()
+		const { kv: staging, store: stagingStore } = createMemoryKvNamespace()
 		const phases: Array<IsolatedCheckPhaseRequest['phase']> = []
 		const env = {
 			APP_DB: {},
-			BUNDLE_ARTIFACTS_KV: {
-				put: async (key: string, value: string) => {
-					expect(Buffer.byteLength(value)).toBeLessThan(25 * 1024 * 1024)
-					expect(Object.keys(JSON.parse(value).sourceFiles)).not.toContain(
-						'assets/unused.js',
-					)
-					expect(Object.keys(JSON.parse(value).sourceFiles)).not.toContain(
-						'assets/media.mp4',
-					)
-					expect(Object.keys(JSON.parse(value).sourceFiles)).not.toContain(
-						'data/media.mp4',
-					)
-					staging.set(key, value)
-				},
-				delete: async (key: string) => {
-					staging.delete(key)
-				},
-			},
+			BUNDLE_ARTIFACTS_KV: staging,
 			REPO_SESSION: {
 				idFromName: (name: string) => name,
 				get: () => ({
@@ -194,9 +179,16 @@ test.each([false, true])(
 						if (failChunk && request.phase === 'credentials-chunk') {
 							return { ok: false, message: 'Stamp chunk failed' }
 						}
+						const staged = await getStagedJson<{
+							sourceFiles: Record<string, string>
+						}>({ kv: staging, key: request.stagingKey })
+						const stagedPaths = Object.keys(staged!.sourceFiles)
+						expect(stagedPaths).not.toContain('assets/unused.js')
+						expect(stagedPaths).not.toContain('assets/media.mp4')
+						expect(stagedPaths).not.toContain('data/media.mp4')
 						return await runIsolatedCredentialPhase(
 							request,
-							JSON.parse(staging.get(request.stagingKey)!).sourceFiles,
+							staged!.sourceFiles,
 						)
 					},
 				}),
@@ -236,6 +228,6 @@ test.each([false, true])(
 		expect(
 			phases.filter((phase) => phase === 'credentials-chunk').length,
 		).toBeGreaterThan(1)
-		expect(staging.size).toBe(0)
+		expect(stagingStore.size).toBe(0)
 	},
 )

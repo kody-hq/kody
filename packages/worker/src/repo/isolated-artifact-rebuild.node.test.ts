@@ -1,5 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { getStagedJson, putStagedJson } from './chunked-kv-staging.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
 import {
 	createIsolatedArtifactRebuildRunner,
@@ -41,11 +43,10 @@ test('createIsolatedArtifactRebuildRunner returns null without bindings', () => 
 })
 
 test('runner touches staging TTL, fans out one target chunk per throwaway DO, and maps reset errors', async () => {
-	const put = vi.fn(async () => undefined)
-	const get = vi.fn(async () =>
-		JSON.stringify({ sourceFiles: { 'package.json': '{}' } }),
-	)
-	const del = vi.fn(async () => undefined)
+	const { kv: memory } = createMemoryKvNamespace()
+	const put = vi.fn(memory.put.bind(memory))
+	const get = vi.fn(memory.get.bind(memory))
+	const del = vi.fn(memory.delete.bind(memory))
 	const runIsolatedArtifactRebuild = vi.fn(async () => ({
 		ok: true,
 		message: 'rebuilt',
@@ -60,12 +61,23 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 	if (!runner) throw new Error('expected runner')
 
 	const stagingKey = `${isolatedArtifactRebuildStagingKeyPrefix}user-1:stage-1`
+	const staged = { sourceFiles: { 'package.json': '{}' } }
+	await putStagedJson({
+		kv: memory,
+		key: stagingKey,
+		value: staged,
+		expirationTtl: 60,
+	})
+	put.mockClear()
 	await runner.touch(stagingKey)
-	expect(get).toHaveBeenCalledWith(stagingKey, 'text')
-	expect(put).toHaveBeenCalledWith(
-		stagingKey,
-		JSON.stringify({ sourceFiles: { 'package.json': '{}' } }),
-		{ expirationTtl: 15 * 60 },
+	expect(put).toHaveBeenCalledWith(stagingKey, expect.any(String), {
+		expirationTtl: 15 * 60,
+	})
+	expect(put).toHaveBeenCalledWith(`${stagingKey}:chunk:0`, expect.anything(), {
+		expirationTtl: 15 * 60,
+	})
+	await expect(getStagedJson({ kv: memory, key: stagingKey })).resolves.toEqual(
+		staged,
 	)
 
 	const target = {
@@ -119,6 +131,7 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 
 	await runner.discard(stagingKey)
 	expect(del).toHaveBeenCalledWith(stagingKey)
+	expect(del).toHaveBeenCalledWith(`${stagingKey}:chunk:0`)
 })
 
 test('targets that build the same bundle share one isolate chunk', async () => {

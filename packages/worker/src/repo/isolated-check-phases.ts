@@ -9,6 +9,7 @@ import {
 	planCredentialTreeScan,
 	scanCredentialTreeChunkModules,
 } from './credential-pattern-check.ts'
+import { deleteStagedValue, putStagedJson } from './chunked-kv-staging.ts'
 import { collectStaticKodyPackageImportsFromFiles } from '#worker/package-runtime/static-kody-imports.ts'
 import {
 	isRepoCheckStep,
@@ -265,13 +266,12 @@ export function createIsolatedCheckPhaseRunner(
 	return {
 		async stage(input) {
 			const stagingKey = isolatedCheckStagingKeyForUser(input.userId)
-			await stagingKv.put(
-				stagingKey,
-				JSON.stringify({ sourceFiles: input.sourceFiles }),
-				{
-					expirationTtl: stagingTtlSeconds,
-				},
-			)
+			await putStagedJson({
+				kv: stagingKv,
+				key: stagingKey,
+				value: { sourceFiles: input.sourceFiles },
+				expirationTtl: stagingTtlSeconds,
+			})
 			return stagingKey
 		},
 		async run(request) {
@@ -308,7 +308,7 @@ export function createIsolatedCheckPhaseRunner(
 		},
 		async discard(stagingKey) {
 			try {
-				await stagingKv.delete(stagingKey)
+				await deleteStagedValue({ kv: stagingKv, key: stagingKey })
 			} catch (error) {
 				// Best effort: the staging entry expires via its TTL anyway.
 				reportHandledError('isolated-check-discard-staging', error)

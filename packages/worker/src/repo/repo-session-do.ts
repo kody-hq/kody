@@ -168,6 +168,7 @@ import {
 	publishFromExternalRef as publishExternalRefSource,
 } from './external-publish.ts'
 import { PublishSupersededError } from './publish-superseded-error.ts'
+import { getStagedJson, putStagedJson } from './chunked-kv-staging.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import {
 	bindPublishHeavyWork,
@@ -3258,9 +3259,12 @@ class RepoSessionBase extends DurableObject<Env> {
 					'Isolated check phase staging key does not belong to the requesting user.',
 			}
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		const sourceFiles = staged?.sourceFiles
 		if (!sourceFiles) {
 			return {
@@ -3495,16 +3499,12 @@ class RepoSessionBase extends DurableObject<Env> {
 				input.publishedCommit,
 			)
 		const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
-		await stagingKv.put(
-			stagingKey,
-			JSON.stringify({
-				sourceFiles,
-				publishedCommit: input.publishedCommit,
-			}),
-			{
-				expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
-			},
-		)
+		await putStagedJson({
+			kv: stagingKv,
+			key: stagingKey,
+			value: { sourceFiles, publishedCommit: input.publishedCommit },
+			expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+		})
 		return { stagingKey }
 	}
 
@@ -3606,10 +3606,13 @@ class RepoSessionBase extends DurableObject<Env> {
 				results,
 			}
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
 			publishedCommit?: string
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		const sourceFiles = staged?.sourceFiles
 		if (!sourceFiles) {
 			const message =
@@ -3762,14 +3765,12 @@ class RepoSessionBase extends DurableObject<Env> {
 		})
 		if (!verified.ok) return verified
 		const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
-		await this.env.BUNDLE_ARTIFACTS_KV.put(
-			stagingKey,
-			JSON.stringify({
-				sourceFiles,
-				publishedCommit: input.publishedCommit,
-			}),
-			{ expirationTtl: isolatedArtifactRebuildStagingTtlSeconds },
-		)
+		await putStagedJson({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: stagingKey,
+			value: { sourceFiles, publishedCommit: input.publishedCommit },
+			expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+		})
 		return { ok: true, stagingKey, targets: verified.targets }
 	}
 
@@ -3816,10 +3817,13 @@ class RepoSessionBase extends DurableObject<Env> {
 				results,
 			}
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
 			publishedCommit?: string
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		if (
 			!staged?.sourceFiles ||
 			staged.publishedCommit !== input.publishedCommit
@@ -4133,9 +4137,12 @@ class RepoSessionBase extends DurableObject<Env> {
 				'Isolated artifact build check staging key does not belong to the requesting user.',
 			)
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		if (!staged?.sourceFiles) {
 			return failAll(
 				'Isolated artifact build check staging data expired or is missing; run the check again.',
@@ -4195,9 +4202,12 @@ class RepoSessionBase extends DurableObject<Env> {
 					'Isolated artifact reuse scan staging key does not belong to the requesting user.',
 			}
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		if (!staged?.sourceFiles) {
 			return {
 				ok: false,

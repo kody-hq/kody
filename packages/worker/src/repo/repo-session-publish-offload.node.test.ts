@@ -775,12 +775,26 @@ test('repoRunChecks stages only what .kodyignore keeps, while the tree hash stil
 
 	expect(result.ok).toBe(true)
 	expect(result.treeHash).toBe(await workspaceTreeHash(files))
-	const stagedBytes = kv.put.mock.calls
-		.filter(([key]) => String(key).includes(':chunk:'))
-		.reduce((total, [, value]) => total + (value as ArrayBuffer).byteLength, 0)
-	expect(stagedBytes).toBe(
-		new TextEncoder().encode(JSON.stringify(kept)).byteLength,
-	)
+	const stagedChunks = new Map<string, Array<Uint8Array>>()
+	for (const [key, value] of kv.put.mock.calls) {
+		const [base] = String(key).split(':chunk:')
+		if (base === key) continue
+		stagedChunks.set(base!, [
+			...(stagedChunks.get(base!) ?? []),
+			new Uint8Array(value as ArrayBuffer),
+		])
+	}
+	const stagedTrees = [...stagedChunks.values()]
+		.map(
+			(chunks) =>
+				JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))) as {
+					files?: Record<string, string>
+				},
+		)
+		.filter((value) => value.files)
+	expect(stagedTrees.map((tree) => Object.keys(tree.files!).sort())).toEqual([
+		Object.keys(kept).sort(),
+	])
 	const checksInput = mockModule.runRepoChecks.mock.calls.at(-1)?.[0] as {
 		workspace: { readFile(path: string): Promise<string | null> }
 		kodyIgnoredDeclarationFiles?: Array<string>
