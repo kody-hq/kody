@@ -42,9 +42,9 @@ import {
 	orgBillingPageUrl,
 } from '#worker/billing/checkout-link.ts'
 import {
-	attachPromoReservationSession,
 	existingSubscriptionPromoRejection,
 	parsePromoCodeInput,
+	prepareAttachPromoReservationSession,
 	promoClaimMetadata,
 	promoClaimedRejection,
 	promoRejectedByStripe,
@@ -52,6 +52,11 @@ import {
 	reservePromoClaim,
 	resolveCheckoutPromotionCode,
 } from '#worker/billing/checkout-promo.ts'
+import {
+	compareAndSetOrgCheckoutSession,
+	expireOrgCheckoutSession,
+	readOrgCheckoutState,
+} from '#worker/billing/org-checkout-session.ts'
 import {
 	BillingLinkError,
 	linkStripeCustomerFromCheckoutSessionAttribution,
@@ -448,8 +453,10 @@ export async function startWebsiteCheckout(input: {
 	}
 
 	const { org } = access
-	const customerId =
-		(await readOrgStripeCustomerId(env.APP_DB, org.id)) || undefined
+	const { customerId, currentId, sessionIds } = await readOrgCheckoutState(
+		env.APP_DB,
+		org.id,
+	)
 	const seatQuantity = Math.max(1, await countLiveSeats(env.APP_DB, org.id))
 	const billingUrl = orgBillingUrl(request, org.slug).toString()
 	const requestIp = getRequestIp(request) ?? undefined
@@ -557,6 +564,36 @@ export async function startWebsiteCheckout(input: {
 			}
 		}
 
+		const retryCheckout = (status: 409 | 502) =>
+			operationResult(
+				{ ok: false, error: 'Unable to start checkout. Try again shortly.' },
+				status,
+			)
+		try {
+			for (const sessionId of sessionIds) {
+				if (
+					(await expireOrgCheckoutSession({ env, sessionId })) === 'complete'
+				) {
+					return operationResult(
+						{
+							ok: false,
+							error: checkoutLinkReasons.alreadySubscribed(
+								org.slug,
+								billingUrl,
+							),
+						},
+						409,
+					)
+				}
+			}
+		} catch (error) {
+			console.error('billing_checkout_expiration_failed', {
+				orgId: org.id,
+				error: error instanceof Error ? error.message : String(error),
+			})
+			return retryCheckout(502)
+		}
+
 		let promoClaim: { promotionCodeId: string; claimKey: string } | undefined
 		// A code the person did not type must never fail their checkout.
 		// Remove when: the Black Friday 2026 campaign folder is deleted (any
@@ -659,13 +696,38 @@ export async function startWebsiteCheckout(input: {
 				throw error
 			}
 		}
-		if (promoClaim) {
-			await attachPromoReservationSession({
-				db: env.APP_DB,
-				userId: user.mcpUser.userId,
-				claimKey: promoClaim.claimKey,
-				checkoutSessionId: session.id,
-			})
+		const userId = user.mcpUser.userId
+		const published = await compareAndSetOrgCheckoutSession({
+			db: env.APP_DB,
+			orgId: org.id,
+			previousId: currentId,
+			sessionId: session.id,
+			promoClaim: promoClaim && { userId, claimKey: promoClaim.claimKey },
+		})
+		if (!published) {
+			if (promoClaim) {
+				await prepareAttachPromoReservationSession({
+					db: env.APP_DB,
+					userId,
+					claimKey: promoClaim.claimKey,
+					checkoutSessionId: session.id,
+				}).run()
+			}
+			try {
+				if (
+					(await expireOrgCheckoutSession({ env, sessionId: session.id })) !==
+					'expired'
+				) {
+					throw new Error('An unpublished checkout session completed.')
+				}
+			} catch (error) {
+				console.error('billing_checkout_expiration_failed', {
+					orgId: org.id,
+					error: error instanceof Error ? error.message : String(error),
+				})
+				return retryCheckout(502)
+			}
+			return retryCheckout(409)
 		}
 		recordCheckoutFunnelEvent(env, {
 			stage: 'checkout_started',

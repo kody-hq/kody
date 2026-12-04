@@ -183,7 +183,7 @@ export const promoRejectedByStripe =
  * Session after 24 hours at most, and `checkout.session.expired` releases the
  * row when it arrives. The age bound covers a webhook that never did.
  */
-const promoReservationMaxAgeMs = 25 * 60 * 60 * 1000
+export const promoReservationMaxAgeMs = 25 * 60 * 60 * 1000
 
 /**
  * Reserve the person's claim under `claimKey` before the Checkout Session
@@ -261,20 +261,31 @@ export async function hasBlockingPromoClaim(input: {
 }
 
 /** Tie the reservation to the Checkout Session Stripe created for it. */
-export async function attachPromoReservationSession(input: {
+export function prepareAttachPromoReservationSession(input: {
 	db: D1Database
 	userId: string
 	claimKey: string
 	checkoutSessionId: string
-}): Promise<void> {
-	await input.db
+	currentOrgId?: string
+}): D1PreparedStatement {
+	return input.db
 		.prepare(
 			`UPDATE billing_promo_claims
 			 SET checkout_session_id = ?
-			 WHERE user_id = ? AND claim_key = ? AND status = 'reserved'`,
+			 WHERE user_id = ? AND claim_key = ? AND status = 'reserved'
+			   AND checkout_session_id IS NULL
+			   AND (? IS NULL OR EXISTS (
+			     SELECT 1 FROM orgs WHERE id = ? AND stripe_checkout_session_id = ?
+			   ))`,
 		)
-		.bind(input.checkoutSessionId, input.userId, input.claimKey)
-		.run()
+		.bind(
+			input.checkoutSessionId,
+			input.userId,
+			input.claimKey,
+			input.currentOrgId ?? null,
+			input.currentOrgId ?? null,
+			input.checkoutSessionId,
+		)
 }
 
 /** Release a reservation whose checkout never started (Stripe refused it). */

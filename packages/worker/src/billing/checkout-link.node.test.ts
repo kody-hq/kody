@@ -15,6 +15,8 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
+	getCheckoutSession: vi.fn<typeof StripeClient.getCheckoutSession>(),
+	expireCheckoutSession: vi.fn<typeof StripeClient.expireCheckoutSession>(),
 	createCheckoutSession:
 		vi.fn<(...args: Array<unknown>) => Promise<{ id: string; url: string }>>(),
 	listSubscriptions:
@@ -27,6 +29,8 @@ vi.mock('#worker/billing/stripe-client.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof StripeClient>()
 	return {
 		...actual,
+		getCheckoutSession: mocks.getCheckoutSession,
+		expireCheckoutSession: mocks.expireCheckoutSession,
 		createCheckoutSession: (...args: Array<unknown>) =>
 			mocks.createCheckoutSession(...args),
 		listSubscriptions: (...args: Array<unknown>) =>
@@ -108,10 +112,18 @@ beforeEach(async () => {
 		STRIPE_PRO_YEARLY_PRICE_ID: 'price_pro_yearly',
 		APP_DB: db,
 	} as unknown as Env
-	mocks.createCheckoutSession.mockResolvedValue({
-		id: 'cs_test',
-		url: 'https://checkout.stripe.com/c/pay/cs_test',
+	let checkoutCount = 0
+	mocks.createCheckoutSession.mockImplementation(async () => {
+		const id = checkoutCount++ === 0 ? 'cs_test' : `cs_test_${checkoutCount}`
+		return { id, url: `https://checkout.stripe.com/c/pay/${id}` }
 	})
+	mocks.getCheckoutSession.mockImplementation(async (_env, id) => ({
+		id,
+		status: 'expired',
+		customer: null,
+		client_reference_id: null,
+	}))
+	mocks.expireCheckoutSession.mockResolvedValue(undefined)
 	mocks.listSubscriptions.mockResolvedValue([])
 	// The two live Stripe promotion codes, as Stripe returns them.
 	mocks.findActivePromotionCode.mockImplementation(async (_env, name) => {

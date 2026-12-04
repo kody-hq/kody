@@ -86,6 +86,7 @@ const checkoutSessionSchema = object({
 	client_reference_id: nullable(string()),
 	metadata: optional(nullable(record(string(), string()))),
 	status: optional(nullable(string())),
+	payment_status: optional(nullable(string())),
 })
 
 const createdCheckoutSessionSchema = object({
@@ -406,6 +407,26 @@ export async function getCheckoutSession(
 		})
 	}
 	return parsed.value
+}
+
+export async function expireCheckoutSession(
+	env: StripeEnv,
+	sessionId: string,
+): Promise<void> {
+	const body = await stripeRequest(env, {
+		method: 'POST',
+		path: `/v1/checkout/sessions/${encodeURIComponent(sessionId)}/expire`,
+	})
+	const parsed = parseSafe(object({ id: string(), status: string() }), body)
+	if (
+		!parsed.success ||
+		parsed.value.id !== sessionId ||
+		parsed.value.status !== 'expired'
+	) {
+		throw new StripeApiError('Stripe did not confirm checkout expiration.', {
+			status: 502,
+		})
+	}
 }
 
 /**

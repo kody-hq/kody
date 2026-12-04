@@ -15,6 +15,7 @@ import {
 	creditNoteCapFitAttempts,
 	creditNoteListMaxPages,
 	deleteCustomer,
+	expireCheckoutSession,
 	findActivePromotionCode,
 	getCheckoutSession,
 	getCreditTopUpCheckoutSession,
@@ -85,6 +86,25 @@ async function expectStripeError(promise: Promise<unknown>, status: number) {
 	expect((error as StripeApiError).status).toBe(status)
 	return error as StripeApiError
 }
+
+test('expireCheckoutSession posts the scoped session ID and requires confirmation', async () => {
+	{
+		using fetchMock = fetchReturning(
+			jsonResponse({ id: 'cs_test_1', status: 'expired' }),
+		)
+		await expireCheckoutSession(env, 'cs_test_1')
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+			'https://api.stripe.com/v1/checkout/sessions/cs_test_1/expire',
+			expect.objectContaining({ method: 'POST' }),
+		)
+	}
+	{
+		using _fetchMock = fetchReturning(
+			jsonResponse({ id: 'cs_test_1', status: 'open' }),
+		)
+		await expectStripeError(expireCheckoutSession(env, 'cs_test_1'), 502)
+	}
+})
 
 test('stripe client request contracts for checkout, subscriptions, and portal', async () => {
 	{
