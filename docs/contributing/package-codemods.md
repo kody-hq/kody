@@ -224,10 +224,11 @@ is sealed. If finishing fails, the item stays `applied` and its `error` says so.
 
 A publish can also land after apply recorded the item `failed` (a timed out call
 that finished later, or a step killed mid-publish). A later apply run then finds
-the package `clean`; when its live `published_commit` is unsealed and is the tip
-of `kody/codemod-<id>`, apply finishes that publish the same way. Merging a
-codemod merge request on a locked package already recovers through the merge
-request's finish publishing retry.
+nothing left to transform (`clean`, or `needs_manual` with only manual
+findings); when its live `published_commit` is unsealed and is the tip of
+`kody/codemod-<id>`, apply finishes that publish the same way. Merging a codemod
+merge request on a locked package already recovers through the merge request's
+finish publishing retry.
 
 ### Run lifecycle
 

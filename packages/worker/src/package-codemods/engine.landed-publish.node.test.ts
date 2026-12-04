@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { writePublishedPublishChecksVersion } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { explicitWebhookUrlSecretVerificationCodemodId } from './codemods/0012-explicit-webhook-url-secret-verification.ts'
 import {
 	ambientFiles,
 	cleanFiles,
@@ -197,4 +198,55 @@ test('a later apply leaves a sealed live codemod commit alone', async () => {
 	expect(result.items[0]).toMatchObject({ status: 'clean', error: null })
 	expect(mocks.resolveArtifactSourceBranchTip).not.toHaveBeenCalled()
 	expect(mocks.publishFromExternalRef).not.toHaveBeenCalled()
+})
+
+test('a later apply finishes an unsealed live codemod commit that left manual findings', async () => {
+	setupMocks()
+	const { env } = createEnv()
+	const pkg = savedPackage('pkg-late-manual', {
+		kodyId: 'webhook-pkg',
+		sourceId: 'source-late-manual',
+	})
+	mocks.listSavedPackagesByUserId.mockResolvedValue([pkg])
+	const live = loadedSource({
+		files: {
+			'package.json': `${JSON.stringify(
+				{
+					name: '@user/webhook-pkg',
+					exports: { '.': './index.ts' },
+					kody: {
+						id: 'webhook-pkg',
+						description: 'Webhook package with no verification declared.',
+						webhooks: [{ path: '/hooks/demo' }],
+					},
+				},
+				null,
+				'\t',
+			)}\n`,
+			'index.ts': 'export {}\n',
+		},
+		publishedCommit: 'commit-live',
+		repoId: 'repo-late-manual',
+		sourceId: pkg.sourceId,
+		userId: pkg.userId,
+	})
+	mocks.loadPackageSourceBySourceId.mockResolvedValue(live)
+	mocks.resolveArtifactSourceBranchTip.mockResolvedValue('commit-live')
+	mocks.publishFromExternalRef.mockResolvedValueOnce({
+		status: 'already_published',
+		published_commit: 'commit-live',
+		checks_rerun: true,
+	})
+
+	const result = await step(env, {
+		mode: 'apply',
+		codemodId: explicitWebhookUrlSecretVerificationCodemodId,
+	})
+
+	expect(result.items[0]).toMatchObject({ status: 'needs_manual', error: null })
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledOnce()
+	expect(mocks.publishFromExternalRef.mock.calls[0]?.[0]).toMatchObject({
+		newCommit: 'commit-live',
+		branch: `kody/codemod-${explicitWebhookUrlSecretVerificationCodemodId}`,
+	})
 })

@@ -1105,7 +1105,8 @@ async function finishLandedCodemodPublish(input: {
 /**
  * A publish can also land after apply recorded it failed (a timed out call
  * that finished later, or a step killed mid-publish). A later apply then
- * finds the package clean with the codemod branch tip live, and finishes it.
+ * finds nothing left to transform (clean, or only manual findings) with the
+ * codemod branch tip live, and finishes it.
  */
 async function finishLiveCodemodCommit(input: {
 	env: Env
@@ -1274,7 +1275,11 @@ async function processPackageForMode(input: {
 				manifestPath: loaded.source.manifest_path,
 				sourceRoot: loaded.source.source_root,
 			})
-			if (gated.kind === 'terminal' && gated.result.status === 'clean') {
+			if (
+				gated.kind === 'terminal' &&
+				(gated.result.status === 'clean' ||
+					gated.result.status === 'needs_manual')
+			) {
 				return {
 					...gated.result,
 					error: await finishLiveCodemodCommit({
