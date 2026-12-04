@@ -703,7 +703,7 @@ jobs:
   deploy:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🚀 Deploy to production
-    timeout-minutes: 20
+    timeout-minutes: 60
     needs:
       - sha-guard
       - require-worker-tokens
