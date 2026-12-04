@@ -1,10 +1,6 @@
+import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-import {
-	authorize,
-	listScopeIncludes,
-	orgResource,
-	type ResourceListScope,
-} from '#worker/authorization/authorize.ts'
+import { authorize, orgResource } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import {
@@ -550,11 +546,10 @@ export function buildJobInspectionOutput(
  */
 export function buildJobManagerDebugOutput(
 	state: JobManagerDebugState,
-	scope: ResourceListScope,
+	canReadJob: (id: string) => boolean,
 ) {
 	const nextJobVisible =
-		state.nextRunnableJobId == null ||
-		listScopeIncludes(scope, state.nextRunnableJobId)
+		state.nextRunnableJobId == null || canReadJob(state.nextRunnableJobId)
 	return {
 		binding_available: state.bindingAvailable,
 		status: state.status,
@@ -603,11 +598,29 @@ export async function authorizeJob(input: {
 	jobId: string
 }) {
 	const request = requireMcpRequest(input.callerContext)
+	const auth = { env: input.env, request }
 	await authorize(
-		{ env: input.env, request },
+		auth,
 		input.permission,
 		orgResource(request, 'job', input.jobId),
 	)
+	const packageId = packageIdFromJobId(input.jobId)
+	if (packageId) {
+		const packagePermission =
+			input.permission === 'job:execute'
+				? ('package:execute' as const)
+				: input.permission === 'job:write' ||
+					  input.permission === 'job:manage_access'
+					? ('package:write' as const)
+					: null
+		if (packagePermission) {
+			await authorize(
+				auth,
+				packagePermission,
+				orgResource(request, 'package', packageId),
+			)
+		}
+	}
 }
 
 export async function runJobNowFromArgs(input: {

@@ -116,13 +116,13 @@ test('0110 gives credential rows ids and moves name-keyed grants and invites ont
 		id: 'grant-integration',
 		resourceType: 'integration',
 		resourceId: 'github',
-		permissions: ['integration:read', 'integration:use'],
+		permissions: ['integration:view', 'integration:use'],
 	})
 	insertGrant(sqlite, {
 		id: 'grant-mcp',
 		resourceType: 'integration',
 		resourceId: 'linear',
-		permissions: ['integration:read', 'integration:use'],
+		permissions: ['integration:view', 'integration:use'],
 	})
 	insertGrant(sqlite, {
 		id: 'grant-package',

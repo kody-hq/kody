@@ -214,7 +214,7 @@ async function toDetail(input: {
 }
 
 function toAlarm(state: JobManagerDebugState): AccountJobsAlarm {
-	const debug = buildJobManagerDebugOutput(state, { kind: 'all' })
+	const debug = buildJobManagerDebugOutput(state, () => true)
 	return {
 		bindingAvailable: debug.binding_available,
 		status: debug.status,

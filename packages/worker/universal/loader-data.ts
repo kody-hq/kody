@@ -1524,6 +1524,9 @@ export type OrgMembersLoaderData = {
 	inviteLinks: Array<OrgInviteLinkView>
 	teams: Array<OrgMembersTeamOption>
 	canManage: boolean
+	inviteRoles?: Array<OrgRole>
+	roleOptions?: Partial<Record<OrgRole, Array<OrgRole>>>
+	inviteTeamIds?: Array<string>
 }
 
 /** What accepting an invite link gives, as the join page describes it. */
@@ -1631,6 +1634,8 @@ export type OrgTeamsLoaderData = {
 	canRemoveMembers: boolean
 	/** True when the viewer may create team invite links (team and member write). */
 	canCreateInviteLinks: boolean
+	addMemberTeamIds?: Array<string>
+	createInviteLinkTeamIds?: Array<string>
 	inviteLinks: Array<ScopedInviteLinkView>
 }
 
@@ -1671,6 +1676,7 @@ export type OrgGrantsLoaderData = {
 	 */
 	orgWideRead: {
 		subjects: Array<OrgWideReadSubjectView>
+		conferable?: Array<string>
 	} | null
 	/** Non-owner members and outside collaborators, when the viewer can manage. */
 	people: Array<OrgGrantPersonView>
@@ -1701,6 +1707,7 @@ export type OrgSubjectAccessGrant = OrgGrantView & {
 	via: 'direct' | 'team' | 'everyone'
 	/** Direct grants only: the viewer may change or remove it here. */
 	canRevoke: boolean
+	credentialEditPermissions?: Array<string>
 }
 
 /** A package or credential the viewer may share with this subject. */
@@ -1711,6 +1718,8 @@ export type OrgSubjectAccessOption = {
 	detail: string | null
 	/** Package has an app the viewer may also share (an app grant). */
 	appGrantable: boolean
+	/** Exact permissions the viewer may include in a credential grant. */
+	credentialPermissions?: Array<string>
 }
 
 /** Who an access page describes: a person, a team, or everyone in the organization. */
@@ -1754,7 +1763,7 @@ export type OrgGrantRevokeResult = { grantId: string } & (
 export type OrgSubjectAccessWriteResult = {
 	resourceType: 'package' | 'app' | 'credential'
 	resourceId: string
-	preset: 'read' | 'use' | 'contribute' | 'manage'
+	preset?: 'read' | 'use' | 'contribute' | 'manage'
 } & ({ ok: true; warnings: Array<string> } | { ok: false; error: string })
 
 /** Someone the Grants page can open an access page for. */

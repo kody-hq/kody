@@ -10,6 +10,7 @@ import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import { saveSecret, setSecretAllowedHosts } from '#mcp/secrets/service.ts'
 import { recordOwnerFillPlacementOptIn } from '#worker/credentials/fill-placement-opt-ins.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
+import { orgAuditWriterForPerson } from '#worker/orgs/org-audit.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { buildKodyModuleBundle } from '#worker/package-runtime/module-graph.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -58,7 +59,7 @@ test.each(cases)(
 			scope: 'user',
 			name: 'uploadToken',
 			value: secretValue,
-			audit: null,
+			audit: orgAuditWriterForPerson(env, { userId: personId }),
 			placementOnInsert: placement,
 		})
 		await setSecretAllowedHosts({

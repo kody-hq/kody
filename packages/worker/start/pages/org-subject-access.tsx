@@ -20,6 +20,7 @@ import {
 	orgTeamGrantAccessPath,
 } from '#universal/org-pages.ts'
 import type { OrgSubjectAccessItem } from '#universal/org-people-mutations.ts'
+import { credentialPermissionLabel } from '#universal/credential-permission-levels.ts'
 import {
 	colors,
 	radius,
@@ -62,7 +63,7 @@ import {
 import { Input, Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
-type Preset = OrgSubjectAccessItem['preset']
+type Preset = NonNullable<OrgSubjectAccessItem['preset']>
 type Message = { tone: 'info' | 'error'; text: string }
 
 const presetChoices: Record<
@@ -80,9 +81,9 @@ const presetChoices: Record<
 		{ value: 'manage', label: 'Manage: also share the app' },
 	],
 	credential: [
-		{ value: 'use', label: 'Use: runs can use it, value stays hidden' },
-		{ value: 'contribute', label: 'Contribute: use and update it' },
-		{ value: 'manage', label: 'Manage: also delete and share it' },
+		{ value: 'use', label: 'Use' },
+		{ value: 'contribute', label: 'Contribute' },
+		{ value: 'manage', label: 'Manage' },
 	],
 }
 
@@ -134,7 +135,7 @@ function subjectNote(subject: AccessSubject, orgSlug: string) {
 	}
 	switch (subject.role) {
 		case 'owner':
-			return `Owner of @${orgSlug}. Owners can use and manage everything in this organization, so there is nothing to grant.`
+			return `Owner of @${orgSlug}. Resource access still comes from grants. Use the resource's sharing controls or accessGrant to grant access to an Owner.`
 		case 'member':
 			return 'Member. Their role and organization settings can also let them create their own packages and credentials.'
 		case 'billing':
@@ -592,11 +593,53 @@ function GrantAccessCell({
 	const capture = useSubmitterScope()
 	const change = useOrgPeopleMutation(queryKey, grantOrganizationSubjectAccess)
 	const resourceType = grant.resourceType
+	function save(item: OrgSubjectAccessItem, onSaved?: () => void) {
+		const isCurrent = capture()
+		setMessage(null)
+		change.mutate(
+			{
+				orgSlug: data.org.slug,
+				subject: subjectKey(data.subject),
+				items: [item],
+			},
+			{
+				onSuccess: (result) => {
+					if (!isCurrent()) return
+					setMessage(summarize(result.results, labelFor))
+					if (result.results[0]?.ok) onSaved?.()
+				},
+				onError: (error) => {
+					if (isCurrent()) setMessage({ tone: 'error', text: error.message })
+				},
+			},
+		)
+	}
+	if (grant.credentialEditPermissions?.length) {
+		return (
+			<CredentialGrantEditor
+				key={JSON.stringify(grant.permissions)}
+				grant={grant}
+				options={grant.credentialEditPermissions}
+				pending={change.isPending}
+				save={(permissions, onSaved) =>
+					save(
+						{
+							resourceType: 'credential',
+							resourceId: grant.resourceId,
+							permissions,
+						},
+						onSaved,
+					)
+				}
+			/>
+		)
+	}
 	if (
 		grant.via === 'direct' &&
 		grant.canRevoke &&
 		data.canManage &&
-		isEditableType(resourceType)
+		isEditableType(resourceType) &&
+		(resourceType !== 'credential' || grant.preset !== null)
 	) {
 		return (
 			<Select
@@ -611,24 +654,7 @@ function GrantAccessCell({
 				css={selectCss}
 				onChange={(event) => {
 					const preset = event.currentTarget.value as Preset
-					const isCurrent = capture()
-					setMessage(null)
-					change.mutate(
-						{
-							orgSlug: data.org.slug,
-							subject: subjectKey(data.subject),
-							items: [{ resourceType, resourceId: grant.resourceId, preset }],
-						},
-						{
-							onSuccess: (result) => {
-								if (isCurrent()) setMessage(summarize(result.results, labelFor))
-							},
-							onError: (error) => {
-								if (isCurrent())
-									setMessage({ tone: 'error', text: error.message })
-							},
-						},
-					)
+					save({ resourceType, resourceId: grant.resourceId, preset })
 				}}
 			>
 				{grant.preset ? null : (
@@ -645,11 +671,21 @@ function GrantAccessCell({
 		)
 	}
 	const groups =
-		grant.presetLabel || grant.permissions.length === 0
-			? []
-			: grant.resourceType === 'org'
-				? orgPermissionGroups(grant.permissions)
-				: [{ label: 'Permissions', items: [...grant.permissions] }]
+		grant.resourceType === 'credential' && grant.permissions.length > 0
+			? [
+					{
+						label: 'Permissions',
+						items: grant.permissions.map(
+							(permission) =>
+								credentialPermissionLabel(permission) ?? permission,
+						),
+					},
+				]
+			: grant.presetLabel || grant.permissions.length === 0
+				? []
+				: grant.resourceType === 'org'
+					? orgPermissionGroups(grant.permissions)
+					: [{ label: 'Permissions', items: [...grant.permissions] }]
 	const summary = grantAccessSummary(grant)
 	if (groups.length === 0) return <span>{summary}</span>
 	return (
@@ -664,6 +700,84 @@ function GrantAccessCell({
 				))}
 			</dl>
 		</details>
+	)
+}
+
+function CredentialGrantEditor({
+	grant,
+	options,
+	pending,
+	save,
+}: {
+	grant: OrgSubjectAccessGrant
+	options: Array<string>
+	pending: boolean
+	save: (permissions: Array<string>, onSaved: () => void) => void
+}) {
+	const [editing, setEditing] = useState(false)
+	const [selected, setSelected] = useState(grant.permissions)
+	return editing ? (
+		<form
+			data-testid="credential-grant-editor"
+			onSubmit={(event) => {
+				event.preventDefault()
+				if (selected.length > 0) save(selected, () => setEditing(false))
+			}}
+		>
+			<fieldset css={fieldsetCss} disabled={pending}>
+				<legend css={fieldLabelCss}>Access to {grant.resourceLabel}</legend>
+				{[...new Set([...options, ...grant.permissions])].map((permission) => (
+					<label key={permission} css={checkRowCss}>
+						<Checkbox
+							css={checkboxCss}
+							checked={selected.includes(permission)}
+							disabled={!options.includes(permission)}
+							onChange={(event) => {
+								const checked = event.currentTarget.checked
+								setSelected((current) =>
+									checked
+										? [...current, permission]
+										: current.filter((entry) => entry !== permission),
+								)
+							}}
+						/>
+						{credentialPermissionLabel(permission) ?? permission}
+					</label>
+				))}
+				<div css={accountActionsCss}>
+					<Button type="submit" disabled={selected.length === 0}>
+						Save permissions
+					</Button>
+					<Button
+						type="button"
+						variant="secondary"
+						onClick={() => setEditing(false)}
+					>
+						Cancel
+					</Button>
+				</div>
+			</fieldset>
+		</form>
+	) : (
+		<div>
+			<p css={mutedCopyCss}>
+				{grant.permissions
+					.map(
+						(permission) => credentialPermissionLabel(permission) ?? permission,
+					)
+					.join(', ')}
+			</p>
+			<Button
+				type="button"
+				variant="secondary"
+				onClick={() => {
+					setSelected(grant.permissions)
+					setEditing(true)
+				}}
+			>
+				Edit permissions
+			</Button>
+		</div>
 	)
 }
 
@@ -745,9 +859,10 @@ function AddAccessForm({
 	const [filter, setFilter] = useState('')
 	const [packageIds, setPackageIds] = useState<Array<string>>([])
 	const [appIds, setAppIds] = useState<Array<string>>([])
-	const [credentialIds, setCredentialIds] = useState<Array<string>>([])
+	const [credentialGrants, setCredentialGrants] = useState<
+		Record<string, Array<string>>
+	>({})
 	const [packagePreset, setPackagePreset] = useState<Preset>('use')
-	const [credentialPreset, setCredentialPreset] = useState<Preset>('use')
 	const [message, setMessage] = useState<Message | null>(null)
 	const needle = filter.trim().toLowerCase()
 	const matches = (option: OrgSubjectAccessOption) =>
@@ -767,11 +882,13 @@ function AddAccessForm({
 				resourceId,
 				preset: 'use' as const,
 			})),
-		...credentialIds.map((resourceId) => ({
-			resourceType: 'credential' as const,
-			resourceId,
-			preset: credentialPreset,
-		})),
+		...Object.entries(credentialGrants)
+			.filter(([, permissions]) => permissions.length > 0)
+			.map(([resourceId, permissions]) => ({
+				resourceType: 'credential' as const,
+				resourceId,
+				permissions,
+			})),
 	]
 	const toggle = (
 		set: (update: (current: Array<string>) => Array<string>) => void,
@@ -824,8 +941,12 @@ function AddAccessForm({
 									setAppIds((current) =>
 										current.filter((id) => !saved.has(`app:${id}`)),
 									)
-									setCredentialIds((current) =>
-										current.filter((id) => !saved.has(`credential:${id}`)),
+									setCredentialGrants((current) =>
+										Object.fromEntries(
+											Object.entries(current).filter(
+												([id]) => !saved.has(`credential:${id}`),
+											),
+										),
 									)
 									setMessage(summarize(result.results, labelFor))
 								},
@@ -939,47 +1060,52 @@ function AddAccessForm({
 					{options.credentials.length > 0 ? (
 						<fieldset css={fieldsetCss} disabled={mutation.isPending}>
 							<legend css={fieldLabelCss}>Credentials</legend>
+							<p css={fieldDescriptionCss}>
+								Use allows runs to use the credential without seeing its value.
+								Select Reveal separately to allow reading the value.
+							</p>
 							<div css={checkListCss}>
 								{options.credentials.filter(matches).map((option) => (
-									<label
+									<fieldset
 										key={option.resourceId}
-										css={checkRowCss}
+										css={fieldsetCss}
 										data-testid="access-add-credential"
 										data-resource-id={option.resourceId}
 									>
-										<Checkbox
-											checked={credentialIds.includes(option.resourceId)}
-											css={checkboxCss}
-											onChange={() =>
-												toggle(setCredentialIds, option.resourceId)
-											}
-										/>
-										<span css={checkTextCss}>
-											<span css={checkLabelCss}>{option.label}</span>
-											{option.detail &&
-											!option.label.includes(option.detail) ? (
-												<span css={fieldDescriptionCss}>{option.detail}</span>
-											) : null}
-										</span>
-									</label>
+										<legend css={checkLabelCss}>{option.label}</legend>
+										{option.detail ? (
+											<span css={fieldDescriptionCss}>{option.detail}</span>
+										) : null}
+										{option.credentialPermissions?.map((permission) => (
+											<label key={permission} css={checkRowCss}>
+												<Checkbox
+													checked={
+														credentialGrants[option.resourceId]?.includes(
+															permission,
+														) ?? false
+													}
+													css={checkboxCss}
+													onChange={(event) => {
+														const checked = event.currentTarget.checked
+														setCredentialGrants((current) => {
+															const held = current[option.resourceId] ?? []
+															return {
+																...current,
+																[option.resourceId]: checked
+																	? [...held, permission]
+																	: held.filter(
+																			(entry) => entry !== permission,
+																		),
+															}
+														})
+													}}
+												/>
+												{credentialPermissionLabel(permission)}
+											</label>
+										))}
+									</fieldset>
 								))}
 							</div>
-							<Field label="Credential access">
-								<Select
-									value={credentialPreset}
-									data-testid="access-add-credential-preset"
-									css={selectCss}
-									onChange={(event) =>
-										setCredentialPreset(event.currentTarget.value as Preset)
-									}
-								>
-									{presetChoices.credential.map((choice) => (
-										<option key={choice.value} value={choice.value}>
-											{choice.label}
-										</option>
-									))}
-								</Select>
-							</Field>
 						</fieldset>
 					) : null}
 					{message ? (

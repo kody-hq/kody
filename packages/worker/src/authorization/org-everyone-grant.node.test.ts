@@ -14,6 +14,7 @@ import {
 	collaboratorsNow,
 	type CollaboratorPerson,
 	insertCollaboratorGrant,
+	insertCreatorGrants,
 	type PackageCollaboratorsSeed,
 	seedPackageCollaborators,
 } from '#worker/test-support/package-collaborators-seed.ts'
@@ -36,6 +37,7 @@ const { packageCollaboratorListCapability, packageCollaboratorSetCapability } =
 
 async function createSeed(): Promise<PackageCollaboratorsSeed> {
 	const seed = await seedPackageCollaborators()
+	insertCreatorGrants(seed)
 	mocks.resolveSavedPackage.mockReset()
 	mocks.resolveSavedPackage.mockImplementation(
 		async (input: { userId: string; packageIdOrKodyId: string }) =>
@@ -150,7 +152,9 @@ test('a member who joins later gains access without a new grant', async () => {
 		'package:read',
 	])
 	const grantCount = await seed.db
-		.prepare(`SELECT COUNT(*) AS n FROM grants WHERE deleted_at IS NULL`)
+		.prepare(
+			`SELECT COUNT(*) AS n FROM grants WHERE deleted_at IS NULL AND id NOT LIKE 'creator-%'`,
+		)
 		.first<{ n: number }>()
 	expect(grantCount?.n).toBe(1)
 })
@@ -265,7 +269,12 @@ test('packageCollaboratorSet adds everyone; the list shows it first', async () =
 		{ package_id: 'demo-package' },
 		ctx,
 	)
-	expect(listed.collaborators.map((row) => row.kind)).toEqual(['org', 'team'])
+	// The creator's own Manage grant is listed after the org and team rows.
+	expect(listed.collaborators.map((row) => row.kind)).toEqual([
+		'org',
+		'team',
+		'member',
+	])
 })
 
 test('the existing everyone team plus invite-link default still grants new members', async () => {

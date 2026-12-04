@@ -9,7 +9,7 @@ import { listLocalReadSettings } from '#worker/credentials/local-read-store.ts'
 import { loadCredentialLocalReadsView } from '#app/credential-local-reads.ts'
 import { loadCredentialRawSigningView } from '#app/credential-raw-signing.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
-import { listCredentialProviderBindings } from '#worker/credentials/credential-provider-bindings.ts'
+import { listCredentialProviderBindingsForViewer } from '#worker/credentials/credential-provider-bindings.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
@@ -42,7 +42,10 @@ export async function loadAccountCredentialsData(input: {
 				)
 			: orgSlug,
 		listCredentialsForViewer({ env: input.env, request: input.user.request }),
-		listCredentialProviderBindings(input.env.APP_DB, orgId),
+		listCredentialProviderBindingsForViewer({
+			env: input.env,
+			request: input.user.request,
+		}),
 		listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
 	])
 	// `selected` does not depend on the filters.

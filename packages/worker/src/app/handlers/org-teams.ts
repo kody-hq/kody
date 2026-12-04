@@ -28,8 +28,11 @@ import {
 } from '#worker/orgs/access-writes.ts'
 import {
 	listActiveOrgInviteLinks,
+	proveInviteLinkEffects,
 	type ListedInviteLink,
 } from '#worker/orgs/invite-links.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { proveMembershipEffects } from '#worker/orgs/access-delegation.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import { listOrgMembers } from '#worker/orgs/org-members-list.ts'
 import { listTeamsWithMembers } from '#worker/orgs/org-teams-list.ts'
@@ -123,6 +126,37 @@ export async function loadOrgTeamsData(input: {
 			: Promise.resolve([]),
 	])
 	const teamNames = new Map(teams.map((team) => [team.id, team.name]))
+	const actor = { env: input.env, request: input.user.request }
+	async function eligibleTeams(prove: (id: string) => Promise<unknown>) {
+		const ids = await Promise.all(
+			teams.map(async ({ id }) => {
+				try {
+					await prove(id)
+					return id
+				} catch (error) {
+					if (error instanceof McpCallerError) return null
+					throw error
+				}
+			}),
+		)
+		return ids.filter((id) => id !== null)
+	}
+	const [addMemberTeamIds, createInviteLinkTeamIds] = await Promise.all([
+		canManage
+			? eligibleTeams((id) =>
+					proveMembershipEffects({
+						actor,
+						teamIds: [id],
+						operation: ['team:write'],
+					}),
+				)
+			: [],
+		canCreateInviteLinks
+			? eligibleTeams((id) =>
+					proveInviteLinkEffects(actor, { kind: 'team', teamId: id }, []),
+				)
+			: [],
+	])
 	return {
 		ok: true,
 		org: input.org,
@@ -138,6 +172,8 @@ export async function loadOrgTeamsData(input: {
 		canManage,
 		canRemoveMembers,
 		canCreateInviteLinks,
+		addMemberTeamIds,
+		createInviteLinkTeamIds,
 		inviteLinks: inviteLinks.flatMap((link) =>
 			toTeamInviteLinkView(link, teamNames),
 		),
@@ -266,6 +302,7 @@ export async function addOrganizationTeamMember({
 			teamId,
 			userId,
 			addedByUserId: user.mcpUser.userId,
+			actor: { env, request: user.request },
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {

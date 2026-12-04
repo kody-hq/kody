@@ -1,9 +1,15 @@
+import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 
 const mockModule = vi.hoisted(() => ({
 	getJobInspection: vi.fn(),
@@ -64,7 +70,50 @@ const { workflowListCapability } = await import('./workflow-list.ts')
 
 mockModule.resolveCronJobEnablementHint.mockResolvedValue(null)
 
-const env = {} as Env
+const sqlite = new DatabaseSync(':memory:', {
+	enableForeignKeyConstraints: false,
+})
+applyAllMigrations(sqlite, new URL('../../../../migrations/', import.meta.url))
+const db = createD1FromSqlite(sqlite)
+await provisionPersonalOrg(db, {
+	stableUserId: 'user-123',
+	username: 'user-123',
+})
+const audit = createTestOrgAuditWriter({ appDb: db })
+await upsertGrant({
+	db,
+	orgId: 'user-123',
+	resourceType: 'job',
+	resourceId: 'job-123',
+	subject: { type: 'user', id: 'user-123' },
+	preset: 'manage',
+	permissions: null,
+	createdByUserId: 'user-123',
+	audit,
+})
+await upsertGrant({
+	db,
+	orgId: 'user-123',
+	resourceType: 'job',
+	resourceId: 'job-expired',
+	subject: { type: 'user', id: 'user-123' },
+	preset: 'manage',
+	permissions: null,
+	createdByUserId: 'user-123',
+	audit,
+})
+await upsertGrant({
+	db,
+	orgId: 'user-123',
+	resourceType: 'package',
+	resourceId: 'pkg-1',
+	subject: { type: 'user', id: 'user-123' },
+	preset: 'manage',
+	permissions: null,
+	createdByUserId: 'user-123',
+	audit,
+})
+const env = { APP_DB: db } as unknown as Env
 const user = {
 	userId: personIdFromStored('user-123'),
 	email: 'user@example.com',
@@ -443,6 +492,76 @@ test('jobRunNow refuses a caller without job:execute', async () => {
 	mockModule.authorize.mockResolvedValue(undefined)
 })
 
+test('jobList requires job read grants and token scope for rows and alarm targets', async () => {
+	const packageJobId = 'package-job:pkg-1:nightly'
+	const hiddenJobId = 'package-job:pkg-other:nightly'
+	mockModule.inspectJobsForUser.mockResolvedValue({
+		jobs: [job(), job({ id: packageJobId }), job({ id: hiddenJobId })],
+		alarm: alarm({ nextRunnableJobId: hiddenJobId }),
+	})
+	const visible = await jobListCapability.handler({}, ctx)
+	expect(visible.jobs.map(({ id }) => id)).toEqual(['job-123'])
+	expect(visible.alarm).toMatchObject({
+		next_runnable_job_id: null,
+		next_runnable_run_at: null,
+		alarm_scheduled_for: null,
+	})
+	const packageToken = createMcpCallerContext({
+		source: { kind: 'api-token', tokenId: 'package-only' },
+		scopes: ['package:read'],
+		baseUrl: 'https://example.com',
+		user,
+	})
+	mockModule.inspectJobsForUser.mockResolvedValueOnce({
+		jobs: [job(), job({ id: packageJobId })],
+		alarm: alarm({ nextRunnableJobId: 'job-123' }),
+	})
+	await expect(
+		jobListCapability.handler({}, { env, callerContext: packageToken }),
+	).resolves.toMatchObject({ jobs: [], alarm: { next_runnable_job_id: null } })
+
+	const profileId = 'package-only-profile'
+	const now = new Date().toISOString()
+	await db
+		.prepare(`INSERT INTO profiles
+			(id, org_id, acting_user_id, name, depth, created_by_user_id, created_at, updated_at)
+			VALUES (?, 'user-123', 'user-123', 'package-only', 1, 'user-123', ?, ?)`)
+		.bind(profileId, now, now)
+		.run()
+	await db.batch([
+		db
+			.prepare(`INSERT INTO grants
+				(id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
+				VALUES ('package-only-profile-grant', 'user-123', 'package', 'pkg-1', 'profile', ?, 'user-123', ?, ?)`)
+			.bind(profileId, now, now),
+		db.prepare(`INSERT INTO grant_permissions (grant_id, permission)
+			VALUES ('package-only-profile-grant', 'package:read')`),
+	])
+	const packageProfile = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		profileId,
+		profileOrgId: ownerIdFromStored('user-123'),
+		baseUrl: 'https://example.com',
+		user,
+	})
+	await expect(
+		jobListCapability.handler({}, { env, callerContext: packageProfile }),
+	).resolves.toMatchObject({ jobs: [], alarm: { next_runnable_job_id: null } })
+
+	const ungranted = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl: 'https://example.com',
+		user: { ...user, userId: personIdFromStored('no-job-grants') },
+	})
+	await provisionPersonalOrg(db, {
+		stableUserId: 'no-job-grants',
+		username: 'no-job-grants',
+	})
+	await expect(
+		jobListCapability.handler({}, { env, callerContext: ungranted }),
+	).resolves.toMatchObject({ jobs: [], alarm: { next_runnable_job_id: null } })
+})
+
 test('job inspection capabilities expose due-now state, history, alarm status, optional source code, and workflow runs', async () => {
 	vi.useFakeTimers()
 	vi.setSystemTime(new Date('2026-04-20T18:30:00.000Z'))
@@ -558,7 +677,7 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 			code: source.code,
 		})
 
-		mockModule.listWorkflowRunPageForUser.mockResolvedValue({
+		const workflowPage = {
 			nextCursor: 'cursor-next',
 			workflows: [
 				{
@@ -602,7 +721,8 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 					sourceRevision: 'pinned',
 				},
 			],
-		})
+		}
+		mockModule.listWorkflowRunPageForUser.mockResolvedValue(workflowPage)
 		const workflowListResult = await workflowListCapability.handler(
 			{ limit: 5 },
 			ctx,
@@ -629,6 +749,28 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 			enqueued_commit: 'commit-a',
 			source_revision: 'pinned',
 		})
+		const ungrantedOwner = createMcpCallerContext({
+			source: { kind: 'mcp-oauth' },
+			baseUrl: 'https://example.com',
+			user: { ...user, userId: personIdFromStored('ungranted-owner') },
+		})
+		await provisionPersonalOrg(db, {
+			stableUserId: 'ungranted-owner',
+			username: 'ungranted-owner',
+		})
+		mockModule.listWorkflowRunPageForUser.mockImplementationOnce(
+			({ canRead }) => ({
+				workflows: workflowPage.workflows.filter(canRead),
+				nextCursor: null,
+			}),
+		)
+		const ungranted = await workflowListCapability.handler(
+			{ limit: 5 },
+			{ env, callerContext: ungrantedOwner },
+		)
+		expect(ungranted.workflows.map((workflow) => workflow.id)).toEqual([
+			'dynwf-123',
+		])
 
 		mockModule.listWorkflowRunPageForUser.mockClear()
 		mockModule.listWorkflowRunPageForUser.mockResolvedValue({
@@ -686,4 +828,22 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 	} finally {
 		vi.useRealTimers()
 	}
+})
+
+test('workflowRunList returns an empty page for a member without grants', async () => {
+	const member = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl: 'https://example.com',
+		user: { ...user, userId: personIdFromStored('no-workflow-grants') },
+		orgBinding: {
+			org: { id: ownerIdFromStored('user-123'), slug: 'user-123' },
+			role: 'member',
+		},
+	})
+	await expect(
+		workflowListCapability.handler(
+			{ limit: 5, package_id: 'pkg-1' },
+			{ env, callerContext: member },
+		),
+	).resolves.toEqual({ workflows: [], next_cursor: null })
 })

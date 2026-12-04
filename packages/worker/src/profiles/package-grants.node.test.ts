@@ -9,7 +9,12 @@ import {
 	listPackageProfileGrants,
 	removePackageProfileGrant,
 } from './package-grants.ts'
-import { createProfile, type ProfilesCaller, revokeProfile } from './service.ts'
+import { createProfile, revokeProfile } from './service.ts'
+import {
+	profileTestCaller,
+	profileTestManageGrant,
+	seedProfileTestOrg,
+} from './caller.test-support.ts'
 
 const pkg = 'pkg_tools'
 const orgId = 'org_acme'
@@ -19,14 +24,10 @@ function setup() {
 		enableForeignKeyConstraints: false,
 	})
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	seedProfileTestOrg(sqlite)
 	const db = createD1FromSqlite(sqlite)
 	const caller = (profileId: string | null = null) =>
-		({
-			env: { APP_DB: db },
-			orgId,
-			actor: { userId: 'user_kent', profileId, isOwner: false },
-			holds: () => true,
-		}) as unknown as ProfilesCaller
+		profileTestCaller(db, { profileId })
 	const request = {
 		org: { id: orgId },
 		actor: { userId: 'user_kent' },
@@ -45,7 +46,10 @@ function setup() {
 
 test('a package grants a profile access like a collaborator, capped by its parents', async () => {
 	const { db, caller, grant } = setup()
-	const parent = await createProfile(caller(), { name: 'agent', grants: [] })
+	const parent = await createProfile(caller(), {
+		name: 'agent',
+		grants: [profileTestManageGrant],
+	})
 	const child = await createProfile(caller(parent.id), {
 		name: 'helper',
 		grants: [],
@@ -119,7 +123,10 @@ test("another member's profile cannot be given access", async () => {
 
 test('a sub-profile under a revoked parent is listed inactive and not grantable', async () => {
 	const { db, caller, grant } = setup()
-	const parent = await createProfile(caller(), { name: 'agent', grants: [] })
+	const parent = await createProfile(caller(), {
+		name: 'agent',
+		grants: [profileTestManageGrant],
+	})
 	const child = await createProfile(caller(parent.id), {
 		name: 'helper',
 		grants: [],

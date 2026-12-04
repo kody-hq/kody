@@ -72,7 +72,10 @@ function createSnapshot(): McpServerSnapshot {
 function createContext() {
 	return {
 		env: {
-			APP_DB: personalOrgAccessD1(),
+			APP_DB: personalOrgAccessD1({
+				orgId: 'user-alice',
+				grants: [{ resourceId: 'server-1', permission: 'integration:use' }],
+			}),
 			SENTRY_ENVIRONMENT: 'test',
 		} as unknown as Env,
 		callerContext: createMcpCallerContext({

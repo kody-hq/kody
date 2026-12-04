@@ -1,5 +1,6 @@
 import { loadAccountWebhooksData } from '#app/package-webhooks-data.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -104,7 +105,7 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 	})),
 }))
 
-function createEnv() {
+function createEnv(personId: string, orgId = personId) {
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(`
 		CREATE TABLE webhook_endpoints (
@@ -124,7 +125,16 @@ function createEnv() {
 		);
 	`)
 	return {
-		APP_DB: createD1FromSqlite(sqlite),
+		APP_DB: createFixtureGrantDb(
+			['pkg-1', 'pkg-2'].map((resourceId) => ({
+				orgId,
+				personId,
+				resourceType: 'package',
+				resourceId,
+				permissions: ['package:read'],
+			})),
+			createD1FromSqlite(sqlite),
+		),
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 		SENTRY_ENVIRONMENT: 'test',
 	} as unknown as Env
@@ -135,7 +145,7 @@ const owner = { email: 'owner@example.com', username: 'owner' }
 test('webhook index data includes every package declaration without revealing URLs', async () => {
 	const userId = testStableUserIdFromEmail(owner.email)
 	const data = await loadAccountWebhooksData({
-		env: createEnv(),
+		env: createEnv(userId),
 		requestUrl: 'https://kody.example/account/webhooks',
 		user: {
 			...owner,
@@ -170,7 +180,7 @@ test('account webhooks API lists across packages and is read-only: mutations bel
 		request: sessionRequestContext(userId),
 	})
 	const body = await loadAccountWebhooksData({
-		env: createEnv(),
+		env: createEnv(userId),
 		requestUrl: 'https://kody.example/account/webhooks',
 		user: await mockModule.readAuthenticatedAppUser(),
 	})
@@ -186,7 +196,7 @@ test('org-bound webhooks payload username is the team org slug, not the person h
 	const personId = testStableUserIdFromEmail(owner.email)
 	const teamOrgId = ownerIdFromStored('team-org-owner')
 	const data = await loadAccountWebhooksData({
-		env: createEnv(),
+		env: createEnv(personId, teamOrgId),
 		requestUrl: 'https://kody.example/@team-org/-/webhooks',
 		user: {
 			username: 'personal-handle',

@@ -222,7 +222,8 @@ function OrgTeamsContent({
 									) : (
 										<p css={mutedCopyCss}>No members on this team.</p>
 									)}
-									{data.canManage ? (
+									{data.canManage &&
+									(data.addMemberTeamIds?.includes(team.id) ?? true) ? (
 										<div css={addRowCss}>
 											<Select
 												aria-label={`Add member to ${team.name}`}
@@ -274,7 +275,8 @@ function OrgTeamsContent({
 											</Button>
 										</div>
 									) : null}
-									{data.canCreateInviteLinks ? (
+									{data.canCreateInviteLinks &&
+									(data.createInviteLinkTeamIds?.includes(team.id) ?? true) ? (
 										<OrgTeamInviteLinks
 											team={team}
 											links={data.inviteLinks}

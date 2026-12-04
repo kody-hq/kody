@@ -6,10 +6,11 @@ import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
-import { lockSecretToPackage, saveSecret } from '#mcp/secrets/service.ts'
+import { lockSecretToPackage } from '#mcp/secrets/service.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
+import { saveCreatorSecret } from '#worker/package-runtime/package-credential-boundary.test-support.ts'
 import { mergePublishedArtifactDependencies } from '#worker/package-runtime/module-graph-import-rewriting.ts'
 import { resolveKodyDependenciesForEntryPoint } from '#worker/package-runtime/module-graph-workspace.ts'
 import {
@@ -241,13 +242,11 @@ export default async function noteList() {
 	]) {
 		await runner.sqlQuery({ query, writable: true })
 	}
-	await saveSecret({
-		env,
+	await saveCreatorSecret({
 		userId: ownerIdFromStored(userId),
 		scope: 'user',
 		name: 'notesToken',
 		value: 'notes-secret-value',
-		audit: null,
 	})
 	await lockSecretToPackage({
 		env,

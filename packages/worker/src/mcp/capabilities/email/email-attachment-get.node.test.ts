@@ -14,18 +14,19 @@ vi.mock('#worker/email/owner-email-reader.ts', () => ({
 	getOwnerEmailMessageById: async () => ({ id: 'message-1', inboxId: null }),
 }))
 
+import { createEmailCapabilityTestDb } from '#worker/test-support/create-email-capability-db.ts'
+
 const { emailAttachmentGetCapability } =
 	await import('./email-attachment-get.ts')
 const { createMcpCallerContext } = await import('#mcp/context.ts')
 
-function createUsersDb(emailVerifiedAt: string | null) {
-	return {
-		prepare: () => ({
-			bind: () => ({
-				first: async () => ({ email_verified_at: emailVerifiedAt }),
-			}),
-		}),
-	} as unknown as D1Database
+async function createUsersDb(emailVerifiedAt: string | null) {
+	return (
+		await createEmailCapabilityTestDb({
+			userId: 'user-1',
+			emailVerifiedAt,
+		})
+	).db
 }
 
 test('email capabilities require a signed-in user and return attachment content or reject missing ids', async () => {
@@ -51,7 +52,7 @@ test('email capabilities require a signed-in user and return attachment content 
 			displayName: 'User Example',
 		},
 	})
-	const verifiedDb = createUsersDb('2026-01-01T00:00:00.000Z')
+	const verifiedDb = await createUsersDb('2026-01-01T00:00:00.000Z')
 	const env = {
 		APP_DB: verifiedDb,
 		EMAIL_BLOBS: {} as R2Bucket,
@@ -61,7 +62,7 @@ test('email capabilities require a signed-in user and return attachment content 
 		emailAttachmentGetCapability.handler(
 			{ attachment_id: 'attachment-1' },
 			{
-				env: { APP_DB: createUsersDb(null) } as Env,
+				env: { APP_DB: await createUsersDb(null) } as Env,
 				callerContext,
 			},
 		),

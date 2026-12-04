@@ -21,7 +21,6 @@ import { normalizeEmailAddress } from '#worker/email/address.ts'
 import { systemEmailOwnerId } from '#worker/email/email-owner.ts'
 import { authorizeEmailMessageChange } from '#worker/email/authorize-email-message.ts'
 import { auditUserEmailMessageTriage } from '#worker/email/message-triage-audit.ts'
-import { getOwnerEmailMessageById } from '#worker/email/owner-email-reader.ts'
 import {
 	EmailSenderRuleLimitError,
 	EmailSenderRuleValidationError,
@@ -179,10 +178,12 @@ export async function blockAccountEmailSender({
 			{ ok: false, error: 'System inbox sender rules are managed by admins.' },
 			403,
 		)
-	const message = await getOwnerEmailMessageById({
+	const message = await authorizeEmailMessageChange({
 		env,
+		request: user.request,
 		ownerId,
 		messageId,
+		permission: 'email:write',
 	})
 	const address =
 		message?.direction === 'inbound' && message.fromAddress

@@ -10,7 +10,6 @@ import {
 } from '#app/org-management-access.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { accessGrantCapability } from '#mcp/capabilities/access/access-grants.ts'
-import { createMcpCallerContext } from '#mcp/context.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import type {
 	OrgSubjectAccessGrant,
@@ -19,6 +18,8 @@ import type {
 	OrgSubjectAccessWriteResult,
 } from '#universal/loader-data.ts'
 import type { OrgSubjectAccessItem } from '#universal/org-people-mutations.ts'
+import { credentialPermissionLevels } from '#universal/credential-permission-levels.ts'
+import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
@@ -30,6 +31,7 @@ import {
 	credentialPermissionFamily,
 	credentialResource,
 	listOrgCredentialsByIds,
+	type OrgCredential,
 } from '#worker/credentials/credential-ids.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { listGrants } from '#worker/orgs/access-writes.ts'
@@ -250,7 +252,7 @@ async function loadPersonAccess(input: {
 		})
 	}
 	const options =
-		canManage && subject.role !== 'owner' && subject.role !== 'admin'
+		canManage && subject.role !== 'owner'
 			? await loadGrantOptions(input, grants)
 			: null
 	return {
@@ -293,6 +295,27 @@ async function loadGrantOptions(
 		env: input.env,
 		request: input.user.request,
 	})
+	const editable = grants.filter(
+		(grant) =>
+			grant.via === 'direct' &&
+			grant.canRevoke &&
+			grant.resourceType === 'credential' &&
+			grant.preset === null,
+	)
+	if (editable.length > 0) {
+		const credentials = await listOrgCredentialsByIds(db, input.org.id, [
+			...new Set(editable.map((grant) => grant.resourceId)),
+		])
+		for (const grant of editable) {
+			const credential = credentials.get(grant.resourceId)
+			if (!credential?.live) continue
+			grant.credentialEditPermissions = getCredentialGrantPermissions(
+				access,
+				input.org.id,
+				credential,
+			)
+		}
+	}
 	const packageRows = await db
 		.prepare(
 			`SELECT id, name, kody_id, has_app FROM saved_packages
@@ -366,15 +389,12 @@ async function loadCredentialOptions(
 	for (const item of listed) {
 		const credential = rows.get(item.id)
 		if (!credential?.live) continue
-		const family = credentialPermissionFamily(credential.kind)
-		const allowed = checkPermission(
+		const credentialPermissions = getCredentialGrantPermissions(
 			access,
-			family === 'secret'
-				? 'secret:manage_access'
-				: 'integration:manage_access',
-			credentialResource(input.org.id, credential),
-		).allowed
-		if (!allowed) continue
+			input.org.id,
+			credential,
+		)
+		if (credentialPermissions.length === 0) continue
 		options.push({
 			resourceType: 'credential',
 			resourceId: item.id,
@@ -388,10 +408,28 @@ async function loadCredentialOptions(
 				.filter(Boolean)
 				.join(' · '),
 			appGrantable: false,
+			credentialPermissions,
 		})
 		if (options.length >= maxCredentialOptions) break
 	}
 	return options
+}
+
+function getCredentialGrantPermissions(
+	access: EffectivePermissions,
+	orgId: ManagedOrg['id'],
+	credential: OrgCredential,
+) {
+	const family = credentialPermissionFamily(credential.kind)
+	const resource = credentialResource(orgId, credential)
+	if (!checkPermission(access, `${family}:manage_access`, resource).allowed) {
+		return []
+	}
+	return credentialPermissionLevels(family)
+		.map(({ permission }) => permission)
+		.filter(
+			(permission) => checkPermission(access, permission, resource).allowed,
+		)
 }
 
 function credentialKindLabel(kind: string) {
@@ -466,18 +504,16 @@ export async function grantOrganizationSubjectAccess({
 	if (!target.ok) {
 		return operationResult({ ok: false, error: target.error }, 400)
 	}
-	const ctx = {
+	const ctx: CapabilityContext = {
 		env,
-		callerContext: createMcpCallerContext({
+		callerContext: {
 			baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
-			source: { kind: 'session' },
 			executionOrigin: 'interactive',
+			repoContext: null,
+			storageContext: null,
 			user: user.mcpUser,
-			orgBinding: {
-				org: user.request.org,
-				role: user.request.membership?.role ?? null,
-			},
-		}),
+			request: user.request,
+		},
 	}
 	const results: Array<OrgSubjectAccessWriteResult> = []
 	for (const item of items) {
@@ -489,6 +525,7 @@ export async function grantOrganizationSubjectAccess({
 					subject_type: target.subjectType,
 					subject_id: target.subjectId,
 					preset: item.preset,
+					permissions: item.permissions,
 				},
 				ctx,
 			)
@@ -537,10 +574,10 @@ async function resolveGrantTarget(
 				'Choose a member or someone who already has access in this organization. Invite new people first.',
 		}
 	}
-	if (subject.role === 'owner' || subject.role === 'admin') {
+	if (subject.role === 'owner') {
 		return {
 			ok: false,
-			error: 'Owners and Admins already have full access to this organization.',
+			error: 'Choose a non-Owner subject on this page.',
 		}
 	}
 	return { ok: true, subjectType: 'user', subjectId: subject.userId }

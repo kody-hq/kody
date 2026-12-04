@@ -114,37 +114,38 @@ export async function loadBlackFridayBanner(input: {
 				)
 			).entries(),
 		].filter(([, binding]) => binding.role != null)
-		const eligible = await blackFridayOfferOrgIds({
-			db: input.env.APP_DB,
-			userId,
-			orgIds: bindings.map(([, binding]) => binding.org.id),
-			now: input.now,
-		})
-		const orgSlugs = (
-			await Promise.all(
-				bindings
-					.filter(([, binding]) => eligible.has(binding.org.id))
-					.map(async ([slug, orgBinding]) => {
-						try {
-							await authorize(
-								{
-									env: input.env,
-									request: deriveRequestContext({
-										user: user.mcpUser,
-										source: { kind: 'session' },
-										orgBinding,
-									}),
-								},
-								'billing:write',
-							)
-							return slug
-						} catch (error) {
-							if (error instanceof AuthorizationError) return null
-							throw error
-						}
-					}),
-			)
-		).filter((slug) => slug !== null)
+		const [eligible, billingScopes] = await Promise.all([
+			blackFridayOfferOrgIds({
+				db: input.env.APP_DB,
+				userId,
+				orgIds: bindings.map(([, binding]) => binding.org.id),
+				now: input.now,
+			}),
+			Promise.all(
+				bindings.slice(0, maxOrgsChecked).map(async ([slug, orgBinding]) => {
+					try {
+						await authorize(
+							{
+								env: input.env,
+								request: deriveRequestContext({
+									user: user.mcpUser,
+									source: { kind: 'session' },
+									orgBinding,
+								}),
+							},
+							'billing:write',
+						)
+						return { slug, orgId: orgBinding.org.id }
+					} catch (error) {
+						if (error instanceof AuthorizationError) return null
+						throw error
+					}
+				}),
+			),
+		])
+		const orgSlugs = billingScopes.flatMap((scope) =>
+			scope && eligible.has(scope.orgId) ? [scope.slug] : [],
+		)
 		return orgSlugs.length > 0 ? { audience: 'free', orgSlugs } : null
 	} catch (error) {
 		console.error('black_friday_banner_load_failed', error)

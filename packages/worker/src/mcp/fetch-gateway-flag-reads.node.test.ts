@@ -21,6 +21,7 @@ import {
 	createTestOrgAuditWriter,
 } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { saveSecret } from './secrets/service.ts'
@@ -81,13 +82,20 @@ async function setup() {
 		value: 'github-token-value',
 		audit: null,
 	})
-	await db
+	const token = await db
 		.prepare(
 			`UPDATE secret_entries SET kind = 'secret', provider = 'github', allowed_hosts = ?
-			WHERE name = 'GITHUB_TOKEN'`,
+			WHERE name = 'GITHUB_TOKEN' RETURNING id`,
 		)
 		.bind(JSON.stringify(['api.github.com']))
-		.run()
+		.first<{ id: string }>()
+	insertFixtureGrant(sqlite, {
+		orgId,
+		personId,
+		resourceType: 'credential',
+		resourceId: token!.id,
+		permissions: ['secret:use'],
+	})
 	const packageId = crypto.randomUUID()
 	await insertSavedPackage(
 		db,

@@ -10,7 +10,11 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureUserStorageBucketsTestSchema } from '#worker/storage-buckets/test-schema.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
-import { ensurePackageSubscriptionTestSchema } from '#worker/test-support/workers-seed.ts'
+import {
+	ensurePackageSubscriptionTestSchema,
+	insertWorkerFixtureGrant,
+	seedAccount,
+} from '#worker/test-support/workers-seed.ts'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import { storageExportCapability } from './storage-export.ts'
 import { storageQueryCapability } from './storage-query.ts'
@@ -47,6 +51,19 @@ test('storage capabilities keep a package out of another package bucket', async 
 	const userId = `user-${crypto.randomUUID()}`
 	const victimPackageId = crypto.randomUUID()
 	const attackerPackageId = crypto.randomUUID()
+	await seedAccount({
+		db: env.APP_DB,
+		email: `${userId}@example.com`,
+		username: userId,
+		stableUserId: userId,
+	})
+	await insertWorkerFixtureGrant(env.APP_DB, {
+		orgId: userId,
+		personId: userId,
+		resourceType: 'package',
+		resourceId: attackerPackageId,
+		permissions: ['package:read', 'package:write'],
+	})
 	const victimBucket = buildPackageStorageId(victimPackageId)
 	const victimRunner = storageRunnerRpc({
 		env,

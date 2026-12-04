@@ -37,7 +37,7 @@ const outputSchema = z.object({
 export const secretLocalReadDefinition: NativeApiOperationDefinition = {
 	summary: 'Read secrets locally with the Kody CLI',
 	description:
-		'For `kody secret get` and `kody run` only, never the MCP `api` tool. Returns the values of secrets whose local reads a person turned on, all or nothing. Interactive `kody login` tokens can read; agent-minted tokens need the `secret:read_local` scope, and a profile needs "read locally" on each secret. Refusals return 403 with a plain-language reason per secret and a link to turn on local reads.',
+		'For `kody secret get` and `kody run` only, never the MCP `api` tool. Returns the values of secrets whose local reads a person turned on, all or nothing. The person and any active profile must hold Reveal on each secret, and the CLI token must carry `secret:read`. Refusals return 403 with a plain-language reason per secret and, when local reads are off, a link to turn them on.',
 	inputSchema,
 	outputSchema,
 	readOnly: true,

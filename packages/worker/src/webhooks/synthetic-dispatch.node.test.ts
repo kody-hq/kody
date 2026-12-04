@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -167,7 +168,15 @@ function mockPackage(
 
 function dispatch(input: Partial<DispatchInput>) {
 	return dispatchSyntheticWebhookForUser({
-		env: { APP_DB: {} } as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: 'user-1',
+				personId: 'user-1',
+				resourceType: 'package',
+				resourceId: 'pkg-1',
+				permissions: ['package:execute'],
+			}),
+		} as Env,
 		requestContext: sessionRequestContext('user-1'),
 		userId: ownerIdFromStored('user-1'),
 		baseUrl: 'https://heykody.dev',

@@ -3,9 +3,10 @@ import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
-	toRepoSessionRebaseCallerError,
 	buildRepoSessionEmptyBaseMovedMessage,
+	toRepoSessionRebaseCallerError,
 } from '#worker/repo/repo-session-caller-error.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 
 const mocks = vi.hoisted(() => ({
 	repoSessionRpc: vi.fn(),
@@ -23,7 +24,15 @@ const { repoRebaseSessionCapability } = await import('./repo-rebase-session.ts')
 
 function createContext() {
 	return {
-		env: {} as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: 'user-alice',
+				personId: 'user-alice',
+				resourceType: 'package',
+				resourceId: 'session-package',
+				permissions: ['package:write'],
+			}),
+		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://example.com',

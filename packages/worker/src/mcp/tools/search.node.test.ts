@@ -52,6 +52,7 @@ function createJoinedIntegration(input: {
 			label: null,
 			clientId: input.clientId ?? `${input.name}-client-id`,
 			hasClientSecret: true,
+			credentialId: 'oauth-app-id',
 			tokenUrl: input.tokenUrl ?? 'https://oauth2.googleapis.com/token',
 			authorizeUrl:
 				input.authorizeUrl === undefined

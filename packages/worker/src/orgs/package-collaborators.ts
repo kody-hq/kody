@@ -134,8 +134,8 @@ export async function listPackageCollaborators(input: {
  * Shared subject projection for package and file access panels: everyone who
  * holds a live grant (org, teams, members, outside collaborators) and the
  * subjects a manager can still add. Profile grants appear only for packages.
- * Owners and admins are omitted from add-member options because they already
- * hold every permission. Callers authorize first.
+ * Every member without a direct grant is an add option: no role holds a
+ * resource implicitly. Callers authorize first.
  */
 export async function listResourceCollaborators(input: {
 	db: D1Database
@@ -152,12 +152,15 @@ export async function listResourceCollaborators(input: {
 			? listPackageProfileGrants({ db, orgId, packageId: resourceId })
 			: Promise.resolve([]),
 	])
-	const memberIds = new Set(members.map((member) => member.userId))
+	const membersById = new Map(members.map((member) => [member.userId, member]))
 	const teamsById = new Map(teams.map((team) => [team.id, team]))
 	const users = await loadUsers(db, [
 		...new Set(
 			grants
-				.filter((grant) => grant.subjectType === 'user')
+				.filter(
+					(grant) =>
+						grant.subjectType === 'user' && !membersById.has(grant.subjectId),
+				)
 				.map((grant) => grant.subjectId),
 		),
 	])
@@ -209,22 +212,25 @@ export async function listResourceCollaborators(input: {
 					},
 				]
 			}
-			const user = users.get(grant.subjectId)
-			const username = user?.username ?? null
+			const member = membersById.get(grant.subjectId)
+			const outside = users.get(grant.subjectId)
+			const username = member?.username ?? outside?.username ?? null
+			const displayName = member?.displayName ?? outside?.display_name ?? null
+			const avatarKey = member?.avatarKey ?? outside?.avatar_key ?? null
 			return [
 				{
 					...base,
 					subjectType: 'user',
-					kind: memberIds.has(grant.subjectId) ? 'member' : 'outside',
+					kind: member ? 'member' : 'outside',
 					label: username
 						? `@${username}`
-						: user?.display_name?.trim() || 'Deleted account',
+						: displayName?.trim() || 'Deleted account',
 					username,
-					displayName: user?.display_name ?? null,
+					displayName,
 					avatarUrl: username
 						? buildUserAvatarUrl({
 								username,
-								avatarKey: user?.avatar_key ?? null,
+								avatarKey,
 							})
 						: null,
 					teamSlug: null,
@@ -281,15 +287,8 @@ export async function listResourceCollaborators(input: {
 					name: team.name,
 					memberCount: team.memberCount,
 				})),
-			// Owners and admins already hold every permission on every package
-			// and file, so they are not add-collaborator options.
 			members: members
-				.filter(
-					(member) =>
-						member.role !== 'owner' &&
-						member.role !== 'admin' &&
-						!grantedUsers.has(member.userId),
-				)
+				.filter((member) => !grantedUsers.has(member.userId))
 				.map((member) => ({
 					userId: member.userId,
 					username: member.username,

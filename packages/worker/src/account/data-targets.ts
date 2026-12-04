@@ -950,6 +950,7 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'db_user_id', table: 'user_mcp_oauth_clients' },
 	{ kind: 'db_user_id', table: 'oauth_connections' },
 	{ kind: 'user_id', table: 'handles' },
+	{ kind: 'user_id', table: 'unified_permission_cutover_members' },
 	{ kind: 'user_id', table: 'org_memberships' },
 	{
 		kind: 'replace_user_column',

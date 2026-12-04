@@ -1,7 +1,12 @@
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import {
 	changedJobFields,
+	jobAuditActions,
 	jobRunAuditAction,
 	recordJobAudit,
 	recordJobRunAudit,
@@ -24,6 +29,49 @@ test('changedJobFields names only the fields that differ', () => {
 			killSwitchEnabled: true,
 		}),
 	).toEqual(['schedule', 'params', 'kill_switch'])
+})
+
+test('recording a newly created scheduled job gives its creator a concrete grant', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const db = createD1FromSqlite(sqlite)
+	const orgId = 'org-1'
+	const personId = 'person-1'
+	await db
+		.prepare(
+			`INSERT INTO users (username, email, password_hash, stable_user_id)
+			 VALUES ('writer', 'writer@example.com', 'test', ?)`,
+		)
+		.bind(personId)
+		.run()
+	await provisionPersonalOrg(db, {
+		stableUserId: personId,
+		orgId,
+		username: 'writer',
+	})
+	const writer = createTestOrgAuditWriter({ appDb: db, actorUserId: personId })
+	await recordJobAudit(
+		{ ...writer, env: { APP_DB: db, AUDIT_DB: writer.db } as Env },
+		{
+			orgId,
+			jobId: 'job-1',
+			name: 'morning',
+			action: jobAuditActions.created,
+		},
+	)
+	const grant = await db
+		.prepare(`SELECT g.origin, gp.permission
+			FROM grants g JOIN grant_permissions gp ON gp.grant_id = g.id
+			WHERE g.org_id = ? AND g.resource_type = 'job' AND g.resource_id = ?
+			AND g.subject_type = 'user' AND g.subject_id = ? AND g.deleted_at IS NULL
+			ORDER BY gp.permission`)
+		.bind(orgId, 'job-1', personId)
+		.all()
+	expect(grant.results).toEqual(
+		['job:execute', 'job:manage_access', 'job:read', 'job:write'].map(
+			(permission) => ({ origin: 'created', permission }),
+		),
+	)
 })
 
 test('recordJobAudit writes a job row and skips without a writer', async () => {

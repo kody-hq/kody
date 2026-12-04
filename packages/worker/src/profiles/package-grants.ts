@@ -1,5 +1,9 @@
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
+	rethrowConferConflict,
+	type conferBatchGuard,
+} from '#worker/authorization/assert-can-confer.ts'
+import {
 	type GrantPreset,
 	permissionsForGrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
@@ -70,6 +74,7 @@ export async function grantResourceToProfile(input: {
 	preset: GrantPreset | null
 	permissions: ReadonlyArray<OrgPermission>
 	ifParentLacks: string
+	guard?: ReturnType<typeof conferBatchGuard>
 }): Promise<{ grantId: string; profileName: string }> {
 	const { env, request, resource } = input
 	const permissions = [...new Set(input.permissions)]
@@ -170,7 +175,10 @@ export async function grantResourceToProfile(input: {
 				.bind(grantId, permission),
 		),
 	]
-	await db.batch(statements)
+	const { guard } = input
+	await db
+		.batch(guard ? [...guard.before, ...statements, guard.after] : statements)
+		.catch(rethrowConferConflict)
 	return { grantId, profileName: self.name }
 }
 

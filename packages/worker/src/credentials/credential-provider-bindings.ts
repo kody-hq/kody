@@ -3,6 +3,11 @@
  * credentials list contract leaves them out of `credentialKinds`, so the page
  * lists them in their own section. Nothing here selects a value.
  */
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import {
+	listScopeIncludes,
+	loadResourceListScope,
+} from '#worker/authorization/authorize.ts'
 import type { CredentialProviderBindingItem } from '#universal/credentials-list.ts'
 import { readCredentialFillPlacement } from './fill-placement.ts'
 
@@ -42,4 +47,15 @@ export async function listCredentialProviderBindings(
 			updatedAt: row.updated_at,
 		}))
 		.sort((left, right) => left.providerId.localeCompare(right.providerId))
+}
+
+export async function listCredentialProviderBindingsForViewer(input: {
+	env: Env
+	request: RequestContext
+}) {
+	const [scope, bindings] = await Promise.all([
+		loadResourceListScope(input, 'secret:view', 'credential'),
+		listCredentialProviderBindings(input.env.APP_DB, input.request.org.id),
+	])
+	return bindings.filter((binding) => listScopeIncludes(scope, binding.id))
 }

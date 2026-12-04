@@ -14,7 +14,7 @@ export const emailMessageDeleteCapability = defineDomainCapability(
 	{
 		name: 'emailMessageDelete',
 		contextRuns: 'allow',
-		orgPermission: 'email:delete',
+		orgPermission: { targetlessOwner: 'email:delete' },
 		description:
 			'Delete one stored email message for the current org. Frees a stored_email_messages slot so new inbound mail can be accepted again.',
 		keywords: [

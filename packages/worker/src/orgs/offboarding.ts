@@ -27,6 +27,90 @@ import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { wipePinnedConnectionsForMember } from '#worker/integrations/pinned-connections.ts'
 import { syncJobManagerAlarm } from '#worker/jobs/manager-client.ts'
+import { isOrgPermission } from '@kody-internal/shared/org-permissions.ts'
+
+export async function reviewMemberAccess(
+	db: D1Database,
+	orgId: string,
+	userId: string,
+) {
+	const now = new Date().toISOString()
+	const [grants, invites, links] = await Promise.all([
+		db
+			.prepare(
+				`SELECT g.id, g.resource_type, g.resource_id, g.subject_type, g.subject_id,
+				g.created_by_user_id, g.expires_at, g.backfill_source,
+				COALESCE(json_group_array(gp.permission) FILTER (WHERE gp.permission IS NOT NULL), '[]') AS permissions
+			 FROM grants g LEFT JOIN grant_permissions gp ON gp.grant_id = g.id
+			 WHERE g.org_id = ? AND g.deleted_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > ?)
+			   AND ((g.created_by_user_id = ? AND g.backfill_source IS NULL)
+			        OR (g.backfill_source IS NOT NULL AND g.subject_type = 'user' AND g.subject_id = ?))
+			 GROUP BY g.id ORDER BY g.created_at, g.id`,
+			)
+			.bind(orgId, now, userId, userId)
+			.all<{
+				id: string
+				resource_type: string
+				resource_id: string
+				subject_type: string
+				subject_id: string
+				created_by_user_id: string
+				expires_at: string | null
+				backfill_source: string | null
+				permissions: string
+			}>(),
+		db
+			.prepare(
+				`SELECT id, kind, expires_at FROM invites
+			 WHERE org_id = ? AND invited_by_user_id = ? AND status = 'pending' AND expires_at > ?
+			 ORDER BY created_at, id`,
+			)
+			.bind(orgId, userId, now)
+			.all<{ id: string; kind: string; expires_at: string }>(),
+		db
+			.prepare(
+				`SELECT id, kind, expires_at FROM org_invite_links
+			 WHERE org_id = ? AND created_by_user_id = ? AND status = 'active' AND expires_at > ?
+			   AND (max_uses IS NULL OR use_count < max_uses)
+			 ORDER BY created_at, id`,
+			)
+			.bind(orgId, userId, now)
+			.all<{ id: string; kind: string; expires_at: string }>(),
+	])
+	const records = grants.results.map((row) => ({
+		id: row.id,
+		resourceType: row.resource_type,
+		resourceId: row.resource_id,
+		subjectType: row.subject_type,
+		subjectId: row.subject_id,
+		issuedByUserId: row.created_by_user_id,
+		expiresAt: row.expires_at,
+		backfillSource: row.backfill_source,
+		permissions: (JSON.parse(row.permissions) as Array<unknown>).filter(
+			isOrgPermission,
+		),
+	}))
+	return {
+		issuedGrants: records.filter((grant) => !grant.backfillSource),
+		heldBackfillGrants: records.filter((grant) => grant.backfillSource),
+		pendingInvites: invites.results.map((row) => ({
+			id: row.id,
+			kind: row.kind,
+			expiresAt: row.expires_at,
+		})),
+		activeInviteLinks: links.results.map((row) => ({
+			id: row.id,
+			kind: row.kind,
+			expiresAt: row.expires_at,
+		})),
+	}
+}
+
+export type MemberAccessReview = Awaited<ReturnType<typeof reviewMemberAccess>>
+
+export function hasMemberAccessReview(review: MemberAccessReview) {
+	return Object.values(review).some((items) => items.length > 0)
+}
 
 export type OffboardingJobDisposition = 'cancel' | 'delete' | 'keep_running'
 
@@ -53,6 +137,7 @@ export type OffboardingPreview = {
 	jobs: Array<{ id: string; name: string }>
 	ownLoginIntegrations: Array<string>
 	ownLoginMcpServers: Array<string>
+	accessReview: MemberAccessReview
 }
 
 function jobCreatedByUserId(row: {
@@ -138,6 +223,11 @@ export async function previewMemberOffboarding(input: {
 
 	return {
 		jobs,
+		accessReview: await reviewMemberAccess(
+			input.appDb,
+			input.orgId,
+			input.memberUserId,
+		),
 		ownLoginIntegrations: (integrations.results ?? []).map((row) => row.name),
 		ownLoginMcpServers: (mcpServers.results ?? []).map((row) => row.name),
 	}

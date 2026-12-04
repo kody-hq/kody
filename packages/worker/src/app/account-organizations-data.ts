@@ -103,6 +103,7 @@ export async function listPendingInvitesForViewer(
 			now,
 		}),
 		listPendingInviteLinksForPerson(env.APP_DB, {
+			env,
 			userId: user.mcpUser.userId,
 			now,
 		}),

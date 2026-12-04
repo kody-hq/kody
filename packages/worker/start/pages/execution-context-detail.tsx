@@ -416,7 +416,7 @@ const misconfigurationText: Record<string, string> = {
 }
 
 function entryText(entry: { permission: string; resource: string | null }) {
-	if (entry.permission === 'owner') return 'everything (an org Owner)'
+	if (entry.permission === 'owner') return 'Owner-only organization operations'
 	return entry.resource
 		? `${entry.permission} on ${entry.resource}`
 		: entry.permission

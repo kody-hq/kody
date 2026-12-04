@@ -1,3 +1,4 @@
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	createEmailInbox,
 	createEmailInboxAddress,
@@ -29,6 +30,7 @@ export type ProvisionedDefaultInbox = {
  */
 export async function ensureDefaultEmailInbox(input: {
 	db: D1Database
+	auditDb?: D1Database
 	// Mailbox owner, which may differ from the person who owns sender identities.
 	userId: string
 	actorPersonId: string
@@ -91,13 +93,15 @@ export async function ensureDefaultEmailInbox(input: {
 		name: defaultEmailInboxName,
 	})
 	if (!inbox) {
+		let createdInbox: EmailInboxRecord | null = null
 		try {
-			inbox = await createEmailInbox({
+			createdInbox = await createEmailInbox({
 				db: input.db,
 				userId: input.userId,
 				name: defaultEmailInboxName,
 				description: `Automatic inbox for ${address}`,
 			})
+			inbox = createdInbox
 		} catch (error) {
 			inbox = await getEmailInboxByName({
 				db: input.db,
@@ -105,6 +109,14 @@ export async function ensureDefaultEmailInbox(input: {
 				name: defaultEmailInboxName,
 			})
 			if (!inbox) throw error
+		}
+		if (createdInbox) {
+			await grantCreatorAccess({
+				env: { APP_DB: input.db, AUDIT_DB: input.auditDb ?? input.db },
+				orgId: input.userId,
+				creatorUserId: input.actorPersonId,
+				resources: [{ resourceType: 'email', resourceId: createdInbox.id }],
+			})
 		}
 	}
 

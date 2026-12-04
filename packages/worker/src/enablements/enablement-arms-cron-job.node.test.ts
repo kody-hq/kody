@@ -17,6 +17,7 @@ import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
 import type { JobRecord } from '#worker/jobs/types.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyMigrations } from '#worker/test-support/account-export.ts'
@@ -147,6 +148,20 @@ async function setup(job: Partial<JobRecord> = {}) {
 		}),
 	)
 	const jobId = buildPackageJobId('pkg-shared', jobName)
+	insertFixtureGrant(sqlite, {
+		orgId,
+		personId: ownerId,
+		resourceType: 'package',
+		resourceId: 'pkg-shared',
+		permissions: ['package:read', 'package:execute', 'package:write'],
+	})
+	insertFixtureGrant(sqlite, {
+		orgId,
+		personId: ownerId,
+		resourceType: 'job',
+		resourceId: jobId,
+		permissions: ['job:read', 'job:execute', 'job:write'],
+	})
 	const record: JobRecord = {
 		version: 1,
 		id: jobId,
@@ -226,7 +241,7 @@ async function setup(job: Partial<JobRecord> = {}) {
 			},
 		})
 	}
-	return { db, env, orgId, jobId, enable, readJob, requestFor }
+	return { db, env, orgId, jobId, enable, readJob, requestFor, sqlite, beaId }
 }
 
 test('enablementEnable turns a disabled cron job on and schedules it from now', async () => {
@@ -323,6 +338,22 @@ test('the job outcome says armed for job:write holders and already_on when nothi
 		missingPermission: null,
 		message: null,
 	})
+})
+
+test('write access to an unrelated job does not arm this job', async () => {
+	const t = await setup()
+	insertFixtureGrant(t.sqlite, {
+		orgId: t.orgId,
+		personId: t.beaId,
+		resourceType: 'job',
+		resourceId: 'another-job',
+		permissions: ['job:write'],
+	})
+	expect((await enableWithJob(t, 'bea')).job).toMatchObject({
+		state: 'left_off',
+		missingPermission: 'job:write',
+	})
+	expect((await t.readJob()).enabled).toBe(false)
 })
 
 test('an expired job stays off', async () => {

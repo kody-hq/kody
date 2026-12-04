@@ -1,4 +1,10 @@
-import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
+import {
+	allowsTargetlessOwner,
+	checkPermission,
+	computeEffectivePermissions,
+	listScopeIncludes,
+	resourceListScope,
+} from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -177,7 +183,7 @@ export const workflowListCapability = defineDomainCapability(
 	{
 		name: 'workflowRunList',
 		contextRuns: 'allow',
-		orgPermission: 'job:read',
+		orgPermission: 'none',
 		description:
 			'List recent Cloudflare Workflow runs created through kody:runtime workflows.create for durable work that may outlive execute timeouts, including source, status, and completion/error metadata. Newest first; filter with workflow_id (exact id), status, package_id, and/or since, and pass next_cursor back as cursor for older pages. Unknown input fields are rejected.',
 		keywords: [
@@ -200,17 +206,50 @@ export const workflowListCapability = defineDomainCapability(
 		outputSchema: workflowRunListOutputSchema,
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
-			await authorizeOrgWide(
-				{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-				'job:read',
+			const request = requireMcpRequest(ctx.callerContext)
+			const auth = { env: ctx.env, request }
+			const effective = await computeEffectivePermissions(auth)
+			if (
+				request.credential.kind === 'api-token' &&
+				effective.credentialScopes &&
+				!effective.credentialScopes.has('job:read')
+			) {
+				const decision = checkPermission(effective, 'job:read')
+				if (!decision.allowed) throw decision.error
+			}
+			const jobScope = resourceListScope(effective, 'job:read', 'job')
+			const packageScope = resourceListScope(
+				effective,
+				'package:read',
+				'package',
 			)
+			const ownerInlineAllowed = allowsTargetlessOwner(effective, 'job:read')
+			if (
+				!ownerInlineAllowed &&
+				jobScope.kind === 'granted' &&
+				jobScope.ids.size === 0 &&
+				packageScope.kind === 'granted' &&
+				packageScope.ids.size === 0
+			) {
+				return { workflows: [], next_cursor: null }
+			}
 			const { listWorkflowRunPageForUser } =
 				await import('#worker/package-runtime/package-workflows.ts')
+			const canRead = (workflow: {
+				packageId: string | null
+				sourceId: string | null
+			}) =>
+				(workflow.packageId !== null &&
+					listScopeIncludes(packageScope, workflow.packageId)) ||
+				(workflow.sourceId !== null &&
+					listScopeIncludes(jobScope, workflow.sourceId)) ||
+				(!workflow.packageId && !workflow.sourceId && ownerInlineAllowed)
 			const page = await listWorkflowRunPageForUser({
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),
 				limit: args.limit,
 				cursor: args.cursor ?? null,
+				...(jobScope.kind === 'all' ? {} : { canRead }),
 				filter: {
 					workflowId: args.workflow_id ?? null,
 					status: args.status ?? null,

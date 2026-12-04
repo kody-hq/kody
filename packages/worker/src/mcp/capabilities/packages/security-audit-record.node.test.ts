@@ -5,6 +5,7 @@ import {
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { packageSecurityAuditCriterionIds } from '#universal/package-security-audit-rubric.ts'
@@ -78,7 +79,15 @@ function createCtx(userId = 'user-1') {
 		actorUserId: userId,
 	})
 	return {
-		env: { APP_DB: {} } as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: userId,
+				personId: userId,
+				resourceType: 'package',
+				resourceId: 'pkg-1',
+				permissions: ['package:read', 'package:write'],
+			}),
+		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://heykody.dev',

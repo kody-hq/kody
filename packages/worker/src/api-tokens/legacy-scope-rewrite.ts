@@ -31,8 +31,8 @@ export const localExecuteOrgPermissions = [
 	'app:read',
 	'email:read',
 	'email:send',
-	'integration:read',
 	'integration:use',
+	'integration:view',
 	'job:execute',
 	'job:read',
 	'memory:read',
@@ -112,7 +112,7 @@ const webhooksRead = [
 const emailRead = ['email:read'] as const satisfies ReadonlyArray<OrgPermission>
 
 const integrationsRead = [
-	'integration:read',
+	'integration:view',
 ] as const satisfies ReadonlyArray<OrgPermission>
 
 const runsRead = [

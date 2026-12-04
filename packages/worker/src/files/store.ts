@@ -75,6 +75,7 @@ export type FileStoreRpc = Pick<
 	| 'releaseCollaboration'
 	| 'manage'
 	| 'list'
+	| 'permissionBackfillInventory'
 	| 'metadata'
 	| 'read'
 	| 'write'
@@ -413,6 +414,29 @@ export class FileStore extends DurableObject<Env> {
 			)
 			.map(publicMetadata)
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+	}
+	async permissionBackfillInventory(ownerId: OwnerId) {
+		const owner = await this.ctx.storage.get<string>('owner')
+		if (owner && owner !== ownerId)
+			throw new Error('File storage owner mismatch.')
+		if (!owner) return []
+		const rows = (await this.ctx.storage.get('catalog-sql-v1'))
+			? this.ctx.storage.sql
+					.exec<{ data: string }>('SELECT data FROM file_catalog')
+					.toArray()
+					.map((row) => JSON.parse(row.data) as StoredFile)
+			: [
+					...(
+						await allStorageRows<StoredFile>(this.ctx.storage, 'file:')
+					).values(),
+				]
+		return rows
+			.filter((file) => file.revisionId !== null)
+			.map((file) => ({
+				id: file.id,
+				creator: file.createdBy ?? null,
+				createdAt: file.createdAt,
+			}))
 	}
 	async metadata(ownerId: OwnerId, fileId: string) {
 		await this.scope(ownerId)
