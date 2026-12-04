@@ -24,6 +24,7 @@ import { getProfile, type ProfilesCaller } from '#worker/profiles/service.ts'
 import { loadProfileGrants, revokeProfileRow } from '#worker/profiles/store.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import {
 	forgetPackageAppRunsAs,
 	loadPackageAppRunsAs,
@@ -436,6 +437,13 @@ test('grants come only from what the publisher holds live, and a gap names what 
 
 test('a concrete grant covers a capability surface check, so no org grant is added', async () => {
 	const t = await setup()
+	insertFixtureGrant(t.sqlite, {
+		orgId: t.orgId,
+		personId: t.owner,
+		resourceType: 'credential',
+		resourceId: 'cred_1',
+		permissions: ['secret:use'],
+	})
 	const ownerAccess = await loadPublisherAccess({
 		env: t.env,
 		orgId: t.orgId,
@@ -837,6 +845,13 @@ test('publishing a private app that calls a bound MCP server grants its connecti
 	consoleError.mockImplementation(() => {})
 	savedApp.hasApp = true
 	const serverId = `mcp_${crypto.randomUUID()}`
+	insertFixtureGrant(t.sqlite, {
+		orgId: t.orgId,
+		personId: t.owner,
+		resourceType: 'credential',
+		resourceId: serverId,
+		permissions: ['integration:use'],
+	})
 	capabilitySet.entries = [
 		{
 			kind: 'credential',

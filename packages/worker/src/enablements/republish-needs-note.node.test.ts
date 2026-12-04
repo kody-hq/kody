@@ -24,6 +24,7 @@ const calendar: CredentialNeed = {
 
 test('a republish that adds needs notes how live enablements resolve them', async () => {
 	const t = await setupPackageCredentialMappingFixture({
+		grantCreator: true,
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 	const note = (needs: Array<CredentialNeed>) =>
@@ -48,6 +49,7 @@ test('a republish that adds needs notes how live enablements resolve them', asyn
 
 test('a republish is found by its source: a rename still notes added needs, another source does not', async () => {
 	const t = await setupPackageCredentialMappingFixture({
+		grantCreator: true,
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 	await t.storeKey('team-slack', 'slack')
