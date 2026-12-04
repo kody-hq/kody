@@ -9,8 +9,13 @@ import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { acceptWebsiteInvite } from '#app/handlers/account-invites.ts'
-import { setExecutionContextShareForUser } from '#app/handlers/execution-contexts.ts'
 import {
+	setExecutionContextShareForUser,
+	removeExecutionContextShareForUser,
+} from '#app/handlers/execution-contexts.ts'
+import {
+	grantOrganizationCreateAccess,
+	grantOrganizationManageAccess,
 	grantOrganizationReadAccess,
 	revokeOrganizationGrants,
 } from '#app/handlers/org-grants.ts'
@@ -19,9 +24,16 @@ import {
 	createOrganizationInviteLink,
 	inviteOrganizationMember,
 	loadOrgMembersData,
+	revokeOrganizationInviteLink,
+	revokeOrganizationMemberInvite,
 	setOrganizationMemberRole,
 } from '#app/handlers/org-members.ts'
 import { grantOrganizationSubjectAccess } from '#app/handlers/org-subject-access.ts'
+import { createPackageInviteLink } from '#app/handlers/package-invite-links.ts'
+import {
+	grantPackageCollaborator,
+	revokePackageCollaborator,
+} from '#app/handlers/package-collaborators.ts'
 import {
 	addOrganizationTeamMember,
 	loadOrgTeamsData,
@@ -39,14 +51,23 @@ import {
 import {
 	inviteLinkAcceptCapability,
 	inviteLinkCreateCapability,
+	inviteLinkRevokeCapability,
 } from '#mcp/capabilities/access/invite-links.ts'
 import {
 	inviteAcceptCapability,
 	inviteCreateCapability,
+	inviteRevokeCapability,
 } from '#mcp/capabilities/access/invites.ts'
 import { orgMemberUpdateCapability } from '#mcp/capabilities/access/org-members.ts'
+import {
+	packageCollaboratorSetCapability,
+	packageCollaboratorRemoveCapability,
+} from '#mcp/capabilities/access/package-collaborators.ts'
 import { teamMemberAddCapability } from '#mcp/capabilities/access/teams.ts'
-import { executionContextShareSetCapability } from '#mcp/capabilities/execution-contexts/capabilities.ts'
+import {
+	executionContextShareRemoveCapability,
+	executionContextShareSetCapability,
+} from '#mcp/capabilities/execution-contexts/capabilities.ts'
 
 vi.mock('#worker/orgs/seat-sync-after-membership.ts', () => ({
 	syncSeatsAfterMembershipChange: vi.fn(),
@@ -75,6 +96,8 @@ const operations = ['member:write', 'team:write'] as const
 type ActorFixture = {
 	role: OrgRole | null
 	holdings?: ReadonlyArray<OrgPermission>
+	orgHoldings?: ReadonlyArray<OrgPermission>
+	extraScopes?: ReadonlyArray<OrgPermission>
 	finite?: boolean
 	credential?: 'profile' | 'token'
 }
@@ -82,6 +105,8 @@ type ActorFixture = {
 function fixture({
 	role,
 	holdings = [manage, read],
+	orgHoldings,
+	extraScopes = [],
 	finite,
 	credential,
 }: ActorFixture) {
@@ -112,6 +137,7 @@ function fixture({
 			idFromName: (name: string) => name,
 			get: () => ({
 				recordAudit: async () => {},
+				activeLeases: async () => [],
 				getStatus: async () => ({ online: false, acceptingRuns: false }),
 			}),
 		},
@@ -203,13 +229,13 @@ function fixture({
 		credential ? [...holdings, 'package:write'] : holdings,
 		finite ? expiry : null,
 	)
-	if (role === 'member' || role === null)
+	if (role === 'member' || role === null || orgHoldings)
 		seedGrant(
 			'actor-org',
 			'org',
 			'user',
 			actorId,
-			operations,
+			orgHoldings ?? operations,
 			finite ? expiry : null,
 		)
 	seedGrant('team-package', 'package', 'team', teamId, [read])
@@ -218,6 +244,7 @@ function fixture({
 			...rolePresets.owner,
 			...operations,
 			...holdings,
+			...extraScopes,
 		]),
 	]
 	if (credential === 'profile') {
@@ -230,7 +257,7 @@ function fixture({
 			.run(orgId, actorId, actorId, now, now, expiry)
 		seedGrant('profile-package', 'package', 'profile', 'profile', holdings)
 		seedGrant('profile-org', 'org', 'profile', 'profile', [
-			...rolePresets.owner,
+			...new Set([...rolePresets.owner, ...(orgHoldings ?? [])]),
 		])
 	}
 	if (credential === 'token') {
@@ -246,6 +273,7 @@ function fixture({
 		userId: typeof actorId,
 		username: string,
 		transport: 'mcp' | 'ui',
+		memberRole: OrgRole = 'member',
 	) {
 		const isActor = userId === actorId
 		const mcpUser = {
@@ -263,7 +291,7 @@ function fixture({
 					: { kind: transport === 'ui' ? 'session' : 'mcp-oauth' },
 			orgBinding:
 				isActor || userId === memberId
-					? { org, role: isActor ? role : 'member' }
+					? { org, role: isActor ? role : memberRole }
 					: undefined,
 			profileId: isActor && credential === 'profile' ? 'profile' : undefined,
 			scopes: isActor && credential === 'token' ? scopes : undefined,
@@ -383,12 +411,495 @@ async function allowed<T>(promise: Promise<T>) {
 		() => true,
 		(error: unknown) => {
 			expect(error).toMatchObject({
-				name: expect.stringMatching(/^(McpCallerError|AuthorizationError)$/),
+				name: expect.stringMatching(
+					/^(McpCallerError|AuthorizationError|ExecutionContextError)$/,
+				),
 			})
 			return false
 		},
 	)
 }
+
+type Transport = 'ui' | 'mcp'
+type DelegationFixture = ReturnType<typeof fixture>
+
+function transports(actor: ActorFixture): ReadonlyArray<Transport> {
+	return actor.credential ? ['mcp'] : ['ui', 'mcp']
+}
+
+const billing = ['billing:read', 'billing:write'] as const
+const contextUse = [
+	...permissionsForGrantPreset('execution_context', 'use'),
+	'execution_context:manage_access',
+] as const
+
+function packageWebsite(t: DelegationFixture) {
+	return { ...t.ui, username: t.ui.orgSlug, kodyId: packageId }
+}
+
+test.each(actors)(
+	'concrete grants and above-held revoke use the same cap for $label',
+	async (actor) => {
+		const owner = actor.role === 'owner' && !('credential' in actor)
+		for (const transport of transports(actor)) {
+			for (const finite of [false, true]) {
+				const t = fixture({ ...actor, finite })
+				const grant = async (id: string, preset: 'read' | 'contribute') => {
+					if (transport === 'mcp')
+						return await allowed(
+							accessGrantCapability.handler(
+								{
+									resource_type: 'package',
+									resource_id: packageId,
+									subject_type: 'user',
+									subject_id: id,
+									preset,
+								},
+								t.mcp,
+							),
+						)
+					if (actor.role === null)
+						return (
+							await grantPackageCollaborator({
+								...packageWebsite(t),
+								subjectType: 'user',
+								subjectId: id,
+								preset,
+							})
+						).data.ok
+					const { data } = await grantOrganizationSubjectAccess({
+						...t.ui,
+						userId: id,
+						items: [{ resourceType: 'package', resourceId: packageId, preset }],
+					})
+					return data.ok && data.results[0]?.ok
+				}
+				expect(await grant(memberId, 'read')).toBe(
+					actor.grants && (!finite || owner),
+				)
+				expect(await grant(actorId, 'contribute')).toBe(
+					owner && transport === 'mcp',
+				)
+			}
+			const t = fixture(actor)
+			t.seedGrant('above-held', 'package', 'user', memberId, ['package:write'])
+			for (const adapter of transport === 'mcp'
+				? ['generic', 'package']
+				: actor.role === null
+					? ['package']
+					: ['generic', 'package']) {
+				const revoke =
+					adapter === 'package'
+						? transport === 'ui'
+							? (
+									await revokePackageCollaborator({
+										...packageWebsite(t),
+										grantId: 'above-held',
+									})
+								).data.ok
+							: await allowed(
+									packageCollaboratorRemoveCapability.handler(
+										{ package_id: packageId, grant_id: 'above-held' },
+										t.mcp,
+									),
+								)
+						: transport === 'ui'
+							? await revokeOrganizationGrants({
+									...t.ui,
+									grantIds: ['above-held'],
+								}).then(({ data }) => data.ok && data.results[0]?.ok)
+							: await allowed(
+									accessRevokeCapability.handler(
+										{ grant_id: 'above-held' },
+										t.mcp,
+									),
+								)
+				expect(revoke).toBe(owner)
+				expect(
+					t.sqlite
+						.prepare(
+							"SELECT count(*) AS count FROM grants WHERE id = 'above-held' AND deleted_at IS NULL",
+						)
+						.get(),
+				).toEqual({ count: owner ? 0 : 1 })
+				if (owner) break
+			}
+		}
+	},
+)
+
+test.each(actors)(
+	'package collaborators and resource link creation cap $label on both surfaces',
+	async (actor) => {
+		const owner = actor.role === 'owner' && !('credential' in actor)
+		for (const transport of transports(actor)) {
+			for (const finite of [false, true]) {
+				const t = fixture({ ...actor, finite })
+				const collaborator = (id: string, preset: 'read' | 'contribute') =>
+					transport === 'ui'
+						? grantPackageCollaborator({
+								...packageWebsite(t),
+								subjectType: 'user',
+								subjectId: id,
+								preset,
+							}).then(({ data }) => data.ok)
+						: allowed(
+								packageCollaboratorSetCapability.handler(
+									{ package_id: packageId, user_id: id, preset },
+									t.mcp,
+								),
+							)
+				const link = (preset: 'read' | 'contribute') =>
+					transport === 'ui'
+						? createPackageInviteLink({ ...packageWebsite(t), preset }).then(
+								({ data }) => data.ok,
+							)
+						: allowed(
+								inviteLinkCreateCapability.handler(
+									{
+										kind: 'resource',
+										resource_type: 'package',
+										resource_id: packageId,
+										preset,
+									},
+									t.mcp,
+								),
+							)
+				const canShare = actor.grants && (!finite || owner)
+				expect(await collaborator(actorId, 'contribute')).toBe(owner)
+				expect(await collaborator(guestId, 'read')).toBe(canShare)
+				expect(await link('contribute')).toBe(owner)
+				expect(await link('read')).toBe(canShare)
+				expect(
+					t.sqlite
+						.prepare('SELECT count(*) AS count FROM org_invite_links')
+						.get(),
+				).toEqual({ count: Number(owner) + Number(canShare) })
+			}
+		}
+	},
+)
+
+test.each(actors)(
+	'finite membership effects are capped for $label',
+	async (actor) => {
+		const owner = actor.role === 'owner' && !('credential' in actor)
+		const elevatedRole = owner || actor.role === 'admin'
+		for (const transport of transports(actor)) {
+			const t = fixture({
+				...actor,
+				finite: true,
+				orgHoldings: [...operations, ...billing],
+			})
+			const addTeam = (userId: string) =>
+				transport === 'ui'
+					? addOrganizationTeamMember({ ...t.ui, teamId, userId }).then(
+							({ data }) => data.ok,
+						)
+					: allowed(
+							teamMemberAddCapability.handler(
+								{ team_id: teamId, user_id: userId },
+								t.mcp,
+							),
+						)
+			const changeRole = (userId: string) =>
+				transport === 'ui'
+					? setOrganizationMemberRole({
+							...t.ui,
+							userId,
+							role: 'billing',
+						}).then(({ data }) => data.ok)
+					: allowed(
+							orgMemberUpdateCapability.handler(
+								{ user_id: userId, role: 'billing' },
+								t.mcp,
+							),
+						)
+			const invite = (role: 'billing' | 'member', includeTeam = false) =>
+				transport === 'ui'
+					? inviteOrganizationMember({
+							...t.ui,
+							username: 'guest',
+							role,
+							teamIds: includeTeam ? [teamId] : [],
+						}).then(({ data }) => data.ok)
+					: allowed(
+							inviteCreateCapability.handler(
+								{
+									kind: 'membership',
+									username: 'guest',
+									role,
+									team_ids: includeTeam ? [teamId] : [],
+								},
+								t.mcp,
+							),
+						)
+			const link = (role: 'billing' | 'member', includeTeam = false) =>
+				transport === 'ui'
+					? createOrganizationInviteLink({
+							...t.ui,
+							role,
+							teamIds: includeTeam ? [teamId] : [],
+						}).then(({ data }) => data.ok)
+					: allowed(
+							inviteLinkCreateCapability.handler(
+								{ role, team_ids: includeTeam ? [teamId] : [] },
+								t.mcp,
+							),
+						)
+			expect(await addTeam(actorId)).toBe(owner)
+			expect(await addTeam(memberId)).toBe(owner)
+			expect(await invite('member', true)).toBe(owner)
+			expect(await link('member', true)).toBe(owner)
+			// Admin's Billing authority is inherent; an expiring direct grant does not narrow it.
+			expect(await invite('billing')).toBe(elevatedRole)
+			expect(await link('billing')).toBe(elevatedRole)
+			expect(await changeRole(memberId)).toBe(elevatedRole)
+			if (!elevatedRole) expect(await changeRole(actorId)).toBe(false)
+			expect(
+				t.sqlite
+					.prepare(
+						'SELECT user_id FROM team_members WHERE team_id = ? AND deleted_at IS NULL ORDER BY user_id',
+					)
+					.all(teamId),
+			).toEqual(
+				owner ? [actorId, memberId].sort().map((user_id) => ({ user_id })) : [],
+			)
+		}
+	},
+)
+
+test.each(actors)(
+	'org grants do not outlive $label or add a new permission to self',
+	async (actor) => {
+		const owner = actor.role === 'owner' && !('credential' in actor)
+		const orgHoldings = [...operations, 'job:read'] as const
+		for (const transport of transports(actor)) {
+			const t = fixture({
+				...actor,
+				finite: true,
+				orgHoldings,
+				extraScopes: orgHoldings,
+			})
+			const grant = (
+				id: string,
+				permission: 'job:read' | 'file:read',
+				expires_at?: string,
+			) =>
+				transport === 'ui'
+					? grantOrganizationReadAccess({
+							...t.ui,
+							subject: `user:${id}`,
+							permissions: [permission],
+						}).then(({ data }) => data.ok)
+					: allowed(
+							accessGrantCapability.handler(
+								{
+									resource_type: 'org',
+									resource_id: orgId,
+									subject_type: 'user',
+									subject_id: id,
+									permissions: [permission],
+									expires_at,
+								},
+								t.mcp,
+							),
+						)
+			expect(await grant(actorId, 'file:read')).toBe(
+				owner && transport === 'mcp',
+			)
+			expect(await grant(memberId, 'job:read')).toBe(owner)
+			if (transport === 'mcp') {
+				expect(await grant(memberId, 'job:read', later)).toBe(owner)
+				expect(await grant(memberId, 'job:read', expiry)).toBe(true)
+			}
+		}
+	},
+)
+
+test.each(actors)(
+	'org grant editors and MCP apply the same write caps for $label',
+	async (actor) => {
+		const owner = actor.role === 'owner' && !('credential' in actor)
+		for (const transport of transports(actor)) {
+			for (const [editor, permissions] of [
+				[grantOrganizationCreateAccess, ['secret:create']],
+				[
+					grantOrganizationManageAccess,
+					['package:manage_access', 'package:read'],
+				],
+			] as const) {
+				const t = fixture(actor)
+				const grant = (id: string) =>
+					transport === 'ui'
+						? editor({
+								...t.ui,
+								subject: `user:${id}`,
+								permissions: [permissions[0]],
+							}).then(({ data }) => data.ok)
+						: allowed(
+								accessGrantCapability.handler(
+									{
+										resource_type: 'org',
+										resource_id: orgId,
+										subject_type: 'user',
+										subject_id: id,
+										permissions: [...permissions],
+									},
+									t.mcp,
+								),
+							)
+				const canGrant =
+					owner ||
+					(actor.role === 'admin' && permissions[0] === 'secret:create')
+				expect(await grant(memberId)).toBe(canGrant)
+				expect(await grant(actorId)).toBe(
+					canGrant && (!owner || transport === 'mcp'),
+				)
+				expect(
+					t.sqlite
+						.prepare(
+							"SELECT gp.permission FROM grants g JOIN grant_permissions gp ON g.id = gp.grant_id WHERE g.subject_id = ? AND g.resource_type = 'org' ORDER BY gp.permission",
+						)
+						.all(memberId),
+				).toEqual(
+					canGrant
+						? [...permissions].sort().map((permission) => ({ permission }))
+						: [],
+				)
+			}
+		}
+	},
+)
+
+test.each(actors)(
+	'membership invite and link revoke agree for $label',
+	async (actor) => {
+		for (const transport of transports(actor)) {
+			const t = fixture(actor)
+			const issuer = t.context(memberId, 'member', 'mcp', 'owner')
+			t.sqlite
+				.prepare(
+					"UPDATE org_memberships SET role = 'owner' WHERE user_id = ? AND org_id = ?",
+				)
+				.run(memberId, orgId)
+			const [invite, link] = await Promise.all([
+				inviteCreateCapability.handler(
+					{ kind: 'membership', username: 'guest' },
+					issuer,
+				),
+				inviteLinkCreateCapability.handler({}, issuer),
+			])
+			const inviteId = invite.invite.id
+			const linkId = link.invite_link.id
+			const canRevoke = transport === 'mcp' || actor.invite
+			expect(
+				transport === 'ui'
+					? (await revokeOrganizationMemberInvite({ ...t.ui, inviteId })).data
+							.ok
+					: await allowed(
+							inviteRevokeCapability.handler({ invite_id: inviteId }, t.mcp),
+						),
+			).toBe(canRevoke)
+			expect(
+				transport === 'ui'
+					? (await revokeOrganizationInviteLink({ ...t.ui, linkId })).data.ok
+					: await allowed(
+							inviteLinkRevokeCapability.handler(
+								{ invite_link_id: linkId },
+								t.mcp,
+							),
+						),
+			).toBe(canRevoke)
+			expect(
+				t.sqlite
+					.prepare('SELECT status FROM invites WHERE id = ?')
+					.get(inviteId),
+			).toEqual({ status: canRevoke ? 'revoked' : 'pending' })
+			expect(
+				t.sqlite
+					.prepare('SELECT revoked_at FROM org_invite_links WHERE id = ?')
+					.get(linkId),
+			).toEqual({ revoked_at: canRevoke ? expect.any(String) : null })
+		}
+	},
+)
+
+test.each(actors)(
+	'context share removal uses the same cap for $label',
+	async (actor) => {
+		const owner = actor.role === 'owner' && !('credential' in actor)
+		for (const transport of transports(actor)) {
+			const t = contextFixture(actor, [
+				'execution_context:read',
+				'execution_context:manage_access',
+				...(owner ? ['execution_context:execute' as const] : []),
+			])
+			t.seedGrant('recipient-context', 'execution_context', 'user', guestId, [
+				'execution_context:execute',
+			])
+			const remove =
+				transport === 'ui'
+					? (
+							await removeExecutionContextShareForUser({
+								...t.ui,
+								contextId,
+								grantId: 'recipient-context',
+							})
+						).ok
+					: await allowed(
+							executionContextShareRemoveCapability.handler(
+								{ id: contextId, grant_id: 'recipient-context' },
+								t.mcp,
+							),
+						)
+			expect(remove).toBe(owner)
+			expect(
+				t.sqlite
+					.prepare(
+						"SELECT deleted_at FROM grants WHERE id = 'recipient-context'",
+					)
+					.get(),
+			).toEqual({ deleted_at: owner ? expect.any(String) : null })
+		}
+	},
+)
+
+test.each(actors)(
+	'permanent context sharing does not outlive $label',
+	async (actor) => {
+		for (const transport of transports(actor)) {
+			const t = contextFixture({ ...actor, finite: true }, contextUse)
+			const share = (org: boolean) =>
+				transport === 'ui'
+					? setExecutionContextShareForUser({
+							...t.ui,
+							contextId,
+							preset: 'use',
+							subject: org
+								? { kind: 'org' }
+								: { kind: 'user', username: 'guest' },
+						}).then(({ ok }) => ok)
+					: allowed(
+							executionContextShareSetCapability.handler(
+								{
+									id: contextId,
+									preset: 'use',
+									...(org ? { all_members: true } : { user_id: guestId }),
+								},
+								t.mcp,
+							),
+						)
+			expect(await share(false)).toBe(false)
+			expect(await share(true)).toBe(false)
+			expect(
+				t.sqlite
+					.prepare('SELECT all_members FROM execution_contexts WHERE id = ?')
+					.get(contextId),
+			).toEqual({ all_members: 0 })
+		}
+	},
+)
 
 test('web options hide billing and teams that a delegated member cannot confer', async () => {
 	const { ui } = fixture({ role: 'member', holdings: [] })
@@ -506,7 +1017,7 @@ function contextFixture(
 	actor: ActorFixture,
 	contextPermissions: ReadonlyArray<OrgPermission>,
 ) {
-	const t = fixture(actor)
+	const t = fixture({ ...actor, extraScopes: contextPermissions })
 	t.sqlite
 		.prepare(
 			`INSERT INTO execution_contexts (id, org_id, operator_user_id, all_members,
@@ -525,6 +1036,14 @@ function contextFixture(
 			actorId,
 			contextPermissions,
 			actor.finite ? expiry : null,
+		)
+	if (actor.credential === 'profile' && contextPermissions.length > 0)
+		t.seedGrant(
+			'profile-context',
+			'execution_context',
+			'profile',
+			'profile',
+			contextPermissions,
 		)
 	return t
 }
@@ -1013,6 +1532,80 @@ test.each(['invite', 'link'] as const)(
 		expect(
 			t.sqlite.prepare('SELECT use_count FROM org_invite_links').all(),
 		).toEqual(kind === 'link' ? [{ use_count: 0 }] : [])
+	},
+)
+
+test.each([
+	['invite', false],
+	['invite', true],
+	['link', false],
+	['link', true],
+] as const)(
+	'%s acceptance checks the same issuer authority on website and MCP (lost: %s)',
+	async (kind, revoked) => {
+		for (const transport of ['ui', 'mcp'] as const) {
+			const t = fixture({ role: 'member' })
+			const guest = t.context(guestId, 'guest', transport)
+			const issued =
+				kind === 'invite'
+					? await inviteCreateCapability.handler(
+							{
+								kind: 'grant',
+								username: 'guest',
+								resource_type: 'package',
+								resource_id: packageId,
+								preset: 'read',
+							},
+							t.mcp,
+						)
+					: await inviteLinkCreateCapability.handler(
+							{
+								kind: 'resource',
+								resource_type: 'package',
+								resource_id: packageId,
+								preset: 'read',
+							},
+							t.mcp,
+						)
+			if (revoked) {
+				t.sqlite
+					.prepare(
+						"UPDATE grants SET deleted_at = ? WHERE id = 'actor-package'",
+					)
+					.run(now)
+				t.sqlite
+					.prepare('UPDATE orgs SET access_epoch = access_epoch + 1')
+					.run()
+			}
+			const accepted =
+				transport === 'ui'
+					? 'invite' in issued
+						? (
+								await acceptWebsiteInvite({
+									...guest,
+									inviteId: issued.invite.id,
+								})
+							).data.ok
+						: (await joinWebsiteOrganization({ ...guest, token: issued.token }))
+								.data.ok
+					: kind === 'invite'
+						? await allowed(
+								inviteAcceptCapability.handler({ token: issued.token }, guest),
+							)
+						: await allowed(
+								inviteLinkAcceptCapability.handler(
+									{ token: issued.token },
+									guest,
+								),
+							)
+			expect(accepted).toBe(!revoked)
+			expect(
+				t.sqlite
+					.prepare(`SELECT gp.permission FROM grants g JOIN grant_permissions gp ON g.id = gp.grant_id
+			WHERE g.subject_id = ? AND g.resource_id = ? AND g.deleted_at IS NULL`)
+					.all(guestId, packageId),
+			).toEqual(revoked ? [] : [{ permission: read }])
+		}
 	},
 )
 

@@ -610,6 +610,106 @@ test('a personal invite takes an email, and refuses a malformed username', async
 	expect(view(await callPersonal()).invites).toHaveLength(1)
 })
 
+test.each(['website', 'mcp'] as const)(
+	'%s applies person, level and lifetime caps to personal package invites',
+	async (transport) => {
+		const orgId = await addPersonalPackage()
+		const { inviteCreateCapability, inviteRevokeCapability } =
+			await import('#mcp/capabilities/access/invites.ts')
+		const personalSeed = { ...seed, orgId }
+		insertCollaboratorGrant(personalSeed, {
+			id: 'invite-manager',
+			packageId: 'pkg-ada',
+			subjectType: 'user',
+			subjectId: collaboratorPeople.bob.personId,
+			preset: 'read',
+		})
+		seed.sqlite
+			.prepare(
+				"INSERT INTO grant_permissions (grant_id, permission) VALUES ('invite-manager', 'package:manage_access')",
+			)
+			.run()
+		seed.sqlite
+			.prepare(
+				"UPDATE grants SET expires_at = '2999-01-01T00:00:00.000Z' WHERE id = 'invite-manager'",
+			)
+			.run()
+		const ctx = (person: 'bob' | 'ada') =>
+			collaboratorCapabilityContext(
+				personalSeed,
+				person,
+				person === 'ada' ? 'owner' : null,
+			)
+		const create = async (
+			person: 'bob' | 'ada',
+			preset: 'read' | 'use',
+			invitee: 'bob' | 'dan',
+		) => {
+			if (transport === 'website') {
+				const result = await call(
+					person,
+					{ intent: 'invite', invitee, preset },
+					personalPackage,
+				)
+				return result.body.ok && 'invite' in result.body
+					? result.body.invite?.id
+					: undefined
+			}
+			return inviteCreateCapability
+				.handler(
+					{
+						kind: 'grant',
+						resource_type: 'package',
+						resource_id: 'pkg-ada',
+						username: invitee,
+						preset,
+					},
+					ctx(person),
+				)
+				.then(
+					({ invite }) => invite.id,
+					(error: unknown) => {
+						expect(error).toMatchObject({
+							name: expect.stringMatching(
+								/^(McpCallerError|AuthorizationError)$/,
+							),
+						})
+						return undefined
+					},
+				)
+		}
+		expect(await create('bob', 'read', 'dan')).toBeUndefined()
+		expect(await create('bob', 'use', 'bob')).toBeUndefined()
+		expect(
+			await seed.db.prepare('SELECT count(*) AS count FROM invites').first(),
+		).toEqual({ count: 0 })
+		const inviteId = await create('ada', 'use', 'dan')
+		expect(inviteId).toEqual(expect.any(String))
+		if (!inviteId) throw new Error('Invite was not created.')
+		expect(
+			await seed.db
+				.prepare('SELECT status, preset FROM invites WHERE id = ?')
+				.bind(inviteId)
+				.first(),
+		).toEqual({ status: 'pending', preset: 'use' })
+		if (transport === 'website') {
+			expect(
+				(await callPersonal({ intent: 'revoke-invite', inviteId })).body.ok,
+			).toBe(true)
+		} else {
+			await expect(
+				inviteRevokeCapability.handler({ invite_id: inviteId }, ctx('ada')),
+			).resolves.toMatchObject({ status: 'revoked' })
+		}
+		expect(
+			await seed.db
+				.prepare('SELECT status FROM invites WHERE id = ?')
+				.bind(inviteId)
+				.first(),
+		).toEqual({ status: 'revoked' })
+	},
+)
+
 test('a pending invite on another package cannot be revoked here', async () => {
 	await addPersonalPackage()
 	const orgId = (await seed.db
