@@ -570,6 +570,26 @@ test('a persisted lineage drops retired scopes instead of failing closed', () =>
 	expect(parseRequestLineage(lineage)).toBeNull()
 })
 
+test('pending workflows keep rollback-readable scopes without granting secret:view', () => {
+	const lineage = requestLineage(
+		deriveRequestContext({ user, source: { kind: 'schedule', jobId: 'j' } }),
+	)
+	for (const [scopes, expected] of [
+		[
+			['secret:view', 'integration:view', 'secret:read', 'package:read'],
+			['integration:read', 'secret:read_local', 'package:read'],
+		],
+		[['secret:view'], []],
+	]) {
+		expect(
+			parseRequestLineage({
+				...lineage,
+				credential: { ...lineage.credential, scopes },
+			})?.credential.scopes,
+		).toEqual(expected)
+	}
+})
+
 test('an Admin org binding round-trips on the wire and derives Admin membership', () => {
 	const wire = createMcpCallerContextWire({
 		baseUrl: 'https://kody.example',

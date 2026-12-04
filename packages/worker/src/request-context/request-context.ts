@@ -568,9 +568,9 @@ export function parseRequestLineage(value: unknown): RequestLineage | null {
 		return null
 	}
 	const scopes = Array.isArray(credential.scopes)
-		? withoutRetiredOrgPermissions(credential.scopes).map(
-				rollbackReadableOrgPermission,
-			)
+		? withoutRetiredOrgPermissions(credential.scopes)
+				.filter((scope) => scope !== 'secret:view')
+				.map(rollbackReadableOrgPermission)
 		: credential.scopes
 	if (
 		scopes !== null &&
