@@ -90,9 +90,7 @@ test('package settings persist locks and visibility, deny another account, and d
 		const usageResponse = page.waitForResponse((response) =>
 			isUsageRead(response.url()),
 		)
-		await page
-			.locator('[data-page-section="Package usage"]')
-			.scrollIntoViewIfNeeded()
+		await page.getByText('Package usage', { exact: true }).click()
 		expect((await usageResponse).ok()).toBe(true)
 		await expect(
 			page.getByRole('heading', { name: 'Credits this period' }),

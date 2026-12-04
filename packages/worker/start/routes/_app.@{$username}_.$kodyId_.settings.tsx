@@ -1,4 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { useState } from 'react'
+import { accountDisclosureCss } from '../pages/account-management-components.tsx'
+import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { PackageNoAccessPage } from '../components/package-no-access-page.tsx'
 import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'
@@ -58,20 +61,11 @@ function Page() {
 			data={data.data}
 			usage={
 				data.data.viewerCanManage ? (
-					<PageSection
-						query={creditQuery(actorKey, {
-							username: data.data.username,
-							kodyId: data.data.kodyId,
-						})}
-						label="Package usage"
-						loadWhenVisible
-						minBlockSize="16rem"
-						placeholder={null}
-					>
-						{(row) =>
-							row ? <PackageCreditAttributionPanel row={row} /> : null
-						}
-					</PageSection>
+					<PackageUsage
+						actorKey={actorKey}
+						username={data.data.username}
+						kodyId={data.data.kodyId}
+					/>
 				) : null
 			}
 			sessionInsights={
@@ -86,6 +80,36 @@ function Page() {
 				</PageSection>
 			}
 		/>
+	)
+}
+
+function PackageUsage({
+	actorKey,
+	username,
+	kodyId,
+}: {
+	actorKey: string | null
+	username: string
+	kodyId: string
+}) {
+	const [open, setOpen] = useState(false)
+	return (
+		<details
+			css={accountDisclosureCss}
+			onToggle={(event) => setOpen(event.currentTarget.open)}
+		>
+			<summary>Package usage</summary>
+			{open ? (
+				<PageSection
+					query={creditQuery(actorKey, { username, kodyId })}
+					label="Package usage"
+					minBlockSize="16rem"
+					placeholder={<LoadingIndicator label="Loading package usage" />}
+				>
+					{(row) => (row ? <PackageCreditAttributionPanel row={row} /> : null)}
+				</PageSection>
+			) : null}
+		</details>
 	)
 }
 

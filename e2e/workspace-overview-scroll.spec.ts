@@ -1,3 +1,5 @@
+import { executeE2eD1Command } from './d1-utils.ts'
+import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 const viewports = [
@@ -8,13 +10,28 @@ const viewports = [
 test('Overview loads recent activity when the panel scrolls into view', async ({
 	page,
 	login,
+	seedE2eUser,
 }) => {
 	const id = Date.now() % 100_000_000
-	const user = await login({
+	const user = await seedE2eUser({
 		email: `overview-activity-${id}@example.com`,
 		username: `overview-activity-${id}`,
 		password: 'overview-activity-password',
 	})
+	const ownerId = seedStableUserIdFromEmail(user.email)
+	const grantId = `overview-job-read-${ownerId}`
+	executeE2eD1Command(`
+		INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id, preset,
+			created_by_user_id, created_at, updated_at
+		) VALUES (
+			'${grantId}', '${ownerId}', 'org', '${ownerId}', 'user', '${ownerId}', 'custom',
+			'${ownerId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+		);
+		INSERT INTO grant_permissions (grant_id, permission) VALUES ('${grantId}', 'job:read');
+		UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = '${ownerId}';
+	`)
+	await login({ email: user.email, password: user.password, mode: 'login' })
 	await page.setViewportSize({ width: 1280, height: 420 })
 	await page.goto(`/@${user.username}/-/overview`)
 	await waitForClientHydration(page)

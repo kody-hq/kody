@@ -200,7 +200,6 @@ export function WorkspaceOverview({
 				)}
 
 				<WorkspaceCharts charts={runHistory?.charts ?? null} base={base} />
-				{data.canReadBilling ? billingSection : null}
 				{runLocationsSection}
 				<div css={columnsCss}>
 					<div css={stackCss}>
@@ -256,6 +255,7 @@ export function WorkspaceOverview({
 						</section>
 					</div>
 				</div>
+				{data.canReadBilling ? billingSection : null}
 			</div>
 		</AccountManagementShell>
 	)
