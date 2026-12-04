@@ -42,6 +42,40 @@ eligibility and the dependencies seen by the gate; event-specific audience and
 sender checks still need an actual event. Cutover fails on lost eligibility, not
 when an enablement was ineligible under both models.
 
+### Reproduce the pre-paging request on a preview
+
+Use a fresh, disposable **branch preview**. The fixture advances its global
+cutover timestamp after seeding, so do not run it on a shared preview. Draft PRs
+don't create a preview automatically; dispatch the preview workflow against the
+diagnostics branch instead:
+
+```sh
+gh workflow run preview.yml --ref <diagnostics-branch> \
+  -f action=deploy -f target=branch -f preview_name=up-repro
+```
+
+Wait for the preview deployment to succeed. Dispatch the repro at the same
+branch SHA, before pushing any changes to the diagnostics branch. The workflow
+uses the existing CI Cloudflare credential and derives a cookie secret scoped to
+this dedicated preview and commit. No local credentials are needed.
+
+```sh
+gh workflow run preview.yml --ref <diagnostics-branch> \
+  -f action=repro-unified-permissions -f target=branch -f preview_name=up-repro \
+  -f repro_scale=0.01
+```
+
+Use the small scale for a wiring check, then rerun without `repro_scale` for a
+fresh full-sized fixture (400 packages and cron enablements, 2,000 jobs, and
+2,000 credentials, memories, and files each). The script refuses any other
+worker name or deployed SHA in CI. The job log and step summary show elapsed
+time and the server error separately for dry run and the first apply page. If
+both fail, focus on inventory or plan compilation; if only apply fails, focus on
+staging or grant writes. Correlate with Workers outcomes and the stable Sentry
+title `Unified permissions maintenance failed`. A preview failure demonstrates
+that failure under the reproduced workload, not necessarily the original
+exception.
+
 The jobs inventory uses the JOBS_DB owner key (`jobs.user_id`), including legacy
 personal-owner IDs. Package bindings and profile provenance don't change that
 key; the recorded person, not the profile, receives any creator grant.

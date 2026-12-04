@@ -22,13 +22,14 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: Deploy or cleanup preview resources
+        description: Deploy, clean up, or rehearse on preview resources
         required: true
         type: choice
         default: deploy
         options:
           - deploy
           - cleanup
+          - repro-unified-permissions
       target:
         description: Preview naming strategy
         required: true
@@ -45,6 +46,11 @@ on:
         description: Optional preview name override (target=branch)
         required: false
         type: string
+      repro_scale:
+        description: Unified permissions reproduction scale (0 < scale <= 1)
+        required: false
+        type: string
+        default: '1'
 
 permissions:
   contents: read
@@ -683,6 +689,10 @@ jobs:
             ${{ steps.platform_config.outputs.platform_wrangler_config }}
           PREVIEW_URL: ${{ steps.deploy_preview.outputs.url }}
           PREVIEW_STATE_KV_ID: ${{ steps.resources.outputs.oauth_kv_id }}
+          ENABLE_REPRO:
+            ${{ github.event_name == 'workflow_dispatch' && inputs.target ==
+            'branch' && inputs.preview_name == 'up-repro' && github.ref_type ==
+            'branch' && github.ref_name != 'main' }}
           AI_GATEWAY_ID: ${{ secrets.AI_GATEWAY_ID_PREVIEW }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
@@ -706,7 +716,14 @@ jobs:
           # Both workers must share the session-signing and secret-store keys:
           # the runtime worker reads app-origin session cookies for inline
           # package apps and package-app handoffs.
-          PREVIEW_COOKIE_SECRET="$(openssl rand -hex 32)"
+          if [ "$ENABLE_REPRO" = true ]; then
+            PREVIEW_COOKIE_SECRET="$(node --input-type=module -e '
+              import { derivePreviewReproCookieSecret } from "./tools/preview-rehearsal/unified-permissions-repro.ts"
+              process.stdout.write(derivePreviewReproCookieSecret(process.env.APP_WORKER_NAME, process.env.GITHUB_SHA, process.env.CLOUDFLARE_API_TOKEN))
+            ')"
+          else
+            PREVIEW_COOKIE_SECRET="$(openssl rand -hex 32)"
+          fi
           echo "::add-mask::$PREVIEW_COOKIE_SECRET"
           extra_args+=(--set "COOKIE_SECRET=$PREVIEW_COOKIE_SECRET")
 
@@ -1282,6 +1299,49 @@ jobs:
       preview_name: kody-pr-${{ github.event.pull_request.number }}
       # The merge commit the deploy job checked out, not the PR head.
       sha: ${{ github.sha }}
+
+  repro-unified-permissions:
+    name: 🧪 Reproduce Unified Permissions Backfill
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    if:
+      github.event_name == 'workflow_dispatch' && inputs.action ==
+      'repro-unified-permissions'
+    steps:
+      - name: 🛂 Check disposable branch preview target
+        env:
+          TARGET: ${{ inputs.target }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != branch || "$GITHUB_REF_NAME" == main ||
+                "$TARGET" != branch || "$PREVIEW_NAME" != up-repro ]]; then
+            echo 'Reproduction requires a non-main branch and target=branch preview_name=up-repro.' >&2
+            exit 1
+          fi
+
+      - name: 📦 Checkout
+        uses: actions/checkout@v6.0.2
+
+      - name: 🟢 Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: 📥 Install Dependencies
+        run: npm ci
+
+      - name: 🧪 Seed synthetic org and run pre-paging requests
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          REPRO_SCALE: ${{ inputs.repro_scale }}
+        run: |
+          node tools/preview-rehearsal/unified-permissions-repro.ts \
+            --worker kody-branch-up-repro --confirm kody-branch-up-repro \
+            --sha "$GITHUB_SHA" --scale "$REPRO_SCALE" --ci
 
   cleanup:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
