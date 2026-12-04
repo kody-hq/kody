@@ -426,7 +426,6 @@ function OrgMembersContent({
 			</AccountManagementPanel>
 			{data.canManage ? (
 				<OrgMembersInviteLinks
-					inviteTeamIds={data.inviteTeamIds}
 					roles={data.inviteRoles?.filter(
 						(role) => role === 'member' || role === 'billing',
 					)}

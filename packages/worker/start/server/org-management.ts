@@ -92,18 +92,17 @@ async function orgMemberInviteContext(slug: string) {
 			'You do not have permission to invite members to this organization.',
 		)
 	}
-	return { db: input.env.APP_DB, orgId: access.org.id }
+	return { ...input, db: input.env.APP_DB, orgId: access.org.id }
 }
 
 export const loadOrgInviteTeamOptions = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {
-		const [{ db, orgId }, { listTeams }] = await Promise.all([
+		const [input, { loadAssignableInviteTeams }] = await Promise.all([
 			orgMemberInviteContext(data.slug),
-			import('../../src/orgs/org-teams-list.ts'),
+			import('../../src/app/handlers/org-members.ts'),
 		])
-		const teams = await listTeams(db, orgId)
-		return teams.map(({ id, slug, name }) => ({ id, slug, name }))
+		return loadAssignableInviteTeams(input)
 	})
 
 export const loadOrgMemberInviteLinks = createServerFn({ method: 'GET' })

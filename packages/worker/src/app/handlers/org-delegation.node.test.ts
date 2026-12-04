@@ -24,6 +24,7 @@ import {
 	createOrganizationInviteLink,
 	inviteOrganizationMember,
 	loadOrgMembersData,
+	loadAssignableInviteTeams,
 	revokeOrganizationInviteLink,
 	revokeOrganizationMemberInvite,
 	setOrganizationMemberRole,
@@ -904,6 +905,7 @@ test('web options hide billing and teams that a delegated member cannot confer',
 	expect(members.inviteRoles).not.toContain('billing')
 	expect(members.roleOptions?.member).not.toContain('billing')
 	expect(members.inviteTeamIds).not.toContain(teamId)
+	expect(await loadAssignableInviteTeams({ ...ui, orgId })).toEqual([])
 	const teams = await loadOrgTeamsData({ ...ui, org })
 	expect(teams.teams.map(({ id }) => id)).toContain(teamId)
 	expect(teams.addMemberTeamIds).not.toContain(teamId)

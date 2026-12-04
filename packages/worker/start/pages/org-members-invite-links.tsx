@@ -65,7 +65,6 @@ const memberInviteLinksQuery = createPageQuery(
 export function OrgMembersInviteLinks({
 	links: initialLinks,
 	roles = ['member', 'billing'],
-	inviteTeamIds,
 	slug,
 	queryKey,
 	onMessage,
@@ -73,7 +72,6 @@ export function OrgMembersInviteLinks({
 }: {
 	links?: ReadonlyArray<OrgInviteLinkView>
 	roles?: ReadonlyArray<'member' | 'billing'>
-	inviteTeamIds?: ReadonlyArray<string>
 	slug: string
 	queryKey: QueryKey
 	onMessage: (message: string, tone: 'info' | 'error') => void
@@ -93,9 +91,7 @@ export function OrgMembersInviteLinks({
 		...inviteTeamOptionsQuery(actorKey, { slug }),
 		enabled: activeTab === 'link' && formOpen && advancedOpen,
 	})
-	const teams = (teamOptions.data ?? []).filter(
-		(team) => inviteTeamIds?.includes(team.id) ?? true,
-	)
+	const teams = teamOptions.data ?? []
 	const [creatingLink, setCreatingLink] = useState(false)
 	const [selectedRole, setRole] = useState<'member' | 'billing'>('member')
 	const role = roles.includes(selectedRole)
