@@ -1,9 +1,12 @@
 import { DatabaseSync } from 'node:sqlite'
 import {
+	ownerIdFromStored,
 	personalOrgId,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { compileAccessForActor } from '#worker/authorization/access-compile.ts'
+import { checkPermission } from '#worker/authorization/authorize.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	createInMemoryUserMeterEnv,
@@ -14,6 +17,7 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { legacyOrgMemoryProvenanceUri } from './memory-owner.ts'
 import {
@@ -101,7 +105,7 @@ function insertUser(
 		.run(input.id, input.username, input.email, input.personId)
 }
 
-test('listMemoryReadersForOrgMemory includes owners and memory grant subjects', async () => {
+test('memory readers match Owner read authorization before and after an explicit grant', async () => {
 	const { db, sqlite } = await createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
 	const bob = testStableUserIdFromEmail('bob@example.com')
@@ -172,6 +176,36 @@ test('listMemoryReadersForOrgMemory includes owners and memory grant subjects', 
 	expect(new Set(readers)).toEqual(new Set([personIdFromStored(guest)]))
 	expect(readers).not.toContain(personIdFromStored(ada))
 	expect(readers).not.toContain(personIdFromStored(bob))
+	const orgId = ownerIdFromStored(org!.id)
+	const ownerCanRead = async () => {
+		const access = await compileAccessForActor({
+			db,
+			orgId,
+			userId: ada,
+			role: 'owner',
+		})
+		return checkPermission(
+			{
+				...access,
+				permissions: access.orgPermissions,
+				credentialScopes: null,
+			},
+			'memory:read',
+			{ type: 'memory', id: memoryId, orgId },
+		).allowed
+	}
+	expect(await ownerCanRead()).toBe(false)
+	insertFixtureGrant(sqlite, {
+		orgId,
+		personId: ada,
+		resourceType: 'memory',
+		resourceId: memoryId,
+		permissions: ['memory:read'],
+	})
+	expect(await ownerCanRead()).toBe(true)
+	expect(
+		new Set(await listMemoryReadersForOrgMemory({ db, orgId, memoryId })),
+	).toEqual(new Set([personIdFromStored(guest), personIdFromStored(ada)]))
 })
 
 test('runMemoryPersonalizeCopy copies to readers, skips content duplicates, and is idempotent via provenance', async () => {
