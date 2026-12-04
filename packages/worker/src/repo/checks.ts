@@ -1,3 +1,4 @@
+import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -2391,7 +2392,7 @@ export async function runRepoChecks(input: {
 	) {
 		const graph = await loadReachableStaticKodyDependencyEdges({
 			env: input.env,
-			baseUrl: input.baseUrl ?? input.sourceRoot,
+			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
 			userId: input.userId,
 			rootPackageName: manifest.name,
 			rootDependencies: getDeclaredStaticKodyPackageDependencies(manifest),
@@ -2458,7 +2459,7 @@ export async function runRepoChecks(input: {
 		input.env && input.userId
 			? {
 					env: input.env,
-					baseUrl: input.baseUrl ?? input.sourceRoot,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
 					userId: input.userId,
 				}
 			: null
