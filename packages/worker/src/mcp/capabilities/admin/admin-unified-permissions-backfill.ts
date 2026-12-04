@@ -30,7 +30,7 @@ export const adminUnifiedPermissionsBackfillCapability = defineDomainCapability(
 		name: 'adminUnifiedPermissionsBackfill',
 		contextRuns: 'deny',
 		description:
-			'Plan or apply one page of tagged concrete grants for the active org. Requires an org Owner who is also a site admin. Defaults to dry run. Submit nextCursor to continue; use verify to report parity and enablement eligibility without writing.',
+			'Plan tagged concrete grants for the active org, or apply one snapshot page. Requires an org Owner who is also a site admin. Defaults to dry run. Submit nextCursor to continue; use verify to report parity and enablement eligibility without writing.',
 		keywords: ['admin', 'permission', 'backfill', 'parity', 'enablement'],
 		inputSchema: z.object({
 			apply: z.boolean().optional(),
@@ -70,6 +70,11 @@ export const adminUnifiedPermissionsBackfillCapability = defineDomainCapability(
 						triggerKind: z.string(),
 						state: z.string(),
 						eligible: z.boolean(),
+						legacyEligible: z.boolean().nullable(),
+						change: z.enum(['unchanged', 'lost', 'gained']),
+						packageId: z.string(),
+						instanceId: z.string(),
+						credentialIds: z.array(z.string()),
 						pause: z
 							.object({
 								reason: z.string(),

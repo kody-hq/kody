@@ -272,6 +272,7 @@ async function loadLiveGrantRows(
 	orgIds: ReadonlyArray<string>,
 	userId: string,
 	now: string,
+	excludeBackfillSource?: string,
 ): Promise<Map<string, Array<GrantRow>>> {
 	const rowsByOrg = new Map<string, Array<GrantRow>>()
 	const subjectMatch = grantSubjectMatchSql({
@@ -279,7 +280,10 @@ async function loadLiveGrantRows(
 		personId: userId,
 		now,
 	})
-	const chunkSize = maxD1BoundParameters - subjectMatch.binds.length
+	const excludedSource =
+		excludeBackfillSource === undefined ? [] : [excludeBackfillSource]
+	const chunkSize =
+		maxD1BoundParameters - subjectMatch.binds.length - excludedSource.length
 	for (const chunk of chunkArray(orgIds, chunkSize)) {
 		const result = await db
 			.prepare(
@@ -293,9 +297,10 @@ async function loadLiveGrantRows(
 				 INNER JOIN grant_permissions gp ON gp.grant_id = g.id
 				 WHERE g.org_id IN (${chunk.map(() => '?').join(', ')})
 				   AND g.deleted_at IS NULL
-				   AND ${subjectMatch.sql}`,
+				   AND ${subjectMatch.sql}
+				   ${excludedSource.length > 0 ? 'AND g.backfill_source IS NOT ?' : ''}`,
 			)
-			.bind(...chunk, ...subjectMatch.binds)
+			.bind(...chunk, ...subjectMatch.binds, ...excludedSource)
 			.all<GrantRow & { org_id: string }>()
 		for (const { org_id, ...row } of result.results ?? []) {
 			pushRow(rowsByOrg, org_id, row)
@@ -574,6 +579,8 @@ export async function compileAccessForRequest(input: {
 	db: D1Database
 	request: RequestContext
 }): Promise<CompiledAccess> {
+	const simulation = simulatedAccess.getStore()
+	if (simulation?.request === input.request) return simulation.access
 	const [compiled] = await compileAccessForRequests({
 		db: input.db,
 		requests: [input.request],
@@ -654,6 +661,20 @@ export async function compileAccessForActor(input: {
 }
 
 const bypassAccessCache = new AsyncLocalStorage<true>()
+const simulatedAccess = new AsyncLocalStorage<{
+	request: RequestContext
+	access: CompiledAccess
+}>()
+
+export function withSimulatedAccessForRequest<T>(
+	request: RequestContext,
+	access: CompiledAccess,
+	check: () => Promise<T>,
+) {
+	return withoutDerivedAccessCache(() =>
+		simulatedAccess.run({ request, access }, check),
+	)
+}
 
 export function withoutDerivedAccessCache<T>(run: () => Promise<T>) {
 	return bypassAccessCache.run(true, run)
@@ -711,6 +732,7 @@ export async function compileAccessForConfer(input: {
 	userId: string
 	now: string
 	through: string | null
+	excludeBackfillSource?: string
 }) {
 	const { db, orgId, userId } = input
 	const state = (await readOrgEpochs(db, [orgId])).get(orgId)
@@ -722,7 +744,13 @@ export async function compileAccessForConfer(input: {
 		.first<{ role: OrgRole }>()
 	const role = membership?.role ?? null
 	const [live, allMembers] = await Promise.all([
-		loadLiveGrantRows(db, [orgId], userId, input.now),
+		loadLiveGrantRows(
+			db,
+			[orgId],
+			userId,
+			input.now,
+			input.excludeBackfillSource,
+		),
 		loadAllMembersContextGrantRows(db, role ? [orgId] : []),
 	])
 	const grantRows = [

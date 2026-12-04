@@ -7892,7 +7892,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminUnifiedPermissionsBackfill",
 					"domain": "admin",
-					"description": "Plan or apply one page of tagged concrete grants for the active org. Requires an org Owner who is also a site admin. Defaults to dry run. Submit nextCursor to continue; use verify to report parity and enablement eligibility without writing.",
+					"description": "Plan tagged concrete grants for the active org, or apply one snapshot page. Requires an org Owner who is also a site admin. Defaults to dry run. Submit nextCursor to continue; use verify to report parity and enablement eligibility without writing.",
 					"keywords": [
 						"admin",
 						"permission",
@@ -8138,6 +8138,32 @@ export const capabilityManifest = {
 												"eligible": {
 													"type": "boolean"
 												},
+												"legacyEligible": {
+													"type": [
+														"boolean",
+														"null"
+													]
+												},
+												"change": {
+													"type": "string",
+													"enum": [
+														"unchanged",
+														"lost",
+														"gained"
+													]
+												},
+												"packageId": {
+													"type": "string"
+												},
+												"instanceId": {
+													"type": "string"
+												},
+												"credentialIds": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												},
 												"pause": {
 													"anyOf": [
 														{
@@ -8192,6 +8218,11 @@ export const capabilityManifest = {
 												"triggerKind",
 												"state",
 												"eligible",
+												"legacyEligible",
+												"change",
+												"packageId",
+												"instanceId",
+												"credentialIds",
 												"pause"
 											],
 											"additionalProperties": false
@@ -8210,7 +8241,7 @@ export const capabilityManifest = {
 						]
 					},
 					"inputTypeDefinition": "type AdminUnifiedPermissionsBackfillInput = {\n\tapply?: boolean\n\tverify?: boolean\n\tcursor?: {\n\torgId: string\n\tafterGrant: string | null\n}\n}",
-					"outputTypeDefinition": "type AdminUnifiedPermissionsBackfillOutput = {\n\torgId: string | null\n\tplanned: number\n\twritten: number\n\tapplied: number\n\tnextCursor: {\n\torgId: string\n\tafterGrant: string | null\n} | null\n\tgrants: Array<{\n\tmember: {\n\tuser_id: string\n\trole: string\n}\n\tresource: {\n\ttype: string\n\tid: string\n}\n\tpermissions: Array<string>\n}>\n} | {\n\torgId: string\n\tdecisions: number\n\tfailures: Array<{\n\tuserId: string\n\tpermission: string\n\tresource: string | null\n\tbefore: boolean\n\tafter: boolean\n}>\n\texpectedDeltas: Array<{\n\tuserId: string\n\tkind: string\n\tpermission?: string\n}>\n\tenablements: Array<{\n\tid: string\n\tenablerUserId: string\n\ttriggerKind: string\n\tstate: string\n\teligible: boolean\n\tpause: {\n\treason: string\n\tpermission: string | null\n\tresourceType: string | null\n\tresourceId: string | null\n\tcredentialId: string | null\n} | null\n}>\n}"
+					"outputTypeDefinition": "type AdminUnifiedPermissionsBackfillOutput = {\n\torgId: string | null\n\tplanned: number\n\twritten: number\n\tapplied: number\n\tnextCursor: {\n\torgId: string\n\tafterGrant: string | null\n} | null\n\tgrants: Array<{\n\tmember: {\n\tuser_id: string\n\trole: string\n}\n\tresource: {\n\ttype: string\n\tid: string\n}\n\tpermissions: Array<string>\n}>\n} | {\n\torgId: string\n\tdecisions: number\n\tfailures: Array<{\n\tuserId: string\n\tpermission: string\n\tresource: string | null\n\tbefore: boolean\n\tafter: boolean\n}>\n\texpectedDeltas: Array<{\n\tuserId: string\n\tkind: string\n\tpermission?: string\n}>\n\tenablements: Array<{\n\tid: string\n\tenablerUserId: string\n\ttriggerKind: string\n\tstate: string\n\teligible: boolean\n\tlegacyEligible: boolean | null\n\tchange: \"unchanged\" | \"lost\" | \"gained\"\n\tpackageId: string\n\tinstanceId: string\n\tcredentialIds: Array<string>\n\tpause: {\n\treason: string\n\tpermission: string | null\n\tresourceType: string | null\n\tresourceId: string | null\n\tcredentialId: string | null\n} | null\n}>\n}"
 				},
 				{
 					"name": "adminRunLogSqlBilling",

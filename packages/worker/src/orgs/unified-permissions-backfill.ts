@@ -16,8 +16,11 @@ import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import {
 	compileAccessForConfer,
 	resourceGrantKey,
+	type CompiledAccess,
 } from '#worker/authorization/access-compile.ts'
 import { checkEnablementContinuity } from '#worker/enablements/run-gate.ts'
+import { loadTriggerPicks } from '#worker/enablements/credential-mapping-pause.ts'
+import { listEnablementsForOrg } from '#worker/enablements/repo.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { andActiveOrgSql } from '#worker/soft-delete/live-sql.ts'
@@ -37,6 +40,17 @@ type Resource = {
 	family: OrgResourceType
 	creator: string | null
 	reveal?: boolean
+}
+type PlannedGrant = {
+	id: string
+	resource: Resource
+	member: Member
+	permissions: ReadonlyArray<OrgPermission>
+}
+type SnapshotPage = {
+	planned: number
+	grants: Array<PlannedGrant>
+	next: string | null
 }
 
 const noImplicitPermission = new Set<OrgPermission>([
@@ -64,16 +78,22 @@ async function inventory(env: Env, orgId: string): Promise<Array<Resource>> {
 			entry.creatorUserId,
 		]),
 	)
-	const { results: memoryCreators } = await auditDatabaseFromEnvOrThrow(env)
+	const { results: domainCreators } = await auditDatabaseFromEnvOrThrow(env)
 		.prepare(
-			`SELECT resource_id, actor_user_id FROM org_audit_events
-		WHERE org_id = ? AND result = 'success' AND action = 'memory.created' AND actor_user_id IS NOT NULL
-		ORDER BY created_at DESC, id DESC`,
+			`SELECT resource_type, resource_id, actor_user_id FROM org_audit_events
+		WHERE org_id = ? AND result = 'success' AND action IN ('memory.created', 'job.created') AND actor_user_id IS NOT NULL
+		ORDER BY created_at ASC, id ASC`,
 		)
 		.bind(orgId)
-		.all<{ resource_id: string; actor_user_id: string }>()
-	for (const row of memoryCreators)
-		creators.set(resourceGrantKey('memory', row.resource_id), row.actor_user_id)
+		.all<{
+			resource_type: 'job' | 'memory'
+			resource_id: string
+			actor_user_id: string
+		}>()
+	for (const row of domainCreators) {
+		const key = resourceGrantKey(row.resource_type, row.resource_id)
+		if (!creators.has(key)) creators.set(key, row.actor_user_id)
+	}
 	const tables = [
 		[
 			`SELECT id, NULL AS creator FROM saved_packages WHERE user_id = ? AND deleted_at IS NULL`,
@@ -129,6 +149,17 @@ async function inventory(env: Env, orgId: string): Promise<Array<Resource>> {
 			'execution_context',
 			'execution_context',
 		],
+		[
+			`SELECT mc.id, NULL AS creator FROM machine_capabilities mc
+			JOIN execution_contexts c ON c.id = mc.context_id
+			WHERE mc.removed_at IS NULL AND c.revoked_at IS NULL AND (
+				c.org_id = ?1 OR EXISTS (
+					SELECT 1 FROM execution_context_org_attachments a WHERE a.context_id = c.id AND a.org_id = ?1
+				)
+			)`,
+			'machine_capability',
+			'machine_capability',
+		],
 	] as const
 	const results = await env.APP_DB.batch<{
 		id: string
@@ -174,7 +205,10 @@ async function inventory(env: Env, orgId: string): Promise<Array<Resource>> {
 			id: job.id,
 			type: 'job',
 			family: 'job',
-			creator: job.created_by_user_id ?? orgId,
+			creator:
+				job.created_by_user_id ??
+				creators.get(resourceGrantKey('job', job.id)) ??
+				orgId,
 		})
 	}
 	return [...resources.values()]
@@ -182,47 +216,47 @@ async function inventory(env: Env, orgId: string): Promise<Array<Resource>> {
 
 async function loadOrgPlan(env: Env, orgId: string) {
 	const db = env.APP_DB
-	const [resources, membersResult, grantsResult] = await Promise.all([
-		inventory(env, orgId),
-		db
-			.prepare(`SELECT m.user_id, m.role FROM org_memberships m
+	const [resources, membersResult, grantsResult, enablements] =
+		await Promise.all([
+			inventory(env, orgId),
+			db
+				.prepare(`SELECT m.user_id, m.role FROM org_memberships m
 			JOIN users u ON u.stable_user_id = m.user_id
 			WHERE m.org_id = ? AND m.deleted_at IS NULL AND u.deleted_at IS NULL
 			AND u.deleting_at IS NULL AND u.suspended_at IS NULL`)
-			.bind(orgId)
-			.all<Member>(),
-		// Both live and revoked grants are relevant: do not restore a revoked grant.
-		db
-			.prepare(`SELECT subject_id, resource_type, resource_id, backfill_source, deleted_at
+				.bind(orgId)
+				.all<Member>(),
+			// Both live and revoked grants are relevant: do not restore a revoked grant.
+			db
+				.prepare(`SELECT subject_id, resource_type, resource_id, backfill_source
 			FROM grants WHERE org_id = ? AND subject_type = 'user'`)
-			.bind(orgId)
-			.all<{
-				subject_id: string
-				resource_type: string
-				resource_id: string
-				backfill_source: string | null
-				deleted_at: string | null
-			}>(),
-	])
+				.bind(orgId)
+				.all<{
+					subject_id: string
+					resource_type: string
+					resource_id: string
+					backfill_source: string | null
+				}>(),
+			listEnablementsForOrg({ db, orgId }),
+		])
+	const dependencies = new Set<string>()
+	for (const enablement of enablements) {
+		const key = (type: OrgGrantResourceType, id: string) =>
+			JSON.stringify([type, id, enablement.enablerUserId])
+		dependencies.add(key('package', enablement.packageId))
+		if (enablement.triggerKind === 'cron')
+			dependencies.add(key('job', enablement.instanceId))
+		if (enablement.pause?.credentialId)
+			dependencies.add(key('credential', enablement.pause.credentialId))
+		for (const pick of await loadTriggerPicks(db, enablement))
+			for (const id of pick.ids) dependencies.add(key('credential', id))
+	}
 	const key = (userId: string, type: string, id: string) =>
 		JSON.stringify([type, id, userId])
-	const prior = new Map<
-		string,
-		{ any: boolean; tagged: boolean; liveTagged: boolean }
-	>()
+	const prior = new Map<string, boolean>()
 	for (const grant of grantsResult.results) {
 		const id = key(grant.subject_id, grant.resource_type, grant.resource_id)
-		const state = prior.get(id) ?? {
-			any: false,
-			tagged: false,
-			liveTagged: false,
-		}
-		state.any = true
-		if (grant.backfill_source === source) {
-			state.tagged = true
-			state.liveTagged ||= grant.deleted_at === null
-		}
-		prior.set(id, state)
+		prior.set(id, prior.get(id) === true || grant.backfill_source === source)
 	}
 	const members = membersResult.results
 	const privileged = members.filter(
@@ -244,7 +278,7 @@ async function loadOrgPlan(env: Env, orgId: string) {
 		})
 		permanent.set(member.user_id, through)
 	}
-	const plan = []
+	const plan: Array<PlannedGrant> = []
 	for (const resource of resources) {
 		const creator = resource.creator ? byId.get(resource.creator) : null
 		const subjects =
@@ -254,7 +288,7 @@ async function loadOrgPlan(env: Env, orgId: string) {
 		for (const member of subjects) {
 			const id = key(member.user_id, resource.type, resource.id)
 			const existing = prior.get(id)
-			if (existing?.tagged) continue
+			if (existing === true) continue
 			const hasFloor = member.role === 'owner' || member.role === 'admin'
 			const access = permanent.get(member.user_id)
 			const permissions = hasFloor
@@ -265,22 +299,60 @@ async function loadOrgPlan(env: Env, orgId: string) {
 								.get(resourceGrantKey(resource.type, resource.id))
 								?.has(permission),
 					)
-				: existing?.any
+				: existing !== undefined
 					? []
 					: permissionsForCreator(resource.family, resource.reveal)
 			if (permissions.length) plan.push({ id, resource, member, permissions })
 		}
 	}
-	plan.sort((left, right) =>
-		left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+	plan.sort(
+		(left, right) =>
+			Number(dependencies.has(right.id)) - Number(dependencies.has(left.id)) ||
+			(left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
 	)
-	return {
-		plan,
-		resources,
-		privileged,
-		written: Array.from(prior.values()).filter((state) => state.liveTagged)
-			.length,
+	return { plan }
+}
+
+async function snapshotPage(
+	env: Env,
+	orgId: string,
+	afterGrant: string | null,
+) {
+	const db = env.APP_DB
+	const read = () =>
+		db
+			.prepare(`SELECT plan_json FROM unified_permission_backfill_snapshots
+			WHERE org_id = ? AND after_grant = ?`)
+			.bind(orgId, afterGrant ?? '')
+			.first<{ plan_json: string }>()
+	let saved = await read()
+	if (saved) return JSON.parse(saved.plan_json) as SnapshotPage
+	if (afterGrant !== null)
+		throw new Error('Backfill snapshot cursor not found.')
+	const { plan } = await loadOrgPlan(env, orgId)
+	const statements = []
+	let previous = ''
+	for (let offset = 0; offset < Math.max(1, plan.length); offset += pageSize) {
+		const grants = plan.slice(offset, offset + pageSize)
+		const next = offset + pageSize < plan.length ? grants.at(-1)!.id : null
+		const page: SnapshotPage = { planned: plan.length, grants, next }
+		statements.push(
+			db
+				.prepare(`INSERT INTO unified_permission_backfill_snapshots (org_id, after_grant, plan_json)
+				SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
+					SELECT 1 FROM unified_permission_backfill_progress WHERE org_id = ?1
+				) AND NOT EXISTS (
+					SELECT 1 FROM unified_permission_backfill_snapshots WHERE org_id = ?1 AND after_grant = ''
+				)`)
+				.bind(orgId, previous, JSON.stringify(page)),
+		)
+		previous = next ?? ''
 	}
+	// Insert the first page last so its existence gates the entire atomic batch.
+	statements.push(statements.shift()!)
+	await db.batch(statements)
+	saved = await read()
+	return saved ? (JSON.parse(saved.plan_json) as SnapshotPage) : null
 }
 
 export async function backfillUnifiedPermissions(input: {
@@ -313,20 +385,24 @@ export async function backfillUnifiedPermissions(input: {
 			nextCursor: null,
 			grants: [],
 		}
-	const snapshot = await loadOrgPlan(input.env, org.id)
 	const complete = await db
 		.prepare(
 			'SELECT 1 FROM unified_permission_backfill_progress WHERE org_id = ?',
 		)
 		.bind(org.id)
 		.first()
-	const afterGrant = cursor?.afterGrant
-	const all = snapshot.plan.filter(
-		(grant) => !afterGrant || grant.id > afterGrant,
-	)
-	const page = complete ? [] : all.slice(0, pageSize)
+	const snapshot = complete
+		? null
+		: input.mode === 'apply'
+			? await snapshotPage(input.env, org.id, cursor?.afterGrant ?? null)
+			: await loadOrgPlan(input.env, org.id).then(({ plan }) => ({
+					planned: plan.length,
+					grants: plan,
+					next: null,
+				}))
+	const page = snapshot?.grants ?? []
 	let applied = 0
-	if (input.mode === 'apply' && !complete) {
+	if (input.mode === 'apply' && snapshot) {
 		const audit = orgAuditWriterForPerson(input.env, {
 			userId: input.actorUserId ?? null,
 		})
@@ -345,35 +421,38 @@ export async function backfillUnifiedPermissions(input: {
 			})
 			if (changed) applied += 1
 		}
-		if (all.length <= page.length) {
-			const outstanding = await loadOrgPlan(input.env, org.id)
-			if (outstanding.plan.length > 0) {
-				throw new Error(
-					'Backfill inventory changed; restart this org from the first page.',
-				)
-			}
-			await db
-				.prepare(
-					`INSERT INTO unified_permission_backfill_progress (org_id, completed_at)
+		if (snapshot.next === null) {
+			await db.batch([
+				db
+					.prepare(
+						`INSERT INTO unified_permission_backfill_progress (org_id, completed_at)
 				VALUES (?, ?) ON CONFLICT (org_id) DO NOTHING`,
-				)
-				.bind(org.id, new Date().toISOString())
-				.run()
+					)
+					.bind(org.id, new Date().toISOString()),
+				db
+					.prepare(
+						'DELETE FROM unified_permission_backfill_snapshots WHERE org_id = ?',
+					)
+					.bind(org.id),
+			])
 		}
 	}
-	const last = page.at(-1)
+	const written = await db
+		.prepare(`SELECT count(*) AS count FROM grants
+		WHERE org_id = ? AND backfill_source = ? AND deleted_at IS NULL`)
+		.bind(org.id, source)
+		.first<{ count: number }>()
 	return {
 		orgId: org.id,
-		planned: complete ? 0 : snapshot.plan.length,
-		written: snapshot.written,
+		planned: snapshot?.planned ?? 0,
+		written: (written?.count ?? 0) - applied,
 		applied,
 		grants: page,
-		nextCursor:
-			all.length > page.length && last
-				? { orgId: org.id, afterGrant: last.id }
-				: orgId
-					? null
-					: { orgId: org.id, afterGrant: null },
+		nextCursor: snapshot?.next
+			? { orgId: org.id, afterGrant: snapshot.next }
+			: orgId
+				? null
+				: { orgId: org.id, afterGrant: null },
 	}
 }
 
@@ -382,20 +461,61 @@ export async function verifyUnifiedPermissions(input: {
 	orgId: string
 }) {
 	const { env, orgId } = input
-	const { privileged, resources } = await loadOrgPlan(env, orgId)
+	const resources = await inventory(env, orgId)
+	const db = env.APP_DB
+	const now = new Date().toISOString()
+	const { results: privileged } = await db
+		.prepare(`SELECT m.user_id, m.role FROM org_memberships m
+		JOIN users u ON u.stable_user_id = m.user_id
+		WHERE m.org_id = ? AND m.deleted_at IS NULL AND m.role IN ('owner', 'admin')
+		AND u.deleted_at IS NULL AND u.deleting_at IS NULL AND u.suspended_at IS NULL`)
+		.bind(orgId)
+		.all<Member>()
+	const compileArgs = (userId: string) => ({
+		db,
+		orgId: ownerIdFromStored(orgId),
+		userId,
+		now,
+		through: null,
+	})
+	const baseline = new Map<
+		string,
+		Promise<Awaited<ReturnType<typeof compileAccessForConfer>>>
+	>()
+	const withoutBackfill = (userId: string) => {
+		let compile = baseline.get(userId)
+		if (!compile) {
+			compile = compileAccessForConfer({
+				...compileArgs(userId),
+				excludeBackfillSource: source,
+			})
+			baseline.set(userId, compile)
+		}
+		return compile
+	}
+	const floors = new Map(
+		resources.map((resource) => [
+			resourceGrantKey(resource.type, resource.id),
+			new Set(floorPermissions(resource)),
+		]),
+	)
 	const failures = []
 	const expectedDeltas = []
 	let decisions = 0
 	for (const member of privileged) {
-		const { current } = await compileAccessForConfer({
-			db: env.APP_DB,
-			orgId: ownerIdFromStored(orgId),
-			userId: member.user_id,
-			now: new Date().toISOString(),
-			through: null,
-		})
-		for (const permission of orgRolePermissions) {
-			const before = member.role === 'owner' || permission !== 'org:delete'
+		const [{ current }, { current: preexisting }] = await Promise.all([
+			compileAccessForConfer(compileArgs(member.user_id)),
+			withoutBackfill(member.user_id),
+		])
+		const rolePermissions = new Set(
+			orgRolePermissions.filter(
+				(permission) => member.role === 'owner' || permission !== 'org:delete',
+			),
+		)
+		for (const permission of orgPermissions) {
+			const before =
+				rolePermissions.has(permission) ||
+				preexisting.orgPermissions.has(permission)
 			const after = current.orgPermissions.has(permission)
 			decisions += 1
 			if (before !== after)
@@ -407,19 +527,31 @@ export async function verifyUnifiedPermissions(input: {
 					after,
 				})
 		}
-		for (const resource of resources) {
-			const key = resourceGrantKey(resource.type, resource.id)
-			for (const permission of floorPermissions(resource)) {
+		const keys = new Set([
+			...floors.keys(),
+			...current.resourcePermissions.keys(),
+			...preexisting.resourcePermissions.keys(),
+		])
+		for (const key of keys) {
+			const floor = floors.get(key)
+			const oldExact = preexisting.resourcePermissions.get(key)
+			const newExact = current.resourcePermissions.get(key)
+			for (const permission of orgPermissions) {
 				decisions += 1
+				const baselineWide = preexisting.orgPermissions.has(permission)
+				const before =
+					floor?.has(permission) === true ||
+					oldExact?.has(permission) === true ||
+					baselineWide
 				const after =
-					current.orgPermissions.has(permission) ||
-					current.resourcePermissions.get(key)?.has(permission) === true
-				if (!after)
+					newExact?.has(permission) === true ||
+					current.orgPermissions.has(permission)
+				if (before !== after)
 					failures.push({
 						userId: member.user_id,
 						permission,
 						resource: key,
-						before: true,
+						before,
 						after,
 					})
 			}
@@ -441,7 +573,23 @@ export async function verifyUnifiedPermissions(input: {
 			}
 		}
 	}
-	const enablements = await checkEnablementContinuity({ env, orgId })
+	const enablements = await checkEnablementContinuity({
+		env,
+		orgId,
+		async referenceAccess(userId): Promise<CompiledAccess> {
+			const { role, current } = await withoutBackfill(userId)
+			if (role !== 'owner' && role !== 'admin') return current
+			return {
+				...current,
+				orgPermissions: new Set([
+					...current.orgPermissions,
+					'package:execute',
+					'secret:use',
+					'integration:use',
+				]),
+			}
+		},
+	})
 	return { orgId, decisions, failures, expectedDeltas, enablements }
 }
 

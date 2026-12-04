@@ -31,9 +31,23 @@ node tools/unified-permissions.ts --url "$ORIGIN_URL" --org "$ORG_ID" --apply
 node tools/unified-permissions.ts --url "$ORIGIN_URL" --org "$ORG_ID" --verify
 ```
 
-Apply also verifies parity. Re-running doesn't re-create revoked backfill grants
-or repeat audit events. A completed org no longer receives migration grants; the
-creator-grant path covers new resources.
+Apply stages a per-org plan on the first request and reads the saved pages on
+subsequent requests; it does not re-read JOBS_DB, AUDIT_DB, or FileStore on each
+page. Dry run returns the whole org plan without staging it. The verifier
+re-reads the authoritative stores, compares compiled holdings in both directions
+(including grant keys absent from inventory), and runs the same enablement gate
+under the legacy floor and current access. It reports lost and gained
+eligibility and the dependencies seen by the gate; event-specific audience and
+sender checks still need an actual event. Cutover fails on lost eligibility, not
+when an enablement was ineligible under both models.
+
+The jobs inventory uses the JOBS_DB owner key (`jobs.user_id`), including legacy
+personal-owner IDs. Package bindings and profile provenance don't change that
+key; the recorded person, not the profile, receives any creator grant.
+
+Re-running doesn't re-create revoked backfill grants or repeat audit events. A
+completed org no longer receives migration grants; the creator-grant path covers
+new resources.
 
 ## Known compatibility deltas
 

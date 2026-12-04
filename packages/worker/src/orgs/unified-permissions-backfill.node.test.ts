@@ -4,8 +4,10 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
 import { insertEnablement } from '#worker/enablements/repo.ts'
+import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
 import {
 	recordOrgAuditEvent,
 	orgAuditWriterForPerson,
@@ -35,13 +37,18 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 	const owner = personIdFromStored('person-owner')
 	const admin = personIdFromStored('person-admin')
 	const creator = personIdFromStored('person-creator')
-	for (const id of [orgId, other]) {
+	for (const id of [orgId, other, owner]) {
 		sqlite
 			.prepare(
 				'INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, ?, ?)',
 			)
 			.run(id, id, now, now)
 	}
+	sqlite
+		.prepare(
+			'INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, ?, ?)',
+		)
+		.run(owner, owner, 'owner', now)
 	for (const [i, [id, role]] of [
 		[owner, 'owner'],
 		[admin, 'admin'],
@@ -68,12 +75,41 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 			VALUES (?, ?, ?, ?, '', ?)`)
 			.run(pkg!, id!, pkg!, pkg!, pkg!)
 	}
-	jobsSqlite
-		.prepare(`INSERT INTO jobs (
+	const insertJob = jobsSqlite.prepare(`INSERT INTO jobs (
 		id, user_id, created_by_user_id, name, source_id, storage_id, schedule_json,
 		timezone, caller_context_json, created_at, updated_at, next_run_at
-	) VALUES ('job-from-jobs', ?, ?, 'daily', 'src-1', 'job:daily', '{}', 'UTC', '{}', ?, ?, ?)`)
-		.run(orgId, creator, now, now, now)
+	) VALUES (?, ?, ?, 'daily', 'src-1', ?, '{}', 'UTC', ?, ?, ?, ?)`)
+	const insertOwnedJob = (
+		id: string,
+		ownerId: string,
+		person: string | null,
+		context: object = {},
+	) =>
+		insertJob.run(
+			id,
+			ownerId,
+			person,
+			id,
+			JSON.stringify(context),
+			now,
+			now,
+			now,
+		)
+	insertOwnedJob('job-from-jobs', orgId, creator)
+	const packageJob = buildPackageJobId('package-test', 'daily')
+	const profileJob = buildPackageJobId('package-test', 'profile-daily')
+	insertOwnedJob(packageJob, orgId, creator, {
+		storageContext: { packageId: 'package-test' },
+	})
+	insertOwnedJob(profileJob, orgId, null, {
+		storageContext: { packageId: 'package-test' },
+	})
+	insertOwnedJob('job-legacy-owner', orgId, null)
+	insertOwnedJob('job-owned-elsewhere', other, creator, {
+		storageContext: { packageId: 'package-test' },
+	})
+	insertOwnedJob('job-person-owned', owner, null)
+	const inventoryCalls: Array<string> = []
 	const env = {
 		APP_DB: db,
 		AUDIT_DB: auditDb,
@@ -82,7 +118,16 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 			idFromName: (name: string) => name,
 			get: () => ({
 				async permissionBackfillInventory(id: string) {
-					return id === orgId ? [{ id: 'file-from-do', creator }] : []
+					inventoryCalls.push(id)
+					return id === orgId
+						? [
+								{ id: 'file-from-do', creator },
+								...Array.from({ length: 7 }, (_, index) => ({
+									id: `file-${index}`,
+									creator,
+								})),
+							]
+						: []
 				},
 			}),
 		},
@@ -94,7 +139,29 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 		resourceId: 'package-test',
 		details: { firstPublish: true },
 	})
-	await insertEnablement({
+	await recordOrgAuditEvent(orgAuditWriterForPerson(env, { userId: creator }), {
+		orgId,
+		action: 'job.created',
+		resourceType: 'job',
+		resourceId: profileJob,
+	})
+	const profileEnablement = await insertEnablement({
+		db,
+		enablement: {
+			orgId,
+			packageId: 'package-test',
+			triggerKind: 'cron',
+			instanceId: profileJob,
+			triggerName: 'profile-daily',
+			enablerUserId: creator,
+			enablerProfileId: 'profile-test',
+			origin: 'migrated',
+		},
+	})
+	sqlite
+		.prepare("UPDATE enablements SET state = 'off' WHERE id = ?")
+		.run(profileEnablement.id)
+	const enablement = await insertEnablement({
 		db,
 		enablement: {
 			orgId,
@@ -106,6 +173,37 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 			origin: 'migrated',
 		},
 	})
+	sqlite.exec(`INSERT INTO secret_buckets (id, user_id, scope, binding_key) VALUES ('bucket', 'org-test', 'user', '');
+		INSERT INTO secret_entries (id, bucket_id, name, encrypted_value, provider)
+		VALUES ('credential-test', 'bucket', 'chat', 'non-empty-fixture', 'slack');`)
+	const needs = vi
+		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
+		.mockResolvedValue([
+			{
+				key: 'chat',
+				kind: 'secret',
+				provider: 'slack',
+				description: 'Chat',
+				multiple: false,
+				supplier: 'executor',
+			},
+		])
+	sqlite
+		.prepare(`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, person_user_id, enablement_id, credential_ids_json, created_at, updated_at)
+		VALUES ('mapping', ?, 'package-test', 'chat', 'enablement', ?, ?, '["credential-test"]', ?, ?)`)
+		.run(orgId, admin, enablement.id, now, now)
+	expect(
+		(await backfillUnifiedPermissions({ env, orgId: owner, mode: 'dry_run' }))
+			.grants,
+	).toEqual([
+		expect.objectContaining({
+			member: expect.objectContaining({ user_id: owner }),
+			resource: expect.objectContaining({
+				id: 'job-person-owned',
+				type: 'job',
+			}),
+		}),
+	])
 	const verify = () => verifyUnifiedPermissions({ env, orgId })
 	const grants = () => sqlite.prepare('SELECT * FROM grants ORDER BY id').all()
 	const epoch = () =>
@@ -115,19 +213,43 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 	const beforeEpoch = epoch()
 	const dry = await run('dry_run')
 	expect(dry).toMatchObject({
-		planned: 9,
+		planned: 40,
 		written: 0,
 		applied: 0,
 		nextCursor: null,
 	})
 	expect(grants()).toEqual([])
+	expect(
+		sqlite.prepare('SELECT * FROM unified_permission_backfill_snapshots').all(),
+	).toEqual([])
 	expect(epoch()).toEqual(beforeEpoch)
-	expect((await verify()).enablements).toMatchObject([{ eligible: false }])
+	expect((await verify()).enablements).toMatchObject([
+		{
+			eligible: false,
+			legacyEligible: true,
+			change: 'lost',
+			credentialIds: ['credential-test'],
+			packageId: 'package-test',
+			instanceId: 'job-from-jobs',
+		},
+	])
 	expect((await verify()).failures).not.toEqual([])
 	expect(sqlite.prepare('SELECT * FROM access_cache').all()).toEqual([])
-	expect(await run('apply')).toMatchObject({ applied: 9, nextCursor: null })
+	inventoryCalls.length = 0
+	const first = await run('apply')
+	expect(first.applied).toBe(25)
+	expect(first.grants).toEqual(dry.grants.slice(0, 25))
+	const last = await backfillUnifiedPermissions({
+		env,
+		orgId,
+		mode: 'apply',
+		cursor: first.nextCursor!,
+	})
+	expect(last).toMatchObject({ applied: 15, nextCursor: null })
+	expect(last.grants).toEqual(dry.grants.slice(25))
+	expect(inventoryCalls).toEqual([orgId])
 	const written = grants()
-	expect(written).toHaveLength(9)
+	expect(written).toHaveLength(40)
 	expect(written).toEqual(
 		written.map(() =>
 			expect.objectContaining({
@@ -146,15 +268,25 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 				resource_id: 'job-from-jobs',
 				subject_id: admin,
 			}),
+			...[packageJob, profileJob].map((id) =>
+				expect.objectContaining({ resource_id: id, subject_id: creator }),
+			),
+			expect.objectContaining({
+				resource_id: 'job-legacy-owner',
+				subject_id: owner,
+			}),
 			expect.objectContaining({
 				resource_id: 'package-test',
 				subject_id: creator,
 			}),
 		]),
 	)
+	expect(written).not.toContainEqual(
+		expect.objectContaining({ resource_id: 'job-owned-elsewhere' }),
+	)
 	const nextEpoch = epoch()
 	expect(nextEpoch).not.toEqual(beforeEpoch)
-	expect(await run('apply')).toMatchObject({ applied: 0, written: 9 })
+	expect(await run('apply')).toMatchObject({ applied: 0, written: 40 })
 	expect(grants()).toEqual(written)
 	expect(epoch()).toEqual(nextEpoch)
 	expect(
@@ -164,10 +296,57 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 			)
 			.bind(orgId)
 			.first(),
-	).toEqual({ count: 9 })
+	).toEqual({ count: 40 })
 	expect(await verify()).toMatchObject({
 		failures: [],
-		enablements: [{ eligible: true, enablerUserId: admin }],
+		enablements: [
+			{
+				eligible: true,
+				legacyEligible: true,
+				change: 'unchanged',
+				enablerUserId: admin,
+				credentialIds: ['credential-test'],
+			},
+		],
 	})
+	sqlite
+		.prepare(`DELETE FROM grant_permissions WHERE permission = 'secret:use' AND grant_id IN (
+		SELECT id FROM grants WHERE resource_id = 'credential-test' AND subject_id = ?
+	)`)
+		.run(admin)
+	expect((await verify()).enablements).toMatchObject([
+		{
+			eligible: false,
+			legacyEligible: true,
+			change: 'lost',
+		},
+	])
+	sqlite
+		.prepare(
+			`UPDATE secret_entries SET deleted_at = ? WHERE id = 'credential-test'`,
+		)
+		.run(now)
+	expect((await verify()).enablements).toMatchObject([
+		{
+			eligible: false,
+			legacyEligible: false,
+			change: 'unchanged',
+		},
+	])
+	sqlite
+		.prepare(`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at, backfill_source)
+		VALUES ('extra', ?, 'machine_capability', 'unknown', 'user', ?, ?, ?, ?, 'unified-resource-permissions')`)
+		.run(orgId, admin, owner, now, now)
+	sqlite.exec(
+		`INSERT INTO grant_permissions (grant_id, permission) VALUES ('extra', 'machine_capability:use')`,
+	)
+	expect((await verify()).failures).toContainEqual({
+		userId: admin,
+		resource: 'machine_capability:unknown',
+		permission: 'machine_capability:use',
+		before: false,
+		after: true,
+	})
+	needs.mockRestore()
 	expect(sqlite.prepare('SELECT * FROM access_cache').all()).toEqual([])
 })

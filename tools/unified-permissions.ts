@@ -76,14 +76,15 @@ export async function runUnifiedPermissions(input: {
 	for (const orgId of orgs) {
 		const report = await request<{
 			failures: Array<unknown>
-			enablements: Array<{ id: string; state: string; eligible: boolean }>
+			enablements: Array<{
+				id: string
+				change: 'unchanged' | 'lost' | 'gained'
+			}>
 		}>({ orgId, verify: true })
 		console.log(JSON.stringify(report))
 		failed ||=
 			report.failures.length > 0 ||
-			report.enablements.some(
-				(enablement) => enablement.state === 'on' && !enablement.eligible,
-			)
+			report.enablements.some((enablement) => enablement.change === 'lost')
 	}
 	if (failed)
 		throw new Error(
