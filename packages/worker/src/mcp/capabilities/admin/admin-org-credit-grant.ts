@@ -6,10 +6,7 @@ import {
 	AdminOrgBillingMutationError,
 	grantAdminCreditsToOrg,
 } from '#worker/admin/org-billing-mutations.ts'
-import {
-	AdminOrgLimitOverrideError,
-	orgLimitOverrideReasonMaxLength,
-} from '#worker/admin/org-limit-overrides.ts'
+import { orgLimitOverrideReasonMaxLength } from '#worker/admin/org-limit-overrides.ts'
 import {
 	creditAdminGrantIdempotencyKeyMaxLength,
 	creditAdminGrantMaxCents,
@@ -108,10 +105,7 @@ export const adminOrgCreditGrantCapability = defineDomainCapability(
 							platformAudit: false,
 						})
 					} catch (error) {
-						if (
-							error instanceof AdminOrgLimitOverrideError ||
-							error instanceof AdminOrgBillingMutationError
-						) {
+						if (error instanceof AdminOrgBillingMutationError) {
 							throw new McpCallerError(error.message, { cause: error })
 						}
 						throw error

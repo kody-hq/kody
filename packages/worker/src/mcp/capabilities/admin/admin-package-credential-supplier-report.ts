@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	getNodeName,
 	listScannableModulePaths,
@@ -276,7 +277,9 @@ export const adminPackageCredentialSupplierReportCapability =
 						? await ctx.env.BUNDLE_ARTIFACTS_KV.get<ReportState>(key, 'json')
 						: null
 					if (args.runId && !current) {
-						throw new Error('Credential supplier report run was not found.')
+						throw new McpCallerError(
+							'Credential supplier report run was not found. Omit runId to start a new run.',
+						)
 					}
 					const state: ReportState = current ?? {
 						cursor: null,

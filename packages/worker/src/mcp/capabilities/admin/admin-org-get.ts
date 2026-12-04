@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { loadAdminOrgDetail } from '#worker/admin/orgs-data.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -101,7 +102,13 @@ export const adminOrgGetCapability = defineDomainCapability(
 					orgId: args.orgId,
 					slug: args.org,
 				})
-				if (!detail) throw new Error('Organization not found.')
+				if (!detail) {
+					throw new McpCallerError(
+						args.orgId === undefined
+							? `Organization not found for org "${args.org}". Deleted organizations are included, so no org has this slug. Check the slug, or pass orgId (orgs.id) instead.`
+							: `Organization not found for orgId "${args.orgId}". Deleted organizations are included, so no org has this id. A personal org id can differ from the person's stable_user_id; check it, or pass org (the slug) instead.`,
+					)
+				}
 				return detail
 			})
 		},
