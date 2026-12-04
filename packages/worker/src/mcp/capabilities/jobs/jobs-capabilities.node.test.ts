@@ -1,9 +1,15 @@
+import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 
 const mockModule = vi.hoisted(() => ({
 	getJobInspection: vi.fn(),
@@ -64,7 +70,50 @@ const { workflowListCapability } = await import('./workflow-list.ts')
 
 mockModule.resolveCronJobEnablementHint.mockResolvedValue(null)
 
-const env = {} as Env
+const sqlite = new DatabaseSync(':memory:', {
+	enableForeignKeyConstraints: false,
+})
+applyAllMigrations(sqlite, new URL('../../../../migrations/', import.meta.url))
+const db = createD1FromSqlite(sqlite)
+await provisionPersonalOrg(db, {
+	stableUserId: 'user-123',
+	username: 'user-123',
+})
+const audit = createTestOrgAuditWriter({ appDb: db })
+await upsertGrant({
+	db,
+	orgId: 'user-123',
+	resourceType: 'job',
+	resourceId: 'job-123',
+	subject: { type: 'user', id: 'user-123' },
+	preset: 'manage',
+	permissions: null,
+	createdByUserId: 'user-123',
+	audit,
+})
+await upsertGrant({
+	db,
+	orgId: 'user-123',
+	resourceType: 'job',
+	resourceId: 'job-expired',
+	subject: { type: 'user', id: 'user-123' },
+	preset: 'manage',
+	permissions: null,
+	createdByUserId: 'user-123',
+	audit,
+})
+await upsertGrant({
+	db,
+	orgId: 'user-123',
+	resourceType: 'package',
+	resourceId: 'pkg-1',
+	subject: { type: 'user', id: 'user-123' },
+	preset: 'manage',
+	permissions: null,
+	createdByUserId: 'user-123',
+	audit,
+})
+const env = { APP_DB: db } as unknown as Env
 const user = {
 	userId: personIdFromStored('user-123'),
 	email: 'user@example.com',

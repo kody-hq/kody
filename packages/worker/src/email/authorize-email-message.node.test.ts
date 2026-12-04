@@ -96,6 +96,26 @@ async function setup() {
 			.bind(grantId, permission)
 			.run()
 	}
+	for (const inboxId of [supportInbox, billingInbox]) {
+		const ownerGrantId = crypto.randomUUID()
+		await db
+			.prepare(
+				`INSERT INTO grants (
+					id, org_id, resource_type, resource_id, subject_type, subject_id,
+					preset, created_by_user_id, created_at, updated_at
+				) VALUES (?, ?, 'email', ?, 'user', ?, 'manage', ?, ?, ?)`,
+			)
+			.bind(ownerGrantId, ownerId, inboxId, ownerId, ownerId, now, now)
+			.run()
+		for (const permission of manage) {
+			await db
+				.prepare(
+					`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
+				)
+				.bind(ownerGrantId, permission)
+				.run()
+		}
+	}
 	const env = { APP_DB: db, AUDIT_DB: createAuditTestDb() } as unknown as Env
 	function contextFor(userId: string, role: 'owner' | 'member') {
 		return {
@@ -274,7 +294,12 @@ test('emailMessageGet, emailMessageList and emailMessageSearch read only the inb
 	)
 
 	await emailMessageListCapability.handler({ limit: 10 }, owner)
-	expect(mocks.listOwnerEmailMessages).toHaveBeenLastCalledWith(
-		expect.objectContaining({ inboxId: null, inboxIds: null }),
+	const ownerCall = mocks.listOwnerEmailMessages.mock.lastCall?.[0] as {
+		inboxId: string | null
+		inboxIds: Array<string> | null
+	}
+	expect(ownerCall.inboxId).toBeNull()
+	expect(new Set(ownerCall.inboxIds)).toEqual(
+		new Set([supportInbox, billingInbox]),
 	)
 })

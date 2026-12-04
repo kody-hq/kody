@@ -313,6 +313,10 @@ const allMembersContextPermissions = permissionsForGrantPreset(
 	'execution_context',
 	'use',
 )
+const operatorContextPermissions = permissionsForGrantPreset(
+	'execution_context',
+	'manage',
+)
 
 /**
  * Use on every execution context shared with all members of the org (the
@@ -364,6 +368,94 @@ async function loadAllMembersContextGrantRows(
 			return new Map()
 		}
 		throw error
+	}
+	return rowsByOrg
+}
+
+/**
+ * Operator holdings on execution contexts they operate (in the owning org and
+ * any attached org) and on their machine capabilities. Derived rather than
+ * stored as a `grants` row so operator shares stay distinct from collaborator
+ * grants while still going through `authorize`, `assertCanConfer`, token
+ * scopes, and profile chains.
+ */
+async function loadOperatorContextGrantRows(
+	db: D1Database,
+	orgIds: ReadonlyArray<string>,
+	userId: string,
+): Promise<Map<string, Array<GrantRow>>> {
+	const rowsByOrg = new Map<string, Array<GrantRow>>()
+	if (orgIds.length === 0) return rowsByOrg
+	try {
+		for (const chunk of chunkArray(
+			orgIds,
+			Math.floor((maxD1BoundParameters - 2) / 2),
+		)) {
+			const placeholders = chunk.map(() => '?').join(', ')
+			const contexts = await db
+				.prepare(
+					`SELECT org_id, id AS context_id FROM execution_contexts
+					 WHERE org_id IN (${placeholders}) AND operator_user_id = ? AND revoked_at IS NULL
+					 UNION
+					 SELECT a.org_id, a.context_id FROM execution_context_org_attachments a
+					 INNER JOIN execution_contexts c ON c.id = a.context_id
+					 WHERE a.org_id IN (${placeholders}) AND c.operator_user_id = ? AND c.revoked_at IS NULL`,
+				)
+				.bind(...chunk, userId, ...chunk, userId)
+				.all<{ org_id: string; context_id: string }>()
+			for (const row of contexts.results ?? []) {
+				for (const permission of operatorContextPermissions) {
+					pushRow(rowsByOrg, row.org_id, {
+						resource_type: 'execution_context',
+						resource_id: row.context_id,
+						permission,
+						expires_at: null,
+					})
+				}
+			}
+		}
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		if (!/no such table:\s*execution_context/i.test(message)) throw error
+	}
+	try {
+		for (const chunk of chunkArray(
+			orgIds,
+			Math.floor((maxD1BoundParameters - 2) / 2),
+		)) {
+			const placeholders = chunk.map(() => '?').join(', ')
+			const capabilities = await db
+				.prepare(
+					`SELECT c.org_id AS org_id, mc.id AS capability_id
+					 FROM machine_capabilities mc
+					 INNER JOIN execution_contexts c ON c.id = mc.context_id
+					 WHERE c.org_id IN (${placeholders}) AND c.operator_user_id = ? AND c.revoked_at IS NULL AND mc.removed_at IS NULL
+					 UNION
+					 SELECT a.org_id AS org_id, mc.id AS capability_id
+					 FROM machine_capabilities mc
+					 INNER JOIN execution_contexts c ON c.id = mc.context_id
+					 INNER JOIN execution_context_org_attachments a ON a.context_id = c.id
+					 WHERE a.org_id IN (${placeholders}) AND c.operator_user_id = ? AND c.revoked_at IS NULL AND mc.removed_at IS NULL`,
+				)
+				.bind(...chunk, userId, ...chunk, userId)
+				.all<{ org_id: string; capability_id: string }>()
+			for (const row of capabilities.results ?? []) {
+				pushRow(rowsByOrg, row.org_id, {
+					resource_type: 'machine_capability',
+					resource_id: row.capability_id,
+					permission: 'machine_capability:use',
+					expires_at: null,
+				})
+			}
+		}
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		if (
+			!/no such table:\s*machine_capabilities/i.test(message) &&
+			!/no such table:\s*execution_context/i.test(message)
+		) {
+			throw error
+		}
 	}
 	return rowsByOrg
 }
@@ -712,13 +804,15 @@ export async function compileAccessForConfer(input: {
 		.bind(orgId, userId)
 		.first<{ role: OrgRole }>()
 	const role = membership?.role ?? null
-	const [live, allMembers] = await Promise.all([
+	const [live, allMembers, operatorContexts] = await Promise.all([
 		loadLiveGrantRows(db, [orgId], userId, input.now),
 		loadAllMembersContextGrantRows(db, role ? [orgId] : []),
+		loadOperatorContextGrantRows(db, role ? [orgId] : [], userId),
 	])
 	const grantRows = [
 		...(live.get(orgId) ?? []),
 		...(allMembers.get(orgId) ?? []),
+		...(operatorContexts.get(orgId) ?? []),
 	]
 	const compile = (grantRows: Array<GrantRow>) =>
 		compileFromRoleAndGrants({
@@ -767,12 +861,11 @@ async function compileUncached(
 	const misses = [...epochs.keys()].filter((orgId) => !cached.has(orgId))
 	if (misses.length === 0) return results
 
-	const [liveGrantRows, allMembersRows] = await Promise.all([
+	const memberOrgs = misses.filter((orgId) => roles.get(orgId as OwnerId))
+	const [liveGrantRows, allMembersRows, operatorRows] = await Promise.all([
 		loadLiveGrantRows(db, misses, userId, now),
-		loadAllMembersContextGrantRows(
-			db,
-			misses.filter((orgId) => roles.get(orgId as OwnerId)),
-		),
+		loadAllMembersContextGrantRows(db, memberOrgs),
+		loadOperatorContextGrantRows(db, memberOrgs, userId),
 	])
 	const compiled = misses.map((orgId) =>
 		compileFromRoleAndGrants({
@@ -782,6 +875,7 @@ async function compileUncached(
 			grantRows: [
 				...(liveGrantRows.get(orgId) ?? []),
 				...(allMembersRows.get(orgId) ?? []),
+				...(operatorRows.get(orgId) ?? []),
 			],
 			memberCreation: orgRows.get(orgId)?.memberCreation,
 		}),

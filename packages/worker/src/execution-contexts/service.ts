@@ -23,6 +23,13 @@ import {
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
+import {
+	assertCanConfer,
+	conferBatchGuard,
+	rethrowConferConflict,
+} from '#worker/authorization/assert-can-confer.ts'
+import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { upsertGrant, softDeleteGrant } from '#worker/orgs/access-writes.ts'
 import { chainCloudOrderError, selfShareError } from './chain-rules.ts'
 import {
@@ -32,6 +39,7 @@ import {
 import { isExecutionContextsEnabledFor } from './flag.ts'
 import {
 	ChainConflictError,
+	canDeleteContext,
 	canManageContext,
 	canWriteContext,
 	chainCounts,
@@ -287,9 +295,7 @@ export async function formatContexts(
 				lastSeenAt: live.lastSeenAt ?? row.last_seen_at,
 				revokedAt: row.revoked_at,
 				paused: await pauseView(db, row),
-				canPause:
-					!row.revoked_at &&
-					(access.isOperator || manage || isOrgAdmin(caller)),
+				canPause: !row.revoked_at && (access.isOperator || manage),
 				canResume: !row.revoked_at && (access.isOperator || manage),
 				canControlDaemon: !row.revoked_at && (access.isOperator || manage),
 				canReadDaemonLogs: !row.revoked_at && access.isOperator,
@@ -345,9 +351,9 @@ export async function formatContexts(
 				},
 				teamId: row.team_id ?? null,
 				...(options.includeSharing
-					? await noticesView(caller, row, manage || isOrgOwner(caller))
+					? await noticesView(caller, row, manage)
 					: {}),
-				...(options.includeSharing && (manage || isOrgOwner(caller))
+				...(options.includeSharing && manage
 					? { sharing: await loadSharing(caller, row) }
 					: {}),
 			}
@@ -356,11 +362,6 @@ export async function formatContexts(
 }
 
 export type ContextView = Awaited<ReturnType<typeof formatContexts>>[number]
-
-function isOrgOwner(caller: ExecutionContextCaller) {
-	const role = caller.request.membership?.role
-	return role === 'owner' || role === 'admin'
-}
 
 function encodeListCursor(row: Pick<ExecutionContextRow, 'name' | 'id'>) {
 	return utf8ToBase64Url(JSON.stringify([row.name, row.id]))
@@ -390,13 +391,8 @@ function decodeListCursor(cursor: string): ExecutionContextListPosition {
 	})
 }
 
-function canSeeContext(access: ContextAccess, caller: ExecutionContextCaller) {
-	return (
-		isOrgOwner(caller) ||
-		access.isOperator ||
-		access.granted ||
-		myPermissions(access).length > 0
-	)
+function canSeeContext(access: ContextAccess) {
+	return access.isOperator || access.granted || access.permissions.size > 0
 }
 
 /**
@@ -491,7 +487,7 @@ export async function listContexts(
 		const access = await loadContextsAccess(db, batch, caller)
 		for (const row of batch) {
 			const rowAccess = access.get(row.id)!
-			if (!canSeeContext(rowAccess, caller)) continue
+			if (!canSeeContext(rowAccess)) continue
 			visible.push(row)
 			accessById.set(row.id, rowAccess)
 		}
@@ -515,7 +511,7 @@ export async function getContextDetail(
 	ref: string,
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
-	if (!access.isOperator && !access.granted && !isOrgOwner(caller)) notFound()
+	if (!canSeeContext(access)) notFound()
 	const [[view], unutilized] = await Promise.all([
 		formatContexts(caller, [row], { includeSharing: true }),
 		unutilizedSummary(caller),
@@ -862,8 +858,7 @@ export async function updateContext(
 	if (
 		maxConcurrent !== undefined &&
 		maxConcurrent !== parseGrant(row).limits.maxConcurrent &&
-		!canManageContext(access) &&
-		!isOrgOwner(caller)
+		!canManageContext(access)
 	) {
 		throw new ExecutionContextError({
 			status: 403,
@@ -873,7 +868,7 @@ export async function updateContext(
 	}
 	const db = caller.env.APP_DB
 	if (input.teamId !== undefined) {
-		if (!canManageContext(access) && !isOrgOwner(caller)) {
+		if (!canManageContext(access)) {
 			throw new ExecutionContextError({
 				status: 403,
 				code: 'not_granted',
@@ -1045,11 +1040,11 @@ export async function revokeContext(
 	ref: string,
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
-	if (!canManageContext(access)) {
+	if (!canDeleteContext(access)) {
 		throw new ExecutionContextError({
 			status: 403,
 			code: 'not_granted',
-			message: 'Revoking this context needs Manage on it.',
+			message: 'Revoking this context needs Delete on it.',
 		})
 	}
 	if (row.org_id !== caller.orgId && !access.isOperator) {
@@ -1057,11 +1052,23 @@ export async function revokeContext(
 		return await detachContext(caller, row.id, caller.orgId)
 	}
 	const now = new Date().toISOString()
-	await caller.env.APP_DB.prepare(
-		`UPDATE execution_contexts SET revoked_at = ?, revoked_reason = ? WHERE id = ? AND revoked_at IS NULL`,
+	const attachedOrgs = await caller.env.APP_DB.prepare(
+		`SELECT org_id FROM execution_context_org_attachments WHERE context_id = ?`,
 	)
-		.bind(now, 'revoked_by_user', row.id)
-		.run()
+		.bind(row.id)
+		.all<{ org_id: string }>()
+	const epochOrgs = new Set([
+		row.org_id,
+		...attachedOrgs.results.map((entry) => entry.org_id),
+	])
+	await caller.env.APP_DB.batch([
+		caller.env.APP_DB.prepare(
+			`UPDATE execution_contexts SET revoked_at = ?, revoked_reason = ? WHERE id = ? AND revoked_at IS NULL`,
+		).bind(now, 'revoked_by_user', row.id),
+		...[...epochOrgs].map((orgId) =>
+			bumpAccessEpochStatement(caller.env.APP_DB, orgId),
+		),
+	])
 	await recordContextAudit(caller, row.id, 'revoked')
 	await withDeadline(
 		{ label: 'session.revoke', timeoutMs: outboundTimeoutMs.durableObject },
@@ -1145,11 +1152,11 @@ export async function deleteContext(
 	const row = await resolveDeletableContext(caller, ref)
 	const db = caller.env.APP_DB
 	const access = await loadContextAccess(db, row, caller)
-	if (!canManageContext(access)) {
+	if (!canDeleteContext(access)) {
 		throw new ExecutionContextError({
 			status: 403,
 			code: 'not_granted',
-			message: 'Deleting this context needs Manage on it.',
+			message: 'Deleting this context needs Delete on it.',
 		})
 	}
 	if (row.org_id !== caller.orgId) {
@@ -1372,12 +1379,11 @@ async function requireSharingReader(
 	ref: string,
 ) {
 	const loaded = await loadVisibleContext(caller, ref)
-	if (!canManageContext(loaded.access) && !isOrgOwner(caller)) {
+	if (!canManageContext(loaded.access)) {
 		throw new ExecutionContextError({
 			status: 403,
 			code: 'not_granted',
-			message:
-				'Only the operator, people with Manage, and org owners see sharing.',
+			message: 'Only the operator or people with Manage see sharing.',
 		})
 	}
 	return loaded
@@ -1436,7 +1442,19 @@ export async function setSharing(
 	}
 	const db = caller.env.APP_DB
 	const audit = orgAuditWriterFromCaller(caller.env, caller.callerContext)
+	const actor = { env: caller.env, request: caller.request }
+	const resource = {
+		type: 'execution_context' as const,
+		id: row.id,
+		orgId: ownerIdFromStored(caller.orgId),
+	}
 	for (const share of input.add ?? []) {
+		const manageProof = await assertCanConfer(
+			actor,
+			resource,
+			['execution_context:manage_access'],
+			'current',
+		)
 		await upsertGrant({
 			db,
 			orgId: caller.orgId,
@@ -1447,6 +1465,7 @@ export async function setSharing(
 			permissions: null,
 			createdByUserId: caller.userId,
 			audit,
+			authority: { actor, proofs: [manageProof] },
 		})
 		await recordContextAudit(caller, row.id, 'share_added', {
 			subject: share.subject,
@@ -1454,24 +1473,43 @@ export async function setSharing(
 		})
 	}
 	if (input.allMembers !== undefined) {
+		const manageProof = await assertCanConfer(
+			actor,
+			resource,
+			['execution_context:manage_access'],
+			'current',
+		)
+		const allMembersProof = await assertCanConfer(
+			actor,
+			resource,
+			permissionsForGrantPreset('execution_context', 'use'),
+			input.allMembers ? null : 'current',
+		)
 		const value = input.allMembers ? 1 : 0
+		const guard = conferBatchGuard(db, [manageProof, allMembersProof])
 		// Compiled access derives Use from all_members, so a change recompiles.
-		await db.batch([
-			row.org_id === caller.orgId
-				? db
-						.prepare(
-							`UPDATE execution_contexts SET all_members = ? WHERE id = ? AND all_members != ?`,
-						)
-						.bind(value, row.id, value)
-				: db
-						.prepare(
-							`UPDATE execution_context_org_attachments SET all_members = ? WHERE context_id = ? AND org_id = ? AND all_members != ?`,
-						)
-						.bind(value, row.id, caller.orgId, value),
-			bumpAccessEpochStatement(db, caller.orgId, {
-				onlyIfPreviousChanged: true,
-			}),
-		])
+		try {
+			await db.batch([
+				...guard.before,
+				row.org_id === caller.orgId
+					? db
+							.prepare(
+								`UPDATE execution_contexts SET all_members = ? WHERE id = ? AND all_members != ?`,
+							)
+							.bind(value, row.id, value)
+					: db
+							.prepare(
+								`UPDATE execution_context_org_attachments SET all_members = ? WHERE context_id = ? AND org_id = ? AND all_members != ?`,
+							)
+							.bind(value, row.id, caller.orgId, value),
+				bumpAccessEpochStatement(db, caller.orgId, {
+					onlyIfPreviousChanged: true,
+				}),
+				guard.after,
+			])
+		} catch (error) {
+			rethrowConferConflict(error)
+		}
 		await recordContextAudit(
 			caller,
 			row.id,
@@ -1503,11 +1541,23 @@ export async function removeShare(
 		.bind(grantId, caller.orgId, row.id)
 		.first()
 	if (!grant) notFound()
+	const actor = { env: caller.env, request: caller.request }
+	const manageProof = await assertCanConfer(
+		actor,
+		{
+			type: 'execution_context',
+			id: row.id,
+			orgId: ownerIdFromStored(caller.orgId),
+		},
+		['execution_context:manage_access'],
+		'current',
+	)
 	await softDeleteGrant({
 		db,
 		orgId: caller.orgId,
 		grantId,
 		audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
+		authority: { actor, proofs: [manageProof] },
 	})
 	await recordContextAudit(caller, row.id, 'share_removed', { grantId })
 	await endLeasesWithoutAccess(caller.env, row, caller.orgId)
@@ -1533,12 +1583,15 @@ export async function attachContext(
 		.bind(targetOrgId, caller.userId)
 		.first()
 	if (!membership) notFound()
-	await caller.env.APP_DB.prepare(
-		`INSERT INTO execution_context_org_attachments (context_id, org_id, attached_by_user_id, all_members, created_at)
+	await caller.env.APP_DB.batch([
+		caller.env.APP_DB.prepare(
+			`INSERT INTO execution_context_org_attachments (context_id, org_id, attached_by_user_id, all_members, created_at)
 			 VALUES (?, ?, ?, 0, ?) ON CONFLICT DO NOTHING`,
-	)
-		.bind(row.id, targetOrgId, caller.userId, new Date().toISOString())
-		.run()
+		).bind(row.id, targetOrgId, caller.userId, new Date().toISOString()),
+		bumpAccessEpochStatement(caller.env.APP_DB, targetOrgId, {
+			onlyIfPreviousChanged: true,
+		}),
+	])
 	await recordContextAudit(caller, row.id, 'attached', { orgId: targetOrgId })
 	return { id: row.id, sharing: await loadSharing(caller, row) }
 }
@@ -1605,8 +1658,8 @@ export async function listRuns(
 	},
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
-	if (!access.granted && !access.isOperator && !isOrgOwner(caller)) notFound()
-	const manager = canManageContext(access) || isOrgOwner(caller)
+	if (!canSeeContext(access)) notFound()
+	const manager = canManageContext(access)
 	const page = await withDeadline(
 		{
 			label: 'session.list_history',
@@ -1655,8 +1708,8 @@ export async function cancelContextRun(
 	runId: string,
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
-	if (!access.granted && !access.isOperator && !isOrgOwner(caller)) notFound()
-	const manager = canManageContext(access) || isOrgOwner(caller)
+	if (!canSeeContext(access)) notFound()
+	const manager = canManageContext(access)
 	const result = await withDeadline(
 		{
 			label: 'session.cancel_run_for',
@@ -1823,11 +1876,11 @@ export async function listAudit(
 	input: { cursor?: number; limit?: number },
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
-	if (!canManageContext(access) && !isOrgOwner(caller)) {
+	if (!canManageContext(access)) {
 		throw new ExecutionContextError({
 			status: 403,
 			code: 'not_granted',
-			message: 'The audit log is for the operator, managers, and org owners.',
+			message: 'The audit log is for the operator and managers.',
 		})
 	}
 	const page = await withDeadline(
@@ -2020,11 +2073,6 @@ async function noticesView(
 const pauseReasonMax = 200
 const daemonLogLinesMax = 500
 
-/** Org owners are Kody's org admins: they may pause (never resume) any attached context. */
-function isOrgAdmin(caller: ExecutionContextCaller) {
-	return isOrgOwner(caller)
-}
-
 async function liveContext(caller: ExecutionContextCaller, ref: string) {
 	const loaded = await loadVisibleContext(caller, ref)
 	if (loaded.row.revoked_at) {
@@ -2038,21 +2086,15 @@ async function liveContext(caller: ExecutionContextCaller, ref: string) {
 }
 
 function requireManage(
-	caller: ExecutionContextCaller,
+	_caller: ExecutionContextCaller,
 	access: ContextAccess,
 	what: string,
-	options: { orgAdmin?: boolean } = {},
 ) {
-	if (
-		access.isOperator ||
-		canManageContext(access) ||
-		(options.orgAdmin && isOrgAdmin(caller))
-	)
-		return
+	if (access.isOperator || canManageContext(access)) return
 	throw new ExecutionContextError({
 		status: 403,
 		code: 'not_granted',
-		message: `${what} needs Manage on this context${options.orgAdmin ? ' (or org owner/admin)' : ''}.`,
+		message: `${what} needs Manage on this context.`,
 	})
 }
 
@@ -2080,7 +2122,7 @@ export async function pauseContext(
 	input: { reason?: string | null; cancelRuns?: boolean } = {},
 ) {
 	const { row, access } = await liveContext(caller, ref)
-	requireManage(caller, access, 'Pausing', { orgAdmin: true })
+	requireManage(caller, access, 'Pausing')
 	const reason = input.reason?.trim().slice(0, pauseReasonMax) || null
 	const db = caller.env.APP_DB
 	const at = row.paused_at ?? new Date().toISOString()
@@ -2220,8 +2262,7 @@ export async function daemonStatus(
 	const db = caller.env.APP_DB
 	const live = await liveStatus(caller.env, row)
 	const paused = await pauseView(db, row)
-	const detailed =
-		access.isOperator || canManageContext(access) || isOrgAdmin(caller)
+	const detailed = access.isOperator || canManageContext(access)
 	let daemon: Record<string, unknown> | null = null
 	if (detailed && live.status === 'online') {
 		daemon = await daemonControl(caller, row, 'status').catch(
