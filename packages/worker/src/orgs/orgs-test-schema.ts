@@ -208,6 +208,14 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 		.run()
 	await db
 		.prepare(
+			`CREATE TABLE IF NOT EXISTS access_write_guard (
+				id INTEGER PRIMARY KEY,
+				ok INTEGER NOT NULL CONSTRAINT confer_authority_changed CHECK (ok = 1)
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
 			`CREATE TABLE IF NOT EXISTS grant_permissions (
 				grant_id TEXT NOT NULL,
 				permission TEXT NOT NULL,

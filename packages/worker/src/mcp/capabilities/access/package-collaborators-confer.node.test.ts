@@ -362,7 +362,7 @@ test('removing a profile grant needs its permissions and is fenced at commit', a
 	const ada = context(seed, 'ada', 'owner')
 	const prepare = seed.db.prepare.bind(seed.db)
 	const spy = vi.spyOn(seed.db, 'prepare').mockImplementation((sql) => {
-		if (sql.includes('UPDATE grants SET deleted_at')) {
+		if (/UPDATE grants\s+SET deleted_at/.test(sql)) {
 			seed.sqlite
 				.prepare(`UPDATE org_memberships SET role = 'member' WHERE user_id = ?`)
 				.run(collaboratorPeople.ada.personId)

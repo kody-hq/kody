@@ -5,26 +5,29 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { resolveSavedPackage } from '#worker/package-invocations/module-artifacts.ts'
-import { getGrantById } from '#worker/orgs/access-writes.ts'
+import { getGrantById, softDeleteGrant } from '#worker/orgs/access-writes.ts'
 import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { listPackageCollaborators } from '#worker/orgs/package-collaborators.ts'
-import { grantPackageToProfile } from '#worker/profiles/package-grants.ts'
+import {
+	grantPackageToProfile,
+	listPackageProfileGrants,
+} from '#worker/profiles/package-grants.ts'
 import type { PackageCollaboratorView } from '#universal/package-collaborators.ts'
 import {
 	permissionsForGrantPreset,
 	resolveGrantPermissions,
 } from '@kody-internal/shared/grant-presets.ts'
-import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import {
+	isOrgPermission,
+	type OrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
 import {
 	computeEffectivePermissions,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
-import {
-	assertCanConfer,
-	ConferConflictError,
-	conferCommitPredicate,
-} from '#worker/authorization/assert-can-confer.ts'
+import { assertCanConfer } from '#worker/authorization/assert-can-confer.ts'
+import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import {
 	allowUnmappableCredentialChangesDescription,
 	assertCanSetUnmappableCredentialChanges,
@@ -256,35 +259,20 @@ async function removeProfileGrant(
 	managed: Awaited<ReturnType<typeof loadManagedPackage>>,
 	grantId: string,
 ): Promise<boolean> {
-	const db = ctx.env.APP_DB
-	const live = `id = ? AND org_id = ? AND subject_type = 'profile'
-	   AND resource_type = 'package' AND resource_id = ? AND deleted_at IS NULL`
-	const liveBinds = [grantId, managed.orgId, managed.package.id]
-	const found = await db
-		.prepare(`SELECT id FROM grants WHERE ${live}`)
-		.bind(...liveBinds)
-		.first<{ id: string }>()
-	if (!found) return false
-	const permissions = await db
-		.prepare(`SELECT permission FROM grant_permissions WHERE grant_id = ?`)
-		.bind(grantId)
-		.all<{ permission: OrgPermission }>()
-	const proof = await assertCanConfer(
-		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-		packageResource({ id: managed.package.id, userId: managed.orgId }),
-		permissions.results.map((row) => row.permission),
-		'current',
-	)
-	const predicate = conferCommitPredicate([proof])
-	const now = new Date().toISOString()
-	const result = await db
-		.prepare(
-			`UPDATE grants SET deleted_at = ?, updated_at = ?
-			 WHERE ${live} AND ${predicate.sql}`,
-		)
-		.bind(now, now, ...liveBinds, ...predicate.binds)
-		.run()
-	if ((result.meta.changes ?? 0) === 0) throw new ConferConflictError()
+	const grants = await listPackageProfileGrants({
+		db: ctx.env.APP_DB,
+		orgId: managed.orgId,
+		packageId: managed.package.id,
+	})
+	if (!grants.some((grant) => grant.grantId === grantId)) return false
+	const request = requireMcpRequest(ctx.callerContext)
+	await softDeleteGrant({
+		db: ctx.env.APP_DB,
+		orgId: managed.orgId,
+		grantId,
+		audit: orgAuditWriterFromRequest(ctx.env, request),
+		authority: { actor: { env: ctx.env, request }, proofs: [] },
+	})
 	return true
 }
 
@@ -601,7 +589,7 @@ export const packageCollaboratorRemoveCapability = defineDomainCapability(
 				await assertCanConfer(
 					{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 					packageResource({ id: managed.package.id, userId: managed.orgId }),
-					grant.permissions,
+					grant.permissions.filter(isOrgPermission),
 					'current',
 				)
 				await accessRevokeCapability.handler({ grant_id: grant.id }, ctx)
