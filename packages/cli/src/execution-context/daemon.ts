@@ -842,6 +842,7 @@ export async function runDaemonConnection(
 
 	let outbound: Promise<void> = Promise.resolve()
 	let recordings: Promise<void> = Promise.resolve()
+	let sendingResults = 0
 	let uploadingRecordings = 0
 	let outboundFailed = false
 	const send = (t: string, body: Record<string, unknown>, re?: number) => {
@@ -912,12 +913,14 @@ export async function runDaemonConnection(
 	const reportResult = (runId: string) => {
 		const result = state.results.get(runId)
 		if (!result) return
+		sendingResults++
 		void send('run.result', result.body)
 			.then(() => send('status', status()))
-			.then(
-				() => closeWhenDrained(),
-				() => {},
-			)
+			.catch(() => {})
+			.finally(() => {
+				sendingResults--
+				if (!outboundFailed) closeWhenDrained()
+			})
 	}
 
 	/** A cancelled or timed-out run stops counting against max-concurrent at once. */
@@ -1369,10 +1372,10 @@ export async function runDaemonConnection(
 		input.signal?.addEventListener('abort', shutdown, { once: true })
 		let holdTimer: ReturnType<typeof setInterval> | undefined
 		closeWhenDrained = () => {
-			if (settled || !input.drainSignal?.aborted) return
+			if (settled || outboundFailed || !input.drainSignal?.aborted) return
 			if ([...runs.values()].some((run) => run.committed)) return
 			// A released run still reports its result before the socket closes.
-			if (state.executing.size > 0) return
+			if (state.executing.size > 0 || sendingResults > 0) return
 			// Results from before a drop go out after the welcome.
 			if (!welcomed && pruneResults(state) > 0) return
 			if (input.drainHold?.()) {

@@ -38,6 +38,7 @@ async function fakeKody(maxConcurrent = 1) {
 	class KodySocket extends ServerSocket {
 		seq = 0
 		frames: Array<EcpFramePayload> = []
+		onFrame: (frame: EcpFramePayload) => void = () => {}
 		failSends = false
 		stalledClosing = false
 		constructor(url: string) {
@@ -94,6 +95,7 @@ async function fakeKody(maxConcurrent = 1) {
 				parseEnvelope(JSON.parse(data))!.p,
 			) as EcpFramePayload
 			this.frames.push(frame)
+			this.onFrame(frame)
 			if (frame.t === 'run.result') {
 				void this.push({
 					t: 'run.result.ack',
@@ -254,6 +256,33 @@ test('a graceful restart uploads the final run recording before closing', async 
 			socket.frames.find((frame) => frame.t === 'run.hops')?.body,
 			{ runId, expiresAt, offset: 0, samples: [], done: true },
 		)
+	} finally {
+		await stop()
+	}
+})
+
+test('a recording finishing during drain cannot close ahead of another run result', async () => {
+	const drain = new AbortController()
+	const { kody, runs, stop } = await startDaemon(2, {
+		drainSignal: drain.signal,
+	})
+	const recording = runFrames('run_recording')
+	recording[0]!.body.hopRecordingExpiresAt = Date.now() + 60_000
+	try {
+		kody.onConnect((socket) => {
+			for (const frame of [...recording, ...runFrames('run_plain')])
+				void socket.push(frame)
+		})
+		await until(() => runs.started.length === 2, 'both runs started')
+		const socket = kody.sockets[0]!
+		socket.onFrame = (frame) => {
+			if (frame.t === 'run.hops' && frame.body.done) runs.finish('run_plain')
+		}
+		drain.abort()
+		runs.finish('run_recording')
+		await until(() => socket.closed !== null, 'drain closed')
+		assert.deepEqual(socket.closed, { code: 1000, reason: 'shutdown' })
+		assert.equal(resultOf(socket, 'run_plain')?.body.isError, false)
 	} finally {
 		await stop()
 	}
