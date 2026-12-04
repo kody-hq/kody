@@ -1142,7 +1142,11 @@ test.each(['on', 'off', 'expired', 'r2 failure', 'attached parent'] as const)(
 				(await getRecord())?.run.metadata.executionContext,
 			).not.toHaveProperty('hopRecording')
 		}
+		const closed = new Promise<void>((resolve) =>
+			ws.addEventListener('close', () => resolve(), { once: true }),
+		)
 		ws.close()
+		await closed
 	},
 )
 
