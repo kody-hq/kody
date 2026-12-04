@@ -1,7 +1,7 @@
 /**
  * Grant presets map to concrete org permissions (Teams spec §5.2). Advanced
  * grants store `preset = NULL` and an explicit permission checklist instead.
- * Billing and credential Reveal are never in a share preset.
+ * `billing:*` and `secret:read` are never in a preset.
  *
  * Presets are keyed by permission family. A credential grant uses the family
  * of its credential's kind (`secret` or `integration`).
@@ -29,7 +29,7 @@ const useByType: Record<OrgResourceType, ReadonlyArray<OrgPermission>> = {
 	app: ['app:read', 'app:execute'],
 	job: ['job:read', 'job:execute'],
 	secret: ['secret:use'],
-	integration: ['integration:use'],
+	integration: ['integration:use', 'integration:read'],
 	memory: ['memory:read'],
 	email: ['email:read'],
 	execution_context: ['execution_context:read', 'execution_context:execute'],
@@ -44,8 +44,8 @@ const contributeExtraByType: Record<
 	package: ['package:write'],
 	app: [],
 	job: ['job:write'],
-	secret: ['secret:view', 'secret:write', 'secret:delete'],
-	integration: ['integration:view', 'integration:write', 'integration:delete'],
+	secret: ['secret:write'],
+	integration: ['integration:write'],
 	memory: ['memory:write'],
 	email: ['email:send', 'email:write'],
 	execution_context: ['execution_context:write'],
@@ -60,8 +60,8 @@ const manageExtraByType: Record<
 	package: ['package:delete', 'package:manage_access', 'package:publish'],
 	app: ['app:manage_access'],
 	job: ['job:manage_access'],
-	secret: ['secret:manage_access'],
-	integration: ['integration:manage_access'],
+	secret: ['secret:delete', 'secret:manage_access'],
+	integration: ['integration:delete', 'integration:manage_access'],
 	memory: ['memory:delete', 'memory:manage_access'],
 	email: ['email:delete', 'email:manage_access'],
 	execution_context: [
@@ -83,7 +83,7 @@ export const orgWideReadPermissions = [
 	'package:read',
 	'app:read',
 	'job:read',
-	'integration:view',
+	'integration:read',
 	'email:read',
 ] as const satisfies ReadonlyArray<OrgPermission>
 
@@ -176,7 +176,7 @@ export function permissionsForGrantPreset(
 	return [...contribute, ...manageExtraByType[family]]
 }
 
-/** True when a permission may be stored on a grant (never billing:*). */
+/** True when a permission may be stored on a grant (never billing:*, secret:read). */
 export function isGrantablePermission(
 	family: OrgResourceType | 'org',
 	permission: OrgPermission,
@@ -184,6 +184,7 @@ export function isGrantablePermission(
 	if (permission === 'billing:read' || permission === 'billing:write') {
 		return false
 	}
+	if (permission === 'secret:read') return false
 	if (family === 'org') {
 		return orgResourceGrantable.includes(permission)
 	}
@@ -191,14 +192,6 @@ export function isGrantablePermission(
 	if (!permission.startsWith(prefix)) return false
 	const action = permission.slice(prefix.length)
 	return action !== 'create'
-}
-
-export function permissionsForCreator(family: OrgResourceType, reveal = false) {
-	const permissions = permissionsForGrantPreset(family, 'manage')
-	if (family === 'secret' || (family === 'integration' && reveal)) {
-		return [...permissions, `${family}:read` as const]
-	}
-	return permissions
 }
 
 export function resolveGrantPermissions(input: {

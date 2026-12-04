@@ -9,10 +9,6 @@ import {
 	authorize,
 } from '#worker/authorization/authorize.ts'
 import {
-	assertCanConfer,
-	ConferConflictError,
-} from '#worker/authorization/assert-can-confer.ts'
-import {
 	credentialResource,
 	getOrgCredential,
 	missingCredentialResource,
@@ -129,7 +125,7 @@ async function localReadsIneligibility(input: {
 	})
 }
 
-async function canReveal(
+async function canWrite(
 	env: Env,
 	request: RequestContext,
 	credential: OrgCredential,
@@ -138,7 +134,7 @@ async function canReveal(
 	try {
 		await authorize(
 			{ env, request },
-			'secret:read',
+			'secret:write',
 			credentialResource(request.org.id, credential),
 		)
 		return true
@@ -199,14 +195,14 @@ export async function loadCredentialLocalReadsView(input: {
 	) {
 		return null
 	}
-	const revealer = await canReveal(env, request, credential)
+	const writer = await canWrite(env, request, credential)
 	return {
 		credentialId: credential.id,
 		enabled: setting?.enabled ?? false,
-		canChange: revealer,
+		canChange: writer,
 		manageHref: null,
 		lastReadAt: setting?.lastReadAt ?? null,
-		reads: revealer
+		reads: writer
 			? (
 					await listLocalReadEvents({
 						db: env.APP_DB,
@@ -262,12 +258,12 @@ export async function loadLocalReadsApproval(input: {
 	try {
 		await authorize(
 			{ env: input.env, request },
-			'secret:view',
+			'secret:use',
 			credentialResource(request.org.id, credential),
 		)
 	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
-		if (!(await canReveal(input.env, request, credential))) return missing
+		if (error instanceof AuthorizationError) return missing
+		throw error
 	}
 	const detailHref = orgResourcePath(
 		input.orgSlug,
@@ -296,14 +292,14 @@ export async function loadLocalReadsApproval(input: {
 		name: credential.name,
 		vault: credential.kind === 'vault',
 		enabled: setting?.enabled ?? false,
-		canChange: await canReveal(input.env, request, credential),
+		canChange: await canWrite(input.env, request, credential),
 		detailHref,
 	}
 }
 
 export type SetCredentialLocalReadsResponse = { ok: true; enabled: boolean }
 
-/** Turns local reads on or off. A website session with Reveal access only. */
+/** Turns local reads on or off. A website session with write access only. */
 export async function setCredentialLocalReads(input: {
 	env: Env
 	user: AuthenticatedAppUser
@@ -331,7 +327,7 @@ export async function setCredentialLocalReads(input: {
 		if (!credential?.live) {
 			await authorize(
 				{ env: input.env, request },
-				'secret:read',
+				'secret:write',
 				missingCredentialResource(request.org.id, input.credentialId),
 			)
 			return operationResult(
@@ -339,14 +335,11 @@ export async function setCredentialLocalReads(input: {
 				404,
 			)
 		}
-		const proofs = [
-			await assertCanConfer(
-				{ env: input.env, request },
-				credentialResource(request.org.id, credential),
-				['secret:read'],
-				'current',
-			),
-		]
+		await authorize(
+			{ env: input.env, request },
+			'secret:write',
+			credentialResource(request.org.id, credential),
+		)
 		const ineligible = await localReadsIneligibility({
 			db: input.env.APP_DB,
 			orgId,
@@ -362,7 +355,6 @@ export async function setCredentialLocalReads(input: {
 			orgId,
 			enabled: input.enabled,
 			userId: request.actor.userId,
-			proofs,
 		})
 		await recordOrgAuditEvent(orgAuditWriterFromRequest(input.env, request), {
 			orgId,
@@ -378,9 +370,6 @@ export async function setCredentialLocalReads(input: {
 			enabled: input.enabled,
 		} satisfies SetCredentialLocalReadsResponse)
 	} catch (error) {
-		if (error instanceof ConferConflictError) {
-			return operationResult({ ok: false, error: error.message }, 409)
-		}
 		if (error instanceof AuthorizationError) {
 			return operationResult({ ok: false, error: error.message }, 403)
 		}

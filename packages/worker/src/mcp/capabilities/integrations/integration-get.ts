@@ -24,7 +24,7 @@ export const integrationGetCapability = defineDomainCapability(
 	{
 		name: 'integrationGet',
 		contextRuns: 'allow',
-		orgPermission: 'integration:view',
+		orgPermission: 'integration:read',
 		description:
 			'Read an OAuth integration connection by name. Tokens live on the connection — call createAuthenticatedFetch(name) or integrationTokenRefresh. Do not persist tokens with secretSet.',
 		keywords: [
@@ -44,7 +44,7 @@ export const integrationGetCapability = defineDomainCapability(
 			requireMcpUser(ctx.callerContext)
 			await authorizeIntegration(
 				ctx,
-				'integration:view',
+				'integration:read',
 				canonicalIntegrationName(args.name),
 			)
 			const integration = await getIntegration({

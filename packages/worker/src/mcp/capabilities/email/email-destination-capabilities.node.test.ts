@@ -24,17 +24,21 @@ vi.mock('#worker/email/destinations.ts', async (importOriginal) => {
 	}
 })
 
-import { createEmailCapabilityTestDb } from '#worker/test-support/create-email-capability-db.ts'
-
 const { emailDestinationRemoveCapability } =
 	await import('./email-destination-remove.ts')
 
-async function createEnv() {
-	const { db } = await createEmailCapabilityTestDb({
-		userId: 'user-1',
-		email: 'owner@example.com',
-	})
-	return { APP_DB: db } as Env
+function createUsersDb() {
+	return {
+		prepare: () => ({
+			bind: () => ({
+				first: async () => ({ email_verified_at: '2026-01-01T00:00:00.000Z' }),
+			}),
+		}),
+	} as unknown as D1Database
+}
+
+function createEnv() {
+	return { APP_DB: createUsersDb() } as Env
 }
 
 function createUserContext() {
@@ -50,7 +54,7 @@ function createUserContext() {
 }
 
 test('emailDestinationRemove scopes the caller account and maps identity protection errors', async () => {
-	const env = await createEnv()
+	const env = createEnv()
 	mocks.loadEmailDestinationAccount.mockResolvedValue({
 		id: 1,
 		email: 'owner@example.com',

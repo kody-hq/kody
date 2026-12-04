@@ -6,7 +6,6 @@ import { andActiveOrgSql } from '#worker/soft-delete/live-sql.ts'
 import { inviteLinkCreatorStillValid } from './invite-link-redeem.ts'
 import {
 	linkColumns,
-	readTeamIdsOrBlock,
 	rowDomainsBlocked,
 	rowTarget,
 	rowToStored,
@@ -84,14 +83,14 @@ export type PendingInviteLinkSummary = {
  */
 export async function listPendingInviteLinksForPerson(
 	db: D1Database,
-	input: { userId: string; now: string; env?: Env },
+	input: { userId: string; now: string },
 ): Promise<Array<PendingInviteLinkSummary>> {
 	const rows = await db
 		.prepare(
 			`SELECT l.id AS id, l.org_id AS org_id,
 			        l.created_by_user_id AS created_by_user_id, l.kind AS kind, l.role AS role, l.team_id AS team_id,
 			        l.resource_type AS resource_type, l.resource_id AS resource_id,
-			        l.preset AS preset, l.expires_at AS expires_at, l.team_ids_json AS team_ids_json,
+			        l.preset AS preset, l.expires_at AS expires_at,
 			        o.slug AS org_slug, o.display_name AS org_display_name,
 			        EXISTS (
 			          SELECT 1 FROM users owner
@@ -129,7 +128,6 @@ export async function listPendingInviteLinksForPerson(
 				| 'resource_id'
 				| 'preset'
 				| 'expires_at'
-				| 'team_ids_json'
 			> & {
 				org_slug: string
 				org_display_name: string | null
@@ -145,17 +143,11 @@ export async function listPendingInviteLinksForPerson(
 			if (!target) return null
 			if (target.kind === 'team' && !row.team_name) return null
 			if (target.kind === 'resource' && !row.package_name) return null
-			const teams = readTeamIdsOrBlock(row.team_ids_json)
-			if (!teams.ok) return null
-			const creatorValid = await inviteLinkCreatorStillValid(
-				input.env ?? ({ APP_DB: db } as Env),
-				{
-					orgId: row.org_id,
-					createdByUserId: row.created_by_user_id,
-					target,
-					teamIds: teams.teamIds,
-				},
-			)
+			const creatorValid = await inviteLinkCreatorStillValid(db, {
+				orgId: row.org_id,
+				createdByUserId: row.created_by_user_id,
+				target,
+			})
 			return creatorValid ? { row, target } : null
 		}),
 	)

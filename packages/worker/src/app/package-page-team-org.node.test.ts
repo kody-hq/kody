@@ -98,7 +98,6 @@ async function createEnv() {
 		now,
 	)
 	insertGrantPermission.run('grant-run', 'package:execute')
-	grantOrgWide(sqlite, teamId, ownerId, ['package:read', 'package:write'])
 	const env = {
 		APP_DB: createD1FromSqlite(sqlite),
 		APP_BASE_URL: 'https://kody.test',
@@ -111,30 +110,6 @@ async function createEnv() {
 		newSlug: 'shared',
 	})
 	return env
-}
-
-function grantOrgWide(
-	sqlite: DatabaseSync,
-	orgId: string,
-	personId: string,
-	permissions: ReadonlyArray<string>,
-) {
-	const id = `org-grant-${orgId}-${personId}`
-	sqlite
-		.prepare(
-			`INSERT INTO grants (
-			   id, org_id, resource_type, resource_id, subject_type, subject_id,
-			   created_by_user_id, created_at, updated_at
-			 ) VALUES (?, ?, 'org', ?, 'user', ?, ?, ?, ?)`,
-		)
-		.run(id, orgId, orgId, personId, personId, now, now)
-	for (const permission of permissions) {
-		sqlite
-			.prepare(
-				`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
-			)
-			.run(id, permission)
-	}
 }
 
 function loadAs(env: Env, personId: string | null, kodyId: string) {
@@ -228,7 +203,9 @@ test('a package page reads the org access epoch once per load', async () => {
 	const prepare = vi.spyOn(env.APP_DB, 'prepare')
 	const epochReads = () =>
 		prepare.mock.calls.filter(([sql]) =>
-			/SELECT orgs\.id, orgs\.access_epoch\b[^;]*FROM orgs\b/.test(String(sql)),
+			/SELECT id, access_epoch\b[^;]*FROM orgs\s+WHERE id IN \(/.test(
+				String(sql),
+			),
 		).length
 
 	await expect(loadAs(env, memberId, 'shared')).resolves.toMatchObject({

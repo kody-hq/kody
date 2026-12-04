@@ -50,7 +50,6 @@ export type SharedMcpE2eServer = {
 	ensureUser(user: TestUser): Promise<void>
 	markEmailVerified(email: string): Promise<void>
 	seedFileWorkspace(email: string): Promise<void>
-	grantOrgRunHistory(email: string): Promise<void>
 	assignRole(email: string, role: string): Promise<void>
 	clearAuthRateLimits(): Promise<void>
 	seedHeroVideos(videos: Array<LandingHeroVideo>): Promise<void>
@@ -96,7 +95,6 @@ export async function getSharedMcpE2eServer(): Promise<SharedMcpE2eServer> {
 		ensureUser: (user) => server.ensureUser(user),
 		markEmailVerified: (email) => server.markEmailVerified(email),
 		seedFileWorkspace: (email) => server.seedFileWorkspace(email),
-		grantOrgRunHistory: (email) => server.grantOrgRunHistory(email),
 		assignRole: (email, role) => server.assignRole(email, role),
 		clearAuthRateLimits: () => server.clearAuthRateLimits(),
 		seedHeroVideos: (videos) => server.seedHeroVideos(videos),
@@ -140,7 +138,6 @@ async function startSharedMcpE2eServer(): Promise<SharedMcpE2eServerHandle> {
 		ensureUser: started.ensureUser,
 		markEmailVerified: started.markEmailVerified,
 		seedFileWorkspace: started.seedFileWorkspace,
-		grantOrgRunHistory: started.grantOrgRunHistory,
 		assignRole: started.assignRole,
 		clearAuthRateLimits: started.clearAuthRateLimits,
 		seedHeroVideos: started.seedHeroVideos,
@@ -222,21 +219,6 @@ async function startHarnessWithCloudflareMock() {
 				)
 					.bind(email)
 					.run()
-			},
-			async grantOrgRunHistory(email: string) {
-				const id = randomUUID()
-				await env.APP_DB.batch([
-					env.APP_DB.prepare(`INSERT INTO grants (
-						id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id,
-						created_at, updated_at
-					)
-					SELECT ?, personal_org_id, 'org', personal_org_id, 'user', stable_user_id, stable_user_id,
-						CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-					FROM users WHERE email = ? AND deleted_at IS NULL`).bind(id, email),
-					env.APP_DB.prepare(
-						`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, 'job:read')`,
-					).bind(id),
-				])
 			},
 			async markEmailVerified(email: string) {
 				await env.APP_DB.prepare(

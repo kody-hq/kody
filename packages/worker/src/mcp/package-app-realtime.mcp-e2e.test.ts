@@ -17,7 +17,7 @@ type ExecuteStructured = {
 }
 
 function readExecuteResult<T>(toolResult: CallToolResult): T {
-	expect(toolResult.isError, JSON.stringify(toolResult.content)).toBeFalsy()
+	expect(toolResult.isError).toBeFalsy()
 	const structured = toolResult.structuredContent as ExecuteStructured
 	expect(structured.error).toBeUndefined()
 	return structured.result as T
@@ -126,10 +126,7 @@ test('browser websocket to a package app /ws upgrades and runs the realtime hook
 	const server = await getSharedMcpE2eServer()
 	const user = createUniqueTestUser()
 	await using mcp = await createMcpClient(server.origin, user, {
-		ensureUser: async (user) => {
-			await server.ensureUser(user)
-			await server.grantOrgRunHistory(user.email)
-		},
+		ensureUser: server.ensureUser,
 		markEmailVerified: server.markEmailVerified,
 		clearAuthRateLimits: server.clearAuthRateLimits,
 	})

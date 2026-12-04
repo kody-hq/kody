@@ -755,9 +755,6 @@ jobs:
           node tools/ci/sync-worker-secrets.ts --env "" --name "$RUNTIME_WORKER_NAME" --config "$RUNTIME_WRANGLER_CONFIG" --from-dotenv "$ENV_FILE" --from-dotenv "$OVERRIDES_FILE" --set-from-env-optional AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env-optional CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_API_TOKEN --include-empty "${extra_args[@]}"
           node tools/ci/sync-worker-secrets.ts --env "" --name "$PLATFORM_WORKER_NAME" --config "$PLATFORM_WRANGLER_CONFIG" --from-dotenv "$ENV_FILE" --from-dotenv "$OVERRIDES_FILE" --set-from-env-optional AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env-optional CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_API_TOKEN --include-empty "${extra_args[@]}"
 
-          echo "Backfilling and verifying unified resource permissions"
-          COOKIE_SECRET="$PREVIEW_COOKIE_SECRET" node tools/unified-permissions.ts --url "$PREVIEW_URL" --apply --auth-retry-seconds 90
-
       - name: 📤 Upload Worker source maps to Sentry
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}

@@ -27,13 +27,11 @@ const destinationJson = JSON.stringify({
 /** Isolated package, endpoint, and pending approvals owned by `ownerId`. */
 function seedPendingApprovals(input: {
 	ownerId: string
-	creatorId: string
 	key: string
 	fingerprints: Array<string>
 }) {
 	const packageId = `pkg-${input.key}`
 	const endpointId = `ep-${input.key}`
-	const grantId = `grant-${input.key}`
 	executeE2eD1Command(`
 INSERT INTO saved_packages (
 	id, user_id, name, kody_id, description, tags_json, search_text,
@@ -43,15 +41,6 @@ INSERT INTO saved_packages (
 	${sqlString(input.key)}, 'E2E webhook apply package', '[]', ${sqlString(input.key)},
 	${sqlString(`src-${input.key}`)}, 0, 0, 1
 );
-INSERT INTO grants (
-	id, org_id, resource_type, resource_id, subject_type, subject_id,
-	created_by_user_id, origin, created_at, updated_at
-) VALUES (
-	${sqlString(grantId)}, ${sqlString(input.ownerId)}, 'package', ${sqlString(packageId)},
-	'user', ${sqlString(input.creatorId)}, ${sqlString(input.creatorId)}, 'created',
-	CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-);
-INSERT INTO grant_permissions (grant_id, permission) VALUES (${sqlString(grantId)}, 'package:write');
 INSERT INTO webhook_endpoints (
 	id, user_id, package_id, webhook_name, url_secret_hash, url_secret_encrypted,
 	created_at, rotated_at
@@ -166,13 +155,11 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 `)
 	const teamHandle = seedPendingApprovals({
 		ownerId: team.id,
-		creatorId: seedStableUserIdFromEmail(people.owner.email),
 		key: `wha-team-${runId}`,
 		fingerprints: ['fp-allow', 'fp-reject'],
 	})
 	const personalHandle = seedPendingApprovals({
 		ownerId: seedStableUserIdFromEmail(people.owner.email),
-		creatorId: seedStableUserIdFromEmail(people.owner.email),
 		key: `wha-personal-${runId}`,
 		fingerprints: ['fp-personal'],
 	})
@@ -180,7 +167,6 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 		member: {
 			handle: seedPendingApprovals({
 				ownerId: seedStableUserIdFromEmail(people.member.email),
-				creatorId: seedStableUserIdFromEmail(people.member.email),
 				key: `wha-member-${runId}`,
 				fingerprints: ['fp-member'],
 			}),
@@ -190,7 +176,6 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 		outsider: {
 			handle: seedPendingApprovals({
 				ownerId: seedStableUserIdFromEmail(people.outsider.email),
-				creatorId: seedStableUserIdFromEmail(people.outsider.email),
 				key: `wha-outsider-${runId}`,
 				fingerprints: ['fp-outsider'],
 			}),

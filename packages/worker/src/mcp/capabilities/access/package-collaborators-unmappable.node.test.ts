@@ -6,7 +6,6 @@ import {
 	collaboratorPeople,
 	insertCollaboratorGrant,
 	type PackageCollaboratorsSeed,
-	insertCreatorGrants,
 	seedPackageCollaborators,
 } from '#worker/test-support/package-collaborators-seed.ts'
 
@@ -65,7 +64,6 @@ let seed: PackageCollaboratorsSeed
 
 beforeEach(async () => {
 	seed = await seedPackageCollaborators()
-	insertCreatorGrants(seed)
 	mocks.locked = new Set(['pkg-1'])
 	mocks.resolveSavedPackage.mockReset()
 	mocks.resolveSavedPackage.mockImplementation(
@@ -174,30 +172,6 @@ test('only an org Owner can turn the allow option on', async () => {
 				allow_changes_despite_unmappable_credentials: true,
 			},
 			collaboratorCapabilityContext(seed, 'dan', null),
-		),
-	).rejects.toThrow(/Only an org Owner/)
-})
-
-test('an Admin with Manage on the package cannot turn the allow option on', async () => {
-	seed.sqlite
-		.prepare(`UPDATE org_memberships SET role = 'admin' WHERE user_id = ?`)
-		.run(collaboratorPeople.bob.personId)
-	insertCollaboratorGrant(seed, {
-		id: 'grant-bob',
-		packageId: 'pkg-1',
-		subjectType: 'user',
-		subjectId: collaboratorPeople.bob.personId,
-		preset: 'manage',
-	})
-	await expect(
-		packageCollaboratorSetCapability.handler(
-			{
-				package_id: 'demo-package',
-				username: 'dan',
-				preset: 'contribute',
-				allow_changes_despite_unmappable_credentials: true,
-			},
-			collaboratorCapabilityContext(seed, 'bob', 'admin'),
 		),
 	).rejects.toThrow(/Only an org Owner/)
 })

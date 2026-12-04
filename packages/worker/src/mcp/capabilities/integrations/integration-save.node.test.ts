@@ -1,7 +1,4 @@
-import {
-	createAuditTestDb,
-	createTestOrgAuditWriter,
-} from '#worker/test-support/create-audit-db.ts'
+import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -11,10 +8,6 @@ import { expect, test } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
-import { findIntegrationCredentialId } from '#worker/integrations/credentials.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { integrationDeleteCapability } from './integration-delete.ts'
 import { integrationGetCapability } from './integration-get.ts'
@@ -33,7 +26,6 @@ import {
 } from '#worker/integrations/platform-apps.ts'
 import {
 	getJoinedIntegration,
-	getOauthApp,
 	upsertPlatformIntegration,
 } from '#worker/integrations/service.ts'
 
@@ -43,43 +35,17 @@ function applyAllMigrations(db: DatabaseSync) {
 	applyRepositoryMigrations(db, migrationsDirectory)
 }
 
-async function createEnv() {
+function createEnv() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite)
-	const env = {
-		APP_DB: createD1FromSqlite(sqlite),
-		AUDIT_DB: createAuditTestDb(),
-		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
-	} as unknown as Env
-	for (const userId of [
-		'user-123',
-		'user-456',
-		'user-789',
-		'user-reuse',
-		'user-rotate',
-		'user-a',
-		'user-b',
-	]) {
-		await provisionPersonalOrg(env.APP_DB, {
-			stableUserId: userId,
-			username: userId,
-			createdAt: new Date().toISOString(),
-		})
-		if (['user-reuse', 'user-rotate', 'user-b'].includes(userId)) {
-			await upsertGrant({
-				db: env.APP_DB,
-				orgId: userId,
-				resourceType: 'org',
-				resourceId: userId,
-				subject: { type: 'user', id: userId },
-				preset: null,
-				permissions: ['integration:view'],
-				createdByUserId: userId,
-				audit: createTestOrgAuditWriter(),
-			})
-		}
+	return {
+		sqlite,
+		env: {
+			APP_DB: createD1FromSqlite(sqlite),
+			AUDIT_DB: createAuditTestDb(),
+			SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
+		} as unknown as Env,
 	}
-	return { sqlite, env }
 }
 
 function caller(userId: string) {
@@ -165,7 +131,7 @@ test('mergeIntegrationConfig and integrationSave create, canonicalize identity, 
 		requiredHosts: ['accounts.spotify.com', 'api.spotify.com'],
 	})
 
-	const { env } = await createEnv()
+	const { env } = createEnv()
 	const result = await integrationSaveCapability.handler(
 		spotifyBase,
 		ctx(env, 'user-123'),
@@ -219,7 +185,7 @@ test('mergeIntegrationConfig and integrationSave create, canonicalize identity, 
 		tokenExchangeStyle: 'basic-form',
 	})
 
-	const defaultPkceEnv = await createEnv()
+	const defaultPkceEnv = createEnv()
 	const defaultResult = await integrationSaveCapability.handler(
 		{
 			name: 'spotify-default',
@@ -241,7 +207,7 @@ test('mergeIntegrationConfig and integrationSave create, canonicalize identity, 
 				flow: 'pkce',
 				clientId: 'spotify-client-id-value',
 			},
-			ctx((await createEnv()).env, 'user-123'),
+			ctx(createEnv().env, 'user-123'),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -257,13 +223,13 @@ test('mergeIntegrationConfig and integrationSave create, canonicalize identity, 
 				flow: 'pkce',
 				clientId: 'x-client-id',
 			},
-			ctx((await createEnv()).env, 'user-123'),
+			ctx(createEnv().env, 'user-123'),
 		),
 	).rejects.toThrow(/letters or numbers/i)
 })
 
 test('integrationSave reuses an existing app when credentials match and preserves unspecified fields on partial update', async () => {
-	const { env } = await createEnv()
+	const { env } = createEnv()
 	const userId = ownerIdFromStored('user-reuse')
 
 	await integrationSaveCapability.handler(googleBase, ctx(env, userId))
@@ -357,7 +323,7 @@ test('integrationSave reuses an existing app when credentials match and preserve
 })
 
 test('integrationDelete and credential rotation return the expected MCP response shapes', async () => {
-	const { env } = await createEnv()
+	const { env } = createEnv()
 	const as = ctx(env, 'user-rotate')
 	const saveGoogleAndMail = async () => {
 		await integrationSaveCapability.handler(googleBase, as)
@@ -370,7 +336,7 @@ test('integrationDelete and credential rotation return the expected MCP response
 
 	const rotated = await integrationOauthAppRotateCredentialsCapability.handler(
 		{ slug: 'google', clientId: 'google-client-id-rotated' },
-		ctx(env, 'user-rotate'),
+		as,
 	)
 	expect(rotated.app).toMatchObject({
 		slug: 'google',
@@ -378,33 +344,16 @@ test('integrationDelete and credential rotation return the expected MCP response
 		hasClientSecret: false,
 		connectionCount: 2,
 	})
-	const app = await getOauthApp({ env, userId: 'user-rotate', slug: 'google' })
-	expect(app?.credentialId).toBeTruthy()
-	const { results } = await env.APP_DB.prepare(
-		`SELECT gp.permission FROM grants g JOIN grant_permissions gp ON gp.grant_id = g.id
-		WHERE g.org_id = 'user-rotate' AND g.resource_id = ? AND g.subject_id = 'user-rotate' AND g.deleted_at IS NULL`,
-	)
-		.bind(app!.credentialId)
-		.all<{ permission: string }>()
-	const permissions = results.map(({ permission }) => permission)
-	expect(permissions).toContain('integration:write')
-	expect(permissions).not.toContain('integration:read')
 
 	await expect(
-		integrationDeleteCapability.handler(
-			{ name: 'google-mail' },
-			ctx(env, 'user-rotate'),
-		),
+		integrationDeleteCapability.handler({ name: 'google-mail' }, as),
 	).resolves.toEqual({ deleted: true })
 	const afterDelete = await integrationListCapability.handler({}, as)
 	expect(afterDelete.integrations.map((entry) => entry.name)).toEqual([
 		'google',
 	])
 	await expect(
-		integrationDeleteCapability.handler(
-			{ name: 'google' },
-			ctx(env, 'user-rotate'),
-		),
+		integrationDeleteCapability.handler({ name: 'google' }, as),
 	).resolves.toEqual({ deleted: true })
 	await expect(
 		integrationOauthAppListCapability.handler({}, as),
@@ -412,10 +361,7 @@ test('integrationDelete and credential rotation return the expected MCP response
 
 	await saveGoogleAndMail()
 	await expect(
-		integrationOauthAppDeleteCapability.handler(
-			{ slug: 'google' },
-			ctx(env, 'user-rotate'),
-		),
+		integrationOauthAppDeleteCapability.handler({ slug: 'google' }, as),
 	).resolves.toEqual({
 		deleted: true,
 		connectionNames: ['google', 'google-mail'],
@@ -426,7 +372,7 @@ test('integrationDelete and credential rotation return the expected MCP response
 })
 
 test('integration capabilities deny cross-user reads and require authentication', async () => {
-	const { env } = await createEnv()
+	const { env } = createEnv()
 	await integrationSaveCapability.handler(spotifyBase, ctx(env, 'user-a'))
 
 	const userB = ctx(env, 'user-b')
@@ -438,7 +384,7 @@ test('integration capabilities deny cross-user reads and require authentication'
 	).resolves.toMatchObject({ integration: null })
 	await expect(
 		integrationDeleteCapability.handler({ name: 'spotify' }, userB),
-	).rejects.toThrow('Missing integration:delete')
+	).resolves.toEqual({ deleted: false })
 	const stillThere = await integrationGetCapability.handler(
 		{ name: 'spotify' },
 		ctx(env, 'user-a'),
@@ -457,7 +403,7 @@ test('integration capabilities deny cross-user reads and require authentication'
 })
 
 test('integrationSave changes scopes on one platform connection only and persists accountLabel on user-lane connections', async () => {
-	const { env } = await createEnv()
+	const { env } = createEnv()
 	const as = ctx(env, 'user-123')
 	await upsertPlatformOauthApp({
 		db: env.APP_DB,
@@ -484,26 +430,6 @@ test('integrationSave changes scopes on one platform connection only and persist
 		})
 	}
 	const authorizeUrl = 'https://github.com/login/oauth/authorize'
-	for (const name of ['github', 'github-work']) {
-		const credentialId = await findIntegrationCredentialId({
-			env,
-			userId: ownerIdFromStored('user-123'),
-			name,
-		})
-		if (!credentialId) throw new Error('Missing fixture integration')
-		await grantCreatorAccess({
-			env,
-			orgId: 'user-123',
-			creatorUserId: 'user-123',
-			resources: [
-				{
-					resourceType: 'credential',
-					resourceId: credentialId,
-					family: 'integration',
-				},
-			],
-		})
-	}
 	await expect(
 		integrationSaveCapability.handler(
 			{ name: 'github', requiredHosts: ['api.github.com'] },
@@ -577,7 +503,7 @@ test('integrationSave changes scopes on one platform connection only and persist
 	await integrationSaveCapability.handler(spotifyBase, as)
 	await integrationSaveCapability.handler(
 		{ name: 'spotify', accountLabel: 'me@kentcdodds.com' },
-		ctx(env, 'user-123'),
+		as,
 	)
 	const joined = await getJoinedIntegration({
 		env,

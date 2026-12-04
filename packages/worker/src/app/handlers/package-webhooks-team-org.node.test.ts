@@ -41,7 +41,6 @@ const requestUrl = 'https://kody.example/@acme-clients/digest/settings'
 async function setup() {
 	const fixture = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
-		grantCreator: true,
 	})
 	const signInAs = (person: MappingFixturePerson) => {
 		const mcpUser = {

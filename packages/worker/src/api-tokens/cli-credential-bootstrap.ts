@@ -17,6 +17,7 @@ import { localExecuteOrgPermissions } from './legacy-scope-rewrite.ts'
 import {
 	apiTokenScopeIncludes,
 	normalizeApiTokenScopes,
+	readStoredApiTokenScopes,
 	type ApiTokenScope,
 } from './scopes.ts'
 import {
@@ -61,7 +62,7 @@ export const cliCredentialBootstrapPolicy = {
 	defaultName: 'kody-cli-bootstrap',
 	/**
 	 * Same scopes as a `kody login` device token: the full org-permission
-	 * vocabulary, capped by live access at request time and by a parent
+	 * vocabulary, capped by the org role at request time and by a parent
 	 * token's scopes at mint. Callers narrow it only with explicit `scopes`.
 	 */
 	defaultScopes: normalizeApiTokenScopes([
@@ -590,9 +591,7 @@ export async function redeemCliCredentialBootstrap(input: {
 
 		let scopes: Array<ApiTokenScope>
 		try {
-			scopes = normalizeApiTokenScopes(
-				JSON.parse(row.scopes_json) as Array<unknown>,
-			)
+			scopes = readStoredApiTokenScopes(row.scopes_json)
 		} catch {
 			throw new McpCallerError('Stored bootstrap scopes are invalid.')
 		}

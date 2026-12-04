@@ -17,7 +17,6 @@ import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import {
 	ensurePackageSubscriptionTestSchema,
-	insertWorkerFixtureGrant,
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
 
@@ -136,13 +135,6 @@ async function seedObservedPackageUser() {
 			now,
 		)
 		.run()
-	await insertWorkerFixtureGrant(env.APP_DB, {
-		orgId: 'user-1',
-		personId: 'user-1',
-		resourceType: 'package',
-		resourceId: 'package-1',
-		permissions: ['package:write'],
-	})
 	await env.APP_DB.prepare(
 		`INSERT INTO entity_sources (
 			id, user_id, entity_kind, entity_id, repo_id, published_commit,

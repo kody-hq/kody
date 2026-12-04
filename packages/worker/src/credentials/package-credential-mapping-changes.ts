@@ -5,14 +5,6 @@
  * never saved that the other path would refuse.
  */
 import {
-	assertCanConfer,
-	conferBatchGuard,
-	rethrowConferConflict,
-	type ConferPredicate,
-	type ConferProof,
-} from '#worker/authorization/assert-can-confer.ts'
-import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
-import {
 	enablementToggleEvent,
 	toggleActorFromRequest,
 	toggleSourceFromRequest,
@@ -52,7 +44,6 @@ import {
 	type CredentialTriggerRef,
 } from '#universal/credential-contracts.ts'
 import type { UsableCredential } from './credential-candidates.ts'
-import { credentialResource } from './credential-ids.ts'
 import {
 	buildCredentialMappingUnchangedStatement,
 	buildWriteCredentialMappingStatement,
@@ -597,64 +588,6 @@ function changeTargetKey(change: ResolvedMappingChange) {
 	return `${where}\u0000${change.needKey}`
 }
 
-async function proveMappingDelegation(
-	scope: PackageMappingScope,
-	changes: ReadonlyArray<ResolvedMappingChange>,
-) {
-	const { env, request } = scope
-	const credentials = new Map(
-		changes.flatMap((change) =>
-			change.after.map((ref) => [ref.id, ref] as const),
-		),
-	)
-	const proofs: Array<ConferProof> = []
-	const predicates: Array<ConferPredicate> = []
-	for (const credential of credentials.values()) {
-		let actor = { env, request }
-		if (credential.scope === 'personal') {
-			if (!request.actor) throw new Error('A personal mapping needs a person.')
-			const personId = request.actor.userId
-			const orgId = await loadPersonalOrgIdForPerson(
-				env.APP_DB,
-				personId,
-				request,
-			)
-			actor = {
-				env,
-				request: {
-					...request,
-					org: { id: orgId, slug: null },
-					credential: {
-						...request.credential,
-						profileOrgId: request.credential.profileOrgId ?? request.org.id,
-					},
-				},
-			}
-			predicates.push({
-				sql: 'EXISTS (SELECT 1 FROM credential_org_grants WHERE credential_id = ? AND user_id = ? AND org_id = ?)',
-				binds: [credential.id, personId, request.org.id],
-			})
-		}
-		const family =
-			credential.kind === 'oauth' || credential.kind === 'mcp'
-				? 'integration'
-				: 'secret'
-		const resource = credentialResource(actor.request.org.id, credential)
-		proofs.push(
-			await assertCanConfer(
-				actor,
-				resource,
-				[`${family}:manage_access`],
-				'current',
-			),
-			await assertCanConfer(actor, resource, [`${family}:use`], null),
-		)
-	}
-	return proofs.length > 0
-		? conferBatchGuard(env.APP_DB, proofs, predicates)
-		: null
-}
-
 /**
  * Writes resolved changes in one batch, turning on any trigger a change maps
  * for the first time and every trigger in `enable` that is not on yet, and
@@ -755,7 +688,6 @@ export async function writeMappingChanges(
 		}
 	}
 	const db = scope.env.APP_DB
-	const conferGuard = await proveMappingDelegation(scope, finalChanges)
 	const audit = orgAuditWriterFromRequest(scope.env, scope.request)
 	// Approval-gated enablements this write turned on or mapped, whose approval
 	// is recorded once it commits.
@@ -902,12 +834,11 @@ export async function writeMappingChanges(
 			await runNewEnablementPlans({
 				db,
 				plans: newEnablements,
-				before: [...(conferGuard?.before ?? []), ...guards],
+				before: guards,
 				after: [
 					...statements,
 					...auditPlans.map((plan) => orgAuditOutboxInsertStatement(db, plan)),
 					...(options.also ?? []),
-					...(conferGuard ? [conferGuard.after] : []),
 				],
 			})
 		} catch (error) {
@@ -917,7 +848,7 @@ export async function writeMappingChanges(
 			if (guards.length > 0 && isMalformedJsonError(error)) {
 				throw new MappingChangedSinceResolve()
 			}
-			rethrowConferConflict(error)
+			throw error
 		}
 		approvedEnablementIds = [...gatedIds]
 		if (statements.length > 0) noteCredentialMappingWritesCommitted(db)

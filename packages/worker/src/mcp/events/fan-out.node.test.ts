@@ -7,10 +7,6 @@ import type { PackageEventsDispatchQueueMessage } from '#worker/package-events/d
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import {
-	insertFixtureGrant,
-	insertFixtureOrg,
-} from '#worker/test-support/resource-grant-fixture.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
 import { fanOutPackageEventToMcpSubscriptions } from './fan-out.ts'
@@ -118,14 +114,6 @@ function createEnv(options: { flagEnabled?: boolean } = {}) {
 		INSERT INTO users (id, username, email, stable_user_id, password_hash)
 		VALUES (1, 'one', 'one@example.com', '${stableUserId}', 'x');
 	`)
-	insertFixtureOrg(sqlite, stableUserId)
-	insertFixtureGrant(sqlite, {
-		orgId: stableUserId,
-		personId: stableUserId,
-		resourceType: 'package',
-		resourceId: 'pkg-gateway',
-		permissions: ['package:read'],
-	})
 	if (options.flagEnabled ?? true) {
 		sqlite.exec(`
 			INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
@@ -294,13 +282,6 @@ test('events from distinct personal org IDs reach only their owning person', asy
 		VALUES ('${orgId}', '${stableUserId}', 'owner', '${now.toISOString()}');
 		UPDATE users SET personal_org_id = '${orgId}' WHERE id = 1;
 	`)
-	insertFixtureGrant(sqlite, {
-		orgId,
-		personId: stableUserId,
-		resourceType: 'package',
-		resourceId: 'pkg-gateway',
-		permissions: ['package:read'],
-	})
 	const id = await subscribe(env, {
 		callbackUrl: 'https://hooks.example.com/ok',
 	})

@@ -1,7 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
-import { issuerActor } from './access-delegation.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { withAccessEpochWriteGuard } from '#worker/test-support/access-epoch-write-guard.ts'
@@ -105,7 +104,6 @@ async function createLink(
 		orgId,
 		target: { kind: 'membership', role: options.role ?? 'member' },
 		createdByUserId: owner.personId,
-		actor: issuerActor({ APP_DB: db } as Env, orgId, owner.personId),
 		tokenHash,
 		allowedEmailDomains: options.domains,
 		maxUses: options.maxUses,
@@ -153,7 +151,6 @@ test('personal orgs cannot create invite links', async () => {
 			orgId: owner.personId,
 			target: { kind: 'membership', role: 'member' },
 			createdByUserId: owner.personId,
-			actor: issuerActor({ APP_DB: db } as Env, owner.personId, owner.personId),
 			tokenHash: await hashInviteLinkToken('personal-token'),
 			audit: createTestOrgAuditWriter({ db: auditDb }),
 		}),
@@ -366,7 +363,6 @@ test('expired and revoked links cannot be redeemed', async () => {
 			orgId,
 			target: { kind: 'membership', role: 'member' },
 			createdByUserId: owner.personId,
-			actor: issuerActor({ APP_DB: db } as Env, orgId, owner.personId),
 			tokenHash: await hashInviteLinkToken('past-expiry'),
 			expiresAt: '2020-01-01T00:00:00.000Z',
 			audit: createTestOrgAuditWriter({ db: auditDb }),
@@ -424,7 +420,6 @@ test('label and last used show on list after a join', async () => {
 		orgId,
 		target: { kind: 'membership', role: 'member' },
 		createdByUserId: owner.personId,
-		actor: issuerActor({ APP_DB: db } as Env, orgId, owner.personId),
 		tokenHash,
 		label: 'Engineering onboarding',
 		audit: createTestOrgAuditWriter({
@@ -539,7 +534,7 @@ test('existing members rejoin without burning uses, and removed members can rejo
 	expect((await getInviteLinkByTokenHash(db, tokenHash))?.useCount).toBe(1)
 })
 
-test('a failed default team write rolls back membership and preserves the link for retry', async () => {
+test('a team write failure after membership still finishes teams on retry', async () => {
 	const now = '2026-01-01T00:00:00.000Z'
 	sqlite
 		.prepare(
@@ -554,7 +549,6 @@ test('a failed default team write rolls back membership and preserves the link f
 		orgId,
 		target: { kind: 'membership', role: 'member' },
 		createdByUserId: owner.personId,
-		actor: issuerActor({ APP_DB: db } as Env, orgId, owner.personId),
 		tokenHash,
 		teamIds: ['team-eng'],
 		audit: createTestOrgAuditWriter({
@@ -593,8 +587,9 @@ test('a failed default team write rolls back membership and preserves the link f
 		)
 		.bind(orgId, joiner.personId)
 		.first<{ role: string }>()
-	expect(membership).toBeNull()
-	expect((await getInviteLinkByTokenHash(db, tokenHash))?.useCount).toBe(0)
+	expect(membership?.role).toBe('member')
+	// Claim stays while membership exists so retries can finish team writes.
+	expect((await getInviteLinkByTokenHash(db, tokenHash))?.useCount).toBe(1)
 	expect(
 		await db
 			.prepare(
@@ -626,7 +621,7 @@ test('a failed default team write rolls back membership and preserves the link f
 			},
 			audit: audit(),
 		}),
-	).toMatchObject({ ok: true, alreadyMember: false })
+	).toMatchObject({ ok: true, alreadyMember: true })
 	expect(
 		await db
 			.prepare(

@@ -1,5 +1,5 @@
 /** soft-delete-read-filter: opt-out (creator retries inspect revoked grants to avoid restoring access) */
-import { permissionsForCreator } from '@kody-internal/shared/grant-presets.ts'
+import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import type { CreatedResource } from '#worker/orgs/creator-access.ts'
 import { profileStatus } from './rules.ts'
 import { loadProfileChain } from './store.ts'
@@ -48,7 +48,7 @@ export async function grantProfileCreatorAccess(input: {
 		if (live) continue
 		const family = resource.family ?? resource.resourceType
 		if (family === 'credential') continue
-		const permissions = permissionsForCreator(family, resource.reveal)
+		const permissions = permissionsForGrantPreset(family, 'manage')
 		const grantId = `grant_${crypto.randomUUID()}`
 		try {
 			await input.db.batch([

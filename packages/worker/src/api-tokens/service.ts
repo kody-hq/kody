@@ -18,6 +18,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	apiTokenScopeIncludes,
 	normalizeApiTokenScopes,
+	readStoredApiTokenScopes,
 	type ApiTokenScope,
 } from './scopes.ts'
 
@@ -248,7 +249,7 @@ function mapRow(row: Record<string, unknown>): ApiTokenRecord {
 	return {
 		...rest,
 		org_binding: readOrgBinding(row.org_binding),
-		scopes: normalizeApiTokenScopes(JSON.parse(scopes_json) as Array<unknown>),
+		scopes: readStoredApiTokenScopes(scopes_json),
 	}
 }
 

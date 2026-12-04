@@ -2,7 +2,6 @@ import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
@@ -122,24 +121,6 @@ async function setup() {
 			name: 'workToken',
 		})
 	)[0]!
-	for (const target of [
-		{ resourceType: 'package', resourceId: 'pkg-inbox', family: 'package' },
-		{ resourceType: 'package', resourceId: 'pkg-deploy', family: 'package' },
-		{ resourceType: 'app', resourceId: 'pkg-inbox', family: 'app' },
-		{ resourceType: 'credential', resourceId: tokenId, family: 'secret' },
-	] as const) {
-		await upsertGrant({
-			db,
-			orgId,
-			...target,
-			subject: { type: 'user', id: ids.bea },
-			preset: 'manage',
-			permissions: null,
-			extraPermissions: target.family === 'secret' ? ['secret:read'] : [],
-			createdByUserId: ids.bea,
-			audit: createTestOrgAuditWriter(),
-		})
-	}
 	const signIn = async (person: Person) => {
 		const binding = (await loadOrgBindingForSlug(db, ids[person], 'work-co'))!
 		const mcpUser = {
@@ -303,52 +284,6 @@ test('an Owner gives a member several packages, an app, and a credential in one 
 	expect(
 		changed?.grants.find((entry) => entry.resourceType === 'credential'),
 	).toMatchObject({ presetLabel: 'Manage' })
-})
-
-test('credential sharing can grant Reveal without granting Use, Update, or Modify permissions', async () => {
-	const { load, grant, tokenId } = await setup()
-	const before = await load('bea', 'ann')
-	expect(before?.options?.credentials).toEqual([
-		expect.objectContaining({
-			resourceId: tokenId,
-			credentialPermissions: [
-				'secret:use',
-				'secret:view',
-				'secret:write',
-				'secret:read',
-				'secret:manage_access',
-			],
-		}),
-	])
-	const saved = await grant('bea', 'ann', [
-		{
-			resourceType: 'credential',
-			resourceId: tokenId,
-			permissions: ['secret:read'],
-		},
-	])
-	expect(saved.data).toMatchObject({ results: [{ ok: true }] })
-	expect((await load('bea', 'ann'))?.grants).toEqual([
-		expect.objectContaining({
-			permissions: ['secret:read'],
-			preset: null,
-			credentialEditPermissions: expect.arrayContaining([
-				'secret:read',
-				'secret:view',
-			]),
-		}),
-	])
-	const updated = await grant('bea', 'ann', [
-		{
-			resourceType: 'credential',
-			resourceId: tokenId,
-			permissions: ['secret:view'],
-		},
-	])
-	expect(updated.data).toMatchObject({ results: [{ ok: true }] })
-	expect((await load('bea', 'ann'))?.grants).toEqual([
-		expect.objectContaining({ permissions: ['secret:view'], preset: null }),
-	])
 })
 
 test('an outside collaborator with a grant has a page; a stranger and an Owner do not take grants', async () => {

@@ -1,5 +1,4 @@
 import { DatabaseSync } from 'node:sqlite'
-import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -7,7 +6,6 @@ import {
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { vi, type Mock } from 'vitest'
 import { saveSecret } from '#mcp/secrets/service.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
 import type { CredentialNeed } from '#worker/credentials/credential-needs.ts'
 import {
@@ -73,7 +71,6 @@ export type MappingFixturePerson = 'ann' | 'bea' | 'cy'
  */
 export async function setupPackageCredentialMappingFixture(input: {
 	loadPackageManifestBySourceId: Mock
-	grantCreator?: boolean
 }) {
 	const now = mappingFixtureNow
 	const sqlite = new DatabaseSync(':memory:')
@@ -162,39 +159,25 @@ export async function setupPackageCredentialMappingFixture(input: {
 			)
 			.bind(provider, name, acmeId)
 			.first<{ id: string }>()
-		if (input.grantCreator) {
-			await grantCreatorAccess({
-				env,
-				orgId: acmeId,
-				creatorUserId: people.bea.stableUserId,
-				resources: [
-					{ resourceType: 'credential', resourceId: row!.id, family: 'secret' },
-				],
-				audit: createTestOrgAuditWriter(),
-			})
-		}
 		return row!.id
 	}
 	const grantUse = async (
 		credentialId: string,
 		person: MappingFixturePerson,
-		options?: { permissions: Array<OrgPermission>; expiresAt?: string },
 	) => {
-		const grant = await upsertGrant({
+		await upsertGrant({
 			db,
 			orgId: acmeId,
 			resourceType: 'credential',
 			resourceId: credentialId,
 			family: 'secret',
 			subject: { type: 'user', id: people[person].stableUserId },
-			preset: options ? null : 'use',
-			permissions: options?.permissions ?? null,
-			expiresAt: options?.expiresAt,
+			preset: 'use',
+			permissions: null,
 			createdByUserId: people.bea.stableUserId,
 			audit: createTestOrgAuditWriter(),
 		})
 		await bumpAccessEpoch()
-		return grant
 	}
 	const packageId = crypto.randomUUID()
 	await insertSavedPackage(
@@ -218,15 +201,6 @@ export async function setupPackageCredentialMappingFixture(input: {
 		null,
 		{ stamp: false },
 	)
-	if (input.grantCreator) {
-		await grantCreatorAccess({
-			env,
-			orgId: acmeId,
-			creatorUserId: people.bea.stableUserId,
-			resources: [{ resourceType: 'package', resourceId: packageId }],
-			audit: createTestOrgAuditWriter(),
-		})
-	}
 	const savedPackage = (await getSavedPackageById(db, {
 		userId: acmeId,
 		packageId,

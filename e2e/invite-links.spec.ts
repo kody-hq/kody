@@ -1,5 +1,5 @@
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
-import { executeE2eD1Command, packageCreatorGrantSql } from './d1-utils.ts'
+import { executeE2eD1Command } from './d1-utils.ts'
 import {
 	createRequestGate,
 	expect,
@@ -46,7 +46,6 @@ INSERT INTO saved_packages (
 	${sqlString(packageName)}, 'E2E invite links package', '[]', ${sqlString(packageName)},
 	${sqlString(`src-links-${runId}`)}, 0, 0, 1
 );
-${packageCreatorGrantSql({ orgId, packageId: `pkg-links-${runId}`, creatorId: ownerId })}
 `)
 	return { orgSlug }
 }

@@ -1,9 +1,5 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeAll, expect, test, vi } from 'vitest'
-import { DatabaseSync } from 'node:sqlite'
-import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -11,24 +7,9 @@ import * as observability from '#mcp/observability.ts'
 import { secretSetCapability } from './secret-set.ts'
 import { secretSetManyCapability } from './secret-set-many.ts'
 
-let db: D1Database
-beforeAll(async () => {
-	const sqlite = new DatabaseSync(':memory:')
-	applyAllMigrations(
-		sqlite,
-		new URL('../../../../migrations/', import.meta.url),
-	)
-	db = createD1FromSqlite(sqlite)
-	await provisionPersonalOrg(db, {
-		stableUserId: 'user-1',
-		username: 'user-one',
-		createdAt: new Date().toISOString(),
-	})
-})
-
 function createCapabilityContext() {
 	return {
-		env: { APP_DB: db } as Env,
+		env: {} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://heykody.dev',

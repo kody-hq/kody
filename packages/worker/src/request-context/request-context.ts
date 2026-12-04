@@ -2,6 +2,7 @@ import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import {
 	isOrgPermission,
+	rollbackReadableOrgPermission,
 	withoutRetiredOrgPermissions,
 } from '@kody-internal/shared/org-permissions.ts'
 import {
@@ -568,10 +569,12 @@ export function parseRequestLineage(value: unknown): RequestLineage | null {
 	}
 	const scopes = Array.isArray(credential.scopes)
 		? withoutRetiredOrgPermissions(credential.scopes)
+				.filter((scope) => scope !== 'secret:view')
+				.map(rollbackReadableOrgPermission)
 		: credential.scopes
 	if (
 		scopes !== null &&
-		!(Array.isArray(scopes) && scopes.every((scope) => isOrgPermission(scope)))
+		!(Array.isArray(scopes) && scopes.every(isOrgPermission))
 	) {
 		return null
 	}

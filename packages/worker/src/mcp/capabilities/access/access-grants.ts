@@ -50,7 +50,7 @@ import {
 	readPermissionList,
 	requireOrgPermission,
 	requirePresetOrPermissions,
-	resolveAccessGrantPermissions,
+	resolveAuthorizedGrantPermissions,
 	resolveGrantTarget,
 	resolvePersonId,
 	resolveTeamId,
@@ -349,7 +349,7 @@ export const accessGrantCapability = defineDomainCapability(
 					target.resourceType,
 					target.resourceId,
 				)
-				const resolved = resolveAccessGrantPermissions({
+				const resolved = await resolveAuthorizedGrantPermissions(ctx, {
 					family: scoped.family,
 					preset: args.preset,
 					permissions,
@@ -372,7 +372,6 @@ export const accessGrantCapability = defineDomainCapability(
 				})
 				const written = await upsertGrant({
 					db: scoped.db,
-					authority: scoped.authority,
 					orgId: scoped.request.org.id,
 					resourceType: target.resourceType,
 					resourceId: target.resourceId,
@@ -470,14 +469,9 @@ export const accessRevokeCapability = defineDomainCapability(
 				if (!grant || !isGrantResourceType(grant.resourceType)) {
 					throw new McpCallerError('Grant was not found in this organization.')
 				}
-				const { authority } = await authorizeGrantRevoke(
-					ctx,
-					grant.resourceType,
-					grant.resourceId,
-				)
+				await authorizeGrantRevoke(ctx, grant.resourceType, grant.resourceId)
 				await softDeleteGrant({
 					db,
-					authority,
 					orgId: request.org.id,
 					grantId: grant.id,
 					audit: orgAuditWriterFromRequest(ctx.env, request),

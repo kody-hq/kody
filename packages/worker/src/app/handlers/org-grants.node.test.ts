@@ -1,5 +1,4 @@
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -140,25 +139,6 @@ async function seed() {
 			 ) VALUES ('grant-1', ?, 'package', 'pkg-1', 'user', ?, 'use', ?, ?, ?)`,
 		)
 		.run(acmeId, people.dan.personId, people.ada.personId, now, now)
-	await upsertGrant({
-		db,
-		orgId: acmeId,
-		resourceType: 'org',
-		resourceId: acmeId,
-		subject: { type: 'user', id: people.ada.personId },
-		preset: null,
-		permissions: [
-			'package:read',
-			'package:execute',
-			'package:manage_access',
-			'package:publish',
-			'app:read',
-			'app:execute',
-			'job:read',
-		],
-		createdByUserId: people.ada.personId,
-		audit: createTestOrgAuditWriter(),
-	})
 }
 
 function createEnv() {
@@ -220,13 +200,10 @@ test('grants list includes outside collaborator grants; collaborators page lists
 		grants: Array<{ id: string; subjectLabel: string; presetLabel: string }>
 	}
 	expect(grantsPayload.canManage).toBe(true)
-	const collaboratorGrants = grantsPayload.grants.filter(
-		(grant) => grant.subjectLabel === '@dan',
-	)
-	expect(collaboratorGrants).toHaveLength(1)
-	expect(collaboratorGrants[0]?.subjectLabel).toBe('@dan')
-	expect(collaboratorGrants[0]?.presetLabel).toBe('Use')
-	expect(collaboratorGrants[0]).toMatchObject({ canRevoke: true })
+	expect(grantsPayload.grants).toHaveLength(1)
+	expect(grantsPayload.grants[0]?.subjectLabel).toBe('@dan')
+	expect(grantsPayload.grants[0]?.presetLabel).toBe('Use')
+	expect(grantsPayload.grants[0]).toMatchObject({ canRevoke: true })
 
 	const collabReq = new Request('https://kody.test/@zeta-co/-/collaborators')
 	await signIn('ada', collabReq)
@@ -360,26 +337,13 @@ test('owner can revoke a grant', async () => {
 	const payload = (
 		await testOrgGrantsApiHandler(env).execute({ request: revokeReq } as never)
 	).data as { grants: Array<unknown> }
-	expect(payload.grants).not.toContainEqual(
-		expect.objectContaining({ id: 'grant-1' }),
-	)
+	expect(payload.grants).toEqual([])
 })
 
 test('personal org owner can list and revoke grants', async () => {
 	const env = createEnv()
 	const now = '2026-01-01T00:00:00.000Z'
 	const personalOrgId = ownerIdFromStored(people.ada.personId)
-	await upsertGrant({
-		db,
-		orgId: personalOrgId,
-		resourceType: 'package',
-		resourceId: 'pkg-1',
-		subject: { type: 'user', id: people.ada.personId },
-		preset: 'manage',
-		permissions: null,
-		createdByUserId: people.ada.personId,
-		audit: createTestOrgAuditWriter(),
-	})
 	sqlite
 		.prepare(
 			`INSERT INTO grants (
@@ -592,9 +556,9 @@ test('unchecking every read clears a reads-only org grant', async () => {
 	const live = await db
 		.prepare(
 			`SELECT COUNT(*) AS n FROM grants
-			 WHERE org_id = ? AND resource_type = 'org' AND subject_id = ? AND deleted_at IS NULL`,
+			 WHERE org_id = ? AND resource_type = 'org' AND deleted_at IS NULL`,
 		)
-		.bind(acmeId, people.bob.personId)
+		.bind(acmeId)
 		.first<{ n: number }>()
 	expect(live?.n).toBe(0)
 })
@@ -804,7 +768,7 @@ test('a member:write delegate edits read access for a subject holding Owner-gran
 	sqlite
 		.prepare(
 			`INSERT INTO grant_permissions (grant_id, permission)
-			 VALUES ('grant-bob-delegate', 'member:write'), ('grant-bob-delegate', 'job:read')`,
+			 VALUES ('grant-bob-delegate', 'member:write')`,
 		)
 		.run()
 	const subject = `user:${people.bob.personId}`

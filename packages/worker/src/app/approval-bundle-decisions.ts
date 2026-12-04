@@ -216,7 +216,6 @@ async function approveItem(input: {
 						error:
 							'Credentials or mappings changed since you reviewed this item. Review the updated changes and approve again.',
 					}
-				case 'refused':
 				case 'conflict':
 					return { ok: false, error: outcome.message }
 				default: {

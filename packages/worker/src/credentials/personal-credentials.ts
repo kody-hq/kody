@@ -25,27 +25,14 @@ import {
 } from '@kody-internal/shared/chunk.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
-import {
-	assertCanConfer,
-	conferBatchGuard,
-	rethrowConferConflict,
-	type ConferActor,
-} from '#worker/authorization/assert-can-confer.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit-outbox.ts'
-import {
-	commitOrgAuditOutbox,
-	orgAuditOutboxInsertStatement,
-	planOrgAuditOutbox,
-	runAppDbBatchWithOrgAudit,
-} from '#worker/orgs/org-audit.ts'
+import { runAppDbBatchWithOrgAudit } from '#worker/orgs/org-audit.ts'
 import {
 	isOrgActive,
-	liveGrantForPersonSql,
 	loadLiveOrgBindingForOrg,
 	loadOrgBindingForOrg,
 } from '#worker/orgs/repo.ts'
-import { andActiveOrgSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	integrationConnectedSql,
 	integrationUsableInOrgSql,
@@ -53,7 +40,6 @@ import {
 import { bumpUsableCredentialsGeneration } from './credential-read-generation.ts'
 import {
 	credentialPermissionFamily,
-	credentialResource,
 	getOrgCredential,
 	listOrgCredentialsByIds,
 	missingCredentialResource,
@@ -180,7 +166,6 @@ export async function grantPersonalCredentialToOrg(input: {
 	orgId: OwnerId
 	now?: Date
 	audit?: OrgAuditWriter
-	actor?: ConferActor
 }): Promise<PersonalCredential & { created: boolean }> {
 	const ownerOrgId = await loadPersonalOrgIdForPerson(
 		input.db,
@@ -227,32 +212,22 @@ export async function grantPersonalCredentialToOrg(input: {
 			ON CONFLICT (credential_id, org_id) DO NOTHING`,
 		)
 		.bind(credential.id, input.ownerPersonId, input.orgId, now.toISOString())
-	const event = grantAuditEvent({
-		action: 'credential.personal_org_granted',
-		ownerOrgId,
-		credential,
-		orgId: input.orgId,
-	})
-	const created = input.actor
-		? await commitPersonalOrgGrant({
-				...input,
-				actor: input.actor,
-				ownerOrgId,
-				credential,
-				insert,
-				event,
-			})
-		: input.audit
-			? (
-					await runAppDbBatchWithOrgAudit({
-						appDb: input.db,
-						audit: input.audit,
-						statements: [insert],
-						event,
-						onlyIfChanged: true,
-					})
-				).changed
-			: ((await insert.run()).meta.changes ?? 0) > 0
+	const created = input.audit
+		? (
+				await runAppDbBatchWithOrgAudit({
+					appDb: input.db,
+					audit: input.audit,
+					statements: [insert],
+					event: grantAuditEvent({
+						action: 'credential.personal_org_granted',
+						ownerOrgId,
+						credential,
+						orgId: input.orgId,
+					}),
+					onlyIfChanged: true,
+				})
+			).changed
+		: ((await insert.run()).meta.changes ?? 0) > 0
 	if (created) bumpUsableCredentialsGeneration(input.db)
 	return {
 		...credential,
@@ -260,72 +235,6 @@ export async function grantPersonalCredentialToOrg(input: {
 		ownerPersonId: input.ownerPersonId,
 		created,
 	}
-}
-
-async function commitPersonalOrgGrant(input: {
-	db: D1Database
-	actor: ConferActor
-	ownerPersonId: PersonId
-	ownerOrgId: OwnerId
-	orgId: OwnerId
-	credential: OrgCredential
-	insert: D1PreparedStatement
-	event: ReturnType<typeof grantAuditEvent>
-	audit?: OrgAuditWriter
-}) {
-	const request = input.actor.request
-	if (request.actor?.userId !== input.ownerPersonId) {
-		throw new McpCallerError(
-			'Only the person who owns this credential can grant it.',
-		)
-	}
-	const actor = {
-		...input.actor,
-		request: {
-			...request,
-			org: { id: input.ownerOrgId, slug: null },
-			credential: {
-				...request.credential,
-				profileOrgId: request.credential.profileOrgId ?? request.org.id,
-			},
-		},
-	}
-	const resource = credentialResource(input.ownerOrgId, input.credential)
-	const family = credentialPermissionFamily(input.credential.kind)
-	const proofs = await Promise.all([
-		assertCanConfer(actor, resource, [`${family}:write`], 'current'),
-		assertCanConfer(actor, resource, [`${family}:use`], null),
-	])
-	const destinationGrant = liveGrantForPersonSql('o.id', input.ownerPersonId)
-	const guard = conferBatchGuard(input.db, proofs, [
-		{
-			sql: `EXISTS (SELECT 1 FROM orgs o WHERE o.id = ?${andActiveOrgSql('o')}
-			AND (EXISTS (SELECT 1 FROM org_memberships m
-				WHERE m.org_id = o.id AND m.user_id = ? AND m.deleted_at IS NULL)
-				OR EXISTS (${destinationGrant.sql})))`,
-			binds: [input.orgId, input.ownerPersonId, ...destinationGrant.binds],
-		},
-	])
-	const plan = input.audit && planOrgAuditOutbox(input.audit, input.event)
-	const results = await input.db
-		.batch([
-			...guard.before,
-			input.insert,
-			...(plan
-				? [
-						orgAuditOutboxInsertStatement(input.db, plan, {
-							onlyIfChanged: true,
-						}),
-					]
-				: []),
-			guard.after,
-		])
-		.catch(rethrowConferConflict)
-	const created = (results[guard.before.length]?.meta.changes ?? 0) > 0
-	if (created && input.audit && plan) {
-		await commitOrgAuditOutbox({ ...input.audit, appDb: input.db }, plan)
-	}
-	return created
 }
 
 /** Grant changes are audited in the owner's personal org, by credential id. */

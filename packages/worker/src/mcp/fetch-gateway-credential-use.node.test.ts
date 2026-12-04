@@ -180,23 +180,6 @@ test('ambient fetch placeholders require secret:use / integration:use for member
 	} as unknown as Env
 
 	mockSecretForUse(userSecret('org-secret-value', ['example.com']))
-	for (const [resourceId, family] of [
-		[secretCredentialId, 'secret'],
-		[integrationCredentialId, 'integration'],
-	] as const) {
-		await upsertGrant({
-			db,
-			orgId: ownerId,
-			resourceType: 'credential',
-			resourceId,
-			family,
-			subject: { type: 'user', id: ownerId },
-			preset: 'use',
-			permissions: null,
-			createdByUserId: ownerId,
-			audit: createTestOrgAuditWriter(),
-		})
-	}
 	vi.spyOn(
 		integrationPackageAccess,
 		'assertCanUseIntegration',
@@ -582,18 +565,6 @@ test.each(['user', 'package'] as const)(
 			)
 			.bind('["api.resend.com"]')
 			.first<{ id: string }>()
-		await upsertGrant({
-			db,
-			orgId: ownerId,
-			resourceType: 'credential',
-			resourceId: row!.id,
-			family: 'secret',
-			subject: { type: 'user', id: ownerId },
-			preset: 'use',
-			permissions: null,
-			createdByUserId: ownerId,
-			audit: createTestOrgAuditWriter(),
-		})
 		const setMapping = async (credentialIds: Array<string>) => {
 			await buildWriteCredentialMappingStatement({
 				db,
@@ -698,27 +669,10 @@ test('leak: a declared package fills its credentials anywhere on an allowed host
 	vi.spyOn(integrationsRepo, 'getIntegrationFillPlacement').mockResolvedValue(
 		null,
 	)
-	const { db, ownerId, expandAsPackage } = await setupDeclaredPackage({
+	const { expandAsPackage } = await setupDeclaredPackage({
 		username: 'ownerp',
 		packageName: '@ownerp/mailer',
 	})
-	for (const [resourceId, family] of [
-		[secretCredentialId, 'secret'],
-		[integrationCredentialId, 'integration'],
-	] as const) {
-		await upsertGrant({
-			db,
-			orgId: ownerId,
-			resourceType: 'credential',
-			resourceId,
-			family,
-			subject: { type: 'user', id: ownerId },
-			preset: 'use',
-			permissions: null,
-			createdByUserId: ownerId,
-			audit: createTestOrgAuditWriter(),
-		})
-	}
 
 	const header = await expandAsPackage('https://api.resend.com/emails', {
 		headers: { 'X-Api-Key': '{{secret:RESEND_API_KEY}}' },

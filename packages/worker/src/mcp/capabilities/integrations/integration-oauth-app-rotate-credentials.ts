@@ -2,11 +2,8 @@ import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import {
-	requireMcpRequest,
-	requireMcpUser,
-} from '#mcp/capabilities/meta/require-user.ts'
-import { authorizeOauthApp } from '#worker/integrations/oauth-app-access.ts'
+import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import { authorizeIntegrationOrgWide } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import {
 	getOauthApp,
@@ -35,7 +32,7 @@ export const integrationOauthAppRotateCredentialsCapability =
 		contextRuns: 'deny',
 		orgPermission: 'integration:write',
 		description:
-			'Rotate the client id on a shared OAuth app you hold integration:write on. Every connection on that app sees the new client id on the next join — one write instead of updating each connection. A new client id drops the saved client secret; enter the new secret at /account/integrations.',
+			'Rotate the client id on a shared OAuth app. Every connection on that app sees the new client id on the next join — one write instead of updating each connection. A new client id drops the saved client secret; enter the new secret at /account/integrations.',
 		keywords: [
 			'integration',
 			'oauth',
@@ -53,17 +50,12 @@ export const integrationOauthAppRotateCredentialsCapability =
 		outputSchema,
 		async handler(args, ctx: CapabilityContext) {
 			requireMcpUser(ctx.callerContext)
+			await authorizeIntegrationOrgWide(ctx, 'integration:write')
 			const existing = await getOauthApp({
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),
 				slug: args.slug,
 			})
-			await authorizeOauthApp(
-				{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-				'integration:write',
-				args.slug,
-				existing?.credentialId ?? null,
-			)
 			if (!existing) {
 				throw new Error(
 					`OAuth app "${args.slug.trim()}" was not found for this user.`,
@@ -74,7 +66,6 @@ export const integrationOauthAppRotateCredentialsCapability =
 				userId: ownerIdFromCaller(ctx.callerContext),
 				slug: args.slug,
 				clientId: args.clientId,
-				credentialId: existing.credentialId,
 			})
 			const joined = await listJoinedIntegrations({
 				env: ctx.env,

@@ -1,8 +1,4 @@
 import {
-	chunkArray,
-	maxD1BoundParameters,
-} from '@kody-internal/shared/chunk.ts'
-import {
 	listOrgCredentialsByIds,
 	type CredentialKind,
 	type OrgCredential,
@@ -103,55 +99,67 @@ export async function listOrgGrantsForView(
 		.map((grant) => grant.resourceId)
 
 	const [users, teams, packages, credentials] = await Promise.all([
-		Promise.all(
-			chunkArray(userIds, maxD1BoundParameters).map((chunk) =>
-				db
+		userIds.length === 0
+			? Promise.resolve(
+					[] as Array<{
+						user_id: string
+						username: string | null
+						display_name: string | null
+					}>,
+				)
+			: db
 					.prepare(
 						`SELECT stable_user_id AS user_id, username, display_name
 						 FROM users
 						 WHERE deleted_at IS NULL
-						   AND stable_user_id IN (${chunk.map(() => '?').join(', ')})`,
+						   AND stable_user_id IN (${userIds.map(() => '?').join(', ')})`,
 					)
-					.bind(...chunk)
+					.bind(...userIds)
 					.all<{
 						user_id: string
 						username: string | null
 						display_name: string | null
 					}>()
 					.then((result) => result.results ?? []),
-			),
-		).then((chunks) => chunks.flat()),
-		Promise.all(
-			chunkArray(teamIds, maxD1BoundParameters - 1).map((chunk) =>
-				db
+		teamIds.length === 0
+			? Promise.resolve(
+					[] as Array<{
+						id: string
+						slug: string
+						name: string
+					}>,
+				)
+			: db
 					.prepare(
 						`SELECT id, slug, name FROM teams
 						 WHERE org_id = ?
 						   AND deleted_at IS NULL
-						   AND id IN (${chunk.map(() => '?').join(', ')})`,
+						   AND id IN (${teamIds.map(() => '?').join(', ')})`,
 					)
-					.bind(orgId, ...chunk)
+					.bind(orgId, ...teamIds)
 					.all<{ id: string; slug: string; name: string }>()
 					.then((result) => result.results ?? []),
-			),
-		).then((chunks) => chunks.flat()),
-		Promise.all(
-			chunkArray(packageIds, maxD1BoundParameters).map((chunk) =>
-				db
+		packageIds.length === 0
+			? Promise.resolve(
+					[] as Array<{
+						id: string
+						name: string | null
+						kody_id: string | null
+					}>,
+				)
+			: db
 					.prepare(
 						`SELECT id, name, kody_id FROM saved_packages
 						 WHERE deleted_at IS NULL
-						   AND id IN (${chunk.map(() => '?').join(', ')})`,
+						   AND id IN (${packageIds.map(() => '?').join(', ')})`,
 					)
-					.bind(...chunk)
+					.bind(...packageIds)
 					.all<{
 						id: string
 						name: string | null
 						kody_id: string | null
 					}>()
 					.then((result) => result.results ?? []),
-			),
-		).then((chunks) => chunks.flat()),
 		listOrgCredentialsByIds(db, orgId, credentialIds),
 	])
 

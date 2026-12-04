@@ -30,7 +30,6 @@ import {
 	type CredentialDetailField,
 } from '#worker/credentials/credential-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	getDiscoverablePlatformOauthApp,
 	getPlatformOauthAppBySlug,
@@ -415,7 +414,6 @@ export async function upsertIntegration(
 		description?: string | null
 		accountLabel?: string | null
 		audit: OrgAuditWriter | null
-		authorizeAppWrite?: (app: UserOauthApp) => Promise<void>
 		/** Website saves: refuse to swap a live connection's app unconfirmed. */
 		liveConnectionGuard?: LiveConnectionGuard
 	} & LogoWriteInput,
@@ -437,8 +435,6 @@ export async function upsertIntegration(
 
 	const { appSlug } = await resolveOrCreateOauthApp({
 		db: input.env.APP_DB,
-		audit: input.audit,
-		authorizeAppWrite: input.authorizeAppWrite,
 		userId: input.userId,
 		config: oauthAppWriteConfigFromIntegration(config),
 		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
@@ -534,9 +530,6 @@ export async function upsertOauthAppWithoutConnection(
 		env: IntegrationWriteEnv
 		userId: string
 		config: OauthAppConfigInput
-		audit?: OrgAuditWriter | null
-		authorizeAppCreate?: () => Promise<void>
-		authorizeAppWrite?: (app: UserOauthApp) => Promise<void>
 		/** Website setup: refuse to swap a live connection's app unconfirmed. */
 		liveConnectionGuard?: LiveConnectionGuard
 	} & LogoWriteInput,
@@ -550,10 +543,6 @@ export async function upsertOauthAppWithoutConnection(
 	})
 	const { appSlug } = await resolveOrCreateOauthApp({
 		db: input.env.APP_DB,
-		audit: input.audit,
-		authorizeAppCreate: input.authorizeAppCreate,
-		authorizeAppReuse: input.authorizeAppWrite,
-		authorizeAppWrite: input.authorizeAppWrite,
 		userId: input.userId,
 		config,
 		existingConnectionApp: null,
@@ -866,7 +855,6 @@ export async function findOauthAppForProviderSetup(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	name: string
-	canView?: (app: UserOauthApp) => boolean
 }): Promise<OauthAppSetupPrefill | null> {
 	const slug = canonicalizeOauthAppSlug(input.name)
 	if (!slug) return null
@@ -876,17 +864,14 @@ export async function findOauthAppForProviderSetup(input: {
 		userId: input.userId,
 		slug,
 	})
-	if (exact && (!input.canView || input.canView(exact))) {
-		return oauthAppToSetupPrefill(exact)
-	}
+	if (exact) return oauthAppToSetupPrefill(exact)
 
 	const family = providerFromSlug(slug)
-	const apps = await listOauthAppsByProvider({
+	const candidates = await listOauthAppsByProvider({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		provider: family,
 	})
-	const candidates = input.canView ? apps.filter(input.canView) : apps
 	if (candidates.length === 0) return null
 	if (candidates.length === 1) {
 		const sole = candidates[0]
@@ -1010,7 +995,6 @@ export async function rotateOauthAppClientCredentials(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	slug: string
-	credentialId?: string
 	clientId: string
 	clientSecretEncrypted?: string
 }): Promise<UserOauthApp> {
@@ -1024,10 +1008,7 @@ export async function rotateOauthAppClientCredentials(input: {
 		userId: input.userId,
 		slug,
 	})
-	if (
-		!existing ||
-		(input.credentialId && existing.credentialId !== input.credentialId)
-	) {
+	if (!existing) {
 		throw new Error(`OAuth app "${slug}" was not found for this user.`)
 	}
 
@@ -1046,7 +1027,6 @@ export async function rotateOauthAppClientCredentials(input: {
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug,
-		credentialId: existing.credentialId,
 		clientId,
 		...(input.clientSecretEncrypted
 			? { clientSecretEncrypted: input.clientSecretEncrypted }
@@ -1070,7 +1050,6 @@ export async function deleteOauthAppWithConnections(input: {
 	env: IntegrationWriteEnv
 	userId: string
 	slug: string
-	credentialId?: string
 	audit: OrgAuditWriter | null
 }): Promise<{ deleted: boolean; connectionNames: Array<string> }> {
 	const slug = canonicalizeOauthAppSlug(input.slug)
@@ -1080,12 +1059,7 @@ export async function deleteOauthAppWithConnections(input: {
 		userId: input.userId,
 		slug,
 	})
-	if (
-		!existing ||
-		(input.credentialId && existing.credentialId !== input.credentialId)
-	) {
-		return { deleted: false, connectionNames: [] }
-	}
+	if (!existing) return { deleted: false, connectionNames: [] }
 
 	const joined = await listJoinedIntegrationsForUser({
 		db: input.env.APP_DB,
@@ -1140,7 +1114,6 @@ export async function deleteOauthAppWithConnections(input: {
 		db: input.env.APP_DB,
 		userId: input.userId,
 		slug: existing.slug,
-		credentialId: existing.credentialId,
 	})
 	if (deleted && input.env.COMMUNITY_ASSETS) {
 		await deleteUserOauthAppLogoAsset({
@@ -1365,10 +1338,6 @@ async function findOauthAppMatchingConfig(input: {
 
 async function resolveOrCreateOauthApp(input: {
 	db: D1Database
-	audit?: OrgAuditWriter | null
-	authorizeAppCreate?: () => Promise<void>
-	authorizeAppReuse?: (app: UserOauthApp) => Promise<void>
-	authorizeAppWrite?: (app: UserOauthApp) => Promise<void>
 	userId: string
 	config: OauthAppWriteConfig
 	existingConnectionApp: UserOauthApp | null
@@ -1377,7 +1346,6 @@ async function resolveOrCreateOauthApp(input: {
 	const matchedApp = await findOauthAppMatchingConfig(input)
 
 	if (matchedApp) {
-		await input.authorizeAppReuse?.(matchedApp)
 		// Additive reuse: attach/return only. Do not rewrite slug-derived
 		// identity (provider), label, created_at, or updated_at on the app.
 		return { appSlug: matchedApp.slug }
@@ -1390,7 +1358,6 @@ async function resolveOrCreateOauthApp(input: {
 			appSlug: input.existingConnectionApp.slug,
 		})
 		if (siblingCount <= 1) {
-			await input.authorizeAppWrite?.(input.existingConnectionApp)
 			// Sole owner: update app-level fields in place, keeping slug identity.
 			await upsertOauthApp({
 				db: input.db,
@@ -1422,7 +1389,6 @@ async function resolveOrCreateOauthApp(input: {
 		// slug when the user re-runs setup (or connects) for the same provider
 		// key so we do not pile up orphan apps as they edit the client id.
 		if (connectionCount === 0) {
-			await input.authorizeAppWrite?.(preferred)
 			await upsertOauthApp({
 				db: input.db,
 				row: buildOauthAppRow({
@@ -1443,11 +1409,8 @@ async function resolveOrCreateOauthApp(input: {
 		userId: input.userId,
 		preferredSlug: input.config.name,
 	})
-	const credentialId = crypto.randomUUID()
-	await input.authorizeAppCreate?.()
 	await upsertOauthApp({
 		db: input.db,
-		newCredentialId: credentialId,
 		row: buildOauthAppRow({
 			userId: input.userId,
 			slug: appSlug,
@@ -1457,23 +1420,6 @@ async function resolveOrCreateOauthApp(input: {
 			updatedAt: now,
 		}),
 	})
-	if (input.audit) {
-		await grantCreatorAccess({
-			env: { APP_DB: input.db },
-			orgId: input.userId,
-			creatorUserId: input.audit.actorUserId,
-			creatorProfileId: input.audit.actorProfileId,
-			audit: input.audit,
-			resources: [
-				{
-					resourceType: 'credential',
-					resourceId: credentialId,
-					family: 'integration',
-					reveal: false,
-				},
-			],
-		})
-	}
 	return { appSlug }
 }
 

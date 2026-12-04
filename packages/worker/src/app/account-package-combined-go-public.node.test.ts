@@ -35,7 +35,6 @@ const {
 async function setup() {
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
-		grantCreator: true,
 	})
 	await t.db
 		.prepare(

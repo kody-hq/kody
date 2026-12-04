@@ -15,8 +15,6 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import { saveSecret } from '#mcp/secrets/service.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -165,17 +163,6 @@ async function setup(packageCount: number) {
 		.prepare(`SELECT id FROM orgs WHERE slug = 'acme-bw'`)
 		.first<{ id: string }>()
 	const acmeId = ownerIdFromStored(acme!.id)
-	await upsertGrant({
-		db,
-		orgId: acmeId,
-		resourceType: 'org',
-		resourceId: acmeId,
-		subject: { type: 'user', id: stableUserId },
-		preset: null,
-		permissions: ['package:read'],
-		createdByUserId: stableUserId,
-		audit: createTestOrgAuditWriter(),
-	})
 
 	await saveSecret({
 		env,
@@ -197,15 +184,6 @@ async function setup(packageCount: number) {
 		.bind(JSON.stringify(['api.openai.com']), acmeId)
 		.first<{ id: string }>()
 
-	await grantCreatorAccess({
-		env,
-		orgId: acmeId,
-		creatorUserId: stableUserId,
-		resources: [
-			{ resourceType: 'credential', resourceId: orgKey!.id, family: 'secret' },
-		],
-		audit: createTestOrgAuditWriter(),
-	})
 	const packages: Array<SavedPackageRecord> = []
 	for (let index = 0; index < packageCount; index += 1) {
 		const packageId = crypto.randomUUID()

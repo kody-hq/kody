@@ -1,6 +1,6 @@
 import type { Route } from '@playwright/test'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
-import { executeE2eD1Command, packageCreatorGrantSql } from './d1-utils.ts'
+import { executeE2eD1Command } from './d1-utils.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 function sqlString(value: string) {
@@ -48,7 +48,6 @@ INSERT INTO saved_packages (
 	${sqlString(packageName)}, 'E2E collaborators package', '[]', ${sqlString(packageName)},
 	${sqlString(`src-collab-${runId}`)}, 0, 0, 1
 );
-${packageCreatorGrantSql({ orgId, packageId: `pkg-collab-${runId}`, creatorId: ownerId })}
 `)
 
 	await login({ email: owner.email, password: owner.password, mode: 'login' })
@@ -60,9 +59,7 @@ ${packageCreatorGrantSql({ orgId, packageId: `pkg-collab-${runId}`, creatorId: o
 		page.waitForURL(new RegExp(`/@${orgSlug}/${packageName}/collaborators$`)),
 		tab.click(),
 	])
-	await expect(page.getByTestId('package-collaborator')).toContainText(
-		owner.username,
-	)
+	await expect(page.getByTestId('package-collaborators-empty')).toBeVisible()
 
 	const status = page.getByRole('status').filter({ hasText: /\S/ }).last()
 	const rows = page.getByTestId('package-collaborator')
@@ -112,7 +109,7 @@ ${packageCreatorGrantSql({ orgId, packageId: `pkg-collab-${runId}`, creatorId: o
 	await memberRow.getByRole('button', { name: 'Remove' }).click()
 	await memberRow.getByRole('button', { name: 'Confirm remove' }).click()
 	await expect(memberRow).toHaveCount(0)
-	await expect(rows).toHaveCount(2)
+	await expect(rows).toHaveCount(1)
 	await expect(
 		addMember.getByRole('combobox', { name: 'Member', exact: true }),
 	).toContainText(`@${member.username}`)
@@ -149,15 +146,12 @@ INSERT INTO saved_packages (
 	${sqlString(packageName)}, 'E2E personal package', '[]', ${sqlString(packageName)},
 	${sqlString(`src-solo-${runId}`)}, 0, 0, 1
 );
-${packageCreatorGrantSql({ orgId: ownerId, packageId, creatorId: ownerId })}
 `)
 
 	await login({ email: owner.email, password: owner.password, mode: 'login' })
 	await page.goto(`/@${owner.username}/${packageName}/collaborators`)
 	await waitForClientHydration(page)
-	await expect(page.getByTestId('package-collaborator')).toContainText(
-		owner.username,
-	)
+	await expect(page.getByTestId('package-collaborators-empty')).toBeVisible()
 	await expect(
 		page.getByTestId('package-collaborators-add-member'),
 	).toHaveCount(0)
@@ -255,7 +249,5 @@ INSERT INTO grant_permissions (grant_id, permission) VALUES
 	await row.getByRole('button', { name: 'Remove' }).click()
 	await row.getByRole('button', { name: 'Confirm remove' }).click()
 	await expect(row).toHaveCount(0)
-	await expect(page.getByTestId('package-collaborator')).toContainText(
-		owner.username,
-	)
+	await expect(page.getByTestId('package-collaborators-empty')).toBeVisible()
 })

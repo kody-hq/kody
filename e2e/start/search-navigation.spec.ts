@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { executeE2eD1Command } from '../d1-utils.ts'
 import { expect, test, waitForClientHydration } from '../playwright-utils.ts'
 import type { Locator, Page } from '@playwright/test'
 
@@ -142,15 +141,6 @@ for (const width of [1280, 390]) {
 			email: `search-${id}@example.com`,
 			username: `search-${id}`,
 		})
-		executeE2eD1Command(`
-INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id,
-	created_by_user_id, created_at, updated_at)
-SELECT 'search-email-${id}', personal_org_id, 'org', personal_org_id, 'user', stable_user_id,
-	stable_user_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-FROM users WHERE email = '${user.email}';
-INSERT INTO grant_permissions (grant_id, permission) VALUES ('search-email-${id}', 'email:read');
-UPDATE orgs SET access_epoch = access_epoch + 1
-WHERE id = (SELECT personal_org_id FROM users WHERE email = '${user.email}');`)
 		await login({ ...user, mode: 'login' })
 		await page.setViewportSize({ width, height: 350 })
 		for (const [section, label] of [

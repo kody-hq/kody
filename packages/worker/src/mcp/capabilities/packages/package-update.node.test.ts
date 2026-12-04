@@ -4,7 +4,6 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 
 const mockModule = vi.hoisted(() => ({
@@ -91,15 +90,7 @@ function update(
 	return packageUpdateCapability.handler(
 		{ package_id: packageId, changes },
 		{
-			env: {
-				APP_DB: createFixtureGrantDb({
-					orgId: userId ?? 'user-1',
-					personId: userId ?? 'user-1',
-					resourceType: 'package',
-					resourceId: 'pkg-1',
-					permissions: ['package:write', 'package:publish'],
-				}),
-			} as Env,
+			env: { APP_DB: {} } as Env,
 			callerContext: createMcpCallerContext({
 				source: { kind: 'mcp-oauth' },
 				baseUrl: 'https://heykody.dev',
@@ -204,7 +195,7 @@ test('packageUpdate locks a package and rejects unlock with the owner website UR
 		dryRun: false,
 	})
 	expect(mockModule.setSavedPackageLockedAt).toHaveBeenCalledWith(
-		expect.objectContaining({ prepare: expect.any(Function) }),
+		{},
 		{
 			userId: ownerIdFromStored('user-1'),
 			packageId: 'pkg-1',
@@ -449,7 +440,7 @@ test('packageUpdate internet_visible on an unaudited version tells the agent to 
 	const result = await update({ internet_visible: true })
 
 	expect(mockModule.loadCurrentPackageSecurityAudit).toHaveBeenCalledWith(
-		expect.objectContaining({ prepare: expect.any(Function) }),
+		{},
 		expect.objectContaining({
 			ownerUserId: 'user-1',
 			packageId: 'pkg-1',

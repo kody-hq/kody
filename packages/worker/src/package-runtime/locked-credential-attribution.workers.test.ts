@@ -5,6 +5,7 @@ import {
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
 import {
+	saveSecret,
 	setSecretAllowedHosts,
 	setSecretAllowedPackages,
 } from '#mcp/secrets/service.ts'
@@ -26,7 +27,6 @@ import {
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
 	runSql,
-	saveCreatorSecret,
 	ensureSecretAuthorityTestSchema,
 	insertSavedPackage,
 	publishForkedPackage,
@@ -74,12 +74,14 @@ async function setupA(wakeSource: string) {
 		packageId: wake.packageId,
 		storageId: wake.packageId,
 	}
-	await saveCreatorSecret({
+	await saveSecret({
+		env,
 		userId: ownerIdFromStored(userId),
 		scope: 'package',
 		name: 'wakeToken',
 		value: DUMMY_SECRET,
 		storageContext,
+		audit: null,
 	})
 	await setSecretAllowedHosts({
 		env,
@@ -228,12 +230,14 @@ async function publishImported(userId: string, source: string) {
 async function setupLocked() {
 	const { userId, wake } = await setupA(fetchingWake)
 	const owner = ownerIdFromStored(userId)
-	await saveCreatorSecret({
+	await saveSecret({
+		env,
 		userId: owner,
 		scope: 'user',
 		name: 'locked',
 		value: LOCKED,
 		storageContext: null,
+		audit: null,
 	})
 	await setSecretAllowedHosts({
 		env,

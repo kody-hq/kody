@@ -4,7 +4,6 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
 import { buildMcpUserContextFromGrantProps } from '#worker/mcp-auth-user-context.ts'
 import { apiToolOutputSchema, registerApiTool } from './api.ts'
 import { expectMcpToolStructuredContent } from '#worker/test-support/mcp-tool-output-validation.ts'
@@ -34,10 +33,6 @@ async function createAgent() {
 			 VALUES (1, 'api-tool', ?, 'hash', ?, '2026-01-01T00:00:00.000Z')`,
 		)
 		.run(email, userId)
-	await provisionPersonalOrgForSqliteUser(sqlite, {
-		stableUserId: userId,
-		username: 'api-tool',
-	})
 	const env = {
 		APP_DB: createD1FromSqlite(sqlite),
 		COOKIE_SECRET: 'test-cookie-secret',

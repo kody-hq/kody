@@ -20,7 +20,6 @@ import {
 	type MailboxBlobReferencePage,
 	type MailboxCountMessagesInput,
 	type MailboxCountResult,
-	type MailboxDeliveryEventFilter,
 	type MailboxDeliveryEventInput,
 	type MailboxDeliveryEventRecord,
 	type MailboxExportResult,
@@ -35,6 +34,7 @@ import {
 import {
 	emailMessageViewSqlClauses,
 	type EmailClassification,
+	type EmailDeliveryEventType,
 	type EmailDeliveryStatus,
 	type EmailDirection,
 	type EmailMessageView,
@@ -942,9 +942,11 @@ export class MailboxStore {
 			.map(mapMailboxAttachmentRow)
 	}
 
-	listDeliveryEvents(
-		input: MailboxDeliveryEventFilter,
-	): Array<MailboxDeliveryEventRecord> {
+	listDeliveryEvents(input: {
+		messageId?: string | null
+		eventType?: EmailDeliveryEventType | null
+		limit?: number
+	}): Array<MailboxDeliveryEventRecord> {
 		return listMailboxDeliveryEvents(this.sql, input)
 	}
 

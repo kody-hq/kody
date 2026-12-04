@@ -6,7 +6,10 @@
  * published version needs, and only from a clean static scan of that commit;
  * nothing is ever granted from what a run did.
  */
-import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import {
+	readStoredOrgPermissions,
+	type OrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
 import {
 	personIdFromStored,
 	type OwnerId,
@@ -516,7 +519,12 @@ export async function loadPackageAppProfileGrantNeeds(input: {
 		return null
 	}
 	const parsed: unknown = JSON.parse(row.profile_grants_json)
-	return Array.isArray(parsed) ? (parsed as Array<RequestedProfileGrant>) : null
+	return Array.isArray(parsed)
+		? (parsed as Array<RequestedProfileGrant>).map((grant) => ({
+				...grant,
+				permissions: readStoredOrgPermissions(grant.permissions),
+			}))
+		: null
 }
 
 export async function replacePackageAppProfileGrants(input: {

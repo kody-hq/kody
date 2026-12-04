@@ -13,22 +13,27 @@ vi.mock('#worker/email/owner-email-reader.ts', () => ({
 		mockModule.searchOwnerEmailMessages(...args),
 }))
 
-import { createEmailCapabilityTestDb } from '#worker/test-support/create-email-capability-db.ts'
-
 const { emailMessageSearchCapability } =
 	await import('./email-message-search.ts')
 const { createMcpCallerContext } = await import('#mcp/context.ts')
 
-async function createEnv(options: { emailVerifiedAt?: string | null } = {}) {
-	const { db } = await createEmailCapabilityTestDb({
-		userId: 'user-1',
-		emailVerifiedAt:
+function createUsersDb(emailVerifiedAt: string | null) {
+	return {
+		prepare: () => ({
+			bind: () => ({
+				first: async () => ({ email_verified_at: emailVerifiedAt }),
+			}),
+		}),
+	} as unknown as D1Database
+}
+
+function createEnv(options: { emailVerifiedAt?: string | null } = {}) {
+	return {
+		APP_DB: createUsersDb(
 			options.emailVerifiedAt === undefined
 				? '2026-01-01T00:00:00.000Z'
 				: options.emailVerifiedAt,
-	})
-	return {
-		APP_DB: db,
+		),
 	} as Env
 }
 
@@ -49,7 +54,7 @@ test('emailMessageSearch requires a signed-in, verified user and forwards the qu
 		emailMessageSearchCapability.handler(
 			{ query: 'invoice', limit: 25 },
 			{
-				env: await createEnv(),
+				env: createEnv(),
 				callerContext: createMcpCallerContext({
 					source: { kind: 'mcp-oauth' },
 					baseUrl: 'https://example.com',
@@ -62,14 +67,14 @@ test('emailMessageSearch requires a signed-in, verified user and forwards the qu
 		emailMessageSearchCapability.handler(
 			{ query: 'invoice', limit: 25 },
 			{
-				env: await createEnv({ emailVerifiedAt: null }),
+				env: createEnv({ emailVerifiedAt: null }),
 				callerContext: createUserContext(),
 			},
 		),
 	).rejects.toThrow(/Account email is not verified/)
 	expect(mockModule.searchOwnerEmailMessages).not.toHaveBeenCalled()
 
-	const env = await createEnv()
+	const env = createEnv()
 	mockModule.searchOwnerEmailMessages.mockResolvedValueOnce([
 		{
 			id: 'message-1',

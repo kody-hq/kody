@@ -115,9 +115,7 @@ test('denials carry the authorizer error for missing permissions, token scopes, 
 	access.resourcePermissions = new Map()
 	expect(
 		denialMessage(fileTreeAccess(access, files, 'file:write', 'leaf')),
-	).toBe(
-		'Missing file:write on file "leaf". An org Owner can grant it if they hold this permission.',
-	)
+	).toBe('Missing file:write on file "leaf". An org Owner can grant it.')
 
 	const scoped = fixture()
 	scoped.access.credentialScopes = new Set(['file:read'])
@@ -164,16 +162,12 @@ test('a restricted ancestor denies with the authorizer error naming that ancesto
 	files.set('child', { ...files.get('child')!, accessMode: 'restricted' })
 	expect(
 		denialMessage(fileTreeAccess(access, files, 'file:read', 'leaf')),
-	).toBe(
-		'Missing file:read on file "child". An org Owner can grant it if they hold this permission.',
-	)
+	).toBe('Missing file:read on file "child". An org Owner can grant it.')
 	access.resourcePermissions = new Map([
 		...access.resourcePermissions,
 		['file:child', new Set(['file:read'])],
 	])
 	expect(
 		denialMessage(fileTreeAccess(access, files, 'file:write', 'leaf')),
-	).toBe(
-		'Missing file:write on file "child". An org Owner can grant it if they hold this permission.',
-	)
+	).toBe('Missing file:write on file "child". An org Owner can grant it.')
 })

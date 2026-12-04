@@ -1,7 +1,6 @@
 import {
-	checkPermission,
-	computeEffectivePermissions,
-	orgResource,
+	listScopeIncludes,
+	loadResourceListScope,
 } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -24,7 +23,7 @@ export const jobListCapability = defineDomainCapability(
 	{
 		name: 'jobList',
 		contextRuns: 'allow',
-		orgPermission: 'none',
+		orgPermission: 'job:read',
 		description:
 			"List existing scheduled jobs for the signed-in user with status, counters, and job-manager alarm state for debugging scheduling issues. Recurring schedules belong on a package (`kody.jobs`); deferred one-shots use `workflows.create`. recent_runs is empty here for efficiency; use jobGet for one job's recent runs or runList/runSummary for cross-job failure history.",
 		keywords: [
@@ -44,17 +43,16 @@ export const jobListCapability = defineDomainCapability(
 		async handler(_args, ctx) {
 			requireMcpUser(ctx.callerContext)
 			const request = requireMcpRequest(ctx.callerContext)
-			const [inspection, access] = await Promise.all([
+			const [inspection, scope] = await Promise.all([
 				inspectJobsForUser({
 					env: ctx.env,
 					userId: ownerIdFromCaller(ctx.callerContext),
 				}),
-				computeEffectivePermissions({ env: ctx.env, request }),
+				loadResourceListScope({ env: ctx.env, request }, 'job:read', 'job'),
 			])
-			const canReadJob = (id: string) =>
-				checkPermission(access, 'job:read', orgResource(request, 'job', id))
-					.allowed
-			const visibleJobs = inspection.jobs.filter((job) => canReadJob(job.id))
+			const visibleJobs = inspection.jobs.filter((job) =>
+				listScopeIncludes(scope, job.id),
+			)
 			const jobs = await Promise.all(
 				visibleJobs.map(async (job) => {
 					const enablementHint = await resolveCronJobEnablementHint({
@@ -72,7 +70,7 @@ export const jobListCapability = defineDomainCapability(
 			)
 			return {
 				jobs,
-				alarm: buildJobManagerDebugOutput(inspection.alarm, canReadJob),
+				alarm: buildJobManagerDebugOutput(inspection.alarm, scope),
 			}
 		},
 	},

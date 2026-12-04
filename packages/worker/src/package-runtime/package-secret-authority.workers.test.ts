@@ -12,6 +12,7 @@ import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import {
 	deleteSecret,
 	lockSecretToPackage,
+	saveSecret,
 	setSecretAllowedHosts,
 } from '#mcp/secrets/service.ts'
 import { buildCredentialStamp } from '#worker/credentials/credential-stamp.ts'
@@ -29,7 +30,6 @@ import { communityForksTableSql } from '#worker/community/community-forks-test-s
 import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
 import {
 	runSql,
-	saveCreatorSecret,
 	type PublishedPackage,
 	publishForkedPackage,
 	wakeMount,
@@ -136,11 +136,13 @@ async function publishGrokBotWake(
 }
 
 async function saveWakeTokenLockedTo(userId: string, packageId: string) {
-	await saveCreatorSecret({
+	await saveSecret({
+		env,
 		userId: ownerIdFromStored(userId),
 		scope: 'user',
 		name: 'wakeToken',
 		value: 'wake-secret-value',
+		audit: null,
 	})
 	await lockSecretToPackage({
 		env,
@@ -659,11 +661,13 @@ export default async function selfAdopt() {
 				{ artifactName: './self-adopt', entryPoint: 'src/self-adopt.ts' },
 			],
 		})
-		await saveCreatorSecret({
+		await saveSecret({
+			env,
 			userId: ownerIdFromStored(userId),
 			scope: 'user',
 			name: 'userToken',
 			value: 'user-secret-value',
+			audit: null,
 		})
 
 		const executed = await runBundledModuleWithRegistry(
@@ -750,12 +754,14 @@ export default async function wake(probe) {
 			packageId: wake.packageId,
 			storageId: wake.packageId,
 		}
-		await saveCreatorSecret({
+		await saveSecret({
+			env,
 			userId: ownerIdFromStored(userId),
 			scope: 'package',
 			name: 'wakeToken',
 			value: 'package-wake-secret-value',
 			storageContext,
+			audit: null,
 		})
 		await setSecretAllowedHosts({
 			env,
@@ -838,12 +844,14 @@ async function setupStalePackageWake() {
 		packageId: dep.packageId,
 		storageId: dep.packageId,
 	}
-	await saveCreatorSecret({
+	await saveSecret({
+		env,
 		userId: ownerIdFromStored(userId),
 		scope: 'package',
 		name: 'wakeToken',
 		value: 'x',
 		storageContext,
+		audit: null,
 	})
 	await publishDependent(userId, { 'src/main.ts': importWakeEntry })
 	const call = async () =>

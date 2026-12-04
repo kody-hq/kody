@@ -6,10 +6,10 @@ import {
 	assertMailboxSubscriptionEffectState,
 	assertOptionalMailboxCanonicalIsoTimestamp,
 	normalizeMailboxPageSize,
-	type MailboxDeliveryEventFilter,
 	type MailboxDeliveryEventInput,
 	type MailboxDeliveryEventRecord,
 } from './mailbox-types.ts'
+import type { EmailDeliveryEventType } from './types.ts'
 import { mapMailboxDeliveryEventRow } from './mailbox-mappers.ts'
 import { isMailboxMessageTombstoned } from './mailbox-message-deletion-tombstones.ts'
 
@@ -238,7 +238,11 @@ export function deliveryEventOwnsMessage(
 
 export function listMailboxDeliveryEvents(
 	sql: SqlStorage,
-	input: MailboxDeliveryEventFilter,
+	input: {
+		messageId?: string | null
+		eventType?: EmailDeliveryEventType | null
+		limit?: number
+	},
 ): Array<MailboxDeliveryEventRecord> {
 	const limit = normalizeMailboxPageSize(input.limit)
 	const clauses: Array<string> = ['1 = 1']
@@ -250,14 +254,6 @@ export function listMailboxDeliveryEvents(
 	if (input.eventType) {
 		clauses.push('event_type = ?')
 		params.push(assertMailboxDeliveryEventType(input.eventType))
-	}
-	if (input.inboxScope) {
-		const { ids, includeInboxless } = input.inboxScope
-		const inboxes = 'inbox_id IN (SELECT value FROM json_each(?))'
-		clauses.push(
-			includeInboxless ? `(${inboxes} OR inbox_id IS NULL)` : inboxes,
-		)
-		params.push(JSON.stringify(ids))
 	}
 	params.push(limit)
 	return sql

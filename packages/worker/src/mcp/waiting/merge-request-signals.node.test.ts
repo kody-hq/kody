@@ -15,13 +15,6 @@ import { collectMergeRequestSignals } from './derive-waiting.ts'
 
 async function createSeed() {
 	const seed = await seedPackageCollaborators()
-	insertCollaboratorGrant(seed, {
-		id: 'grant-ada-manage',
-		packageId: 'pkg-1',
-		subjectType: 'user',
-		subjectId: collaboratorPeople.ada.personId,
-		preset: 'manage',
-	})
 	seed.sqlite.exec(
 		`CREATE TABLE package_merge_requests (
 		   id TEXT PRIMARY KEY, package_id TEXT NOT NULL,

@@ -14,7 +14,6 @@ import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { createEmailCapabilityTestDb } from '#worker/test-support/create-email-capability-db.ts'
 import { expect, test, vi } from 'vitest'
 
 const messageRecord: EmailMessageRecord = {
@@ -338,11 +337,6 @@ vi.mock('#worker/email/service.ts', () => ({
 const { testAccountEmailApiHandler } =
 	await import('./account-email.test-support.ts')
 
-const { db: emailTestDb } = await createEmailCapabilityTestDb({
-	userId: 'stable-user-1',
-	inboxIds: ['inbox-1'],
-})
-
 function createEnv(input?: {
 	meter?: ReturnType<typeof createInMemoryUserMeterEnv>
 	messages?: Array<typeof messageRecord>
@@ -356,7 +350,9 @@ function createEnv(input?: {
 		messages,
 	}))
 	return {
-		APP_DB: emailTestDb,
+		APP_DB: {
+			prepare: (query: string) => mockModule.prepare(query),
+		} as unknown as D1Database,
 		APP_BASE_URL: 'https://example.com',
 		COOKIE_SECRET: 'secret',
 		...meter.env,

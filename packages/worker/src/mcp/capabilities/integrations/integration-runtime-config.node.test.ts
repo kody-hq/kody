@@ -12,8 +12,6 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { grantPersonalCredentialToOrg } from '#worker/credentials/personal-credentials.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
@@ -143,27 +141,12 @@ async function setup() {
 				now,
 			)
 			.run()
-		const credentialId = (await db
+		return (await db
 			.prepare(
 				`SELECT id FROM user_integrations WHERE user_id = ? AND name = 'svc'`,
 			)
 			.bind(input.ownerId)
 			.first<{ id: string }>())!.id
-		await grantCreatorAccess({
-			env,
-			orgId: input.ownerId,
-			creatorUserId:
-				input.ownerId === acmeId ? people.bea.stableUserId : input.ownerId,
-			resources: [
-				{
-					resourceType: 'credential',
-					resourceId: credentialId,
-					family: 'integration',
-				},
-			],
-			audit: createTestOrgAuditWriter(),
-		})
-		return credentialId
 	}
 
 	async function savePersonalConnection(person: Username) {
@@ -286,7 +269,6 @@ async function setup() {
 		db,
 		env,
 		acmeId,
-		ownerId: people.bea.stableUserId,
 		saveConnection,
 		savePersonalConnection,
 		callerAs,
@@ -371,17 +353,6 @@ test("Owner and Automation runs cannot use a member's personal connection", asyn
 	const t = await setup()
 	await (await t.savePersonalConnection('ann')).grant()
 
-	await upsertGrant({
-		db: t.db,
-		orgId: t.acmeId,
-		resourceType: 'org',
-		resourceId: t.acmeId,
-		subject: { type: 'user', id: t.ownerId },
-		preset: null,
-		permissions: ['integration:view'],
-		createdByUserId: t.ownerId,
-		audit: createTestOrgAuditWriter(),
-	})
 	await expect(t.readConfig(t.callerAs('bea', 'owner'))).resolves.toEqual({
 		integration: null,
 	})

@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { orgRolePermissions } from '@kody-internal/shared/org-permissions.ts'
+import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import {
 	ownerIdFromStored,
@@ -112,10 +112,10 @@ async function setup() {
 	return { as, roleOf }
 }
 
-test('the Admin preset is limited to org-role permissions except org:delete', () => {
+test('the Admin preset is every org permission except org:delete', () => {
 	expect(rolePresets.admin.has('org:delete')).toBe(false)
 	expect([...rolePresets.admin].sort()).toEqual(
-		orgRolePermissions.filter((p) => p !== 'org:delete').sort(),
+		orgPermissions.filter((p) => p !== 'org:delete').sort(),
 	)
 })
 

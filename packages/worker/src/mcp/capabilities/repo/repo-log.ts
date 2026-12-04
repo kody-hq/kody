@@ -19,7 +19,7 @@ export const repoLogCapability = defineDomainCapability(
 	{
 		name: 'repoLog',
 		contextRuns: 'allow',
-		orgPermission: { targetlessOwner: 'package:read' },
+		orgPermission: 'package:read',
 		description: [
 			'Return git commit history for the active repo session workspace.',
 			fileLevelApiNote,

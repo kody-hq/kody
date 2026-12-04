@@ -7,8 +7,6 @@ import type * as ManagerClient from '#worker/jobs/manager-client.ts'
 import { loadPackageMappingScopeForViewer } from '#app/package-credentials-access.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
-import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { resolvePackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
 import { enqueueWentPublicApproval } from '#worker/package-capabilities/went-public-approval.ts'
 import {
@@ -60,26 +58,8 @@ vi.mock('#worker/package-registry/source.ts', () =>
 
 const setup = () =>
 	setupPackageCredentialMappingFixture({
-		grantCreator: true,
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
-
-async function grantJobWrite(
-	t: Awaited<ReturnType<typeof setup>>,
-	jobId: string,
-) {
-	await upsertGrant({
-		db: t.db,
-		orgId: t.acmeId,
-		resourceType: 'job',
-		resourceId: jobId,
-		subject: { type: 'user', id: t.people.bea.stableUserId },
-		preset: null,
-		permissions: ['job:write'],
-		createdByUserId: t.people.bea.stableUserId,
-		audit: createTestOrgAuditWriter(),
-	})
-}
 
 test('flag-off mapping writes keep accepting legacy needs', async () => {
 	const t = await setup()
@@ -732,17 +712,16 @@ test('an expired package-bound Key reads as expired, not missing, and skips atte
 		},
 		audit: null,
 	})
-	const expiredKey = await t.db
+	await t.db
 		.prepare(
 			`UPDATE secret_entries SET provider = 'resend', allowed_hosts = '["api.resend.com"]'
 			WHERE name = 'mail' AND bucket_id IN (
 				SELECT id FROM secret_buckets
 				WHERE user_id = ? AND scope = 'package' AND binding_key = ?
-			) RETURNING id`,
+			)`,
 		)
 		.bind(t.acmeId, t.savedPackage.id)
-		.first<{ id: string }>()
-	await t.grantUse(expiredKey!.id, 'bea')
+		.run()
 	const view = await buildPackageCredentialsView(
 		await t.scopeFor('bea', 'owner'),
 	)
@@ -827,7 +806,6 @@ test('approving a mapping that turns a cron trigger on turns its disabled job on
 		},
 		callerContextJson: '{}',
 	})
-	await grantJobWrite(t, jobId)
 	const prod = await t.storeKey('resend-prod', 'resend')
 	const resolved = await t.apply('bea', 'owner', [
 		{ target: daily, needKey: 'mail', credentials: [{ id: prod }] },
@@ -867,7 +845,6 @@ test('an alarm sync failure after the approval commits is logged, not thrown', a
 		},
 		callerContextJson: '{}',
 	})
-	await grantJobWrite(t, jobId)
 	const prod = await t.storeKey('resend-prod', 'resend')
 	const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 	alarm.fail = true

@@ -17,7 +17,7 @@ export const secretListCapability = defineDomainCapability(
 	{
 		name: 'secretList',
 		contextRuns: 'allow',
-		orgPermission: 'secret:view',
+		orgPermission: 'secret:use',
 		description:
 			'List available secret references for the signed-in user. Results include metadata such as names, credential ids (for accessGrant), descriptions, allowed hosts, allowed packages, and package_id for package-scoped secrets, never plaintext values. Explicit listing includes caller-owned package-scoped metadata from execute (no package runtime); using a package secret still requires package context. From a package runtime, a package sees the user secrets it can use: every user secret whose allowed-packages list includes it, plus, for self-authored and adopted packages, user secrets with an empty list. A non-empty list that leaves the package out hides that secret, including for packages you authored or adopted. Listing a secret does not approve a host: `credential(key).fetch` still sends a secret only to approved hosts. Use `kody.secretList({ scope })` inside execute-time code for the same metadata. `scope` here is the storage scope (user | package | session); `credential(key).scope` and `credentialList` report owner scope instead, where a user- or package-scope Key in the run org reads org. Use `/@<org-slug>/-/credentials/new?kind=secret` for user-provided API key, token, and credential entry or rotation.',
 		keywords: ['secret', 'list', 'discovery', 'metadata', 'credentials'],
@@ -46,7 +46,7 @@ export const secretListCapability = defineDomainCapability(
 					storageContext: ctx.callerContext.storageContext,
 				})
 			const packageId = authorityPackageId?.trim() || null
-			const listScope = await loadSecretListScope(ctx, 'secret:view')
+			const listScope = await loadSecretListScope(ctx, 'secret:use')
 			const listed = await listSecrets({
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),

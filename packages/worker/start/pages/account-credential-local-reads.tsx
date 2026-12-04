@@ -23,15 +23,15 @@ const mutedCss = css({ margin: 0, color: colors.textMuted })
 
 function localReadsExplanation(vault: boolean) {
 	return vault
-		? 'While local reads are on, anyone with Reveal on this secret provider can read the values it returns on their own machine with kody secret get or kody run. Kody fetches each value from the provider at read time.'
-		: 'While local reads are on, anyone with Reveal on this secret can read its value on their own machine with kody secret get or kody run. Agents need a token that allows local reads.'
+		? 'While local reads are on, anyone who can use this secret provider can read every value it returns on their own machine with kody secret get or kody run. Kody fetches each value from the provider at read time.'
+		: 'While local reads are on, anyone who can use this secret can read its value on their own machine with kody secret get or kody run. Agents need a token that allows local reads.'
 }
 
 function commandLabel(command: 'run' | 'get') {
 	return command === 'run' ? 'kody run' : 'kody secret get'
 }
 
-/** Turn local reads on or off; the server checks the website session and Reveal. */
+/** Turn local reads on or off; the server checks the website session and write access. */
 function useLocalReadsSwitch(input: {
 	orgSlug: string
 	credentialId: string
@@ -172,7 +172,8 @@ export function CredentialLocalReadsSection(props: {
 					</p>
 				) : (
 					<p css={mutedCss}>
-						Only a person with Reveal on this credential can change local reads.
+						Only a person with write access to this secret can change local
+						reads.
 					</p>
 				)}
 				{toggle.error ? (
@@ -345,8 +346,8 @@ function LocalReadsApprovalForm(props: {
 				</div>
 			) : (
 				<p css={mutedCss}>
-					Only a person with Reveal on this credential can turn on local reads.
-					Ask one of them to open this page.
+					You can use this secret, but only a person with write access to it can
+					turn on local reads. Ask one of them to open this page.
 				</p>
 			)}
 			{toggle.error ? (

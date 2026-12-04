@@ -1,7 +1,4 @@
-import {
-	listScopeIncludes,
-	loadResourceListScope,
-} from '#worker/authorization/authorize.ts'
+import { loadResourceListScope } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -90,9 +87,7 @@ export const jobGetCapability = defineDomainCapability(
 					recentRuns,
 					enablementHint,
 				}),
-				alarm: buildJobManagerDebugOutput(inspection.alarm, (id) =>
-					listScopeIncludes(scope, id),
-				),
+				alarm: buildJobManagerDebugOutput(inspection.alarm, scope),
 				...(inspection.source
 					? { source: buildJobSourceInspectionOutput(inspection.source) }
 					: {}),

@@ -237,8 +237,7 @@ function OrgTeamsContent({
 									) : (
 										<p css={mutedCopyCss}>No members on this team.</p>
 									)}
-									{data.canManage &&
-									(data.addMemberTeamIds?.includes(team.id) ?? true) ? (
+									{data.canManage ? (
 										<div css={addRowCss}>
 											<SelectCombobox
 												id={`team-member-${team.id}`}
@@ -306,8 +305,7 @@ function OrgTeamsContent({
 											</Button>
 										</div>
 									) : null}
-									{data.canCreateInviteLinks &&
-									(data.createInviteLinkTeamIds?.includes(team.id) ?? true) ? (
+									{data.canCreateInviteLinks ? (
 										<OrgTeamInviteLinks
 											team={team}
 											orgSlug={data.org.slug}

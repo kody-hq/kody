@@ -4,10 +4,6 @@ const mocks = vi.hoisted(() => ({
 	create: vi.fn(),
 	revoke: vi.fn(),
 	list: vi.fn(),
-	confer: vi.fn(),
-}))
-vi.mock('#worker/authorization/assert-can-confer.ts', () => ({
-	assertCanConfer: mocks.confer,
 }))
 vi.mock('#app/handlers/package-collaborators.ts', () => ({
 	loadCollaboratorsScope: mocks.scope,
@@ -42,13 +38,8 @@ beforeEach(() => {
 	vi.resetAllMocks()
 	mocks.scope.mockResolvedValue({
 		kind: 'ready',
-		scope: {
-			org: { id: 'org' },
-			savedPackage: { id: 'package' },
-			ctx: { callerContext: { request: { actor: 'request' } } },
-		},
+		scope: { org: { id: 'org' }, savedPackage: { id: 'package' } },
 	})
-	mocks.confer.mockResolvedValue({})
 	mocks.create.mockResolvedValue({ id: 'link', expiresAt: null, maxUses: 1 })
 	mocks.list.mockRejectedValue(new Error('List read unavailable'))
 })
@@ -77,27 +68,6 @@ test('accepted creation returns its one-time link without a postwrite list read'
 			},
 		}),
 	)
-})
-test("creation confers the preset from the creator's current holdings first", async () => {
-	await createPackageInviteLink(input)
-	expect(mocks.create.mock.calls[0]?.[0].actor.request).toBe(
-		mocks.confer.mock.calls[0]?.[0].request,
-	)
-	expect(mocks.confer).toHaveBeenCalledWith(
-		expect.objectContaining({ request: { actor: 'request' } }),
-		expect.objectContaining({ type: 'package', id: 'package' }),
-		expect.arrayContaining(['package:execute', 'package:read']),
-		null,
-	)
-	mocks.confer.mockRejectedValueOnce(
-		new Error('Missing package:execute on package "package".'),
-	)
-	const refused = await createPackageInviteLink(input)
-	expect(refused.data).toMatchObject({
-		ok: false,
-		error: expect.stringMatching(/package:execute/),
-	})
-	expect(mocks.create).toHaveBeenCalledTimes(1)
 })
 test('revoke stays scoped to the authorized package and does not reload a page', async () => {
 	const result = await revokePackageInviteLink({ ...input, linkId: 'link' })

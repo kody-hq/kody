@@ -12,7 +12,7 @@ import type { ExecutionContextRow } from './store.ts'
 /**
  * The box login's access (ADR 0096) and the excess it holds over a grantee.
  * An entry is one permission, org-wide (`resource: null`) or on one resource
- * (`type:id`). The `owner` entry denotes targetless Owner-only authority.
+ * (`type:id`). An Owner login collapses to one `owner` entry.
  */
 export type BoxAccessEntry = {
 	permission: OrgPermission | 'owner'
@@ -57,8 +57,8 @@ function entryKey(entry: BoxAccessEntry) {
 export function compiledEntries(
 	compiled: CompiledAccess,
 ): Array<BoxAccessEntry> {
+	if (compiled.isOwner) return [{ permission: 'owner', resource: null }]
 	const entries: Array<BoxAccessEntry> = []
-	if (compiled.isOwner) entries.push({ permission: 'owner', resource: null })
 	for (const permission of compiled.orgPermissions) {
 		entries.push({ permission, resource: null })
 	}
@@ -115,9 +115,10 @@ export function narrowByProfile(
 	)
 }
 
-/** Whether a compile holds an entry. */
+/** Whether a compile holds an entry (an Owner holds everything). */
 export function holds(compiled: CompiledAccess, entry: BoxAccessEntry) {
-	if (entry.permission === 'owner') return compiled.isOwner
+	if (compiled.isOwner) return true
+	if (entry.permission === 'owner') return false
 	if (compiled.orgPermissions.has(entry.permission)) return true
 	if (!entry.resource) return false
 	return (

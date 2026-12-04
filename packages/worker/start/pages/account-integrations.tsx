@@ -59,7 +59,6 @@ import {
 	renderIntegrationRecord,
 	renderNamedProvider,
 } from './account-integrations-detail.tsx'
-import { OrgAppMemberConnections } from './account-integrations-member-connections.tsx'
 import {
 	renderApprovalCard,
 	renderIntegrationsPlatformCatalog,
@@ -445,16 +444,6 @@ export function AccountIntegrationsPage({
 		})
 	const showIntegrationNotFound =
 		missingKind === 'integration' && !isHoldingOptimisticRemoval()
-	const integrationNotFound = showIntegrationNotFound ? (
-		selection.kind === 'app' ? (
-			<OrgAppMemberConnections
-				appSlug={selection.appSlug}
-				notFound={renderRecordNotFound('integration')}
-			/>
-		) : (
-			renderRecordNotFound('integration')
-		)
-	) : null
 	const showConnectionNotFound =
 		missingKind === 'connection' && !isHoldingOptimisticRemoval()
 	const highlightedConnection = highlightedConnectionName
@@ -578,7 +567,9 @@ export function AccountIntegrationsPage({
 									})
 								: showConnectionNotFound
 									? renderRecordNotFound('connection')
-									: integrationNotFound
+									: showIntegrationNotFound
+										? renderRecordNotFound('integration')
+										: null
 						}
 					/>
 				</>

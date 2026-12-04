@@ -23,7 +23,7 @@ export const emailMessageListCapability = defineDomainCapability(
 	{
 		name: 'emailMessageList',
 		contextRuns: 'allow',
-		orgPermission: 'none',
+		orgPermission: 'email:read',
 		description:
 			'List stored inbound and outbound email messages for the current org. The default "inbox" view hides messages marked as spam and archived messages; pass view "spam", "archived", or "all" to see them.',
 		keywords: [
@@ -59,7 +59,6 @@ export const emailMessageListCapability = defineDomainCapability(
 				ownerId,
 				inboxId: args.inbox_id ?? null,
 			})
-			if (inboxFilter.inboxIds?.length === 0) return { messages: [] }
 			const messages = await listOwnerEmailMessages({
 				env: ctx.env,
 				ownerId,

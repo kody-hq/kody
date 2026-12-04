@@ -1,14 +1,3 @@
-import { resolveGrantPermissions } from '@kody-internal/shared/grant-presets.ts'
-import {
-	assertCanConfer,
-	conferCommitPredicate,
-	ConferConflictError,
-	type ConferActor,
-} from '#worker/authorization/assert-can-confer.ts'
-import {
-	proveMembershipEffects,
-	type AccessEffects,
-} from './access-delegation.ts'
 import { sqlSourcesOf, isState } from '@kody-internal/shared/state-machine.ts'
 /**
  * Shareable invite links. Token plaintext is shown once at create; only the
@@ -276,7 +265,7 @@ function parseTeamIdsJson(value: string | null): Array<string> {
 	return ids
 }
 
-export function readTeamIdsOrBlock(
+function readTeamIdsOrBlock(
 	value: string | null,
 ): { ok: true; teamIds: Array<string> } | { ok: false } {
 	try {
@@ -539,7 +528,6 @@ export async function createOrgInviteLink(input: {
 	orgId: string
 	target: InviteLinkTarget
 	createdByUserId: string
-	actor: ConferActor
 	tokenHash: string
 	allowedEmailDomains?: ReadonlyArray<string> | null
 	teamIds?: ReadonlyArray<string> | null
@@ -594,27 +582,14 @@ export async function createOrgInviteLink(input: {
 		throw new Error('Expiry must be in the future.')
 	}
 	const columns = targetColumns(input.target)
-	if (
-		input.actor.request.org.id !== input.orgId ||
-		input.actor.request.actor?.userId !== input.createdByUserId
-	) {
-		throw new Error('The authenticated actor must be the invite link issuer.')
-	}
-	const effects = await proveInviteLinkEffects(
-		input.actor,
-		input.target,
-		teamIds,
-	)
-	const predicate = conferCommitPredicate(effects.proofs, effects.predicates)
-	const insert = input.db
+	await input.db
 		.prepare(
 			`INSERT INTO org_invite_links (
 				id, org_id, token_hash, kind, role, team_id, resource_type,
 				resource_id, preset, team_ids_json, label,
 				allowed_email_domains_json, max_uses, use_count, last_used_at,
 				status, created_by_user_id, expires_at, created_at
-			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 'active', ?, ?, ?
-			  WHERE ${predicate.sql}`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 'active', ?, ?, ?)`,
 		)
 		.bind(
 			id,
@@ -633,9 +608,8 @@ export async function createOrgInviteLink(input: {
 			input.createdByUserId,
 			expiresAt,
 			now,
-			...predicate.binds,
 		)
-	if (!(await insert.run()).meta.changes) throw new ConferConflictError()
+		.run()
 	await recordOrgAuditEvent(input.audit, {
 		orgId: input.orgId,
 		action: 'invite_link.created',
@@ -657,55 +631,6 @@ export async function createOrgInviteLink(input: {
 		maxUses,
 		label,
 		teamIds,
-	}
-}
-
-export async function proveInviteLinkEffects(
-	actor: ConferActor,
-	target: InviteLinkTarget,
-	teamIds: ReadonlyArray<string>,
-): Promise<AccessEffects> {
-	if (target.kind !== 'resource') {
-		return proveMembershipEffects({
-			actor,
-			role: target.kind === 'team' ? 'member' : target.role,
-			teamIds: target.kind === 'team' ? [target.teamId] : teamIds,
-			operation:
-				target.kind === 'team'
-					? ['member:write', 'team:write']
-					: ['member:write'],
-		})
-	}
-	const resource = {
-		type: target.resourceType,
-		id: target.resourceId,
-		orgId: actor.request.org.id,
-	}
-	return {
-		proofs: [
-			await assertCanConfer(
-				actor,
-				resource,
-				['package:manage_access'],
-				'current',
-			),
-			await assertCanConfer(
-				actor,
-				resource,
-				resolveGrantPermissions({
-					family: 'package',
-					preset: target.preset,
-					permissions: null,
-				}),
-				null,
-			),
-		],
-		predicates: [
-			{
-				sql: 'EXISTS (SELECT 1 FROM saved_packages WHERE id = ? AND user_id = ? AND deleted_at IS NULL)',
-				binds: [target.resourceId, actor.request.org.id],
-			},
-		],
 	}
 }
 

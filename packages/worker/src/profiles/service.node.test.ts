@@ -1,21 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
-import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { expect, test } from 'vitest'
-import { mintApiToken } from '#worker/api-tokens/service.ts'
-import { softDeleteGrant, upsertGrant } from '#worker/orgs/access-writes.ts'
-import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
-	profileTestCaller,
-	profileTestManageGrant,
-	seedProfileTestOrg,
-} from './caller.test-support.ts'
-import {
 	createProfile,
-	grantToProfile,
 	listProfiles,
-	requireProfilesCaller,
+	type ProfilesCaller,
 	revokeProfile,
 	updateProfile,
 } from './service.ts'
@@ -23,28 +13,28 @@ import { purgeProfiles, revokeProfilesForMember } from './store.ts'
 
 const pkg = 'pkg_tools'
 
-function setup(input: { packageExecute?: boolean } = {}) {
+function setup() {
 	const sqlite = new DatabaseSync(':memory:', {
 		enableForeignKeyConstraints: false,
 	})
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
-	seedProfileTestOrg(sqlite)
-	const now = new Date().toISOString()
-	sqlite
-		.prepare(`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type,
-		subject_id, created_by_user_id, created_at, updated_at)
-		VALUES ('person-package', 'org_acme', 'package', ?, 'user', 'user_kent', 'user_kent', ?, ?)`)
-		.run(pkg, now, now)
-	sqlite.exec(
-		"INSERT INTO grant_permissions (grant_id, permission) VALUES ('person-package', 'package:read')",
-	)
-	if (input.packageExecute !== false)
-		sqlite.exec(
-			"INSERT INTO grant_permissions (grant_id, permission) VALUES ('person-package', 'package:execute')",
-		)
 	const db = createD1FromSqlite(sqlite)
-	const callerFor = (input: Parameters<typeof profileTestCaller>[1]) =>
-		profileTestCaller(db, input)
+	const callerFor = (input: {
+		userId?: string
+		profileId?: string | null
+		isOwner?: boolean
+		holds?: ProfilesCaller['holds']
+	}) =>
+		({
+			env: { APP_DB: db },
+			orgId: 'org_acme',
+			actor: {
+				userId: input.userId ?? 'user_kent',
+				profileId: input.profileId ?? null,
+				isOwner: input.isOwner ?? false,
+			},
+			holds: input.holds ?? (() => true),
+		}) as unknown as ProfilesCaller
 	const count = (sql: string) => (sqlite.prepare(sql).get() as { n: number }).n
 	return { sqlite, db, callerFor, count }
 }
@@ -56,243 +46,6 @@ const readExecute = [
 		permissions: ['package:read' as const, 'package:execute' as const],
 	},
 ]
-
-const reveal = {
-	resourceType: 'credential',
-	resourceId: 'secret-a',
-	permissions: ['secret:read'],
-} as const
-
-function giveCredential(
-	db: D1Database,
-	permissions: Array<OrgPermission>,
-	expiresAt?: string,
-) {
-	return upsertGrant({
-		db,
-		orgId: 'org_acme',
-		resourceType: 'credential',
-		resourceId: reveal.resourceId,
-		family: 'secret',
-		subject: { type: 'user', id: 'user_kent' },
-		preset: null,
-		permissions,
-		expiresAt,
-		createdByUserId: 'user_kent',
-		audit: createTestOrgAuditWriter(),
-	})
-}
-
-test.each([
-	{ role: 'owner', permissions: ['secret:read'], allowed: true },
-	{ role: 'admin', permissions: ['secret:read'], allowed: true },
-	{ role: 'admin', permissions: [], allowed: false },
-	{ role: 'member', permissions: ['secret:read'], allowed: true },
-	{ role: 'member', permissions: ['secret:manage_access'], allowed: false },
-	{
-		role: 'member',
-		permissions: ['secret:read'],
-		finite: true,
-		allowed: false,
-	},
-] as const)(
-	'profile create and grant check live $role holdings: $permissions $finite',
-	async ({ role, permissions, allowed, ...options }) => {
-		const { db, callerFor, count, sqlite } = setup()
-		sqlite
-			.prepare(
-				"UPDATE org_memberships SET role = ? WHERE user_id = 'user_kent'",
-			)
-			.run(role)
-		const caller = callerFor({ role })
-		if (permissions.length) {
-			await giveCredential(
-				db,
-				[...permissions],
-				'finite' in options
-					? new Date(Date.now() + 60_000).toISOString()
-					: undefined,
-			)
-		}
-		const empty = await createProfile(caller, { name: 'empty' })
-		const creation = createProfile(caller, { name: 'reveal', grants: [reveal] })
-		const check = async (operation: Promise<unknown>) => {
-			if (allowed) await expect(operation).resolves.toBeTruthy()
-			else
-				await expect(operation).rejects.toMatchObject({
-					code: 'profile_grant_exceeds_caller',
-				})
-		}
-		await check(creation)
-		await check(
-			grantToProfile(caller, {
-				profileId: empty.id,
-				grant: reveal,
-				preset: null,
-				label: 'secret-a',
-			}),
-		)
-		expect(count('SELECT COUNT(*) AS n FROM profiles')).toBe(allowed ? 2 : 1)
-		expect(
-			count("SELECT COUNT(*) AS n FROM grants WHERE subject_type = 'profile'"),
-		).toBe(allowed ? 2 : 0)
-	},
-)
-
-test('outside collaborators cannot start or administer a profile in the shared org', async () => {
-	const { callerFor, count } = setup()
-	const { env, request } = callerFor({ role: null, userId: 'user_other' })
-	await expect(
-		requireProfilesCaller({
-			env,
-			callerContext: { request } as Parameters<
-				typeof requireProfilesCaller
-			>[0]['callerContext'],
-		}),
-	).rejects.toMatchObject({ code: 'not_allowed' })
-	expect(count('SELECT COUNT(*) AS n FROM profiles')).toBe(0)
-})
-
-test('profiles cannot give themselves access or delegate beyond the parent snapshot', async () => {
-	const { db, callerFor } = setup()
-	await giveCredential(db, ['secret:read'])
-	const person = callerFor({})
-	const parent = await createProfile(person, {
-		name: 'limited',
-		grants: [profileTestManageGrant],
-	})
-	const caller = callerFor({ profileId: parent.id })
-	await expect(
-		createProfile(caller, { name: 'escalated', grants: [reveal] }),
-	).rejects.toMatchObject({ code: 'profile_grant_exceeds_parent' })
-	await expect(
-		grantToProfile(caller, {
-			profileId: parent.id,
-			grant: reveal,
-			preset: null,
-			label: 'secret-a',
-		}),
-	).rejects.toMatchObject({ code: 'not_allowed' })
-})
-
-test('a token cannot pass a missing scope to a profile', async () => {
-	const { db, callerFor, count } = setup()
-	const caller = callerFor({})
-	await giveCredential(db, ['secret:read'])
-	const profile = await createProfile(caller, {
-		name: 'temporary',
-		expiresAt: new Date(Date.now() + 60_000).toISOString(),
-	})
-	const token = await mintApiToken({
-		db,
-		userId: caller.actor.userId,
-		orgId: caller.orgId,
-		name: 'test',
-		scopes: ['profile:manage'],
-		idleTtlSeconds: 3600,
-		maxLifetimeSeconds: 86400,
-		createdVia: 'api',
-	})
-	caller.request.credential = {
-		...caller.request.credential,
-		kind: 'api-token',
-		id: token.id,
-		scopes: ['profile:manage'],
-	}
-	await expect(
-		createProfile(caller, {
-			name: 'revealing',
-			grants: [reveal],
-			expiresAt: profile.expiresAt,
-		}),
-	).rejects.toMatchObject({ code: 'profile_grant_exceeds_caller' })
-	await expect(
-		grantToProfile(caller, {
-			profileId: profile.id,
-			grant: reveal,
-			preset: null,
-			label: 'secret-a',
-		}),
-	).rejects.toMatchObject({ code: 'profile_grant_exceeds_caller' })
-	expect(
-		count("SELECT COUNT(*) AS n FROM grants WHERE subject_type = 'profile'"),
-	).toBe(0)
-})
-
-test.each(['create', 'grant'] as const)(
-	'a token cannot %s a Reveal grant that outlives it',
-	async (operation) => {
-		const { db, callerFor, count } = setup()
-		const caller = callerFor({})
-		await giveCredential(db, ['secret:read'])
-		const profile = await createProfile(caller, { name: 'existing' })
-		const token = await mintApiToken({
-			db,
-			userId: caller.actor.userId,
-			orgId: caller.orgId,
-			name: 'finite',
-			scopes: ['profile:manage', 'secret:read'],
-			idleTtlSeconds: 3600,
-			maxLifetimeSeconds: 86400,
-			createdVia: 'api',
-		})
-		caller.request.credential = {
-			...caller.request.credential,
-			kind: 'api-token',
-			id: token.id,
-			scopes: ['profile:manage', 'secret:read'],
-		}
-		const attempt =
-			operation === 'create'
-				? createProfile(caller, { name: 'permanent', grants: [reveal] })
-				: grantToProfile(caller, {
-						profileId: profile.id,
-						grant: reveal,
-						preset: null,
-						label: 'secret-a',
-					})
-		await expect(attempt).rejects.toThrow(/cannot outlive this API token/)
-		expect(count('SELECT COUNT(*) AS n FROM profiles')).toBe(1)
-		expect(
-			count("SELECT COUNT(*) AS n FROM grants WHERE subject_type = 'profile'"),
-		).toBe(0)
-	},
-)
-
-test.each(['create', 'grant'] as const)(
-	'profile %s rolls back if the source grant is revoked at commit',
-	async (op) => {
-		const { db, callerFor, count } = setup()
-		const caller = callerFor({})
-		const held = await giveCredential(db, ['secret:read'])
-		const profile = await createProfile(caller, { name: 'existing' })
-		const batch = db.batch.bind(db)
-		db.batch = async (statements) => {
-			db.batch = batch
-			await softDeleteGrant({
-				db,
-				orgId: caller.orgId,
-				grantId: held.id,
-				audit: createTestOrgAuditWriter(),
-			})
-			return batch(statements)
-		}
-		const operation =
-			op === 'create'
-				? createProfile(caller, { name: 'racing', grants: [reveal] })
-				: grantToProfile(caller, {
-						profileId: profile.id,
-						grant: reveal,
-						preset: null,
-						label: 'secret-a',
-					})
-		await expect(operation).rejects.toThrow('Access changed before the write')
-		expect(count('SELECT COUNT(*) AS n FROM profiles')).toBe(1)
-		expect(
-			count("SELECT COUNT(*) AS n FROM grants WHERE subject_type = 'profile'"),
-		).toBe(0)
-	},
-)
 
 test('a person creates a profile with a snapshot of their own access', async () => {
 	const { callerFor, count } = setup()
@@ -326,9 +79,9 @@ test('a person creates a profile with a snapshot of their own access', async () 
 })
 
 test('a profile cannot get access its creator lacks', async () => {
-	const { callerFor } = setup({ packageExecute: false })
+	const { callerFor } = setup()
 	await expect(
-		createProfile(callerFor({}), {
+		createProfile(callerFor({ holds: (_t, _id, p) => p === 'package:read' }), {
 			name: 'bot',
 			grants: readExecute,
 		}),
@@ -413,15 +166,8 @@ test('names are unique per parent, and org-wide grants are refused', async () =>
 test('a profile cannot edit itself, an ancestor, or a sibling; it can edit a descendant', async () => {
 	const { callerFor } = setup()
 	const me = callerFor({})
-	const root = await createProfile(me, {
-		name: 'root',
-		grants: [profileTestManageGrant],
-	})
-	const a = await createProfile(me, {
-		name: 'a',
-		parentProfileId: root.id,
-		grants: [profileTestManageGrant],
-	})
+	const root = await createProfile(me, { name: 'root' })
+	const a = await createProfile(me, { name: 'a', parentProfileId: root.id })
 	const b = await createProfile(me, { name: 'b', parentProfileId: root.id })
 	const aChild = await createProfile(me, { name: 'a1', parentProfileId: a.id })
 	const asA = callerFor({ profileId: a.id })

@@ -3,14 +3,6 @@
  * module is the only writer; capabilities and routes call it.
  */
 import {
-	assertCanConfer,
-	conferBatchGuard,
-	ConferConflictError,
-	rethrowConferConflict,
-	type ConferPredicate,
-} from '#worker/authorization/assert-can-confer.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
-import {
 	checkPermission,
 	computeEffectivePermissions,
 	hasOwnerAuthority,
@@ -18,7 +10,6 @@ import {
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { GrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import { ProfileError } from './errors.ts'
 import { checkAppVisitAccess } from '#worker/app-visit/authorize.ts'
@@ -58,8 +49,12 @@ export type ProfilesCaller = {
 	request: RequestContext
 	orgId: string
 	actor: ProfileActor
-	/** @deprecated Fixture-only; delegation reads live holdings. */
-	holds?: unknown
+	/** Whether the caller holds `permission` on that one resource right now. */
+	holds: (
+		resourceType: string,
+		resourceId: string,
+		permission: OrgPermission,
+	) => boolean
 }
 
 export async function requireProfilesCaller(input: {
@@ -102,6 +97,21 @@ export async function requireProfilesCaller(input: {
 			profileId: request.credential.profileId ?? null,
 			isOwner: hasOwnerAuthority(effective),
 		},
+		holds: (resourceType, resourceId, permission) =>
+			checkPermission(
+				effective,
+				// No role holds "read locally": a person may give it to a profile
+				// on a secret they can use. The secret's own local reads switch
+				// still decides each read (ADR 0097).
+				resourceType === 'credential' && permission === 'secret:read_local'
+					? 'secret:use'
+					: permission,
+				{
+					type: resourceType as never,
+					id: resourceId,
+					orgId: effective.orgId,
+				},
+			).allowed,
 	}
 }
 
@@ -253,7 +263,7 @@ async function loadSharedAppGrantTargets(
 ) {
 	const targets = new Map<
 		string,
-		{ orgId: string; request: RequestContext | null }
+		{ orgId: string; holds: (permission: OrgPermission) => boolean }
 	>()
 	for (const grant of grants) {
 		const key = `app:${grant.resourceId}`
@@ -271,100 +281,24 @@ async function loadSharedAppGrantTargets(
 		})
 		targets.set(key, {
 			orgId: app.userId,
-			request: access.allowed ? access.request : null,
+			holds: (permission) => access.allowed && access.holds(permission),
 		})
 	}
 	return targets
 }
 
-async function profileWriteGuard(
+function callerHoldsWithSharedApps(
 	caller: ProfilesCaller,
-	grants: ReadonlyArray<RequestedProfileGrant>,
-	expiresAt: string | null,
-	chain: ReadonlyArray<ProfileRow>,
-	ancestors: ReadonlyArray<ProfileRow>,
-	sharedApps: Awaited<ReturnType<typeof loadSharedAppGrantTargets>>,
-) {
-	const { env, request } = caller
-	const org = {
-		type: 'org' as const,
-		id: request.org.id,
-		orgId: request.org.id,
+	sharedApps: ReadonlyMap<
+		string,
+		{ holds: (permission: OrgPermission) => boolean }
+	>,
+): ProfilesCaller['holds'] {
+	return (resourceType, resourceId, permission) => {
+		const shared = sharedApps.get(`${resourceType}:${resourceId}`)
+		if (!shared) return caller.holds(resourceType, resourceId, permission)
+		return shared.holds(permission)
 	}
-	const proofs = [
-		await assertCanConfer({ env, request }, org, ['profile:manage'], 'current'),
-	]
-	const predicates: Array<ConferPredicate> = chain.map((row) => ({
-		sql: `EXISTS (SELECT 1 FROM profiles WHERE id = ? AND org_id = ? AND acting_user_id = ?
-			AND parent_profile_id IS ? AND revoked_at IS NULL AND expires_at IS ?
-			AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))`,
-		binds: [
-			row.id,
-			row.org_id,
-			row.acting_user_id,
-			row.parent_profile_id,
-			row.expires_at,
-		],
-	}))
-	for (const grant of grants) {
-		const shared = sharedApps.get(`${grant.resourceType}:${grant.resourceId}`)
-		const grantRequest = shared ? shared.request : request
-		const orgId = ownerIdFromStored(shared?.orgId ?? caller.orgId)
-		try {
-			if (!grantRequest) {
-				throw new ProfileError({
-					status: 403,
-					code: 'profile_grant_exceeds_caller',
-					message: 'You cannot give a profile access to an app you cannot use.',
-				})
-			}
-			proofs.push(
-				await assertCanConfer(
-					{ env, request: grantRequest },
-					{
-						type: grant.resourceType,
-						id: grant.resourceId,
-						orgId,
-					},
-					grant.permissions,
-					expiresAt,
-				),
-			)
-		} catch (error) {
-			if (
-				error instanceof ProfileError ||
-				error instanceof ConferConflictError ||
-				!(isMcpCallerError(error) && error instanceof Error)
-			)
-				throw error
-			throw new ProfileError({
-				status: 403,
-				code: 'profile_grant_exceeds_caller',
-				message: error.message,
-				details: { grant },
-			})
-		}
-		for (const row of ancestors) {
-			for (const permission of new Set(grant.permissions)) {
-				predicates.push({
-					sql: `EXISTS (SELECT 1 FROM grants g JOIN grant_permissions p ON p.grant_id = g.id
-						WHERE g.org_id = ? AND g.subject_type = 'profile' AND g.subject_id = ?
-						AND g.resource_type = ? AND g.resource_id = ? AND p.permission = ?
-						AND g.deleted_at IS NULL AND (g.expires_at IS NULL OR
-							(g.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND g.expires_at >= ?)))`,
-					binds: [
-						orgId,
-						row.id,
-						grant.resourceType,
-						grant.resourceId,
-						permission,
-						expiresAt,
-					],
-				})
-			}
-		}
-	}
-	return conferBatchGuard(env.APP_DB, proofs, predicates)
 }
 
 function profileGrantRefusalError(refusal: ProfileGrantRefusal) {
@@ -375,7 +309,9 @@ function profileGrantRefusalError(refusal: ProfileGrantRefusal) {
 		message:
 			refusal.code === 'profile_grant_exceeds_parent'
 				? `The parent profile chain does not hold ${refusal.permission} on ${target}, so a sub-profile cannot get it.`
-				: `A profile cannot be granted ${refusal.permission ?? 'that'} on ${target}. Profile grants name one resource (never the whole org) with permissions of its kind.`,
+				: refusal.code === 'profile_grant_exceeds_caller'
+					? `You do not hold ${refusal.permission} on ${target}, so you cannot give it to a profile.`
+					: `A profile cannot be granted ${refusal.permission ?? 'that'} on ${target}. Profile grants name one resource (never the whole org) with permissions of its kind.`,
 		details: { grant: refusal.grant },
 	})
 }
@@ -477,7 +413,6 @@ export async function createProfile(
 			? loadProfileGrants(db, {
 					orgId: null,
 					profileIds: parentChain.map((row) => row.id),
-					through: expiresAt,
 				})
 			: new Map<string, Array<ProfileGrantRow>>(),
 		loadSharedAppGrantTargets(caller, grants),
@@ -487,17 +422,10 @@ export async function createProfile(
 		parentGrants: parentChain.length
 			? chainGrantCap(parentChain, grantsByProfile)
 			: null,
+		callerHolds: callerHoldsWithSharedApps(caller, sharedApps),
 		orgId: caller.orgId,
 	})
 	if (refusal) throw profileGrantRefusalError(refusal)
-	const guard = await profileWriteGuard(
-		caller,
-		grants,
-		expiresAt,
-		parentChain,
-		parentChain,
-		sharedApps,
-	)
 	const row: ProfileRow = {
 		id: `prf_${crypto.randomUUID().replaceAll('-', '')}`,
 		org_id: caller.orgId,
@@ -517,7 +445,6 @@ export async function createProfile(
 	try {
 		await insertProfile(db, {
 			row,
-			guard,
 			grants: grants.map((grant) => ({
 				...grant,
 				orgId: sharedApps.get(`${grant.resourceType}:${grant.resourceId}`)
@@ -532,7 +459,7 @@ export async function createProfile(
 				message: `You already have a profile named "${name}" here.`,
 			})
 		}
-		rethrowConferConflict(error)
+		throw error
 	}
 	return await getProfile(caller, row.id)
 }
@@ -713,12 +640,10 @@ export async function grantToProfile(
 ): Promise<{ grantId: string; profile: ProfileView }> {
 	const chain = await loadAuthorizedChain(caller, input.profileId, 'edit')
 	const ancestors = chain.slice(0, -1)
-	const expiresAt = chainExpiry(chain)
 	const [grantsByProfile, sharedApps] = await Promise.all([
 		loadProfileGrants(caller.env.APP_DB, {
 			orgId: null,
 			profileIds: ancestors.map((row) => row.id),
-			through: expiresAt,
 		}),
 		loadSharedAppGrantTargets(caller, [input.grant]),
 	])
@@ -727,22 +652,14 @@ export async function grantToProfile(
 		parentGrants: ancestors.length
 			? chainGrantCap(ancestors, grantsByProfile)
 			: null,
+		callerHolds: callerHoldsWithSharedApps(caller, sharedApps),
 		orgId: caller.orgId,
 	})
 	if (refusal) throw profileGrantRefusalError(refusal)
-	const guard = await profileWriteGuard(
-		caller,
-		[input.grant],
-		expiresAt,
-		chain,
-		ancestors,
-		sharedApps,
-	)
 	const { grantId } = await grantResourceToProfile({
 		env: caller.env,
 		request: caller.request,
 		profileId: input.profileId,
-		guard,
 		resource: {
 			type: input.grant.resourceType,
 			id: input.grant.resourceId,

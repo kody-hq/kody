@@ -27,7 +27,7 @@ async function scope(ctx: CapabilityContext) {
 	const access = await fileEffectivePermissions(ctx.env, fresh)
 	if (
 		binding?.role !== 'owner' ||
-		!checkPermission(access, 'org:write').allowed ||
+		!checkPermission(access, 'file:manage_access').allowed ||
 		!(await fileCollaborationEnabled(ctx.env, fresh))
 	)
 		throw new McpCallerError('Only a workspace owner can manage file storage.')

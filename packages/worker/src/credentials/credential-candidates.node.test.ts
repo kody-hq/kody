@@ -11,7 +11,6 @@ import { expect, test, vi } from 'vitest'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
@@ -141,16 +140,6 @@ async function setup() {
 				input.packageId ?? '',
 			)
 			.first<{ id: string }>()
-		await grantCreatorAccess({
-			env,
-			orgId: input.ownerId,
-			creatorUserId:
-				input.ownerId === acmeId ? people.bea.stableUserId : input.ownerId,
-			resources: [
-				{ resourceType: 'credential', resourceId: row!.id, family: 'secret' },
-			],
-			audit: createTestOrgAuditWriter(),
-		})
 		return row!.id
 	}
 	const requestAs = (
@@ -188,40 +177,7 @@ async function setup() {
 			createdByUserId: people.bea.stableUserId,
 			audit: createTestOrgAuditWriter(),
 		})
-	const grantConnection = async (
-		name: string,
-		kind: 'oauth' | 'mcp' = 'oauth',
-	) => {
-		const table = kind === 'oauth' ? 'user_integrations' : 'mcp_server_settings'
-		const row = await db
-			.prepare(`SELECT id FROM ${table} WHERE user_id = ? AND name = ?`)
-			.bind(acmeId, name)
-			.first<{ id: string }>()
-		if (!row) throw new Error('Missing fixture connection')
-		await grantCreatorAccess({
-			env,
-			orgId: acmeId,
-			creatorUserId: people.bea.stableUserId,
-			resources: [
-				{
-					resourceType: 'credential',
-					resourceId: row.id,
-					family: 'integration',
-				},
-			],
-			audit: createTestOrgAuditWriter(),
-		})
-	}
-	return {
-		db,
-		env,
-		people,
-		acmeId,
-		storeSecret,
-		usableAs,
-		grantUse,
-		grantConnection,
-	}
+	return { db, env, people, acmeId, storeSecret, usableAs, grantUse }
 }
 
 test('needs resolve by kind and provider; a credential with no provider is only an option', async () => {
@@ -253,7 +209,6 @@ test('needs resolve by kind and provider; a credential with no provider is only 
 		)
 		.bind(t.acmeId)
 		.run()
-	await t.grantConnection('linear-mcp', 'mcp')
 	const usable = await t.usableAs('bea', 'owner')
 	expect(
 		usable.map(({ name, kind, provider, hosts, scope, expired }) => ({
@@ -388,7 +343,6 @@ test('credential() candidates resolve OAuth after token persist stamps connected
 		refreshPolicy: 'required',
 		audit: null,
 	})
-	await t.grantConnection('linkedin')
 	const resolved = resolveNeedCandidates(
 		{ kind: 'oauth', provider: 'linkedin' },
 		await t.usableAs('bea', 'owner'),
@@ -426,7 +380,6 @@ test('kody-exchange OAuth keeps provider kody-exchange so package needs resolve'
 		refreshPolicy: 'required',
 		audit: null,
 	})
-	await t.grantConnection('kody-exchange')
 	const row = await t.db
 		.prepare(
 			`SELECT i.provider AS connection_provider, a.provider AS app_provider
@@ -473,7 +426,6 @@ test('OAuth candidates require connected_at; token-only rows stay hidden until s
 		)
 		.bind(t.acmeId)
 		.run()
-	await t.grantConnection('gh-pending')
 	expect(
 		(await t.usableAs('bea', 'owner')).map((credential) => credential.name),
 	).toEqual([])
@@ -518,8 +470,6 @@ test('omitted kind matches any fetch-capable credential for the provider', async
 		name: 'loose-key',
 		provider: null,
 	})
-	await t.grantConnection('gh-oauth')
-	await t.grantConnection('linear-mcp', 'mcp')
 	const usable = await t.usableAs('bea', 'owner')
 	const omitted = resolveNeedCandidates({ provider: 'github' }, usable)
 	expect(omitted.status).toBe('ambiguous')
@@ -751,8 +701,6 @@ test('an OAuth connection lists the hosts the runtime allows, including its API 
 		)
 		.bind(t.acmeId, now)
 		.run()
-	await t.grantConnection('github')
-	await t.grantConnection('orphan')
 	expect(
 		(await t.usableAs('bea', 'owner')).map(({ name, kind, hosts }) => ({
 			name,

@@ -1,4 +1,3 @@
-import { issuerActor } from '#worker/orgs/access-delegation.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -327,7 +326,6 @@ test('an invite-link join shows up on the very next request and leaving removes 
 		orgId: org.id,
 		target: { kind: 'membership', role: 'member' },
 		createdByUserId: founder.stableUserId,
-		actor: issuerActor(env, org.id, founder.stableUserId),
 		tokenHash,
 		audit,
 	})

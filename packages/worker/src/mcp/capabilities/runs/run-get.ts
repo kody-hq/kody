@@ -1,9 +1,7 @@
 import {
 	authorizeOrgWide,
-	allowsTargetlessOwner,
-	computeEffectivePermissions,
 	listScopeIncludes,
-	resourceListScope,
+	loadResourceListScope,
 } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -83,7 +81,7 @@ export const runGetCapability = defineDomainCapability(
 		name: 'runGet',
 		walletGuard: 'run_read',
 		contextRuns: 'allow',
-		orgPermission: { targetlessOwner: 'job:read' },
+		orgPermission: 'job:read',
 		description:
 			'Load one retained run with its captured log lines, error details, soft triage fields (error_triage / note / who / when), and (when available) the handler return value as `result` (a bounded snapshot, also at metadata.result) — useful for webhook deliveries, package exports, execute runs, and workflow runs. Works for ignored/resolved runs too. Records are retained about 30 days, capped per user, and pruned failure-last. Runs that started on an execution context stay findable from execution context history for 30 days (outcome, failure reason, error summary, no logs) after the full record is pruned.',
 		keywords: [
@@ -136,22 +134,9 @@ export const runGetCapability = defineDomainCapability(
 				env: ctx.env,
 				request: requireMcpRequest(ctx.callerContext),
 			}
-			const effective = await computeEffectivePermissions(auth)
-			const scope = resourceListScope(effective, 'job:read', 'job')
-			const packageScope = resourceListScope(
-				effective,
-				'package:read',
-				'package',
-			)
+			const scope = await loadResourceListScope(auth, 'job:read', 'job')
 			const jobId = result.run.jobId
-			const packageId = result.run.packageId
-			const allowedByJob = Boolean(jobId && listScopeIncludes(scope, jobId))
-			const allowedByPackage = Boolean(
-				packageId && listScopeIncludes(packageScope, packageId),
-			)
-			const allowedTargetless =
-				!jobId && !packageId && allowsTargetlessOwner(effective, 'job:read')
-			if (!allowedByJob && !allowedByPackage && !allowedTargetless) {
+			if (!jobId || !listScopeIncludes(scope, jobId)) {
 				await authorizeOrgWide(auth, 'job:read')
 			}
 			const retained = result.run.metadata['result']

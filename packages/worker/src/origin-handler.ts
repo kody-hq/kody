@@ -66,7 +66,6 @@ import { discardUnreadRequestBody } from '#worker/request-body.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { handleCapabilityReindexRequest } from './capability-maintenance.ts'
 import { handleExecuteSmokeRequest } from './execute-maintenance.ts'
-import { handleUnifiedPermissionsMaintenance } from '#worker/orgs/unified-permissions-maintenance.ts'
 import {
 	executeHealthMaintenancePath,
 	handleExecuteHealthProbeRequest,
@@ -185,7 +184,6 @@ const rateLimitedAuthPaths = new Set([
 ])
 
 const protectedPublicJsonFormPaths = new Set(['/webauthn/authentication'])
-const unifiedPermissionsMaintenancePath = '/__maintenance/unified-permissions'
 
 const appHandler = withCors({
 	getCorsHeaders(request): Record<string, string> | null {
@@ -337,9 +335,6 @@ const appHandler = withCors({
 
 		if (url.pathname === '/__maintenance/reindex-capabilities') {
 			return handleCapabilityReindexRequest(request, env)
-		}
-		if (url.pathname === unifiedPermissionsMaintenancePath) {
-			return handleUnifiedPermissionsMaintenance(request, env)
 		}
 
 		if (url.pathname === '/__maintenance/execute-smoke') {
@@ -955,16 +950,6 @@ async function fetchWithDynamicWorkerBudget(
 		allowedHealthPath: '/health',
 	})
 	if (nonCanonicalHost) {
-		// The cutover uses the uploaded version before it receives production traffic.
-		if (
-			request.method === 'POST' &&
-			url.pathname === unifiedPermissionsMaintenancePath &&
-			/^[a-f0-9]{8}-kody-production\.[a-z0-9-]+\.workers\.dev$/.test(
-				url.hostname,
-			)
-		) {
-			return handleUnifiedPermissionsMaintenance(request, env)
-		}
 		// Workers tests and any custom hostname that reaches this script
 		// (instead of the runtime Worker) still need the verified mapping.
 		const customHostname = await resolveVerifiedCustomHostnameIfEnabled(

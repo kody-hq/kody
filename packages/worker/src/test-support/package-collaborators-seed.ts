@@ -156,26 +156,6 @@ export function insertCollaboratorGrant(
 	}
 }
 
-/** Ada created both packages: her creator Manage grant, as Unit 0 writes it. */
-export function insertCreatorGrants(
-	seed: PackageCollaboratorsSeed,
-	person: CollaboratorPerson = 'ada',
-) {
-	for (const savedPackage of seed.savedPackages) {
-		insertCollaboratorGrant(seed, {
-			id: creatorGrantId(savedPackage.id, person),
-			packageId: savedPackage.id,
-			subjectType: 'user',
-			subjectId: collaboratorPeople[person].personId,
-			preset: 'manage',
-		})
-	}
-}
-
-export function creatorGrantId(packageId: string, person: CollaboratorPerson) {
-	return `creator-${person}-${packageId}`
-}
-
 export function collaboratorCapabilityContext(
 	seed: PackageCollaboratorsSeed,
 	person: CollaboratorPerson,

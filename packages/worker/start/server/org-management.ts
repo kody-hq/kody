@@ -376,7 +376,7 @@ export const loadOrgWideAccess = createServerFn({ method: 'GET' })
 				'You cannot manage access in this organization.',
 			)
 		}
-		return loadOrgWideAccessSubjects(input.env, input.user, access.org.id)
+		return loadOrgWideAccessSubjects(input.env, access.org.id)
 	})
 
 const orgSubjectInput = slugInput.extend({

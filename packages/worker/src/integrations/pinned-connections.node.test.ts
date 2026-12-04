@@ -24,9 +24,6 @@ import {
 	loadPinnedOrgId,
 } from '#worker/credentials/personal-credentials.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
-import { upsertGrant } from '#worker/orgs/access-writes.ts'
-import { integrationOauthAppDeleteCapability } from '#mcp/capabilities/integrations/integration-oauth-app-delete.ts'
-import { integrationOauthAppRotateCredentialsCapability } from '#mcp/capabilities/integrations/integration-oauth-app-rotate-credentials.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -54,7 +51,7 @@ import {
 	planPinnedConnectionWipes,
 	wipePinnedConnectionsForMember,
 } from './pinned-connections.ts'
-import { getOauthAppBySlug, upsertOauthApp } from './repo.ts'
+import { upsertOauthApp } from './repo.ts'
 import { deleteOauthAppWithConnections } from './service.ts'
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
@@ -204,14 +201,13 @@ async function setup() {
 		username: Person,
 		org: { id: OwnerId; slug: string },
 		role: OrgRole | null = 'member',
-		appSlug = 'github',
 	) => {
 		const ctx = as(username, org, role)
 		const target = await resolvePinnedConnectTarget({
 			env,
 			request: ctx.callerContext.request!,
 			mcpUser: ctx.callerContext.user!,
-			appSlug,
+			appSlug: 'github',
 		})
 		if (!target.ok) return target
 		return savePinnedConnection({
@@ -246,38 +242,7 @@ async function setup() {
 			details: row.details_json,
 		}))
 	}
-	async function grantApp(person: Person, slug: string) {
-		const app = await getOauthAppBySlug({ db, userId: acmeId, slug })
-		if (!app) throw new Error('Missing OAuth app fixture')
-		await upsertGrant({
-			db,
-			orgId: acmeId,
-			resourceType: 'credential',
-			resourceId: app.credentialId,
-			family: 'integration',
-			subject: { type: 'user', id: ids[person] },
-			preset: null,
-			permissions: [
-				'integration:manage_access',
-				'integration:write',
-				'integration:delete',
-			],
-			createdByUserId: ids.bea,
-			audit: createTestOrgAuditWriter(),
-		})
-	}
-	return {
-		env,
-		db,
-		ids,
-		orgs,
-		personalOf,
-		as,
-		connect,
-		usableIn,
-		audits,
-		grantApp,
-	}
+	return { env, db, ids, orgs, personalOf, as, connect, usableIn, audits }
 }
 
 const listMembers = (ctx: unknown) =>
@@ -418,11 +383,10 @@ test('a pinned connection is usable only in the pinned org, only in its owner’
 	}
 })
 
-test('OAuth app grant holders list members’ connections without tokens and revoke them upstream, audited in both orgs', async () => {
+test('admins list members’ connections without tokens and revoke them upstream, audited in both orgs', async () => {
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
-	await t.grantApp('bea', 'github')
 	const admin = t.as('bea', t.orgs.acme, 'owner')
 
 	// A Member is not an admin here, even with their own connection.
@@ -479,7 +443,6 @@ test('an upstream revoke failure still wipes the connection locally', async () =
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
-	await t.grantApp('bea', 'github')
 	stubUpstream(new Error('provider unreachable'))
 	consoleWarn.mockImplementation(() => {})
 	await expect(
@@ -492,68 +455,6 @@ test('an upstream revoke failure still wipes the connection locally', async () =
 		expect.not.objectContaining({ accessToken: expect.anything() }),
 	)
 	expect(JSON.stringify(consoleWarn.mock.calls)).not.toContain('fixture-')
-})
-
-test('OAuth app administration refuses ungranted Members and Admins and stays on the granted app', async () => {
-	const t = await setup()
-	await t.db
-		.prepare(`INSERT INTO org_memberships (org_id, user_id, role, created_at)
-		VALUES (?, ?, 'admin', ?)`)
-		.bind(t.orgs.acme.id, t.ids.cy, now)
-		.run()
-	await t.db
-		.prepare(`INSERT INTO user_oauth_apps
-		(user_id, slug, provider, client_id, token_url, authorize_url, api_base_url, flow)
-		SELECT user_id, 'other-app', provider, 'other-client', token_url, authorize_url, api_base_url, 'pkce'
-		FROM user_oauth_apps WHERE user_id = ? AND slug = 'github'`)
-		.bind(t.orgs.acme.id)
-		.run()
-	const onA = await t.connect('ann', t.orgs.acme)
-	const onB = await t.connect('ann', t.orgs.acme, 'member', 'other-app')
-	if (!onA.ok || !onB.ok) throw new Error('Missing pinned connection fixtures')
-	for (const actor of [
-		t.as('ann', t.orgs.acme, 'member'),
-		t.as('cy', t.orgs.acme, 'admin'),
-	]) {
-		await expect(listMembers(actor)).rejects.toMatchObject({
-			permission: 'integration:manage_access',
-		})
-		await expect(revokeMember(onA.credentialId, actor)).rejects.toMatchObject({
-			permission: 'integration:manage_access',
-		})
-		await expect(
-			integrationOauthAppRotateCredentialsCapability.handler(
-				{ slug: 'github', clientId: 'new-id' },
-				actor,
-			),
-		).rejects.toMatchObject({ permission: 'integration:write' })
-		await expect(
-			integrationOauthAppDeleteCapability.handler({ slug: 'github' }, actor),
-		).rejects.toMatchObject({ permission: 'integration:delete' })
-	}
-	await t.grantApp('ann', 'github')
-	const granted = t.as('ann', t.orgs.acme, 'member')
-	await expect(listMembers(granted)).resolves.toMatchObject({
-		connections: [{ credential_id: onA.credentialId }],
-	})
-	await expect(
-		integrationMemberConnectionListCapability.handler(
-			{ app_slug: 'other-app' },
-			granted,
-		),
-	).resolves.toEqual({ connections: [] })
-	await expect(revokeMember(onB.credentialId, granted)).rejects.toMatchObject({
-		permission: 'integration:manage_access',
-	})
-	await expect(
-		integrationOauthAppRotateCredentialsCapability.handler(
-			{ slug: 'other-app', clientId: 'new-id' },
-			granted,
-		),
-	).rejects.toMatchObject({ permission: 'integration:write' })
-	await expect(
-		integrationOauthAppDeleteCapability.handler({ slug: 'other-app' }, granted),
-	).rejects.toMatchObject({ permission: 'integration:delete' })
 })
 
 test('leaving or removal wipes the member’s pinned connections and revokes upstream', async () => {

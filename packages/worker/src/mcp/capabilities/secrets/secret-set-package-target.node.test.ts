@@ -110,13 +110,7 @@ test('secretSet with package_id outside a package run creates and updates a secr
 			package_id: 'pkg-rooms',
 			value: 'second',
 		},
-		{
-			...ctx,
-			callerContext: {
-				...ctx.callerContext,
-				request: { ...ctx.callerContext.request! },
-			},
-		},
+		ctx,
 	)
 	const inPackage = await findSecret({
 		env,

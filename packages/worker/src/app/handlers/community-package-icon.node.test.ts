@@ -3,7 +3,6 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { createCommunityPackageIconHandler } from './community-package-icon.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -107,15 +106,6 @@ function createEnv() {
 	insertOrg.run('org-acme', 'acme', 'Acme', now, now)
 	insertMembership.run('org-acme', 'owner-1', 'owner', now)
 	insertMembership.run('org-acme', 'other-1', 'member', now)
-	for (const orgId of ['owner-1', 'org-acme']) {
-		insertFixtureGrant(sqlite, {
-			orgId,
-			personId: 'owner-1',
-			resourceType: 'package',
-			resourceId: publicPackage.id,
-			permissions: ['package:read'],
-		})
-	}
 	return { APP_DB: createD1FromSqlite(sqlite) } as unknown as Env
 }
 

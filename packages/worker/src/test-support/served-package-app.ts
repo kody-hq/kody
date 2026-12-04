@@ -10,12 +10,7 @@ import { expect } from 'vitest'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { ensureCommunityFlowSchema } from '#worker/community/community-flow-test-schema.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
-import {
-	createdPackageResources,
-	grantCreatorAccess,
-} from '#worker/orgs/creator-access.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
-import { orgAuditWriterForPerson } from '#worker/orgs/org-audit.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import {
 	buildPackageAppWorker,
@@ -187,16 +182,6 @@ export async function setupServedPackageApp(input: {
 		now,
 		now,
 	)
-	await grantCreatorAccess({
-		env,
-		orgId: appOwnerId,
-		creatorUserId: ownerId,
-		resources: createdPackageResources(savedPackage.id),
-		audit: {
-			...orgAuditWriterForPerson(env, { userId: ownerId }),
-			env: undefined,
-		},
-	})
 	await seedPackageAppPublisherProfile({
 		db: env.APP_DB,
 		orgId: appOwnerId,

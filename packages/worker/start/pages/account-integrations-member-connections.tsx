@@ -1,13 +1,14 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { useParams } from '@tanstack/react-router'
 import { settleConnectionResources } from '../connection-resource-settlement.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import { buildConnectOauthHref } from '#universal/oauth-connect.ts'
 import type {
+	AccountOauthAppListItem,
 	OrgAppMemberConnection,
 	OrgAppMemberConnectionsData,
 } from '#universal/loader-data.ts'
@@ -17,6 +18,7 @@ import {
 	insetCardCss,
 	sectionTitleCss,
 } from '#universal/styles/style-primitives.ts'
+import { oauthAppTitle } from './account-integrations-shared.ts'
 import {
 	loadOrgAppMemberConnectionsFn,
 	revokeOrgAppMemberConnectionFn,
@@ -36,12 +38,10 @@ function memberName(connection: OrgAppMemberConnection) {
  * see and revoke everyone's. Metadata only; tokens never reach the page.
  */
 export function OrgAppMemberConnections(props: {
-	appSlug: string
-	title?: string
-	notFound?: ReactNode
+	app: AccountOauthAppListItem
 }) {
 	const { orgSlug } = useParams({ strict: false }) as { orgSlug?: string }
-	const { appSlug, title = appSlug } = props
+	const appSlug = props.app.slug
 	const queryClient = useQueryClient()
 	const { actorKey } = useMatchedPageScope()
 	const connections = useQuery({
@@ -66,9 +66,9 @@ export function OrgAppMemberConnections(props: {
 	async function reload() {
 		await connections.refetch()
 	}
-	if (connections.isPending && orgSlug) return null
-	if (!data?.teamOrg || (!data.canConnectOwn && !data.own && !data.canManage))
-		return props.notFound ?? null
+	if (!orgSlug || !data?.teamOrg) return null
+	if (!data.canConnectOwn && !data.own && !data.canManage) return null
+	const title = oauthAppTitle(props.app)
 
 	async function revoke(connection: OrgAppMemberConnection) {
 		if (!orgSlug) return

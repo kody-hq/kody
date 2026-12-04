@@ -18,7 +18,7 @@ export const emailMessageGetCapability = defineDomainCapability(
 	{
 		name: 'emailMessageGet',
 		contextRuns: 'allow',
-		orgPermission: { targetlessOwner: 'email:read' },
+		orgPermission: 'email:read',
 		description:
 			'Get one stored email message, including parsed bodies, headers, attachment metadata, and processing state.',
 		keywords: ['email', 'message', 'get', 'headers', 'attachments'],

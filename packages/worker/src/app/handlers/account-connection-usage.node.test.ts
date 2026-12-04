@@ -2,7 +2,6 @@ import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
 	ownerIdFromStored,
@@ -91,13 +90,6 @@ beforeEach(async () => {
 			)
 			.run(people[person].personId, role, now)
 	}
-	insertFixtureGrant(sqlite, {
-		orgId: 'org-acme',
-		personId: people.ada.personId,
-		resourceType: 'package',
-		resourceId: 'pkg-team',
-		permissions: ['package:read'],
-	})
 })
 
 function createEnv() {
@@ -211,6 +203,7 @@ test('team org: only owners and billing admins see teammates and Automation', as
 		)
 		const [call] = mocks.loadConnectionUsage.mock.calls.at(-1) ?? []
 		const canSeePackage = call?.canSeePackage as (id: string) => boolean
+		// Repositories rule: owners see every team package, members need a grant.
 		expect([person, canSeePackage('pkg-team')]).toEqual([
 			person,
 			role === 'owner',

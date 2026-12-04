@@ -1,4 +1,3 @@
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	optionalOrgAuditWriter,
 	orgAuditCauseFromCaller,
@@ -106,11 +105,6 @@ export const metaMemoryUpsertCapability = defineDomainCapability(
 			const auth = args.memory_id
 				? await authorizePersonalMemory(ctx, 'memory:write', args.memory_id)
 				: await authorizePersonalMemory(ctx, 'memory:create')
-			const audit = optionalOrgAuditWriter(
-				ctx.env,
-				ctx.callerContext.request ?? null,
-				orgAuditCauseFromCaller(ctx.callerContext),
-			)
 			const result = await upsertMemory({
 				env: ctx.env,
 				userId: auth.userId,
@@ -125,23 +119,12 @@ export const metaMemoryUpsertCapability = defineDomainCapability(
 				dedupeKey: args.dedupe_key ?? null,
 				status: args.status ?? 'active',
 				verificationReference: args.verification_reference ?? null,
-				audit,
+				audit: optionalOrgAuditWriter(
+					ctx.env,
+					ctx.callerContext.request ?? null,
+					orgAuditCauseFromCaller(ctx.callerContext),
+				),
 			})
-			if (result.mode === 'created') {
-				await grantCreatorAccess({
-					env: ctx.env,
-					orgId: auth.request.org.id,
-					creatorUserId: auth.request.actor?.userId,
-					creatorProfileId: ctx.callerContext.profileId ?? null,
-					resources: [
-						{
-							resourceType: 'memory',
-							resourceId: result.memory.id,
-						},
-					],
-					audit,
-				})
-			}
 			return {
 				mode: result.mode,
 				memory: {

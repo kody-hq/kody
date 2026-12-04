@@ -4,7 +4,6 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
 
@@ -295,23 +294,14 @@ function createContext(
 ) {
 	return {
 		env: {
-			APP_DB: createFixtureGrantDb(
-				{
-					orgId: 'user-1',
-					personId: 'user-1',
-					resourceType: 'package',
-					resourceId: 'package-1',
-					permissions: ['package:write'],
-				},
-				{
-					prepare: () => ({
-						bind: () => ({
-							first: async () => ({ username: 'user' }),
-							run: async () => ({ meta: {} }),
-						}),
+			APP_DB: {
+				prepare: () => ({
+					bind: () => ({
+						first: async () => ({ username: 'user' }),
+						run: async () => ({ meta: {} }),
 					}),
-				} as unknown as D1Database,
-			),
+				}),
+			},
 			DYNAMIC_CALLABLE_WORKFLOWS: {},
 			PACKAGE_APP_BASE_URL: 'https://packages.kody.test',
 		} as unknown as Env,
@@ -1224,20 +1214,11 @@ test('durable escalation keys team-org publishes to the owning org, not the acto
 
 	const ctx = {
 		env: {
-			APP_DB: createFixtureGrantDb(
-				{
-					orgId: teamOrgId,
-					personId: 'actor-1',
-					resourceType: 'package',
-					resourceId: 'package-1',
-					permissions: ['package:write'],
-				},
-				{
-					prepare: () => ({
-						bind: () => ({ first: async () => ({ username: 'patch' }) }),
-					}),
-				} as unknown as D1Database,
-			),
+			APP_DB: {
+				prepare: () => ({
+					bind: () => ({ first: async () => ({ username: 'patch' }) }),
+				}),
+			},
 			DYNAMIC_CALLABLE_WORKFLOWS: {},
 			PACKAGE_APP_BASE_URL: 'https://packages.kody.test',
 		} as unknown as Env,

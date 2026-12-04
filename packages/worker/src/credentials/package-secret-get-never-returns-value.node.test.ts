@@ -8,7 +8,6 @@
  * manifest parsing, and the unmocked local-execute capability proxy.
  */
 import { DatabaseSync } from 'node:sqlite'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -137,12 +136,6 @@ async function setup() {
 		...createInMemoryUserMeterEnv().env,
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	} as unknown as Env
-	await grantCreatorAccess({
-		env,
-		orgId,
-		creatorUserId: ownerStableId,
-		resources: [{ resourceType: 'package', resourceId: packageId }],
-	})
 	for (const [name, value] of Object.entries(values)) {
 		await secretService.saveSecret({
 			env,
@@ -151,25 +144,6 @@ async function setup() {
 			name,
 			value,
 			audit: null,
-		})
-		const { credentialId } = await secretService.findSecret({
-			env,
-			userId: orgId,
-			name,
-			scope: 'user',
-		})
-		if (!credentialId) throw new Error('Missing fixture credential')
-		await grantCreatorAccess({
-			env,
-			orgId,
-			creatorUserId: ownerStableId,
-			resources: [
-				{
-					resourceType: 'credential',
-					resourceId: credentialId,
-					family: 'secret',
-				},
-			],
 		})
 		if (name === 'UNGRANTED_KEY') continue
 		await secretService.lockSecretToPackage({

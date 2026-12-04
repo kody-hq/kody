@@ -35,7 +35,6 @@ vi.mock('#worker/package-registry/source.ts', () =>
 
 async function setup() {
 	const t = await setupPackageCredentialMappingFixture({
-		grantCreator: true,
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 	const needsFor = async (person: MappingFixturePerson, role: OrgRole) =>

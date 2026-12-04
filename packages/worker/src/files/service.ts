@@ -26,10 +26,7 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import {
-	checkPermission,
-	invalidateEffectivePermissions,
-} from '#worker/authorization/authorize.ts'
+import { checkPermission } from '#worker/authorization/authorize.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
@@ -373,8 +370,8 @@ export async function writeFile(
 				}),
 			)
 			if (result.ok) {
-				if (creating) {
-					const { granted } = await grantCreatorAccess({
+				if (creating)
+					await grantCreatorAccess({
 						env: ctx.env,
 						orgId: s.request.org.id,
 						creatorUserId: s.request.actor!.userId,
@@ -382,8 +379,6 @@ export async function writeFile(
 						neverRegrant: true,
 						resources: [{ resourceType: 'file', resourceId: input.file_id }],
 					})
-					if (granted) invalidateEffectivePermissions(s.request)
-				}
 				if (
 					result.file.mediaType !== workspaceDirectoryMediaType &&
 					(await fileCollaborationEnabled(ctx.env, s.request))
@@ -755,9 +750,6 @@ export async function listFileDirectory(
 	const request = requireMcpRequest(ctx.callerContext)
 	requireMcpUser(ctx.callerContext)
 	const effective = await fileEffectivePermissions(ctx.env, request)
-	if (!parentId && !checkPermission(effective, 'file:read').allowed) {
-		return { files: [], nextCursor: null }
-	}
 	const store = fileStoreRpc(ctx.env, request.org.id)
 	const files = parentId
 		? await loadFileAncestors(
@@ -774,7 +766,10 @@ export async function listFileDirectory(
 		: new Map<string, FileMetadata>()
 	if (parentId) {
 		const decision = fileTreeAccess(effective, files, 'file:read', parentId)
-		if (!decision.allowed) throw new McpCallerError(parentNotFound)
+		if (!decision.allowed) {
+			if ('error' in decision) throw decision.error
+			throw new McpCallerError(parentNotFound)
+		}
 	}
 	const page = await withDeadline(
 		{

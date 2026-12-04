@@ -286,7 +286,6 @@ test('a rejected billing access check does not fail Overview', async () => {
 
 test('an Owner gets org run history on the dashboard', async () => {
 	const env = await createEnv()
-	await grantOrgJobRead(env)
 	const result = await getOverview(env, 'acme')
 	expect(result.runHistory).not.toBeNull()
 	expect(mocks.loadOverviewRunHistory).toHaveBeenCalledWith({

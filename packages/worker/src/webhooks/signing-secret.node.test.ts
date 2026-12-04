@@ -18,7 +18,6 @@ import {
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
-import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import {
 	consoleWarn,
 	silenceExpectedConsoleWarns,
@@ -308,13 +307,6 @@ test('resolveHmacCiphertextForMint copies legacy secretName onto the endpoint', 
 	await provisionPersonalOrgForSqliteUser(sqlite, {
 		stableUserId: 'user-1',
 		username: 'ada',
-	})
-	insertFixtureGrant(sqlite, {
-		orgId: 'user-1',
-		personId: 'user-1',
-		resourceType: 'credential',
-		resourceId: 'cred-legacy-webhook-secret',
-		permissions: ['secret:use'],
 	})
 	const db = createD1FromSqlite(sqlite)
 	const env = {

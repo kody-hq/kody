@@ -9,7 +9,6 @@ import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { vi } from 'vitest'
 import { saveSecret } from '#mcp/secrets/service.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
@@ -140,15 +139,6 @@ export function createCredentialClientFixtures(
 					.bind(JSON.stringify(input.placement), row!.id)
 					.run()
 			}
-			await grantCreatorAccess({
-				env,
-				orgId: ownerId,
-				creatorUserId: ownerId === acmeId ? people.bea.stableUserId : ownerId,
-				resources: [
-					{ resourceType: 'credential', resourceId: row!.id, family: 'secret' },
-				],
-				audit: createTestOrgAuditWriter(),
-			})
 			return row!.id
 		}
 		const savePackage = async (input: { ownerId: OwnerId; name: string }) => {
@@ -174,14 +164,6 @@ export function createCredentialClientFixtures(
 				null,
 				{ stamp: false },
 			)
-			await grantCreatorAccess({
-				env,
-				orgId: input.ownerId,
-				creatorUserId:
-					input.ownerId === acmeId ? people.bea.stableUserId : input.ownerId,
-				resources: [{ resourceType: 'package', resourceId: packageId }],
-				audit: createTestOrgAuditWriter(),
-			})
 			return packageId
 		}
 		const requestAs = (

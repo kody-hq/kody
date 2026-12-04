@@ -5,7 +5,6 @@ import {
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import type * as RepoSessions from '#worker/repo/repo-sessions.ts'
 import { isEntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { planLimits } from '#universal/plans.ts'
@@ -182,20 +181,11 @@ async function setup({
 	mockModule.repoSessionRpc.mockReturnValue(rpc)
 	const ctx = {
 		env: {
-			APP_DB: createFixtureGrantDb(
-				{
-					orgId: userId,
-					personId: userId,
-					resourceType: 'package',
-					resourceId: createSavedPackageRow(userId).id,
-					permissions: ['package:write'],
-				},
-				createEntitlementsDatabase({
-					email,
-					plan,
-					stable_user_id: userId,
-				}),
-			),
+			APP_DB: createEntitlementsDatabase({
+				email,
+				plan,
+				stable_user_id: userId,
+			}),
 		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },

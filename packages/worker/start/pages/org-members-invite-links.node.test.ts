@@ -3,47 +3,6 @@ import { expect, test } from 'vitest'
 import type { OrgInviteLinkView } from '#universal/loader-data.ts'
 import { renderStartPage } from '../test-support/render-start-page.ts'
 import { OrgMembersInviteLinks } from './org-members-invite-links.tsx'
-import { MemberGrantReview } from './org-members.tsx'
-
-test('member grant review links to remaining grants and marks removed backfill grants revoked', async () => {
-	const grant = {
-		id: 'grant-1',
-		resourceType: 'package',
-		resourceId: 'pkg',
-		subjectType: 'team',
-		subjectId: 'engineering',
-		issuedByUserId: 'member-1',
-		expiresAt: null,
-		backfillSource: null,
-		permissions: ['package:read' as const],
-	}
-	const review = {
-		issuedGrants: [grant],
-		heldBackfillGrants: [
-			{
-				...grant,
-				id: 'grant-2',
-				subjectType: 'user',
-				subjectId: 'member-1',
-				backfillSource: 'unified-resource-permissions',
-			},
-		],
-		pendingInvites: [],
-		activeInviteLinks: [],
-	}
-	const render = (removed: boolean) =>
-		renderStartPage(
-			createElement(MemberGrantReview, { slug: 'acme', review, removed }),
-			'/@acme/-/members',
-		)
-	const demoted = await render(false)
-	expect(demoted).toContain('/@acme/-/grants/team/engineering')
-	expect(demoted).toContain('/@acme/-/grants/user/member-1')
-	const removed = await render(true)
-	expect(removed).toContain('/@acme/-/grants/team/engineering')
-	expect(removed).not.toContain('/@acme/-/grants/user/member-1')
-	expect(removed).toContain('Revoked')
-})
 
 function sampleLink(
 	overrides: Partial<OrgInviteLinkView> = {},

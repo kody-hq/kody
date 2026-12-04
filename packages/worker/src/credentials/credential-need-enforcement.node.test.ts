@@ -12,11 +12,10 @@ import { expandSecretPlaceholders } from '#mcp/fetch-gateway.ts'
 import * as declaredProvider from '#mcp/secrets/secret-providers/declared-provider.ts'
 import { SecretProviderGrantDeniedError } from '#mcp/secrets/secret-providers/errors.ts'
 import * as secretProviderService from '#mcp/secrets/secret-providers/service.ts'
-import { findSecret, saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#mcp/secrets/service.ts'
 import * as featureFlags from '#worker/feature-flags/service.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import * as runtimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
 import * as entitySources from '#worker/repo/entity-sources.ts'
@@ -116,21 +115,6 @@ async function setup() {
 			)
 			.bind(name, JSON.stringify(['api.resend.com']), name, ownerId)
 			.run()
-		const { credentialId } = await findSecret({ env, userId: ownerId, name })
-		if (!credentialId) throw new Error('Missing fixture credential')
-		await grantCreatorAccess({
-			env,
-			orgId: ownerId,
-			creatorUserId: stableUserId,
-			resources: [
-				{
-					resourceType: 'credential',
-					resourceId: credentialId,
-					family: 'secret',
-				},
-			],
-			audit: createTestOrgAuditWriter(),
-		})
 	}
 	const savePackage = async (input: {
 		ownerId: OwnerId
@@ -160,13 +144,6 @@ async function setup() {
 			null,
 			{ stamp: false },
 		)
-		await grantCreatorAccess({
-			env,
-			orgId: input.ownerId,
-			creatorUserId: stableUserId,
-			resources: [{ resourceType: 'package', resourceId: packageId }],
-			audit: createTestOrgAuditWriter(),
-		})
 		return packageId
 	}
 	const requestIn = (orgId: OwnerId, role: OrgRole = 'owner') =>
@@ -218,7 +195,6 @@ async function setup() {
 		env,
 		acmeId,
 		personalId,
-		requestIn,
 		storeSecret,
 		savePackage,
 		fill,
@@ -890,22 +866,6 @@ test('a stamped package uses a vault provider only through a declared secret-pro
 		)
 		.bind(t.acmeId, providerPackageId)
 		.run()
-	const binding = await t.db
-		.prepare(
-			"SELECT id FROM secret_provider_bindings WHERE user_id = ? AND provider_id = '1password'",
-		)
-		.bind(t.acmeId)
-		.first<{ id: string }>()
-	if (!binding) throw new Error('Missing fixture binding')
-	await grantCreatorAccess({
-		env: t.env,
-		orgId: t.acmeId,
-		creatorUserId: t.requestIn(t.acmeId).actor?.userId,
-		resources: [
-			{ resourceType: 'credential', resourceId: binding.id, family: 'secret' },
-		],
-		audit: createTestOrgAuditWriter(),
-	})
 	const ref = 'i/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/password'
 	const header = `Bearer {{secret/1password:${ref}}}`
 	enforcement(false)

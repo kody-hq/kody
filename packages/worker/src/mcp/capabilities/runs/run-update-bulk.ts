@@ -1,11 +1,4 @@
-import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
-import {
-	authorize,
-	authorizeOrgWide,
-	allowsTargetlessOwner,
-	computeEffectivePermissions,
-	orgResource,
-} from '#worker/authorization/authorize.ts'
+import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -106,7 +99,7 @@ export const runUpdateBulkCapability = defineDomainCapability(
 	{
 		name: 'runUpdateBulk',
 		contextRuns: 'allow',
-		orgPermission: 'none',
+		orgPermission: 'job:write',
 		description:
 			'Non-destructively triage up to 100 retained error runs by explicit ids or safe exact-match filters. Use dry_run first for operational cleanup, then repeat filtered updates while has_more is true. Original error status, message, logs, and history remain inspectable.',
 		keywords: [
@@ -126,39 +119,7 @@ export const runUpdateBulkCapability = defineDomainCapability(
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
 			const request = requireMcpRequest(ctx.callerContext)
-			const auth = { env: ctx.env, request }
-			if (args.filter?.job_id) {
-				await authorize(
-					auth,
-					'job:write',
-					orgResource(request, 'job', args.filter.job_id),
-				)
-				const owningPackageId =
-					args.filter.package_id ?? packageIdFromJobId(args.filter.job_id)
-				if (owningPackageId) {
-					await authorize(
-						auth,
-						'package:write',
-						orgResource(request, 'package', owningPackageId),
-					)
-				}
-			} else if (args.filter?.package_id) {
-				await authorize(
-					auth,
-					'package:write',
-					orgResource(request, 'package', args.filter.package_id),
-				)
-			} else {
-				const effective = await computeEffectivePermissions(auth)
-				if (!effective.isOwner) {
-					throw new McpCallerError(
-						'Bulk run triage without a job_id or package_id filter is restricted to org Owners. Filter by filter.job_id or filter.package_id instead.',
-					)
-				}
-				if (!allowsTargetlessOwner(effective, 'job:write')) {
-					await authorizeOrgWide(auth, 'job:write')
-				}
-			}
+			await authorizeOrgWide({ env: ctx.env, request }, 'job:write')
 			const errorTriage = args.triage === 'open' ? null : args.triage
 			const result = await bulkUpdateRunErrorTriage({
 				env: ctx.env,

@@ -1,15 +1,4 @@
-import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
-import {
-	outboundTimeoutMs,
-	withDeadline,
-} from '@kody-internal/shared/with-deadline.ts'
-import {
-	authorize,
-	authorizeOrgWide,
-	allowsTargetlessOwner,
-	computeEffectivePermissions,
-	orgResource,
-} from '#worker/authorization/authorize.ts'
+import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -19,10 +8,7 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import {
-	getRunRecord,
-	updateRunErrorTriage,
-} from '#worker/run-records/service.ts'
+import { updateRunErrorTriage } from '#worker/run-records/service.ts'
 import {
 	formatRunRecord,
 	runErrorTriageUpdateSchema,
@@ -52,7 +38,7 @@ export const runUpdateCapability = defineDomainCapability(
 	{
 		name: 'runUpdate',
 		contextRuns: 'allow',
-		orgPermission: 'none',
+		orgPermission: 'job:write',
 		description:
 			'Mark a retained error run as ignored or resolved (or clear triage back to open) so Activity / runList / runSummary can hide already-handled noise without deleting history. Only error runs accept ignored/resolved; original error details stay intact. Optional note records why. Default runList and runSummary hide ignored/resolved errors — pass error_triage "all", "ignored", or "resolved" on runList to inspect them.',
 		keywords: [
@@ -79,51 +65,11 @@ export const runUpdateCapability = defineDomainCapability(
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
 			const request = requireMcpRequest(ctx.callerContext)
-			const auth = { env: ctx.env, request }
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			const existing = await withDeadline(
-				{
-					label: 'run_update.get_run_record',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() =>
-					getRunRecord({
-						env: ctx.env,
-						userId: ownerId,
-						runId: args.run_id,
-					}),
-			)
-			if (existing?.run.jobId) {
-				await authorize(
-					auth,
-					'job:write',
-					orgResource(request, 'job', existing.run.jobId),
-				)
-				const owningPackageId =
-					existing.run.packageId ?? packageIdFromJobId(existing.run.jobId)
-				if (owningPackageId) {
-					await authorize(
-						auth,
-						'package:write',
-						orgResource(request, 'package', owningPackageId),
-					)
-				}
-			} else if (existing?.run.packageId) {
-				await authorize(
-					auth,
-					'package:write',
-					orgResource(request, 'package', existing.run.packageId),
-				)
-			} else {
-				const effective = await computeEffectivePermissions(auth)
-				if (!allowsTargetlessOwner(effective, 'job:write')) {
-					await authorizeOrgWide(auth, 'job:write')
-				}
-			}
+			await authorizeOrgWide({ env: ctx.env, request }, 'job:write')
 			const errorTriage = args.triage === 'open' ? null : args.triage
 			const outcome = await updateRunErrorTriage({
 				env: ctx.env,
-				userId: ownerId,
+				userId: ownerIdFromCaller(ctx.callerContext),
 				triagedBy: request.actor?.userId ?? null,
 				runId: args.run_id,
 				errorTriage,

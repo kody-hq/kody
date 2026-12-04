@@ -1,10 +1,8 @@
 import { expect, test } from 'vitest'
-import { createElement } from 'react'
 import type { CredentialListItem } from '#universal/credential-contracts.ts'
 import type { AccountCredentialDetail } from '#universal/credentials-list.ts'
 import { renderStartPage } from '../test-support/render-start-page.ts'
 import { renderCredentialDetail } from './account-credential-detail.tsx'
-import { CredentialLocalReadsSection } from './account-credential-local-reads.tsx'
 import { renderVaultCredentialDetail } from './account-credential-vault-detail.tsx'
 
 const credential: CredentialListItem = {
@@ -169,25 +167,6 @@ test('a package secret says why it cannot be read locally and links the fix', as
 	)
 	expect(html).toContain('Save as an account secret')
 	expect(html).not.toContain('local-reads-toggle')
-})
-
-test('the local reads toggle is hidden without Reveal', async () => {
-	const html = await renderStartPage(
-		createElement(CredentialLocalReadsSection, {
-			orgSlug: 'ann',
-			vault: false,
-			view: {
-				credentialId: credential.id,
-				enabled: false,
-				canChange: false,
-				manageHref: null,
-				lastReadAt: null,
-				reads: null,
-			},
-		}),
-	)
-	expect(html).toContain('Only a person with Reveal on this credential')
-	expect(html).not.toContain('data-testid="local-reads-toggle"')
 })
 
 test('a secret URL says only Keys can be read locally', async () => {

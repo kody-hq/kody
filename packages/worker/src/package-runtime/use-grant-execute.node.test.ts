@@ -1,6 +1,5 @@
 import { addInProcessExecuteBundleIsolates } from '#worker/test-support/execute-bundle-isolates.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { permissionsForCreator } from '@kody-internal/shared/grant-presets.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -19,7 +18,6 @@ import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import * as moduleGraph from '#worker/package-runtime/module-graph.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -57,21 +55,7 @@ async function createDb() {
 	applyRepositoryMigrations(sqlite, migrationsDirectory)
 	const db = createD1FromSqlite(sqlite)
 	await ensureOrgsTestSchema(db)
-	return { db, sqlite }
-}
-
-function grantPackageCreator(
-	sqlite: DatabaseSync,
-	ownerId: string,
-	packageId: string,
-) {
-	insertFixtureGrant(sqlite, {
-		orgId: ownerId,
-		personId: ownerId,
-		resourceType: 'package',
-		resourceId: packageId,
-		permissions: permissionsForCreator('package'),
-	})
+	return db
 }
 
 function ownerCaller(input: { userId: string; username: string }) {
@@ -114,7 +98,7 @@ function granteeInOwnerOrg(input: {
 
 test('Use grant: grantee bound to owner org resolves and execute looks up that org', async () => {
 	silenceIncidentalRuntimeWarnings()
-	const { db, sqlite } = await createDb()
+	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('alice-use-grant@example.com')
 	const granteeId = testStableUserIdFromEmail('carol-use-grant@example.com')
 	await provisionPersonalOrg(db, {
@@ -143,7 +127,6 @@ test('Use grant: grantee bound to owner org resolves and execute looks up that o
 		is_private: 1,
 	})
 
-	grantPackageCreator(sqlite, ownerId, packageId)
 	const granted = await accessGrantCapability.handler(
 		{
 			resource_type: 'package',
@@ -253,7 +236,7 @@ export default async function main() { return await ping() }`,
 
 test('Read grant: grantee can read the source but cannot import or run it', async () => {
 	silenceIncidentalRuntimeWarnings()
-	const { db, sqlite } = await createDb()
+	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('alice-read-grant@example.com')
 	const granteeId = testStableUserIdFromEmail('carol-read-grant@example.com')
 	await provisionPersonalOrg(db, {
@@ -280,7 +263,6 @@ test('Read grant: grantee can read the source but cannot import or run it', asyn
 		hidden: 0,
 		is_private: 1,
 	})
-	grantPackageCreator(sqlite, ownerId, packageId)
 	const env = { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env
 	const granted = await accessGrantCapability.handler(
 		{

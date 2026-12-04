@@ -6,10 +6,6 @@ import { collectPackageStorageGrantIds } from '#mcp/run-kody-registry.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import {
-	insertFixtureGrant,
-	insertFixtureOrg,
-} from '#worker/test-support/resource-grant-fixture.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import {
@@ -23,7 +19,7 @@ const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 function createHarness() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyRepositoryMigrations(sqlite, migrationsDirectory)
-	return { db: createD1FromSqlite(sqlite), sqlite }
+	return { db: createD1FromSqlite(sqlite) }
 }
 
 async function seedPackage(
@@ -109,19 +105,11 @@ test('a missing import gets advice for its cause: own scope vs another org', asy
 })
 
 test("an import resolved under another org's storage is wrong_org for the bound request", async () => {
-	const { db, sqlite } = createHarness()
-	const packageId = await seedPackage(db, {
+	const { db } = createHarness()
+	await seedPackage(db, {
 		userId: ownerIdFromStored('caller-user'),
 		name: '@caller/notes',
 		kodyId: 'notes',
-	})
-	insertFixtureOrg(sqlite, 'caller-user')
-	insertFixtureGrant(sqlite, {
-		orgId: 'caller-user',
-		personId: 'caller-user',
-		resourceType: 'package',
-		resourceId: packageId,
-		permissions: ['package:execute'],
 	})
 	await seedPackage(db, {
 		userId: ownerIdFromStored('other-org'),

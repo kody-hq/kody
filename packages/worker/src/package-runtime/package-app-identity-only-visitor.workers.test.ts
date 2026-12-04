@@ -2,7 +2,6 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { saveSecret } from '#mcp/secrets/service.ts'
-import { orgAuditWriterForPerson } from '#worker/orgs/org-audit.ts'
 import {
 	credentialGrant,
 	grantPackageAppProfile,
@@ -47,13 +46,15 @@ const notDeclared = /not listed in kody\.app\.capabilities/
 async function setup(input: { capabilities?: Array<string> } = {}) {
 	const t = await setupServedPackageApp({ ...input, appSource })
 	if (input.capabilities?.includes('secretList')) {
+		// A publish that scans a credential use grants secret:use on it, which
+		// is what lets secretList's org-wide check pass for the app profile.
 		await saveSecret({
 			env,
 			userId: t.appOwnerId,
 			scope: 'user',
 			name: `app-credential-${t.packageId}`,
 			value: 'unused',
-			audit: orgAuditWriterForPerson(env, { userId: t.ownerId }),
+			audit: null,
 		} as never)
 		const grant = await credentialGrant(
 			env.APP_DB,
@@ -65,7 +66,7 @@ async function setup(input: { capabilities?: Array<string> } = {}) {
 			orgId: t.appOwnerId,
 			packageId: t.packageId,
 			publisherId: t.ownerId,
-			grants: [{ ...grant, permissions: ['secret:view'] }],
+			grants: [grant],
 		})
 	}
 	return t

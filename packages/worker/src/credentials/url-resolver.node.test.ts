@@ -1,5 +1,4 @@
 import { DatabaseSync } from 'node:sqlite'
-import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	ownerIdFromStored,
 	personalOrgId,
@@ -149,16 +148,6 @@ async function setup() {
 				input.ownerId,
 			)
 			.first<{ id: string }>()
-		await grantCreatorAccess({
-			env,
-			orgId: input.ownerId,
-			creatorUserId:
-				input.ownerId === acmeId ? people.bea.stableUserId : input.ownerId,
-			resources: [
-				{ resourceType: 'credential', resourceId: row!.id, family: 'secret' },
-			],
-			audit: createTestOrgAuditWriter(),
-		})
 		return row!.id
 	}
 	const requestAs = (
@@ -278,7 +267,7 @@ test('the value must be HTTPS on one of the credential hosts, and no hosts sends
 		value: 'http://hooks.example.com/services/x',
 	})
 	await expect(
-		t.resolveUrl({ actor: t.requestAs('bea', 'owner'), credentialId: plain }),
+		t.resolveUrl({ actor, credentialId: plain }),
 	).rejects.toMatchObject({ code: 'insecure_transport' })
 	const wildcard = await t.storeCredential({
 		ownerId: t.acmeId,
@@ -287,10 +276,7 @@ test('the value must be HTTPS on one of the credential hosts, and no hosts sends
 		hosts: ['*.hooks.example.com'],
 	})
 	await expect(
-		t.resolveUrl({
-			actor: t.requestAs('bea', 'owner'),
-			credentialId: wildcard,
-		}),
+		t.resolveUrl({ actor, credentialId: wildcard }),
 	).resolves.toMatchObject({
 		url: new URL('https://eu.hooks.example.com/services/x'),
 	})
@@ -302,7 +288,7 @@ test('the value must be HTTPS on one of the credential hosts, and no hosts sends
 		hosts: [],
 	})
 	await expect(
-		t.resolveUrl({ actor: t.requestAs('bea', 'owner'), credentialId: noHosts }),
+		t.resolveUrl({ actor, credentialId: noHosts }),
 	).rejects.toMatchObject({ code: 'host_not_allowed' })
 	expect(valueReads.count).toBe(reads)
 })
@@ -347,16 +333,16 @@ test('a secret is not a url credential, and placeholders never fill a url creden
 	).rejects.toBeInstanceOf(CredentialNotFoundError)
 	await expect(
 		t.resolveUrl({ actor, credentialId: 'missing-id' }),
-	).rejects.toBeInstanceOf(AuthorizationError)
+	).rejects.toBeInstanceOf(CredentialNotFoundError)
 	await t.storeCredential({
 		ownerId: t.acmeId,
 		name: 'deploy-hook',
 		value: hookUrl,
 	})
-	const placeholder = resolveCredential({
+	const placeholder = await resolveCredential({
 		env: t.env,
 		orgId: t.acmeId,
-		actor: t.requestAs('bea', 'owner'),
+		actor,
 		baseUrl: 'https://example.com',
 		credential: {
 			use: 'secret',
@@ -364,7 +350,7 @@ test('a secret is not a url credential, and placeholders never fill a url creden
 			storageContext: { sessionId: null, appId: null, packageId: null },
 		},
 	})
-	await expect(placeholder).rejects.toBeInstanceOf(AuthorizationError)
+	expect(placeholder.found).toBe(false)
 	expect(valueReads.count).toBe(0)
 	// Existence and grant checks still see it, so a delete by name is held to
 	// the same package grant as any credential.
@@ -427,7 +413,7 @@ test("a personal url credential works only in its owner's runs, through a live o
 	// Not the org Owner, not another member: both see it exactly as a
 	// credential id that does not exist.
 	for (const [person, role, error] of [
-		['bea', 'owner', AuthorizationError],
+		['bea', 'owner', CredentialNotFoundError],
 		['cy', 'member', AuthorizationError],
 	] as const) {
 		for (const credentialId of [id, 'missing-id']) {

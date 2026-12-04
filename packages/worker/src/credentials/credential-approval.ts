@@ -14,8 +14,6 @@ import {
 	type ParsedCredentialProposal,
 } from '#universal/credential-contracts.ts'
 import { planCredentialProposalApproval } from './agent-credential-proposals.ts'
-import { ConferConflictError } from '#worker/authorization/assert-can-confer.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
 import {
 	MappingChangedSinceResolve,
 	MappingWriteRefused,
@@ -166,7 +164,6 @@ export type CredentialApprovalOutcome =
 	| { status: 'approved'; view: CredentialApprovalView }
 	| { status: 'invalid'; view: CredentialApprovalView }
 	| { status: 'stale'; view: CredentialApprovalView }
-	| { status: 'refused'; message: string; view: CredentialApprovalView }
 	| { status: 'conflict'; message: string; view: CredentialApprovalView }
 
 async function resolveFresh(
@@ -220,9 +217,6 @@ export async function approveCredentialProposal(input: {
 			also: approval ? [approval] : [],
 		})
 	} catch (error) {
-		if (error instanceof ConferConflictError) {
-			return { status: 'conflict', message: error.message, view: current.view }
-		}
 		// Something changed between this resolve and the write.
 		if (
 			error instanceof MappingWriteRefused &&
@@ -240,9 +234,6 @@ export async function approveCredentialProposal(input: {
 			error instanceof MappingChangedSinceResolve
 		) {
 			return { status: 'stale', view: await resolveFresh(scope, proposal) }
-		}
-		if (isMcpCallerError(error) && error instanceof Error) {
-			return { status: 'refused', message: error.message, view: current.view }
 		}
 		throw error
 	}

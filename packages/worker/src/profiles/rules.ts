@@ -178,6 +178,11 @@ export type ProfileGrantRefusal =
 			permission?: OrgPermission
 	  }
 	| {
+			code: 'profile_grant_exceeds_caller'
+			grant: RequestedProfileGrant
+			permission: OrgPermission
+	  }
+	| {
 			code: 'profile_grant_exceeds_parent'
 			grant: RequestedProfileGrant
 			permission: OrgPermission
@@ -196,10 +201,16 @@ function permissionFamily(
 }
 
 /**
- * Validate grant shape and cap a child's grants by its parents' snapshots.
+ * A new profile's grants must be a subset of what the creator holds now and,
+ * for a child, of its parent's snapshot. Returns the first refusal.
  */
 export function checkProfileGrants(input: {
 	grants: ReadonlyArray<RequestedProfileGrant>
+	callerHolds: (
+		resourceType: ProfileGrantResourceType,
+		resourceId: string,
+		permission: OrgPermission,
+	) => boolean
 	/** Parent snapshot keyed by `${type}:${id}`, or null for a top-level profile. */
 	parentGrants: ReadonlyMap<string, ReadonlySet<OrgPermission>> | null
 	/** The org the profile lives in; an `org` grant must name it. */
@@ -222,6 +233,9 @@ export function checkProfileGrants(input: {
 					!input.parentGrants.get(`org:${grant.resourceId}`)?.has(permission)
 				) {
 					return { code: 'profile_grant_exceeds_parent', grant, permission }
+				}
+				if (!input.callerHolds('org', grant.resourceId, permission)) {
+					return { code: 'profile_grant_exceeds_caller', grant, permission }
 				}
 			}
 			continue
@@ -247,6 +261,11 @@ export function checkProfileGrants(input: {
 				if (!held?.has(permission)) {
 					return { code: 'profile_grant_exceeds_parent', grant, permission }
 				}
+			}
+			if (
+				!input.callerHolds(grant.resourceType, grant.resourceId, permission)
+			) {
+				return { code: 'profile_grant_exceeds_caller', grant, permission }
 			}
 		}
 	}
