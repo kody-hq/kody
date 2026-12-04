@@ -127,7 +127,7 @@ export async function loadAppCheckTools(input: {
 	return { chromium, axeSource, lighthouse, launchChrome: launch }
 }
 
-async function ensureChromium(input: {
+export async function ensureChromium(input: {
 	chromium: AppCheckTools['chromium']
 	root: string
 	env: NodeJS.ProcessEnv
@@ -150,13 +150,15 @@ async function ensureChromium(input: {
 			{
 				env: input.env,
 				windowsHide: true,
-				stdio: ['ignore', 'ignore', 'pipe'],
+				stdio: ['ignore', 'pipe', 'pipe'],
 			},
 		)
-		let stderr = ''
-		child.stderr?.on('data', (chunk: Buffer) => {
-			stderr = `${stderr}${chunk.toString('utf8')}`.slice(-16_000)
-		})
+		let output = ''
+		const collect = (chunk: Buffer) => {
+			output = `${output}${chunk.toString('utf8')}`.slice(-16_000)
+		}
+		child.stdout?.on('data', collect)
+		child.stderr?.on('data', collect)
 		const timer = setTimeout(() => {
 			child.kill('SIGTERM')
 			resolve('the download timed out after 600s')
@@ -167,12 +169,7 @@ async function ensureChromium(input: {
 		})
 		child.on('close', (code) => {
 			clearTimeout(timer)
-			resolve(
-				code === 0
-					? null
-					: (stderr.trim().split('\n').at(-1) ??
-							`playwright install exited ${code}`),
-			)
+			resolve(code === 0 ? null : playwrightInstallFailure(output, code))
 		})
 	})
 	if (reason !== null || !existsSync(input.chromium.executablePath())) {
@@ -180,9 +177,27 @@ async function ensureChromium(input: {
 			code: 'browser_download_failed',
 			message: `Could not download the Playwright Chromium browser for kody app check (${reason ?? 'the browser executable is still missing'}).`,
 			where: input.chromium.executablePath(),
-			fix: 'Connect to the network and run `kody app check` again. Behind a proxy, set HTTPS_PROXY. To use a browser folder you already have, set PLAYWRIGHT_BROWSERS_PATH.',
+			fix: 'Fix what the Playwright error above names (behind a proxy, set HTTPS_PROXY), then run `kody app check` again. A Chromium installed with `npx playwright install chromium` is used too; set PLAYWRIGHT_BROWSERS_PATH when it is not in the default Playwright browsers folder.',
 		})
 	}
+}
+
+/**
+ * Playwright prints its own error to stdout and the underlying Node errors
+ * (with stacks and inspected properties) to stderr, so neither stream's last
+ * line is the error. Keep each distinct `Error:` message.
+ */
+function playwrightInstallFailure(output: string, code: number | null): string {
+	const errors = [
+		...new Set(
+			output
+				.split('\n')
+				.map((line) => /^\s*Error: (.+)$/.exec(line)?.[1]?.trim())
+				.filter((message): message is string => Boolean(message)),
+		),
+	]
+	const exited = `playwright install exited ${code ?? 'without a code'}`
+	return errors.length > 0 ? `${exited}: ${errors.join('; ')}` : exited
 }
 
 function toolsInstallFailedError(input: {
