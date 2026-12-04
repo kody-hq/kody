@@ -582,7 +582,7 @@ export function AccountIntegrationsPage({
 						query={integrationCatalogQuery(actorKey, { orgSlug })}
 						label="Built-in integrations"
 						loadWhenVisible
-						minBlockSize="12rem"
+						minBlockSize="1px"
 						placeholder={null}
 					>
 						{renderIntegrationsPlatformCatalog}

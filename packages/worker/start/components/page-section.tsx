@@ -66,6 +66,12 @@ export function PageSection<TData, TKey extends QueryKey>({
 	const showPlaceholder = isPending || serverError
 	const accessRejected =
 		isNotFound(error) || isRedirect(error) || isPermissionDeniedError(error)
+	const content =
+		data !== undefined && !serverError && !accessRejected
+			? children(data)
+			: null
+	if (content == null && !showPlaceholder && !showError) return null
+
 	return (
 		<div
 			id={id}
@@ -94,9 +100,7 @@ export function PageSection<TData, TKey extends QueryKey>({
 					</Button>
 				</section>
 			) : null}
-			{data !== undefined && !serverError && !accessRejected
-				? children(data)
-				: null}
+			{content}
 		</div>
 	)
 }
