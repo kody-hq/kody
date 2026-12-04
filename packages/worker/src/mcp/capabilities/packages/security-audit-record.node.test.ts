@@ -85,7 +85,7 @@ function createCtx(userId = 'user-1') {
 				personId: userId,
 				resourceType: 'package',
 				resourceId: 'pkg-1',
-				permissions: ['package:write'],
+				permissions: ['package:read', 'package:write'],
 			}),
 		} as Env,
 		callerContext: createMcpCallerContext({

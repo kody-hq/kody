@@ -17,6 +17,7 @@ import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
 import type { JobRecord } from '#worker/jobs/types.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyMigrations } from '#worker/test-support/account-export.ts'
@@ -147,6 +148,20 @@ async function setup(job: Partial<JobRecord> = {}) {
 		}),
 	)
 	const jobId = buildPackageJobId('pkg-shared', jobName)
+	insertFixtureGrant(sqlite, {
+		orgId,
+		personId: ownerId,
+		resourceType: 'package',
+		resourceId: 'pkg-shared',
+		permissions: ['package:read', 'package:execute', 'package:write'],
+	})
+	insertFixtureGrant(sqlite, {
+		orgId,
+		personId: ownerId,
+		resourceType: 'job',
+		resourceId: jobId,
+		permissions: ['job:read', 'job:execute', 'job:write'],
+	})
 	const record: JobRecord = {
 		version: 1,
 		id: jobId,

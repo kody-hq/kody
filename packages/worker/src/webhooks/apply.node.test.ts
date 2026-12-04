@@ -7,6 +7,7 @@ import {
 } from '#mcp/secrets/crypto.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import {
@@ -136,6 +137,7 @@ function mockIntegration(name = 'github', host = 'api.github.com') {
 function mockSecret(value: string, host = 'api.github.com') {
 	secretMocks.resolveSecret.mockResolvedValue({
 		found: true,
+		credentialId: 'cred-secret',
 		value,
 		allowedHosts: [host],
 		allowedPackages: ['pkg-1'],
@@ -273,9 +275,31 @@ async function setupOwner(
 		stableUserId: userId,
 		username: 'owner',
 	})
+	insertFixtureGrant(sqlite, {
+		orgId: userId,
+		personId: userId,
+		resourceType: 'package',
+		resourceId: 'pkg-1',
+		permissions: ['package:read', 'package:write'],
+	})
+	insertFixtureGrant(sqlite, {
+		orgId: userId,
+		personId: userId,
+		resourceType: 'credential',
+		resourceId: 'cred-integration',
+		permissions: ['integration:use'],
+	})
+	insertFixtureGrant(sqlite, {
+		orgId: userId,
+		personId: userId,
+		resourceType: 'credential',
+		resourceId: 'cred-secret',
+		permissions: ['secret:use'],
+	})
 	if (legacyMintHmac) {
 		secretMocks.resolveSecret.mockResolvedValue({
 			found: true,
+			credentialId: 'cred-secret',
 			value: legacyMintHmac,
 			allowedHosts: [],
 			allowedPackages: ['pkg-1'],
@@ -746,6 +770,7 @@ test('webhookUrlApply still requires host Allow for destination.secretName Beare
 	secretMocks.resolveSecret.mockResolvedValue({
 		found: true,
 		value: 'tok_unapproved',
+		credentialId: 'cred-secret',
 		allowedHosts: [],
 		allowedPackages: ['pkg-1'],
 		scope: 'user',
@@ -870,6 +895,13 @@ async function setupTeamOrgPackage() {
 			)
 			.bind(teamOrgId, personId, now),
 	])
+	insertFixtureGrant(sqlite, {
+		orgId: teamOrgId,
+		personId: personId,
+		resourceType: 'package',
+		resourceId: 'pkg-1',
+		permissions: ['package:read', 'package:write'],
+	})
 	const binding = await loadOrgBindingForSlug(db, personId, 'kody')
 	if (!binding) throw new Error('expected team org membership')
 	const mcpUser = {
