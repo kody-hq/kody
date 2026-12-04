@@ -43,5 +43,8 @@ const circleCss = {
 }
 
 const focusedLinkCss = {
-	'a:focus-visible &': { opacity: 1, visibility: 'visible' as const },
+	'a:focus-visible :not([data-tooltip-dismissed]) > &': {
+		opacity: 1,
+		visibility: 'visible' as const,
+	},
 }

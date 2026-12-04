@@ -84,7 +84,8 @@ const tooltipCss = {
 	'*:focus-visible > &': shownCss,
 	'[data-tooltip-dismissed] > &': { opacity: 0, visibility: 'hidden' as const },
 	// Anchor to the trigger without outranking a trigger's own `position`.
-	'*:where(:has(> &))': { position: 'relative' as const },
+	// A universal `*:has()` subject breaks Chrome scroll anchoring page-wide.
+	':where(a, button, span):has(> &)': { position: 'relative' as const },
 }
 
 const sideCss = {
@@ -114,8 +115,12 @@ function attachTooltipDismiss(node: HTMLSpanElement | null) {
 	// On the document: a hovered trigger without focus never gets the key.
 	function onKeyDown(event: KeyboardEvent) {
 		if (event.key !== 'Escape') return
-		if (trigger!.matches(':hover, :focus-visible')) {
+		// A trigger inside a focused link or button shows on that focus too.
+		const focused = trigger!.closest<HTMLElement>(':focus-visible')
+		if (trigger!.matches(':hover') || focused) {
 			trigger!.dataset.tooltipDismissed = ''
+			if (focused !== trigger)
+				focused?.addEventListener('blur', reset, { once: true })
 		}
 	}
 	// On the trigger: consume the Escape that hides a visible tooltip so
