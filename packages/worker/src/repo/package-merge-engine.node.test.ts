@@ -669,3 +669,32 @@ test('a publish that fails with a domain message surfaces it and discards the hi
 	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
 	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
 })
+
+test('a locked retry that fails checks after main took the candidate keeps the recovery ref', async () => {
+	mockModule.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		userId: 'org-1',
+		lockedAt: '2026-01-01T00:00:00.000Z',
+	})
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			via: 'website',
+			protectedMainMerge: true,
+			credentialNeedsApproved: true,
+		},
+		publish: vi.fn(async () => ({
+			status: 'checks_failed' as const,
+			run_id: 'run-1',
+			manifest: null,
+			failed_checks: [
+				{ kind: 'manifest' as const, ok: false, message: 'invalid manifest' },
+			],
+		})),
+	})
+	expect(result.status).toBe('checks_failed')
+	expect(mockModule.refs.get('refs/heads/kody/merge/mr-1')).toBe('merge-1')
+})

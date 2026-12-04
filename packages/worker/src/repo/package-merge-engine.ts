@@ -518,8 +518,15 @@ export async function runPackageMergeEngine(input: {
 		}
 	}
 
+	// Keep the candidate once main holds it: a locked retry recovers from it.
 	const discardCandidate = async () => {
 		try {
+			const mainCommit = await refOid({
+				remote: info.remote,
+				token,
+				ref: mainRef,
+			})
+			if (mainCommit === candidateCommit) return
 			await deletePackageSourceBranch({
 				env: input.env,
 				sourceId: request.sourceId,
