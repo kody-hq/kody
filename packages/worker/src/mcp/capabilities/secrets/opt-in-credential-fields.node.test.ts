@@ -358,7 +358,7 @@ test('credentialUpdate sets provider and inject by credential id for a writer on
 			{ credential_id: 'cred_missing', provider: 'x' },
 			t.owner,
 		),
-	).rejects.toThrow('Missing secret:write on secret cred_missing')
+	).rejects.toThrow('No credential with that id in this org.')
 })
 
 test('a padded name saves the opt-in credential under the trimmed name', async () => {
