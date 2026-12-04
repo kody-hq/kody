@@ -245,12 +245,14 @@ async function loadOrgPlan(env: Env, orgId: string, capturedAt: string) {
 		await Promise.all([
 			inventory(env, orgId),
 			db
-				.prepare(`SELECT m.user_id, m.role FROM org_memberships m
+				.prepare(`SELECT m.user_id, m.role, snap.role AS cutover_role FROM org_memberships m
 			JOIN users u ON u.stable_user_id = m.user_id
+			LEFT JOIN unified_permission_cutover_members snap
+				ON snap.org_id = m.org_id AND snap.user_id = m.user_id
 			WHERE m.org_id = ? AND m.deleted_at IS NULL AND u.deleted_at IS NULL
 			AND u.deleting_at IS NULL AND u.suspended_at IS NULL`)
 				.bind(orgId)
-				.all<Member>(),
+				.all<Member & { cutover_role: 'owner' | 'admin' | null }>(),
 			// Both live and revoked grants are relevant: do not restore a revoked grant.
 			db
 				.prepare(`SELECT subject_id, resource_type, resource_id, backfill_source
@@ -285,7 +287,9 @@ async function loadOrgPlan(env: Env, orgId: string, capturedAt: string) {
 	}
 	const members = membersResult.results
 	const privileged = members.filter(
-		(member) => member.role === 'owner' || member.role === 'admin',
+		(member) =>
+			member.cutover_role &&
+			(member.role === 'owner' || member.role === 'admin'),
 	)
 	const byId = new Map(members.map((member) => [member.user_id, member]))
 	const permanent = new Map<
@@ -318,13 +322,12 @@ async function loadOrgPlan(env: Env, orgId: string, capturedAt: string) {
 			const id = key(member.user_id, resource.type, resource.id)
 			const existing = prior.get(id)
 			if (existing === true) continue
-			const hasFloor = member.role === 'owner' || member.role === 'admin'
 			const access = permanent.get(member.user_id)
-			const permissions = hasFloor
+			const permissions = access
 				? floorPermissions(resource).filter(
 						(permission) =>
-							!access?.orgPermissions.has(permission) &&
-							!access?.resourcePermissions
+							!access.orgPermissions.has(permission) &&
+							!access.resourcePermissions
 								.get(resourceGrantKey(resource.type, resource.id))
 								?.has(permission),
 					)
@@ -525,12 +528,15 @@ export async function verifyUnifiedPermissions(input: {
 	const resources = await inventory(env, orgId)
 	const now = new Date().toISOString()
 	const { results: privileged } = await db
-		.prepare(`SELECT m.user_id, m.role FROM org_memberships m
+		.prepare(`SELECT m.user_id, m.role, snap.role AS cutover_role FROM org_memberships m
 		JOIN users u ON u.stable_user_id = m.user_id
+		JOIN unified_permission_cutover_members snap
+			ON snap.org_id = m.org_id AND snap.user_id = m.user_id
 		WHERE m.org_id = ? AND m.deleted_at IS NULL AND m.role IN ('owner', 'admin')
 		AND u.deleted_at IS NULL AND u.deleting_at IS NULL AND u.suspended_at IS NULL`)
 		.bind(orgId)
-		.all<Member>()
+		.all<Member & { cutover_role: 'owner' | 'admin' }>()
+	const floorUsers = new Set(privileged.map((member) => member.user_id))
 	const compileArgs = (userId: string) => ({
 		db,
 		orgId: ownerIdFromStored(orgId),
@@ -618,7 +624,7 @@ export async function verifyUnifiedPermissions(input: {
 					})
 			}
 		}
-		if (member.role === 'admin') {
+		if (member.cutover_role === 'admin') {
 			expectedDeltas.push({
 				userId: member.user_id,
 				kind: 'unmappable_bypass_removed' as const,
@@ -639,16 +645,18 @@ export async function verifyUnifiedPermissions(input: {
 		env,
 		orgId,
 		async referenceAccess(userId): Promise<CompiledAccess> {
-			const { role, current } = await withoutBackfill(userId)
-			if (role !== 'owner' && role !== 'admin') return current
+			const { current } = await withoutBackfill(userId)
+			if (!floorUsers.has(userId)) return current
+			const resourcePermissions = new Map(current.resourcePermissions)
+			for (const [key, permissions] of floors) {
+				resourcePermissions.set(
+					key,
+					new Set([...permissions, ...(resourcePermissions.get(key) ?? [])]),
+				)
+			}
 			return {
 				...current,
-				orgPermissions: new Set([
-					...current.orgPermissions,
-					'package:execute',
-					'secret:use',
-					'integration:use',
-				]),
+				resourcePermissions,
 			}
 		},
 	})

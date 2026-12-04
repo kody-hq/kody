@@ -252,6 +252,12 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 		VALUES ('mapping', ?, 'package-test', 'chat', 'enablement', ?, ?, '["credential-test"]', ?, ?)`)
 		.run(orgId, admin, enablement.id, now, now)
 	sqlite.exec(readFileSync(new URL(cutoverMigration, migrations), 'utf8'))
+	// This promotion is after the global cutover but before the first org apply.
+	sqlite
+		.prepare(
+			"UPDATE org_memberships SET role = 'admin' WHERE org_id = ? AND user_id = ?",
+		)
+		.run(orgId, creator)
 	expect(
 		(await backfillUnifiedPermissions({ env, orgId: owner, mode: 'dry_run' }))
 			.grants,
@@ -278,6 +284,12 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 		applied: 0,
 		nextCursor: null,
 	})
+	expect(dry.grants).not.toContainEqual(
+		expect.objectContaining({
+			member: expect.objectContaining({ user_id: creator }),
+			resource: expect.objectContaining({ id: 'oauth-org' }),
+		}),
+	)
 	expect(grants()).toEqual([])
 	expect(
 		sqlite.prepare('SELECT * FROM unified_permission_backfill_snapshots').all(),
@@ -425,6 +437,9 @@ test('dry run and apply use authoritative inventories; reruns and cross-org gran
 			},
 		],
 	})
+	expect((await verify()).expectedDeltas).not.toContainEqual(
+		expect.objectContaining({ userId: creator }),
+	)
 	sqlite
 		.prepare(
 			'UPDATE unified_permission_backfill_progress SET captured_at = NULL, completed_at = ? WHERE org_id = ?',
