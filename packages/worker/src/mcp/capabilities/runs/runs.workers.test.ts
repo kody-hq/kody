@@ -31,7 +31,11 @@ const runLogSuiteTimeoutMs = 60_000
 
 // Every test mints a fresh user id, so its RunLog Durable Object starts empty
 // and needs no clearing.
-async function createTenant(label: string, jobIds: ReadonlyArray<string> = []) {
+async function createTenant(
+	label: string,
+	jobIds: ReadonlyArray<string> = [],
+	orgRead = true,
+) {
 	const userId = `runs-cap-${label}-${crypto.randomUUID()}`
 	await ensureRbacTestSchema(env.APP_DB)
 	await ensureOrgsTestSchema(env.APP_DB)
@@ -41,13 +45,15 @@ async function createTenant(label: string, jobIds: ReadonlyArray<string> = []) {
 		username: userId,
 		stableUserId: userId,
 	})
-	await insertWorkerFixtureGrant(env.APP_DB, {
-		orgId: userId,
-		personId: userId,
-		resourceType: 'org',
-		resourceId: userId,
-		permissions: ['job:read'],
-	})
+	if (orgRead) {
+		await insertWorkerFixtureGrant(env.APP_DB, {
+			orgId: userId,
+			personId: userId,
+			resourceType: 'org',
+			resourceId: userId,
+			permissions: ['job:read'],
+		})
+	}
 	for (const jobId of jobIds) {
 		await insertWorkerFixtureGrant(env.APP_DB, {
 			orgId: userId,
@@ -109,6 +115,26 @@ async function createTenant(label: string, jobIds: ReadonlyArray<string> = []) {
 		},
 	}
 }
+
+test('runGet preserves Owner access only to targetless runs without a grant', async () => {
+	const owner = await createTenant('targetless', [], false)
+	const targetless = await owner.finishRun({
+		id: 'targetless',
+		offsetMs: 0,
+		context: {},
+	})
+	const scoped = await owner.finishRun({
+		id: 'scoped',
+		offsetMs: 1,
+		context: { jobId: 'unshared-job' },
+	})
+	await expect(owner.get(targetless.id)).resolves.toMatchObject({
+		run: { id: targetless.id },
+	})
+	await expect(owner.get(scoped.id)).rejects.toMatchObject({
+		permission: 'job:read',
+	})
+})
 
 test(
 	'run capabilities smoke: authentication, list, get, summary, and tenant isolation',
