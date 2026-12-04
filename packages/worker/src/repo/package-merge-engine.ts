@@ -56,6 +56,15 @@ export class PackageMergeMainMovedError extends Error {
 	}
 }
 
+export class PackageMergePublishFailedError extends Error {
+	constructor(reason: string) {
+		super(
+			`Merge did not publish: ${reason} Nothing was merged; main and the merge request are unchanged.`,
+		)
+		this.name = 'PackageMergePublishFailedError'
+	}
+}
+
 export async function deletePackageSourceBranch(input: {
 	env: Env
 	sourceId: string
@@ -509,6 +518,19 @@ export async function runPackageMergeEngine(input: {
 		}
 	}
 
+	const discardCandidate = async () => {
+		try {
+			await deletePackageSourceBranch({
+				env: input.env,
+				sourceId: request.sourceId,
+				ownerUserId: request.ownerUserId,
+				branch: hiddenBranch,
+			})
+		} catch (error) {
+			reportHandledError('merge-request-candidate-cleanup', error)
+		}
+	}
+
 	let publishResult: RepoExternalPublishResult
 	try {
 		publishResult = await input.publish({
@@ -528,9 +550,12 @@ export async function runPackageMergeEngine(input: {
 		if (error instanceof PackageMergeMainMovedError) {
 			return { status: 'main_moved', current_base_commit: currentBaseCommit }
 		}
-		throw error
+		reportHandledError('merge-request-publish', error)
+		await discardCandidate()
+		throw new PackageMergePublishFailedError(publishFailureReason(error))
 	}
 	if (publishResult.status === 'checks_failed') {
+		await discardCandidate()
 		return {
 			status: 'checks_failed',
 			checks: {
@@ -555,13 +580,16 @@ export async function runPackageMergeEngine(input: {
 			})
 			return { status: 'main_moved', current_base_commit: currentBaseCommit }
 		}
+		await discardCandidate()
 		if (publishResult.status === 'approval_required') {
 			return {
 				status: 'credential_needs_approval',
 				changes: publishResult.approval.changes,
 			}
 		}
-		throw new Error(publishResult.message)
+		throw new PackageMergePublishFailedError(
+			publishFailureReason(publishResult.message),
+		)
 	}
 
 	const requestResolved = await resolvePackageMergeRequest(input.env.APP_DB, {
@@ -641,4 +669,14 @@ export async function runPackageMergeEngine(input: {
 			? { branch_kept_newer_commits: true as const }
 			: {}),
 	}
+}
+
+function publishFailureReason(error: unknown) {
+	// TypeErrors (like URL parse failures) are internal faults, not reasons.
+	if (error instanceof TypeError) return 'an internal error stopped publishing.'
+	const message = (
+		error instanceof Error ? error.message : String(error ?? '')
+	).trim()
+	if (!message) return 'publishing failed.'
+	return /[.!?]$/.test(message) ? message : `${message}.`
 }

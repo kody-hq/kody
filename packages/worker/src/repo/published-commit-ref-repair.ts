@@ -1,3 +1,4 @@
+import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { isGitObjectNotFoundError } from './isomorphic-git-fs.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -458,7 +459,7 @@ async function applyRepair(input: {
 		source: live,
 		publishedCommit: repairedCommit,
 		files: input.files,
-		baseUrl: live.source_root,
+		baseUrl: getAppBaseUrl({ env: input.env }),
 		rebuildPackageArtifacts: false,
 		// Repair re-points the already published tree; a package lock blocks
 		// new content, not restoring what is already live.

@@ -582,3 +582,42 @@ test('publishFromExternalRef rejects stale expected HEAD values and checks fast-
 		}),
 	)
 })
+
+test('a merge-request publish without a caller baseUrl checks and projects against the app origin, never the repo source root', async () => {
+	consoleWarn.mockImplementation(() => {})
+	setCommonSessionFixtures()
+	vi.mocked(recordPackageAppPublisher).mockResolvedValue(true)
+	vi.mocked(recordPackageAppPublisherUnknown).mockResolvedValue(true)
+	mockModule.getEntitySourceById.mockResolvedValue(
+		sourceRow({
+			repo_id: 'source-repo',
+			published_commit: 'commit-old',
+			source_root: '/',
+		}),
+	)
+	mockExternalClone({ isAncestorCommit: vi.fn(async () => true) })
+	const beforeFinalize = vi.fn(async () => undefined)
+
+	const result = await publishExternal(
+		{
+			branch: 'kody/merge/mr-1',
+			expectedHead: 'commit-new',
+			protectedMainMerge: true,
+			credentialNeedsApproved: true,
+			requestedByUserId: 'person-merger',
+			beforeFinalize,
+		},
+		{ ...createEnv(), APP_BASE_URL: 'https://preview.kody.test' } as Env,
+	)
+
+	expect(result).toEqual(expect.objectContaining({ status: 'published' }))
+	expect(beforeFinalize).toHaveBeenCalledTimes(1)
+	expect(mockModule.runRepoChecks).toHaveBeenCalledWith(
+		expect.objectContaining({ baseUrl: 'https://preview.kody.test' }),
+	)
+	const { refreshSavedPackageProjection } =
+		await import('#worker/package-registry/service.ts')
+	expect(refreshSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({ baseUrl: 'https://preview.kody.test' }),
+	)
+})

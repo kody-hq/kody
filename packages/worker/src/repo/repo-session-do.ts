@@ -2271,7 +2271,7 @@ class RepoSessionBase extends DurableObject<Env> {
 							mode: 'session',
 							manifestPath: source.manifest_path,
 							sourceRoot: source.source_root || '/',
-							baseUrl: source.source_root,
+							baseUrl: getAppBaseUrl({ env: this.env }),
 							sourceId: source.id,
 							...(input.expectedPackageScope !== undefined
 								? { expectedPackageScope: input.expectedPackageScope }
@@ -3131,7 +3131,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				mode: 'session',
 				manifestPath: source.manifest_path,
 				sourceRoot: source.source_root || '/',
-				baseUrl: source.source_root,
+				baseUrl: getAppBaseUrl({ env: this.env }),
 				sourceId: source.id,
 				// Honor an explicit scope even on a still-plain repo: promote
 				// runs package checks before flipping entity_kind.
@@ -3987,7 +3987,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			buildAppBundle: async ({ entryPoint }) =>
 				await buildKodyAppBundle({
 					env: this.env,
-					baseUrl: input.baseUrl ?? input.source.source_root,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint,
@@ -4004,7 +4004,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			buildModuleBundle: async ({ entryPoint }) =>
 				await buildKodyModuleBundle({
 					env: this.env,
-					baseUrl: input.baseUrl ?? input.source.source_root,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint,
@@ -4014,7 +4014,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			buildImportableModuleBundle: async ({ entryPoint }) =>
 				await buildKodyImportableModuleBundle({
 					env: this.env,
-					baseUrl: input.baseUrl ?? input.source.source_root,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint,
@@ -4237,7 +4237,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 		const builders = await this.publishedPackageArtifactBuilders({
 			userId: input.userId,
-			baseUrl: input.baseUrl ?? input.source.source_root,
+			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 			sourceFiles: input.sourceFiles,
 			rootPackageId: input.savedPackage.id,
 			prepareCache: input.prepareCache ?? new Map(),
@@ -4917,7 +4917,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				source,
 				publishedCommit,
 				work,
-				baseUrl: source.source_root,
+				baseUrl: getAppBaseUrl({ env: this.env }),
 				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
 				actorUserId: input.requestedByUserId ?? undefined,
 				actorProfileId: input.publisherRequest?.credential.profileId ?? null,
@@ -5127,7 +5127,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				mode: 'authoring',
 				manifestPath: source.manifest_path,
 				sourceRoot: source.source_root || '/',
-				baseUrl: input.baseUrl ?? source.source_root,
+				baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 				sourceId: source.id,
 				...(input.expectedPackageScope !== undefined
 					? { expectedPackageScope: input.expectedPackageScope }
@@ -5283,7 +5283,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				allowForce: input.allowForce,
 				destructiveOverwriteConfirmed: input.destructiveOverwriteConfirmed,
 				work,
-				baseUrl: input.baseUrl ?? source.source_root,
+				baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
 				expectedPackageScope: input.expectedPackageScope,
 				protectedMainMerge: input.protectedMainMerge,
