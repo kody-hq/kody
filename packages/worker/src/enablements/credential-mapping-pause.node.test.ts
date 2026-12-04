@@ -220,12 +220,14 @@ test('a stored credential-access pause stays in place while a mapping breaks and
 	const t = await setup()
 	const slack = await t.storeKey('team-slack', 'slack')
 	await t.grantPackageUse('ann')
-	await t.grantUse(slack, 'ann')
+	await t.grantUse(slack, 'ann', {
+		permissions: ['secret:manage_access', 'secret:use'],
+	})
 	const applied = await t.apply('ann', 'member', [
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'team-slack' }] },
 	])
 	expect(applied.map((change) => change.error)).toEqual([null])
-	// Paused at run time on a permission ann lacks (she only has Use).
+	// Paused at run time on Write, which Ann was not granted.
 	const storedPause = {
 		state: 'paused',
 		paused_reason: 'credential_access',
