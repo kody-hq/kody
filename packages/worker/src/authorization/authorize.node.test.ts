@@ -14,6 +14,7 @@ import {
 } from '#worker/request-context/request-context.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import {
+	allowsTargetlessOwner,
 	assertLivePerson,
 	nonInteractiveTriggerOf,
 	authorize,
@@ -86,6 +87,55 @@ function packageResource(overrides: Partial<OrgResource> = {}): OrgResource {
 		...overrides,
 	}
 }
+
+test.each(['job:write', 'job:read', 'job:execute', 'email:read'] as const)(
+	'targetless Owner access to %s intersects token scopes and every profile layer',
+	(permission) => {
+		const layer = {
+			id: 'profile',
+			name: 'Scoped profile',
+			self: true,
+			orgPermissions: new Set([permission]),
+			resourcePermissions: new Map(),
+		}
+		const exactLayer = {
+			...layer,
+			orgPermissions: new Set<never>(),
+			resourcePermissions: new Map([['package:pkg-1', new Set([permission])]]),
+		}
+		expect(allowsTargetlessOwner(access(), permission)).toBe(true)
+		expect(allowsTargetlessOwner(access({ isOwner: false }), permission)).toBe(
+			false,
+		)
+		expect(
+			allowsTargetlessOwner(
+				access({
+					credentialScopes: new Set(),
+					profileChain: { layers: [layer], inactive: null },
+				}),
+				permission,
+			),
+		).toBe(false)
+		expect(
+			allowsTargetlessOwner(
+				access({
+					credentialScopes: new Set([permission]),
+					profileChain: { layers: [layer, exactLayer], inactive: null },
+				}),
+				permission,
+			),
+		).toBe(false)
+		expect(
+			allowsTargetlessOwner(
+				access({
+					credentialScopes: new Set([permission]),
+					profileChain: { layers: [layer], inactive: null },
+				}),
+				permission,
+			),
+		).toBe(true)
+	},
+)
 
 function denial(decision: ReturnType<typeof checkPermission>) {
 	if (decision.allowed) throw new Error('Expected a denial.')

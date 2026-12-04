@@ -1,6 +1,7 @@
 import {
 	authorize,
 	checkPermission,
+	allowsTargetlessOwner,
 	computeEffectivePermissions,
 	listScopeIncludes,
 	orgResource,
@@ -239,11 +240,7 @@ export const workflowListCapability = defineDomainCapability(
 				'package:read',
 				'package',
 			)
-			const ownerInlineAllowed =
-				effective.isOwner &&
-				(effective.credentialScopes === null ||
-					effective.credentialScopes.has('job:read')) &&
-				!effective.profileChain?.inactive
+			const ownerInlineAllowed = allowsTargetlessOwner(effective, 'job:read')
 			const { listWorkflowRunPageForUser } =
 				await import('#worker/package-runtime/package-workflows.ts')
 			const page = await listWorkflowRunPageForUser({

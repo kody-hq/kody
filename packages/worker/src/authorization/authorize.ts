@@ -561,6 +561,21 @@ function profileChainBlock(
 	return null
 }
 
+export function allowsTargetlessOwner(
+	access: EffectivePermissions,
+	permission: OrgPermission,
+) {
+	return (
+		access.isOwner &&
+		(!access.credentialScopes || access.credentialScopes.has(permission)) &&
+		profileChainBlock(access, permission, undefined) === null &&
+		(!access.profileChain ||
+			access.profileChain.layers.every((layer) =>
+				layer.orgPermissions.has(permission),
+			))
+	)
+}
+
 function profileDenialMessage(
 	access: EffectivePermissions,
 	permission: OrgPermission,

@@ -3,6 +3,7 @@ import {
 	authorize,
 	authorizeOrgWide,
 	checkPermission,
+	allowsTargetlessOwner,
 	computeEffectivePermissions,
 	orgResource,
 } from '#worker/authorization/authorize.ts'
@@ -128,12 +129,7 @@ export const workflowCancelCapability = defineDomainCapability(
 				}
 			} else {
 				// Inline workflow run with no package or job target: Owner-only (subject to token/profile scopes) or org-wide job:execute.
-				const ownerAllowed =
-					effective.isOwner &&
-					(effective.credentialScopes === null ||
-						effective.credentialScopes.has('job:execute')) &&
-					!effective.profileChain?.inactive
-				if (!ownerAllowed) {
+				if (!allowsTargetlessOwner(effective, 'job:execute')) {
 					await authorizeOrgWide(auth, 'job:execute')
 				}
 			}

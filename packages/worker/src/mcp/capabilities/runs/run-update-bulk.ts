@@ -2,6 +2,7 @@ import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts
 import {
 	authorize,
 	authorizeOrgWide,
+	allowsTargetlessOwner,
 	computeEffectivePermissions,
 	orgResource,
 } from '#worker/authorization/authorize.ts'
@@ -154,11 +155,7 @@ export const runUpdateBulkCapability = defineDomainCapability(
 						'Bulk run triage without a job_id or package_id filter is restricted to org Owners. Filter by filter.job_id or filter.package_id instead.',
 					)
 				}
-				const ownerAllowed =
-					(effective.credentialScopes === null ||
-						effective.credentialScopes.has('job:write')) &&
-					!effective.profileChain?.inactive
-				if (!ownerAllowed) {
+				if (!allowsTargetlessOwner(effective, 'job:write')) {
 					await authorizeOrgWide(auth, 'job:write')
 				}
 			}

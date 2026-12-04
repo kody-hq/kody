@@ -6,6 +6,7 @@ import {
 import {
 	authorize,
 	authorizeOrgWide,
+	allowsTargetlessOwner,
 	computeEffectivePermissions,
 	orgResource,
 } from '#worker/authorization/authorize.ts'
@@ -115,12 +116,7 @@ export const runUpdateCapability = defineDomainCapability(
 				)
 			} else {
 				const effective = await computeEffectivePermissions(auth)
-				const ownerAllowed =
-					effective.isOwner &&
-					(effective.credentialScopes === null ||
-						effective.credentialScopes.has('job:write')) &&
-					!effective.profileChain?.inactive
-				if (!ownerAllowed) {
+				if (!allowsTargetlessOwner(effective, 'job:write')) {
 					await authorizeOrgWide(auth, 'job:write')
 				}
 			}

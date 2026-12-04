@@ -3,6 +3,7 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	authorize,
 	authorizeOrgWide,
+	allowsTargetlessOwner,
 	computeEffectivePermissions,
 	loadResourceListScope,
 } from '#worker/authorization/authorize.ts'
@@ -100,12 +101,7 @@ export async function authorizeEmailMessageInbox(input: {
 				env: ctx.env,
 				request: ctx.request,
 			})
-			const ownerAllowed =
-				effective.isOwner &&
-				(effective.credentialScopes === null ||
-					effective.credentialScopes.has(input.permission)) &&
-				!effective.profileChain?.inactive
-			if (ownerAllowed) return
+			if (allowsTargetlessOwner(effective, input.permission)) return
 		}
 		await authorizeOrgWide(ctx, input.permission)
 		return

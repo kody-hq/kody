@@ -1,7 +1,10 @@
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
+import {
+	allowsTargetlessOwner,
+	computeEffectivePermissions,
+} from '#worker/authorization/authorize.ts'
 import {
 	authorizeEmailMessageChange,
 	loadReadableEmailInboxIds,
@@ -88,11 +91,7 @@ export const emailDeliveryEventListCapability = defineDomainCapability(
 						env: authorization.env,
 						request: authorization.request,
 					})
-					ownerInlineAllowed =
-						effective.isOwner &&
-						(effective.credentialScopes === null ||
-							effective.credentialScopes.has('email:read')) &&
-						!effective.profileChain?.inactive
+					ownerInlineAllowed = allowsTargetlessOwner(effective, 'email:read')
 				}
 			}
 			const events = await listOwnerEmailDeliveryEvents({
