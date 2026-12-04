@@ -19,6 +19,7 @@ const mockModule = vi.hoisted(() => {
 		updatedAt: '1970-01-01T00:00:00.001Z',
 	}
 	const googleApp = {
+		credentialId: 'google-app-id',
 		userId: 'stable-user-1' as OwnerId,
 		slug: 'google',
 		provider: 'google',
@@ -38,6 +39,7 @@ const mockModule = vi.hoisted(() => {
 	}
 	const githubApp = {
 		...googleApp,
+		credentialId: 'github-app-id',
 		slug: 'github',
 		provider: 'github',
 		clientId: 'github-client-id-value',

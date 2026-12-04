@@ -101,6 +101,13 @@ const credentialQueries: ReadonlyArray<{
 			WHERE user_id = ? AND id IN (${placeholders})`,
 	},
 	{
+		kind: 'integration',
+		sql: (placeholders) =>
+			`SELECT id, slug AS name, (deleted_at IS NULL) AS live
+			FROM user_oauth_apps
+			WHERE user_id = ? AND id IN (${placeholders})`,
+	},
+	{
 		kind: 'mcp-server',
 		sql: (placeholders) =>
 			`SELECT id, name, (deleted_at IS NULL) AS live

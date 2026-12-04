@@ -356,7 +356,9 @@ export async function loadAccountIntegrationsData(
 	const [joined, apps, savedPackages, marks, platformCatalog] =
 		await Promise.all([
 			reads.joined,
-			scope.kind === 'all' ? listOauthApps({ env, userId }) : [],
+			listOauthApps({ env, userId }).then((apps) =>
+				apps.filter((app) => listScopeIncludes(scope, app.credentialId)),
+			),
 			listSavedPackagesByUserId(env.APP_DB, { userId }),
 			reads.marks,
 			loadPlatformIntegrationCatalog({ env, userId, reads }),
@@ -435,13 +437,12 @@ export async function loadAccountOauthAppBySlug(
 		'integration:view',
 		'credential',
 	)
-	if (scope.kind !== 'all') return null
 	const userId = ownerIdFromCaller({
 		request: user.request,
 		user: user.mcpUser,
 	})
 	const app = await getOauthApp({ env, userId, slug })
-	if (!app) return null
+	if (!app || !listScopeIncludes(scope, app.credentialId)) return null
 	const [joined, marks] = await Promise.all([
 		listJoinedIntegrations({ env, userId }),
 		listPlatformProviderMarks({ db: env.APP_DB }),
@@ -532,15 +533,13 @@ async function resolveAccountIntegrationByName(
 		'integration:view',
 		'credential',
 	)
-	if (scope.kind !== 'all') return null
-
 	if (options?.appSlug) {
 		const app = await getOauthApp({
 			env,
 			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 			slug: options.appSlug,
 		})
-		if (app) {
+		if (app && listScopeIncludes(scope, app.credentialId)) {
 			return toAppOnlyIntegrationRecord(oauthAppToSetupPrefill(app), name)
 		}
 		const siblings = await listJoinedIntegrations({
@@ -556,6 +555,16 @@ async function resolveAccountIntegrationByName(
 				? toPlatformAppPrefillRecord(platformSibling.app, name)
 				: toBringYourOwnSetupFromPlatformConnection(platformSibling, name)
 		}
+	}
+	if (scope.kind !== 'all') {
+		const app = await getOauthApp({
+			env,
+			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+			slug: name,
+		})
+		return app && listScopeIncludes(scope, app.credentialId)
+			? toAppOnlyIntegrationRecord(oauthAppToSetupPrefill(app), name)
+			: null
 	}
 
 	// 2–3. Exact app slug, else field-wise provider-family prefill (shared

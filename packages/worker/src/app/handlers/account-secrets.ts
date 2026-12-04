@@ -131,8 +131,9 @@ import {
 	ownerIdFromCaller,
 } from '#worker/request-context/owner-id.ts'
 import {
+	requireWebsiteCreatePermission,
 	requireWebsitePermission,
-	requireWebsiteIntegrationPermission,
+	requireWebsiteOauthAppPermission,
 	requireWebsiteOauthAppConnectAccess,
 } from '#app/handlers/website-integration-access.ts'
 import {
@@ -142,6 +143,7 @@ import {
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { normalizeSecretExpiresAt } from '@kody-internal/shared/secret-expires-at.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
+import { PermissionDeniedError } from '#universal/permission-denied.ts'
 import { waitUntil } from 'cloudflare:workers'
 import { z } from 'zod'
 import {
@@ -230,15 +232,25 @@ export async function saveAccountOAuthApp(input: {
 		}
 	}
 
-	await requireWebsiteIntegrationPermission({
-		env: input.env,
-		user: input.user,
-		permission: 'integration:write',
-		action: 'save OAuth apps',
-	})
 	try {
 		const app = await upsertOauthAppWithoutConnection({
 			env: input.env,
+			audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			authorizeAppCreate: () =>
+				requireWebsiteCreatePermission({
+					env: input.env,
+					user: input.user,
+					permission: 'integration:create',
+					action: 'add OAuth apps',
+				}),
+			authorizeAppWrite: (app) =>
+				requireWebsiteOauthAppPermission({
+					env: input.env,
+					user: input.user,
+					permission: 'integration:write',
+					slug: app.slug,
+					credentialId: app.credentialId,
+				}),
 			liveConnectionGuard: {
 				confirmed: input.fields.replaceLiveConnection === true,
 				newConnection: input.fields.newConnection === true,
@@ -309,6 +321,7 @@ export async function saveAccountOAuthApp(input: {
 			},
 		})
 	} catch (error) {
+		if (error instanceof PermissionDeniedError) throw error
 		reportHandledError('save-account-oauth-app', error)
 		return operationResult(
 			{
@@ -516,6 +529,7 @@ export async function connectAccountOAuth(input: {
 			).name
 		: await saveIntegrationConfig({
 				env: input.env,
+				user: input.user,
 				liveConnectionGuard: {
 					confirmed: input.fields.replaceLiveConnection === true,
 				},
@@ -1208,6 +1222,7 @@ async function exchangeOAuthToken(input: {
 
 async function saveIntegrationConfig(input: {
 	env: Env
+	user: WebsiteUser
 	liveConnectionGuard: LiveConnectionGuard
 	userId: OwnerId
 	provider: string
@@ -1252,6 +1267,14 @@ async function saveIntegrationConfig(input: {
 	}
 	const integration = await upsertIntegration({
 		env: input.env,
+		authorizeAppWrite: (app) =>
+			requireWebsiteOauthAppPermission({
+				env: input.env,
+				user: input.user,
+				permission: 'integration:write',
+				slug: app.slug,
+				credentialId: app.credentialId,
+			}),
 		userId: input.userId,
 		config: normalizeIntegrationConfig(parsed.data),
 		liveConnectionGuard: input.liveConnectionGuard,

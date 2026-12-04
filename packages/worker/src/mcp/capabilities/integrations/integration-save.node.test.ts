@@ -33,6 +33,7 @@ import {
 } from '#worker/integrations/platform-apps.ts'
 import {
 	getJoinedIntegration,
+	getOauthApp,
 	upsertPlatformIntegration,
 } from '#worker/integrations/service.ts'
 
@@ -369,7 +370,7 @@ test('integrationDelete and credential rotation return the expected MCP response
 
 	const rotated = await integrationOauthAppRotateCredentialsCapability.handler(
 		{ slug: 'google', clientId: 'google-client-id-rotated' },
-		as,
+		ctx(env, 'user-rotate'),
 	)
 	expect(rotated.app).toMatchObject({
 		slug: 'google',
@@ -377,16 +378,33 @@ test('integrationDelete and credential rotation return the expected MCP response
 		hasClientSecret: false,
 		connectionCount: 2,
 	})
+	const app = await getOauthApp({ env, userId: 'user-rotate', slug: 'google' })
+	expect(app?.credentialId).toBeTruthy()
+	const { results } = await env.APP_DB.prepare(
+		`SELECT gp.permission FROM grants g JOIN grant_permissions gp ON gp.grant_id = g.id
+		WHERE g.org_id = 'user-rotate' AND g.resource_id = ? AND g.subject_id = 'user-rotate' AND g.deleted_at IS NULL`,
+	)
+		.bind(app!.credentialId)
+		.all<{ permission: string }>()
+	const permissions = results.map(({ permission }) => permission)
+	expect(permissions).toContain('integration:write')
+	expect(permissions).not.toContain('integration:read')
 
 	await expect(
-		integrationDeleteCapability.handler({ name: 'google-mail' }, as),
+		integrationDeleteCapability.handler(
+			{ name: 'google-mail' },
+			ctx(env, 'user-rotate'),
+		),
 	).resolves.toEqual({ deleted: true })
 	const afterDelete = await integrationListCapability.handler({}, as)
 	expect(afterDelete.integrations.map((entry) => entry.name)).toEqual([
 		'google',
 	])
 	await expect(
-		integrationDeleteCapability.handler({ name: 'google' }, as),
+		integrationDeleteCapability.handler(
+			{ name: 'google' },
+			ctx(env, 'user-rotate'),
+		),
 	).resolves.toEqual({ deleted: true })
 	await expect(
 		integrationOauthAppListCapability.handler({}, as),
@@ -394,7 +412,10 @@ test('integrationDelete and credential rotation return the expected MCP response
 
 	await saveGoogleAndMail()
 	await expect(
-		integrationOauthAppDeleteCapability.handler({ slug: 'google' }, as),
+		integrationOauthAppDeleteCapability.handler(
+			{ slug: 'google' },
+			ctx(env, 'user-rotate'),
+		),
 	).resolves.toEqual({
 		deleted: true,
 		connectionNames: ['google', 'google-mail'],

@@ -132,6 +132,7 @@ function createJoinedIntegration(name: string): JoinedIntegration {
 			label: null,
 			clientId: `${name}-client-id-value`,
 			hasClientSecret: true,
+			credentialId: 'oauth-app-id',
 			tokenUrl: 'https://github.com/login/oauth/access_token',
 			authorizeUrl: 'https://github.com/login/oauth/authorize',
 			deviceAuthorizationUrl: null,
