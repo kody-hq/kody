@@ -361,12 +361,14 @@ A run on an execution context gets the same time budget as the same surface on
 Kody cloud, on your own machine or one shared from another org: 90 s for
 `execute`, package export calls, and synchronous webhooks; 5 minutes for jobs,
 async webhooks, subscriptions, and package workflow steps. A grant `timeoutMs`
-you set (up to 15 minutes) replaces that budget for every surface on that
-machine (including 5-minute workflows and jobs); the 90 s grant default does
-not. `executionContextGet` reports whether an override is active in
+you set (up to 15 minutes) replaces that budget for those runs on that machine;
+the 90 s grant default does not. Context publish builds use the
+[publish-build timeout](../../packages/worker/src/execution-contexts/routing.ts)
+instead. `executionContextGet` reports whether an override is active in
 `grantSummary.timeoutMsExplicit`. Set an override with
-`executionContextUpdate({ id, grant: { limits: { timeoutMs } } })`, or pass
-`timeoutMs: null` to clear it and follow each surface's Kody cloud budget again.
+`executionContextUpdate({ id, grant: { limits: { timeoutMs } } })`. Omit
+`timeoutMs` to leave the override unchanged, or pass `null` to clear it and
+follow the surface budget.
 
 A run that hits its budget is cancelled with `deadline`, and the error names the
 budget (and calls out `grant.limits.timeoutMs` when an explicit grant override

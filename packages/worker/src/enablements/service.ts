@@ -785,7 +785,8 @@ function toEnablementJobOutcome(input: {
 
 /**
  * {@link enableTriggerForCaller} plus what happened to a cron enablement's job,
- * so a caller without `job:write` learns the job stayed off and why.
+ * so a caller without `job:write` learns the job stayed off and why. For
+ * inbound email, try to restore an approved off row before returning an on row.
  */
 export async function enableTriggerWithJobForCaller(input: {
 	env: Env

@@ -114,9 +114,8 @@ export type DeclaredManifestField = {
 }
 
 /**
- * What the published tree declares beyond its reachable entries. Display only:
- * never part of the fingerprint, so approvals stay stable, but the approval
- * page lists them because declaring them still needs the owner's approval.
+ * Declarations for approval review, separate from the fingerprinted entries.
+ * Credential needs include bound and unbound needs so review can compare them.
  */
 export type PackageCapabilityDeclarations = {
 	unboundNeeds: Array<DeclaredCredentialNeed>

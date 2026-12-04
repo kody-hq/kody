@@ -364,10 +364,9 @@ WHERE ch.binding_kind = 'org'
 ORDER BY ch.hostname ASC`
 
 /**
- * Verified org-level custom hostname for a package owned by the org named in
- * the URL (`/@username/packages/{kodyId}` or `{username}.kody.run/...`).
- * App-level rows take precedence at serve time; this backs handoff when only
- * an org domain is configured.
+ * First verified org-level custom hostname in lexical order for the named
+ * live package and owner. The caller decides whether to use an app binding
+ * instead.
  */
 export async function lookupVerifiedOrgCustomHostnameForPackage(
 	input: PackageHostnameLookupInput,

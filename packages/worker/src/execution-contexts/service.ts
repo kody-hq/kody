@@ -833,6 +833,7 @@ export async function optOut(caller: ExecutionContextCaller, ref: string) {
 
 // ---------- management ----------
 
+/** A null timeout clears the override; an omitted timeout leaves it unchanged. */
 export type ExecutionContextGrantPatch = Omit<Partial<EcpGrant>, 'limits'> & {
 	limits?: Partial<Omit<EcpGrant['limits'], 'timeoutMs'>> & {
 		timeoutMs?: number | null
@@ -973,7 +974,7 @@ export async function updateContext(
 	return await getContextDetail(caller, row.id)
 }
 
-/** Grant edits only narrow or reshape; the daemon intersects with local policy. */
+/** Merge the stored grant patch; the daemon applies its local policy separately. */
 export function mergeGrant(
 	current: EcpGrant,
 	patch: ExecutionContextGrantPatch,

@@ -359,8 +359,8 @@ export function grantTimeoutIsExplicit(grant: EcpGrant) {
 }
 
 /**
- * A context run's time limit: the surface's Kody cloud budget, unless the
- * operator set the grant timeout. The default grant timeout never applies.
+ * For ordinary context runs, use the surface budget unless the operator
+ * set a grant timeout. Publish builds use their own deadline.
  */
 export function contextRunTimeoutMs(input: {
 	grant: EcpGrant
