@@ -962,7 +962,7 @@ test('revoking a context fails its queued runs at once', async () => {
 	expect(await stub.listQueued()).toEqual([])
 })
 
-test.each(['on', 'off', 'expired', 'r2 failure'] as const)(
+test.each(['on', 'off', 'expired', 'r2 failure', 'attached parent'] as const)(
 	'hop recording %s does not change the terminal run outcome',
 	async (mode) => {
 		const ecid = `ec_record_hops_${mode.replaceAll(' ', '_')}`
@@ -1002,6 +1002,23 @@ test.each(['on', 'off', 'expired', 'r2 failure'] as const)(
 		await send('run.accept', { runId }, { re: request.seq })
 		expect((await dispatched).outcome).toBe('committed')
 		await next('run.commit')
+		const parent =
+			mode === 'attached parent'
+				? beginRunRecord({
+						env,
+						userId: ownerIdFromStored('org_parent'),
+						context: {
+							surface: 'execute',
+							name: null,
+						},
+					})
+				: null
+		if (mode === 'attached parent') {
+			if (!parent) throw new Error('Expected a parent run record handle.')
+			expect(
+				await stub.attachParentRunRecord({ runId, parentRunRecord: parent }),
+			).toEqual({ attached: true })
+		}
 		let sampleExpiry = expiresAt
 		if (mode === 'expired') {
 			sampleExpiry = Date.now()
@@ -1040,6 +1057,20 @@ test.each(['on', 'off', 'expired', 'r2 failure'] as const)(
 			structuredContent: { result: 42 },
 		})
 		await next('run.result.ack')
+		if (parent) {
+			await expect
+				.poll(() =>
+					runInDurableObject(stub, (_instance, state) =>
+						state.storage.sql
+							.exec(
+								`SELECT run_id FROM parent_run_records WHERE run_id = ?`,
+								runId,
+							)
+							.toArray(),
+					),
+				)
+				.toEqual([])
+		}
 		const samples = Array.from({ length: 2_050 }, (_, atMs) => ({
 			op: 'kody.storageSet',
 			atMs,
@@ -1074,7 +1105,7 @@ test.each(['on', 'off', 'expired', 'r2 failure'] as const)(
 				)
 			})
 		}
-		if (mode === 'on') {
+		if (mode === 'on' || parent) {
 			await expect.poll(getRecord).toMatchObject({
 				run: { metadata: { executionContext: { hopRecording: { key } } } },
 			})
@@ -1082,6 +1113,27 @@ test.each(['on', 'off', 'expired', 'r2 failure'] as const)(
 			expect(await artifact?.json()).toEqual(
 				samples.map(({ payload: _, ...sample }) => sample),
 			)
+			if (parent) {
+				const parentKey = hopRecordingKey(ecid, parent.userId, parent.id)
+				await expect
+					.poll(() =>
+						getRunRecord({ env, userId: parent.userId, runId: parent.id }),
+					)
+					.toMatchObject({
+						run: {
+							status: 'success',
+							metadata: {
+								executionContext: { hopRecording: { key: parentKey } },
+							},
+						},
+					})
+				expect(await (await bucket.get(parentKey))?.json()).toEqual(
+					samples.map(({ payload: _, ...sample }) => sample),
+				)
+				await clearRunRecords({ env, userId: parent.userId })
+				await expect.poll(() => bucket.head(parentKey)).toBeNull()
+				expect(await bucket.head(key)).not.toBeNull()
+			}
 			await clearRunRecords({ env, userId: owner })
 			await expect.poll(() => bucket.head(key)).toBeNull()
 		} else {

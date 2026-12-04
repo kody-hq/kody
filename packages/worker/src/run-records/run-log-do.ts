@@ -3086,16 +3086,25 @@ class RunLogBase extends DurableObject<Env> {
 		expiresAt: number
 	}) {
 		if (!isHopRecordingKey(input.key)) return { linked: false }
+		const patch = `json_set(metadata_json, '$.executionContext.id', ?, '$.executionContext.hopRecording', json(?))`
+		const pointer = JSON.stringify({
+			key: input.key,
+			expiresAt: input.expiresAt,
+		})
 		const linked =
 			this.sql.exec(
-				`UPDATE runs SET metadata_json = json_set(metadata_json, '$.executionContext.hopRecording', json(?))
+				`UPDATE runs SET metadata_json = ${patch}
 			 WHERE id = ? AND status != 'running'
-			 AND json_extract(metadata_json, '$.executionContext.id') = ?
-			 AND length(CAST(json_set(metadata_json, '$.executionContext.hopRecording', json(?)) AS BLOB)) <= ?`,
-				JSON.stringify({ key: input.key, expiresAt: input.expiresAt }),
+			 AND (json_type(metadata_json, '$.executionContext') IS NULL OR json_type(metadata_json, '$.executionContext') = 'object')
+			 AND COALESCE(json_extract(metadata_json, '$.executionContext.id'), ?) = ?
+			 AND length(CAST(${patch} AS BLOB)) <= ?`,
+				input.contextId,
+				pointer,
 				input.runId,
 				input.contextId,
-				JSON.stringify({ key: input.key, expiresAt: input.expiresAt }),
+				input.contextId,
+				input.contextId,
+				pointer,
 				runRecordMaxJsonBytes,
 			).rowsWritten > 0
 		if (linked) this.invalidateReadMemos()

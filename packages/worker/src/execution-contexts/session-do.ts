@@ -313,6 +313,7 @@ type RunRow = {
 }
 
 type Waiter<T> = { resolve: (value: T) => void }
+type HopRecordingRunIdentity = Pick<RunRecordHandle, 'id' | 'userId'>
 
 function randomId(prefix: string) {
 	const bytes = new Uint8Array(16)
@@ -555,6 +556,9 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		if (!runColumns.has('ready_at')) {
 			sql.exec(`ALTER TABLE runs ADD COLUMN ready_at INTEGER`)
+		}
+		if (!runColumns.has('hop_recording_parent_json')) {
+			sql.exec(`ALTER TABLE runs ADD COLUMN hop_recording_parent_json TEXT`)
 		}
 		for (const column of ['failure_reason', 'error_summary'] as const) {
 			try {
@@ -2200,26 +2204,45 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			)
 		}
 		if (!(await current())) return
-		const parent = this.#attachedParentRunRecord(runId)
-		const own = run.run_record_json
-			? (JSON.parse(run.run_record_json) as RunRecordHandle)
+		const parentJson = this.ctx.storage.sql
+			.exec<{ hop_recording_parent_json: string | null }>(
+				`SELECT hop_recording_parent_json FROM runs WHERE run_id = ?`,
+				runId,
+			)
+			.toArray()[0]?.hop_recording_parent_json
+		const parent = parentJson
+			? (JSON.parse(parentJson) as HopRecordingRunIdentity)
 			: null
-		const primary = parent ?? own
-		if (!primary) return
-		const handles = [
-			primary,
-			...(own && own.id !== primary.id && own.userId === primary.userId
-				? [own]
+		const own = run.run_record_json
+			? (JSON.parse(run.run_record_json) as HopRecordingRunIdentity)
+			: null
+		const samples = `[${chunks.filter(Boolean).join(',')}]`
+		const publish = (handle: HopRecordingRunIdentity) =>
+			this.#writeHopRecording(contextId, handle, samples, current).catch(() =>
+				countHopRecordingFailure('publish'),
+			)
+		await Promise.all([
+			...(own ? [publish(own)] : []),
+			...(parent && (parent.id !== own?.id || parent.userId !== own.userId)
+				? [publish(parent)]
 				: []),
-		]
+		])
+	}
+
+	async #writeHopRecording(
+		contextId: string,
+		handle: HopRecordingRunIdentity,
+		samples: string,
+		current: () => Promise<boolean | null>,
+	) {
 		const bucket = this.env.REPO_SESSION_BLOBS
 		if (!bucket) throw new Error('Hop recording bucket is unavailable.')
-		const key = hopRecordingKey(contextId, primary.userId, primary.id)
+		const key = hopRecordingKey(contextId, handle.userId, handle.id)
 		const artifactExpiresAt = Date.now() + hopRecordingRetentionMs
 		const artifact = await withDeadline(
 			{ label: 'hop_recording.write', timeoutMs: outboundTimeoutMs.r2 },
 			() =>
-				bucket.put(key, `[${chunks.filter(Boolean).join(',')}]`, {
+				bucket.put(key, samples, {
 					onlyIf: { etagDoesNotMatch: '*' },
 					httpMetadata: { contentType: 'application/json' },
 				}),
@@ -2228,25 +2251,23 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		let linked = false
 		try {
 			if (!(await current())) return
-			for (const handle of handles) {
-				const result = await withDeadline(
-					{
-						label: 'hop_recording.link',
-						timeoutMs: outboundTimeoutMs.durableObject,
-					},
-					() =>
-						runLogRpc({
-							env: this.env,
-							userId: handle.userId,
-						}).linkHopRecording({
-							runId: handle.id,
-							contextId,
-							key,
-							expiresAt: artifactExpiresAt,
-						}),
-				)
-				linked ||= result.linked
-			}
+			const result = await withDeadline(
+				{
+					label: 'hop_recording.link',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					runLogRpc({
+						env: this.env,
+						userId: handle.userId,
+					}).linkHopRecording({
+						runId: handle.id,
+						contextId,
+						key,
+						expiresAt: artifactExpiresAt,
+					}),
+			)
+			linked = result.linked
 		} finally {
 			if (!linked)
 				await withDeadline(
@@ -2662,10 +2683,18 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				return false
 			}
 		}
-		this.ctx.storage.sql.exec(
-			`DELETE FROM parent_run_records WHERE run_id = ?`,
-			runId,
-		)
+		this.ctx.storage.transactionSync(() => {
+			this.ctx.storage.sql.exec(
+				`UPDATE runs SET hop_recording_parent_json = ?
+				 WHERE run_id = ? AND state IN ('succeeded', 'failed', 'cancelled')`,
+				JSON.stringify({ id: parentHandle.id, userId: parentHandle.userId }),
+				runId,
+			)
+			this.ctx.storage.sql.exec(
+				`DELETE FROM parent_run_records WHERE run_id = ?`,
+				runId,
+			)
+		})
 		return true
 	}
 
