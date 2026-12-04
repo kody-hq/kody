@@ -29,6 +29,13 @@ appear on that page or in package code. Regular packages keep floating on
 current `published_commit`
 ([ADR 0069](./decisions/0069-internet-visible-capability-pinning.md)).
 
+The
+[capability computation](../../packages/worker/src/package-capabilities/compute-package-capability-set.ts)
+uses the app entry's static import graph for app dependencies, inherited
+credential needs, storage use, and profile grants. The approval snapshot also
+keeps declared credential needs (bound and unbound) for comparing reviews,
+separately from the capability-set fingerprint.
+
 Turning internet-visible on (settings toggle or `packageUpdate`) records the
 `went_public` request right away when the capability set is not yet approved.
 While that request is pending, the approval page shows one **Approve and make
@@ -59,6 +66,15 @@ step (`security-audit-next-step.ts`): audit, record with
 The audit is informational and approves nothing.
 
 ## Republishing an approved app
+
+The approval page distinguishes a separate credential-needs pause from a held
+capability review. The former describes the serving version's access; the latter
+shows the newer version's access and summarizes what changed. For a held
+self-publish, the
+[approval service](../../packages/worker/src/package-capabilities/capability-approval-service.ts)
+checks a review fingerprint that includes the held commit. If the credential
+delta is unavailable or the reviewed version changes, reload the page and review
+the current changes before approving.
 
 Every runtime reader (members, the owner, jobs, module calls, and anonymous
 visitors) runs `serving_commit`, so members and the public never run different

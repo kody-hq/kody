@@ -784,8 +784,8 @@ function scanUnparsedCredentialKeys(source: string, scan: KeyScan) {
 const unparsedCredentialMentionPattern = /\b(?:credentials?|kody)\b/
 
 /**
- * A server-runtime module the parser rejects could alias or pass credential
- * around unseen, so it fails closed when it mentions credential or kody.
+ * Report every server-runtime JavaScript parse failure. For other module
+ * types, report failures that mention credential, credentials, or kody.
  */
 async function unparsedServerModuleFailure(
 	path: string,

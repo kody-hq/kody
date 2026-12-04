@@ -1556,8 +1556,8 @@ export async function findSecret(
 /**
  * One lookup for `resolveCredential`: the metadata it authorizes on, and a
  * `readValue` that decrypts only when the door calls it after authorizing.
- * Only a `secret` is found: a later kind places its own value through its
- * resolver, so a placeholder never fills it.
+ * Looks up stored secrets. A mapped webhook lookup can opt in to a stored
+ * signing credential by ID.
  */
 export async function findSecretForUse(
 	input: ResolveSecretInput & { allowSigning?: boolean },

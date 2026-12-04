@@ -708,19 +708,8 @@ export async function assertAccountWritable(env: Env, stableUserId: OwnerId) {
 }
 
 /**
- * Live lease frames keyed by stable user id, propagated down the current
- * async call chain. Nested {@link withAccountWriteLease} calls for the same
- * user reuse the outer lease while its frame is still active instead of
- * paying another acquire/release round trip: the outer lease spans the nested
- * write, so deletion stays blocked for exactly as long as it does today. MCP
- * requests, app requests, job runs, and package invocations all take a lease
- * at their boundary, so before this reuse a single execute call that invoked
- * one package export paid for two full leases.
- *
- * Frames deactivate when the outer lease releases. Detached work (for
- * example callbacks spawned inside `write`) inherits this AsyncLocalStorage
- * context, and without the active flag it would keep skipping acquisition
- * after the lease row was already released.
+ * Nested writes for the same account reuse the active lease. Detached work
+ * can inherit the frame but must acquire a lease once it is inactive.
  */
 type AccountWriteLeaseFrame = { active: boolean }
 const heldAccountWriteLeaseStorage = new AsyncLocalStorage<
