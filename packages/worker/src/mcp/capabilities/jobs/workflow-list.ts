@@ -210,6 +210,14 @@ export const workflowListCapability = defineDomainCapability(
 			const request = requireMcpRequest(ctx.callerContext)
 			const auth = { env: ctx.env, request }
 			const effective = await computeEffectivePermissions(auth)
+			if (
+				request.credential.kind === 'api-token' &&
+				effective.credentialScopes &&
+				!effective.credentialScopes.has('job:read')
+			) {
+				const decision = checkPermission(effective, 'job:read')
+				if (!decision.allowed) throw decision.error
+			}
 			if (args.package_id) {
 				const pkgOk = checkPermission(
 					effective,
