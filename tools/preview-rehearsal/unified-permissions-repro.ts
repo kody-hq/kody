@@ -244,13 +244,6 @@ async function main() {
 				triggerName: 'backfill-job-0',
 			})
 		})
-		await seedBatches('credentials', size(2000), 4, (i) =>
-			callCapability(session, 'secretSet', {
-				name: `dummy${i}`,
-				value: 'synthetic',
-				scope: 'user',
-			}),
-		)
 		await seedBatches('memories', size(2000), 4, (i) =>
 			callCapability(session, 'metaMemoryUpsert', {
 				subject: `Synthetic ${i}`,
@@ -275,6 +268,21 @@ async function main() {
 	} finally {
 		await session.close()
 	}
+	const credentialCount = size(2000)
+	await queryD1(
+		client,
+		db.uuid,
+		`INSERT INTO mcp_server_settings (id, user_id, name, url, enabled)
+		SELECT value, ?, 'repro-credential-' || key, 'https://example.invalid/mcp', 0
+		FROM json_each(?)`,
+		[
+			org.orgId,
+			JSON.stringify(
+				Array.from({ length: credentialCount }, () => randomUUID()),
+			),
+		],
+	)
+	console.log('credentials', credentialCount)
 	const jobsDb = databases.find(({ role }) => role === 'jobs')!
 	const [jobs] = await queryD1<{ count: number }>(
 		client,
