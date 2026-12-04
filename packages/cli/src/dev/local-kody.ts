@@ -349,8 +349,24 @@ export async function startLocalKody(input: {
 	} catch (error) {
 		reaper?.close()
 		await outbound?.close()
-		throw error
+		throw localKodyStartError(error, input.manifest)
 	}
+}
+
+function localKodyStartError(error: unknown, manifest: KodyPackageManifest) {
+	const inUse = error as {
+		code?: unknown
+		ownerPid?: unknown
+		stateDir?: unknown
+	}
+	if (inUse?.code !== 'dev_state_in_use') return error
+	return new StructuredCliError({
+		code: 'dev_state_in_use',
+		message: `Local Kody for ${manifest.name} is already open in process ${String(inUse.ownerPid)} (a \`kody dev --target mock\` or another mock execute for this package), and its local state can only be open once.`,
+		where: String(inUse.stateDir),
+		fix: `Wait for that process to finish starting or exit, then retry: \`kody execute --local --target mock\` attaches to a running \`kody dev --target mock\` once it is listening. Or stop it with \`kill ${String(inUse.ownerPid)}\`.`,
+		target: 'mock',
+	})
 }
 
 /**

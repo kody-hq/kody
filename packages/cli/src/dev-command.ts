@@ -182,20 +182,21 @@ export async function runDevServe(input: {
 		})
 	}
 	const manifest = await loadPackageManifest(input.cwd)
-	if (input.port === undefined) {
-		const running = await findRunningDevServer({
-			root: manifest.root,
+	const running = await findRunningDevServer({
+		root: manifest.root,
+		target: input.target,
+	})
+	if (running && (input.port === undefined || input.target === 'mock')) {
+		const { registration } = running
+		throw new StructuredCliError({
+			code: 'dev_already_running',
 			target: input.target,
+			message: `kody dev is already running for ${manifest.name} at ${registration.origin}${registration.basePath || '/'} (pid ${registration.pid}).`,
+			fix:
+				input.target === 'mock'
+					? `Reuse it (\`kody dev fetch <path>\` and \`kody execute --local --target mock\` attach automatically), or stop it with \`kill ${registration.pid}\`. A second mock server cannot share this package's local state.`
+					: `Reuse it (\`kody dev fetch <path>\` attaches automatically), stop it with \`kill ${registration.pid}\`, or pass --port to start a second server.`,
 		})
-		if (running) {
-			const { registration } = running
-			throw new StructuredCliError({
-				code: 'dev_already_running',
-				target: input.target,
-				message: `kody dev is already running for ${manifest.name} at ${registration.origin}${registration.basePath || '/'} (pid ${registration.pid}).`,
-				fix: `Reuse it (\`kody dev fetch <path>\` attaches automatically), stop it with \`kill ${registration.pid}\`, or pass --port to start a second server.`,
-			})
-		}
 	}
 	const onEvent = input.json
 		? (event: DevEvent) => writeJsonEvent(input.io, event)
@@ -249,10 +250,10 @@ export async function runDevServe(input: {
 			// Register as soon as the port is bound so a second `kody dev`
 			// during the first build hits `dev_already_running` instead of
 			// stealing the next free port and overwriting the registry.
-			// Explicit `--port` starts a second server on purpose — leave the
-			// primary attach registry alone so fetch keeps talking to it.
+			// A `--port` server beside a running one leaves its registration
+			// alone so attaching commands keep talking to the first server.
 			onListening: async ({ port, localUrl, appBasePath }) => {
-				if (input.port !== undefined) return
+				if (running) return
 				await writeDevRegistration({
 					pid: process.pid,
 					origin: localUrl,
