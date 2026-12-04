@@ -102,7 +102,10 @@ function ConfirmPanel({
 		>
 			{giftTrialCheckout ? (
 				<p css={{ margin: 0, color: colors.text }}>
-					{giftTrialCheckoutCopy(giftTrialCheckout)}
+					{giftTrialCheckoutCopy(
+						giftTrialCheckout,
+						interval === 'year' && offer !== null,
+					)}
 				</p>
 			) : null}
 			{codeNote ? (

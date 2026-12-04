@@ -421,7 +421,10 @@ export function AccountUsageCreditsSection(
 				{credits.canSwitchToPro ? renderSwitchToProChoices() : null}
 				{credits.canSwitchToPro && props.giftTrialCheckout ? (
 					<p css={descriptionCss}>
-						{giftTrialCheckoutCopy(props.giftTrialCheckout)}
+						{giftTrialCheckoutCopy(
+							props.giftTrialCheckout,
+							switchInterval === 'year' || Boolean(switchPromoCode.trim()),
+						)}
 					</p>
 				) : null}
 				<div css={accountActionsCss}>
@@ -634,7 +637,10 @@ export function AccountUsageCreditsSection(
 						</p>
 						{props.giftTrialCheckout ? (
 							<p css={descriptionCss}>
-								{giftTrialCheckoutCopy(props.giftTrialCheckout)}
+								{giftTrialCheckoutCopy(
+									props.giftTrialCheckout,
+									switchInterval === 'year' || Boolean(switchPromoCode.trim()),
+								)}
 							</p>
 						) : null}
 						<div css={accountActionsCss}>

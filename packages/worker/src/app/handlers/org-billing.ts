@@ -59,13 +59,17 @@ import {
 } from '#worker/billing/org-checkout-session.ts'
 import {
 	giftTrialCheckoutMetadataKey,
+	giftTrialSingleInvoicePromoMetadataKey,
 	resolveGiftTrialCheckout,
 } from '#worker/billing/gift-trial-checkout.ts'
 import {
 	BillingLinkError,
 	linkStripeCustomerFromCheckoutSessionAttribution,
 } from '#worker/billing/subscription-sync.ts'
-import { resolveBlackFridayCheckoutPromo } from '../../../start/campaigns/black-friday-2026/server.ts'
+import {
+	isBlackFridayYearlyCode,
+	resolveBlackFridayCheckoutPromo,
+} from '../../../start/campaigns/black-friday-2026/server.ts'
 import { enqueuePlatformFeedbackDispatch } from '#worker/platform-feedback/dispatch-queue-producer.ts'
 import { isPlatformFeedbackDomainError } from '#worker/platform-feedback/errors.ts'
 import { submitPlatformFeedback } from '#worker/platform-feedback/service.ts'
@@ -309,6 +313,9 @@ export async function completeOrgBillingCheckout({
 				? {
 						giftTrialFirstChargeAt: linked.giftTrialFirstChargeAt,
 					}
+				: {}),
+			...(linked?.giftTrialSingleInvoicePromo
+				? { giftTrialSingleInvoicePromo: true as const }
 				: {}),
 		}
 	} catch (error) {
@@ -618,7 +625,9 @@ export async function startWebsiteCheckout(input: {
 			return retryCheckout(502)
 		}
 
-		let promoClaim: { promotionCodeId: string; claimKey: string } | undefined
+		let promoClaim:
+			| { promotionCodeId: string; claimKey: string; singleInvoice: boolean }
+			| undefined
 		// A code the person did not type must never fail their checkout.
 		// Remove when: the Black Friday 2026 campaign folder is deleted (any
 		// time after 2026-12-04); see its README.
@@ -632,7 +641,12 @@ export async function startWebsiteCheckout(input: {
 			if (!resolved.ok) {
 				return operationResult({ ok: false, error: resolved.error }, 400)
 			}
-			promoClaim = { promotionCodeId: resolved.id, claimKey: resolved.claimKey }
+			promoClaim = {
+				promotionCodeId: resolved.id,
+				claimKey: resolved.claimKey,
+				singleInvoice:
+					resolved.singleInvoice ?? isBlackFridayYearlyCode(promo.code),
+			}
 		} else {
 			promoClaim =
 				(await resolveBlackFridayCheckoutPromo({
@@ -665,9 +679,10 @@ export async function startWebsiteCheckout(input: {
 		const clientReferenceId = await createBillingLinkReference(env, org.id)
 		const successUrl = `${orgBillingUrl(request, org.slug, 'success').toString()}?session_id={CHECKOUT_SESSION_ID}`
 		const giftTrial = resolveGiftTrialCheckout(giftTrialExpiresAt, new Date())
-		const trialEndUnix = giftTrial?.trialEndUnix
-		const createSession = (claim: typeof promoClaim) =>
-			createCheckoutSession(env, {
+		const createSession = (claim: typeof promoClaim) => {
+			const singleInvoicePromo = giftTrial !== null && claim?.singleInvoice
+			const trialEndUnix = singleInvoicePromo ? null : giftTrial?.trialEndUnix
+			return createCheckoutSession(env, {
 				priceId,
 				clientReferenceId,
 				successUrl,
@@ -684,6 +699,9 @@ export async function startWebsiteCheckout(input: {
 					...(trialEndUnix && giftTrial
 						? { [giftTrialCheckoutMetadataKey]: giftTrial.trialEndsAt }
 						: {}),
+					...(singleInvoicePromo
+						? { [giftTrialSingleInvoicePromoMetadataKey]: 'true' }
+						: {}),
 					...(claim
 						? promoClaimMetadata({
 								userId: user.mcpUser.userId,
@@ -692,6 +710,7 @@ export async function startWebsiteCheckout(input: {
 						: {}),
 				},
 			})
+		}
 		let session: { id: string; url: string }
 		try {
 			session = await createSession(promoClaim)

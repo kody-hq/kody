@@ -507,7 +507,10 @@ that is no longer sold. An org on the second-agent Pro trial with no
 subscription can check out and get any running sale price, like a Free org.
 Checkout collects a payment method now. If at least 49 hours remain, the trial
 days carry over and the first charge is on the trial end date shown at checkout.
-If the trial ends sooner, the first charge is today.
+This includes the Black Friday monthly discount. A discount that applies to only
+the first charge, such as the Black Friday annual discount, bills today at the
+discounted price instead, and the remaining trial days do not carry over. If
+fewer than 49 hours remain, the first charge is today.
 
 For an org that already has a paid plan, the reason names the org's billing
 page. Call `billingManageLink` and give the person that link:

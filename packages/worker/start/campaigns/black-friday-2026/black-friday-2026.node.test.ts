@@ -469,8 +469,14 @@ test.each(['Free', 'Pro trial'])(
 		expect(yearly).toMatchObject({
 			status: 200,
 			promotionCodeId: 'promo_yearly',
-			trialEndUnix,
+			trialEndUnix: undefined,
 		})
+		const yearlyInput = mocks.createCheckoutSession.mock.lastCall?.[1] as
+			| { metadata: Record<string, string> }
+			| undefined
+		expect(yearlyInput?.metadata.kody_gift_trial_single_invoice_promo).toBe(
+			plan === 'Pro trial' ? 'true' : undefined,
+		)
 		expect(mocks.expireCheckoutSession).toHaveBeenCalledExactlyOnceWith(
 			env,
 			monthlyId,
@@ -491,12 +497,65 @@ test('a gift trial below the Checkout minimum still gets the sale without deferr
 			`UPDATE orgs SET second_agent_standard_gift_expires_at = ? WHERE id = 'org-acme'`,
 		)
 		.run(new Date(duringSale.getTime() + 47 * 60 * 60 * 1000).toISOString())
-	expect(await checkout('ada', 'acme', { interval: 'year' })).toMatchObject({
+	expect(await checkout('ada', 'acme', { interval: 'month' })).toMatchObject({
 		status: 200,
-		promotionCodeId: 'promo_yearly',
+		promotionCodeId: 'promo_monthly',
 		trialEndUnix: undefined,
 	})
 })
+
+test.each([
+	'campaign code',
+	'other once coupon',
+	'no promo',
+	'Stripe rejects auto promo',
+])(
+	'gift trial checkout with %s uses the billing terms of the applied discount',
+	async (scenario) => {
+		const trialEnd = '2026-12-10T00:00:00.000Z'
+		sqlite
+			.prepare(
+				`UPDATE orgs SET second_agent_standard_gift_expires_at = ? WHERE id = 'org-acme'`,
+			)
+			.run(trialEnd)
+		let promotionCodeId: string | undefined
+		let promoCode: string | undefined
+		let interval: 'month' | 'year' = 'year'
+		if (scenario === 'campaign code') {
+			promoCode = 'BLACKFRIDAY-YEARLY'
+			promotionCodeId = 'promo_yearly'
+		} else if (scenario === 'other once coupon') {
+			interval = 'month'
+			promoCode = 'OTHER'
+			promotionCodeId = 'promo_other_once'
+			mocks.findActivePromotionCode.mockResolvedValueOnce({
+				active: true,
+				id: promotionCodeId,
+				coupon: { duration: 'once' },
+			})
+		} else if (scenario === 'no promo') {
+			mocks.findActivePromotionCode.mockResolvedValueOnce(null)
+		} else {
+			consoleError.mockImplementation(() => {})
+			mocks.createCheckoutSession.mockRejectedValueOnce(
+				new StripeApiError('Coupon cannot be applied', { status: 400 }),
+			)
+		}
+		expect(
+			await checkout('ada', 'acme', { interval, promoCode }),
+		).toMatchObject({
+			status: 200,
+			promotionCodeId,
+			trialEndUnix: promotionCodeId ? undefined : Date.parse(trialEnd) / 1000,
+		})
+		if (scenario === 'Stripe rejects auto promo') {
+			expect(consoleError).toHaveBeenCalledWith(
+				'billing_checkout_promo_rejected',
+				expect.objectContaining({ orgId: 'org-acme' }),
+			)
+		}
+	},
+)
 
 test.each(['already paid', 'paid during expiration'])(
 	'%s checkout keeps its claim and blocks a replacement',

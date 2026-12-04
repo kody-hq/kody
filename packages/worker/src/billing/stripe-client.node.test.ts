@@ -1205,7 +1205,7 @@ test('findActivePromotionCode looks up an active code by its customer-facing tex
 						expires_at: 1_800_000_000,
 						max_redemptions: 1,
 						times_redeemed: 0,
-						coupon: { id: 'kody-agency-first-month' },
+						coupon: { id: 'kody-agency-first-month', duration: 'once' },
 					},
 				],
 			}),
@@ -1217,6 +1217,7 @@ test('findActivePromotionCode looks up an active code by its customer-facing tex
 			expires_at: 1_800_000_000,
 			max_redemptions: 1,
 			times_redeemed: 0,
+			coupon: { duration: 'once' },
 		})
 		const [url, init] = fetchMock.mock.calls[0]!
 		expect(String(url)).toBe(

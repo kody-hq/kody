@@ -3,7 +3,10 @@ import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
 import { kodyDiscordInviteUrl } from '#universal/community-links.ts'
 import type { AccountBillingSuccessLoaderData } from '#universal/loader-data.ts'
-import { giftTrialFirstChargeCopy } from './gift-trial-checkout-copy.tsx'
+import {
+	giftTrialFirstChargeCopy,
+	giftTrialSingleInvoicePromoCopy,
+} from './gift-trial-checkout-copy.tsx'
 import {
 	cardCss,
 	pageDescriptionCss,
@@ -64,7 +67,9 @@ export function AccountBillingSuccessPage({
 				<p css={statusCss} role="status">
 					{data.giftTrialFirstChargeAt
 						? giftTrialFirstChargeCopy(data.giftTrialFirstChargeAt)
-						: 'Thanks for paying for the volume you actually use.'}
+						: data.giftTrialSingleInvoicePromo
+							? giftTrialSingleInvoicePromoCopy
+							: 'Thanks for paying for the volume you actually use.'}
 				</p>
 				<div css={ctaRowCss}>
 					<Button

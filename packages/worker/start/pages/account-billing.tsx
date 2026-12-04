@@ -419,7 +419,11 @@ export function AccountBillingPage({
 						) : null}
 						{billing.giftTrialCheckout ? (
 							<p css={descriptionCss}>
-								{giftTrialCheckoutCopy(billing.giftTrialCheckout)}
+								{giftTrialCheckoutCopy(
+									billing.giftTrialCheckout,
+									selectedIntervalByPlan.pro === 'year' ||
+										Boolean(promoCode.trim()),
+								)}
 							</p>
 						) : billing.temporaryProEndsAt ? (
 							<p css={descriptionCss}>

@@ -1,4 +1,6 @@
 export const giftTrialCheckoutMetadataKey = 'kody_gift_trial_end'
+export const giftTrialSingleInvoicePromoMetadataKey =
+	'kody_gift_trial_single_invoice_promo'
 
 const minimumTrialMs = 49 * 60 * 60 * 1000
 

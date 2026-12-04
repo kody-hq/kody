@@ -135,7 +135,8 @@ export async function resolveCheckoutPromotionCode(
 	env: StripeEnv,
 	input: { code: string; interval: BillingInterval; now: Date },
 ): Promise<
-	{ ok: true; id: string; claimKey: string } | { ok: false; error: string }
+	| { ok: true; id: string; claimKey: string; singleInvoice?: boolean }
+	| { ok: false; error: string }
 > {
 	const promotion = await findActivePromotionCode(env, input.code)
 	if (!promotion || !promotion.active) {
@@ -171,7 +172,13 @@ export async function resolveCheckoutPromotionCode(
 	}
 	const mismatch = promoIntervalMismatch(codeInterval, input.interval)
 	if (mismatch) return { ok: false, error: mismatch }
-	return { ok: true, id: promotion.id, claimKey }
+	const duration = promotion.coupon?.duration
+	return {
+		ok: true,
+		id: promotion.id,
+		claimKey,
+		...(duration ? { singleInvoice: duration === 'once' } : {}),
+	}
 }
 
 /** Shown when Stripe still rejects a validated code at session creation. */

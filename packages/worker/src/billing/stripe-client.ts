@@ -567,6 +567,7 @@ const promotionCodeSchema = object({
 	id: string(),
 	code: string(),
 	active: boolean(),
+	coupon: optional(nullable(object({ duration: optional(string()) }))),
 	expires_at: optional(nullable(number())),
 	max_redemptions: optional(nullable(number())),
 	times_redeemed: optional(number()),

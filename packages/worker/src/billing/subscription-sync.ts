@@ -22,7 +22,10 @@ import {
 } from '#worker/entitlements/service.ts'
 import { forgiveCreditUsageBeforeUnlock } from '#worker/billing/credit-wallet.ts'
 import { recordPromoClaimFromCheckoutSession } from '#worker/billing/checkout-promo.ts'
-import { giftTrialCheckoutMetadataKey } from '#worker/billing/gift-trial-checkout.ts'
+import {
+	giftTrialCheckoutMetadataKey,
+	giftTrialSingleInvoicePromoMetadataKey,
+} from '#worker/billing/gift-trial-checkout.ts'
 import {
 	createBillingLinkReference,
 	isBillingConfigured,
@@ -649,10 +652,13 @@ export async function linkStripeCustomerFromCheckoutSessionForOrg(input: {
 	const trialEnd = session.metadata?.[giftTrialCheckoutMetadataKey]
 	const giftTrial =
 		session.status === 'complete' &&
-		trialEnd &&
-		Date.parse(trialEnd) > now.getTime()
-			? { giftTrialFirstChargeAt: trialEnd }
-			: {}
+		session.metadata?.[giftTrialSingleInvoicePromoMetadataKey] === 'true'
+			? { giftTrialSingleInvoicePromo: true as const }
+			: session.status === 'complete' &&
+				  trialEnd &&
+				  Date.parse(trialEnd) > now.getTime()
+				? { giftTrialFirstChargeAt: trialEnd }
+				: {}
 
 	try {
 		await updateOrgBillingColumns({

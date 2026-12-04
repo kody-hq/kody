@@ -172,6 +172,7 @@ const subscriptionStatusSignalRank: Record<string, number> = {
 
 export type ResolvedSubscriptionPlan = {
 	giftTrialFirstChargeAt?: string
+	giftTrialSingleInvoicePromo?: true
 	stripePlan: PlanName | null
 	/**
 	 * True when the subscription that granted `stripePlan` uses the

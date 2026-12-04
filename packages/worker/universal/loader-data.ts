@@ -3853,6 +3853,7 @@ export type AccountUsageCreditsWallet = {
 
 export type AccountBillingSuccessLoaderData = {
 	giftTrialFirstChargeAt?: string
+	giftTrialSingleInvoicePromo?: true
 	ok: true
 	needsOnboarding: boolean
 	/** Set when this checkout paid for the target of a plan move. */
