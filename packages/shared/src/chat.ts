@@ -56,7 +56,12 @@ export const mcpOrgBindingSchema = object({
 	}),
 	/** Null for grant-only outside collaborators. */
 	role: nullable(
-		union([literal('owner'), literal('member'), literal('billing')]),
+		union([
+			literal('owner'),
+			literal('admin'),
+			literal('member'),
+			literal('billing'),
+		]),
 	),
 })
 
