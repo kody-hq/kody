@@ -108,9 +108,11 @@ export function workingNodePath(
 	return candidates.find((candidate) => exists(candidate)) ?? null
 }
 
-/** `node --version` without the `v`, or null when it does not run. */
+/**
+ * `node --version` without the `v`, or null when it does not run. Asked even
+ * for this process's own path: a link there may point at another version now.
+ */
 export async function nodeVersionOf(nodePath: string) {
-	if (nodePath === process.execPath) return process.versions.node
 	try {
 		const { stdout } = await promisify(execFile)(nodePath, ['--version'], {
 			timeout: 15_000,
