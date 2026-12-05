@@ -28,62 +28,33 @@ when those three look interchangeable.
 
 ## Mental model
 
-Think in terms of:
+A package (exports, apps, subscriptions, jobs, webhooks) is the saved-entity
+unit across search, execute, repo editing and hosting: a repo with the package
+extension. State is **source** (`package.json` is the source of truth;
+Artifacts plus D1 `entity_sources`), **config** (`package.json#kody` and
+package-scoped secrets mounted via `kody.secretMounts`), **storage**
+(`packageStorage()`, for durable data and non-secret knobs) and **jobs**
+(`kody.jobs`; D1 rows plus a job-scoped scratch bucket). Credentials go in
+package secrets; realtime app facets are internals, not persistence.
 
-- packages
-- package exports
-- package apps
-- package subscriptions
-- package-owned jobs
-- package-owned webhooks
-
-Packages are the saved-entity unit across search, execute, repo editing, and UI
-hosting. The package page tabs depend on what you can do. Everyone with access
-sees **Repo** and **Files** (`/@username/:name/tree/:ref` — the same URL whether
-the package is public or private). Owners also see **Credentials**, **Default
-mappings**, and **Triggers**. **Collaborators** needs Manage on access;
-**Connected people** needs Manage on a package with an app. Owner **Settings**
-live at `/@username/:name/settings` and split three independent controls:
-**Visibility** (who can use the hosted app — internet-visible vs signed-in),
-**Source sharing** (who can read and fork the source — public vs private), and
-**Public release** (which published commit is live). Changing one never changes
-the others. Turning on internet-visible for a package that is also listed on
-Community asks you to confirm first: listing only shares the source, while
-internet-visible lets anyone on the internet use the app as the person it runs
-as, usually the owner. Public listings also expose a read-only
+**Package page.** Everyone with access sees **Repo** and **Files**
+(`/@username/:name/tree/:ref`, public or private). Owners also see
+**Credentials**, **Default mappings** and **Triggers**; **Collaborators** needs
+Manage on access; **Connected people** needs Manage on a package with an app.
+**Settings** (`/@username/:name/settings`) has three independent controls:
+**Visibility** (internet-visible versus signed-in app use), **Source sharing**
+(public versus private source and forks) and **Public release** (the live
+commit). Making a Community-listed package internet-visible asks for
+confirmation, since anyone could then use the app as the person it runs as.
+Public listings expose a read-only
 [`.git` clone URL](./community-packages.md#clone-a-public-package-read-only-git).
-Inbound HTTP uses [webhooks](./webhooks.md). To let someone use a package
-without getting a copy, [grant them access](../guides/package-sharing.md). To
-ship Agent Skills with a package, see
-[package skills](../guides/package-skills.md).
+See [webhooks](./webhooks.md), [granting access](../guides/package-sharing.md)
+and [package skills](../guides/package-skills.md).
 
-## Package state model
+### Package state model
 
-A saved package is a repo with the package extension activated: repos are the
-durable home, packages add runtime. Four concepts make up its state:
-
-1. **Package source** — repo-backed code and manifest rooted at `package.json`
-   (Artifacts repos plus D1 `entity_sources` projections). `package.json` is the
-   source of truth.
-2. **Package config** — configuration owned by the saved package id: manifest
-   metadata (`package.json#kody`) and package-scoped secrets (secret buckets
-   keyed by the saved package id, mounted via `kody.secretMounts`).
-3. **Package storage** — the package's durable StorageRunner (SQLite) bucket,
-   reached via `packageStorage()` from `kody:runtime`. This is the durable-data
-   primitive for every package surface: exports/invocations, subscriptions,
-   jobs, and package apps. Non-secret knobs and runtime state live here.
-4. **Package jobs** — scheduled execution owned by the package
-   (`package.json#kody.jobs`): schedule/execution metadata lives in D1 job rows;
-   each job run binds a job-scoped scratch bucket; package config stays keyed by
-   the saved package id; shared durable data goes through `packageStorage()`.
-
-When to use which:
-
-- Durable package data → `packageStorage()`
-- Credentials → package secrets; non-secret knobs → `packageStorage()`
-- Scheduled work → a package job
-- Per-app realtime internals → app facets (implementation detail, not the
-  persistence mechanism)
+The four state parts above; see [Package storage](#package-storage) and
+[Package-owned jobs](#package-owned-jobs).
 
 ## `package.json`
 
@@ -440,35 +411,15 @@ in `kody.machine`. Each key is the name the machine gives the entry.
 
 ### npm dependencies
 
-Saved packages may declare runtime npm dependencies in `package.json`
-`dependencies` and import them directly when they are compatible with the
-Cloudflare Workers runtime.
-
-- Kody bundles those dependencies for package exports, package apps,
-  package-owned jobs, and package subscription handlers.
-- Dependency resolution happens during package checks and publish-time artifact
-  rebuilds, not by ad hoc package installs during normal execution.
-- If a declared dependency cannot be resolved or bundled, package checks fail
-  with the bundling error instead of allowing a publish that only fails later at
-  runtime.
-- If bundle validation exceeds the isolated check runner's memory or CPU limits,
-  the usual cause is the npm graph, not the package source. Keep the package as
-  a thin orchestrator and offload that work; see
-  [Offload work that does not fit a Worker isolate](../guides/heavy-work-offload.md).
-  If the package runs once built and only publish bundling exceeds the isolate,
-  build outside Kody cloud:
-  [Publish packages too big for Kody cloud](../guides/publish-large-packages.md).
-- After changing `dependencies`, republish the package so Kody can rebuild the
-  published runtime bundle artifacts that execution paths use.
-
-Do not rely on `devDependencies` for saved package runtime code. Only
-`dependencies` are treated as part of the runtime package surface.
-
-See Cloudflare's
-[Node.js compatibility](https://developers.cloudflare.com/workers/runtime-apis/nodejs/)
-for runtime details. Useful starting points include `p-retry`, `mailparser`,
-`remark` / `mdast-util-to-markdown`, and `googleapis`; this list is not
-exhaustive.
+Runtime `dependencies` (not `devDependencies`) compatible with Workers
+([Node.js compatibility](https://developers.cloudflare.com/workers/runtime-apis/nodejs/))
+are bundled for exports, apps, jobs and handlers during checks and publish
+rebuilds, never installed at run time. Unresolvable or unbundlable deps fail
+checks. Republish after changing them. Check-runner memory or CPU overruns
+usually come from the npm graph: keep the package thin and
+[offload](../guides/heavy-work-offload.md), or, if only bundling is too big,
+[build outside Kody cloud](../guides/publish-large-packages.md). Known-good:
+`p-retry`, `mailparser`, `remark` / `mdast-util-to-markdown`, `googleapis`.
 
 ## Package exports
 
