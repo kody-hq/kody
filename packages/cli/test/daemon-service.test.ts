@@ -774,6 +774,28 @@ test('a service whose node an upgrade deleted is rewritten onto a node that exis
 		/Fix: npm install -g @kodycodes\/cli && kody daemon install$/,
 	)
 	rmSync(paths.unitPath, { force: true })
+
+	// launchd keeps the deleted program loaded after the file is fixed, so a
+	// later restart in the same process must not exit onto it either.
+	const plist = service.servicePaths({ apiUrl, ecid, manager: 'launchd' })
+	mkdirSync(dirname(plist.unitPath), { recursive: true })
+	writeFileSync(
+		plist.unitPath,
+		service.launchdPlist({
+			...unitInput('launchd', ecid),
+			program: { ...program, node: gone },
+		}),
+	)
+	const mac = { ...env, platform: 'darwin' as const }
+	assert.deepEqual(
+		await serviceCommands.repairServiceProgram(mac, { ecid, log }),
+		{ kind: 'repaired' },
+	)
+	assert.deepEqual(
+		await serviceCommands.repairServiceProgram(mac, { ecid, log }),
+		{ kind: 'repaired' },
+	)
+	rmSync(plist.unitPath, { force: true })
 })
 
 test('install reloads a LaunchAgent whose loaded definition still starts a deleted node', async () => {

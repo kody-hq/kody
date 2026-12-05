@@ -403,8 +403,15 @@ export async function installDaemonService(
 
 export type ServiceProgramRepair =
 	| { kind: 'ok' }
-	| { kind: 'repaired'; node: string }
+	| { kind: 'repaired' }
 	| { kind: 'failed'; error: string }
+
+/**
+ * Set once this process rewrote its service file: launchd and the Task
+ * Scheduler script keep the old program until the next login, so a later
+ * restart in this process must not exit either.
+ */
+let managerHoldsOldProgram = false
 
 /**
  * Called by a service daemon before it exits for its service manager to start
@@ -424,7 +431,7 @@ export async function repairServiceProgram(
 	const existing = readText(paths.unitPath)
 	if (existing === null) return { kind: 'ok' }
 	const missing = missingProgram(existing, manager)
-	if (!missing) return { kind: 'ok' }
+	if (!missing) return { kind: managerHoldsOldProgram ? 'repaired' : 'ok' }
 	const { log } = input
 	log(`Service file: ${missing.message}`)
 	const fail = (why: string, fix = 'kody daemon install') => {
@@ -483,7 +490,8 @@ export async function repairServiceProgram(
 				? 'Service file: the logon task runs it from the next logon, so this daemon keeps running in place.'
 				: 'Service file: systemd starts it from the next restart; this daemon keeps running in place.',
 	)
-	return { kind: 'repaired', node }
+	managerHoldsOldProgram = manager !== 'systemd'
+	return { kind: 'repaired' }
 }
 
 /**

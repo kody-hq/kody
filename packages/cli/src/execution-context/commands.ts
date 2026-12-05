@@ -1270,10 +1270,11 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		if (stop === 'shutdown' && !signalled && (target || restartRequested)) {
 			// The service manager starts the program in the service file again,
 			// so that program must still exist (a Node.js upgrade deletes it).
-			const repair =
-				manager && !supervised
-					? await repairServiceProgram(serviceEnv, { ecid, log })
-					: ({ kind: 'ok' } as const)
+			const repair = manager
+				? await repairServiceProgram(serviceEnv, { ecid, log })
+				: ({ kind: 'ok' } as const)
+			// The update supervisor relaunches with a node that exists.
+			if (supervised) return relaunchExitCode
 			if (repair.kind === 'failed') {
 				log(
 					`${target ? `Auto-update: staying on kody ${input.clientVersion}` : 'Restart: not exiting'}, since the service could not start again.`,
@@ -1283,9 +1284,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 			// Services and supervised daemons exit so they come back on the new
 			// version; a terminal daemon, or a service whose manager still holds
 			// the old program, runs it in place.
-			if (repair.kind === 'ok' && (manager || supervised)) {
-				return relaunchExitCode
-			}
+			if (repair.kind === 'ok' && manager) return relaunchExitCode
 			if (!target) {
 				log(`Restart: starting kody ${input.clientVersion} again in place.`)
 				return await runExecutionContextCommand(input)
