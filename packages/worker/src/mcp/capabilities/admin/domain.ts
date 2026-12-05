@@ -13,7 +13,6 @@ import { adminCreditEligibilitySetCapability } from './admin-credit-eligibility-
 import { adminCreditGrantCapability } from './admin-credit-grant.ts'
 import { adminCreditWalletGetCapability } from './admin-credit-wallet-get.ts'
 import { adminOrgLimitOverridesSetCapability } from './admin-org-limit-overrides-set.ts'
-import { adminFirstPartyOrgCreateCapability } from './admin-first-party-org-create.ts'
 import { adminOrgPlanSetCapability } from './admin-org-plan-set.ts'
 import { adminOrgCreditGrantCapability } from './admin-org-credit-grant.ts'
 import { adminOrgCompedSeatsSetCapability } from './admin-org-comped-seats-set.ts'
@@ -305,7 +304,6 @@ export const adminDomain = defineDomain({
 		adminRecapRollupReportCapability,
 		adminOrgLimitOverridesSetCapability,
 		adminOrgPlanSetCapability,
-		adminFirstPartyOrgCreateCapability,
 		adminOrgCreditGrantCapability,
 		adminOrgCreditEligibilitySetCapability,
 		adminOrgCompedSeatsSetCapability,

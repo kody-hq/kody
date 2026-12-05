@@ -70,17 +70,19 @@ next publish.
 ## Apply
 
 Apply refuses on any clash, blocker, or fingerprint drift. Each package and job
-StorageRunner is frozen for the copy and commit (callers get a retryable
-`storage_moving` error), then ownership switches in one D1 batch with the
-redirect rows, a `package_transfers` record, and `org.packages_transferred_out`
-/ `org.packages_transferred_in` audit events on both orgs.
+StorageRunner is frozen for the copy and commit. Storage calls in that window
+fail with `storage_moving`, which is a retryable infrastructure code: ack
+webhook deliveries go back to `queued` and retry, sync webhooks answer 503 so
+the sender retries, and job runs back off and retry the same occurrence. Then
+ownership switches in one D1 batch with the redirect rows, a `package_transfers`
+record, and `org.packages_transferred_out` / `org.packages_transferred_in` audit
+events on both orgs.
 
 ## First-party orgs
 
-`adminFirstPartyOrgCreate` lets a site admin create an org with a reserved
-`kody-*` handle. The caller becomes owner, the org audit records it as
-first-party with the reason, and the handle stays reserved for everyone else.
-`orgCreate` is unchanged. Comp the new org with the same manual plan as the
+Create the org with the normal `orgCreate`. Site admins skip the name policy
+there, so a reserved `kody-*` handle works and the skip is audit-logged (see
+[security](./security.md)). Comp the new org with the same manual plan as the
 `kody` org (`pro`, from `adminOrgGet({ org: 'kody' })`):
 
 ```ts
