@@ -367,3 +367,38 @@ test('a source reference to a moved package from an old-org package is a warning
 		'old_org_source_reference',
 	)
 })
+
+test('a named signing secret the target lacks blocks only when no key is stored', async () => {
+	const { sqlite, db } = await seed()
+	sqlite
+		.prepare(
+			`UPDATE webhook_endpoints
+			SET hmac_secret_name = 'SIGNING', hmac_secret_encrypted = NULL,
+				hmac_verification_secret_encrypted = 'snapshot'
+			WHERE id = 'hook-1'`,
+		)
+		.run()
+	const missing = await transferPackages({
+		db,
+		from: src,
+		to: dst,
+		packageIds: [pkgA],
+		mode: 'dry-run',
+	})
+	expect(missing.refusals.map((finding) => finding.code)).toEqual([
+		'webhook_signing_secret_missing',
+	])
+	sqlite
+		.prepare(
+			`UPDATE webhook_endpoints SET hmac_secret_encrypted = 'sealed' WHERE id = 'hook-1'`,
+		)
+		.run()
+	const stored = await transferPackages({
+		db,
+		from: src,
+		to: dst,
+		packageIds: [pkgA],
+		mode: 'dry-run',
+	})
+	expect(stored.refusals).toEqual([])
+})
