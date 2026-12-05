@@ -867,6 +867,7 @@ jobs:
   e2e_report:
     runs-on: ubuntu-latest
     name: 🎭 E2E Report
+    continue-on-error: true
     timeout-minutes: 10
     needs:
       - e2e
@@ -1170,7 +1171,6 @@ jobs:
       - workers
       - mcp
       - e2e
-      - e2e_report
       - ui_verify
       - cli
       - cli_windows
@@ -1362,8 +1362,7 @@ jobs:
                       append_job_row(leaf, job)
               else:
                   append_job_row("🎭 E2E", None)
-              for name in ("🎭 E2E Report", "🧰 CLI"):
-                  append_job_row(name, find_job(name))
+              append_job_row("🧰 CLI", find_job("🧰 CLI"))
               wall = (
                   int((latest - earliest).total_seconds())
                   if earliest and latest

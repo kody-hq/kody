@@ -125,6 +125,7 @@ export function balancedE2eShard(file: string) {
 	)
 }
 
+/** @public Playwright loads the reporter by config path. */
 // oxlint-disable-next-line import/no-default-export -- Playwright loads reporters through their default export.
 export default class E2eShardReporter implements Reporter {
 	async preprocess({

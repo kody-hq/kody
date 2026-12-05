@@ -74,6 +74,7 @@ test('CI matrices hash shards, retain crash retry and aggregate every shard at t
 		workflow.indexOf('\n  e2e_report:'),
 		workflow.indexOf('\n  host_commands:'),
 	)
+	expect(e2eReport).toContain('continue-on-error: true')
 	expect(e2eReport).toContain(
 		'::warning::Playwright blob report download failed (diagnostic only).',
 	)
@@ -87,6 +88,7 @@ test('CI matrices hash shards, retain crash retry and aggregate every shard at t
 		/Upload merged HTML report[\s\S]*?continue-on-error: true[\s\S]*?timeout-minutes: 2[\s\S]*?path: playwright-report/,
 	)
 	const gate = workflow.slice(workflow.indexOf('\n  validate:'))
+	expect(gate).not.toContain('      - e2e_report\n')
 	for (const job of [
 		'node',
 		'workers',
@@ -167,10 +169,9 @@ test.each(['', 'bench / iteration-2 / '])(
 				'🧹 Static',
 				'🔌 MCP',
 				'🧰 CLI',
-				'🎭 E2E Report',
 				...[1, 2].map((i) => `🧪 Node (${i}/2)`),
 				...[1, 2].map((i) => `☁️ Workers (${i}/2)`),
-				...[1, 2].map((i) => `🎭 E2E (${i}/2)`),
+				...[1, 2, 3, 4, 5, 6].map((i) => `🎭 E2E (${i}/6)`),
 			]
 			const jobs = names.map((name) => ({
 				name: prefix + name,
@@ -197,8 +198,8 @@ test.each(['', 'bench / iteration-2 / '])(
 			const report = JSON.parse(
 				await readFile(join(root, 'validate-timings/timings.json'), 'utf8'),
 			)
-			expect(report.jobs).toHaveLength(10)
-			expect(report.sum_job_duration_seconds).toBe(100)
+			expect(report.jobs).toHaveLength(13)
+			expect(report.sum_job_duration_seconds).toBe(130)
 			expect(report.jobs.map((job: { job: string }) => job.job).sort()).toEqual(
 				names.sort(),
 			)

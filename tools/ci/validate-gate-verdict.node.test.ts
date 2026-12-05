@@ -20,7 +20,6 @@ function needs(overrides: Needs = {}): Needs {
 		workers_retry: { result: 'skipped', outputs: {} },
 		mcp: success,
 		e2e: success,
-		e2e_report: success,
 		ui_verify: success,
 		cli: success,
 		cli_windows: success,
@@ -37,6 +36,15 @@ test('passes when every job succeeds', () => {
 	expect(result.verdict).toBe('pass')
 	expect(renderVerdict(result).annotations).toEqual([])
 })
+
+test.each(['failure', 'cancelled', 'skipped'])(
+	'E2E matrix result %s prevents the gate from passing',
+	(result) => {
+		expect(classifyValidateNeeds(needs({ e2e: { result } })).verdict).toBe(
+			'fail',
+		)
+	},
+)
 
 test('a never-assigned macos-15 job passes only when the Intel fallback runs and passes', () => {
 	const recovered = classifyValidateNeeds(

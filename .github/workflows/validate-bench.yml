@@ -122,7 +122,6 @@ jobs:
               "☁️ Workers (2/2)",
               "🔌 MCP",
               *(f"🎭 E2E ({shard}/6)" for shard in range(1, 7)),
-              "🎭 E2E Report",
               "🧰 CLI",
           ]
 
