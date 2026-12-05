@@ -16,6 +16,12 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 			verified_epoch INTEGER NOT NULL,
 			activated_at TEXT
 		)`),
+		db.prepare(`CREATE TABLE IF NOT EXISTS unified_permission_schedule_writes (
+			org_id TEXT NOT NULL,
+			write_id TEXT NOT NULL,
+			started_at TEXT NOT NULL,
+			PRIMARY KEY (org_id, write_id)
+		)`),
 	])
 	await db
 		.prepare(

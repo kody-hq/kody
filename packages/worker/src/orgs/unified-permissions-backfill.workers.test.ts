@@ -59,7 +59,7 @@ test('large-org inventory and grant application stay within per-page bounds', as
 		db
 			.prepare(`${series}
 			INSERT INTO execution_contexts (id, org_id, operator_user_id, name, public_key_jwk, thumbprint, created_at)
-			SELECT 'context-' || i, ?, 'member-1', 'context-' || i, '{}', 'thumbprint-' || i, ? FROM ids`)
+			SELECT 'context-' || i, ?, 'member-1000', 'context-' || i, '{}', 'thumbprint-' || i, ? FROM ids`)
 			.bind(1000, orgId, now),
 		db
 			.prepare(`${series}
@@ -166,8 +166,19 @@ test('large-org inventory and grant application stay within per-page bounds', as
 	expect(snapshotBatches.length).toBeGreaterThan(200)
 	expect(Math.max(...snapshotBatches)).toBe(26)
 	expect(triggerQueries).toBe(0)
+	for (let i = 0; i < 1000; i++) {
+		current = (await applyNextUnifiedPermissionPage(testEnv, current))!
+		expect(current).toMatchObject({ planned: 0, applied: 0, phase: 'apply' })
+		expect(JSON.parse(current.cursor_json!)).toMatchObject({
+			type: 'credential',
+			afterMember: null,
+		})
+	}
 	const firstApply = (await applyNextUnifiedPermissionPage(testEnv, current))!
 	expect(firstApply).toMatchObject({ planned: 8, applied: 8, phase: 'apply' })
+	expect(JSON.parse(firstApply.cursor_json!)).toMatchObject({
+		type: 'execution_context',
+	})
 	const secondApply = (await applyNextUnifiedPermissionPage(
 		testEnv,
 		firstApply,

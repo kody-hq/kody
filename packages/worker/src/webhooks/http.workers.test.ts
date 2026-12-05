@@ -317,6 +317,7 @@ async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 		'users',
 		'handles',
 		'org_memberships',
+		'unified_permission_coverage',
 		'orgs',
 		'package_slug_redirects',
 		'package_kody_id_redirects',
