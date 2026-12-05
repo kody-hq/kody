@@ -198,4 +198,8 @@ if (isExecutedDirectly(import.meta.url)) {
 	console.log('New origin accepted previous platform and runtime bundles.')
 	await checkWorkerSkew([oldOrigin, platform, runtime])
 	console.log('Previous origin accepted new platform and runtime bundles.')
+	await checkWorkerSkew([oldOrigin, platform, oldRuntime])
+	console.log('Previous origin accepted new platform with previous runtime.')
+	await checkWorkerSkew([origin, oldPlatform, runtime])
+	console.log('New origin accepted previous platform with new runtime.')
 }
