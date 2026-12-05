@@ -221,6 +221,14 @@ export function ConnectSecretsPlacementApproval({
 						names,
 						parts: view.parts,
 						credentialId: pageInput.placementCredentialId,
+						...(pageInput.approval.scope === 'package'
+							? {
+									target: {
+										scope: 'package',
+										storagePackageId: pageInput.approval.storagePackageId,
+									},
+								}
+							: {}),
 					},
 				})
 			}

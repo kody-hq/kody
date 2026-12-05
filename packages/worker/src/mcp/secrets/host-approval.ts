@@ -104,7 +104,8 @@ export function buildSecretHostBulkApprovalUrlIfNeeded(input: {
 	})
 }
 
-function applyHostApprovalScopeParams(
+/** Adds `scope` plus the package or session id an approval link names. */
+export function applyHostApprovalScopeParams(
 	url: URL,
 	scope: SecretScope,
 	storageContext: StorageContext | null | undefined,
