@@ -94,84 +94,62 @@ Values: `everyone` (default) | `experiments_opt_in`.
 
 ## Surfaces
 
-- **Admin UI**: `/admin/feature-flags` (Start server functions in
-  `admin-mutations.ts`), admin-role gated, audited via `logAuditEvent`
-  (`feature_flag_*` actions). Flags render in a searchable, filterable
-  `RecordTable` with per-row rollout and metric status indicators; expanding a
-  row opens the global rollout form, metric panel, Organization overrides (by
-  org handle), User overrides, and guarded stale deletion.
-- **MCP capabilities**: `adminFeatureFlagList`, `adminFeatureFlagSet`,
+- **Admin UI** `/admin/feature-flags` (server functions in
+  `admin-mutations.ts`): admin-role gated, audited via `logAuditEvent`
+  (`feature_flag_*`). Searchable `RecordTable` with rollout and metric status;
+  expanded rows hold the global form, metric panel, org overrides (by handle),
+  user overrides and guarded stale deletion.
+- **MCP:** `adminFeatureFlagList`, `adminFeatureFlagSet`,
   `adminFeatureFlagOverride`, `adminFeatureFlagOrgOverride` (`{ key, orgId }` or
-  `{ key, org }` with `enabled` and an optional `note`, or `clear: true`),
-  [`adminFeatureFlagDeleteStale({ key, dryRun? })`](../../../packages/worker/src/mcp/capabilities/admin/admin-feature-flag-delete-stale.ts).
-  Use `dryRun: true` to count the stale key's global row and user, org, and repo
-  overrides without deleting them. A deletion uses the same audited path as the
-  admin UI. Both return counts per table and the pre-delete flag, if present
-  (admin role required, `contextRuns: 'deny'`).
-- **Client**: evaluated per-request in `loadSessionInfo` (cached per request in
-  `request-feature-flags-cache.ts`) and shipped as `session.featureFlags`; gate
-  UI with `isFeatureFlagEnabled(session, key)` from
-  `packages/worker/client/feature-flags.ts`.
-- **Execute fetch gateway**: each `KodyFetchGateway` call gets freshly
-  deserialized props, so request-keyed memos miss across one execution's
-  fetches. The host sets `executionId` on the run's gateway props, and
+  `{ key, org }` with `enabled` and optional `note`, or `clear: true`),
+  [`adminFeatureFlagDeleteStale({ key, dryRun? })`](../../../packages/worker/src/mcp/capabilities/admin/admin-feature-flag-delete-stale.ts)
+  (`dryRun: true` counts global, user, org and repo rows without deleting; both
+  modes return per-table counts and the pre-delete flag; admin,
+  `contextRuns: 'deny'`).
+- **Client:** evaluated in `loadSessionInfo` (per-request cache
+  `request-feature-flags-cache.ts`) as `session.featureFlags`; gate with
+  `isFeatureFlagEnabled(session, key)` (`client/feature-flags.ts`).
+- **Execute fetch gateway:** each `KodyFetchGateway` call has fresh props, so
+  request memos miss. The host sets `executionId` and
   `feature-flags/execution-scope.ts` reuses `evaluateFeatureFlag`,
-  `isFeatureGloballyEnabled`, and the supplier flag's org-owner lookup for that
-  id (KODY-CS). The next execution gets a new id and reads D1 again. Only
-  settled reads cross gateway calls: each call is its own Workers request, and
-  one awaiting another's in-flight read is cancelled as hung.
-- **Capability gating**: a capability definition may declare
-  `featureFlag: <key>`; `access-control.ts` hides it from search and denies
-  execution when the flag evaluates off for the caller. Flag-gated capabilities
-  require an authenticated caller whose stable id resolves to a `users.id`;
-  anonymous callers, unresolvable identities, missing flag maps, and evaluation
-  failures all fail closed. The flag map is only resolved when the registry
-  actually contains a gated capability.
+  `isFeatureGloballyEnabled` and the supplier flag's org-owner lookup per id
+  (KODY-CS). Only settled reads are shared (awaiting another call's in-flight
+  read is cancelled as hung).
+- **Capability gating:** `featureFlag: <key>` on a definition makes
+  `access-control.ts` hide it from search and deny execution when off. Requires
+  a stable id resolving to `users.id`; anonymous, unresolvable, missing map and
+  evaluation failure all fail closed. The map resolves only when a gated
+  capability exists.
 
-The registry ships with one permanent flag, `demo-indicator`, which renders a
-small badge in the app chrome and exists so the system stays exercised
-end-to-end. Experiment flags live in the same registry and are removed in the
-same way: delete the definition and every gate site.
+**Permanent flag:** `demo-indicator` (app chrome badge) keeps the system
+exercised. Experiments are removed by deleting the definition and every gate.
 
-`mcp-events-extension` is an experiment (default **off**, registry
-`defaultAudience: experiments_opt_in`) for the draft MCP Events extension
-(webhook delivery only; see
-[ADR 0059](../decisions/0059-mcp-events-extension-behind-flag.md) and
-[ADR 0087](../decisions/0087-mcp-events-no-client-declaration.md)). When on for
-an OAuth caller on the stateless lane, `server/discover` advertises
-`capabilities.events` and the server answers `events/list`, `events/subscribe`,
-and `events/unsubscribe`. Clients declare nothing. Only `kody.emits` topics
-declared with `mcp: true` are listed. When off (or the caller is not an OAuth
-principal), none of that is registered, and existing subscriptions stop
-receiving deliveries. Signed-in users can also turn it on from
-`/docs/mcp-events` (a per-user on override). The declared `successMetric` is
-`execute` event count, goal increase: event-driven clients follow deliveries
-with execute calls. Exposures use `exposureRecording: mcp-events-clients`
-(dedicated write from the `registerMcpEvents` `events/*` handlers only), so
-execute and other non-events MCP callers stay out of the on/off cohorts.
+**`mcp-events-extension`** (default **off**,
+`defaultAudience: experiments_opt_in`;
+[ADR 0059](../decisions/0059-mcp-events-extension-behind-flag.md),
+[ADR 0087](../decisions/0087-mcp-events-no-client-declaration.md)), webhook
+delivery only. On for an OAuth caller on the stateless lane: `server/discover`
+advertises `capabilities.events` and `events/list`, `events/subscribe`,
+`events/unsubscribe` answer, listing only `kody.emits` topics with `mcp: true`;
+clients declare nothing. Off or non-OAuth: nothing registered and existing
+subscriptions stop receiving. Users can self-enable at `/docs/mcp-events`
+(per-user override). Metric: `execute` event count, increase; exposures use
+`exposureRecording: mcp-events-clients` (written only by `registerMcpEvents`
+`events/*` handlers).
 
-Because that cohort only counts `events/*` callers, it reads near zero when the
-connected hosts cannot use events at all (Claude Code, Codex, and Cursor never
-call `events/*`). `adminFeatureFlagList` therefore also attaches a
-`clientSupportReadout` for this flag, read from `kody_mcp_protocol_events`
-(blob9 records whether a request's client capabilities declare events). It
-splits month-to-date MCP users into `doesNotAdvertise` (never declared events
-and never called `events/*`), `advertisesNotSubscribed` (declared events or
-called an `events/*` method, never `events/subscribe`), and `subscribed`, in
-total and per client name. Readout criteria for ending the experiment (#3686):
-judge adoption only among users whose clients advertise events
-(`advertisesNotSubscribed + subscribed`), not all MCP users. A low on-cohort
-count with most users in `doesNotAdvertise` means host support is missing, not
-that the feature failed; remove only if events-advertising users stay below 10
-for the window, or if they advertise but almost none subscribe. Enable for
-experiment members with
-`adminFeatureFlagSet({ key: "mcp-events-extension", enabled: true, audience: "experiments_opt_in" })`.
-Remove the flag and gate sites when the experiment ends.
+- Hosts like Claude Code, Codex and Cursor never call `events/*`, so
+  `adminFeatureFlagList` adds `clientSupportReadout` from
+  `kody_mcp_protocol_events` (blob9 = client declared events): month-to-date
+  users split into `doesNotAdvertise`, `advertisesNotSubscribed` (declared or
+  called `events/*`, never subscribed) and `subscribed`, total and per client.
+- Ending criteria (#3686): judge adoption among advertising users
+  (`advertisesNotSubscribed + subscribed`) only. Remove if they stay below 10
+  for the window or almost none subscribe. Enable for members with
+  `adminFeatureFlagSet({ key: "mcp-events-extension", enabled: true, audience: "experiments_opt_in" })`.
 
 ## Success metrics
 
-Every flag exists to move something; the `successMetric` field on a registry
-definition states what, in code review, alongside the flag itself:
+`successMetric` states in code review what the flag should move:
 
 ```ts
 successMetric: {
@@ -186,65 +164,42 @@ successMetric: {
 }
 ```
 
-When `target` is set, the admin table and expanded editor compare the fair on
-cohort against that target (requiring at least 10 fair on-cohort users) and show
-progress toward it, with the fair off cohort as secondary context. When `target`
-is omitted, the admin UI falls back to comparing the fair on and off cohorts
-(requiring at least 10 users in each).
-
-The field is compile-checked against the closed `UsageEventType` union
-(`packages/worker/universal/usage-event-types.ts`), so a flag can only be judged
-against a metric the usage-metering pipeline already collects. It stays optional
-for genuinely unmeasurable flags (like the permanent `demo-indicator`), but the
-admin UI and the `adminFeatureFlagList` capability render a notice strongly
-recommending one everywhere else.
+With `target`, admin compares the fair on cohort to it (≥ 10 on users), with off
+as context; without, it compares fair on vs off (≥ 10 each). `eventType` is
+compile-checked against the closed `UsageEventType` union
+(`universal/usage-event-types.ts`). Optional for unmeasurable flags
+(`demo-indicator`); admin UI and `adminFeatureFlagList` recommend one elsewhere.
 
 ### Exposures
 
-Current flag state cannot reconstruct who was inside a percentage rollout last
-week, so measured flags record **exposures** at their configured write site
-`(stable user id, flag key, on/off, assignment source, timestamp)`. Most flags
-use the two evaluation chokepoints (the app session flag cache and the MCP
-caller flag resolver). The app session cache records **once per HTTP request**.
-The MCP resolver records when it loads a user's evaluations, at most **once per
-15 second TTL per isolate**, and call sites in that window reuse the evaluation.
-Stateless `/mcp` builds a new caller context per request, so a window of
-stateless tools/calls still shares that one write. **Lower exposure counts are
-expected and more accurate**: they count the assignment the user saw, not each
-call site or each stateless request inside the window. A kill switch or override
-can be stale until the TTL expires. Evaluation failures are not cached and fail
-closed (every flag off) without an exposure write, and execute refuses before
-loading a worker with `Error('Feature flag evaluation failed')`. That error's
-`cause` is the underlying D1 or evaluation failure from
-`callerFeatureFlagEvaluationFailure`, so the refusal never spends daily quota.
-Flags with `exposureRecording: 'mcp-events-clients'` write only when an MCP
-client calls an `events/*` method, so other MCP callers stay outside that
-experiment frame. The write path mirrors usage metering — the `FLAG_EXPOSURES`
-Analytics Engine dataset in production/preview, the D1
-`feature_flag_exposure_rollups` table (migration `0001-squashed-init.sql`,
-90-day retention) in local dev and tests — and never throws.
+Current state cannot reconstruct past rollouts, so measured flags record
+**exposures**
+`(stable user id, flag key, on/off, assignment source, timestamp)`:
 
-The assignment source (`default` / `global` / `rollout` / `override` / `org`) is
-what keeps the readout honest: `override` and `org` users are hand-picked and
-excluded from on/off comparisons (their usage is still shown as the override and
-org override cohorts), while `rollout` users are deterministically bucketed.
+- Write sites: the app session cache (**once per HTTP request**) and the MCP
+  caller resolver (on load, at most **once per 15 s TTL per isolate**; stateless
+  `/mcp` requests in that window share one write). Lower counts are expected and
+  more accurate. Kill switches and overrides can lag by the TTL.
+  `mcp-events-clients` flags write only on `events/*` calls.
+- Evaluation failures are not cached, fail closed without a write, and execute
+  refuses before loading a worker with `Error('Feature flag evaluation failed')`
+  (`cause` from `callerFeatureFlagEvaluationFailure`), spending no quota.
+- Storage mirrors usage metering and never throws: `FLAG_EXPOSURES` Analytics
+  Engine in production/preview; D1 `feature_flag_exposure_rollups` (90-day
+  retention) locally and in tests.
+- Sources `default` / `global` / `rollout` / `override` / `org`: `override` and
+  `org` users are hand-picked and excluded from on/off (shown as override and
+  org cohorts); `rollout` users are deterministic.
 
 ### Readout
 
-`success-metric-readout.ts` joins exposures with the usage event stream for the
-declared `eventType` over the current UTC month to date, splits users into
-on/off cohorts, and aggregates event count, error rate, and average duration per
-cohort. Users with any override-sourced exposure are excluded from on/off and
-aggregated into `override`; users with org-sourced exposures (and no user
-override) go to `orgOverride`. Users who saw both fair values inside the window
-are counted as `mixedUsers` and excluded from on/off (month-level usage cannot
-be split at the switch without contaminating the later cohort). The admin UI
-(`/admin/feature-flags`) and `adminFeatureFlagList` attach this readout to every
-measured flag. The comparison is decision support for a human — "keep rolling
-out or kill it" stays an operator call, not an automated one.
-
-In production the readout is two Analytics Engine SQL queries. Analytics Engine
-rejects the whole query (HTTP 422) when `max()` gets a String column, so the
-latest exposure per user is `max(timestamp)`, never `max(blob5)`;
-`success-metric-readout.node.test.ts` guards this. A failed query degrades to
-`status: 'unavailable'` with the underlying SQL/HTTP error in `reason`.
+`success-metric-readout.ts` joins exposures with the declared `eventType` over
+the UTC month to date and aggregates event count, error rate and average
+duration per cohort. Override exposures go to `override`, org exposures (no user
+override) to `orgOverride`, users who saw both fair values to `mixedUsers`; all
+excluded from on/off. Admin UI and `adminFeatureFlagList` attach it to every
+measured flag; the keep-or-kill call stays human. Production uses two Analytics
+Engine SQL queries; `max()` on a String column rejects the whole query (HTTP
+422), so use `max(timestamp)`, never `max(blob5)`
+(`success-metric-readout.node.test.ts`). Failures degrade to
+`status: 'unavailable'` with the error in `reason`.
