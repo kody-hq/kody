@@ -16,7 +16,7 @@ deploys, code, or database are broken (see decision record 0004).
   - jobs-worker `GET /health` and `GET /health/components` over a service
     binding (no public jobs hostname; JOBS_DB rides on the Jobs component)
   - **Package execution** imports a real package and uses a stored credential
-    once per minute. See [canary provisioning](./canary/README.md).
+    once per minute. See [canary provisioning](./fixtures/canary/README.md).
   -     MCP execute evidence: a successful authenticated execute completion in the
     previous minute (read cheaply from `/health/components`) skips a synthetic.
     Otherwise the worker runs at most one authenticated

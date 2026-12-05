@@ -9,7 +9,7 @@ this fixture and credential use only for the mapped canary key.
    the status worker's hostname as its only approved host, and header placement
    `X-Canary-Credential: {value}`. Map the key to the package's `status-canary`
    need for the canary principal.
-2. Mint a renewable headless API token with the execute scopes and the
+2. Mint a renewable headless API token with the `org:execute` scope and the
    least-privilege profile that can run the fixture and use its key. Set
    `STATUS_PACKAGE_EXECUTE_CANARY_TOKEN` last, after the import and mapping are
    ready. The check stays unknown until both Worker secrets are configured.
