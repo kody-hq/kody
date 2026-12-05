@@ -573,6 +573,19 @@ function stopChild(child: ChildProcess) {
 	})
 }
 
+/** `fetch failed` alone hides why; undici puts the reason on `cause`. */
+function describeFetchError(error: unknown) {
+	if (!(error instanceof Error)) return String(error)
+	const cause = error.cause
+	const detail =
+		cause instanceof Error
+			? [(cause as { code?: unknown }).code, cause.message]
+					.filter((part) => typeof part === 'string' && part !== '')
+					.join(' ')
+			: ''
+	return detail ? `${error.message}: ${detail}` : error.message
+}
+
 async function waitForOk(
 	url: string,
 	timeoutMs: number,
@@ -596,7 +609,7 @@ async function waitForOk(
 			if (response.ok) return
 			lastError = `HTTP ${response.status}`
 		} catch (error) {
-			lastError = error instanceof Error ? error.message : String(error)
+			lastError = describeFetchError(error)
 		}
 		await new Promise((done) => setTimeout(done, 250))
 	}

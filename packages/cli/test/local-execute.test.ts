@@ -1164,6 +1164,42 @@ export default async function main() {
 )
 
 test(
+	'runLocalExecute checks --credential against the package graph entry binding',
+	{ timeout: 180_000 },
+	async () => {
+		reset()
+		packageGraphStatus = {
+			status: 200,
+			body: {
+				imports: [],
+				warnings: [],
+				modules: [gatewayFetchShimModule],
+				packageBindings: { 'pkg-github': 'kpb1.entry-binding' },
+			},
+		}
+		const result = await runLocalExecute({
+			code: 'export default () => 1',
+			token: goodToken,
+			apiUrl,
+			credentials: { github: 'bot' },
+		})
+		assert.equal(result.isError, false)
+		const checkCall = proxyRequests.find(
+			(request) =>
+				request.url === '/v1/capability-proxy/call' &&
+				Array.isArray((request.body as { path?: unknown })?.path) &&
+				(request.body as { path: Array<string> }).path.join('.') ===
+					'kody.credentialClientCheck',
+		)
+		assert.deepEqual(checkCall?.body, {
+			path: ['kody', 'credentialClientCheck'],
+			args: [{ packageId: 'kpb1.entry-binding' }],
+			credentials: { github: 'bot' },
+		})
+	},
+)
+
+test(
 	'runLocalExecute refuses --credential when the session lacks credential-call-map',
 	{ timeout: 180_000 },
 	async () => {

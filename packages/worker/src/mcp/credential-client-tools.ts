@@ -103,11 +103,21 @@ export function createCredentialClientKodyTools(input: {
 				const callMap = input.options.callMap ?? null
 				if (!callMap) return { warnings: [] }
 				const packageId = await input.options.resolvePackageId(args.packageId)
+				// A host-signed binding names the run's entry packages, so a
+				// pick for an imported package's need is checked against it.
+				const entries =
+					packageId && input.options.runEntries
+						? await input.options.runEntries(args.packageId)
+						: null
 				const { warnings, map } = await validateCredentialCallMap({
 					env: input.env,
 					request: input.callerContext.request ?? null,
 					map: callMap,
-					packageIds: packageId ? [packageId] : [],
+					packageIds: entries?.packageIds.length
+						? entries.packageIds
+						: packageId
+							? [packageId]
+							: [],
 					strict: args.strict === true,
 					baseUrl: input.callerContext.baseUrl,
 				})

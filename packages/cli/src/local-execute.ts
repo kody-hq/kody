@@ -286,25 +286,14 @@ export async function runLocalExecute(
 	let credentials = input.credentials
 	let pinnedCredentials: CredentialCallMapInput | undefined
 	if (credentials) {
-		const preflight = await untilAborted(
+		const supported = await untilAborted(
 			(async () => {
 				const session = await openCapabilityProxySession(client)
 				assertCredentialCallMapSupported(session, input)
-				input.onStatus?.('Checking --credential picks against CapabilityProxy…')
-				return await checkCredentialCallMap({
-					...client,
-					credentials: input.credentials!,
-					conversationId: input.conversationId,
-				})
 			})(),
 			input.signal,
 		)
-		if (preflight === setupCancelled) return cancelledDuringSetup()
-		credentials = preflight.credentials ?? credentials
-		pinnedCredentials = preflight.credentials
-		for (const warning of preflight.warnings) {
-			input.onStatus?.(warning)
-		}
+		if (supported === setupCancelled) return cancelledDuringSetup()
 	}
 
 	// Always fetch package-graph: origin returns the gateway-fetch shim even
@@ -338,6 +327,27 @@ export async function runLocalExecute(
 	// A reused graph is already stored; only a new revision is written.
 	if (packageGraph.revision && !packageGraph.reused) {
 		graphCache?.set(packageGraph)
+	}
+	if (credentials) {
+		// Any signed binding carries the run's entry packages, so imported
+		// packages' needs (not just this module's) count as needs here.
+		const entryBinding = Object.values(packageGraph.packageBindings ?? {})[0]
+		input.onStatus?.('Checking --credential picks against CapabilityProxy…')
+		const preflight = await untilAborted(
+			checkCredentialCallMap({
+				...client,
+				credentials,
+				conversationId: input.conversationId,
+				...(entryBinding ? { packageId: entryBinding } : {}),
+			}),
+			input.signal,
+		)
+		if (preflight === setupCancelled) return cancelledDuringSetup()
+		credentials = preflight.credentials ?? credentials
+		pinnedCredentials = preflight.credentials
+		for (const warning of preflight.warnings) {
+			input.onStatus?.(warning)
+		}
 	}
 	const packageGraphMs = performance.now() - graphStartedMs
 	const packageGraphCacheMiss = packageGraph.reused

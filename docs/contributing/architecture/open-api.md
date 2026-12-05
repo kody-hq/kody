@@ -331,9 +331,11 @@ module and does not silently hop to `kody.execute`. See
   `kody.credentialClientCheck({ packageId?, strict? })` checks the map before
   code runs. The session's `features` lists `credential-call-map` when origin
   serves both. Handles bind to the CapabilityProxy token, not a run, and a
-  claimed `packageId` must pass `package:execute`. A client `fetch` carries only
-  the handle in `x-kody-credential-client`, so it always takes the gateway-fetch
-  hop, where origin places the credential. See
+  claimed `packageId` must pass `package:execute`; when it is a package-graph
+  binding, the check counts the needs of every entry package signed into it (the
+  CLI sends one, so an imported package's need is not "unknown"). A client
+  `fetch` carries only the handle in `x-kody-credential-client`, so it always
+  takes the gateway-fetch hop, where origin places the credential. See
   [CLI local credential runtime](../contracts/cli-local-credential-runtime.md).
 - Stamped `packageStorage` / `packageSecrets`: local shim factories hop as
   `kody.packageStorage*` / `kody.packageSecret*` (secret authority via
