@@ -94,7 +94,10 @@ import {
 	webhookRateLimitConfigFor,
 	webhookSyncInvocationTimeoutMs,
 } from './types.ts'
-import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 function decodePathComponent(value: string) {
 	try {
@@ -1142,8 +1145,9 @@ export async function handleWebhookIngressRequest(
 			{
 				label: 'webhook.sync_invocation',
 				timeoutMs: webhookSyncInvocationTimeoutMs,
+				drainMs: outboundTimeoutMs.durableObject,
 			},
-			() =>
+			(signal) =>
 				dispatchWebhookInvocation({
 					env,
 					baseUrl,
@@ -1155,6 +1159,7 @@ export async function handleWebhookIngressRequest(
 					claimOwner: deliveryId,
 					...(idempotencyParamsHash ? { idempotencyParamsHash } : {}),
 					...(idempotencyHashParams ? { idempotencyHashParams } : {}),
+					signal,
 				}),
 		)
 		if (response.status === 409) {
