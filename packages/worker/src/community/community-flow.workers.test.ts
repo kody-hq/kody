@@ -307,7 +307,7 @@ test('public package flow works end-to-end through capability handlers', async (
 	expect(publishResult).toMatchObject({
 		name: `@usera/${kodyId}`,
 		kody_id: kodyId,
-		license: '',
+		license: 'MIT',
 		version: '1.0.4',
 		status: 'active',
 		pinned_commit: publishedCommit,

@@ -1,4 +1,8 @@
-import { isPackageAppOwnCookieName } from './package-app-cookie-prefix.ts'
+import {
+	isPackageAppOwnCookieName,
+	packageAppCookieNameDroppedLabel,
+	packageAppOwnCookieNameSource,
+} from '@kody-internal/shared/package-app-cookie-name.ts'
 
 /**
  * Strip Set-Cookie Domain attributes that would scope a cookie beyond the
@@ -102,7 +106,7 @@ export function logPackageAppSetCookieNamesDropped(input: {
 	surface?: string
 }) {
 	if (input.dropped.length === 0) return
-	console.warn('package-app-set-cookie-name-dropped', {
+	console.warn(packageAppCookieNameDroppedLabel, {
 		hostname: input.hostname,
 		pathname: input.pathname,
 		surface: input.surface ?? 'host',
@@ -316,11 +320,7 @@ export function createPackageAppSetCookieScrubHostSource(input: {
 const __kodyPackageAppCookieApexes = ${apexJson};
 const __kodyPackageAppCookiePrefix = ${cookiePrefixJson};
 
-function __kodyIsPackageAppOwnCookieName(name) {
-	return name.startsWith(__kodyPackageAppCookiePrefix) ||
-		name.startsWith('__Host-' + __kodyPackageAppCookiePrefix) ||
-		name.startsWith('__Secure-' + __kodyPackageAppCookiePrefix);
-}
+${packageAppOwnCookieNameSource}
 
 function __kodyNormalizeSetCookieDomain(raw) {
 	return String(raw ?? '').trim().toLowerCase().replace(/^\\./, '').replace(/\\.+$/, '');
@@ -397,7 +397,7 @@ function __kodyScrubPackageAppSetCookieDomains(response, responseHostname) {
 	for (const cookie of setCookies) {
 		const pair = String(cookie).split(';', 1)[0] ?? '';
 		const cookieName = (pair.split('=', 1)[0] ?? '').trim() || '(unknown)';
-		if (!__kodyIsPackageAppOwnCookieName(cookieName)) {
+		if (!__kodyIsPackageAppOwnCookieName(cookieName, __kodyPackageAppCookiePrefix)) {
 			changed = true;
 			dropped.push(cookieName);
 			continue;
