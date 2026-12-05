@@ -76,7 +76,7 @@ test('concurrent first-run installs into the shared cache install once and all s
 	}
 })
 
-test('an install lock left by a dead process is taken over', async () => {
+test('an install lock left by a dead process is taken over by one waiter', async () => {
 	const dir = await mkdtemp(join(tmpdir(), 'kody-cache-stale-'))
 	try {
 		const root = join(dir, 'deps', 'dev-runtime', '1.0.0')
@@ -87,9 +87,17 @@ test('an install lock left by a dead process is taken over', async () => {
 		await new Promise((resolve) => exited.on('close', resolve))
 		await mkdir(`${root}.lock`, { recursive: true })
 		await writeFile(join(`${root}.lock`, 'pid'), String(deadPid))
-		const result = await runInstaller({ root, log, delayMs: 0 })
-		assert.equal(result.code, 0, result.stderr)
-		assert.equal((await readFile(log, 'utf8')).trim().split('\n').length, 1)
+		const results = await Promise.all(
+			Array.from({ length: 4 }, () =>
+				runInstaller({ root, log, delayMs: 300 }),
+			),
+		)
+		for (const result of results) assert.equal(result.code, 0, result.stderr)
+		assert.equal(
+			(await readFile(log, 'utf8')).trim().split('\n').length,
+			1,
+			'waiters that all saw the dead lock still install once',
+		)
 	} finally {
 		await rm(dir, { recursive: true, force: true })
 	}

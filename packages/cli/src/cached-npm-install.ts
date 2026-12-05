@@ -67,6 +67,8 @@ export async function ensureCachedNpmPackages(input: {
 
 /** A lock whose holder never wrote its pid is abandoned after this long. */
 const unreadableLockGraceMs = 30_000
+/** No install takes this long, so an older lock is abandoned even if its pid was reused. */
+const lockMaxAgeMs = 15 * 60_000
 const lockPollMs = 100
 
 /**
@@ -117,38 +119,64 @@ export async function installCacheDirOnce(input: {
 }
 
 async function acquireCacheDirLock(lockDir: string) {
-	const pidPath = join(lockDir, 'pid')
 	for (;;) {
 		try {
 			await mkdir(lockDir)
-			await writeFile(pidPath, String(process.pid))
+			await writeFile(join(lockDir, 'pid'), String(process.pid))
 			return async () => {
 				await rm(lockDir, { recursive: true, force: true })
 			}
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
 		}
-		if (await cacheDirLockAbandoned(lockDir, pidPath)) {
-			// Take over by renaming first, so only one waiter removes it.
-			const abandoned = `${lockDir}.abandoned-${process.pid}-${Date.now()}`
-			await rename(lockDir, abandoned).then(
-				() => rm(abandoned, { recursive: true, force: true }),
-				() => {},
-			)
+		if (await cacheDirLockAbandoned(lockDir)) {
+			await removeAbandonedLock(lockDir)
 			continue
 		}
 		await new Promise((resolve) => setTimeout(resolve, lockPollMs))
 	}
 }
 
-async function cacheDirLockAbandoned(lockDir: string, pidPath: string) {
-	const pid = Number(await readFile(pidPath, 'utf8').catch(() => ''))
+/**
+ * Only the waiter holding `lockDir.takeover` removes an abandoned lock, and it
+ * re-checks under that guard, so a waiter that judged an earlier lock dead
+ * never removes the live lock another waiter took after it.
+ */
+async function removeAbandonedLock(lockDir: string) {
+	const guard = `${lockDir}.takeover`
+	try {
+		await mkdir(guard)
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+		if (await lockOlderThan(guard, unreadableLockGraceMs)) {
+			await rm(guard, { recursive: true, force: true })
+		}
+		return
+	}
+	try {
+		if (await cacheDirLockAbandoned(lockDir)) {
+			await rm(lockDir, { recursive: true, force: true })
+		}
+	} finally {
+		await rm(guard, { recursive: true, force: true })
+	}
+}
+
+async function cacheDirLockAbandoned(lockDir: string) {
+	if (await lockOlderThan(lockDir, lockMaxAgeMs)) return true
+	const pid = Number(
+		await readFile(join(lockDir, 'pid'), 'utf8').catch(() => ''),
+	)
 	if (Number.isInteger(pid) && pid > 0) return !processAlive(pid)
-	const started = await stat(lockDir).then(
+	return await lockOlderThan(lockDir, unreadableLockGraceMs)
+}
+
+async function lockOlderThan(path: string, ageMs: number) {
+	const created = await stat(path).then(
 		(info) => info.mtimeMs,
 		() => null,
 	)
-	return started !== null && Date.now() - started > unreadableLockGraceMs
+	return created !== null && Date.now() - created > ageMs
 }
 
 function processAlive(pid: number) {
