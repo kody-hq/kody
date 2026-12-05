@@ -47,6 +47,18 @@ export type McpEventSubscriptionRecord = {
 	updatedAt: string
 }
 
+export type McpEventSubscriptionEncryptedSecrets = {
+	current: string
+	previous: string | null
+	previousExpiresAt: string | null
+}
+
+export type DeliverableMcpEventSubscription = McpEventSubscriptionRecord & {
+	encryptedSecrets: McpEventSubscriptionEncryptedSecrets
+	/** The OAuth client is an owned client that was revoked. */
+	oauthClientRevoked: boolean
+}
+
 type McpEventSubscriptionRow = {
 	id: string
 	user_id: OwnerId
@@ -67,10 +79,27 @@ type McpEventSubscriptionRow = {
 	updated_at: string
 }
 
-const selectColumns = `id, user_id, oauth_client_id, profile_id,
-	event_name, arguments_json, callback_url, secret_encrypted,
-	previous_secret_encrypted, previous_secret_expires_at, refresh_before,
-	verified_at, active, last_delivery_at, last_error, created_at, updated_at`
+const columnNames = [
+	'id',
+	'user_id',
+	'oauth_client_id',
+	'profile_id',
+	'event_name',
+	'arguments_json',
+	'callback_url',
+	'secret_encrypted',
+	'previous_secret_encrypted',
+	'previous_secret_expires_at',
+	'refresh_before',
+	'verified_at',
+	'active',
+	'last_delivery_at',
+	'last_error',
+	'created_at',
+	'updated_at',
+] as const
+
+const selectColumns = columnNames.join(', ')
 
 const deliveryErrorCategories: ReadonlySet<string> =
 	new Set<McpEventDeliveryErrorCategory>([
@@ -402,71 +431,87 @@ export async function deleteMcpEventSubscription(input: {
 	return (result.meta?.changes ?? 0) > 0
 }
 
-/** Active, unexpired, verified subscriptions for one user's event name. */
+/**
+ * Active, unexpired, verified subscriptions for one user's event name, with
+ * whether each one's OAuth client is an owned client that was revoked.
+ */
 export async function listDeliverableMcpEventSubscriptions(input: {
 	db: D1Database
 	userId: OwnerId
 	eventName: string
 	now: Date
-}): Promise<Array<McpEventSubscriptionRecord>> {
+}): Promise<Array<DeliverableMcpEventSubscription>> {
 	const result = await input.db
 		.prepare(
-			`SELECT ${selectColumns} FROM mcp_event_subscriptions
-			 WHERE user_id = ? AND event_name = ? AND active = 1
-			   AND verified_at IS NOT NULL
-			   AND (refresh_before IS NULL OR refresh_before > ?)${andLiveDeletedAtSql()}
-			 ORDER BY id`,
+			`SELECT ${columnNames.map((column) => `s.${column}`).join(', ')},
+			   c.revoked_at IS NOT NULL AS oauth_client_revoked
+			 FROM mcp_event_subscriptions s
+			 LEFT JOIN user_mcp_oauth_clients c ON c.client_id = s.oauth_client_id
+			 WHERE s.user_id = ? AND s.event_name = ? AND s.active = 1
+			   AND s.verified_at IS NOT NULL
+			   AND (s.refresh_before IS NULL OR s.refresh_before > ?)${andLiveDeletedAtSql('s')}
+			 ORDER BY s.id`,
 		)
 		.bind(input.userId, input.eventName, input.now.toISOString())
-		.all<McpEventSubscriptionRow>()
-	return (result.results ?? []).map(toRecord)
+		.all<McpEventSubscriptionRow & { oauth_client_revoked: number }>()
+	return (result.results ?? []).map((row) => ({
+		...toRecord(row),
+		encryptedSecrets: {
+			current: row.secret_encrypted,
+			previous: row.previous_secret_encrypted,
+			previousExpiresAt: row.previous_secret_expires_at,
+		},
+		oauthClientRevoked: row.oauth_client_revoked === 1,
+	}))
+}
+
+/** Which of `ids` still exist (revoke paths delete rows mid fan-out). */
+export async function listLiveMcpEventSubscriptionIds(input: {
+	db: D1Database
+	userId: OwnerId
+	ids: Array<string>
+}): Promise<Set<string>> {
+	if (input.ids.length === 0) return new Set()
+	const result = await input.db
+		.prepare(
+			`SELECT id FROM mcp_event_subscriptions
+			 WHERE user_id = ? AND id IN (${input.ids.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.userId, ...input.ids)
+		.all<{ id: string }>()
+	return new Set((result.results ?? []).map((row) => row.id))
 }
 
 /**
  * Current secret plus, inside the rotation window, the previous one (for
  * Standard Webhooks multi-signature).
  */
-export async function readMcpEventSubscriptionSigningSecrets(input: {
-	db: D1Database
+export async function decryptMcpEventSubscriptionSigningSecrets(input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
-	userId: OwnerId
-	id: string
+	subscription: Pick<
+		DeliverableMcpEventSubscription,
+		'id' | 'userId' | 'encryptedSecrets'
+	>
 	now: Date
 }): Promise<Array<string>> {
-	const row = await input.db
-		.prepare(
-			`SELECT secret_encrypted, previous_secret_encrypted, previous_secret_expires_at
-			 FROM mcp_event_subscriptions WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.userId, input.id)
-		.first<
-			Pick<
-				McpEventSubscriptionRow,
-				| 'secret_encrypted'
-				| 'previous_secret_encrypted'
-				| 'previous_secret_expires_at'
-			>
-		>()
-	if (!row) {
-		throw new Error(`MCP event subscription ${input.id} not found.`)
-	}
-	const context = userMcpEventSubscriptionSecretContext(input.userId, input.id)
+	const { subscription } = input
+	const stored = subscription.encryptedSecrets
+	const context = userMcpEventSubscriptionSecretContext(
+		subscription.userId,
+		subscription.id,
+	)
 	const secrets = [
-		await decryptMcpEventSubscriptionSecret(
-			input.env,
-			row.secret_encrypted,
-			context,
-		),
+		await decryptMcpEventSubscriptionSecret(input.env, stored.current, context),
 	]
 	if (
-		row.previous_secret_encrypted &&
-		row.previous_secret_expires_at &&
-		row.previous_secret_expires_at > input.now.toISOString()
+		stored.previous &&
+		stored.previousExpiresAt &&
+		stored.previousExpiresAt > input.now.toISOString()
 	) {
 		secrets.push(
 			await decryptMcpEventSubscriptionSecret(
 				input.env,
-				row.previous_secret_encrypted,
+				stored.previous,
 				context,
 			),
 		)

@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { readMcpEventSigningSecrets } from '#worker/test-support/mcp-event-signing-secrets.ts'
 import { mcpEventSecretRotationGraceMs } from './constants.ts'
 import {
 	buildMcpEventSubscriptionId,
@@ -13,7 +14,6 @@ import {
 	getMcpEventSubscription,
 	listDeliverableMcpEventSubscriptions,
 	loadMcpEventSubscriptionForSubscribe,
-	readMcpEventSubscriptionSigningSecrets,
 	recordMcpEventDeliveryOutcome,
 	upsertMcpEventSubscription,
 	type McpEventSubscriptionKey,
@@ -127,7 +127,7 @@ test('upsert stores an encrypted secret and refreshes in place', async () => {
 		new Date(later.getTime() + 2 * hourMs).toISOString(),
 	)
 	await expect(
-		readMcpEventSubscriptionSigningSecrets({
+		readMcpEventSigningSecrets({
 			db,
 			env,
 			userId: ownerIdFromStored('user-1'),
@@ -143,7 +143,7 @@ test('secret rotation co-signs with the previous secret only during the grace wi
 	const rotatedAt = new Date(now.getTime() + 60_000)
 	await save(db, key(), { secret: secretB, at: rotatedAt })
 	const read = (at: Date) =>
-		readMcpEventSubscriptionSigningSecrets({
+		readMcpEventSigningSecrets({
 			db,
 			env,
 			userId: ownerIdFromStored('user-1'),
@@ -158,7 +158,7 @@ test('secret rotation co-signs with the previous secret only during the grace wi
 	await save(db, key(), { secret: secretB, at: rotatedAt })
 	await expect(read(rotatedAt)).resolves.toEqual([secretB, secretA])
 	await expect(
-		readMcpEventSubscriptionSigningSecrets({
+		readMcpEventSigningSecrets({
 			db,
 			env,
 			userId: ownerIdFromStored('user-2'),
@@ -197,7 +197,7 @@ test('a rotation that lands after subscribe loaded the row keeps the newer secre
 		now: at,
 	})
 	await expect(
-		readMcpEventSubscriptionSigningSecrets({
+		readMcpEventSigningSecrets({
 			db,
 			env,
 			userId: ownerIdFromStored('user-1'),
@@ -236,7 +236,7 @@ test('overlapping same-secret refreshes during a rotation keep the old co-signer
 		now: at,
 	})
 	await expect(
-		readMcpEventSubscriptionSigningSecrets({
+		readMcpEventSigningSecrets({
 			db,
 			env,
 			userId: ownerIdFromStored('user-1'),
@@ -285,7 +285,7 @@ test('refreshes that loaded the row before an unsubscribe do not restore its co-
 		})
 	}
 	await expect(
-		readMcpEventSubscriptionSigningSecrets({
+		readMcpEventSigningSecrets({
 			db,
 			env,
 			userId: ownerIdFromStored('user-1'),
@@ -321,7 +321,7 @@ test('a create that races another create rotates from the secret that landed fir
 		now,
 	})
 	await expect(
-		readMcpEventSubscriptionSigningSecrets({
+		readMcpEventSigningSecrets({
 			db,
 			env,
 			userId: ownerIdFromStored('user-1'),

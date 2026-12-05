@@ -7,16 +7,14 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { readMcpEventSigningSecrets } from '#worker/test-support/mcp-event-signing-secrets.ts'
 import { mcpEventSubscriptionsPerPrincipalMax } from './constants.ts'
 import {
 	subscribeMcpEvent,
 	type McpEventsPrincipal,
 	type McpEventsSubscribeParams,
 } from './subscribe.ts'
-import {
-	getMcpEventSubscription,
-	readMcpEventSubscriptionSigningSecrets,
-} from './subscriptions-repo.ts'
+import { getMcpEventSubscription } from './subscriptions-repo.ts'
 import { unsubscribeMcpEvent } from './unsubscribe.ts'
 
 const mocks = vi.hoisted(() => ({ listMcpEventSources: vi.fn() }))
@@ -267,7 +265,7 @@ test('refreshing with a new secret re-verifies and co-signs with the old secret'
 	expect(trips).toEqual(['BATCH', 'SELECT', 'INSERT'])
 	expect(callbackRequests).toHaveLength(2)
 	await expect(
-		readMcpEventSubscriptionSigningSecrets({
+		readMcpEventSigningSecrets({
 			db: env.APP_DB,
 			env,
 			userId: ownerIdFromStored('user-1'),
