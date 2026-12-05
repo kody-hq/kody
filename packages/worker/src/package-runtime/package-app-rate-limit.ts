@@ -30,27 +30,54 @@ export async function packageAppRateLimitBucketName(
 type StoredWindow = { windowStart: number; resetAtMs: number; count: number }
 
 const windowStorageKey = 'window'
+const leaseDivisor = 16
+const maxLeases = 10_000
+
+type Lease = {
+	windowStart: number
+	limit: number
+	tokens: number
+	remaining: number
+}
+
+/** Tokens this isolate holds per bucket for the current window. */
+const leases = new Map<string, Lease>()
+
+function rememberLease(name: string, lease: Lease) {
+	leases.delete(name)
+	leases.set(name, lease)
+	if (leases.size > maxLeases) {
+		const oldest = leases.keys().next().value
+		if (oldest !== undefined) leases.delete(oldest)
+	}
+}
 
 /**
  * One fixed-window counter for `kody.appRateLimit`. Each bucket is its own
- * Durable Object, so it is created next to the first caller (usually the
- * visitor's colo) and every later check is a local hop instead of a D1
- * primary write. The count is stored, so eviction does not reset a window,
- * and an alarm at the window end deletes it.
+ * Durable Object, created near its first caller, so it replaces a D1 primary
+ * write. `take` grants the caller a lease of tokens (one sixteenth of what is
+ * left, at least one) and counts the whole lease, so the window can never go
+ * over its limit while isolates spend leased tokens without a remote hop. The
+ * count is stored, so eviction does not reset a window, and an alarm at the
+ * window end deletes it.
  */
 export class PackageAppRateLimitBucket extends DurableObject {
 	async take(input: { limit: number; windowStart: number; resetAtMs: number }) {
 		const stored = this.ctx.storage.kv.get<StoredWindow>(windowStorageKey)
 		const current = stored?.windowStart === input.windowStart ? stored : null
 		const count = current?.count ?? 0
-		if (count >= input.limit) return { allowed: false, count }
+		if (count >= input.limit) return { granted: 0, count }
+		const granted = Math.max(
+			1,
+			Math.floor((input.limit - count) / leaseDivisor),
+		)
 		this.ctx.storage.kv.put(windowStorageKey, {
 			windowStart: input.windowStart,
 			resetAtMs: input.resetAtMs,
-			count: count + 1,
+			count: count + granted,
 		} satisfies StoredWindow)
 		if (!current) await this.ctx.storage.setAlarm(input.resetAtMs)
-		return { allowed: true, count: count + 1 }
+		return { granted, count: count + granted }
 	}
 
 	async alarm() {
@@ -89,24 +116,37 @@ export async function checkPackageAppRateLimit(input: {
 	const now = Math.floor((input.nowMilliseconds ?? Date.now()) / 1000)
 	const windowStart = Math.floor(now / windowSeconds) * windowSeconds
 	const resetAtMs = (windowStart + windowSeconds) * 1000
-	const bucket = input.buckets.getByName(
-		await packageAppRateLimitBucketName(
-			input.packageId,
-			input.key,
-			windowSeconds,
-		),
+	const name = await packageAppRateLimitBucketName(
+		input.packageId,
+		input.key,
+		windowSeconds,
 	)
-	const { allowed, count } = await bucket.take({
-		limit,
-		windowStart,
-		resetAtMs,
-	})
-	return {
+	const result = (allowed: boolean, remaining: number) => ({
 		allowed,
-		remaining: allowed ? Math.max(0, limit - count) : 0,
+		remaining: allowed ? remaining : 0,
 		resetAt: new Date(resetAtMs).toISOString(),
 		retryAfterSeconds: allowed
 			? null
 			: Math.max(1, windowStart + windowSeconds - now),
+	})
+	const lease = leases.get(name)
+	if (lease?.windowStart === windowStart && lease.limit === limit) {
+		if (lease.remaining === 0) return result(false, 0)
+		if (lease.tokens > 0) {
+			lease.tokens -= 1
+			lease.remaining -= 1
+			return result(true, lease.remaining)
+		}
 	}
+	const { granted, count } = await input.buckets
+		.getByName(name)
+		.take({ limit, windowStart, resetAtMs })
+	const remaining = granted === 0 ? 0 : limit - count + granted - 1
+	rememberLease(name, {
+		windowStart,
+		limit,
+		tokens: Math.max(0, granted - 1),
+		remaining,
+	})
+	return result(granted > 0, remaining)
 }

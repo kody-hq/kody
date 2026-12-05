@@ -147,3 +147,43 @@ test('package app rate limits validate the documented bounds', async () => {
 		).rejects.toThrow('appRateLimit received invalid arguments.')
 	}
 })
+
+test('package app rate limits spend a leased share of the window without a Durable Object call per check', async () => {
+	const packageId = `package-${crypto.randomUUID()}`
+	const windowStart = (Math.floor(Date.now() / 60_000) + 1) * 60_000
+	const options = {
+		buckets,
+		packageId,
+		key: 'reader',
+		limit: 160,
+		windowSeconds: 60,
+		nowMilliseconds: windowStart + 1,
+	}
+	const stub = buckets.getByName(
+		await packageAppRateLimitBucketName(packageId, 'reader', 60),
+	)
+	const storedCount = () =>
+		runInDurableObject(
+			stub,
+			(_instance, state) =>
+				state.storage.kv.get<{ count: number }>('window')?.count,
+		)
+
+	for (let index = 0; index < 10; index++) {
+		await expect(checkPackageAppRateLimit(options)).resolves.toMatchObject({
+			allowed: true,
+			remaining: 159 - index,
+		})
+	}
+	expect(await storedCount()).toBe(10)
+
+	await expect(checkPackageAppRateLimit(options)).resolves.toMatchObject({
+		allowed: true,
+		remaining: 149,
+	})
+	expect(await storedCount()).toBe(19)
+
+	await expect(
+		checkPackageAppRateLimit({ ...options, limit: 19 }),
+	).resolves.toMatchObject({ allowed: false, remaining: 0 })
+})
