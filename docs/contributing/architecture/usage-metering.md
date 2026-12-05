@@ -16,67 +16,48 @@ debits, admin cohort views and abuse detection. Plans and enforcement live in
 
 ## Per-user isolation
 
-Usage metering follows the repo-wide isolation invariant: every event carries a
-required billing scope id on `UsageEvent.userId`, the Analytics Engine index is
-that same id, and D1 rollups are keyed by `usage_rollups.user_id`. For Teams,
-that id is the **org billing id** (`orgId`). For a personal org the id equals
-the owner's stable user id, so AE `index1` / `blob1` and `usage_rollups.user_id`
-match the historical per-user key. Types and call sites still often name the
-field `userId` even though Analytics Engine `blob1` and `index1` are the org id.
+Every event carries a billing scope id in `UsageEvent.userId`, which is also the
+Analytics Engine index and `usage_rollups.user_id`. For Teams it is the **org
+billing id**; for a personal org it equals the owner's stable user id (the
+historical key). Code still names it `userId`.
 
-**Actor attribution** is separate: who triggered the metered unit lives in
-`actorUserId` / Analytics Engine `blob10` (empty for Automation runs). Org
-members share one rollup; account usage breakdowns can split by actor where
+**Actor attribution** (`actorUserId`, AE `blob10`; empty for Automation) is
+separate: org members share one rollup, split by actor where
 `usage_attribution_daily` is populated.
 
 ## The event schema
 
-Every chokepoint writes a
-[`UsageEvent`](../../../packages/worker/src/usage/record-usage.ts) with a
-billing scope id (`userId`), event type, and outcome. See [Sinks](#sinks) for
-the Analytics Engine column mapping.
+Each chokepoint writes a
+[`UsageEvent`](../../../packages/worker/src/usage/record-usage.ts) with billing
+scope id, event type and outcome ([column mapping](#sinks)). Blob positions live
+in `usageEventBlobIndexes` (0-based; AE SQL `blob1` to `blob13`).
 
-When `actorUserId` and `automationSource` are omitted at write time,
-`usageEventBlobs()` defaults `blob10` to `userId` (org billing id) for
-interactive runs and leaves `blob11` empty. Explicit Automation runs use
-`actorUserId: ''` and a non-empty `automationSource` when known. Allowed
-`automationSource` values written to Analytics Engine are `''`, `webhook`,
-`schedule`, and `email` (platform `event` automations map to `''`). Blob
-positions are centralized in `usageEventBlobIndexes` in
-`packages/worker/src/usage/record-usage.ts` (0-based array indexes; Analytics
-Engine SQL names them `blob1` through `blob13`).
-
-**Error name** (`errorName`, AE `blob13`) is a short sanitized token (for
-example `credential_need_undeclared` or `TimeoutError`), never a free-form
-message. It is written on `error` / `caught` outcomes for `package_export`,
-`package_static_call`, `job_run`, and `workflow_run` when extractable. Empty
-means success, extract failed, or a historical row from before this dimension
-existed. `adminFleetErrorRate` groups failed runs and static-call errors by day
-and `blob13`.
-
-**Connection attribution** (`connectionKey`, AE `blob12`) names the credential a
-unit came through, from `usageConnectionKey(request)`:
-`<credential kind>:<holder person id>:<credential id>`. Examples:
-`mcp-oauth:<person>:<oauth client id>`, `cli:<person>:<cli client id>`,
-`api-token:<person>:<token id>`, `schedule::<job id>`. The holder is the acting
-person (empty for Automation), so a shared OAuth client id such as the CLI
-splits by person. The credential id is last because OAuth client ids are URLs.
-OAuth and CLI bearer grants carry their client id on the caller-context wire
-(`oauthClientId`), which becomes `request.credential.id` and is inherited by
-nested invokes through lineage. `execute`, `dynamic_worker_invoke`, and
-`dynamic_worker_day` carry it; `dynamic_worker_day` takes only the connection
-key (`usageConnectionFieldsFromRequest`) so its actor blobs, which feed budget
-actor weights, keep their meaning. Events recorded before this field existed
-have an empty `blob12`.
-
-`eventType` is a closed union defined in the dependency-free
-`packages/worker/universal/usage-event-types.ts` (re-exported by
-`record-usage.ts`). Add new members there (never ad hoc strings at call sites)
-so the set of metrics stays reviewable in one place. The feature-flag registry
-declares flag success metrics against this union, and the flag-exposure stream
-(`FLAG_EXPOSURES` dataset, see
-[feature-flags.md](./feature-flags.md#success-metrics)) is joined with these
-events for the admin on/off cohort readout.
+- **Actor defaults:** omitted `actorUserId` and `automationSource` make
+  `usageEventBlobs()` default `blob10` to `userId` and leave `blob11` empty.
+  Automation runs write `actorUserId: ''` and `automationSource` `''`,
+  `webhook`, `schedule` or `email` (platform `event` automations map to `''`).
+- **Error name** (`errorName`, `blob13`): a short sanitized token (for example
+  `credential_need_undeclared`, `TimeoutError`), never a message, on `error` /
+  `caught` outcomes of `package_export`, `package_static_call`, `job_run` and
+  `workflow_run`. Empty means success, unextractable or historical.
+  `adminFleetErrorRate` groups by day and `blob13`.
+- **Connection** (`connectionKey`, `blob12`, from
+  `usageConnectionKey(request)`):
+  `<credential kind>:<holder person id>:<credential id>`, for example
+  `mcp-oauth:<person>:<oauth client id>`, `cli:<person>:<cli client id>`,
+  `api-token:<person>:<token id>`, `schedule::<job id>`. The holder is the
+  acting person (empty for Automation), so shared clients split by person; the
+  id is last because OAuth client ids are URLs. Bearer grants carry
+  `oauthClientId` on the caller-context wire (`request.credential.id`, inherited
+  through lineage). `execute`, `dynamic_worker_invoke` and `dynamic_worker_day`
+  carry it; `dynamic_worker_day` takes only the key
+  (`usageConnectionFieldsFromRequest`) so its budget actor blobs keep their
+  meaning. Older events have empty `blob12`.
+- **`eventType`** is a closed union in dependency-free
+  `packages/worker/universal/usage-event-types.ts`; add members there, never ad
+  hoc strings. Flag success metrics are declared against it and joined with
+  `FLAG_EXPOSURES` for cohort readouts
+  ([feature flags](./feature-flags.md#success-metrics)).
 
 ### Metrics and their chokepoints
 
