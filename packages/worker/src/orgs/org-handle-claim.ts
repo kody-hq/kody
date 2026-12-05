@@ -5,8 +5,9 @@
  */
 import { isUsernameClaimedInIdentity } from '#worker/identity/generated-username.ts'
 import {
-	getEffectiveUsernameValidationError,
+	getUsernameClaimValidation,
 	normalizeUsername,
+	type UsernameClaimValidation,
 } from '#worker/identity/username.ts'
 
 /** Same reserved copy the username signup form surfaces. */
@@ -30,14 +31,24 @@ export async function getOrgHandleClaimError(
 	db: D1Database,
 	env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
 ) {
+	return (await getOrgHandleClaim(slug, db, env)).error
+}
+
+/**
+ * {@link getOrgHandleClaimError} with the site-admin name-policy exemption:
+ * a site admin may claim reserved handles, never a taken or malformed one.
+ */
+export async function getOrgHandleClaim(
+	slug: string,
+	db: D1Database,
+	env?: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
+	options: { isSiteAdmin?: () => Promise<boolean> } = {},
+): Promise<UsernameClaimValidation> {
 	const normalized = normalizeUsername(slug)
-	const reservedOrFormat = await getEffectiveUsernameValidationError(
-		normalized,
-		env,
-	)
-	if (reservedOrFormat) return reservedOrFormat
+	const validation = await getUsernameClaimValidation(normalized, env, options)
+	if (validation.error) return validation
 	if (await isUsernameClaimedInIdentity(db, normalized)) {
-		return orgHandleTakenError
+		return { error: orgHandleTakenError, bypassedChecks: [] }
 	}
-	return null
+	return validation
 }

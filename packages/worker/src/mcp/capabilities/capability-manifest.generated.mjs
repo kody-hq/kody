@@ -27046,7 +27046,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminStatusIncident",
 					"domain": "admin",
-					"description": "Create, update, resolve or list manually authored status-page incidents. Create requires title, bodyMarkdown and impact; update and resolve require id. All writes require confirmPublic: true after reviewing the copy for private information. Admin-only and audited.",
+					"description": "Manage audited public status incidents. Create requires title, bodyMarkdown and impact; update and resolve require a manual incident id. Exclude requires a resolved probe incident id and a public reason; exact counts must still be retained. Attach moves a resolved manual incident id into one component history using UTC windows on days without probe samples. All writes require confirmPublic: true.",
 					"keywords": [
 						"admin",
 						"status page",
@@ -27073,7 +27073,9 @@ export const capabilityManifest = {
 									"create",
 									"update",
 									"resolve",
-									"list"
+									"list",
+									"exclude",
+									"attach"
 								]
 							},
 							"id": {
@@ -27121,6 +27123,49 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"maxLength": 600
+							},
+							"reason": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 600
+							},
+							"component": {
+								"type": "string",
+								"enum": [
+									"app",
+									"mcp",
+									"package_apps",
+									"package_execution",
+									"jobs",
+									"app_db",
+									"kv",
+									"assets"
+								]
+							},
+							"windows": {
+								"minItems": 1,
+								"maxItems": 10,
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"startedAt": {
+											"type": "string",
+											"format": "date-time",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+										},
+										"resolvedAt": {
+											"type": "string",
+											"format": "date-time",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+										}
+									},
+									"required": [
+										"startedAt",
+										"resolvedAt"
+									],
+									"additionalProperties": false
+								}
 							},
 							"confirmPublic": {
 								"type": "boolean"
@@ -27215,6 +27260,52 @@ export const capabilityManifest = {
 												],
 												"additionalProperties": false
 											}
+										},
+										"attachment": {
+											"type": "object",
+											"properties": {
+												"component": {
+													"type": "string",
+													"enum": [
+														"app",
+														"mcp",
+														"package_apps",
+														"package_execution",
+														"jobs",
+														"app_db",
+														"kv",
+														"assets"
+													]
+												},
+												"windows": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"properties": {
+															"startedAt": {
+																"type": "string",
+																"format": "date-time",
+																"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+															},
+															"resolvedAt": {
+																"type": "string",
+																"format": "date-time",
+																"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+															}
+														},
+														"required": [
+															"startedAt",
+															"resolvedAt"
+														],
+														"additionalProperties": false
+													}
+												}
+											},
+											"required": [
+												"component",
+												"windows"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -27229,6 +27320,35 @@ export const capabilityManifest = {
 									],
 									"additionalProperties": false
 								}
+							},
+							"excludedAttempts": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"day": {
+											"type": "string",
+											"format": "date",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+										},
+										"total": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991
+										},
+										"failed": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991
+										}
+									},
+									"required": [
+										"day",
+										"total",
+										"failed"
+									],
+									"additionalProperties": false
+								}
 							}
 						},
 						"required": [
@@ -27236,8 +27356,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminStatusIncidentInput = {\n\taction: \"create\" | \"update\" | \"resolve\" | \"list\"\n\tid?: number\n\ttitle?: string\n\tbodyMarkdown?: string\n\timpact?: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents?: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tnote?: string\n\tconfirmPublic?: boolean\n}",
-					"outputTypeDefinition": "type AdminStatusIncidentOutput = {\n\tincidents: Array<{\n\tid: number\n\ttitle: string\n\tbodyMarkdown: string\n\timpact: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tstartedAt: string\n\tresolvedAt: string | null\n\tupdates: Array<{\n\tat: string\n\taction: \"create\" | \"update\" | \"resolve\"\n\tnote: string | null\n}>\n}>\n}"
+					"inputTypeDefinition": "type AdminStatusIncidentInput = {\n\taction: \"create\" | \"update\" | \"resolve\" | \"list\" | \"exclude\" | \"attach\"\n\tid?: number\n\ttitle?: string\n\tbodyMarkdown?: string\n\timpact?: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents?: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tnote?: string\n\treason?: string\n\tcomponent?: \"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\"\n\twindows?: Array<{\n\tstartedAt: string\n\tresolvedAt: string\n}>\n\tconfirmPublic?: boolean\n}",
+					"outputTypeDefinition": "type AdminStatusIncidentOutput = {\n\tincidents: Array<{\n\tid: number\n\ttitle: string\n\tbodyMarkdown: string\n\timpact: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tstartedAt: string\n\tresolvedAt: string | null\n\tupdates: Array<{\n\tat: string\n\taction: \"create\" | \"update\" | \"resolve\"\n\tnote: string | null\n}>\n\tattachment?: {\n\tcomponent: \"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\"\n\twindows: Array<{\n\tstartedAt: string\n\tresolvedAt: string\n}>\n}\n}>\n\texcludedAttempts?: Array<{\n\tday: string\n\ttotal: number\n\tfailed: number\n}>\n}"
 				},
 				{
 					"name": "adminFeatureFlagOverride",
@@ -34907,6 +35027,119 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminCommunityOrphanForksCleanupInput = {\n\t/** When true, delete matching orphan rows. Defaults to false (preview only). */\n\tapply?: boolean\n\t/** Optional fork row ids to inspect. When set, only those ids that are true orphans are previewed or deleted. */\n\tfork_ids?: Array<string>\n}",
 					"outputTypeDefinition": "type AdminCommunityOrphanForksCleanupOutput = {\n\tapplied: boolean\n\tdeleted_count: number\n\torphans: Array<{\n\tfork_id: string\n\tlisting_id: string | null\n\tlisting_name: string | null\n\tlisting_kody_id: string | null\n\tforker_user_id: string\n\tforked_package_id: string\n\tforked_source_id: string\n\ttarget_kody_id: string\n\tcreated_at: string\n}>\n}"
+				},
+				{
+					"name": "adminCommunityListingLicenseBackfill",
+					"domain": "admin",
+					"description": "Admin-only backfill for active community listings whose license is empty: reads the license each package declares (package.json license, else a root LICENSE file) at the listing's pinned commit and writes only the listing license. apply defaults to false (preview). One page per call; resume with next_cursor until it is null. Audited.",
+					"keywords": [
+						"admin",
+						"community",
+						"listing",
+						"license",
+						"backfill"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"apply": {
+								"description": "When true, write the detected licenses. Defaults to false (preview only).",
+								"type": "boolean"
+							},
+							"cursor": {
+								"description": "Resume after this listing id from a prior next_cursor.",
+								"type": "string",
+								"minLength": 1
+							},
+							"limit": {
+								"description": "Listings to inspect this call (default 25, max 50).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 50
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"applied": {
+								"type": "boolean"
+							},
+							"next_cursor": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"outcomes": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"listing_id": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"pinned_commit": {
+											"type": "string"
+										},
+										"outcome": {
+											"type": "string",
+											"enum": [
+												"would_update",
+												"updated",
+												"no_license",
+												"republished",
+												"failed"
+											]
+										},
+										"license": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"error": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"listing_id",
+										"name",
+										"pinned_commit",
+										"outcome",
+										"license",
+										"error"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"applied",
+							"next_cursor",
+							"outcomes"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCommunityListingLicenseBackfillInput = {\n\t/** When true, write the detected licenses. Defaults to false (preview only). */\n\tapply?: boolean\n\t/** Resume after this listing id from a prior next_cursor. */\n\tcursor?: string\n\t/** Listings to inspect this call (default 25, max 50). */\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminCommunityListingLicenseBackfillOutput = {\n\tapplied: boolean\n\tnext_cursor: string | null\n\toutcomes: Array<{\n\tlisting_id: string\n\tname: string\n\tpinned_commit: string\n\toutcome: \"would_update\" | \"updated\" | \"no_license\" | \"republished\" | \"failed\"\n\tlicense: string | null\n\terror: string | null\n}>\n}"
 				},
 				{
 					"name": "adminOrphanPackageStorageCleanup",

@@ -1363,8 +1363,10 @@ returns 404, so always render the URL from `packageContext`.
 
 Prefix every cookie the app sets with `packageContext.cookiePrefix` (including
 `__Host-${cookiePrefix}session` and `__Secure-` forms). Kody forwards only those
-and drops other `Set-Cookie` names. Shared-host apps share an origin, so mark
-session cookies `HttpOnly`, `Secure` and an appropriate `SameSite`.
+and drops unprefixed `Set-Cookie` names such as `session`. To find dropped
+cookies, check `kody dev` warnings, the `kody app check` report, or the hosted
+run's Activity logs. Shared-host apps share an origin, so mark session cookies
+`HttpOnly`, use `Secure`, and set an appropriate `SameSite` value.
 
 Kody appends HttpOnly to cookies it identifies as auth or session: after
 removing `__Host-` / `__Secure-` and the prefix, names with segments such as

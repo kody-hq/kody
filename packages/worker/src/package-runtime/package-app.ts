@@ -38,6 +38,7 @@ import {
 	readRawPackageAppWorkerTemplate,
 } from './published-runtime-artifacts.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { packageAppCookieNameDroppedLabel } from '@kody-internal/shared/package-app-cookie-name.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	billedOrgIdOf,
@@ -1692,7 +1693,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			}
 			if (scrubbedCookies.dropped.length > 0) {
 				console.warn(
-					'package-app-set-cookie-name-dropped ' +
+					${JSON.stringify(`${packageAppCookieNameDroppedLabel} `)} +
 						JSON.stringify({
 							hostname: requestUrl.hostname,
 							pathname: requestUrl.pathname,

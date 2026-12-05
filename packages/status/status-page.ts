@@ -6,7 +6,10 @@ import {
 	uptimeWindowDays,
 } from './day-bars.ts'
 import { renderFaviconLinks } from './favicon.ts'
-import type { ManualIncident } from '@kody-internal/shared/status-manual-incident.ts'
+import type {
+	AttachedStatusIncident,
+	ManualIncident,
+} from '@kody-internal/shared/status-manual-incident.ts'
 import { renderIncidentMarkdown } from './incident-markdown.ts'
 import { uptimeWindowLabel } from './incident-rollups.ts'
 import {
@@ -32,6 +35,24 @@ import {
 
 const refreshTimerScript =
 	'document.documentElement.dataset.refreshTimer = String(setTimeout(() => location.reload(), 60000))'
+
+const incidentAnchorScript = `
+function openLinkedIncident() {
+	const id = location.hash.slice(1)
+	if (!/^(manual|probe)-incident-[0-9]+$/.test(id)) return
+	const incident = document.getElementById(id)
+	if (incident instanceof HTMLDetailsElement) {
+		incident.open = true
+		incident.scrollIntoView()
+	}
+}
+openLinkedIncident()
+addEventListener('hashchange', openLinkedIncident)
+document.addEventListener('click', (event) => {
+	const link = event.target.closest?.('a[href^="#manual-incident-"]')
+	if (link?.hash === location.hash) openLinkedIncident()
+})
+`
 
 function escapeHtml(value: string): string {
 	return value
@@ -151,13 +172,10 @@ h1 { font-size: 1.5rem; margin: 0; }
 .incident.resolved { border-left-color: var(--ok); }
 .incident-title { font-weight: 600; }
 .incident-meta { color: var(--muted); font-size: 0.85rem; }
-.retrospective { margin-top: 0.5rem; }
-.retrospective summary {
-	cursor: pointer;
-	color: var(--muted);
-	font-size: 0.85rem;
-	font-weight: 600;
-}
+.incident > summary { cursor: pointer; overflow-wrap: anywhere; }
+.incident > summary .incident-meta { display: block; }
+.incident-history > .incident { margin-bottom: 0; }
+.incident-history-title { margin: 0; }
 .retrospective-section { margin: 0.6rem 0 0; }
 .retrospective-section h3 {
 	margin: 0 0 0.2rem;
@@ -310,6 +328,7 @@ function bannerFor(snapshot: StatusSnapshot): { label: string; kind: string } {
 function renderDayBars(
 	component: ComponentSnapshot,
 	windowDates: ReadonlyArray<string>,
+	attachments: ReadonlyArray<AttachedStatusIncident>,
 ): string {
 	const daysByDate = new Map(component.days.map((day) => [day.day, day]))
 	const bars = windowDates
@@ -319,6 +338,32 @@ function renderDayBars(
 				return `<div class="bar-vacant" title="${escapeHtml(date)}: no data"></div>`
 			}
 			const kind = dayBarKind(day)
+			if (day.declaredOutageMinutes) {
+				const start = Date.parse(`${date}T00:00:00.000Z`)
+				const end = start + 86_400_000
+				const attached = attachments.filter((entry) =>
+					entry.windows.some(
+						(window) =>
+							Date.parse(window.startedAt) < end &&
+							Date.parse(window.resolvedAt) > start,
+					),
+				)
+				const first = attached[0]
+				if (first) {
+					const title = escapeHtml(
+						`${dayBarTitle(day)}. ${attached.map(({ incident }) => incident.title).join('; ')}`,
+					)
+					const target =
+						attached.length === 1
+							? `manual-incident-${first.incident.id}`
+							: `incident-history-${component.id}`
+					const label =
+						attached.length === 1
+							? title
+							: `${title}. View component incident history.`
+					return `<a class="${dayBarClassName(kind)}" title="${title}" aria-label="${label}" href="#${target}"></a>`
+				}
+			}
 			return `<div class="${dayBarClassName(kind)}" title="${escapeHtml(dayBarTitle(day))}"></div>`
 		})
 		.join('')
@@ -353,6 +398,7 @@ function renderExecuteHealth(executeHealth: ExecuteHealthSnapshot): string {
 function renderComponent(
 	component: ComponentSnapshot,
 	windowDates: ReadonlyArray<string>,
+	attachments: ReadonlyArray<AttachedStatusIncident>,
 ): string {
 	const statusLabel =
 		component.status === 'operational'
@@ -376,8 +422,16 @@ function renderComponent(
 		<span class="component-meta">${escapeHtml(statusLabel)}${latency}</span>
 	</div>
 	${component.description ? `<p class="component-meta component-description">${escapeHtml(component.description)}</p>` : ''}
-	${renderDayBars(component, windowDates)}
+	${renderDayBars(component, windowDates, attachments)}
 	<div class="bars-legend"><span>${escapeHtml(firstDay)}</span><span>${escapeHtml(uptime)}</span><span>${escapeHtml(lastDay)}</span></div>
+	${
+		attachments.length
+			? `<section class="incident-history" id="incident-history-${component.id}" aria-label="${escapeHtml(component.name)} incident history">
+		<h2 class="incident-history-title">Incident history</h2>
+		${attachments.map(renderAttachedIncident).join('\n')}
+	</section>`
+			: ''
+	}
 </div>`
 }
 
@@ -387,11 +441,10 @@ function renderRetrospective(incident: IncidentView): string {
 	const timeline = retrospective.timeline
 		.map(
 			(entry) =>
-				`<li><span class="incident-meta">${escapeHtml(entry.at)}</span> — ${escapeHtml(entry.note)}</li>`,
+				`<li><span class="incident-meta">${escapeHtml(entry.at)}</span>: ${escapeHtml(entry.note)}</li>`,
 		)
 		.join('')
-	return `<details class="retrospective">
-	<summary>Retrospective</summary>
+	return `<div class="retrospective">
 	<div class="retrospective-section"><h3>What happened</h3><p>${escapeHtml(retrospective.whatHappened)}</p></div>
 	<div class="retrospective-section"><h3>Impact</h3><p>${escapeHtml(retrospective.impact)}</p></div>
 	<div class="retrospective-section"><h3>Timeline</h3><ol>${timeline}</ol></div>
@@ -399,46 +452,70 @@ function renderRetrospective(incident: IncidentView): string {
 	<div class="retrospective-section"><h3>What we did</h3><p>${escapeHtml(retrospective.whatWeDid)}</p></div>
 	<div class="retrospective-section"><h3>What we will change</h3><p>${escapeHtml(retrospective.whatWeWillChange)}</p></div>
 	<div class="incident-meta">Published ${escapeHtml(retrospective.publishedAt)}</div>
-</details>`
+</div>`
 }
 
 function renderIncident(incident: IncidentView): string {
 	const resolved = incident.resolvedAt !== null
-	const detail = incident.detail ? ` — ${escapeHtml(incident.detail)}` : ''
+	const impact = incident.excludedReason
+		? `Excluded from uptime: ${escapeHtml(incident.excludedReason)}`
+		: resolved
+			? 'Outage (resolved)'
+			: 'Outage (ongoing)'
 	const timing = resolved
 		? `${escapeHtml(incident.startedAt)} → ${escapeHtml(incident.resolvedAt ?? '')}`
 		: `since ${escapeHtml(incident.startedAt)}`
-	return `<div class="incident${resolved ? ' resolved' : ''}">
-	<div class="incident-title">${escapeHtml(incident.componentName)} ${resolved ? 'outage (resolved)' : 'is down'}${detail}</div>
-	<div class="incident-meta">${timing}</div>
+	return `<details class="incident${resolved ? ' resolved' : ''}" id="probe-incident-${incident.id}">
+	<summary><span class="incident-title">${escapeHtml(incident.componentName)} ${incident.excludedReason ? 'probe incident (resolved)' : resolved ? 'outage (resolved)' : 'is down'}</span>
+	<span class="incident-meta">${impact} · ${timing}</span></summary>
+	${incident.detail ? `<p>${escapeHtml(incident.detail)}</p>` : ''}
 	${renderRetrospective(incident)}
-</div>`
+</details>`
 }
 
-function renderManualIncident(incident: ManualIncident): string {
-	const resolved = incident.resolvedAt !== null
-	const impact = {
+function manualIncidentImpact(impact: ManualIncident['impact']): string {
+	return {
 		degraded: 'Degraded performance',
 		partial_outage: 'Partial outage',
 		major_outage: 'Major outage',
 		maintenance: 'Maintenance',
-	}[incident.impact]
+	}[impact]
+}
+
+function renderManualIncidentContent(incident: ManualIncident): string {
+	const timeline = incident.updates
+		.map(
+			({ at, action, note }) =>
+				`<li>${escapeHtml(at)}: ${action === 'create' ? 'Opened' : action === 'resolve' ? 'Resolved' : 'Updated'}${note ? `: ${escapeHtml(note)}` : ''}</li>`,
+		)
+		.join('')
+	return `${renderIncidentMarkdown(incident.bodyMarkdown)}
+	<h3>Incident updates</h3><ol>${timeline}</ol>`
+}
+
+function renderAttachedIncident(attachment: AttachedStatusIncident): string {
+	const { incident, windows } = attachment
+	const timing = windows
+		.map(({ startedAt, resolvedAt }) => `${startedAt} → ${resolvedAt}`)
+		.join(' · ')
+	return `<details class="incident resolved" id="manual-incident-${incident.id}">
+	<summary><span class="incident-title">${escapeHtml(incident.title)}</span>
+	<span class="incident-meta">${manualIncidentImpact(incident.impact)} · ${escapeHtml(timing)}</span></summary>
+	${renderManualIncidentContent(incident)}
+</details>`
+}
+
+function renderManualIncident(incident: ManualIncident): string {
+	const resolved = incident.resolvedAt !== null
 	const components = incident.components.map(statusComponentName).join(', ')
 	const timing = resolved
 		? `${incident.startedAt} → ${incident.resolvedAt}`
 		: `since ${incident.startedAt}`
-	const timeline = incident.updates
-		.map(
-			({ at, action, note }) =>
-				`<li>${escapeHtml(at)} — ${action === 'create' ? 'Opened' : action === 'resolve' ? 'Resolved' : 'Updated'}${note ? `: ${escapeHtml(note)}` : ''}</li>`,
-		)
-		.join('')
-	return `<div class="incident${resolved ? ' resolved' : ''}" id="manual-incident-${incident.id}">
-	<div class="incident-title">${escapeHtml(incident.title)}</div>
-	<div class="incident-meta">${impact}${resolved ? ' (resolved)' : ''}${components ? ` · ${escapeHtml(components)}` : ''} · ${escapeHtml(timing)}</div>
-	${renderIncidentMarkdown(incident.bodyMarkdown)}
-	<details><summary>Incident updates</summary><ol>${timeline}</ol></details>
-</div>`
+	return `<details class="incident${resolved ? ' resolved' : ''}" id="manual-incident-${incident.id}">
+	<summary><span class="incident-title">${escapeHtml(incident.title)}</span>
+	<span class="incident-meta">${manualIncidentImpact(incident.impact)}${resolved ? ' (resolved)' : ''}${components ? ` · ${escapeHtml(components)}` : ''} · ${escapeHtml(timing)}</span></summary>
+	${renderManualIncidentContent(incident)}
+</details>`
 }
 
 function renderProviderIncident(incident: ProviderIncident): string {
@@ -484,7 +561,7 @@ function renderProviderIncidentsSection(
 	if (incidents == null || incidents.length === 0) return ''
 	return `<section class="provider-section" aria-label="Provider incidents from Cloudflare">
 	<h2>Provider incidents (Cloudflare)</h2>
-	<p class="provider-lead">Declared by Cloudflare on <a href="${escapeHtml(cloudflareStatusPageUrl)}">cloudflarestatus.com</a>. Separate from kody's measured component health — for context only.</p>
+	<p class="provider-lead">Declared by Cloudflare on <a href="${escapeHtml(cloudflareStatusPageUrl)}">cloudflarestatus.com</a>. Separate from kody's measured component health.</p>
 	${incidents.map(renderProviderIncident).join('\n')}
 </section>`
 }
@@ -539,7 +616,15 @@ export function renderStatusPage(snapshot: StatusSnapshot): string {
 	const banner = bannerFor(snapshot)
 	const windowDates = uptimeWindowDates(Date.parse(snapshot.generatedAt))
 	const components = snapshot.components
-		.map((component) => renderComponent(component, windowDates))
+		.map((component) =>
+			renderComponent(
+				component,
+				windowDates,
+				(snapshot.attachedIncidents ?? []).filter(
+					(entry) => entry.component === component.id,
+				),
+			),
+		)
 		.join('\n')
 	const manual = snapshot.manualIncidents ?? []
 	const open = [
@@ -608,6 +693,7 @@ ${renderFaviconLinks(snapshot.overallStatus)}
 		· <button type="button" class="footer-play">Play Breakout</button></span>
 	</footer>
 </main>
+<script>${incidentAnchorScript}</script>
 </body>
 </html>`
 }

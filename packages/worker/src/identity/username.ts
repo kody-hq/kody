@@ -9,7 +9,11 @@ import {
 	normalizeHandle,
 } from '@kody-internal/shared/handle-rules.ts'
 import { getEffectiveReservedUsernameError } from '#worker/identity/reserved-username-settings.ts'
-import { getReservedUsernameError } from '#worker/identity/reserved-usernames.ts'
+import {
+	getReservedUsernameError,
+	isPermanentlyReservedUsername,
+	isReservedUsername,
+} from '#worker/identity/reserved-usernames.ts'
 
 export const usernameRequirements = handleFormatRequirements
 
@@ -107,4 +111,48 @@ export async function getEffectiveUsernameValidationError(
 		(await getEffectiveReservedUsernameError(username, env)) ??
 		getUsernameFormatValidationError(username)
 	)
+}
+
+/** Name-policy checks a site admin skips. Format and collision rules still apply. */
+export type UsernamePolicyCheck =
+	| 'permanently_reserved'
+	| 'built_in_reserved'
+	| 'operator_reserved'
+
+export type UsernameClaimValidation = {
+	error: string | null
+	/** Checks that would have refused this name, skipped for a site admin. */
+	bypassedChecks: Array<UsernamePolicyCheck>
+}
+
+/**
+ * {@link getEffectiveUsernameValidationError} for a claim by a known person.
+ * When `isSiteAdmin` resolves true, reserved, permanently reserved, and
+ * operator-blocked names are allowed and reported in `bypassedChecks` so the
+ * caller can audit them; format rules still apply.
+ */
+export async function getUsernameClaimValidation(
+	username: string,
+	env: Pick<Env, 'BUNDLE_ARTIFACTS_KV'> | undefined,
+	options: { isSiteAdmin?: () => Promise<boolean> } = {},
+): Promise<UsernameClaimValidation> {
+	const reservedError = await getEffectiveReservedUsernameError(username, env)
+	if (!reservedError) {
+		return {
+			error: getUsernameFormatValidationError(username),
+			bypassedChecks: [],
+		}
+	}
+	if (!options.isSiteAdmin || !(await options.isSiteAdmin())) {
+		return { error: reservedError, bypassedChecks: [] }
+	}
+	const formatError = getUsernameFormatValidationError(username)
+	if (formatError) return { error: formatError, bypassedChecks: [] }
+	const bypassedChecks: Array<UsernamePolicyCheck> = []
+	if (isPermanentlyReservedUsername(username)) {
+		bypassedChecks.push('permanently_reserved')
+	}
+	if (isReservedUsername(username)) bypassedChecks.push('built_in_reserved')
+	if (bypassedChecks.length === 0) bypassedChecks.push('operator_reserved')
+	return { error: null, bypassedChecks }
 }

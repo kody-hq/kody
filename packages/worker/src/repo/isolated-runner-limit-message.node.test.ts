@@ -159,7 +159,6 @@ test('every publish phase that runs out of compute on the package is one user fa
 		distinctBuilds: 1,
 	})
 	for (const message of [
-		publishComputeLimitMessage('clone'),
 		publishComputeLimitMessage('staging'),
 		publishComputeLimitMessage('package-checks'),
 		publishComputeLimitMessage('bundle'),
@@ -187,6 +186,8 @@ test('every publish phase that runs out of compute on the package is one user fa
 		new Error(
 			"Durable Object's isolate exceeded its memory limit and was reset.",
 		),
+		// The clone refuses oversized repos first, so its reset is Kody's.
+		new Error(publishComputeLimitMessage('clone')),
 		new Error('KV PUT failed: 500 Internal Server Error'),
 		new Error('Network connection lost.'),
 		new Error(

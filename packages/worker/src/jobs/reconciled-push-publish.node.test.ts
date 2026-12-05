@@ -265,7 +265,7 @@ test('a reconciled publish that loses the published-commit race reports supersed
 	expect(mockModule.clearExpiredPackageGitWriteMinters).not.toHaveBeenCalled()
 })
 
-test.each(['clone', 'package-checks', 'finalize'] as const)(
+test.each(['package-checks', 'finalize'] as const)(
 	'a reconciled publish whose %s step runs out of compute fails as the owner, off Sentry',
 	async (step) => {
 		mockModule.publishFromExternalRef.mockReset()
@@ -293,26 +293,38 @@ test.each(['clone', 'package-checks', 'finalize'] as const)(
 	},
 )
 
-test('a reconciled publish whose isolate resets with no package step still reports', async () => {
-	mockModule.publishFromExternalRef.mockReset()
-	const { filterUserCodeErrorSentryEvent } =
-		await import('#worker/sentry-options.ts')
-	const reset = new Error(
-		"Durable Object's isolate exceeded its memory limit and was reset.",
-	)
-	mockModule.publishFromExternalRef.mockRejectedValueOnce(reset)
-	const failure = await publishReconciledPush({
-		env: createEnv([]),
-		userId,
-		params,
-		now,
-	}).catch((caught: unknown) => caught)
-	expect(failure).toBe(reset)
-	const event = { type: undefined }
-	expect(
-		filterUserCodeErrorSentryEvent(event, { originalException: failure }),
-	).toBe(event)
-})
+test.each([
+	["Durable Object's isolate exceeded its memory limit and was reset."],
+	// The clone refuses oversized repos before inflating, so a reset there is
+	// Kody's to fix, even with the clone's compute limit copy.
+	['clone'],
+])(
+	'a reconciled publish whose isolate resets (%s) still reports',
+	async (resetOrStep) => {
+		mockModule.publishFromExternalRef.mockReset()
+		const { filterUserCodeErrorSentryEvent } =
+			await import('#worker/sentry-options.ts')
+		const { publishComputeLimitMessage } =
+			await import('#worker/repo/isolated-runner-limit-message.ts')
+		const reset = new Error(
+			resetOrStep === 'clone'
+				? publishComputeLimitMessage('clone')
+				: resetOrStep,
+		)
+		mockModule.publishFromExternalRef.mockRejectedValueOnce(reset)
+		const failure = await publishReconciledPush({
+			env: createEnv([]),
+			userId,
+			params,
+			now,
+		}).catch((caught: unknown) => caught)
+		expect(failure).toBe(reset)
+		const event = { type: undefined }
+		expect(
+			filterUserCodeErrorSentryEvent(event, { originalException: failure }),
+		).toBe(event)
+	},
+)
 
 test('a reconciled publish that fails for another reason still throws', async () => {
 	mockModule.publishFromExternalRef.mockReset()
