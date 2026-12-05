@@ -1171,10 +1171,14 @@ test(
 		packageGraphStatus = {
 			status: 200,
 			body: {
-				imports: [],
+				imports: ['kody:@kody/github/request'],
 				warnings: [],
 				modules: [gatewayFetchShimModule],
-				packageBindings: { 'pkg-github': 'kpb1.entry-binding' },
+				packageBindings: {
+					'pkg-a-dependency': 'kpb1.dependency-binding',
+					'pkg-github': 'kpb1.entry-binding',
+				},
+				packageIdsByImport: { 'kody:@kody/github/request': 'pkg-github' },
 			},
 		}
 		const result = await runLocalExecute({

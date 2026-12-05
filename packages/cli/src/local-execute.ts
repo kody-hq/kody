@@ -328,10 +328,27 @@ export async function runLocalExecute(
 	if (packageGraph.revision && !packageGraph.reused) {
 		graphCache?.set(packageGraph)
 	}
+	const packageGraphMs = performance.now() - graphStartedMs
+	const packageGraphCacheMiss = packageGraph.reused
+		? undefined
+		: !graphCache
+			? 'no_cache'
+			: !packageGraph.revision
+				? 'no_revision'
+				: cachedGraph
+					? 'revision_changed'
+					: 'no_entry'
+
 	if (credentials) {
-		// Any signed binding carries the run's entry packages, so imported
-		// packages' needs (not just this module's) count as needs here.
-		const entryBinding = Object.values(packageGraph.packageBindings ?? {})[0]
+		// Every signed binding carries the run's entry packages, so imported
+		// packages' needs count here. Claim a direct import's binding: origin
+		// checks `package:execute` on it, which a bundled dependency may fail.
+		const entryBinding = packageGraph.imports
+			.map((specifier) => packageGraph.packageIdsByImport?.[specifier])
+			.map((packageId) =>
+				packageId ? packageGraph.packageBindings?.[packageId] : undefined,
+			)
+			.find((binding) => binding !== undefined)
 		input.onStatus?.('Checking --credential picks against CapabilityProxy…')
 		const preflight = await untilAborted(
 			checkCredentialCallMap({
@@ -349,16 +366,6 @@ export async function runLocalExecute(
 			input.onStatus?.(warning)
 		}
 	}
-	const packageGraphMs = performance.now() - graphStartedMs
-	const packageGraphCacheMiss = packageGraph.reused
-		? undefined
-		: !graphCache
-			? 'no_cache'
-			: !packageGraph.revision
-				? 'no_revision'
-				: cachedGraph
-					? 'revision_changed'
-					: 'no_entry'
 
 	const workerdPath =
 		input.workerdPath ??
