@@ -40,6 +40,7 @@ import type {
 	VerifiedOrgCustomHostname,
 	VerifiedPackageAppCustomHostname,
 } from '#worker/package-app-custom-hostnames/types.ts'
+import { type PackageAppSlugLookup } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import {
 	cacheSourceRow,
@@ -48,7 +49,10 @@ import {
 	sourceRowCacheVersion,
 } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { getCommunityListingByOwnerAndPackage } from '#worker/community/repo.ts'
-import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
+import {
+	getPackageNameLeaf,
+	getPackageNameScope,
+} from '#worker/package-registry/package-name.ts'
 import {
 	getAppBaseUrl,
 	getPackageAppBaseUrl,
@@ -91,7 +95,10 @@ import {
 	handlePackageAppOauthHostAuth,
 	isPackageAppOauthHostAuthPath,
 } from '#app/package-app-oauth-host-auth.ts'
-import { resolvePackageAppOrgOwnerByHandle } from '#app/package-app-owner.ts'
+import {
+	type PackageAppOrgOwner,
+	resolvePackageAppOrgOwnerByHandle,
+} from '#app/package-app-owner.ts'
 import { readPackageAppAdmission } from '#app/package-app-admission.ts'
 import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
 import {
@@ -606,6 +613,24 @@ async function anonymousRoutingAdmission(input: {
 	return createPackageAppAdmissionRead(input)
 }
 
+/**
+ * A package moved to another org keeps serving on its old host through the
+ * owner redirect; it runs as its current owner, never as the host's org.
+ */
+async function currentPackageAppOwner(
+	env: Env,
+	hostOrg: PackageAppOrgOwner,
+	lookup: PackageAppSlugLookup | null,
+): Promise<PackageAppOrgOwner | null> {
+	const ownerId = lookup?.savedPackage.userId
+	if (!lookup || !ownerId || ownerId === hostOrg.userId) return hostOrg
+	const handle = getPackageNameScope(lookup.savedPackage.name)
+	const current = handle
+		? await resolvePackageAppOrgOwnerByHandle({ env, handle })
+		: null
+	return current?.userId === ownerId ? current : null
+}
+
 function resolveHostAdmissionOrg(
 	env: Env,
 	handle: string,
@@ -844,21 +869,23 @@ async function handleAppOriginPackageAppPath(input: {
 	)
 	if (retiredRedirect) return retiredRedirect
 
-	const org = await pushServerTiming(serverTiming, 'org', () =>
+	const hostOrg = await pushServerTiming(serverTiming, 'org', () =>
 		resolvePackageAppOrgOwnerByHandle({
 			env,
 			handle: packagePath.username,
 		}),
 	)
-	const slugLookup = org
+	const slugLookup = hostOrg
 		? await pushServerTiming(serverTiming, 'appSlug', () =>
 				resolveSavedPackageForPackageAppSlug({
 					db: env.APP_DB,
-					userId: org.userId,
+					userId: hostOrg.userId,
 					slug: packagePath.kodyId,
 				}),
 			)
 		: null
+	const org =
+		hostOrg && (await currentPackageAppOwner(env, hostOrg, slugLookup))
 	// The approved commit and the visitor's access are independent reads;
 	// outcomes are taken in the original order.
 	const [approvedCommitRead, userRead] = await Promise.allSettled([
@@ -1200,19 +1227,21 @@ async function serveInternetVisiblePackageApp(input: {
 	 */
 	consentPrincipal?: RuntimePackageAppIdentity | null
 }): Promise<Response | null> {
-	const org = await pushServerTiming(input.serverTiming, 'org', () =>
+	const hostOrg = await pushServerTiming(input.serverTiming, 'org', () =>
 		resolveHostAdmissionOrg(input.env, input.handle, input.admission),
 	)
-	if (!org) return null
+	if (!hostOrg) return null
 	const lookup = await pushServerTiming(input.serverTiming, 'appSlug', () =>
 		resolveHostAdmissionSlug(
 			input.env,
-			org.userId,
+			hostOrg.userId,
 			input.packagePath.kodyId,
 			input.admission,
 		),
 	)
 	if (!lookup) return null
+	const org = await currentPackageAppOwner(input.env, hostOrg, lookup)
+	if (!org) return null
 	const { savedPackage } = lookup
 	const { admission } = input
 	const readAdmissionForPackage = admission
@@ -1505,14 +1534,16 @@ async function servePackageAppForSession(input: {
 			}),
 		)
 		if (claims) {
-			const org = await resolvePackageAppOrgOwnerByHandle({ env, handle })
+			const hostOrg = await resolvePackageAppOrgOwnerByHandle({ env, handle })
 			const app =
-				org &&
+				hostOrg &&
 				(await resolveSavedPackageForPackageAppSlug({
 					db: env.APP_DB,
-					userId: org.userId,
+					userId: hostOrg.userId,
 					slug: packagePath.kodyId,
 				}))
+			const org =
+				hostOrg && (await currentPackageAppOwner(env, hostOrg, app || null))
 			if (!org) {
 				return createUnmatchedPackageAppPathResponse()
 			}
