@@ -95,6 +95,7 @@ jobs:
       capability_vector_reindex_required:
         ${{ steps.resources.outputs.capability_vector_reindex_required }}
       reindex_state: ${{ steps.resources.outputs.reindex_state }}
+      release_verdict: ${{ steps.release_verdict.outcome }}
       deploy_url: ${{ steps.deploy.outputs.url }}
     environment:
       name: production
@@ -1298,14 +1299,19 @@ jobs:
             node tools/ci/regional-health-check.ts
 
       - name: Record successful production Worker tuple
-        if: steps.deploy.outcome == 'success'
+        id: release_verdict
+        if: >-
+          success() && steps.candidate_probe.outcome == 'success' &&
+          steps.deploy.outcome == 'success'
         env:
           DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           RELEASE_VERSIONS: ${{ steps.deploy.outputs.versions }}
         run: node tools/ci/production-worker-ledger.ts record
 
       - name: Save deployed production client assets
-        if: steps.deploy.outputs.origin_changed == 'true'
+        if: >-
+          steps.release_verdict.outcome == 'success' &&
+          steps.deploy.outputs.origin_changed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: production-client-assets
@@ -1315,9 +1321,10 @@ jobs:
 
       - name: 📤 Upload Worker source maps to Sentry
         if: >-
-          steps.deploy.outputs.origin_changed == 'true' ||
+          steps.release_verdict.outcome == 'success' &&
+          (steps.deploy.outputs.origin_changed == 'true' ||
           steps.deploy.outputs.platform_changed == 'true' ||
-          steps.deploy.outputs.runtime_changed == 'true'
+          steps.deploy.outputs.runtime_changed == 'true')
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
@@ -1336,7 +1343,7 @@ jobs:
           npm run sentry:upload-sourcemaps
 
       - name: 🧭 Reindex capability vectors (Vectorize)
-        if: steps.product_workers.outputs.deploy == 'true'
+        if: steps.release_verdict.outcome == 'success'
         shell: bash
         env:
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
@@ -1486,6 +1493,7 @@ jobs:
       - deploy
     if: >-
       always() && !cancelled() && needs.deploy.result == 'success' &&
+      needs.deploy.outputs.release_verdict == 'success' &&
       needs.deploy.outputs.capability_vector_reindex_required == 'true'
     environment:
       name: production

@@ -66,3 +66,32 @@ test('the exact candidate tree must pass its isolated probes before production c
 		'CANDIDATE_PROBE_TREE: ${{ steps.candidate_probe.outputs.tree }}',
 	)
 })
+
+test('production follow-up work requires the successful release verdict', () => {
+	const release = workflow.indexOf('id: deploy\n')
+	const verdict = workflow.indexOf('id: release_verdict')
+	const assets = workflow.indexOf(
+		'name: Save deployed production client assets',
+	)
+	const maps = workflow.indexOf('name: 📤 Upload Worker source maps to Sentry')
+	const reindex = workflow.indexOf('name: 🧭 Reindex capability vectors')
+	expect(release).toBeGreaterThan(workflow.indexOf('id: candidate_probe'))
+	expect(verdict).toBeGreaterThan(
+		workflow.indexOf('name: 🌍 Multi-region healthcheck'),
+	)
+	expect(verdict).toBeGreaterThan(release)
+	expect(workflow.slice(verdict, assets)).toMatch(
+		/success\(\) && steps\.candidate_probe\.outcome == 'success' &&\s+steps\.deploy\.outcome == 'success'/,
+	)
+	for (const index of [assets, maps, reindex]) {
+		expect(index).toBeGreaterThan(verdict)
+		expect(workflow.slice(index).split('\n      - name:')[0]).toContain(
+			"steps.release_verdict.outcome == 'success'",
+		)
+	}
+	expect(
+		workflow.slice(
+			workflow.indexOf('  reindex-vectors-for-new-metadata-indexes:'),
+		),
+	).toContain("needs.deploy.outputs.release_verdict == 'success'")
+})
