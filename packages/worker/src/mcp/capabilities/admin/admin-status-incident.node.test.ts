@@ -24,7 +24,7 @@ const ctx = {
 	env: {
 		STATUS_INCIDENT_EVENT_SECRET: secret,
 		STATUS_MANUAL_INCIDENT_ORIGIN: 'https://status.example.com',
-	} as Env,
+	} as unknown as Env,
 	callerContext: caller(['admin']),
 }
 
