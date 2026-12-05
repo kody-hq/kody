@@ -136,139 +136,94 @@ the PR body.
 
 ## First-party HTTP security headers
 
-`render()` attaches the header set in
-`packages/worker/src/app/security-headers.ts` to every trusted HTML response
-(login, signup, account pages, the OAuth consent screen, and the SPA shell):
+`render()` attaches `app/security-headers.ts` to every trusted HTML response
+(login, signup, account, OAuth consent, SPA shell). Package apps deliberately do
+not get them.
 
-- `Content-Security-Policy` with `script-src 'self' https://cdn.usefathom.com`
-  (no `'unsafe-inline'`; the Fathom Analytics tracker is the only allowed
-  external script; its image pageview beacon is allowed in `img-src` and its
-  `sendBeacon` duration/event pings are allowed in `connect-src`; the
-  scroll-restoration restore script is an inline classic script allowed only by
-  its sha256 hash), `img-src` also allowlists `https://static.scarf.sh` for the
-  Scarf page pixel on public marketing and docs, `frame-ancestors 'none'`,
-  `base-uri 'self'`, `object-src 'none'`, `form-action 'self'`,
-  `worker-src 'self' blob:` (for Sentry Session Replay), and `connect-src`
-  limited to `'self'` plus the Fathom, Cloudflare Web Analytics, and Turnstile
-  beacon hosts. The client bundle loads as an external module. `style-src`
-  allows `'unsafe-inline'` because SSR-streamed styles arrive as inline
-  `<style>` tags; style injection is far lower risk than script injection.
-- `X-Frame-Options: DENY` plus `frame-ancestors 'none'` — stops clickjacking of
-  the OAuth consent screen and account pages.
-- `X-Content-Type-Options: nosniff`.
-- `Referrer-Policy: strict-origin-when-cross-origin`.
-- `Strict-Transport-Security` (ignored by browsers over plain HTTP, enforced
-  over HTTPS).
-
-These headers are deliberately **not** applied to hosted package apps, which
-need their own looser policies to run author-authored code.
+- `Content-Security-Policy`:
+  - `script-src 'self' https://cdn.usefathom.com`, no `'unsafe-inline'`; Fathom
+    is the only external script (pageview beacon in `img-src`, `sendBeacon`
+    pings in `connect-src`); the scroll-restoration inline script is allowed by
+    sha256 hash; the client bundle is an external module.
+  - `img-src` also allows `https://static.scarf.sh` (Scarf pixel on marketing
+    and docs).
+  - `frame-ancestors 'none'`, `base-uri 'self'`, `object-src 'none'`,
+    `form-action 'self'`, `worker-src 'self' blob:` (Sentry Session Replay).
+  - `connect-src` is `'self'` plus Fathom, Cloudflare Web Analytics and
+    Turnstile beacon hosts.
+  - `style-src` allows `'unsafe-inline'` for SSR-streamed `<style>` tags (style
+    injection is far lower risk than script).
+- `X-Frame-Options: DENY` (with `frame-ancestors`, stops clickjacking consent
+  and account pages), `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: strict-origin-when-cross-origin`,
+  `Strict-Transport-Security`.
 
 ## Hosted package app origin isolation
 
-Production serves package apps on a separate domain from Kody's signed-in app.
-Start with [host routing](#package-app-host-routing), or see
-[open-link exchange and visit access](../use/app-fetch.md#link-exchange-and-visit-access)
-for agent browser visits.
+Package apps run author HTML, JS and worker code with no CSP backstop (invariant
+2), so the origin boundary _is_ the control. Production serves them at
+`https://{username}.kody.run/{leaf}/...`; confirmed non-production runtimes may
+serve them inline at `/@{username}/packages/{leaf}/...`. Start with
+[host routing](#package-app-host-routing); agent browser visits:
+[open-link exchange](../use/app-fetch.md#link-exchange-and-visit-access).
 
-Hosted package apps execute author-supplied HTML, JS, and worker code. In
-production they run on per-user subdomains of the package-app domain
-(`https://{username}.kody.run/{leaf}/...`); confirmed non-production runtimes
-may serve them inline on the app origin at `/@{username}/packages/{leaf}/...`
-instead. Anything that shares an origin with a package app is inside its reach,
-and package apps get no CSP backstop (invariant 2), so the origin boundary _is_
-the control.
+**Threat model.** Package code must not act as its owner, and one user's apps
+must not reach another's browser state. On a shared origin, a forwarded request
+would leak `kody_session` (and `Authorization`) server-side, and author JS could
+`fetch('/account/secrets.json', { credentials: 'include' })` client-side. One
+shared package origin would also let owners read or plant each other's cookies.
+That is a vulnerability, not an accepted risk; three independent controls close
+it.
 
-**Threat model.** Author-supplied package code must not act as the owner, and
-one user's package apps must not reach another user's browser state. If package
-apps shared the app origin and the handler forwarded a clone of the original
-request into the package worker, author code would have two ways to act as the
-owner:
+1. **Credential stripping (always on, every mode).** `createPackageCodeRequest`
+   drops `Cookie`, `Authorization`, `Proxy-Authorization` and `X-Kody-*` from
+   the HTTP request and the WebSocket upgrade (`PackageRealtimeSession`'s
+   `connect` hook sees upgrade headers).
+2. **A separate registrable domain (production).** `PACKAGE_APP_BASE_URL`
+   (`https://kody.run`, the apex; deploy publishes apex and wildcard **zone
+   routes** on the runtime Worker, never a Workers custom domain in this zone:
+   [setup manifest](./setup-manifest.md)) makes apps cross-site, so the
+   `SameSite=Lax`, `HttpOnly` `kody_session` never attaches and package pages
+   get no CORS grant (`withCors` reflects same-origin, plus `/mcp`). A subdomain
+   of the app origin would still be same-site. `getPackageAppBaseUrl`
+   (`app-base-url.ts`) resolves the apex; `getAppBaseUrl` refuses it, so
+   callbacks and first-party links always point at the app.
+3. **Per-user subdomains (production).** `{username}.<package-app host>`
+   (`buildPackageAppSubdomainOrigin`, `packages/shared/src/public-urls.ts`)
+   keeps cookies, storage and `document` per account. Labels must match
+   `dnsSafeUsernamePattern`: lowercase letters, digits, hyphens, 3–32 chars,
+   alphanumeric edges, no `--` (so `{leaf}--{handle}` splits once).
+   `package-app-host-label.ts` reserves leaf `xn` and caps the combined label at
+   63 chars at publish and org transfer. Underscores are rejected everywhere; no
+   lenient tier (decision 0017). Wildcard DNS still routes bad or nested labels,
+   which fail closed with `404`.
 
-- server-side, the forwarded request would carry the owner's `kody_session`
-  cookie (and any `Authorization` header), so package code could read it and
-  replay it;
-- client-side, a same-origin package page could
-  `fetch('/account/secrets.json', { credentials: 'include' })` from author JS
-  and read the owner's secrets or mutate their account.
+**Reserved usernames.** Usernames are also `{username}@<platform domain>` mail
+locals, so `identity/reserved-usernames.ts` blocks brand, infrastructure,
+mailbox and trust labels (`autodiscover`, `mta-sts`, `wpad`, system-email locals
+and the rest).
 
-If every user's package apps shared one origin on the package-app domain, one
-owner's package could also read or plant cookies and call same-origin endpoints
-for another owner's packages. That is a real vulnerability, not an accepted
-risk. Three independent controls close it.
-
-**1. Credential stripping (always on).** `createPackageCodeRequest` builds the
-request package code sees without `Cookie`, `Authorization`,
-`Proxy-Authorization`, or `X-Kody-*` headers. It is applied to the forwarded
-HTTP request and to the realtime WebSocket upgrade, because
-`PackageRealtimeSession`'s `connect` hook receives the upgrade request's
-headers. This holds regardless of hosting mode, so local dev and preview are
-covered too.
-
-**2. A separate registrable domain (production).** `PACKAGE_APP_BASE_URL`
-(production Worker var, `https://kody.run` — the apex; the deploy publishes apex
-and wildcard **zone routes** on the runtime Worker for that host, never a
-Workers custom domain in this zone — see
-[`setup-manifest.md`](./setup-manifest.md)) makes package apps cross-site from
-the app origin, so the `SameSite=Lax`, `HttpOnly` `kody_session` cookie never
-attaches to them and cross-origin `fetch` from package pages has no CORS grant
-(`withCors` only reflects same-origin, plus `/mcp`). It must stay a **separate
-registrable domain**: a subdomain of the app origin would still be same-site for
-cookie purposes. `getPackageAppBaseUrl` (`packages/worker/src/app-base-url.ts`)
-resolves the apex origin, and `getAppBaseUrl` refuses to resolve the package-app
-origin as the app origin so package runtime callbacks and first-party links
-always point back at the app.
-
-**3. Per-user subdomains (production).** Each owner's hosted apps are served
-from `{username}.<package-app host>` (`buildPackageAppSubdomainOrigin` in
-`packages/shared/src/public-urls.ts`), so browser state (cookies, storage,
-`document` access) never crosses accounts. The username label in the hostname
-must be a valid single DNS label: lowercase letters, digits, and hyphens only,
-3–32 characters, alphanumeric edges, no two hyphens in a row
-(`dnsSafeUsernamePattern` in `packages/shared/src/public-urls.ts`). `--` is kept
-out of handles so a per-app host label `{leaf}--{handle}` splits in exactly one
-place; `packages/shared/src/package-app-host-label.ts` also reserves the package
-leaf `xn` and caps the combined label at 63 characters for packages with an app
-(publish and org transfer). Every username satisfies this shape — underscores
-are rejected everywhere, and there is no lenient recognition tier (decision
-0017). Wildcard DNS still routes invalid or nested labels to the Worker, so
-hostnames that are not exactly one valid username label fail closed with `404`.
-
-Usernames are also `{username}@<platform domain>` mail locals. The built-in
-reserved list in `packages/worker/src/identity/reserved-usernames.ts` blocks
-brand, infrastructure, mailbox, and trust labels (`autodiscover`, `mta-sts`,
-`wpad`, system-email locals, and the rest of the denylist) so those labels
-cannot become package-app subdomains or inbound mailboxes. Operators add or
-unreserve names at runtime through `platform-settings:v1:reserved-usernames`
-without a deploy; system-email locals and `kody`-prefixed built-in names stay
-permanently locked. Signup, admin user creation, and social username generation
-consult the effective set (built-in plus KV). Inbound mailbox routing
-(`resolveInboundMailboxRoute`) uses only the RFC 5233 base local with
-`isPermanentlyReservedUsername` / `isSystemEmailLocal` — never the plus-tag and
-never the claim-denylist substring matcher — so `alice+kody@inbox…` is user mail
-for `alice`.
-
-A new claim fails when the case-insensitive (lowercase-trimmed) username is an
-exact reserved token or when the hyphen/underscore-stripped form equals a
-reserved token. Substring matching is narrower: only KV-added tokens and
-built-in brand/system roots (`kody`, `kent`, permanent system-email locals, and
-other `kody`-prefixed built-ins) block compact substrings, and only when the
-compact token is length 4 or more. Infrastructure labels such as `user`, `test`,
-and `help` stay exact/compact-equal only; abuse and impersonation also lean on
-KV-added terms and operator discretion on [`/terms`](https://kody.codes/terms).
-Underscores are stripped for matching only; stored handles still allow letters,
-digits, and hyphens (3–32, alphanumeric edges). Three-letter tokens still block
-exact and compact-equal claims (`f-aq` matches `faq`) but do not substring-match
-(`assistant` is allowed even if `ass` is added in KV). The user-facing error is
-`This username is reserved.` Accounts that already hold a colliding username
-keep it at signup; `adminReservedUsernameList` `conflicts` lists those holders
-when invoked. Resolve conflicts before expanding the built-in list; do not treat
-`conflicts` as a mandatory post-expansion run. Operators may still change an
-existing username at their discretion when a handle is abusive, reserved,
-impersonating, or otherwise a problem — that policy is stated on
-[`/terms`](https://kody.codes/terms). Generated usernames keep numeric suffixes
-only when the preferred base is claimable but taken; a substring-eligible
-reserved base skips to a random compact candidate because `support-2` still
-contains `support`.
+- Operators add or unreserve at runtime via
+  `platform-settings:v1:reserved-usernames`; system-email locals and
+  `kody`-prefixed built-ins are permanently locked. Signup, admin creation and
+  social username generation use built-in plus KV.
+- Inbound routing (`resolveInboundMailboxRoute`) checks only the RFC 5233 base
+  local with `isPermanentlyReservedUsername` / `isSystemEmailLocal`, never the
+  plus-tag or substring matcher: `alice+kody@inbox…` is mail for `alice`.
+- A claim fails when the lowercase-trimmed name equals a reserved token, or its
+  hyphen/underscore-stripped form does (`f-aq` matches `faq`). Substring
+  blocking applies only to KV tokens and brand/system roots (`kody`, `kent`,
+  permanent system-email locals, `kody`-prefixed built-ins) of length ≥4, so
+  `assistant` passes even if KV adds `ass`; `user`, `test`, `help` are
+  exact-only. Underscores are stripped for matching only.
+- Error: `This username is reserved.` Existing holders keep colliding names;
+  `adminReservedUsernameList` `conflicts` lists them. Resolve conflicts before
+  expanding the built-in list (not a mandatory post-expansion run). Operators
+  may still rename abusive or impersonating handles
+  ([`/terms`](https://kody.codes/terms)).
+- Generated usernames take numeric suffixes only when the base is claimable but
+  taken; a substring-reserved base jumps to a random compact candidate
+  (`support-2` still contains `support`).
 
 ### Package app host routing
 
