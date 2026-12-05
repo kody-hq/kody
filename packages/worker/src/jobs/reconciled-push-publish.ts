@@ -122,6 +122,9 @@ export async function dispatchReconciledPushPublish(input: {
  * this run published, and the scan closes it once HEAD is published and the
  * horizon has passed.
  */
+/** Room for one failure cause plus its full next-step guidance. */
+const failedCheckMessageMaxLength = 2_400
+
 export async function publishReconciledPush(input: {
 	env: Env
 	userId: OwnerId
@@ -224,7 +227,7 @@ export async function publishReconciledPush(input: {
 					).map((check) => ({
 						kind: check.kind,
 						ok: check.ok,
-						message: check.message.slice(0, 600),
+						message: check.message.slice(0, failedCheckMessageMaxLength),
 						...(check.failureOrigin
 							? { failureOrigin: check.failureOrigin }
 							: {}),

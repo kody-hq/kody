@@ -9,18 +9,28 @@ import type { RepoCheckRunResult } from './checks.ts'
 import type { EntitySourceRow } from './types.ts'
 import {
 	chunkArtifactTargetsPerIsolate,
+	createStagingRefresher,
+	groupTargetFailuresByMessage,
 	isolatedArtifactRebuildChunkSize,
+	runChunkSplittingOnIsolateLimit,
 	runIsolatedArtifactRebuildWaves,
 	type IsolatedArtifactRebuildRunner,
 } from './isolated-artifact-rebuild.ts'
 
 type RepoCheckResult = RepoCheckRunResult['results'][number]
 
-function describeFailedTarget(
-	target: PublishedPackageArtifactBuildTarget,
-	message: string,
+function describeFailedTargets(
+	failures: ReadonlyArray<{
+		target: PublishedPackageArtifactBuildTarget
+		message: string
+	}>,
 ) {
-	return `${target.entryPoint} (${target.bundleKind}): ${message}`
+	return groupTargetFailuresByMessage(failures)
+		.map(
+			({ message, targets }) =>
+				`${targets.map((target) => `${target.entryPoint} (${target.bundleKind})`).join(', ')}: ${message}`,
+		)
+		.join('; ')
 }
 
 /**
@@ -114,24 +124,35 @@ async function buildStagedTargets(input: {
 			message: `All ${reusable.size} runtime artifact(s) are unchanged since the published commit, so publish copies them instead of building them; nothing was built or saved.`,
 		}
 	}
-	const failures: Array<string> = []
+	const failures: Array<{
+		target: PublishedPackageArtifactBuildTarget
+		message: string
+	}> = []
 	let platformError: unknown = null
 	let built = 0
 	const chunks = chunkArtifactTargetsPerIsolate(targets)
+	const refreshStaging = createStagingRefresher(input.runner, stagingKey)
 	const totalChunks = chunks.length
 	let doneChunks = 0
 	await input.onChunkDone?.({ done: 0, total: totalChunks })
 	await runIsolatedArtifactRebuildWaves({
 		chunks,
 		runChunk: (chunk) =>
-			input.runner.buildCheck({
-				stagingKey,
-				userId: input.userId,
-				baseUrl: input.baseUrl,
-				...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
-				targets: chunk,
-			}),
-		beforeNextWave: () => input.runner.touch(stagingKey),
+			runChunkSplittingOnIsolateLimit(
+				chunk,
+				(targets) =>
+					input.runner.buildCheck({
+						stagingKey,
+						userId: input.userId,
+						baseUrl: input.baseUrl,
+						...(input.rootPackageId
+							? { rootPackageId: input.rootPackageId }
+							: {}),
+						targets,
+					}),
+				refreshStaging,
+			),
+		beforeNextWave: refreshStaging,
 		recordChunk: (chunk, result) => {
 			doneChunks += 1
 			// Progress is best effort and must not hold up or fail the build.
@@ -148,14 +169,15 @@ async function buildStagedTargets(input: {
 			for (const targetResult of result.value.results) {
 				if (targetResult.ok) built += 1
 				else {
-					failures.push(
-						describeFailedTarget(targetResult.target, targetResult.message),
-					)
+					failures.push({
+						target: targetResult.target,
+						message: targetResult.message,
+					})
 				}
 			}
 			if (result.value.results.length === 0 && !result.value.ok) {
 				for (const target of chunk) {
-					failures.push(describeFailedTarget(target, result.value.message))
+					failures.push({ target, message: result.value.message })
 				}
 			}
 			return failures.length > before
@@ -166,7 +188,7 @@ async function buildStagedTargets(input: {
 		return {
 			kind: 'bundle',
 			ok: false,
-			message: `The published artifact rebuild would fail, so the publish would too. ${failures.join('; ')}`,
+			message: `The published artifact rebuild would fail, so the publish would too. ${describeFailedTargets(failures)}`,
 		}
 	}
 	const isolates = totalChunks

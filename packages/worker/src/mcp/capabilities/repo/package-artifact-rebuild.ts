@@ -29,15 +29,20 @@ import {
 	batchUploadedBuildTargets,
 	chunkArtifactTargetsPerIsolate,
 	createIsolatedArtifactRebuildRunner,
+	createStagingRefresher,
 	groupArtifactTargetsByBuild,
+	groupTargetFailuresByMessage,
 	isolatedArtifactRebuildChunkConcurrency,
+	runChunkSplittingOnIsolateLimit,
 	runIsolatedArtifactRebuildWaves,
-	type IsolatedArtifactRebuildOutcome,
 } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { finishPublishBuild } from '#worker/publish-offload/store.ts'
-import { uploadedBuildPersistLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
+import {
+	hasPublishOutsideCloudAdvice,
+	uploadedBuildPersistLimitMessage,
+} from '#worker/repo/isolated-runner-limit-message.ts'
 import {
 	isDurableObjectIsolateResourceLimitResetError,
 	isTransientDurableObjectResetError,
@@ -155,22 +160,38 @@ function buildRebuildFailureMessage(input: {
 			: input.succeeded
 					.map((target) => `{ ${describePackageArtifactTarget(target)} }`)
 					.join(', ')
-	const failedSummary =
-		input.failed.length === 0
-			? input.error
-				? formatErrorCauseChain(input.error)
-				: 'unknown'
-			: input.failed
-					.map(
-						({ target, error }) =>
-							`{ ${describePackageArtifactTarget(target)} }: ${formatErrorCauseChain(error)}`,
-					)
-					.join('; ')
+	const causes = input.failed.length
+		? groupTargetFailuresByMessage(
+				input.failed.map(({ target, error }) => ({
+					target,
+					message: formatErrorCauseChain(error),
+				})),
+			)
+		: [
+				{
+					message: input.error ? formatErrorCauseChain(input.error) : 'unknown',
+					targets: [],
+				},
+			]
+	const failedSummary = causes
+		.map(({ message, targets }) =>
+			targets.length
+				? `${targets.map((target) => `{ ${describePackageArtifactTarget(target)} }`).join(', ')}: ${message}`
+				: message,
+		)
+		.join('; ')
+	// A package over the build limits gets the same limit on a re-run; its
+	// cause already says how to build it instead.
+	const nextStep = causes.every(({ message }) =>
+		hasPublishOutsideCloudAdvice(message),
+	)
+		? ''
+		: ' Re-run the publish capability to repair artifacts.'
 	// Partial artifact writes were already possible with sequential rebuilds
 	// (earlier targets stay written when a later one fails). Bounded concurrency
 	// only widens that to the in-flight peer in the current chunk; later chunks
 	// are not scheduled after a failure.
-	return `Package source publish succeeded, but bundle artifact rebuild failed for source "${input.sourceId}" at commit "${input.publishedCommit}". Succeeded: ${succeededSummary}. Failed: ${failedSummary}. Re-run the publish capability to repair artifacts.`
+	return `Package source publish succeeded, but bundle artifact rebuild failed for source "${input.sourceId}" at commit "${input.publishedCommit}". Succeeded: ${succeededSummary}. Failed: ${failedSummary}.${nextStep}`
 }
 
 /**
@@ -205,6 +226,10 @@ function throwRebuildFailure(input: {
 	throw new Error(message, { cause: platformCause ?? causes[0] })
 }
 
+/**
+ * A build over the documented package build limits is the caller's to fix
+ * (its message says how), like a user-code failure, so it stays off Sentry.
+ */
 function rebuildFailureFromTargetResult(input: {
 	target: PublishedPackageArtifactBuildTarget
 	message: string
@@ -212,9 +237,10 @@ function rebuildFailureFromTargetResult(input: {
 }) {
 	return {
 		target: input.target,
-		error: input.callerFailure
-			? new UserCodeError(input.message)
-			: new Error(input.message),
+		error:
+			input.callerFailure || hasPublishOutsideCloudAdvice(input.message)
+				? new UserCodeError(input.message)
+				: new Error(input.message),
 	}
 }
 
@@ -611,20 +637,26 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 		error: unknown
 	}> = []
 
+	const refreshStaging = createStagingRefresher(isolatedRunner, stagingKey)
 	try {
 		await runIsolatedArtifactRebuildWaves({
 			chunks: chunkArtifactTargetsPerIsolate(remaining),
-			runChunk: (targets) =>
-				isolatedRunner.run({
-					stagingKey,
-					sourceId: input.sourceId,
-					userId: input.userId,
-					publishedCommit: input.publishedCommit,
-					targets,
-					baseUrl: input.baseUrl,
-					force: input.force,
-				}),
-			beforeNextWave: () => isolatedRunner.touch(stagingKey),
+			runChunk: (chunk) =>
+				runChunkSplittingOnIsolateLimit(
+					chunk,
+					(targets) =>
+						isolatedRunner.run({
+							stagingKey,
+							sourceId: input.sourceId,
+							userId: input.userId,
+							publishedCommit: input.publishedCommit,
+							targets,
+							baseUrl: input.baseUrl,
+							force: input.force,
+						}),
+					refreshStaging,
+				),
+			beforeNextWave: refreshStaging,
 			recordChunk: (targets, result) => {
 				const failedBefore = failed.length
 				if (result.status === 'rejected') {
@@ -727,23 +759,7 @@ async function persistUploadedBuildInBatches(input: {
 			}),
 	)
 	if (!staged.ok) throw new UserCodeError(staged.message)
-	let stagingRefreshedAt = Date.now()
-	let stagingRefresh: Promise<void> | undefined
-	const refreshStaging = async () => {
-		// Split batches and subsequent waves share a key. KV allows one write
-		// per key per second, including the initial staging write.
-		if (!stagingRefresh && Date.now() - stagingRefreshedAt >= 1_000) {
-			stagingRefresh = runner
-				.touch(staged.stagingKey)
-				.then(() => {
-					stagingRefreshedAt = Date.now()
-				})
-				.finally(() => {
-					stagingRefresh = undefined
-				})
-		}
-		await stagingRefresh
-	}
+	const refreshStaging = createStagingRefresher(runner, staged.stagingKey)
 	const uploadedBytes = new Map(
 		staged.targets.map(({ target, uploadedBytes }) => [
 			uploadedBuildTargetKey(target),
@@ -754,41 +770,30 @@ async function persistUploadedBuildInBatches(input: {
 		target: PublishedPackageArtifactBuildTarget
 		error: unknown
 	}> = []
-	const persistBatch = async (
-		targets: Array<PublishedPackageArtifactBuildTarget>,
-	): Promise<IsolatedArtifactRebuildOutcome> => {
-		const distinctBuilds = groupArtifactTargetsByBuild(targets).size
-		const outcome = await runner.persistUploaded(
-			{
-				stagingKey: staged.stagingKey,
-				buildId: input.buildId,
-				sourceId: input.sourceId,
-				userId: input.userId,
-				publishedCommit: input.publishedCommit,
-				baseUrl: input.baseUrl,
-				targets,
-			},
-			uploadedBuildPersistLimitMessage({
-				distinctBuilds,
-				batch: targets.map((target) => ({
-					path: `${target.entryPoint} (${target.bundleKind})`,
-					bytes: uploadedBytes.get(uploadedBuildTargetKey(target)) ?? 0,
-				})),
-			}),
+	const persistBatch = (batch: Array<PublishedPackageArtifactBuildTarget>) =>
+		runChunkSplittingOnIsolateLimit(
+			batch,
+			(targets) =>
+				runner.persistUploaded(
+					{
+						stagingKey: staged.stagingKey,
+						buildId: input.buildId,
+						sourceId: input.sourceId,
+						userId: input.userId,
+						publishedCommit: input.publishedCommit,
+						baseUrl: input.baseUrl,
+						targets,
+					},
+					uploadedBuildPersistLimitMessage({
+						distinctBuilds: groupArtifactTargetsByBuild(targets).size,
+						batch: targets.map((target) => ({
+							path: `${target.entryPoint} (${target.bundleKind})`,
+							bytes: uploadedBytes.get(uploadedBuildTargetKey(target)) ?? 0,
+						})),
+					}),
+				),
+			refreshStaging,
 		)
-		if (!outcome.retrySmallerBatch || distinctBuilds < 2) return outcome
-		const results: IsolatedArtifactRebuildOutcome['results'] = []
-		for (const smallerBatch of chunkArtifactTargetsPerIsolate(
-			targets,
-			Math.ceil(distinctBuilds / 2),
-		)) {
-			await refreshStaging()
-			const result = await persistBatch(smallerBatch)
-			if (!result.ok) return result
-			results.push(...result.results)
-		}
-		return { ok: true, message: 'Uploaded build targets stored.', results }
-	}
 	try {
 		await runIsolatedArtifactRebuildWaves({
 			chunks: batchUploadedBuildTargets(staged.targets),
