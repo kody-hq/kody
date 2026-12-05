@@ -42,14 +42,9 @@ import type {
 } from '#universal/loader-data.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { loadPublicPackageSecurityAudit } from '#worker/package-capabilities/security-audit-state.ts'
+import { countOpenPackageMergeRequests } from '#worker/package-capabilities/merge-requests-repo.ts'
 import type { PackageSecurityAuditView } from '#universal/package-security-audit-rubric.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-
-type PackagePageManagePreload = (input: {
-	ownerUserId: string
-	packageId: string
-	sourceId: string
-}) => void
 
 type PackageTabOwner = { repoId?: string | null } & Pick<
 	AccountPackageDetail,
@@ -115,6 +110,7 @@ export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 			viewerCanManageAccess: boolean
 			/** Sees the Connected people tab (Manage on a package with an app). */
 			viewerCanSeeConnectedPeople: boolean
+			openMergeRequestCount?: number
 			/** May adopt a community fork (Owner or Admin of the owning org). */
 			viewerCanAdoptCommunityFork: boolean
 			/**
@@ -200,7 +196,8 @@ type PackagePageInput = {
 	view?: 'tab' | 'files'
 	/** Include owner controls used by the Settings page. */
 	includeManagementDetails?: boolean
-	onManagePackage?: PackagePageManagePreload
+	/** Include the badge count when rendering the repository tab row. */
+	includeOpenMergeRequestCount?: boolean
 }
 
 async function loadPackagePageWithD1Retry(
@@ -233,7 +230,7 @@ export function loadPackagePage(
 			: `viewer:${input.viewer?.userId ?? 'anonymous'}`
 	return memoizePerRequest({
 		request: input.request,
-		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${input.installOrg ?? ''}:${input.view ?? 'detail'}:${input.includeManagementDetails !== false}`,
+		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${input.installOrg ?? ''}:${input.view ?? 'detail'}:${input.includeManagementDetails !== false}:${input.includeOpenMergeRequestCount === true}`,
 		load: () =>
 			recordServerTiming(
 				'package-page',
@@ -561,13 +558,6 @@ async function resolvePackagePageForViewer(
 			ownerId,
 			appId: packageId,
 		})
-		if (viewerCanManage) {
-			input.onManagePackage?.({
-				ownerUserId: ownerId,
-				packageId,
-				sourceId: target.savedPackage.sourceId,
-			})
-		}
 		const ownerProfilePublicPromise = target.listingId
 			? null
 			: resolvePackagePageOwnerProfilePublic({
@@ -579,7 +569,7 @@ async function resolvePackagePageForViewer(
 		void ownerProfilePublicPromise?.catch((error) => {
 			reportHandledError('package-page-owner-profile', error)
 		})
-		const [listing, ownerPackage] = await Promise.all([
+		const [listing, ownerPackage, openMergeRequestCount] = await Promise.all([
 			target.listingId
 				? loadCommunityDetailData(
 						input.env,
@@ -623,6 +613,12 @@ async function resolvePackagePageForViewer(
 							: {}),
 						packageId,
 					}),
+			input.includeOpenMergeRequestCount
+				? countOpenPackageMergeRequests(input.env.APP_DB, {
+						ownerUserId: ownerId,
+						packageId,
+					})
+				: undefined,
 		])
 		const ownerProfilePublic =
 			(await ownerProfilePublicPromise) ??
@@ -645,6 +641,7 @@ async function resolvePackagePageForViewer(
 			viewerCanManageAccess,
 			viewerCanSeeConnectedPeople:
 				viewerCanManage && ownerPackage?.hasApp === true,
+			openMergeRequestCount,
 			viewerCanAdoptCommunityFork,
 			viewerMayRun,
 			loggedIn: true,

@@ -36,19 +36,7 @@ export type CommunityDetailApiPayload = {
 	invocationUrlOrigin: string
 	/** Graded security audit, only for an internet-visible package. */
 	securityAudit?: PackageSecurityAuditView | null
-	pendingChanges?: {
-		packageId: string
-		openCount: number
-		openRequests: Array<{
-			id: string
-			title: string
-			branch: string
-		}>
-		branchesWithoutRequests: Array<{
-			branch: string
-			commit: string
-		}>
-	}
+	openMergeRequestCount?: number
 }
 
 export type CommunityInstallApiPayload = {

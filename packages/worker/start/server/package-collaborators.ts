@@ -35,6 +35,7 @@ export const loadPackageCollaborators = createServerFn({ method: 'GET' })
 					request,
 					...data,
 					view: 'tab',
+					includeOpenMergeRequestCount: true,
 				})
 				if (page.kind === 'no_access') {
 					const { packageNoAccessResult } =
@@ -71,6 +72,7 @@ export const loadPackageCollaborators = createServerFn({ method: 'GET' })
 						ownerProfilePublic: page.ownerProfilePublic,
 						viewerCanManage: page.viewerCanManage,
 						viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
+						openMergeRequestCount: page.openMergeRequestCount,
 					},
 					view: result.data,
 				}

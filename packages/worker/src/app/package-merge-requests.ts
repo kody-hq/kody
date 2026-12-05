@@ -1279,68 +1279,6 @@ export async function packageBranchList(input: {
 		}))
 }
 
-export async function listPackageChangesForAuthorizedPage(input: {
-	env: Env
-	ownerUserId: string
-	packageId: string
-	sourceId: string
-}) {
-	const [requests, git] = await Promise.all([
-		listPackageMergeRequests(input.env.APP_DB, {
-			packageId: input.packageId,
-			ownerUserId: input.ownerUserId,
-			status: 'open',
-		}),
-		sourceGitForSourceId({
-			env: input.env,
-			sourceId: input.sourceId,
-		}),
-	])
-	const refs = await listArtifactServerRefs({
-		remote: git.info.remote,
-		token: git.token,
-		prefix: 'refs/heads/',
-	})
-	const savedPackage =
-		requests.length > 0
-			? await getSavedPackageById(input.env.APP_DB, {
-					userId: input.ownerUserId as OwnerId,
-					packageId: input.packageId,
-				})
-			: null
-	const liveRequests = await Promise.all(
-		requests.map((request) => {
-			if (request.status !== 'open') return request
-			if (!savedPackage) {
-				throw new PackageMergeRequestError('Package not found.', 'not_found')
-			}
-			return liveRequestWithRefs({
-				env: input.env,
-				request,
-				savedPackage,
-				defaultBranchCommit: git.head.commit,
-				refs,
-			})
-		}),
-	)
-	const requestsWithLabels = await Promise.all(
-		liveRequests.map(async (request) => ({
-			...request,
-			kody_migration: await kodyMigrationLabel(input.env, request),
-		})),
-	)
-	return {
-		requests: requestsWithLabels,
-		branches: refs
-			.filter((ref) => ref.ref.startsWith('refs/heads/'))
-			.map((ref) => ({
-				branch: ref.ref.slice('refs/heads/'.length),
-				commit: ref.oid,
-				default: ref.ref === `refs/heads/${git.head.defaultBranch}`,
-			})),
-	}
-}
-
 export async function mergePackageMergeRequest(input: {
 	env: Env
 	packageId: string

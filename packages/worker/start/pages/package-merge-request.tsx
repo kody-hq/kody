@@ -1,10 +1,12 @@
 /** @jsxImportSource @emotion/react */
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { useRouter } from '@tanstack/react-router'
+import { useLocation, useRouter } from '@tanstack/react-router'
 import { Button } from '../components/button.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Input, Textarea } from '../components/input.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { routes } from '#universal/routes.ts'
+import { withInstallOrg } from '#universal/community-search.ts'
 import {
 	AccountManagementShell,
 	AccountPageHeader,
@@ -15,6 +17,7 @@ import {
 	mergePackageMergeRequest,
 	rejectPackageMergeRequest,
 	updatePackageMergeRequestDescription,
+	openPackageMergeRequestFromWebsite,
 	checkPackagePublishCommit,
 } from '#start/server/package-mutations'
 import type {
@@ -51,12 +54,20 @@ function requestStatusLabel(request: PackageMergeRequestReviewData) {
 	return request.status === 'open' ? 'Open' : 'Merged'
 }
 
+function useInstallOrg() {
+	return useLocation({
+		select: (location) => new URLSearchParams(location.searchStr).get('org'),
+	})
+}
+
 export function PackageMergeRequestListRoute(props: {
 	username: string
 	kodyId: string
 	data: PackageMergeRequestsLoaderData
+	onOpened: () => Promise<void>
 }) {
 	const currentHref = useRouter().state.location.href
+	const installOrg = useInstallOrg()
 	const openRequests = props.data.requests.filter(
 		(request) => request.status === 'open',
 	)
@@ -85,7 +96,10 @@ export function PackageMergeRequestListRoute(props: {
 						<MergeRequestListItem
 							key={request.id}
 							request={request}
-							href={requestHref(props.username, props.kodyId, request.id)}
+							href={withInstallOrg(
+								requestHref(props.username, props.kodyId, request.id),
+								installOrg,
+							)}
 						/>
 					))
 				)}
@@ -96,13 +110,35 @@ export function PackageMergeRequestListRoute(props: {
 							<MergeRequestListItem
 								key={request.id}
 								request={request}
-								href={requestHref(props.username, props.kodyId, request.id)}
+								href={withInstallOrg(
+									requestHref(props.username, props.kodyId, request.id),
+									installOrg,
+								)}
 							/>
 						))}
 					</>
 				) : null}
+				{props.data.branchesWithoutRequests.length > 0 ? (
+					<div css={pendingBranchesCss}>
+						<h2 css={sectionHeadingCss}>Branches without a request</h2>
+						{props.data.branchesWithoutRequests.map((branch) => (
+							<PendingBranchRequestForm
+								key={branch.branch}
+								packageId={props.data.package.id}
+								branch={branch.branch}
+								commit={branch.commit}
+								username={props.username}
+								kodyId={props.kodyId}
+								onOpened={props.onOpened}
+							/>
+						))}
+					</div>
+				) : null}
 				<Button
-					href={packageHref(props.username, props.kodyId)}
+					href={withInstallOrg(
+						packageHref(props.username, props.kodyId),
+						installOrg,
+					)}
 					variant="secondary"
 					css={{ display: 'inline-flex', textDecoration: 'none' }}
 				>
@@ -110,6 +146,90 @@ export function PackageMergeRequestListRoute(props: {
 				</Button>
 			</section>
 		</AccountManagementShell>
+	)
+}
+
+function PendingBranchRequestForm(props: {
+	packageId: string
+	branch: string
+	commit: string
+	username: string
+	kodyId: string
+	onOpened: () => Promise<void>
+}) {
+	const router = useRouter()
+	const installOrg = useInstallOrg()
+	const [title, setTitle] = useState(`Changes from ${props.branch}`)
+	const [description, setDescription] = useState('')
+	const [busy, setBusy] = useState(false)
+	const [error, setError] = useState<string | null>(null)
+	async function open(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault()
+		setBusy(true)
+		setError(null)
+		try {
+			const request = await openPackageMergeRequestFromWebsite({
+				data: {
+					packageId: props.packageId,
+					branch: props.branch,
+					title,
+					description,
+				},
+			})
+			await props.onOpened()
+			await router.navigate({
+				href: withInstallOrg(
+					routes.communityPackageMergeRequest.href({
+						username: props.username,
+						kodyId: props.kodyId,
+						requestId: request.id,
+					}),
+					installOrg,
+				),
+			})
+		} catch (reason) {
+			setError(
+				reason instanceof Error ? reason.message : 'Unable to open request.',
+			)
+		} finally {
+			setBusy(false)
+		}
+	}
+	return (
+		<details data-testid="package-branch-without-request">
+			<summary>
+				<code>{props.branch}</code> at <code>{props.commit.slice(0, 12)}</code>
+			</summary>
+			<form onSubmit={(event) => void open(event)} css={branchFormCss}>
+				<label htmlFor={`merge-request-title-${props.branch}`}>Title</label>
+				<Input
+					id={`merge-request-title-${props.branch}`}
+					value={title}
+					maxLength={200}
+					required
+					onChange={(event) => setTitle(event.currentTarget.value)}
+				/>
+				<label htmlFor={`merge-request-description-${props.branch}`}>
+					Description
+				</label>
+				<Textarea
+					id={`merge-request-description-${props.branch}`}
+					value={description}
+					maxLength={20_000}
+					rows={3}
+					onChange={(event) => setDescription(event.currentTarget.value)}
+				/>
+				{error ? <p role="alert">{error}</p> : null}
+				<Button
+					type="submit"
+					data-testid="package-open-merge-request"
+					variant="secondary"
+					disabled={busy}
+				>
+					{busy ? 'Opening…' : 'Open merge request'}
+				</Button>
+			</form>
+		</details>
 	)
 }
 
@@ -148,6 +268,11 @@ export function PackageMergeRequestDetailRoute(props: {
 	onChanged: () => Promise<void>
 }) {
 	const router = useRouter()
+	const installOrg = useInstallOrg()
+	const listHref = withInstallOrg(
+		mergeRequestsHref(props.username, props.kodyId),
+		installOrg,
+	)
 	const { data } = props
 	const { request } = data
 	const [description, setDescription] = useState(request.description)
@@ -236,7 +361,7 @@ export function PackageMergeRequestDetailRoute(props: {
 			})
 			await props.onChanged()
 			await router.navigate({
-				href: mergeRequestsHref(props.username, props.kodyId),
+				href: listHref,
 			})
 		} catch (error) {
 			setMessage(errorMessage(error, 'Unable to reject this request.'))
@@ -410,7 +535,7 @@ export function PackageMergeRequestDetailRoute(props: {
 					</>
 				) : null}
 				<Button
-					href={mergeRequestsHref(props.username, props.kodyId)}
+					href={listHref}
 					variant="secondary"
 					css={{ display: 'inline-flex', textDecoration: 'none' }}
 				>
@@ -491,6 +616,17 @@ function errorMessage(error: unknown, fallback: string) {
 const listCss = {
 	display: 'grid',
 	gap: spacing.md,
+}
+
+const pendingBranchesCss = {
+	display: 'grid',
+	gap: spacing.xs,
+}
+
+const branchFormCss = {
+	display: 'grid',
+	gap: spacing.xs,
+	padding: spacing.sm,
 }
 
 const detailCss = {
