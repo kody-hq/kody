@@ -228,75 +228,41 @@ and the rest).
 ### Package app host routing
 
 [`package-app-origin.ts`](../../packages/worker/src/app/package-app-origin.ts)
-dispatches hosted app requests by hostname and path:
+dispatches by hostname and path:
 
-- **App origin, `/@{username}/packages/*`:** never executes package code.
-  Anonymous visitors and signed-in outsiders stay on the app origin. A
-  session-gated app sends anonymous GET/HEAD to `/login` there. An approved
-  internet-visible app shows the saved-package page when that page can link to
-  the app, and a same-origin landing with that link otherwise. A signed-in
-  person who may run the app still hands off: safe methods redirect (`302`) to
-  the owner's package-app subdomain or verified custom hostname with a handoff
-  token; other methods get a `307` to that host with no token. Retired slugs
-  still `308` on the app origin.
-- **Package-app apex** (`kody.run`): serves no package code. `/` redirects to
-  the app origin. Legacy path-based URLs (`/@{username}/packages/*`) redirect
-  (`302`/`307`) to the owning user's subdomain. Everything else — including
-  `/account/*`, `/login`, `/mcp`, and the `/webhooks/*` machine API — is `404`.
-  Webhook ingress stays on the app origin on purpose: it is authenticated by its
-  own URL secret, it is never called by package browser code, and hosting it on
-  the package-app domain would only widen its surface. Retired
-  `/@{username}/connectors/*` paths also 404.
-- **Per-user package-app subdomain** (`{username}.kody.run`): serves only
-  `/{leaf}/*` for that hostname's username label (legacy `/packages/{leaf}`
-  still served). `/` redirects to the app origin; every other path is `404`.
+| Host                                       | Behavior                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App origin, `/@{username}/packages/*`      | Never runs package code. Session-gated apps send anonymous GET/HEAD to `/login`; approved internet-visible apps show the saved-package page when it can link the app, else a same-origin landing. People allowed to run the app hand off: safe methods `302` to the subdomain or verified custom hostname with a handoff token, others `307` without one. Retired slugs `308`.                                  |
+| Package-app apex (`kody.run`)              | No package code. `/` redirects to the app origin; legacy `/@{username}/packages/*` redirects (`302`/`307`) to the owner subdomain; everything else (`/account/*`, `/login`, `/mcp`, `/webhooks/*`, retired `/@{username}/connectors/*`) is `404`. Webhooks stay on the app origin: they use their own URL secret, browser package code never calls them, and the package domain would only widen their surface. |
+| Per-user subdomain (`{username}.kody.run`) | Serves only `/{leaf}/*` for that label (legacy `/packages/{leaf}` too); `/` redirects to the app origin; anything else `404`.                                                                                                                                                                                                                                                                                   |
 
 **Handoff session and fixation defense.** The app origin mints a short-lived
-single-use handoff token; the owner's subdomain exchanges it for a host-scoped
-package-app session cookie (`packages/worker/src/app/package-app-session.ts`).
-On secure requests the cookie is named `__Host-kody_pkg_session_<hash>` (one
-name per package leaf; hash is `sha256(leaf)[0:12]`); plain HTTP local dev uses
-`kody_pkg_session_<hash>` because browsers refuse `__Host-` cookies on insecure
-origins. The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain`
-attribute, so browsers reject any variant with a `Domain` — this blocks
-cross-subdomain cookie tossing even before the package-app domain is on the
-Public Suffix List. `readPackageAppSession` only reads the names for the
-request's scheme, so on HTTPS an unprefixed name tossed from a sibling subdomain
-is ignored. Serving additionally requires the resolved session account's
-username, the subdomain label, and the path's owner username to all match
-(`servePackageAppRequest` in
-`packages/worker/src/package-runtime/package-app-serve.ts`), so a handoff minted
-for one account cannot authorize another user's subdomain.
+single-use token; the subdomain exchanges it for a host-scoped cookie
+(`app/package-app-session.ts`): `__Host-kody_pkg_session_<hash>` on HTTPS (hash
+`sha256(leaf)[0:12]`, one per leaf), `kody_pkg_session_<hash>` on plain-HTTP
+local dev. `__Host-` forbids `Domain`, blocking cross-subdomain cookie tossing
+before the PSL entry; `readPackageAppSession` reads only the scheme's names, so
+tossed unprefixed names are ignored on HTTPS. `servePackageAppRequest`
+(`package-runtime/package-app-serve.ts`) also requires session username,
+subdomain label and path owner to match.
 
-**Set-Cookie Domain scrub (HTTP).** Until `kody.run` is on the Public Suffix
-List, a response from `{username}.kody.run` (or the apex) could otherwise set
-`Domain=kody.run` / `.kody.run` and have browsers send that cookie to every
-other tenant subdomain and to apex routes. Every response leaving a package-app
-host (author apps, proxied upstreams, and platform `/-/` routes) therefore runs
-through `scrubPackageAppSetCookieDomains`
-(`packages/worker/src/package-runtime/package-app-set-cookie.ts`): Domain
-attributes that cover a configured package-app apex or another host under that
-apex are removed so the cookie becomes host-only; exact-host Domain values and
-cookies with no Domain stay. Strips are logged as
-`package-app-set-cookie-domain-stripped` (Worker logs at the origin boundary;
-author-app strips also `console.warn` inside the isolate so they appear on the
-package Activity run). This does **not** stop
-`document.cookie = "...; Domain=kody.run"` from page JavaScript; browsers only
-refuse that once the apex is on the PSL (operational follow-up in decision
-0017).
+**Set-Cookie Domain scrub.** Until `kody.run` is on the Public Suffix List,
+`Domain=kody.run` would reach every tenant. Every package-app host response
+(author apps, proxied upstreams, platform `/-/` routes) runs through
+`scrubPackageAppSetCookieDomains` (`package-runtime/package-app-set-cookie.ts`):
+Domains covering the apex or another host under it are removed (host-only);
+exact-host and no-Domain cookies stay. Strips log
+`package-app-set-cookie-domain-stripped` (author-app strips also `console.warn`
+into package Activity). Page JS `document.cookie` with `Domain=kody.run` is only
+stopped by the PSL (decision 0017 follow-up).
 
-**Package-app HttpOnly cookies (HTTP).** After the Domain scrub and package
-cookie-prefix filter, the author-entrypoint response path uses
-`isPackageAppAuthCookie` in
-`packages/worker/src/package-runtime/package-app-cookie-httponly.ts` as its
-single auth-cookie identification rule. Kody appends HttpOnly to matching
-cookies and leaves other cookies unchanged, recording warning findings by cookie
-name only, never values, for the package owner's dashboard. This only covers
-`Set-Cookie` headers; cookies written by page scripts through `document.cookie`
-are out of reach.
-
-An app whose page scripts must read an auth-looking cookie can list its
-unprefixed name in `kody.app.cookies.clientReadable`:
+**HttpOnly auth cookies.** After the scrub and prefix filter, the
+author-entrypoint path uses `isPackageAppAuthCookie`
+(`package-runtime/package-app-cookie-httponly.ts`) as the single auth-cookie
+rule: it appends HttpOnly and records warnings by cookie name only (never
+values) on the owner dashboard. `document.cookie` writes are out of reach. Apps
+whose scripts must read an auth-looking cookie list exact, case-sensitive
+unprefixed names; exempted cookies still appear on the dashboard:
 
 ```json
 {
@@ -311,56 +277,38 @@ unprefixed name in `kody.app.cookies.clientReadable`:
 }
 ```
 
-Names match exactly and case-sensitively. Exempted cookies stay as set and
-continue to appear in the owner's dashboard. If page scripts do not need to read
-a cookie, keep HttpOnly on it. Use `clientReadable` or a name that does not look
-like auth or session state only for cookies that page scripts must read.
+**Origin check on mutations.** Sibling subdomains stay same-site until the PSL
+entry, so `SameSite=Lax` cookies attach across tenants and CORS blocks only the
+response, not the side effect. Mutating requests on a subdomain or custom
+hostname require any `Origin` to match the host (requests without one use their
+own auth); cross-origin `POST`, `PUT`, `PATCH`, `DELETE` are `403`. `OPTIONS` is
+forwarded as preflight; a throwing `OPTIONS` handler gets `204`, not the crash
+page. Apps must not mutate on GET. WebSocket upgrades (GET, outside CORS) get
+the same check: cross-origin upgrade is `403`.
 
-Sibling subdomains also stay **same-site** with each other until the domain is
-on the Public Suffix List, so a `SameSite=Lax` cookie still attaches to their
-cross-origin requests. In a browser holding sessions for two accounts (a shared
-machine), one user's package code could otherwise send a credentialed mutating
-request to the other user's app — CORS blocks the response, not the side effect.
-Mutating requests on a subdomain or a package-app custom hostname therefore
-require any `Origin` header to match that host; requests without one
-(non-browser clients, synthetic dispatch) authenticate through their own paths.
-`OPTIONS` is not part of that block: it is the CORS preflight and is forwarded
-to the app. If the app handler throws on `OPTIONS`, the platform answers `204`
-instead of the package-entrypoint crash page. Same-site credentialed GETs remain
-possible until the PSL entry lands; package apps must not mutate on GET, which
-HTTP already demands. Cross-origin `POST`, `PUT`, `PATCH`, and `DELETE` stay
-`403`. A WebSocket upgrade is a `GET`, but CORS does not cover WebSockets, so a
-cross-origin page would get a full read/write realtime socket: upgrades get the
-same `Origin` check and a cross-origin upgrade is `403` too.
+**Public realtime (`kody.app.realtime.anonymous`).** Upgrades from outside the
+owning org are `403` unless the app is internet-visible, the approved manifest
+opts in, and the published commit is the approved one (ADR 0069). The opt-in is
+in the capability fingerprint, so enabling or changing it waits for approval
+(same bar as anonymous HTTP `POST`: publisher authority, owner org billed, ADR
+0095). `PackageRealtimeSession` (`package-runtime/realtime-session.ts`)
+enforces:
 
-**Public realtime (`kody.app.realtime.anonymous`).** A realtime upgrade from
-anyone outside the owning org (anonymous or a signed-in outsider) is `403`
-unless the app is internet-visible, its approved manifest opts in, and the
-published commit is the one the owner approved (ADR 0069). The opt-in is part of
-the capability fingerprint, so a publish that turns it on or changes the mode
-waits for owner approval. It is the same bar as an anonymous HTTP `POST`: app
-code runs with publisher authority and bills the owning org (ADR 0095). The
-`PackageRealtimeSession` Durable Object
-(`packages/worker/src/package-runtime/realtime-session.ts`) enforces the rest:
-
-- **Receive-only** sockets never run app hooks. Inbound frames close with `1008`
-  and `kody:ping` is answered by `setWebSocketAutoResponse`, so a stranger
-  cannot run owner code, and keepalive pings never wake the Durable Object.
+- **Receive-only:** inbound frames close with `1008`; `kody:ping` uses
+  `setWebSocketAutoResponse`, so strangers run no owner code and pings never
+  wake the DO.
 - **Pin:**
-  [public socket hooks build only from the socket's approved commit](../../packages/worker/src/package-runtime/realtime-session.ts).
-  The access alarm is scheduled to recheck it every minute and
-  [closes the socket with `1012` (`app-updated`)](../../packages/worker/src/package-runtime/realtime-session-anonymous.workers.test.ts)
-  if the app stops serving that approved commit, for example after visibility is
-  turned off or a new commit starts serving.
-- **Visitor context:** hooks get `visitor` (`null` when anonymous) and sessions
-  carry `anonymous`, so app code cannot mistake a stranger for a member.
-- **Caps** (public sockets only, `anonymousRealtimeLimits`): 2,000 per app, 20
-  per client IP, 30 connects a minute per IP, 24 hours per session, 64 KiB per
-  inbound frame and per outbound payload, a soft 20 broadcasts a second per app,
-  and 10 inbound messages a second (burst 20) per two-way socket. Client IPs are
-  kept only as a package-salted SHA-256 prefix in a socket tag. Per-socket state
-  is stored under its own key, so a busy socket does not rewrite every session's
-  state.
+  [hooks build only from the approved commit](../../packages/worker/src/package-runtime/realtime-session.ts);
+  a per-minute access alarm
+  [closes with `1012` (`app-updated`)](../../packages/worker/src/package-runtime/realtime-session-anonymous.workers.test.ts)
+  when that commit stops serving (visibility off, new commit).
+- **Visitor context:** hooks get `visitor` (`null` anonymous) and sessions carry
+  `anonymous`.
+- **Caps** (`anonymousRealtimeLimits`, public only): 2,000 per app, 20 per IP,
+  30 connects/min per IP, 24h per session, 64 KiB per inbound frame and outbound
+  payload, soft 20 broadcasts/s per app, 10 inbound msgs/s (burst 20) per
+  two-way socket. IPs survive only as a package-salted SHA-256 prefix in a tag;
+  state is per-socket keyed.
 
 ### Member realtime re-authorization
 
