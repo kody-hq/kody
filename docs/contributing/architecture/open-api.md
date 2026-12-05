@@ -168,14 +168,13 @@ Only a SHA-256 hash is stored; the value is returned once on mint or rotate.
 
 ## CapabilityProxy
 
-The cloud half of local execute. The CLI runs modules in a local workerd and
-forwards each `kody:runtime` call here. Static `kody:@…` imports are resolved by
-`POST /v1/local-execute/package-graph` (`org:execute` on the route;
-`package:execute` per imported package): origin returns published, stamped
-importable-module artifacts for embedding — it does **not** execute the user
-module and does not silently hop to `kody.execute`. See
-[Local CLI execute](../../guides/local-execute.md) and
-[Open API](../../guides/open-api.md).
+The cloud half of local execute: the CLI runs modules in local workerd and
+forwards each `kody:runtime` call here. Static `kody:@…` imports come from
+`POST /v1/local-execute/package-graph` (`org:execute` on the route,
+`package:execute` per import), which returns published, stamped
+importable-module artifacts; it never executes the module or hops to
+`kody.execute`. See [local CLI execute](../../guides/local-execute.md) and the
+[Open API guide](../../guides/open-api.md).
 
 | Route                                     | Body                                                                                                             | 200 response                                                                              |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -184,133 +183,101 @@ module and does not silently hop to `kody.execute`. See
 | `POST /v1/capability-proxy/gateway-fetch` | raw outbound fetch body (streamed)                                                                               | upstream HTTP response (status, headers, body), streamed                                  |
 | `POST /v1/local-execute/package-graph`    | `{ code?, imports?, conversationId? }` (need `code` and/or `imports`; inline `code` ≤ ~5 MiB minus JSON wrapper) | `{ modules: [{ name, esModule }], imports, warnings }`                                    |
 
-- `path` is the `kody:runtime` property path: `['kody', name]`,
-  `['kody', 'mcp', server, tool]`, or `['workflows', 'create']`. `args` are
-  positional (at most 8; paths at most 8 segments). Unknown keys answer 400.
-  `['packages', 'invoke']` answers the same unknown-path 404 as any other
-  unbound runtime path. Token-auth / `--local` package composition uses
-  package-graph download + local workerd embedding — not whole-module
-  `kody.execute`.
-- On the JSON hop, local runs supply credential picks in top-level
-  `credentials`, including for `kody.gatewayFetch`.
-  [Context runs use lease picks](../../../packages/worker/src/open-api/native-operation-helpers.ts)
-  instead; the proxy rejects a non-null `credentials` field on those runs. See
-  the [streaming fetch contract](../contracts/cli-streaming-gateway-fetch.md)
-  for the equivalent header.
-- Package-graph uses the same static-import scanner and resolution policy as
-  cloud ad hoc execute (imports resolve only in the caller's org). Prefer
-  published `importable-module` artifacts; unpublished or missing artifacts
-  answer `400 package_import_unpublished`. A published bundle that imports a
-  relative file it does not contain answers `400 package_import_unresolved`
-  naming the import (publish now refuses such bundles). Literal dynamic
-  `import("kody:@…")` answers `400 unsupported_dynamic_package_import`. Inline
-  `code` is capped just under the Open API JSON body limit (5 MiB) so the JSON
-  wrapper still fits — the same body ceiling as every other JSON Open API op
-  (publish's 10 MiB per-file limit is Artifacts git, not this route). Callers
-  with larger modules (or `kody dev` worker bundles that only need stamped deps)
-  pass `imports` alone; origin synthesizes a tiny entry from that list so the
-  multi-megabyte bundle never crosses the wire.
-- Package-graph builds never run in the API isolate. Origin caches unsigned
-  graphs by import identity and builds misses in a throwaway `RepoSession`
-  isolate
-  (`packages/worker/src/package-runtime/isolated-local-execute-package-graph.ts`).
-  Isolate memory or CPU limits fail only that request with
-  `400 package_graph_resource_limit`. The isolate answers with the graph gzipped
-  (the bytes the cache stores), so no graph crosses Durable Object RPC as one
-  large value. A graph over 32 MiB of module text, or 30 MiB gzipped, fails with
-  `400 package_graph_too_large` (size, limit, largest modules in `details`),
-  because the API isolate decodes, signs, and re-serializes the whole graph. A
-  graph is served only when every reachable static relative import names a
-  module in the response; otherwise `500 internal_error`.
-- Calls dispatch through the same `kody.*` tool map as ad hoc cloud execute, so
-  capability behavior, `kody.mcp`, and workflows match the cloud. Caller errors
-  from a capability keep their status and message. Unexpected capability
-  failures return 500 `capability_error`, and their message hides `kody_at_`
-  tokens and any secret values the call wrote. Platform failures outside the
-  capability return the generic `internal_error`, and the details are logged
-  server-side.
-- Package-local `kody.mcp.<server>.<tool>(args)` calls
-  (`createPackageLocalRuntimeModuleSource` in
-  `packages/cli/src/package-local-runtime-source.ts`) send the signed package
-  binding as a second argument, `{ packageBinding }`. Origin verifies it with
-  `authorizeLocalExecutePackageBinding` and the MCP capability acts as that
-  package, claimed (package locks and declared needs apply; the actor still
-  needs Use). No binding means no package. Older origins ignore the argument.
-- Confused-deputy limits: `POST /v1/capability-proxy/call` is JSON arguments
-  only. No caller header or cookie is forwarded into a capability, and the edge
-  strips `Cookie` and non-allowlisted `X-Kody-*` before origin sees the request.
-  The streaming hop is the exception: allowlisted `X-Kody-Gateway-*` /
-  `x-kody-secret-resolution` headers carry outbound URL, method, package stamp,
-  credential picks, and headers; the body is the outbound fetch body. The
-  [edge allowlist](../../../packages/api-worker/src/edge.ts) strips other
-  `X-Kody-*` headers.
-- Order of checks: bearer credential (401), then — for `kody_at_` tokens only —
-  `org:execute` via `authorize` (403 `insufficient_scope`). CLI MCP OAuth skips
-  the token-scope check (full MCP grant on these routes).
-- Auth: `kody_at_…` with `org:execute`, a valid `kody login` MCP OAuth access
-  token for this origin
-  ([ADR 0055](../decisions/0055-cli-mcp-oauth-local-execute-http.md)), or an
-  [execution-context run lease token](../../../packages/worker/src/open-api/native-operation-helpers.ts).
-- Authenticated outbound fetch: `path: ['kody','authenticatedFetch']` with
-  `{ providerName, request: { url, method?, headers?, body? } }`. Origin runs
-  the same placeholder + fetch-gateway model as cloud execute (and host-side
-  `integrationTokenRefresh` on auth failure), then returns
-  `{ status, statusText, headers, bodyBase64 }`. Bodies over 4 MiB are rejected.
-  The package-graph runtime shim implements local `createAuthenticatedFetch` by
-  hopping here so OAuth access tokens never enter workerd. Nested
-  `…/.__published_bundle__/…/.__kody_virtual__/runtime.js` modules re-export the
-  primary shim; the primary imports host `kody:runtime` with a relative
-  specifier (`../kody:runtime`) because workerd path-joins bare `kody:runtime`
-  under path-like module names. Published bundles that **inline** the virtual
-  runtime (Dropbox-style esbuild) are rewritten onto that same shim during
-  package-graph prep so `--local` does not depend on cloud's ALS preload.
-- Secret-bearing ambient fetch: `path: ['kody','gatewayFetch']` with
-  `{ request: { url, method?, headers?, body? }, packageId? }`. Origin runs
-  `executeGatewayFetch` / `expandSecretPlaceholders` (same as cloud sandbox
-  `fetch`). Package-graph always returns the `.__kody_virtual__/runtime.js`
-  gateway-fetch shim (even when the entry has no `kody:@` imports) so ad-hoc
-  scripts that call ambient `fetch` with legacy secret placeholders still hop
-  here. It also rewrites published modules so ambient `fetch` hops here and
-  quoted legacy placeholder literals become `__kodySecretRef(...)` — secret
-  plaintext never enters local workerd, and a missing secret fails closed before
-  any third-party request. Small buffered placeholder-bearing bodies use this
-  JSON hop (4 MiB). Streamed bodies, `multipart/*` bodies, and bodies that would
-  exceed 4 MiB use native `POST /v1/capability-proxy/gateway-fetch` via host
-  `kody.gatewayFetchStream`
-  ([contract](../contracts/cli-streaming-gateway-fetch.md)): raw body, no JSON
-  wrapper, upstream response streamed back. Literal `{{…}}` placeholders in
-  multipart parts are filled, matching hosted.
-- OAuth client-credentials: `path: ['kody','oauthClientCredentials']` with the
-  same argument shape as cloud `oauthClientCredentials(...)`. Origin expands
-  secret placeholders through the fetch gateway, which seals the response's
-  token fields bound to the CapabilityProxy credential (ADR 0068).
-- Credential clients (`credential()` / `credentials()`, ADR 0068): both the CLI
-  host `kody:runtime` (ad hoc / unpublished `--code` / `--file`) and the
-  package-graph shim open, sign, call MCP tools, and refresh OAuth through
-  `kody.credentialClientOpen` / `credentialClientOpenAll` /
-  `credentialClientSign` / `credentialClientCallTool` /
-  `credentialClientRefresh`, which return `{ ok: true, value }` or
-  `{ ok: false, error: { code, message, retryWith } }`. The CLI sends its
-  `--credential` picks as the call's top-level `credentials` map. Prefer
-  `{ id }` picks from `credentialList`; the
+**Auth and checks:** `kody_at_…` with `org:execute`, a `kody login` MCP OAuth
+token for this origin
+([ADR 0055](../decisions/0055-cli-mcp-oauth-local-execute-http.md)), or an
+[execution-context run lease token](../../../packages/worker/src/open-api/native-operation-helpers.ts).
+Order: bearer (401), then for `kody_at_` only `org:execute` via `authorize` (403
+`insufficient_scope`); CLI OAuth has the full MCP grant here.
+
+**`call` rules:**
+
+- `path` is the `kody:runtime` property path (`['kody', name]`,
+  `['kody', 'mcp', server, tool]`, `['workflows', 'create']`); `args` are
+  positional (≤ 8; paths ≤ 8 segments); unknown keys 400.
+  `['packages', 'invoke']` gets the same unknown-path 404 as any unbound path.
+- Dispatch uses the cloud ad hoc `kody.*` tool map, so capabilities, `kody.mcp`
+  and workflows match cloud. Capability caller errors keep status and message;
+  unexpected failures are 500 `capability_error` with `kody_at_` tokens and
+  written secrets hidden; platform failures are `internal_error` (details
+  logged).
+- **Credential picks:** local runs send top-level `credentials` (also for
+  `kody.gatewayFetch`); context runs use lease picks and a non-null
+  `credentials` is rejected. Header equivalent:
+  [streaming contract](../contracts/cli-streaming-gateway-fetch.md).
+- **Package-local MCP:** `kody.mcp.<server>.<tool>(args)` from
+  `createPackageLocalRuntimeModuleSource`
+  (`packages/cli/src/package-local-runtime-source.ts`) sends
+  `{ packageBinding }` as a second argument;
+  `authorizeLocalExecutePackageBinding` verifies it and the call acts as that
+  claimed package (locks and needs apply; actor still needs Use). No binding, no
+  package; older origins ignore it.
+- **Confused deputy:** `call` is JSON arguments only; no caller header or cookie
+  reaches a capability. Only the streaming hop carries allowlisted
+  `X-Kody-Gateway-*` / `x-kody-secret-resolution` headers
+  ([edge allowlist](../../../packages/api-worker/src/edge.ts)).
+
+**Package-graph:**
+
+- Same static-import scanner and policy as cloud ad hoc execute (caller's org
+  only). Errors: unpublished or missing artifact
+  `400 package_import_unpublished`; bundle importing a relative file it lacks
+  `400 package_import_unresolved` (publish now refuses these); literal dynamic
+  `import("kody:@…")` `400 unsupported_dynamic_package_import`.
+- Inline `code` sits just under the 5 MiB JSON limit (publish's 10 MiB per file
+  is Artifacts git). Larger modules and `kody dev` bundles pass `imports` alone
+  and origin synthesizes the entry.
+- Builds never run in the API isolate: cached unsigned by import identity,
+  misses built in a throwaway `RepoSession` isolate
+  (`package-runtime/isolated-local-execute-package-graph.ts`) that returns the
+  gzipped graph. Isolate limits give `400 package_graph_resource_limit`; over 32
+  MiB of module text or 30 MiB gzipped gives `400 package_graph_too_large`
+  (size, limit, largest modules in `details`). A graph whose static relative
+  imports are not all present is `500 internal_error`.
+
+**Runtime hops** (secrets and OAuth tokens never enter local workerd):
+
+- **`['kody','authenticatedFetch']`**
+  `{ providerName, request: { url, method?, headers?, body? } }`: cloud
+  placeholder + fetch-gateway model, host `integrationTokenRefresh` on auth
+  failure, returns `{ status, statusText, headers, bodyBase64 }`; bodies over 4
+  MiB rejected. Backs local `createAuthenticatedFetch`. Nested
+  `…/.__published_bundle__/…/.__kody_virtual__/runtime.js` re-exports the
+  primary shim, which imports `../kody:runtime` (workerd path-joins bare
+  `kody:runtime` under path-like names). Bundles that inline the virtual runtime
+  are rewritten onto the shim so `--local` does not need cloud's ALS preload.
+- **`['kody','gatewayFetch']`**
+  `{ request: { url, method?, headers?, body? }, packageId? }`:
+  `executeGatewayFetch` / `expandSecretPlaceholders` like cloud `fetch`.
+  Package-graph always returns the gateway-fetch shim and rewrites published
+  modules so ambient `fetch` hops here and quoted legacy placeholders become
+  `__kodySecretRef(...)`; missing secrets fail before any third-party request.
+  Buffered bodies ≤ 4 MiB use this JSON hop; streamed, `multipart/*` or larger
+  bodies use native gateway-fetch via `kody.gatewayFetchStream`
+  ([contract](../contracts/cli-streaming-gateway-fetch.md)). Multipart `{{…}}`
+  placeholders are filled as hosted.
+- **`['kody','oauthClientCredentials']`**: cloud argument shape; the gateway
+  seals token fields bound to the CapabilityProxy credential (ADR 0068).
+- **Credential clients** (`credential()` / `credentials()`, ADR 0068): CLI host
+  runtime and package-graph shim use `kody.credentialClientOpen` /
+  `credentialClientOpenAll` / `credentialClientSign` /
+  `credentialClientCallTool` / `credentialClientRefresh`, returning
+  `{ ok: true, value }` or `{ ok: false, error: { code, message, retryWith } }`.
+  `--credential` picks go in the top-level `credentials` map (prefer `{ id }`
+  from `credentialList`; the
   [call map schema](../../../packages/worker/src/credentials/credential-call-map.ts)
-  also accepts legacy name picks with optional scope. Use the top-level map, not
-  the package's `args`, to select credentials.
-  `kody.credentialClientCheck({ packageId?, strict? })` checks the map before
-  code runs. The session's `features` lists `credential-call-map` when origin
-  serves both. Handles bind to the CapabilityProxy token, not a run, and a
-  claimed `packageId` must pass `package:execute`; when it is a package-graph
-  binding, the check counts the needs of every entry package signed into it (the
-  CLI sends one, so an imported package's need is not "unknown"). A client
-  `fetch` carries only the handle in `x-kody-credential-client`, so it always
-  takes the gateway-fetch hop, where origin places the credential. See
-  [CLI local credential runtime](../contracts/cli-local-credential-runtime.md).
-- Stamped `packageStorage` / `packageSecrets`: local shim factories hop as
-  `kody.packageStorage*` / `kody.packageSecret*` (secret authority via
-  `__kodySecretAuthorityPackageId`). Each local hop accepts only package ids
-  owned by the caller's org. Ad hoc (unstamped) `packageStorage()` /
-  `packageSecrets` on the host `kody:runtime` remain unbound, matching cloud ad
-  hoc execute.
+  accepts legacy name picks), never in `args`.
+  `kody.credentialClientCheck({ packageId?, strict? })` pre-checks; session
+  `features` lists `credential-call-map`. Handles bind to the token, not a run;
+  a claimed `packageId` needs `package:execute`, and a package-graph binding
+  counts needs of every signed entry. Client `fetch` carries only
+  `x-kody-credential-client` and always takes gateway-fetch, where origin places
+  the credential
+  ([CLI local credential runtime](../contracts/cli-local-credential-runtime.md)).
+- **Stamped `packageStorage` / `packageSecrets`** hop as `kody.packageStorage*`
+  / `kody.packageSecret*` (authority via `__kodySecretAuthorityPackageId`) for
+  package ids in the caller's org only. Unstamped host versions stay unbound, as
+  in cloud ad hoc.
 
 ## Errors
 
@@ -333,22 +300,17 @@ Every error is `{ error: { code, message, details? } }` with
 ## Metering
 
 Each operation records one observe-only `api_call`
-([usage metering](./usage-metering.md)); CapabilityProxy hops use
-`capability-proxy:<path>` as the entity id, and package-graph prep uses
-`localExecutePackageGraph`. On local-execute native failures the entity id
-appends the ApiError code (for example
-`localExecutePackageGraph:package_import_unresolved`, or
-`capabilityProxySession:unauthorized`) so session start, package-graph prep, and
-auth failures are distinguishable in Analytics Engine without a new event type
-or fake `execute` / `dynamic_worker_day` charges. The capability behind a call
-meters itself as usual (email sends, outbound fetches, package runs). Local
-execute CPU runs on the user's machine and is never recorded as `execute` or
-`dynamic_worker_day`.
+([usage metering](./usage-metering.md)). CapabilityProxy hops use entity id
+`capability-proxy:<path>`, package-graph `localExecutePackageGraph`; native
+local-execute failures append the ApiError code (for example
+`localExecutePackageGraph:package_import_unresolved`,
+`capabilityProxySession:unauthorized`). The capability behind a call meters
+itself. Local CPU is never recorded as `execute` or `dynamic_worker_day`.
 
 ## MCP `api` tool
 
 The third MCP tool beside `search` and `execute`
-(`packages/worker/src/mcp/tools/api.ts`). Input is `{ operationId, params }`
-with `params` as one flat object (path, query, and body fields together). It
-runs with the session's MCP grant, so token scopes do not apply on mint paths.
-Capability-level feature flags still gate individual operations when registered.
+(`packages/worker/src/mcp/tools/api.ts`). Input `{ operationId, params }` with
+one flat `params` object (path, query and body fields). It runs with the
+session's MCP grant, so token scopes do not apply on mint paths; capability
+feature flags still gate operations.
