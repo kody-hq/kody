@@ -6,6 +6,14 @@ import { join } from 'node:path'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
 import { isRetryableDeployFailure } from './retry-classifiers.ts'
 import { fail } from './resource-utils.ts'
+import {
+	openState,
+	productionStateKey,
+	readProductionState,
+	sealState,
+	secretInputHash,
+	writeProductionState,
+} from './reconcile-inputs.ts'
 
 export type SecretBulkAttemptResult = {
 	exitCode: number
@@ -555,7 +563,43 @@ async function main() {
 	if (secrets.size === 0) {
 		fail('No secrets to sync (empty input).')
 	}
-	await runWranglerSecretBulk(options, toSecretBulkJson(secrets))
+	const payload = toSecretBulkJson(secrets)
+	const target = process.env.DEPLOY_SECRET_SYNC_TARGET
+	if (target) {
+		const account = process.env.CLOUDFLARE_ACCOUNT_ID
+		if (!account || !process.env.CLOUDFLARE_API_TOKEN)
+			fail('Missing Cloudflare secret sync credentials.')
+		if (
+			![
+				'kody-production',
+				'kody-runtime',
+				'kody-platform',
+				'kody-jobs',
+			].includes(target)
+		)
+			fail('Unknown production secret sync target.')
+		const key = productionStateKey()
+		const state = readProductionState(`secrets-${target}`)
+		const hash = secretInputHash(key, account, target, payload)
+		const prior = state.value
+			? JSON.parse(openState(key, state.ref, state.value))
+			: null
+		if (prior?.hash === hash) {
+			console.log('Skipping unchanged Worker secret inputs.')
+			return
+		}
+		await runWranglerSecretBulk(options, payload)
+		writeProductionState(
+			state,
+			sealState(
+				key,
+				state.ref,
+				JSON.stringify({ hash, names: [...secrets.keys()].sort() }),
+			),
+		)
+	} else {
+		await runWranglerSecretBulk(options, payload)
+	}
 	const envLabel =
 		options.env && options.env.length > 0 ? options.env : 'default'
 	console.log(

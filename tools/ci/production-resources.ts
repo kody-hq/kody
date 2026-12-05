@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import {
+	countResourceMutations,
 	defaultDmarcReportForwardTo,
 	deleteEmailSendingEventSubscriptionIfPresent,
 	ensureArtifactsAccountEventSubscription,
@@ -1056,6 +1057,7 @@ async function ensureProductionResources(options: CliOptions) {
 
 	// Emit GitHub Actions-friendly outputs (stdout only).
 	console.log(`wrangler_config=${generatedConfigPath}`)
+	console.log(`resource_mutations=${countResourceMutations()}`)
 	console.log(`origin_deploy_mode=${deployPlan.mode}`)
 	console.log(`origin_entry=${deployPlan.originEntry}`)
 	console.log(

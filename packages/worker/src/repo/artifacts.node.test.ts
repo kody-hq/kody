@@ -551,6 +551,22 @@ test('native createToken maps token when JSRPC omits plaintext and defers to RES
 			authorization: 'Bearer real-artifacts-token',
 		}),
 	})
+
+	const dedicated = await getArtifactsBinding({
+		...env,
+		CLOUDFLARE_ACCOUNT_ID: 'acct',
+		CLOUDFLARE_ARTIFACTS_API_TOKEN: 'dedicated-artifacts-token',
+	} as unknown as Env).get('repo-1')
+	if (dedicated.status !== 'ready')
+		throw new Error('expected native repo to be ready')
+	await expect(dedicated.repo.createToken('read', 120)).resolves.toMatchObject({
+		id: 'tok_rest',
+	})
+	expect(restFetch.mock.calls[1]?.[1]).toMatchObject({
+		headers: expect.objectContaining({
+			authorization: 'Bearer dedicated-artifacts-token',
+		}),
+	})
 })
 
 test('native ARTIFACTS with a mock API base and no Artifacts token skips REST createToken', async () => {
