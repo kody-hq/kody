@@ -351,6 +351,9 @@ function createEnv(helpers: OAuthHelpers, appDb?: D1Database) {
 		PACKAGE_REALTIME_SESSION: mockJobDoNamespace(
 			'package-realtime-session-test-id',
 		),
+		PACKAGE_APP_RATE_LIMIT_BUCKET: mockJobDoNamespace(
+			'package-app-rate-limit-bucket-test-id',
+		),
 		MCP_CLIENT_HUB: mockJobDoNamespace('mcp-client-hub-test-id'),
 	} as unknown as Env
 }

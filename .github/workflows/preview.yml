@@ -415,12 +415,12 @@ jobs:
 
       # Platform and runtime bind each other's Durable Objects, and the
       # Cloudflare API rejects a binding to a script that does not exist yet.
-      # Until the runtime script exists, upload the platform Worker without
-      # its runtime references; the full platform deploy below restores them
-      # once runtime is live. A steady preview (both scripts already own
-      # their classes) skips straight to the full deploys.
+      # Upload the platform Worker without its runtime references first, so
+      # platform classes exist (a fresh preview, or a steady preview gaining a
+      # new platform class that runtime binds) before runtime deploys. The
+      # full platform deploy below restores the references once runtime is
+      # live.
       - name: ☁️ Bootstrap preview platform Worker (no runtime references)
-        if: steps.resources.outputs.origin_deploy_mode != 'steady'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

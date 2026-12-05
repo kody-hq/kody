@@ -105,11 +105,6 @@ async function ensureSchema() {
 		created_at TEXT NOT NULL,
 		served_at TEXT
 	)`)
-	await runSql(`CREATE TABLE IF NOT EXISTS package_app_rate_limits (
-		bucket_key TEXT PRIMARY KEY,
-		window_start INTEGER NOT NULL,
-		count INTEGER NOT NULL
-	)`)
 	await ensureSecretBucketsTestSchema(env.APP_DB)
 	await ensureSoftDeleteTestColumns(env.APP_DB)
 }

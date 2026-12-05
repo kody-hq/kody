@@ -242,6 +242,11 @@
 					"tag": "file-rooms-v1",
 					"new_sqlite_classes": ["FileRoom"],
 					"location": "env.test.migrations"
+				},
+				{
+					"tag": "app-rate-limits-v1",
+					"location": "env.test.migrations",
+					"new_sqlite_classes": ["PackageAppRateLimitBucket"]
 				}
 			],
 			"protected_binding_sets": [
@@ -302,6 +307,11 @@
 							"name": "PACKAGE_REALTIME_SESSION",
 							"class_name": "PackageRealtimeSession",
 							"script_name": "kody-runtime"
+						},
+						{
+							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+							"class_name": "PackageAppRateLimitBucket",
+							"script_name": "kody-platform"
 						},
 						{
 							"name": "EXECUTION_CONTEXT_SESSION",
@@ -379,6 +389,11 @@
 							"script_name": "kody-runtime"
 						},
 						{
+							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+							"class_name": "PackageAppRateLimitBucket",
+							"script_name": "kody-platform"
+						},
+						{
 							"name": "EXECUTION_CONTEXT_SESSION",
 							"class_name": "ExecutionContextSessionV1",
 							"script_name": "kody-platform"
@@ -441,6 +456,10 @@
 						{
 							"name": "PACKAGE_REALTIME_SESSION",
 							"class_name": "PackageRealtimeSession"
+						},
+						{
+							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+							"class_name": "PackageAppRateLimitBucket"
 						},
 						{
 							"name": "EXECUTION_CONTEXT_SESSION",
@@ -525,6 +544,11 @@
 							"class_name": "PackageRealtimeSession"
 						},
 						{
+							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+							"class_name": "PackageAppRateLimitBucket",
+							"script_name": "kody-platform"
+						},
+						{
 							"name": "USER_METER",
 							"class_name": "UserMeter",
 							"script_name": "kody-platform"
@@ -580,6 +604,11 @@
 						{
 							"name": "PACKAGE_REALTIME_SESSION",
 							"class_name": "PackageRealtimeSession"
+						},
+						{
+							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+							"class_name": "PackageAppRateLimitBucket",
+							"script_name": "kody-platform"
 						},
 						{
 							"name": "USER_METER",
@@ -665,8 +694,17 @@
 					"new_sqlite_classes": ["FileRoom"]
 				},
 				{
+					"tag": "app-rate-limits-v1",
+					"new_sqlite_classes": ["PackageAppRateLimitBucket"]
+				},
+				{
 					"tag": "file-rooms-v1",
 					"new_sqlite_classes": ["FileRoom"],
+					"location": "env.preview.migrations"
+				},
+				{
+					"tag": "app-rate-limits-v1",
+					"new_sqlite_classes": ["PackageAppRateLimitBucket"],
 					"location": "env.preview.migrations"
 				}
 			],
@@ -769,6 +807,10 @@
 							"script_name": "kody-runtime"
 						},
 						{
+							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+							"class_name": "PackageAppRateLimitBucket"
+						},
+						{
 							"name": "EXECUTION_CONTEXT_SESSION",
 							"class_name": "ExecutionContextSessionV1"
 						},
@@ -831,6 +873,10 @@
 							"name": "PACKAGE_REALTIME_SESSION",
 							"class_name": "PackageRealtimeSession",
 							"script_name": "kody-runtime"
+						},
+						{
+							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+							"class_name": "PackageAppRateLimitBucket"
 						},
 						{
 							"name": "EXECUTION_CONTEXT_SESSION",

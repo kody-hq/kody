@@ -12,6 +12,7 @@ import { Mailbox } from './email/mailbox-do.ts'
 import { RepoSession } from './repo/repo-session-do.ts'
 import { RepoSessionIndex } from './repo/repo-session-index-do.ts'
 import { PackageRealtimeSession } from '#worker/package-runtime/realtime-session.ts'
+import { PackageAppRateLimitBucket } from '#worker/package-runtime/package-app-rate-limit.ts'
 import { DynamicCallableWorkflow } from '#worker/package-runtime/package-workflows.ts'
 import { KodyFetchGateway } from '#mcp/fetch-gateway.ts'
 import { DynamicWorkerUsageTail } from '#worker/usage/dynamic-worker-cpu.ts'
@@ -53,6 +54,7 @@ export {
 	JobsHost,
 	KodyApi,
 	PackageRealtimeSession,
+	PackageAppRateLimitBucket,
 	DynamicCallableWorkflow,
 	PackageAppRuntimeBridge,
 	StorageRunner,
