@@ -79,4 +79,11 @@ test('fixes name only what can work: a settable provider, the mapping layer the 
 	expect(publisher?.hint).toBe(
 		`Credential "mail_token" (id id-mail_token) is named like this need but its provider is "resend", and this need takes provider "mail_token". No credential provider can be "mail_token": set a provider slug (lowercase letters, numbers, and hyphens) on this need in the package's kody.credentials, then the same provider on this credential.`,
 	)
+	const [inherited] = findNeedNearMisses(
+		{ key: 'mail_token', provider: 'mail_token', from: '@acme/mailer' },
+		[credential({ name: 'mail_token', provider: 'resend' })],
+	)
+	expect(inherited?.hint).toContain(
+		`on this need in @acme/mailer's kody.credentials, the dependency that declares it, then the same provider`,
+	)
 })

@@ -31,7 +31,7 @@ function describeNeedKind(kind: CredentialNeed['kind'] | undefined) {
 }
 
 function nearMissFor(
-	need: Pick<CredentialNeed, 'key' | 'kind' | 'provider' | 'supplier'>,
+	need: Pick<CredentialNeed, 'key' | 'kind' | 'provider' | 'supplier' | 'from'>,
 	credential: UsableCredential,
 ): NeedNearMiss | null {
 	const label = `Credential "${credential.name}" (id ${credential.id})`
@@ -65,7 +65,7 @@ function nearMissFor(
 		return {
 			credential,
 			reason: 'provider_mismatch',
-			hint: `${label} is named like this need but its provider is "${credential.provider}", and this need takes provider "${need.provider}". ${providerSettable ? `If it is for this need, ${setProvider}.` : `No credential provider can be "${need.provider}": set a provider slug (lowercase letters, numbers, and hyphens) on this need in the package's kody.credentials, then the same provider on this credential.`}${expired}`,
+			hint: `${label} is named like this need but its provider is "${credential.provider}", and this need takes provider "${need.provider}". ${providerSettable ? `If it is for this need, ${setProvider}.` : `No credential provider can be "${need.provider}": set a provider slug (lowercase letters, numbers, and hyphens) on this need in ${need.from ? `${need.from}'s kody.credentials, the dependency that declares it` : "the package's kody.credentials"}, then the same provider on this credential.`}${expired}`,
 		}
 	}
 	return null
@@ -77,7 +77,7 @@ function nearMissFor(
  * against, after any supplier filter.
  */
 export function findNeedNearMisses(
-	need: Pick<CredentialNeed, 'key' | 'kind' | 'provider' | 'supplier'>,
+	need: Pick<CredentialNeed, 'key' | 'kind' | 'provider' | 'supplier' | 'from'>,
 	usable: ReadonlyArray<UsableCredential>,
 ): Array<NeedNearMiss> {
 	return usable.flatMap((credential) => {
