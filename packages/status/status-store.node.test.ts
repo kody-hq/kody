@@ -309,6 +309,62 @@ test('deleting a separate pruned incident preserves the excluded contribution', 
 	})
 })
 
+test('exclude rejects failures already accounted for after deleting an older incident', async () => {
+	const { db, store } = createStore()
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response(null, { status: 503 })),
+	)
+	const component = 'package_execution'
+	const deleted = insertIncident(
+		db,
+		component,
+		'2026-10-11T13:00:00.000Z',
+		'2026-10-12T10:00:00.000Z',
+	)
+	const first = insertIncident(
+		db,
+		component,
+		'2026-10-12T11:00:00.000Z',
+		'2026-10-12T11:02:00.000Z',
+	)
+	const later = insertIncident(
+		db,
+		component,
+		'2026-10-12T12:00:00.000Z',
+		'2026-10-12T12:02:00.000Z',
+	)
+	insertFailedSample(db, component, '2026-10-12T11:00:00.000Z')
+	insertFailedSample(db, component, '2026-10-12T12:00:00.000Z')
+	db.prepare(
+		`INSERT INTO daily_stats (component, day, total, failed) VALUES (?, '2026-10-12', 700, 302)`,
+	).run(component)
+	const exclude = (id: number) =>
+		store.changeManualIncident({
+			action: 'exclude',
+			id,
+			actor: 'site-admin-id',
+			reason: 'probe false positive',
+		})
+	expect(await exclude(first)).toMatchObject({ ok: true })
+	expect(await store.deleteIncident(deleted)).toMatchObject({ ok: true })
+	expect(dailyFailed(db, component, '2026-10-12')).toBe(1)
+	expect(await exclude(later)).toEqual({
+		ok: false,
+		error: 'samples-unavailable',
+	})
+	expect(
+		db.prepare('SELECT incident_id FROM probe_incident_exclusions').all(),
+	).toEqual([{ incident_id: first }])
+	const snapshot = await store.getSnapshot()
+	expect(
+		snapshot.components.find((entry) => entry.id === component),
+	).toMatchObject({
+		uptimePct: 100,
+		days: [{ day: '2026-10-12', total: 699, failed: 0, incidentMinutes: 2 }],
+	})
+})
+
 test('exclude refuses expired samples and does not estimate the correction', async () => {
 	const { db, store } = createStore()
 	const id = insertIncident(

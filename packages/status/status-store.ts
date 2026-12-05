@@ -711,11 +711,23 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			)
 			.toArray()
 		const dailyByDate = new Map(dailyStats.map((day) => [day.day, day]))
+		const priorFailures = excludedFailuresByDay(
+			sql
+				.exec<Pick<ProbeExclusion, 'counts'>>(
+					`SELECT counts FROM probe_incident_exclusions WHERE component = ?`,
+					incident.component,
+				)
+				.toArray(),
+		)
 		if (
 			!counts.some((day) => day.failed > 0) ||
 			counts.some((day) => {
 				const rollup = dailyByDate.get(day.day)
-				return !rollup || day.total > rollup.total || day.failed > rollup.failed
+				return (
+					!rollup ||
+					day.total > rollup.total ||
+					day.failed > rollup.failed - (priorFailures.get(day.day) ?? 0)
+				)
 			})
 		)
 			return { ok: false, error: 'samples-unavailable' } as const
