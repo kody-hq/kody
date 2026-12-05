@@ -7,6 +7,7 @@ import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import type * as EntitlementsService from '#worker/entitlements/service.ts'
+import { listUserStorageBucketEstimates } from '#worker/storage-buckets/service.ts'
 import type * as StorageBucketsService from '#worker/storage-buckets/service.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
 import { createCapabilityProxyPackageHostTools } from './capability-proxy-package-grants.ts'
@@ -23,7 +24,7 @@ vi.mock('#worker/storage-buckets/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof StorageBucketsService>()
 	return {
 		...actual,
-		listUserStorageBucketEstimates: async () => [],
+		listUserStorageBucketEstimates: vi.fn(async () => []),
 		registerStorageBucket: async () => undefined,
 		recordStorageBucketEstimate: async () => undefined,
 		maybeRefreshStorageBucketEstimate: async () => undefined,
@@ -155,12 +156,26 @@ test('storage set reports authority, live limit, usage and write RPC phases', as
 	const timing: Array<ServerTimingEntry> = []
 	const { result } = await setFromLocalRun('pro', timing)
 	await expect(result).resolves.toEqual({ ok: true })
-	expect(timing.map(({ name }) => name)).toEqual([
+	const names = timing.map(({ name }) => name)
+	expect(names.filter((name) => !name.startsWith('storage_usage_'))).toEqual([
 		'storage_authority',
 		'storage_limit',
 		'storage_usage',
 		'storage_set_rpc',
 	])
+	expect(
+		names.filter((name) => name.startsWith('storage_usage_')).sort(),
+	).toEqual(['storage_usage_inventory', 'storage_usage_meter'])
+})
+
+test('storage set reports a probe for an outside bucket without an estimate', async () => {
+	vi.mocked(listUserStorageBucketEstimates).mockResolvedValueOnce([
+		{ storageId: 'package:other', kind: 'package', estimatedBytes: null },
+	])
+	const timing: Array<ServerTimingEntry> = []
+	const { result } = await setFromLocalRun('pro', timing)
+	await expect(result).resolves.toEqual({ ok: true })
+	expect(timing.map(({ name }) => name)).toContain('storage_usage_probe')
 })
 
 test('a member running a Free org package locally stays on the Free limit', async () => {
