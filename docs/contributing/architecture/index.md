@@ -22,7 +22,7 @@ workers. Origin owns **zero** Durable Object classes
 | `kody-highlight`             | no public hostname                     | TanStack Highlight tokenizer (`POST /highlight`)                                                                                                                                                          | —                                                                            |
 | `kody-api`                   | `api.kody.codes`                       | Open API edge: CORS, rate limits, header strip, body cap                                                                                                                                                  | `KODY_API` → origin `KodyApi`                                                |
 | `kody-api-docs`              | `api-docs.kody.codes`                  | Scalar OpenAPI docs UI; proxies live `/openapi.json`                                                                                                                                                      | HTTPS fetch → `api.kody.codes`                                               |
-| `kody-status`                | `status.kody.codes`                    | `StatusStore`                                                                                                                                                                                             | HTTP probes + `JOBS` service                                                 |
+| `kody-status`                | `status.kody.build`                    | `StatusStore`                                                                                                                                                                                             | HTTP probes + `JOBS` service                                                 |
 | `kody-nx-cache`              | `nx-cache.kody.codes`                  | R2 `kody-nx-cache`                                                                                                                                                                                        | —                                                                            |
 | `kody-production-d1-backups` | operator-only                          | D1 backup / DR workflows                                                                                                                                                                                  | R2 `kody-production-backups`                                                 |
 
@@ -42,7 +42,7 @@ owns the `MCP` Durable Object (`kody-platform`). Origin
 `proves: "origin-kody-fetch-gateway"`, and `notMcpExecute: true`. A passing
 smoke does not prove MCP execute health. Authenticated MCP execute evidence is a
 timestamp-only fleet heartbeat from successful execute completion, shown on
-`status.kody.codes` with source and last-verified time. The public card is
+`status.kody.build` with source and last-verified time. The public card is
 recent when that evidence is younger than one hour. Organic traffic alone keeps
 the card green. When no organic success landed in the previous minute, the
 status worker runs at most one authenticated

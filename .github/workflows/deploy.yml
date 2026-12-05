@@ -1749,7 +1749,7 @@ jobs:
       needs.sha-guard.outputs.deploy_status_worker == 'true'
     environment:
       name: production
-      url: https://status.kody.codes
+      url: https://status.kody.build
     steps:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
@@ -1857,7 +1857,7 @@ jobs:
           EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
-          HEALTHCHECK_URL="https://status.kody.codes/health"
+          HEALTHCHECK_URL="https://status.kody.build/health"
 
           attempts=20
           delay_seconds=3

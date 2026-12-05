@@ -21,6 +21,10 @@
 	// has its own domain and its own Durable Object storage.
 	"routes": [
 		{
+			"pattern": "status.kody.build",
+			"custom_domain": true,
+		},
+		{
 			"pattern": "status.kody.codes",
 			"custom_domain": true,
 		},
@@ -51,13 +55,15 @@
 	// current overall-status file.
 	"assets": {
 		"directory": "./public",
+		"binding": "ASSETS",
+		"run_worker_first": true,
 		"html_handling": "none",
 		"not_found_handling": "none",
 	},
 	"vars": {
 		"PRIMARY_ORIGIN": "https://kody.codes",
 		"PACKAGE_APP_ORIGIN": "https://kody.run",
-		"STATUS_PAGE_URL": "https://status.kody.codes",
+		"STATUS_PAGE_URL": "https://status.kody.build",
 		"ALERT_EMAIL_TO": "me@kentcdodds.com",
 		"ALERT_EMAIL_FROM": "kody@kody.codes",
 		"STATUS_ALERT_DAILY_LIMIT": "6",
