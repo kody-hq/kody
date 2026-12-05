@@ -72,6 +72,10 @@ async function setup() {
 		createdAt: now,
 	})
 	const orgId: OwnerId = personalOrgId(personId)
+	await db
+		.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+		.bind(orgId)
+		.run()
 	await saveSecret({
 		env,
 		userId: orgId,

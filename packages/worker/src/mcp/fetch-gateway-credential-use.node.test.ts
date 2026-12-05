@@ -126,6 +126,7 @@ test('ambient fetch placeholders require secret:use / integration:use for member
 		username: 'collabc',
 		createdAt: now,
 	})
+	await db.prepare('DELETE FROM unified_permission_coverage').run()
 	await db
 		.prepare(
 			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
@@ -558,6 +559,10 @@ test.each(['user', 'package'] as const)(
 				packageName: '@compat/mailer',
 				auditDb,
 			})
+		await db
+			.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+			.bind(ownerId)
+			.run()
 		const storageContext = {
 			packageId,
 			appId: null,
@@ -663,6 +668,22 @@ test.each(['user', 'package'] as const)(
 )
 
 test('leak: a declared package fills its credentials anywhere on an allowed host over HTTPS, and is refused elsewhere before they resolve', async () => {
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
+		{
+			key: 'RESEND_API_KEY',
+			kind: 'secret',
+			provider: 'resend',
+			description: 'Resend API key.',
+			multiple: false,
+		},
+		{
+			key: 'GOOGLE',
+			kind: 'oauth',
+			provider: 'google',
+			description: 'Google.',
+			multiple: false,
+		},
+	])
 	mockPackageManifest('@ownerp/mailer', {
 		RESEND_API_KEY: {
 			kind: 'secret',
