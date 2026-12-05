@@ -22,6 +22,9 @@ on:
         options:
           - production
         default: production
+      validate_run_id:
+        description: Successful main Validate run ID for this commit (optional)
+        type: string
 
 permissions:
   actions: read
@@ -312,10 +315,23 @@ jobs:
         if: steps.sha_guard.outputs.should_deploy == 'true'
         env:
           VALIDATE_RUN_ID: ${{ github.event.workflow_run.id }}
+          RECOVERY_VALIDATE_RUN_ID: ${{ inputs.validate_run_id }}
+          GH_TOKEN: ${{ github.token }}
           KODY_API_TOKEN: ${{ secrets.DEPLOY_KODY_API_TOKEN }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -n "$RECOVERY_VALIDATE_RUN_ID" ]]; then
+            VALIDATE_RUN_ID="$RECOVERY_VALIDATE_RUN_ID"
+            [[ "$VALIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+            curl --silent --show-error --fail --max-time 20 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$VALIDATE_RUN_ID" |
+              jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" \
+                '.path == ".github/workflows/validate.yml" and .head_branch == "main" and
+                 .head_sha == $sha and .head_repository.full_name == $repo and
+                 .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch")' >/dev/null
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             if [ -z "$KODY_API_TOKEN" ]; then
               echo "::error::Manual Deploy requires DEPLOY_KODY_API_TOKEN to find a successful main Validate run."
               exit 1

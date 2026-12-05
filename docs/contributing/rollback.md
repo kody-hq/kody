@@ -438,13 +438,16 @@ dispatch an old SHA. Manual dispatch on current `main` HEAD forces origin,
 platform, runtime, jobs, highlight, the DR backup control plane, the status
 worker, and the nx-cache worker.
 
-Both event paths use the exact Worker bundles from Validate. Manual Deploy uses
-the production environment secret `DEPLOY_KODY_API_TOKEN` to resolve a
-successful Validate run for the dispatched main commit through
-`kody:@kody/github/request` and `github-kody-bot`. That token must be allowed to
-execute the GitHub request package with that credential in the kody org. If the
-run or tree-keyed artifact is missing or expired, deploy stops rather than
-rebuilding. Re-run Validate first.
+Both event paths use the exact Worker bundles from Validate. To recover without
+live Kody Execute, set `validate_run_id` to a successful main Validate run for
+the dispatched commit. Deploy checks the run with its read-only Actions
+permission and still verifies the exact tree and bundle digests before mutation.
+Without an explicit run ID, Manual Deploy uses the production environment secret
+`DEPLOY_KODY_API_TOKEN` to resolve a successful Validate run for the dispatched
+main commit through `kody:@kody/github/request` and `github-kody-bot`. That
+token must be allowed to execute the GitHub request package with that credential
+in the kody org. If the run or tree-keyed artifact is missing or expired, deploy
+stops rather than rebuilding. Re-run Validate first.
 
 The origin uses the tested tree as its browser build ID. Keep the
 `APP_COMMIT_SHA` fallback for launch paths that do not use the tested release
