@@ -5,6 +5,7 @@ import { dispatchDurableRun } from '#mcp/capabilities/durable-escalation.ts'
 import { rebuildPublishedPackageArtifactsViaRepoSession } from '#mcp/capabilities/repo/package-artifact-rebuild.ts'
 import { settleFailedPublishRebuild } from '#mcp/capabilities/repo/settle-failed-publish-rebuild.ts'
 import { isUserCodeError } from '#worker/user-code-error.ts'
+import { isTransientDurableObjectResetError } from '#worker/durable-object-reset-retry.ts'
 import { clearExpiredPackageGitWriteMinters } from '#worker/package-runtime/package-app-authority.ts'
 import {
 	reconcileSourceId,
@@ -270,6 +271,8 @@ async function rebuildReconciledPushArtifacts<
 		})
 		return input.published
 	} catch (error) {
+		// A reset isolate retries with the next tick on the same commit.
+		if (isTransientDurableObjectResetError(error)) throw error
 		await settleFailedPublishRebuild({
 			env,
 			baseUrl: params.base_url,
