@@ -118,60 +118,44 @@ or passwords into chat.
 
 const kodyCliSkillBody = `# Kody CLI
 
-Prefer \`npx -y @kodycodes/cli@latest execute --local\` (Node 22.19+) for one-off
-modules, smoke tests, and composition. Local execute uses zero Worker compute
-days. Use MCP \`search\` and \`api\` from any host; use hosted \`execute\` only
-when you cannot run shell commands.
+Run one-off modules and smoke tests with the CLI and Node 22.19+. Local CPU
+does not spend Worker compute days. Use MCP \`search\` and \`api\` from any host;
+use hosted \`execute\` only if you have no shell.
 
 ## When to use
 
-Use this skill when the person says to use Kody, when you need to install or
-sign in the Kody CLI, or when choosing local CLI execute versus hosted execute.
+Use this skill to install Kody CLI, sign in, or choose how to run a module.
 
 ## Install and bootstrap
 
-\`\`\`bash
-npx -y @kodycodes/cli@latest --help
+\`\`\`sh
 npx -y @kodycodes/cli@latest skill install
 \`\`\`
 
-Agents already on MCP (do this yourself; never ask a human for a token): call
-\`api\` with \`cliCredentialBootstrap\`. It returns a one-shot bootstrap code
-and a \`cli_command\`. Running that command signs the CLI in with the same
-credential \`kody login\` gives (same scopes and lifetime, same saved slot).
-Then \`execute --local\`:
+On MCP, call \`api\` with:
 
 \`\`\`json
-{
-  "operationId": "cliCredentialBootstrap",
-  "params": {}
-}
+{"operationId": "cliCredentialBootstrap", "params": {}}
 \`\`\`
 
-\`\`\`bash
-npx -y @kodycodes/cli@latest auth bootstrap --code 'kody_bc_…' --lifetime long
-npx -y @kodycodes/cli@latest execute --local --code 'import { kody } from "kody:runtime"; export default async function main() { return await kody.metaGetCurrentUser({}) }'
+Run its returned \`cli_command\` yourself. Omit \`scopes\` for the
+login-equivalent grant; specify them only to narrow it. Then run:
+
+\`\`\`sh
+npx -y @kodycodes/cli@latest execute --local --code 'import { kody } from "kody:runtime"; export default async () => kody.metaGetCurrentUser({})'
 \`\`\`
 
-Interactive humans: \`npx -y @kodycodes/cli@latest login\` once. CI / headless
-without an MCP session: set \`KODY_API_TOKEN\` in the environment (never paste
-credentials into chat).
-
-No Kody account yet: the person can pick Try it out on the \`kody login\` sign-in screen and claim the account later by telling their agent (\`guestClaimStart\`).
-
-Omit \`scopes\` to get the same scopes as \`kody login\` (every org permission,
-capped by your session and org role). Pass \`scopes\` only to narrow. Prefer MCP
-\`search\` for discovery.
+Interactive users can run \`npx -y @kodycodes/cli@latest login\`. **Try it out**
+creates a guest account an agent can help claim with \`guestClaimStart\`.
+Unattended CI can set \`KODY_API_TOKEN\`. Never paste credentials into chat.
 
 ## Stay current
 
-\`kody skill install\` writes this skill into Claude Code, Cursor, Codex, and
-\`.agents\` folders. Later CLI runs refresh local copies when the hosted digest
-changes. Always-current source:
-\`https://kody.codes/.well-known/agent-skills/kody-cli/SKILL.md\`.
-
-Details: \`https://kody.codes/docs/local-execute\`
-(\`search({ entity: "guide:local_execute" })\`).
+The CLI installs this skill into Claude Code, Cursor, Codex, or \`.agents\`
+and refreshes it when the digest changes. Read the
+[hosted skill](https://kody.codes/.well-known/agent-skills/kody-cli/SKILL.md)
+or [local execute](https://kody.codes/docs/local-execute)
+(\`search({ entity: "guide:local_execute" })\`) for details.
 `
 
 const whatIsKodySkillBody = `# What is Kody

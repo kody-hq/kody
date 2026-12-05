@@ -61,7 +61,7 @@ export const appListCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'none',
 		description:
-			'Find hosted package apps you have Use access to, including apps shared from another org. Pass the returned @org/app address to appFetch. To filter by org, call appList({ owner: "acme" }). See /docs/agent-apps for access and paging.',
+			'List hosted package apps you can Use, including shared apps. Filter with appList({ owner: "example" }); pass the returned address to appFetch. See /docs/agent-apps.',
 		keywords: [
 			'app',
 			'apps',

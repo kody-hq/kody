@@ -86,7 +86,7 @@ export const jwtSignCapability = defineDomainCapability(
 		name: 'secretJwtSign',
 		contextRuns: 'deny',
 		orgPermission: 'secret:use',
-		description: `Sign a JWT with a key stored in a saved secret without revealing the key or the JWT. The returned jwt is a sealed handle: put it in a fetch header or body to the domain of an https aud claim or of send_to_host and Kody fills the signed JWT there. Pass send_to_host when aud is not an https URL; starting ${jwtSignSendToHostRequiredDate} (America/Denver) a call with neither is refused. A token endpoint's access_token comes back sealed the same way. HMAC algorithms (HS256, HS384, HS512) use key material from the secret; RS*, PS*, ES*, and EdDSA use a PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC). This generic primitive only signs caller-provided header and claims; package or execute code should perform any OAuth token exchange separately.`,
+		description: `Sign caller-provided JWT header and claims using a saved secret. Use sealed jwt in a fetch header/body to an HTTPS aud host or send_to_host; code sees neither JWT nor key. Set send_to_host if aud is not HTTPS; from ${jwtSignSendToHostRequiredDate} (America/Denver), neither is refused. Token endpoint access_token is sealed too. HS256, HS384 and HS512 use secret key material; RS*, PS*, ES*, EdDSA need PEM (PKCS#8, PKCS#1 RSA or SEC1 EC). Do OAuth exchange separately.`,
 		keywords: [
 			'jwt',
 			'sign',

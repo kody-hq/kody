@@ -161,7 +161,7 @@ export const adminPackageProvenanceCapability = defineDomainCapability(
 		name: 'adminPackageProvenance',
 		contextRuns: 'deny',
 		description:
-			"Read-only provenance for any owner's package, for diagnosing which commit a package is serving or a stuck publish on another owner's package. Target by packageId or @owner/name. Returns the published commit, the serving commit and the commit the served bundle artifacts were built from, the commit each job, schedule, trigger, and webhook is pinned to or runs, and recent publish runs (id, status, commit, timestamps, short error class). Optional ancestry pair checks whether commit A is an ancestor of commit B in the package repo, computed platform-side. Admin-only and audit-logged; SHAs and metadata only, never file contents, logs, error messages, tokens, or secrets.",
+			'Admin-only, audited read of packageId or @owner/name. Compare published, serving, artifact and job/schedule/trigger/webhook commits; inspect recent publish metadata and optional commit ancestry. No file contents, logs, full errors, tokens or secrets.',
 		keywords: [
 			'admin',
 			'package provenance',

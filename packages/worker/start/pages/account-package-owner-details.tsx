@@ -6,6 +6,7 @@ import {
 	setPackageVisibility,
 	setPackageInternetVisible,
 	setPackageCodemodsOptOut,
+	setPackageRedirectToApp,
 } from '#start/server/package-mutations'
 import { buildPackageAppOpenPath } from '@kody-internal/shared/public-urls.ts'
 import type { CSSObject } from '@emotion/react'
@@ -114,6 +115,11 @@ export function AccountPackageOwnerDetails(props: {
 		setPackageCodemodsOptOut,
 		'set-codemods-opt-out',
 	)
+	const redirectMutation = usePackageMutation(
+		props.packageDetail.id,
+		setPackageRedirectToApp,
+		'set-redirect-to-app',
+	)
 	const capture = useSubmitterScope()
 	const [confirmName, setConfirmName] = useState('')
 	const visibilityPending =
@@ -193,6 +199,27 @@ export function AccountPackageOwnerDetails(props: {
 				error instanceof Error
 					? error.message
 					: 'Could not update Kody migration settings.',
+			)
+		}
+	}
+	const redirectPageToApp = props.packageDetail.redirectPageToApp
+	const redirectPending = redirectMutation.isPending
+	const [redirectMessage, setRedirectMessage] = useState<string | null>(null)
+	async function submitRedirectToApp(next: boolean) {
+		if (redirectPending) return
+		const isCurrent = capture()
+		setRedirectMessage(null)
+		try {
+			await redirectMutation.submit({
+				packageId: props.packageDetail.id,
+				redirectPageToApp: next,
+			})
+		} catch (error) {
+			if (!isCurrent()) return
+			setRedirectMessage(
+				error instanceof Error
+					? error.message
+					: 'Could not update the package page setting.',
 			)
 		}
 	}
@@ -648,6 +675,53 @@ export function AccountPackageOwnerDetails(props: {
 										{codemodsMessage ? (
 											<p css={errorTextCss} role="alert">
 												{codemodsMessage}
+											</p>
+										) : null}
+									</div>
+								</AccountManagementPanel>
+							) : null}
+							{packageDetail.hasApp ? (
+								<AccountManagementPanel
+									testId="package-settings-redirect-to-app"
+									headingId="package-redirect-to-app-heading"
+									title="Package page"
+									description="Where do visitors to this page land?"
+								>
+									{renderSettingStatus(
+										redirectPageToApp
+											? 'Visitors go straight to the app.'
+											: 'Visitors see this package page.',
+										'package-redirect-to-app-status',
+									)}
+									<div css={settingBodyCss}>
+										<p css={mutedTextCss}>
+											When on, browser visitors to /@{props.ownerUsername}/
+											{packageDetail.kodyId} land in the app. People who can
+											manage this package still see the page. Add ?stay to the
+											URL to see the page anyway. If the source is private and
+											the app is internet-visible, signed-out visitors land in
+											the app without seeing this package.
+										</p>
+										<div css={settingActionsCss}>
+											<Button
+												type="button"
+												disabled={redirectPending}
+												data-testid="package-redirect-to-app-toggle"
+												variant="secondary"
+												onClick={() =>
+													void submitRedirectToApp(!redirectPageToApp)
+												}
+											>
+												{redirectPending
+													? 'Saving…'
+													: redirectPageToApp
+														? 'Show the package page'
+														: 'Send visitors to the app'}
+											</Button>
+										</div>
+										{redirectMessage ? (
+											<p css={errorTextCss} role="alert">
+												{redirectMessage}
 											</p>
 										) : null}
 									</div>

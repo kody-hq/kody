@@ -268,7 +268,7 @@ export function systemdUnit(input: UnitInput) {
 		...envCommentLines(input, '# '),
 		'[Unit]',
 		`Description=Kody execution context ${input.contextName.replace(/[\n\r]/g, ' ')} (${input.ecid})`,
-		'Documentation=https://kody.codes/docs/use/execution-contexts',
+		'Documentation=https://kody.codes/docs/execution-contexts',
 		'StartLimitIntervalSec=300',
 		'StartLimitBurst=5',
 		'',

@@ -125,7 +125,7 @@ export const cliCredentialBootstrapCapability = defineDomainCapability(
 		name: 'cliCredentialBootstrap',
 		contextRuns: 'deny',
 		orgPermission: 'none',
-		description: `Sign the CLI in from the current Kody session without a second interactive OAuth: returns a one-shot \`kody_bc_…\` bootstrap code plus a CLI command. The CLI redeems the code over HTTPS for the same \`kody_at_…\` \`kody login\` mints (same scopes, 14-day idle / 3-month lifetime, never returned here) and saves it where \`kody login\` does. Pass \`scopes\` or \`lifetime\` only to make it narrower. Call it with the MCP \`api\` tool (operationId \`cliCredentialBootstrap\`); \`execute\` code (hosted or \`--local\`) is refused. Prefer this over \`tokenCreate\` for interactive agents already on MCP. Do not paste API tokens into chat. Interactive desktop humans who already ran \`kody login\` can skip this. CI/headless may still mint \`kody_at_\` directly. ${apiTokenIdleTtlDescription()}`,
+		description: `On MCP, call the api tool with operationId cliCredentialBootstrap, then run the returned cli_command. Hosted and --local execute cannot call it. The one-use kody_bc_… redeems over HTTPS for the same stored kody_at_… token as kody login (never returned here; 14-day idle, 3-month max). Pass scopes or lifetime only to narrow it. No second OAuth or tokenCreate on MCP. Humans already signed in can skip; CI/headless may mint directly. Never paste tokens into chat. ${apiTokenIdleTtlDescription()}`,
 		keywords: [
 			'cli',
 			'local execute',

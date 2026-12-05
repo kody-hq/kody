@@ -179,7 +179,7 @@ export const adminCredentialStampBackfillCapability = defineDomainCapability(
 		destructive: true,
 		name: 'adminCredentialStampBackfill',
 		contextRuns: 'deny',
-		description: `Fleet scan/apply for published packages missing a complete credential stamp at the current published commit (issue #3836 phase 2). Reports stamped, would_restamp, needs_manifest (run codemod 0014-seal-credential-stamps), and unconvertible (agent convert then notify Kent). Apply restamps seal-ready packages only (no content change). ${pagingHint}`,
+		description: `Scan published packages for missing credential stamps (#3836 phase 2). dryRun defaults true; false restamps seal-ready packages in place without content changes. ${pagingHint} Continue even on empty pages. needs_manifest: run adminPackageCodemodApply with 0014-seal-credential-stamps for missing descriptions. Convert eligible packages with adminCredentialStampMigrate (0015-convert-credential-stamps), dry run then apply, before backfilling. Unconvertible stays gated: convert with an agent and notify the maintainer, not owners. deferred_scan_budget indicates the publish-seal CPU issue on large assets; retry after the fix, not as unconvertible.`,
 		keywords: [
 			'admin',
 			'credential',

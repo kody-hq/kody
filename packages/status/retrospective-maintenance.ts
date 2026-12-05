@@ -1,10 +1,15 @@
 /**
- * Secret-gated operator writes on resolved incidents: attach a retrospective,
- * or delete a health-check-only incident that had no user impact.
+ * Secret-gated incident window lookups, retrospective writes, and deletion of
+ * health-check-only incidents that had no user impact.
  * Lives on the status worker so origin / APP_DB being down cannot block it.
  */
 
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
+import {
+	statusIncidentWindowPathPrefix,
+	type StatusIncidentReference,
+	type StatusIncidentWindow,
+} from '@kody-internal/shared/status-incident-window.ts'
 import {
 	parseIncidentRetrospectiveInput,
 	stampIncidentRetrospective,
@@ -57,9 +62,22 @@ export function parseIncidentPath(pathname: string): number | null {
 	return parseIncidentId(pathname.slice(incidentPathPrefix.length))
 }
 
+export function parseIncidentWindowPath(
+	pathname: string,
+): StatusIncidentReference | null {
+	if (!pathname.startsWith(statusIncidentWindowPathPrefix)) return null
+	const [kind, idPart, extra] = pathname
+		.slice(statusIncidentWindowPathPrefix.length)
+		.split('/')
+	if ((kind !== 'manual' && kind !== 'probe') || !idPart || extra !== undefined)
+		return null
+	const id = parseIncidentId(idPart)
+	return id !== null && Number.isSafeInteger(id) ? { kind, id } : null
+}
+
 async function rejectUnauthorizedMaintenance(input: {
 	request: Request
-	method: 'POST' | 'DELETE'
+	method: 'GET' | 'POST' | 'DELETE'
 	secret: string | null | undefined
 }): Promise<Response | null> {
 	if (input.request.method !== input.method) {
@@ -81,6 +99,32 @@ async function rejectUnauthorizedMaintenance(input: {
 		return new Response('Unauthorized', { status: 401 })
 	}
 	return null
+}
+
+export async function handleIncidentWindowRequest(input: {
+	request: Request
+	secret: string | undefined
+	reference: StatusIncidentReference
+	getIncidentWindow: (
+		reference: StatusIncidentReference,
+	) => Promise<StatusIncidentWindow | null>
+}): Promise<Response> {
+	const headers = { 'Cache-Control': 'no-store' }
+	if (new URL(input.request.url).protocol !== 'https:') {
+		return new Response('HTTPS required', { status: 400, headers })
+	}
+	const rejected = await rejectUnauthorizedMaintenance({
+		...input,
+		method: 'GET',
+	})
+	if (rejected) {
+		rejected.headers.set('Cache-Control', 'no-store')
+		return rejected
+	}
+	const incident = await input.getIncidentWindow(input.reference)
+	return incident
+		? Response.json({ incident }, { headers })
+		: Response.json({ error: 'incident not found' }, { status: 404, headers })
 }
 
 function resolvedIncidentWriteResponse(

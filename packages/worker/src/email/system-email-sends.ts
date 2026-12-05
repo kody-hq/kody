@@ -46,6 +46,7 @@ export async function recordSystemEmailSends(input: {
 	sender: string
 	kind: string
 	now?: Date
+	privateDelivery?: boolean
 }): Promise<void> {
 	if (!input.providerMessageId) return
 	const sentAt = (input.now ?? new Date()).toISOString()
@@ -80,7 +81,9 @@ export async function recordSystemEmailSends(input: {
 		if (isMissingSuppressionStore(error)) return
 		console.warn('system-email-send-record-failed', {
 			kind: input.kind,
-			error: error instanceof Error ? error.message : String(error),
+			...(input.privateDelivery
+				? {}
+				: { error: error instanceof Error ? error.message : String(error) }),
 		})
 	}
 }

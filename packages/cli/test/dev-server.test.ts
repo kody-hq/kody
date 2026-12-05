@@ -16,8 +16,10 @@ import psList from 'ps-list'
 import {
 	formatDevEvent,
 	createLocalKodyLogParser,
+	devEventServerError,
 	parseWorkerdStdoutLine,
 	runtimeErrorFix,
+	type DevEvent,
 } from '../src/dev/dev-events.js'
 import { appLogMarker } from '../src/dev/dev-protocol.js'
 import { shouldIgnoreWatchPath } from '../src/dev/dev-watcher.js'
@@ -265,6 +267,49 @@ test('local Kody log parser keeps every line of a multi-line wrangler console.er
 		message: 'db fallback used { code: 42 }',
 		request: null,
 	})
+})
+
+test('local Kody log parser turns the host cookie-drop warning into a cookie_dropped event', () => {
+	const events: Array<DevEvent> = []
+	const parser = createLocalKodyLogParser((event) => events.push(event))
+	parser.push(
+		'\u001b[33m\u25b2 \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mpackage-app-set-cookie-name-dropped {"hostname":"notes--origin.localhost","pathname":"/login","dropped":["session","theme"]}\u001b[0m',
+	)
+	parser.push('\u25b2 [WARNING] experimental API')
+	parser.flush()
+	assert.deepEqual(events, [
+		{
+			type: 'cookie_dropped',
+			cookies: ['session', 'theme'],
+			request: null,
+			path: '/login',
+		},
+	])
+	const formatted = formatDevEvent(events[0]!)
+	assert.equal(formatted.stream, 'stderr')
+	assert.match(
+		formatted.text,
+		/^\[\/login\] warn: Dropped Set-Cookie "session", "theme"/,
+	)
+	assert.match(formatted.text, /\$\{packageContext\.cookiePrefix\}session/)
+	assert.match(
+		devEventServerError(events[0]!) ?? '',
+		/packageContext\.cookiePrefix.*\(\/login\)$/,
+	)
+})
+
+test('parseWorkerdStdoutLine reads the dev entry cookie-drop report', () => {
+	assert.deepEqual(
+		parseWorkerdStdoutLine(
+			`${appLogMarker}${JSON.stringify({ kind: 'cookie_dropped', cookies: ['session'], request: { id: '4', method: 'POST', path: '/login' } })}`,
+		),
+		{
+			type: 'cookie_dropped',
+			cookies: ['session'],
+			request: { id: '4', method: 'POST', path: '/login' },
+			path: null,
+		},
+	)
 })
 
 test('runtime errors from a CommonJS require() of a Node builtin carry a fix line', () => {

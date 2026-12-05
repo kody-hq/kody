@@ -45,6 +45,13 @@ export const docsIntroSlug = 'what-is-kody'
  */
 const reservedDocsIndexSlugs = ['connect', 'llms.txt'] as const
 
+export const docsCompanionPaths = [
+	'/docs/connect',
+	'/docs/connect.md',
+	'/docs/llms.txt',
+	'/llms.txt',
+] as const
+
 export const docsNav: ReadonlyArray<DocsNavSection> = [
 	{
 		id: 'introduction',

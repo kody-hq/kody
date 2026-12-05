@@ -10,9 +10,8 @@ category: platform
 
 # Sign in to an app from an e-reader or older browser
 
-Some browsers, such as the one built into an e-reader, cannot run the JavaScript
-that Kody's sign-in pages normally use. You can still sign in to a Kody package
-app from them.
+Use email and password on browsers with older JavaScript; with JavaScript off,
+approve sign-in on another device.
 
 ## Email and password
 

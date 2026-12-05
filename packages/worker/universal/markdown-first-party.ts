@@ -9,6 +9,10 @@ export type FirstPartyAlertKind = (typeof firstPartyAlertKinds)[number]
 const alertMarkerRe = /^\[!(NOTE|TIP|IMPORTANT|WARNING)\][ \t]*/
 const diagramMarkerRe = /^\[!DIAGRAM\][ \t]+([a-z0-9-]+)\s*/
 
+export function markdownSectionAnchor(markup: string): string | undefined {
+	return /^<a id="([a-z0-9][a-z0-9.-]*)"><\/a>$/.exec(markup.trim())?.[1]
+}
+
 /** Only repo-authored docs enable this allowlisted disclosure syntax. */
 export const firstPartyDetailsExtension: MarkdownExtension = {
 	name: 'kody-details',

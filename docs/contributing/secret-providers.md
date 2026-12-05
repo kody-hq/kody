@@ -95,7 +95,7 @@ websites fail closed.
 - Ad hoc execute may use provider placeholders without a package grant (same
   spirit as unlocked user secrets).
 - Saved packages need a `kind: "secret-provider"` slot for the provider (see
-  [Use a provider in a saved package](../guides/secret-providers.md#use-a-provider-in-a-saved-package))
+  [Legacy provider placeholders](../guides/secret-providers.md#legacy-provider-placeholders))
   and an explicit `(provider, canonicalRef) → package` grant. `resourceLock`
   returns the approval URL; only the owner can grant or revoke on
   `/@<slug>/-/secret-providers`. Unbind, and rebind to a different provider

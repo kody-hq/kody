@@ -10,7 +10,8 @@ import { publicAsset } from '../public-assets.ts'
  *   types, so every string goes through the framework's escaping.
  * - Raw HTML tokens (block and inline) are rendered as escaped literal text,
  *   never as markup. First-party guides (`linkPolicy: 'first-party'`) may
- *   additionally emit allowlisted `<details>` / `<summary>`, GitHub-style
+ *   additionally emit standalone section anchors, allowlisted `<details>` /
+ *   `<summary>`, GitHub-style
  *   `> [!TIP]` callouts, `> [!WATCH]` YouTube figures (validated video
  *   id, privacy-enhanced embed, click to play), and `> [!DIAGRAM] <id>`
  *   figures drawn from a fixed first-party registry. Untrusted markdown
@@ -39,7 +40,10 @@ import { publicAsset } from '../public-assets.ts'
  */
 import { SiteLink } from './site-link.tsx'
 
-import { parseKodyMarkdown } from '#universal/markdown.ts'
+import {
+	nextMarkdownHeadingId,
+	parseKodyMarkdown,
+} from '#universal/markdown.ts'
 import type {
 	BlockNode,
 	InlineNode,
@@ -55,6 +59,7 @@ import { renderMarkdownHeadingAnchor } from './markdown-heading-anchor.tsx'
 import { renderDocDiagram } from './doc-diagrams.tsx'
 import {
 	markdownInlineText,
+	markdownSectionAnchor,
 	decodeMarkdownText,
 	markdownBlockText,
 	firstPartyAlertKind,
@@ -247,16 +252,6 @@ function resolveMarkdownLink(
 	return { href: safeHref, external: true }
 }
 
-function slugifyMarkdownHeading(text: string): string {
-	return text
-		.normalize('NFKD')
-		.replace(/[\u0300-\u036f]/g, '')
-		.toLowerCase()
-		.replace(/[^\p{L}\p{N}._-]+/gu, '-')
-		.replace(/-+/g, '-')
-		.replace(/^-+|-+$/g, '')
-}
-
 /**
  * Accessible name for a heading that also hosts a permalink. Built from
  * parsed inline tokens so emphasis, code, images, and links contribute
@@ -274,13 +269,6 @@ function inlineTokensAccessibleName(
 	tokens: Array<InlineNode> | undefined,
 ): string {
 	return tokens ? markdownInlineText(tokens) : ''
-}
-
-function nextHeadingId(used: Map<string, number>, text: string): string {
-	const base = slugifyMarkdownHeading(text) || 'section'
-	const seen = used.get(base) ?? 0
-	used.set(base, seen + 1)
-	return seen === 0 ? base : `${base}-${seen + 1}`
 }
 
 /** True when raw HTML consists only of comments and whitespace. */
@@ -390,7 +378,7 @@ function renderToken(
 			if (!options.headingIds) {
 				return <Tag key={key}>{children}</Tag>
 			}
-			const headingId = nextHeadingId(
+			const headingId = nextMarkdownHeadingId(
 				options.headingSlugCounts,
 				markdownInlineText(token.children),
 			)
@@ -608,7 +596,12 @@ function renderToken(
 			return renderLink(key, token.src, token.alt || token.src, options)
 		}
 		case 'html':
-		case 'inlineHtml':
+		case 'inlineHtml': {
+			const anchor =
+				token.type === 'html' &&
+				options.linkPolicy === 'first-party' &&
+				markdownSectionAnchor(token.value)
+			if (anchor) return <span key={key} id={anchor} aria-hidden="true" />
 			// Comment-only tokens carry author/agent notes (guides embed agent
 			// steering in HTML comments); showing them as literal text would
 			// leak scaffolding into the page, so they render as nothing under
@@ -617,6 +610,7 @@ function renderToken(
 			// document.
 			if (isHtmlCommentOnly(token.value)) return null
 			return token.value
+		}
 		case 'text':
 			return decodeMarkdownText(token.value)
 		default:

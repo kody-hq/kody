@@ -498,6 +498,7 @@ export async function refreshSavedPackageProjection(input: {
 					// Visibility is a repo setting, not a manifest field.
 					isPrivate: existing?.isPrivate ?? true,
 					isInternetVisible: existing?.isInternetVisible ?? false,
+					redirectPageToApp: existing?.redirectPageToApp ?? false,
 					// Website lock is not a projection field; keep the stored timestamp.
 					lockedAt: existing?.lockedAt ?? null,
 					codemodsOptedOutAt: existing?.codemodsOptedOutAt ?? null,

@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import { statusIncidentWindowPath } from '@kody-internal/shared/status-incident-window.ts'
 import { statusFaviconPath } from './favicon.ts'
 import type { StatusWorkerEnv } from './status-store.ts'
 import worker from './worker.ts'
@@ -34,6 +35,35 @@ function env(): Parameters<StatusFetch>[1] {
 		BUILD_COMMIT: 'abc123',
 	}
 }
+
+test('incident window lookup requires HTTPS, GET, and the maintenance bearer', async () => {
+	const path = statusIncidentWindowPath({ kind: 'manual', id: 1 })
+	const url = `https://status.kody.build${path}`
+	const secret = 'test-incident-secret'
+	const authorized = { Authorization: `Bearer ${secret}` }
+	const statusEnv = { ...env(), STATUS_INCIDENT_EVENT_SECRET: secret }
+	expect((await worker.fetch(workerRequest(url), statusEnv)).status).toBe(401)
+	const write = await worker.fetch(
+		workerRequest(url, { method: 'POST', headers: authorized }),
+		statusEnv,
+	)
+	expect(write.status).toBe(405)
+	expect(write.headers.get('Allow')).toBe('GET')
+	expect(
+		(
+			await worker.fetch(
+				workerRequest(`http://status.kody.build${path}`, {
+					headers: authorized,
+				}),
+				statusEnv,
+			)
+		).status,
+	).toBe(400)
+	expect(
+		(await worker.fetch(workerRequest(url, { headers: authorized }), env()))
+			.status,
+	).toBe(503)
+})
 
 test('GET /maintenance returns the static page without touching status storage', async () => {
 	const response = await worker.fetch(

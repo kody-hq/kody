@@ -45,6 +45,7 @@ const savedPackageSelectColumns = `saved_packages.id, saved_packages.user_id, sa
 				saved_packages.hidden, saved_packages.is_private,
 				saved_packages.is_internet_visible, saved_packages.locked_at,
 				saved_packages.codemods_opted_out_at,
+				saved_packages.redirect_page_to_app,
 				saved_packages.created_at, saved_packages.updated_at`
 
 const savedPackageCommunityProvenanceSelectColumns = `${savedPackageSelectColumns},
@@ -97,6 +98,10 @@ export function mapSavedPackageRow(
 			row['is_internet_visible'] === 1 ||
 			row['is_internet_visible'] === '1' ||
 			row['is_internet_visible'] === true,
+		redirectPageToApp:
+			row['redirect_page_to_app'] === 1 ||
+			row['redirect_page_to_app'] === '1' ||
+			row['redirect_page_to_app'] === true,
 		lockedAt:
 			row['locked_at'] == null || String(row['locked_at']).trim() === ''
 				? null
@@ -263,6 +268,7 @@ export async function updateSavedPackage(
 		hidden?: boolean
 		isPrivate?: boolean
 		isInternetVisible?: boolean
+		redirectPageToApp?: boolean
 		/** Override the stamp written to `updated_at` (defaults to now). */
 		updatedAt?: string
 		/**
@@ -320,6 +326,9 @@ export async function updateSavedPackage(
 	if (input.isInternetVisible !== undefined) {
 		addAssignment('is_internet_visible', input.isInternetVisible ? 1 : 0)
 	}
+	if (input.redirectPageToApp !== undefined) {
+		addAssignment('redirect_page_to_app', input.redirectPageToApp ? 1 : 0)
+	}
 
 	addAssignment('updated_at', input.updatedAt ?? new Date().toISOString())
 
@@ -344,7 +353,7 @@ export async function updateSavedPackage(
 		input.isPrivate !== undefined ||
 		input.isInternetVisible !== undefined
 	const settingsBefore =
-		input.audit && changesVisibility
+		input.audit && (changesVisibility || input.redirectPageToApp !== undefined)
 			? await readPackageSettingsForAudit(db, input)
 			: null
 	const [result] = changesVisibility
