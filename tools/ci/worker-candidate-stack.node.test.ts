@@ -1,5 +1,9 @@
 import { expect, test, vi } from 'vitest'
 import {
+	assertPreviewResourceName,
+	isPreviewProvisioningName,
+} from './preview-resources.ts'
+import {
 	assertCandidateBindings,
 	candidateAccount,
 	candidateStack,
@@ -8,6 +12,13 @@ import {
 	rehearsalStack,
 } from './worker-candidate-stack.ts'
 import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
+
+test('release stacks can be provisioned but are outside automatic preview cleanup', () => {
+	for (const stack of [candidateStack, rehearsalProbeStack, rehearsalStack]) {
+		expect(isPreviewProvisioningName(`${stack}-jobs-db`, stack)).toBe(true)
+		expect(() => assertPreviewResourceName(stack, 'worker')).toThrow()
+	}
+})
 
 test('never resolves an isolated release target to a production script', () => {
 	const production = Object.values(releaseWorkerNames)

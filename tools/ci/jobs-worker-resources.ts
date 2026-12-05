@@ -10,7 +10,7 @@ import {
 	parseJsonc,
 	runWrangler,
 } from './resource-utils.ts'
-import { previewResourceNamePattern } from './preview-resources.ts'
+import { isPreviewProvisioningName } from './preview-resources.ts'
 
 type EnvName = 'production' | 'preview'
 
@@ -122,9 +122,11 @@ function parseArgs(argv: Array<string>): CliOptions {
 				'Missing required flag for preview: --jobs-d1-name <name> (the per-preview `jobs_d1_database_name` from preview-resources.ts ensure).',
 			)
 		}
-		if (!previewResourceNamePattern.test(options.jobsD1Name)) {
+		if (
+			!isPreviewProvisioningName(options.jobsD1Name, options.hostWorkerName)
+		) {
 			fail(
-				`--jobs-d1-name "${options.jobsD1Name}" does not match the preview resource naming scheme ${String(previewResourceNamePattern)}.`,
+				`--jobs-d1-name "${options.jobsD1Name}" does not match the preview resource naming scheme.`,
 			)
 		}
 	} else if (options.jobsD1Name) {

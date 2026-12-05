@@ -15,9 +15,11 @@ import {
 	type ReleaseWorker,
 } from './worker-release-bundles.ts'
 
-export const candidateStack = 'kody-branch-release-candidate'
-export const rehearsalStack = 'kody-branch-release-rehearsal'
-export const rehearsalProbeStack = 'kody-branch-release-rehearsal-gate'
+import { releasePreviewNames } from './preview-resources.ts'
+
+export const candidateStack = releasePreviewNames.candidate
+export const rehearsalStack = releasePreviewNames.rehearsal
+export const rehearsalProbeStack = releasePreviewNames.rehearsalGate
 export type CandidateStack =
 	| typeof candidateStack
 	| typeof rehearsalStack

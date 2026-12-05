@@ -84,6 +84,22 @@ export type PreviewResourceKind =
 export const previewResourceNamePattern =
 	/^kody-(?:pr-\d+|branch-[a-z0-9]+)(?:-[a-z0-9]+)*$/
 
+export const releasePreviewNames = {
+	candidate: 'kody-release-candidate',
+	rehearsal: 'kody-release-rehearsal',
+	rehearsalGate: 'kody-release-rehearsal-gate',
+} as const
+
+export function isPreviewProvisioningName(name: string, workerName: string) {
+	return (
+		previewResourceNamePattern.test(name) ||
+		((Object.values(releasePreviewNames) as ReadonlyArray<string>).includes(
+			workerName,
+		) &&
+			(name === workerName || name.startsWith(`${workerName}-`)))
+	)
+}
+
 /**
  * Hard guard for every destructive operation in this script. Cleanup runs
  * automatically when a PR closes, so a bug or a mis-set env var (for example
@@ -719,13 +735,13 @@ async function ensurePreviewResources(options: CliOptions) {
 		vectorizeIndexName,
 		...queuePlan.queueNames,
 	]) {
-		if (!previewResourceNamePattern.test(name)) {
+		if (!isPreviewProvisioningName(name, options.workerName)) {
 			fail(
 				`Refusing to create "${name}": it does not match the preview resource naming scheme ${String(previewResourceNamePattern)}.`,
 			)
 		}
 	}
-	if (!previewResourceNamePattern.test(artifactsNamespace)) {
+	if (!isPreviewProvisioningName(artifactsNamespace, options.workerName)) {
 		fail(
 			`Refusing to create Artifacts namespace "${artifactsNamespace}": it does not match the preview resource naming scheme ${String(previewResourceNamePattern)}. Preview ensure only creates kody-pr-<number>* and kody-branch-<slug>* Artifacts namespaces.`,
 		)

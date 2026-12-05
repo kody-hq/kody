@@ -63,7 +63,7 @@ async function walk(root: string, parent = ''): Promise<Array<string>> {
 		else if (
 			!generatedFiles.has(name) &&
 			!name.endsWith('.map') &&
-			!/^((server\/)?release\.kody-branch-release-(candidate|rehearsal|rehearsal-gate)\.wrangler\.json)$/.test(
+			!/^((server\/)?release\.kody-release-(candidate|rehearsal|rehearsal-gate)\.wrangler\.json)$/.test(
 				name,
 			)
 		)

@@ -517,8 +517,8 @@ npx wrangler versions list --name kody-highlight
 ## Approved production Worker operations
 
 The production candidate gate deploys the verified release archive to
-`kody-branch-release-candidate` and its `-platform` and `-runtime` siblings in a
-fixed preview stack in the CI Cloudflare account. It uses the existing preview
+`kody-release-candidate` and its `-platform` and `-runtime` siblings in a fixed
+preview stack in the CI Cloudflare account. It uses the existing preview
 generators to provision separate data and service bindings and to bind the
 candidate API edge to the candidate origin's `KodyApi` entrypoint. Each run
 seeds the synthetic org and packages, then mints an MCP OAuth credential and a
