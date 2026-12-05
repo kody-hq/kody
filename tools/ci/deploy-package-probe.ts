@@ -59,7 +59,11 @@ async function readMcpProbe(
 			),
 		)
 	} finally {
-		await transport.terminateSession().catch(() => undefined)
+		if (transport.sessionId) {
+			await transport.terminateSession().catch(() => {
+				console.warn('Could not terminate the deployment probe MCP session.')
+			})
+		}
 		await client.close()
 	}
 }
