@@ -973,7 +973,8 @@ export function assertOrgWideTargetlessRun(
 	permission: 'job:read' | 'job:write' | 'job:execute',
 ) {
 	const decision = checkOrgWide(
-		access.roleOnlyJobPermissions?.has(permission)
+		!access.legacyPrivilegedFloor &&
+			access.roleOnlyJobPermissions?.has(permission)
 			? {
 					...access,
 					permissions: new Set(

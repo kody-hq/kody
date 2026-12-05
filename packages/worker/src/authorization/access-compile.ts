@@ -1037,7 +1037,6 @@ async function compileUncached(
 		return {
 			...compiled,
 			orgPermissions: permissions,
-			roleOnlyJobPermissions: undefined,
 			legacyPrivilegedFloor: true,
 		}
 	}

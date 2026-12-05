@@ -122,36 +122,46 @@ async function createTenant(
 	}
 }
 
-test('the Owner floor opens targeted runs but not targetless list or summary results', async () => {
-	const owner = await createTenant('targetless', [], false)
-	await seedActivatedPermissionCoverage(env.APP_DB, owner.userId)
-	const targetless = await owner.finishRun({
-		id: 'targetless',
-		offsetMs: 0,
-		context: {},
-	})
-	const scoped = await owner.finishRun({
-		id: 'scoped',
-		offsetMs: 1,
-		context: { jobId: 'unshared-job' },
-	})
-	await expect(owner.get(targetless.id)).resolves.toMatchObject({
-		run: { id: targetless.id },
-	})
-	await expect(owner.get(scoped.id)).resolves.toMatchObject({
-		run: { id: scoped.id },
-	})
-	await expect(owner.list()).resolves.toMatchObject({
-		runs: [{ id: scoped.id }],
-	})
-	await expect(owner.summary()).resolves.toMatchObject({ total: 1 })
-	const charts = await loadWorkspaceRunCharts({
-		env,
-		userId: ownerIdFromStored(owner.userId),
-		excludeTargetless: true,
-	})
-	expect(overviewExecutionTotals(charts).total).toBe(1)
-})
+test.each([false, true])(
+	'the Owner floor excludes targetless list and summary results (activated: %s)',
+	async (activated) => {
+		const owner = await createTenant('targetless', [], false)
+		if (activated)
+			await seedActivatedPermissionCoverage(env.APP_DB, owner.userId)
+		else
+			await env.APP_DB.prepare(
+				'DELETE FROM unified_permission_coverage WHERE org_id = ?',
+			)
+				.bind(owner.userId)
+				.run()
+		const targetless = await owner.finishRun({
+			id: 'targetless',
+			offsetMs: 0,
+			context: {},
+		})
+		const scoped = await owner.finishRun({
+			id: 'scoped',
+			offsetMs: 1,
+			context: { jobId: 'unshared-job' },
+		})
+		await expect(owner.get(targetless.id)).resolves.toMatchObject({
+			run: { id: targetless.id },
+		})
+		await expect(owner.get(scoped.id)).resolves.toMatchObject({
+			run: { id: scoped.id },
+		})
+		await expect(owner.list()).resolves.toMatchObject({
+			runs: [{ id: scoped.id }],
+		})
+		await expect(owner.summary()).resolves.toMatchObject({ total: 1 })
+		const charts = await loadWorkspaceRunCharts({
+			env,
+			userId: ownerIdFromStored(owner.userId),
+			excludeTargetless: true,
+		})
+		expect(overviewExecutionTotals(charts).total).toBe(1)
+	},
+)
 
 test(
 	'run capabilities smoke: authentication, list, get, summary, and tenant isolation',
