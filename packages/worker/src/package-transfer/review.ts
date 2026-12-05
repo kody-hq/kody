@@ -222,7 +222,7 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 		const secretName = row['hmac_secret_name']
 		const credentialId = row['hmac_credential_id']
 		const tracked = secretName != null || credentialId != null
-		if (!tracked) continue
+		if (!tracked || row['hmac_verification_secret_encrypted'] != null) continue
 		if (typeof secretName === 'string' && targetSecretNames.has(secretName)) {
 			continue
 		}
