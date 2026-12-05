@@ -104,7 +104,7 @@ Source of truth:
 `CredentialMappingChange`). Semantics to keep:
 
 - `StoredCredentialMapping.credentials: []` is "none on purpose"; `unusableIds`
-  are refs the viewer can no longer Use (ids only).
+  are refs the viewer cannot Use (deleted or Use revoked; ids only).
 - `CredentialMappingChange.credentials: null` clears the override (inherit).
 - `EffectiveCredentialMapping.source`: `call` | `trigger` | `mine` | `org` |
   `auto` | `none`. `status`:
