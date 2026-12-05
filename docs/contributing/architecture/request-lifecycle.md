@@ -411,6 +411,16 @@ comes from `APP_COMMIT_SHA` when set (deploy workflows pass it as a var), and
 `beforeSendTransaction`, and `beforeBreadcrumb` deep-redact credentials, auth
 schemes, sensitive field names, and secret query params before ingest.
 
+`patches/@sentry+cloudflare+10.76.0.patch` forks the current scope, not just the
+isolation scope, when an instrumented handler starts an invocation. Without it
+each invocation's client lands on the isolate-wide default scope, so code
+outside that invocation (another Durable Object, or a Workers test) records
+spans on it, and the owning invocation's flush `waitUntil` then fails with
+"Cannot perform I/O on behalf of a different Durable Object". Drop the patch
+once `@sentry/cloudflare` forks the current scope itself;
+`packages/worker/src/sentry-durable-object-scope.workers.test.ts` fails if a
+bump brings the leak back.
+
 MCP tools emit structured `mcp-event` logs via
 `packages/worker/src/mcp/observability.ts`. On failures, the same module sends
 Sentry events at **error** severity (with MCP tags and context). Failures the
