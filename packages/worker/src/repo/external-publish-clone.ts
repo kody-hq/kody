@@ -45,7 +45,12 @@ import {
  */
 export const externalPublishWorkspaceDir = '/repo'
 
-/** Deepen x16 per round up to this, then fetch the rest of the history. */
+/**
+ * First deepen round. Later rounds double up to `maxShallowDeepenDepth`, so a
+ * publish a few dozen commits ahead fetches at most twice that gap of history
+ * (each round brings those commits' trees and blobs), then the rest.
+ */
+const firstShallowDeepenDepth = 16
 const maxShallowDeepenDepth = 4096
 /** git's "infinite" depth. */
 const fullHistoryDepth = 2_147_483_647
@@ -453,7 +458,10 @@ export async function cloneExternalPublishWorkspace(input: {
 		fetchedDepth =
 			fetchedDepth >= maxShallowDeepenDepth
 				? fullHistoryDepth
-				: Math.min(fetchedDepth * 16, maxShallowDeepenDepth)
+				: Math.min(
+						Math.max(fetchedDepth * 2, firstShallowDeepenDepth),
+						maxShallowDeepenDepth,
+					)
 		try {
 			await runArtifactsGitWithRetry(
 				async () =>

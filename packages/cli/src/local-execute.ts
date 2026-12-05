@@ -286,25 +286,14 @@ export async function runLocalExecute(
 	let credentials = input.credentials
 	let pinnedCredentials: CredentialCallMapInput | undefined
 	if (credentials) {
-		const preflight = await untilAborted(
+		const supported = await untilAborted(
 			(async () => {
 				const session = await openCapabilityProxySession(client)
 				assertCredentialCallMapSupported(session, input)
-				input.onStatus?.('Checking --credential picks against CapabilityProxy…')
-				return await checkCredentialCallMap({
-					...client,
-					credentials: input.credentials!,
-					conversationId: input.conversationId,
-				})
 			})(),
 			input.signal,
 		)
-		if (preflight === setupCancelled) return cancelledDuringSetup()
-		credentials = preflight.credentials ?? credentials
-		pinnedCredentials = preflight.credentials
-		for (const warning of preflight.warnings) {
-			input.onStatus?.(warning)
-		}
+		if (supported === setupCancelled) return cancelledDuringSetup()
 	}
 
 	// Always fetch package-graph: origin returns the gateway-fetch shim even
@@ -349,6 +338,34 @@ export async function runLocalExecute(
 				: cachedGraph
 					? 'revision_changed'
 					: 'no_entry'
+
+	if (credentials) {
+		// Every signed binding carries the run's entry packages, so imported
+		// packages' needs count here. Claim a direct import's binding: origin
+		// checks `package:execute` on it, which a bundled dependency may fail.
+		const entryBinding = packageGraph.imports
+			.map((specifier) => packageGraph.packageIdsByImport?.[specifier])
+			.map((packageId) =>
+				packageId ? packageGraph.packageBindings?.[packageId] : undefined,
+			)
+			.find((binding) => binding !== undefined)
+		input.onStatus?.('Checking --credential picks against CapabilityProxy…')
+		const preflight = await untilAborted(
+			checkCredentialCallMap({
+				...client,
+				credentials,
+				conversationId: input.conversationId,
+				...(entryBinding ? { packageId: entryBinding } : {}),
+			}),
+			input.signal,
+		)
+		if (preflight === setupCancelled) return cancelledDuringSetup()
+		credentials = preflight.credentials ?? credentials
+		pinnedCredentials = preflight.credentials
+		for (const warning of preflight.warnings) {
+			input.onStatus?.(warning)
+		}
+	}
 
 	const workerdPath =
 		input.workerdPath ??
