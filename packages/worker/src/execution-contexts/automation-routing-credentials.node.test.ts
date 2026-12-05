@@ -3,6 +3,7 @@
  * enablement it runs for on the server-side lease, so the run's credential
  * callbacks read that trigger's mappings, as the same run would on cloud.
  */
+import type * as FlagModule from './flag.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -20,7 +21,7 @@ import {
 import type { ExecutionContextLease } from './session-do.ts'
 
 vi.mock('./flag.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('./flag.ts')>()),
+	...(await importOriginal<typeof FlagModule>()),
 	isExecutionContextsEnabledFor: async () => true,
 }))
 

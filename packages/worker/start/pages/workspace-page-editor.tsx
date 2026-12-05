@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import type { CSSObject } from '@emotion/react'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import {
@@ -1323,7 +1324,7 @@ const documentExtensions = [
 	WorkspaceTables,
 	StableBlockIds,
 ]
-const documentCss: import('@emotion/react').CSSObject = {
+const documentCss: CSSObject = {
 	...workspaceProse.body,
 	position: 'relative',
 	'& .tiptap': { outline: 'none' },

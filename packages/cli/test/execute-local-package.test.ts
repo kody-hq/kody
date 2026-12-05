@@ -269,11 +269,16 @@ test('declared exports execute through a private attached local Kody session', a
 		)
 		assert.match(
 			resetOutput,
-			/--reset-storage cannot reset the shared local package store/,
+			new RegExp(
+				`--reset-storage cannot delete this package's local Kody state while process ${process.pid} is using it`,
+			),
 		)
-		assert.match(resetOutput, /Stop kody dev, then delete that directory/)
+		assert.match(resetOutput, /Stop that process/)
 		assert.ok(resetOutput.includes(localKodyStateDir(root)))
-		assert.equal(calls.length, beforeReset)
+		assert.deepEqual(
+			calls.slice(beforeReset).map((call) => call.path),
+			['/__kody/dev/status'],
+		)
 		for (const call of executes) {
 			assert.match(call.body.code, /import action from "kody:@seed\/app\/seed"/)
 			assert.equal(call.authorization, 'Bearer private-local-token')

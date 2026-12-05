@@ -1,3 +1,5 @@
+import type * as HighlightCodeModule from '#app/highlight-code.ts'
+import type * as AuthorizeModule from '#worker/authorization/authorize.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as appBaseUrl from '#worker/app-base-url.ts'
 import type * as packageRepo from '#worker/package-registry/repo.ts'
@@ -10,7 +12,7 @@ import { expect, test, vi } from 'vitest'
 import { highlightJsonValue } from '#app/highlight-code.ts'
 
 vi.mock('#app/highlight-code.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('#app/highlight-code.ts')>()
+	const actual = await importOriginal<typeof HighlightCodeModule>()
 	return { ...actual, highlightJsonValue: vi.fn(actual.highlightJsonValue) }
 })
 
@@ -168,8 +170,7 @@ vi.mock('#worker/app-base-url.ts', () => ({
 }))
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/authorization/authorize.ts')>()
+	const actual = await importOriginal<typeof AuthorizeModule>()
 	return {
 		...actual,
 		authorize: mockModule.authorize,

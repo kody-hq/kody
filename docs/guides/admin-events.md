@@ -339,7 +339,7 @@ stops delivery on the next incident.
 
 There is no Queue / DLQ for these topics. A missing secret, a down main worker,
 or a failed invoke is logged and skipped. Packages that also reconcile
-`https://status.kody.codes/status.json` can catch an incident that is still
+`https://status.kody.build/status.json` can catch an incident that is still
 open, or still listed in recent history, on the next sweep. An incident that
 opens and resolves between polls can be missed. Probe recording never waits on
 fan-out.
@@ -369,7 +369,7 @@ type StatusIncidentResolvedEvent = {
 }
 ```
 
-`status_url` is the public status page (`https://status.kody.codes`).
+`status_url` is the public status page (`https://status.kody.build`).
 `component` is a status-page card id such as `app_db` or `app`. `detail` is the
 probe reason (`timeout`, `error`, …) or `null`. Timestamps are ISO-8601 UTC. The
 event omits probe logs, health-check bodies, user identities, secrets, and

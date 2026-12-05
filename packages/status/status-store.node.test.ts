@@ -1,6 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { StatusStore, type StatusWorkerEnv } from './status-store.ts'
+import { parseManualIncidentAction } from './manual-incidents.ts'
 
 function createStore() {
 	const db = new DatabaseSync(':memory:')
@@ -32,7 +33,7 @@ function createStore() {
 	const env = {
 		PRIMARY_ORIGIN: 'https://kody.codes',
 		PACKAGE_APP_ORIGIN: 'https://kody.run',
-		STATUS_PAGE_URL: 'https://status.kody.codes',
+		STATUS_PAGE_URL: 'https://status.kody.build',
 		ALERT_EMAIL_TO: 'ops@example.com',
 		ALERT_EMAIL_FROM: 'status@example.com',
 	} as StatusWorkerEnv
@@ -41,6 +42,94 @@ function createStore() {
 }
 
 const now = Date.parse('2026-10-12T15:00:00.000Z')
+
+test('manual and probe incidents are independent, and manual lifecycle affects public status', async () => {
+	const { db, store } = createStore()
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response(null, { status: 503 })),
+	)
+	const payload = {
+		action: 'create',
+		confirmPublic: true,
+		title: 'Delayed requests',
+		bodyMarkdown: 'Some **requests** are delayed.',
+		impact: 'degraded',
+		components: ['app'],
+	}
+	const create = parseManualIncidentAction(payload)!
+	const result = await store.changeManualIncident(create)
+	expect(result).toMatchObject({
+		ok: true,
+		incidents: [{ id: 1, resolvedAt: null }],
+	})
+	const open = await store.getSnapshot()
+	expect(open.overallStatus).toBe('down')
+	expect(open.openIncidents).toEqual([])
+	expect(open.manualIncidents).toHaveLength(1)
+	const probeId = insertIncident(db, 'app', new Date(now).toISOString(), null)
+	await store.changeManualIncident(
+		parseManualIncidentAction({
+			action: 'update',
+			confirmPublic: true,
+			id: 1,
+			note: 'We are monitoring recovery.',
+		})!,
+	)
+	await store.changeManualIncident(
+		parseManualIncidentAction({
+			action: 'resolve',
+			confirmPublic: true,
+			id: 1,
+			note: 'Recovered.',
+		})!,
+	)
+	const resolved = await store.getSnapshot()
+	expect(resolved.openIncidents).toMatchObject([
+		{ id: probeId, resolvedAt: null },
+	])
+	expect(resolved.manualIncidents).toMatchObject([
+		{
+			id: 1,
+			resolvedAt: expect.any(String),
+			updates: [
+				{ action: 'create' },
+				{ action: 'update' },
+				{ action: 'resolve' },
+			],
+		},
+	])
+	expect(
+		db.prepare('SELECT DISTINCT id FROM ops_pages ORDER BY id').all(),
+	).toEqual([{ id: 'manual:1:create' }, { id: 'manual:1:resolve' }])
+})
+
+test('manual incident editorial checks require confirmation and reject private copy', () => {
+	const payload = {
+		action: 'create',
+		confirmPublic: true,
+		title: 'Degraded requests',
+		bodyMarkdown: 'Some requests are delayed.',
+		impact: 'degraded',
+	}
+	expect(parseManualIncidentAction(payload)).not.toBeNull()
+	for (const value of [
+		'me@example.com',
+		'@user',
+		'@owner/pkg',
+		'%40handle',
+		'550e8400-e29b-41d4-a716-446655440000',
+		'kody_at_example',
+		'Authorization: Bearer test-secret',
+	]) {
+		expect(
+			parseManualIncidentAction({ ...payload, bodyMarkdown: value }),
+		).toBeNull()
+	}
+	expect(
+		parseManualIncidentAction({ ...payload, confirmPublic: false }),
+	).toBeNull()
+})
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'] })

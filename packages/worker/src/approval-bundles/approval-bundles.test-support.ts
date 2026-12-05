@@ -1,3 +1,5 @@
+import type * as ServiceModule from '#worker/package-registry/service.ts'
+import type * as ServiceModule2 from '#worker/jobs/service.ts'
 import { expect, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -38,14 +40,12 @@ vi.mock('#worker/package-registry/source.ts', () =>
 )
 
 vi.mock('#worker/package-registry/service.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#worker/package-registry/service.ts')
-	>()),
+	...(await importOriginal<typeof ServiceModule>()),
 	refreshSavedPackageProjection: async () => undefined,
 }))
 
 vi.mock('#worker/jobs/service.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#worker/jobs/service.ts')>()),
+	...(await importOriginal<typeof ServiceModule2>()),
 	syncPublishedPackageJobs: async () => false,
 }))
 

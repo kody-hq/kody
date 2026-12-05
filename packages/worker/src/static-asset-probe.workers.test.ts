@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
+import { mintPersonId } from '@kody-internal/shared/owner-person-ids.ts'
+import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import { originWorkerHandler } from './origin-handler.ts'
 import { requestSkipsAssetProbe } from './static-asset-probe.ts'
 
@@ -73,4 +75,48 @@ test('a public file is served from ASSETS and a dynamic prefix never fetches tha
 			(pathname) => pathname === '/@acme/-/jobs' || pathname.startsWith('/@'),
 		),
 	).toBe(false)
+})
+
+test('desktop assets with a session cookie do not trigger telemetry auth', async () => {
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const cookie = await createAuthCookie(
+		{
+			stableUserId: mintPersonId(),
+			email: 'desktop-asset@example.com',
+			rememberMe: false,
+		},
+		true,
+	)
+	const installId = '120b3425-b6ec-4466-b4f3-f194d9a1f112'
+	let batches = 0
+	const queries: Array<string> = []
+	const testEnv = Object.create(env, {
+		APP_DB: {
+			value: {
+				prepare: (query: string) => {
+					queries.push(query)
+					return env.APP_DB.prepare(query)
+				},
+				batch: (statements: Array<D1PreparedStatement>) => {
+					batches++
+					return env.APP_DB.batch(statements)
+				},
+			},
+		},
+	}) as Env
+	const response = await workerFetch(
+		new Request('https://test.kody.dev/favicon.ico', {
+			headers: {
+				Cookie: cookie.split(';', 1)[0]!,
+				'x-kody-client': 'desktop',
+				'x-kody-client-version': '3.68.9',
+				'x-kody-client-install-id': installId,
+			},
+		}),
+		testEnv,
+	)
+	expect(response.status).toBe(200)
+	await response.body?.cancel()
+	expect(batches).toBe(0)
+	expect(queries.some((query) => query.includes('client_installs'))).toBe(false)
 })

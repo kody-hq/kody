@@ -33,6 +33,7 @@ function fixture(platform = 'darwin', background = false) {
 				ready = resolve
 			}),
 		getPath: () => '/unused',
+		getVersion: () => '1.2.3',
 		getLoginItemSettings: () => ({ wasOpenedAtLogin: false }),
 		dock: { setIcon() {} },
 		quit: () => {
@@ -211,6 +212,10 @@ function fixture(platform = 'darwin', background = false) {
 				applyWindow() {}
 				async onboard() {}
 			},
+		},
+		'./client-telemetry.cjs': {
+			attachDesktopClientHeaders() {},
+			desktopClientHeaders: () => ({}),
 		},
 		'./execution.cjs': {
 			DesktopExecution: class {

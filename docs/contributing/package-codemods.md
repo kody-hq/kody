@@ -363,6 +363,12 @@ Admin-gated operator fleet runs:
 - `adminPackageAppCapabilityMigrationReport` (counts for a
   [`0018-declare-package-app-capabilities`](./package-codemod-catalog.md#0018-declare-package-app-capabilities)
   run)
+- `adminPackageCodemodKodyCommitReport` (counts of packages codemods wrote to
+  before the parent fix)
+- `adminPackageHistoryRepair` (dry run by default; `apply: true` publishes one
+  repair merge per package that reconnects history a pre-fix parentless codemod
+  commit cut, recorded as a `history-repair` ledger run; see
+  [Community packages](./community-packages.md))
 
 Their `filters` take `userIds`, `packageIds`, `excludePackageIds`, and `scope`.
 `excludePackageIds` records each listed package as `needs_manual` with a fixed

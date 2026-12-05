@@ -1,3 +1,4 @@
+import type * as PackageAccessModule from '#worker/mcp-client/package-access.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -36,9 +37,9 @@ vi.mock('#worker/mcp-client/hub-client.ts', () => ({
 }))
 
 vi.mock('#worker/mcp-client/package-access.ts', async () => {
-	const actual = await vi.importActual<
-		typeof import('#worker/mcp-client/package-access.ts')
-	>('#worker/mcp-client/package-access.ts')
+	const actual = await vi.importActual<typeof PackageAccessModule>(
+		'#worker/mcp-client/package-access.ts',
+	)
 	return {
 		...actual,
 		assertCanUseMcpServer: (...args: Array<unknown>) =>

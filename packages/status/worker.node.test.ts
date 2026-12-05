@@ -1,12 +1,12 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { statusFaviconPath } from './favicon.ts'
 import type { StatusWorkerEnv } from './status-store.ts'
 import worker from './worker.ts'
 
-type StatusFetch = NonNullable<ExportedHandler<StatusWorkerEnv>['fetch']>
+type StatusFetch = typeof worker.fetch
 
-function workerRequest(url: string) {
-	return new Request(url) as Parameters<StatusFetch>[0]
+function workerRequest(url: string, init?: RequestInit) {
+	return new Request(url, init) as Parameters<StatusFetch>[0]
 }
 
 function unusedStore(): StatusWorkerEnv['STATUS_STORE'] {
@@ -20,12 +20,15 @@ function unusedStore(): StatusWorkerEnv['STATUS_STORE'] {
 	} as unknown as StatusWorkerEnv['STATUS_STORE']
 }
 
-function env(): StatusWorkerEnv {
+function env(): Parameters<StatusFetch>[1] {
 	return {
 		STATUS_STORE: unusedStore(),
+		ASSETS: {
+			fetch: vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
+		},
 		PRIMARY_ORIGIN: 'https://kody.codes',
 		PACKAGE_APP_ORIGIN: 'https://kody.run',
-		STATUS_PAGE_URL: 'https://status.kody.codes',
+		STATUS_PAGE_URL: 'https://status.kody.build',
 		ALERT_EMAIL_TO: 'ops@example.com',
 		ALERT_EMAIL_FROM: 'status@example.com',
 		BUILD_COMMIT: 'abc123',
@@ -34,20 +37,20 @@ function env(): StatusWorkerEnv {
 
 test('GET /maintenance returns the static page without touching status storage', async () => {
 	const response = await worker.fetch(
-		workerRequest('https://status.kody.codes/maintenance'),
+		workerRequest('https://status.kody.build/maintenance'),
 		env(),
 	)
 	expect(response.status).toBe(200)
 	expect(response.headers.get('Cache-Control')).toBe('no-store')
 	expect(response.headers.get('Content-Type')).toContain('text/html')
 	const html = await response.text()
-	expect(html).toContain('href="https://status.kody.codes/"')
+	expect(html).toContain('href="https://status.kody.build/"')
 	expect(html).toContain(`href="${statusFaviconPath('unknown')}"`)
 })
 
 test('GET /health stays independent of the maintenance page', async () => {
 	const response = await worker.fetch(
-		workerRequest('https://status.kody.codes/health'),
+		workerRequest('https://status.kody.build/health'),
 		env(),
 	)
 	expect(response.status).toBe(200)
@@ -56,3 +59,111 @@ test('GET /health stays independent of the maintenance page', async () => {
 		commit: 'abc123',
 	})
 })
+
+test.each([
+	'/',
+	'/health',
+	'/status.json?component=app&tag=a%2Fb&tag=c',
+	'/status-breakout.js',
+	'/status.webmanifest',
+	'/ops-sw.js',
+])(
+	'redirects legacy status requests for %s without changing the path or query',
+	async (path) => {
+		const bindings = env()
+		const response = await worker.fetch(
+			workerRequest(`https://status.kody.codes${path}`),
+			bindings,
+		)
+		expect(response.status).toBe(308)
+		expect(response.headers.get('Location')).toBe(
+			`https://status.kody.build${path}`,
+		)
+		expect(bindings.ASSETS.fetch).not.toHaveBeenCalled()
+	},
+)
+
+test('serves static assets on the canonical host', async () => {
+	const request = workerRequest('https://status.kody.build/status-breakout.js')
+	const asset = new Response('asset contents')
+	const fetch = vi.fn().mockResolvedValue(asset)
+	const response = await worker.fetch(request, { ...env(), ASSETS: { fetch } })
+	expect(fetch).toHaveBeenCalledWith(request)
+	expect(response).toBe(asset)
+})
+
+test.each([
+	'/status.webmanifest',
+	'/ops-sw.js',
+	'/ops-notifications.js',
+	'/status-icon.svg',
+])('serves the ops PWA asset %s on the canonical host', async (path) => {
+	const request = workerRequest(`https://status.kody.build${path}`)
+	const asset = new Response('asset contents')
+	const fetch = vi.fn().mockResolvedValue(asset)
+	expect(await worker.fetch(request, { ...env(), ASSETS: { fetch } })).toBe(
+		asset,
+	)
+	expect(fetch).toHaveBeenCalledWith(request)
+})
+
+test.each(['status.kody.codes', 'status.kody.build'])(
+	'dispatches ops subscription maintenance on %s without redirecting',
+	async (host) => {
+		const bindings = env()
+		const response = await worker.fetch(
+			workerRequest(`https://${host}/__maintenance/ops-notifications`, {
+				method: 'POST',
+			}),
+			bindings,
+		)
+		expect(response.status).toBe(503)
+		expect(response.headers.get('Location')).toBeNull()
+		expect(bindings.ASSETS.fetch).not.toHaveBeenCalled()
+	},
+)
+
+test.each(['status.kody.codes', 'status.kody.build'])(
+	'handles authenticated maintenance POSTs on %s without redirecting',
+	async (host) => {
+		const setIncidentRetrospective = vi.fn().mockResolvedValue({
+			ok: false,
+			error: 'not-found',
+		})
+		const request = workerRequest(
+			`https://${host}/__maintenance/incidents/15/retrospective`,
+			{
+				method: 'POST',
+				headers: { Authorization: 'Bearer test-secret' },
+				body: JSON.stringify({
+					whatHappened: 'Probes failed.',
+					impact: 'Jobs card went red.',
+					timeline: [{ at: '2026-09-02T21:57:54.765Z', note: 'Opened.' }],
+					cause: 'Unconfirmed.',
+					whatWeDid: 'Probes recovered.',
+					whatWeWillChange: 'Publish retrospectives.',
+				}),
+			},
+		)
+		const response = await worker.fetch(request, {
+			...env(),
+			STATUS_INCIDENT_EVENT_SECRET: 'test-secret',
+			STATUS_STORE: {
+				idFromName: () => ({}),
+				get: () => ({ setIncidentRetrospective }),
+			} as unknown as StatusWorkerEnv['STATUS_STORE'],
+		})
+		expect(response.status).toBe(404)
+		expect(response.headers.get('Location')).toBeNull()
+		await expect(response.json()).resolves.toEqual({
+			ok: false,
+			error: 'incident not found',
+		})
+		expect(setIncidentRetrospective).toHaveBeenCalledWith(
+			15,
+			expect.objectContaining({
+				whatHappened: 'Probes failed.',
+			}),
+		)
+	},
+)

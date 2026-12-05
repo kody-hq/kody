@@ -97,8 +97,9 @@ async function setup() {
 	}
 	const partition = async (source: string) =>
 		await partitionSecretPlaceholderRequestPlacementHits({
-			db,
+			env,
 			ownerId,
+			sourceId: null,
 			baseUrl,
 			hits: await findSecretPlaceholderRequestPlacements({
 				'src/index.ts': source,

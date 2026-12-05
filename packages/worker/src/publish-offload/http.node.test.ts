@@ -1,3 +1,4 @@
+import type * as StoreModule from './store.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -15,7 +16,7 @@ const row = {
 const sealed = vi.fn()
 
 vi.mock('./store.ts', async (importOriginal) => {
-	const store = await importOriginal<typeof import('./store.ts')>()
+	const store = await importOriginal<typeof StoreModule>()
 	return {
 		...store,
 		authenticatePublishBuildTicket: async (input: {
@@ -31,8 +32,7 @@ vi.mock('./store.ts', async (importOriginal) => {
 })
 
 const { handlePublishBuildRoute } = await import('./http.ts')
-const realStore =
-	await vi.importActual<typeof import('./store.ts')>('./store.ts')
+const realStore = await vi.importActual<typeof StoreModule>('./store.ts')
 
 function memoryBucket() {
 	const objects = new Map<string, Uint8Array>()

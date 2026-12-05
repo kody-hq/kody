@@ -4,6 +4,7 @@
  * context, the real runtime bridge and capability registry, and the real
  * `orgMemberUpdate` handler. The app's server code is the bridge call itself.
  */
+import type * as PackageAppProfileModule from './package-app-profile.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -174,7 +175,7 @@ const promoteBea = {
 // The Owner's app has a ready profile, so these calls reach the live-person
 // check instead of failing on a missing profile.
 vi.mock('./package-app-profile.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('./package-app-profile.ts')>()),
+	...(await importOriginal<typeof PackageAppProfileModule>()),
 	loadPackageAppProfile: async () => ({
 		status: 'ready',
 		profileId: 'prf_app',

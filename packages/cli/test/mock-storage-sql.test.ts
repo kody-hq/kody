@@ -39,7 +39,7 @@ async function withMockSqlSession(
 	const cache = await mkdtemp(join(tmpdir(), `kody-sql-${sessionId}-`))
 	const env = { ...process.env, KODY_CACHE_DIR: cache }
 	try {
-		const state = await loadMockSession({ sessionId, env, reset: true })
+		const state = await loadMockSession({ sessionId, env })
 		await run(
 			(query, params = []) =>
 				packageStorageSql(state, `local:${sessionId}`, query, params, env),

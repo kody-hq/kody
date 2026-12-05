@@ -1,6 +1,5 @@
 import { capabilityProxyUrl } from './capability-proxy.js'
-import { cliName } from './defaults.js'
-import { readPackageVersion } from './package-info.js'
+import { cliApiHeaders } from './client-telemetry.js'
 import type { ToolCallResult } from './tool-result.js'
 
 export const localExecuteRunBeginPath = 'v1/local-execute/runs'
@@ -34,11 +33,12 @@ async function post(
 	try {
 		const response = await (client.fetchFn ?? fetch)(url, {
 			method: 'POST',
+			redirect: 'error',
 			headers: {
 				accept: 'application/json',
 				'content-type': 'application/json',
 				authorization: `Bearer ${client.token}`,
-				'user-agent': `${cliName}/${readPackageVersion()}`,
+				...cliApiHeaders(),
 			},
 			body: JSON.stringify(body),
 			signal: controller.signal,

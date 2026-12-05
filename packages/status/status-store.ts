@@ -1,5 +1,4 @@
 import { DurableObject } from 'cloudflare:workers'
-import { sendAlertEmail } from './alert-email.ts'
 import { incidentMinutesForDay, type IncidentSpan } from './day-bars.ts'
 import {
 	dailyFailedAfterIncidentDelete,
@@ -11,10 +10,24 @@ import {
 } from './incident-rollups.ts'
 import {
 	composeStatusEmail,
-	decideStatusEmail,
 	defaultDailyEmailLimit,
+	reminderIntervalMs,
 	type OpenIncidentSummary,
 } from './email-policy.ts'
+import {
+	deliverOpsChannel,
+	type OpsPage,
+	type OpsPagingEnv,
+} from './ops-paging.ts'
+import { OpsOutbox } from './ops-outbox.ts'
+import {
+	OpsSubscriptions,
+	type OpsSubscriptionChange,
+} from './ops-subscriptions.ts'
+import {
+	ManualIncidents,
+	type ManualIncidentAction,
+} from './manual-incidents.ts'
 import {
 	composeGrokBotWakePrompt,
 	decideGrokBotWake,
@@ -69,6 +82,7 @@ import {
 import {
 	isStatusComponentId,
 	statusComponents,
+	statusComponentName,
 	type ComponentDayStat,
 	type ComponentSnapshot,
 	type ComponentStatus,
@@ -89,22 +103,21 @@ const executeLastSyntheticSuccessMetaKey =
 	'execute_health_last_synthetic_success_at'
 const executeLastSyntheticErrorMetaKey = 'execute_health_last_synthetic_error'
 
-export type StatusWorkerEnv = {
+export type StatusWorkerEnv = OpsPagingEnv & {
 	STATUS_STORE: DurableObjectNamespace<StatusStore>
 	JOBS?: Fetcher
 	/** Non-public fallback origin for jobs probes when JOBS is unset. */
 	JOBS_ORIGIN?: string
 	PRIMARY_ORIGIN: string
 	PACKAGE_APP_ORIGIN: string
+	STATUS_PACKAGE_EXECUTE_API_ORIGIN?: string
+	STATUS_PACKAGE_EXECUTE_CANARY_EXPORT?: string
+	STATUS_PACKAGE_EXECUTE_CANARY_TOKEN?: string
+	STATUS_PACKAGE_CANARY_CREDENTIAL?: string
 	STATUS_PAGE_URL: string
-	ALERT_EMAIL_TO: string
-	ALERT_EMAIL_FROM: string
 	STATUS_ALERT_DAILY_LIMIT?: string
 	BUILD_COMMIT?: string
-	CLOUDFLARE_ACCOUNT_ID?: string
-	CLOUDFLARE_API_BASE_URL?: string
-	/** Worker secret: Cloudflare API token with Email Sending permission. */
-	CLOUDFLARE_API_TOKEN?: string
+	STATUS_SENTRY_WEBHOOK_SECRET?: string
 	/**
 	 * Shared bearer with the main worker `STATUS_INCIDENT_EVENT_SECRET`.
 	 * When unset, incident emit is skipped and sweep polling remains the
@@ -131,14 +144,24 @@ function toDay(epochMs: number): string {
 }
 
 export class StatusStore extends DurableObject<StatusWorkerEnv> {
+	private readonly opsOutbox: OpsOutbox
+	private readonly opsSubscriptions: OpsSubscriptions
+	private readonly manualIncidents: ManualIncidents
+
 	constructor(ctx: DurableObjectState, env: StatusWorkerEnv) {
 		super(ctx, env)
+		this.opsOutbox = new OpsOutbox(ctx.storage.sql)
+		this.opsSubscriptions = new OpsSubscriptions(ctx.storage)
+		this.manualIncidents = new ManualIncidents(ctx.storage)
 		this.ctx.blockConcurrencyWhile(async () => {
 			this.initializeSchema()
 		})
 	}
 
 	private initializeSchema() {
+		this.opsOutbox.initialize()
+		this.opsSubscriptions.initialize()
+		this.manualIncidents.initialize()
 		this.ctx.storage.sql.exec(`
 			CREATE TABLE IF NOT EXISTS samples (
 				component TEXT NOT NULL,
@@ -465,6 +488,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 					statusUrl: this.env.STATUS_PAGE_URL,
 				}),
 			)
+			this.enqueueProbePage(outcome.component, now, 'incident_opened')
 		}
 		if (transition === 'resolved') {
 			const open = this.loadOpenIncident(outcome.component)
@@ -488,8 +512,108 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 						statusUrl: this.env.STATUS_PAGE_URL,
 					}),
 				)
+				this.enqueueProbePage(
+					outcome.component,
+					open.startedAt,
+					'incident_resolved',
+				)
 			}
 		}
+	}
+
+	private enqueueProbePage(
+		component: StatusComponentId,
+		startedAt: number,
+		kind: 'incident_opened' | 'incident_resolved',
+	) {
+		const opened = kind === 'incident_opened'
+		const label = statusComponentName(component)
+		this.enqueueOpsPage({
+			id: `probe:${component}:${startedAt}:${kind}`,
+			...(opened
+				? {}
+				: { openedPageId: `probe:${component}:${startedAt}:incident_opened` }),
+			kind,
+			title: opened
+				? `[kody status] Incident: ${label}`
+				: `[kody status] Resolved: ${label}`,
+			body: opened
+				? `${label} is experiencing an outage.`
+				: `${label} has recovered.`,
+			url: this.env.STATUS_PAGE_URL,
+			severity: opened ? 'critical' : 'info',
+		})
+	}
+
+	private opsEmailLimit() {
+		const configured = Number(this.env.STATUS_ALERT_DAILY_LIMIT)
+		return Number.isSafeInteger(configured) && configured > 0
+			? configured
+			: defaultDailyEmailLimit
+	}
+
+	private enqueueOpsPage(page: OpsPage) {
+		this.opsOutbox.enqueue(page, Date.now(), this.opsEmailLimit())
+	}
+
+	async pageOps(page: OpsPage) {
+		this.enqueueOpsPage(page)
+		this.ctx.waitUntil(this.deliverOpsPages())
+	}
+
+	private deliverOpsPages() {
+		return this.opsOutbox.drain(Date.now(), (channel, page) =>
+			deliverOpsChannel({
+				channel,
+				page,
+				env: this.env,
+				getSubscriptions: () => this.opsSubscriptions.list(),
+				removeSubscription: (endpoint) =>
+					this.opsSubscriptions.remove(endpoint),
+			}),
+		)
+	}
+
+	async updateOpsSubscription(change: OpsSubscriptionChange) {
+		return this.opsSubscriptions.change(change, Date.now())
+	}
+
+	async changeManualIncident(action: ManualIncidentAction) {
+		const result = this.ctx.storage.transactionSync(() => {
+			const result = this.manualIncidents.change(action, Date.now())
+			const incident = result.ok ? result.incidents[0] : null
+			if (
+				incident &&
+				(action.action === 'create' || action.action === 'resolve')
+			) {
+				const opened = action.action === 'create'
+				const url = new URL(this.env.STATUS_PAGE_URL)
+				url.hash = `manual-incident-${incident.id}`
+				this.enqueueOpsPage({
+					id: `manual:${incident.id}:${action.action}`,
+					...(opened ? {} : { openedPageId: `manual:${incident.id}:create` }),
+					kind: opened ? 'incident_opened' : 'incident_resolved',
+					title: `[kody status] ${opened ? 'Incident' : 'Resolved'}: ${incident.title}`,
+					body: opened
+						? incident.bodyMarkdown.slice(0, 1000)
+						: `${incident.title} has been resolved.`,
+					url: url.href,
+					severity: !opened
+						? 'info'
+						: incident.impact === 'major_outage'
+							? 'critical'
+							: 'warning',
+				})
+			}
+			return result
+		})
+		if (
+			result.ok &&
+			(action.action === 'create' || action.action === 'resolve')
+		) {
+			this.ctx.waitUntil(this.deliverOpsPages())
+		}
+		return result
 	}
 
 	private loadOpenIncident(component: StatusComponentId) {
@@ -706,100 +830,41 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		)
 	}
 
-	private async maybeSendAlert(now: number) {
+	private maybeEnqueueReminder(now: number) {
 		const openIncidents = this.listOpenIncidents()
-		const day = toDay(now)
-		const emailsSentToday =
-			this.ctx.storage.sql
-				.exec<{ count: number }>(
-					`SELECT COUNT(*) AS count FROM notifications WHERE day = ?`,
-					day,
-				)
-				.toArray()[0]?.count ?? 0
-		const lastEmailSentAt =
-			this.ctx.storage.sql
-				.exec<{ latest: number | null }>(
-					`SELECT MAX(sent_at) AS latest FROM notifications`,
-				)
-				.toArray()[0]?.latest ?? null
-		const lastNotifiedState =
-			this.getMeta('last_notified_state') === 'incident' ? 'incident' : 'ok'
-		const dailyLimitRaw = Number(this.env.STATUS_ALERT_DAILY_LIMIT)
-		const dailyLimit =
-			Number.isInteger(dailyLimitRaw) && dailyLimitRaw > 0
-				? dailyLimitRaw
-				: defaultDailyEmailLimit
-		const decision = decideStatusEmail({
-			now,
-			openIncidents,
-			lastNotifiedState,
-			lastEmailSentAt,
-			emailsSentToday,
-			dailyLimit,
-		})
-		if (!decision) {
-			if (
-				emailsSentToday >= dailyLimit &&
-				(openIncidents.length > 0 || lastNotifiedState === 'incident')
-			) {
-				console.warn(
-					'status-alert-email-capped',
-					JSON.stringify({ emailsSentToday, dailyLimit }),
-				)
-			}
-			return
-		}
+		if (!openIncidents.length) return
+		const lastEmail = this.opsOutbox.lastIncidentEmailAt()
+		const latest = Math.max(
+			lastEmail ?? 0,
+			...openIncidents.map((incident) => incident.startedAt),
+		)
+		if (now - latest < reminderIntervalMs) return
 		const content = composeStatusEmail({
-			kind: decision.kind,
+			kind: 'daily_reminder',
 			openIncidents,
 			statusPageUrl: this.env.STATUS_PAGE_URL,
 			now,
 			providerIncidents: this.readProviderIncidents(now),
 		})
-		const result = await sendAlertEmail(
+		this.opsOutbox.enqueue(
 			{
-				accountId: this.env.CLOUDFLARE_ACCOUNT_ID,
-				apiToken: this.env.CLOUDFLARE_API_TOKEN,
-				apiBaseUrl: this.env.CLOUDFLARE_API_BASE_URL,
+				id: `reminder:${toDay(now)}`,
+				kind: 'incident_reminder',
+				title: content.subject,
+				body: content.text,
+				url: this.env.STATUS_PAGE_URL,
+				severity: 'warning',
 			},
-			{
-				from: this.env.ALERT_EMAIL_FROM,
-				to: this.env.ALERT_EMAIL_TO,
-				subject: content.subject,
-				text: content.text,
-				html: content.html,
-			},
-		)
-		// Every attempt is recorded so the daily cap bounds API calls even when
-		// sends fail permanently (for example an invalid token would otherwise
-		// retry every minute forever). `last_notified_state` only advances on a
-		// delivered or unconfigured-skip send, so failed attempts retry on the
-		// next tick until the cap stops them for the day.
-		this.ctx.storage.sql.exec(
-			`INSERT INTO notifications (kind, sent_at, day, subject, delivered)
-			VALUES (?, ?, ?, ?, ?)`,
-			decision.kind,
 			now,
-			day,
-			content.subject,
-			result.delivered ? 1 : 0,
-		)
-		if (!result.delivered && !result.skipped) return
-		this.setMeta(
-			'last_notified_state',
-			openIncidents.length > 0 ? 'incident' : 'ok',
-		)
-		console.info(
-			'status-alert-email-recorded',
-			JSON.stringify({
-				kind: decision.kind,
-				subject: content.subject,
-				delivered: result.delivered,
-			}),
+			this.opsEmailLimit(),
+			['email'],
 		)
 	}
 
 	private prune(now: number) {
+		this.opsOutbox.prune(now)
+		this.opsSubscriptions.prune(now)
+		this.manualIncidents.prune(now - incidentRetentionMs)
 		this.ctx.storage.sql.exec(
 			`DELETE FROM samples WHERE checked_at < ?`,
 			now - sampleRetentionMs,
@@ -866,6 +931,15 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			packageAppOrigin: this.env.PACKAGE_APP_ORIGIN,
 			jobsOrigin: this.env.JOBS_ORIGIN ?? jobsProbeOrigin,
 			jobsFetcher,
+			packageExecution: {
+				apiOrigin:
+					this.env.STATUS_PACKAGE_EXECUTE_API_ORIGIN ??
+					'https://api.kody.codes',
+				statusUrl: this.env.STATUS_PAGE_URL,
+				token: this.env.STATUS_PACKAGE_EXECUTE_CANARY_TOKEN,
+				credential: this.env.STATUS_PACKAGE_CANARY_CREDENTIAL,
+				packageExport: this.env.STATUS_PACKAGE_EXECUTE_CANARY_EXPORT,
+			},
 		})
 		const now = Date.now()
 		if (productionCommitSha) {
@@ -881,6 +955,8 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			this.recordOutcome(outcome, now)
 		}
 		this.maybeWakeGrokBot(now)
+		this.maybeEnqueueReminder(now)
+		this.ctx.waitUntil(this.deliverOpsPages())
 		const executeState = await applyExecuteHealthTick({
 			now,
 			...this.readExecuteHealthState(executeLastSuccessAt),
@@ -898,7 +974,6 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		})
 		this.writeExecuteHealthState(executeState)
 		await this.refreshProviderIncidents(now)
-		await this.maybeSendAlert(now)
 		this.prune(now)
 	}
 
@@ -1031,19 +1106,21 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				incidentSpans.get(component.id) ?? [],
 			),
 		)
-		const overallStatus: ComponentStatus = components.some(
-			(component) => component.status === 'down',
-		)
-			? 'down'
-			: components.every((component) => component.status === 'unknown')
-				? 'unknown'
-				: 'operational'
+		const manualIncidents = this.manualIncidents.list()
+		const overallStatus: ComponentStatus =
+			manualIncidents.some((incident) => incident.resolvedAt === null) ||
+			components.some((component) => component.status === 'down')
+				? 'down'
+				: components.every((component) => component.status === 'unknown')
+					? 'unknown'
+					: 'operational'
 		return {
 			generatedAt: new Date(now).toISOString(),
 			overallStatus,
 			components,
 			openIncidents: this.listIncidents('open'),
 			recentIncidents: this.listIncidents('resolved'),
+			manualIncidents,
 			providerIncidents: this.readProviderIncidents(now),
 			productionCommit: this.getMeta(productionCommitMetaKey),
 			runtimeCommit: this.getMeta(runtimeCommitMetaKey),
@@ -1137,6 +1214,15 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			id,
 			name,
 			status,
+			...(id === 'package_execution'
+				? {
+						description:
+							this.env.STATUS_PACKAGE_EXECUTE_CANARY_TOKEN?.trim() &&
+							this.env.STATUS_PACKAGE_CANARY_CREDENTIAL?.trim()
+								? 'Runs a real package with a stored credential every minute.'
+								: 'Package execution check is not configured.',
+					}
+				: {}),
 			latencyMs: latestSample?.latency_ms ?? null,
 			uptimePct,
 			days: visibleDays,

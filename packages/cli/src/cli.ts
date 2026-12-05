@@ -70,6 +70,7 @@ import {
 	loginBrowserOpenFailedNotice,
 } from './login-notice.js'
 import { readPackageVersion } from './package-info.js'
+import { cliApiHeaders } from './client-telemetry.js'
 import { paramsReadStdin, readParamsFlags, readStdin } from './params-input.js'
 import { redactError } from './redact.js'
 
@@ -1067,13 +1068,18 @@ async function dispatch(
 				const { ensureMockTarget } = await import('./mock/mock-server.js')
 				const mock = await ensureMockTarget({
 					resetStorage: parsed.values['reset-storage'] === true,
+					onStatus: (message) => writeErr(`${message}\n`),
 					...(org ? { orgSlug: org } : {}),
 				})
 				try {
 					const me = await fetch(
 						`${mock.apiUrl}/v1/me${org ? `?org=${encodeURIComponent(org)}` : ''}`,
 						{
-							headers: { authorization: `Bearer ${mock.token}` },
+							headers: {
+								authorization: `Bearer ${mock.token}`,
+								...cliApiHeaders(),
+							},
+							redirect: 'error',
 						},
 					)
 					const body = (await me.json()) as Record<string, unknown>
@@ -1136,6 +1142,7 @@ async function dispatch(
 					const { ensureMockTarget } = await import('./mock/mock-server.js')
 					const mock = await ensureMockTarget({
 						resetStorage: parsed.values['reset-storage'] === true,
+						onStatus: (message) => writeErr(`${message}\n`),
 					})
 					apiUrl = mock.apiUrl
 					closeMock = mock.started ? () => mock.server.close() : undefined
@@ -1424,6 +1431,7 @@ async function dispatch(
 					const { ensureMockTarget } = await import('./mock/mock-server.js')
 					const mock = await ensureMockTarget({
 						resetStorage: parsed.values['reset-storage'] === true,
+						onStatus: (message) => writeErr(`${message}\n`),
 						packageId: localPackageRun
 							? `local:${localPackageRun.kodyId}`
 							: undefined,
@@ -2040,6 +2048,10 @@ async function dispatch(
 			} catch {
 				packageId = undefined
 			}
+			const port =
+				typeof parsed.values.port === 'string'
+					? parseDevPort(parsed.values.port)
+					: undefined
 			const auth = await resolveDevAuth({
 				target,
 				token,
@@ -2050,13 +2062,10 @@ async function dispatch(
 					? { passthroughHosts }
 					: {}),
 				resetStorage: parsed.values['reset-storage'] === true,
+				onStatus: (message) => io.stderr(`${message}\n`),
 				...(packageId ? { packageId } : {}),
 				...(org && target === 'mock' ? { orgSlug: org } : {}),
 			})
-			const port =
-				typeof parsed.values.port === 'string'
-					? parseDevPort(parsed.values.port)
-					: undefined
 			const appBasePath =
 				typeof parsed.values['app-base-path'] === 'string'
 					? parsed.values['app-base-path']

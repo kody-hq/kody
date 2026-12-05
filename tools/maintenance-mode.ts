@@ -1,7 +1,7 @@
 import { isExecutedDirectly } from './node-runtime.ts'
 
 export const defaultMaintenanceZone = 'kody.codes'
-export const defaultMaintenanceTarget = 'https://status.kody.codes/maintenance'
+export const defaultMaintenanceTarget = 'https://status.kody.build/maintenance'
 export const maintenanceRuleMarker = 'kody-maintenance-mode'
 const dynamicRedirectPhase = 'http_request_dynamic_redirect'
 export const cloudflareApiBaseUrl = 'https://api.cloudflare.com/client/v4'

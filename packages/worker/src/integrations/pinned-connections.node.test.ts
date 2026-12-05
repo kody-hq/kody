@@ -3,6 +3,7 @@
  * OAuth app lives in their personal org, is pinned to that org, and ends
  * when an admin revokes it, the member leaves, or the app is deleted.
  */
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -55,7 +56,7 @@ import { upsertOauthApp } from './repo.ts'
 import { deleteOauthAppWithConnections } from './service.ts'
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: () => {},
 }))
 

@@ -8,7 +8,7 @@ import {
 	readInsufficientScopeDetails,
 	rejectedApiTokenMessage,
 } from './api-token.js'
-import { cliName, defaultApiUrl } from './defaults.js'
+import { defaultApiUrl } from './defaults.js'
 import {
 	assertTokenSafeApiUrl,
 	capabilityProxyUrl,
@@ -20,7 +20,7 @@ import {
 } from './network-error.js'
 import { bakedOpenApiRoutes } from './generated/openapi-routes.js'
 import type { ToolCallResult } from './tool-result.js'
-import { readPackageVersion } from './package-info.js'
+import { cliApiHeaders } from './client-telemetry.js'
 import { userCacheDir } from './workerd-binary.js'
 
 /** One Open API HTTP exchange, reported to `onHttpDebug` (`--debug`). */
@@ -277,7 +277,7 @@ export async function openApiRequest(
 	const headers: Record<string, string> = {
 		accept: 'application/json',
 		authorization: `Bearer ${input.token}`,
-		'user-agent': `${cliName}/${readPackageVersion()}`,
+		...cliApiHeaders(),
 	}
 	let body: string | undefined
 	if (input.body !== undefined && method !== 'GET' && method !== 'HEAD') {
@@ -293,7 +293,7 @@ export async function openApiRequest(
 	}
 	let response: Response
 	try {
-		response = await fetchFn(url, { method, headers, body })
+		response = await fetchFn(url, { method, headers, body, redirect: 'error' })
 	} catch (error) {
 		input.onHttpDebug?.({
 			...debugBase,
@@ -460,9 +460,10 @@ export async function loadOpenApiOperations(input: {
 	try {
 		response = await fetchFn(url, {
 			method: 'GET',
+			redirect: 'error',
 			headers: {
 				accept: 'application/json',
-				'user-agent': `${cliName}/${readPackageVersion()}`,
+				...cliApiHeaders(),
 				...(persisted?.etag ? { 'if-none-match': persisted.etag } : {}),
 			},
 		})

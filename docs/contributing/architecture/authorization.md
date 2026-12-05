@@ -420,6 +420,14 @@ checks it in the same dispatch path as `authorizeSurface`:
   use it for org grants that carry `member:*` or `billing:*` permissions, or
   that replace or revoke a grant that does.
 
+When permissions cannot be read (the access compile throws anything but a caller
+error), `authorize` throws `AuthorizationUnavailableError` instead of a denial
+(`packages/worker/src/authorization/authorization-unavailable.ts`). Open API
+answers 503 `authorization_unavailable` with `Retry-After`. A package run whose
+Kody call got that answer fails with the same code, which webhook dispatch and
+runs retry within their bounded budgets. A real denial (`missing_permission` and
+the other `AuthorizationError` codes) stays a 403 and is never retried.
+
 `isLivePersonRequest` (`packages/worker/src/authorization/authorize.ts`) is the
 one definition of a live person: an actor plus a credential kind of `session`,
 `mcp-oauth`, `cli`, or `api-token`. `package-app`, `schedule`, `webhook`,

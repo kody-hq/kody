@@ -70,7 +70,7 @@ export type FleetUsersAffectedEvent =
 	| FleetUsersAffectedElevatedEvent
 	| FleetUsersAffectedResolvedEvent
 
-export const fleetUsersAffectedPublicStatusUrl = 'https://status.kody.codes'
+export const fleetUsersAffectedPublicStatusUrl = 'https://status.kody.build'
 
 export function isFleetUsersAffectedEventTopic(
 	value: string,

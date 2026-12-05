@@ -394,8 +394,8 @@ manifest public-key, production-identity, and restore-baseline registries.
 
 ### Status page worker
 
-The public status page (`packages/status/`, served at `status.kody.codes` via a
-wrangler custom domain on the `kody.codes` zone) is an independently deployed
+The public status page (`packages/status/`, served at `status.kody.build` via a
+Wrangler custom domain on the `kody.build` zone) is an independently deployed
 Worker with a cron trigger and one `StatusStore` Durable Object (SQLite). It
 probes public endpoints on the origin worker (`/health`, `/health/components`)
 and package-runtime liveness on `kody.run` (`/__runtime/health`), and probes the
@@ -403,7 +403,20 @@ jobs worker over a service binding — never through the origin app and never vi
 a public jobs hostname. It does not probe `kody-platform` HTTP (`kody-platform`
 is health-only and not a public product surface). It never touches `APP_DB` (see
 decision record [0004](./decisions/0004-status-page-separate-worker.md)).
-Component probes do not use the status hostname.
+Component probes do not use the status hostname. The legacy `status.kody.codes`
+custom domain stays attached on the `kody.codes` zone for redirects.
+
+The zone route `status.kody.build/*` → `kody-status` is managed manually in
+Cloudflare. The CI deploy token cannot edit `kody.build` zone routes, and
+`wrangler deploy` leaves this route alone. It must exist because the wildcard
+route `*kody.build/*` → `kody-domain-redirect` would otherwise shadow the custom
+domain. To recreate it, send a Cloudflare API
+`POST /zones/3558b8d70e6928cde6bc77d72a0a1990/workers/routes` with this JSON
+body:
+
+```json
+{ "pattern": "status.kody.build/*", "script": "kody-status" }
+```
 
 Code deploys are automated by the production deploy workflow
 (`.github/workflows/deploy.yml` job `deploy-status-worker`) when a `main` push
@@ -439,10 +452,10 @@ On incident open or resolve the status worker POSTs metadata to
 subscribe to `status.incident.opened` / `status.incident.resolved`. The notify
 is fire-and-forget with a short timeout so a down or missing secret cannot stall
 probes or email. The same bearer authenticates
-`POST https://status.kody.codes/__maintenance/incidents/:id/retrospective`,
+`POST https://status.kody.build/__maintenance/incidents/:id/retrospective`,
 which attaches an operator writeup to a resolved probe-derived incident on the
 status Durable Object, and
-`DELETE https://status.kody.codes/__maintenance/incidents/:id`, which removes a
+`DELETE https://status.kody.build/__maintenance/incidents/:id`, which removes a
 resolved health-check-only incident. Those writes stay on the status worker so
 origin / `APP_DB` being down cannot block them. When the GitHub secret is unset,
 emit stays skipped and both incident maintenance routes return 503; packages can

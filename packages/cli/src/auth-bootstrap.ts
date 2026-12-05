@@ -2,14 +2,14 @@ import {
 	assertTokenSafeApiUrl,
 	capabilityProxyUrl,
 } from './capability-proxy.js'
-import { cliName, defaultApiUrl, defaultMcpUrl } from './defaults.js'
+import { defaultApiUrl, defaultMcpUrl } from './defaults.js'
 import { summarizeNonJsonErrorBody } from './http-error-body.js'
 import {
 	formatUnreachableApiMessage,
 	requestSentStatus,
 	type RequestSentStatus,
 } from './network-error.js'
-import { readPackageVersion } from './package-info.js'
+import { cliApiHeaders } from './client-telemetry.js'
 import type { StoredApiToken } from './api-token-store.js'
 import { storedCredentialsFromApiToken } from './cli-credential.js'
 import {
@@ -276,10 +276,11 @@ export async function redeemBootstrapCode(input: {
 	try {
 		response = await fetchFn(url, {
 			method: 'POST',
+			redirect: 'error',
 			headers: {
 				accept: 'application/json',
 				'content-type': 'application/json',
-				'user-agent': `${cliName}/${readPackageVersion()}`,
+				...cliApiHeaders(),
 			},
 			body: JSON.stringify(
 				lifetime ? bootstrapRedeemRequestBody(code, lifetime) : { code },

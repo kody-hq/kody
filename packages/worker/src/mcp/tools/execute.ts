@@ -1101,7 +1101,7 @@ async function runExecuteToolCallUnobserved(input: {
 						)
 						const settled = execution.then(
 							async (value) => {
-								if (transportDetached && !value.error) {
+								if (input.mcpAgent && transportDetached && !value.error) {
 									const passthrough = extractMcpPassthrough(value.result)
 									if (!passthrough?.isError) {
 										await scheduleFleetExecuteLastSuccess({
@@ -1498,7 +1498,7 @@ async function runExecuteToolCallUnobserved(input: {
 						: companionLimited?.truncated
 							? companionLimited.note
 							: undefined
-			if (!isError) {
+			if (input.mcpAgent && !isError) {
 				await scheduleFleetExecuteLastSuccess({
 					waitUntil,
 					kv: env.BUNDLE_ARTIFACTS_KV,
@@ -1555,7 +1555,7 @@ async function runExecuteToolCallUnobserved(input: {
 				)
 			: limitedResult
 		const isError = markerOnlyPassthrough?.isError ?? false
-		if (!isError) {
+		if (input.mcpAgent && !isError) {
 			await scheduleFleetExecuteLastSuccess({
 				waitUntil,
 				kv: env.BUNDLE_ARTIFACTS_KV,

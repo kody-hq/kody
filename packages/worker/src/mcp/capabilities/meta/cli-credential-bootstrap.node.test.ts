@@ -1,3 +1,4 @@
+import type * as CliCredentialBootstrapModule from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -16,9 +17,7 @@ const mintCliCredentialBootstrap = vi.hoisted(() =>
 	})),
 )
 vi.mock('#worker/api-tokens/cli-credential-bootstrap.ts', async (original) => ({
-	...(await original<
-		typeof import('#worker/api-tokens/cli-credential-bootstrap.ts')
-	>()),
+	...(await original<typeof CliCredentialBootstrapModule>()),
 	mintCliCredentialBootstrap,
 }))
 

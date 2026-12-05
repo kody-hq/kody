@@ -1,3 +1,5 @@
+import type * as SoftDeleteModule from '#worker/orgs/soft-delete.ts'
+import type * as OrgAvatarModule from '#worker/orgs/org-avatar.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -45,8 +47,7 @@ vi.mock('#app/page-auth.ts', () => ({
 		mocks.requireAuthenticatedPageUser(...args),
 }))
 vi.mock('#worker/orgs/soft-delete.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/orgs/soft-delete.ts')>()
+	const actual = await importOriginal<typeof SoftDeleteModule>()
 	return {
 		...actual,
 		softDeleteOrg: (...args: Array<unknown>) => mocks.softDeleteOrg(...args),
@@ -57,8 +58,7 @@ vi.mock('#worker/community/avatar.ts', () => ({
 		mocks.processUserAvatar(...args),
 }))
 vi.mock('#worker/orgs/org-avatar.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/orgs/org-avatar.ts')>()
+	const actual = await importOriginal<typeof OrgAvatarModule>()
 	return {
 		...actual,
 		saveOrgAvatar: (...args: Array<unknown>) => mocks.saveOrgAvatar(...args),

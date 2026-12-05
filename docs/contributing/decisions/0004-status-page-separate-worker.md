@@ -16,7 +16,7 @@ self-contained need; the repo already had a second-worker precedent in
 ## Decision
 
 The status page is an independently deployed worker (`packages/status/`,
-`status.kody.codes`) that observes the product strictly from the outside via
+`status.kody.build`) that observes the product strictly from the outside via
 public endpoints (and a jobs-worker service binding, not a public jobs
 hostname), and stores probe history, incidents, and notification state in its
 own Durable Object — never in `APP_DB`. The main worker exposes
@@ -42,14 +42,19 @@ top; do not move the status page into the main worker. The status worker
 duplicates a small amount of email-sending code rather than importing from
 `packages/worker` (import boundaries keep it dependency-free). Incident records
 are probe-derived only; manually posted incident narratives are a possible later
-addition, not built now (see the 2026-09-02 update). `status.kody.codes` is the
-attached canonical hostname.
+addition, not built now (see the 2026-09-02 update).
+
+The canonical hostname is `status.kody.build`, in a separate DNS zone from the
+product so incidents affecting the product's domain do not also take down its
+status hostname. The status worker still attaches `status.kody.codes` for a
+path- and query-preserving 308 redirect, with authenticated maintenance routes
+served on both hosts for existing callers.
 
 ## Later update (2026-09-01)
 
 `status.heykody.dev` is no longer a worker custom domain or deploy healthcheck
-fallback. The status worker attaches only `status.kody.codes`. See
-[0044](./0044-retired-brand-domains-stay-retired.md).
+fallback. At the time, `status.kody.codes` became the sole attached hostname.
+See [0044](./0044-retired-brand-domains-stay-retired.md).
 
 ## Later update (2026-09-02)
 
@@ -60,7 +65,7 @@ resolve incidents. A resolved incident may carry an optional public writeup
 stored on the status Durable Object and rendered on `/` and `/status.json`.
 
 The write path is `POST /__maintenance/incidents/:id/retrospective` on
-`status.kody.codes`, authenticated with the existing
+`status.kody.build`, authenticated with the existing
 `STATUS_INCIDENT_EVENT_SECRET` bearer. It does not go through origin or
 `APP_DB`, so a down main worker cannot block a retrospective. There is no public
 unauthenticated write. Open incidents cannot receive a writeup until probes

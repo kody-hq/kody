@@ -20,6 +20,7 @@ import { adminOrgCreditEligibilitySetCapability } from './admin-org-credit-eligi
 import { adminOrgLimitsGetCapability } from './admin-org-limits-get.ts'
 import { adminOrgGetCapability } from './admin-org-get.ts'
 import { adminOrgSeatQuantityReportCapability } from './admin-org-seat-quantity-report.ts'
+import { adminClientVersionReportCapability } from './admin-client-version-report.ts'
 import { adminRecapRollupReportCapability } from './admin-recap-rollup-report.ts'
 import { adminOrgResourceTransferCapability } from './admin-org-resource-transfer.ts'
 import { adminOrgRestoreCapability } from './admin-org-restore.ts'
@@ -35,11 +36,14 @@ import {
 	adminFeatureFlagRepoOverrideCapability,
 } from './admin-feature-flag-repo-override.ts'
 import { adminFeatureFlagSetCapability } from './admin-feature-flag-set.ts'
+import { adminStatusPushEnrollmentCapability } from './admin-status-push-enrollment.ts'
+import { adminStatusIncidentCapability } from './admin-status-incident.ts'
 import { adminRepoPushQueueCostCapability } from './admin-repo-push-queue-cost.ts'
 import { adminPackageAppHostMigrationOwnerNoticeCapability } from './admin-package-app-host-migration-owner-notice.ts'
 import { adminPackageCodemodApplyCapability } from './admin-package-codemod-apply.ts'
 import { adminPackageCodemodDryRunCapability } from './admin-package-codemod-dry-run.ts'
 import { adminPackageCodemodKodyCommitReportCapability } from './admin-package-codemod-kody-commit-report.ts'
+import { adminPackageHistoryRepairCapability } from './admin-package-history-repair.ts'
 import { adminPackageCodemodOwnerNoticeCapability } from './admin-package-codemod-owner-notice.ts'
 import { adminPackageCodemodRevertCapability } from './admin-package-codemod-revert.ts'
 import { adminPackageCodemodScanCapability } from './admin-package-codemod-scan.ts'
@@ -61,6 +65,7 @@ import { adminDeadLetterQueueListCapability } from './admin-dead-letter-queue-li
 import { adminDeadLetterQueuePeekCapability } from './admin-dead-letter-queue-peek.ts'
 import { adminDeadLetterQueuePurgeCapability } from './admin-dead-letter-queue-purge.ts'
 import { adminDeadLetterQueueReplayCapability } from './admin-dead-letter-queue-replay.ts'
+import { adminWebhookDeliveryLedgerResetCapability } from './admin-webhook-delivery-ledger-reset.ts'
 import { adminUserUsageCapability } from './admin-user-usage.ts'
 import { adminFleetErrorRateCapability } from './admin-fleet-error-rate.ts'
 import { adminOrgUsageCapability } from './admin-org-usage.ts'
@@ -252,6 +257,7 @@ export const adminDomain = defineDomain({
 		adminPackageCodemodApplyCapability,
 		adminPackageCodemodRevertCapability,
 		adminPackageCodemodKodyCommitReportCapability,
+		adminPackageHistoryRepairCapability,
 		adminPackageCodemodOwnerNoticeCapability,
 		adminPackageAppHostMigrationOwnerNoticeCapability,
 		adminPublishedImportableArtifactBackfillCapability,
@@ -293,6 +299,7 @@ export const adminDomain = defineDomain({
 		adminOrgLimitsGetCapability,
 		adminOrgGetCapability,
 		adminOrgSeatQuantityReportCapability,
+		adminClientVersionReportCapability,
 		adminRecapRollupReportCapability,
 		adminOrgLimitOverridesSetCapability,
 		adminOrgPlanSetCapability,
@@ -301,6 +308,8 @@ export const adminDomain = defineDomain({
 		adminOrgCompedSeatsSetCapability,
 		adminFeatureFlagListCapability,
 		adminFeatureFlagSetCapability,
+		adminStatusPushEnrollmentCapability,
+		adminStatusIncidentCapability,
 		adminFeatureFlagOverrideCapability,
 		adminFeatureFlagOrgOverrideCapability,
 		adminFeatureFlagRepoOverrideCapability,
@@ -340,6 +349,7 @@ export const adminDomain = defineDomain({
 		adminDeadLetterQueueReplayCapability,
 		adminDeadLetterQueueAckCapability,
 		adminDeadLetterQueuePurgeCapability,
+		adminWebhookDeliveryLedgerResetCapability,
 		adminCommunityActivityListCapability,
 		adminCommunityOrphanForksCleanupCapability,
 		adminOrphanPackageStorageCleanupCapability,

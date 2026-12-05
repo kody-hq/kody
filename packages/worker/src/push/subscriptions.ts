@@ -31,20 +31,7 @@ function toDevice(row: BrowserPushSubscriptionRow): BrowserPushDevice {
 	}
 }
 
-const pushServiceHostPattern =
-	/(^|\.)(googleapis\.com|mozilla\.com|mozaws\.net|push\.apple\.com|notify\.windows\.com)$/
-
-/** Only real push services, so a forged endpoint cannot make Kody fetch arbitrary URLs. */
-export function isAllowedPushEndpoint(endpoint: string): boolean {
-	try {
-		const url = new URL(endpoint)
-		return (
-			url.protocol === 'https:' && pushServiceHostPattern.test(url.hostname)
-		)
-	} catch {
-		return false
-	}
-}
+export { isAllowedPushEndpoint } from '@kody-internal/shared/web-push.ts'
 
 /**
  * Saves this browser's subscription for the signed-in person. A browser that

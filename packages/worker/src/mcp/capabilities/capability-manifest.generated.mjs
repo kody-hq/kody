@@ -14193,6 +14193,147 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPackageCodemodKodyCommitReportOutput = {\n\tparentFixAt: string\n\tbyCodemod: Array<{\n\tcodemodId: string\n\t/** Live packages a codemod wrote a commit to. */\n\tpackages: number\n\t/** Of those, packages written before the parent fix: upper bound on packages given a parentless commit. */\n\tpackagesBeforeParentFix: number\n\t/** Packages still serving the codemod commit; packageGet reads the serving commit while a publish is held, so it reports kody_commit for them. */\n\tpackagesStillServingKodyCommit: number\n}>\n\t/** Distinct live packages any codemod wrote to before the parent fix. */\n\tpackagesBeforeParentFix: number\n}"
 				},
 				{
+					"name": "adminPackageHistoryRepair",
+					"domain": "admin",
+					"description": "Reconnect public package history that a pre-fix codemod cut with a parentless commit, so fork owners can plain-git diff their origin_commit against the listing pin. Adds one merge commit per package (files unchanged, no history rewritten) through the normal publish path; only publicly listed packages whose listing predates the codemod, never history an owner replaced with a confirmed destructive overwrite, skips packages opted out of Kody migrations or whose owner rejected a repair, and locked packages get a merge request instead. Dry run by default; page with cursor, which keeps the packageIds filter.",
+					"keywords": [
+						"admin",
+						"codemod",
+						"parentless",
+						"history",
+						"repair",
+						"origin_commit",
+						"fork",
+						"graft"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"apply": {
+								"description": "Publish repairs. Omit or false for a dry run.",
+								"type": "boolean"
+							},
+							"packageIds": {
+								"description": "Limit to these packages, for a canary.",
+								"maxItems": 50,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
+							},
+							"cursor": {
+								"type": "string",
+								"minLength": 1
+							},
+							"limit": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 10
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"runId": {
+								"description": "Ledger run for this page when applying; null on a dry run.",
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"items": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"packageId": {
+											"type": "string"
+										},
+										"kodyId": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string",
+											"enum": [
+												"repaired",
+												"would_repair",
+												"proposed",
+												"clean",
+												"skipped",
+												"failed"
+											],
+											"description": "repaired: repair merge published. proposed: locked package, a merge request holds it for owner approval. clean: nothing cut off is missing."
+										},
+										"grafts": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											},
+											"description": "Previously served commits the repair merge adds as parents."
+										},
+										"beforeCommit": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"commit": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"detail": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"packageId",
+										"kodyId",
+										"status",
+										"grafts",
+										"beforeCommit",
+										"commit",
+										"detail"
+									],
+									"additionalProperties": false
+								}
+							},
+							"nextCursor": {
+								"description": "Pass as cursor for the next page; null when done.",
+								"type": [
+									"string",
+									"null"
+								]
+							}
+						},
+						"required": [
+							"runId",
+							"items",
+							"nextCursor"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageHistoryRepairInput = {\n\t/** Publish repairs. Omit or false for a dry run. */\n\tapply?: boolean\n\t/** Limit to these packages, for a canary. */\n\tpackageIds?: Array<string>\n\tcursor?: string\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminPackageHistoryRepairOutput = {\n\t/** Ledger run for this page when applying; null on a dry run. */\n\trunId: string | null\n\titems: Array<{\n\tpackageId: string\n\tkodyId: string\n\t/** repaired: repair merge published. proposed: locked package, a merge request holds it for owner approval. clean: nothing cut off is missing. */\n\tstatus: \"repaired\" | \"would_repair\" | \"proposed\" | \"clean\" | \"skipped\" | \"failed\"\n\t/** Previously served commits the repair merge adds as parents. */\n\tgrafts: Array<string>\n\tbeforeCommit: string | null\n\tcommit: string | null\n\tdetail: string | null\n}>\n\t/** Pass as cursor for the next page; null when done. */\n\tnextCursor: string | null\n}"
+				},
+				{
 					"name": "adminPackageCodemodOwnerNotice",
 					"domain": "admin",
 					"description": "Email the owners of packages a codemod scan flagged before a breaking gateway or credential rule change: what breaks, when, and how to fix it, naming each affected package. Dry run by default; set dryRun false to send. Each owner is emailed once per noticeId. Page with nextCursor.",
@@ -24575,6 +24716,147 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminOrgSeatQuantityReportOutput = {\n\tsyncs: {\n\tsince: string\n\tevents: number\n\torgs: number\n\tchanges: Array<{\n\tpreviousQuantity: number\n\tnextQuantity: number\n\torgs: number\n}>\n}\n\tstripe?: {\n\tchecked: number\n\tmatching: number\n\tmismatched: number\n\tskipped: number\n\tmismatches: Array<{\n\tstripeQuantity: number\n\tliveSeats: number\n\torgs: number\n}>\n\tnextOffset: number | null\n}\n}"
 				},
 				{
+					"name": "adminClientVersionReport",
+					"domain": "admin",
+					"description": "Read the percentage of 30-day-active CLI and desktop installs or signed-in users on a build older than the given number of days. Includes only dated builds in the denominator; distinct users count by their oldest known active build.",
+					"keywords": [
+						"admin",
+						"client",
+						"version",
+						"age",
+						"compatibility",
+						"telemetry"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"days": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991,
+								"description": "Age threshold, in whole days."
+							}
+						},
+						"required": [
+							"days"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"asOf": {
+								"type": "string"
+							},
+							"activeDays": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"series": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"mode": {
+											"type": "string",
+											"enum": [
+												"installs",
+												"users"
+											]
+										},
+										"clients": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"client": {
+														"type": "string",
+														"enum": [
+															"cli",
+															"desktop"
+														]
+													},
+													"active": {
+														"type": "integer",
+														"minimum": -9007199254740991,
+														"maximum": 9007199254740991
+													},
+													"known": {
+														"type": "integer",
+														"minimum": -9007199254740991,
+														"maximum": 9007199254740991
+													},
+													"points": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"days": {
+																	"type": "integer",
+																	"minimum": -9007199254740991,
+																	"maximum": 9007199254740991
+																},
+																"older": {
+																	"type": "integer",
+																	"minimum": -9007199254740991,
+																	"maximum": 9007199254740991
+																},
+																"percent": {
+																	"type": [
+																		"number",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"days",
+																"older",
+																"percent"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"client",
+													"active",
+													"known",
+													"points"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"mode",
+										"clients"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"asOf",
+							"activeDays",
+							"series"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminClientVersionReportInput = {\n\t/** Age threshold, in whole days. */\n\tdays: number\n}",
+					"outputTypeDefinition": "type AdminClientVersionReportOutput = {\n\tasOf: string\n\tactiveDays: number\n\tseries: Array<{\n\tmode: \"installs\" | \"users\"\n\tclients: Array<{\n\tclient: \"cli\" | \"desktop\"\n\tactive: number\n\tknown: number\n\tpoints: Array<{\n\tdays: number\n\tolder: number\n\tpercent: number | null\n}>\n}>\n}>\n}"
+				},
+				{
 					"name": "adminRecapRollupReport",
 					"domain": "admin",
 					"description": "Read aggregate recap rollup coverage (row, person, org, and month counts by source, plus NULL counts per field) to verify the recap backfill. Counts only, no ids or names. Read-only.",
@@ -26715,6 +26997,247 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminFeatureFlagSetInput = {\n\t/** Feature flag key from the code registry. */\n\tkey: string\n\t/** Whether the flag is globally enabled. */\n\tenabled: boolean\n\t/** Optional 0–100 percentage rollout when enabled. Null or omitted means 100% of users once enabled. */\n\trolloutPercent?: number | null\n\t/** Who the flag may turn on for after global/rollout evaluation. `everyone` (default) is unrestricted. `experiments_opt_in` limits to users who opted in at /account/experiments. Per-user overrides still win. Omit to leave the stored audience unchanged. */\n\taudience?: \"everyone\" | \"experiments_opt_in\"\n\t/** Optional operator note stored with the global flag state. */\n\tnote?: string\n}",
 					"outputTypeDefinition": "type AdminFeatureFlagSetOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n}"
+				},
+				{
+					"name": "adminStatusPushEnrollment",
+					"domain": "admin",
+					"description": "Mint a single-use, five-minute code to enable or disable ops Web Push on the status page. Enter the code in the browser you want to update. Admin-only; do not log or share the code.",
+					"keywords": [
+						"admin",
+						"status",
+						"ops",
+						"paging",
+						"push"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"proof": {
+								"type": "string"
+							},
+							"expiresAt": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"proof",
+							"expiresAt"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminStatusPushEnrollmentInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminStatusPushEnrollmentOutput = {\n\tproof: string\n\texpiresAt: string\n}"
+				},
+				{
+					"name": "adminStatusIncident",
+					"domain": "admin",
+					"description": "Create, update, resolve or list manually authored status-page incidents. Create requires title, bodyMarkdown and impact; update and resolve require id. All writes require confirmPublic: true after reviewing the copy for private information. Admin-only and audited.",
+					"keywords": [
+						"admin",
+						"status page",
+						"outage",
+						"incident",
+						"retrospective",
+						"markdown"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"action": {
+								"type": "string",
+								"enum": [
+									"create",
+									"update",
+									"resolve",
+									"list"
+								]
+							},
+							"id": {
+								"type": "integer",
+								"exclusiveMinimum": 0,
+								"maximum": 9007199254740991
+							},
+							"title": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 140
+							},
+							"bodyMarkdown": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 6000
+							},
+							"impact": {
+								"type": "string",
+								"enum": [
+									"degraded",
+									"partial_outage",
+									"major_outage",
+									"maintenance"
+								]
+							},
+							"components": {
+								"maxItems": 8,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"enum": [
+										"app",
+										"mcp",
+										"package_apps",
+										"package_execution",
+										"jobs",
+										"app_db",
+										"kv",
+										"assets"
+									]
+								}
+							},
+							"note": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 600
+							},
+							"confirmPublic": {
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"action"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"incidents": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "integer",
+											"exclusiveMinimum": 0,
+											"maximum": 9007199254740991
+										},
+										"title": {
+											"type": "string"
+										},
+										"bodyMarkdown": {
+											"type": "string"
+										},
+										"impact": {
+											"type": "string",
+											"enum": [
+												"degraded",
+												"partial_outage",
+												"major_outage",
+												"maintenance"
+											]
+										},
+										"components": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"app",
+													"mcp",
+													"package_apps",
+													"package_execution",
+													"jobs",
+													"app_db",
+													"kv",
+													"assets"
+												]
+											}
+										},
+										"startedAt": {
+											"type": "string"
+										},
+										"resolvedAt": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"updates": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"at": {
+														"type": "string"
+													},
+													"action": {
+														"type": "string",
+														"enum": [
+															"create",
+															"update",
+															"resolve"
+														]
+													},
+													"note": {
+														"type": [
+															"string",
+															"null"
+														]
+													}
+												},
+												"required": [
+													"at",
+													"action",
+													"note"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"title",
+										"bodyMarkdown",
+										"impact",
+										"components",
+										"startedAt",
+										"resolvedAt",
+										"updates"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"incidents"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminStatusIncidentInput = {\n\taction: \"create\" | \"update\" | \"resolve\" | \"list\"\n\tid?: number\n\ttitle?: string\n\tbodyMarkdown?: string\n\timpact?: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents?: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tnote?: string\n\tconfirmPublic?: boolean\n}",
+					"outputTypeDefinition": "type AdminStatusIncidentOutput = {\n\tincidents: Array<{\n\tid: number\n\ttitle: string\n\tbodyMarkdown: string\n\timpact: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tstartedAt: string\n\tresolvedAt: string | null\n\tupdates: Array<{\n\tat: string\n\taction: \"create\" | \"update\" | \"resolve\"\n\tnote: string | null\n}>\n}>\n}"
 				},
 				{
 					"name": "adminFeatureFlagOverride",
@@ -33955,6 +34478,133 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminDeadLetterQueuePurgeInput = {\n\t/** Production dead-letter queue name, for example kody-platform-feedback-dispatch-dlq. adminDeadLetterQueueList returns every name. */\n\tqueue: \"kody-email-delivery-dlq\" | \"kody-artifacts-repo-events-dlq\" | \"kody-platform-feedback-dispatch-dlq\" | \"kody-community-activity-dispatch-dlq\" | \"kody-community-listing-published-dispatch-dlq\" | \"kody-package-events-dispatch-dlq\" | \"kody-webhook-dispatch-dlq\" | \"kody-scheduled-dispatch-dlq\"\n\t/** Must equal the queue name exactly. Guards against purging the wrong queue. */\n\tconfirm: string\n}",
 					"outputTypeDefinition": "type AdminDeadLetterQueuePurgeOutput = {\n\tqueue: string\n\tpurged_count: number\n\tmessage_ids: Array<string>\n\t/** Parked messages still in the queue. Call purge again while > 0. */\n\tremaining_count: number\n\toutcome: \"purged\"\n}"
+				},
+				{
+					"name": "adminWebhookDeliveryLedgerReset",
+					"domain": "admin",
+					"description": "List, then optionally delete, the saved failed package-invocation results for provider delivery ids on one webhook endpoint. A provider redelivery reuses the delivery id, so Kody replays a saved failure instead of running the export again; deleting it lets the redelivery run. Only failed records are deleted; others are reported. Defaults to a dry run. Admin-only and audit-logged.",
+					"keywords": [
+						"admin",
+						"webhook",
+						"redelivery",
+						"replay",
+						"idempotency",
+						"ledger"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"owner_id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{64}$",
+								"description": "Org id that owns the webhook endpoint."
+							},
+							"endpoint_id": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"delivery_ids": {
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 200
+								},
+								"description": "Provider delivery ids (the header named by the webhook replay.deliveryIdHeader)."
+							},
+							"apply": {
+								"default": false,
+								"description": "false lists the saved records; true deletes the failed ones.",
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"owner_id",
+							"endpoint_id",
+							"delivery_ids"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"endpoint_id": {
+								"type": "string"
+							},
+							"applied": {
+								"type": "boolean"
+							},
+							"records": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"delivery_id": {
+											"type": "string"
+										},
+										"invocation_id": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string"
+										},
+										"export_name": {
+											"type": "string"
+										},
+										"created_at": {
+											"type": "string"
+										},
+										"deleted": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"delivery_id",
+										"invocation_id",
+										"status",
+										"export_name",
+										"created_at",
+										"deleted"
+									],
+									"additionalProperties": false
+								}
+							},
+							"unmatched_delivery_ids": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"deleted_count": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						},
+						"required": [
+							"endpoint_id",
+							"applied",
+							"records",
+							"unmatched_delivery_ids",
+							"deleted_count"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminWebhookDeliveryLedgerResetInput = {\n\t/** Org id that owns the webhook endpoint. */\n\towner_id: string\n\tendpoint_id: string\n\t/** Provider delivery ids (the header named by the webhook replay.deliveryIdHeader). */\n\tdelivery_ids: Array<string>\n\t/** false lists the saved records; true deletes the failed ones. */\n\tapply?: boolean\n}",
+					"outputTypeDefinition": "type AdminWebhookDeliveryLedgerResetOutput = {\n\tendpoint_id: string\n\tapplied: boolean\n\trecords: Array<{\n\tdelivery_id: string\n\tinvocation_id: string\n\tstatus: string\n\texport_name: string\n\tcreated_at: string\n\tdeleted: boolean\n}>\n\tunmatched_delivery_ids: Array<string>\n\tdeleted_count: number\n}"
 				},
 				{
 					"name": "adminCommunityActivityList",

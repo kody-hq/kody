@@ -1,3 +1,7 @@
+import type * as PackageAppCookieHttponlyModule from '#worker/package-runtime/package-app-cookie-httponly.ts'
+import type * as PackageAppOauthGrantsModule from '#app/package-app-oauth-grants.ts'
+import type * as CredentialClientModule from '#worker/credentials/credential-client.ts'
+import type * as PackageAppAuthorityModule from '#worker/package-runtime/package-app-authority.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -98,10 +102,7 @@ const cookieWarningMock = vi.hoisted(() => ({
 vi.mock(
 	'#worker/package-runtime/package-app-cookie-httponly.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/package-runtime/package-app-cookie-httponly.ts')
-			>()
+		const actual = await importOriginal<typeof PackageAppCookieHttponlyModule>()
 		return {
 			...actual,
 			recordPackageAppCookieFindings: (...args: Array<unknown>) =>
@@ -152,18 +153,13 @@ vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
 }))
 
 vi.mock('#app/package-app-oauth-grants.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#app/package-app-oauth-grants.ts')
-	>()),
+	...(await importOriginal<typeof PackageAppOauthGrantsModule>()),
 	findLivePackageAppOauthGrant: (...args: Array<unknown>) =>
 		mockModule.findLivePackageAppOauthGrant(...args),
 }))
 
 vi.mock('#worker/credentials/credential-client.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<
-			typeof import('#worker/credentials/credential-client.ts')
-		>()
+	const actual = await importOriginal<typeof CredentialClientModule>()
 	return {
 		...actual,
 		openCredentialClient: (...args: Array<unknown>) =>
@@ -174,10 +170,7 @@ vi.mock('#worker/credentials/credential-client.ts', async (importOriginal) => {
 vi.mock(
 	'#worker/package-runtime/package-app-authority.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/package-runtime/package-app-authority.ts')
-			>()
+		const actual = await importOriginal<typeof PackageAppAuthorityModule>()
 		return {
 			...actual,
 			createPackageAppVisitorPersonalRequest: (

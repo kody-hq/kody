@@ -227,7 +227,7 @@ test('on and off make exactly one write: create, add, enable, retarget, or disab
 			argv: ['on'],
 			entrypoint: () =>
 				entrypoint([
-					redirectRule(true, 'https://status.kody.codes/old-maintenance'),
+					redirectRule(true, 'https://status.kody.build/old-maintenance'),
 				]),
 			write: `PATCH ${ruleUrl}`,
 			body: expect.objectContaining({

@@ -465,7 +465,7 @@ jobs:
       # (tools/test-module-map.ts).
       - name: 🗺️ Upload test module map
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: test-module-map-node-unit-${{ matrix.shard }}
           path: ${{ github.workspace }}/.tmp/test-module-map/node-unit.json
@@ -553,7 +553,7 @@ jobs:
 
       - name: 🗺️ Upload test module map
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: test-module-map-workers-unit-${{ matrix.shard }}
           path: ${{ github.workspace }}/.tmp/test-module-map/workers-unit.json
@@ -649,7 +649,7 @@ jobs:
 
       - name: 🗺️ Upload test module map
         if: success() && env.RETRY == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: test-module-map-workers-unit-${{ matrix.shard }}
           path: ${{ github.workspace }}/.tmp/test-module-map/workers-unit.json
@@ -813,7 +813,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-blob-report-${{ matrix.shard }}
           path: blob-report
@@ -825,7 +825,7 @@ jobs:
       # in the job log are diagnosable (see e2e/web-server-liveness.ts).
       - name: 📤 Upload Wrangler e2e logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: e2e-wrangler-logs-${{ matrix.shard }}
           path: logs.local/
@@ -906,7 +906,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 3
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ui-verify
           path: .tmp/ui-verify
@@ -983,7 +983,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-report-merged
           path: playwright-report
@@ -1477,7 +1477,7 @@ jobs:
       - name: 📤 Upload timing artifact
         # Bench / no_cache dispatches only — keep normal push/PR runs quiet.
         if: always() && !cancelled() && env.VALIDATE_NO_CACHE == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: >-
             validate-timings-${{ env.VALIDATE_RUNNER }}-nocache-${{

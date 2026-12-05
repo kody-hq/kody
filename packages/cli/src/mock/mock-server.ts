@@ -17,6 +17,7 @@ import {
 } from '../structured-error.js'
 import { isReadOnlyStorageSqlQuery } from '@kody-internal/shared/storage-sql-statement.ts'
 import { unmockedRequestError } from './mock-fetch-gateway.js'
+import { resetMockStorage } from './reset-mock-storage.js'
 import {
 	isMockCapabilityPath,
 	isMockOpenApiOperation,
@@ -54,6 +55,8 @@ export type MockServerOptions = {
 	allowPackageStorage?: boolean
 	sessionId?: string
 	resetStorage?: boolean
+	/** Status lines (the reset notice). */
+	onStatus?: (message: string) => void
 	host?: string
 	port?: number
 	/** Fixed package id for scratch packageStorage in local package runs. */
@@ -90,14 +93,15 @@ export async function startMockServer(
 		options.sessionId?.trim() ||
 		defaultMockSessionId(options.env ?? process.env)
 	if (options.resetStorage) {
-		// Close SQLite handles before wiping the session directory so reset
-		// does not leave a live connection to a deleted file.
-		closePackageSqlDbsForSession(sessionIdForClose)
+		await resetMockStorage({
+			sessionId: sessionIdForClose,
+			env: options.env,
+			onStatus: options.onStatus,
+		})
 	}
 	const { sessionId } = await loadMockSession({
 		sessionId: options.sessionId,
 		env: options.env,
-		reset: options.resetStorage,
 	})
 	const packageId = options.packageId ?? `local-${sessionId}`
 	const orgSlug = options.orgSlug?.trim() || 'mock-org'
@@ -148,6 +152,7 @@ export async function ensureMockTarget(input: {
 	allowPackageStorage?: boolean
 	sessionId?: string
 	resetStorage?: boolean
+	onStatus?: (message: string) => void
 	packageId?: string
 	orgSlug?: string
 	env?: NodeJS.ProcessEnv
@@ -171,6 +176,7 @@ export async function ensureMockTarget(input: {
 		allowPackageStorage: input.allowPackageStorage,
 		sessionId: input.sessionId,
 		resetStorage: input.resetStorage,
+		onStatus: input.onStatus,
 		packageId: input.packageId,
 		orgSlug: input.orgSlug,
 		env: input.env,

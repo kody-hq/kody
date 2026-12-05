@@ -1,3 +1,4 @@
+import type * as ArtifactsModule from '#worker/repo/artifacts.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -36,6 +37,7 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 		listCommunityForksByListingAndUser: vi.fn(),
 		markCommunityForkAdopted: vi.fn(),
 		updateCommunityForkOriginCommit: vi.fn(),
+		resolveListingPinAncestry: vi.fn(),
 		upsertCommunityRating: vi.fn(),
 		insertCommunityReport: vi.fn(),
 		getCommunityReportById: vi.fn(),
@@ -132,8 +134,7 @@ vi.mock('#worker/repo/artifact-repo-cleanup.ts', () =>
 	pickMocks('cleanupArtifactReposForPackage', 'deleteUserScopedArtifactRepo'),
 )
 vi.mock('#worker/repo/artifacts.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/repo/artifacts.ts')>()
+	const actual = await importOriginal<typeof ArtifactsModule>()
 	return {
 		...actual,
 		resolveArtifactSourceHead: mockModule.resolveArtifactSourceHead,
@@ -182,6 +183,9 @@ vi.mock('./package-url.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageUrl>()),
 	...pickMocks('deletePackageSlugRedirects'),
 }))
+vi.mock('./fork-listing-relation.ts', () =>
+	pickMocks('resolveListingPinAncestry'),
+)
 vi.mock('#app/data-cache.ts', () => pickMocks('invalidateCommunityPublicCache'))
 vi.mock('./snapshot.ts', () => pickMocks('deleteCommunitySnapshot'))
 vi.mock('./profile-repo.ts', () =>
@@ -1059,6 +1063,46 @@ test('absorbCommunityForkUpstream records the current listing pin and is idempot
 
 	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(null)
 	await expect(absorb()).rejects.toThrow(/self-authored/)
+})
+
+test('absorbCommunityForkUpstream records an explicit origin commit only when the listing history serves it', async () => {
+	const absorb = () =>
+		absorbCommunityForkUpstream({
+			env: createEnv(),
+			userId: ownerIdFromStored('user-2'),
+			packageId: 'package-fork-1',
+			originCommit: 'commit-old',
+		})
+	mockModule.getSavedPackageById.mockResolvedValue(forkedSavedPackage())
+	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(forkRecord())
+	mockModule.getCommunityListingById.mockResolvedValue(
+		sampleListing({ pinnedCommit: 'commit-pin' }),
+	)
+	mockModule.updateCommunityForkOriginCommit.mockClear()
+
+	mockModule.resolveListingPinAncestry.mockResolvedValue(false)
+	await expect(absorb()).rejects.toThrow(
+		/commit-old is not in the listing's history \(pin commit-pin\)/,
+	)
+	mockModule.resolveListingPinAncestry.mockResolvedValue(null)
+	await expect(absorb()).rejects.toThrow(/Could not read the listing's history/)
+	expect(mockModule.updateCommunityForkOriginCommit).not.toHaveBeenCalled()
+	expect(mockModule.resolveListingPinAncestry).toHaveBeenCalledWith({
+		env: expect.anything(),
+		listingId: 'listing-1',
+		listingPinnedCommit: 'commit-old',
+		originCommit: 'commit-pin',
+	})
+
+	mockModule.resolveListingPinAncestry.mockResolvedValue(true)
+	mockModule.updateCommunityForkOriginCommit.mockResolvedValue(
+		forkRecord({ originCommit: 'commit-old' }),
+	)
+	await expect(absorb()).resolves.toMatchObject({
+		originCommit: 'commit-old',
+		listingPinnedCommit: 'commit-pin',
+		alreadyAbsorbed: false,
+	})
 })
 
 test('forkCommunityListing copies the published revision of a recommended starter, not the branch head', async () => {

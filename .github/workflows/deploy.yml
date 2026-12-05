@@ -368,7 +368,7 @@ jobs:
 
       - name: Download tested Worker bundle
         if: steps.tested_bundle.outcome == 'success'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           name: worker-release-${{ steps.tested_bundle.outputs.tree }}
           run-id: ${{ steps.tested_bundle.outputs.run_id }}
@@ -1050,7 +1050,7 @@ jobs:
         if:
           steps.product_workers.outputs.deploy == 'true' &&
           (steps.retained_assets.outputs.artifact_id != '')
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           artifact-ids: ${{ steps.retained_assets.outputs.artifact_id }}
           run-id: ${{ steps.retained_assets.outputs.run_id }}
@@ -1303,7 +1303,7 @@ jobs:
         if: >-
           steps.release_verdict.outcome == 'success' &&
           steps.deploy.outputs.origin_changed == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: production-client-assets
           path: .tmp/deployed-client-assets/
@@ -1459,7 +1459,7 @@ jobs:
 
       - name: 📤 Upload wrangler logs (on failure)
         if: failure() && steps.wrangler_logs.outputs.has_logs == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: wrangler-logs-production-${{ github.run_attempt }}
           path: ${{ runner.temp }}/wrangler-logs/
@@ -1533,7 +1533,7 @@ jobs:
       needs.deploy.outputs.deploy_status_worker == 'true'
     environment:
       name: production
-      url: https://status.kody.codes
+      url: https://status.kody.build
     steps:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
@@ -1635,13 +1635,39 @@ jobs:
               --config packages/status/wrangler.jsonc
           done
 
+      - name: 🔐 Sync status worker paging and package canary secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          STATUS_OPS_DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+          STATUS_SENTRY_WEBHOOK_SECRET:
+            ${{ secrets.STATUS_SENTRY_WEBHOOK_SECRET }}
+          STATUS_PACKAGE_EXECUTE_CANARY_TOKEN:
+            ${{ secrets.STATUS_PACKAGE_EXECUTE_CANARY_TOKEN }}
+          STATUS_PACKAGE_CANARY_CREDENTIAL:
+            ${{ secrets.STATUS_PACKAGE_CANARY_CREDENTIAL }}
+        run: |
+          set -euo pipefail
+          for name in STATUS_OPS_DISCORD_BOT_TOKEN VAPID_PRIVATE_KEY VAPID_SUBJECT \
+            STATUS_SENTRY_WEBHOOK_SECRET STATUS_PACKAGE_EXECUTE_CANARY_TOKEN STATUS_PACKAGE_CANARY_CREDENTIAL; do
+            value="${!name:-}"
+            if [ -z "$value" ]; then
+              echo "::warning::$name unset; skipping status worker sync."
+              continue
+            fi
+            printf '%s' "$value" | npx wrangler secret put "$name" \
+              --config packages/status/wrangler.jsonc
+          done
+
       - name: 🩺 Healthcheck (status worker)
         shell: bash
         env:
           EXPECTED_COMMIT_SHA: ${{ needs.deploy.outputs.deploy_sha }}
         run: |
           set -euo pipefail
-          HEALTHCHECK_URL="https://status.kody.codes/health"
+          HEALTHCHECK_URL="https://status.kody.build/health"
 
           attempts=20
           delay_seconds=3

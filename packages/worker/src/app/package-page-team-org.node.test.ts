@@ -1,3 +1,4 @@
+import type * as AccountPackagesDataModule from '#app/account-packages-data.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { retirePackageSlug } from '#worker/community/package-url.ts'
@@ -15,8 +16,7 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('#app/account-packages-data.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#app/account-packages-data.ts')>()
+	const actual = await importOriginal<typeof AccountPackagesDataModule>()
 	return {
 		...actual,
 		loadAccountPackageDetail: (

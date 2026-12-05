@@ -89,6 +89,11 @@ const corsAllowHeaders = [
 	'X-Kody-Gateway-Headers',
 	'X-Kody-Gateway-Credentials',
 	'x-kody-secret-resolution',
+	'X-Kody-Client',
+	'X-Kody-Client-Version',
+	'X-Kody-Client-Built-At',
+	'X-Kody-Client-Platform',
+	'X-Kody-Client-Install-Id',
 ].join(', ')
 
 /** Static policy advertisement (CF RateLimit binding does not expose remaining). */
@@ -178,6 +183,12 @@ function buildForwardHeaders(
 		// it picks which module kinds origin may return, never what the
 		// caller may read.
 		'X-Kody-Client-Capabilities',
+		// Untrusted client-declared telemetry, never authentication.
+		'X-Kody-Client',
+		'X-Kody-Client-Version',
+		'X-Kody-Client-Built-At',
+		'X-Kody-Client-Platform',
+		'X-Kody-Client-Install-Id',
 		...extraNames,
 	]) {
 		const value = headers.get(name)
