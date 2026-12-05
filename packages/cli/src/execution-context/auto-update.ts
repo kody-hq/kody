@@ -569,7 +569,7 @@ function findNpm(env: NodeJS.ProcessEnv = process.env) {
 
 type StepResult = { ok: boolean; output: string }
 
-export type NodeBinary = { path: string; version: string | null }
+type NodeBinary = { path: string; version: string | null }
 
 export type InstallDeps = {
 	/** Runs `<node> <cli entry> version` and returns stdout; overridable in tests. */
@@ -623,13 +623,13 @@ function runStep(
  * The Node.js this daemon relaunches with: its own binary, or, once an upgrade
  * deleted that, the stable alias or the node on PATH.
  */
-export async function findWorkingNode(): Promise<NodeBinary | null> {
+async function findWorkingNode(): Promise<NodeBinary | null> {
 	const path = workingNodePath()
 	return path ? { path, version: await nodeVersionOf(path) } : null
 }
 
 /** Why no Node.js can run `version`, with the fix. */
-export function noWorkingNodeMessage(version: string) {
+function noWorkingNodeMessage(version: string) {
 	return `no Node.js to run kody ${version} with: ${process.execPath} no longer exists (${nodeUpgradeHint}) and no node was found on PATH or in the usual install folders. Install Node.js, then run: kody daemon install`
 }
 
