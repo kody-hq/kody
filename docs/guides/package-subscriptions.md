@@ -517,6 +517,8 @@ Account-level Artifacts create/delete events map to `repo.created` and
 fan-out and Queue delivery match `repo.pushed`. Unmatched deletes (D1 row
 already gone) are acknowledged without retry.
 
+<a id="followpublished"></a>
+
 ## `follow.published`
 
 Fires when `published_commit` advances. Followers with create-level access

@@ -184,6 +184,8 @@ type CommunityActivityRecordedEvent = {
 }
 ```
 
+<a id="communitylistingpublished-admins"></a>
+
 ## `community.listing.published` (admins)
 
 First public publish queues listing metadata and the canonical
@@ -214,12 +216,12 @@ type CommunityListingPublishedEvent = {
 ## `status.incident.opened` / `status.incident.resolved` (admins)
 
 The status worker posts component telemetry to `/__maintenance/status-incidents`
-using `STATUS_INCIDENT_EVENT_SECRET`. Probe recording does not wait. No Queue or
-DLQ: reconcile [status.json](https://status.kody.build/status.json) for
-still-open or recent incidents that dispatch missed; brief incidents between
-polls can escape both. The event has component, probe reason or null, UTC
-timestamps, and status URL, not logs or user data. A retried POST reuses the
-per-subscriber idempotency key.
+when `STATUS_INCIDENT_EVENT_SECRET` is set on both workers. Probe recording does
+not wait. No Queue or DLQ: reconcile
+[status.json](https://status.kody.build/status.json) for still-open or recent
+incidents that dispatch missed; brief incidents between polls can escape both.
+The event has component, probe reason or null, UTC timestamps, and status URL,
+not logs or user data. A retried POST reuses the per-subscriber idempotency key.
 [Payload builder](../../packages/worker/src/status-incidents/subscription-event.ts).
 
 ```ts
@@ -338,6 +340,8 @@ type FleetUsersAffectedElevatedEvent = {
 }
 ```
 
+<a id="fleetentitlementcrossed-admins"></a>
+
 ## `fleet.entitlement.crossed` (admins)
 
 The hourly sweep samples the top ~15 active accounts in the UTC month against
@@ -419,6 +423,8 @@ type FleetEntitlementCrossedEvent =
 			observed_at: string
 	  }
 ```
+
+<a id="user-created-and-deleted-admins"></a>
 
 ## User created, deleted, and guest claimed (admins)
 
@@ -514,6 +520,8 @@ type UserGuestClaimedEvent = {
 }
 ```
 
+<a id="useremailverificationfailed-admins"></a>
+
 ## `user.email_verification.failed` (admins)
 
 One best-effort event after the first terminal provider result (`bounced`,
@@ -539,12 +547,15 @@ type UserEmailVerificationFailedEvent = {
 }
 ```
 
+<a id="useremailverificationstalled-admins"></a>
+
 ## `user.email_verification.stalled` (admins)
 
-The hourly scan emits once per verify send still `accepted` after 60 minutes
-without a delivery lifecycle event. It pages through pending sends; a resend
-with a new `accepted_at` can emit again. Best-effort, no Queue or DLQ. Find the
-same set with `verification=stalled` on `/admin/users` or `adminUserList`.
+The hourly `email_verification_stall_alert` scan emits once per verify send for
+an unverified person account still `accepted` after 60 minutes without a
+delivery lifecycle event. It pages through pending sends; a resend with a new
+`accepted_at` can emit again. Best-effort, no Queue or DLQ. Find the same set
+with `verification=stalled` on `/admin/users` or `adminUserList`.
 [Payload builder](../../packages/worker/src/identity/email-verification-stalled-subscription-event.ts).
 
 ```ts

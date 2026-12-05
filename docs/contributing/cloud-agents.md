@@ -32,42 +32,14 @@ fall back to `npm install` and do not commit the lockfile it rewrites.
 
 ## Playwright browsers
 
-Playwright's Chromium (used by `npm run test:e2e:run` / `validate`) is
-pre-installed in `~/.cache/ms-playwright` and persists in the VM snapshot, so
-normally nothing extra is needed. The **non-obvious gotcha**:
-`playwright install` **hangs** on this VM kernel — its Node-based zip extractor
-stalls on an `io_uring` write partway through (around `libwidevinecdm.so`), and
-`UV_USE_IO_URING=0` does not stop it. The browser zip downloads fine; only the
-built-in extraction hangs.
-
-If browsers are ever missing (e.g. a Playwright version bump changes the
-revision), do **not** rely on `playwright install`. Run
-`npm run test:e2e:ensure`: on Cloud Agent Linux it downloads the `browsers.json`
-revision and extracts with native `unzip`
-(`tools/install-playwright-browsers-unzip.ts`). Other machines still use
-`playwright install` (with `--with-deps` locally). A Cloud Agent snapshot
-install should run `test:e2e:ensure` after `npm install` so a Playwright bump
-does not leave stale `chromium-1208` markers. To do the same steps by hand:
-
-1. Get the revision + Chrome-for-Testing version from
-   `node_modules/playwright-core/browsers.json` and the CDN URL printed by
-   `npx playwright install chromium` (form:
-   `https://cdn.playwright.dev/builds/cft/<cft-version>/linux64/chrome-linux64.zip`
-   and `.../chrome-headless-shell-linux64.zip`).
-2. `curl -fsSL -o /tmp/c.zip <chrome-linux64.zip>` then
-   `unzip -q /tmp/c.zip -d ~/.cache/ms-playwright/chromium-<rev>/`.
-3. Repeat for the headless shell into
-   `~/.cache/ms-playwright/chromium_headless_shell-<rev>/` (Playwright launches
-   headless via the separate headless-shell binary, so both are required).
-4. `chmod +x` the `chrome` and `chrome-headless-shell` binaries, then
-   `touch INSTALLATION_COMPLETE` in each revision directory.
-
-`control-kody doctor` reads the `chromium` and `chromium-headless-shell`
-revisions from `node_modules/playwright-core/browsers.json`. It passes only when
-both `~/.cache/ms-playwright/chromium-<rev>/INSTALLATION_COMPLETE` and
-`chromium_headless_shell-<rev>/INSTALLATION_COMPLETE` exist. A marker from
-another revision fails, and the failure prints the unzip steps for that
-revision.
+Chromium is pre-installed in `~/.cache/ms-playwright`. `playwright install`
+**hangs** on this VM kernel (its zip extractor stalls on an `io_uring` write;
+`UV_USE_IO_URING=0` does not help). When browsers are missing, run
+`npm run test:e2e:ensure`, which downloads the `browsers.json` revision and
+extracts with native `unzip` (`tools/install-playwright-browsers-unzip.ts`).
+Snapshot installs should run it after `npm install`. `control-kody doctor`
+checks both `chromium-<rev>` and `chromium_headless_shell-<rev>`
+`INSTALLATION_COMPLETE` markers and prints manual unzip steps on failure.
 
 ## Nx remote cache
 
@@ -94,68 +66,29 @@ for CI. See [`packages/nx-cache/readme.md`](../../packages/nx-cache/readme.md).
 
 ## Git hooks
 
-Cursor Cloud Agent VMs set `core.hooksPath` to a dispatcher under
-`~/.cursor/agent-hooks/` so Cursor can run secret-scan and co-author hooks.
-`npm run hooks:ensure` (`prepare` runs it after `husky`) composes that
-dispatcher with Husky: `core.hooksPath` stays on the dispatcher,
-`.cursor-original-hooks-path` points at `.husky/_`, and `pre-push` /
-`pre-commit` / `commit-msg` become dispatcher symlinks when those user scripts
-exist. Pre-commit keeps lint-staged, install:check and migrations:check, but no
-longer typechecks. Hook Node processes, `tools/run-nx.ts`, and
-`tools/run-tsc.ts` (`npm run typecheck:start`) raise the heap to 8GB unless
-`NODE_OPTIONS` already sets `--max-old-space-size`, so Cloud Agent VMs do not
-OOM at Node's default ~2GB limit during pre-push typecheck or parallel
-`validate` (#4114, #4531). Non-docs pushes run typecheck, Knip and related
-node-unit and workers-unit tests for the paths changed since the last push,
-chosen from which modules each test loaded in a recent Validate run (needs an
-authenticated `gh`; otherwise `vitest related --run`) and capped per project,
-with the rest left to CI. See [checks](./setup/checks.md). Global
-configuration/setup/migration inputs or unreadable paths fall back to full
-`npm run test:push`; only full suites record test provenance. Existing
-validate-recorded Knip/test tree skips remain. See [checks](./setup/checks.md)
-for the fallback list. CI remains the full gate, with two Node shards, two
-Workers shards and two cacheable E2E shards; local validate is unsharded. A
-docs-only push skips typecheck, Knip and the suites. A push that touches
-`skills-lock.json` or `.agents/skills/` still runs
-`node tools/check-skills-lock.ts` (also part of `npm run deps:check`).
+Cursor sets `core.hooksPath` to `~/.cursor/agent-hooks/`. `npm run hooks:ensure`
+(run by `prepare`, and in environment `start`) composes that dispatcher with
+Husky via `.cursor-original-hooks-path`. Hook processes, `tools/run-nx.ts` and
+`tools/run-tsc.ts` raise the heap to 8 GB unless `NODE_OPTIONS` sets one (#4114,
+#4531).
 
-Playwright E2E is not in the push hook: that suite is heavier than the unit
-gate, and a failed e2e leg skips the unit gate when the push is retried with
-`--no-verify`. Bundler artifacts live under `src/node_modules/.kody-generated/`
-and wrangler-env clears that collector's additional-module watches and disables
-esbuild's source-graph watcher in `CLOUDFLARE_ENV=test`
-(`WRANGLER_DISABLE_BUNDLE_WATCH`) so `wrangler dev` does not loop on overlay
-create events. Run `npm run test:e2e:run` or `npm run validate` for the
-Playwright gate locally. `wrangler-env.ts` defaults `X_LOCAL_EXPLORER=false` on
-`dev` because wrangler 4.127+ local explorer writes under `.wrangler/tmp` on
-these VMs, retriggers esbuild, and leaves ProxyWorker in a pause/reload loop
-after Ready. Opt in with `X_LOCAL_EXPLORER=true`. Wrangler 4.131+ keeps
-`Error inside ProxyWorker` request-scoped (workers-sdk#15252), so a transient
-ProxyWorker failure stays request-scoped and the Playwright webServer keeps
-running.
-
-Cloud Agent environment `start` should run `npm run hooks:ensure` so a snapshot
-boot that skips `npm ci` still composes hooks after Cursor installs the
-dispatcher. The command is a no-op on machines without `~/.cursor/agent-hooks`.
+- Pre-commit: lint-staged, `install:check`, `migrations:check` (no typecheck).
+- Pre-push: typecheck, Knip and related node and workers tests for changed paths
+  (falls back to full `npm run test:push` for global inputs); docs-only pushes
+  skip them. Skills changes still run `tools/check-skills-lock.ts`. Details:
+  [checks](./setup/checks.md).
+- Playwright is not in the push hook; run `npm run test:e2e:run` or
+  `npm run validate`. `wrangler-env.ts` defaults `X_LOCAL_EXPLORER=false` on
+  `dev` because the local explorer causes a reload loop on these VMs.
 
 ## Dependency install
 
-Cloud Agent environment setup and local setup both run `npm install`. CI runs
-`npm ci`. A snapshot built before a lockfile bump still has the old
-`node_modules` after `git pull`; `npm run install:check` (pre-commit when the
-staged diff is not docs-only, plus prevalidate) and `control-kody doctor`'s
-`deps` check fail with `run npm ci` instead of downstream type/bundle errors. Do
-not treat a cached typecheck as proof the install matches the lockfile — run
-`install:check` (or `npm ci`) first. `npm install` keeps `package-lock.json`
-unchanged when every locked direct dependency satisfies the peer ranges its
-declared range can still reach, including optional peers. `npm run deps:check`
-(part of `npm run validate` and the CI static job) includes lockfile peer drift
-and rejects a lockfile `npm install` would rewrite, such as an
-`@cloudflare/workers-types` pin older than wrangler's peer range. A boot can
-already show `package-lock.json` modified, often that `workers-types` bump,
-before you install anything yourself. Leave that diff unstaged. Restore it with
-`git restore package-lock.json` when you did not change dependencies. A pin
-update that lockfile peer drift asks for belongs in its own commit.
+A snapshot built before a lockfile bump keeps old `node_modules`;
+`npm run install:check` and `control-kody doctor` fail with `run npm ci`. Do not
+treat a cached typecheck as proof the install matches. `npm run deps:check`
+rejects lockfile peer drift. A boot may already show `package-lock.json`
+modified (often a `workers-types` bump): leave it unstaged or
+`git restore package-lock.json` unless you changed dependencies.
 
 ## Git worktrees
 
@@ -253,18 +186,10 @@ that ship-pr already routes through kody-bot — not for pushing the branch.
 
 ## Validate on a 4-core VM
 
-`npm run validate` runs the same checks CI runs. CI gives typecheck, node unit,
-workers unit, Playwright, and MCP each their own runner. This VM has 4 cores and
-about 16GB of RAM. Starting those suite legs plus every worker dry-run at once
-drops available memory to tens of megabytes and pushes load well above the core
-count, so typecheck, workers, MCP, and Playwright time out or crash even though
-each one passes on its own (#3147).
-
-`tools/run-validate.ts` runs one suite leg and one build leg at a time when the
-machine has at most 8 cores or under 48 GiB of RAM (an 8-core 31GB VM still
-failed the Playwright webServer with every leg running, #4987). It does not drop
-checks and it does not change the GitHub Actions jobs. Larger machines still
-start every leg together.
+Running every validate leg at once on 4 cores and 16 GB crashes legs that pass
+alone (#3147, #4987). `tools/run-validate.ts` runs one suite and one build leg
+at a time on machines with at most 8 cores or under 48 GiB RAM. No checks are
+dropped.
 
 ## Focused Vitest runs
 
@@ -297,45 +222,22 @@ the full error are in [Running one file](./test-runners.md#running-one-file).
 
 ## Dev server
 
-- `npm run dev:ensure` is the agent entry point. It probes origin `/health` on
-  3742–3751, prints `App running at http://localhost:<port>` and exits 0 when a
-  server is already up, waits for a kody/workerd leftover that accepts TCP but
-  does not serve `/health` before replacing it, then starts `npm run dev` and
-  waits until `/health` is actually ok before printing the resolved URL. If
-  `packages/worker/.env` is missing, it copies `.env.example` first so
-  `npm run dev` (`--env-file=packages/worker/.env`) can start. If wrangler
-  accepts TCP but the origin worker logs `Invalid environment variables` /
-  `Missing APP_DB binding` (or the same for `BUNDLE_ARTIFACTS_KV`,
-  `STORAGE_RUNNER`, `PACKAGE_REALTIME_SESSION`, `MCP_CLIENT_HUB`), `dev:ensure`
-  exits immediately with that hint instead of waiting 180s. Those bindings come
-  from `wrangler.jsonc` via the Vite Cloudflare plugin, not from `.env`; a
-  snapshot that cannot provide local D1/KV/DO persist cannot serve `/` or
-  `/blog/*`. If the latest wrangler line is Reloading and `/health` still misses
-  the budget, the process is left running so a retry can reuse it. UI
-  verification opens that real origin (for example `/onboarding`); do not
-  substitute a `renderToString` dump of one component, and do not screenshot a
-  `file://` HTML fixture. Walkthrough evidence for focused pages uses
-  `control-kody browse --screenshot` against the running origin (or the PR
-  preview when [local cannot](#local-limitations)).
-- `npm run dev` starts the optional Cloudflare API mock, then Vite so origin SSR
-  and the client hydrate in one workerd graph. Generated platform and runtime
-  configs join as Vite auxiliary workers, with the committed jobs and highlight
-  configs (local D1/KV/DO persistence). Non-TTY sessions print `App running at`
-  only after `/health` responds.
-- Default worker port is **3742** (`cli.ts`); the CLI picks a free port when
-  3742 is taken and prints `App running at http://localhost:<port>`.
-- Run long-lived interactive `npm run dev` in tmux so the session survives tool
-  timeouts. `dev:ensure` detaches the started process so the ensure command can
-  exit, tees that process to `.tmp/dev-server.log`, and prints
-  `Dev server log: <path>` so a later crash is readable without restarting.
-- Health check (no auth): `curl http://localhost:<port>/health` →
-  `{"ok":true,"commitSha":...,"commit":...,"pullRequest":...,"deploy":...}`.
-  Locally the extra fields are `null` unless a deploy var is set. Platform and
-  runtime health paths (`/__platform/health`, `/__runtime/health`) 404 on the
-  origin port. After `npm ci` or a merge that changes source under a running
-  `dev:ensure` process, `/health` can hang while workerd crash-loops. Stop that
-  Vite PID before `npm run test:e2e:run`; the e2e web server refuses to start
-  and names the leftover when 3742–3751 is listening but unhealthy.
+- `npm run dev:ensure` is the agent entry point: it reuses a healthy origin on
+  3742 to 3751 or starts `npm run dev`, waits for `/health`, prints
+  `App running at http://localhost:<port>` and the `.tmp/dev-server.log` path,
+  copies `.env` if missing, and exits fast with a hint on
+  `Invalid environment variables` or missing binding errors (bindings come from
+  `wrangler.jsonc`, not `.env`).
+- `npm run dev` runs the Cloudflare API mock, then Vite with platform and
+  runtime as auxiliary workers plus jobs and highlight. Use tmux for long
+  interactive runs.
+- `curl http://localhost:<port>/health` returns `{"ok":true,"commitSha":...}`.
+  `/__platform/health` and `/__runtime/health` 404 on the origin port. After
+  `npm ci` under a running server, `/health` can hang; stop that PID before
+  `npm run test:e2e:run`.
+- UI evidence uses the real origin (`control-kody browse --screenshot`), never a
+  `renderToString` dump or a `file://` fixture; use a PR preview only when
+  [local cannot](#local-limitations).
 
 ## Environment file
 
@@ -351,25 +253,16 @@ commented Cloudflare always-pass test values in `.env.example` are enough.
 
 ## Local Kody execute (CLI)
 
-When this VM has Node ≥22.19 (Cloud Agents use Node 26) and `@kodycodes/cli`,
-prefer `npx @kodycodes/cli execute --local` over hosted MCP `execute` for
-one-off modules and smoke tests — including modules with static `kody:@…`
-imports (CLI downloads stamped modules via
-`POST /v1/local-execute/package-graph` and embeds them in local workerd; keep
-`--local`). Workspace `@kodycodes/cli` builds `dist/bin.js` during `npm install`
-(`packages/cli` `prepare`), so that `npx` command works without a manual
-`cli:validate`. Against production only, `npx @kodycodes/cli@latest` uses the
-published tarball instead of the workspace link.
-
-Interactive / desktop agents prefer `cliCredentialBootstrap` (MCP session →
-one-shot CLI code) or `kody login`, and omit pasting `KODY_API_TOKEN`. Cloud
-Agents without interactive login may put a scoped `kody_at_…` `KODY_API_TOKEN`
-in the Cloud **environment** secrets/vars (not in the prompt), or call
-`cliCredentialBootstrap` from MCP and run the returned CLI command. Mint via MCP
-`api` `tokenCreate` only when bootstrap/login are unavailable; never paste the
-token into chat. Guide: [Local CLI execute](../guides/local-execute.md). Skill:
-[prefer-local-cli-execute](../../.agents/skills/prefer-local-cli-execute/SKILL.md).
-Open API fallback: [Open API](../guides/open-api.md).
+Prefer `npx @kodycodes/cli execute --local` over hosted MCP `execute` for
+one-off modules and smoke tests, including static `kody:@...` imports. The
+workspace CLI builds `dist/bin.js` during `npm install`; use
+`npx @kodycodes/cli@latest` for the published build against production.
+Credentials: `cliCredentialBootstrap` or `kody login`; Cloud Agents without
+login may put a scoped `KODY_API_TOKEN` in environment secrets (never the
+prompt). Mint with `tokenCreate` only as a last resort. See
+[local CLI execute](../guides/local-execute.md),
+[prefer-local-cli-execute](../../.agents/skills/prefer-local-cli-execute/SKILL.md),
+[Open API](../guides/open-api.md).
 
 ### CLI against local dev
 
