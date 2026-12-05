@@ -1677,16 +1677,14 @@ test('runRepoChecks warns when a fetch body is not opted out of secret resolutio
 test('runRepoChecks warns only about the unverifiable spread and Headers cases', async () => {
 	const { result } = await runChecks(
 		packageFiles(manifest('forwarded-body-headers'), {
-			'src/index.ts': [
-				'export const ready = true',
-				'export async function post(url, body, init = {}) {',
-				"  await fetch(url, { body, headers: { ...init.headers, 'x-kody-secret-resolution': 'headers-only' } })",
-				"  await fetch(url, { body, headers: { 'x-kody-secret-resolution': 'headers-only', ...init.headers } })",
-				'  const headers = new Headers(init.headers)',
-				"  headers.set('x-kody-secret-resolution', 'headers-only')",
-				'  return fetch(url, { body, headers })',
-				'}',
-			].join('\n'),
+			'src/index.ts': `export const ready = true
+				export async function post(url, body, init = {}) {
+					await fetch(url, { body, headers: { ...init.headers, 'x-kody-secret-resolution': 'headers-only' } })
+					await fetch(url, { body, headers: { 'x-kody-secret-resolution': 'headers-only', ...init.headers } })
+					const headers = new Headers(init.headers)
+					headers.set('x-kody-secret-resolution', 'headers-only')
+					return fetch(url, { body, headers })
+				}`,
 		}),
 	)
 	expect(result.ok).toBe(true)
