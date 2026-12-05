@@ -57,8 +57,8 @@ test('CI matrices hash shards, retain crash retry and aggregate every shard at t
 		expect(ifExpression).not.toMatch(/\|\|/)
 		expect(ifExpression).toMatch(/\benv\.RETRY\s*==\s*'true'/)
 	}
-	expect(e2e).toContain('shard: [1, 2]')
-	expect(e2e).toContain('E2E_SHARD: ${{ matrix.shard }}/2')
+	expect(e2e).toContain('shard: [1, 2, 3, 4, 5, 6]')
+	expect(e2e).toContain('E2E_SHARD: ${{ matrix.shard }}/6')
 	expect(e2e).toContain('fail-fast: false')
 	expect(e2e).not.toContain('--skipNxCache')
 	expect(e2e).not.toContain('--shard=')
@@ -90,6 +90,7 @@ test('CI matrices hash shards, retain crash retry and aggregate every shard at t
 	for (const job of [
 		'node',
 		'workers',
+		'e2e',
 		'workers_retry',
 		'host_commands',
 		'host_commands_macos',
@@ -178,7 +179,7 @@ test.each(['', 'bench / iteration-2 / '])(
 				completed_at: '2026-10-23T00:00:10Z',
 			}))
 			if (prefix) {
-				for (const leaf of ['🎭 E2E (1/2)', '☁️ Workers (1/2)']) {
+				for (const leaf of ['🎭 E2E (1/6)', '☁️ Workers (1/2)']) {
 					jobs.push({ ...jobs[0]!, name: `bench / iteration-1 / ${leaf}` })
 				}
 			}
