@@ -72,8 +72,11 @@ test('requires a real, nonce-bound verifier response and never publishes raw err
 
 test('skips missing configuration without calling execute', async () => {
 	const fetcher = vi.fn<typeof fetch>()
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 	expect(
 		await probePackageExecution(fetcher, { ...config, token: '' }),
 	).toMatchObject({ ok: false, skip: true })
 	expect(fetcher).not.toHaveBeenCalled()
+	expect(warn).toHaveBeenCalledWith('status-package-execution-not-configured')
+	warn.mockRestore()
 })
