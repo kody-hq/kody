@@ -144,4 +144,6 @@ export default {
 	async scheduled(_controller, env, ctx) {
 		ctx.waitUntil(getStore(env).runProbes())
 	},
-} satisfies ExportedHandler<StatusWorkerEnv & { ASSETS: Fetcher }>
+} satisfies ExportedHandler<
+	StatusWorkerEnv & { ASSETS: Pick<Fetcher, 'fetch'> }
+>
