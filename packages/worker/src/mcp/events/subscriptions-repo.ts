@@ -341,13 +341,12 @@ async function writeMcpEventSubscription(input: {
 		previousSecretEncrypted = existing.previousSecretEncrypted
 		previousSecretExpiresAt = existing.previousSecretExpiresAt
 	}
-	const secretEncrypted = existing?.secretMatches
-		? existing.secretEncrypted
-		: await encryptMcpEventSubscriptionSecret(
-				input.env,
-				input.secret,
-				userMcpEventSubscriptionSecretContext(input.key.userId, input.id),
-			)
+	// Fresh ciphertext on every write keeps the swap check below unique per write.
+	const secretEncrypted = await encryptMcpEventSubscriptionSecret(
+		input.env,
+		input.secret,
+		userMcpEventSubscriptionSecretContext(input.key.userId, input.id),
+	)
 	const nowIso = input.now.toISOString()
 	return input.db
 		.prepare(

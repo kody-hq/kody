@@ -246,6 +246,55 @@ test('overlapping same-secret refreshes during a rotation keep the old co-signer
 	).resolves.toEqual([secretB, secretA])
 })
 
+test('refreshes that loaded the row before an unsubscribe do not restore its co-signer', async () => {
+	const { db } = createDb()
+	const subscriptionKey = key()
+	const created = await save(db, subscriptionKey, { secret: secretA })
+	const id = created.id
+	const at = new Date(now.getTime() + 60_000)
+	await save(db, subscriptionKey, { secret: secretB, at })
+	const load = async () =>
+		(
+			await loadMcpEventSubscriptionForSubscribe({
+				db,
+				env,
+				key: subscriptionKey,
+				id,
+				secret: secretB,
+				now: at,
+			})
+		).existing
+	const staleFirst = await load()
+	const staleSecond = await load()
+	await deleteMcpEventSubscription({
+		db,
+		userId: ownerIdFromStored('user-1'),
+		id,
+	})
+	for (const existing of [staleFirst, staleSecond]) {
+		await upsertMcpEventSubscription({
+			db,
+			env,
+			id,
+			key: subscriptionKey,
+			secret: secretB,
+			existing,
+			refreshBefore: new Date(at.getTime() + hourMs),
+			verifiedAt: at.toISOString(),
+			now: at,
+		})
+	}
+	await expect(
+		readMcpEventSubscriptionSigningSecrets({
+			db,
+			env,
+			userId: ownerIdFromStored('user-1'),
+			id,
+			now: at,
+		}),
+	).resolves.toEqual([secretB])
+})
+
 test('a create that races another create rotates from the secret that landed first', async () => {
 	const { db } = createDb()
 	const subscriptionKey = key()
