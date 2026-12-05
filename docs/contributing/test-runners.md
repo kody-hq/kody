@@ -32,25 +32,24 @@ factories explicitly inside each test (or a per-test factory). Do not introduce
 
 ## Running one file
 
-Vitest project configs live at the repo root. `vitest.config.ts` lists
-`vitest.node.config.ts`, `vitest.workers.config.ts`, and
-`vitest.mcp-e2e.config.ts`. Nx targets in `packages/worker/project.json` run
+Vitest project configs live at the repo root and are listed in
+`vitest.config.ts`. Nx targets in `packages/worker/project.json` run
 `vitest run` with the repo root as the working directory. `npm run test`,
 `npm run test:node`, and `npm run test:workers` call those targets through
 `tools/run-nx.ts`. A focused run uses that same directory, the project that
 matches the filename suffix, and a repo-relative path:
 
 ```sh
-npx vitest run --project node-unit packages/worker/universal/compute-overage.node.test.ts
-npx vitest run --project workers-unit packages/worker/src/billing/credit-wallet.workers.test.ts
+npx vitest run --project 'node-unit*' packages/worker/universal/compute-overage.node.test.ts
+npx vitest run --project 'workers-unit*' packages/worker/src/billing/credit-wallet.workers.test.ts
 npx vitest run --project mcp-e2e packages/worker/src/mcp/mcp-server.mcp-e2e.test.ts
 ```
 
-| Suffix              | `--project`    |
-| ------------------- | -------------- |
-| `*.node.test.ts`    | `node-unit`    |
-| `*.workers.test.ts` | `workers-unit` |
-| `*.mcp-e2e.test.ts` | `mcp-e2e`      |
+| Suffix              | `--project`       |
+| ------------------- | ----------------- |
+| `*.node.test.ts`    | `'node-unit*'`    |
+| `*.workers.test.ts` | `'workers-unit*'` |
+| `*.mcp-e2e.test.ts` | `mcp-e2e`         |
 
 The shell's working directory is the repo root. Vitest resolves the root
 config's `projects` entries against the current directory. A command started in
@@ -64,14 +63,26 @@ The path in that message is the current directory joined with
 `vitest.node.config.ts`. The config files are at the repo root. Re-run from the
 repo root with the repo-relative path above. The same `--project` names cover
 other packages that share the root projects, for example
-`npx vitest run --project node-unit packages/api-worker`.
+`npx vitest run --project 'node-unit*' packages/api-worker`.
 
 ## Suite mechanics
 
-- Run full server/unit suites with `npm run test`. For one Vitest file, use the
-  repo-root command in [Running one file](#running-one-file), which selects
-  `node-unit`, `workers-unit`, or `mcp-e2e` from the filename suffix. Playwright
-  specs stay on `npm run test:e2e:run`.
+- Run full server/unit suites with `npm test`. The runner splits the available
+  CPU worker slots between Node and Workers Vitest processes and merges their
+  blob reports. `tools/unit-test-shard-weights.json` records measured test-body
+  seconds (all Workers files and Node files taking at least 1.5s in the sample);
+  collection estimates and a deterministic fallback cover unlisted files. Use
+  `npm test -- --skip-nx-cache --json-report=.tmp/unit-test-results.json` for an
+  uncached run with a merged test inventory. For one Vitest file, use the
+  repo-root command in [Running one file](#running-one-file), which selects the
+  Node, Workers, or MCP E2E projects from the filename suffix. Playwright specs
+  stay on `npm run test:e2e:run`.
+- Node unit files run in isolated threads unless their source uses process
+  control or subprocess APIs, which select isolated forks.
+- Workers unit files load the real Worker by default. Only reviewed files in
+  `tools/workers-runtime-test-files.ts` run without it. These may use real
+  workerd, D1, KV and R2; keep tests for SELF, Worker exports, real entrypoint
+  imports, Durable Objects, workflows and service bindings in the full project.
 - Workers-unit harness rules (see
   [decision 0011](./decisions/0011-workers-unit-pool-harness.md)):
   - **Prefer `*.node.test.ts`** unless the assertion needs real Cloudflare

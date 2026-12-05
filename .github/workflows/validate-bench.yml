@@ -116,14 +116,11 @@ jobs:
 
           job_keys = [
               "🧹 Static",
-              "🧪 Node (1/2)",
-              "🧪 Node (2/2)",
-              "☁️ Workers (1/2)",
-              "☁️ Workers (2/2)",
+              *(f"🧪 Node ({shard}/3)" for shard in range(1, 4)),
+              *(f"☁️ Workers ({shard}/3)" for shard in range(1, 4)),
               "🔌 MCP",
-              "🎭 E2E (1/2)",
-              "🎭 E2E (2/2)",
-              "🎭 E2E Report",
+              *(f"🎭 E2E ({shard}/6)" for shard in range(1, 7)),
+              *(f"🖼️ UI verify ({shard}/2)" for shard in range(1, 3)),
               "🧰 CLI",
           ]
 

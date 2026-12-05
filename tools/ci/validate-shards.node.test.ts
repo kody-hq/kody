@@ -17,32 +17,33 @@ test('CI matrices hash shards, retain crash retry and aggregate every shard at t
 	)
 	const e2e = workflow.slice(
 		workflow.indexOf('\n  e2e:'),
-		workflow.indexOf('\n  e2e_report:'),
+		workflow.indexOf('\n  ui_verify:'),
 	)
 	const workers = workflow.slice(
 		workflow.indexOf('\n  workers:'),
 		workflow.indexOf('\n  mcp:'),
 	)
-	expect(node).toContain('shard: [1, 2]')
-	expect(node).toContain('NODE_TEST_SHARD: ${{ matrix.shard }}/2')
+	expect(node).toContain('shard: [1, 2, 3]')
+	expect(node).toContain('NODE_TEST_SHARD: ${{ matrix.shard }}/3')
 	expect(node).toContain('fail-fast: false')
 	expect(node).toContain('enforce-unit-job-budget.ts --leg node')
-	expect(workers).toContain('shard: [1, 2]')
-	expect(workers).toContain('WORKERS_TEST_SHARD: ${{ matrix.shard }}/2')
+	expect(workers).toContain('shard: [1, 2, 3]')
+	expect(workers).toContain('WORKERS_TEST_SHARD: ${{ matrix.shard }}/3')
 	expect(workers).toContain('fail-fast: false')
 	expect(workers).toContain('enforce-unit-job-budget.ts --leg workers')
 	expect(workers).toContain('run: bash tools/ci/workers-unit-attempt.sh')
 	expect(workers).toContain('outcome_1: ${{ steps.attempt.outputs.outcome_1 }}')
 	expect(workers).toContain('outcome_2: ${{ steps.attempt.outputs.outcome_2 }}')
+	expect(workers).toContain('outcome_3: ${{ steps.attempt.outputs.outcome_3 }}')
 	const workersRetry = workflow.slice(
 		workflow.indexOf('\n  workers_retry:'),
 		workflow.indexOf('\n  mcp:'),
 	)
-	expect(workersRetry).toContain('shard: [1, 2]')
+	expect(workersRetry).toContain('shard: [1, 2, 3]')
 	expect(workersRetry).toContain("WORKERS_ATTEMPT: '2'")
 	expect(workersRetry).toContain('run: bash tools/ci/workers-unit-attempt.sh')
 	expect(workersRetry.replace(/\s+/g, ' ')).toContain(
-		"needs.workers.outputs.outcome_1 == 'timeout' || needs.workers.outputs.outcome_2 == 'timeout'",
+		"needs.workers.outputs.outcome_1 == 'timeout' || needs.workers.outputs.outcome_2 == 'timeout' || needs.workers.outputs.outcome_3 == 'timeout'",
 	)
 	const retryStepsBody = workersRetry.slice(
 		workersRetry.indexOf('\n    steps:'),
@@ -57,8 +58,8 @@ test('CI matrices hash shards, retain crash retry and aggregate every shard at t
 		expect(ifExpression).not.toMatch(/\|\|/)
 		expect(ifExpression).toMatch(/\benv\.RETRY\s*==\s*'true'/)
 	}
-	expect(e2e).toContain('shard: [1, 2]')
-	expect(e2e).toContain('E2E_SHARD: ${{ matrix.shard }}/2')
+	expect(e2e).toContain('shard: [1, 2, 3, 4, 5, 6]')
+	expect(e2e).toContain('E2E_SHARD: ${{ matrix.shard }}/6')
 	expect(e2e).toContain('fail-fast: false')
 	expect(e2e).not.toContain('--skipNxCache')
 	expect(e2e).not.toContain('--shard=')
@@ -74,6 +75,7 @@ test('CI matrices hash shards, retain crash retry and aggregate every shard at t
 		workflow.indexOf('\n  e2e_report:'),
 		workflow.indexOf('\n  host_commands:'),
 	)
+	expect(e2eReport).toContain('continue-on-error: true')
 	expect(e2eReport).toContain(
 		'::warning::Playwright blob report download failed (diagnostic only).',
 	)
@@ -87,9 +89,24 @@ test('CI matrices hash shards, retain crash retry and aggregate every shard at t
 		/Upload merged HTML report[\s\S]*?continue-on-error: true[\s\S]*?timeout-minutes: 2[\s\S]*?path: playwright-report/,
 	)
 	const gate = workflow.slice(workflow.indexOf('\n  validate:'))
+	expect(gate).not.toContain('      - e2e_report\n')
+	const uiVerify = workflow.slice(
+		workflow.indexOf('\n  ui_verify:'),
+		workflow.indexOf('\n  e2e_report:'),
+	)
+	expect(uiVerify).toContain('shard: [1, 2]')
+	expect(uiVerify).toContain('fail-fast: false')
+	expect(uiVerify).toContain('UI_VERIFY_SHARD: ${{ matrix.shard }}/2')
+	expect(
+		uiVerify.match(/--fully-parallel --shard="\$UI_VERIFY_SHARD"/g),
+	).toHaveLength(2)
+	expect(uiVerify).not.toContain('--update')
+	expect(uiVerify).toContain('name: ui-verify-${{ matrix.shard }}')
 	for (const job of [
 		'node',
 		'workers',
+		'e2e',
+		'ui_verify',
 		'workers_retry',
 		'host_commands',
 		'host_commands_macos',
@@ -166,10 +183,10 @@ test.each(['', 'bench / iteration-2 / '])(
 				'🧹 Static',
 				'🔌 MCP',
 				'🧰 CLI',
-				'🎭 E2E Report',
-				...[1, 2].map((i) => `🧪 Node (${i}/2)`),
-				...[1, 2].map((i) => `☁️ Workers (${i}/2)`),
-				...[1, 2].map((i) => `🎭 E2E (${i}/2)`),
+				...[1, 2, 3].map((i) => `🧪 Node (${i}/3)`),
+				...[1, 2, 3].map((i) => `☁️ Workers (${i}/3)`),
+				...[1, 2, 3, 4, 5, 6].map((i) => `🎭 E2E (${i}/6)`),
+				...[1, 2].map((i) => `🖼️ UI verify (${i}/2)`),
 			]
 			const jobs = names.map((name) => ({
 				name: prefix + name,
@@ -178,7 +195,7 @@ test.each(['', 'bench / iteration-2 / '])(
 				completed_at: '2026-10-23T00:00:10Z',
 			}))
 			if (prefix) {
-				for (const leaf of ['🎭 E2E (1/2)', '☁️ Workers (1/2)']) {
+				for (const leaf of ['🎭 E2E (1/6)', '☁️ Workers (1/3)']) {
 					jobs.push({ ...jobs[0]!, name: `bench / iteration-1 / ${leaf}` })
 				}
 			}
@@ -196,8 +213,8 @@ test.each(['', 'bench / iteration-2 / '])(
 			const report = JSON.parse(
 				await readFile(join(root, 'validate-timings/timings.json'), 'utf8'),
 			)
-			expect(report.jobs).toHaveLength(10)
-			expect(report.sum_job_duration_seconds).toBe(100)
+			expect(report.jobs).toHaveLength(names.length)
+			expect(report.sum_job_duration_seconds).toBe(names.length * 10)
 			expect(report.jobs.map((job: { job: string }) => job.job).sort()).toEqual(
 				names.sort(),
 			)
@@ -208,7 +225,7 @@ test.each(['', 'bench / iteration-2 / '])(
 )
 
 test.each([0, 2])(
-	'benchmark summary records both Workers shards across %i iterations',
+	'benchmark summary records every Workers shard across %i iterations',
 	async (iterations) => {
 		const root = await mkdtemp(join(tmpdir(), 'validate-bench-shards-'))
 		try {
@@ -232,8 +249,8 @@ test.each([0, 2])(
 				await writeFile(
 					join(iterationDir, 'timings.json'),
 					JSON.stringify({
-						jobs: [1, 2].map((shard) => ({
-							job: `☁️ Workers (${shard}/2)`,
+						jobs: [1, 2, 3].map((shard) => ({
+							job: `☁️ Workers (${shard}/3)`,
 							duration_seconds: shard * 10 + i,
 						})),
 					}),
@@ -250,8 +267,8 @@ test.each([0, 2])(
 				await readFile(join(root, 'bench-summary/summary.json'), 'utf8'),
 			)
 			expect(report.iterations_recorded).toBe(iterations)
-			for (const shard of [1, 2]) {
-				expect(report.jobs[`☁️ Workers (${shard}/2)`]).toMatchObject({
+			for (const shard of [1, 2, 3]) {
+				expect(report.jobs[`☁️ Workers (${shard}/3)`]).toMatchObject({
 					values: iterations ? [shard * 10, shard * 10 + 1] : [],
 					median: iterations ? shard * 10 + 0.5 : null,
 				})

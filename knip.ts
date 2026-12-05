@@ -17,6 +17,7 @@ export default defineConfig({
 				'tools/git-hook-checks.ts',
 				'tools/run-node-tests.ts',
 				'tools/run-tsc.ts',
+				'tools/run-unit-test-shards.ts',
 				'tools/run-workers-tests.ts',
 				'tools/files-spike/browser.ts',
 				'tools/files-spike/worker.ts',

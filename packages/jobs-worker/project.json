@@ -25,7 +25,7 @@
 		"test": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "vitest run --project node-unit packages/jobs-worker"
+				"command": "vitest run --project node-unit --project node-unit-threads packages/jobs-worker"
 			}
 		}
 	}
