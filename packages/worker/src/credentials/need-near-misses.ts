@@ -9,6 +9,7 @@
  */
 import { isFetchCapableCredentialKind } from '#worker/package-registry/types.ts'
 import type { UsableCredential } from './credential-candidates.ts'
+import { credentialProviderSchema } from './credential-fields.ts'
 import type { CredentialNeed } from './credential-needs.ts'
 
 export type NeedNearMissReason =
@@ -30,11 +31,19 @@ function describeNeedKind(kind: CredentialNeed['kind'] | undefined) {
 }
 
 function nearMissFor(
-	need: Pick<CredentialNeed, 'key' | 'kind' | 'provider'>,
+	need: Pick<CredentialNeed, 'key' | 'kind' | 'provider' | 'supplier'>,
 	credential: UsableCredential,
 ): NeedNearMiss | null {
 	const label = `Credential "${credential.name}" (id ${credential.id})`
-	const setProvider = `credentialUpdate { credential_id: "${credential.id}", provider: "${need.provider}" }`
+	const providerSettable = credentialProviderSchema.safeParse(
+		need.provider,
+	).success
+	const setProvider = `set its provider with credentialUpdate { credential_id: "${credential.id}", provider: "${need.provider}" }${credential.scope === 'personal' ? ' from your personal account' : ''}`
+	const mappingLayer = need.supplier === 'publisher' ? 'defaults' : 'mine'
+	const mapIt = `map it to this need with credentialMappingPropose (${mappingLayer}: { "${need.key}": { id: "${credential.id}" } })`
+	const expired = credential.expired
+		? ' It has also expired; store a fresh value or expiry with secretSet before it can fill this need.'
+		: ''
 	const kindFits = need.kind
 		? credential.kind === need.kind
 		: isFetchCapableCredentialKind(credential.kind)
@@ -42,21 +51,21 @@ function nearMissFor(
 		return {
 			credential,
 			reason: 'kind_mismatch',
-			hint: `${label} is named like this need but is a ${credential.kind} credential, and this need takes ${describeNeedKind(need.kind)}. Store ${describeNeedKind(need.kind)} for provider "${need.provider}" to fill it.`,
+			hint: `${label} is named like this need but is a ${credential.kind} credential, and this need takes ${describeNeedKind(need.kind)}. Store ${describeNeedKind(need.kind)}${providerSettable ? ` for provider "${need.provider}"` : ''} to fill it.`,
 		}
 	}
 	if (credential.provider === null) {
 		return {
 			credential,
 			reason: 'no_provider',
-			hint: `${label} is named like this need but has no provider, and only a Key stored for this package (package scope) matches a need by name. Set its provider with ${setProvider}, or map it to this need with credentialMappingPropose (defaults: { "${need.key}": { id: "${credential.id}" } }).`,
+			hint: `${label} is named like this need but has no provider, and only a Key stored for this package (package scope) matches a need by name. ${providerSettable ? `To fill it, ${setProvider}, or ${mapIt}.` : `To fill it, ${mapIt}.`}${expired}`,
 		}
 	}
 	if (credential.provider !== need.provider) {
 		return {
 			credential,
 			reason: 'provider_mismatch',
-			hint: `${label} is named like this need but its provider is "${credential.provider}", and this need takes provider "${need.provider}". If it is for "${need.provider}", set its provider with ${setProvider}.`,
+			hint: `${label} is named like this need but its provider is "${credential.provider}", and this need takes provider "${need.provider}". If it is for this need, ${providerSettable ? `${setProvider}, or ${mapIt}` : mapIt}.${expired}`,
 		}
 	}
 	return null
@@ -68,7 +77,7 @@ function nearMissFor(
  * against, after any supplier filter.
  */
 export function findNeedNearMisses(
-	need: Pick<CredentialNeed, 'key' | 'kind' | 'provider'>,
+	need: Pick<CredentialNeed, 'key' | 'kind' | 'provider' | 'supplier'>,
 	usable: ReadonlyArray<UsableCredential>,
 ): Array<NeedNearMiss> {
 	return usable.flatMap((credential) => {

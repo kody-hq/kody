@@ -1415,7 +1415,7 @@ test('an unbound need error names a same-named Key that did not match, with the 
 	)
 	expect(unbound.body).toMatchObject({ code: 'credential_unbound' })
 	expect(unbound.message).toContain(
-		`Credential "memo-bearer" (id ${id}) is named like this need but has no provider, and only a Key stored for this package (package scope) matches a need by name. Set its provider with credentialUpdate { credential_id: "${id}", provider: "memo-bearer" }`,
+		`Credential "memo-bearer" (id ${id}) is named like this need but has no provider, and only a Key stored for this package (package scope) matches a need by name. To fill it, set its provider with credentialUpdate { credential_id: "${id}", provider: "memo-bearer" }`,
 	)
 	expect(unbound.message).not.toContain(resendKey)
 })

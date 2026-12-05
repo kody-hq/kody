@@ -235,7 +235,7 @@ test('an unbound need names a same-named Key locked to the package that has no p
 		],
 	})
 	expect(before.mail?.nearMisses[0]?.hint).toBe(
-		`Credential "mail" (id ${mail}) is named like this need but has no provider, and only a Key stored for this package (package scope) matches a need by name. Set its provider with credentialUpdate { credential_id: "${mail}", provider: "resend" }, or map it to this need with credentialMappingPropose (defaults: { "mail": { id: "${mail}" } }).`,
+		`Credential "mail" (id ${mail}) is named like this need but has no provider, and only a Key stored for this package (package scope) matches a need by name. To fill it, set its provider with credentialUpdate { credential_id: "${mail}", provider: "resend" }, or map it to this need with credentialMappingPropose (mine: { "mail": { id: "${mail}" } }).`,
 	)
 	expect(before.chat?.nearMisses).toEqual([])
 

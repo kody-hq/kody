@@ -55,3 +55,21 @@ test('a need with no kind accepts any fetch-capable credential and names the res
 		'this need takes a fetch-capable credential (secret, oauth, or login)',
 	)
 })
+
+test('fixes name only what can work: a settable provider, the mapping layer the need takes, and expiry', () => {
+	const [personal] = findNeedNearMisses({ key: 'deploy', provider: 'fly' }, [
+		credential({ name: 'deploy', scope: 'personal', expired: true }),
+	])
+	expect(personal?.hint).toBe(
+		'Credential "deploy" (id id-deploy) is named like this need but has no provider, and only a Key stored for this package (package scope) matches a need by name. To fill it, set its provider with credentialUpdate { credential_id: "id-deploy", provider: "fly" } from your personal account, or map it to this need with credentialMappingPropose (mine: { "deploy": { id: "id-deploy" } }). It has also expired; store a fresh value or expiry with secretSet before it can fill this need.',
+	)
+
+	const [publisher] = findNeedNearMisses(
+		{ key: 'mail_token', provider: 'mail_token', supplier: 'publisher' },
+		[credential({ name: 'mail_token', provider: 'resend' })],
+	)
+	expect(publisher?.reason).toBe('provider_mismatch')
+	expect(publisher?.hint).toBe(
+		'Credential "mail_token" (id id-mail_token) is named like this need but its provider is "resend", and this need takes provider "mail_token". If it is for this need, map it to this need with credentialMappingPropose (defaults: { "mail_token": { id: "id-mail_token" } }).',
+	)
+})
