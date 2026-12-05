@@ -199,6 +199,56 @@ test('reports unavailable and historical auth coverage and explicit all-active f
 	})
 })
 
+test('empty analytics actors resolve org members even when the org ID matches its founder', async () => {
+	const founder = 'converted-founder@example.com'
+	const founderId = testStableUserIdFromEmail(founder)
+	await seedAccount({ db, username: 'converted-founder', email: founder })
+	await db.batch([
+		db
+			.prepare(`INSERT INTO orgs (id, slug, created_at, updated_at)
+				VALUES ('new-personal-org', 'new-personal-org', ?, ?)`)
+			.bind(windowStart, windowStart),
+		db
+			.prepare(`UPDATE users SET personal_org_id = 'new-personal-org'
+				WHERE stable_user_id = ? AND deleted_at IS NULL`)
+			.bind(founderId),
+		db
+			.prepare(`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+				VALUES (?, ?, 'member', ?)`)
+			.bind(founderId, testStableUserIdFromEmail(readerEmail), windowStart),
+	])
+	using _server = createMswWorkerServer(
+		[
+			http.post(analytics, async ({ request }) => {
+				const query = await request.text()
+				return HttpResponse.json({
+					data: query.includes("blob2 = 'execute'")
+						? [{ actor: founderId, owner: founderId, sampled: 1 }]
+						: [
+								{ actor: '', owner: founderId, sampled: 1 },
+								{
+									actor: `automation:${stableId}`,
+									owner: stableId,
+									sampled: 1,
+								},
+							],
+				})
+			}),
+		],
+		serverOptions,
+	)
+	expect(
+		await resolve.handler(
+			{ ...componentWindow, incidentKey: 'converted-org-automation' },
+			context(),
+		),
+	).toMatchObject({
+		mode: 'affected',
+		countsBySource: { failedPackageRuns: 2, executeErrors: 1 },
+		totalRecipients: 2,
+	})
+})
+
 test('rejects non-admin callers for both capabilities', async () => {
 	await expect(
 		resolve.handler(componentWindow, context(false)),
@@ -206,6 +256,45 @@ test('rejects non-admin callers for both capabilities', async () => {
 	await expect(
 		send.handler({ audienceId: crypto.randomUUID(), ...copy }, context(false)),
 	).rejects.toThrow(/required role "admin"/)
+})
+
+test('audits sanitized evidence query failures without recording the provider error', async () => {
+	const privateDetail = 'Fixture analytics error with reader@example.com'
+	using _server = createMswWorkerServer(
+		[
+			http.post(analytics, () =>
+				HttpResponse.text(privateDetail, { status: 403 }),
+			),
+		],
+		serverOptions,
+	)
+	const result = await resolve.handler(
+		{ ...componentWindow, incidentKey: 'evidence-query-failure' },
+		context(),
+	)
+	expect(result).toMatchObject({
+		mode: 'all_active_users',
+		fallbackReason: 'Required incident evidence is unavailable.',
+		coverage: {
+			failedPackageRuns: 'unavailable',
+			executeErrors: 'unavailable',
+		},
+	})
+	expect(JSON.stringify(result)).not.toContain(readerEmail)
+	const audit = await env.AUDIT_DB.prepare(`
+		SELECT reason FROM audit_events
+		WHERE action = 'adminIncidentAudienceResolve' AND result = 'success'
+			AND instr(reason, ?) = 1
+	`)
+		.bind(result.incidentKey + ';')
+		.first<{ reason: string }>()
+	expect(audit?.reason).toContain(
+		'runs_coverage=unavailable;execute_coverage=unavailable',
+	)
+	expect(audit?.reason).toContain(
+		'fallback=Required incident evidence is unavailable.',
+	)
+	expect(audit?.reason).not.toContain(readerEmail)
 })
 
 test('rejects missing and expired audiences without sending', async () => {

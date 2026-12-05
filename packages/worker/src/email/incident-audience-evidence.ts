@@ -91,17 +91,20 @@ async function resolveActors(db: D1Database, evidence: Array<EvidenceRow>) {
 				SELECT json_extract(value, '$.actor') AS actor, json_extract(value, '$.owner') AS owner
 				FROM json_each(?)
 			), targets AS (
-				SELECT DISTINCT CASE WHEN actor <> '' THEN actor ELSE owner END AS id FROM observations
+				SELECT DISTINCT CASE WHEN actor <> '' THEN actor ELSE owner END AS id,
+					actor = '' AS org_first
+				FROM observations
 			)
 			SELECT u.id FROM targets t JOIN users u ON u.stable_user_id = t.id
 			WHERE ${liveDeletedAtSql('u')} AND ${incidentEmailEligibleUser}
+				AND (NOT t.org_first OR NOT EXISTS (SELECT 1 FROM orgs owned WHERE owned.id = t.id))
 			UNION
 			SELECT u.id FROM targets t
 			JOIN orgs o ON o.id = t.id AND o.deleted_at IS NULL AND o.deleting_at IS NULL
 			JOIN org_memberships m ON m.org_id = o.id AND m.deleted_at IS NULL
 			JOIN users u ON u.stable_user_id = m.user_id
 			WHERE ${liveDeletedAtSql('u')} AND ${incidentEmailEligibleUser}
-				AND NOT EXISTS (SELECT 1 FROM users matched WHERE matched.stable_user_id = t.id)
+				AND (t.org_first OR NOT EXISTS (SELECT 1 FROM users matched WHERE matched.stable_user_id = t.id))
 		`)
 			.bind(JSON.stringify(rows))
 			.all<{ id: number }>()

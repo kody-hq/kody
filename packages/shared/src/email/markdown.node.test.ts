@@ -67,3 +67,47 @@ test('email Markdown escapes raw HTML and discards unsafe link destinations', ()
 		'Script Data HTTP Credentials Empty credentials Relative Valid (https://example.com/)',
 	)
 })
+
+test('email Markdown preserves completed, incomplete, and ordinary list items', () => {
+	const { html, text } = renderEmailMarkdown(
+		'- [x] Fixed\n- [ ] **Investigate**\n- Report',
+	)
+
+	expect(html).toContain('<li>[x] Fixed</li>')
+	expect(html).toContain('<li>[ ] <strong>Investigate</strong></li>')
+	expect(html).toContain('<li>Report</li>')
+	expect(text).toBe('- [x] Fixed\n- [ ] Investigate\n- Report')
+})
+
+test('email Markdown renders semantic, styled tables and preserves plaintext rows', () => {
+	const { html, text } = renderEmailMarkdown(
+		'| Check | Result |\n| --- | ---: |\n| **Health** | <ok> |\n| Queue | 2 |',
+	)
+
+	expect(html).toMatch(
+		/<table[^>]+border-collapse: collapse;[^>]*><thead><tr><th scope="col"[^>]*>Check<\/th>/,
+	)
+	expect(html).toMatch(
+		/<th scope="col"[^>]+text-align: right;[^>]*>Result<\/th><\/tr><\/thead><tbody><tr>/,
+	)
+	expect(html).toMatch(
+		/<td[^>]+border: 1px solid [^;]+; padding: 8px 12px;[^>]*><strong>Health<\/strong><\/td>/,
+	)
+	expect(html).toMatch(
+		/<td[^>]*>&lt;ok&gt;<\/td><\/tr>\s*<tr><td[^>]*>Queue<\/td><td[^>]*>2<\/td><\/tr><\/tbody><\/table>/,
+	)
+	expect(text).toBe('Check | Result\nHealth | <ok>\nQueue | 2')
+})
+
+test('email Markdown labels footnotes by their reference numbers', () => {
+	const { html, text } = renderEmailMarkdown(
+		'Report[^late] and status[^early].\n\n[^early]: Status detail.\n[^late]: **Report** detail.',
+	)
+
+	expect(html).toContain('Report[1] and status[2].')
+	expect(html).toContain('[1] <strong>Report</strong> detail.</p>')
+	expect(html).toContain('[2] Status detail.</p>')
+	expect(text).toBe(
+		'Report[1] and status[2].\n\n[1] Report detail.\n\n[2] Status detail.',
+	)
+})

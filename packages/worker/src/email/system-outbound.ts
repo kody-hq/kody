@@ -9,6 +9,7 @@ import {
 	findNotificationRecipientUserId,
 	isNotificationEnabled,
 } from '#worker/notifications/preferences.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { normalizeAddrSpec, normalizeHeaderMailbox } from './address.ts'
 import {
 	loadRecipientSuppression,
@@ -418,6 +419,17 @@ async function deliverReservedEmail({
 		)
 	}
 
+	const refundAfterFailure = () =>
+		refundSystemEmailDailySend({
+			db: input.env.APP_DB,
+			localPart,
+			now: sentAt,
+		}).catch(() => {
+			reportHandledError(
+				'system-email-quota-refund-failed',
+				'Quota refund did not complete.',
+			)
+		})
 	let result: Awaited<ReturnType<typeof sendCloudflareEmail>>
 	onProviderCall()
 	try {
@@ -441,19 +453,11 @@ async function deliverReservedEmail({
 			},
 		)
 	} catch (error) {
-		await refundSystemEmailDailySend({
-			db: input.env.APP_DB,
-			localPart,
-			now: sentAt,
-		})
+		await refundAfterFailure()
 		throw error
 	}
 	if (!result.ok) {
-		await refundSystemEmailDailySend({
-			db: input.env.APP_DB,
-			localPart,
-			now: sentAt,
-		})
+		await refundAfterFailure()
 		const rejection = cloudflareRequestRejectionMessage(result)
 		const error = rejection
 			? new McpCallerError(rejection)

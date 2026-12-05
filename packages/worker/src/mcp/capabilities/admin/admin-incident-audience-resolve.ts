@@ -247,7 +247,7 @@ export const adminIncidentAudienceResolveCapability = defineDomainCapability(
 				},
 				{
 					successReason: (result) =>
-						`${result.incidentKey};${auditWindow};${result.mode};total=${result.totalRecipients};suppressed=${result.suppressedCount};runs=${result.countsBySource.failedPackageRuns};execute=${result.countsBySource.executeErrors};auth=${result.countsBySource.tokenAuthFailures}`,
+						`${result.incidentKey};${auditWindow};${result.mode};total=${result.totalRecipients};suppressed=${result.suppressedCount};runs=${result.countsBySource.failedPackageRuns};execute=${result.countsBySource.executeErrors};auth=${result.countsBySource.tokenAuthFailures};runs_coverage=${result.coverage.failedPackageRuns};execute_coverage=${result.coverage.executeErrors};auth_coverage=${result.coverage.tokenAuthFailures}${result.fallbackReason ? `;fallback=${result.fallbackReason}` : ''}`,
 				},
 			)
 		},

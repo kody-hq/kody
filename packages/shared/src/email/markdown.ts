@@ -84,6 +84,13 @@ function indentLines(value: string, prefix: string) {
 	return value.replaceAll('\n', `\n${prefix}`)
 }
 
+function paragraph(child: RenderedMarkdown): RenderedMarkdown {
+	return {
+		html: `<p class="kody-text" style="${bodyStyle}">${child.html}</p>`,
+		text: child.text,
+	}
+}
+
 function block(node: BlockNode): RenderedMarkdown {
 	switch (node.type) {
 		case 'heading': {
@@ -95,13 +102,8 @@ function block(node: BlockNode): RenderedMarkdown {
 				text: child.text,
 			}
 		}
-		case 'paragraph': {
-			const child = joinContent(node.children.map(inline))
-			return {
-				html: `<p class="kody-text" style="${bodyStyle}">${child.html}</p>`,
-				text: child.text,
-			}
-		}
+		case 'paragraph':
+			return paragraph(joinContent(node.children.map(inline)))
 		case 'code':
 			return {
 				html: `<pre class="kody-text kody-code" style="${codeStyle}"><code>${escapeHtml(node.value)}</code></pre>`,
@@ -111,12 +113,22 @@ function block(node: BlockNode): RenderedMarkdown {
 			const tag = node.ordered ? 'ol' : 'ul'
 			const start = node.start ?? 1
 			const items = node.items.map((item, index) => {
+				const task =
+					typeof item.checked === 'boolean'
+						? `[${item.checked ? 'x' : ' '}] `
+						: ''
 				const child = joinContent(
-					item.children.map((entry) =>
-						entry.type === 'paragraph' && !node.loose
-							? joinContent(entry.children.map(inline))
-							: block(entry),
-					),
+					item.children.map((entry, entryIndex) => {
+						const prefix = entryIndex === 0 ? task : ''
+						if (entry.type === 'paragraph') {
+							const content = joinContent([
+								literal(prefix),
+								...entry.children.map(inline),
+							])
+							return node.loose ? paragraph(content) : content
+						}
+						return joinContent([literal(prefix), block(entry)])
+					}),
 					'\n',
 				)
 				const marker = node.ordered ? `${start + index}. ` : '- '
@@ -148,21 +160,49 @@ function block(node: BlockNode): RenderedMarkdown {
 				html: `<p class="kody-text" style="${bodyStyle} white-space: pre-wrap;">${escapeHtml(node.value)}</p>`,
 				text: node.value,
 			}
-		case 'table':
-			return joinContent(
-				[node.header, ...node.rows].map((row) =>
-					joinContent(
-						row.map((cell) =>
-							block({ type: 'paragraph', children: cell.children }),
-						),
-						' | ',
-					),
-				),
-				'\n',
-			)
+		case 'table': {
+			const row = (cells: typeof node.header, tag: 'th' | 'td') => {
+				const rendered = cells.map((cell, index) => {
+					const child = joinContent(cell.children.map(inline))
+					const align = node.align[index] ?? 'left'
+					return {
+						html: `<${tag}${tag === 'th' ? ' scope="col"' : ''} class="kody-rule" style="border: 1px solid ${colors.border}; padding: 8px 12px; text-align: ${align}; vertical-align: top;">${child.html}</${tag}>`,
+						text: child.text,
+					}
+				})
+				return {
+					html: `<tr>${rendered.map((cell) => cell.html).join('')}</tr>`,
+					text: rendered.map((cell) => cell.text).join(' | '),
+				}
+			}
+			const header = row(node.header, 'th')
+			const rows = node.rows.map((cells) => row(cells, 'td'))
+			const body = joinContent(rows, '\n')
+			return {
+				html: `<table class="kody-text" style="${bodyStyle} width: 100%; border-collapse: collapse;"><thead>${header.html}</thead><tbody>${body.html}</tbody></table>`,
+				text: joinContent([header, ...rows], '\n').text,
+			}
+		}
 		case 'footnotes':
 			return joinContent(
-				node.items.map((item) => renderBlocks(item.children)),
+				node.items.map((item) => {
+					const label = literal(`[${item.number}] `)
+					const [first, ...rest] = item.children
+					return first?.type === 'paragraph'
+						? joinContent(
+								[
+									paragraph(
+										joinContent([label, ...first.children.map(inline)]),
+									),
+									...rest.map(block),
+								],
+								'\n\n',
+							)
+						: joinContent(
+								[paragraph(label), ...item.children.map(block)],
+								'\n\n',
+							)
+				}),
 				'\n\n',
 			)
 		case 'callout':
