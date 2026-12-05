@@ -9,6 +9,7 @@ const probeTimeoutMs = 15_000
 type ProbeConfig = {
 	mcpOrigin: string
 	apiOrigin: string
+	apiOrg?: string
 	mcpToken: string
 	apiToken: string
 	packageImport: string
@@ -73,7 +74,9 @@ async function readApiProbe(
 	code: string,
 	signal: AbortSignal,
 ) {
-	const response = await fetch(new URL('/v1/execute', input.apiOrigin), {
+	const url = new URL('/v1/execute', input.apiOrigin)
+	if (input.apiOrg) url.searchParams.set('org', input.apiOrg)
+	const response = await fetch(url, {
 		method: 'POST',
 		headers: {
 			authorization: `Bearer ${input.apiToken}`,

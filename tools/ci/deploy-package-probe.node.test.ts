@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	measurePackageProbe,
 	runPackageProbes,
@@ -48,6 +48,30 @@ test('requires the saved package result on both lanes', async () => {
 		}),
 	).resolves.toBeUndefined()
 	expect(calls).toEqual(['mcp', 'api'])
+})
+
+test('selects the synthetic org for a user-owned API token', async () => {
+	const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+		const url = new URL(String(input))
+		if (url.pathname === '/v1/execute') {
+			expect(url.searchParams.get('org')).toBe('synthetic')
+		}
+		return new Response(null, { status: 401 })
+	})
+	vi.stubGlobal('fetch', fetch)
+	try {
+		await expect(
+			runPackageProbes({ ...config, apiOrg: 'synthetic' }),
+		).rejects.toThrow('Saved-package probe failed')
+		expect(
+			fetch.mock.calls.some(
+				([url]) =>
+					String(url) === 'https://api.example.test/v1/execute?org=synthetic',
+			),
+		).toBe(true)
+	} finally {
+		vi.unstubAllGlobals()
+	}
 })
 
 test('fails closed without forwarding upstream errors or package names', async () => {

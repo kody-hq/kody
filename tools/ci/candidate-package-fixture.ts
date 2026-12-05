@@ -121,6 +121,7 @@ export async function seedCandidateProbe(input: {
 			return {
 				mcpOrigin: input.origin,
 				apiOrigin: input.api,
+				apiOrg: org,
 				mcpToken: session.accessToken,
 				apiToken: await mintCliToken(
 					session,
