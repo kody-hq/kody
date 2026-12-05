@@ -14,6 +14,7 @@ import {
 	argvIncludesJsonFlag,
 	formatCliErrorJson,
 	packagePublishParams,
+	readWorkingDirectoryPackageName,
 	resolvePackagePublishTarget,
 	positionalModuleFile,
 	resolveApiToken,
@@ -141,7 +142,7 @@ test('packagePublishParams maps positional UUID vs kody_id; --params wins', () =
 	)
 	assert.deepEqual(
 		packagePublishParams({ workingDirectoryPackageName: '@kody/game-starter' }),
-		{ kody_id: '@kody/game-starter' },
+		{ name: '@kody/game-starter' },
 		'no positional publishes the package in the working directory',
 	)
 	assert.deepEqual(
@@ -158,6 +159,25 @@ test('packagePublishParams maps positional UUID vs kody_id; --params wins', () =
 		}),
 		{ package_id: 'given' },
 	)
+})
+
+test('only a scoped Kody package in the working directory names a publish target', async () => {
+	const dir = await mkdtemp(join(tmpdir(), 'kody-publish-cwd-'))
+	try {
+		const write = (manifest: object) =>
+			writeFile(join(dir, 'package.json'), JSON.stringify(manifest))
+		await write({ name: '@kody/game-starter', kody: { id: 'game-starter' } })
+		assert.equal(
+			await readWorkingDirectoryPackageName(dir),
+			'@kody/game-starter',
+		)
+		await write({ name: 'game-starter', kody: {} })
+		assert.equal(await readWorkingDirectoryPackageName(dir), undefined)
+		await write({ name: '@kody/game-starter' })
+		assert.equal(await readWorkingDirectoryPackageName(dir), undefined)
+	} finally {
+		await rm(dir, { recursive: true, force: true })
+	}
 })
 
 test('resolvePackagePublishTarget turns a package name into the package_id the route needs', async () => {

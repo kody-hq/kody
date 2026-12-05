@@ -2860,19 +2860,21 @@ const packageIdUuidPattern =
 export function packagePublishParams(input: {
 	positional?: string
 	params?: Record<string, unknown>
-	/** `package.json#name` of the package in the working directory. */
+	/** Scoped `package.json#name` of the Kody package in the working directory. */
 	workingDirectoryPackageName?: string
 }): Record<string, unknown> {
 	const params = { ...input.params }
-	const hasTarget =
-		params.package_id !== undefined ||
-		params.kody_id !== undefined ||
-		params.name !== undefined
-	const ref = (
-		input.positional ??
-		(hasTarget ? undefined : input.workingDirectoryPackageName)
-	)?.trim()
-	if (!ref) return params
+	const ref = input.positional?.trim()
+	if (!ref) {
+		const hasTarget =
+			params.package_id !== undefined ||
+			params.kody_id !== undefined ||
+			params.name !== undefined
+		const inferred = input.workingDirectoryPackageName?.trim()
+		// Kody resolves an exact `name` itself (package:write is enough).
+		if (!hasTarget && inferred) params.name = inferred
+		return params
+	}
 	if (packageIdUuidPattern.test(ref)) {
 		if (params.package_id === undefined) params.package_id = ref
 	} else if (params.kody_id === undefined) {
@@ -2881,12 +2883,19 @@ export function packagePublishParams(input: {
 	return params
 }
 
-async function readWorkingDirectoryPackageName() {
+/** Only a Kody package (a `kody` field and a scoped name) names a publish target. */
+export async function readWorkingDirectoryPackageName(cwd = process.cwd()) {
 	const { loadPackageManifest } = await import('./package-manifest.js')
-	return await loadPackageManifest(process.cwd()).then(
-		(manifest) => manifest.name || undefined,
-		() => undefined,
-	)
+	const manifest = await loadPackageManifest(cwd).catch(() => null)
+	if (!manifest) return undefined
+	const raw = await readFile(manifest.packageJsonPath, 'utf8')
+		.then((text) => JSON.parse(text) as Record<string, unknown>)
+		.catch(() => null)
+	const kody = raw?.kody
+	if (!kody || typeof kody !== 'object' || Array.isArray(kody)) return undefined
+	return typeof raw.name === 'string' && /^@[^/]+\/[^/]+$/.test(raw.name)
+		? raw.name
+		: undefined
 }
 
 /**
