@@ -36,7 +36,7 @@ test('activation only removes the floor for verified orgs whose access epoch sti
 	sqlite.exec(
 		readFileSync(
 			new URL(
-				'../../migrations/0358-unified-permission-coverage.sql',
+				'../../migrations/0365-unified-permission-coverage.sql',
 				import.meta.url,
 			),
 			'utf8',
@@ -45,7 +45,7 @@ test('activation only removes the floor for verified orgs whose access epoch sti
 	sqlite.exec(
 		readFileSync(
 			new URL(
-				'../../migrations/0364-unified-permission-credential-preflight.sql',
+				'../../migrations/0367-unified-permission-credential-preflight.sql',
 				import.meta.url,
 			),
 			'utf8',
