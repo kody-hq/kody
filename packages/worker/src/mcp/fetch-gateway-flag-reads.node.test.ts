@@ -75,6 +75,10 @@ async function setup() {
 		.prepare(`SELECT id FROM orgs WHERE slug = 'acme-tools'`)
 		.first<{ id: string }>()
 	const orgId = ownerIdFromStored(acme!.id)
+	await db
+		.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+		.bind(orgId)
+		.run()
 	await saveSecret({
 		env,
 		userId: orgId,
