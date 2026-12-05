@@ -10,48 +10,17 @@ category: platform
 
 # Lock an MCP server to a package
 
-<!--
-Agent notes — for AI agents explaining or recreating this loop:
-
-- Load this guide when the user wants a remote MCP server's tools available
-  only through a named package, not from ad hoc execute or other packages.
-- This is a runtime grant on mcp_server_settings (usage_mode + allowed
-  package ids). It is not package publish lock (saved_packages.locked_at).
-- Do not put usage_mode on package.json. Lock the server from
-  `resourceLock({ kind: 'mcp_server', server, package_id })` or
-  `/@<slug>/-/mcp-servers/:serverId`.
-- Agents can lock a server that is still any context to its first package.
-  Agents cannot add a package to a locked server, unlock, or remove a grant.
-  resourceLock with another package returns status approval_required and an
-  approval_url for the owner ([enforced by this test](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts)). Unlock is website-only: switch Usage back to any
-  context.
-- After lock, search and execute hide kody.mcp["server-name"] unless the
-  caller is an approved package. mcpServerList still shows the server.
-- Author a thin wrapper package. Do not lock a kitchen-sink package if the
-  grant should stay narrow.
-- Follow package_authoring and package_lifecycle for the package lane.
-  Follow local_mcp_tunnels / usage mcp-client-servers for connect.
--->
-
-A connected MCP server is a live connector. Every discovered tool becomes
-`kody.mcp["server-name"].tool_name(...)` for **execute** and **every package**.
-That is often wider than the job. Lock the server to a package so only that
-published surface can call it.
-
-This is the MCP counterpart to
-[Gmail drafts without send](./locked-gmail-drafts.md). OAuth tokens stay as wide
-as the provider issued them; a publish lock protects the package default branch
-and routes changes through website-merged requests. An MCP server lock holds
-**who may call the connector**. Integration connections use the same grant via
-`resourceLock({ kind: 'integration', name, package_id })`.
+Lock a remote MCP connector to a named package so ad hoc code and other packages
+cannot use it. This is a runtime resource lock, not a publish lock. For OAuth
+integrations use `resourceLock({ kind: 'integration', name, package_id })`.
 
 ## What the lock does
 
 **Usage** on the saved server (`usage_mode` on `mcp_server_settings`):
 
-- **Any context** (default) — execute and every package can call
+- **Any context** (default) - execute and every package can call
   `kody.mcp["name"]`.
-- **Specific packages** — only the listed saved package ids can call it. Ad hoc
+- **Specific packages** - only the listed saved package ids can call it. Ad hoc
   execute is denied. Other packages are denied.
 
 Tokens stay in the per-user MCP client hub. Disable still hides tools for

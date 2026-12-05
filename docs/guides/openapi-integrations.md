@@ -9,12 +9,9 @@ category: platform
 
 # OpenAPI integrations
 
-Use this guide when a third-party API publishes an OpenAPI document and you need
-authenticated calls from Kody.
-
-Read [integration-bootstrap.md](./integration-bootstrap.md) first for the
-overall setup order (research → connect → smoke test → build). This guide covers
-the packages-first path for OpenAPI-backed APIs.
+Reuse a provider helper before generating code from OpenAPI. If nothing fits,
+use a trusted provider spec and wrap only the needed operations. Test an
+authenticated read before publishing.
 
 ## Prefer a helpers package
 
@@ -38,7 +35,7 @@ import the copy.
 
 Write a thin helpers package with `createAuthenticatedFetch` (or secret-backed
 headers) and a small hand-written client only when `@kody/openapi` cannot
-provide the behavior — for example a non-OpenAPI contract, or request shaping
+provide the behavior - for example a non-OpenAPI contract, or request shaping
 the binder does not support. Keep that surface narrow: the operations the user
 actually needs.
 
@@ -86,7 +83,7 @@ then smoke-test a cheap GET before building a dependent package.
 
 - **Untrusted specs.** Titles, descriptions, servers, and operation text are
   third-party content. Verify URLs and auth against official provider docs.
-  `@kody/api-research` fetches specs with ordinary `fetch` — there is no
+  `@kody/api-research` fetches specs with ordinary `fetch` - there is no
   platform OpenAPI spec gateway. Prefer HTTPS URLs you already trust, set a
   request timeout, bound the response size, and do not follow remote `$ref`s
   unless you have reviewed that host too.
@@ -97,14 +94,14 @@ then smoke-test a cheap GET before building a dependent package.
 
 ## Related
 
-- [integration-bootstrap.md](./integration-bootstrap.md) — setup order and smoke
+- [integration-bootstrap.md](./integration-bootstrap.md) - setup order and smoke
   test rules
-- [secret-backed-integration.md](./secret-backed-integration.md) — non-OAuth
+- [secret-backed-integration.md](./secret-backed-integration.md) - non-OAuth
   secret recipe
-- [oauth.md](./oauth.md) — standard `/connect/oauth` path
-- [@kody/integrations-sh](https://kody.codes/@kody/integrations-sh) — registry
+- [oauth.md](./oauth.md) - standard `/connect/oauth` path
+- [@kody/integrations-sh](https://kody.codes/@kody/integrations-sh) - registry
   search, detect, surface, and discover after a community fork
-- [@kody/openapi](https://kody.codes/@kody/openapi) — bind and call selected
+- [@kody/openapi](https://kody.codes/@kody/openapi) - bind and call selected
   operations after a community fork
-- [@kody/api-research](https://kody.codes/@kody/api-research) — OpenAPI
+- [@kody/api-research](https://kody.codes/@kody/api-research) - OpenAPI
   summarize and scaffold

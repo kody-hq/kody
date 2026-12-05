@@ -17,143 +17,51 @@ write the shared package once; each caller chooses which credential fills it.
 
 ## Declare the need on the shared package
 
-List the need in the shared package's `kody.credentials` and open it with
-`credential(key)`:
-
-```json
-{
-	"name": "@you/payments",
-	"exports": { "./locations": "./src/locations.ts" },
-	"kody": {
-		"credentials": {
-			"payments": {
-				"provider": "square",
-				"description": "Read locations in the caller's account"
-			}
-		}
-	}
-}
-```
-
-```ts
-import { credential } from 'kody:runtime'
-
-export async function listLocations() {
-	const client = await credential('payments')
-	const res = await client.fetch('/v2/locations')
-	return await res.json()
-}
-```
-
-A passed-in client follows the credential's fill placement, whoever opened it:
-the shared package cannot move the value into a request part the credential does
-not allow.
-
-A caller that imports `@you/payments` inherits the `payments` need. Its package
-page lists it with `from` naming the shared package.
+[Declare a need](./credentials.md#declare-needs-in-kody.credentials) with key
+`payments` and provider `square` in the shared package. Open it with
+`credential('payments')` and call `client.fetch('/v2/locations')`. Importing
+that package inherits the need; the caller's Credentials tab identifies the
+source package in `from`.
 
 ## Map the need on each caller
 
-Mappings live on the package you run (the entry package), including needs it
-inherits. When the shared package calls `credential('payments')` in a caller's
-run, it uses the caller's mapping.
-
-- Set an org default (shared by the org) or a personal default (yours only) on
-  the caller's **Credentials** tab, or have an agent propose one with
-  `credentialMappingPropose`.
-- Each caller maps its own account. Two callers of the same shared package can
-  use two different accounts with no change to the shared package.
+[Map by credential ID](./credentials.md#picking-a-credential) on the entry
+package, not the dependency.
 
 ## Scheduled and trigger runs
 
-A schedule or other trigger of the caller uses that trigger's mapping on the
-caller's package, then the caller's defaults. Map the need per trigger when one
-schedule should use a different account. See [Triggers](./triggers.md).
+Set per-trigger mappings on the entry package; they win over caller defaults.
+See [Triggers](./triggers.md).
 
 ## Pick per run
 
-Pass a `credentials` map on `execute`, or `--credential` on the CLI, to choose
-for one run:
-
-```bash
-npx @kodycodes/cli execute --invoke kody:@you/checkout/run \
-  --credential payments=store-east
-```
-
-The map is checked before code runs, and a pick chooses only among credentials
-you can already Use.
+Pass `{ credentials: { payments: "store-east" } }` on execute, or
+`--credential payments=store-east` in the CLI.
+[Use an ID](./credentials.md#picking-a-credential) to make the pick stable
+across renames.
 
 ## Several accounts in one run
 
-Declare the need with `multiple: true` and open every pick with
-`credentials(key)`. Tell the clients apart by `name` (each client also has
-`scope`, `kind`, and `hosts`):
-
-```json
-{
-	"payments": {
-		"provider": "square",
-		"multiple": true,
-		"description": "Stores to read"
-	}
-}
-```
-
-```ts
-import { credentials } from 'kody:runtime'
-
-export async function listAllLocations() {
-	const results = []
-	for (const client of await credentials('payments')) {
-		const res = await client.fetch('/v2/locations')
-		results.push({
-			name: client.name,
-			scope: client.scope,
-			locations: await res.json(),
-		})
-	}
-	return results
-}
-```
-
-The caller maps up to 16 credentials for the need, or picks them per run with a
-list in the `credentials` map (`{ payments: ['store-east', 'store-west'] }`).
+Declare `multiple: true` and open the picks with `credentials('payments')`. Use
+each client's `name`, `scope`, `kind`, or `hosts` to label its result. Map up to
+16 accounts or pass
+`{ credentials: { payments: ['store-east', 'store-west'] } }` per run.
 
 ## Pass a client in
 
-The caller can open the client itself and hand it to the shared package. The
-exported function uses exactly the client it was given, so it reads no mapping.
-A shared package that only takes clients this way can leave the need out of its
-own `kody.credentials`; the caller declares it instead:
-
-```ts
-// In the caller, which declares the need:
-import { credential } from 'kody:runtime'
-import { listLocationsWith } from 'kody:@you/payments/locations'
-
-export default async function run() {
-	return await listLocationsWith(await credential('payments'))
-}
-```
-
-```ts
-// In the shared package's src/locations.ts:
-export async function listLocationsWith(client: { fetch: typeof fetch }) {
-	const res = await client.fetch('/v2/locations')
-	return await res.json()
-}
-```
-
-A client works only in the run that opened it.
+Alternatively, the caller declares and opens the need and passes the client to
+the shared export, for example
+`listLocationsWith(await credential('payments'))`. Type the parameter as
+`KodyCredentialClient` from `kody:runtime`. If the shared export only takes a
+client, it needs no declaration of its own. The client works only in its
+original run and keeps its credential's fill-placement rules.
 
 ## Name secrets in the manifest
 
-A newly published package may use only the credentials its `kody.credentials`
-closure declares. A secret name built at runtime from an account string (one
-secret per customer, for example) is not supported: any name the manifest does
-not list is refused with `credential_need_undeclared`. Declare one need and let
-each caller map it, open several with `multiple: true`, or pass a client in, as
-above.
+Computed names outside the `kody.credentials` closure fail
+`credential_need_undeclared`. Use caller mappings, `multiple: true`, or a passed
+client. See
+[stamp checks](../../packages/worker/src/credentials/credential-stamp.node.test.ts).
 
 ## Related
 
