@@ -110,11 +110,16 @@ export async function resolveGitHttpTargetAccess(input: {
 		packagePage?.kind === 'redirect' &&
 		packagePage.userId !== identity.ownerId
 	) {
-		packagePage = await resolvePackagePageUrl({
+		const movedPackageId = packagePage.packageId
+		const moved = await resolvePackagePageUrl({
 			db: input.env.APP_DB,
 			username: packagePage.username,
 			kodyId: packagePage.kodyId,
 		})
+		packagePage =
+			moved?.kind === 'package' && moved.savedPackage?.id === movedPackageId
+				? moved
+				: null
 	}
 	if (packagePage?.kind === 'package' && packagePage.savedPackage) {
 		const access = await loadScopedPackageAccess({
