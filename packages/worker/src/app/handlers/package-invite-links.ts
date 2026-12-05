@@ -155,7 +155,7 @@ export async function createPackageInviteLink(
 		preset: string
 		maxUses?: string | number | null
 		expiresInDays?: string | number | null
-		allowedEmailDomains?: string | string[]
+		allowedEmailDomains?: string | Array<string>
 	},
 ) {
 	const loaded = await loadPackageInviteScope(input)

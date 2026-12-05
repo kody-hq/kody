@@ -11,8 +11,8 @@ export type AgentEditRange = {
 }
 export type AgentEdit = {
 	agent: Pick<CollaborationActor, 'id' | 'name'>
-	before: AgentEditRange[]
-	after: AgentEditRange[]
+	before: Array<AgentEditRange>
+	after: Array<AgentEditRange>
 }
 
 function range(type: SharedType, start: number, end: number) {
@@ -29,14 +29,14 @@ function range(type: SharedType, start: number, end: number) {
 /** Inspect the incoming delta without editing the live document or its undo history. */
 export function agentEditRanges(doc: Y.Doc, update: Uint8Array) {
 	const probe = new Y.Doc()
-	const before: AgentEditRange[] = []
-	const after: AgentEditRange[] = []
+	const before: Array<AgentEditRange> = []
+	const after: Array<AgentEditRange> = []
 	try {
 		const text = probe.getText('content')
 		const page = probe.getXmlFragment('default')
 		Y.applyUpdate(probe, Y.encodeStateAsUpdate(doc))
 
-		function collect(events: Y.YEvent<SharedType>[]) {
+		function collect(events: Array<Y.YEvent<SharedType>>) {
 			for (const event of events) {
 				const target = event.target
 				const previous = Y.createAbsolutePositionFromRelativePosition(

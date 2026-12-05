@@ -688,9 +688,8 @@ export const articleMeasure = '43rem'
 export const pageGutter = 'clamp(1.25rem, 4vw, 2.5rem)'
 
 /**
- * Vertical pieces of the sticky site header. Keep these in sync with
- * `site-header.tsx` (`navCss` padding + `brandCss` minHeight) and the 1px
- * `.site-header` hairline in `styles.css`.
+ * Vertical pieces of the sticky site header. `styles.css` draws the 1px
+ * `.site-header` hairline.
  */
 export const siteHeaderNavPaddingBlock = '0.8rem'
 export const siteHeaderBrandMinHeight = '44px'

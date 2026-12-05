@@ -2,6 +2,7 @@ import type { AnyRouter } from '@tanstack/react-router'
 import type { AnonymousDocumentCachePolicy } from '../src/app/anonymous-html-cache.ts'
 
 declare module '@tanstack/router-core' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface StaticDataRouteOption {
 		anonymousDocumentCache?: AnonymousDocumentCachePolicy
 	}

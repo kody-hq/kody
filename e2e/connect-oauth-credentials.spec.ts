@@ -9,7 +9,7 @@ test('OAuth callback exchanges and persists a connection with its required hosts
 	seedE2eUser,
 	login,
 }) => {
-	const hydrationErrors: string[] = []
+	const hydrationErrors: Array<string> = []
 	page.on('console', (message) => {
 		if (
 			message.type() === 'error' &&

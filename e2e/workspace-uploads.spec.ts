@@ -122,7 +122,7 @@ test('batch queue survives navigation, minimizes, retries with stable IDs, and r
 test('queue limits concurrency and canceling a queued file avoids sending it', async ({
 	page,
 }) => {
-	const sent: string[] = []
+	const sent: Array<string> = []
 	let release: () => void = () => {}
 	const hold = new Promise<void>((resolve) => (release = resolve))
 	await page.route('https://uploads.test/api/upload', async (route) => {

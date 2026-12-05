@@ -29,9 +29,9 @@ type CloudflareApiEnvelope = {
 	}>
 	result?: {
 		message_id?: string
-		delivered?: string[]
-		permanent_bounces?: string[]
-		queued?: string[]
+		delivered?: Array<string>
+		permanent_bounces?: Array<string>
+		queued?: Array<string>
 	}
 }
 

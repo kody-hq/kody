@@ -107,7 +107,7 @@ function Page() {
 		}),
 	).data
 	const byId = new Map(data.files.map((item) => [item.id, item]))
-	const ancestors: string[] = []
+	const ancestors: Array<string> = []
 	const seen = new Set<string>()
 	let next = file ? byId.get(file)?.parentId : isNew ? parent : undefined
 	while (next && !seen.has(next)) {

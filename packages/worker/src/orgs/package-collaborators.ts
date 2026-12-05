@@ -232,8 +232,8 @@ function projectCollaborators(input: {
 	users: Map<string, UserRow>
 	orgId: string
 	grants: ResourceGrants
-	members: ListedOrgMember[]
-	teams: ListedTeam[]
+	members: Array<ListedOrgMember>
+	teams: Array<ListedTeam>
 	profileGrants: Awaited<ReturnType<typeof listPackageProfileGrants>>
 }) {
 	const { users, orgId, grants, members, teams, profileGrants } = input
@@ -344,8 +344,8 @@ function projectCollaborators(input: {
 function collaboratorOptions(
 	orgId: string,
 	grants: ResourceGrants,
-	members: ListedOrgMember[],
-	teams: ListedTeam[],
+	members: Array<ListedOrgMember>,
+	teams: Array<ListedTeam>,
 ): PackageCollaboratorOptions {
 	const grantedTeams = new Set(
 		grants.filter((g) => g.subjectType === 'team').map((g) => g.subjectId),

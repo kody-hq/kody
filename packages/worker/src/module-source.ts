@@ -114,7 +114,7 @@ export function describeModuleSourceParseError(
 	}
 }
 
-const fallbackParserPlugins: Array<ParserPlugin[]> = [
+const fallbackParserPlugins: Array<Array<ParserPlugin>> = [
 	['typescript', 'decorators-legacy'],
 	['typescript', 'jsx', 'decorators-legacy'],
 ]

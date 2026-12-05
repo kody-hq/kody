@@ -74,7 +74,7 @@ export function SharedMemoryPage() {
 							role="group"
 							aria-label="Choose an agent for the memory example"
 						>
-							{(Object.keys(agents) as Agent[]).map((agent) => (
+							{(Object.keys(agents) as Array<Agent>).map((agent) => (
 								<Button
 									size="sm"
 									variant={selected === agent ? 'primary' : 'secondary'}

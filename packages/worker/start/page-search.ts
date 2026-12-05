@@ -1,6 +1,6 @@
 /** Keep only inputs the resource reads, in a stable order. Presentation and
  * attribution parameters remain in the browser URL, outside the data cache. */
-export function pageSearch(search: string, keys: readonly string[]) {
+export function pageSearch(search: string, keys: ReadonlyArray<string>) {
 	const input = new URLSearchParams(search)
 	const output = new URLSearchParams()
 	for (const key of keys) {

@@ -15,7 +15,7 @@ function fixture() {
 	const slow = new Promise<void>((resolve) => {
 		releaseSlow = resolve
 	})
-	const children: AnyRoute[] = [
+	const children: Array<AnyRoute> = [
 		'/',
 		'/pricing',
 		'/docs/one',

@@ -163,7 +163,7 @@ const parallelValidateLegs = [
 		weight: 'check',
 	},
 	{ name: 'audit', command: 'npm run audit:prod', weight: 'check' },
-] as const satisfies readonly ValidateLeg[]
+] as const satisfies ReadonlyArray<ValidateLeg>
 
 const legNames = new Set<string>()
 for (const leg of parallelValidateLegs) {
@@ -201,7 +201,7 @@ export function validateConcurrency(input: {
 }
 
 export function validateLegsByWeight(
-	legs: readonly ValidateLeg[] = parallelValidateLegs,
+	legs: ReadonlyArray<ValidateLeg> = parallelValidateLegs,
 ) {
 	return {
 		suite: legs.filter((leg) => leg.weight === 'suite'),

@@ -21,7 +21,7 @@ async function context(
 		| '/connect/oauth'
 		| '/connect/webhook-apply'
 		| '/connect/secret-set',
-	input: { orgSlug?: string; search: [string, string][] },
+	input: { orgSlug?: string; search: Array<[string, string]> },
 ) {
 	const { withWebsiteRead, WebsiteAuthenticationError } =
 		await import('./mutation-context.ts')

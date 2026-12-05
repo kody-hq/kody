@@ -316,7 +316,7 @@ async function callProductionDrRestore(
 		Array.isArray(body) ||
 		typeof (body as { done?: unknown }).done !== 'boolean' ||
 		!Array.isArray((body as { warnings?: unknown }).warnings) ||
-		!(body as { warnings: unknown[] }).warnings.every(
+		!(body as { warnings: Array<unknown> }).warnings.every(
 			(warning) => typeof warning === 'string',
 		)
 	) {

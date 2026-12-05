@@ -2,7 +2,7 @@ import type { ChartPoint, ChartValue } from '@tanstack/charts'
 import type { ChartTooltipContentContext } from '@tanstack/charts/tooltip'
 
 export function tooltipRows<T, X extends ChartValue, Y extends ChartValue>(
-	points: readonly ChartPoint<T, X, Y>[],
+	points: ReadonlyArray<ChartPoint<T, X, Y>>,
 	context: ChartTooltipContentContext,
 	describe: (datum: T) => { label: string; value: string },
 	title?: string,

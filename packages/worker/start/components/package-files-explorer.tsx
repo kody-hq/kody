@@ -82,6 +82,7 @@ function fileByteLength(data: PackageFilesLoaderData) {
 }
 
 declare module '@tanstack/history' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface HistoryState {
 		fileColumnNavigation?: boolean
 	}

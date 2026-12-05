@@ -3,6 +3,7 @@ import type { OrgOwnedAccountSection } from '#universal/org-pages.ts'
 export type OrgNavigationPolicy = { section?: OrgOwnedAccountSection }
 
 declare module '@tanstack/router-core' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface StaticDataRouteOption {
 		orgScope?: OrgNavigationPolicy
 	}

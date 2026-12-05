@@ -3,7 +3,7 @@ export type SidebarPreferences = {
 		view: 'columns' | 'icons' | 'list' | 'gallery'
 		thumbnailSize: number
 		columnWidth: number
-		columnWidths: number[]
+		columnWidths: Array<number>
 	}
 	mode: 'compact' | 'auto' | 'show'
 	explorer: { width: number; hidden: boolean }

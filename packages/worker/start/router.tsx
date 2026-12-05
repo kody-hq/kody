@@ -78,6 +78,7 @@ export function getRouter() {
 }
 
 declare module '@tanstack/router-core' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface Register {
 		ssr: true
 		router: ReturnType<typeof getRouter>

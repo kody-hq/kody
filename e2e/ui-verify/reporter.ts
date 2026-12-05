@@ -15,8 +15,8 @@ import { uiVerifyPaths, uiVerifyUpdateCommand } from './paths.ts'
 type Entry = {
 	title: string
 	status: TestResult['status']
-	problems: string[]
-	images: string[]
+	problems: Array<string>
+	images: Array<string>
 }
 
 const ansi = new RegExp(String.raw`\u001b\[[0-9;]*m`, 'g')
@@ -50,7 +50,7 @@ export function summarizeFailure(message: string) {
 
 /** Writes the readable report and machine results for `npm run ui:verify`. */
 export default class UiVerifyReporter implements Reporter {
-	private entries: Entry[] = []
+	private entries: Array<Entry> = []
 
 	onTestEnd(test: TestCase, result: TestResult) {
 		this.entries.push({

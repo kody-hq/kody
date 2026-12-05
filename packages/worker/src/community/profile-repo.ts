@@ -333,7 +333,7 @@ export async function listPublicProfilePackages(
 		ownerStableUserId: string
 		query?: string
 		limit?: number
-		packageSlugs?: string[]
+		packageSlugs?: Array<string>
 		/** When true, include private and hidden packages (own-profile inventory). */
 		includePrivate?: boolean
 	},

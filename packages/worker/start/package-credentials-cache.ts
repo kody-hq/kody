@@ -6,7 +6,7 @@ export function packageCredentialsQueryFilter(input: {
 }) {
 	return {
 		queryKey: ['page', input.actorKey, 'loadPackageCredentialsPage'],
-		predicate: (query: { queryKey: readonly unknown[] }) => {
+		predicate: (query: { queryKey: ReadonlyArray<unknown> }) => {
 			const page = query.queryKey[3]
 			return (
 				typeof page === 'object' &&

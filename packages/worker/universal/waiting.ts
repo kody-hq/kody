@@ -528,7 +528,7 @@ export function buildWaitingStatusItems(
 	>,
 	orgSlug: string,
 ) {
-	const items: WaitingItem[] = []
+	const items: Array<WaitingItem> = []
 
 	for (const cap of signals.entitlementCaps) {
 		items.push({

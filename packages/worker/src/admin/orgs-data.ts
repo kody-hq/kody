@@ -154,7 +154,7 @@ export type AdminOrgDetail = {
 		adminCreditsEligible: boolean
 		unlocked: boolean
 		balanceMicroUsd: number
-		recent: AdminOrgWalletLedgerItem[]
+		recent: Array<AdminOrgWalletLedgerItem>
 	}
 	teamsCount: number
 }

@@ -30,7 +30,7 @@ export type FileObjectStore = {
 		bytes: Uint8Array,
 		options?: { httpMetadata?: { contentType?: string } },
 	): Promise<unknown>
-	delete(key: string | string[]): Promise<void>
+	delete(key: string | Array<string>): Promise<void>
 }
 /** Accept R2 and AWS S3 endpoints. Arbitrary hosts never receive storage credentials. */
 export function storageEndpoint(value: string) {

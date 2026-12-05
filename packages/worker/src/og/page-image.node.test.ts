@@ -42,7 +42,7 @@ test('homepage H1 emphasis is an accent run and plain titles stay a string', () 
 		accent,
 	})
 	expect(title.lineCount).toBe(2)
-	const row = (children: unknown[]) => ({
+	const row = (children: Array<unknown>) => ({
 		type: 'div',
 		props: {
 			style: { display: 'flex', flexDirection: 'row', flexWrap: 'nowrap' },

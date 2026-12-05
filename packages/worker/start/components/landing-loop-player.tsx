@@ -42,7 +42,7 @@ type LoopLineRenderer = (line: TranscriptLine, actId: string) => ReactNode
 export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 	const queryClient = useQueryClient()
 	const [content, setContent] = useState<{
-		beats: LandingLoopBeat[]
+		beats: Array<LandingLoopBeat>
 		renderLine: LoopLineRenderer
 		reducedMotion: boolean
 	} | null>(null)

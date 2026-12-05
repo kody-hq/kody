@@ -32,8 +32,8 @@ import {
 
 type Cache = {
 	state: Uint8Array
-	pending: [string, string][]
-	comments: CommentCommand[]
+	pending: Array<[string, string]>
+	comments: Array<CommentCommand>
 }
 export type RoomConnection = {
 	status: 'connecting' | 'saved' | 'pending' | 'offline' | 'forbidden' | 'error'
@@ -43,8 +43,8 @@ export type RoomConnection = {
 	snapshot: RoomSnapshot | null
 }
 function remoteCollection<T extends { id: string }>(db: DbClient, id: string) {
-	let publish: (rows: T[]) => void = () => {},
-		queued: T[] = []
+	let publish: (rows: Array<T>) => void = () => {},
+		queued: Array<T> = []
 	const options = collectionOptions<T>({
 		id,
 		getKey: (row) => row.id,
@@ -68,7 +68,7 @@ function remoteCollection<T extends { id: string }>(db: DbClient, id: string) {
 	return {
 		options,
 		collection,
-		replace(rows: T[]) {
+		replace(rows: Array<T>) {
 			queued = rows
 			publish(rows)
 		},
@@ -123,7 +123,7 @@ export class FileRoomClient {
 		snapshot: null,
 	}
 	private pending = new Map<string, string>()
-	private pendingComments: CommentCommand[] = []
+	private pendingComments: Array<CommentCommand> = []
 	private awaiting = new Map<
 		string,
 		{ resolve: () => void; reject: (error: Error) => void }
@@ -157,7 +157,13 @@ export class FileRoomClient {
 		})
 		this.awareness.on(
 			'update',
-			({ added, updated }: { added: number[]; updated: number[] }) => {
+			({
+				added,
+				updated,
+			}: {
+				added: Array<number>
+				updated: Array<number>
+			}) => {
 				if ([...added, ...updated].includes(this.doc.clientID))
 					this.sendPresence()
 			},
@@ -434,7 +440,10 @@ export class FileRoomClient {
 		if (this.persistTimer) clearTimeout(this.persistTimer)
 		this.persistTimer = setTimeout(() => void this.persist(), 100)
 	}
-	private presence(participants: FilePresence[], recent: RecentParticipant[]) {
+	private presence(
+		participants: Array<FilePresence>,
+		recent: Array<RecentParticipant>,
+	) {
 		const sessions = new Map<string, FilePresence>()
 		for (const participant of participants) {
 			const previous = sessions.get(participant.sessionId)
@@ -552,7 +561,10 @@ export class FileRoomClient {
 			})
 	}
 
-	private mergeComments(threads: FileThread[], comments: FileComment[]) {
+	private mergeComments(
+		threads: Array<FileThread>,
+		comments: Array<FileComment>,
+	) {
 		this.threads.replace([
 			...new Map(
 				[...this.threads.collection.toArray, ...threads].map((thread) => [

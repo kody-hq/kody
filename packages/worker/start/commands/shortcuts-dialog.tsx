@@ -143,7 +143,7 @@ function Rows({
 	rows,
 	columns = false,
 }: {
-	rows: ShortcutRow[]
+	rows: Array<ShortcutRow>
 	columns?: boolean
 }) {
 	return (

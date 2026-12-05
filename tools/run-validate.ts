@@ -16,10 +16,10 @@ import {
 
 export type ValidatePoolResult = {
 	ok: boolean
-	failed: string[]
+	failed: Array<string>
 }
 
-export function failedValidateLegNames(events: unknown): string[] {
+export function failedValidateLegNames(events: unknown): Array<string> {
 	if (!Array.isArray(events)) {
 		throw new Error('validate pool failed without a close-event list')
 	}
@@ -44,7 +44,7 @@ export function failedValidateLegNames(events: unknown): string[] {
 }
 
 export async function runValidatePool(input: {
-	legs: readonly ValidateLeg[]
+	legs: ReadonlyArray<ValidateLeg>
 	maxProcesses: number | undefined
 }): Promise<ValidatePoolResult> {
 	if (input.legs.length === 0) return { ok: true, failed: [] }
@@ -80,7 +80,7 @@ export async function runValidate(
 		totalMemoryBytes?: number
 		log?: (line: string) => void
 		runPool?: (input: {
-			legs: readonly ValidateLeg[]
+			legs: ReadonlyArray<ValidateLeg>
 			maxProcesses: number | undefined
 		}) => Promise<ValidatePoolResult>
 		runSerial?: (command: string) => Promise<number>

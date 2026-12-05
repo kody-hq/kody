@@ -22,7 +22,7 @@ export function PackageCommands(input: {
 	installOrg?: string | null
 }) {
 	const subtitle = `@${input.username}/${input.kodyId}`
-	const commands: Command[] = []
+	const commands: Array<Command> = []
 	function page(title: string, href: string, keywords?: string) {
 		commands.push({
 			id: `package:${href}`,

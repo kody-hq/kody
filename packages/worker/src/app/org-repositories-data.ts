@@ -64,7 +64,7 @@ function orgPackageItem(
 }
 
 export async function loadOrgRepositoryCounts(
-	input: OrgInventoryScope & { packageSlugs: string[] },
+	input: OrgInventoryScope & { packageSlugs: Array<string> },
 ) {
 	const orgId = input.binding.org.id
 	const [access, packages] = await Promise.all([

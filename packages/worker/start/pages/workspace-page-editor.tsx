@@ -197,7 +197,7 @@ function LinkCard({ title, source }: { title: string; source: string }) {
 	)
 }
 
-const noThreads: FileThread[] = []
+const noThreads: Array<FileThread> = []
 export function WorkspacePageEditor({
 	content,
 	onChange,
@@ -212,14 +212,14 @@ export function WorkspacePageEditor({
 	draftAnchor,
 }: {
 	content: string
-	threads?: FileThread[]
+	threads?: Array<FileThread>
 	onSelectThread?: (thread: FileThread) => void
 	onComment?: (anchor: CommentAnchor) => void
 	activeThreadId?: string | null
 	draftAnchor?: CommentAnchor
 	collaboration?: FileRoomClient
 	onChange?: (value: string) => void
-	files: FileMetadata[]
+	files: Array<FileMetadata>
 	renderFile: (id: string) => ReactNode
 	loadLinkTitle?: (url: string) => Promise<string | null>
 }) {
@@ -484,7 +484,7 @@ export function WorkspacePageEditor({
 			}
 		})
 	}, [focus, editor])
-	function change(next: PageBlock[]) {
+	function change(next: Array<PageBlock>) {
 		if (!editor || !onChange) return
 		if (collaboration) {
 			replaceCollaborativeContent(
@@ -581,7 +581,7 @@ export function WorkspacePageEditor({
 		}
 		setPicker(null)
 	}
-	function actions(target: Element): ContextAction[] | undefined {
+	function actions(target: Element): Array<ContextAction> | undefined {
 		const id = target.closest<HTMLElement>('[data-page-block-id]')?.dataset
 			.pageBlockId
 		const index = blocks.findIndex((block) => block.id === id)
@@ -589,7 +589,7 @@ export function WorkspacePageEditor({
 		if (!block) return
 		// File previews retain file actions, while their gutter manages the embed block.
 		if (block.kind === 'file' && !target.closest('[data-block-gutter]')) return
-		const result: ContextAction[] = [
+		const result: Array<ContextAction> = [
 			{
 				id: 'copy-link',
 				label: 'Copy block link',
@@ -841,7 +841,7 @@ const WorkspaceEditorContext = createContext<{
 	editable: boolean
 	openPicker: (picker: PickerState) => void
 	headings: ReturnType<typeof workspaceHeadings>
-	listNumbers: number[]
+	listNumbers: Array<number>
 	loadLinkTitle?: (url: string) => Promise<string | null>
 }>({
 	renderFile: () => null,
