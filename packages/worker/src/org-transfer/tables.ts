@@ -23,6 +23,8 @@ const emailStays =
 	'Email inboxes, addresses, and sender identities stay; the target org gets its own inbox the normal way.'
 const memoriesStay =
 	'Memories are personal: they stay with their owning user and are never moved to another org.'
+const incidentEmailStays =
+	'Site-wide incident audiences and delivery state are keyed by person and incident, not by resource owner org.'
 
 export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	browser_push_subscriptions: keep(personOwned),
@@ -238,6 +240,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	client_installs: keep(usageHistory),
 	feature_flag_user_overrides: keep(personOwned),
 	handles: keep(orgMembershipShape),
+	incident_email_audience_recipients: keep(incidentEmailStays),
+	incident_email_audiences: keep(incidentEmailStays),
+	incident_email_deliveries: keep(incidentEmailStays),
 	invites: keep(orgMembershipShape),
 	mcp_agent_sessions: keep('Live MCP sessions belong to the connecting owner.'),
 	mcp_memories: keep(memoriesStay),

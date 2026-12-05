@@ -876,7 +876,10 @@ export async function routeExecute(input: {
 			),
 			metadata: ran,
 		})
-		const onAbort = () => void cancel('caller_cancelled')
+		let cancelling: Promise<unknown> | null = null
+		const onAbort = () => {
+			cancelling ??= cancel('caller_cancelled')
+		}
 		input.signal?.addEventListener('abort', onAbort, { once: true })
 		// An abort signal does not replay: a caller that left during dispatch
 		// fired it before this listener existed, so cancel here.
@@ -970,6 +973,9 @@ export async function routeExecute(input: {
 			}
 		} finally {
 			input.signal?.removeEventListener('abort', onAbort)
+			// A caller that gave up settles only once the context dropped the
+			// run, so a retry or replay never starts beside it.
+			await cancelling
 		}
 	}
 	// No later target took a run that an earlier context lost unstarted, so

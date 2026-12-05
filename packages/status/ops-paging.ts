@@ -1,10 +1,10 @@
-import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import {
 	loadVapidKeys,
 	sendWebPush,
 	type WebPushSubscriptionKeys,
 } from '@kody-internal/shared/web-push.ts'
 import { sendAlertEmail } from './alert-email.ts'
+import { composeStatusEmail } from './email-policy.ts'
 
 export const opsChannels = ['email', 'discord', 'push'] as const
 export type OpsChannel = (typeof opsChannels)[number]
@@ -14,11 +14,13 @@ export type OpsPage = {
 	kind: 'incident_opened' | 'incident_resolved' | 'incident_reminder' | 'sentry'
 	title: string
 	body: string
+	emailBodyMarkdown?: string
 	url: string
 	severity: 'info' | 'warning' | 'critical'
 }
 
 export type OpsPagingEnv = {
+	PRIMARY_ORIGIN: string
 	ALERT_EMAIL_TO: string
 	ALERT_EMAIL_FROM: string
 	CLOUDFLARE_ACCOUNT_ID?: string
@@ -50,7 +52,19 @@ export async function deliverOpsChannel(input: {
 	try {
 		switch (input.channel) {
 			case 'email': {
-				const text = `${page.body}\n\n${page.url}`
+				const oldReminderFooter = `\n\nStatus page: ${page.url}`
+				const body =
+					page.kind === 'incident_reminder' &&
+					page.body.endsWith(oldReminderFooter)
+						? page.body.slice(0, -oldReminderFooter.length)
+						: page.body
+				const email = composeStatusEmail({
+					subject: page.title,
+					bodyMarkdown: page.emailBodyMarkdown ?? body,
+					statusPageUrl: page.url,
+					appBaseUrl: env.PRIMARY_ORIGIN,
+					...(page.kind === 'sentry' ? { linkLabel: 'Open in Sentry' } : {}),
+				})
 				const result = await sendAlertEmail(
 					{
 						accountId: env.CLOUDFLARE_ACCOUNT_ID,
@@ -66,9 +80,7 @@ export async function deliverOpsChannel(input: {
 					{
 						from: env.ALERT_EMAIL_FROM,
 						to: env.ALERT_EMAIL_TO,
-						subject: page.title,
-						text,
-						html: `<pre>${escapeHtml(text)}</pre>`,
+						...email,
 					},
 				)
 				return result.delivered

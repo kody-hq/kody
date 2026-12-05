@@ -26,6 +26,7 @@ import { adminOrgResourceTransferCapability } from './admin-org-resource-transfe
 import { adminPackageTransferCapability } from './admin-package-transfer.ts'
 import { adminOrgRestoreCapability } from './admin-org-restore.ts'
 import { adminPackageAppCustomHostnameRemoveCapability } from './admin-package-app-custom-hostname-remove.ts'
+import { adminCommunityListingLicenseBackfillCapability } from './admin-community-listing-license-backfill.ts'
 import { adminCommunityOrphanForksCleanupCapability } from './admin-community-orphan-forks-cleanup.ts'
 import { adminOrphanPackageStorageCleanupCapability } from './admin-orphan-package-storage-cleanup.ts'
 import { adminFeatureFlagDeleteStaleCapability } from './admin-feature-flag-delete-stale.ts'
@@ -39,6 +40,8 @@ import {
 import { adminFeatureFlagSetCapability } from './admin-feature-flag-set.ts'
 import { adminStatusPushEnrollmentCapability } from './admin-status-push-enrollment.ts'
 import { adminStatusIncidentCapability } from './admin-status-incident.ts'
+import { adminIncidentAudienceResolveCapability } from './admin-incident-audience-resolve.ts'
+import { adminIncidentEmailSendCapability } from './admin-incident-email-send.ts'
 import { adminRepoPushQueueCostCapability } from './admin-repo-push-queue-cost.ts'
 import { adminPackageAppHostMigrationOwnerNoticeCapability } from './admin-package-app-host-migration-owner-notice.ts'
 import { adminPackageCodemodApplyCapability } from './admin-package-codemod-apply.ts'
@@ -311,6 +314,8 @@ export const adminDomain = defineDomain({
 		adminFeatureFlagSetCapability,
 		adminStatusPushEnrollmentCapability,
 		adminStatusIncidentCapability,
+		adminIncidentAudienceResolveCapability,
+		adminIncidentEmailSendCapability,
 		adminFeatureFlagOverrideCapability,
 		adminFeatureFlagOrgOverrideCapability,
 		adminFeatureFlagRepoOverrideCapability,
@@ -353,6 +358,7 @@ export const adminDomain = defineDomain({
 		adminWebhookDeliveryLedgerResetCapability,
 		adminCommunityActivityListCapability,
 		adminCommunityOrphanForksCleanupCapability,
+		adminCommunityListingLicenseBackfillCapability,
 		adminOrphanPackageStorageCleanupCapability,
 		adminOrgResourceTransferCapability,
 		adminPackageTransferCapability,

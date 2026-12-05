@@ -19,23 +19,19 @@ This page is the second-agent briefing. People paste one short prompt on
 
 ## Job
 
-Find what already exists on this account. Reuse it once. Stop.
-
-Search first. When a memory or a package is already there, invoke that same
-thing and show the result in this agent.
+Search the connected account for a saved package or personal memory. Reuse one
+and stop; do not recreate it.
 
 ## Success
 
-After one search and one invoke, cite the memory and/or package by name. That
-citation is the proof that Kody traveled with the person.
+Show the exact memory or package you reused and the result.
 
 ## When reuse finds nothing
 
-If search finds no memory and no package to reuse, open
-`search({ entity: "guide:onboarding" })` and help them make one small useful
-thing. Then reuse that here.
+Say so. Check whether the client is signed in to the same account and org before
+proposing new state.
 
 ## What a proof looks like
 
-Name the memory subject or package you reused, and show it working in this
-agent. One short proof is enough.
+Run a saved read-only export, or use an existing preference and tell the user
+where it came from.

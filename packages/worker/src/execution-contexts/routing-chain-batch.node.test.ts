@@ -428,3 +428,63 @@ test('a run routed right after the chain is replaced with cloud follows the new 
 	expect(outcome.kind).toBe('cloud')
 	expect(outcome.metadata).toBeNull()
 })
+
+test('a caller that gives up on a context run settles only after the context dropped it', async () => {
+	const { sqlite, env } = setup()
+	insertContext(sqlite, { id: 'ec_a' })
+	setChain(sqlite, operator, ['ec_a'])
+	let endRun: (value: unknown) => void = () => {}
+	const result = new Promise((resolve) => (endRun = resolve))
+	let finishCancel: () => void = () => {}
+	const cancel = vi.fn(
+		(input: { reason: string }) =>
+			new Promise<{ cancelled: boolean }>((resolve) => {
+				endRun({ state: 'cancelled', reason: input.reason })
+				finishCancel = () => resolve({ cancelled: true })
+			}),
+	)
+	const awaitResult = vi.fn(() => result)
+	const sessions = {
+		idFromName: (ecid: string) => ecid,
+		get: () => ({
+			dispatch: async () => ({ outcome: 'committed' }),
+			awaitResult,
+			cancel,
+		}),
+	}
+	const caller = new AbortController()
+	let settled = false
+	const routing = routeExecute({
+		env: { ...env, EXECUTION_CONTEXT_SESSION: sessions } as unknown as Env,
+		request: {
+			userId: operator,
+			handle: operator,
+			orgId,
+			orgSlug: 'acme',
+			scopes: null,
+			credentialKind: 'session',
+		},
+		args: {},
+		runId: 'run_1',
+		runRecord: null,
+		code: 'export default async () => 1',
+		params: {},
+		credentials: null,
+		apiUrl: 'https://kody.test',
+		waitMs: 60_000,
+		signal: caller.signal,
+	}).finally(() => (settled = true))
+	await vi.waitFor(() => expect(awaitResult).toHaveBeenCalledTimes(1))
+	caller.abort(new Error('deadline'))
+	await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1))
+	await new Promise((resolve) => setTimeout(resolve, 0))
+	expect(settled).toBe(false)
+
+	finishCancel()
+	const outcome = await routing
+	expect(cancel).toHaveBeenCalledWith({
+		runId: 'run_1',
+		reason: 'caller_cancelled',
+	})
+	expect(outcome.kind).toBe('ran')
+})

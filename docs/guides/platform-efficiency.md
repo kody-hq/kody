@@ -10,55 +10,27 @@ category: platform
 
 # Runtime and efficiency
 
-Everything your agent runs in Kody — an ad hoc `execute`, a package export, a
-job, a workflow step, a package app request — runs server-side in a Cloudflare
-Dynamic Worker isolate, not on your laptop and not inside a chat model. Kody
-meters unique Dynamic Worker days so that isolate cost is visible by surface.
-This page states that cost model once. Package README and AGENTS.md files do not
-repeat it.
-
-> [!WATCH] https://www.youtube.com/watch?v=KE8SpFKzoNg Watch: Kody credits and
-> cost: what you pay for and how to spend less
+Kody cloud meters unique Dynamic Worker days and rows read. Reuse stable code
+with different inputs to avoid counting a new worker. Runs on your own
+[execution context](./execution-contexts.md) use zero cloud worker units unless
+they fall back.
 
 ## Unique worker days
 
-Cloudflare bills **unique Dynamic Worker isolates** (a worker id) **per UTC
-day**. Kody records that unit as the `unique_worker_days` / `dynamic_worker_day`
-meter.
+`unique_worker_days` / `dynamic_worker_day` counts the first use of a worker ID
+per UTC day. Identity follows actor, storage context, code, and your modules
+(republishing changes it); Kody deploys do not add a charge. Local runs cost
+zero unless they fall back. `execute` reports `ranOn.workerUnits`.
 
-- The first use of a given worker id on a UTC day counts once for that user.
-- Repeating the same worker id on the same UTC day does not add another day.
-- The billed worker follows only what you control: the acting user, storage
-  context, your code, and your own modules (saved and published package source,
-  so a republish is a new worker). The same user and code count once per UTC
-  day; different code or a different user is a different worker.
-- Kody deploys do not start a new billed worker. A deploy that changes Kody's
-  executor or runtime can load a fresh isolate, but unchanged code that already
-  ran today does not count again.
-- Runs on an [execution context](./execution-contexts.md) (your own machine) do
-  not count: they run in workerd there, not in a Kody cloud isolate. A run that
-  falls back to Kody cloud counts like any cloud run.
-- Every `execute` response says what that call charged in `ranOn.workerUnits`
-  and its "Ran on …" line (`Ran on nautilus (your machine), 0 worker units.`).
+See **Worker compute** under `/@<slug>/-/usage` or `usageGet`. Pro meters past
+its monthly include against prepaid credits, then stops; no overage invoice.
+Free compute over the include never emails, charges, or blocks. Free and
+retired/gifted Pro without prepaid credits keep execute caps. See
+[Pricing](https://kody.codes/pricing).
 
-Workspace usage (`/@<slug>/-/usage` and `usageGet`) shows this meter as **Worker
-compute**, next to **Rows read** and the execute caps. The $12 Pro plan includes
-a monthly amount of both. Past the include, usage is charged from prepaid
-credits until they run out, and then usage past the include stops. Free, and Pro
-accounts without prepaid credits (retired plans or gifted months), keep their
-daily and weekly caps instead — see [Pricing](https://kody.codes/pricing).
-Nobody is invoiced for overage.
-
-On Free, Worker compute past the include is informational: it never charges the
-account or stops runs, and Kody does not email about it. Execute caps are the
-Free limit. Do not spend execute calls diagnosing a high Worker compute count on
-Free; move repeated ad hoc work into packages or triggers instead.
-
-When a hosted `execute` call starts a new worker and the workspace has used 80%
-or more of its included Worker compute this month, that response carries a
-one-time usage heads-up in `warnings` (and its text), once per workspace per UTC
-month. It goes with the 80% and 100% warning emails rather than replacing them;
-Free and other plans without a credit wallet do not get it.
+Hosted execute that starts a new worker at or above 80% adds one `warnings`
+notice per workspace per UTC month. Free and plans without a wallet do not get
+it.
 
 ### Usage warnings
 
@@ -103,26 +75,10 @@ The same meter is tagged with the surface that minted the isolate:
 | `app_fetch` / `app_realtime` | A package app HTTP or websocket isolate     |
 | `webhook`                    | Authenticated inbound webhook delivery      |
 
-Saved packages, jobs, and other durable surfaces reuse a stable isolate when the
-published module graph stays the same. Ad hoc `execute` identity follows the
-acting user plus the module graph of that execute run. Varying `params` and
-`packageContext` reuse that isolate — put args in `params`, not literals in
-`code`:
-
-```ts
-import { kody } from 'kody:runtime'
-
-// Bad: each distinct literal is another isolate
-export default async function main() {
-	return await kody.emailSend({ subject: 'Hello', text: 'Hi' })
-}
-
-// Good: same graph, vary via params
-export default async function main(params) {
-	return await kody.emailSend(params)
-}
-// execute({ code, params: { subject: 'Hello', text: 'Hi' } })
-```
+Stable published module graphs reuse isolates. Ad hoc identity follows actor and
+module graph; vary `params` and `packageContext` instead of literals, e.g.
+`execute({ code, params: { subject: 'Hello', text: 'Hi' } })` with a stable
+export calling `kody.emailSend(params)`.
 
 ## Choosing a surface
 
@@ -131,7 +87,7 @@ Search first, then pick the smallest durable home that matches the work:
 - A built-in capability or an existing saved-package export, called from
   `execute` or another package.
 - A saved package when the behavior will be reused, scheduled, tested, or
-  evolved — see [Package lifecycle](./package-lifecycle.md) and
+  evolved - see [Package lifecycle](./package-lifecycle.md) and
   [Package authoring](./package-authoring.md).
 - A [workflow](../use/workflows.md) for durable multi-step or deferred work.
 
@@ -140,7 +96,7 @@ lives in a package so later runs share that package's module graph.
 
 ## Related
 
-- [Jobs, workflows, and webhooks](./triggers.md) — which surface starts a run
+- [Jobs, workflows, and webhooks](./triggers.md) - which surface starts a run
 - [Execute and workflows](../use/execute.md)
 - [Plans and pricing](https://kody.codes/pricing)
 - Contributor metering schema:

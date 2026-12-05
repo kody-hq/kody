@@ -28,6 +28,7 @@ import {
 import {
 	assertNoPlatformSuppliedNodeModules,
 	createNodeModulesResolutionPlugin,
+	bundleWithInstalledNpmDependencies,
 } from './package-bundle-node-modules.ts'
 import { createPackageAppJsxBundleOptions } from './package-app-tsconfig.ts'
 import { createUnsupportedImportsPlugin } from './package-bundle-unsupported-imports.ts'
@@ -347,26 +348,32 @@ export async function buildKodyAppClientBundle(input: {
 	// Keep the experimental bundler out of the Worker's top-level deploy graph.
 	const { createWorker } = await importWorkerBundler()
 	const wasmModules = new Map<string, BundledWasmModule>()
-	const bundle = await createWorker({
-		files,
-		entryPoint,
-		bundle: true,
-		target: 'es2022',
-		...createPackageAppJsxBundleOptions(input.sourceFiles),
-		__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
-			...(externals.length > 0 ? [createClientExternalsPlugin(externals)] : []),
-			createWasmUrlPlugin({
-				files: input.sourceFiles,
-				collected: wasmModules,
-				readExternal: createClientWasmExternalReader({
-					env: input.env,
-					rootPackage,
-					bundleLabel,
-				}),
+	const bundle = await bundleWithInstalledNpmDependencies({
+		bundleLabel,
+		build: () =>
+			createWorker({
+				files,
+				entryPoint,
+				bundle: true,
+				target: 'es2022',
+				...createPackageAppJsxBundleOptions(input.sourceFiles),
+				__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
+					...(externals.length > 0
+						? [createClientExternalsPlugin(externals)]
+						: []),
+					createWasmUrlPlugin({
+						files: input.sourceFiles,
+						collected: wasmModules,
+						readExternal: createClientWasmExternalReader({
+							env: input.env,
+							rootPackage,
+							bundleLabel,
+						}),
+					}),
+					createUnsupportedImportsPlugin({ files, side: 'client' }),
+					createNodeModulesResolutionPlugin(files),
+				],
 			}),
-			createUnsupportedImportsPlugin({ files, side: 'client' }),
-			createNodeModulesResolutionPlugin(files),
-		],
 	})
 	const bundledModule = bundle.modules[bundle.mainModule]
 	const source =

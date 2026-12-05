@@ -2253,3 +2253,48 @@ test('shell commands are listed newest first for one org, without named commands
 	expect(first.rows).toHaveLength(1)
 	expect(first.more).toBe(true)
 })
+
+test('session DO creates indexes for hot alarm, nonce, ticket, and pruning queries', async () => {
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName('ec_indexes'),
+	)
+	await runInDurableObject(stub, async (_instance, state) => {
+		const indexes = state.storage.sql
+			.exec<{ name: string }>(
+				`SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'`,
+			)
+			.toArray()
+			.map((row) => row.name)
+		expect(indexes).toEqual(
+			expect.arrayContaining([
+				'history_dispatched',
+				'runs_state_deadline',
+				'runs_created_at',
+				'nonces_expires_at',
+				'tickets_expires_at',
+				'audit_at',
+				'queued_expires_at',
+			]),
+		)
+
+		const planQueries = [
+			`SELECT COUNT(*) FROM runs WHERE state IN ('dispatched', 'committed')`,
+			`SELECT run_id FROM runs WHERE state = 'committed' AND deadline <= 1000`,
+			`SELECT MIN(deadline) FROM runs WHERE state = 'committed'`,
+			`DELETE FROM runs WHERE created_at < 1000 AND state NOT IN ('dispatched', 'committed')`,
+			`DELETE FROM nonces WHERE expires_at <= 1000`,
+			`DELETE FROM tickets WHERE expires_at <= 1000`,
+			`DELETE FROM audit WHERE at < 1000`,
+			`DELETE FROM queued WHERE expires_at <= 1000`,
+		]
+		for (const query of planQueries) {
+			const plan = state.storage.sql
+				.exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`)
+				.toArray()
+				.map((row) => row.detail)
+				.join(' | ')
+			expect(plan).toContain('USING')
+			expect(plan).not.toMatch(/\bSCAN\b/)
+		}
+	})
+})

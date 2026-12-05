@@ -14,7 +14,7 @@ import {
 	enforcePackageAppSetCookieHttpOnly,
 	type PackageAppCookieFinding,
 } from './package-app-cookie-httponly.ts'
-import { isPackageAppOwnCookieName } from './package-app-cookie-prefix.ts'
+import { isPackageAppOwnCookieName } from '@kody-internal/shared/package-app-cookie-name.ts'
 import {
 	packageAppDispatchTimingHeader,
 	packageAppRequestIdHeader,

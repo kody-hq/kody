@@ -35,6 +35,15 @@ export type ManualIncident = ManualIncidentContent & {
 	}>
 }
 
+export type StatusIncidentWindow = { startedAt: string; resolvedAt: string }
+export const statusIncidentWindowLimit = 10
+
+export type AttachedStatusIncident = {
+	incident: ManualIncident
+	component: PublicStatusComponentId
+	windows: Array<StatusIncidentWindow>
+}
+
 export const manualIncidentTitleLimit = 140
 export const manualIncidentBodyLimit = 6000
 export const manualIncidentNoteLimit = 600

@@ -10,60 +10,37 @@ category: platform
 
 # Kody Open API
 
-The Kody Open API and MCP `api` tool are available to every signed-in account.
-Call Kody over HTTPS at [api.kody.codes](https://api.kody.codes)
-(`/openapi.json` and `/v1/*`), run one operation from an agent with MCP `api`,
-or use `kody api` from a terminal. Interactive docs:
-[api-docs.kody.codes](https://api-docs.kody.codes).
-
-This page covers the three ways to call it, minting scoped API tokens, editing a
-Files page with `pagePatch`, and metering.
+Call Kody from a signed-in agent with MCP `api`, from a terminal with
+`kody api`, or over HTTPS at [api.kody.codes](https://api.kody.codes). Browse
+the schema at [api-docs.kody.codes](https://api-docs.kody.codes), then
+[mint a scoped token](#mint-a-scoped-api-token) for HTTPS or CI.
 
 ## What it is
 
-- **Kody Open API** — JSON HTTP at [api.kody.codes](https://api.kody.codes)
-  (`/openapi.json` and `/v1/*`).
-- **MCP `api` tool** — run one Open API operation (`operationId` + `params`)
-  from a connected agent. Use it to mint, list, and revoke scoped API tokens
-  (`tokenCreate` / `tokenList` / `tokenRevoke`). There is no account UI for
-  tokens.
-- **CLI `kody api`** — the same call from a terminal:
-  `kody api <operationId> --params '<json>'`. For large params, read them from a
-  file (`kody api pagePatch --params-file patch.json`) or pipe them in
-  (`cat patch.json | kody api pagePatch --params -`).
+| Surface | Request                                                                                    |
+| ------- | ------------------------------------------------------------------------------------------ |
+| HTTPS   | `/v1/*` with a Bearer token; schema at [openapi.json](https://api.kody.codes/openapi.json) |
+| MCP     | `api({ operationId, params })` as the signed-in user                                       |
+| CLI     | `kody api <operationId> --params '<json>'`                                                 |
 
-For CLI `--local` setup and usage (CapabilityProxy / package-graph), see
-[Local CLI execute](./local-execute.md) (`guide:local_execute`). That path is
-separate from Open API; some `/v1` routes exist so the CLI can hop to origin.
+For large CLI inputs, use `kody api pagePatch --params-file patch.json` or
+`cat patch.json | kody api pagePatch --params -`.
+[Local CLI execute](./local-execute.md) is separate; some `/v1` routes bridge it
+to Kody.
 
 ## Mint a scoped API token
 
-With MCP `api` available, mint a token (value returned once). Lifetime is
-required: `short` (1h idle / 24h max), `long` (14d idle / 3mo max), or both
-`idle_ttl_seconds` and `max_lifetime_seconds`. Tokens default to
-`org_binding: "org"` (fixed to the current request org). Pass
-`"org_binding": "user"` for a person-owned token that selects an org per request
-with `?org=<slug>` (see [Git credential helper](./auth-setup-git.md)).
+Call
+`api({ operationId: "tokenCreate", params: { name: "ci-bot", scopes: ["org:read", "search:read"], lifetime: "short" } })`.
+Lifetime is required: `short` (1h idle / 24h max), `long` (14d idle / 3mo max),
+or both `idle_ttl_seconds` and `max_lifetime_seconds`. Default
+`org_binding: "org"` fixes the org; `"user"` selects per request with
+`?org=<slug>`.
 
-```json
-{
-	"operationId": "tokenCreate",
-	"params": {
-		"name": "ci-bot",
-		"scopes": ["org:read", "search:read"],
-		"lifetime": "short"
-	}
-}
-```
-
-Include `"org:execute"` in `scopes` only when a headless CLI needs
-CapabilityProxy / package-graph over a `kody_at_…` token (see
-[Local CLI execute](./local-execute.md)). Put the value in the environment
-(`KODY_API_TOKEN`); never paste it into chat.
-
-List and revoke with `tokenList` / `tokenRevoke`, or the same operations over
-HTTP. Step by step, plus the CLI fallback: [API tokens](./api-tokens.md)
-(`guide:api_tokens`).
+Store the one-time value as `KODY_API_TOKEN`, not in chat. Include `org:execute`
+only for headless CapabilityProxy/package-graph access
+([local execute](./local-execute.md)). See [API tokens](./api-tokens.md)
+(`guide:api_tokens`) for list, rotate, and revoke.
 
 ## Edit a Files page (`pagePatch`)
 
@@ -98,31 +75,11 @@ operations; the batch applies whole or not at all.
 }
 ```
 
-Each operation has a `kind` and accepts only the fields for that kind, as do
-blocks in the batch. `after_id` names a block present at that step in the batch,
-other than the block being moved; `null` places the block first. A `replace`
-supplies the whole replacement block with the ID of the block it replaces.
-
-| Operation `kind` | Fields                                       |
-| ---------------- | -------------------------------------------- |
-| `insert`         | `after_id`, `block` (a new block with an id) |
-| `replace`        | `block` (same `id` as the block to replace)  |
-| `move`           | `block_id`, `after_id`                       |
-| `remove`         | `block_id`                                   |
-
-Every block has an `id` UUID and a `kind`:
-
-| Block `kind`                                                                                | Fields                                                     |
-| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `paragraph`, `heading`, `bullet`, `numbered`, `task`, `quote`, `callout`, `code`, `mermaid` | `text`, optional boolean `checked` (used by tasks)         |
-| `table`                                                                                     | `rows`: one or more nonempty string arrays of equal length |
-| `file`                                                                                      | `fileId`: an attached file ID                              |
-| `collapse`, `link`                                                                          | `title`, `text`                                            |
-| `contents`                                                                                  | none                                                       |
-
-If `kind` is missing or invalid, validation lists the supported kinds and their
-fields. For an unexpected field, validation lists the fields for that kind and
-suggests a correction when it recognizes the name.
+Use the [`pagePatch` operation schema](https://api.kody.codes/openapi.json) for
+operation and block fields; validation names the allowed fields for invalid
+kinds or unexpected fields. `after_id` points to a block present at that step
+(not the moved block), or `null` for first. A replacement uses the existing
+block ID.
 
 ### Retry and rebase
 
@@ -130,9 +87,9 @@ A response with `ok: false` means nothing was written. It carries
 `current_revision_id` and `current` (the current page JSON with every block ID
 and kind):
 
-- `code: "revision_conflict"` — the page changed after your base. Rebuild the
+- `code: "revision_conflict"` - the page changed after your base. Rebuild the
   operations from `current`.
-- `code: "invalid_patch"` — the batch does not fit the page. Read `message` for
+- `code: "invalid_patch"` - the batch does not fit the page. Read `message` for
   the reason. `operation_index` is zero-based for an error such as an unknown
   block ID, or `null` for a batch-level error such as a final page over 250
   blocks.
@@ -150,11 +107,11 @@ still meters as usual.
 
 ## Where to go next
 
-- [api-docs.kody.codes](https://api-docs.kody.codes) — interactive OpenAPI
-- [API versioning and deprecation](./api-versioning.md) — `/v1` policy, windows,
+- [api-docs.kody.codes](https://api-docs.kody.codes) - interactive OpenAPI
+- [API versioning and deprecation](./api-versioning.md) - `/v1` policy, windows,
   `Retry-After` on `429`
-- [Local CLI execute](./local-execute.md) — `@kodycodes/cli execute --local`
-- [Runtime and efficiency](./platform-efficiency.md) — how cloud execute meters
+- [Local CLI execute](./local-execute.md) - `@kodycodes/cli execute --local`
+- [Runtime and efficiency](./platform-efficiency.md) - how cloud execute meters
   worker days
 - Contributor detail:
   [Open API architecture](../contributing/architecture/open-api.md)

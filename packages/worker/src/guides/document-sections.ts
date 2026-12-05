@@ -1,4 +1,5 @@
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { markdownSectionAnchor } from '#universal/markdown-first-party.ts'
 import {
 	FileAnchorError,
 	formatLineExcerpt,
@@ -11,6 +12,7 @@ export type DocumentHeading = {
 	level: number
 	title: string
 	slug: string
+	aliases?: Array<string>
 	start: number
 	end: number
 }
@@ -70,10 +72,19 @@ export function parseDocumentHeadings(
 		if (!headingMatch) continue
 		const marks = headingMatch[1] ?? ''
 		const rawTitle = headingMatch[2] ?? ''
+		const aliases: Array<string> = []
+		for (let previous = index - 1; previous >= 0; previous--) {
+			const line = lines[previous] ?? ''
+			if (line.trim() === '') continue
+			const alias = markdownSectionAnchor(line)
+			if (!alias) break
+			aliases.unshift(alias)
+		}
 		parsed.push({
 			level: marks.length,
 			title: rawTitle.replace(/\s+#+\s*$/, '').trim(),
 			start: index,
+			...(aliases.length > 0 ? { aliases } : {}),
 		})
 	}
 
@@ -102,6 +113,7 @@ export function findDocumentHeading(
 	const requestedSlug = slugifyDocumentHeading(requested)
 	return (
 		headings.find((heading) => heading.slug === requested) ??
+		headings.find((heading) => heading.aliases?.includes(requested)) ??
 		headings.find((heading) => heading.slug === requestedSlug) ??
 		headings.find(
 			(heading) => normalizeHeadingKey(heading.title) === requested,

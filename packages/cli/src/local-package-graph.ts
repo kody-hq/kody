@@ -1214,6 +1214,13 @@ function describePackageGraphFailure(
 			{ status, code: code ?? 'not_found' },
 		)
 	}
+	if (code === 'execution_context_lease_invalid') {
+		return new LocalPackageGraphError(
+			failure?.message ??
+				`Execution context hop lease was rejected with HTTP ${status} (${url.pathname}).`,
+			{ status, code },
+		)
+	}
 	if (status === 401) {
 		// Same wording as CapabilityProxy session 401 — package-graph is now the auth gate.
 		const message = isScopedApiToken(token)

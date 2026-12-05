@@ -25,10 +25,7 @@ import {
 	commentSchema,
 	threadCommentPageSchema,
 } from '#universal/file-collaboration.ts'
-import {
-	pagePatchSchema,
-	pagePatchShapeSummary,
-} from '#universal/workspace-page.ts'
+import { pagePatchSchema } from '#universal/workspace-page.ts'
 import { z } from 'zod'
 import { defineDomain } from '#mcp/capabilities/define-domain.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -445,7 +442,7 @@ export const filesDomain = defineDomain({
 			readOnly: false,
 			destructive: false,
 			description:
-				'Create or reply to a file discussion, edit your own comment, resolve/reopen a thread, remove a comment under moderation policy, or mark a discussion read. Use unique operation IDs for safe retries and expectedVersion for changes. Video and audio anchors use timeMs from the start of playback. Audio, image, JSON and CSV anchors require the current revisionId from fileCollaborationGet. Image x and y are fractions from the top-left of the image. JSON pointer is a JSON Pointer (empty string for the root). CSV row and column are zero-based and row 0 is the header. Text anchors use encoded Yjs relative positions. Author identity comes from authentication. Mentions do not start agents.',
+				'Create, reply, edit own comment, resolve/reopen, remove under moderation policy or mark read. Unique operation IDs make retries safe; use expectedVersion on changes. Audio/image/JSON/CSV anchors need the current revisionId from fileCollaborationGet. Audio/video timeMs starts at playback start; image x/y are top-left fractions; JSON Pointer "" means root; CSV indices are zero-based, row 0 header; text uses encoded Yjs relative positions. Auth supplies author; mentions start no agents.',
 			inputSchema: z.object({
 				file_id: fileIdSchema,
 				command: commentCommandSchema,
@@ -526,9 +523,7 @@ export const filesDomain = defineDomain({
 			readOnly: false,
 			destructive: false,
 			description:
-				'Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first; send its headVersion (or revisionId when absent) as base_revision_id and a new UUID as write_id. A null after_id places the block first. Replace keeps the supplied block id. ' +
-				pagePatchShapeSummary +
-				' Example operations: insert {"kind":"insert","after_id":null,"block":{"id":"<new uuid>","kind":"paragraph","text":"Hello"}}; replace {"kind":"replace","block":{"id":"<block id>","kind":"table","rows":[["A","B"],["1","2"]]}}; move {"kind":"move","block_id":"<block id>","after_id":"<other block id>"}; remove {"kind":"remove","block_id":"<block id>"}. A batch applies whole or not at all. When ok is false (code revision_conflict or invalid_patch), nothing was written: rebuild the operations from current, send current_revision_id as base_revision_id, and use a new write_id. Reuse a write_id only to resend the identical request.',
+				'Atomically edit page blocks by stable ID. Read fileGet first: use headVersion (else revisionId) as base_revision_id and a new UUID as write_id. Insert {kind, after_id, block}, replace {kind, block}, remove {kind, block_id}, or move {kind, block_id, after_id}; null after_id means first. Replace keeps the block ID. Examples (see input schema for block shapes): {"kind":"insert","after_id":null,"block":{"id":"<new uuid>","kind":"paragraph","text":"Hello"}}. On revision_conflict or invalid_patch nothing was written; rebuild from current, use current_revision_id as base_revision_id and send a new write_id. Reuse write_id only for the identical request.',
 			inputSchema: pagePatchSchema,
 			outputSchema: pagePatchOutputSchema,
 			handler: (args, ctx) => patchPage(ctx, args),

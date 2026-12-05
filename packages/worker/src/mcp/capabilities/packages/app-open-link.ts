@@ -32,7 +32,7 @@ export const appOpenLinkCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'none',
 		description:
-			'Get a link that opens a hosted package app in your own browser as the signed-in person, e.g. appOpenLink({ app: "@acme/board" }). The link works once, within 5 minutes, and signs that browser in to that one app for an hour with this credential\'s profile and scopes. Use appFetch for programmatic calls. See /docs/agent-apps.',
+			'Open a hosted app in a browser as the signed-in person: appOpenLink({ app: "@example/board" }). Treat the one-use link like a password. It expires after five minutes and signs the browser in with this credential\'s profile and scopes for an hour. Use appFetch for code. See /docs/agent-apps.',
 		keywords: [
 			'app',
 			'package app',

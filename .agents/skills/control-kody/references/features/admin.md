@@ -11,8 +11,8 @@ history with the read-only `adminOrgSeatQuantityReport` capability.
 
 ## Seed / reach
 
-Non-admin seed (`jane@example.com` / preview `me@kentcdodds.com`) expects 403.
-Local admin: `kody@example.com` / `ilikecode`.
+Expect 403 for the default non-admin seed. Use the
+[local admin seed](./README.md#seed-users) for allowed requests.
 
 ```bash
 npm run control-kody -- login

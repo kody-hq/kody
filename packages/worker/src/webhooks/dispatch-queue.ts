@@ -16,6 +16,7 @@ import {
 	settleQueueBatch,
 } from '#worker/outbound/queue-settlement.ts'
 import {
+	isDeadlineExceededError,
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
@@ -143,30 +144,23 @@ export async function processWebhookDispatch(
 		)
 		return 'terminal'
 	}
-	const response = await withDeadline(
-		{
-			label: 'webhook dispatch: invoke export',
-			timeoutMs: webhookInvokeTimeoutMs,
-		},
-		(signal) =>
-			dispatchWebhookInvocation({
-				env,
-				endpoint: message.endpoint,
-				packageKodyId: message.packageKodyId,
-				exportName: message.exportName,
-				params: resolved.params,
-				idempotencyKey: message.idempotencyKey,
-				claimOwner: message.deliveryId,
-				...(message.idempotencyParamsHash === 'ignore'
-					? { idempotencyParamsHash: 'ignore' as const }
-					: {}),
-				...(resolved.idempotencyHashParams
-					? { idempotencyHashParams: resolved.idempotencyHashParams }
-					: {}),
-				executorTimeoutMs: backgroundExecutorTimeoutMs,
-				signal,
-			}),
-	)
+	let response: Awaited<ReturnType<typeof dispatchWebhookInvocation>>
+	try {
+		response = await invokeWithDeadline(message, resolved, env)
+	} catch (error) {
+		// A shorter inner deadline (a ledger write, say) keeps its normal retry.
+		const invokeDeadline =
+			isDeadlineExceededError(error) &&
+			error.label === webhookInvokeDeadlineLabel
+		if (!invokeDeadline) throw error
+		return await parkInvokeDeadline({
+			message,
+			env,
+			error,
+			attempts,
+			startedAt: dispatchStartedAt,
+		})
+	}
 	const retryableCode = readPreExecutionPackageInvocationInfrastructureCode({
 		status: response.status,
 		body: asInvocationResponseBody(response.body),
@@ -274,6 +268,97 @@ const kvDeadline = (label: string) => ({
 const queueSendTimeoutMs = 30_000
 /** The executor has its own timeout; this only catches a call that never settles. */
 const webhookInvokeTimeoutMs = backgroundExecutorTimeoutMs + 60_000
+/** Room for the aborted invoke to cancel its run and finish its ledger row. */
+const webhookInvokeDeadlineLabel = 'webhook dispatch: invoke export'
+const webhookInvokeDrainMs = outboundTimeoutMs.durableObject
+const webhookInvokeDeadlineErrorCode = 'invocation_deadline_exceeded'
+
+function invokeWithDeadline(
+	message: WebhookDispatchQueueMessage,
+	resolved: {
+		params: Record<string, unknown>
+		idempotencyHashParams?: Record<string, unknown> | null
+	},
+	env: Env,
+) {
+	return withDeadline(
+		{
+			label: webhookInvokeDeadlineLabel,
+			timeoutMs: webhookInvokeTimeoutMs,
+			drainMs: webhookInvokeDrainMs,
+		},
+		(signal) =>
+			dispatchWebhookInvocation({
+				env,
+				endpoint: message.endpoint,
+				packageKodyId: message.packageKodyId,
+				exportName: message.exportName,
+				params: resolved.params,
+				idempotencyKey: message.idempotencyKey,
+				claimOwner: message.deliveryId,
+				...(message.idempotencyParamsHash === 'ignore'
+					? { idempotencyParamsHash: 'ignore' as const }
+					: {}),
+				...(resolved.idempotencyHashParams
+					? { idempotencyHashParams: resolved.idempotencyHashParams }
+					: {}),
+				executorTimeoutMs: backgroundExecutorTimeoutMs,
+				signal,
+			}),
+	)
+}
+
+/**
+ * The export's own limit ends a slow export first, so an invoke that outlives
+ * it is a platform fault: report it, record it, and park it. Retrying would
+ * run the export again, so it waits in the DLQ for an explicit replay.
+ */
+async function parkInvokeDeadline(input: {
+	message: WebhookDispatchQueueMessage
+	env: Env
+	error: Error
+	attempts: number
+	startedAt: string
+}): Promise<'park'> {
+	const { message, env } = input
+	reportConsumerError('webhook-dispatch-invoke-deadline-exceeded', {
+		endpointId: message.endpoint.id,
+		error: input.error,
+	})
+	const minutes = (ms: number) => Math.round(ms / 60_000)
+	try {
+		await withDeadline(runLogDeadline('record deadline'), () =>
+			recordWebhookDelivery({
+				env,
+				endpoint: message.endpoint,
+				kodyId: message.packageKodyId,
+				outcome: 'failed',
+				httpStatus: 504,
+				error: webhookInvokeDeadlineErrorCode,
+				payloadBytes: message.payloadBytes,
+				invocationId: message.deliveryId,
+				attempts: input.attempts,
+				startedAt: input.startedAt,
+				receivedAt: message.receivedAt,
+				invocationErrorCode: webhookInvokeDeadlineErrorCode,
+				logs: [
+					{
+						level: 'error',
+						message: `Kody stopped waiting on this export after the ${minutes(webhookInvokeTimeoutMs)} minute webhook dispatch deadline and asked it to stop. Exports get ${minutes(backgroundExecutorTimeoutMs)} minutes, so this was a Kody fault, not your code. The delivery is parked and does not rerun on its own; replay it to run it again. If the export does slow work, return within ${minutes(backgroundExecutorTimeoutMs)} minutes and hand the slow part to a job or workflow.`,
+					},
+				],
+				requirePersistence: true,
+			}),
+		)
+	} catch (error) {
+		// The DLQ row still shows the delivery; a retry would rerun the export.
+		reportConsumerError('webhook-dispatch-deadline-record-failed', {
+			endpointId: message.endpoint.id,
+			error,
+		})
+	}
+	return 'park'
+}
 
 type DispatchAttempt = {
 	queueMessage: Message<unknown>
@@ -665,7 +750,8 @@ async function recordExhausted(
  * A delivery that ended in a platform fault parks in the webhook DLQ (the
  * same row its consumer writes) instead of being acked away, and keeps its
  * spilled body, so adminDeadLetterQueueReplay runs it again under its
- * delivery id. The invocation ledger freed the key, so the replay executes.
+ * delivery id. The invocation ledger freed the key (a deadline cancel frees
+ * it too), so the replay executes.
  */
 async function parkDelivery(
 	{ queueMessage, message, attempts }: DispatchAttempt,

@@ -11,45 +11,10 @@ category: platform
 
 # Google OAuth walkthrough
 
-<!--
-Agent notes — for AI agents explaining or recreating this loop:
-
-- The web page at /docs/google-oauth is an interactive transcript of the
-  same story. This markdown is the playbook.
-- Do not invent Google console UI, URLs, or scopes. Open
-  `guide:provider_google`, `guide:oauth`, and `guide:integration_bootstrap`
-  with `search({ entity })` and follow those.
-- Inbox reading (gmail.readonly) needs a Google Cloud OAuth client the
-  user owns. Do not start already knowing the 7-day Testing-status trap —
-  discover that from the guides.
-- Walk the user one console step at a time. Wait for "done" between:
-  Cloud project → enable Gmail API → Google Auth Platform Get started →
-  Web client with redirect https://kody.codes/connect/oauth → Data Access
-  gmail.readonly → Audience test user → Publish to Production (7-day
-  Testing refresh-token trap / invalid_grant).
-- Send a prefilled /connect/oauth URL from provider_google with
-  gmail.readonly, gmail.googleapis.com in allowedHosts, confidential
-  flow, access_type=offline, and prompt=consent. Client ID and secret
-  go on that Kody form only — never accept them in chat.
-- After authorize, smoke-test with createAuthenticatedFetch('google')
-  against the Gmail profile URL from provider_google. Do not create a
-  package in this story; the payoff is a working integration.
-- Tool names exposed to the agent are only search or execute. Official
-  guides load through `search({ entity: "guide:{id}" })`. Nested calls
-  such as `createAuthenticatedFetch` live inside execute code. Every tool
-  needs a note. Search markdown starts with "# Search results"; guide
-  entity detail with "# Guide —"; execute text with "conversationId: ".
-- search and execute can take a short memoryContext (task plus a couple
-  of entities). This story needs no memory writes and may have zero
-  memories.
--->
-
-Connecting Google means creating an OAuth client the user owns in Google Cloud,
-then finishing on `/connect/oauth`. Inbox reading needs the `gmail.readonly`
-scope on that client.
-
-This page is the playbook. The same story is an interactive transcript at
-`/docs/google-oauth` on the origin you fetched this guide from.
+For Gmail read access, register a Google Cloud OAuth app you own and connect it
+at `/connect/oauth`. Follow [Google provider setup](./providers/google.md) for
+exact scopes and links. Add credentials in the form, never in chat. The goal is
+a working `gmail.readonly` integration, not a package.
 
 ## The loop
 

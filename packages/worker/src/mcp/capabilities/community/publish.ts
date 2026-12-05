@@ -21,7 +21,7 @@ export const communityPublishCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'package:publish',
 		description:
-			'Make a saved package public (first community listing), or force-refresh an already-public listing to the current published_commit. Default-branch HEAD becomes world-readable and forkable, and the package appears on /community. Prefer packageUpdate with changes.visibility: "public" for the first publish. After that, packagePublishExternalPush / promote auto-advance the listing pin — you do not need a separate republish step. Before calling for a first publish, review the package for overly personal content (package_authoring visibility). If anything looks personal, stop, tell the user, suggest generalizing, and wait for explicit go-ahead. No license, logo, or Intent platform gates. Runtime uses published_commit. Listings owned by anyone are third-party code — review before forking.',
+			'Make default-branch HEAD world-readable and forkable on /community or refresh the listing to published_commit. Prefer packageUpdate changes.visibility: "public" for first listing; subsequent publish/promote advances the pin. Before first listing, review for personal content (package_authoring visibility). Stop, report, suggest generalizing and wait for explicit approval if found. No license, logo or Intent gate. Runtime uses published_commit. Review third-party code before forking.',
 		keywords: [
 			'community',
 			'publish',
