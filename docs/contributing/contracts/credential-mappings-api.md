@@ -562,26 +562,18 @@ export type CredentialApprovalSuccess = {
 }
 ```
 
-- `GET` resolves the proposal for the signed-in viewer and returns
-  `CredentialApprovalView`. It never writes. 401 without a session; 404 when the
-  org or package is not visible or the viewer lacks `package:execute`.
-- `POST { action: 'approve', fingerprint }` re-resolves the same query:
-  - `canApprove` is false now: `400 CredentialApprovalFailure`.
-  - A different fingerprint (a credential was replaced, or a mapping changed
-    since review): `409 CredentialApprovalFailure` with the fresh view. Show it
-    and let the person approve again.
-  - A webhook someone else enabled between review and write:
-    `409 CredentialApprovalFailure`.
-  - Otherwise every change, any trigger it enables, and every `enable` trigger
-    not yet on are written in one batch: `200 CredentialApprovalSuccess`, whose
-    view shows the new `before`.
-- One Approve applies trigger mappings and default mappings together.
-- A `proposal=<id>` param names the recorded agent proposal the link came from
-  (see `credentialTriggerPickSet`). The page keeps it on the `.json` GET and
-  POST; it is not a mapping param. Approve records the trigger picks it applied
-  on that proposal only when the viewer is the person the agent acted for and
-  the link still matches the recorded proposal exactly. Otherwise it records
-  nothing; the mapping write still applies.
+- `GET` resolves for the signed-in viewer and never writes: 401 without a
+  session, 404 when the org or package is invisible or `package:execute` is
+  missing.
+- `POST { action: 'approve', fingerprint }` re-resolves: `400` when `canApprove`
+  is now false; `409` with the fresh view when the fingerprint changed (show it
+  and let the person re-approve) or another person enabled the webhook
+  meanwhile; otherwise every change, implied enable and `enable` trigger is
+  written in one batch, `200` with the new `before`.
+- `proposal=<id>` (not a mapping param, kept on GET and POST) names the recorded
+  agent proposal. Approve records applied trigger picks on it only when the
+  viewer is the person the agent acted for and the link matches the record
+  exactly; the write applies regardless.
 
 ### `credentialMappingPropose` (MCP / Open API)
 
@@ -613,22 +605,18 @@ Input:
 }
 ```
 
-Output: `{ approvalUrl, view: CredentialApprovalView, message }`. It validates
-as the caller would approve and returns the absolute approval URL to send to the
-person. It never writes a mapping. `view.canApprove: false` lists what to fix
-first. When an agent calls it (a signed-in person through an MCP OAuth client,
-the CLI, or an API token) and the proposal can be approved, the proposal is
-recorded under that agent and `approvalUrl` carries its `proposal` param.
-
-Open API: `POST /v1/credential-proposals`. Package code cannot call it, and a
-package the caller cannot run is a caller error ("Package not found").
+Output: `{ approvalUrl, view: CredentialApprovalView, message }`. Validates as
+Approve would and never writes a mapping; `canApprove: false` lists fixes. An
+approvable proposal from an agent (MCP OAuth client, CLI or API token) is
+recorded under it and `approvalUrl` carries `proposal`. Open API:
+`POST /v1/credential-proposals`; not callable from package code; an unrunnable
+package is "Package not found".
 
 ### `credentialTriggerPickSet` (MCP / Open API)
 
-The one way an agent writes a pick (ADR 0068 amendment 2026-10-13, "How picks
-change"): it sets one need on the caller's own instance of one trigger, only to
-a value that same agent proposed and the person approved from its link. Use it
-to switch a trigger back to an approved pick after it changed.
+The only agent write of a pick (ADR 0068 amendment 2026-10-13): set one need on
+the caller's own instance of one trigger back to a value that agent proposed and
+the person approved from its link.
 
 Input:
 
@@ -644,31 +632,23 @@ Input:
 
 Output: `{ trigger, needKey, credentials: Array<CredentialRef>, message }`.
 
-- **Agent.** The person (`actor`) plus the request credential: kind `mcp-oauth`,
-  `cli`, or `api-token`, and its id (the OAuth client or token). A browser
-  session, a triggered run, package code, or a client with no id is refused.
-  Another client or token of the same person is another agent.
-- **Guard.** The picks resolve to credential ids exactly as Approve resolves
-  them. The call is refused unless one of this agent's approved proposals for
-  this package holds the same trigger (and webhook endpoint), need, and ids in
-  the same order. A value the agent proposed but nobody approved, a value the
-  person approved on an edited link, and a value another agent proposed are all
+- **Agent** = person plus request credential (`mcp-oauth`, `cli` or `api-token`
+  with an id). Browser sessions, triggered runs, package code and id-less
+  clients are refused; another client of the same person is another agent.
+- **Guard:** picks resolve to ids as in Approve and must equal, in order, an
+  approved proposal of this agent for the same package, trigger (and webhook
+  endpoint) and need. Unapproved, edited-link and other-agent values are
   refused.
-- **Same path.** The write runs through `approveCredentialProposal`: the same
-  validation (kind, provider, Use, webhook enabler), the same one-batch write,
-  and the same audit as Approve.
-- **Never turns a trigger on.** A trigger that is off for the caller is refused;
-  turning it on needs approval.
-- Open API: `PUT /v1/credential-trigger-picks`. There is still no
-  `enablementUpdate` or `enablementEnable { credentials }` that writes arbitrary
-  picks.
+- Writes through `approveCredentialProposal` (same validation, batch and audit).
+  Never turns a trigger on; an off trigger is refused.
+- Open API `PUT /v1/credential-trigger-picks`. No `enablementUpdate` or
+  `enablementEnable { credentials }` writes arbitrary picks.
 
 ### Webhook mint and delivery
 
-Minting a webhook URL never turns it on. `webhookUrlMint` / `webhookUrlRotate`
-return `approval_url` (the website mint and rotate responses: `approvalUrl`)
-while the endpoint has no enablement that is on or paused; it is null once one
-exists. An existing enablement is left alone.
+`webhookUrlMint` / `webhookUrlRotate` return `approval_url` (website:
+`approvalUrl`) while no enablement is on or paused, else null; existing
+enablements are untouched.
 
 A delivery that runs nothing answers 409:
 
@@ -687,13 +667,10 @@ A delivery that runs nothing answers 409:
 ### Paused on a trigger mapping
 
 The [run gate](../../../packages/worker/src/enablements/run-gate.ts) rebuilds
-the request using the live enabler and org binding plus the enablement's stored
-scopes and profile. It pauses for `org_access` when it cannot load that
-identity. Before each run, it checks the credentials the instance's trigger
-mapping names for needs the package declares (not the defaults, and not `[]`).
-If a named credential is deleted, the enabler lacks Use on it, or it does not
-fit its need's current kind or provider, the enablement pauses instead of
-running:
+the request from the live enabler, org binding and stored scopes, pausing for
+`org_access` if that fails. Before each run it checks only credentials the
+trigger mapping names for declared needs (not defaults, not `[]`); deleted,
+un-Usable or no-longer-fitting ones pause:
 
 ```ts
 pause: {
@@ -705,11 +682,9 @@ pause: {
 }
 ```
 
-The next event checks the mapping again and resumes the enablement once every
-named credential is usable, including after the enabler remaps the need. The
-Waiting list says which need to remap. A publish that adds needs while the
-package has live enablements gets a check note saying how those runs resolve
-them.
+The next event rechecks and resumes once all are usable (including after a
+remap); Waiting names the need. A publish adding needs under live enablements
+gets a check note on how they resolve.
 
 ## Runtime errors
 
@@ -728,28 +703,20 @@ export type CredentialClientErrorBody = {
 }
 ```
 
-- The message ends with `Create one at <createUrl>` so agents that only read the
-  message still get the link.
-- `credential_unbound` for a need that declares `kind` links with
-  `kindMode=required`; for a need without `kind` it links with `kindMode=hint`
-  (`oauth` when a platform OAuth app exists for the provider, plus
-  `platform=<slug>`; else `secret`). `provider`, `name` (the need key),
-  `description`, `forPackage`, and `need` are prefilled. When the run's org is
-  known, the link opens that org's page (`/@<org>/-/credentials/new`).
-- `credential_ambiguous` carries the same link beside `options` and `retryWith`,
-  so the person can create a dedicated credential instead of picking one.
-- A failure fails only that `credential()` call. In a trigger run, a need a
-  republish added that has no single matching credential (unbound or ambiguous)
-  never pauses the trigger: the call fails with the error and its link, and the
-  trigger's other calls and later runs continue, as for any other runtime
-  credential error. Only a credential the trigger mapping names pauses it (see
-  "Paused on a trigger mapping").
-- `credential_not_found` for `credential.named(name)` links with `name`
-  prefilled and no kind.
-- A missing legacy secret placeholder in a run keeps its `secret_required`
-  details; its `nextStep` points at the creation link
-  (`/@<org>/-/credentials/new?kind=secret&kindMode=required&name=NAME` when the
-  run org is known; otherwise the legacy `/connect/credential?...` redirect).
+- Messages end `Create one at <createUrl>` for message-only readers.
+- `credential_unbound` links `kindMode=required` when the need declares `kind`,
+  else `kindMode=hint` (`oauth` plus `platform=<slug>` when a platform OAuth app
+  exists, else `secret`), prefilling `provider`, `name` (need key),
+  `description`, `forPackage`, `need`, on `/@<org>/-/credentials/new` when the
+  org is known.
+- `credential_ambiguous` adds the link beside `options` and `retryWith`.
+- `credential_not_found` for `credential.named(name)` prefills `name`, no kind.
+- Failures fail only that call. A republish-added need that is unbound or
+  ambiguous never pauses a trigger; only a credential the trigger mapping names
+  can ([paused](#paused-on-a-trigger-mapping)).
+- Missing legacy placeholders keep `secret_required` details with `nextStep` at
+  `/@<org>/-/credentials/new?kind=secret&kindMode=required&name=NAME` (or the
+  legacy `/connect/credential?...` without an org).
 
 ## Redirects
 
@@ -761,39 +728,23 @@ These URLs redirect (302, query preserved) to the Credentials UI:
 | `/@:org/-/mcp-servers` | `/@:org/-/credentials?kind=mcp`       |
 | `/connect/secret-set`  | `/connect/credential?kind=secret&...` |
 
-Only index pages redirect. Deeper paths that are approval or OAuth flows
-(`/@:org/-/secrets/approve`, `/@:org/-/mcp-servers/:serverId/authorize`,
-`/account/mcp-servers/oauth/callback`) keep serving. `/connect/oauth` never
-redirects: it is the registered OAuth redirect URI for bring-your-own apps.
-`credentialRedirectFor(url)` (`universal/credential-redirects.ts`) returns the
-new path and query or null so the router and tests share one table. Legacy
-`/connect/secret-set` links read `package` as an allowed package id, so the
-redirect renames it to `allowedPackages` (the creation link uses `forPackage`
-for the package a need belongs to).
+Only index pages redirect: `/@:org/-/secrets/approve`,
+`/@:org/-/mcp-servers/:serverId/authorize`,
+`/account/mcp-servers/oauth/callback` and `/connect/oauth` (the registered BYO
+OAuth redirect URI) keep serving, as do approval links (`names`, `hosts`,
+`package_id`, `capability`) and `package=` filters, for which
+`credentialRedirectFor(url)` (`universal/credential-redirects.ts`, shared by
+router and tests) returns null. The redirect renames legacy `package` to
+`allowedPackages` (creation links use `forPackage`).
 
-`/@:org/-/secret-providers` stays its own page and never redirects: granting a
-vault provider access is a different trust decision from using a credential,
-with its own audit trail.
-
-`/@:org/-/integrations` stays its own page too (it redirected here from #3708
-until the catalog was restored): it lists the OAuth services you can connect and
-which are connected, which the Credentials list of your connections does not
-show. Each connection links to its row under `/@:org/-/credentials?kind=oauth`.
-
-Where they are wired:
-
-- Org index routes (`/@:org/-/secrets`, `/@:org/-/mcp-servers`) and
-  `/connect/secret-set` call `credentialRedirectFor` in `beforeLoad` and throw a
-  302 when the table matches.
-- `/connect/credential` redirects to the creation one-pager at
-  `/@:org/-/credentials/new` in the requested org or the signed-in user's signup
-  org, with the query preserved. A legacy `/connect/secret-set` link first
-  redirects to `/connect/credential` with `kind=secret` and the same prefill.
-- `/account/credentials` redirects to the signup org's Credentials list, query
-  preserved. `SiteLink` uses `linkNavigation`, which treats exact native routes
-  that have `beforeLoad` and no component or loader as document navigations, so
-  in-app clicks follow the server 302 instead of handling the path as an SPA
-  page. `/account/credits` uses the same redirect-only shape.
-- URLs the table returns null for stay on the dedicated page: approval links
-  (`names`, `hosts`, `package_id`, `capability`) and `package=` filters on the
-  index pages.
+- Never redirect: `/@:org/-/secret-providers` (vault access is a separate trust
+  decision with its own audit) and `/@:org/-/integrations` (OAuth catalog of
+  connectable services; redirected from #3708 until restored), whose connections
+  link to `/@:org/-/credentials?kind=oauth`.
+- Wiring: org index routes and `/connect/secret-set` call
+  `credentialRedirectFor` in `beforeLoad` and throw 302. `/connect/credential`
+  goes to `/@:org/-/credentials/new` (requested or signup org), query kept;
+  `/connect/secret-set` hops through it with `kind=secret`.
+- `/account/credentials` (and `/account/credits`) redirect to the signup org.
+  `SiteLink`'s `linkNavigation` treats exact routes with `beforeLoad` and no
+  component or loader as document navigations so clicks follow the 302.
