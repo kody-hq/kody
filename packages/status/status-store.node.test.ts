@@ -577,6 +577,44 @@ test('attach preserves the manual body and adds precisely the declared minutes t
 	})
 })
 
+test('the incident window uses attached outage spans rather than the write-up timestamps', async () => {
+	const { db, store } = createStore()
+	const publishedAt = new Date(now).toISOString()
+	db.prepare(
+		'INSERT INTO manual_incidents (id, started_at, resolved_at, content) VALUES (?, ?, ?, ?)',
+	).run(
+		1,
+		now,
+		now,
+		JSON.stringify({
+			startedAt: publishedAt,
+			resolvedAt: publishedAt,
+			components: ['app'],
+		}),
+	)
+	const startedAt = '2026-10-11T09:00:00.000Z'
+	const resolvedAt = '2026-10-11T12:30:00.000Z'
+	const attach = parseManualIncidentAction({
+		action: 'attach',
+		confirmPublic: true,
+		id: 1,
+		actor: 'site-admin-id',
+		component: 'jobs',
+		windows: [
+			{ startedAt: '2026-10-11T12:00:00.000Z', resolvedAt },
+			{ startedAt, resolvedAt: '2026-10-11T09:15:00.000Z' },
+		],
+	})!
+	expect(await store.changeManualIncident(attach)).toMatchObject({ ok: true })
+	expect(await store.getIncidentWindow({ kind: 'manual', id: 1 })).toEqual({
+		kind: 'manual',
+		id: 1,
+		startedAt,
+		resolvedAt,
+		components: ['app', 'jobs'],
+	})
+})
+
 test('deleteIncident removes a resolved incident and clears its day', async () => {
 	const { db, store } = createStore()
 	const deletedId = insertIncident(

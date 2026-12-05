@@ -1443,19 +1443,29 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 	async getIncidentWindow(
 		reference: StatusIncidentReference,
 	): Promise<StatusIncidentWindow | null> {
-		const incident =
-			reference.kind === 'manual'
-				? this.manualIncidents.get(reference.id)
-				: this.loadIncidentById(reference.id)
+		if (reference.kind === 'manual') {
+			const incident = this.manualIncidents.get(reference.id)
+			if (!incident) return null
+			const { attachment, components, startedAt, resolvedAt } = incident
+			const windows = attachment ? mergeIncidentWindows(attachment.windows) : []
+			const first = windows[0]
+			const last = windows.at(-1)
+			return {
+				...reference,
+				startedAt: first ? new Date(first.startedAt).toISOString() : startedAt,
+				resolvedAt: last ? new Date(last.resolvedAt).toISOString() : resolvedAt,
+				components: attachment
+					? [...new Set([...components, attachment.component])]
+					: components,
+			}
+		}
+		const incident = this.loadIncidentById(reference.id)
 		return incident
 			? {
 					...reference,
 					startedAt: incident.startedAt,
 					resolvedAt: incident.resolvedAt,
-					components:
-						'components' in incident
-							? incident.components
-							: [incident.component],
+					components: [incident.component],
 				}
 			: null
 	}
