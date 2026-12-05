@@ -97,6 +97,11 @@ Profile activity reads stored `community_activity_events` plus public forks from
 `community_forks`. Forks appear only while the forker's saved package copy has
 `is_private = 0`. Ratings are never projected into profile activity.
 
+The [profile service](../../packages/worker/src/community/profile-service.ts)
+can resolve a username to a profile before loading its details. Package and
+repository lists can defer job and webhook counts; the separate count reader
+returns those counts by package ID.
+
 `fork_count` (catalog cards, listing detail, OG image, MCP) counts **public**
 forks only: the fork's saved package is live, `is_private = 0`, `hidden = 0`,
 and its org is active. Inert forks never count. `/@owner/kody-id/forks` lists

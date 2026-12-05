@@ -67,6 +67,7 @@ const maxExportPageSize = 500
 const maxInboundDeliveryIdLength = 256
 const maxDynamicWorkerIdLength = 128
 const maxInboundMcpClientIdLength = 1024
+/** Stored last-used stamps advance only when the interval is exceeded. */
 export const inboundMcpConnectionLastUsedMinIntervalMs = 5 * 60 * 1000
 const maxWriteLeaseTokenLength = 64
 const maxWriteLeaseHolderLength = 256

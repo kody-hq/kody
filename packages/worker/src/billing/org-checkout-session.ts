@@ -10,6 +10,7 @@ import {
 	type StripeEnv,
 } from './stripe-client.ts'
 
+/** Read the org's checkout pointer, candidate promo sessions, and gift expiry. */
 export async function readOrgCheckoutState(db: D1Database, orgId: string) {
 	const { results } = await db
 		.prepare(
@@ -44,6 +45,7 @@ export async function readOrgCheckoutState(db: D1Database, orgId: string) {
 	return { customerId, currentId, sessionIds, giftTrialExpiresAt }
 }
 
+/** Confirm or expire a Stripe session; release its reservation on expiration. */
 export async function expireOrgCheckoutSession(input: {
 	env: StripeEnv & { APP_DB: D1Database }
 	sessionId: string
@@ -89,6 +91,7 @@ export async function expireOrgCheckoutSession(input: {
 	return status
 }
 
+/** Publish a new checkout pointer if the org's previous pointer still matches. */
 export async function compareAndSetOrgCheckoutSession(input: {
 	db: D1Database
 	orgId: string
@@ -115,8 +118,7 @@ export async function compareAndSetOrgCheckoutSession(input: {
 			new Date(Date.now() - promoReservationMaxAgeMs).toISOString(),
 		)
 	if (!promoClaim) return (await update.run()).meta.changes === 1
-	// Publish the session pointer and its claim together so another start
-	// cannot see one without the other.
+	// Batch the pointer update with the conditional promo claim attachment.
 	const [result] = await db.batch([
 		update,
 		prepareAttachPromoReservationSession({

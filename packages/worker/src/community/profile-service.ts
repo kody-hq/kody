@@ -87,6 +87,7 @@ export async function getCommunityProfileByUsername(input: {
 	return profile ? profile.loadDetails() : null
 }
 
+/** Resolve the profile header and defer loading its details until requested. */
 export async function prepareCommunityProfileByUsername(input: {
 	env: Env
 	username: string
@@ -322,6 +323,7 @@ async function attachProfilePackageSignifierCounts(input: {
 	}))
 }
 
+/** Read best-effort webhook and job counts keyed by saved package ID. */
 export async function readProfilePackageSignifierCounts(input: {
 	env: Env
 	ownerStableUserId: string

@@ -4,9 +4,9 @@
  * enabler, and only while the enabler still has access. A trigger nobody
  * turned on runs nothing: there is no run without a person.
  *
- * Lost access pauses the enablement and its events are dropped. The next
- * event checks again and resumes it once access is back. There is never a
- * fallback to another person, another credential, or Owner.
+ * Lost access pauses the enablement. The next matching event rechecks access,
+ * but an inactive-profile pause requires turning the enablement on again.
+ * Permission-read errors propagate instead of being recorded as access loss.
  */
 import {
 	isOrgPermission,

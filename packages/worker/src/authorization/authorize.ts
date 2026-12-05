@@ -403,8 +403,8 @@ function loadEffectivePermissions(input: {
 		if (effectivePermissionsByRequest.get(input.request) === promise) {
 			effectivePermissionsByRequest.delete(input.request)
 		}
-		// A caller error is a real answer. Anything else means permissions
-		// could not be read, so no allow or deny decided here can be trusted.
+		// Preserve caller errors; report other failures to load effective
+		// permissions as unavailable, not as a denial.
 		if (error instanceof McpCallerError) throw error
 		throw new AuthorizationUnavailableError({ cause: error })
 	})
