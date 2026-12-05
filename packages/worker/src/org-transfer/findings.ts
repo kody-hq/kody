@@ -16,6 +16,7 @@ export const orgTransferFindingCodes = [
 	// Selected-package transfer (adminPackageTransfer) blockers.
 	'package_not_in_source',
 	'old_org_importer',
+	'old_org_source_reference',
 	'event_edge_broken',
 	'webhook_signing_secret_missing',
 	// Refusals raised by apply itself.

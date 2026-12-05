@@ -55,6 +55,9 @@ source org. Like a GitHub repo transfer:
 ## Dry-run blockers
 
 - `old_org_importer`: a package that stays imports a moved one. Move both.
+- `old_org_source_reference` (warning): code in a package that stays names a
+  moved package's `kody:` specifier, including a dynamic `import()`. The scan
+  reads published code, so it cannot catch specifiers built at runtime.
 - `event_edge_broken`: a subscriber and its emitter would end up in different
   orgs, or a platform-topic subscriber would leave a first-party org for one
   that is not. Move emitters with their subscribers.

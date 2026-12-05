@@ -9,6 +9,8 @@ import {
 	type OrgTransferScope,
 } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
+import { type OrgTransferPlan } from '#worker/org-transfer/plan.ts'
+import { type OrgTransferSnapshot } from '#worker/org-transfer/snapshot.ts'
 import { listPackageEmittedEvents } from '#worker/package-registry/manifest.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import { storageRunnerTransferStub } from '#worker/storage-runner.ts'
@@ -169,8 +171,14 @@ export function packageTransferScope(input: {
 					listPackageEmittedEvents(loaded.manifest).map((event) => event.topic),
 				)
 			}
+			const sourceReferences = await scanOldOrgSourceReferences({
+				env,
+				snapshot,
+				plan,
+			})
 			const firstParty = new Set(firstPartyOrgIds(env))
 			return reviewPackageTransfer({
+				sourceReferences,
 				snapshot,
 				plan,
 				packageIds,
@@ -280,4 +288,58 @@ export async function runPackageTransfer(input: {
 			transferId,
 		}),
 	})
+}
+
+function escapeRegExp(value: string) {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Greps the published code of packages that stay in the source org for a
+ * moved package's `kody:` specifier, static or dynamic import alike.
+ */
+async function scanOldOrgSourceReferences(input: {
+	env: Env
+	snapshot: OrgTransferSnapshot
+	plan: OrgTransferPlan
+}) {
+	const movedSourceIds = new Set(
+		input.plan.moves.entity_sources.map((row) => String(row['id'])),
+	)
+	const movedIds = new Set(
+		input.plan.moves.saved_packages.map((row) => String(row['id'])),
+	)
+	const patterns = input.plan.moves.saved_packages.map((row) => ({
+		packageId: String(row['id']),
+		pattern: new RegExp(
+			`kody:${escapeRegExp(String(row['name']))}(?![\\w-])`,
+			'i',
+		),
+	}))
+	const packageBySourceId = new Map(
+		input.snapshot.source.entity_sources
+			.filter((row) => row['entity_kind'] === 'package')
+			.map((row) => [String(row['id']), String(row['entity_id'])]),
+	)
+	const hits: Array<{ importerId: string; packageId: string }> = []
+	const seen = new Set<string>()
+	for (const artifact of input.snapshot.source.published_bundle_artifacts) {
+		const sourceId = String(artifact['source_id'])
+		const importerId = packageBySourceId.get(sourceId)
+		if (!importerId || movedSourceIds.has(sourceId) || movedIds.has(importerId))
+			continue
+		const code = await withDeadline(
+			{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
+			() =>
+				input.env.BUNDLE_ARTIFACTS_KV.get(String(artifact['kv_key']), 'text'),
+		)
+		if (!code) continue
+		for (const { packageId, pattern } of patterns) {
+			const key = `${importerId}\u0000${packageId}`
+			if (seen.has(key) || !pattern.test(code)) continue
+			seen.add(key)
+			hits.push({ importerId, packageId })
+		}
+	}
+	return hits
 }

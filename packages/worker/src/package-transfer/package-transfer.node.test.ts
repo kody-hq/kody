@@ -67,6 +67,7 @@ function packageScope(input: {
 	db: D1Database
 	packageIds: Array<string>
 	emittedTopics?: Map<string, Array<string>>
+	sourceReferences?: Array<{ importerId: string; packageId: string }>
 	freezes?: Array<string>
 }): OrgTransferScope {
 	const packageIds = new Set(input.packageIds)
@@ -86,6 +87,9 @@ function packageScope(input: {
 				plan,
 				packageIds,
 				emittedTopics: input.emittedTopics ?? new Map(),
+				...(input.sourceReferences && {
+					sourceReferences: input.sourceReferences,
+				}),
 				firstParty: { from: false, to: false },
 				credentialMappings: [],
 				ownerRedirects: results ?? [],
@@ -137,6 +141,7 @@ async function transferPackages(input: {
 	packageIds: Array<string>
 	mode: 'dry-run' | 'apply'
 	emittedTopics?: Map<string, Array<string>>
+	sourceReferences?: Array<{ importerId: string; packageId: string }>
 	freezes?: Array<string>
 }) {
 	return await runOrgResourceTransfer({
@@ -345,4 +350,20 @@ test('an old-org importer and a broken event edge block the package transfer', a
 		emittedTopics: new Map([[pkgA, ['@bradhave/alpha.done']]]),
 	})
 	expect(together.refusals).toEqual([])
+})
+
+test('a source reference to a moved package from an old-org package is a warning', async () => {
+	const { db } = await seed()
+	const result = await transferPackages({
+		db,
+		from: src,
+		to: dst,
+		packageIds: [pkgA],
+		mode: 'dry-run',
+		sourceReferences: [{ importerId: pkgB, packageId: pkgA }],
+	})
+	expect(result.refusals).toEqual([])
+	expect(result.summary.warnings.map((finding) => finding.code)).toContain(
+		'old_org_source_reference',
+	)
 })
