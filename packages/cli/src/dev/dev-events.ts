@@ -183,7 +183,7 @@ export function devEventServerError(event: DevEvent): string | null {
  * Why a cookie never reaches the browser on the hosted app, and the rename
  * that fixes it.
  */
-export function cookieDroppedMessage(cookies: ReadonlyArray<string>): string {
+function cookieDroppedMessage(cookies: ReadonlyArray<string>): string {
 	const names = cookies.map((name) => JSON.stringify(name)).join(', ')
 	const [first = 'name'] = cookies
 	return (
