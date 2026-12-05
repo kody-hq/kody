@@ -30,28 +30,52 @@ function isZero(value: string | undefined) {
 	return value !== undefined && /^0(px|rem|em|%)?$/.test(value.trim())
 }
 
-function cornerRadii(declarations: Map<string, string>) {
+const radiusCorners: Record<string, Array<Corner>> = {
+	'border-radius': ['top-left', 'top-right', 'bottom-right', 'bottom-left'],
+	'border-top-left-radius': ['top-left'],
+	'border-start-start-radius': ['top-left'],
+	'border-top-right-radius': ['top-right'],
+	'border-start-end-radius': ['top-right'],
+	'border-bottom-right-radius': ['bottom-right'],
+	'border-end-end-radius': ['bottom-right'],
+	'border-bottom-left-radius': ['bottom-left'],
+	'border-end-start-radius': ['bottom-left'],
+}
+
+const thickWidth = /^(([2-9]|\d{2,})(\.\d+)?px|medium|thick)$/
+
+/** Effective corner radii and side styles of one block, applied in source order. */
+function resolveBlock(declarations: Array<[string, string]>) {
 	const radii = new Map<Corner, string>()
-	const shorthand = declarations.get('border-radius')
-	if (shorthand) {
-		const [horizontal = ''] = shorthand.split('/')
-		const parts = horizontal.trim().split(/\s+/)
-		const [tl = '0', tr = tl, br = tl, bl = tr] = parts
-		radii.set('top-left', tl)
-		radii.set('top-right', tr)
-		radii.set('bottom-right', br)
-		radii.set('bottom-left', bl)
+	const styles = new Map<string, string>()
+	for (const [name, value] of declarations) {
+		const corners = radiusCorners[name]
+		if (corners?.length === 4) {
+			const [horizontal = ''] = value.split('/')
+			const [tl = '0', tr = tl, br = tl, bl = tr] = horizontal
+				.trim()
+				.split(/\s+/)
+			radii.set('top-left', tl)
+			radii.set('top-right', tr)
+			radii.set('bottom-right', br)
+			radii.set('bottom-left', bl)
+		} else if (corners) {
+			radii.set(corners[0]!, value)
+		} else if (name === 'border' || name === 'border-style') {
+			const style = /\b(solid|none|hidden|dashed|dotted|double)\b/.exec(value)
+			if (style) {
+				for (const alias of Object.keys(sideAliases)) {
+					styles.set(alias, style[1]!)
+				}
+			}
+		} else if (name.startsWith('border-')) {
+			const alias = name.slice('border-'.length).replace(/-style$/, '')
+			if (!(alias in sideAliases)) continue
+			const style = /\b(solid|none|hidden|dashed|dotted|double)\b/.exec(value)
+			if (style) styles.set(alias, style[1]!)
+		}
 	}
-	for (const corner of [
-		'top-left',
-		'top-right',
-		'bottom-right',
-		'bottom-left',
-	] as const) {
-		const value = declarations.get(`border-${corner}-radius`)
-		if (value !== undefined) radii.set(corner, value)
-	}
-	return radii
+	return { radii, styles }
 }
 
 /**
@@ -67,26 +91,27 @@ export function findRoundedAccentEdges(css: string) {
 				.split(/[{};]/)
 				.at(-1)
 				?.trim() ?? ''
-		const declarations = new Map<string, string>()
+		const declarations: Array<[string, string]> = []
 		for (const declaration of block[1]!.split(';')) {
 			const index = declaration.indexOf(':')
 			if (index < 0) continue
-			declarations.set(
+			declarations.push([
 				declaration.slice(0, index).trim().toLowerCase(),
 				declaration.slice(index + 1).trim(),
-			)
+			])
 		}
-		const radii = cornerRadii(declarations)
+		const { radii, styles } = resolveBlock(declarations)
 		if (![...radii.values()].some((value) => !isZero(value))) continue
+		const lookup = new Map(declarations)
 		for (const [alias, side] of Object.entries(sideAliases)) {
-			const value = declarations.get(`border-${alias}`)
-			const width = declarations.get(`border-${alias}-width`)
+			const value = lookup.get(`border-${alias}`)
+			const width = lookup.get(`border-${alias}-width`)
+			const solid = styles.get(alias) === 'solid'
 			const thick =
 				(value !== undefined &&
-					/\bsolid\b/.test(value) &&
-					/(^|\s)(([2-9]|\d{2,})(\.\d+)?px|medium|thick)\b/.test(value)) ||
-				(width !== undefined &&
-					/^(([2-9]|\d{2,})(\.\d+)?px|medium|thick)$/.test(width))
+					solid &&
+					value.split(/\s+/).some((token) => thickWidth.test(token))) ||
+				(width !== undefined && solid && thickWidth.test(width))
 			if (!thick) continue
 			const rounded = sideCorners[side].filter(
 				(corner) => radii.has(corner) && !isZero(radii.get(corner)),
@@ -107,10 +132,19 @@ test('findRoundedAccentEdges flags rounded corners on a solid accent side', () =
 .c { border-radius: 8px; border-top: 1px solid red; }
 .d { border-radius: 8px; border-inline-start: 4px solid red; border-top-left-radius: 0; }
 .e { border-left: 3px solid red; }
-.f { border-radius: 6px; border-bottom-width: 2px; }
+.f { border-radius: 6px; border-bottom-width: 2px; border-bottom-style: solid; }
 .g { border-radius: 8px 8px 0 0; border-bottom: 3px solid red; }
+.h { border-top-left-radius: 0; border-bottom-left-radius: 0; border-radius: 8px; border-left: 3px solid red; }
+.i { border-radius: 8px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 3px solid red; }
+.j { border-radius: 8px; border-left-width: 3px; border-left-style: none; }
+.k { border-radius: 8px; border-left-width: 3px; }
 `),
-	).toEqual(['.a border-left', '.d border-inline-start', '.f border-bottom'])
+	).toEqual([
+		'.a border-left',
+		'.d border-inline-start',
+		'.f border-bottom',
+		'.h border-left',
+	])
 })
 
 test('no stylesheet draws a solid accent edge around a rounded corner', () => {

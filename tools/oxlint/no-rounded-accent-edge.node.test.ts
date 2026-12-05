@@ -50,8 +50,13 @@ test('no-rounded-accent-edge flags thick single-side borders on rounded elements
 		"export const e = { ...rounded, borderRight: '3px solid transparent' }",
 		"export const f = { borderRadius: '6px', borderLeftWidth: 3, borderLeftColor: color }",
 		"export const g = { '& .note': { borderRadius: '4px', borderBottom: '2px dashed blue' } }",
+		"export const h = { borderRadius: '8px 8px 0 0', borderTop: '3px solid red' }",
+		'export function i() {',
+		"	const base = { borderRadius: '6px' }",
+		"	return { ...base, borderLeft: '3px solid red' }",
+		'}',
 	])
-	expect(count(output)).toBe(7)
+	expect(count(output)).toBe(9)
 	expect(output).toContain('getAccentEdgeCss')
 })
 
@@ -65,6 +70,16 @@ test('no-rounded-accent-edge allows hairlines, square elements, and same-color b
 		"export const e = { borderRadius: '6px', borderLeft: 'none' }",
 		'declare function getAccentEdgeCss(edge: object): object',
 		"export const f = { borderRadius: '6px', ...getAccentEdgeCss({ side: 'left', tone: 'danger' }) }",
+		"export const g = { borderRadius: '0 8px 8px 0', borderLeft: '3px solid red' }",
+		"export const h = { borderRadius: `${color} ${color} 0 0`, borderBottom: '3px solid red' }",
+		'export function i() {',
+		'	const base = { borderRadius: 0 }',
+		"	return { ...base, borderLeft: '3px solid red' }",
+		'}',
+		'export function j() {',
+		"	const base = { borderRadius: '6px' }",
+		'	return base',
+		'}',
 	])
 	expect(count(output)).toBe(0)
 })
