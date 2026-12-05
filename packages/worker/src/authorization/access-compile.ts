@@ -1057,6 +1057,7 @@ async function readLegacyPermissionFloorOrgs(
 				`SELECT o.id AS org_id FROM orgs o
 			LEFT JOIN unified_permission_coverage c ON c.org_id = o.id
 			WHERE c.activated_at IS NULL
+			${andLiveDeletedAtSql('o')}
 			AND o.id IN (${ids.map(() => '?').join(', ')})`,
 			)
 			.bind(...ids)
