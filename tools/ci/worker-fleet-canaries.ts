@@ -40,7 +40,7 @@ export async function runFleetCanaries(
 	const code = fleetImportCanaryCode(input.packageImport)
 	try {
 		const result = await runCli(
-			['execute', '--context', 'cloud', '--code', code, ...commonArgs],
+			['execute', '--code', code, ...commonArgs],
 			input.executeToken,
 		)
 		if (!passesFleetImportCanary(result)) {

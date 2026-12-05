@@ -21,8 +21,6 @@ test('executes a real package import and separately verifies a scoped CLI respon
 		1,
 		[
 			'execute',
-			'--context',
-			'cloud',
 			'--code',
 			expect.stringContaining('from "kody:@canary/probe"'),
 			'--api-url',
