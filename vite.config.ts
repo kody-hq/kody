@@ -67,8 +67,14 @@ function clientChunkFileName({ name }: { name: string }) {
 }
 
 export default defineConfig(async ({ command }) => {
-	await ensureWorkerBundlerModules()
-	await ensureGuideCatalogModules()
+	if (
+		command !== 'serve' ||
+		!process.env.KODY_E2E_SLOT_DIR ||
+		process.env.KODY_E2E_ARTIFACTS_READY !== '1'
+	) {
+		await ensureWorkerBundlerModules()
+		await ensureGuideCatalogModules()
+	}
 
 	const auxiliaryWorkers: Array<{
 		configPath: string

@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ensureGuideCatalogModules } from './build-guide-catalog-modules.ts'
+import { ensureWorkerBundlerModules } from './build-worker-bundler-modules.ts'
 import { isRetryableE2eFailure } from './ci/retry-classifiers.ts'
 import {
 	spawnInOwnProcessGroup,
@@ -40,6 +42,7 @@ async function runSlot(shard: number, root: string, argv: Array<string>) {
 		...process.env,
 		E2E_SHARD: `${shard}/${balancedE2eShardCount}`,
 		KODY_E2E_SLOT_DIR: slotDir,
+		KODY_E2E_ARTIFACTS_READY: '1',
 		PLAYWRIGHT_PORT: String(port),
 	}
 
@@ -123,6 +126,8 @@ async function main(argv: Array<string>) {
 		})
 		if (prepare.error) throw prepare.error
 		if (prepare.status !== 0) return prepare.status ?? 1
+		await ensureWorkerBundlerModules()
+		await ensureGuideCatalogModules()
 	}
 	const tmp = resolve('.tmp')
 	await mkdir(tmp, { recursive: true })
