@@ -630,6 +630,13 @@ function ownerCanGrant(
 	permission: OrgPermission,
 	resource: OrgResource | undefined,
 ) {
+	if (
+		resource?.type === 'credential' &&
+		resource.id &&
+		(permission === 'secret:use' || permission === 'integration:use')
+	) {
+		return 'An org Owner can grant Use on this org credential. See https://github.com/kody-hq/kody/blob/main/docs/use/secrets-and-values.md.'
+	}
 	if (resource) return 'An org Owner can grant it if they hold this permission.'
 	const creationKind = memberCreationKindFor(permission)
 	if (creationKind) {

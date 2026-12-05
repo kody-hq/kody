@@ -1021,8 +1021,6 @@ async function compileUncached(
 		const permissions = new Set(compiled.orgPermissions)
 		for (const permission of orgPermissions) {
 			if (
-				!permission.startsWith('secret:') &&
-				!permission.startsWith('integration:') &&
 				permission !== 'execution_context:execute' &&
 				permission !== 'execution_context:command' &&
 				permission !== 'machine_capability:use' &&

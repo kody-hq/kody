@@ -329,6 +329,60 @@ async function denial(promise: Promise<unknown>) {
 	)
 }
 
+test('activation stops legacy-only scheduled credential use; successful legacy use provides attributable audit evidence', async () => {
+	const t = await setup()
+	const credentialId = await t.secretIdOf('orgToken')
+	await t.db.batch([
+		t.db
+			.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+			.bind(t.orgId),
+		t.db
+			.prepare(
+				"DELETE FROM grants WHERE org_id = ? AND resource_type = 'credential'",
+			)
+			.bind(t.orgId),
+		t.db
+			.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
+			.bind(t.orgId),
+	])
+	const request = () =>
+		deriveRequestContext({
+			user: { userId: personIdFromStored(t.ownerStableId), username: 'owner' },
+			orgBinding: { org: { id: t.orgId, slug: 'owner' }, role: 'owner' },
+			source: {
+				kind: 'schedule',
+				jobId: 'job-fixture',
+				enablement: {
+					id: 'enablement-fixture',
+					enabler: {
+						userId: personIdFromStored(t.ownerStableId),
+						username: 'owner',
+					},
+					role: 'owner',
+				},
+			},
+		})
+	await expect(t.resolveSecretAs(request())).resolves.toMatchObject({
+		found: true,
+	})
+	const [event] = await t.auditRows()
+	expect(event).toMatchObject({
+		org_id: t.orgId,
+		resource_id: credentialId,
+		actor_user_id: t.ownerStableId,
+		result: 'success',
+	})
+	expect(details(event)).toMatchObject({ enablementId: 'enablement-fixture' })
+	await seedActivatedPermissionCoverage(t.db, t.orgId)
+	await expect(t.resolveSecretAs(request())).rejects.toMatchObject({
+		code: 'missing_permission',
+		message: expect.stringMatching(
+			/orgToken.+An org Owner can grant Use.+https:\/\//,
+		),
+	})
+	await t.auditRows()
+})
+
 test('owner resolves an ad-hoc secret only after exactly one audit row without the value', async () => {
 	const t = await setup()
 	const owner = t.personRequest(t.ownerStableId, 'owner', 'owner')

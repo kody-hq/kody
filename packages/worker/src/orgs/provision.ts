@@ -1,6 +1,7 @@
 import { normalizeUsername } from '#worker/identity/username.ts'
 import { mintOwnerId } from '#worker/orgs/personal-org-id.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { newOrgPermissionCoverageStatement } from './unified-permission-coverage.ts'
 
 export type ProvisionPersonalOrgInput = {
 	stableUserId: string
@@ -80,7 +81,9 @@ export async function provisionPersonalOrg(
 	db: D1Database,
 	input: ProvisionPersonalOrgInput,
 ) {
-	await runProvisionStatements(personalOrgProvisionStatements(db, input))
+	const statements = personalOrgProvisionStatements(db, input)
+	if (typeof db.batch === 'function') await db.batch(statements)
+	else await runProvisionStatements(statements)
 }
 
 /** Build provisioning writes so ownership conversions can commit them atomically. */
@@ -166,6 +169,7 @@ export function personalOrgProvisionStatements(
 				 VALUES (?, ?, ?, ?)`,
 			)
 			.bind(handle, input.stableUserId, orgId, createdAt),
+		newOrgPermissionCoverageStatement(db, orgId, createdAt),
 	]
 }
 
@@ -193,6 +197,9 @@ export async function deletePersonalOrgForRollback(
 				.bind(stableUserId, resolvedOrgId),
 			db
 				.prepare(`DELETE FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`)
+				.bind(resolvedOrgId),
+			db
+				.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
 				.bind(resolvedOrgId),
 		])
 	} catch (error) {

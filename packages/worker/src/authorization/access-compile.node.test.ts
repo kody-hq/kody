@@ -4,6 +4,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
+import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	loadOrgMemberCreation,
 	updateOrgMemberCreation,
@@ -62,10 +63,14 @@ test('owner compiles org authority and the managed resource floor without grants
 })
 
 test.each(['owner', 'admin'] as const)(
-	'%s keeps the package and job floor but no credential access across activation',
+	'%s keeps legacy credential permissions until activation and the package and job floor afterward',
 	async (role) => {
 		const db = await createDb()
 		const { userId, username } = await seedOwner(db, 'legacy-owner@example.com')
+		await db
+			.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+			.bind(userId)
+			.run()
 		const request = deriveRequestContext({
 			user: { userId: personIdFromStored(userId), username },
 			source: { kind: 'session' },
@@ -96,7 +101,21 @@ test.each(['owner', 'admin'] as const)(
 				expect(access.orgPermissions.has(permission)).toBe(false)
 		}
 		const access = await compileAccessForRequest({ db, request })
-		expectFloor(access)
+		const legacyCredentialPermissions = orgPermissions.filter(
+			(permission) =>
+				permission.startsWith('secret:') ||
+				permission.startsWith('integration:'),
+		)
+		expect(access.legacyPrivilegedFloor).toBe(true)
+		expect(
+			[...access.orgPermissions]
+				.filter(
+					(permission) =>
+						permission.startsWith('secret:') ||
+						permission.startsWith('integration:'),
+				)
+				.sort(),
+		).toEqual([...legacyCredentialPermissions].sort())
 		expect(access.orgPermissions.has('file:read')).toBe(true)
 		const strict = await withoutUnifiedPermissionLegacyFloor(() =>
 			compileAccessForRequest({ db, request }),
@@ -108,6 +127,7 @@ test.each(['owner', 'admin'] as const)(
 			.run()
 		const activated = await compileAccessForRequest({ db, request })
 		expectFloor(activated)
+		expect(activated.legacyPrivilegedFloor).toBeUndefined()
 		expect(activated.orgPermissions.has('file:read')).toBe(false)
 	},
 )
