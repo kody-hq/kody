@@ -21,6 +21,10 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { repoRelativeSourceFiles } from './published-source-files.ts'
 import {
+	buildOidcWebhookPublishNotice,
+	loadPublishedOidcWebhookNotice,
+} from '#worker/package-registry/oidc-webhook-publish.ts'
+import {
 	claimEntitySourcePublishAttempt,
 	getEntitySourceById,
 	moveEntitySourcePublishedCommit,
@@ -494,11 +498,21 @@ export async function publishFromExternalRef(input: {
 			publishedCommit: input.newCommit,
 		})
 		if (checksCurrent && !appProfileStale) {
+			const oidcNotice =
+				source.entity_kind === 'package'
+					? await loadPublishedOidcWebhookNotice({
+							env: input.env,
+							userId: input.userId,
+							sourceId: source.id,
+							source,
+						})
+					: null
 			await input.beforeFinalize?.()
 			await input.releaseCloneGitObjects?.()
 			return {
 				status: 'already_published',
 				published_commit: source.published_commit,
+				...(oidcNotice ? { oidc_webhook_publish_notice: oidcNotice } : {}),
 			}
 		}
 		// Tip matches HEAD but the commit was sealed under an older checker, or
@@ -645,7 +659,9 @@ export async function publishFromExternalRef(input: {
 				? { slots: checks.manifest.kody.credentials }
 				: {}),
 		})
+	const oidcNotice = buildOidcWebhookPublishNotice(checkedManifest)
 	const publishNotices = {
+		...(oidcNotice ? { oidc_webhook_publish_notice: oidcNotice } : {}),
 		...(secretMountCompat ? { secret_mount_compat: secretMountCompat } : {}),
 		...(allowedPackagesPublishNotice
 			? { allowed_packages_publish_notice: allowedPackagesPublishNotice }

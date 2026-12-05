@@ -506,6 +506,13 @@ const allowedPackagesPublishNoticeSchema = z
 		'Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish.',
 	)
 
+const oidcWebhookPublishNoticeSchema = z
+	.string()
+	.optional()
+	.describe(
+		'Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish.',
+	)
+
 const artifactsRebuiltSchema = z
 	.boolean()
 	.describe(
@@ -561,6 +568,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		static_dependents: staticDependentsSchema,
 		pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
 		allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
+		oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
 		build_origin: publishBuildOriginSchema.optional(),
@@ -630,6 +638,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		static_dependents: staticDependentsSchema,
 		pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
 		allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
+		oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
 		build_origin: publishBuildOriginSchema.optional(),
@@ -648,6 +657,7 @@ const outputSchema = z.discriminatedUnion('status', [
 			static_dependents: staticDependentsSchema,
 			pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
 			allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
+			oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 			listing: communityListingBehindHintSchema.optional(),
 			phase_timings: publishPhaseTimingsSchema,
 			build_origin: publishBuildOriginSchema.optional(),
@@ -715,6 +725,7 @@ function publishRecordedFields(input: {
 		static_dependents: PublishedResult['static_dependents']
 		pending_secret_package_approvals: PublishedResult['pending_secret_package_approvals']
 		allowed_packages_publish_notice: PublishedResult['allowed_packages_publish_notice']
+		oidc_webhook_publish_notice?: string | null
 		held: HeldForApprovalPublishStatus | null
 		listing?: PublishedResult['listing'] | null
 	}
@@ -729,6 +740,9 @@ function publishRecordedFields(input: {
 		static_dependents: extras.static_dependents,
 		pending_secret_package_approvals: extras.pending_secret_package_approvals,
 		allowed_packages_publish_notice: extras.allowed_packages_publish_notice,
+		...(extras.oidc_webhook_publish_notice
+			? { oidc_webhook_publish_notice: extras.oidc_webhook_publish_notice }
+			: {}),
 		...(extras.listing ? { listing: extras.listing } : {}),
 		phase_timings: input.phaseTimings,
 		...buildOriginField(input.uploadedBuild, input.cloudRouting),
@@ -1365,6 +1379,7 @@ async function runExternalPublishAttempt(input: {
 										kodyId: published.kodyId,
 										sourceId: input.source.id,
 									}),
+								oidc_webhook_publish_notice: result.oidc_webhook_publish_notice,
 							}
 						},
 					)
@@ -1436,7 +1451,10 @@ async function runExternalPublishAttempt(input: {
 					previous_commit: result.previous_commit,
 					pending_commit: result.pending_commit,
 					merge_request_url: mergeRequestUrl,
-					message: `This package is protected. Push a branch, then open a merge request: ${mergeRequestUrl}.`,
+					message: appendSecretMountCompatNotice(
+						`This package is protected. Push a branch, then open a merge request: ${mergeRequestUrl}.`,
+						result.oidc_webhook_publish_notice,
+					),
 				}
 			}
 			if (result.status === 'approval_required') {
@@ -1466,7 +1484,10 @@ async function runExternalPublishAttempt(input: {
 					credential_need_changes: result.approval.changes,
 					message: appendSecretMountCompatNotice(
 						appendSecretMountCompatNotice(
-							approvalMessage,
+							appendSecretMountCompatNotice(
+								approvalMessage,
+								result.oidc_webhook_publish_notice,
+							),
 							result.secret_mount_compat,
 						),
 						result.allowed_packages_publish_notice,
@@ -1637,6 +1658,7 @@ async function runExternalPublishAttempt(input: {
 									kodyId: published.kodyId,
 									sourceId: input.source.id,
 								})),
+							oidc_webhook_publish_notice: result.oidc_webhook_publish_notice,
 						}
 					},
 				)

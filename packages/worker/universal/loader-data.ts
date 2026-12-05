@@ -1932,6 +1932,7 @@ type PackageWebhookVerification =
 			issuer: string
 			jwksUrl: string
 			audience: string
+			sub?: string
 			email?: string
 	  }
 	| null
@@ -2669,6 +2670,7 @@ export type AccountPackageApprovePublishLoaderData = {
 	 * about.
 	 */
 	allowedPackagesPublishNotice: string | null
+	oidcWebhookPublishNotice?: string | null
 	diff: {
 		files: Array<AccountPackagePublishDiffFile>
 		omittedCount: number

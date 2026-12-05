@@ -37,6 +37,7 @@ export const webhookVerificationPublicSchema = z
 			issuer: z.string(),
 			jwksUrl: z.string(),
 			audience: z.string(),
+			sub: z.string().optional(),
 			email: z.string().optional(),
 		}),
 	])

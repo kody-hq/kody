@@ -985,11 +985,15 @@ segment of the minted URL as its credential:
 "verification": { "type": "url-secret" }
 ```
 
-A sender that signs each delivery with an OIDC bearer JWT, such as Google
-Pub/Sub push, needs no stored credential: Kody checks the token against the
-issuer's public keys. Set `email` to the sender's identity, because an issuer
-like Google signs tokens for every service account with any audience the caller
-asks for:
+A sender that signs each delivery with an OIDC bearer JWT needs no stored
+credential: Kody checks the token against the issuer's public keys. New or
+changed `oidc-jwt` verification must pin the claim that identifies the token
+sender. Prefer `sub`, which OIDC Core requires in every ID token. The `email`
+claim is optional in OIDC, but pinning it also satisfies this rule. Existing
+unchanged unpinned verification keeps running with a warning.
+
+For example, this Google Pub/Sub push configuration pins the push service
+account's email:
 
 ```json
 "verification": {
