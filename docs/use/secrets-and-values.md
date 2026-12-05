@@ -122,12 +122,10 @@ the credential's page. Narrowing placement and provider changes work everywhere.
 Each Key also stores a **fill placement** (headers, optionally named; query;
 path; and/or body). New Keys default to headers-only. Query, path, and body also
 need the owner's opt-in on the credential page, which warns that the host may
-store a value sent there. A refused query, path, or body fill of a user Key
-carries an approval link
-(`/@<org-slug>/-/connect/secrets?name=<key>&placement=body`; add `&hosts=<host>`
-to approve the host in the same click). Agents can mint the same link with
-**`credentialPlacementApprovalLink`** (MCP `api`); the call never changes
-placement. See [Credentials](../guides/credentials.md).
+store a value sent there. A refused query, path, or body fill can include a
+placement approval link for an org Key or a package's own Key. See
+[Requests with credentials](../guides/credentials.md#requests-with-credentials)
+for approval links and the agent capability.
 
 ### Who can add team credentials
 

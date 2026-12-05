@@ -196,7 +196,7 @@ same-request share link to create a pending `referrals` row with
 `referrer_org_id`. First-touch UTMs use a separate cookie.
 
 The
-[billing summary loader](../../../packages/worker/src/app/account-billing-data.ts)
+[billing referral loader](../../../packages/worker/src/app/account-billing-data.ts#L381)
 uses the billed org for the share link and referral status, and supplies
 **Referred by** state for personal billing. An existing account without
 attribution can enter a username, org slug, `@handle`, or share link within 72
@@ -698,11 +698,13 @@ every daily counter, weekly window, and storage-bytes read the snapshot needs,
 instead of one RPC per resource:
 
 - [Account usage UI](../../../packages/worker/src/app/account-usage-data.ts) —
-  plan, entitlement consumption, and Credits for the selected org. The Overview
-  billing card reads a smaller subset without fetching the entitlement usage
-  snapshot. See
+  starts with the plan, compute usage, and Credits for the selected org. The
+  Plan limits panel reads the entitlement snapshot; package attribution is a
+  separate read. The Overview billing card reads included compute, the credits
+  alarm, and attribution sources without fetching the entitlement snapshot. See
   [workspace data loads](../app-performance.md#workspace-data-loads).
-- Account email usage panel — `packages/worker/src/app/account-email-data.ts`
+- [Account email usage panel](../../../packages/worker/src/app/account-email-data.ts)
+  — loads separately from the mailbox list and selected message.
 - `usageGet` MCP capability — plan, limits, and usage of the connection's bound
   org (`ownerIdFromCaller`), the same org execute and package-cap checks enforce
   against. A team-bound connection reports the team plan, not the caller's

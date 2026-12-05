@@ -338,12 +338,6 @@ function toAccountUsageRow(row: {
 	}
 }
 
-/**
- * Load the Overview billing card: credit attribution, included compute, and
- * the credits alarm.
- *
- * For usage meters and Credits details, see {@link loadAccountUsageData}.
- */
 type AccountBillingUsageInput = {
 	env: Env
 	userId: number
@@ -427,6 +421,10 @@ export async function loadAccountCreditAttribution(
 	})
 }
 
+/**
+ * Load the Overview billing card: credit attribution, included compute, and
+ * the credits alarm. For the Usage page, see {@link loadAccountUsageData}.
+ */
 export async function loadAccountBillingSummary(
 	input: AccountBillingUsageInput,
 ) {

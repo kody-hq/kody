@@ -10,6 +10,9 @@ until the forker publishes through a repo session. See
 [Public packages (usage)](../use/community-packages.md) for agent-facing
 workflows.
 
+For implementation details, see [Storage](#storage) or
+[Public response shapes and install prompts](#public-response-shapes).
+
 ## Architecture overview
 
 ```
@@ -191,11 +194,15 @@ report row.
 
 ### Public response shapes
 
-[`community-public.ts`](../../packages/worker/src/app/community-public.ts) maps
-profiles, packages, activity, and listings to the website's public response
-types. The mappers select fields explicitly rather than serializing the stored
-records; for example, the profile mapper returns the username instead of the
-stable user ID.
+The website uses explicit public response types for profiles, packages,
+activity, and listings.
+
+- [Response mappers](../../packages/worker/src/app/community-public.ts) select
+  fields from the stored records. For example, the profile mapper returns the
+  username instead of the stable user ID.
+- [Install prompts](../../packages/worker/universal/community-install-prompts.ts)
+  are shared with the client: a successful publish gets setup instructions, and
+  an unpublished fork that needs adaptation gets a review-and-publish prompt.
 
 ### KV snapshots
 
