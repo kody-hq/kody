@@ -1,17 +1,11 @@
 # Public packages
 
-**Public / private** is repo visibility. **Community** is the catalog place
-(`/community`, MCP `community` domain), not a package kind. A listing is the
-catalog row. See [0046](./decisions/0046-community-is-the-catalog.md).
-
-Community listings let users on the same deployment share **pinned snapshots**
-of published saved packages. Listings are public read; forks stay **inert**
-until the forker publishes through a repo session. See
-[Public packages (usage)](../use/community-packages.md) for agent-facing
-workflows.
-
-For implementation details, see [Storage](#storage) or
-[Public response shapes and install prompts](#public-response-shapes).
+**Public / private** is repo visibility; **Community** is the catalog
+(`/community`, MCP `community` domain), not a package kind; a listing is the
+catalog row ([0046](./decisions/0046-community-is-the-catalog.md)). Listings
+share **pinned snapshots** of published packages, are public read, and forks
+stay **inert** until the forker publishes through a repo session. Usage:
+[public packages](../use/community-packages.md).
 
 ## Architecture overview
 
@@ -35,16 +29,14 @@ repoOpenSession → review → fix imports → repoPublishSession
 Live saved package in forker's account
 ```
 
-Community search and capabilities live in the **`community`** MCP domain. They
-are intentionally **not** merged into the general MCP `search` tool or saved
-package vector indexes.
+Community search lives only in the `community` MCP domain, never in general
+`search` or saved-package vectors.
 
 ## Storage
 
 ### D1 tables
 
-The squashed baseline (`packages/worker/migrations/0001-squashed-init.sql`)
-defines the community tables and profile columns.
+Defined in `0001-squashed-init.sql`.
 
 | Table                | Purpose                                                                                                                                 |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -62,135 +54,81 @@ defines the community tables and profile columns.
 | `user_repos.is_private`           | Same visibility flag on plain repos (default private).                           |
 | `community_activity_events`       | Stored `listing_published` / `listing_updated` events only                       |
 
-Activity actor columns store the MCP **stable user id**
-(`users.stable_user_id`), matching other community ownership columns such as
-`community_listings.owner_user_id`.
-
-`saved_packages.is_private` defaults to `1`. **Source sharing** is a repo
-setting (`packageUpdate` / `repoUpdate`), shown on Settings separately from app
-**Visibility** (internet-visible), not a `package.json#private` projection.
-Active community listings backfill to public; leftover `"private": false`
-teasers stay private.
+- Actor and owner columns store `users.stable_user_id`.
+- `is_private` defaults to `1`. Source sharing (`packageUpdate` / `repoUpdate`)
+  is separate from app **Visibility** and never projected from
+  `package.json#private`.
+- One listing per `(owner_user_id, package_id)`. Admin **delist**
+  (`status = 'delisted'`) blocks owner republish and unpublish; **hard delete**
+  removes the row, KV snapshot and ratings. Reports survive via denormalized
+  name and owner.
+- No trusted mark: records expose `trusted: false` and
+  `POST /community/:listingId/trust.json` is 410.
+- **Featured** (`featured_at`) is editorial placement, not a safety badge:
+  audited admin toggle `POST /community/:listingId/feature.json` and
+  `communitySetFeatured`; `communityGet` exposes `featured`. Starters publish
+  from the ordinary `@kody` org. `listFeaturedCommunityListings` feeds up to 12
+  `OnboardingFeaturedListing` shapes to onboarding
+  ([onboarding](./architecture/onboarding.md)).
 
 ### Public `.git` smart HTTP
 
-`/@owner/kody-id.git` is a **read-only** Git smart HTTP proxy for active public
-listings (`packages/worker/src/repo/public-package-git-http.ts`). The origin
-Worker handles it before the anonymous HTML edge cache and Start. Flow:
+`/@owner/kody-id.git` is a read-only smart HTTP proxy for active public listings
+(`repo/public-package-git-http.ts`), handled before the anonymous HTML cache and
+Start:
 
-1. Resolve the listing via `resolveCommunityPackageUrl` (404 when missing /
-   private / delisted — same non-leak posture as package pages).
-2. Load `entity_sources` + mint an Artifacts **read** token server-side.
-3. Advertise only the immutable published snapshot commit (`published_commit`,
-   else listing `pinned_commit`) on `HEAD` / `refs/heads/<defaultBranch>`.
-4. Proxy `git-upload-pack` to Artifacts with `Authorization: Bearer …`. Strip
-   `Location` / `WWW-Authenticate` / `Set-Cookie` so the Artifacts host and
-   credentials never reach the client.
-5. Anonymous `git-receive-pack` / `?service=git-receive-pack` → `401`
-   (credential challenge). For authenticated package writes, the proxy reads the
-   [pkt-line command prefix](../../packages/worker/src/repo/git-pkt-line.ts)
-   before forwarding the pack and returns a Git report-status rejection for
-   refused refs. See
-   [Git push semantics](../guides/auth-setup-git.md#push-semantics).
+1. Resolve via `resolveCommunityPackageUrl` (404 when missing, private or
+   delisted, like package pages).
+2. Load `entity_sources` and mint an Artifacts read token server-side.
+3. Advertise only the published snapshot (`published_commit`, else
+   `pinned_commit`) on `HEAD` / `refs/heads/<defaultBranch>`.
+4. Proxy `git-upload-pack` with `Authorization: Bearer …`, stripping `Location`,
+   `WWW-Authenticate` and `Set-Cookie` so the Artifacts host and credentials
+   never leak.
+5. Anonymous `git-receive-pack` is `401`. Authenticated package writes read the
+   [pkt-line prefix](../../packages/worker/src/repo/git-pkt-line.ts) and return
+   report-status rejections for refused refs
+   ([push semantics](../guides/auth-setup-git.md#push-semantics)).
 
-Signed-in owners can use `packageGetGitRemote` to set up Git access. See
-[Public packages (usage)](../use/community-packages.md#clone-a-public-package-read-only-git).
+Owners set up Git with `packageGetGitRemote`
+([clone](../use/community-packages.md#clone-a-public-package-read-only-git)).
 
-Profile activity reads stored `community_activity_events` plus public forks from
-`community_forks`. Forks appear only while the forker's saved package copy has
-`is_private = 0`. Ratings are never projected into profile activity.
+**History repair:** codemod applies before `codemodParentFixAt` published
+parentless commits, cutting fetchable history. `adminPackageHistoryRepair`
+publishes, for each public listing predating that write, one merge commit
+(current published first parent plus each cut served commit; files unchanged).
+Private, hidden, relisted and owner-overwritten (parentless owner root) packages
+are skipped; locked packages get a `kody/codemod-history-repair` merge request;
+opted-out or rejecting owners are skipped
+([codemods](./package-codemods.md#mcp--fleet-admin-domain)).
 
-The [profile service](../../packages/worker/src/community/profile-service.ts)
-can resolve a username to a profile before loading its details. Package and
-repository lists can defer job and webhook counts; the separate count reader
-returns those counts by package ID.
+### Profiles, forks and install state
 
-`fork_count` (catalog cards, listing detail, OG image, MCP) counts **public**
-forks only: the fork's saved package is live, `is_private = 0`, `hidden = 0`,
-and its org is active. Inert forks never count. `/@owner/kody-id/forks` lists
-those plus private or hidden forks the viewer can `package:read`
-(`src/app/community-forks-data.ts`); the package page adds the same private
-forks to its Forks count, so the count and the list always agree.
-
-`community_forks.origin_commit` is the origin SHA the fork last absorbed. It
-starts as HEAD copied at fork time. When that SHA and the listing pin differ,
-the platform walks the **listing origin** Artifacts repo from the absorb marker.
-The fork is a new repo and does not contain origin SHAs. `listing_ahead`
-/`listingAhead` are true only when the listing pin is **not** an ancestor of
-that absorb marker (behind or diverged). If the pin is an ancestor — or ancestry
-cannot be proven — the relation is **ahead**: catalog cards, the owner profile,
-and listing detail show a **Fork ahead** badge linking to the listing files at
-the pin, and MCP search / `packageGet` / `packageList` omit any ahead flag or
-next step. When the fork is behind, catalog cards and the owner profile show a
-yellow **Fork outdated** copy-prompt control (linked to that listing tree);
-listing detail uses a link-break icon for the same action. Clearing an outdated
-banner is done by publishing with `repoPublishSession` and
-`absorbed_upstream_commit`; that does not copy files.
-
-An explicit absorb commit (`absorbed_upstream_commit`, or `originCommit` on
-`absorbCommunityForkUpstream`) for a listing fork must be the listing pin or an
-ancestor of it in the listing origin repo. Anything else, or a commit whose
-ancestry cannot be read, is rejected, so `origin_commit` always names a commit
-that a plain `git fetch` of the listing's public remote brings down with the
-pin. The owner can then run `git diff <origin_commit> <listing_pinned_commit>`
-to see what changed upstream since the last absorb.
-
-The public remote serves only the published snapshot commit, together with the
-history behind it. Codemod applies before the parent fix (`codemodParentFixAt`)
-published with no parent, which cut that history, so older pins and absorb
-markers were no longer fetchable. `adminPackageHistoryRepair` reconnects it: for
-each publicly listed package whose listing predates the pre-fix codemod write,
-it publishes one merge commit with the current published commit as first parent
-and each cut-off served commit as another parent. Files are unchanged and no
-commit is rewritten. Unpublishing a listing deletes it and makes the package
-private, so a listing older than the codemod proves the cut history was already
-public. Private, hidden, or later-relisted packages are not repaired, and
-history an owner replaced with a confirmed destructive overwrite stays cut
-because the walk stops at that parentless owner root. Locked packages get a
-`kody/codemod-history-repair` merge request instead. Packages opted out of Kody
-migrations, and packages whose owner rejected that merge request, are skipped.
-See [Package codemods](./package-codemods.md#mcp--fleet-admin-domain).
-
-`community_listings` enforces one listing per `(owner_user_id, package_id)`.
-Admin **delist** sets `status = 'delisted'`, blocks owner re-publish, and blocks
-owner unpublish. **Hard delete** (admin report action) removes the listing row,
-KV snapshot, and ratings.
-
-There is no trusted-listing mark. Public listing records expose
-`trusted: false`. `POST /community/:listingId/trust.json` returns 410.
-
-Admin **featured** marks live in `featured_at`. Featured is editorial placement
-on `/community` and listing detail (`featured_at IS NOT NULL`), not a safety
-badge and not a wizard step. Operators publish starters from the `@kody` org, an
-ordinary org they belong to, by binding the connection to it like any other org.
-Surfaces: the `Featured` badge on the detail page, the admin-only toggle
-(`POST /community/:listingId/feature.json`, audited), and the admin-only
-`communitySetFeatured` capability. `communityGet` exposes the `featured` flag.
-
-`listFeaturedCommunityListings` also loads up to 12 slim
-`OnboardingFeaturedListing` shapes into the signed-in onboarding payload so
-persist-prompt copy can name an already-installed example. The `/onboarding`
-wizard itself is connect an agent, make something useful (one prompt), then
-connect a second agent — see [Onboarding process](./architecture/onboarding.md).
-`@kody/*` listings are ordinary community packages from the `@kody` org: an org
-forks them and runs its own copy. One-click install on listing detail puts a
-fork icon beside the name. `pressFork` (`start/fork-target.ts`) forks straight
-into the only forkable org, or opens `ForkTargetDialog` (a native modal
-`<dialog>`) when `loadCommunityInstallOrgs` returns more than one. The fork
-request sends `acknowledged: true` after the target is determined (the endpoint
-responds `409` without the flag; cancelling the dialog sends nothing).
-User-facing install UX:
-[Public packages](../use/community-packages.md#one-click-install). `/community`
-cards overlay a per-request `viewerInstall` when the viewer already has a
-matching slug saved package or a `community_forks` row, so those cards show
-**Installed** / **Forked** / **Fork outdated** / **Fork ahead**. Listing detail
-uses title-slot icons for install, an open icon for a current fork, a link-break
-icon for an outdated fork, a clipboard when a setup prompt exists, and a **Fork
-ahead** badge when the pin is already in the fork history. An installed fork
-offers **Use in agent** under the listing.
-
-Reports survive listing deletion via denormalized listing name and owner on the
-report row.
+- Profile activity is stored events plus public forks (forker copy
+  `is_private = 0`); ratings never appear. The
+  [profile service](../../packages/worker/src/community/profile-service.ts) can
+  resolve a profile before details and defer job and webhook counts.
+- `fork_count` counts only public forks (live, `is_private = 0`, `hidden = 0`,
+  active org). `/@owner/kody-id/forks` (`community-forks-data.ts`) adds private
+  or hidden forks the viewer can `package:read`, and the page count matches.
+- **Upstream relation:** `community_forks.origin_commit` is the last absorbed
+  origin SHA (HEAD at fork). The platform walks the listing origin repo (the
+  fork lacks origin SHAs). `listing_ahead` / `listingAhead` is true only when
+  the pin is not an ancestor of the marker; otherwise (or unprovable) the fork
+  is **ahead**, shown as a **Fork ahead** badge with no MCP next step. Behind
+  shows **Fork outdated** (copy prompt; link-break icon on detail), cleared by
+  `repoPublishSession` with `absorbed_upstream_commit` (copies no files).
+- An explicit absorb (`absorbed_upstream_commit`, or `originCommit` on
+  `absorbCommunityForkUpstream`) must be the pin or its ancestor in the origin
+  repo, else rejected, so `git diff <origin_commit> <listing_pinned_commit>`
+  after a plain fetch always works.
+- **One-click install:** `@kody/*` listings are ordinary packages each org
+  forks. `pressFork` (`start/fork-target.ts`) forks into the only forkable org
+  or opens `ForkTargetDialog` when `loadCommunityInstallOrgs` returns several,
+  then sends `acknowledged: true` (409 without it; cancel sends nothing)
+  ([UX](../use/community-packages.md#one-click-install)). Cards overlay a
+  per-request `viewerInstall` (**Installed**, **Forked**, **Fork outdated**,
+  **Fork ahead**); an installed fork offers **Use in agent**.
 
 ### Public response shapes
 
