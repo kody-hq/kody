@@ -215,14 +215,20 @@ function collectMarkdownImages(
 	return images
 }
 
-test('every inline post image is an alt-texted /images/ file under public', () => {
+test('every inline post image is an alt-texted R2 screenshot or /images/ file under public', () => {
 	const publicDir = new URL('../../public/', import.meta.url)
 	const problems: Array<string> = []
 	for (const post of listBlogPosts()) {
 		for (const image of collectMarkdownImages(parseKodyMarkdown(post.body))) {
 			const where = `${post.slug}: ${image.src}`
 			if (!isBlogImagePath(image.src)) problems.push(`${where} (path)`)
-			else if (!existsSync(fileURLToPath(new URL(`.${image.src}`, publicDir))))
+			// Screenshots live in R2, not under public/ (docs/contributing/blog.md).
+			else if (image.src.startsWith('/images/blog/')) {
+				if (!image.src.startsWith(`/images/blog/${post.slug}/`))
+					problems.push(`${where} (not under /images/blog/${post.slug}/)`)
+			} else if (
+				!existsSync(fileURLToPath(new URL(`.${image.src}`, publicDir)))
+			)
 				problems.push(`${where} (missing file)`)
 			if (!image.alt.trim()) problems.push(`${where} (empty alt)`)
 		}

@@ -29,15 +29,34 @@ import {
 /** Same default as `playwright.config.ts` when `--port` is omitted. */
 export const defaultE2eWebServerPort = '3847'
 
+export function resolveE2eWebServerPort(args: ReadonlyArray<string>) {
+	const portIndex = args.indexOf('--port')
+	const portArg = portIndex === -1 ? undefined : args[portIndex + 1]
+	return portArg && !portArg.startsWith('-') ? portArg : defaultE2eWebServerPort
+}
+
 export function resolveE2eWebServerHealthUrl(
 	args: ReadonlyArray<string>,
 	host = '127.0.0.1',
 ) {
-	const portIndex = args.indexOf('--port')
-	const portArg = portIndex === -1 ? undefined : args[portIndex + 1]
-	const port =
-		portArg && !portArg.startsWith('-') ? portArg : defaultE2eWebServerPort
-	return `http://${host}:${port}/health`
+	return `http://${host}:${resolveE2eWebServerPort(args)}/health`
+}
+
+/**
+ * Setup takes minutes before Vite binds its strict port. A server left on the
+ * port by an earlier run would answer Playwright's health check meanwhile, so
+ * the suite would test that stale server instead of this checkout.
+ */
+export function findE2eWebServerPortInUseMessage(input: {
+	port: number
+	listListenerPids: (port: number) => Array<number>
+	protectedPids: ReadonlySet<number>
+}) {
+	const pids = input
+		.listListenerPids(input.port)
+		.filter((pid) => !input.protectedPids.has(pid))
+	if (pids.length === 0) return null
+	return `Port ${input.port} is already in use (pid ${pids.join(', ')}), likely by an e2e web server from an earlier run. Stop it before running e2e, or set PLAYWRIGHT_BASE_URL to reuse a server on purpose.`
 }
 
 /**
@@ -178,11 +197,17 @@ function runMigrateE2e(): E2eMigrateRunResult {
 }
 
 async function startE2eWebServer() {
-	const staleOrigin = await findUnhealthyOriginDevServerMessage(
-		createDefaultEnsureDevDeps(),
-	)
+	const ensureDevDeps = createDefaultEnsureDevDeps()
+	const staleOrigin = await findUnhealthyOriginDevServerMessage(ensureDevDeps)
 	if (staleOrigin) {
 		throw new Error(staleOrigin)
+	}
+	const portInUse = findE2eWebServerPortInUseMessage({
+		...ensureDevDeps,
+		port: Number(resolveE2eWebServerPort(process.argv.slice(2))),
+	})
+	if (portInUse) {
+		throw new Error(portInUse)
 	}
 
 	// Pin before prepare/migrate so standalone `e2e:web-server` matches
