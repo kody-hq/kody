@@ -3,9 +3,10 @@ description: >-
   npm ci. On Windows on Arm, where npm ci spends ~8 min unpacking onto the
   runner's slow C: disk, and on any runner that sets cache-node-modules,
   node_modules comes from the Actions cache instead (same lockfile, patches,
-  Node version, and runner OS/arch), and npm then relinks the workspaces and
-  runs the lifecycle scripts offline. A miss runs npm ci and saves the tree. Run
-  after actions/checkout and actions/setup-node.
+  Node/npm versions, and runner OS/arch). Linux verifies the installed tree and
+  reuses completed lifecycle outputs; other platforms relink and run lifecycle
+  scripts offline. A miss runs npm ci and saves the tree. Run after
+  actions/checkout and actions/setup-node.
 
 inputs:
   cache-node-modules:
@@ -86,16 +87,27 @@ runs:
         restore-keys:
           node-cache-${{ runner.os }}-${{ steps.key.outputs.arch }}-npm-
 
-    # Restore workspace links before npm inspects the tree. npm's hidden
-    # lockfile describes those links even when the archived copy omits them.
-    # Offline install still validates the tree and runs lifecycle scripts.
-    - name: 📥 Install from the restored node_modules
+    # Linux archives preserve symlinks and completed native install/patch
+    # outputs. Do not run npm install on an exact restore: npm can rewrite
+    # package-lock.json even though npm ci installed the required tree.
+    - name: 📥 Verify restored node_modules
       if: steps.restore.outputs.cache-hit == 'true'
       shell: bash
       env:
         NPM_CI: ${{ steps.key.outputs.npm-ci }}
+        CACHE_KEY: ${{ steps.restore.outputs.cache-primary-key }}
       run: |
-        if node .github/actions/npm-ci/workspace-links.mjs link &&
+        if [ "$RUNNER_OS" = Linux ]; then
+          if [ -n "$CACHE_KEY" ] &&
+            cmp -s node_modules/.kody-npm-ci-key <(printf '%s\n' "$CACHE_KEY") &&
+            node .github/actions/npm-ci/workspace-links.mjs link &&
+            git diff --quiet -- package-lock.json &&
+            node tools/check-installed-lockfile.ts &&
+            npm run prepare; then
+            echo "Using verified node_modules from exact cache"
+            exit 0
+          fi
+        elif node .github/actions/npm-ci/workspace-links.mjs link &&
           npm install --offline --no-audit --no-fund &&
           git diff --quiet -- package-lock.json &&
           npm run install:check; then
@@ -136,9 +148,14 @@ runs:
         steps.saved.outcome == 'success' && steps.saved.outputs.cache-hit !=
         'true'
       shell: bash
+      env:
+        CACHE_KEY: ${{ steps.restore.outputs.cache-primary-key }}
       run: |
         if [ "$RUNNER_OS" = Windows ]; then
           node .github/actions/npm-ci/workspace-links.mjs unlink
+        elif [ "$RUNNER_OS" = Linux ]; then
+          node tools/check-installed-lockfile.ts
+          printf '%s\n' "$CACHE_KEY" > node_modules/.kody-npm-ci-key
         fi
 
     - name: 💾 Save node_modules
