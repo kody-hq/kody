@@ -212,14 +212,14 @@ function isolatedEnv(
 	return { kv, namespace, env }
 }
 
-const googleOidcVerification = {
+const oidcVerification = {
 	type: 'oidc-jwt',
-	issuer: 'https://accounts.google.com',
-	jwksUrl: 'https://www.googleapis.com/oauth2/v3/certs',
+	issuer: 'https://idp.acme.dev',
+	jwksUrl: 'https://idp.acme.dev/jwks',
 	audience: 'https://hooks.example.com/acme-pubsub-push',
 }
-const pinEmailHelp =
-	'For an oidc-jwt webhook with a Google issuer, pin the push service-account email in verification.email. See https://kody.codes/docs/credentials#webhook-verification.'
+const senderPinHelp =
+	'Pin the claim that identifies the token sender. Prefer verification.sub: OIDC Core requires sub in every ID token. The email claim is optional in OIDC, but pinning verification.email also satisfies this check. See https://kody.codes/docs/credentials#webhook-verification.'
 
 function oidcManifest(
 	verification: Record<string, unknown>,
@@ -234,28 +234,16 @@ function oidcManifest(
 	)
 }
 
-test.each([
-	'accounts.google.com',
-	'https://accounts.google.com',
-	'https://ACCOUNTS.GOOGLE.COM/',
-])(
-	'rejects a new unpinned Google webhook with issuer %s and links to pinning instructions',
-	async (issuer) => {
-		const { result } = await runChecks(
-			packageFiles(oidcManifest({ ...googleOidcVerification, issuer })),
-		)
-		expect(result.ok).toBe(false)
-		expect(findCheck(result, 'manifest')?.message).toContain(pinEmailHelp)
-		if (issuer === 'accounts.google.com') {
-			expect(findCheck(result, 'manifest')?.message).toContain(
-				'issuer must be an absolute https URL',
-			)
-		}
-	},
-)
+test('rejects a new oidc-jwt webhook without a sender pin and links to pinning instructions', async () => {
+	const { result } = await runChecks(
+		packageFiles(oidcManifest(oidcVerification)),
+	)
+	expect(result.ok).toBe(false)
+	expect(findCheck(result, 'manifest')?.message).toContain(senderPinHelp)
+})
 
-test('warns on unchanged published Google verification but rejects a new webhook or changed verification', async () => {
-	const content = oidcManifest(googleOidcVerification)
+test('warns on unchanged published unpinned oidc-jwt verification but rejects a new webhook or changed verification', async () => {
+	const content = oidcManifest(oidcVerification)
 	mockModule.loadPublishedEntityManifest.mockResolvedValueOnce({
 		manifest: parseAuthoredPackageJson({ content, mode: 'published' }),
 	})
@@ -265,7 +253,7 @@ test('warns on unchanged published Google verification but rejects a new webhook
 	expect(findCheck(result, 'manifest')).toEqual({
 		kind: 'manifest',
 		ok: true,
-		message: `Validated package.json.\nWarning: Existing webhooks "pubsub-push" use a Google issuer without an email constraint and keep running. ${pinEmailHelp}`,
+		message: `Validated package.json.\nWarning: Existing oidc-jwt webhooks "pubsub-push" have no sender pin and keep running. ${senderPinHelp}`,
 	})
 	expect(mockModule.loadPublishedEntityManifest).toHaveBeenCalledWith({
 		env: source.env,
@@ -273,9 +261,9 @@ test('warns on unchanged published Google verification but rejects a new webhook
 		sourceId: source.sourceId,
 	})
 	for (const candidate of [
-		oidcManifest(googleOidcVerification, 'new-push'),
+		oidcManifest(oidcVerification, 'new-push'),
 		oidcManifest({
-			...googleOidcVerification,
+			...oidcVerification,
 			audience: 'https://hooks.example.com/other',
 		}),
 	]) {
@@ -284,23 +272,19 @@ test('warns on unchanged published Google verification but rejects a new webhook
 		})
 		const { result } = await runChecks(packageFiles(candidate), source)
 		expect(result.ok).toBe(false)
-		expect(findCheck(result, 'manifest')?.message).toContain(pinEmailHelp)
+		expect(findCheck(result, 'manifest')?.message).toContain(senderPinHelp)
 	}
 })
 
 test.each([
-	{
-		...googleOidcVerification,
-		email: 'pubsub-push@acme-project.iam.gserviceaccount.com',
-	},
-	{
-		...googleOidcVerification,
-		issuer: 'https://accounts.google.com.example.com',
-	},
+	{ pin: 'sub', sub: 'Acme:Push' },
+	{ pin: 'email', email: 'push-sender@acme.dev' },
 ])(
-	'accepts $issuer without a warning when email is pinned or the issuer is not Google',
-	async (verification) => {
-		const { result } = await runChecks(packageFiles(oidcManifest(verification)))
+	'accepts an oidc-jwt webhook without a warning when $pin is pinned',
+	async ({ pin: _pin, ...senderPin }) => {
+		const { result } = await runChecks(
+			packageFiles(oidcManifest({ ...oidcVerification, ...senderPin })),
+		)
 		expect(result.ok).toBe(true)
 		expect(findCheck(result, 'manifest')?.message).toBe(
 			'Validated package.json.',

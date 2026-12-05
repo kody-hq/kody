@@ -510,7 +510,7 @@ const oidcWebhookPublishNoticeSchema = z
 	.string()
 	.optional()
 	.describe(
-		'Warning for existing Google oidc-jwt webhooks without a pinned email. Does not block publish.',
+		'Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish.',
 	)
 
 const artifactsRebuiltSchema = z

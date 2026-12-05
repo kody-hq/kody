@@ -604,7 +604,7 @@ function absoluteHttpsUrlSchema(
 /**
  * For senders that sign deliveries with an OIDC JWT in
  * `Authorization: Bearer`. Ingress verifies the signature against `jwksUrl`
- * and checks `iss`, `aud`, `exp`, `nbf`, and the optional `email` before the
+ * and checks `iss`, `aud`, `exp`, `nbf`, and any pinned `sub` or `email` before the
  * export runs. Ingress refuses a non-public `jwksUrl` host when it fetches
  * keys. Strict so a misspelled or unsupported check fails publish
  * instead of being silently ignored.
@@ -616,29 +616,24 @@ export const packageWebhookOidcJwtVerificationSchema = z
 		issuer: absoluteHttpsUrlSchema('issuer', { allowFragment: false }),
 		jwksUrl: absoluteHttpsUrlSchema('jwksUrl', { allowFragment: false }),
 		audience: absoluteHttpsUrlSchema('audience', { allowFragment: true }),
+		sub: z.string().min(1).optional(),
 		email: z.string().trim().email().max(320).optional(),
 	})
 	.strict()
 
-export const googleWebhookEmailMessage =
-	'For an oidc-jwt webhook with a Google issuer, pin the push service-account email in verification.email. See https://kody.codes/docs/credentials#webhook-verification.'
+export const oidcWebhookSenderPinMessage =
+	'Pin the claim that identifies the token sender. Prefer verification.sub: OIDC Core requires sub in every ID token. The email claim is optional in OIDC, but pinning verification.email also satisfies this check. See https://kody.codes/docs/credentials#webhook-verification.'
 
-export function isUnpinnedGoogleWebhookVerification(verification: {
-	issuer: string
-	email?: unknown
-}) {
-	const issuer = verification.issuer.trim()
-	const url = URL.parse(issuer.includes('://') ? issuer : `https://${issuer}`)
-	return (
-		url?.hostname === 'accounts.google.com' && verification.email === undefined
-	)
+export function hasOidcWebhookSenderPin(
+	verification: z.infer<typeof packageWebhookOidcJwtVerificationSchema>,
+) {
+	return verification.sub !== undefined || verification.email !== undefined
 }
 
 export const packageWebhookOidcJwtPublishVerificationSchema =
-	packageWebhookOidcJwtVerificationSchema.refine(
-		(verification) => !isUnpinnedGoogleWebhookVerification(verification),
-		{ path: ['email'], message: googleWebhookEmailMessage },
-	)
+	packageWebhookOidcJwtVerificationSchema.refine(hasOidcWebhookSenderPin, {
+		message: oidcWebhookSenderPinMessage,
+	})
 
 export const packageWebhookVerificationSchema = z.discriminatedUnion('type', [
 	packageWebhookHmacVerificationSchema,

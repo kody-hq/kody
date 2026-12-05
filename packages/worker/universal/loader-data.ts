@@ -1930,6 +1930,7 @@ type PackageWebhookVerification =
 			issuer: string
 			jwksUrl: string
 			audience: string
+			sub?: string
 			email?: string
 	  }
 	| null

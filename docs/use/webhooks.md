@@ -619,7 +619,7 @@ mint then stores a package-owned signing secret on the URL record, and
 | Bitbucket Cloud                      | `hmac-sha256`, header `X-Hub-Signature`, `hex`, prefix `sha256=` (see [Bitbucket Cloud](#bitbucket-cloud))                               | Omit `secretName`; apply `{ {webhookSecret} }` |
 | Your own caller (script, server, CI) | `hmac-sha256`, header `x-kody-signature`, `hex`, prefix `sha256=` (see [Your own caller](#your-own-caller))                              | Omit `secretName`; apply `{ {webhookSecret} }` |
 | Google Pub/Sub push (OIDC token)     | `oidc-jwt`, Google issuer and JWKS URL, your audience, push service account `email` (see [Google Pub/Sub push](#google-pubsub-push))     | None: the issuer's public keys                 |
-| Any OIDC JWT sender                  | `oidc-jwt` with `issuer`, `jwksUrl`, `audience`, optional `email` (see [OIDC JWT senders](#oidc-jwt-senders-oidc-jwt))                   | None: the issuer's public keys                 |
+| Any OIDC JWT sender                  | `oidc-jwt` with `issuer`, `jwksUrl`, `audience`, and `sub` or `email` (see [OIDC JWT senders](#oidc-jwt-senders-oidc-jwt))               | None: the issuer's public keys                 |
 | A sender that cannot sign            | `{ "type": "url-secret" }` (see [Senders that cannot sign](#senders-that-cannot-sign-url-secret))                                        | The URL itself                                 |
 
 X Account Activity's `verification` block is on the
@@ -883,7 +883,7 @@ publishes a JWKS; there is no per-vendor type.
 	"issuer": "https://idp.example.com",
 	"jwksUrl": "https://idp.example.com/.well-known/jwks.json",
 	"audience": "https://hooks.example.com/acme-pubsub-push",
-	"email": "sender@example.com"
+	"sub": "push-sender-123"
 }
 ```
 
@@ -893,16 +893,14 @@ publishes a JWKS; there is no per-vendor type.
 - `audience` is never derived from the request URL. Pick a stable value, set the
   same value on the sender, and do not put the minted webhook URL (or its secret
   path segment) in it: the manifest is not a secret.
-- `email` is optional for most issuers. When set, the token's `email` claim must
-  match it (case insensitive), and a token with `email_verified: false` is
-  refused even if the email matches. Set it whenever the issuer signs tokens for
-  more than one sender, so only your sender's identity is accepted. Google is
-  such an issuer: it signs tokens for every service account with any audience
-  the caller asks for, so a Google `oidc-jwt` webhook without `email` accepts
-  tokens minted for service accounts you do not own. Publish checks require
-  `email` for new Google verification settings. Existing webhooks with unchanged
-  unpinned verification keep running and show a warning until you publish a
-  pinned `email`.
+- Pin the claim that identifies the token sender. Prefer `sub`: OIDC Core
+  requires it in every ID token, and Kody matches it exactly. The `email` claim
+  is optional in OIDC, but you can pin it instead if the issuer provides it.
+  Kody matches `email` case insensitively and refuses explicit unverified email
+  claims. If you pin both, both must match.
+- Validate and publish require a sender pin on new or changed `oidc-jwt`
+  verification. Already-published webhooks with unchanged unpinned verification
+  keep running and show a warning until you publish a sender pin.
 - Kody accepts `RS256` and `ES256` only, and checks `exp`, `nbf`, and `iat` with
   60 seconds of clock skew. `exp` is required.
 - Keys come from `jwksUrl`, cached per `Cache-Control: max-age` (at least 1

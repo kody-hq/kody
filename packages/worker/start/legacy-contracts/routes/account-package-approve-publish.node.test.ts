@@ -40,9 +40,9 @@ const loaderData: AccountPackageApprovePublishLoaderData = {
 	},
 }
 
-test('approve publish renders the existing Google webhook warning as a publish notice', async () => {
+test('approve publish renders the existing oidc-jwt webhook warning as a publish notice', async () => {
 	const notice =
-		'Warning: Pin the push service-account email. See https://kody.codes/docs/credentials#webhook-verification.'
+		'Warning: Pin the claim that identifies the token sender. See https://kody.codes/docs/credentials#webhook-verification.'
 	const html = await renderToString(
 		jsx(AccountPackageApprovePublishRoute, {
 			payload: {

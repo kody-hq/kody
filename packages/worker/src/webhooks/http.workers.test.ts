@@ -2524,12 +2524,11 @@ test('oidc-jwt verification checks the bearer JWT before the export runs and nev
 			'authorization',
 		)
 
-		const googleIssuer = 'https://accounts.google.com'
 		const content = JSON.stringify({
 			name: '@acme/push',
 			exports: { './handle-sentry-webhook': './src/handle.ts' },
 			kody: {
-				description: 'Google Pub/Sub push',
+				description: 'OIDC push receiver',
 				webhooks: [
 					{
 						name: 'pubsub-push',
@@ -2537,7 +2536,7 @@ test('oidc-jwt verification checks the bearer JWT before the export runs and nev
 						responseMode: 'sync',
 						verification: {
 							type: 'oidc-jwt',
-							issuer: googleIssuer,
+							issuer,
 							jwksUrl,
 							audience,
 						},
@@ -2550,7 +2549,7 @@ test('oidc-jwt verification checks the bearer JWT before the export runs and nev
 		})
 		expect(
 			await deliver(
-				`Bearer ${await mint({ iss: googleIssuer, email: undefined, email_verified: undefined })}`,
+				`Bearer ${await mint({ email: undefined, email_verified: undefined })}`,
 			),
 		).toBe(200)
 		expect(mocks.invokePackageExport).toHaveBeenCalledTimes(2)

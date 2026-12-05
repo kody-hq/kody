@@ -24,8 +24,6 @@ import {
 } from './export-value-types.ts'
 import {
 	authoredPackageJsonSchema,
-	googleWebhookEmailMessage,
-	isUnpinnedGoogleWebhookVerification,
 	packageCredentialsSchema,
 	packageMachineNeedsSchema,
 	packageAppVisitorNeedKeyPattern,
@@ -117,35 +115,6 @@ export function assertAuthoredPackageJsonNameScope(input: {
 
 export type PackageManifestParseMode = 'authoring' | 'published'
 
-const rawOidcWebhookSchema = z.object({
-	name: z.string(),
-	verification: z.object({
-		type: z.literal('oidc-jwt'),
-		issuer: z.string(),
-		email: z.unknown().optional(),
-	}),
-})
-
-function explainInvalidGoogleWebhookEmail(parsed: unknown) {
-	const root = z
-		.object({
-			kody: z.object({ webhooks: z.array(z.unknown()) }),
-		})
-		.safeParse(parsed)
-	if (!root.success) return ''
-	return root.data.kody.webhooks
-		.flatMap((raw) => {
-			const webhook = rawOidcWebhookSchema.safeParse(raw)
-			return webhook.success &&
-				isUnpinnedGoogleWebhookVerification(webhook.data.verification)
-				? [
-						`\nkody.webhooks "${webhook.data.name}": ${googleWebhookEmailMessage}`,
-					]
-				: []
-		})
-		.join('')
-}
-
 export function parseAuthoredPackageJson(input: {
 	content: string
 	manifestPath?: string
@@ -182,10 +151,8 @@ export function parseAuthoredPackageJson(input: {
 	const result = authoredPackageJsonSchema.safeParse(parsed)
 	if (!result.success) {
 		const formatted = z.prettifyError(result.error)
-		const oidcHelp =
-			input.mode === 'published' ? '' : explainInvalidGoogleWebhookEmail(parsed)
 		throw new Error(
-			`Invalid ${input.manifestPath ?? packageManifestPath}:\n${formatted}${oidcHelp}`,
+			`Invalid ${input.manifestPath ?? packageManifestPath}:\n${formatted}`,
 		)
 	}
 
@@ -581,6 +548,7 @@ export type PackageWebhookOidcJwtVerificationEntry = {
 	issuer: string
 	jwksUrl: string
 	audience: string
+	sub?: string
 	email?: string
 }
 
@@ -652,6 +620,9 @@ export function listPackageWebhooks(
 								issuer: webhook.verification.issuer,
 								jwksUrl: webhook.verification.jwksUrl,
 								audience: webhook.verification.audience,
+								...(webhook.verification.sub !== undefined
+									? { sub: webhook.verification.sub }
+									: {}),
 								...(webhook.verification.email !== undefined
 									? { email: webhook.verification.email }
 									: {}),

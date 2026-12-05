@@ -1488,6 +1488,7 @@ test('oidc-jwt verification validates at publish and projects as its own scheme'
 		issuer: 'https://idp.acme.dev',
 		jwksUrl: 'https://idp.acme.dev/.well-known/jwks.json',
 		audience: 'https://hooks.acme.dev/pubsub-push',
+		sub: 'Acme:Push',
 		email: 'push-sender@acme.dev',
 	}
 	const parsed = parse('@acme/pubsub-push', pushHook(oidc), pushExports)
@@ -1500,11 +1501,11 @@ test('oidc-jwt verification validates at publish and projects as its own scheme'
 			verification: oidc,
 		},
 	])
-	const { email: _email, ...withoutEmail } = oidc
+	const { email: _email, sub: _sub, ...unpinned } = oidc
 	expect(
-		parse('@acme/pubsub-push', pushHook(withoutEmail), pushExports).kody
+		parse('@acme/pubsub-push', pushHook(unpinned), pushExports).kody
 			.webhooks?.[0]?.verification,
-	).toEqual(withoutEmail)
+	).toEqual(unpinned)
 
 	const rejects = (verification: Record<string, unknown>) =>
 		expect(() =>
@@ -1533,6 +1534,8 @@ test('oidc-jwt verification validates at publish and projects as its own scheme'
 	).toEqual(fragmentAudience)
 	rejects({ ...oidc, email: 'not-an-email' })
 	rejects({ ...oidc, email: '' })
+	rejects({ ...oidc, sub: '' })
+	rejects({ ...oidc, sub: 123 })
 	rejects({ ...oidc, claims: { sub: '123' } })
 	rejects({ ...oidc, header: 'x-token' })
 	rejects({ ...oidc, type: 'google-oidc' })

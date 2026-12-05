@@ -2,25 +2,24 @@ import { loadPublishedEntityManifest } from '#worker/repo/published-source.ts'
 import { isPackageSourceNotPublishedError } from '#worker/repo/source-not-published-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
-	googleWebhookEmailMessage,
-	isUnpinnedGoogleWebhookVerification,
+	hasOidcWebhookSenderPin,
+	oidcWebhookSenderPinMessage,
 	packageWebhookOidcJwtPublishVerificationSchema,
 	type AuthoredPackageJson,
 } from './types.ts'
 
-function unpinnedGoogleWebhooks(manifest: AuthoredPackageJson | undefined) {
+function unpinnedOidcWebhooks(manifest: AuthoredPackageJson | undefined) {
 	return (manifest?.kody?.webhooks ?? []).flatMap(({ name, verification }) =>
-		verification?.type === 'oidc-jwt' &&
-		isUnpinnedGoogleWebhookVerification(verification)
+		verification?.type === 'oidc-jwt' && !hasOidcWebhookSenderPin(verification)
 			? [{ name, verification }]
 			: [],
 	)
 }
 
 export function buildOidcWebhookPublishNotice(manifest: AuthoredPackageJson) {
-	const names = unpinnedGoogleWebhooks(manifest).map(({ name }) => name)
+	const names = unpinnedOidcWebhooks(manifest).map(({ name }) => name)
 	return names.length
-		? `Warning: Existing webhooks ${names.map((name) => JSON.stringify(name)).join(', ')} use a Google issuer without an email constraint and keep running. ${googleWebhookEmailMessage}`
+		? `Warning: Existing oidc-jwt webhooks ${names.map((name) => JSON.stringify(name)).join(', ')} have no sender pin and keep running. ${oidcWebhookSenderPinMessage}`
 		: null
 }
 
@@ -36,17 +35,17 @@ export async function loadPublishedOidcWebhookNotice(
 	}
 }
 
-function findNewUnpinnedGoogleWebhooks(
+function findNewUnpinnedOidcWebhooks(
 	manifest: AuthoredPackageJson,
 	previous: AuthoredPackageJson | undefined,
 ) {
 	const previousWebhooks = new Map(
-		unpinnedGoogleWebhooks(previous).map(({ name, verification }) => [
+		unpinnedOidcWebhooks(previous).map(({ name, verification }) => [
 			name,
 			verification,
 		]),
 	)
-	return unpinnedGoogleWebhooks(manifest).flatMap(({ name, verification }) => {
+	return unpinnedOidcWebhooks(manifest).flatMap(({ name, verification }) => {
 		const old = previousWebhooks.get(name)
 		if (
 			old?.issuer === verification.issuer &&
@@ -85,5 +84,5 @@ export async function checkOidcWebhookPublish(
 			if (!isPackageSourceNotPublishedError(error)) throw error
 		}
 	}
-	return { failures: findNewUnpinnedGoogleWebhooks(manifest, previous), notice }
+	return { failures: findNewUnpinnedOidcWebhooks(manifest, previous), notice }
 }

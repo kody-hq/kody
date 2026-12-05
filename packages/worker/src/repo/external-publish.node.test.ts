@@ -238,11 +238,12 @@ const passingChecks = {
 }
 
 test.each([
-	{ email: undefined, warn: true },
-	{ email: 'pubsub-push@acme-project.iam.gserviceaccount.com', warn: false },
+	{ senderPin: {}, warn: true },
+	{ senderPin: { sub: 'Acme:Push' }, warn: false },
+	{ senderPin: { email: 'push-sender@acme.dev' }, warn: false },
 ])(
-	'publishes with the expected Google webhook notice (warn=$warn)',
-	async ({ email, warn }) => {
+	'publishes with the expected oidc-jwt webhook notice (warn=$warn)',
+	async ({ senderPin, warn }) => {
 		setupPublish()
 		mockModule.runRepoChecks.mockResolvedValue({
 			...passingChecks,
@@ -251,17 +252,17 @@ test.each([
 				name: '@acme/push',
 				kody: {
 					id: 'push',
-					description: 'Google Pub/Sub push',
+					description: 'OIDC push receiver',
 					webhooks: [
 						{
 							name: 'pubsub-push',
 							export: '.',
 							verification: {
 								type: 'oidc-jwt',
-								issuer: 'https://accounts.google.com',
-								jwksUrl: 'https://www.googleapis.com/oauth2/v3/certs',
+								issuer: 'https://idp.acme.dev',
+								jwksUrl: 'https://idp.acme.dev/jwks',
 								audience: 'https://hooks.example.com/acme-pubsub-push',
-								...(email ? { email } : {}),
+								...senderPin,
 							},
 						},
 					],
