@@ -288,13 +288,16 @@ export async function getIntegration(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	name: string
+	managedOnly?: boolean
 }): Promise<IntegrationConfig | null> {
 	const joined = await getJoinedIntegration({
 		env: input.env,
 		userId: input.userId,
 		name: input.name,
 	})
-	if (!joined) return null
+	if (!joined || (input.managedOnly && !isLocallyManagedIntegration(joined))) {
+		return null
+	}
 	return toJoinedIntegrationConfig(joined)
 }
 
