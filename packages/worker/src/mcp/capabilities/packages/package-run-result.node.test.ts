@@ -1,3 +1,4 @@
+import type * as AccessCompileModule from '#worker/authorization/access-compile.ts'
 import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -16,9 +17,7 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/authorization/access-compile.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#worker/authorization/access-compile.ts')
-	>()),
+	...(await importOriginal<typeof AccessCompileModule>()),
 	compileAccessForRequest: (...args: Array<unknown>) =>
 		mockModule.compileAccessForRequest(...args),
 }))

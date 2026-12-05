@@ -1,3 +1,6 @@
+import type * as ModuleArtifactsModule from '#worker/package-invocations/module-artifacts.ts'
+import type * as CredentialNeedsClosureModule from '#worker/credentials/credential-needs-closure.ts'
+import type * as CredentialCandidatesModule from '#worker/credentials/credential-candidates.ts'
 import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
@@ -26,10 +29,7 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 vi.mock(
 	'#worker/package-invocations/module-artifacts.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/package-invocations/module-artifacts.ts')
-			>()
+		const actual = await importOriginal<typeof ModuleArtifactsModule>()
 		return {
 			...actual,
 			loadInvokeManifestBySourceId: async () => ({
@@ -50,10 +50,7 @@ const usableCredentials = vi.hoisted(() =>
 vi.mock(
 	'#worker/credentials/credential-needs-closure.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/credentials/credential-needs-closure.ts')
-			>()
+		const actual = await importOriginal<typeof CredentialNeedsClosureModule>()
 		return {
 			...actual,
 			loadPublishedCredentialNeeds: async () => [
@@ -74,10 +71,7 @@ vi.mock(
 vi.mock(
 	'#worker/credentials/credential-candidates.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/credentials/credential-candidates.ts')
-			>()
+		const actual = await importOriginal<typeof CredentialCandidatesModule>()
 		return {
 			...actual,
 			listUsableCredentials: usableCredentials,

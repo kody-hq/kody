@@ -1,3 +1,5 @@
+import type { IsomorphicGit as LoadedIsomorphicGit } from './isomorphic-git-lazy.ts'
+
 /**
  * Codemod commits written before the parent fix are parentless roots that
  * cut the published history. `cuts` maps each such root to the published
@@ -47,9 +49,7 @@ export async function collectHistoryRepairGrafts(input: {
 	return grafts
 }
 
-type IsomorphicGit = Awaited<
-	ReturnType<typeof import('./isomorphic-git-lazy.ts').loadIsomorphicGit>
->['git']
+type IsomorphicGit = LoadedIsomorphicGit['git']
 
 /**
  * Reads the tip's ancestry, and each replaced commit's ancestry as it is

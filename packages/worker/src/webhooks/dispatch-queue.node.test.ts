@@ -1,3 +1,5 @@
+import type * as ServiceModule from '#worker/run-records/service.ts'
+import type * as DeliveryModule from './delivery.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -44,8 +46,7 @@ vi.mock('#worker/dead-letter/store.ts', async (importOriginal) => {
 })
 
 vi.mock('#worker/run-records/service.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/run-records/service.ts')>()
+	const actual = await importOriginal<typeof ServiceModule>()
 	return {
 		...actual,
 		getRunRecord: (...args: Array<unknown>) => mocks.getRunRecord(...args),
@@ -53,7 +54,7 @@ vi.mock('#worker/run-records/service.ts', async (importOriginal) => {
 })
 
 vi.mock('./delivery.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./delivery.ts')>()
+	const actual = await importOriginal<typeof DeliveryModule>()
 	return {
 		...actual,
 		dispatchWebhookInvocation: (...args: Array<unknown>) =>

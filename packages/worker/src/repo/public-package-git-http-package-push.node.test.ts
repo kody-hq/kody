@@ -1,3 +1,4 @@
+import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { http, HttpResponse } from 'msw'
 import { gzipSync } from 'node:zlib'
@@ -17,7 +18,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#worker/repo/entity-sources.ts')>()),
+	...(await importOriginal<typeof EntitySourcesModule>()),
 	markEntitySourcePendingExternalReconcile: async (
 		_db: unknown,
 		input: { id: string; userId: string; tokenExpiresAt: string },

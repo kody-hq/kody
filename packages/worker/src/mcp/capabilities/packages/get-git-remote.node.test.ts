@@ -1,3 +1,4 @@
+import type * as OtherOrgPackageHintModule from '#worker/package-registry/other-org-package-hint.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -25,9 +26,7 @@ const mockModule = vi.hoisted(() => ({
 vi.mock(
 	'#worker/package-registry/other-org-package-hint.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/package-registry/other-org-package-hint.ts')
-		>()),
+		...(await importOriginal<typeof OtherOrgPackageHintModule>()),
 		findReadablePackageInOtherOrgs: async () => [],
 	}),
 )

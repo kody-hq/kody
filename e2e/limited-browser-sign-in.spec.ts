@@ -1,4 +1,4 @@
-import type { BrowserContext, Page } from '@playwright/test'
+import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
 import { expect, test } from './playwright-utils.ts'
@@ -20,10 +20,7 @@ function localhostBase(baseURL: string | undefined) {
 	return baseURL?.replace('://127.0.0.1', '://localhost')
 }
 
-async function limitedBrowser(
-	browser: import('@playwright/test').Browser,
-	baseURL: string | undefined,
-) {
+async function limitedBrowser(browser: Browser, baseURL: string | undefined) {
 	return browser.newContext({
 		baseURL: localhostBase(baseURL),
 		javaScriptEnabled: false,

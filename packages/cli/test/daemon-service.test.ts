@@ -1,3 +1,4 @@
+import type { WrappingKeySource } from '../src/execution-context/keystore.js'
 import assert from 'node:assert/strict'
 import {
 	existsSync,
@@ -228,10 +229,7 @@ test('the Windows logon task supervises the daemon without secrets or admin righ
 test('Task Scheduler status, restart, and disable drive schtasks', () => {
 	const calls: Array<Call> = []
 	let state = 'Running'
-	const run: import('../src/execution-context/service.js').CommandRunner = (
-		command,
-		args,
-	) => {
+	const run: CommandRunner = (command, args) => {
 		calls.push([command, ...args])
 		if (command === 'powershell.exe')
 			return { ok: true, stdout: `${state}\r\n`, stderr: '' }
@@ -335,10 +333,7 @@ function fakeSystemd(state: {
 	pid?: number
 }) {
 	const calls: Array<Call> = []
-	const run: import('../src/execution-context/service.js').CommandRunner = (
-		command,
-		args,
-	) => {
+	const run: CommandRunner = (command, args) => {
 		calls.push([command, ...args])
 		if (command === 'loginctl')
 			return { ok: true, stdout: `${state.linger}\n`, stderr: '' }
@@ -364,7 +359,7 @@ function fakeSystemd(state: {
 
 async function storeContext(
 	ecid: string,
-	wrapping: import('../src/execution-context/keystore.js').WrappingKeySource,
+	wrapping: WrappingKeySource,
 	name = 'Build box',
 	orgSlug: string | null = null,
 ) {

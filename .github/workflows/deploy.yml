@@ -693,7 +693,7 @@ jobs:
 
       - name: 📤 Upload wrangler logs (jobs, on failure)
         if: failure() && steps.jobs_wrangler_logs.outputs.has_logs == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: wrangler-logs-jobs-${{ github.run_attempt }}
           path: ${{ runner.temp }}/wrangler-logs/
@@ -1249,7 +1249,7 @@ jobs:
 
       - name: Restore retained production client assets
         if: steps.retained_assets.outputs.artifact_id != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           artifact-ids: ${{ steps.retained_assets.outputs.artifact_id }}
           run-id: ${{ steps.retained_assets.outputs.run_id }}
@@ -1330,7 +1330,7 @@ jobs:
 
       - name: Save deployed production client assets
         if: steps.deploy.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: production-client-assets
           path: .tmp/deployed-client-assets/
@@ -1672,7 +1672,7 @@ jobs:
 
       - name: 📤 Upload wrangler logs (on failure)
         if: failure() && steps.wrangler_logs.outputs.has_logs == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: wrangler-logs-production-${{ github.run_attempt }}
           path: ${{ runner.temp }}/wrangler-logs/

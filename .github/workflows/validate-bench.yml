@@ -88,7 +88,7 @@ jobs:
       - name: 📥 Download timing artifacts
         id: download_timings
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           pattern: validate-timings-*
           path: bench-timings
@@ -262,7 +262,7 @@ jobs:
           PY
 
       - name: 📤 Upload bench summary artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: >-
             validate-bench-summary-${{ inputs.runner }}-run-${{ github.run_id }}

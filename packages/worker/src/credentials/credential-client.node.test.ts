@@ -1,3 +1,5 @@
+import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { expect, test, vi } from 'vitest'
@@ -61,9 +63,7 @@ import {
 vi.mock(
 	'#worker/credentials/fill-placement-opt-ins.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
-		>()),
+		...(await importOriginal<typeof FillPlacementOptInsModule>()),
 		readFillPlacementOptIn: async () => ({
 			query: true,
 			path: true,
@@ -75,7 +75,7 @@ vi.mock(
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: (promise: Promise<unknown>) => {
 		scheduledAudits.push(promise)
 	},

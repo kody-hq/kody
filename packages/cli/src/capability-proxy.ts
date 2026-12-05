@@ -1,3 +1,4 @@
+import type { ReadableStream } from 'node:stream/web'
 import type {
 	Agent as HttpAgent,
 	IncomingMessage,
@@ -760,14 +761,11 @@ function nodeIncomingToWebResponse(response: IncomingMessage): Response {
 			headers,
 		})
 	}
-	return new Response(
-		Readable.toWeb(response) as import('node:stream/web').ReadableStream,
-		{
-			status,
-			statusText: response.statusMessage ?? '',
-			headers,
-		},
-	)
+	return new Response(Readable.toWeb(response) as ReadableStream, {
+		status,
+		statusText: response.statusMessage ?? '',
+		headers,
+	})
 }
 
 /**

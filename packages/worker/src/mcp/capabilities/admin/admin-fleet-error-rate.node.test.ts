@@ -1,3 +1,4 @@
+import type * as FleetErrorRateDataModule from '#worker/admin/fleet-error-rate-data.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -14,10 +15,7 @@ const loadMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/admin/fleet-error-rate-data.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<
-			typeof import('#worker/admin/fleet-error-rate-data.ts')
-		>()
+	const actual = await importOriginal<typeof FleetErrorRateDataModule>()
 	return {
 		...actual,
 		loadAdminFleetErrorRateData: (...args: Array<unknown>) =>

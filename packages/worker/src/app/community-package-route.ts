@@ -1,3 +1,4 @@
+import type { PackagePageAccess } from './package-page.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadPackagePage } from '#app/package-page.ts'
 import {
@@ -38,10 +39,7 @@ export async function resolveCanonicalListingPath(input: {
 }
 
 export type CommunityFilesRouteTarget =
-	| Extract<
-			import('./package-page.ts').PackagePageAccess,
-			{ kind: 'no_access' }
-	  >
+	| Extract<PackagePageAccess, { kind: 'no_access' }>
 	| {
 			kind: 'listing'
 			listingId: string

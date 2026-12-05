@@ -1,3 +1,4 @@
+import type * as ReactQueryModule from '@tanstack/react-query'
 import {
 	createElement,
 	isValidElement,
@@ -14,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('@tanstack/react-query')>()
+	const actual = await importOriginal<typeof ReactQueryModule>()
 	return { ...actual, isServer: false, useQuery: mocks.useQuery }
 })
 

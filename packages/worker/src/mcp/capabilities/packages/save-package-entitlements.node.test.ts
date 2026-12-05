@@ -1,3 +1,4 @@
+import type * as PackageUnmappableCredentialsModule from '#worker/credentials/package-unmappable-credentials.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -116,9 +117,7 @@ vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
 vi.mock(
 	'#worker/credentials/package-unmappable-credentials.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/package-unmappable-credentials.ts')
-		>()),
+		...(await importOriginal<typeof PackageUnmappableCredentialsModule>()),
 		loadPackageUnmappableCredentials: async () => new Map(),
 	}),
 )
