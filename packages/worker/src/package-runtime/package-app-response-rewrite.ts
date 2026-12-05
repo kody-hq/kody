@@ -51,8 +51,9 @@ export type PackageAppResponseRewrite = {
 	/**
 	 * Set at the package-app host boundary. Package-app hosts are same-site
 	 * with each other, so a sibling host's page gets this host's cookies on
-	 * its subresource loads. Only an anonymous response to a cookieless
-	 * request stays loadable cross-origin; everything else is
+	 * its subresource loads. Only anonymous responses to cookieless requests
+	 * and anonymous public immutable assets (shared-cached without
+	 * `Vary: Cookie`) stay loadable cross-origin; everything else is
 	 * `Cross-Origin-Resource-Policy: same-origin`.
 	 */
 	resourcePolicy?: { requestHasCookies: boolean }
@@ -228,8 +229,8 @@ export function applyPackageAppResponseRewrite(
 		}
 		if (
 			rewrite.resourcePolicy &&
-			(rewrite.resourcePolicy.requestHasCookies ||
-				rewrite.cacheAudience !== 'anonymous')
+			(rewrite.cacheAudience !== 'anonymous' ||
+				(rewrite.resourcePolicy.requestHasCookies && !publicImmutableAsset))
 		) {
 			headers.set('Cross-Origin-Resource-Policy', 'same-origin')
 			changed = true

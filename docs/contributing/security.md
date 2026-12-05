@@ -301,10 +301,12 @@ when a sibling host embeds this host's URLs as subresources (`<img>`, `<link>`,
 `<script>`, media, `no-cors` fetch). The package-app host boundary
 (`handlePackageAppOriginRequest`) passes `resourcePolicy` to the shared rewrite,
 which sends `Cross-Origin-Resource-Policy: same-origin` on every response except
-an anonymous one to a request with no `Cookie` header. Signed-in and
-ticket-authenticated responses, requests carrying app cookies, access denials
-and `/-/` routes are same-origin only. Cookieless public responses stay
-embeddable; navigations and iframes are unaffected (no Kody origin sends COEP).
+anonymous ones to a request with no `Cookie` header and anonymous public
+immutable assets (published bytes, shared-cached without `Vary: Cookie`).
+Signed-in and ticket-authenticated responses, requests carrying app cookies,
+access denials and `/-/` routes are same-origin only. Cookieless public
+responses stay embeddable; navigations and iframes are unaffected (no Kody
+origin sends COEP).
 
 **Public realtime (`kody.app.realtime.anonymous`).** Upgrades from outside the
 owning org are `403` unless the app is internet-visible, the approved manifest

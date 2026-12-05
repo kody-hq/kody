@@ -119,7 +119,7 @@ test('a private app asset served with a package session is same-origin only', as
 	await anonymous.body?.cancel()
 })
 
-test('public app assets stay embeddable only for cookieless anonymous requests', async () => {
+test('public app assets stay embeddable only while served anonymously', async () => {
 	await seed()
 	const { publicApp } = accessFixture
 	const base = `${accessFixtureOrigin}/packages/${publicApp.slug}/_assets`
@@ -142,10 +142,22 @@ test('public app assets stay embeddable only for cookieless anonymous requests',
 	expect(signedIn.headers.get(corp)).toBe('same-origin')
 	await signedIn.body?.cancel()
 	const prefix = await packageAppCookiePrefix(publicApp.id)
-	const withAppCookie = await workerFetch(`${base}/theme.css`, {
-		headers: { ...siblingSubresource, Cookie: `${prefix}session=1` },
-	})
-	expect(withAppCookie.status).toBe(200)
-	expect(withAppCookie.headers.get(corp)).toBe('same-origin')
-	await withAppCookie.body?.cancel()
+	for (const [path, expected] of [
+		['/theme.css', 'same-origin'],
+		// Published immutable bytes never depend on cookies and are shared-cached.
+		['/chunks/icon.123.svg', null],
+	] as const) {
+		const withAppCookie = await workerFetch(`${base}${path}`, {
+			headers: { ...siblingSubresource, Cookie: `${prefix}session=1` },
+		})
+		expect({ path, status: withAppCookie.status }).toEqual({
+			path,
+			status: 200,
+		})
+		expect({ path, corp: withAppCookie.headers.get(corp) }).toEqual({
+			path,
+			corp: expected,
+		})
+		await withAppCookie.body?.cancel()
+	}
 })
