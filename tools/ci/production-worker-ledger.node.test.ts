@@ -44,3 +44,23 @@ test('production operations require a typed confirmation and an independent envi
 		'node tools/ci/production-worker-ledger.ts rollback',
 	)
 })
+
+test('approved bootstrap and migrations pass only option pairs to config generators', () => {
+	const workflow = readFileSync(
+		new URL(
+			'../../.github/workflows/production-worker-operations.yml',
+			import.meta.url,
+		),
+		'utf8',
+	)
+	const lines = workflow.replaceAll(/\\\n\s*/g, ' ').split('\n')
+	for (const worker of ['runtime', 'platform']) {
+		const command = lines.find((line) =>
+			line
+				.trimStart()
+				.startsWith(`node tools/ci/${worker}-worker-config.ts generate `),
+		)
+		expect(command).toBeDefined()
+		expect(command?.split(' | ')[0]).toMatch(/ generate(?: +--[\w-]+ +\S+)+$/)
+	}
+})

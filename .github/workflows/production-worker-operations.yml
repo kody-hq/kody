@@ -87,8 +87,15 @@ jobs:
           cp packages/worker/.env.example packages/worker/.env
           main_config=packages/worker/wrangler-production.generated.json
           node tools/ci/production-resources.ts ensure --out-config "$main_config" | tee -a "$GITHUB_OUTPUT"
-          node tools/ci/runtime-worker-config.ts generate --env production +            --main-config "$main_config" --worker-name kody-runtime +            --platform-worker-name kody-platform --main-worker-name kody-production +            --out-config packages/runtime-worker/wrangler-production.generated.json | tee -a "$GITHUB_OUTPUT"
-          node tools/ci/platform-worker-config.ts generate --env production +            --main-config "$main_config" --worker-name kody-platform +            --runtime-worker-name kody-runtime --main-worker-name kody-production +            --out-config packages/platform-worker/wrangler-production.generated.json +            --out-platform-bootstrap-config packages/platform-worker/wrangler-production-bootstrap.generated.json | tee -a "$GITHUB_OUTPUT"
+          node tools/ci/runtime-worker-config.ts generate --env production \
+            --main-config "$main_config" --worker-name kody-runtime \
+            --platform-worker-name kody-platform --main-worker-name kody-production \
+            --out-config packages/runtime-worker/wrangler-production.generated.json | tee -a "$GITHUB_OUTPUT"
+          node tools/ci/platform-worker-config.ts generate --env production \
+            --main-config "$main_config" --worker-name kody-platform \
+            --runtime-worker-name kody-runtime --main-worker-name kody-production \
+            --out-config packages/platform-worker/wrangler-production.generated.json \
+            --out-platform-bootstrap-config packages/platform-worker/wrangler-production-bootstrap.generated.json | tee -a "$GITHUB_OUTPUT"
 
       - name: Run the approved bootstrap or migration
         if: inputs.operation != 'rollback'
