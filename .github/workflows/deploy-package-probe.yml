@@ -14,6 +14,7 @@ jobs:
       github.ref == 'refs/heads/main' && vars.DEPLOY_PROBE_MEASUREMENT_START !=
       ''
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    environment: production
     timeout-minutes: 5
     steps:
       - name: Check measurement window
@@ -54,10 +55,13 @@ jobs:
             ${{ secrets.DEPLOY_PROBE_PACKAGE_IMPORT }}
         run: |
           set -euo pipefail
-          outcome=0
-          node tools/ci/deploy-package-probe.ts --measure > package-probe-outcome.txt || outcome=$?
-          printf 'Package probe: %s\n' "$(cat package-probe-outcome.txt)" >> "$GITHUB_STEP_SUMMARY"
-          exit "$outcome"
+          status=0
+          outcome="$(node tools/ci/deploy-package-probe.ts --measure)" || status=$?
+          if [[ -n "$outcome" ]]; then
+            printf '%s\n' "$outcome" > package-probe-outcome.txt
+            printf 'Package probe: %s\n' "$outcome" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
 
       - name: Retain the measurement
         if: always() && steps.window.outputs.active == 'true'
@@ -65,5 +69,5 @@ jobs:
         with:
           name: deploy-package-probe-outcome
           path: package-probe-outcome.txt
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 14

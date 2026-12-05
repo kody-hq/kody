@@ -84,13 +84,13 @@ async function readApiProbe(
 }
 
 export function validatePackageProbeConfig(input: ProbeConfig) {
-	validateOrigin(input.mcpOrigin)
-	validateOrigin(input.apiOrigin)
 	if (!input.mcpToken || !input.apiToken || input.mcpToken === input.apiToken) {
 		throw new Error(
 			'Package probes need separate MCP and scoped API credentials.',
 		)
 	}
+	validateOrigin(input.mcpOrigin)
+	validateOrigin(input.apiOrigin)
 	if (
 		!/^kody:@[a-z\d][a-z\d-]*\/[a-z\d][a-z\d-]*(?:\/[a-z\d][a-z\d-]*)*$/i.test(
 			input.packageImport,
@@ -153,6 +153,7 @@ export async function measurePackageProbe(probe: () => Promise<void>) {
 if (isExecutedDirectly(import.meta.url)) {
 	const config = deployPackageProbeConfigFromEnv()
 	if (process.argv[2] === '--measure') {
+		validatePackageProbeConfig(config)
 		const outcome = await measurePackageProbe(() => runPackageProbes(config))
 		console.log(outcome)
 		if (outcome === 'failed-twice') process.exitCode = 1
