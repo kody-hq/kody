@@ -78,14 +78,11 @@ not block prefix removal.
 
 ### `0010-detect-legacy-credential-patterns`
 
-This detect-only codemod lists credential placeholder patterns in package source
-and the root `package.json` (see
-[Credential slots](../use/packages.md#credential-slots-kodycredentials)).
-`transform` writes nothing; dry-run and apply return the findings as
-`needs_manual`. Run it with `adminPackageCodemodScan`.
-
-It scans JavaScript and TypeScript modules and the root `package.json`. Each
-finding message starts with one fixed pattern label:
+Detect-only (`transform` writes nothing; dry-run and apply return
+`needs_manual`; run with `adminPackageCodemodScan`). Lists credential
+placeholder patterns in JS/TS modules and the root `package.json`
+([credential slots](../use/packages.md#credential-slots-kodycredentials)). Each
+message starts with a fixed label:
 
 | Label                  | Matches                                                                                                                                                                                                                                                                                  |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -99,57 +96,36 @@ finding message starts with one fixed pattern label:
 | `plain http`           | A `fetch` or `new Request` of an `http://` URL in a module that uses placeholders                                                                                                                                                                                                        |
 | `packageSecrets.get`   | Any `packageSecrets.get` or `kody.packageSecretGet` call                                                                                                                                                                                                                                 |
 
-A reference that names a declared `kody.credentials` slot of its kind is not a
-finding. A secret name needs a `secret` slot: a legacy secret placeholder,
-either name of a two-name Basic placeholder, `packageSecrets.get`, and the
-secret helper fields. An integration name needs an `oauth` slot: a legacy
-integration-token placeholder, `createAuthenticatedFetch`, and
-`integrationTokenRefresh`. A vault reference names no slot, so it stays a
-finding.
+**Not findings:** references naming a declared slot of their kind (secret names
+need a `secret` slot, integration names an `oauth` slot; vault refs name no slot
+so always count), angle-bracket markers like `<name>`, and test files
+(`*.test.*`, `*.spec.*`, `__tests__/`) unless a runtime entry reaches them
+(`exports` import/default, `main` / `module` / `browser`, `kody.app`, jobs,
+subscriptions, or their bundler-resolved imports). A known string is a literal,
+a top-level `const` string (also imported from a relative module), or a template
+or `+` chain of those; shadowing locals are not constants. Helpers match by
+name; comments are ignored; unparseable modules fall back to text.
 
-A known string is a literal, a top-level `const` string (including one imported
-from a relative module), or a template or `+` chain of those. A local binding
-that shadows a module constant is not treated as that constant.
-Placeholder-shaped text that names nothing (an angle-bracket marker such as
-`<name>` in help or redaction text) is ignored. Test files (`*.test.*`,
-`*.spec.*`, and anything under `__tests__/`) are skipped unless a runtime entry
-points at them: `exports` (import/default, not types-only), `main` / `module` /
-`browser`, `kody.app` entries, job entries, subscription handlers, or a module
-those entries reach through a bundler-resolved import (`import` /
-`export … from`, `import()`, `require()`).
-
-Helpers are matched by name, comments are ignored, and an unparseable module
-falls back to a text match. The publish stamp gate reports `non_literal` for an
-unparseable server-runtime `.js`, `.mjs`, or `.cjs` module even if it has no
-credential mentions. For other extensions it reports this error when the module
-mentions `credential`, `credentials`, or `kody`. Rename JavaScript files that
-use TypeScript syntax to `.ts` or `.tsx`, or remove the TypeScript syntax. The
-[scan parser](../../packages/worker/src/module-source.ts) uses the compact
-JavaScript parser for these three JavaScript extensions and Babel for typed
-modules. An unsuffixed legacy secret placeholder still reads a package-scoped
-secret before the user one, and no static scan can see that, so `|scope=`
-findings undercount package-scoped buckets. Count those with the read-only
-`adminPackageScopedSecretReport` (live package-scope secrets by org and package)
-next to the 0010 fleet report. Publish seals literal credential uses into a
-credential stamp (issue #3836) and **fails the build** on non-literal or
-unstampable patterns. This module yields a publish gate failure for `index.ts`
-(computed integration/secret names and `|scope=`). Literal `kody.mcp.linear` is
-reported by this codemod as `kody.mcp` and is stampable once a `kind: "mcp"`
-slot is declared; dynamic `kody.mcp[variable]` in a scanned module fails the
-stamp gate. The
+**Stamp gate interplay:** publish seals literal credential uses into a stamp
+(#3836) and fails non-literal or unstampable patterns. It reports `non_literal`
+for any unparseable server `.js` / `.mjs` / `.cjs` module, and for other
+extensions only when they mention `credential`, `credentials` or `kody`; rename
+TypeScript-syntax JS to `.ts` / `.tsx`
+([scan parser](../../packages/worker/src/module-source.ts)). Literal
+`kody.mcp.linear` is reported here but stampable with a `kind: "mcp"` slot;
+`kody.mcp[variable]` fails. The
 [stamp scanner](../../packages/worker/src/credentials/credential-stamp.ts) skips
-unreferenced static assets. It also omits modules over 256 KiB under the assets
-directory, the app client directory (if it contains no server modules), or a
-build output directory (`dist`, `build`, `out`, `.output`) when no server
-runtime root reaches them. Larger trees are walked in throwaway isolates, and
-the cloud keeps each module's result (keyed by its content and
-`credentialScanCacheVersion`) so the next check walks only what changed. Server
-modules are walked whatever their size:
+unreferenced assets and modules over 256 KiB in assets, client-only or build
+output dirs (`dist`, `build`, `out`, `.output`) no server root reaches; server
+modules are always walked, large trees in throwaway isolates with per-module
+results cached by content and `credentialScanCacheVersion`.
 
-Legacy source of this shape. These docs no longer show placeholder strings, so
-the sketch uses made-up helpers (`legacySecretRef`, `legacyPackageSecretRef`)
-where real source holds the placeholder string itself; the scan reports the
-string, not these helpers:
+Unsuffixed legacy secret placeholders read a package-scoped secret first, which
+no static scan sees, so `|scope=` undercounts; pair the fleet report with
+read-only `adminPackageScopedSecretReport`.
+
+Example legacy source (`legacySecretRef` and `legacyPackageSecretRef` stand in
+for placeholder strings, which the scan reports):
 
 ```ts
 import { createAuthenticatedFetch, kody } from 'kody:runtime'
@@ -168,25 +144,19 @@ export default async function digest(input: { account: string; key: string }) {
 }
 ```
 
-Publish error (credentials check `ok: false`): the package must be
-**conversion-ready**. Declare every credential as a `kody.credentials` slot with
-a real description, use literal keys (`credential("SLOT")` /
-`createAuthenticatedFetch("SLOT")` / a legacy placeholder naming `SLOT`) or
-names built at run time that match a declared slot, and remove `|scope=package`
-/ `|scope=session`, `packageSecrets.get`, vault placeholders, server `eval` /
-`new Function` / `Function(...)` (except the exact `Function("return this")()`
-lookup) / non-literal `import()`, and computed `credential()` keys.
+Publish fails this (`ok: false`) until it is **conversion-ready**: every
+credential is a described `kody.credentials` slot; keys are literal
+(`credential("SLOT")`, `createAuthenticatedFetch("SLOT")`, a placeholder naming
+`SLOT`) or runtime names matching slots; and there is no `|scope=package` /
+`|scope=session`, `packageSecrets.get`, vault placeholder, server `eval` /
+`new Function` / `Function(...)` (except exactly `Function("return this")()`),
+non-literal `import()` or computed `credential()` key.
 
-A secret or integration name built at run time (from an `account` or
-`secretName` parameter, for example) passes when hand-written slots cover it.
-The check traces the name with the
-[0013 name tracer](#computed-credential-names) and requires each literal it can
-be to match a slot key, and each `<name>-<suffix>` convention to match a
-`prefix: true` slot keyed `<name>`. Each slot must have a description, no kind
-or the kind the name fills (`secret` / `oauth`), and `prefix` only as `true`. A
-name a caller passes in (`secretName: "otherKey"`) is checked when the package
-uses it: an undeclared name is refused at run time. For the example above, these
-slots pass (the `|scope=package` placeholder still fails):
+Runtime-built names pass when the [0013 name tracer](#computed-credential-names)
+maps every possible literal to a slot key and each `<name>-<suffix>` to a
+`prefix: true` slot `<name>` (description required, kind absent or matching,
+`prefix` only `true`). Caller-passed names are refused at run time if
+undeclared. These slots pass the example (the `|scope=package` still fails):
 
 ```json
 "kody": {
@@ -203,18 +173,13 @@ slots pass (the `|scope=package` placeholder still fails):
 }
 ```
 
-A manifest that still declares `kody.secretMounts`, with no `packageSecrets.get`
-in the new source, does not fail the gate: the check stays `ok: true` and notes
-the aliases kept for stale static dependents. Removing a mount or deleting its
-secret breaks those dependents; publish warnings name them. Callers pick which
-saved credential fills each slot with the execute `credentials` call map
-(`{ "SLOT": "credential-name" }` or CLI `--credential SLOT=name`) or a
-stored/trigger mapping — never choose the credential name at runtime inside
-package code. Literal `kody.mcp.SERVER` names are stamped as `kind: "mcp"`
-slots; dynamic `kody.mcp[variable]` fails the stamp gate. The `kody.mcp` 0010
-label lists every `kody.mcp` access, including literals the stamp gate accepts.
-`credential.named()` stays limited to ad hoc runs and unshared personal-org
-packages (not stamped).
+Manifest-only `kody.secretMounts` (no `packageSecrets.get` in source) stays
+`ok: true` with a note: removing a mount or its secret breaks the stale static
+dependents publish warnings name. Callers choose credentials with the execute
+`credentials` map (`{ "SLOT": "credential-name" }`, CLI
+`--credential SLOT=name`) or mappings, never by name inside package code.
+`credential.named()` is limited to ad hoc runs and unshared personal-org
+packages.
 
 Save each scan step result as its own JSON file, then print the report over all
 of them:
@@ -223,64 +188,40 @@ of them:
 node tools/credential-pattern-report.ts .tmp/scan/
 ```
 
-It takes any number of files or directories. A directory reads its `.json` files
-in natural order (`step-2.json` before `step-10.json`). When a package appears
-more than once, the last item read wins.
-
-It counts packages and files per pattern, per org, and per package, plus
-`skipped_unpublished` and `skipped_drift`. The org and package tables name
-private packages. Keep them out of public issues; public issues get the pattern
-counts only.
+Takes files or directories (directories read `.json` in natural order; the last
+item for a package wins) and counts packages and files per pattern, org and
+package plus `skipped_unpublished` and `skipped_drift`. Org and package tables
+name private packages: public issues get pattern counts only.
 
 ### `0011-owner-scope-follows-registry`
 
-This codemod runs after an [org resource transfer](./org-resource-transfer.md).
-The transfer moves each package to the new org, but package sources still name
-the old scope. The engine builds `context.packageName` from the owning org's
-package scope and the package leaf, not from `saved_packages.name` (that column
-mirrors the published `package.json`, so a revert or projection refresh puts the
-old scope back). When the scope of the `package.json` `name` differs from the
-owner scope, the codemod replaces every `@<oldScope>/` with `@<newScope>/` in
-every file. That covers the manifest name, `kody.dependencies` keys,
-`kody:@oldScope/...` imports, and docs.
+Run after an [org resource transfer](./org-resource-transfer.md), which moves
+packages but leaves sources naming the old scope. `context.packageName` comes
+from the owning org's scope plus leaf (not `saved_packages.name`, which mirrors
+the published manifest). When they differ, every `@<oldScope>/` becomes
+`@<newScope>/` in every file (manifest, `kody.dependencies`, imports, docs), via
+`rewriteScopedReferences` shared with community fork rewrites. A trailing `/` is
+required, so `@oldScopeish/x`, bare handles and emails are untouched; siblings
+moved together so they are rewritten too. Matching, unscoped or missing
+manifests are clean; idempotent.
 
-- A match must be followed by `/`, so `@oldScopeish/x`, a bare `@oldScope`
-  handle, and email addresses are left alone. It shares
-  `rewriteScopedReferences` with the community fork self-reference rewrite.
-- Every package in the old scope moved together, so references to sibling
-  packages are rewritten too.
-- Packages whose scope already matches, unscoped names, and unparseable or
-  missing manifests are clean. The codemod is idempotent.
-
-Once the transfer has committed, run `adminPackageCodemodDryRun`, then
-`adminPackageCodemodApply`, with `userIds` set to the new org id.
-`adminPackageCodemodRevert` undoes it like any other codemod. A revert puts the
-old scope back in the sources, so the next scan detects the package again.
-Reverting a package whose `kody:@oldScope/...` dependencies no longer exist
-under the old scope fails the publish checks and leaves the package applied.
-Re-applying after a revert can report `dry_run_new_failures` for a package whose
-sibling dependency is still registered under the old scope. Run apply again once
-the sibling is applied.
+After commit: `adminPackageCodemodDryRun`, then `adminPackageCodemodApply` with
+`userIds` = new org id. `adminPackageCodemodRevert` restores the old scope (next
+scan detects it again) but fails publish checks, leaving it applied, when
+old-scope dependencies no longer exist. Re-apply can report
+`dry_run_new_failures` while a sibling is still under the old scope; apply again
+after the sibling.
 
 ### `0012-explicit-webhook-url-secret-verification`
 
-Detect-only. Lists `package.json#kody.webhooks` entries that declare no
-`verification`. Omitting `verification` is a supported, permanent state: ingress
-treats it as `url-secret` and publish accepts it (see
-[Senders that cannot sign](../use/webhooks.md#senders-that-cannot-sign-url-secret)).
-Findings are a recommendation for owners to declare a type, not a migration.
-
-- `transform` never changes files, so dry-run and apply report `needs_manual`
-  with the same finding and never republish a package.
-- Packages without `kody.webhooks`, or whose webhooks all declare
-  `verification`, are clean.
-- Emits a manual-review finding for missing or invalid `package.json`, a
-  `kody.webhooks` that is not an array of objects, and a `verification` that is
-  not an object.
-- An earlier version rewrote manifests to add
-  `"verification": { "type": "url-secret" }` (same behavior at ingress) through
-  the published-only lane. It keeps `applyMode: 'published-only'` so
-  `adminPackageCodemodRevert` of those runs takes the same lane.
+Detect-only recommendation, not a migration: lists `kody.webhooks` entries
+without `verification`, which is a permanent supported state treated as
+`url-secret`
+([senders that cannot sign](../use/webhooks.md#senders-that-cannot-sign-url-secret)).
+Dry-run and apply report `needs_manual` and never republish. Manual findings for
+invalid `package.json`, non-array `kody.webhooks` or non-object `verification`.
+An earlier version added `"verification": { "type": "url-secret" }`, so it keeps
+`applyMode: 'published-only'` for reverting those runs.
 
 ### `0013-declare-credential-needs`
 
