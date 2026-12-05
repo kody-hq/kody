@@ -23,6 +23,7 @@ type CliOptions = {
 	dryRun: boolean
 	d1Location?: string
 	jobsD1Name: string
+	fresh: boolean
 }
 
 function parseArgs(argv: Array<string>): CliOptions {
@@ -42,6 +43,7 @@ function parseArgs(argv: Array<string>): CliOptions {
 		dryRun: false,
 		d1Location: undefined,
 		jobsD1Name: '',
+		fresh: false,
 	}
 
 	for (let index = 1; index < argv.length; index += 1) {
@@ -89,6 +91,10 @@ function parseArgs(argv: Array<string>): CliOptions {
 			}
 			case '--dry-run': {
 				options.dryRun = true
+				break
+			}
+			case '--fresh': {
+				options.fresh = true
 				break
 			}
 			default: {
@@ -270,12 +276,16 @@ async function ensureJobsWorkerResources(options: CliOptions) {
 		// generated preview config creates the class fresh instead.
 		workerName = options.workerName
 		baseConfig.name = workerName
+	}
+	if (options.envName === 'preview' || options.fresh) {
 		baseConfig.migrations = [
 			{
 				tag: 'v1',
 				new_sqlite_classes: ['JobManager'],
 			},
 		]
+	}
+	if (options.envName === 'preview') {
 		const services = envConfig.services
 		if (!Array.isArray(services)) {
 			fail(

@@ -359,6 +359,7 @@ test('bootstrap config keeps the full entry and locally owns transferred classes
 			main: './src/production-worker.ts',
 			env: {
 				production: {
+					services: [{ binding: 'JOBS', service: 'kody-jobs' }],
 					durable_objects: {
 						bindings: [
 							{
@@ -397,6 +398,7 @@ test('bootstrap config keeps the full entry and locally owns transferred classes
 			main: string
 			env: {
 				production: {
+					services?: unknown
 					durable_objects: {
 						bindings: Array<{ class_name: string; script_name?: string }>
 					}
@@ -405,6 +407,7 @@ test('bootstrap config keeps the full entry and locally owns transferred classes
 			}
 		}
 		expect(written.main).toBe('./src/index.ts')
+		expect(written.env.production.services).toBeUndefined()
 		expect(
 			written.env.production.durable_objects.bindings.map((binding) => [
 				binding.class_name,

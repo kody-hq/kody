@@ -64,3 +64,19 @@ test('approved bootstrap and migrations pass only option pairs to config generat
 		expect(command?.split(' | ')[0]).toMatch(/ generate(?: +--[\w-]+ +\S+)+$/)
 	}
 })
+
+test('fresh topology links jobs after the bootstrap origin but before the final origin', () => {
+	const bootstrap =
+		readFileSync(
+			new URL(
+				'../../.github/workflows/production-worker-operations.yml',
+				import.meta.url,
+			),
+			'utf8',
+		)
+			.split('            bootstrap)')[1]
+			?.split(';;')[0] ?? ''
+	expect(bootstrap).toMatch(
+		/deploy kody-production "\$ORIGIN_BOOTSTRAP_CONFIG"[\s\S]*deploy kody-jobs "\$jobs_config"[\s\S]*deploy kody-production "\$ORIGIN_CONFIG"/,
+	)
+})

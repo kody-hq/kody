@@ -635,6 +635,10 @@ export async function writeOriginBootstrapWranglerConfig(input: {
 	const bootstrap = structuredClone(input.generatedConfig)
 	bootstrap.main = defaultDevEntryPath
 	stripOriginCrossScriptClassBindings(bootstrap)
+	const environments = asRecord(bootstrap.env)
+	const production = environments ? asRecord(environments.production) : null
+	if (production) delete production.services
+	delete bootstrap.services
 	const resolvedOut = path.resolve(input.outConfigPath)
 	await writeFile(
 		resolvedOut,

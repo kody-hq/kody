@@ -118,7 +118,13 @@ jobs:
           case "$PRODUCTION_WORKER_OPERATION" in
             bootstrap)
               [[ "$ORIGIN_DEPLOY_MODE" == fresh && -n "$ORIGIN_BOOTSTRAP_CONFIG" ]]
+              deploy kody-highlight packages/highlight-worker/wrangler.jsonc
+              deploy kody-push-queue packages/push-queue-worker/wrangler.jsonc
               deploy kody-production "$ORIGIN_BOOTSTRAP_CONFIG"
+              jobs_config=packages/jobs-worker/wrangler-production.generated.json
+              node tools/ci/jobs-worker-resources.ts ensure --env production --fresh --out-config "$jobs_config"
+              node ./wrangler-env.ts d1 migrations apply JOBS_DB --remote --config "$jobs_config"
+              deploy kody-jobs "$jobs_config"
               deploy kody-platform "$PLATFORM_BOOTSTRAP_CONFIG"
               deploy kody-runtime "$RUNTIME_CONFIG"
               deploy kody-platform "$PLATFORM_CONFIG"
