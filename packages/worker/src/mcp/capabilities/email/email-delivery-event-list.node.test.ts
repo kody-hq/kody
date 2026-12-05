@@ -15,6 +15,7 @@ vi.mock('#worker/email/owner-email-reader.ts', () => ({
 }))
 
 import { createEmailCapabilityTestDb } from '#worker/test-support/create-email-capability-db.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 
 const { emailDeliveryEventListCapability } =
 	await import('./email-delivery-event-list.ts')
@@ -26,6 +27,7 @@ async function createContext(
 		userId: 'user-1',
 		...options,
 	})
+	await seedActivatedPermissionCoverage(db, options.orgId ?? 'user-1')
 	return {
 		env: {
 			APP_DB: db,

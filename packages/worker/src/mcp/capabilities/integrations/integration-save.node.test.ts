@@ -11,6 +11,7 @@ import { expect, test } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
@@ -65,6 +66,7 @@ async function createEnv() {
 			username: userId,
 			createdAt: new Date().toISOString(),
 		})
+		await seedActivatedPermissionCoverage(env.APP_DB, userId)
 		if (['user-reuse', 'user-rotate', 'user-b'].includes(userId)) {
 			await upsertGrant({
 				db: env.APP_DB,
@@ -388,7 +390,7 @@ test('integrationDelete and credential rotation return the expected MCP response
 		.all<{ permission: string }>()
 	const permissions = results.map(({ permission }) => permission)
 	expect(permissions).toContain('integration:write')
-	expect(permissions).not.toContain('integration:read')
+	expect(permissions).not.toContain('integration:view')
 
 	await expect(
 		integrationDeleteCapability.handler(

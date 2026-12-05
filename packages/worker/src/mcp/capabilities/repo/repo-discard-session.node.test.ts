@@ -2,6 +2,7 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { repoDiscardSessionCapability } from './repo-discard-session.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -20,18 +21,20 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 	repoSessionRpc: () => ({ discardSession: mocks.discardSession }),
 }))
 
-function discard(resourceId: string) {
+async function discard(resourceId: string) {
+	const db = createFixtureGrantDb({
+		orgId: 'user-1',
+		personId: 'user-1',
+		resourceType: 'package',
+		resourceId,
+		permissions: ['package:write'],
+	})
+	await seedActivatedPermissionCoverage(db, 'user-1')
 	return repoDiscardSessionCapability.handler(
 		{ session_id: 'session-1' },
 		{
 			env: {
-				APP_DB: createFixtureGrantDb({
-					orgId: 'user-1',
-					personId: 'user-1',
-					resourceType: 'package',
-					resourceId,
-					permissions: ['package:write'],
-				}),
+				APP_DB: db,
 			} as Env,
 			callerContext: createMcpCallerContext({
 				source: { kind: 'mcp-oauth' },

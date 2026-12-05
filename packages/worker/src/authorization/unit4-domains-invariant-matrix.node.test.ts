@@ -25,6 +25,7 @@ import { listMemoryReadersForOrgMemory } from '#mcp/memory/memory-personalize.ts
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -158,6 +159,7 @@ async function createTeamFixture() {
 			 VALUES (?, ?, 'Unit 4 Team', ?, ?)`,
 		)
 		.run(org.id, org.slug, now, now)
+	await seedActivatedPermissionCoverage(db, org.id)
 	for (const [uid, role] of [
 		[ownerId, 'owner'],
 		[adminId, 'admin'],

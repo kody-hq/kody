@@ -7,6 +7,7 @@ import { expect, test } from 'vitest'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { insertTestUser } from '#worker/test-support/account-export.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
@@ -33,6 +34,7 @@ test('continuity checks the persisted enabler and exact grants without pausing o
 			"INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, 'enablement-team', '2026-01-01', '2026-01-01')",
 		)
 		.run(orgId)
+	await seedActivatedPermissionCoverage(db, orgId)
 	sqlite
 		.prepare(
 			"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'admin', '2026-01-01')",

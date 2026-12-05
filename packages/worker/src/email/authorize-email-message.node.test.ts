@@ -9,6 +9,7 @@ import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import type { EmailMessageRecord } from './types.ts'
@@ -95,6 +96,7 @@ async function setup() {
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
 	const orgSlug = `u${ownerId.slice(0, 8)}`
 	await provisionPersonalOrg(db, { stableUserId: ownerId, username: orgSlug })
+	await seedActivatedPermissionCoverage(db, ownerId)
 	const memberId = testStableUserIdFromEmail('member@example.com')
 	const now = new Date().toISOString()
 	const grantId = crypto.randomUUID()

@@ -6,6 +6,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
@@ -79,6 +80,7 @@ await provisionPersonalOrg(db, {
 	stableUserId: 'user-123',
 	username: 'user-123',
 })
+await seedActivatedPermissionCoverage(db, 'user-123')
 const audit = createTestOrgAuditWriter({ appDb: db })
 await upsertGrant({
 	db,
@@ -557,6 +559,7 @@ test('jobList requires job read grants and token scope for rows and alarm target
 		stableUserId: 'no-job-grants',
 		username: 'no-job-grants',
 	})
+	await seedActivatedPermissionCoverage(db, 'no-job-grants')
 	await expect(
 		jobListCapability.handler({}, { env, callerContext: ungranted }),
 	).resolves.toMatchObject({ jobs: [], alarm: { next_runnable_job_id: null } })
@@ -758,6 +761,7 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 			stableUserId: 'ungranted-owner',
 			username: 'ungranted-owner',
 		})
+		await seedActivatedPermissionCoverage(db, 'ungranted-owner')
 		mockModule.listWorkflowRunPageForUser.mockImplementationOnce(
 			({ canRead }) => ({
 				workflows: workflowPage.workflows.filter(canRead),

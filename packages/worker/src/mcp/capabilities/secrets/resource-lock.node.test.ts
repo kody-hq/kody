@@ -18,6 +18,7 @@ import {
 	saveSecret,
 } from '#mcp/secrets/service.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import {
 	createAuditTestDb,
 	createTestOrgAuditWriter,
@@ -107,6 +108,7 @@ test('resourceLock returns a secret approval URL without widening allowed_packag
 			`INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, 'ada', ?, ?)`,
 		)
 		.run(userId, now, now)
+	await seedActivatedPermissionCoverage(env.APP_DB, userId)
 	seedPackage(sqlite, { id: 'pkg-notes', userId, kodyId: 'notes' })
 	seedPackage(sqlite, { id: 'pkg-mail', userId, kodyId: 'mail' })
 	await saveSecret({

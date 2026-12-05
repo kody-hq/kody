@@ -14,6 +14,7 @@ import {
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -60,6 +61,7 @@ beforeAll(async () => {
 		stableUserId: 'user-123',
 		username: 'user-123',
 	})
+	await seedActivatedPermissionCoverage(db, 'user-123')
 	await upsertGrant({
 		db,
 		orgId: 'user-123',

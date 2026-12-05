@@ -19,6 +19,7 @@ import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
 	createAuditTestDb,
@@ -162,6 +163,7 @@ async function setup() {
 		[collaboratorId, 'collab'],
 	] as const) {
 		await provisionPersonalOrg(db, { stableUserId, username, createdAt: now })
+		await seedActivatedPermissionCoverage(db, stableUserId)
 	}
 	await db
 		.prepare(
@@ -1601,6 +1603,7 @@ test('org-only storage resolution never decrypts a matching personal credential'
 		.prepare("SELECT id FROM orgs WHERE slug='storage-team'")
 		.first<{ id: string }>()
 	const orgId = ownerIdFromStored(org!.id)
+	await seedActivatedPermissionCoverage(t.db, orgId)
 	const actor = deriveRequestContext({
 		user: { userId: personIdFromStored(t.ownerStableId), username: 'owner' },
 		orgBinding: { org: { id: orgId, slug: 'storage-team' }, role: 'owner' },

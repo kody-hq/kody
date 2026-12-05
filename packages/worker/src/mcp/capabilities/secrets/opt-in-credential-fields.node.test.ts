@@ -11,6 +11,7 @@ import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -60,6 +61,7 @@ async function setup() {
 			username: username!,
 			createdAt: now,
 		})
+		await seedActivatedPermissionCoverage(db, stableUserId!)
 	}
 	await db
 		.prepare(

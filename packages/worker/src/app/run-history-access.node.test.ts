@@ -8,6 +8,7 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { canReadOrgRunHistory } from './run-history-access.ts'
 
@@ -17,6 +18,7 @@ async function setup() {
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
 	const orgSlug = `u${ownerId.slice(0, 8)}`
 	await provisionPersonalOrg(db, { stableUserId: ownerId, username: orgSlug })
+	await seedActivatedPermissionCoverage(db, ownerId)
 	const env = { APP_DB: db } as unknown as Env
 	async function grant(input: {
 		subjectId: string

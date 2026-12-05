@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import type { OrgGrantResourceType } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -173,6 +174,7 @@ async function setup() {
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
 	const ownerSlug = `u${ownerId.slice(0, 8)}`
 	await provisionPersonalOrg(db, { stableUserId: ownerId, username: ownerSlug })
+	await seedActivatedPermissionCoverage(db, ownerId)
 	const collaboratorId = testStableUserIdFromEmail('guest@example.com')
 	await seedGrant({
 		db,
@@ -343,6 +345,10 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 		stableUserId: collaboratorPersonId,
 		username: `g${collaboratorPersonId.slice(0, 7)}`,
 	})
+	await seedActivatedPermissionCoverage(
+		collaborator.env.APP_DB,
+		personalOrgId(collaboratorPersonId),
+	)
 	await seedGrant({
 		db: collaborator.env.APP_DB,
 		orgId: personalOrgId(collaboratorPersonId),

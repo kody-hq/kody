@@ -30,6 +30,7 @@ import { integrationOauthAppRotateCredentialsCapability } from '#mcp/capabilitie
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import {
 	createAuditTestDb,
 	createTestOrgAuditWriter,
@@ -140,6 +141,7 @@ async function setup() {
 			.bind(slug)
 			.first<{ id: string }>()
 		const id = ownerIdFromStored(row!.id)
+		await seedActivatedPermissionCoverage(db, id)
 		await db
 			.prepare(
 				`INSERT INTO org_memberships (org_id, user_id, role, created_at)

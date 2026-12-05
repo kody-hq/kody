@@ -81,9 +81,9 @@ const handWrittenSubjectMatches: Record<
 			'Inspects the grants to a specific team whose membership will change.',
 	},
 	'orgs/unified-permissions-backfill.ts': {
-		count: 1,
+		count: 3,
 		reason:
-			'Inventories existing direct person grants for backfill deduplication.',
+			'Checks direct subject identity for deduplication and prior backfill state, including revoked grants that must not be recreated.',
 	},
 	'profiles/creator-grants.ts': {
 		count: 1,

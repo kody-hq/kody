@@ -5,6 +5,7 @@ import {
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import {
 	decryptWebhookUrlSecret,
 	userWebhookUrlSecretContext,
@@ -182,6 +183,7 @@ async function setupOwner(email: string, username: string) {
 		stableUserId: userId,
 		username,
 	})
+	await seedActivatedPermissionCoverage(db, userId)
 	insertFixtureGrant(sqlite, {
 		orgId: userId,
 		personId: userId,
@@ -441,6 +443,7 @@ test('mint/list/rotate webhooks are package-centered and user-scoped', async () 
 	const { env, userId } = owner
 	const otherUserId = testStableUserIdFromEmail('other@example.com')
 	insertFixtureOrg(owner.sqlite, otherUserId)
+	await seedActivatedPermissionCoverage(owner.db, otherUserId)
 
 	const listedBefore = await owner.list()
 	expect(listedBefore).toHaveLength(1)

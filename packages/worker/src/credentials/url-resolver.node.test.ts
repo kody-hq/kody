@@ -14,6 +14,7 @@ import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import {
 	createAuditTestDb,
 	createTestOrgAuditWriter,
@@ -93,6 +94,7 @@ async function setup() {
 			username,
 			createdAt: now,
 		})
+		await seedActivatedPermissionCoverage(db, person.stableUserId)
 	}
 	// Bea owns Acme; Ann and Cy are members.
 	const created = await createOrganization(
@@ -110,6 +112,7 @@ async function setup() {
 		.prepare(`SELECT id FROM orgs WHERE slug = 'acme-hooks'`)
 		.first<{ id: string }>()
 	const acmeId = ownerIdFromStored(acme!.id)
+	await seedActivatedPermissionCoverage(db, acmeId)
 	for (const person of [people.ann, people.cy]) {
 		await db
 			.prepare(
