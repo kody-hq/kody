@@ -16,7 +16,10 @@ const pairedPlaywright = fileURLToPath(
 	new URL('../run-playwright-e2e.ts', import.meta.url),
 )
 
+let fullInventory: Array<string> | undefined
+
 function collect(shard = '') {
+	if (!shard && fullInventory) return [...fullInventory]
 	const output = execFileSync(
 		process.execPath,
 		[playwright, 'test', '--list'],
@@ -27,7 +30,9 @@ function collect(shard = '') {
 			timeout: 20_000,
 		},
 	)
-	return output.split('\n').filter((line) => line.startsWith('  ['))
+	const tests = output.split('\n').filter((line) => line.startsWith('  ['))
+	if (!shard) fullInventory = [...tests]
+	return tests
 }
 
 test(

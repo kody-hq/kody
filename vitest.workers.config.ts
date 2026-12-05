@@ -30,9 +30,10 @@ const underValidateLoad =
 	process.env.KODY_VALIDATE_LOAD === '1' ||
 	process.env.KODY_VALIDATE_LOAD === 'true'
 const workersTestTimeout = 40_000
-const workersMaxWorkers = process.env.CI
-	? Math.min(underValidateLoad ? 2 : 3, availableParallelism())
-	: undefined
+const workersMaxWorkers =
+	process.env.CI && !process.env.KODY_UNIT_TEST_SHARD_SLOTS
+		? Math.min(underValidateLoad ? 2 : 3, availableParallelism())
+		: undefined
 
 const wranglerConfig = resolve(rootDir, 'packages/worker/wrangler.jsonc')
 const workerMain = resolve(rootDir, 'packages/worker/src/index.ts')

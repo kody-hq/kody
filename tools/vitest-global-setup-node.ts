@@ -8,5 +8,6 @@ import { ensureWorkerBundlerModules } from './build-worker-bundler-modules.ts'
  * fresh clone. The generators are stamped, so warm runs cost ~0 ms.
  */
 export default async function setup() {
+	if (process.env.KODY_UNIT_TEST_SHARD_SLOTS) return
 	await Promise.all([ensureWorkerBundlerModules(), ensureGuideCatalogModules()])
 }
