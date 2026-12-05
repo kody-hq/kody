@@ -168,6 +168,45 @@ test('secret rotation co-signs with the previous secret only during the grace wi
 	).rejects.toThrow(/not found/)
 })
 
+test('a rotation that lands after subscribe loaded the row keeps the newer secret as co-signer', async () => {
+	const { db } = createDb()
+	const subscriptionKey = key()
+	const created = await save(db, subscriptionKey, { secret: secretA })
+	const id = created.id
+	const at = new Date(now.getTime() + 60_000)
+	const secretC = `whsec_${Buffer.alloc(32, 9).toString('base64')}`
+	const { existing: stale } = await loadMcpEventSubscriptionForSubscribe({
+		db,
+		env,
+		key: subscriptionKey,
+		id,
+		secret: secretC,
+		now: at,
+	})
+	// Another subscribe rotates to secretB while this one verifies secretC.
+	await save(db, subscriptionKey, { secret: secretB, at })
+	await upsertMcpEventSubscription({
+		db,
+		env,
+		id,
+		key: subscriptionKey,
+		secret: secretC,
+		existing: stale,
+		refreshBefore: new Date(at.getTime() + hourMs),
+		verifiedAt: at.toISOString(),
+		now: at,
+	})
+	await expect(
+		readMcpEventSubscriptionSigningSecrets({
+			db,
+			env,
+			userId: ownerIdFromStored('user-1'),
+			id,
+			now: at,
+		}),
+	).resolves.toEqual([secretC, secretB])
+})
+
 test('deliverable listing excludes expired, unverified, inactive, and other-topic rows', async () => {
 	const { sqlite, db } = createDb()
 	const live = await save(db, key())

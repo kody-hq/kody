@@ -274,8 +274,9 @@ export async function findRecentMcpEventCallbackVerification(input: {
  * Idempotent create-or-refresh. Key columns are immutable; secret, grant,
  * profile binding, and verification are replaced. A changed secret keeps
  * the previous ciphertext as a co-signer for a short rotation window.
- * `existing` is the row subscribe loaded; the rotation window is written
- * only when the upsert updates a row, never on a fresh insert.
+ * `existing` is the row subscribe loaded. If another write replaced the
+ * stored secret since then, the secret current at write time becomes the
+ * co-signer, so receivers on it keep verifying through the grace window.
  */
 export async function upsertMcpEventSubscription(input: {
 	db: D1Database
@@ -289,13 +290,15 @@ export async function upsertMcpEventSubscription(input: {
 	now: Date
 }): Promise<McpEventSubscriptionRecord> {
 	const { existing } = input
+	const rotationExpiresAt = new Date(
+		input.now.getTime() + mcpEventSecretRotationGraceMs,
+	).toISOString()
+	const loadedSecretEncrypted = existing?.secretEncrypted ?? null
 	let previousSecretEncrypted: string | null = null
 	let previousSecretExpiresAt: string | null = null
 	if (existing && !existing.secretMatches) {
 		previousSecretEncrypted = existing.secretEncrypted
-		previousSecretExpiresAt = new Date(
-			input.now.getTime() + mcpEventSecretRotationGraceMs,
-		).toISOString()
+		previousSecretExpiresAt = rotationExpiresAt
 	} else if (existing) {
 		previousSecretEncrypted = existing.previousSecretEncrypted
 		previousSecretExpiresAt = existing.previousSecretExpiresAt
@@ -317,8 +320,12 @@ export async function upsertMcpEventSubscription(input: {
 			ON CONFLICT(id) DO UPDATE SET
 				profile_id = excluded.profile_id,
 				secret_encrypted = excluded.secret_encrypted,
-				previous_secret_encrypted = ?,
-				previous_secret_expires_at = ?,
+				previous_secret_encrypted = CASE
+					WHEN mcp_event_subscriptions.secret_encrypted IS ? THEN ?
+					ELSE mcp_event_subscriptions.secret_encrypted END,
+				previous_secret_expires_at = CASE
+					WHEN mcp_event_subscriptions.secret_encrypted IS ? THEN ?
+					ELSE ? END,
 				refresh_before = excluded.refresh_before,
 				verified_at = excluded.verified_at,
 				active = 1,
@@ -338,8 +345,11 @@ export async function upsertMcpEventSubscription(input: {
 			input.verifiedAt,
 			nowIso,
 			nowIso,
+			loadedSecretEncrypted,
 			previousSecretEncrypted,
+			loadedSecretEncrypted,
 			previousSecretExpiresAt,
+			rotationExpiresAt,
 		)
 		.first<McpEventSubscriptionRow>()
 	if (!saved) {
@@ -423,13 +433,12 @@ export async function readMcpEventSubscriptionSigningSecrets(input: {
 		row.previous_secret_expires_at &&
 		row.previous_secret_expires_at > input.now.toISOString()
 	) {
-		secrets.push(
-			await decryptMcpEventSubscriptionSecret(
-				input.env,
-				row.previous_secret_encrypted,
-				context,
-			),
+		const previous = await decryptMcpEventSubscriptionSecret(
+			input.env,
+			row.previous_secret_encrypted,
+			context,
 		)
+		if (previous !== secrets[0]) secrets.push(previous)
 	}
 	return secrets
 }
