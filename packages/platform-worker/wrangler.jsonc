@@ -258,6 +258,11 @@
 						"name": "PACKAGE_REALTIME_SESSION",
 						"script_name": "kody-runtime",
 					},
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+						"script_name": "kody-runtime",
+					},
 				],
 			},
 			"services": [
@@ -574,6 +579,11 @@
 					{
 						"class_name": "PackageRealtimeSession",
 						"name": "PACKAGE_REALTIME_SESSION",
+						"script_name": "kody-runtime",
+					},
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
 						"script_name": "kody-runtime",
 					},
 				],

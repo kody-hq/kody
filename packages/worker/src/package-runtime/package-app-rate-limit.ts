@@ -1,3 +1,5 @@
+import { DurableObject } from 'cloudflare:workers'
+
 export const packageAppRateLimitBounds = {
 	limitMin: 1,
 	limitMax: 1_000_000,
@@ -16,7 +18,8 @@ async function hashKey(key: string) {
 		.join('')
 }
 
-export async function packageAppRateLimitStorageKey(
+/** Durable Object name for one (package, window length, hashed key) bucket. */
+export async function packageAppRateLimitBucketName(
 	packageId: string,
 	key: string,
 	windowSeconds: number,
@@ -24,8 +27,44 @@ export async function packageAppRateLimitStorageKey(
 	return `${packageId}:${windowSeconds}:${await hashKey(key)}`
 }
 
+type StoredWindow = { windowStart: number; resetAtMs: number; count: number }
+
+const windowStorageKey = 'window'
+
+/**
+ * One fixed-window counter for `kody.appRateLimit`. Each bucket is its own
+ * Durable Object, so it is created next to the first caller (usually the
+ * visitor's colo) and every later check is a local hop instead of a D1
+ * primary write. The count is stored, so eviction does not reset a window,
+ * and an alarm at the window end deletes it.
+ */
+export class PackageAppRateLimitBucket extends DurableObject {
+	async take(input: { limit: number; windowStart: number; resetAtMs: number }) {
+		const stored = this.ctx.storage.kv.get<StoredWindow>(windowStorageKey)
+		const current = stored?.windowStart === input.windowStart ? stored : null
+		const count = current?.count ?? 0
+		if (count >= input.limit) return { allowed: false, count }
+		this.ctx.storage.kv.put(windowStorageKey, {
+			windowStart: input.windowStart,
+			resetAtMs: input.resetAtMs,
+			count: count + 1,
+		} satisfies StoredWindow)
+		if (!current) await this.ctx.storage.setAlarm(input.resetAtMs)
+		return { allowed: true, count: count + 1 }
+	}
+
+	async alarm() {
+		const stored = this.ctx.storage.kv.get<StoredWindow>(windowStorageKey)
+		if (stored && stored.resetAtMs > Date.now()) {
+			await this.ctx.storage.setAlarm(stored.resetAtMs)
+			return
+		}
+		await this.ctx.storage.deleteAll()
+	}
+}
+
 export async function checkPackageAppRateLimit(input: {
-	db: D1Database
+	buckets: DurableObjectNamespace<PackageAppRateLimitBucket>
 	packageId: string
 	key: unknown
 	limit: unknown
@@ -45,36 +84,27 @@ export async function checkPackageAppRateLimit(input: {
 	) {
 		throw new Error('appRateLimit received invalid arguments.')
 	}
-	const storageKey = await packageAppRateLimitStorageKey(
-		input.packageId,
-		input.key,
-		input.windowSeconds as number,
-	)
+	const limit = input.limit as number
 	const windowSeconds = input.windowSeconds as number
 	const now = Math.floor((input.nowMilliseconds ?? Date.now()) / 1000)
 	const windowStart = Math.floor(now / windowSeconds) * windowSeconds
-	const resetAt = new Date((windowStart + windowSeconds) * 1000).toISOString()
-	const row = await input.db
-		.prepare(
-			`INSERT INTO package_app_rate_limits (bucket_key, window_start, count)
-			 VALUES (?, ?, 1)
-			 ON CONFLICT (bucket_key) DO UPDATE SET
-			   count = CASE
-			     WHEN window_start = excluded.window_start THEN count + 1
-			     ELSE 1
-			   END,
-			   window_start = excluded.window_start
-			 WHERE window_start <> excluded.window_start OR count < ?
-			 RETURNING count`,
-		)
-		.bind(storageKey, windowStart, input.limit)
-		.first<{ count: number }>()
-	const allowed = row !== null
-	const count = row?.count ?? (input.limit as number)
+	const resetAtMs = (windowStart + windowSeconds) * 1000
+	const bucket = input.buckets.getByName(
+		await packageAppRateLimitBucketName(
+			input.packageId,
+			input.key,
+			windowSeconds,
+		),
+	)
+	const { allowed, count } = await bucket.take({
+		limit,
+		windowStart,
+		resetAtMs,
+	})
 	return {
 		allowed,
-		remaining: allowed ? Math.max(0, (input.limit as number) - count) : 0,
-		resetAt,
+		remaining: allowed ? Math.max(0, limit - count) : 0,
+		resetAt: new Date(resetAtMs).toISOString(),
 		retryAfterSeconds: allowed
 			? null
 			: Math.max(1, windowStart + windowSeconds - now),

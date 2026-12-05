@@ -2065,7 +2065,10 @@ not show up in `search` capability results.
 limit scoped to this saved package. Bounds are 1–1,000,000 requests, 1–86,400
 seconds, and a key of at most 256 characters. Kody stores a hash of the key, not
 the input value. The limit is app-owned and does not consume or change a
-platform per-visitor limit.
+platform per-visitor limit. Each (key, window length) pair is its own counter in
+a Durable Object that Cloudflare places near the first caller, so a check is a
+nearby hop rather than a round trip to the central database. Calls with the same
+key and window length share a count even if they pass different limits.
 
 ```ts
 const result = await kody.appRateLimit({

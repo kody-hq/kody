@@ -3102,7 +3102,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		windowSeconds?: unknown
 	}) {
 		return await checkPackageAppRateLimit({
-			db: this.env.APP_DB,
+			buckets: this.env.PACKAGE_APP_RATE_LIMIT_BUCKET,
 			packageId: this.ctx.props.packageId,
 			key: input?.key,
 			limit: input?.limit,
