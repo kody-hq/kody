@@ -36,12 +36,18 @@ const preExecutionPackageInvocationInfrastructureCodes = new Set([
 
 /**
  * A platform fault, not a package or permission failure: the invocation
- * ledger releases the key instead of saving a terminal failure.
+ * ledger releases the key instead of saving a terminal failure, and webhook
+ * dispatch parks the delivery. `idempotency_response_unavailable` is not one:
+ * the key already has a saved result, so a replay cannot change the answer.
  */
 export function isRetryablePackageInvocationInfrastructureCode(
 	code: string | null | undefined,
 ) {
-	return code != null && retryablePackageInvocationInfrastructureCodes.has(code)
+	return (
+		code != null &&
+		code !== 'idempotency_response_unavailable' &&
+		retryablePackageInvocationInfrastructureCodes.has(code)
+	)
 }
 
 function readPackageInvocationInfrastructureCode(input: {
