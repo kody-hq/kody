@@ -149,6 +149,7 @@ async function subscribe(
 		id,
 		key,
 		secret,
+		existing: null,
 		refreshBefore: new Date(now.getTime() + 60 * 60 * 1000),
 		verifiedAt: now.toISOString(),
 		now,

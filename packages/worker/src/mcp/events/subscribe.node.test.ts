@@ -13,7 +13,10 @@ import {
 	type McpEventsPrincipal,
 	type McpEventsSubscribeParams,
 } from './subscribe.ts'
-import { getMcpEventSubscription } from './subscriptions-repo.ts'
+import {
+	getMcpEventSubscription,
+	readMcpEventSubscriptionSigningSecrets,
+} from './subscriptions-repo.ts'
 import { unsubscribeMcpEvent } from './unsubscribe.ts'
 
 const mocks = vi.hoisted(() => ({ listMcpEventSources: vi.fn() }))
@@ -27,6 +30,7 @@ vi.mock('./list-events.ts', async (importOriginal) => ({
 const topic = '@kentcdodds/discord.message.created'
 const callbackUrl = 'https://hooks.example.com/kody'
 const secret = `whsec_${Buffer.alloc(32, 5).toString('base64')}`
+const rotatedSecret = `whsec_${Buffer.alloc(32, 6).toString('base64')}`
 const now = new Date('2026-10-07T12:00:00.000Z')
 
 type CallbackRequest = {
@@ -193,6 +197,84 @@ test('refresh reuses verification, regrants the TTL, and reports delivery status
 	)
 	expect(other.id).not.toBe(created.id)
 	expect(callbackRequests).toHaveLength(1)
+})
+
+/**
+ * Records each D1 round trip: one per `batch()` call and one per statement
+ * run outside a batch, labelled by its leading SQL keyword.
+ */
+function recordD1RoundTrips(env: Env) {
+	const inner = env.APP_DB
+	const trips: Array<string> = []
+	let inBatch = false
+	const track = <T>(query: string, run: () => Promise<T>) => {
+		if (!inBatch) trips.push(query.trim().split(/\s+/)[0]!.toUpperCase())
+		return run()
+	}
+	env.APP_DB = {
+		prepare(query: string) {
+			return {
+				bind(...values: Array<unknown>) {
+					const bound = inner.prepare(query).bind(...values)
+					return {
+						query,
+						first: () => track(query, () => bound.first()),
+						all: () => track(query, () => bound.all()),
+						run: () => track(query, () => bound.run()),
+					}
+				},
+			}
+		},
+		async batch(statements: Array<D1PreparedStatement>) {
+			trips.push('BATCH')
+			inBatch = true
+			try {
+				return await inner.batch(statements)
+			} finally {
+				inBatch = false
+			}
+		},
+	} as unknown as D1Database
+	return trips
+}
+
+test('refreshing an existing subscription reads its row once and writes once', async () => {
+	const { env, principal } = createPrincipal()
+	const trips = recordD1RoundTrips(env)
+	const created = await subscribeMcpEvent(principal, params(), now)
+	expect(trips).toEqual(['BATCH', 'SELECT', 'INSERT'])
+
+	trips.length = 0
+	const later = new Date(now.getTime() + 30 * 60 * 1000)
+	const refreshed = await subscribeMcpEvent(principal, params(), later)
+	expect(refreshed.id).toBe(created.id)
+	expect(trips).toEqual(['BATCH', 'INSERT'])
+	expect(callbackRequests).toHaveLength(1)
+})
+
+test('refreshing with a new secret re-verifies and co-signs with the old secret', async () => {
+	const { env, principal } = createPrincipal()
+	const created = await subscribeMcpEvent(principal, params(), now)
+	const later = new Date(now.getTime() + 60_000)
+	const trips = recordD1RoundTrips(env)
+	await subscribeMcpEvent(
+		principal,
+		params({
+			delivery: { mode: 'webhook', url: callbackUrl, secret: rotatedSecret },
+		}),
+		later,
+	)
+	expect(trips).toEqual(['BATCH', 'SELECT', 'INSERT'])
+	expect(callbackRequests).toHaveLength(2)
+	await expect(
+		readMcpEventSubscriptionSigningSecrets({
+			db: env.APP_DB,
+			env,
+			userId: ownerIdFromStored('user-1'),
+			id: created.id,
+			now: later,
+		}),
+	).resolves.toEqual([rotatedSecret, secret])
 })
 
 test('subscribe maps each refusal to its draft error code', async () => {

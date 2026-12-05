@@ -23,11 +23,8 @@ import { decodeWebhookSecret, InvalidWebhookSecretError } from './signing.ts'
 import { assertMcpEventCallbackUrl, McpEventCallbackUrlError } from './ssrf.ts'
 import {
 	buildMcpEventSubscriptionId,
-	countLiveMcpEventSubscriptionsForPrincipal,
-	deleteExpiredMcpEventSubscriptions,
-	getMcpEventSubscription,
 	findRecentMcpEventCallbackVerification,
-	mcpEventSubscriptionSecretMatches,
+	loadMcpEventSubscriptionForSubscribe,
 	upsertMcpEventSubscription,
 	type McpEventSubscriptionKey,
 } from './subscriptions-repo.ts'
@@ -171,43 +168,36 @@ export async function subscribeMcpEvent(
 		callbackUrl,
 	}
 	const id = await buildMcpEventSubscriptionId(key)
-	await deleteExpiredMcpEventSubscriptions({ db, userId, now })
-	const existing = await getMcpEventSubscription({ db, userId, id })
-	if (!existing) {
-		const live = await countLiveMcpEventSubscriptionsForPrincipal({
+	const { existing, livePrincipalSubscriptions } =
+		await loadMcpEventSubscriptionForSubscribe({
 			db,
-			userId,
-			oauthClientId: principal.oauthClientId,
+			env: principal.env,
+			key,
+			id,
+			secret,
 			now,
 		})
-		if (live >= mcpEventSubscriptionsPerPrincipalMax) {
-			throw new ProtocolError(
-				mcpEventsErrorCodes.resourceExhausted,
-				'ResourceExhausted',
-				{ limit: 'subscriptions', max: mcpEventSubscriptionsPerPrincipalMax },
-			)
-		}
+	if (
+		!existing &&
+		livePrincipalSubscriptions >= mcpEventSubscriptionsPerPrincipalMax
+	) {
+		throw new ProtocolError(
+			mcpEventsErrorCodes.resourceExhausted,
+			'ResourceExhausted',
+			{ limit: 'subscriptions', max: mcpEventSubscriptionsPerPrincipalMax },
+		)
 	}
 
 	const verifiedSince = new Date(
 		now.getTime() - mcpEventCallbackVerificationTtlMs,
 	)
-	const existingSecretMatches = existing
-		? await mcpEventSubscriptionSecretMatches({
-				db,
-				env: principal.env,
-				userId,
-				id,
-				secret,
-			})
-		: false
 	let verifiedAt: string
 	if (
-		existingSecretMatches &&
-		existing?.verifiedAt &&
-		existing.verifiedAt > verifiedSince.toISOString()
+		existing?.secretMatches &&
+		existing.record.verifiedAt &&
+		existing.record.verifiedAt > verifiedSince.toISOString()
 	) {
-		verifiedAt = existing.verifiedAt
+		verifiedAt = existing.record.verifiedAt
 	} else {
 		const cachedVerifiedAt = await findRecentMcpEventCallbackVerification({
 			db,
@@ -246,6 +236,7 @@ export async function subscribeMcpEvent(
 		id,
 		key,
 		secret,
+		existing,
 		refreshBefore,
 		verifiedAt,
 		now,
@@ -259,9 +250,9 @@ export async function subscribeMcpEvent(
 		...(existing
 			? {
 					deliveryStatus: {
-						active: existing.active,
-						lastDeliveryAt: existing.lastDeliveryAt,
-						lastError: existing.lastError,
+						active: existing.record.active,
+						lastDeliveryAt: existing.record.lastDeliveryAt,
+						lastError: existing.record.lastError,
 					},
 				}
 			: {}),
