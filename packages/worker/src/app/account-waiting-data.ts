@@ -56,6 +56,10 @@ export async function loadAccountWaitingStatus(input: {
 	]
 }
 
+/**
+ * Load Waiting cards and pending invitations.
+ * The page defers status and setup cards to {@link loadAccountWaitingStatus}.
+ */
 export async function loadAccountWaitingData(input: {
 	env: Env
 	user: AuthenticatedUser

@@ -337,7 +337,7 @@ async function toDetail(input: {
 			pendingCommit,
 			pendingCommitKnown: sourceAndPending.pendingCommitKnown,
 		}),
-		// Owner-only, like credit attribution.
+		// The caller supplies an owner username when including unpublished commits.
 		input.username
 			? loadUnpublishedPackageCommits({
 					env: input.env,

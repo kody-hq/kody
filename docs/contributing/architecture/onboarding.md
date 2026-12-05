@@ -16,6 +16,11 @@ optional first-win email guide share one contract:
 
 The sections below cover one surface each.
 
+The Step 1 and Step 3
+[agent picker](../../../packages/worker/start/pages/onboarding-mcp-client-tabs.tsx)
+uses ordinary route links with intent preloading rather than warming every
+instruction page when the picker opens.
+
 ## Step 2: make something useful
 
 Step 2 is one copy-paste prompt that tells the connected agent to retrieve
