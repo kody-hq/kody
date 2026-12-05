@@ -147,7 +147,11 @@ export async function processWebhookDispatch(
 	try {
 		response = await invokeWithDeadline(message, resolved, env)
 	} catch (error) {
-		if (!isDeadlineExceededError(error)) throw error
+		// A shorter inner deadline (a ledger write, say) keeps its normal retry.
+		const invokeDeadline =
+			isDeadlineExceededError(error) &&
+			error.label === webhookInvokeDeadlineLabel
+		if (!invokeDeadline) throw error
 		return await parkInvokeDeadline({
 			message,
 			env,
@@ -264,6 +268,7 @@ const queueSendTimeoutMs = 30_000
 /** The executor has its own timeout; this only catches a call that never settles. */
 const webhookInvokeTimeoutMs = backgroundExecutorTimeoutMs + 60_000
 /** Room for the aborted invoke to cancel its run and finish its ledger row. */
+const webhookInvokeDeadlineLabel = 'webhook dispatch: invoke export'
 const webhookInvokeDrainMs = outboundTimeoutMs.durableObject
 const webhookInvokeDeadlineErrorCode = 'invocation_deadline_exceeded'
 
@@ -277,7 +282,7 @@ function invokeWithDeadline(
 ) {
 	return withDeadline(
 		{
-			label: 'webhook dispatch: invoke export',
+			label: webhookInvokeDeadlineLabel,
 			timeoutMs: webhookInvokeTimeoutMs,
 			drainMs: webhookInvokeDrainMs,
 		},

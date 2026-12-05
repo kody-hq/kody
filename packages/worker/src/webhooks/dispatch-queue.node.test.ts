@@ -1,3 +1,4 @@
+import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import type * as ServiceModule from '#worker/run-records/service.ts'
 import type * as DeliveryModule from './delivery.ts'
 import {
@@ -1208,4 +1209,17 @@ test('an invoke past its deadline cancels the run, records it, and parks without
 	expect(consoleError.mock.calls.map(([event]) => event as string)).toEqual([
 		'webhook-dispatch-invoke-deadline-exceeded',
 	])
+})
+
+test('a shorter inner deadline inside the invoke keeps the normal retry', async () => {
+	consoleError.mockImplementation(() => {})
+	mocks.dispatchWebhookInvocation.mockRejectedValueOnce(
+		new DeadlineExceededError('package invocation: release claim', 150_000),
+	)
+	const failing = createQueueMessage('inner', createMessage())
+
+	await handleWebhookDispatchQueue(createBatch([failing]), emptyKvEnv)
+
+	expect(queueOutcome(failing)).toEqual(retried)
+	expect(mocks.parkDeadLetterMessage).not.toHaveBeenCalled()
 })
