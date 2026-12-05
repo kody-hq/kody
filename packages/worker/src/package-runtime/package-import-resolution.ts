@@ -1,4 +1,4 @@
-import { getOrgById } from '#worker/orgs/repo.ts'
+import { getOrgById, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
 import {
 	findSavedPackageIdByOwnerRedirect,
@@ -8,27 +8,77 @@ import {
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
 	checkPermission,
+	computeEffectivePermissions,
+	getPermissionRequest,
 	getRequestPermissions,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 
 export const packageSpecifierPrefix = 'kody:@'
 
-/**
- * Explain a missing `kody:@scope/pkg` import. Same-org misses need saving;
- * another org's package must be forked into the caller's org first.
- */
 export async function missingSavedPackageAdvice(input: {
-	db: D1Database
+	env: Env
 	orgId: string
 	packageName: string
 }) {
-	const org = await getOrgById(input.db, input.orgId)
-	const scope = input.packageName.slice(1).split('/')[0]?.toLowerCase()
+	const db = input.env.APP_DB
+	const org = await getOrgById(db, input.orgId)
+	const scope = input.packageName.slice(1).split('/')[0]?.toLowerCase() ?? ''
 	if (org && scope === org.slug.toLowerCase()) {
 		return `No package by that name is saved in @${org.slug}: check the name, or save it there first.`
 	}
-	return "Imports resolve only within the caller's org; to use a package from another org, communityFork it into this org and import the copy."
+	const slug = await visibleImportOwnerSlug({ ...input, scope })
+	if (slug) {
+		return `This package is saved in org "${slug}". Run with --org ${slug} (or set KODY_ORG=${slug}), or use an MCP connection for org "${slug}". Imports resolve only within the selected org.`
+	}
+	return "Imports resolve only within the caller's org; to use a package from another org, communityFork it into this org and import the copy. If you have access to the owning org, run with --org <slug> (or set KODY_ORG), or use that org's MCP connection."
+}
+
+async function visibleImportOwnerSlug(input: {
+	env: Env
+	orgId: string
+	packageName: string
+	scope: string
+}) {
+	const request = getPermissionRequest()
+	if (
+		!request?.actor ||
+		request.org.id !== input.orgId ||
+		request.attribution.kind !== 'user' ||
+		request.credential.profileId
+	) {
+		return null
+	}
+	const db = input.env.APP_DB
+	const owner = await findPublicOwnerIdentityByHandle({
+		db,
+		handle: input.scope,
+	})
+	if (!owner || owner.ownerId === input.orgId) return null
+	const binding = await loadOrgBindingForOrg(
+		db,
+		request.actor.userId,
+		owner.ownerId,
+	)
+	if (!binding?.org.slug) return null
+	const row = await getSavedPackageByName(db, {
+		userId: owner.ownerId,
+		name: input.packageName,
+	})
+	if (!row) return null
+	const access = await computeEffectivePermissions({
+		env: input.env,
+		request: {
+			...request,
+			org: binding.org,
+			membership: binding.role ? { role: binding.role } : null,
+		},
+	})
+	const resource = packageResource(row)
+	return checkPermission(access, 'package:read', resource).allowed ||
+		checkPermission(access, 'package:execute', resource).allowed
+		? binding.org.slug
+		: null
 }
 
 /**

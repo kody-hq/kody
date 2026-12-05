@@ -54,6 +54,7 @@ import {
 import {
 	parseKodyPackageSpecifier,
 	resolveSavedPackageImport,
+	missingSavedPackageAdvice,
 } from './package-import-resolution.ts'
 import {
 	outboundTimeoutMs,
@@ -301,9 +302,15 @@ async function resolvePackageGraphCacheKey(input: {
 			specifier,
 		})
 		if (!resolved) {
+			const { packageName } = parseKodyPackageSpecifier(specifier)
+			const advice = await missingSavedPackageAdvice({
+				env: input.env,
+				orgId: input.userId,
+				packageName,
+			})
 			throw new LocalExecutePackageGraphError(
 				'package_import_unresolved',
-				`Could not resolve saved package import ${specifier} for local execute: no saved package named ${parseKodyPackageSpecifier(specifier).packageName} in this org.`,
+				`Could not resolve saved package import ${specifier} for local execute: no saved package named ${packageName} in this org. ${advice}`,
 			)
 		}
 		const [source, artifacts] = await Promise.allSettled([

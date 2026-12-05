@@ -85,10 +85,11 @@ test("resolveSavedPackageImport resolves only the caller's own org packages", as
 test('a missing import gets advice for its cause: own scope vs another org', async () => {
 	const { db } = createHarness()
 	const orgId = ownerIdFromStored('caller-user')
+	const env = { APP_DB: db } as Env
 	await provisionPersonalOrg(db, { stableUserId: orgId, username: 'caller' })
 
 	const ownScope = await missingSavedPackageAdvice({
-		db,
+		env,
 		orgId,
 		packageName: '@caller/other',
 	})
@@ -97,11 +98,53 @@ test('a missing import gets advice for its cause: own scope vs another org', asy
 	)
 	expect(ownScope).not.toContain('communityFork')
 	await expect(
-		missingSavedPackageAdvice({ db, orgId, packageName: '@kody/github' }),
+		missingSavedPackageAdvice({ env, orgId, packageName: '@kody/github' }),
 	).resolves.toContain('communityFork it into this org')
 	expect(new SavedPackageNotFoundError('@caller/other', ownScope).message).toBe(
 		`Saved package "@caller/other" was not found in this org. ${ownScope}`,
 	)
+})
+
+test('only callers with access to a private package see its owning org, without resolving it across orgs', async () => {
+	const { db } = createHarness()
+	const env = { APP_DB: db } as Env
+	const ownerId = ownerIdFromStored('package-owner')
+	const callerId = ownerIdFromStored('caller-user')
+	const otherId = ownerIdFromStored('other-user')
+	await provisionPersonalOrg(db, { stableUserId: ownerId, username: 'owner' })
+	await provisionPersonalOrg(db, { stableUserId: callerId, username: 'caller' })
+	await provisionPersonalOrg(db, { stableUserId: otherId, username: 'other' })
+	await db
+		.prepare(
+			"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'admin', CURRENT_TIMESTAMP)",
+		)
+		.bind(ownerId, callerId)
+		.run()
+	const packageName = '@owner/notes'
+	await seedPackage(db, {
+		userId: ownerId,
+		name: packageName,
+		kodyId: 'notes',
+		isPrivate: true,
+	})
+	const advice = (actorId: string, name = packageName) =>
+		runWithRequestPermissions(
+			{ env, request: sessionRequestContext(actorId) },
+			async () => {
+				expect(await resolve(db, actorId, `kody:${name}/read`)).toBeNull()
+				return missingSavedPackageAdvice({
+					env,
+					orgId: actorId,
+					packageName: name,
+				})
+			},
+		)
+	const visible = await advice(callerId)
+	expect(visible).toContain('Run with --org owner (or set KODY_ORG=owner)')
+	expect(visible).toContain('MCP connection for org "owner"')
+	const missing = await advice(callerId, '@owner/nonexistent')
+	expect(missing).toContain('--org <slug>')
+	expect(await advice(otherId)).toBe(missing)
 })
 
 test("an import resolved under another org's storage is wrong_org for the bound request", async () => {
