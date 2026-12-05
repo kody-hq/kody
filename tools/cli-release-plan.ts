@@ -154,6 +154,55 @@ function compareVersions(a: string, b: string): number {
 	return 0
 }
 
+export type PublishedCliVersion = {
+	name: string
+	version: string
+	gitHead: string | null
+}
+
+export function pickCliReleaseVersion({
+	candidate,
+	gitHead,
+	published,
+	isAncestor,
+}: {
+	candidate: string
+	gitHead: string
+	published: Array<PublishedCliVersion>
+	isAncestor: (commit: string) => boolean
+}): { version: string } | { rebaseFrom: string } {
+	const conflicts = published.filter(
+		(entry) => entry.version === candidate && entry.gitHead !== gitHead,
+	)
+	if (conflicts.length === 0) return { version: candidate }
+	for (const entry of conflicts) {
+		if (!entry.gitHead || !isAncestor(entry.gitHead)) {
+			throw new Error(
+				`${entry.name}@${candidate} is already published from gitHead ${entry.gitHead ?? '(missing)'}, not ${gitHead} or a known ancestor.`,
+			)
+		}
+	}
+
+	const occupied = published.filter(
+		(entry) => compareVersions(entry.version, candidate) > 0,
+	)
+	let resume: string | undefined
+	let highest = candidate
+	for (const entry of occupied) {
+		if (compareVersions(entry.version, highest) > 0) highest = entry.version
+		if (
+			entry.gitHead === gitHead &&
+			(!resume || compareVersions(entry.version, resume) > 0) &&
+			occupied.every(
+				(other) => other.version !== entry.version || other.gitHead === gitHead,
+			)
+		) {
+			resume = entry.version
+		}
+	}
+	return resume ? { version: resume } : { rebaseFrom: highest }
+}
+
 /**
  * Where the next release counts from. npm is the record of what shipped: a
  * publish whose tag push failed leaves npm ahead of the tags, so count from

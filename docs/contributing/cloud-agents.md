@@ -428,9 +428,23 @@ conventional prefix that still touches `packages/cli`) publish through
 The package version in git stays `0.0.0-semantically-released`. Tags are
 `cli-vX.Y.Z` created by the CLI publish workflow
 ([`tools/publish-cli.ts`](../../tools/publish-cli.ts) /
-[`tools/cli-release-plan.ts`](../../tools/cli-release-plan.ts)). npm trusted
-publishing for this repository and workflow is required; the workflow does not
-read an npm token.
+[`tools/cli-release-plan.ts`](../../tools/cli-release-plan.ts)).
+
+The workflow publishes `@kodycodes/cli` and `@kodycodes/dev-runtime` at the same
+version because `kody dev` installs that exact runtime version. It publishes
+both to `next` in parallel, waits for both tarballs to resolve, then moves
+`latest` for the runtime first and the CLI second. npm updates those tags
+separately. If a job fails, rerun it at the same commit: versions already
+published from that commit and tags already moved are skipped. A newer commit
+that plans a version already published by an ancestor bumps from the highest
+published version of either package instead of reusing the old artifacts. If npm
+assigns `latest` on the first-ever publish of a new package, the workflow cannot
+prevent that registry behavior; the two release packages already exist.
+
+Both packages need npm trusted publishing with **Allow npm dist-tag** enabled
+for this workflow. The workflow does not read an npm token. To print the planned
+commands for a publishable commit without writing to npm, run
+`node tools/publish-cli.ts --dry-run`.
 
 Keep the merge commit (do not squash away the subtree history). Origin-side
 contracts:
