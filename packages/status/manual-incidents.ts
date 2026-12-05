@@ -43,7 +43,11 @@ export type ManualIncidentAction =
 export type ManualIncidentResult =
 	| {
 			ok: true
-			incidents: Array<ManualIncident>
+			incidents: Array<
+				ManualIncident & {
+					attachment?: Omit<AttachedStatusIncident, 'incident'>
+				}
+			>
 			excludedAttempts?: Array<{ day: string; total: number; failed: number }>
 	  }
 	| {
@@ -260,7 +264,17 @@ export class ManualIncidents {
 		now: number,
 	): ManualIncidentResult {
 		const sql = this.storage.sql
-		if (action.action === 'list') return { ok: true, incidents: this.list() }
+		if (action.action === 'list')
+			return {
+				ok: true,
+				incidents: [
+					...this.list(),
+					...this.listAttachments().map(({ incident, ...attachment }) => ({
+						...incident,
+						attachment,
+					})),
+				],
+			}
 		if (action.action === 'attach') {
 			const row = sql
 				.exec<{ id: number; content: string; resolved_at: number | null }>(

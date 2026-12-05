@@ -450,6 +450,12 @@ test('attach preserves the manual body and adds precisely the declared minutes t
 			incident: { id: 1, bodyMarkdown: updatedBody },
 		},
 	])
+	expect(await store.changeManualIncident({ action: 'list' })).toEqual({
+		ok: true,
+		incidents: updatedSnapshot.attachedIncidents?.map(
+			({ incident, ...attachment }) => ({ ...incident, attachment }),
+		),
+	})
 })
 
 test('deleteIncident removes a resolved incident and clears its day', async () => {

@@ -27260,6 +27260,52 @@ export const capabilityManifest = {
 												],
 												"additionalProperties": false
 											}
+										},
+										"attachment": {
+											"type": "object",
+											"properties": {
+												"component": {
+													"type": "string",
+													"enum": [
+														"app",
+														"mcp",
+														"package_apps",
+														"package_execution",
+														"jobs",
+														"app_db",
+														"kv",
+														"assets"
+													]
+												},
+												"windows": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"properties": {
+															"startedAt": {
+																"type": "string",
+																"format": "date-time",
+																"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+															},
+															"resolvedAt": {
+																"type": "string",
+																"format": "date-time",
+																"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+															}
+														},
+														"required": [
+															"startedAt",
+															"resolvedAt"
+														],
+														"additionalProperties": false
+													}
+												}
+											},
+											"required": [
+												"component",
+												"windows"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -27311,7 +27357,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminStatusIncidentInput = {\n\taction: \"create\" | \"update\" | \"resolve\" | \"list\" | \"exclude\" | \"attach\"\n\tid?: number\n\ttitle?: string\n\tbodyMarkdown?: string\n\timpact?: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents?: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tnote?: string\n\treason?: string\n\tcomponent?: \"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\"\n\twindows?: Array<{\n\tstartedAt: string\n\tresolvedAt: string\n}>\n\tconfirmPublic?: boolean\n}",
-					"outputTypeDefinition": "type AdminStatusIncidentOutput = {\n\tincidents: Array<{\n\tid: number\n\ttitle: string\n\tbodyMarkdown: string\n\timpact: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tstartedAt: string\n\tresolvedAt: string | null\n\tupdates: Array<{\n\tat: string\n\taction: \"create\" | \"update\" | \"resolve\"\n\tnote: string | null\n}>\n}>\n\texcludedAttempts?: Array<{\n\tday: string\n\ttotal: number\n\tfailed: number\n}>\n}"
+					"outputTypeDefinition": "type AdminStatusIncidentOutput = {\n\tincidents: Array<{\n\tid: number\n\ttitle: string\n\tbodyMarkdown: string\n\timpact: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tstartedAt: string\n\tresolvedAt: string | null\n\tupdates: Array<{\n\tat: string\n\taction: \"create\" | \"update\" | \"resolve\"\n\tnote: string | null\n}>\n\tattachment?: {\n\tcomponent: \"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\"\n\twindows: Array<{\n\tstartedAt: string\n\tresolvedAt: string\n}>\n}\n}>\n\texcludedAttempts?: Array<{\n\tday: string\n\ttotal: number\n\tfailed: number\n}>\n}"
 				},
 				{
 					"name": "adminFeatureFlagOverride",

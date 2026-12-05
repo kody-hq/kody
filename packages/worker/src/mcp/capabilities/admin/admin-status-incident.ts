@@ -45,6 +45,12 @@ const incidentSchema = z.object({
 			note: z.string().nullable(),
 		}),
 	),
+	attachment: z
+		.object({
+			component: z.enum(publicStatusComponentIds),
+			windows: z.array(windowSchema),
+		})
+		.optional(),
 })
 const outputSchema = z.object({
 	incidents: z.array(incidentSchema),

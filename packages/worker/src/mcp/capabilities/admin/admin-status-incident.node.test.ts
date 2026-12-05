@@ -141,6 +141,37 @@ test('corrected incidents require reviewed inputs and carry server-derived audit
 	})
 })
 
+test('admin list preserves attached incident metadata from status maintenance', async () => {
+	const incidents = [
+		{
+			id: 1,
+			title: 'Retrospective',
+			bodyMarkdown: 'Published body.',
+			impact: 'major_outage',
+			components: [],
+			startedAt: '2026-12-05T08:01:12.000Z',
+			resolvedAt: '2026-12-05T08:01:13.000Z',
+			updates: [],
+			attachment: {
+				component: 'package_execution',
+				windows: [
+					{
+						startedAt: '2026-12-04T19:15:00.000Z',
+						resolvedAt: '2026-12-04T21:12:00.000Z',
+					},
+				],
+			},
+		},
+	]
+	vi.stubGlobal(
+		'fetch',
+		vi.fn<typeof fetch>().mockResolvedValue(Response.json({ incidents })),
+	)
+	await expect(
+		adminStatusIncidentCapability.handler({ action: 'list' }, ctx),
+	).resolves.toEqual({ incidents })
+})
+
 test('does not follow status redirects or accept them as a successful list', async () => {
 	const fetcher = vi
 		.fn<typeof fetch>()
