@@ -95,14 +95,15 @@ async function run(mode: string, root: string) {
 		throw new Error(
 			'Type rollback-candidate to approve the rehearsal rollback.',
 		)
-	const target = await prepareCandidateStack({
-		stack: rehearsalStack,
-		root,
-		tree,
-		commit,
-	})
-	const starting = await target.readLive()
 	if (mode === 'human-rollback') {
+		const target = await prepareCandidateStack({
+			stack: rehearsalStack,
+			root,
+			tree,
+			commit,
+			requireExisting: true,
+		})
+		const starting = await target.readLive()
 		const tupleRef = rehearsalRef(
 			'tuple',
 			process.env.REHEARSAL_RESTORE_RUN_ID ?? '',
@@ -139,7 +140,17 @@ async function run(mode: string, root: string) {
 	if (mode === 'broken-package') {
 		await runPackageProbes(gate)
 		gate = await seedCandidateProbe({ ...gateTarget, broken: true })
+	} else if (mode === 'normal') {
+		await runPackageProbes(gate)
 	}
+	const target = await prepareCandidateStack({
+		stack: rehearsalStack,
+		root,
+		tree,
+		commit,
+		requireExisting: mode !== 'normal',
+	})
+	const starting = await target.readLive()
 	const live = await seedCandidateProbe({ ...target, broken: false })
 	let promoted = 0
 	let failedBefore = false

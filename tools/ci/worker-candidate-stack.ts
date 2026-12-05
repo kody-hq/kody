@@ -147,6 +147,7 @@ export async function prepareCandidateStack(input: {
 	root: string
 	tree: string
 	commit: string
+	requireExisting?: boolean
 }) {
 	const { stack, root, tree, commit } = input
 	assertCandidateStack(stack)
@@ -168,6 +169,10 @@ export async function prepareCandidateStack(input: {
 		]),
 	)
 	const mode = resources.get('origin_deploy_mode')
+	if (input.requireExisting && mode !== 'steady')
+		throw new Error(
+			'Run a normal rehearsal to establish a live baseline first.',
+		)
 	if (
 		resources.get('origin_entry') !== 'slim' ||
 		(mode !== 'fresh' && mode !== 'steady')

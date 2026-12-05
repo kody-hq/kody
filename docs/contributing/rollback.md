@@ -530,11 +530,13 @@ Before merging, add one label at a time to a same-repository PR:
 `release-rehearsal:rollback:<validate-run-id>`. Use the run ID for a passing
 Validate run for that exact PR tree. These modes test the same artifact on a
 dedicated rehearsal gate stack and exercise promotion or failure against a
-separate rehearsal target. The rollback drill sets a rehearsal-only freeze ref.
-Where workflow dispatch is available, select the non-main branch instead of
-using a label. To rehearse a human rollback, select `human-rollback` on that
-branch, provide the successful normal rehearsal run ID and type
-`rollback-candidate` to approve returning to that run's starting tuple.
+separate rehearsal target. Run normal first to establish a live rehearsal
+baseline. The broken-package and rollback drills refuse to bootstrap that
+target. The rollback drill sets a rehearsal-only freeze ref. Where workflow
+dispatch is available, select the non-main branch instead of using a label. To
+rehearse a human rollback, select `human-rollback` on that branch, provide the
+successful normal rehearsal run ID and type `rollback-candidate` to approve
+returning to that run's starting tuple.
 
 The saved package must import a second saved package and return
 `kody-deploy-probe-import-ok`. Configure the corresponding production synthetic
