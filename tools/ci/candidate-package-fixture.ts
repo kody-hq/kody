@@ -8,7 +8,7 @@ const org = 'deploy-probe'
 const importer = 'probe-importer'
 const dependency = 'probe-dependency'
 
-function candidatePackageFiles(leaf: string, source: string) {
+export function candidatePackageFiles(leaf: string, source: string) {
 	return [
 		{
 			path: 'package.json',
@@ -21,7 +21,16 @@ function candidatePackageFiles(leaf: string, source: string) {
 				exports: { '.': './index.ts' },
 			}),
 		},
-		{ path: 'README.md', content: '# Synthetic deployment probe\n' },
+		{
+			path: 'README.md',
+			content:
+				'# Synthetic deployment probe\n\n## Intent\n\nVerify saved-package imports during an isolated deployment.\n',
+		},
+		{
+			path: 'AGENTS.md',
+			content:
+				'# Deployment probe\n\nImport the default export and verify the deployment probe sentinel.\n',
+		},
 		{ path: 'index.ts', content: source },
 	]
 }
