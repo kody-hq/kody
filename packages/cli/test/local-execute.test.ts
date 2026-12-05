@@ -1306,6 +1306,8 @@ export default async function main() { return { name: (await credential('resend'
 					'entry.ts',
 					'--credential',
 					'resend=prod',
+					'--conversation-id',
+					'conv-local',
 					'--json',
 				],
 				{
@@ -1319,15 +1321,20 @@ export default async function main() { return { name: (await credential('resend'
 			)
 			assert.equal(code, 0, stderr)
 			assert.equal(JSON.parse(stdout).structuredContent.result.name, 'prod')
+			assert.equal(
+				JSON.parse(stdout).structuredContent.conversationId,
+				'conv-local',
+			)
 			const check = proxyRequests.find(
 				(request) =>
-					(request.body as { path?: string[] })?.path?.join('.') ===
+					(request.body as { path?: Array<string> })?.path?.join('.') ===
 					'kody.credentialClientCheck',
 			)
 			assert.deepEqual(check?.body, {
 				path: ['kody', 'credentialClientCheck'],
 				args: [{ packageId: 'kpb1.entry-binding' }],
 				credentials: { resend: 'prod' },
+				conversationId: 'conv-local',
 			})
 		} finally {
 			process.chdir(previousCwd)

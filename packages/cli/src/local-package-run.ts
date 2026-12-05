@@ -74,6 +74,7 @@ import { ensureWorkerdBinary } from './workerd-binary.js'
 export type LocalPackageRunInput = {
 	modulePath: string
 	params?: unknown
+	conversationId?: string
 	token: string
 	apiUrl: string
 	target: KodyTarget
@@ -151,6 +152,7 @@ export async function runLocalPackageModule(
 		const checked = await checkCredentialCallMap({
 			...client,
 			credentials,
+			conversationId: input.conversationId,
 			...(entryBinding ? { packageId: entryBinding } : {}),
 		})
 		credentials = checked.credentials ?? credentials
@@ -184,6 +186,9 @@ export async function runLocalPackageModule(
 				durationMs: endedAt.getTime() - startedAt.getTime(),
 			},
 			target: input.target,
+			...(input.conversationId !== undefined
+				? { conversationId: input.conversationId }
+				: {}),
 		}
 		if (typeof sandbox.error === 'string') {
 			return {
@@ -270,6 +275,7 @@ export async function runLocalPackageModule(
 				return await callCapabilityProxy({
 					...client,
 					...call,
+					conversationId: input.conversationId,
 					...(credentials !== undefined ? { credentials } : {}),
 					signal,
 				})

@@ -1483,6 +1483,7 @@ async function dispatch(
 							await runLocalPackageModule({
 								modulePath: packageRun.modulePath,
 								params: args.params,
+								conversationId: args.conversationId as string | undefined,
 								token: packageToken,
 								apiUrl,
 								target,
