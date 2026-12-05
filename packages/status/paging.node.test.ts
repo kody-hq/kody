@@ -129,6 +129,7 @@ test('Discord and email send to providers directly, and mentions cannot page ext
 	const input = {
 		page: { ...page, body: '@everyone <script>' },
 		env: {
+			PRIMARY_ORIGIN: 'https://kody.codes',
 			ALERT_EMAIL_TO: 'ops@example.com',
 			ALERT_EMAIL_FROM: 'status@example.com',
 			CLOUDFLARE_ACCOUNT_ID: 'account',
@@ -160,6 +161,54 @@ test('Discord and email send to providers directly, and mentions cannot page ext
 		'manual',
 		'manual',
 	])
+})
+
+test.each([
+	['incident_opened', 'manual:1:create', '# Recovery\n\n**Service restored.**'],
+	[
+		'incident_opened',
+		'probe:app:opened',
+		'# Recovery\n\n**Service restored.**',
+	],
+	[
+		'incident_resolved',
+		'probe:app:resolved',
+		'# Recovery\n\n**Service restored.**',
+	],
+	[
+		'incident_reminder',
+		'reminder:today',
+		`# Recovery\n\n**Service restored.**\n\nStatus page: ${page.url}`,
+	],
+	['sentry', 'sentry:app', '# Recovery\n\n**Service restored.**'],
+] as const)('styles %s operator email (%s)', async (kind, id, body) => {
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValue(Response.json({ success: true }))
+	const result = await deliverOpsChannel({
+		channel: 'email',
+		page: { ...page, kind, id, body, title: '[kody status] Incident: Fixture' },
+		env: {
+			PRIMARY_ORIGIN: 'https://kody.codes',
+			ALERT_EMAIL_TO: 'ops@example.com',
+			ALERT_EMAIL_FROM: 'status@example.com',
+			CLOUDFLARE_ACCOUNT_ID: 'account',
+			CLOUDFLARE_API_TOKEN: 'test-api-token',
+		},
+		getSubscriptions: () => [],
+		removeSubscription: () => {},
+		fetcher,
+	})
+	const email = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))
+	expect(result).toBe('delivered')
+	expect(email.subject).toBe('Incident: Fixture')
+	expect(email.html).toContain('class="kody-card"')
+	expect(email.html).toMatch(/<h1[^>]*>Recovery<\/h1>/)
+	expect(email.html).toContain(`href="${page.url}"`)
+	expect(email.html).not.toMatch(/<pre\b|# Recovery/)
+	expect(email.text).toContain('Recovery\n\nService restored.')
+	expect(email.text).not.toContain('# Recovery')
+	expect(email.text.split(page.url)).toHaveLength(2)
 })
 
 test('Sentry verifies raw bytes, handles issue and metric alerts, ignores other resources, and bounds input', async () => {

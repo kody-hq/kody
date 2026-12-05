@@ -148,6 +148,16 @@ export class ManualIncidents {
 		].map((row) => this.snapshot(row))
 	}
 
+	get(id: number): ManualIncident | null {
+		const row = this.storage.sql
+			.exec<{ id: number; content: string }>(
+				`SELECT id, content FROM manual_incidents WHERE id = ?`,
+				id,
+			)
+			.toArray()[0]
+		return row ? this.snapshot(row) : null
+	}
+
 	change(action: ManualIncidentAction, now: number): ManualIncidentResult {
 		const sql = this.storage.sql
 		if (action.action === 'list') return { ok: true, incidents: this.list() }
@@ -176,14 +186,8 @@ export class ManualIncidents {
 				.toArray()[0]!
 			return { ok: true, incidents: [{ ...content, id: row.id }] }
 		}
-		const row = sql
-			.exec<{ id: number; content: string }>(
-				`SELECT id, content FROM manual_incidents WHERE id = ?`,
-				action.id,
-			)
-			.toArray()[0]
-		if (!row) return { ok: false, error: 'not-found' }
-		const incident = this.snapshot(row)
+		const incident = this.get(action.id)
+		if (!incident) return { ok: false, error: 'not-found' }
 		if (action.action === 'resolve' && incident.resolvedAt)
 			return { ok: false, error: 'resolved' }
 		if (action.action === 'update' && incident.updates.length >= 64)

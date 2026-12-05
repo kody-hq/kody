@@ -1,3 +1,7 @@
+import type {
+	StatusIncidentReference,
+	StatusIncidentWindow,
+} from '@kody-internal/shared/status-incident-window.ts'
 import { DurableObject } from 'cloudflare:workers'
 import {
 	incidentMinutesForDay,
@@ -13,7 +17,7 @@ import {
 	utcDaysInSpan,
 } from './incident-rollups.ts'
 import {
-	composeStatusEmail,
+	describeStatusEmail,
 	defaultDailyEmailLimit,
 	reminderIntervalMs,
 	type OpenIncidentSummary,
@@ -112,7 +116,6 @@ export type StatusWorkerEnv = OpsPagingEnv & {
 	JOBS?: Fetcher
 	/** Non-public fallback origin for jobs probes when JOBS is unset. */
 	JOBS_ORIGIN?: string
-	PRIMARY_ORIGIN: string
 	PACKAGE_APP_ORIGIN: string
 	STATUS_PACKAGE_EXECUTE_API_ORIGIN?: string
 	STATUS_PACKAGE_EXECUTE_CANARY_EXPORT?: string
@@ -600,6 +603,9 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 					body: opened
 						? incident.bodyMarkdown.slice(0, 1000)
 						: `${incident.title} has been resolved.`,
+					...(opened && incident.bodyMarkdown.length > 1000
+						? { emailBodyMarkdown: incident.bodyMarkdown }
+						: {}),
 					url: url.href,
 					severity: !opened
 						? 'info'
@@ -842,10 +848,9 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			...openIncidents.map((incident) => incident.startedAt),
 		)
 		if (now - latest < reminderIntervalMs) return
-		const content = composeStatusEmail({
+		const content = describeStatusEmail({
 			kind: 'daily_reminder',
 			openIncidents,
-			statusPageUrl: this.env.STATUS_PAGE_URL,
 			now,
 			providerIncidents: this.readProviderIncidents(now),
 		})
@@ -854,7 +859,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				id: `reminder:${toDay(now)}`,
 				kind: 'incident_reminder',
 				title: content.subject,
-				body: content.text,
+				body: content.bodyMarkdown,
 				url: this.env.STATUS_PAGE_URL,
 				severity: 'warning',
 			},
@@ -1255,5 +1260,25 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			.toArray()[0]
 		if (!row) return null
 		return incidentRowToView(row)
+	}
+
+	async getIncidentWindow(
+		reference: StatusIncidentReference,
+	): Promise<StatusIncidentWindow | null> {
+		const incident =
+			reference.kind === 'manual'
+				? this.manualIncidents.get(reference.id)
+				: this.loadIncidentById(reference.id)
+		return incident
+			? {
+					...reference,
+					startedAt: incident.startedAt,
+					resolvedAt: incident.resolvedAt,
+					components:
+						'components' in incident
+							? incident.components
+							: [incident.component],
+				}
+			: null
 	}
 }

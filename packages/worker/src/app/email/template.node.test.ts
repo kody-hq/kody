@@ -22,6 +22,28 @@ import {
 } from './messages.ts'
 import { renderTransactionalEmail } from './template.ts'
 
+test('transactional Markdown uses the shared branded card and text alternative', () => {
+	const email = renderTransactionalEmail({
+		appBaseUrl: 'https://kody.codes',
+		subject: 'Incident update',
+		preheader: 'The service recovered',
+		heading: 'Incident update',
+		markdownBody: '## Recovery\n\n[Read more](https://status.example.com/).',
+	})
+
+	expect(email.html).toContain('class="kody-card"')
+	expect(email.html).toContain('prefers-color-scheme: dark')
+	expect(email.html).toContain(
+		'https://kody.codes/images/email/kody-logo-plate.png',
+	)
+	expect(email.html).toMatch(/<h2[^>]*>Recovery<\/h2>/)
+	expect(email.html).toContain('href="https://status.example.com/"')
+	expect(email.html).not.toContain('## Recovery')
+	expect(email.text).toBe(
+		'Incident update\n\nRecovery\n\nRead more (https://status.example.com/).',
+	)
+})
+
 test('transactional emails escape untrusted content and put action URLs in both parts', () => {
 	const email = renderTransactionalEmail({
 		appBaseUrl: 'https://kody.codes',

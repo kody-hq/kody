@@ -1,7 +1,9 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { statusIncidentWindowPath } from '@kody-internal/shared/status-incident-window.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { StatusStore, type StatusWorkerEnv } from './status-store.ts'
 import { parseManualIncidentAction } from './manual-incidents.ts'
+import worker from './worker.ts'
 
 function createStore() {
 	const db = new DatabaseSync(':memory:')
@@ -38,7 +40,7 @@ function createStore() {
 		ALERT_EMAIL_FROM: 'status@example.com',
 	} as StatusWorkerEnv
 	const store = new StatusStore(ctx as unknown as DurableObjectState, env)
-	return { db, store }
+	return { db, env, store }
 }
 
 const now = Date.parse('2026-10-12T15:00:00.000Z')
@@ -102,6 +104,67 @@ test('manual and probe incidents are independent, and manual lifecycle affects p
 	expect(
 		db.prepare('SELECT DISTINCT id FROM ops_pages ORDER BY id').all(),
 	).toEqual([{ id: 'manual:1:create' }, { id: 'manual:1:resolve' }])
+})
+
+test('the authenticated incident window endpoint distinguishes manual and probe IDs', async () => {
+	const { db, env, store } = createStore()
+	const startedAt = new Date(now).toISOString()
+	const resolvedAt = new Date(now + 60_000).toISOString()
+	const probeId = insertIncident(db, 'app', startedAt, resolvedAt)
+	db.prepare(
+		'INSERT INTO manual_incidents (id, started_at, content) VALUES (?, ?, ?)',
+	).run(
+		probeId,
+		now,
+		JSON.stringify({
+			startedAt,
+			resolvedAt: null,
+			components: ['mcp', 'app_db'],
+			title: 'Fixture incident',
+			bodyMarkdown: 'No body in response.',
+			updates: [],
+		}),
+	)
+	const secret = 'test-incident-secret'
+	const statusEnv = {
+		...env,
+		ASSETS: { fetch: vi.fn() },
+		STATUS_INCIDENT_EVENT_SECRET: secret,
+		STATUS_STORE: {
+			idFromName: () => ({}),
+			get: () => store,
+		} as unknown as StatusWorkerEnv['STATUS_STORE'],
+	}
+	for (const [kind, components, end] of [
+		['manual', ['mcp', 'app_db'], null],
+		['probe', ['app'], resolvedAt],
+	] as const) {
+		const request = new Request(
+			new URL(
+				statusIncidentWindowPath({ kind, id: probeId }),
+				env.STATUS_PAGE_URL,
+			),
+			{
+				headers: { Authorization: `Bearer ${secret}` },
+			},
+		) as Parameters<typeof worker.fetch>[0]
+		const response = await worker.fetch(request, statusEnv)
+		expect(response.status).toBe(200)
+		expect(response.headers.get('Cache-Control')).toBe('no-store')
+		expect(await response.json()).toEqual({
+			incident: { kind, id: probeId, startedAt, resolvedAt: end, components },
+		})
+	}
+	const missing = new Request(
+		new URL(
+			statusIncidentWindowPath({ kind: 'manual', id: probeId + 1 }),
+			env.STATUS_PAGE_URL,
+		),
+		{
+			headers: { Authorization: `Bearer ${secret}` },
+		},
+	) as Parameters<typeof worker.fetch>[0]
+	expect((await worker.fetch(missing, statusEnv)).status).toBe(404)
 })
 
 test('manual incident editorial checks require confirmation and reject private copy', () => {
