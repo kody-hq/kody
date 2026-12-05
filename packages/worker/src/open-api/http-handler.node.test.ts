@@ -11,6 +11,7 @@ import {
 	createOpenApiTestHarness as createApi,
 	openApiTestAppOrigin as appOrigin,
 } from '#worker/test-support/open-api-http.ts'
+import { auditEventSummaries } from '#worker/test-support/audit-log-spy.ts'
 
 afterEach(() => {
 	vi.restoreAllMocks()
@@ -666,6 +667,25 @@ test('capability proxy runs kody:runtime calls and meters each hop', async () =>
 		body: { path: ['kody', 'metaGetCurrentUser'], args: [{}] },
 	})
 	expect(revoked.status).toBe(401)
+})
+
+test('records attributable token denials and keeps unknown credentials unattributed', async () => {
+	const oauthAccessToken = 'fixture-cli-grant'
+	const api = await createApi({ emailVerified: false, oauthAccessToken })
+	const token = await api.mint(['org:read'])
+	await api.call('GET', '/v1/me', { token: 'unknown-token' })
+	await api.call('GET', '/v1/me', { token })
+	await api.call('GET', '/v1/capability-proxy/session', {
+		token: oauthAccessToken,
+	})
+	expect(
+		auditEventSummaries().filter((event) =>
+			event.includes('_token_principal_denied'),
+		),
+	).toEqual([
+		'api_token_principal_denied:failure',
+		'cli_token_principal_denied:failure',
+	])
 })
 
 test('mirrors the /mcp account gates', async () => {

@@ -27240,6 +27240,404 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminStatusIncidentOutput = {\n\tincidents: Array<{\n\tid: number\n\ttitle: string\n\tbodyMarkdown: string\n\timpact: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tstartedAt: string\n\tresolvedAt: string | null\n\tupdates: Array<{\n\tat: string\n\taction: \"create\" | \"update\" | \"resolve\"\n\tnote: string | null\n}>\n}>\n}"
 				},
 				{
+					"name": "adminIncidentAudienceResolve",
+					"domain": "admin",
+					"description": "Resolve recipients for an incident email by status incident ID or a component window. Returns counts and an expiring audience ID, never a recipient list. Review coverage and fallback before dry-running the send. Admin-only and audited.",
+					"keywords": [],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"incident": {
+								"type": "object",
+								"properties": {
+									"kind": {
+										"type": "string",
+										"enum": [
+											"manual",
+											"probe"
+										]
+									},
+									"id": {
+										"type": "string",
+										"pattern": "^[1-9]\\d{0,15}$"
+									}
+								},
+								"required": [
+									"kind",
+									"id"
+								],
+								"additionalProperties": false
+							},
+							"components": {
+								"minItems": 1,
+								"maxItems": 8,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"enum": [
+										"app",
+										"mcp",
+										"package_apps",
+										"package_execution",
+										"jobs",
+										"app_db",
+										"kv",
+										"assets"
+									]
+								}
+							},
+							"windowStart": {
+								"type": "string",
+								"format": "date-time",
+								"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+							},
+							"windowEnd": {
+								"type": "string",
+								"format": "date-time",
+								"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+							},
+							"incidentKey": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 128
+							},
+							"fallbackMode": {
+								"type": "string",
+								"enum": [
+									"auto",
+									"all_active_users"
+								]
+							},
+							"activeWithinDays": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 3650
+							},
+							"selfOnly": {
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"countsBySource": {
+								"type": "object",
+								"properties": {
+									"failedPackageRuns": {
+										"type": "integer",
+										"minimum": -9007199254740991,
+										"maximum": 9007199254740991
+									},
+									"executeErrors": {
+										"type": "integer",
+										"minimum": -9007199254740991,
+										"maximum": 9007199254740991
+									},
+									"tokenAuthFailures": {
+										"type": "integer",
+										"minimum": -9007199254740991,
+										"maximum": 9007199254740991
+									}
+								},
+								"required": [
+									"failedPackageRuns",
+									"executeErrors",
+									"tokenAuthFailures"
+								],
+								"additionalProperties": false
+							},
+							"coverage": {
+								"type": "object",
+								"properties": {
+									"failedPackageRuns": {
+										"type": "string",
+										"enum": [
+											"observed",
+											"incomplete",
+											"unavailable",
+											"not_applicable"
+										]
+									},
+									"executeErrors": {
+										"type": "string",
+										"enum": [
+											"observed",
+											"incomplete",
+											"unavailable",
+											"not_applicable"
+										]
+									},
+									"tokenAuthFailures": {
+										"type": "string",
+										"enum": [
+											"observed",
+											"incomplete",
+											"unavailable",
+											"not_applicable"
+										]
+									}
+								},
+								"required": [
+									"failedPackageRuns",
+									"executeErrors",
+									"tokenAuthFailures"
+								],
+								"additionalProperties": false
+							},
+							"totalRecipients": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"suppressedCount": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"audienceId": {
+								"type": "string"
+							},
+							"incidentKey": {
+								"type": "string"
+							},
+							"mode": {
+								"type": "string",
+								"enum": [
+									"affected",
+									"all_active_users"
+								]
+							},
+							"fallbackReason": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"expiresAt": {
+								"type": "string",
+								"format": "date-time",
+								"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+							}
+						},
+						"required": [
+							"countsBySource",
+							"coverage",
+							"totalRecipients",
+							"suppressedCount",
+							"audienceId",
+							"incidentKey",
+							"mode",
+							"fallbackReason",
+							"expiresAt"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminIncidentAudienceResolveInput = {\n\tincident?: {\n\tkind: \"manual\" | \"probe\"\n\tid: string\n}\n\tcomponents?: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\twindowStart?: string\n\twindowEnd?: string\n\tincidentKey?: string\n\tfallbackMode?: \"auto\" | \"all_active_users\"\n\tactiveWithinDays?: number\n\tselfOnly?: boolean\n}",
+					"outputTypeDefinition": "type AdminIncidentAudienceResolveOutput = {\n\tcountsBySource: {\n\tfailedPackageRuns: number\n\texecuteErrors: number\n\ttokenAuthFailures: number\n}\n\tcoverage: {\n\tfailedPackageRuns: \"observed\" | \"incomplete\" | \"unavailable\" | \"not_applicable\"\n\texecuteErrors: \"observed\" | \"incomplete\" | \"unavailable\" | \"not_applicable\"\n\ttokenAuthFailures: \"observed\" | \"incomplete\" | \"unavailable\" | \"not_applicable\"\n}\n\ttotalRecipients: number\n\tsuppressedCount: number\n\taudienceId: string\n\tincidentKey: string\n\tmode: \"affected\" | \"all_active_users\"\n\tfallbackReason: string | null\n\texpiresAt: string\n}"
+				},
+				{
+					"name": "adminIncidentEmailSend",
+					"domain": "admin",
+					"description": "Preview a transactional incident email for a resolved audience without sending it. Review the preview and audience mode, then set confirm: true to send a bounded batch. Already sent and uncertain deliveries are never retried. Admin-only and audited.",
+					"keywords": [],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"audienceId": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"subject": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"bodyMarkdown": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 20000
+							},
+							"ctaLabel": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 100
+							},
+							"ctaUrl": {
+								"type": "string",
+								"maxLength": 2000
+							},
+							"confirm": {
+								"type": "boolean"
+							},
+							"batchLimit": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 50
+							}
+						},
+						"required": [
+							"audienceId",
+							"subject",
+							"bodyMarkdown"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"oneOf": [
+							{
+								"type": "object",
+								"properties": {
+									"totalRecipients": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"alreadySentCount": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"inFlightOrUnknownCount": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"remainingCount": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"nextStep": {
+										"type": "string"
+									},
+									"dryRun": {
+										"type": "boolean",
+										"const": true
+									},
+									"preview": {
+										"type": "object",
+										"properties": {
+											"subject": {
+												"type": "string"
+											},
+											"html": {
+												"type": "string"
+											},
+											"text": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"subject",
+											"html",
+											"text"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"totalRecipients",
+									"alreadySentCount",
+									"inFlightOrUnknownCount",
+									"remainingCount",
+									"nextStep",
+									"dryRun",
+									"preview"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"totalRecipients": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"alreadySentCount": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"inFlightOrUnknownCount": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"remainingCount": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"nextStep": {
+										"type": "string"
+									},
+									"dryRun": {
+										"type": "boolean",
+										"const": false
+									},
+									"sentCount": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"failedCount": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"unknownCount": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"rateLimited": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"totalRecipients",
+									"alreadySentCount",
+									"inFlightOrUnknownCount",
+									"remainingCount",
+									"nextStep",
+									"dryRun",
+									"sentCount",
+									"failedCount",
+									"unknownCount",
+									"rateLimited"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type AdminIncidentEmailSendInput = {\n\taudienceId: string\n\tsubject: string\n\tbodyMarkdown: string\n\tctaLabel?: string\n\tctaUrl?: string\n\tconfirm?: boolean\n\tbatchLimit?: number\n}",
+					"outputTypeDefinition": "type AdminIncidentEmailSendOutput = {\n\ttotalRecipients: number\n\talreadySentCount: number\n\tinFlightOrUnknownCount: number\n\tremainingCount: number\n\tnextStep: string\n\tdryRun: true\n\tpreview: {\n\tsubject: string\n\thtml: string\n\ttext: string\n}\n} | {\n\ttotalRecipients: number\n\talreadySentCount: number\n\tinFlightOrUnknownCount: number\n\tremainingCount: number\n\tnextStep: string\n\tdryRun: false\n\tsentCount: number\n\tfailedCount: number\n\tunknownCount: number\n\trateLimited: boolean\n}"
+				},
+				{
 					"name": "adminFeatureFlagOverride",
 					"domain": "admin",
 					"description": "Set or clear a per-user feature flag override by stable user id or username. Admin-only; never returns user content.",

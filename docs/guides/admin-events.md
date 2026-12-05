@@ -862,6 +862,17 @@ once), and each call writes an extra audit row naming the trigger type and id
 A non-admin automation is refused with
 `MCP user lacks required role "admin" for capability "adminUserVerify"`.
 
+## Emailing users about a service incident
+
+Call `adminIncidentAudienceResolve` with a status incident ID or a component
+window. Review the returned counts, coverage, and any all-active-users fallback.
+Pass the audience ID and reviewed Markdown copy to `adminIncidentEmailSend`
+without confirmation to preview the email and counts without sending. After
+review, use `confirm: true` to send one bounded batch. Recheck the counts before
+continuing; sent or uncertain deliveries are not retried. For verification,
+resolve with `selfOnly: true` so only your own eligible admin account can
+receive the notice.
+
 ## `user.email_outbound.paused` (admins)
 
 The delivery-queue abuse lane pauses outbound sending after one spam complaint

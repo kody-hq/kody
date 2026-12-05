@@ -145,6 +145,15 @@ type SystemEmailInput = {
 	idempotencyKey?: string
 	now?: Date
 	waitUntil?: (promise: Promise<unknown>) => void
+	incidentDelivery?: boolean
+}
+
+export class IncidentEmailDeliveryError extends Error {
+	readonly status: 'failed' | 'unknown' | 'rate_limited'
+	constructor(status: 'failed' | 'unknown' | 'rate_limited') {
+		super('Incident email delivery did not complete.')
+		this.status = status
+	}
 }
 
 export async function sendSystemEmail(
@@ -160,7 +169,16 @@ export async function sendSystemEmail(
 			`Unknown system sender "${input.localPart}". This sender is not available for transactional system email.`,
 		)
 	}
-	return sendReservedEmail(input, false)
+	try {
+		return await sendReservedEmail(input, false)
+	} catch (error) {
+		if (
+			input.incidentDelivery &&
+			!(error instanceof IncidentEmailDeliveryError)
+		)
+			throw new IncidentEmailDeliveryError('failed')
+		throw error
+	}
 }
 
 // Newsletter volume and complaints use a dedicated sender and quota, separate
@@ -329,6 +347,8 @@ async function sendReservedEmail(
 			})
 		}
 		if (error instanceof ProviderRejection) throw error.rejection
+		if (input.incidentDelivery && providerReached)
+			throw new IncidentEmailDeliveryError('unknown')
 		throw error
 	}
 }
@@ -389,6 +409,8 @@ async function deliverReservedEmail({
 			: systemEmailLimits.maxSendsPerDay,
 	})
 	if (consumed === null) {
+		if (input.incidentDelivery)
+			throw new IncidentEmailDeliveryError('rate_limited')
 		throw new McpCallerError(
 			newsletter
 				? `Daily newsletter send limit (${systemEmailLimits.maxNewsletterSendsPerDay}) reached for ${from}. Try again tomorrow.`
@@ -404,7 +426,8 @@ async function deliverReservedEmail({
 				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
 				apiToken: input.env.CLOUDFLARE_API_TOKEN,
-				retryTransportErrors: !newsletter,
+				retryTransportErrors: !newsletter && !input.incidentDelivery,
+				privateDelivery: input.incidentDelivery,
 			},
 			{
 				to: to.length === 1 ? to[0]! : to,
@@ -457,8 +480,10 @@ async function deliverReservedEmail({
 		sender: from,
 		kind,
 		now: sentAt,
+		privateDelivery: input.incidentDelivery,
 	})
 	await onAccepted(providerMessageId)
+	if (input.incidentDelivery) return { from, to, providerMessageId }
 	const resolvedHtml = html ?? htmlFromText(text ?? '')
 	try {
 		await dispatchSystemEmailSentSubscriptionEvent({
