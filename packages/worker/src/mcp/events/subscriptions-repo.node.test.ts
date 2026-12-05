@@ -207,6 +207,81 @@ test('a rotation that lands after subscribe loaded the row keeps the newer secre
 	).resolves.toEqual([secretC, secretB])
 })
 
+test('overlapping same-secret refreshes during a rotation keep the old co-signer', async () => {
+	const { db } = createDb()
+	const subscriptionKey = key()
+	const created = await save(db, subscriptionKey, { secret: secretA })
+	const id = created.id
+	const at = new Date(now.getTime() + 60_000)
+	await save(db, subscriptionKey, { secret: secretB, at })
+	const { existing: stale } = await loadMcpEventSubscriptionForSubscribe({
+		db,
+		env,
+		key: subscriptionKey,
+		id,
+		secret: secretB,
+		now: at,
+	})
+	// Another same-secret refresh lands while this one is in flight.
+	await save(db, subscriptionKey, { secret: secretB, at })
+	await upsertMcpEventSubscription({
+		db,
+		env,
+		id,
+		key: subscriptionKey,
+		secret: secretB,
+		existing: stale,
+		refreshBefore: new Date(at.getTime() + hourMs),
+		verifiedAt: at.toISOString(),
+		now: at,
+	})
+	await expect(
+		readMcpEventSubscriptionSigningSecrets({
+			db,
+			env,
+			userId: ownerIdFromStored('user-1'),
+			id,
+			now: at,
+		}),
+	).resolves.toEqual([secretB, secretA])
+})
+
+test('a create that races another create rotates from the secret that landed first', async () => {
+	const { db } = createDb()
+	const subscriptionKey = key()
+	const id = await buildMcpEventSubscriptionId(subscriptionKey)
+	const { existing: stale } = await loadMcpEventSubscriptionForSubscribe({
+		db,
+		env,
+		key: subscriptionKey,
+		id,
+		secret: secretB,
+		now,
+	})
+	expect(stale).toBeNull()
+	await save(db, subscriptionKey, { secret: secretA })
+	await upsertMcpEventSubscription({
+		db,
+		env,
+		id,
+		key: subscriptionKey,
+		secret: secretB,
+		existing: stale,
+		refreshBefore: new Date(now.getTime() + hourMs),
+		verifiedAt: now.toISOString(),
+		now,
+	})
+	await expect(
+		readMcpEventSubscriptionSigningSecrets({
+			db,
+			env,
+			userId: ownerIdFromStored('user-1'),
+			id,
+			now,
+		}),
+	).resolves.toEqual([secretB, secretA])
+})
+
 test('deliverable listing excludes expired, unverified, inactive, and other-topic rows', async () => {
 	const { sqlite, db } = createDb()
 	const live = await save(db, key())

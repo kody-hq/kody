@@ -200,21 +200,32 @@ export async function loadMcpEventSubscriptionForSubscribe(input: {
 	const livePrincipalSubscriptions =
 		(countResult?.results as Array<{ count: number }> | undefined)?.[0]
 			?.count ?? 0
-	if (!row) return { existing: null, livePrincipalSubscriptions }
+	return {
+		existing: row ? await toStoredSubscription(input, row) : null,
+		livePrincipalSubscriptions,
+	}
+}
+
+async function toStoredSubscription(
+	input: {
+		env: Pick<Env, 'SECRET_STORE_KEY'>
+		key: McpEventSubscriptionKey
+		id: string
+		secret: string
+	},
+	row: McpEventSubscriptionRow,
+): Promise<StoredMcpEventSubscription> {
 	const storedSecret = await decryptMcpEventSubscriptionSecret(
 		input.env,
 		row.secret_encrypted,
-		userMcpEventSubscriptionSecretContext(userId, input.id),
+		userMcpEventSubscriptionSecretContext(input.key.userId, input.id),
 	)
 	return {
-		existing: {
-			record: toRecord(row),
-			secretMatches: storedSecret === input.secret,
-			secretEncrypted: row.secret_encrypted,
-			previousSecretEncrypted: row.previous_secret_encrypted,
-			previousSecretExpiresAt: row.previous_secret_expires_at,
-		},
-		livePrincipalSubscriptions,
+		record: toRecord(row),
+		secretMatches: storedSecret === input.secret,
+		secretEncrypted: row.secret_encrypted,
+		previousSecretEncrypted: row.previous_secret_encrypted,
+		previousSecretExpiresAt: row.previous_secret_expires_at,
 	}
 }
 
@@ -274,9 +285,10 @@ export async function findRecentMcpEventCallbackVerification(input: {
  * Idempotent create-or-refresh. Key columns are immutable; secret, grant,
  * profile binding, and verification are replaced. A changed secret keeps
  * the previous ciphertext as a co-signer for a short rotation window.
- * `existing` is the row subscribe loaded. If another write replaced the
- * stored secret since then, the secret current at write time becomes the
- * co-signer, so receivers on it keep verifying through the grace window.
+ * `existing` is the row subscribe loaded. The write only applies while the
+ * stored secret is still the one loaded; if another write replaced it, the
+ * row is read again and the write retried, so rotation always builds on the
+ * secret current at write time.
  */
 export async function upsertMcpEventSubscription(input: {
 	db: D1Database
@@ -289,27 +301,55 @@ export async function upsertMcpEventSubscription(input: {
 	verifiedAt: string
 	now: Date
 }): Promise<McpEventSubscriptionRecord> {
+	let existing = input.existing
+	for (let attempt = 0; attempt < maxUpsertAttempts; attempt++) {
+		const saved = await writeMcpEventSubscription({ ...input, existing })
+		if (saved) return toRecord(saved)
+		const row = await input.db
+			.prepare(selectByIdSql)
+			.bind(input.key.userId, input.id)
+			.first<McpEventSubscriptionRow>()
+		existing = row ? await toStoredSubscription(input, row) : null
+	}
+	throw new Error(
+		`MCP event subscription ${input.id} kept changing during refresh.`,
+	)
+}
+
+const maxUpsertAttempts = 3
+
+async function writeMcpEventSubscription(input: {
+	db: D1Database
+	env: Pick<Env, 'SECRET_STORE_KEY'>
+	id: string
+	key: McpEventSubscriptionKey
+	secret: string
+	existing: StoredMcpEventSubscription | null
+	refreshBefore: Date
+	verifiedAt: string
+	now: Date
+}): Promise<McpEventSubscriptionRow | null> {
 	const { existing } = input
-	const rotationExpiresAt = new Date(
-		input.now.getTime() + mcpEventSecretRotationGraceMs,
-	).toISOString()
-	const loadedSecretEncrypted = existing?.secretEncrypted ?? null
 	let previousSecretEncrypted: string | null = null
 	let previousSecretExpiresAt: string | null = null
 	if (existing && !existing.secretMatches) {
 		previousSecretEncrypted = existing.secretEncrypted
-		previousSecretExpiresAt = rotationExpiresAt
+		previousSecretExpiresAt = new Date(
+			input.now.getTime() + mcpEventSecretRotationGraceMs,
+		).toISOString()
 	} else if (existing) {
 		previousSecretEncrypted = existing.previousSecretEncrypted
 		previousSecretExpiresAt = existing.previousSecretExpiresAt
 	}
-	const secretEncrypted = await encryptMcpEventSubscriptionSecret(
-		input.env,
-		input.secret,
-		userMcpEventSubscriptionSecretContext(input.key.userId, input.id),
-	)
+	const secretEncrypted = existing?.secretMatches
+		? existing.secretEncrypted
+		: await encryptMcpEventSubscriptionSecret(
+				input.env,
+				input.secret,
+				userMcpEventSubscriptionSecretContext(input.key.userId, input.id),
+			)
 	const nowIso = input.now.toISOString()
-	const saved = await input.db
+	return input.db
 		.prepare(
 			`INSERT INTO mcp_event_subscriptions (
 				id, user_id, oauth_client_id, profile_id,
@@ -320,16 +360,13 @@ export async function upsertMcpEventSubscription(input: {
 			ON CONFLICT(id) DO UPDATE SET
 				profile_id = excluded.profile_id,
 				secret_encrypted = excluded.secret_encrypted,
-				previous_secret_encrypted = CASE
-					WHEN mcp_event_subscriptions.secret_encrypted IS ? THEN ?
-					ELSE mcp_event_subscriptions.secret_encrypted END,
-				previous_secret_expires_at = CASE
-					WHEN mcp_event_subscriptions.secret_encrypted IS ? THEN ?
-					ELSE ? END,
+				previous_secret_encrypted = ?,
+				previous_secret_expires_at = ?,
 				refresh_before = excluded.refresh_before,
 				verified_at = excluded.verified_at,
 				active = 1,
 				updated_at = excluded.updated_at
+			WHERE mcp_event_subscriptions.secret_encrypted IS ?
 			RETURNING ${selectColumns}`,
 		)
 		.bind(
@@ -345,17 +382,11 @@ export async function upsertMcpEventSubscription(input: {
 			input.verifiedAt,
 			nowIso,
 			nowIso,
-			loadedSecretEncrypted,
 			previousSecretEncrypted,
-			loadedSecretEncrypted,
 			previousSecretExpiresAt,
-			rotationExpiresAt,
+			existing?.secretEncrypted ?? null,
 		)
 		.first<McpEventSubscriptionRow>()
-	if (!saved) {
-		throw new Error(`MCP event subscription ${input.id} was not persisted.`)
-	}
-	return toRecord(saved)
 }
 
 export async function deleteMcpEventSubscription(input: {
@@ -433,12 +464,13 @@ export async function readMcpEventSubscriptionSigningSecrets(input: {
 		row.previous_secret_expires_at &&
 		row.previous_secret_expires_at > input.now.toISOString()
 	) {
-		const previous = await decryptMcpEventSubscriptionSecret(
-			input.env,
-			row.previous_secret_encrypted,
-			context,
+		secrets.push(
+			await decryptMcpEventSubscriptionSecret(
+				input.env,
+				row.previous_secret_encrypted,
+				context,
+			),
 		)
-		if (previous !== secrets[0]) secrets.push(previous)
 	}
 	return secrets
 }
