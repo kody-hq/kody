@@ -1,90 +1,65 @@
 # Feature flags
 
-Admin-managed toggles for gating features while they are developed. Flags answer
-exactly one question — "is this feature shipped for this user yet?" — and
-deliberately overlap with nothing else: RBAC answers "who may do what" and
-entitlements answer "who is allowed how much".
+Admin-managed toggles answering one question: "is this feature shipped for this
+user yet?" RBAC answers who may do what; entitlements answer how much.
 
-Modules: `packages/worker/universal/feature-flags/` (registry and transport
-types) and `packages/worker/src/feature-flags/` (D1 evaluation and admin
-mutations).
-
-- `universal/feature-flags/registry.ts` — the typed flag registry
-  (`featureFlagDefinitions`, `FeatureFlagKey`). Flags are created and removed
-  only via code review by editing this array; every gate site is compile-checked
-  against it. Flags should also declare a `successMetric` (see below). Optional
-  `defaultAudience` (`everyone` when omitted) is used when no global row exists
-  and as the first-insert default when an operator enables a flag without an
-  explicit audience.
-- `universal/feature-flags/types.ts` — dependency-free transport types shared
-  with the client bundle.
-- `service.ts` — evaluation (`isFeatureEnabled`, `getFeatureFlagsForUser`,
-  `getFeatureFlagEvaluationsForUser` with assignment sources) and admin
-  mutations (global state, per-user overrides, stale cleanup).
-- `exposure.ts` — success-metric exposure recording (which value each user saw
-  and how it was assigned).
-- `success-metric-readout.ts` — the on/off cohort metric readout for the admin
-  surfaces.
+| Module                                        | Role                                                                                                                                                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `universal/feature-flags/registry.ts`         | Typed registry (`featureFlagDefinitions`, `FeatureFlagKey`); flags exist only via code review here, gate sites are compile-checked. Declare a `successMetric`; optional `defaultAudience` (`everyone`). |
+| `universal/feature-flags/types.ts`            | Dependency-free transport types shared with the client.                                                                                                                                                 |
+| `src/feature-flags/service.ts`                | `isFeatureEnabled`, `getFeatureFlagsForUser`, `getFeatureFlagEvaluationsForUser` (with sources); admin mutations (global, user overrides, stale cleanup).                                               |
+| `src/feature-flags/exposure.ts`               | Success-metric exposure recording.                                                                                                                                                                      |
+| `src/feature-flags/success-metric-readout.ts` | On/off cohort readout for admin surfaces.                                                                                                                                                               |
 
 ## The registry-owns-existence invariant
 
-The database stores **state**, never **existence**. The squashed baseline
-(`packages/worker/migrations/0001-squashed-init.sql`) defines two tables, later
-extended by `0065-experiments-opt-in.sql`:
+D1 stores **state**, never **existence** (`0001-squashed-init.sql`, extended by
+`0065-experiments-opt-in.sql` and `0148`):
 
-- `feature_flags` — at most one global row per key: `enabled`, `rollout_percent`
-  (nullable), `audience` (`everyone` | `experiments_opt_in`, default
-  `everyone`), `note`, `updated_by`, `updated_at`. No row means "use the
-  registry default" with the registry `defaultAudience` (`everyone` when
-  omitted).
-- `feature_flag_user_overrides` — per-user forced on/off, keyed by
-  `(flag_key, user_id)`, cascade-deleted with the user and covered by account
-  export/deletion targets.
-- `users.experiments_opt_in` — account preference (0/1) for the
-  `experiments_opt_in` flag audience, edited at `/account/experiments`.
+- `feature_flags`: at most one global row per key (`enabled`, nullable
+  `rollout_percent`, `audience` `everyone` | `experiments_opt_in`, `note`,
+  `updated_by`, `updated_at`). No row means registry default and
+  `defaultAudience`, which is also the first-insert audience when an operator
+  enables without one.
+- `feature_flag_user_overrides` `(flag_key, user_id)`: forced on/off,
+  cascade-deleted with the user, in export and deletion targets.
+- `feature_flag_repo_overrides` `(flag_key, source_id)`: per-repo on/off with no
+  foreign keys (a table rebuild cannot cascade away rollout state; deleted
+  sources are inert).
+- `users.experiments_opt_in` (0/1) from `/account/experiments`.
 
-- `feature_flag_repo_overrides` — per-repo forced on/off for repo-scoped flags,
-  keyed by `(flag_key, source_id)` (migration 0148). No foreign keys, so a table
-  rebuild cannot cascade away rollout state; overrides for deleted sources are
-  inert.
-
-Every registry entry declares how it ends: `removeWhen` (the issue or metric
-that retires the flag) and/or `reviewBy` (a `YYYY-MM-DD` date). The type
-requires at least one, and `registry.node.test.ts` fails once a `reviewBy` date
-passes, so a lingering flag gets an explicit decision: remove it, or set a new
-date with an updated `removeWhen`.
-
-Removing a flag from the registry breaks the build at every remaining gate site;
-leftover DB rows for removed keys surface as **stale** in the admin UI
-(delete-only via the admin UI or `adminFeatureFlagDeleteStale`;
-`deleteStaleFeatureFlag` refuses keys still in the registry).
+Every entry declares `removeWhen` (retiring issue or metric) and/or `reviewBy`
+(`YYYY-MM-DD`); `registry.node.test.ts` fails once `reviewBy` passes, forcing
+removal or a new date. Removing a key breaks the build at remaining gates;
+leftover rows show as **stale** in admin, delete-only via UI or
+`adminFeatureFlagDeleteStale` (`deleteStaleFeatureFlag` refuses registry keys).
 
 ## Evaluation precedence
 
-1. Per-user override row (wins over everything, including audience). Explicit
-   off works.
-2. Per-org row for the org context (`feature_flag_org_overrides`, keyed by
-   stable `orgs.id`). Wins over the global row and the audience gate, on or off.
-   Applies only to live members of an active org (or the personal org's owner).
-   See [ADR 0084](../decisions/0084-org-feature-flag-rows.md).
-3. Global row: off → off; on with `rollout_percent` set → deterministic FNV-1a
-   bucket of `key:userId` compared to the percentage (anonymous users are
-   excluded from percentage rollouts); on without a percentage → on.
+1. Per-user override (wins over everything, including audience; explicit off
+   works).
+2. Org row for the org context (`feature_flag_org_overrides`, stable `orgs.id`),
+   on or off, over global and audience; only for live members of an active org
+   or the personal org's owner
+   ([ADR 0084](../decisions/0084-org-feature-flag-rows.md)).
+3. Global row: off → off; on with `rollout_percent` → FNV-1a bucket of
+   `key:userId` (anonymous excluded); on otherwise → on.
 4. Registry `defaultEnabled`.
-5. **Audience gate** (when the effective audience is not `everyone`): if the
-   evaluation would be on and the audience is `experiments_opt_in`, the user
-   must have `users.experiments_opt_in = 1` (set from `/account/experiments`).
-   Otherwise the flag stays off and keeps the same assignment source. The
-   effective audience is the global row's `audience`, or the registry
-   `defaultAudience` (`everyone` when omitted) when there is no global row.
+5. **Audience gate:** if the result is on and the effective audience (global
+   row, else `defaultAudience`) is `experiments_opt_in`, the user needs
+   `users.experiments_opt_in = 1`, else off with the same assignment source.
+
+Evaluation failures for authenticated users **fail closed** (all off), so a
+default-on flag never bypasses a kill switch when D1 is down.
 
 ### Org context
 
 `evaluateFeatureFlag(db, key, userId, { orgId })`,
-`getFeatureFlagEvaluationsForUser(db, userId, { orgId })`, and
-`isFeatureEnabled(...)` take the org of the request or run. A user in several
-orgs is evaluated only against that org, never against all memberships. Passing
-`null` (the default) means no org context: org rows do not apply.
+`getFeatureFlagEvaluationsForUser(db, userId, { orgId })` and
+`isFeatureEnabled(...)` evaluate against one org only, never every membership;
+`null` (default) means org rows do not apply. Caches key on user and org
+(`stableUserId` + org id in the MCP resolver; page org slug in the app cache and
+shell query key).
 
 | Surface                                       | Org context                                                      |
 | --------------------------------------------- | ---------------------------------------------------------------- |
@@ -95,48 +70,27 @@ orgs is evaluated only against that org, never against all memberships. Passing
 | Repo-scoped flags                             | the org that owns the repo (personal org for personal repos)     |
 | MCP event fan-out                             | none (user only)                                                 |
 
-Evaluated-flag caches key on user and org (`stableUserId` plus org id in the MCP
-resolver; page org slug in the per-request app cache and in the website shell
-query key).
-
-Evaluation failures for authenticated users **fail closed** (all flags off) so a
-default-on flag can never bypass an operator kill switch when D1 is unavailable.
-
 ### Repo-scoped flags
 
-Some flags gate a repo rather than a user.
-`evaluateRepoFeatureFlag(db, key, { sourceId, ownerId })` in
-`packages/worker/src/feature-flags/repo-flags.ts` resolves:
-
-1. Per-repo override row (the allowlist; wins over everything, including
-   audience).
-2. The repo owner's per-user override.
-3. The org row for the org that owns the repo (the personal org for personal
-   repos).
-4. Global row, with `rollout_percent` bucketed by `key:sourceId` (source ids are
-   stable; repo names are neither unique nor permanent).
-5. Registry `defaultEnabled`.
-6. Audience gate against the repo owner (stable user id or personal org id).
-
-Operate it with `adminFeatureFlagRepoOverride({ key, sourceId, enabled })` (or
-`clear: true`) and inspect with `adminFeatureFlagRepoCheck({ key, sourceId })`;
-both are admin-only and audited. Like every `admin` capability they are
-execute-only (no Open API operation, so `kody api <operationId>` rejects them):
-call `kody.adminFeatureFlagRepoCheck(...)` from `execute` / `kody execute`.
-`sourceId` is the `{id}` in `/git/sources/{id}.git` (`repoGetGitRemote`
-`source_id`), not the `repo_id` from `repoList`.
+`evaluateRepoFeatureFlag(db, key, { sourceId, ownerId })`
+(`src/feature-flags/repo-flags.ts`): per-repo override (allowlist, wins over
+audience) → owner's user override → owning org row → global row bucketed by
+`key:sourceId` (stable, unlike names) → `defaultEnabled` → audience gate against
+the owner. Operate with
+`adminFeatureFlagRepoOverride({ key, sourceId, enabled })` (or `clear: true`)
+and `adminFeatureFlagRepoCheck({ key, sourceId })`, admin-only, audited and
+execute-only like every `admin` capability (`kody api` rejects them; call
+`kody.adminFeatureFlagRepoCheck(...)` from `execute`). `sourceId` is the `{id}`
+in `/git/sources/{id}.git` (`repoGetGitRemote` `source_id`), not `repoList`'s
+`repo_id`.
 
 ### Experiments audience
 
-Signed-in users opt in or out at `/account/experiments` (`updateExperiments`
-with `{ experimentsOptIn: boolean }`). That writes `users.experiments_opt_in`.
-Operators then target that audience on a flag:
-
-- **Admin UI**: `/admin/feature-flags` → Audience → “Experiments opt-in”.
-- **MCP**:
-  `adminFeatureFlagSet({ key, enabled: true, audience: "experiments_opt_in" })`.
-
-Audience values: `everyone` (default) | `experiments_opt_in`.
+Users opt in at `/account/experiments` (`updateExperiments` with
+`{ experimentsOptIn: boolean }`). Operators target it in `/admin/feature-flags`
+→ Audience → "Experiments opt-in", or
+`adminFeatureFlagSet({ key, enabled: true, audience: "experiments_opt_in" })`.
+Values: `everyone` (default) | `experiments_opt_in`.
 
 ## Surfaces
 
