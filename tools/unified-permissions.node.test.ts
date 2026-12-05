@@ -27,3 +27,35 @@ test('maintenance CLI includes the server error and handles a non-JSON failure',
 		fetch.mockRestore()
 	}
 })
+
+test('coverage prints both credential preflight buckets and rejects a stale Worker response', async () => {
+	const fetch = vi.spyOn(globalThis, 'fetch')
+	const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+	try {
+		const result = {
+			total: 1,
+			verified: 0,
+			activated: 0,
+			legacy: 1,
+			preflight: { observedGranted: 2, configuredUnobserved: 3 },
+		}
+		fetch
+			.mockResolvedValueOnce(Response.json(result))
+			.mockResolvedValueOnce(
+				Response.json({ total: 1, verified: 1, activated: 0 }),
+			)
+		const input = {
+			url: 'https://example.invalid',
+			cookieSecret: 'test',
+			mode: 'coverage',
+		} as const
+		await runUnifiedPermissions(input)
+		expect(log).toHaveBeenCalledExactlyOnceWith(JSON.stringify(result))
+		await expect(runUnifiedPermissions(input)).rejects.toThrow(
+			'Coverage did not return credential preflight counts.',
+		)
+	} finally {
+		log.mockRestore()
+		fetch.mockRestore()
+	}
+})

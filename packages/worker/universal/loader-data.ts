@@ -1731,7 +1731,16 @@ export type OrgSubjectAccessLoaderData = {
 	canManage: boolean
 	subject: OrgSubjectAccessSubject
 	grants: Array<OrgSubjectAccessGrant>
-	/** Null when the viewer cannot add access, or the person is an Owner or Admin. */
+	credentialPreflight?: {
+		canGrant: boolean
+		dependencies: Array<{
+			enablementId: string
+			automationName: string
+			credentialId: string
+			credentialName: string
+		}>
+	} | null
+	/** Null when grant options are unavailable or loaded separately. */
 	options: {
 		packages: Array<OrgSubjectAccessOption>
 		credentials: Array<OrgSubjectAccessOption>

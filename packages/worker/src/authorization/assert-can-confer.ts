@@ -5,6 +5,10 @@ import {
 } from '@kody-internal/shared/org-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import {
+	credentialPermissionFamily,
+	getOrgCredential,
+} from '#worker/credentials/credential-ids.ts'
 import { isUnmappableCredentialLockedPermission } from '#worker/credentials/package-unmappable-credentials.ts'
 import { compileAccessForConfer } from './access-compile.ts'
 import {
@@ -122,6 +126,31 @@ export function checkConferPermission(
 	return checkOrgWide(access, permission)
 }
 
+export function canAdministerOrgCredentialGrants(
+	access: EffectivePermissions,
+	request: RequestContext,
+) {
+	return (
+		(access.isOwner || access.isAdmin === true) &&
+		access.credentialScopes === null &&
+		!access.profileChain &&
+		(request.credential.kind === 'session' ||
+			request.credential.kind === 'mcp-oauth' ||
+			request.credential.kind === 'cli')
+	)
+}
+
+export function isOrgCredentialAccessPermission(
+	family: 'secret' | 'integration',
+	permission: OrgPermission,
+) {
+	return (
+		permission === `${family}:view` ||
+		permission === `${family}:use` ||
+		(family === 'secret' && permission === 'secret:read')
+	)
+}
+
 /**
  * Prove concrete rights on one target. Null expiry is permanent. For a revoke
  * or an action that confers no durable entitlement, pass `'current'`.
@@ -131,6 +160,7 @@ export async function assertCanConfer(
 	resource: ConferResource,
 	permissions: ReadonlyArray<OrgPermission>,
 	expiry: string | null,
+	options?: { orgCredentialGrant: 'manage' | 'permissions' },
 ): Promise<ConferProof> {
 	const { env, request } = actor
 	const userId = request.actor?.userId
@@ -200,7 +230,26 @@ export async function assertCanConfer(
 	if (atExpiry.profileChain?.inactive) {
 		throw new McpCallerError('The entitlement cannot outlive this profile.')
 	}
+	const orgCredential =
+		options &&
+		resource.type === 'credential' &&
+		canAdministerOrgCredentialGrants(access, request) &&
+		permissions.some(
+			(permission) =>
+				!checkConferPermission(access, resource, permission).allowed,
+		)
+			? await getOrgCredential(db, resource.orgId, resource.id)
+			: null
+	const credentialFamily =
+		orgCredential && credentialPermissionFamily(orgCredential.kind)
 	for (const permission of permissions) {
+		if (
+			credentialFamily &&
+			(options?.orgCredentialGrant === 'manage'
+				? permission === `${credentialFamily}:manage_access`
+				: isOrgCredentialAccessPermission(credentialFamily, permission))
+		)
+			continue
 		const decision = checkConferPermission(access, resource, permission)
 		if (!decision.allowed) throw decision.error
 		if (!checkConferPermission(atExpiry, resource, permission).allowed) {

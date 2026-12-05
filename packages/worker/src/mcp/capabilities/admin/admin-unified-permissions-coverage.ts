@@ -35,6 +35,16 @@ export const adminUnifiedPermissionsCoverageCapability = defineDomainCapability(
 				total: z.number(),
 				verified: z.number(),
 				activated: z.number(),
+				legacy: z.number(),
+				preflight: z
+					.object({
+						observedGranted: z.number(),
+						configuredUnobserved: z.number(),
+						memberAffectedAutomations: z.number(),
+						unverifiedAutomations: z.number(),
+						unresolved: z.number(),
+					})
+					.nullable(),
 			}),
 			z.object({ activated: z.number() }),
 		]),

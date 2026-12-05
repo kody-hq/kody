@@ -97,6 +97,7 @@ export async function grantRevokeAllowed(
 			{ type: grant.resourceType, id: grant.resourceId, orgId },
 			permissions,
 			'current',
+			{ orgCredentialGrant: 'permissions' },
 		)
 		return true
 	} catch (error) {

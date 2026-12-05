@@ -46,6 +46,7 @@ import {
 	accountActionsCss,
 } from './account-management-components.tsx'
 import {
+	grantAtRiskOrganizationCredential,
 	grantOrganizationSubjectAccess,
 	revokeOrganizationGrant,
 	revokeOrganizationGrants,
@@ -220,11 +221,15 @@ function OrgSubjectAccessContent({
 	queryKey: QueryKey
 }) {
 	const [message, setMessage] = useState<Message | null>(null)
+	const grantAtRisk = useOrgPeopleMutation(
+		queryKey,
+		grantAtRiskOrganizationCredential,
+	)
+	const captureGrantScope = useSubmitterScope()
 	const subject = data.subject
 	const { actorKey } = useMatchedPageScope()
 	const { observeSection, shouldLoad } = usePageSectionVisibility()
-	const canAddAccess =
-		data.canManage && (subject.kind !== 'user' || subject.role !== 'owner')
+	const canAddAccess = data.canManage
 	const accessOptions = useQuery({
 		...subjectAccessOptionsQuery(actorKey, {
 			slug: data.org.slug,
@@ -308,6 +313,54 @@ function OrgSubjectAccessContent({
 				<AccountManagementMessage tone={message.tone}>
 					{message.text}
 				</AccountManagementMessage>
+			) : null}
+			{subject.kind === 'user' &&
+			data.credentialPreflight?.dependencies.length ? (
+				<AccountManagementPanel
+					title="Automations at risk"
+					description="These automations still rely on legacy access. An Owner can grant Use on the organization credential before activation."
+					ariaLabel="Automations at risk"
+				>
+					<ul>
+						{data.credentialPreflight.dependencies.map((row) => (
+							<li key={JSON.stringify([row.enablementId, row.credentialId])}>
+								{row.automationName}: {row.credentialName}{' '}
+								{data.credentialPreflight?.canGrant ? (
+									<Button
+										type="button"
+										disabled={grantAtRisk.isPending}
+										onClick={() => {
+											const isCurrent = captureGrantScope()
+											grantAtRisk.mutate(
+												{
+													orgSlug: data.org.slug,
+													userId: subject.userId,
+													enablementId: row.enablementId,
+													credentialId: row.credentialId,
+												},
+												{
+													onSuccess: () => {
+														if (isCurrent())
+															setMessage({
+																tone: 'info',
+																text: 'Granted Use. Rerun preflight before activation.',
+															})
+													},
+													onError: (error) => {
+														if (isCurrent())
+															setMessage({ tone: 'error', text: error.message })
+													},
+												},
+											)
+										}}
+									>
+										Grant Use
+									</Button>
+								) : null}
+							</li>
+						))}
+					</ul>
+				</AccountManagementPanel>
 			) : null}
 			<AccountManagementPanel
 				title="Grants"

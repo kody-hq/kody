@@ -207,16 +207,18 @@ and connected MCP server calls. Each call:
    handle, the door calls its `authorize` and then `apply`, the only step that
    reads a value), so a refused host never decrypts a secret or refreshes a
    token;
-5. schedules one `credential.resolve` row in `org_audit_events` per resolution
-   (success, not found, denied, failed) via `waitUntil`, with the actor, the
-   credential id (null when nothing resolved) and requested name, owner kind,
-   and package stamp kind. A fetch-gateway placeholder fill also records
-   `placement` (the lowercase header name, or `url` / `body`; a header named
-   `url` or `body` is `header:url` or `header:body`), one row per place, still
-   one credential read. It never holds the value. Each later call on an MCP
-   connection handle writes its own `mcp.call` row (tool name, connection,
-   success or failure, error class, and duration) and never the arguments or
-   return value. That row is not a second `credential.resolve`.
+5. writes a durable `credential.resolve` event before returning a successful
+   Use. The event includes the actor, credential ID, and enablement ID when
+   present. Reveal also waits for a durable audit write. If either write fails,
+   the request fails closed with `authorization_unavailable` (HTTP 503 with
+   `Retry-After`). Unsuccessful resolutions are recorded asynchronously. A
+   fetch-gateway placeholder fill also records `placement` (the lowercase header
+   name, or `url` / `body`; a header named `url` or `body` is `header:url` or
+   `header:body`), one row per place, still one credential read. It never holds
+   the value. Each later call on an MCP connection handle writes its own
+   `mcp.call` row (tool name, connection, success or failure, error class, and
+   duration) and never the arguments or return value. That row is not a second
+   `credential.resolve`.
 
 **Credential ids and grants.** Org secrets, OAuth integrations, MCP servers, and
 vault bindings each have a stable credential id: the database assigns one on

@@ -65,14 +65,21 @@ export async function runUnifiedPermissions(input: {
 		input.mode === 'activate' ||
 		input.mode === 'activate_all_verified'
 	) {
-		console.log(
-			JSON.stringify(
-				await request({
-					orgId: input.orgId,
-					coverage: input.mode === 'coverage' ? 'status' : input.mode,
-				}),
-			),
+		const result = await request<{
+			preflight?: { observedGranted: number; configuredUnobserved: number }
+		}>({
+			orgId: input.orgId,
+			coverage: input.mode === 'coverage' ? 'status' : input.mode,
+		})
+		if (
+			input.mode === 'coverage' &&
+			(!Number.isSafeInteger(result?.preflight?.observedGranted) ||
+				!Number.isSafeInteger(result?.preflight?.configuredUnobserved))
 		)
+			throw new Error(
+				'Coverage did not return credential preflight counts. Verify the Worker version before activation.',
+			)
+		console.log(JSON.stringify(result))
 		return
 	}
 	console.log(

@@ -136,6 +136,12 @@ default, and get full access to what they add. An Owner turns this off with
 page instead). Changing or deleting an existing credential still needs Write on
 it. See [Organizations](../guides/organizations.md#member-permissions).
 
+In an activated organization, the Owner and Admin roles do not grant See, Use,
+or Reveal on a credential. Owners and Admins can use the Access page to find the
+name and type of an organization-owned credential and grant specific
+permissions, including to themselves. The inventory does not show values or
+grant permission to use them. Reveal is required for local reads.
+
 ### Personal credentials in a team org
 
 A secret, OAuth connection, or MCP server in your personal org is a personal

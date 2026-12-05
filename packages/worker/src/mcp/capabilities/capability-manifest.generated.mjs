@@ -8428,12 +8428,52 @@ export const capabilityManifest = {
 									},
 									"activated": {
 										"type": "number"
+									},
+									"legacy": {
+										"type": "number"
+									},
+									"preflight": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"observedGranted": {
+														"type": "number"
+													},
+													"configuredUnobserved": {
+														"type": "number"
+													},
+													"memberAffectedAutomations": {
+														"type": "number"
+													},
+													"unverifiedAutomations": {
+														"type": "number"
+													},
+													"unresolved": {
+														"type": "number"
+													}
+												},
+												"required": [
+													"observedGranted",
+													"configuredUnobserved",
+													"memberAffectedAutomations",
+													"unverifiedAutomations",
+													"unresolved"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
 									}
 								},
 								"required": [
 									"total",
 									"verified",
-									"activated"
+									"activated",
+									"legacy",
+									"preflight"
 								],
 								"additionalProperties": false
 							},
@@ -8452,7 +8492,7 @@ export const capabilityManifest = {
 						]
 					},
 					"inputTypeDefinition": "type AdminUnifiedPermissionsCoverageInput = {\n\taction: \"status\"\n\torgId?: string\n} | {\n\taction: \"activate\"\n\torgId: string\n} | {\n\taction: \"activate_all_verified\"\n}",
-					"outputTypeDefinition": "type AdminUnifiedPermissionsCoverageOutput = {\n\ttotal: number\n\tverified: number\n\tactivated: number\n} | {\n\tactivated: number\n}"
+					"outputTypeDefinition": "type AdminUnifiedPermissionsCoverageOutput = {\n\ttotal: number\n\tverified: number\n\tactivated: number\n\tlegacy: number\n\tpreflight: {\n\tobservedGranted: number\n\tconfiguredUnobserved: number\n\tmemberAffectedAutomations: number\n\tunverifiedAutomations: number\n\tunresolved: number\n} | null\n} | {\n\tactivated: number\n}"
 				},
 				{
 					"name": "adminRunLogSqlBilling",

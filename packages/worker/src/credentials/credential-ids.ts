@@ -13,6 +13,7 @@ import {
 import type { CredentialPermissionFamily } from '@kody-internal/shared/org-permissions.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgResource } from '#worker/authorization/authorize.ts'
+import { isReservedSecretName } from '#mcp/secrets/name-guards.ts'
 
 export const credentialKinds = [
 	'secret',
@@ -30,6 +31,39 @@ export type OrgCredential = {
 	name: string
 	/** False when the row (or its secret bucket) is soft-deleted. */
 	live: boolean
+}
+
+export async function listOrgCredentialGrantInventory(
+	db: D1Database,
+	orgId: OwnerId,
+	limit: number,
+): Promise<Array<OrgCredential>> {
+	const { results } = await db
+		.prepare(
+			`SELECT id, name, kind FROM (
+			SELECT e.id, e.name, 'secret' AS kind FROM secret_entries e
+			JOIN secret_buckets b ON b.id = e.bucket_id
+			WHERE b.user_id = ?1 AND b.scope = 'user' AND e.deleted_at IS NULL
+				AND b.deleted_at IS NULL AND e.id IS NOT NULL
+			UNION ALL
+			SELECT id, name, 'integration' FROM user_integrations
+			WHERE user_id = ?1 AND deleted_at IS NULL
+			UNION ALL
+			SELECT id, slug, 'integration' FROM user_oauth_apps
+			WHERE user_id = ?1 AND deleted_at IS NULL
+			UNION ALL
+			SELECT id, name, 'mcp-server' FROM mcp_server_settings
+			WHERE user_id = ?1 AND deleted_at IS NULL
+			UNION ALL
+			SELECT id, provider_id, 'vault' FROM secret_provider_bindings
+			WHERE user_id = ?1 AND deleted_at IS NULL
+		) ORDER BY name, id LIMIT ?2`,
+		)
+		.bind(orgId, limit)
+		.all<Omit<OrgCredential, 'live'>>()
+	return results
+		.filter((row) => row.kind !== 'secret' || !isReservedSecretName(row.name))
+		.map((row) => ({ ...row, live: true }))
 }
 
 /** The permission family a credential's grants and checks use. */

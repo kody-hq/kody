@@ -513,6 +513,7 @@ export async function proveGrantOperation(
 		check.resource ?? orgTarget(request.org.id),
 		[check.permission],
 		'current',
+		{ orgCredentialGrant: 'manage' },
 	)
 	return { family: check.family, authority: { actor, proofs: [proof] } }
 }

@@ -1,5 +1,6 @@
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
+import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
@@ -23,6 +24,7 @@ import { expect, test } from 'vitest'
 import { resolveOrgManagementAccess } from '#app/org-management-access.ts'
 import { revokeOrganizationGrants } from './org-grants.ts'
 import {
+	grantAtRiskCredentialUse,
 	grantOrganizationSubjectAccess,
 	loadOrgSubjectAccessData,
 	loadOrgSubjectGrantOptions,
@@ -230,6 +232,7 @@ async function setup() {
 		ids,
 		tokenId,
 		orgId,
+		env,
 		sqlite,
 		load,
 		grant,
@@ -351,7 +354,161 @@ test('credential sharing can grant Reveal without granting Use, Update, or Modif
 	])
 })
 
-test('an outside collaborator with a grant has a page; a stranger and an Owner do not take grants', async () => {
+test('an Owner can discover only org-owned grant targets and grant themselves See without Use or Reveal', async () => {
+	const { env, load, grant, tokenId, ids, orgId, sqlite, subjectInput } =
+		await setup()
+	await saveSecret({
+		env,
+		userId: ownerIdFromStored(ids.ann),
+		scope: 'user',
+		name: 'privateToken',
+		value: 'private-fixture-value',
+		audit: null,
+	})
+	const [privateId] = await findCredentialIdsByLegacyName(env.APP_DB, ids.ann, {
+		type: 'secret',
+		name: 'privateToken',
+	})
+	sqlite
+		.prepare(
+			'INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at) VALUES (?, ?, ?, ?)',
+		)
+		.run(privateId!, ids.ann, orgId, now)
+	sqlite
+		.prepare('DELETE FROM grants WHERE resource_type = ? AND resource_id = ?')
+		.run('credential', tokenId)
+	sqlite
+		.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
+		.run(orgId)
+
+	const { user } = await subjectInput('bea', `user:${ids.bea}`)
+	expect(
+		await listCredentialsForViewer({ env, request: user.request }),
+	).toEqual([])
+	expect((await load('bea', 'bea'))?.options).toEqual({
+		packages: [],
+		credentials: [
+			{
+				resourceType: 'credential',
+				resourceId: tokenId,
+				label: 'workToken',
+				detail: 'Secret',
+				appGrantable: false,
+				credentialPermissions: ['secret:use', 'secret:view', 'secret:read'],
+			},
+		],
+	})
+	const saved = await grant('bea', 'bea', [
+		{
+			resourceType: 'credential',
+			resourceId: tokenId,
+			permissions: ['secret:view'],
+		},
+		{
+			resourceType: 'credential',
+			resourceId: privateId!,
+			permissions: ['secret:use'],
+		},
+	])
+	expect(saved.data).toMatchObject({ results: [{ ok: true }, { ok: false }] })
+	expect((await load('bea', 'bea'))?.grants).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				resourceId: tokenId,
+				permissions: ['secret:view'],
+			}),
+		]),
+	)
+})
+
+test('preflight exposes org dependencies only to Owners and Admins and audits the Owner Use grant', async () => {
+	const { env, load, tokenId, ids, orgId, sqlite, subjectInput } = await setup()
+	sqlite
+		.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+		.run(orgId)
+	sqlite
+		.prepare(
+			`UPDATE org_memberships SET role = 'admin' WHERE org_id = ? AND user_id = ?`,
+		)
+		.run(orgId, ids.ann)
+	sqlite
+		.prepare(`
+		INSERT INTO enablements (id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+			enabler_user_id, origin, enabled_at, updated_at)
+		VALUES ('automation-fixture', ?, 'pkg-deploy', 'cron', 'Nightly deploy', 'job-fixture',
+			?, 'enabled', ?, ?)
+	`)
+		.run(orgId, ids.ann, now, now)
+	sqlite
+		.prepare(`
+		INSERT INTO unified_permission_credential_preflight
+		SELECT id, 'automation-fixture', access_epoch, 1, 0, 2, 0, 2, ? FROM orgs WHERE id = ?
+	`)
+		.run(
+			JSON.stringify([
+				{ credentialId: tokenId },
+				{ credentialId: 'private-fixture' },
+			]),
+			orgId,
+		)
+
+	const dependencies = [
+		{
+			enablementId: 'automation-fixture',
+			automationName: 'Nightly deploy',
+			credentialId: tokenId,
+			credentialName: 'workToken',
+		},
+	]
+	expect((await load('bea', 'ann'))?.credentialPreflight).toEqual({
+		canGrant: true,
+		dependencies,
+	})
+	expect((await load('ann', 'ann'))?.credentialPreflight).toEqual({
+		canGrant: false,
+		dependencies,
+	})
+	const grant = async (viewer: 'bea' | 'ann', credentialId: string) =>
+		grantAtRiskCredentialUse({
+			env,
+			user: (await subjectInput(viewer, `user:${ids.ann}`)).user,
+			request: new Request('https://kody.test/@work-co/-/grants'),
+			orgSlug: 'work-co',
+			userId: ids.ann,
+			enablementId: 'automation-fixture',
+			credentialId,
+		})
+	expect((await grant('ann', tokenId)).status).toBe(403)
+	expect((await grant('bea', 'private-fixture')).status).toBe(409)
+	expect((await grant('bea', tokenId)).data).toEqual({ ok: true })
+	expect((await load('bea', 'ann'))?.grants).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				resourceId: tokenId,
+				permissions: ['secret:use'],
+			}),
+		]),
+	)
+	expect(
+		await env.AUDIT_DB.prepare(`
+		SELECT actor_user_id FROM org_audit_events WHERE org_id = ? AND action = 'grant.created'
+			AND resource_id = ? AND target_user_id = ?
+	`)
+			.bind(orgId, tokenId, ids.ann)
+			.first(),
+	).toEqual({ actor_user_id: ids.bea })
+	sqlite
+		.prepare(
+			`UPDATE org_memberships SET role = 'member' WHERE org_id = ? AND user_id = ?`,
+		)
+		.run(orgId, ids.ann)
+	sqlite
+		.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
+		.run(orgId)
+	expect((await load('ann', 'ann'))?.credentialPreflight).toBeNull()
+})
+
+test('an outside collaborator with a grant has a page; an Owner cannot receive package grants from this page', async () => {
 	const { load, grant } = await setup()
 	const cy = await load('bea', 'cy')
 	expect(cy?.subject).toMatchObject({ kind: 'user', role: null })
@@ -368,7 +525,7 @@ test('an outside collaborator with a grant has a page; a stranger and an Owner d
 		{ resourceType: 'package', resourceId: 'pkg-inbox', preset: 'use' },
 	])
 	expect(owner.status).toBe(400)
-	expect((await load('bea', 'bea'))?.options).toBeNull()
+	expect((await load('bea', 'bea'))?.options?.packages).toEqual([])
 })
 
 test('a member without member:write sees access read-only and cannot grant', async () => {

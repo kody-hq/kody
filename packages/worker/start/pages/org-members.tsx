@@ -323,7 +323,8 @@ function OrgMembersContent({
 											</span>
 										) : null}
 									</span>
-									{member.role === 'owner' || member.role === 'admin' ? null : (
+									{data.canManage ||
+									(member.role !== 'owner' && member.role !== 'admin') ? (
 										<Button
 											href={orgGrantAccessPath(data.org.slug, member.userId)}
 											data-testid="org-member-access"
@@ -333,7 +334,7 @@ function OrgMembersContent({
 											{renderIcon('key', { size: '1.05rem' })}
 											Access
 										</Button>
-									)}
+									) : null}
 									{data.canManage ? (
 										<span css={rowActionsCss}>
 											<Select

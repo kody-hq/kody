@@ -2,7 +2,9 @@
 
 Backfill runs in a per-org Cloudflare Workflow, not in deploy CI and not inside
 the request that starts it. Owners and Admins keep the legacy floor until an
-operator activates that org after verification.
+operator activates that org after verification. New orgs start activated. The
+Owner/Admin floor for packages, jobs, runs, logs, and settings survives
+activation. It does not grant credential See, Use, or Reveal.
 
 | Input                                                                                                                            | Authoritative source                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -35,7 +37,25 @@ Ambiguous resource identities are marked in staging and skipped, while other
 resources continue. The organization cannot activate until verification passes.
 Verification checks concrete access and lost enablement eligibility; a change to
 the org access epoch during verification restarts the verification pass.
-Coverage is recorded at that epoch; activation refuses stale coverage.
+Coverage is recorded at that epoch; activation refuses stale coverage. Mapping
+and package publication writes advance the epoch in their database transaction.
+For schedules stored in JOBS_DB, APP_DB blocks activation before the write
+begins and advances the epoch when Jobs acknowledges completion. If the outcome
+is unknown, the org stays blocked. Do not clear a pending write or activate
+until an operator confirms that no write remains in flight and reruns
+verification against the committed schedule.
+
+Credential preflight reports observed grants, configured dependencies without
+qualifying observations, affected member automations, unverified inventories,
+and unresolved org-owned dependencies. Only attributable successful Use records
+within a window covering the automation cadence can qualify for an audited,
+revocable migration Use grant. Configuration alone never qualifies. Member
+credentials never receive migration grants.
+
+Owners and Admins can see affected org-owned credential names in the enabler's
+Access page. An Owner can grant Use there. Review the counts and rerun preflight
+after changing grants. Do not activate while inventory is unverified or
+org-owned dependencies remain unresolved.
 
 Apply the schema before deploying the Workflow. In preview, check an Admin
 without a direct grant before and after activation, and confirm an eligible
@@ -45,7 +65,10 @@ from deploy CI.
 
 During expand, both legacy scope spellings and their canonical aliases are read,
 and new writes keep the rollback-readable spellings. Rewrite to canonical
-storage only during a separate contract release.
+storage only during a separate contract release. Remove the legacy credential
+path in that contract step only after `--coverage` reports `legacy: 0`.
+Emergency rollback to an older Worker may temporarily restore implicit
+credential access.
 
 ## Known compatibility deltas
 
