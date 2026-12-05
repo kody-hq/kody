@@ -65,6 +65,7 @@ vi.mock('./delivery.ts', async (importOriginal) => {
 			mocks.markAckWebhookDelivery(...args),
 		startAckWebhookDeliveryAttempt: (...args: Array<unknown>) =>
 			mocks.startAckWebhookDeliveryAttempt(...args),
+		withCurrentEndpointOwner: async (message: unknown) => message,
 	}
 })
 
