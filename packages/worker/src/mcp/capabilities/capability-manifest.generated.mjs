@@ -50197,7 +50197,7 @@ export const capabilityManifest = {
 				{
 					"name": "integrationMemberConnectionList",
 					"domain": "integrations",
-					"description": "List members' OAuth connections made through this org's OAuth apps on which you hold integration:manage_access. Each connection belongs to the member and works only in this org, only in that member's runs. Shows the member, app, account label, and connected date; never tokens or scopes.",
+					"description": "List only your own OAuth connections made through this org's OAuth apps on which you hold integration:manage_access. Other members' connections are private.",
 					"keywords": [
 						"integration",
 						"oauth",
@@ -50316,7 +50316,7 @@ export const capabilityManifest = {
 				{
 					"name": "integrationMemberConnectionRevoke",
 					"domain": "integrations",
-					"description": "Revoke a member's OAuth connection made through an app on which you hold integration:manage_access. Wipes it from the member's personal org, removes its grant to this org, and revokes the token with the provider when supported. `upstream` says what the provider did; a provider failure never blocks the local wipe.",
+					"description": "Disconnect your own OAuth connection made through an app on which you hold integration:manage_access. This cannot remove another member's connection.",
 					"keywords": [
 						"integration",
 						"oauth",

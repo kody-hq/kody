@@ -157,11 +157,10 @@ Credentials stay in the org that created them. See
 An OAuth connection you make through a team org's own OAuth app (**Connect your
 own account** on the org app's page) is a personal connection pinned to that
 org. It is granted to that org when you connect, `credentialOrgGrant` refuses
-any other org, and it never works in your personal org. Org Owners can list and
-revoke it with **`integrationMemberConnectionList`** and
-**`integrationMemberConnectionRevoke`**, never use it. It is wiped and revoked
-with the provider when you leave the org, when an Owner revokes it, or when the
-org deletes the app.
+any other org, and it never works in your personal org. Only you can see its
+details or disconnect it from the org app page. Org Owners and Admins only see a
+count on the Members page. Leaving the org detaches the connection and revokes
+its work tokens without deleting its row from your private vault.
 
 The account create/edit form has the same optional expiry field. Agents
 prefilling **`/connect/secret-set`** can set **`expiresAt`** as a query

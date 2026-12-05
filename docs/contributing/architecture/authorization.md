@@ -266,12 +266,11 @@ not); Billing and outside collaborators are refused. Saving grants it to that
 org; `credentialOrgGrant` refuses any other org. Every candidate query filters
 with `integrationUsableInOrgSql` (`integrations/connected.ts`), so it resolves
 only in its pinned org and, as a personal credential, only for its owner.
-Listing and revoking members' connections (`integrationMemberConnectionList` /
-`Revoke`) calls `authorizeOrgWide('integration:manage_access')`: only Owners
-hold it org-wide, and a grant on one integration does not reach members'
-connections. Revoke, `offboardOrgMember`, and app deletion wipe locally first
-and then revoke upstream (`integrations/upstream-revoke.ts`); an upstream
-failure never keeps the connection.
+Website and MCP connection lookup is limited to the caller's own connections.
+The MCP capabilities also check `integration:manage_access` for the app.
+`offboardOrgMember` detaches the app and revokes the org grant without deleting
+the private connection row. Local cleanup precedes best-effort provider
+revocation (`integrations/upstream-revoke.ts`).
 
 `credential-storage-boundary.node.test.ts` fails if credential storage is read
 outside the door and its resolvers. Credential storage keys use

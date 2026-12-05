@@ -26,7 +26,7 @@ import { jobAuditActions, recordJobAudit } from '#worker/jobs/job-audit.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { countMemberCredentialsByPerson } from '#worker/orgs/org-members-list.ts'
-import { wipePinnedConnectionsForMember } from '#worker/integrations/pinned-connections.ts'
+import { detachPinnedConnectionsForMember } from '#worker/integrations/pinned-connections.ts'
 import { syncJobManagerAlarm } from '#worker/jobs/manager-client.ts'
 import {
 	canonicalOrgPermission,
@@ -569,13 +569,13 @@ export async function offboardOrgMember(input: {
 	// Connections pinned to this org's OAuth apps end with the binding. A
 	// failure here must not skip the token revocations below; it is rethrown
 	// once they ran so the removal can be retried.
-	const pinnedWipe = await wipePinnedConnectionsForMember({
+	const pinnedDetach = await detachPinnedConnectionsForMember({
 		env: input.env,
 		orgId: input.orgId,
 		personId: input.memberUserId,
 		audit: optionalOrgAuditWriter(input.env, null),
 	}).then(
-		() => null,
+		(count) => ({ count }),
 		(error: unknown) => ({ error }),
 	)
 	await deletePersonalCredentialOrgGrantsForMember({
@@ -622,12 +622,13 @@ export async function offboardOrgMember(input: {
 		nowIso,
 		memberLeftVoluntarily: input.memberLeftVoluntarily,
 	})
-	if (pinnedWipe) throw pinnedWipe.error
+	if ('error' in pinnedDetach) throw pinnedDetach.error
 
 	return {
 		...graph,
 		...credentials,
-		disconnectedCredentialCount,
+		disconnectedCredentialCount:
+			disconnectedCredentialCount + pinnedDetach.count,
 		jobDispositions,
 	}
 }

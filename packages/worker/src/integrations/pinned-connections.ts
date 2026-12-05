@@ -3,7 +3,7 @@
  * amendment 2026-10-29). The connection lives in its owner's personal org
  * (`user_integrations.user_id`) and points at the org's app through
  * `app_owner_id`, which pins it to that org. The person owns it; the org's
- * admins can list and revoke it but never use it or read its tokens.
+ * admins cannot read its details or use it.
  *
  * Wiping one deletes the row (and its grants) first, then revokes it upstream
  * best effort, so a provider outage never leaves it usable.
@@ -12,7 +12,6 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 	type OwnerId,
-	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	recordOrgAuditEvent,
@@ -41,7 +40,6 @@ export type PinnedConnection = {
 	name: string
 	/** The owner's personal org, where the connection and tokens live. */
 	ownerOrgId: OwnerId
-	ownerPersonId: PersonId | null
 	ownerUsername: string | null
 	ownerDisplayName: string | null
 	/** The org that owns the app, and the only org it works in. */
@@ -56,15 +54,16 @@ export type PinnedConnection = {
 }
 
 export type PinnedConnectionWipeReason =
-	| 'admin_revoked'
 	| 'owner_disconnected'
 	| 'member_left'
+	| 'connect_cancelled'
 	| 'app_deleted'
 	| 'org_deleted'
 
 export const pinnedConnectionAuditActions = {
 	revoked: 'credential.pinned_connection_revoked',
 	wiped: 'credential.pinned_connection_wiped',
+	detached: 'credential.pinned_connection_detached',
 } as const
 
 type PinnedRow = {
@@ -78,7 +77,6 @@ type PinnedRow = {
 	account_label: string | null
 	connected_at: string | null
 	created_at: string
-	person_id: string | null
 	username: string | null
 	display_name: string | null
 	app_label: string | null
@@ -114,7 +112,7 @@ export async function listPinnedConnectionsForOrg(input: {
 		.prepare(
 			`SELECT i.id, i.name, i.user_id, i.app_owner_id, i.app_slug, a.id AS app_credential_id, i.provider,
 				i.account_label, i.connected_at, i.created_at,
-				u.stable_user_id AS person_id, u.username, u.display_name,
+				u.username, u.display_name,
 				a.label AS app_label
 			FROM user_integrations i
 			LEFT JOIN users u ON u.deleted_at IS NULL AND (
@@ -136,7 +134,6 @@ export async function listPinnedConnectionsForOrg(input: {
 		credentialId: row.id,
 		name: row.name,
 		ownerOrgId: ownerIdFromStored(row.user_id),
-		ownerPersonId: row.person_id ? personIdFromStored(row.person_id) : null,
 		ownerUsername: row.username,
 		ownerDisplayName: row.display_name,
 		pinnedOrgId: ownerIdFromStored(row.app_owner_id),
@@ -242,7 +239,7 @@ async function preparePinnedWipe(
 	return { connection, tokens, app, keyMissing: !env.SECRET_STORE_KEY }
 }
 
-/** After the local delete: best-effort upstream revoke, then audit. */
+/** After local cleanup: best-effort upstream revoke, then audit. */
 async function finishPinnedWipe(input: {
 	prepared: PreparedPinnedWipe
 	wiped: boolean
@@ -280,21 +277,14 @@ async function finishPinnedWipe(input: {
 	if (input.audit) {
 		await recordOrgAuditEvent(input.audit, {
 			orgId: connection.ownerOrgId,
-			action: pinnedConnectionAuditActions.wiped,
+			action:
+				input.reason === 'member_left'
+					? pinnedConnectionAuditActions.detached
+					: pinnedConnectionAuditActions.wiped,
 			resourceType: 'credential',
 			resourceId: connection.credentialId,
 			details,
 		})
-		if (input.reason === 'admin_revoked') {
-			await recordOrgAuditEvent(input.audit, {
-				orgId: connection.pinnedOrgId,
-				action: pinnedConnectionAuditActions.revoked,
-				resourceType: 'credential',
-				resourceId: connection.credentialId,
-				targetUserId: connection.ownerPersonId,
-				details,
-			})
-		}
 	}
 	if (upstream.outcome === 'failed') {
 		console.warn('pinned-connection-upstream-revoke-failed', {
@@ -310,8 +300,7 @@ async function finishPinnedWipe(input: {
 /**
  * Wipes one pinned connection: reads its tokens and the org app's client
  * credentials host-side, deletes the row and its grants, then revokes it
- * upstream. Audits the wipe in the owner's personal org and, for an admin
- * revoke, the revoke in the pinned org. Tokens never leave this function.
+ * upstream. Audits the wipe in the owner's personal org.
  */
 export async function wipePinnedConnection(input: {
 	env: WipeEnv
@@ -414,7 +403,6 @@ export async function wipePinnedConnections(input: {
 	return results
 }
 
-/** Org access ended: wipe the person's connections pinned to `orgId`. */
 /** Every member's connection pinned to an org that is being deleted. */
 export async function wipePinnedConnectionsForOrg(input: {
 	env: WipeEnv
@@ -435,12 +423,11 @@ export async function wipePinnedConnectionsForOrg(input: {
 	})
 }
 
-export async function wipePinnedConnectionsForMember(input: {
+export async function detachPinnedConnectionsForMember(input: {
 	env: WipeEnv
 	orgId: OwnerId
 	personId: string
 	audit: OrgAuditWriter | null
-	reason?: PinnedConnectionWipeReason
 	fetchImpl?: typeof fetch
 }) {
 	const ownerOrgId = await loadPersonalOrgIdForPerson(
@@ -452,11 +439,40 @@ export async function wipePinnedConnectionsForMember(input: {
 		pinnedOrgId: input.orgId,
 		ownerOrgId,
 	})
-	return wipePinnedConnections({
-		env: input.env,
-		connections,
-		reason: input.reason ?? 'member_left',
-		audit: input.audit,
-		fetchImpl: input.fetchImpl,
-	})
+	const db = input.env.APP_DB
+	let count = 0
+	for (const connection of connections) {
+		const prepared = await preparePinnedWipe(input.env, connection)
+		const [detached] = await db.batch([
+			db
+				.prepare(`UPDATE user_integrations
+				SET app_owner_id = NULL, access_token_encrypted = NULL,
+					refresh_token_encrypted = NULL, connected_at = NULL,
+					token_refreshed_at = NULL, token_refresh_lease_id = NULL,
+					token_refresh_lease_expires_at = NULL, updated_at = ?
+				WHERE id = ? AND user_id = ? AND app_owner_id = ?
+					AND app_slug = ? AND deleted_at IS NULL`)
+				.bind(
+					new Date().toISOString(),
+					connection.credentialId,
+					ownerOrgId,
+					input.orgId,
+					connection.appSlug,
+				),
+			db
+				.prepare(`DELETE FROM credential_org_grants WHERE credential_id = ?
+				AND user_id = ? AND org_id = ? AND changes() = 1`)
+				.bind(connection.credentialId, input.personId, input.orgId),
+		])
+		if (!detached?.meta.changes) continue
+		count++
+		bumpUsableCredentialsGeneration(db)
+		await finishPinnedWipe({
+			...input,
+			prepared,
+			wiped: true,
+			reason: 'member_left',
+		})
+	}
+	return count
 }

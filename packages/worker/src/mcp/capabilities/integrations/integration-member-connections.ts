@@ -1,7 +1,5 @@
 /**
- * Holders of `integration:manage_access` on an OAuth app can list and revoke
- * member connections made through that app. The member owns each connection;
- * the app grant never permits using it or reading its tokens.
+ * OAuth app access never grants visibility into another member's connection.
  */
 import { z } from 'zod'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
@@ -21,6 +19,7 @@ import {
 } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 
 const memberConnectionSchema = z.object({
 	credential_id: z.string(),
@@ -43,7 +42,7 @@ export const integrationMemberConnectionListCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'integration:manage_access',
 		description:
-			"List members' OAuth connections made through this org's OAuth apps on which you hold integration:manage_access. Each connection belongs to the member and works only in this org, only in that member's runs. Shows the member, app, account label, and connected date; never tokens or scopes.",
+			"List only your own OAuth connections made through this org's OAuth apps on which you hold integration:manage_access. Other members' connections are private.",
 		keywords: [
 			'integration',
 			'oauth',
@@ -65,7 +64,7 @@ export const integrationMemberConnectionListCapability = defineDomainCapability(
 		}),
 		outputSchema: z.object({ connections: z.array(memberConnectionSchema) }),
 		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
+			const user = requireMcpUser(ctx.callerContext)
 			const scope = await loadIntegrationListScope(
 				ctx,
 				'integration:manage_access',
@@ -85,6 +84,10 @@ export const integrationMemberConnectionListCapability = defineDomainCapability(
 			const connections = await listPinnedConnectionsForOrg({
 				db: ctx.env.APP_DB,
 				pinnedOrgId: userId,
+				ownerOrgId: await loadPersonalOrgIdForPerson(
+					ctx.env.APP_DB,
+					user.userId,
+				),
 				...(args.app_slug ? { appSlug: args.app_slug } : {}),
 			})
 			return {
@@ -118,7 +121,7 @@ export const integrationMemberConnectionRevokeCapability =
 		contextRuns: 'deny',
 		orgPermission: 'integration:manage_access',
 		description:
-			"Revoke a member's OAuth connection made through an app on which you hold integration:manage_access. Wipes it from the member's personal org, removes its grant to this org, and revokes the token with the provider when supported. `upstream` says what the provider did; a provider failure never blocks the local wipe.",
+			"Disconnect your own OAuth connection made through an app on which you hold integration:manage_access. This cannot remove another member's connection.",
 		keywords: [
 			'integration',
 			'oauth',
@@ -148,15 +151,19 @@ export const integrationMemberConnectionRevokeCapability =
 			]),
 		}),
 		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
+			const user = requireMcpUser(ctx.callerContext)
 			const [connection] = await listPinnedConnectionsForOrg({
 				db: ctx.env.APP_DB,
 				pinnedOrgId: ownerIdFromCaller(ctx.callerContext),
+				ownerOrgId: await loadPersonalOrgIdForPerson(
+					ctx.env.APP_DB,
+					user.userId,
+				),
 				credentialId: args.credential_id,
 			})
 			if (!connection) {
 				throw new McpCallerError(
-					"No member connection with that credential_id uses this org's OAuth apps.",
+					"No connection you own with that credential_id uses this org's OAuth apps.",
 				)
 			}
 			await authorizeOauthApp(
@@ -168,7 +175,7 @@ export const integrationMemberConnectionRevokeCapability =
 			const result = await wipePinnedConnection({
 				env: ctx.env,
 				connection,
-				reason: 'admin_revoked',
+				reason: 'owner_disconnected',
 				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
 			})
 			return { revoked: result.wiped, upstream: result.upstream.outcome }

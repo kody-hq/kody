@@ -1,7 +1,7 @@
 /**
  * ADR 0068 amendment 2026-10-29: a member's own connection through an org's
  * OAuth app lives in their personal org, is pinned to that org, and ends
- * when an admin revokes it, the member leaves, or the app is deleted.
+ * when the member disconnects, leaves, or the app is deleted.
  */
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
@@ -14,6 +14,11 @@ import {
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
+import {
+	loadOrgAppMemberConnections,
+	revokeOrgAppMemberConnection,
+} from '#app/handlers/org-member-connections.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import {
 	integrationMemberConnectionListCapability,
@@ -54,7 +59,7 @@ import {
 	listPinnedConnectionsForOrg,
 	pinnedConnectionAuditActions,
 	planPinnedConnectionWipes,
-	wipePinnedConnectionsForMember,
+	detachPinnedConnectionsForMember,
 } from './pinned-connections.ts'
 import { getOauthAppBySlug, upsertOauthApp } from './repo.ts'
 import { deleteOauthAppWithConnections } from './service.ts'
@@ -421,7 +426,7 @@ test('a pinned connection is usable only in the pinned org, only in its owner’
 	}
 })
 
-test('OAuth app grant holders list members’ connections without tokens and revoke them upstream, audited in both orgs', async () => {
+test('OAuth app grant holders cannot inspect or revoke another member’s connection', async () => {
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
@@ -433,14 +438,22 @@ test('OAuth app grant holders list members’ connections without tokens and rev
 		/integration:manage_access/,
 	)
 	const listed = await listMembers(admin)
-	expect(listed.connections).toEqual([
+	expect(listed.connections).toEqual([])
+	await expect(revokeMember(saved.credentialId, admin)).rejects.toThrow(
+		/No connection you own/,
+	)
+
+	await t.grantApp('ann', 'github')
+	const member = t.as('ann', t.orgs.acme, 'member')
+	const ownList = await listMembers(member)
+	expect(ownList.connections).toEqual([
 		expect.objectContaining({
 			credential_id: saved.credentialId,
 			app_slug: 'github',
 			member: expect.objectContaining({ username: 'ann' }),
 		}),
 	])
-	const serialized = JSON.stringify(listed)
+	const serialized = JSON.stringify(ownList)
 	for (const secret of [
 		'fixture-access-token',
 		'fixture-refresh-token',
@@ -451,7 +464,7 @@ test('OAuth app grant holders list members’ connections without tokens and rev
 	}
 
 	const fetchMock = stubUpstream(204)
-	await expect(revokeMember(saved.credentialId, admin)).resolves.toEqual({
+	await expect(revokeMember(saved.credentialId, member)).resolves.toEqual({
 		revoked: true,
 		upstream: 'revoked',
 	})
@@ -468,13 +481,13 @@ test('OAuth app grant holders list members’ connections without tokens and rev
 	expect(await t.usableIn(t.personalOf('ann'), t.orgs.acme.id)).toBe(0)
 	const revokedAudits = await t.audits(pinnedConnectionAuditActions.revoked)
 	const wipedAudits = await t.audits(pinnedConnectionAuditActions.wiped)
-	expect(revokedAudits.map((event) => event.orgId)).toEqual([t.orgs.acme.id])
+	expect(revokedAudits).toEqual([])
 	expect(wipedAudits.map((event) => event.orgId)).toEqual([t.personalOf('ann')])
 	for (const event of [...revokedAudits, ...wipedAudits]) {
 		expect(event.details).not.toContain('fixture-')
 	}
 	await expect(revokeMember(saved.credentialId, admin)).rejects.toThrow(
-		/No member connection/,
+		/No connection you own/,
 	)
 })
 
@@ -482,11 +495,11 @@ test('an upstream revoke failure still wipes the connection locally', async () =
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
-	await t.grantApp('bea', 'github')
+	await t.grantApp('ann', 'github')
 	stubUpstream(new Error('provider unreachable'))
 	consoleWarn.mockImplementation(() => {})
 	await expect(
-		revokeMember(saved.credentialId, t.as('bea', t.orgs.acme, 'owner')),
+		revokeMember(saved.credentialId, t.as('ann', t.orgs.acme, 'member')),
 	).resolves.toEqual({ revoked: true, upstream: 'failed' })
 	expect(await t.usableIn(t.personalOf('ann'), t.orgs.acme.id)).toBe(0)
 	// Logged without any token material.
@@ -495,6 +508,37 @@ test('an upstream revoke failure still wipes the connection locally', async () =
 		expect.not.objectContaining({ accessToken: expect.anything() }),
 	)
 	expect(JSON.stringify(consoleWarn.mock.calls)).not.toContain('fixture-')
+})
+
+test('website lists only the caller’s connection and hides other credential IDs', async () => {
+	const t = await setup()
+	const saved = await t.connect('ann', t.orgs.acme)
+	if (!saved.ok) throw new Error(saved.error)
+	const websiteUser = (person: Person, role: OrgRole) => {
+		const { callerContext } = t.as(person, t.orgs.acme, role)
+		return {
+			mcpUser: callerContext.user!,
+			request: callerContext.request!,
+		} as AuthenticatedAppUser
+	}
+	const admin = { env: t.env, user: websiteUser('bea', 'owner') }
+	await t.grantApp('bea', 'github')
+	await expect(
+		loadOrgAppMemberConnections({ ...admin, appSlug: 'github' }),
+	).resolves.toEqual({ teamOrg: true, canConnectOwn: true, own: null })
+	await expect(
+		revokeOrgAppMemberConnection({
+			...admin,
+			credentialId: saved.credentialId,
+		}),
+	).resolves.toMatchObject({ status: 404 })
+	await expect(
+		loadOrgAppMemberConnections({
+			env: t.env,
+			user: websiteUser('ann', 'member'),
+			appSlug: 'github',
+		}),
+	).resolves.toMatchObject({ own: { credentialId: saved.credentialId } })
 })
 
 test('OAuth app administration refuses ungranted Members and Admins and stays on the granted app', async () => {
@@ -521,9 +565,7 @@ test('OAuth app administration refuses ungranted Members and Admins and stays on
 		await expect(listMembers(actor)).rejects.toMatchObject({
 			permission: 'integration:manage_access',
 		})
-		await expect(revokeMember(onA.credentialId, actor)).rejects.toMatchObject({
-			permission: 'integration:manage_access',
-		})
+		await expect(revokeMember(onA.credentialId, actor)).rejects.toThrow()
 		await expect(
 			integrationOauthAppRotateCredentialsCapability.handler(
 				{ slug: 'github', clientId: 'new-id' },
@@ -559,12 +601,12 @@ test('OAuth app administration refuses ungranted Members and Admins and stays on
 	).rejects.toMatchObject({ permission: 'integration:delete' })
 })
 
-test('leaving or removal wipes the member’s pinned connections and revokes upstream', async () => {
+test('leaving or removal detaches the org and preserves the private connection row', async () => {
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
 	const fetchMock = stubUpstream(204)
-	await wipePinnedConnectionsForMember({
+	await detachPinnedConnectionsForMember({
 		env: t.env,
 		orgId: t.orgs.acme.id,
 		personId: t.ids.ann,
@@ -572,10 +614,35 @@ test('leaving or removal wipes the member’s pinned connections and revokes ups
 	})
 	expect(fetchMock).toHaveBeenCalledTimes(1)
 	const remaining = await t.db
-		.prepare(`SELECT COUNT(*) AS n FROM user_integrations WHERE user_id = ?`)
-		.bind(t.personalOf('ann'))
-		.first<{ n: number }>()
-	expect(remaining!.n).toBe(0)
+		.prepare(`SELECT id, app_owner_id, connected_at,
+			access_token_encrypted, refresh_token_encrypted
+			FROM user_integrations WHERE user_id = ? AND id = ?`)
+		.bind(t.personalOf('ann'), saved.credentialId)
+		.first()
+	expect(remaining).toEqual({
+		id: saved.credentialId,
+		app_owner_id: null,
+		connected_at: null,
+		access_token_encrypted: null,
+		refresh_token_encrypted: null,
+	})
+	expect(
+		await listPinnedConnectionsForOrg({
+			db: t.db,
+			pinnedOrgId: t.orgs.acme.id,
+		}),
+	).toEqual([])
+	expect(
+		await listPersonalCredentialCandidates({
+			db: t.db,
+			actorPersonId: personIdFromStored(t.ids.ann),
+			orgId: t.orgs.acme.id,
+		}),
+	).toEqual([])
+	await expect(t.connect('ann', t.orgs.acme)).resolves.toMatchObject({
+		ok: true,
+		credentialId: saved.credentialId,
+	})
 })
 
 test('deleting the org app cuts members off: wiped and revoked upstream', async () => {
