@@ -904,6 +904,8 @@ export async function runModuleWithRegistry(
 	ExecuteResult & {
 		runId?: string
 		serverTiming?: Array<{ name: string; durationMs: number }>
+		/** The host error behind `error` when a capability threw it unchanged. */
+		capabilityError?: Error
 	}
 > {
 	const actorUserId = callerContext.user?.userId ?? ''
@@ -1401,6 +1403,8 @@ export async function runBundledModuleWithRegistry(
 		runId?: string
 		serverTiming?: Array<ExecuteServerTimingEntry>
 		executionContext?: ContextRunDeferral
+		/** The host error behind `error` when a capability threw it unchanged. */
+		capabilityError?: Error
 	}
 > {
 	const runServerTiming: Array<ExecuteServerTimingEntry> = []
@@ -2002,6 +2006,22 @@ export async function runBundledModuleWithRegistry(
 			waitUntil: options?.waitUntil,
 			...(credentialClientTools ? { credentialClientBinding } : {}),
 		})
+		// The sandbox only sees a failed capability's message. Keep the host
+		// error so a run that failed with it can still report its type.
+		const lastCapabilityFailure: { error?: unknown } = {}
+		provider.fns = Object.fromEntries(
+			Object.entries(provider.fns).map(([name, fn]) => [
+				name,
+				async (...args: Array<unknown>) => {
+					try {
+						return await fn(...args)
+					} catch (error) {
+						lastCapabilityFailure.error = error
+						throw error
+					}
+				},
+			]),
+		)
 		if (runRecordHandle) {
 			const timing = createCloudCallTiming()
 			cloudCallTiming = timing
@@ -2224,12 +2244,20 @@ ${runtimeHelperRuntimePropertySource}
 								}),
 					},
 				}))
+			const capabilityError =
+				!rewrittenMessage &&
+				lastCapabilityFailure.error instanceof Error &&
+				lastCapabilityFailure.error.message === result.error
+					? lastCapabilityFailure.error
+					: undefined
 			const finalResult = rewrittenMessage
 				? {
 						...sanitizedResult,
 						error: secretRedactor.redactErrorMessage(rewrittenMessage),
 					}
-				: sanitizedResult
+				: capabilityError
+					? { ...sanitizedResult, capabilityError }
+					: sanitizedResult
 			if (
 				callerOwnsScheduledJobRun &&
 				isTransientJobExecutionError(finalResult.error)
