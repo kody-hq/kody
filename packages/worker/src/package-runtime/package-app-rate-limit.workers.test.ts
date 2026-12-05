@@ -187,3 +187,36 @@ test('package app rate limits spend a leased share of the window without a Durab
 		checkPackageAppRateLimit({ ...options, limit: 19 }),
 	).resolves.toMatchObject({ allowed: false, remaining: 0 })
 })
+
+test('package app rate limits keep every token leased by overlapping checks in one isolate', async () => {
+	const packageId = `package-${crypto.randomUUID()}`
+	const windowStart = (Math.floor(Date.now() / 60_000) + 1) * 60_000
+	const options = {
+		buckets,
+		packageId,
+		key: 'burst',
+		limit: 160,
+		windowSeconds: 60,
+		nowMilliseconds: windowStart + 1,
+	}
+	const stub = buckets.getByName(
+		await packageAppRateLimitBucketName(packageId, 'burst', 60),
+	)
+
+	await Promise.all([
+		checkPackageAppRateLimit(options),
+		checkPackageAppRateLimit(options),
+	])
+	for (let index = 0; index < 17; index++) {
+		await expect(checkPackageAppRateLimit(options)).resolves.toMatchObject({
+			allowed: true,
+		})
+	}
+	await expect(
+		runInDurableObject(
+			stub,
+			(_instance, state) =>
+				state.storage.kv.get<{ count: number }>('window')?.count,
+		),
+	).resolves.toBe(19)
+})

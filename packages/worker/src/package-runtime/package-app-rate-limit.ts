@@ -130,23 +130,30 @@ export async function checkPackageAppRateLimit(input: {
 			: Math.max(1, windowStart + windowSeconds - now),
 	})
 	const lease = leases.get(name)
-	if (lease?.windowStart === windowStart && lease.limit === limit) {
-		if (lease.remaining === 0) return result(false, 0)
-		if (lease.tokens > 0) {
-			lease.tokens -= 1
-			lease.remaining -= 1
-			return result(true, lease.remaining)
-		}
+	const current =
+		lease?.windowStart === windowStart && lease.limit === limit ? lease : null
+	if (current && current.tokens > 0) {
+		current.tokens -= 1
+		current.remaining = Math.max(current.tokens, current.remaining - 1)
+		return result(true, current.remaining)
 	}
+	if (current?.remaining === 0) return result(false, 0)
 	const { granted, count } = await input.buckets
 		.getByName(name)
 		.take({ limit, windowStart, resetAtMs })
-	const remaining = granted === 0 ? 0 : limit - count + granted - 1
-	rememberLease(name, {
-		windowStart,
-		limit,
-		tokens: Math.max(0, granted - 1),
-		remaining,
-	})
-	return result(granted > 0, remaining)
+	// Overlapping checks in this isolate can each take a lease; keep every
+	// leased token, since the bucket already counted them all.
+	const settled = leases.get(name)
+	const held =
+		settled?.windowStart === windowStart && settled.limit === limit
+			? settled.tokens
+			: 0
+	const tokens = held + granted
+	if (tokens === 0) {
+		rememberLease(name, { windowStart, limit, tokens: 0, remaining: 0 })
+		return result(false, 0)
+	}
+	const remaining = Math.max(tokens - 1, limit - count + tokens - 1)
+	rememberLease(name, { windowStart, limit, tokens: tokens - 1, remaining })
+	return result(true, remaining)
 }
