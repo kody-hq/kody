@@ -7,7 +7,15 @@
 
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import {
+	mkdir,
+	mkdtemp,
+	readFile,
+	rename,
+	rm,
+	stat,
+	writeFile,
+} from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { windowsFileLaunch } from './execution-context/windows-command.js'
 
@@ -23,8 +31,7 @@ export function cachedPackagesInstalled(
 
 /**
  * Install `dependencies` into `root` (`root/node_modules/...`) unless they are
- * already there. Installs into a sibling staging dir and renames it into
- * place, so an interrupted install never leaves a half-filled cache.
+ * already there, through {@link installCacheDirOnce}.
  * Throws a plain Error naming the reason; callers wrap it in their own fix.
  */
 export async function ensureCachedNpmPackages(input: {
@@ -38,39 +45,118 @@ export async function ensureCachedNpmPackages(input: {
 	installInto?: (stagingDir: string) => Promise<void>
 }): Promise<void> {
 	const names = Object.keys(input.dependencies)
-	if (cachedPackagesInstalled(input.root, names)) return
-	input.onInstall?.()
+	await installCacheDirOnce({
+		root: input.root,
+		installed: (dir) => cachedPackagesInstalled(dir, names),
+		missing: `${names.join(', ')} package.json`,
+		onInstall: input.onInstall,
+		install: async (staging) => {
+			if (input.installInto) {
+				await input.installInto(staging)
+			} else {
+				await npmInstallInto({
+					dir: staging,
+					dependencies: input.dependencies,
+					env: input.env,
+					timeoutMs: input.timeoutMs ?? 120_000,
+				})
+			}
+		},
+	})
+}
+
+/** A lock whose holder never wrote its pid is abandoned after this long. */
+const unreadableLockGraceMs = 30_000
+const lockPollMs = 100
+
+/**
+ * Fill the shared cache directory `root` exactly once across concurrent CLI
+ * processes (several `kody dev` starts on a fresh machine). Installers take
+ * `root.lock` (an atomic `mkdir` holding the owner pid), re-check `root`, and
+ * install into a sibling staging dir that is renamed into place, so readers
+ * only ever see a complete `root`, an installed `root` is never replaced, and
+ * an interrupted install never leaves a half-filled cache. A lock whose owner
+ * process is gone is taken over.
+ */
+export async function installCacheDirOnce(input: {
+	root: string
+	installed: (dir: string) => boolean
+	/** What `installed` checks, for the error when an install misses it. */
+	missing: string
+	install: (stagingDir: string) => Promise<void>
+	/** Called once when this process is about to install. */
+	onInstall?: () => void
+}): Promise<void> {
+	if (input.installed(input.root)) return
 	const parent = dirname(input.root)
 	await mkdir(parent, { recursive: true })
-	const staging = await mkdtemp(
-		join(parent, `.${input.root.split(/[\\/]/).at(-1) ?? 'deps'}-`),
-	)
+	const releaseLock = await acquireCacheDirLock(`${input.root}.lock`)
 	try {
-		if (input.installInto) {
-			await input.installInto(staging)
-		} else {
-			await npmInstallInto({
-				dir: staging,
-				dependencies: input.dependencies,
-				env: input.env,
-				timeoutMs: input.timeoutMs ?? 120_000,
-			})
-		}
-		if (!cachedPackagesInstalled(staging, names)) {
-			throw new Error(
-				`install finished but ${names.join(', ')} package.json was missing`,
-			)
-		}
-		await rm(input.root, { recursive: true, force: true })
-		await rename(staging, input.root)
-	} catch (error) {
-		await rm(staging, { recursive: true, force: true }).catch(() => {})
-		throw error
-	}
-	if (!cachedPackagesInstalled(input.root, names)) {
-		throw new Error(
-			`cache move finished but ${names.join(', ')} package.json was missing`,
+		if (input.installed(input.root)) return
+		input.onInstall?.()
+		const staging = await mkdtemp(
+			join(parent, `.${input.root.split(/[\\/]/).at(-1) ?? 'deps'}-`),
 		)
+		try {
+			await input.install(staging)
+			if (!input.installed(staging)) {
+				throw new Error(`install finished but ${input.missing} was missing`)
+			}
+			await rm(input.root, { recursive: true, force: true })
+			await rename(staging, input.root)
+		} catch (error) {
+			await rm(staging, { recursive: true, force: true }).catch(() => {})
+			throw error
+		}
+	} finally {
+		await releaseLock()
+	}
+	if (!input.installed(input.root)) {
+		throw new Error(`cache move finished but ${input.missing} was missing`)
+	}
+}
+
+async function acquireCacheDirLock(lockDir: string) {
+	const pidPath = join(lockDir, 'pid')
+	for (;;) {
+		try {
+			await mkdir(lockDir)
+			await writeFile(pidPath, String(process.pid))
+			return async () => {
+				await rm(lockDir, { recursive: true, force: true })
+			}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+		}
+		if (await cacheDirLockAbandoned(lockDir, pidPath)) {
+			// Take over by renaming first, so only one waiter removes it.
+			const abandoned = `${lockDir}.abandoned-${process.pid}-${Date.now()}`
+			await rename(lockDir, abandoned).then(
+				() => rm(abandoned, { recursive: true, force: true }),
+				() => {},
+			)
+			continue
+		}
+		await new Promise((resolve) => setTimeout(resolve, lockPollMs))
+	}
+}
+
+async function cacheDirLockAbandoned(lockDir: string, pidPath: string) {
+	const pid = Number(await readFile(pidPath, 'utf8').catch(() => ''))
+	if (Number.isInteger(pid) && pid > 0) return !processAlive(pid)
+	const started = await stat(lockDir).then(
+		(info) => info.mtimeMs,
+		() => null,
+	)
+	return started !== null && Date.now() - started > unreadableLockGraceMs
+}
+
+function processAlive(pid: number) {
+	try {
+		process.kill(pid, 0)
+		return true
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === 'EPERM'
 	}
 }
 

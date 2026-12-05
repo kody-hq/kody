@@ -139,6 +139,25 @@ test('packagePublishParams maps positional UUID vs kody_id; --params wins', () =
 		}),
 		{ kody_id: '@other/x', allow_force: true },
 	)
+	assert.deepEqual(
+		packagePublishParams({ workingDirectoryPackageName: '@kody/game-starter' }),
+		{ kody_id: '@kody/game-starter' },
+		'no positional publishes the package in the working directory',
+	)
+	assert.deepEqual(
+		packagePublishParams({
+			positional: 'share-image',
+			workingDirectoryPackageName: '@kody/game-starter',
+		}),
+		{ kody_id: 'share-image' },
+	)
+	assert.deepEqual(
+		packagePublishParams({
+			params: { package_id: 'given' },
+			workingDirectoryPackageName: '@kody/game-starter',
+		}),
+		{ package_id: 'given' },
+	)
 })
 
 test('resolvePackagePublishTarget turns a package name into the package_id the route needs', async () => {

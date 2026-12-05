@@ -14,7 +14,6 @@ import {
 	mkdir,
 	mkdtemp,
 	readFile,
-	rename,
 	rm,
 	writeFile,
 } from 'node:fs/promises'
@@ -23,7 +22,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { windowsFileLaunch } from '../execution-context/windows-command.js'
-import { npmInstallEnv } from '../cached-npm-install.js'
+import { installCacheDirOnce, npmInstallEnv } from '../cached-npm-install.js'
 import {
 	resolveMockFetchGateway,
 	type MockFetchGateway,
@@ -170,19 +169,18 @@ async function ensureDevRuntime(
 		if (local) return local
 	}
 	const spec = `${devRuntimePackageName}@${version}`
-	input.onInstall?.(spec)
-	await mkdir(dirname(root), { recursive: true })
-	const staging = await mkdtemp(join(dirname(root), `.dev-runtime-${version}-`))
 	try {
-		if (input.installInto) await input.installInto(staging, spec)
-		else await npmInstall(staging, version, env)
-		if (!installedEntry(staging)) {
-			throw new Error('install finished but the runtime entry was missing')
-		}
-		await rm(root, { recursive: true, force: true })
-		await rename(staging, root)
+		await installCacheDirOnce({
+			root,
+			installed: (dir) => installedEntry(dir) !== null,
+			missing: 'the runtime entry',
+			onInstall: () => input.onInstall?.(spec),
+			install: async (staging) => {
+				if (input.installInto) await input.installInto(staging, spec)
+				else await npmInstall(staging, version, env)
+			},
+		})
 	} catch (error) {
-		await rm(staging, { recursive: true, force: true }).catch(() => {})
 		const npmOutput = String((error as { npmOutput?: unknown }).npmOutput ?? '')
 		const [scope, name] = devRuntimePackageName.slice(1).split('/')
 		const runtimeNotFound = new RegExp(

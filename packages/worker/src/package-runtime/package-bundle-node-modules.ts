@@ -2,6 +2,7 @@ import {
 	nodeModulesImportKind,
 	resolveNodeModulesImport,
 } from '@kody-internal/shared/node-modules-resolution.ts'
+import { UserCodeError } from '#worker/user-code-error.ts'
 import { normalizeWorkspaceModulePath } from './module-graph-path-basics.ts'
 
 /**
@@ -103,4 +104,44 @@ export function createNodeModulesResolutionPlugin(
 			})
 		},
 	}
+}
+
+const npmInstallFailurePattern =
+	/^(Failed to install |Could not resolve version for |Version .+ not found for |Failed to parse package\.json)/
+const npmInstallCallerFailurePattern =
+	/Could not resolve version for |Version .+ not found for |Failed to parse package\.json|Registry returned 404 /
+
+function npmInstallFailures(warnings: ReadonlyArray<string> | undefined) {
+	return (warnings ?? []).filter((warning) =>
+		npmInstallFailurePattern.test(warning),
+	)
+}
+
+/**
+ * The worker bundler installs declared npm dependencies from the registry on
+ * every build and reports failures only as warnings, then bundles anyway, so
+ * a failed install used to surface later as a misleading "unresolved bare
+ * package imports" error. Retry once (registry fetches fail transiently) and
+ * then fail with the installer's own reason.
+ */
+export async function bundleWithInstalledNpmDependencies<
+	T extends { warnings?: Array<string> },
+>(input: { bundleLabel: string; build: () => Promise<T> }): Promise<T> {
+	let failures: Array<string> = []
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		const bundle = await input.build()
+		failures = npmInstallFailures(bundle.warnings)
+		if (failures.length === 0) return bundle
+	}
+	const reasons = failures.join('; ')
+	if (
+		failures.every((failure) => npmInstallCallerFailurePattern.test(failure))
+	) {
+		throw new UserCodeError(
+			`${input.bundleLabel} could not install its npm dependencies (${reasons}). Check the package names and versions in package.json#dependencies.`,
+		)
+	}
+	throw new Error(
+		`${input.bundleLabel} could not install its npm dependencies from the npm registry (${reasons}). This is usually a temporary registry or network problem; run the build again.`,
+	)
 }

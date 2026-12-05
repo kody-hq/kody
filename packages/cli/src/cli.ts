@@ -2400,6 +2400,9 @@ async function dispatch(
 			const params = packagePublishParams({
 				positional: parsed.positionals[1],
 				params: await readParamsFlags(parsed.values),
+				workingDirectoryPackageName: parsed.positionals[1]
+					? undefined
+					: await readWorkingDirectoryPackageName(),
 			})
 			const { callOpenApiOperation } = await import('./open-api-client.js')
 			const publishToken = await accessTokenForOpenApi({
@@ -2851,14 +2854,24 @@ const packageIdUuidPattern =
 /**
  * Build `packagePublishExternalPush` params for `kody package publish`.
  * Optional positional is `package_id` when UUID-shaped, otherwise `kody_id`.
+ * Without a positional, the package in the working directory is published.
  * Explicit `--params` / `--params-file` keys win over the positional.
  */
 export function packagePublishParams(input: {
 	positional?: string
 	params?: Record<string, unknown>
+	/** `package.json#name` of the package in the working directory. */
+	workingDirectoryPackageName?: string
 }): Record<string, unknown> {
 	const params = { ...input.params }
-	const ref = input.positional?.trim()
+	const hasTarget =
+		params.package_id !== undefined ||
+		params.kody_id !== undefined ||
+		params.name !== undefined
+	const ref = (
+		input.positional ??
+		(hasTarget ? undefined : input.workingDirectoryPackageName)
+	)?.trim()
 	if (!ref) return params
 	if (packageIdUuidPattern.test(ref)) {
 		if (params.package_id === undefined) params.package_id = ref
@@ -2866,6 +2879,14 @@ export function packagePublishParams(input: {
 		params.kody_id = ref
 	}
 	return params
+}
+
+async function readWorkingDirectoryPackageName() {
+	const { loadPackageManifest } = await import('./package-manifest.js')
+	return await loadPackageManifest(process.cwd()).then(
+		(manifest) => manifest.name || undefined,
+		() => undefined,
+	)
 }
 
 /**
