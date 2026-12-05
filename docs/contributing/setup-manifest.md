@@ -406,6 +406,18 @@ decision record [0004](./decisions/0004-status-page-separate-worker.md)).
 Component probes do not use the status hostname. The legacy `status.kody.codes`
 custom domain stays attached on the `kody.codes` zone for redirects.
 
+The zone route `status.kody.build/*` → `kody-status` is managed manually in
+Cloudflare. The CI deploy token cannot edit `kody.build` zone routes, and
+`wrangler deploy` leaves this route alone. It must exist because the wildcard
+route `*kody.build/*` → `kody-domain-redirect` would otherwise shadow the custom
+domain. To recreate it, send a Cloudflare API
+`POST /zones/3558b8d70e6928cde6bc77d72a0a1990/workers/routes` with this JSON
+body:
+
+```json
+{ "pattern": "status.kody.build/*", "script": "kody-status" }
+```
+
 Code deploys are automated by the production deploy workflow
 (`.github/workflows/deploy.yml` job `deploy-status-worker`) when a `main` push
 changes `packages/status/` inside the 15-commit path-filter lookback, and on

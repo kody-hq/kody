@@ -36,6 +36,8 @@ import {
 	adminFeatureFlagRepoOverrideCapability,
 } from './admin-feature-flag-repo-override.ts'
 import { adminFeatureFlagSetCapability } from './admin-feature-flag-set.ts'
+import { adminStatusPushEnrollmentCapability } from './admin-status-push-enrollment.ts'
+import { adminStatusIncidentCapability } from './admin-status-incident.ts'
 import { adminRepoPushQueueCostCapability } from './admin-repo-push-queue-cost.ts'
 import { adminPackageAppHostMigrationOwnerNoticeCapability } from './admin-package-app-host-migration-owner-notice.ts'
 import { adminPackageCodemodApplyCapability } from './admin-package-codemod-apply.ts'
@@ -309,6 +311,8 @@ export const adminDomain = defineDomain({
 		adminOrgCompedSeatsSetCapability,
 		adminFeatureFlagListCapability,
 		adminFeatureFlagSetCapability,
+		adminStatusPushEnrollmentCapability,
+		adminStatusIncidentCapability,
 		adminFeatureFlagOverrideCapability,
 		adminFeatureFlagOrgOverrideCapability,
 		adminFeatureFlagRepoOverrideCapability,

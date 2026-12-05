@@ -226,6 +226,9 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 
 	const productionConfig = await readConfig(productionOutPath)
 	const production = productionConfig.env?.production
+	expect(production?.vars?.STATUS_MANUAL_INCIDENT_ORIGIN).toBe(
+		'https://status.kody.build',
+	)
 	const migrationTags = productionConfig.migrations.map((m) => m.tag)
 	const v11Index = migrationTags.indexOf('v11')
 	const v13Index = migrationTags.indexOf('v13')

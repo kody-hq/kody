@@ -643,7 +643,10 @@ Only the edges of the system are mocked, as listed in
 [Boundary mocks in `kody dev`](#boundary-mocks-in-kody-dev). Local state (D1,
 Durable Objects, the local account and its API token) lives under
 `<kody cache>/dev-state/<hash of the package root>`, outside the package, and
-survives restarts. Delete that directory to start over.
+survives restarts. To start over, pass `--reset-storage` to `kody dev` or
+`kody execute --target mock` from the package directory: it deletes that
+directory and the mock session store, prints one line naming both, and refuses
+with `dev_state_in_use` while another process still uses the state.
 
 `--target prod` and mock execute code outside package exports use a lighter
 working-tree bridge instead. It runs the bundle in a local workerd and sends

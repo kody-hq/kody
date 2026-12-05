@@ -15,6 +15,13 @@ import { buildPackageSubscriptionArtifactName } from './subscription-artifacts.t
 export type PublishedPackageArtifactBuildTarget = PublishBuildArtifactTarget
 
 /**
+ * Current artifacts loaded at once when checking which targets a commit still
+ * needs. Each one holds its whole bundle (megabytes for an app), so a package
+ * with many exports loads them in passes instead of all together.
+ */
+export const publishedArtifactPreloadChunkSize = 16
+
+/**
  * Targets with the same key build the same bundle: an export's `module`
  * target and every job or subscription handler on that file.
  */

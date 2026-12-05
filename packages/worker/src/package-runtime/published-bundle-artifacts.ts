@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	deleteLinkedArtifactGroups,
@@ -44,6 +45,7 @@ import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
 	collectPublishedPackageArtifactTargets,
+	publishedArtifactPreloadChunkSize,
 	type PublishedPackageArtifactBuildTarget,
 } from './package-artifact-targets.ts'
 import type { ModuleImportNodesCache } from './import-specifiers.ts'
@@ -818,52 +820,54 @@ export async function rebuildPublishedPackageArtifacts(
 		new Map()
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	const targets = collectPublishedPackageArtifactTargets(input.manifest)
-	const loadedByIdentity =
-		publishedCommit && hasPublishedRuntimeArtifacts(input.env)
-			? await loadPublishedBundleArtifactsForPackageTargets({
-					env: input.env,
-					userId: input.userId,
-					sourceId: input.source.id,
-					targets,
-				})
-			: null
 	const targetsNeedingPersist: Array<PublishedPackageArtifactBuildTarget> = []
-	await mapWithConcurrency(
-		targets,
-		publishedPackageArtifactRebuildConcurrency,
-		async (target) => {
-			if (publishedCommit && loadedByIdentity) {
-				const preloaded = publishedBundleArtifactForPackageTarget({
-					sourceId: input.source.id,
-					target,
-					loadedByIdentity,
-				})
-				const alreadyBuilt = await isPublishedPackageArtifactBuiltForCommit({
-					env: input.env,
-					userId: input.userId,
-					sourceId: input.source.id,
-					publishedCommit,
-					target,
-					snapshotCache,
-					preloaded,
-				})
-				if (alreadyBuilt) return
-				const reused = await reusePublishedPackageArtifactIfUnchanged({
-					env: input.env,
-					userId: input.userId,
-					sourceId: input.source.id,
-					publishedCommit,
-					target,
-					snapshotCache,
-					dependencySourceCache,
-					importNodesCache,
-					preloaded,
-				})
-				if (reused) return
-			}
-			targetsNeedingPersist.push(target)
-		},
-	)
+	for (const chunk of chunkArray(targets, publishedArtifactPreloadChunkSize)) {
+		const loadedByIdentity =
+			publishedCommit && hasPublishedRuntimeArtifacts(input.env)
+				? await loadPublishedBundleArtifactsForPackageTargets({
+						env: input.env,
+						userId: input.userId,
+						sourceId: input.source.id,
+						targets: chunk,
+					})
+				: null
+		await mapWithConcurrency(
+			chunk,
+			publishedPackageArtifactRebuildConcurrency,
+			async (target) => {
+				if (publishedCommit && loadedByIdentity) {
+					const preloaded = publishedBundleArtifactForPackageTarget({
+						sourceId: input.source.id,
+						target,
+						loadedByIdentity,
+					})
+					const alreadyBuilt = await isPublishedPackageArtifactBuiltForCommit({
+						env: input.env,
+						userId: input.userId,
+						sourceId: input.source.id,
+						publishedCommit,
+						target,
+						snapshotCache,
+						preloaded,
+					})
+					if (alreadyBuilt) return
+					const reused = await reusePublishedPackageArtifactIfUnchanged({
+						env: input.env,
+						userId: input.userId,
+						sourceId: input.source.id,
+						publishedCommit,
+						target,
+						snapshotCache,
+						dependencySourceCache,
+						importNodesCache,
+						preloaded,
+					})
+					if (reused) return
+				}
+				targetsNeedingPersist.push(target)
+			},
+		)
+	}
 	if (targetsNeedingPersist.length === 0) {
 		await advanceServingCommitAfterCompleteRebuild(input)
 		return

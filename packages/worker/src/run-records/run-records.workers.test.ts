@@ -2085,6 +2085,22 @@ test("closeStoppedWorkflowAttemptRuns closes only that workflow instance's runni
 		errorName: 'workflow_attempt_stopped',
 		errorTriage: null,
 	})
+
+	const cancelledRun = await start('wf-4')
+	expect(
+		await closeStoppedWorkflowAttemptRuns({
+			env,
+			userId,
+			workflowId: 'wf-4',
+			outcome: 'cancelled',
+		}),
+	).toEqual([cancelledRun])
+	expect((await getRun(userId, cancelledRun))?.run).toMatchObject({
+		status: 'error',
+		errorName: 'workflow_attempt_stopped',
+		errorTriage: 'ignored',
+		triagedBy: 'system:workflow-cancel',
+	})
 })
 
 test('external writes count on a running workflow run and its running parent, and survive the finish', async () => {

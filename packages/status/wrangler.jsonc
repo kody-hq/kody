@@ -19,6 +19,11 @@
 	// Deliberately independent from the main worker: the status page must stay
 	// up when main-app deploys break or the app D1 database is down, so it
 	// has its own domain and its own Durable Object storage.
+	// Manage status.kody.build/* -> kody-status manually in Cloudflare: the
+	// deploy token cannot edit kody.build zone routes, and Wrangler leaves it alone.
+	// Without it, *kody.build/* -> kody-domain-redirect shadows the custom domain.
+	// Recreate via POST /zones/3558b8d70e6928cde6bc77d72a0a1990/workers/routes
+	// with {"pattern":"status.kody.build/*","script":"kody-status"}.
 	"routes": [
 		{
 			"pattern": "status.kody.build",
@@ -67,6 +72,10 @@
 		"ALERT_EMAIL_TO": "me@kentcdodds.com",
 		"ALERT_EMAIL_FROM": "kody@kody.codes",
 		"STATUS_ALERT_DAILY_LIMIT": "6",
+		"STATUS_OPS_DISCORD_CHANNEL_ID": "1578064407664263269",
+		// Optional Worker secrets synced by deploy: STATUS_OPS_DISCORD_BOT_TOKEN,
+		// VAPID_PRIVATE_KEY, VAPID_SUBJECT, STATUS_SENTRY_WEBHOOK_SECRET,
+		// STATUS_PACKAGE_EXECUTE_CANARY_TOKEN, STATUS_PACKAGE_CANARY_CREDENTIAL.
 		// Grok Bot woken directly on incident open and all-clear. The webhook URL
 		// and bearer are Worker secrets STATUS_GROK_BOT_WAKE_URL and
 		// STATUS_GROK_BOT_WAKE_TOKEN, synced by the deploy workflow when present.

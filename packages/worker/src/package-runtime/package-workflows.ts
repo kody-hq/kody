@@ -1848,6 +1848,14 @@ export async function cancelWorkflowRunForUser(input: {
 		input.userId,
 	)
 	if (projectedRun.status === 'cancelled') {
+		// A terminated instance never reaches its own finish writes, so its
+		// step run rows would stay `running` forever.
+		await closeStoppedWorkflowAttemptRuns({
+			env,
+			userId: input.userId,
+			workflowId: row.id,
+			outcome: 'cancelled',
+		})
 		return { outcome: 'cancelled', run: projectedRun }
 	}
 	if (

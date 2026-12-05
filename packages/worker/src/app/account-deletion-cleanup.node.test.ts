@@ -487,6 +487,7 @@ function createRunningWorkflowDeletionEnv(input: {
 					projections.clear()
 					return { ok: true as const }
 				},
+				interruptRunningWorkflowRuns: async () => [],
 			}),
 		},
 	})

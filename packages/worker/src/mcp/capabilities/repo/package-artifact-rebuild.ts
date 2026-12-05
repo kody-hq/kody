@@ -21,7 +21,10 @@ import {
 	readPublishedSourceSnapshot,
 	type PublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
+import {
+	publishedArtifactPreloadChunkSize,
+	type PublishedPackageArtifactBuildTarget,
+} from '#worker/package-runtime/package-artifact-targets.ts'
 import {
 	batchUploadedBuildTargets,
 	chunkArtifactTargetsPerIsolate,
@@ -253,53 +256,58 @@ async function filterTargetsNeedingRebuild(input: {
 		publishedSnapshot !== undefined ? { publishedSnapshot } : {}
 	const snapshotCache: PublishedPackageArtifactReuseSnapshotCache = new Map()
 	const importNodesCache: ModuleImportNodesCache = new Map()
-	const loadedByIdentity = hasPublishedRuntimeArtifacts(input.env)
-		? await loadPublishedBundleArtifactsForPackageTargets({
+	for (const chunk of chunkArray(
+		input.targets,
+		publishedArtifactPreloadChunkSize,
+	)) {
+		const loadedByIdentity = hasPublishedRuntimeArtifacts(input.env)
+			? await loadPublishedBundleArtifactsForPackageTargets({
+					env: input.env,
+					userId: input.userId,
+					sourceId: input.sourceId,
+					targets: chunk,
+				})
+			: null
+		for (const target of chunk) {
+			const preloaded = loadedByIdentity
+				? publishedBundleArtifactForPackageTarget({
+						sourceId: input.sourceId,
+						target,
+						loadedByIdentity,
+					})
+				: undefined
+			const built = await isPublishedPackageArtifactBuiltForCommit({
 				env: input.env,
 				userId: input.userId,
 				sourceId: input.sourceId,
-				targets: input.targets,
+				publishedCommit: input.publishedCommit,
+				target,
+				...sharedSnapshot,
+				...(preloaded !== undefined ? { preloaded } : {}),
 			})
-		: null
-	for (const target of input.targets) {
-		const preloaded = loadedByIdentity
-			? publishedBundleArtifactForPackageTarget({
-					sourceId: input.sourceId,
-					target,
-					loadedByIdentity,
-				})
-			: undefined
-		const built = await isPublishedPackageArtifactBuiltForCommit({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			target,
-			...sharedSnapshot,
-			...(preloaded !== undefined ? { preloaded } : {}),
-		})
-		if (built) {
-			alreadyBuilt.push(target)
-			continue
+			if (built) {
+				alreadyBuilt.push(target)
+				continue
+			}
+			const didReuse = await reusePublishedPackageArtifactIfUnchanged({
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.sourceId,
+				publishedCommit: input.publishedCommit,
+				target,
+				snapshotCache,
+				importNodesCache,
+				...sharedSnapshot,
+				...(preloaded !== undefined ? { preloaded } : {}),
+			})
+			if (didReuse) {
+				// Reuse copies prior-commit bytes under this tip — that is artifact
+				// work for artifacts_rebuilt, not a no-op skip.
+				reused.push(target)
+				continue
+			}
+			remaining.push(target)
 		}
-		const didReuse = await reusePublishedPackageArtifactIfUnchanged({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			target,
-			snapshotCache,
-			importNodesCache,
-			...sharedSnapshot,
-			...(preloaded !== undefined ? { preloaded } : {}),
-		})
-		if (didReuse) {
-			// Reuse copies prior-commit bytes under this tip — that is artifact
-			// work for artifacts_rebuilt, not a no-op skip.
-			reused.push(target)
-			continue
-		}
-		remaining.push(target)
 	}
 	return { remaining, alreadyBuilt, reused }
 }
@@ -353,27 +361,30 @@ export async function countUnbuiltPublishedPackageArtifactTargets(input: {
 				userId: input.userId,
 			}),
 	)
-	const loadedByIdentity = await loadPublishedBundleArtifactsForPackageTargets({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.sourceId,
-		targets,
-	})
 	let unbuilt = 0
-	for (const target of targets) {
-		const built = await isPublishedPackageArtifactBuiltForCommit({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			target,
-			preloaded: publishedBundleArtifactForPackageTarget({
+	for (const chunk of chunkArray(targets, publishedArtifactPreloadChunkSize)) {
+		const loadedByIdentity =
+			await loadPublishedBundleArtifactsForPackageTargets({
+				env: input.env,
+				userId: input.userId,
 				sourceId: input.sourceId,
+				targets: chunk,
+			})
+		for (const target of chunk) {
+			const built = await isPublishedPackageArtifactBuiltForCommit({
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.sourceId,
+				publishedCommit: input.publishedCommit,
 				target,
-				loadedByIdentity,
-			}),
-		})
-		if (!built) unbuilt += 1
+				preloaded: publishedBundleArtifactForPackageTarget({
+					sourceId: input.sourceId,
+					target,
+					loadedByIdentity,
+				}),
+			})
+			if (!built) unbuilt += 1
+		}
 	}
 	return { targetCount: targets.length, unbuiltCount: unbuilt }
 }

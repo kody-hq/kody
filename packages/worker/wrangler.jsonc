@@ -770,6 +770,7 @@
 			],
 			"vars": {
 				"SENTRY_ENVIRONMENT": "production",
+				"STATUS_MANUAL_INCIDENT_ORIGIN": "https://status.kody.build",
 				"CAPABILITY_VECTOR_INDEX_LAYOUT": "single",
 				"FILES_INCLUDED_BYTES": "67108864",
 				// JSON number on purpose: buildSentryOptions reads the raw
