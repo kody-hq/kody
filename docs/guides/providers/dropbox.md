@@ -23,18 +23,11 @@ A free development app works for your own account. Allow `api.dropboxapi.com`
 
 ## Create the app
 
-1. Open the [Dropbox App Console](https://www.dropbox.com/developers/apps) and
-   click **Create app**.
-2. Choose **Scoped access**, then **App folder** (Kody sees only
-   `/Apps/<your app name>`) or **Full Dropbox**. Name the app.
-3. On the **Settings** tab, add the redirect URI
-   `https://kody.codes/connect/oauth` under **OAuth 2 → Redirect URIs**. A
-   self-hosted deployment registers its own origin plus `/connect/oauth`.
-   Matching is exact. Leave **Allow public clients (Implicit Grant & PKCE)** on.
-4. On the **Permissions** tab, enable the scopes from the Scopes section and
-   click **Submit**. Dropbox refuses an authorize request for a scope the app
-   does not have.
-5. Copy the **App key** from the **Settings** tab. It is the OAuth client ID.
+In the [Dropbox App Console](https://www.dropbox.com/developers/apps), choose
+**Scoped access** and **App folder** (`/Apps/<your app name>` only) or **Full
+Dropbox**. Register the [exact callback](../oauth.md#redirect-uri), leave
+**Allow public clients (Implicit Grant & PKCE)** on, enable and **Submit** the
+needed [scopes](#scopes), then copy **App key** as Client ID.
 
 ## Connect to Kody
 
@@ -44,17 +37,10 @@ Open the prefilled connect link while signed in to Kody:
 https://kody.codes/connect/oauth?provider=dropbox&authorizeUrl=https%3A%2F%2Fwww.dropbox.com%2Foauth2%2Fauthorize&tokenUrl=https%3A%2F%2Fapi.dropboxapi.com%2Foauth2%2Ftoken&apiBaseUrl=https%3A%2F%2Fapi.dropboxapi.com&scopes=account_info.read%20files.metadata.read%20files.metadata.write%20files.content.read%20files.content.write%20sharing.read%20sharing.write&extraAuthorizeParams=%7B%22token_access_type%22%3A%22offline%22%7D&allowedHosts=api.dropboxapi.com%2Ccontent.dropboxapi.com%2Cnotify.dropboxapi.com&dashboardUrl=https%3A%2F%2Fwww.dropbox.com%2Fdevelopers%2Fapps
 ```
 
-For a team organization, add `&org=<team-slug>` so the app and connection are
-saved there; without it they go to the personal organization (see
-`guide:oauth`).
+For team setup add `&org=<team-slug>`
+([org selection](../oauth.md#choosing-the-organization-org)).
 
-Decoded: authorize URL `https://www.dropbox.com/oauth2/authorize`, token URL
-`https://api.dropboxapi.com/oauth2/token`,
-`apiBaseUrl=https://api.dropboxapi.com`, the scopes listed below
-(space-separated), `extraAuthorizeParams={"token_access_type":"offline"}`, and
-`allowedHosts=api.dropboxapi.com,content.dropboxapi.com,notify.dropboxapi.com`.
-`flow=pkce` is Kody's default, so the link has no flow parameter. Paste the app
-key into the setup form, then authorize.
+Paste the app key into the setup form, then authorize.
 
 `token_access_type=offline` makes Dropbox return a refresh token. Without it,
 Dropbox issues a short-lived access token only, and the connection stops working
@@ -67,13 +53,9 @@ use a distinct connection name and
 
 ## Fix a connection missing a host
 
-A Dropbox connection that only allows `api.dropboxapi.com` can list files but
-fails every upload and download. Either:
-
-- Open the connect link above again and reconnect. Kody keeps the connection's
-  hosts and adds the ones in the link.
-- Or open the connection on your **Credentials** page, choose **Edit hosts**,
-  and add `content.dropboxapi.com` and `notify.dropboxapi.com`.
+If listing works but transfers fail, reconnect using the link above (adds hosts
+without dropping old ones), or **Credentials → Edit hosts** and add
+`content.dropboxapi.com` and `notify.dropboxapi.com`.
 
 ## Scopes
 

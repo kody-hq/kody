@@ -58,42 +58,19 @@ rejects package app and background job callers.
 
 ## Open an app in your browser
 
-When you need the app's pages in a real browser (to look at the UI, click
-through a flow, or take a screenshot), call `appOpenLink` and open the `url` it
-returns in your browser. Nobody has to sign in to Kody in that browser first.
-
-```json
-{ "app": "@acme/board", "path": "/cards" }
-```
-
-From a terminal, `kody app open-link @acme/board /cards` prints only the link.
-
-Treat the link like a password: do not paste it into chat, logs, or a pull
-request. Use one link per browser visit, not one per page. See the
-[open-link reference](../use/app-fetch.md#open-link) for expiry and visit
-access, or
-[When the app needs your person once](#when-the-app-needs-your-person-once) if
-you get `app_consent_required`.
-
-Keep using `appFetch` for programmatic calls: it returns the status, headers,
-and body directly and needs no browser. Never send your API token to the app's
-host to sign in; [it is stripped](#pass-hosted-urls-as-app-addresses).
+Call `appOpenLink({ app: "@acme/board", path: "/cards" })` or
+`kody app open-link @acme/board /cards`. Open the returned URL without signing
+in first. Treat it as a password; use one per visit. See
+[expiry and access](../use/app-fetch.md#open-link) and
+[consent recovery](#when-the-app-needs-your-person-once).
 
 ## Who the app sees
 
-The app sees your person: the same `user_id` it sees when they visit in a
-browser. Data the app keeps per person is the same data either way.
-
-When you act through a [profile](/docs/profiles), the app also sees the profile
-as a label: `metaGetCurrentUser()` and the `X-Kody-Visitor` header carry
-`profile: { id, name }`, and `profile` is `null` for a visit with no profile.
-This is the same for `appFetch` and for a browser opened with `appOpenLink`. The
-visit counts for your person in the publisher's Visitors list,
-[which names the profile that visited for them](../../packages/worker/src/usage/credit-attribution.node.test.ts),
-and its run record carries the profile chain. The app's own permissions do not
-change: it still runs as its publisher's choice of person. A
-[visitor-need lookup](../../packages/worker/src/package-runtime/package-app-authority.ts)
-requires the visitor's live grant for that app and need.
+Visits use your person's `user_id`. `metaGetCurrentUser()` and `X-Kody-Visitor`
+also carry `profile: { id, name }` or `null`. The Visitors list names the
+profile and runs record its chain. The publisher controls app execution
+identity; visitor credentials need
+[live app and need grants](../../packages/worker/src/package-runtime/package-app-authority.ts).
 
 ## Profiles
 
@@ -126,15 +103,10 @@ even when the person has allowed the need.
 
 ## When the app needs your person once
 
-When
-[`appFetch` reports `app_consent_required`](../../packages/worker/src/mcp/capabilities/packages/app-fetch.node.test.ts)
-(or
-[`appOpenLink` does](../../packages/worker/src/mcp/capabilities/packages/app-open-link.node.test.ts)),
-give its `consent_url` to your person. An outside visitor may need to confirm
-**Run as me**, or the app may need approval for a required visitor credential.
-The call reports the missing approval instead of recording it. Retry after the
-person confirms in the browser. See the
-[consent reference](../use/app-fetch.md#consent) for error details.
+If `appFetch` or `appOpenLink` returns `app_consent_required`, send
+`consent_url` to the person and retry after browser approval. This covers **Run
+as me** for outside visitors and required visitor credentials. See
+[consent errors](../use/app-fetch.md#consent).
 
 ## Imports are not visits
 
@@ -145,12 +117,10 @@ it is not an app visit. To use an app, call `appFetch` or open it with
 
 ## Pass hosted URLs as app addresses
 
-An app's hosted URL (`https://<app>--<org>.kody.run/` or a custom domain) is for
-a browser. A person's browser is signed in by Kody; yours is signed in by an
-[`appOpenLink` link](#open-an-app-in-your-browser). Pass that URL as an address
-to `appFetch`, `appOpenLink`, or their CLI commands instead of sending your API
-token to the app host. Before handing the request to app code,
-[Kody strips inbound `Authorization`, `Proxy-Authorization`, and `X-Kody-*` headers and forwards only cookies scoped to that app](../../packages/worker/src/package-runtime/package-app-serve.ts).
+Use `https://<app>--<org>.kody.run/` or the custom domain as an address for
+`appFetch` / `appOpenLink`, not as a destination for your API token. See the
+[serve boundary](../../packages/worker/src/package-runtime/package-app-serve.ts)
+for stripped headers and app-scoped cookies.
 
 ## Related
 

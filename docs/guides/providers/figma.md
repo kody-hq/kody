@@ -16,13 +16,9 @@ plan access token for a Key-backed connection.
 
 ## Before you start
 
-- You need a Figma account and access to the
-  [developer apps console](https://www.figma.com/developers/apps) (Lane A) or
-  [personal/plan tokens](https://www.figma.com/developers/tokens) (Lane B).
-- All REST calls go to `api.figma.com`. Approve that host when you save the
-  integration or secret.
-- Fork [`@kody/figma`](https://kody.codes/@kody/figma) after credentials exist;
-  do not treat the live listing package storage as yours.
+Use the [OAuth app console](https://www.figma.com/developers/apps) or
+[token settings](https://www.figma.com/developers/tokens). Approve
+`api.figma.com`. Fork the helper so you own its package storage.
 
 ## Lane A: BYO OAuth (recommended)
 
@@ -46,25 +42,14 @@ Open the prefilled connect URL while signed in to Kody:
 https://kody.codes/connect/oauth?provider=figma&authorizeUrl=https%3A%2F%2Fwww.figma.com%2Foauth&tokenUrl=https%3A%2F%2Fapi.figma.com%2Fv1%2Foauth%2Ftoken&apiBaseUrl=https%3A%2F%2Fapi.figma.com&scopes=current_user%3Aread%20file_content%3Aread%20file_metadata%3Aread%20file_comments%3Aread%20file_comments%3Awrite%20file_versions%3Aread%20library_content%3Aread%20library_assets%3Aread%20folders%3Aread&flow=confidential&pkce=true&allowedHosts=api.figma.com&dashboardUrl=https%3A%2F%2Fwww.figma.com%2Fdevelopers%2Fapps
 ```
 
-For a team organization, add `&org=<team-slug>` so the app and connection are
-saved there; without it they go to the personal organization (see
-`guide:oauth`).
+For team setup add `&org=<team-slug>`
+([org selection](../oauth.md#choosing-the-organization-org)).
 
-Decoded: authorize URL `https://www.figma.com/oauth`, token URL
-`https://api.figma.com/v1/oauth/token`, `apiBaseUrl=https://api.figma.com`,
-scopes space-separated as listed above, `flow=confidential`, `pkce=true`, and
-`allowedHosts=api.figma.com`. Paste the client ID and client secret into the
-setup form (never into chat), then authorize. Approve host `api.figma.com` if
-the form still asks.
+Paste the client ID and client secret into the setup form (never into chat),
+then authorize. Approve host `api.figma.com` if the form still asks.
 
-Reconnect later with `https://kody.codes/connect/oauth?provider=figma`.
-
-To connect a second account, change `provider` (for example
-`provider=figma-work`) and pass `integrationName: 'figma-work'` on package
-calls.
-
-See the [OAuth guide](../oauth.md) for query parameters, confidential exchange
-plus PKCE, and reconnect behavior.
+Reconnect at `https://kody.codes/connect/oauth?provider=figma`. For a second
+OAuth account use a distinct `provider` and pass the same `integrationName`.
 
 ## Lane B: personal or plan access token
 

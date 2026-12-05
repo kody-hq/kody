@@ -15,29 +15,15 @@ profile to add a grant (**Give access**) or remove one. Owners add
 
 ## Fields
 
-- `profileCreate` takes `name` (lowercase letters, digits, dashes; unique among
-  your profiles under the same parent), optional `parent_profile_id` for a
-  sub-profile, optional `expires_at` (ISO 8601), and optional `grants[]`:
-  `{ resource_type, resource_id, permissions[] }`.
-  - `resource_type` is one of `package`, `app`, `job`, `credential`, `memory`,
-    `email`, `execution_context`, or `org`. An `org` grant (with `resource_id`
-    set to the org id) carries only org-level permissions: `org:read`,
-    `org:execute`, `search:read`, `member:read`, `team:read`, `audit:read`,
-    `profile:manage` (so the profile can create its own sub-profiles), and
-    `<type>:create`. A profile never gets access to a whole kind of resource at
-    once, such as every package.
-  - Every permission must be one you hold on that resource now. For a
-    sub-profile it must also be one every parent profile holds.
-- `profileList` returns your profiles; Owners can pass `all_members: true`.
-  `profileGet` takes `profile_id`.
-- Each profile has `status`: `active`, `expired`, `revoked`, or
-  `parent_inactive` (a parent above it is revoked or expired). `chain` lists the
-  parents root first, and `effectiveExpiresAt` is the earliest expiry across the
-  chain.
-- `profileUpdate` takes `profile_id` and `expires_at`. Expiry only moves
-  earlier; a later time is refused with `profile_expiry_extension`.
-- `profileRevoke` takes `profile_id`. Revoke is final and stops every
-  sub-profile below it.
+Look up `profileCreate`, `profileList`, `profileGet`, `profileUpdate`, and
+`profileRevoke` in the [Open API schema](https://api.kody.codes/openapi.json). A
+child grant cannot exceed any ancestor's or your live access. Org grants are
+org-level only, never all resources of one type. Listing defaults to yours;
+Owners can pass `all_members: true`.
+
+Statuses: `active`, `expired`, `revoked`, `parent_inactive`. `chain` starts at
+the root; `effectiveExpiresAt` is the earliest expiry. Updates can shorten, not
+extend (`profile_expiry_extension`). Revocation is final and cascades.
 
 ## Limits
 
@@ -74,20 +60,13 @@ The
 [website grant and remove actions](../../packages/worker/src/app/handlers/profiles.ts)
 call `accessGrant` and `accessRevoke` respectively.
 
-- The checks are the ones `profileCreate` runs on `grants[]`: you hold each
-  permission now, every parent profile holds it too, and the resource type and
-  permissions are ones a profile can hold. No manage access on the resource is
-  needed.
-- The profile must be active and act for you. A caller signed in as a profile
-  can grant only to its own sub-profiles.
-- The page offers org, package, and credential grants. Use `accessGrant` for the
-  other resource types, such as a file or run access on an execution context
-  (`execution_context:command`). A single command on a machine goes through
-  `executionContextShareSet` with `profile_id`.
-- A new grant replaces the profile's live grant on that resource. Profile grants
-  take no `expires_at`; shorten the profile expiry instead.
-- `accessList({ subject_type: 'profile' })` lists the grants on your profiles
-  (add `subject_id` for one). `accessRevoke({ grant_id })` removes one.
+The profile must be active and act for you; profile callers grant only to their
+own sub-profiles. You and every ancestor must hold the grant; resource Manage is
+not required. A new grant replaces the resource grant; shorten the profile
+rather than passing `expires_at`. List with
+`accessList({ subject_type: 'profile' })` (optional `subject_id`) and remove
+with `accessRevoke({ grant_id })`. Use `accessGrant` for resources not offered
+in the UI, or `executionContextShareSet` with `profile_id` for a single command.
 
 ## Package grants
 
@@ -102,36 +81,26 @@ grants enforce access.
 
 ## Grant expiry
 
-Grants to people, teams, and the org can expire too: pass `expires_at` to
-`accessGrant`. A new grant without `expires_at` never expires; rewriting a grant
-without it keeps its current expiry, and `null` makes it unlimited. See
-[organizations](../guides/organizations.md).
+For person, team, and org grants use
+[`accessGrant.expires_at`](../guides/organizations.md#org-wide-read-access).
+Profile grants use profile expiry.
 
 ## Profile tokens
 
-- `tokenCreate` (Open API `POST /v1/tokens`, through the MCP `api` tool or the
-  CLI) takes optional `profile_id` to mint a token that acts as that profile. A
-  token already bound to a profile defaults to its own profile and can only name
-  itself or a sub-profile below it.
-- A profile token expires no later than the earliest `expires_at` in the profile
-  chain. Profile tokens have their own limit and never push out your person
-  tokens.
-- `/mcp` (and its `api` tool) does not take profile tokens. Use them with the
-  Open API or the CLI (`KODY_API_TOKEN`).
-- `cliCredentialBootstrap` refuses a profile-bound caller. Mint with
-  `tokenCreate({ profile_id })` or `profileHandoff` instead.
+`tokenCreate({ profile_id })` (`POST /v1/tokens`) binds a token to a profile. A
+profile caller defaults to itself and may select only itself or a descendant.
+Expiry is capped by the earliest chain expiry. Profile tokens have a separate
+limit. Use `KODY_API_TOKEN` with CLI or Open API, not `/mcp`.
+`cliCredentialBootstrap` refuses profile callers; use `tokenCreate` or
+`profileHandoff`.
 
 ## Hand off to a sub-agent
 
-`profileHandoff` (`POST /v1/profiles/handoff`) creates a profile and mints a
-token bound to it in one step. It takes `name`, optional `parent_profile_id`,
-optional `expires_at`, `grants[]` (same shape as `profileCreate`), `scopes`,
-optional `lifetime` (`short` by default), and optional `token_name`. It returns
-`{ profile, token }`. Called with a profile token, the new profile is a
-sub-profile of the calling profile unless `parent_profile_id` names one below
-it. Called as yourself without `parent_profile_id`, it creates a top-level
-profile. If minting fails, Kody tries to revoke the new profile; if that also
-fails, revoke it yourself with `profileRevoke`.
+`profileHandoff` (`POST /v1/profiles/handoff`) returns `{ profile, token }` in
+one step. See the [schema](https://api.kody.codes/openapi.json); token
+`lifetime` defaults to `short`. Omit `parent_profile_id` to create under the
+calling profile, or at the root as a person. On mint failure Kody tries to
+revoke the new profile; if that fails use `profileRevoke`.
 
 ## What a profile can use
 

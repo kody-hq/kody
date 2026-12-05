@@ -19,29 +19,16 @@ signed webhook delivery only, not poll or push. For internal handlers see
 
 ## What you get
 
-When the flag is on and the client signed in with OAuth (clients declare
-nothing; the server advertises, as the OpenAI profile specifies):
-
-1. `/mcp` advertises an `events` capability on `server/discover`.
-2. The client can call `events/list`, `events/subscribe`, and
-   `events/unsubscribe`.
-3. Matching package `events.dispatch` calls POST a Standard Webhooks-signed
-   payload to the client's callback URL.
-
-The tool surface stays `search` / `execute` / `api`. Nothing is exposed by
-default: each topic opts in with `"mcp": true` on its `kody.emits` entry.
+With the flag and OAuth, `server/discover` advertises `events`; clients call
+`events/list`, `events/subscribe`, and `events/unsubscribe`. Matching
+`events.dispatch` posts signed webhooks. Only opt-in topics are exposed; tools
+remain `search` / `execute` / `api`.
 
 ## Clients that consume it
 
-| Client                                                  | Support                                           |
-| ------------------------------------------------------- | ------------------------------------------------- |
-| ChatGPT (Work chats on web; desktop Work + Cloud; dots) | Webhook MCP Events on protocol `2026-07-28`       |
-| Other MCP hosts                                         | Only if they implement webhook subscribe/delivery |
-
-Hosts that do not implement events (Cursor and Claude today) still see the
-`events` capability when the flag is on and ignore it. Non-OAuth callers and
-callers with the flag off get no `events` capability, and `events/*` methods are
-not registered.
+ChatGPT Work (web or desktop Work + Cloud) supports webhook MCP Events on
+`2026-07-28`. Other clients must implement webhook delivery; unsupported clients
+ignore it. No `events/*` handlers without OAuth and the flag.
 
 ## Opt a topic into MCP
 
@@ -153,11 +140,9 @@ X-MCP-Subscription-Id: sub_…
 }
 ```
 
-Subscriptions stop delivering when the OAuth client is revoked, the password
-changes, or the TTL expires without refresh. Revoke and password-change paths
-delete the rows immediately; an expired TTL only stops delivery until a later
-`events/subscribe` from that principal prunes the stale row. Events never cross
-accounts.
+Revoking OAuth or changing the password deletes subscriptions. Expired TTL stops
+delivery; a later `events/subscribe` prunes stale rows for that principal.
+Events never cross accounts.
 
 ## Try it
 

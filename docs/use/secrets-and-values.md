@@ -79,97 +79,51 @@ for new code. Existing placeholders follow
 
 ## Legacy placeholders
 
-Placeholder references are legacy compatibility syntax. They remain supported
-during migration, and runtime and publish diagnostics identify each legacy use.
-The gateway resolves a compatible mapped ID first; it uses legacy name lookup
-only when there is no applicable mapping. New code declares needs and uses
-scoped clients; the replacement for each pattern is in
-[Migrating from placeholders](../guides/credentials.md#migrating-from-placeholders).
-The rules below apply to existing code only.
+See [migration](../guides/credentials.md#migrating-from-placeholders). Runtime
+and publish warn on legacy use. The mapped ID wins; name lookup only applies
+without a mapping.
 
 ### Mentioning placeholders without resolving them
 
-`credential(key).fetch` still expands a legacy placeholder in the URL or body
-where the Key's placement allows it (headers-only by default; query, path, and
-body only after the owner opts in), and only for approved hosts. For a plain
-secret-aware `fetch`, the gateway scans the **final serialized URL, headers, and
-body**, so a literal placeholder assembled by any means, including string
-concatenation, resolves there. Avoid placing resolvable placeholder tokens into
-user-visible or third-party-visible content such as issue bodies, comments,
-prompts, logs, or returned strings: sent to a host the credential allows, that
-text is filled with the secret.
+Secret-aware fetch scans the final serialized request, including tokens
+assembled by concatenation. Scoped fetch still fills URL/body where an owner
+opted in; header-only is the default. Never put resolvable syntax in visible
+content sent to an approved host.
 
-- To **mention** a placeholder in prose, write the name as an angle-bracket
-  marker such as `<name>`. Angle brackets are outside the placeholder name
-  charset (`[a-zA-Z0-9._-]`), so that form is inert everywhere - it cannot
-  resolve in this request or any later one.
-- To send a body that **quotes** the syntax (an issue, comment, or chat
-  message), set the **`x-kody-secret-resolution: headers-only`** header on that
-  **`fetch`**. Header placeholders still resolve; placeholder text in the URL
-  and body is sent as written. Without it the gateway fills that text.
-- To deliberately send a **resolvable** literal placeholder to a third party
-  (for example, config text that Kody itself will resolve later), set the
-  **`x-kody-secret-resolution: off`** header on that **`fetch`**. The gateway
-  strips the header and skips all placeholder resolution for that one request.
-  Only the calling code can set headers, so data flowing through a URL or body
-  can never disable resolution. Use this sparingly: the delivered text is still
-  one resolution step away from the real secret if it later flows back through a
-  secret-aware **`fetch`**.
+- Write `<name>` for inert documentation.
+- Quote syntax in a request with `x-kody-secret-resolution: headers-only`; only
+  headers resolve.
+- To pass a resolvable token unchanged, set `x-kody-secret-resolution: off`. The
+  gateway strips this header; URL/body data cannot set it. A later secret-aware
+  request can still fill the token.
 
 ## Signing JWTs with saved secrets
 
-Use **`kody.secretJwtSign(...)`** when a workflow needs a JWT signed by a key
-stored in a saved secret. The primitive returns **`{ jwt, algorithm }`**:
-**`result.jwt`** is a sealed handle for the compact JWT, and
-**`result.algorithm`** is the signing algorithm. It never returns key material
-or the signed JWT. Put **`result.jwt`** in a fetch header or body (for example
-`Authorization: Bearer ${jwt}`) and Kody fills the JWT on egress. The handle
-fills on the registrable domain of an https **`aud`** claim or of
-**`send_to_host`** (pass it when `aud` is not a URL), never in a URL query or
-path, and expires with the JWT's `exp` (at most one hour). Without either, a
-call is refused with an error asking for **`send_to_host`**, unless the same org
-and package made such a call before 2026-11-10 (America/Denver): those keep an
-any-host handle with a deprecation **`warning`** until 2026-12-02. From then,
-Kody fills in `send_to_host` when every earlier any-host handle from that org
-and package went to one registrable domain (the result's **`warning`** names the
-host) and refuses the call otherwise. A token endpoint's `access_token`,
-`refresh_token`, and `id_token` come back sealed the same way. They fill on the
-token URL's registrable domain and the exact hosts approved on the stored
-secrets that minted them, including the key behind a `secretJwtSign` JWT sent to
-the token endpoint. A Google service-account token from
-`oauth2.googleapis.com/token` fills on `run.googleapis.com` when the
-service-account key approves `run.googleapis.com`. An `access_token` JWT also
-fills on the exact host of its https **`aud`** (for example
-`https://management.azure.com` from `login.microsoftonline.com`), so the client
-secret stays approved for the token host only. A refused fill names the secrets
-that minted the token, the hosts they approve, and the approval link for the
-missing host.
+`kody.secretJwtSign(...)` returns `{ jwt, algorithm }`; `jwt` is a sealed
+handle. Put it in a fetch header or body, never URL. It fills on the registrable
+domain of HTTPS `aud` or `send_to_host` and expires at `exp` (maximum one hour).
+Pass `send_to_host` if `aud` is not a URL. Legacy org/package callers from
+before 2026-11-10 (America/Denver) get an any-host handle with `warning` until
+2026-12-02. After that Kody infers the host only if all prior handles went to
+one registrable domain; otherwise it refuses.
 
-The caller supplies the JWT header and claims, then performs any provider-
-specific token exchange with ordinary **`fetch`**. Pass the saved secret as
-**`private_key_secret_name`** - a saved secret name **or** a legacy opaque ref
-from `packageSecrets.get` (a PEM private key for asymmetric algorithms: PKCS#8
-`BEGIN PRIVATE KEY`, PKCS#1 `BEGIN RSA PRIVATE KEY`, or SEC1
-`BEGIN EC PRIVATE KEY`; HMAC key material for HS*). For service-account JSON
-secrets, pass **`private_key_json_field: "private_key"`** to sign with that
-field. Supported algorithms:
+A token endpoint's `access_token`, `refresh_token`, and `id_token` are sealed
+too. They fill on the endpoint's registrable domain and exact hosts approved on
+minting secrets (including a signing Key). JWT access tokens also fill on their
+exact HTTPS audience host. A refusal names the minting secrets, their hosts, and
+the missing host's approval link.
 
-- **HMAC:** `HS256`, `HS384`, `HS512` - **`key_encoding`** is **`base64`**
-  (default, DoorDash Drive `signing_secret`), **`utf8`**, or **`base64url`**.
-  After decoding, the key must be at least 32, 48, or 64 bytes (JWA)
-- **RSA PKCS#1:** `RS256` (default), `RS384`, `RS512`
-- **RSA-PSS:** `PS256`, `PS384`, `PS512`
-- **ECDSA:** `ES256`, `ES384`, `ES512`
-- **EdDSA:** Ed25519 PKCS#8 keys (Cursor Origin app JWTs)
+Supply claims and header plus `private_key_secret_name` (name or legacy
+`packageSecrets.get` ref). For service-account JSON use
+`private_key_json_field: "private_key"`. PEM: PKCS#8, PKCS#1 RSA, or SEC1 EC;
+EdDSA needs Ed25519 PKCS#8. The validation error names an unsupported PEM label
+and accepted formats. Algorithms: `RS256` (default), `RS384`, `RS512`,
+`PS256`/`PS384`/`PS512`, `ES256`/`ES384`/`ES512`, `EdDSA`, and
+`HS256`/`HS384`/`HS512`. HMAC `key_encoding` is `base64` (default), `utf8`, or
+`base64url`; minimum decoded sizes are 32/48/64 bytes respectively.
 
-A key Kody cannot use (an encrypted, OpenSSH, or public-key PEM, or one that
-does not fit the algorithm) fails with a message naming the PEM label it found
-and the formats Kody accepts.
-
-HMAC-signed JWTs (`HS256`, `HS384`, `HS512`) use this primitive. Standalone HMAC
-signatures, RSA HTTP request signatures (`http-signature`), and owner-opt-in raw
-RSA (`rsa-sha256`) use `credential().sign`, not this primitive. See
-[Credentials - Signing](../guides/credentials.md#signing).
+Use [`credential().sign`](../guides/credentials.md#signing) for standalone HMAC,
+HTTP signatures, or opt-in raw RSA.
 
 ## Host approval
 

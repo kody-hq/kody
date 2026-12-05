@@ -18,19 +18,10 @@ credentials, packages, and jobs.
 
 ## The three layers
 
-Name them once and keep them:
-
-| Layer            | What it is                                    | Examples                                                          |
-| ---------------- | --------------------------------------------- | ----------------------------------------------------------------- |
-| **Surface**      | Where humans already talk                     | iMessage, SMS, Discord, Slack, email                              |
-| **Brain**        | The agent host that holds the conversation    | OpenClaw, OpenMuse, Pi, Grok Bot / Cursor, Claude, ChatGPT, Codex |
-| **Tools / home** | Shared durable state the agent calls over MCP | Kody (memory, secrets, packages, jobs, webhooks)                  |
-
-The surface never has to know about Kody. Kody never has to become a chat app.
-The brain sits in the middle: it receives the human message, reasons, calls Kody
-when it needs tools or memory, and replies on the same surface. Some personal
-agents bring their own surface too (a phone or web chat), and the split stays
-the same.
+The **surface** carries messages (iMessage, SMS, Discord, Slack, email). The
+**agent host** (e.g. OpenClaw, OpenMuse, Pi, Cursor, Claude, ChatGPT, Codex)
+reasons and replies. **Kody** provides shared state and tools via MCP; the
+surface does not need to know about Kody.
 
 ## Worked example: iMessage
 
@@ -63,38 +54,21 @@ agent should act with your credentials without ever reading them.
 
 ## Realistic iMessage bridges
 
-If your chosen brain does not already own iMessage, you still need a bridge:
-
-| Approach                                                            | Fit                                  | Notes                                                                                                     |
-| ------------------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| **Photon Spectrum** (managed iMessage lines in the cloud)           | Hosted-line model, no personal Mac   | What Bezalel-style setups and adapters use; see [Photon iMessage](https://photon.codes/platform/imessage) |
-| **BlueBubbles** (self-hosted on a Mac you control)                  | Historical / self-hosted alternative | REST/webhooks into your own agent or a Kody package if you already run a BlueBubbles Mac.                 |
-| **AirMessage / DIY Mac helper** (Shortcuts, AppleScript, `chat.db`) | Fragile                              | Works until an OS update; treat as temporary                                                              |
-| **Pure cloud "just works"**                                         | Not available                        | Something always bridges or hosts a line                                                                  |
-
-A later optional Kody package could wrap Photon webhooks the way Discord and
-AgentMail packages do. Prefer agent-native channels first unless you
-specifically want events landing in Kody packages with no model in the loop
-([Jobs, workflows, and webhooks](./triggers.md)).
+Use managed lines via [Photon Spectrum](https://photon.codes/platform/imessage),
+a BlueBubbles Mac (REST/webhooks), or a DIY Mac helper (Shortcuts, AppleScript,
+`chat.db`; fragile across OS updates). There is no bridge-free cloud setup.
+Prefer agent-native channels; use [package webhooks](./triggers.md) for
+unattended events.
 
 ## Simpler path: SMS without blue bubbles
 
-When blue-bubble iMessage is not required, use a normal phone number.
-
-[`@kody/twilio`](https://kody.codes/@kody/twilio) is the existing SMS lane:
-inbound SMS can wake a workflow or package; your agent (or a no-model job)
-replies. Same three layers - surface is SMS, brain is still your agent (or a
-deterministic package), tools are still Kody.
+Use [@kody/twilio](https://kody.codes/@kody/twilio) to wake an agent, workflow,
+or package on ordinary SMS.
 
 ## Parallel: Discord in the official Kody server
 
-Community chat often wants the same shape:
-
-1. Human posts in Discord (surface).
-2. `@Kody` or a grok-bot wake reaches an agent (brain).
-3. That agent calls Kody packages and memory (tools), then replies in-thread.
-
-Use the `grok-bot` Community example for the same split on Discord.
+See Community's `grok-bot` example: a Discord message wakes the agent, which
+calls Kody and replies in-thread.
 
 ## What to build vs what not to wait for
 

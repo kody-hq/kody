@@ -73,13 +73,9 @@ button. A self-hosted deployment uses its own origin plus `/connect/oauth`.
 
 ## Provider setup checklist
 
-The provider-side setup is the same for every provider:
-
-1. Create an OAuth app in the provider's developer console.
-2. Register the exact redirect URI above.
-3. Enable any APIs and scopes the integration needs.
-4. Paste the client ID (and client secret for confidential flows) into the
-   `/connect/oauth` setup form in Kody.
+Register the [callback](#redirect-uri), enable the provider's APIs and scopes,
+then paste the client ID and (for confidential flows) secret into
+`/connect/oauth`. See [provider setup](https://kody.codes/docs/connect).
 
 ## Query parameters
 
@@ -157,31 +153,15 @@ lacks them.
 
 ## Integration naming convention
 
-Integration identity is the canonical provider key: names are normalized to
-lowercase kebab (letters, numbers, `.`, `_`, `-`) on every save and lookup, so
-`GitHub`, `github`, and `Git Hub` all resolve to the same `github` connection.
-Each connection is a D1 row in `user_integrations` keyed by `(user_id, name)`. A
-connection points at a user-registered OAuth app (`app_slug` →
-`user_oauth_apps`). Connections share one `user_oauth_apps` row only when their
-entire app-level configuration matches: client credentials, provider endpoints,
-flow and PKCE, token exchange style, scope separator, and extra authorize
-params. Anything that differs gets its own app. Rotating an app's client
-credentials updates every connection sharing it.
+Names normalize to lowercase provider keys (letters, numbers, `.`, `_`, `-`);
+`GitHub` and `Git Hub` resolve to `github`. Use `<provider>-<purpose>` and
+`integrationList` to distinguish accounts. Apps share credentials only when all
+app-level settings match; rotation affects every connection on that app.
 
-Prefer integration names like `<provider>-<purpose>` when multiple accounts may
-exist: `google` for a default account, `google-business` for a business account,
-or `google-youtube-brand` for a brand identity. Agents should call
-`integrationList` up front when a provider may have multiple accounts connected.
-
-Manage integrations from `/@<slug>/-/integrations`. The list is one row per
-service; opening a row unfolds its connections in the table. User-registered
-integrations also resolve at `/@<slug>/-/integrations/apps/<app-slug>`.
-Disconnect a connected account or delete a user-registered integration from that
-expanded row - both ask for a second click, then offer Undo for a few seconds.
-App metadata and the client-secret rotation form live under Advanced details,
-with an explicit confirmation step. Agents can call `integrationOauthAppList`,
-`integrationOauthAppDelete`, and `integrationOauthAppRotateCredentials` when
-working outside the account UI.
+At `/@<slug>/-/integrations`, expand a service to disconnect or delete (confirm,
+then optional Undo). Open apps at `/@<slug>/-/integrations/apps/<app-slug>`;
+rotate under **Advanced details**. API: `integrationOauthAppList`,
+`integrationOauthAppDelete`, `integrationOauthAppRotateCredentials`.
 
 ## Not the same as MCP OAuth
 

@@ -25,15 +25,13 @@ source package in `from`.
 
 ## Map the need on each caller
 
-[Map the credential ID](./credentials.md#picking-a-credential) on the **entry
-package**, not the dependency. Different callers can use different accounts
-without changing the dependency.
+[Map by credential ID](./credentials.md#picking-a-credential) on the entry
+package, not the dependency.
 
 ## Scheduled and trigger runs
 
-A schedule or other trigger of the caller uses that trigger's mapping on the
-caller's package, then the caller's defaults. Map the need per trigger when one
-schedule should use a different account. See [Triggers](./triggers.md).
+Set per-trigger mappings on the entry package; they win over caller defaults.
+See [Triggers](./triggers.md).
 
 ## Pick per run
 
@@ -60,12 +58,10 @@ original run and keeps its credential's fill-placement rules.
 
 ## Name secrets in the manifest
 
-A newly published package may use only the credentials its `kody.credentials`
-closure declares. A secret name built at runtime from an account string (one
-secret per customer, for example) is not supported: any name the manifest does
-not list is refused with `credential_need_undeclared`. Declare one need and let
-each caller map it, open several with `multiple: true`, or pass a client in, as
-above.
+Computed names outside the `kody.credentials` closure fail
+`credential_need_undeclared`. Use caller mappings, `multiple: true`, or a passed
+client. See
+[stamp checks](../../packages/worker/src/credentials/credential-stamp.node.test.ts).
 
 ## Related
 

@@ -10,24 +10,19 @@ The platform mail domain is `USER_EMAIL_DOMAIN` or `inbox.` plus the
 
 ## Addressing model
 
-- Inbound `{handle}@<platform domain>` routes to the owning org. Personal
-  inboxes are provisioned at signup; other org inboxes are created on first
-  delivery.
-- `{handle}+{tag}` routes by base handle; the stored `to_addresses` preserves
-  the tag so a handler can branch on it. Reserved and unknown handles are
-  rejected. A tag resembling a system local still routes to the base org handle.
-- Apex addresses are system-only. Transactional `kody@<apex>` defaults Reply-To
-  to `support@<apex>`; `team@<apex>` is inbound-only and aliases support. Other
-  allowed system locals are defined by `systemEmailLocals`.
-- Outbound mail uses the acting person's verified, provisioned address,
-  including from a team org. Optional `from` is the person's address or a plus
-  alias. The
-  [From validator](../../packages/worker/src/mcp/capabilities/email/email-reply.ts)
-  enforces allowed overrides.
-- Replies default to the exact owned alias the message reached, or the base
-  address if none; legacy domains map to the canonical domain. A plus From
-  defaults Reply-To to that alias. Explicit `reply_to` on `emailSend` wins.
-  Replies retain `In-Reply-To` and deduplicated `References`.
+Inbound `{handle}@<platform domain>` routes to the owning org. Personal inboxes
+provision at signup, others on first delivery. `{handle}+{tag}` routes by base,
+even for system-like tags; `to_addresses` preserves the tag. Reserved and
+unknown handles fail.
+
+Apex mail is system-only: `kody@<apex>` replies to `support@<apex>` by default;
+`team@<apex>` is inbound-only and aliases support. See `systemEmailLocals` for
+other system locals. Outbound uses the acting person's verified, provisioned
+address even in team orgs; `from` may be that address or a plus alias
+([validator](../../packages/worker/src/mcp/capabilities/email/email-reply.ts)).
+Replies use the addressed owned alias or base address; legacy domains map to
+canonical. Plus From defaults Reply-To to that alias unless `emailSend.reply_to`
+overrides it. Replies preserve `In-Reply-To` and deduplicated `References`.
 
 ## Reply-all
 
@@ -125,49 +120,19 @@ or attachments only as needed.
 
 ## Spam controls
 
-Inbound mail is classified at receive time. Each stored message carries
-`classification` and an optional human-readable `classification_reason`.
-Receive-time classification is always `accepted` or `quarantined`; `spam` is
-only ever set by a person or an admin (see
-[Spam and archive](#spam-and-archive)). Decision order:
+Classification starts `accepted` or `quarantined`, never `spam`. See
+[trusted authentication rules](../../packages/worker/src/email/auth-verdict.node.test.ts);
+suspect mail defaults to quarantine with `Failed sender authentication.`
 
-1. **Authentication-Results verdict** - On the Email Worker `message.headers`,
-   Kody checks the first stamp in `Authentication-Results`, then the first in
-   `ARC-Authentication-Results` if the former is absent or untrusted. A stamp
-   must have a `cloudflare.net` authserv-id or a subdomain; Kody
-   [ignores stamps after the first comma in either header](../../packages/worker/src/email/auth-verdict.node.test.ts).
-   DMARC `fail`, or both SPF and DKIM `fail`/`softfail` with no recognized DMARC
-   result (`none` or `unknown`), marks the message suspect and stores it as
-   quarantined with reason `Failed sender authentication.` If neither header
-   supplies a trusted stamp, the auth verdict is not suspect; the other
-   classification rules still apply.
-2. **Per-org sender rules** - at classification time, rules match the RFC5322
-   From address (exact address or domain, including subdomains; address beats
-   domain). Early SMTP `block` still uses the envelope sender. Effects:
-   - `block` rejects at SMTP before any receive quota is charged (envelope
-     match), and quarantines at classification when From matches.
-   - `quarantine` stores the message as quarantined.
-   - `allow` stores the message as accepted and overrides auto-quarantine for
-     failed sender authentication.
-3. **Default** - when no sender rule decides the outcome, suspect mail is
-   quarantined and everything else is accepted. Owners release quarantined mail
-   with `emailMessageClassify` (`classification: "accepted"`) or Not spam in the
-   inbox UI.
+Each org can store up to 200 rules via `emailSenderRuleList` / `Set` / `Delete`.
+Match the display From by address or domain (subdomains included; address wins).
+`block` rejects the envelope sender at SMTP before quota and quarantines a
+matching From. `quarantine` stores separately; `allow` overrides auth
+quarantine. Use `emailMessageClassify` or **Not spam** to release mail and
+`emailMessageList` / inbox views to filter it.
 
-Each org may store at most 200 sender rules. Manage them with
-`emailSenderRuleList`, `emailSenderRuleSet` (kind / value / effect / note), and
-`emailSenderRuleDelete`. Reclassify a stored inbound message with
-`emailMessageClassify`, or filter `emailMessageList` by `view`.
-
-On `/@<slug>/-/email`, quarantined and spam messages show a badge (with the
-reason as tooltip/secondary text), the list filters by view, and inbound
-messages offer Mark as spam / Not spam actions that call the same
-reclassification path.
-
-Subscription dispatch uses the receive-time classification exactly once:
-accepted mail fires `email.message.received`; quarantined mail fires
-`email.message.quarantined` instead. Later reclassification never retroactively
-dispatches either topic.
+The receive-time outcome dispatches exactly one of `email.message.received` or
+`email.message.quarantined`. Reclassification never dispatches either topic.
 
 ### Spam and archive
 
@@ -211,27 +176,20 @@ Each triage change is audit logged (`emailMessageClassify`, category `account`).
 
 ## Who an inbound email runs as
 
-Enable a package for a sender from a message at `/@<slug>/-/email` using Owner
-or `email:read` access. The approval page prefills `sender_kind` and
-`sender_value`. `enablementEnable` can only resume an unchanged, approved email
-sender rule. Accepted and quarantined subscriptions each need their own rule.
+From `/@<slug>/-/email`, an Owner or `email:read` holder approves `sender_kind`
+and `sender_value` per accepted/quarantined subscription. `enablementEnable` can
+only resume an unchanged approved rule.
 
-From must authenticate with DMARC pass or aligned SPF, not DKIM alone:
+From needs DMARC pass or aligned SPF (not DKIM alone). Verified org members
+match their `member` rule on packages they can execute; authenticated
+non-members match address/domain/`any_authenticated`. Spoofed, unauthenticated,
+unverified or suspended senders match nothing, even when stored. Check
+`inbound-email-sender-unverified` for a missing verdict.
 
-| Sender                                                                      | Which enabled rules match                                            |
-| --------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Verified authenticated current org member                                   | `member` with their ID, on packages they can run (`package:execute`) |
-| Authenticated non-member, including a former member or outside collaborator | Exact address, domain, or `any_authenticated`                        |
-| Unauthenticated, spoofed, or unverified/suspended member                    | None, even if a classification allow rule stored the mail            |
-
-Unmatched mail stays in the inbox. A missing verdict may still permit storage;
-check `inbound-email-sender-unverified` logs. A personal org can keep an
-`any_authenticated` catch-all or narrow it on **Triggers** or from a stored
-message. Rules are independent. Team orgs start with no email enablements; a
-ruleless row matches nothing.
-
-Runs use the enabler's live identity, credentials, and access, without fallback.
-Usage bills the inbox org. See [Triggers](../guides/triggers.md).
+Personal orgs can keep or narrow an `any_authenticated` catch-all in
+**Triggers**. Team orgs start without enablements; a ruleless row matches
+nothing. The enabler's live identity and credentials apply, no fallback. The
+inbox org pays.
 
 ## `email.message.received` package subscription
 
@@ -253,40 +211,10 @@ different event name). Packages subscribe in `package.json#kody.subscriptions`:
 }
 ```
 
-Handlers receive a metadata-first payload:
-
-```ts
-type EmailMessageReceivedEvent = {
-	event: 'email.message.received'
-	message: {
-		id: string
-		inbox_id: string | null
-		from_address: string | null
-		envelope_from: string | null
-		to_addresses: Array<string>
-		cc_addresses: Array<string>
-		reply_to_addresses: Array<string>
-		subject: string | null
-		message_id_header: string | null
-		in_reply_to_header: string | null
-		references: Array<string>
-		processing_status: 'stored' | 'sent' | 'failed'
-		received_at: string | null
-		created_at: string
-	}
-	attachments: Array<{
-		id: string
-		filename: string | null
-		content_type: string | null
-		content_id: string | null
-		disposition: string | null
-		size: number
-		storage_kind: string
-		storage_key: string | null
-		created_at: string
-	}>
-}
-```
+See the
+[inbound payload producer](../../packages/worker/src/email/package-subscriptions.ts)
+(`buildEmailReceiptSubscriptionEnvelope`) for message and attachment metadata
+fields.
 
 The event does not include parsed bodies or attachment bytes. Fetch those only
 when the handler needs them with `emailMessageGet`, `emailAttachmentGet`, or the
@@ -312,50 +240,10 @@ Cloudflare Email Sending lifecycle events dispatch
 stores the event idempotently, and updates the outbound message's latest
 delivery status. Email Routing events are not part of this topic.
 
-The metadata-first payload contains the owned Kody message and the provider
-delivery event:
-
-```ts
-type EmailMessageDeliveryUpdatedEvent = {
-	event: 'email.message.delivery.updated'
-	message: {
-		id: string
-		inbox_id: string | null
-		thread_id: string | null
-		from_address: string | null
-		to_addresses: Array<string>
-		subject: string | null
-		processing_status: 'stored' | 'sent' | 'failed'
-		provider_message_id: string | null
-		delivery_status:
-			| 'delivered'
-			| 'deferred'
-			| 'bounced'
-			| 'failed'
-			| 'rejected'
-			| 'complained'
-			| null
-		delivery_status_at: string | null
-		sent_at: string | null
-		created_at: string
-	}
-	delivery: {
-		event_id: string
-		status: NonNullable<
-			EmailMessageDeliveryUpdatedEvent['message']['delivery_status']
-		>
-		terminal: boolean
-		sender: string
-		recipient: string
-		delivery: Record<string, unknown>
-		bounce: Record<string, unknown> | null
-		failure: Record<string, unknown> | null
-		rejection: Record<string, unknown> | null
-		complaint: Record<string, unknown> | null
-		occurred_at: string
-	}
-}
-```
+See the
+[delivery payload producer](../../packages/worker/src/email/package-subscriptions.ts)
+(`dispatchEmailDeliverySubscriptionEvents`) for the `message` and `delivery`
+fields.
 
 `deferred` means Cloudflare still has delivery retries pending; handlers should
 not independently resend the message. Cloudflare automatically suppresses hard

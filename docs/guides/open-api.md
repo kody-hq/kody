@@ -30,32 +30,17 @@ to Kody.
 
 ## Mint a scoped API token
 
-With MCP `api` available, mint a token (value returned once). Lifetime is
-required: `short` (1h idle / 24h max), `long` (14d idle / 3mo max), or both
-`idle_ttl_seconds` and `max_lifetime_seconds`. Tokens default to
-`org_binding: "org"` (fixed to the current request org). Pass
-`"org_binding": "user"` for a person-owned token that selects an org per request
-with `?org=<slug>` (see [Git credential helper](./auth-setup-git.md)).
+Call
+`api({ operationId: "tokenCreate", params: { name: "ci-bot", scopes: ["org:read", "search:read"], lifetime: "short" } })`.
+Lifetime is required: `short` (1h idle / 24h max), `long` (14d idle / 3mo max),
+or both `idle_ttl_seconds` and `max_lifetime_seconds`. Default
+`org_binding: "org"` fixes the org; `"user"` selects per request with
+`?org=<slug>`.
 
-```json
-{
-	"operationId": "tokenCreate",
-	"params": {
-		"name": "ci-bot",
-		"scopes": ["org:read", "search:read"],
-		"lifetime": "short"
-	}
-}
-```
-
-Include `"org:execute"` in `scopes` only when a headless CLI needs
-CapabilityProxy / package-graph over a `kody_at_…` token (see
-[Local CLI execute](./local-execute.md)). Put the value in the environment
-(`KODY_API_TOKEN`); never paste it into chat.
-
-List and revoke with `tokenList` / `tokenRevoke`, or the same operations over
-HTTP. Step by step, plus the CLI fallback: [API tokens](./api-tokens.md)
-(`guide:api_tokens`).
+Store the one-time value as `KODY_API_TOKEN`, not in chat. Include `org:execute`
+only for headless CapabilityProxy/package-graph access
+([local execute](./local-execute.md)). See [API tokens](./api-tokens.md)
+(`guide:api_tokens`) for list, rotate, and revoke.
 
 ## Edit a Files page (`pagePatch`)
 
@@ -90,31 +75,11 @@ operations; the batch applies whole or not at all.
 }
 ```
 
-Each operation has a `kind` and accepts only the fields for that kind, as do
-blocks in the batch. `after_id` names a block present at that step in the batch,
-other than the block being moved; `null` places the block first. A `replace`
-supplies the whole replacement block with the ID of the block it replaces.
-
-| Operation `kind` | Fields                                       |
-| ---------------- | -------------------------------------------- |
-| `insert`         | `after_id`, `block` (a new block with an id) |
-| `replace`        | `block` (same `id` as the block to replace)  |
-| `move`           | `block_id`, `after_id`                       |
-| `remove`         | `block_id`                                   |
-
-Every block has an `id` UUID and a `kind`:
-
-| Block `kind`                                                                                | Fields                                                     |
-| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `paragraph`, `heading`, `bullet`, `numbered`, `task`, `quote`, `callout`, `code`, `mermaid` | `text`, optional boolean `checked` (used by tasks)         |
-| `table`                                                                                     | `rows`: one or more nonempty string arrays of equal length |
-| `file`                                                                                      | `fileId`: an attached file ID                              |
-| `collapse`, `link`                                                                          | `title`, `text`                                            |
-| `contents`                                                                                  | none                                                       |
-
-If `kind` is missing or invalid, validation lists the supported kinds and their
-fields. For an unexpected field, validation lists the fields for that kind and
-suggests a correction when it recognizes the name.
+Use the [`pagePatch` operation schema](https://api.kody.codes/openapi.json) for
+operation and block fields; validation names the allowed fields for invalid
+kinds or unexpected fields. `after_id` points to a block present at that step
+(not the moved block), or `null` for first. A replacement uses the existing
+block ID.
 
 ### Retry and rebase
 

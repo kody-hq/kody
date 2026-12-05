@@ -37,23 +37,10 @@ Open
 [github.com/settings/tokens/new](https://github.com/settings/tokens/new) also
 work and grant coarser access.
 
-On that page:
-
-1. Name the token.
-2. Set **Expiration** to the date GitHub offers that matches how long you want
-   the token. 90 days is the usual fine-grained choice. That date lives at
-   GitHub. Kody’s Expires field is separate and comes on the next step.
-3. Choose **Only select repositories** (or all repositories).
-4. Pick the repository permissions this task needs. Reporting starts with
-   **Contents: Read-only** and **Pull requests: Read-only**. A readiness check
-   also wants **Commit statuses: Read-only** and **Actions: Read-only**. There
-   is no Checks permission for fine-grained tokens, so they can't read
-   individual check runs; see [Pull request readiness](#pull-request-readiness).
-   Add write permissions when the automation mutates.
-5. Generate the token and copy it once.
-
-When the token is copied, open
-`search({ entity: "guide:provider_github#save-the-token" })`.
+Select repositories, set a GitHub expiry (typically 90 days for fine-grained),
+and copy the token once. Reporting needs **Contents** and **Pull requests**
+read; readiness also needs **Commit statuses** and **Actions** read. Add write
+only for mutations. Fine-grained tokens cannot list check runs.
 
 ## Save the token
 
@@ -120,56 +107,27 @@ from the check-runs API. Read PR readiness with:
 Other apps' checks count in the verdict but are unnamed. Rollup states include
 `SUCCESS`, `PENDING`, `EXPECTED`, `FAILURE`, and `ERROR`.
 
-The verdict query, run in `execute`:
+POST this query to `https://api.github.com/graphql` with the GitHub credential.
+Check HTTP status and GraphQL `errors`. A null rollup means no checks.
 
-```ts
-import { credential } from 'kody:runtime'
-
-export default async function main() {
-	const github = await credential('github')
-	const response = await github.fetch('https://api.github.com/graphql', {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json',
-		},
-		body: JSON.stringify({
-			query: `query ($owner: String!, $repo: String!, $number: Int!) {
-				repository(owner: $owner, name: $repo) {
-					pullRequest(number: $number) {
-						commits(last: 1) {
-							nodes {
-								commit {
-									oid
-									statusCheckRollup { state contexts { totalCount } }
-								}
+```graphql
+query ($owner: String!, $repo: String!, $number: Int!) {
+	repository(owner: $owner, name: $repo) {
+		pullRequest(number: $number) {
+			commits(last: 1) {
+				nodes {
+					commit {
+						oid
+						statusCheckRollup {
+							state
+							contexts {
+								totalCount
 							}
 						}
 					}
 				}
-			}`,
-			variables: { owner: 'acme', repo: 'api', number: 42 },
-		}),
-	})
-	type Rollup = { state: string; contexts: { totalCount: number } } | null
-	type Commit = { oid: string; statusCheckRollup: Rollup }
-	const body = (await response.json()) as {
-		data?: {
-			repository: {
-				pullRequest: { commits: { nodes: Array<{ commit: Commit }> } }
 			}
 		}
-		errors?: Array<{ message: string }>
-	}
-	if (!response.ok || body.errors?.length) {
-		throw new Error(
-			`GitHub GraphQL failed: ${response.status} ${JSON.stringify(body.errors)}`,
-		)
-	}
-	const commit = body.data!.repository.pullRequest.commits.nodes[0]!.commit
-	return {
-		headSha: commit.oid,
-		state: commit.statusCheckRollup?.state ?? 'NO_CHECKS',
-		totalCount: commit.statusCheckRollup?.contexts.totalCount ?? 0,
 	}
 }
 ```
@@ -214,16 +172,11 @@ Kody picks up the refresh token.
 https://kody.codes/connect/oauth?provider=github&authorizeUrl=https%3A%2F%2Fgithub.com%2Flogin%2Foauth%2Fauthorize&tokenUrl=https%3A%2F%2Fgithub.com%2Flogin%2Foauth%2Faccess_token&flow=confidential&scopes=read%3Auser%20notifications&allowedHosts=api.github.com
 ```
 
-For a team organization, add `&org=<team-slug>` so the app and connection are
-saved there; without it they go to the personal organization (see
-`guide:oauth`).
+For team setup add `&org=<team-slug>`
+([org selection](../oauth.md#choosing-the-organization-org)).
 
-Decoded: authorize URL `https://github.com/login/oauth/authorize`, token URL
-`https://github.com/login/oauth/access_token`, `flow=confidential`, scopes
-`read:user notifications` (space-separated; adjust per the Scopes section), and
-`allowedHosts=api.github.com`. Add `pkce=true` to layer S256 PKCE on top of the
-confidential exchange. Paste the client ID and secret into the setup form, then
-authorize.
+Add `pkce=true` to layer S256 PKCE on top of the confidential exchange. Paste
+the client ID and secret into the setup form, then authorize.
 
 ## Verify
 

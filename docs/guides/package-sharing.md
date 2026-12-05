@@ -61,64 +61,24 @@ need manage access on the package.
 
 ### Everyone in this organization
 
-To give every member of a team org the same access to one package, grant it to
-the org itself with `subject_type: "org"` instead of granting each person:
+Set `subject_type: "org"` instead of `"user"` and omit `username`. Omit
+`subject_id` or use the owning org ID. One live grant covers current and future
+members, not outsiders. No personal orgs, org resources, or execution contexts.
+An `everyone` team with Use plus an
+[invite link that joins it](/docs/organizations#invite-links) also works.
 
-```json
-{
-	"resource_type": "package",
-	"resource_id": "<package id>",
-	"subject_type": "org",
-	"preset": "use"
-}
-```
-
-The grant is checked live against org membership every time access is checked,
-so it covers current members and anyone who joins later, and someone who leaves
-the org loses it at once. Kody writes one grant, never one row per member. It
-covers only the package it is granted on; everything else stays private, and
-outside collaborators and other orgs get nothing. `subject_id` may be omitted or
-must be this org's id: an everyone grant cannot name another org, cannot target
-`resource_type: "org"` or an execution context, and is refused in a personal org
-(which has no other members).
-
-An `everyone` team with Use on the package, plus an
-[org invite link](/docs/organizations) that adds new people to that team, keeps
-working the same way.
-
-`accessList` shows who holds what across the org. `accessRevoke` removes one
-grant by `grant_id`. To change someone's preset, call `accessGrant` again for
-the same subject; it updates the grant.
+`accessList` lists grants; `accessRevoke` takes `grant_id`. Reapply
+`accessGrant` for the same subject to change the preset.
 
 ## Package collaborators
 
-For one package, three calls cover teams, members, and everyone in the owning
-org. Each needs Manage on the package, and `package_id` accepts the
-saved-package UUID or the package name leaf (`@owner/leaf` or `leaf`).
-
-- `packageCollaboratorList` (`{ "package_id": "…" }`) lists everyone who holds a
-  grant on the package: everyone in the org (`kind: "org"`), teams, members, and
-  outside collaborators, each with `grant_id`, `kind`, username or team slug,
-  and preset.
-- `packageCollaboratorSet` adds a team, an org member, or everyone in the org,
-  or changes the preset of one already listed. Pass exactly one of `team_slug`,
-  `team_id`, `username`, `user_id`, or `everyone: true`, plus a preset or an
-  advanced `permissions` list. A person outside the org becomes an outside
-  collaborator. Owners already have full access:
-
-  ```json
-  {
-  	"package_id": "release-notes",
-  	"team_slug": "writers",
-  	"preset": "contribute"
-  }
-  ```
-
-- `packageCollaboratorRemove` (`{ "package_id": "…", "grant_id": "…" }`) removes
-  one collaborator, including an outside collaborator.
-
-These run through `accessGrant` and `accessRevoke`, so they are checked and
-audited the same way.
+With Manage on the package, use `packageCollaboratorList`,
+`packageCollaboratorSet`, or `packageCollaboratorRemove` with `package_id`
+(saved UUID, `@owner/leaf`, or `leaf`). Set takes one selector: `team_slug`,
+`team_id`, `username`, `user_id`, or `everyone: true`, plus a preset or
+`permissions`. Nonmembers become outside collaborators. Owners already have full
+access. List returns org/team/member/outside grants; Remove takes `grant_id`.
+These calls use the same checks and audit as `accessGrant` / `accessRevoke`.
 
 ## On the web
 
@@ -139,52 +99,23 @@ to manage one person's package, app, and credential grants. Use
 
 ## Open API
 
-The same calls are on the [Open API](/docs/open-api) (`/openapi.json`):
-
-| Call                                                        | Capability                  |
-| ----------------------------------------------------------- | --------------------------- |
-| `GET /v1/packages/{package_id}/collaborators`               | `packageCollaboratorList`   |
-| `POST /v1/packages/{package_id}/collaborators`              | `packageCollaboratorSet`    |
-| `DELETE /v1/packages/{package_id}/collaborators/{grant_id}` | `packageCollaboratorRemove` |
-| `POST /v1/access/grants`                                    | `accessGrant`               |
-| `POST /v1/access/grants/{grant_id}/revoke`                  | `accessRevoke`              |
-| `POST /v1/access/invites`                                   | `inviteCreate`              |
-| `POST /v1/access/invites/{invite_id}/revoke`                | `inviteRevoke`              |
+Find collaborator, grant, and invite routes by operation ID in
+[`/openapi.json`](https://api.kody.codes/openapi.json). See
+[Open API](./open-api.md#mint-a-scoped-api-token) for authentication.
 
 ## Invite someone who has no access yet
 
-`inviteCreate` with `kind: "grant"` sends the same grant to an email address or
-username. The token is shown once, with a prompt for the invitee's agent:
+Call `inviteCreate` with `kind: "grant"`, `email` or `username`,
+`resource_type: "package"`, `resource_id` and `preset`. Share the one-time
+token. The recipient calls `inviteAccept` or uses Waiting (verified email
+required for email invites). Nothing attaches until they accept. Invites expire
+after seven days; `inviteRevoke` cancels a pending one.
+[Acceptance rechecks](../../packages/worker/src/mcp/capabilities/access/invites.ts)
+package Manage or org Owner authority.
 
-```json
-{
-	"kind": "grant",
-	"email": "jesse@example.com",
-	"resource_type": "package",
-	"resource_id": "<package id>",
-	"preset": "use"
-}
-```
-
-The invitee calls `inviteAccept` with the token, or chooses **Accept** on the
-invite card on their Waiting page (an email invite needs a verified email
-there). Nothing attaches before they accept. Invites expire after 7 days;
-`inviteRevoke` cancels a pending one.
-[Acceptance rechecks the inviter's current authority](../../packages/worker/src/mcp/capabilities/access/invites.ts).
-For a package grant invite, the inviter must still have package manage access or
-org Owner authority.
-
-Use `kind: "membership"` to add someone to the whole **team** org instead (with
-a role and optional teams). Members hold the org-level basics plus what they are
-granted. Owners hold everything; Admins hold everything except deleting the org
-and changing Owners. Membership invites are refused on a personal (signup) org;
-create a team org to invite people.
-
-Personal orgs can still grant Use/Contribute/Manage on packages via
-`accessGrant` / `inviteCreate` `kind: "grant"` and revoke with `accessRevoke`.
-The web Grants page and per-person **Access** page are aimed at team orgs. In a
-personal org, invite and remove collaborators from the package's
-[Collaborators tab](#on-the-web), or use those capabilities.
+Use `kind: "membership"` for [team-org membership](./organizations.md#invites);
+personal orgs only invite package collaborators through the
+[Collaborators tab](#on-the-web) or these calls.
 
 ## Unmappable credentials
 
@@ -216,63 +147,34 @@ caller substitution. See
 
 ## What a collaborator can do
 
-On a saved package page, Kody
-[checks permissions in the package's owning org](../../packages/worker/src/app/package-page.ts).
-`package:read` opens the owner view; the page checks `package:write`,
-`package:publish`, and `package:delete` separately for the corresponding
-controls. A public Community listing can be opened without access to the owner
-view.
-
-Someone who holds a grant but is not a member is an **outside collaborator**.
-They must connect with **your** org selected at consent. Then they can:
-
-- Read and run the packages they hold Use on
-- Run ad hoc code that imports those packages
-- Search the shared catalog
-
-A grant does not make an outside collaborator a member. For example, a
-[signed-in visitor without read access](../../packages/worker/src/app/package-page.node.test.ts)
-can see an access-denied message at a private package URL, but not the owner
-view.
+Outside collaborators are not members. Select the owning org at consent; Use
+lets them run, import in ad hoc code, and search shared packages.
+[Owner-view checks](../../packages/worker/src/app/package-page.node.test.ts)
+enforce Read and separate write/publish/delete. Public Community listings are
+separate.
 
 ### Who pays when a Use collaborator runs your package
 
-A collaborator connects to the owning org. That org pays for usage, credits,
-fetches, and pooled execute limits. Grant-only collaborators use the pool
-without adding a paid seat. See
-[how the execute pool is sized](./organizations.md#execute-limits-one-org-wide-pool).
-
-For an internal app, an outside collaborator's personal org pays for their
-metered visit; the publisher pays for Worker compute. An internet-visible app's
-publisher pays for every visit. See
-[app visit billing](/docs/package-apps#who-pays-for-visits).
+The owning org pays for runs, fetches, credits, and
+[pooled execute](./organizations.md#execute-limits-one-org-wide-pool);
+grant-only collaborators add no seat. For an internal app visit, the outside
+collaborator's personal org pays metered visit usage; the publisher pays Worker
+compute and all internet-visible visits. See
+[app billing](/docs/package-apps#who-pays-for-visits).
 
 ### Secrets and integrations on a granted run
 
-Every run acts as a person, and a credential resolves only when that person
-holds Use on it. When Jesse runs **your** package in your org:
-
-- Secret **values** and integration tokens come from **your** org
-- Jesse never gets `secret:read` from a Use grant
-- Each secret or integration the package reads needs Jesse's own `secret:use` or
-  `integration:use` on it. A Use grant on the package does not include them;
-  grant them on the credential: `accessGrant` with `resource_type: "credential"`
-  and the `credential_id` from `secretList` (or `integrationList`,
-  `mcpServerList`, `secretProviderList`). The grant follows the credential if it
-  is renamed, and ends if it is deleted
-- The package rules then narrow that use: `package:execute` on the package, and
-  each secret or integration must allow that package (host allowlist,
-  `allowed_packages`, or self-authored rules for user secrets)
-- The same applies to `credential(key)` in Jesse's own ad hoc code
-
-See [Secrets](/docs/secrets) for host and package allowlists.
+The run uses the owning org's credentials, but package Use does not grant
+credential Use or expose values. Use `accessGrant` with
+`resource_type: "credential"` and the ID from `secretList`, `integrationList`,
+`mcpServerList`, or `secretProviderList`. The grant follows renames and ends on
+delete. Host and package allowlists still apply, including in ad hoc code; see
+[credentials](./credentials.md#requests-with-credentials).
 
 ### Triggers in a shared package
 
-Approving a job, subscription, or webhook runs it as the approving person, with
-their live grants. It pauses if they lose access and still bills the owning org.
-See
-[automation identity](./organizations.md#automation-runs-as-the-person-who-turned-it-on).
+[Trigger approval](./organizations.md#automation-runs-as-the-person-who-turned-it-on)
+runs as the approver, pauses when grants are lost, and bills the owning org.
 
 ## Share with a link
 

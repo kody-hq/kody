@@ -12,45 +12,18 @@ category: platform
 
 # Offload work that does not fit a Worker isolate
 
-Kody packages run on Cloudflare Workers. Publish checks and artifact rebuilds
-bundle every declared npm dependency inside a short-lived isolate. A dependency
-graph that is fine in ad hoc `execute` can still fail those checks with an
-isolate memory or CPU reset.
-
-Kody does not host containers or long-running processes for a package. The owner
-operates that process. The saved package stays a thin orchestrator:
-authenticate, call the process, store results, notify. See
+When `repoRunChecks` or artifact rebuild hits isolate memory/CPU limits, move
+the heavy dependency to an owner-operated process. Ad hoc success does not prove
+publish will work. This is not a fix for `tslib` / `import_tslib.default`
+interop, missing exports, type checks, or host approval. See
 [No package services primitive](../contributing/decisions/0025-no-package-services-primitive.md).
-
-Load this guide when:
-
-- `repoRunChecks` or publish artifact rebuild reports that bundle validation
-  exceeded the isolated runner's memory or CPU limits
-- a Worker-compatible library is too large to bundle (PDF.js / `unpdf`, native
-  addons, browsers, multi-minute CPU, large WASM)
-- you are about to vendor or dynamically import the same graph to "get around"
-  the check - that still bundles it
-
-Do **not** use this guide for CJS/ESM helper interop (`tslib` /
-`import_tslib.default`), missing exports, typecheck failures, or host-approval
-errors. Those are different failures.
 
 ## The pattern
 
-1. Keep the Kody package. It owns secrets, storage, jobs, and the callable
-   surface.
-2. Stop and show the owner a plan before creating paid compute. They create the
-   process (Cloudflare Container, [Fly](https://fly.io) machine, or a box they
-   already run). Do not open a cloud account or start a machine from `execute`.
-3. The process exposes a narrow HTTPS API or MCP server. Prefer one job (extract
-   text, render a page) over an unrestricted shell.
-4. Save the base URL and a bearer token as secrets. Mount them on the package.
-   Ask the owner to approve the fetch host.
-5. The package `fetch`es that URL (or calls `kody.mcp["name"]` for an MCP
-   server). It does not import the heavy library.
-
-A home or LAN process uses the [home MCP guide](./local-mcp-tunnels.md) instead
-of a public container.
+Keep credentials, jobs, and storage in the package. Present a plan before the
+owner creates paid compute; never provision it from `execute`. Call a narrow
+HTTPS API or MCP tool, not a shell. For a LAN process see
+[Home MCP](./local-mcp-tunnels.md).
 
 ## What stays in the package
 
@@ -95,26 +68,14 @@ need.
 
 ## What does not stay in the package
 
-- `unpdf`, `pdfjs-dist`, Playwright, native addons, or other graphs that blow
-  the isolate
-- "Make the import dynamic so checks skip it" - checks still bundle declared
-  dependencies
-- A Kody-owned container binding or package service
-
-Ad hoc `execute` skips publish checks, so a large import can appear to work
-there and still be unpublishable. Treat execute success as a prototype, not a
-publish signal.
+Remove `unpdf`, `pdfjs-dist`, Playwright, native addons, and similar large
+graphs. Vendoring or dynamic imports still bundle declared dependencies. No
+Kody-owned container binding.
 
 ## Owner-operated runtimes
 
-These are examples, not a Kody product surface. The owner picks one and pays it:
-
-- **Cloudflare Containers** - a container next to Workers, called over HTTPS
-- **Fly Machines** - a small always-on or scale-to-zero process
-- **An existing box** - home NAS, VPS, or CI runner with a locked-down API
-
-Write the extractor as a small HTTP service. Cap request body size and page
-count. Return structured text, not a raw PDF.js handle.
+Use a Cloudflare Container, [Fly](https://fly.io) machine, or existing box. The
+owner pays. Cap request size and page count; return structured text.
 
 ## Secrets and approval
 
@@ -128,15 +89,8 @@ count. Return structured text, not a raw PDF.js handle.
 
 ## If the isolate-limit error is a surprise
 
-The check message points here on purpose. Typical causes:
-
-- A large npm dependency, even unused by some exports - every bundle target that
-  imports it pays the cost
-- Vendored `node_modules` or generated data files in the repo
-- Twenty exports each inlining the same heavy graph
-
-Fix: remove the heavy dependency from the package, move that work to the owner's
-process, and keep the Kody side to the snippet above.
+Check large dependencies, vendored `node_modules`, generated files, and many
+exports bundling the same graph. Remove the graph before retrying.
 
 ## Publishing a package that is too big
 

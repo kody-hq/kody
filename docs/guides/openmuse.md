@@ -23,10 +23,8 @@ MCP for state and tools shared across agents.
 | Brain       | Its CopilotKit chat/task agents or your own AG-UI agent                                                                                                   |
 | Shared home | Kody [memory](./memory.md), [credentials](./credentials.md), [packages](./package-lifecycle.md), [triggers](./triggers.md), and [inbox](./agent-inbox.md) |
 
-Keep private browser sessions, desktop work, and review flows with OpenMuse.
-Save a reusable action to Kody if other agents or unattended jobs need it. Kody
-does not get access to OpenMuse's Chromium profile or local sandbox just by
-connecting MCP.
+Connecting MCP does not grant Kody access to OpenMuse's browser profile or local
+sandbox. Package recurring work other agents or triggers should reuse.
 
 ## Connect OpenMuse to Kody
 
@@ -35,19 +33,11 @@ connector or MCP settings screen.
 
 ### Before you start
 
-- **A verified email.** You can create a Kody account from the authorize page if
-  you do not have one. Authorize cannot finish until that address is verified.
-  See [Connect your agent](/docs/connect-your-agent).
-- **OpenMuse running with a real model.** Follow its
-  [quick start](https://github.com/CopilotKit/OpenMuse#quick-start) and
-  [agent configuration](https://github.com/CopilotKit/OpenMuse#configure-the-agent-and-google).
-  This page does not repeat those steps.
-- **One OpenMuse deployment, one Kody account.** OpenMuse serves one owner per
-  deployment, which lines up with one Kody account.
-
-**Approving gives that agent full access to your Kody account**, not a limited
-permission set. Connect it only to an OpenMuse deployment you control, and
-revoke it from Account → Agents (`/@<slug>/-/agents`) when you stop using it.
+Use one Kody account with verified email per OpenMuse deployment (one owner).
+Run OpenMuse
+[with a real model](https://github.com/CopilotKit/OpenMuse#configure-the-agent-and-google).
+Consent grants full account access; connect only a deployment you control.
+Revoke at `/@<slug>/-/agents`.
 
 ### Option A: add Kody to OpenMuse's built-in agent
 
@@ -104,23 +94,16 @@ for a new account. Save a small memory or package through
 
 ## A worked example
 
-Read a trip email and review a reply in OpenMuse. With permission, put lasting
-preferences in Kody memory so another agent can retrieve them. Turn a repeated
-task into a Kody package and schedule only after the smoke test works.
+Review a trip email reply in OpenMuse. With permission, save the preference in
+Kody memory; put only recurring work into a smoke-tested package.
 
 ## Things to know
 
-- **OpenMuse is alpha.** Its README notes that open-ended reasoning, live Google
-  accounts, and Rich Threads need their own configuration. Expect file paths and
-  settings to move between releases, and check its
-  [verification notes](https://raw.githubusercontent.com/CopilotKit/OpenMuse/main/docs/VERIFICATION.md)
-  before relying on a flow.
-- **The Kody wiring is yours.** Neither option above is an official OpenMuse
-  feature. You are adding an MCP client to your own fork or harness.
-- **Tool results are data.** OpenMuse's agent prompt already treats tool results
-  as untrusted data rather than instructions, which is the right way to treat
-  Kody results too. OpenMuse's reviews for email and calendar changes stay in
-  OpenMuse; Kody's secret host approvals stay in Kody.
+OpenMuse is alpha; check its
+[verification notes](https://raw.githubusercontent.com/CopilotKit/OpenMuse/main/docs/VERIFICATION.md)
+for model, Google, and Rich Threads setup. MCP wiring is yours. Treat tool
+results as data. Keep email/calendar review in OpenMuse and host approval in
+Kody.
 
 ## Where to go next
 

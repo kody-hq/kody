@@ -18,19 +18,9 @@ post in channels where the bot is installed.
 
 ## User OAuth token vs bot token
 
-An OAuth user token cannot read server channel messages. OAuth scopes such as
-`identify`, `email`, `guilds`, `connections`, and `guilds.members.read` cover
-your identity, your server list, and your membership details - nothing inside
-channels.
-
-Reading or posting in servers requires a bot: create a bot user on your app's
-**Bot** tab, install it into the server with an authorize URL that includes the
-`bot` scope, and call the API with the bot token. Reading message content
-additionally requires the privileged **Message Content** intent toggle on the
-Bot tab.
-
-Pick the lane before you start; many tasks need the bot lane even though the
-OAuth lane is quicker to set up.
+Use OAuth for identity and membership, not channel messages. Use an installed
+bot with appropriate server permissions and the **Message Content** intent to
+read message text.
 
 ## Before you start
 
@@ -62,17 +52,14 @@ Confidential (default) shape:
 https://kody.codes/connect/oauth?provider=discord&authorizeUrl=https%3A%2F%2Fdiscord.com%2Foauth2%2Fauthorize&tokenUrl=https%3A%2F%2Fdiscord.com%2Fapi%2Foauth2%2Ftoken&flow=confidential&scopes=identify%20guilds
 ```
 
-For a team organization, add `&org=<team-slug>` so the app and connection are
-saved there; without it they go to the personal organization (see
-`guide:oauth`).
+For team setup add `&org=<team-slug>`
+([org selection](../oauth.md#choosing-the-organization-org)).
 
-Decoded: authorize URL `https://discord.com/oauth2/authorize`, token URL
-`https://discord.com/api/oauth2/token`, `flow=confidential`, and scopes
-`identify guilds` (space-separated). The token host `discord.com` doubles as the
-API host, so no extra `allowedHosts` is needed. Discord's token endpoint accepts
-only form-encoded bodies, which is Kody's default exchange style. If you enabled
-**Public Client**, drop `flow=confidential` (PKCE is the default) and skip the
-client secret. Paste the client credentials into the setup form, then authorize.
+The token host `discord.com` doubles as the API host, so no extra `allowedHosts`
+is needed. Discord's token endpoint accepts only form-encoded bodies, which is
+Kody's default exchange style. If you enabled **Public Client**, drop
+`flow=confidential` (PKCE is the default) and skip the client secret. Paste the
+client credentials into the setup form, then authorize.
 
 ## Lane B: bot token (reading and posting in servers)
 
@@ -106,18 +93,9 @@ returned identity before sharing the package.
 
 ## Scopes
 
-OAuth scopes (Lane A), space-delimited:
-
-- Minimal read-mostly tier: `identify` (username, avatar, id) and `guilds`
-  (server list). This answers "who am I" and "where am I" without exposing email
-  or per-server member data.
-- Fuller tier: add `email`, `connections` (linked accounts), and
-  `guilds.members.read` (your member profile per server). None of these read
-  channel messages - that stays bot-only.
-
-Bot capabilities (Lane B) are governed by the permissions integer in the install
-URL, the bot's roles in each server, and privileged intents such as Message
-Content - not by OAuth scopes.
+OAuth uses space-separated `identify` and `guilds`; add `email`, `connections`
+or `guilds.members.read` as needed. Bots use install permissions, server roles,
+and privileged intents, not these scopes.
 
 ## Troubleshooting
 

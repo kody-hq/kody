@@ -308,96 +308,35 @@ For vault-backed Keys see
 
 ### OAuth
 
-Connect the service once (your agent sends a `/connect/oauth` link, with
-`org=<slug>` for a team organization). Kody keeps the token fresh. Code looks
-exactly like the Key example:
-
-```ts
-const github = await credential('github')
-const response = await github.fetch('https://api.github.com/user')
-```
-
-On a 401 the client refreshes the token and retries once. OAuth connections
-always use `Authorization: Bearer`. Legacy `createAuthenticatedFetch(name)`
-calls also resolve the same OAuth connection during migration.
+Use [`/connect/oauth`](./oauth.md), then `credential(key).fetch`. Bearer auth is
+fixed. A 401 triggers one refresh/retry; legacy `createAuthenticatedFetch(name)`
+uses the same connection.
 
 ### MCP server
 
-An MCP server you added to the org is a credential with `callTool`:
-
-```ts
-const linear = await credential('linear')
-const result = await linear.callTool('create_issue', {
-	title: 'Nightly build failed',
-	teamId: 'ENG',
-})
-```
-
-The need must declare `kind: "mcp"`. Set the server's provider with
-`credentialUpdate` so it auto-resolves.
+Add the server to the org, declare `kind: "mcp"`, and set provider with
+`credentialUpdate` for matching. Call
+`(await credential('linear')).callTool('create_issue', { title, teamId })`.
 
 ### URL
 
-For services whose secret is the URL itself, such as a Telegram bot
-(`https://api.telegram.org/bot<token>`) or a chat webhook. Code passes only a
-path and query; Kody appends them to the stored URL.
-
-```ts
-const alerts = await credential('alerts-bot')
-await alerts.fetch('/sendMessage', {
-	method: 'POST',
-	headers: { 'content-type': 'application/json' },
-	body: JSON.stringify({ chat_id: chatId, text: 'Deploy finished' }),
-})
-```
-
-The stored URL must be HTTPS and on one of the credential's hosts. A path cannot
-name another origin or climb out of the stored path. A URL client returns
-redirects as they are instead of following them.
+For a secret URL such as `https://api.telegram.org/bot<token>`, call
+`(await credential('alerts-bot')).fetch('/sendMessage', options)`. Pass
+path/query only. Stored HTTPS URL must be on an approved host; escape from the
+origin or base path is refused. Redirects are returned, not followed.
 
 ### Login
 
-Use `login` only for a token exchange: Kody posts the saved login credential to
-obtain a session token and places only that token in a header (the default) or
-query parameter. The login response never reaches code. Use a Key for direct
-Basic authentication or webhook HMAC verification instead.
+Use `login` to exchange saved fields for a session token, never for direct Basic
+auth or webhook HMAC (use a Key). The exchange URL must be on an approved host.
+`bodyFormat` is `json` or `form`, `{field}` substitutes saved fields, and
+`tokenPath` is a dot path in the JSON response. The client sees neither login
+fields nor the token. Publish rejects legacy placeholders in login/session/token
+request bodies.
 
-```ts
-const reports = await credential('acme-reports')
-const response = await reports.fetch('https://api.acme.example/v1/reports')
-```
-
-The credential's `login_exchange` says how to log in: the exchange `url` (on one
-of the credential's hosts), `bodyFormat` (`json` or `form`), a `body` template
-where `{field}` is replaced by a login field, and `tokenPath`, the dot path to
-the token in the JSON response.
-
-For example, a Bluesky login holds the handle and an app password, and Kody
-signs in with `com.atproto.server.createSession`:
-
-```ts
-await kody.secretSet({
-	name: 'bluesky',
-	scope: 'user',
-	kind: 'login',
-	hosts: ['bsky.social'],
-	value: JSON.stringify({ identifier: '<handle>', password: '<app password>' }),
-	login_exchange: {
-		url: 'https://bsky.social/xrpc/com.atproto.server.createSession',
-		bodyFormat: 'json',
-		body: { identifier: '{identifier}', password: '{password}' },
-		tokenPath: 'accessJwt',
-		ttlSeconds: 3600,
-	},
-})
-```
-
-The package then calls
-`(await credential('bluesky')).fetch('https://bsky.social/xrpc/app.bsky.feed.searchPosts?q=kody')`.
-
-Use a login credential instead of putting a password or token in a sign-in body
-yourself. Publish refuses a legacy placeholder in the body of a request to a
-login, session, or token path and names a login credential as the fix.
+For Bluesky, post to `https://bsky.social/xrpc/com.atproto.server.createSession`
+with JSON `{ identifier: "{identifier}", password: "{password}" }` and
+`tokenPath: "accessJwt"`.
 
 A login also keeps a refresh token. The value holds the token as a field, and
 the exchange is the token request:
@@ -436,34 +375,16 @@ code cannot set `kind`, `hosts`, or `login_exchange`.
 
 #### One request per login
 
-For providers that require sign-out after each operation, the credential owner
-can add a single-request profile to `login_exchange` with `secretSet`:
+For one operation per session, set `login_exchange.singleRequest` to
+`{ logoutUrl, headers: [{ name, field }] }`. Use header inject; extra headers
+name login body fields. The
+[schema](../../packages/worker/src/credentials/login-resolver.ts) rejects
+`refreshToken` with this profile. Kody sends one request and attempts logout
+POST on completion, cancellation, or failure. See
+[HTTPS origin, redirect, and cleanup checks](../../packages/worker/src/credentials/login-rotation.node.test.ts).
 
-```ts
-singleRequest: {
-	logoutUrl: 'https://api.example.com/v1/logout',
-	headers: [{ name: 'X-Client-Key', field: 'clientKey' }],
-},
-```
-
-Set the session header with the credential's `inject` option (use a header, not
-a query parameter). Each optional extra header names a field already used in the
-login body. Omit `refreshToken`; the
-[single-request schema](../../packages/worker/src/credentials/login-resolver.ts)
-rejects that combination. Kody logs in, sends exactly one request, then attempts
-a POST to the logout URL when the response ends, the caller cancels, or the
-request fails. Both requests use the approved session and extra headers on the
-login's HTTPS origin. The
-[single-request fetch test](../../packages/worker/src/credentials/login-rotation.node.test.ts)
-covers cleanup, manual redirects, and the one protected request. Use this
-profile directly with `credential().fetch()`.
-
-`refreshToken` is for providers that rotate refresh tokens: `path` is where the
-response carries the new one, and `field` is the login field it replaces (a
-field the body sends). When the response has a new one, Kody saves it in place
-of the old one together with the new session, only if the credential did not
-change meanwhile, and records a value replacement in the audit log without the
-value.
+Without `singleRequest`, `refreshToken: { path, field }` rotates the saved field
+with the session if the revision is unchanged; audit omits the value.
 
 Reusable sessions are encrypted and shared per credential revision, expiring 30
 seconds early. Edits to value, exchange, hosts, or inject and deletion
@@ -479,30 +400,14 @@ return unchanged.
 [Login session coordination](../../packages/worker/src/credentials/login-session-store.ts)
 covers revisions and reuse.
 
-A refresh token that a token request in an execute run returned sealed
-(`kody-sealed.…`) can become a login credential without code reading it: pass it
-as `sealed_token` together with `login_exchange`, as in
+To migrate package refresh/access secrets, declare `kind: "login"` and use
+`credential('<key>').fetch(...)`. Create and map the Login outside package code.
+From the execute run that minted a sealed refresh token, call
 `secretSet({ name: 'token-demo', scope: 'user', sealed_token: tokens.refresh_token, login_exchange })`.
-Kody opens it on the host and stores it as the login field the body sends
-(`refreshToken.field`, or `refresh_token`). The credential's hosts are the
-sealed token's save hosts, and the exchange URL must be one of them. This works
-from execute in the run that minted the token, not from package code.
-
-Moving a package off a package-scoped refresh secret and a stored access token:
-
-1. Declare the need in `kody.credentials` with `"kind": "login"`, and replace
-   the package's token handling with `credential('<key>').fetch(...)`.
-2. The owner creates the login credential on the website, or with `secretSet`
-   outside a package (`value` holding the refresh token field, or a
-   `sealed_token` from a token request in the same execute run, so no code reads
-   the value), and maps it to the need.
-3. Publish, check a request works, then delete the old package secrets (the
-   refresh token and the stored access token) with `secretDelete`.
-
-Limits: the exchange sends only `content-type` and `accept` headers. Package
-code cannot save the sealed `access_token` from its own token request as a Key
-(`sealed_token` saving works from execute only); without a login credential, use
-the sealed token in the run that minted it and mint it again next run.
+Kody stores `refreshToken.field` (default `refresh_token`); use an exchange URL
+within the sealed token's save hosts. Publish and verify, then `secretDelete`
+the old values. The exchange sends only `content-type` and `accept`. A package
+cannot save a sealed access token; without Login, mint and use it per run.
 
 ### Signing
 
@@ -535,24 +440,15 @@ const signature = await partner.sign({
 })
 ```
 
-JWTs support `RS*`, `PS*`, `ES*`, `EdDSA` (PKCS#8, PKCS#1 RSA, or SEC1 EC PEM
-private keys), and `HS256` / `HS384` / `HS512`. Kody signs only for one of the
-credential's hosts; pass `host` to pick one, or it uses the first exact host.
-
-HMAC supports `hmac-sha256` and `hmac-sha1`, with `hex` or `base64` encoding.
-Pass exactly one of `message` or `payload`. To sign the same input as an
-incoming webhook verifier, pass one of these payloads. Use a string for UTF-8
-text or an `ArrayBuffer` to preserve the exact body bytes.
-
-- `{ type: 'timestamp.body', timestamp, body }` - signs the exact timestamp
-  token (a string), a period, and the raw body.
-- `{ type: 'url.form-sorted', url, body, formFields }` - signs the exact URL
-  string followed by the decoded, sorted form fields. Pass the raw URL-encoded
-  body. Omit `formFields` to preserve repeated values in received order, or set
-  it to `'dedupe'` to sort and deduplicate them.
-
-See [URL and sorted form fields](../use/webhooks.md#url-and-sorted-form-fields)
-for how the verifier builds the signed input.
+JWT supports `RS*`, `PS*`, `ES*`, `EdDSA` and `HS256`/`HS384`/`HS512`. Pass an
+approved `host` or it uses the first exact host. HMAC supports
+`hmac-sha256`/`hmac-sha1` and `hex`/`base64`. Pass exactly one of `message` or
+`payload`; for signed webhook inputs use
+[timestamp/body or URL/sorted form](../use/webhooks.md#url-and-sorted-form-fields).
+Use `ArrayBuffer` for exact bytes. Payloads:
+`{ type: 'timestamp.body', timestamp, body }` or
+`{ type: 'url.form-sorted', url, body, formFields }`. Omit `formFields` to
+preserve repeated values; use `'dedupe'` to sort and deduplicate.
 
 For APIs that sign whole HTTP requests with an RSA key, like Oracle Cloud, use
 `http-signature`. Code describes the request; Kody builds the draft-cavage
@@ -583,16 +479,12 @@ The key is an unencrypted RSA PEM (`BEGIN PRIVATE KEY` or
 `BEGIN RSA PRIVATE KEY`). A redirect to another URL needs a new signature, and
 Kody signs it only if that host is one of the credential's hosts.
 
-Raw signing, `sign({ type: 'rsa-sha256', message })`, signs any string with the
-key and returns the RSA-SHA256 signature (`encoding` is `base64`, `base64url`,
-or `hex`). It is off for every credential. Only an owner of the account or org,
-signed in on the website, can turn it on, under **Raw signing** on the
-credential's page, because a key that signs anything can impersonate its
-identity for requests outside the credential's hosts. Agents, API tokens, MCP,
-and packages cannot turn it on. Every raw signature and refusal is listed on
-that page for 90 days, with who, how, the package, and the message size; never
-the key, the message, or the signature. Turning it off stops new signatures at
-once. See [ADR 0099](../contributing/decisions/0099-rsa-request-signing.md).
+`sign({ type: 'rsa-sha256', message })` uses `base64`, `base64url`, or `hex`.
+Off by default; only a signed-in owner can enable **Raw signing** in the web UI.
+It can sign outside approved hosts. The credential page audits attempts for 90
+days (actor, surface, package, message size; no key, message, or signature).
+Disabling stops new signatures immediately. See
+[ADR 0099](../contributing/decisions/0099-rsa-request-signing.md).
 
 ## Creating credentials
 

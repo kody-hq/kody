@@ -17,15 +17,9 @@ Publish the consent app to Production to avoid a seven-day refresh lifetime.
 
 ## Before you start
 
-- You need a Google account and access to
-  [Google Cloud console](https://console.cloud.google.com). A free account is
-  enough; a personal OAuth client costs nothing.
-- The OAuth settings live under **APIs & Services -> Google Auth Platform**
-  (with **Branding**, **Audience**, **Clients**, and **Data Access** tabs).
-  Older tutorials that navigate to an "OAuth consent screen" menu item are
-  stale; the same settings live in Google Auth Platform.
-- Gmail read scopes are "restricted" in Google's verification program. That is
-  fine for a personal (unverified) app; see the Scopes section before choosing.
+Use a free [Google Cloud project](https://console.cloud.google.com), then **APIs
+& Services → Google Auth Platform**. Gmail read scopes are restricted but usable
+on a personal unverified app; see [Scopes](#scopes).
 
 ## Create the OAuth client
 
@@ -70,9 +64,8 @@ client (the client secret is sent form-encoded to the token endpoint), and
 https://kody.codes/connect/oauth?provider=google&authorizeUrl=https%3A%2F%2Faccounts.google.com%2Fo%2Foauth2%2Fv2%2Fauth&tokenUrl=https%3A%2F%2Foauth2.googleapis.com%2Ftoken&flow=confidential&scopes=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.readonly&allowedHosts=www.googleapis.com&extraAuthorizeParams=%7B%22access_type%22%3A%22offline%22%2C%22prompt%22%3A%22consent%22%7D
 ```
 
-For a team organization, add `&org=<team-slug>` so the app and connection are
-saved there; without it they go to the personal organization (see
-`guide:oauth`).
+For team setup add `&org=<team-slug>`
+([org selection](../oauth.md#choosing-the-organization-org)).
 
 Decoded, that is authorize URL `https://accounts.google.com/o/oauth2/v2/auth`,
 token URL `https://oauth2.googleapis.com/token`, `flow=confidential`, the

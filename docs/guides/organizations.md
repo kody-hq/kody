@@ -88,63 +88,28 @@ grantable org-wide.
 
 ## Org-wide manage for packages and apps
 
-To let a member or team run, change, publish, delete, and share every package
-and app in the organization, including ones created later, an Owner or Admin
-grants manage on the organization: **Grants** page, **Manage every package and
-app**, or `accessGrant` with `resource_type: "org"`:
+In **Grants → Manage every package and app**, an Owner or Admin can grant a
+member or team access to all current and future packages and apps. For agents,
+reuse the `accessGrant` call above with `subject_type: "user"` or `"team"` and
+the desired subset of package/app permissions (e.g. `package:execute` and
+`app:execute` to run only). See [package presets](./package-sharing.md#presets)
+and the [operation schema](./open-api.md#what-it-is).
 
-```json
-{
-	"resource_type": "org",
-	"resource_id": "<org id>",
-	"subject_type": "team",
-	"team_slug": "platform",
-	"permissions": [
-		"package:read",
-		"package:execute",
-		"package:write",
-		"package:publish",
-		"package:delete",
-		"package:manage_access",
-		"app:read",
-		"app:execute",
-		"app:manage_access"
-	]
-}
-```
-
-Any subset works, for example only `package:execute` and `app:execute` to run
-everything. The grant resolves live, so a package created tomorrow is covered at
-once and revoking the grant removes access everywhere.
-
-- **Owner or Admin.** A member with `member:write` can manage read and create
-  access but cannot add these, the same as `org:write`.
-- **Members and teams only.** Everyone in the organization
-  (`subject_type: "org"`) and agent profiles cannot hold them org-wide; share
-  one package with everyone instead.
-- **Unmappable credentials still lock changes.** On a package whose credentials
-  cannot be mapped in this organization, `package:write` and `package:publish`
-  stay Owner-or-Admin-only even with this grant. Running it still works. An
-  Owner or Admin unlocks changes per package with a grant on that package that
-  sets `allow_changes_despite_unmappable_credentials: true`. See
-  [Package sharing](./package-sharing.md).
-- Secrets, connections, jobs, and email are not covered. Grant those per
-  resource.
+`member:write` alone cannot grant manage; everyone and agent profiles are
+ineligible. Revocation takes effect immediately. Unmappable credentials still
+block non-owner/admin write and publish unless a
+[per-package exception](./package-sharing.md#unmappable-credentials) is granted.
+Secrets, connections, jobs, and email are separate.
 
 ## Access for one person
 
-In a team org, an Owner or Admin selects **Access** from **Members**,
-**Collaborators**, or a person-linked row on **Grants**. **Give access** at
-`/@<slug>/-/grants/user/<userId>` sets or revokes presets across packages, apps,
-and credentials in one submit. Team and everyone grants are read-only on that
-page. Owners and Admins already have access; a person with neither membership
-nor grants returns 404.
-
-**Grants** also summarizes access by team and the whole org. Open
-`/@<slug>/-/grants/team/<teamId>` or `/@<slug>/-/grants/everyone` to change
-presets or revoke selected grants by resource type. An everyone grant is
-read-only on a team page. For a single package, use its
-[Collaborators tab](./package-sharing.md#on-the-web).
+As an Owner/Admin, open **Access** from Members, Collaborators, or Grants
+(`/@<slug>/-/grants/user/<userId>`). Set or revoke package, app, and credential
+presets in one submit. Owners/Admins already have access; a person without
+membership or grants returns 404. Team and everyone grants are read-only here;
+edit them at `/@<slug>/-/grants/team/<teamId>` or `/@<slug>/-/grants/everyone`.
+Everyone grants are read-only on the team page. For one package use
+[Collaborators](./package-sharing.md#on-the-web).
 
 ## Delete a team
 
@@ -213,31 +178,19 @@ you made it:
 | **Teams**, one team (team org)    | Joins that team, and the org as Member if they are not in it yet                           | `team:write` and `member:write` |
 | A package's **Collaborators** tab | Grants the chosen preset on that package; non-members stay outside collaborators (any org) | Manage on the package           |
 
-Opening a link signs the person in or lets them create an account (every signup
-method asks them to choose their own username first), then shows an accept page
-with what the link gives and who sent it. Nothing happens until they choose
-**Accept**; they can also **Decline**. A signed-in person who opened a link sees
-it on their Waiting page and in the Invites panel on their Organizations page
-until they accept or decline it, or it stops working. OAuth keeps the join URL
-through redirects via `redirectTo`.
+Sign in or create an account (all signup methods ask for a username), then
+**Accept** or **Decline**. Open links appear in Waiting and Invites while
+pending; OAuth preserves the join URL via `redirectTo`.
 
-Links last 7 days by default (up to 365; every link expires) and can be limited
-by number of uses. Members links can also carry an optional label, default
-teams, and a verified email domain allowlist. The link is a credential: Kody
-stores only a hash, so the full URL is shown once. Each page lists its active
-links with uses and expiry; the Members page also shows last used. **Revoke**
-ends one right away. A link also stops working when its org is no longer active,
-when the team or package it points at is deleted, or when the person who made it
-loses access. Someone removed from the org can rejoin with the same membership
-link while it is live (idempotent for people who are already members). Team and
-package links are spent per person, so removing someone is not undone by the
-link they already used.
-
-Agents use `inviteLinkCreate`, `inviteLinkList`, `inviteLinkRevoke`, and
-`inviteLinkAccept` (same surfaces as Open API and the CLI). Creating, revoking,
-and accepting are recorded in the org audit log as `invite_link.created`,
-`invite_link.revoked`, and `invite_link.joined`, with the link's kind, team or
-package, label, teams, and preset in the details.
+Links expire in 7 days by default (maximum 365), can have a use limit, and
+display the full URL only once; Kody stores its hash. Members links also support
+labels, default teams, and verified email domains. List active links with uses
+and expiry (Members also shows last used). Revoke ends access to the link
+immediately, as does an inactive org, deleted target, or lost creator access. A
+removed member can rejoin with a live membership link; team/package links are
+spent per person and cannot restore removed access. Audit events:
+`invite_link.created`, `invite_link.revoked`, `invite_link.joined` (kind,
+team/package, label, teams, preset).
 
 ## Automation runs as the person who turned it on
 
@@ -316,10 +269,6 @@ held until the account is **credit-eligible Pro** (purchasable Pro subscription,
 or admin credit eligibility on an effective Pro plan; not every paid price is
 eligible). Until then the balance is held and not spent.
 
-Example: Ada owns `@ada` (personal, Free) and creates `@ada-work` (team, Free).
-That uses both free-org slots. A third free org she tries to own is refused
-until one is paid or deleted.
-
 ## Paid seats
 
 When an org is Pro, each live Owner, Admin, and Member is a seat, and each seat
@@ -356,14 +305,13 @@ today.
 
 ## Move a Pro plan
 
-An Owner of two orgs can move unused prepaid Pro value from one org to another
-they own: **Usage and billing** → **Move this plan to another organization**
-(`/@<slug>/-/billing/move-plan`). Packages, credentials, members, and wallets
-stay put. The source org drops to Free limits. Starting a move needs a live
-Owner of both orgs. Until the target is credited, a live Owner of either org can
-cancel it. Retry needs a live Owner of the org whose billing page you use;
-before the credit, the move re-checks that the person who started it still owns
-both orgs, and after the credit it finishes without that check. Admins and
-Billing members cannot start, retry, or cancel a move. A Free target buys Pro at
-Stripe Checkout first; a target that already has Pro only receives the credit.
-Retired prices, canceling subscriptions, and mismatched currencies are refused.
+An Owner of both orgs moves unused prepaid Pro value from **Usage and billing →
+Move this plan to another organization** (`/@<slug>/-/billing/move-plan`).
+Resources and wallets stay put; source drops to Free. A Free target first buys
+Pro; a Pro target receives only credit. Retired prices, cancellation, and
+currency mismatches are refused.
+
+An Owner of either org can cancel before credit. Retry requires ownership of the
+org whose billing page you use; before credit the initiating person must still
+own both. After credit it finishes without that check. Admin/Billing cannot
+start, retry, or cancel.
