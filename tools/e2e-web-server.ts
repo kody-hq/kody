@@ -30,8 +30,12 @@ import {
 export const defaultE2eWebServerPort = '3847'
 
 export function resolveE2eWebServerPort(args: ReadonlyArray<string>) {
+	const inlinePort = args
+		.find((arg) => arg.startsWith('--port='))
+		?.slice('--port='.length)
 	const portIndex = args.indexOf('--port')
-	const portArg = portIndex === -1 ? undefined : args[portIndex + 1]
+	const portArg =
+		inlinePort ?? (portIndex === -1 ? undefined : args[portIndex + 1])
 	return portArg && !portArg.startsWith('-') ? portArg : defaultE2eWebServerPort
 }
 

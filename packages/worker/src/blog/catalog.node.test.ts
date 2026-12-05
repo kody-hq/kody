@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
+import { blogImageObject } from './blog-image-store.ts'
 import { isBlogImagePath } from '#universal/blog-images.ts'
 import { parseKodyMarkdown } from '#universal/markdown.ts'
 import { blogPostSlugs } from '#universal/blog-post-slugs.ts'
@@ -224,8 +225,13 @@ test('every inline post image is an alt-texted R2 screenshot or /images/ file un
 			if (!isBlogImagePath(image.src)) problems.push(`${where} (path)`)
 			// Screenshots live in R2, not under public/ (docs/contributing/blog.md).
 			else if (image.src.startsWith('/images/blog/')) {
-				if (!image.src.startsWith(`/images/blog/${post.slug}/`))
+				const [slug, file, ...rest] = image.src
+					.slice('/images/blog/'.length)
+					.split('/')
+				if (slug !== post.slug || rest.length > 0)
 					problems.push(`${where} (not under /images/blog/${post.slug}/)`)
+				else if (!blogImageObject({ slug, file: file ?? '' }))
+					problems.push(`${where} (file name the image route rejects)`)
 			} else if (
 				!existsSync(fileURLToPath(new URL(`.${image.src}`, publicDir)))
 			)
