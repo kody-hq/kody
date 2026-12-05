@@ -1463,6 +1463,7 @@ export type OrgMemberView = {
 	avatarUrl: string | null
 	role: OrgRole
 	roleLabel: string
+	credentialCount?: number
 }
 
 export type OrgInviteView = {

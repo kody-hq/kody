@@ -25,6 +25,7 @@ import {
 import { jobAuditActions, recordJobAudit } from '#worker/jobs/job-audit.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
+import { countMemberCredentialsByPerson } from '#worker/orgs/org-members-list.ts'
 import { wipePinnedConnectionsForMember } from '#worker/integrations/pinned-connections.ts'
 import { syncJobManagerAlarm } from '#worker/jobs/manager-client.ts'
 import {
@@ -135,15 +136,13 @@ export type OffboardingResult = {
 	revokedOAuthGrants: number
 	revokedApiTokens: number
 	revokedCliBootstrapCodes: number
-	disconnectedIntegrations: Array<string>
-	disconnectedMcpServers: Array<string>
+	disconnectedCredentialCount: number
 	jobDispositions: Array<OffboardingJobChoice>
 }
 
 export type OffboardingPreview = {
 	jobs: Array<{ id: string; name: string }>
-	ownLoginIntegrations: Array<string>
-	ownLoginMcpServers: Array<string>
+	credentialCount: number
 	accessReview: MemberAccessReview
 }
 
@@ -210,23 +209,11 @@ export async function previewMemberOffboarding(input: {
 		memberUserId: input.memberUserId,
 	})
 
-	const integrations = await input.appDb
-		.prepare(
-			`SELECT name FROM user_integrations
-			 WHERE user_id = ? AND connected_by_user_id = ?${andLiveDeletedAtSql()}
-			 ORDER BY name ASC`,
-		)
-		.bind(input.orgId, input.memberUserId)
-		.all<{ name: string }>()
-
-	const mcpServers = await input.appDb
-		.prepare(
-			`SELECT name FROM mcp_server_settings
-			 WHERE user_id = ? AND connected_by_user_id = ?${andLiveDeletedAtSql()}
-			 ORDER BY name ASC`,
-		)
-		.bind(input.orgId, input.memberUserId)
-		.all<{ name: string }>()
+	const credentialCounts = await countMemberCredentialsByPerson(
+		input.appDb,
+		input.orgId,
+		[input.memberUserId],
+	)
 
 	return {
 		jobs,
@@ -235,8 +222,7 @@ export async function previewMemberOffboarding(input: {
 			input.orgId,
 			input.memberUserId,
 		),
-		ownLoginIntegrations: (integrations.results ?? []).map((row) => row.name),
-		ownLoginMcpServers: (mcpServers.results ?? []).map((row) => row.name),
+		credentialCount: credentialCounts.get(input.memberUserId) ?? 0,
 	}
 }
 
@@ -377,24 +363,10 @@ async function disconnectOwnLoginIntegrations(input: {
 	orgId: OwnerId
 	memberUserId: string
 	nowIso: string
-}): Promise<{
-	disconnectedIntegrations: Array<string>
-	disconnectedMcpServers: Array<string>
-}> {
-	const integrationRows = await input.appDb
+}): Promise<number> {
+	const integrationResult = await input.appDb
 		.prepare(
-			`SELECT name FROM user_integrations
-			 WHERE user_id = ? AND connected_by_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.orgId, input.memberUserId)
-		.all<{ name: string }>()
-	const disconnectedIntegrations = (integrationRows.results ?? []).map(
-		(row) => row.name,
-	)
-	if (disconnectedIntegrations.length > 0) {
-		await input.appDb
-			.prepare(
-				`UPDATE user_integrations
+			`UPDATE user_integrations
 				 SET access_token_encrypted = NULL,
 				     refresh_token_encrypted = NULL,
 				     connected_at = NULL,
@@ -403,33 +375,20 @@ async function disconnectOwnLoginIntegrations(input: {
 				 WHERE user_id = ?
 				   AND connected_by_user_id = ?
 				   AND deleted_at IS NULL`,
-			)
-			.bind(input.nowIso, input.orgId, input.memberUserId)
-			.run()
-	}
-
-	const mcpRows = await input.appDb
-		.prepare(
-			`SELECT id, name FROM mcp_server_settings
-			 WHERE user_id = ? AND connected_by_user_id = ?${andLiveDeletedAtSql()}`,
 		)
-		.bind(input.orgId, input.memberUserId)
-		.all<{ id: string; name: string }>()
-	const disconnectedMcpServers = (mcpRows.results ?? []).map((row) => row.name)
-	if (disconnectedMcpServers.length > 0) {
-		await input.appDb
-			.prepare(
-				`UPDATE mcp_server_settings
+		.bind(input.nowIso, input.orgId, input.memberUserId)
+		.run()
+	const mcpResult = await input.appDb
+		.prepare(
+			`UPDATE mcp_server_settings
 				 SET enabled = 0, updated_at = ?
 				 WHERE user_id = ?
 				   AND connected_by_user_id = ?
 				   AND deleted_at IS NULL`,
-			)
-			.bind(input.nowIso, input.orgId, input.memberUserId)
-			.run()
-	}
-
-	return { disconnectedIntegrations, disconnectedMcpServers }
+		)
+		.bind(input.nowIso, input.orgId, input.memberUserId)
+		.run()
+	return integrationResult.meta.changes + mcpResult.meta.changes
 }
 
 async function revokeOrgBoundCredentials(input: {
@@ -648,7 +607,7 @@ export async function offboardOrgMember(input: {
 		oauthHelpers: input.oauthHelpers ?? null,
 	})
 
-	const disconnected = await disconnectOwnLoginIntegrations({
+	const disconnectedCredentialCount = await disconnectOwnLoginIntegrations({
 		appDb: input.appDb,
 		orgId: input.orgId,
 		memberUserId: input.memberUserId,
@@ -668,7 +627,7 @@ export async function offboardOrgMember(input: {
 	return {
 		...graph,
 		...credentials,
-		...disconnected,
+		disconnectedCredentialCount,
 		jobDispositions,
 	}
 }

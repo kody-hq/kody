@@ -59,6 +59,7 @@ import { onMemberSoftRemoved } from '#worker/orgs/member-offboarding.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import {
 	countLiveOwners,
+	countMemberCredentialsByPerson,
 	getLiveOrgMembership,
 	listOrgMembers,
 	listPendingOrgInvites,
@@ -220,6 +221,15 @@ export async function loadOrgMembersData(input: {
 		includeInvites ? listTeams(input.env.APP_DB, input.org.id) : [],
 	])
 	const teamNamesById = new Map(teams.map((team) => [team.id, team.name]))
+	const role = input.user.request.membership?.role
+	const credentialCounts =
+		role === 'owner' || role === 'admin'
+			? await countMemberCredentialsByPerson(
+					input.env.APP_DB,
+					input.org.id,
+					members.map(({ userId }) => userId),
+				)
+			: null
 	const roles: ReadonlyArray<OrgRole> = ['owner', 'admin', 'member', 'billing']
 	const optionsFor = (currentRole?: OrgRole) =>
 		Promise.all(
@@ -260,7 +270,12 @@ export async function loadOrgMembersData(input: {
 	return {
 		ok: true,
 		org: input.org,
-		members: members.map(toMemberView),
+		members: members.map((member) => ({
+			...toMemberView(member),
+			...(credentialCounts
+				? { credentialCount: credentialCounts.get(member.userId) ?? 0 }
+				: {}),
+		})),
 		invites: invites.map(toInviteView),
 		inviteLinks: inviteLinks.flatMap((link) =>
 			toInviteLinkView(link, teamNamesById),

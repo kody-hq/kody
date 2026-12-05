@@ -23,7 +23,10 @@ import {
 	readTombstonedOrgMembership,
 } from '#worker/orgs/member-offboarding.ts'
 import { assertCanAcceptFreeOrgOwnership } from '#worker/orgs/billing.ts'
-import { listOrgMembers } from '#worker/orgs/org-members-list.ts'
+import {
+	countMemberCredentialsByPerson,
+	listOrgMembers,
+} from '#worker/orgs/org-members-list.ts'
 import { syncSeatsAfterMembershipChange } from '#worker/orgs/seat-sync-after-membership.ts'
 import { buildUserAvatarUrl } from '#worker/community/public-urls.ts'
 import {
@@ -145,6 +148,7 @@ export const orgMemberListCapability = defineDomainCapability(
 					display_name: z.string().nullable(),
 					avatar_url: z.string().nullable(),
 					role: orgRoleSchema,
+					credential_count: z.number().int().nonnegative().optional(),
 				}),
 			),
 		}),
@@ -152,6 +156,15 @@ export const orgMemberListCapability = defineDomainCapability(
 			try {
 				const { db, request } = await requireOrgPermission(ctx, 'member:read')
 				const members = await listOrgMembers(db, request.org.id)
+				const role = request.membership?.role
+				const credentialCounts =
+					role === 'owner' || role === 'admin'
+						? await countMemberCredentialsByPerson(
+								db,
+								request.org.id,
+								members.map(({ userId }) => userId),
+							)
+						: null
 				return {
 					members: members.map((member) => ({
 						user_id: member.userId,
@@ -164,6 +177,9 @@ export const orgMemberListCapability = defineDomainCapability(
 								})
 							: null,
 						role: member.role,
+						...(credentialCounts
+							? { credential_count: credentialCounts.get(member.userId) ?? 0 }
+							: {}),
 					})),
 				}
 			} catch (error) {

@@ -314,6 +314,14 @@ function OrgMembersContent({
 												? `@${member.username} · ${member.roleLabel}`
 												: member.roleLabel}
 										</span>
+										{member.credentialCount !== undefined ? (
+											<span css={rowDetailCss}>
+												{member.credentialCount} linked{' '}
+												{member.credentialCount === 1
+													? 'credential'
+													: 'credentials'}
+											</span>
+										) : null}
 									</span>
 									{member.role === 'owner' || member.role === 'admin' ? null : (
 										<Button
@@ -408,7 +416,9 @@ function OrgMembersContent({
 											>
 												{renderIcon('user-cross', { size: '1.05rem' })}
 												{confirmed === member.userId
-													? 'Confirm remove'
+													? member.credentialCount
+														? `Confirm and disconnect ${member.credentialCount} ${member.credentialCount === 1 ? 'credential' : 'credentials'}`
+														: 'Confirm remove'
 													: 'Remove'}
 											</Button>
 										</span>

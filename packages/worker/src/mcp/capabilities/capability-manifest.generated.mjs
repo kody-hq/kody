@@ -2206,6 +2206,11 @@ export const capabilityManifest = {
 												"member",
 												"billing"
 											]
+										},
+										"credential_count": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991
 										}
 									},
 									"required": [
@@ -2225,7 +2230,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type OrgMemberListInput = Record<string, never>",
-					"outputTypeDefinition": "type OrgMemberListOutput = {\n\tmembers: Array<{\n\tuser_id: string\n\tusername: string | null\n\tdisplay_name: string | null\n\tavatar_url: string | null\n\trole: \"owner\" | \"admin\" | \"member\" | \"billing\"\n}>\n}"
+					"outputTypeDefinition": "type OrgMemberListOutput = {\n\tmembers: Array<{\n\tuser_id: string\n\tusername: string | null\n\tdisplay_name: string | null\n\tavatar_url: string | null\n\trole: \"owner\" | \"admin\" | \"member\" | \"billing\"\n\tcredential_count?: number\n}>\n}"
 				},
 				{
 					"name": "orgMemberUpdate",

@@ -11,6 +11,42 @@ export type ListedOrgMember = {
 	role: OrgRole
 }
 
+export async function countMemberCredentialsByPerson(
+	db: D1Database,
+	orgId: string,
+	personIds: ReadonlyArray<string>,
+) {
+	if (personIds.length === 0) return new Map<string, number>()
+	const rows = await db
+		.prepare(
+			`WITH people AS (
+			SELECT value AS person_id FROM json_each(?1)
+		), tied AS (
+			SELECT g.user_id AS person_id, g.credential_id AS credential_id
+			FROM credential_org_grants g JOIN people p ON p.person_id = g.user_id
+			WHERE g.org_id = ?2
+			UNION
+			SELECT p.person_id, i.id FROM people p
+			JOIN users u ON u.stable_user_id = p.person_id AND u.deleted_at IS NULL
+			JOIN user_integrations i ON i.user_id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), p.person_id)
+			WHERE i.app_owner_id = ?2 AND i.app_owner_id <> i.user_id
+			AND i.app_slug IS NOT NULL AND i.deleted_at IS NULL AND i.id IS NOT NULL
+			UNION
+			SELECT p.person_id, COALESCE(i.id, 'integration:' || i.name)
+			FROM people p JOIN user_integrations i ON i.connected_by_user_id = p.person_id
+			WHERE i.user_id = ?2 AND i.deleted_at IS NULL
+			UNION
+			SELECT p.person_id, COALESCE(m.id, 'mcp-server:' || m.name)
+			FROM people p JOIN mcp_server_settings m ON m.connected_by_user_id = p.person_id
+			WHERE m.user_id = ?2 AND m.deleted_at IS NULL
+		)
+		SELECT person_id, count(*) AS count FROM tied GROUP BY person_id`,
+		)
+		.bind(JSON.stringify(personIds), orgId)
+		.all<{ person_id: string; count: number }>()
+	return new Map(rows.results.map(({ person_id, count }) => [person_id, count]))
+}
+
 export type ListedOrgInvite = {
 	id: string
 	kind: string

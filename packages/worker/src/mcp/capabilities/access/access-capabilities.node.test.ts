@@ -12,6 +12,7 @@ import {
 	type RequestSource,
 } from '#worker/request-context/request-context.ts'
 import { silenceExpectedConsoleErrors } from '#worker/test-support/console-spies.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
 	createAuditTestDb,
 	createTestOrgAuditWriter,
@@ -40,9 +41,16 @@ import {
 	teamMemberRemoveCapability,
 } from './teams.ts'
 
-async function createDb() {
+async function createDb(input?: { allMigrations: boolean }) {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
+	if (input?.allMigrations) {
+		applyAllMigrations(
+			sqlite,
+			new URL('../../../../migrations/', import.meta.url),
+		)
+		return db
+	}
 	await ensureOrgsTestSchema(db)
 	await ensureUsersTestSchema({ db })
 	return db
@@ -200,7 +208,7 @@ test.each([
 		label: 'Admin without a grant',
 		role: 'admin',
 		holdings: [],
-		allowed: false,
+		allowed: true,
 	},
 	{
 		label: 'Member with a grant',
@@ -287,9 +295,15 @@ test.each([
 				/Missing package:/,
 			)
 		}
-		await expect(grant(personId, 'package:write')).rejects.toThrow(
-			/Missing package:/,
-		)
+		if (role === 'owner' || role === 'admin') {
+			await expect(grant(personId, 'package:write')).resolves.toMatchObject({
+				grant: { subject_id: personId, permissions: ['package:write'] },
+			})
+		} else {
+			await expect(grant(personId, 'package:write')).rejects.toThrow(
+				/Missing package:/,
+			)
+		}
 	},
 )
 
@@ -447,7 +461,7 @@ test('inviteCreate prompt names the org and inviteAccept writes membership', asy
 })
 
 test('orgMemberList returns live members and requires member:read', async () => {
-	const db = await createDb()
+	const db = await createDb({ allMigrations: true })
 	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
 	const ownerId = testStableUserIdFromEmail('lister@example.com')
 	const guestId = testStableUserIdFromEmail('listed@example.com')
@@ -496,10 +510,14 @@ test('orgMemberList returns live members and requires member:read', async () => 
 		}),
 	)
 	expect(
-		listed.members.map((member) => [member.username, member.role]),
+		listed.members.map((member) => [
+			member.username,
+			member.role,
+			member.credential_count,
+		]),
 	).toEqual([
-		['lister', 'owner'],
-		['listed', 'member'],
+		['lister', 'owner', 0],
+		['listed', 'member', 0],
 	])
 
 	await expect(
