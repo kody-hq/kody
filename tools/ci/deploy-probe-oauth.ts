@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import sodium from 'libsodium-wrappers'
+import { sealToRecipientPublicKey } from '../../packages/worker/src/credentials/sealed-box.ts'
 
 const secretPrefix = 'DEPLOY_PROBE_MCP_'
 const secretsPath = '/repos/kody-hq/kody/environments/production/secrets'
@@ -116,12 +116,7 @@ export async function storeProductionProbeSecret(name: string, value: string) {
 		throw new Error(
 			'Could not read the production environment secret public key.',
 		)
-	await sodium.ready
-	const base64 = sodium.base64_variants.ORIGINAL
-	const sealed = sodium.crypto_box_seal(
-		value,
-		sodium.from_base64(key.key, base64),
-	)
+	const sealed = sealToRecipientPublicKey(value, key.key)
 	const status = githubBot(
 		`import request from "kody:@kody/github/request";
 		export default async ({path, body}) => {
@@ -134,7 +129,7 @@ export async function storeProductionProbeSecret(name: string, value: string) {
 			path: `${secretsPath}/${name}`,
 			body: {
 				key_id: key.key_id,
-				encrypted_value: sodium.to_base64(sealed, base64),
+				encrypted_value: sealed,
 			},
 		},
 	)
