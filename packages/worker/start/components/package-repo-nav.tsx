@@ -91,7 +91,10 @@ function renderPackageRepoNav(input: {
 			) : null}
 			{openMergeRequestCount !== undefined ? (
 				<SiteLink
-					href={routes.communityPackageMergeRequests.href(input)}
+					href={withInstallOrg(
+						routes.communityPackageMergeRequests.href(input),
+						input.installOrg,
+					)}
 					data-testid="package-repo-nav-merge-requests"
 					css={[underlineLinkTabCss, { gap: spacing.xs }]}
 				>

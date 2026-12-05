@@ -1,11 +1,12 @@
 /** @jsxImportSource @emotion/react */
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { useRouter } from '@tanstack/react-router'
+import { useLocation, useRouter } from '@tanstack/react-router'
 import { Button } from '../components/button.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Input, Textarea } from '../components/input.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { routes } from '#universal/routes.ts'
+import { withInstallOrg } from '#universal/community-search.ts'
 import {
 	AccountManagementShell,
 	AccountPageHeader,
@@ -53,6 +54,12 @@ function requestStatusLabel(request: PackageMergeRequestReviewData) {
 	return request.status === 'open' ? 'Open' : 'Merged'
 }
 
+function useInstallOrg() {
+	return useLocation({
+		select: (location) => new URLSearchParams(location.searchStr).get('org'),
+	})
+}
+
 export function PackageMergeRequestListRoute(props: {
 	username: string
 	kodyId: string
@@ -60,6 +67,7 @@ export function PackageMergeRequestListRoute(props: {
 	onOpened: () => Promise<void>
 }) {
 	const currentHref = useRouter().state.location.href
+	const installOrg = useInstallOrg()
 	const openRequests = props.data.requests.filter(
 		(request) => request.status === 'open',
 	)
@@ -88,7 +96,10 @@ export function PackageMergeRequestListRoute(props: {
 						<MergeRequestListItem
 							key={request.id}
 							request={request}
-							href={requestHref(props.username, props.kodyId, request.id)}
+							href={withInstallOrg(
+								requestHref(props.username, props.kodyId, request.id),
+								installOrg,
+							)}
 						/>
 					))
 				)}
@@ -99,7 +110,10 @@ export function PackageMergeRequestListRoute(props: {
 							<MergeRequestListItem
 								key={request.id}
 								request={request}
-								href={requestHref(props.username, props.kodyId, request.id)}
+								href={withInstallOrg(
+									requestHref(props.username, props.kodyId, request.id),
+									installOrg,
+								)}
 							/>
 						))}
 					</>
@@ -121,7 +135,10 @@ export function PackageMergeRequestListRoute(props: {
 					</div>
 				) : null}
 				<Button
-					href={packageHref(props.username, props.kodyId)}
+					href={withInstallOrg(
+						packageHref(props.username, props.kodyId),
+						installOrg,
+					)}
 					variant="secondary"
 					css={{ display: 'inline-flex', textDecoration: 'none' }}
 				>
@@ -141,6 +158,7 @@ function PendingBranchRequestForm(props: {
 	onOpened: () => Promise<void>
 }) {
 	const router = useRouter()
+	const installOrg = useInstallOrg()
 	const [title, setTitle] = useState(`Changes from ${props.branch}`)
 	const [description, setDescription] = useState('')
 	const [busy, setBusy] = useState(false)
@@ -160,11 +178,14 @@ function PendingBranchRequestForm(props: {
 			})
 			await props.onOpened()
 			await router.navigate({
-				href: routes.communityPackageMergeRequest.href({
-					username: props.username,
-					kodyId: props.kodyId,
-					requestId: request.id,
-				}),
+				href: withInstallOrg(
+					routes.communityPackageMergeRequest.href({
+						username: props.username,
+						kodyId: props.kodyId,
+						requestId: request.id,
+					}),
+					installOrg,
+				),
 			})
 		} catch (reason) {
 			setError(
@@ -247,6 +268,11 @@ export function PackageMergeRequestDetailRoute(props: {
 	onChanged: () => Promise<void>
 }) {
 	const router = useRouter()
+	const installOrg = useInstallOrg()
+	const listHref = withInstallOrg(
+		mergeRequestsHref(props.username, props.kodyId),
+		installOrg,
+	)
 	const { data } = props
 	const { request } = data
 	const [description, setDescription] = useState(request.description)
@@ -335,7 +361,7 @@ export function PackageMergeRequestDetailRoute(props: {
 			})
 			await props.onChanged()
 			await router.navigate({
-				href: mergeRequestsHref(props.username, props.kodyId),
+				href: listHref,
 			})
 		} catch (error) {
 			setMessage(errorMessage(error, 'Unable to reject this request.'))
@@ -509,7 +535,7 @@ export function PackageMergeRequestDetailRoute(props: {
 					</>
 				) : null}
 				<Button
-					href={mergeRequestsHref(props.username, props.kodyId)}
+					href={listHref}
 					variant="secondary"
 					css={{ display: 'inline-flex', textDecoration: 'none' }}
 				>

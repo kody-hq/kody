@@ -91,6 +91,18 @@ export default async function main(input) {
 	await mergeRequestsTab.click()
 	await expect(page).toHaveURL(listHref)
 	await expect(page.getByTestId('package-merge-requests-empty')).toBeVisible()
+	const installOrgQuery = '?org=example-team'
+	await page.goto(repoHref + installOrgQuery)
+	await expect(mergeRequestsTab).toHaveAttribute(
+		'href',
+		listHref + installOrgQuery,
+	)
+	await mergeRequestsTab.click()
+	await expect(page).toHaveURL(listHref + installOrgQuery)
+	await expect(page.getByTestId('package-merge-requests-empty')).toBeVisible()
+	await expect(
+		page.getByRole('link', { name: 'Back to package' }),
+	).toHaveAttribute('href', repoHref + installOrgQuery)
 	await page.mouse.move(0, 0)
 
 	const requestIds: Array<string> = []
