@@ -364,13 +364,13 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🧪 Node (${{ matrix.shard }}/2)
+    name: 🧪 Node (${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
-      NODE_TEST_SHARD: ${{ matrix.shard }}/2
+      NODE_TEST_SHARD: ${{ matrix.shard }}/3
     timeout-minutes: 15
     needs: tested_tree
     if: >-
@@ -441,7 +441,7 @@ jobs:
           dur=$((end - start))
           {
             echo "### Job wall-clock"
-            echo "- job: node-${{ matrix.shard }}/2"
+            echo "- job: node-${{ matrix.shard }}/3"
             echo "- runner: \`${RUNNER_NAME:-unknown}\`"
             echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
             echo "- duration_seconds: **${dur}**"
@@ -451,21 +451,22 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: ☁️ Workers (${{ matrix.shard }}/2)
+    name: ☁️ Workers (${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
-      WORKERS_TEST_SHARD: ${{ matrix.shard }}/2
+      WORKERS_TEST_SHARD: ${{ matrix.shard }}/3
     # Room for one ≤780s attempt + setup. A budget timeout retries on a fresh
     # runner in workers_retry, with its own budget (#3763).
     timeout-minutes: 20
     # One output per shard: matrix legs merge distinct output names. The gate
-    # reads both and fails closed when one is missing.
+    # reads all three and fails closed when one is missing.
     outputs:
       outcome_1: ${{ steps.attempt.outputs.outcome_1 }}
       outcome_2: ${{ steps.attempt.outputs.outcome_2 }}
+      outcome_3: ${{ steps.attempt.outputs.outcome_3 }}
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
@@ -529,7 +530,7 @@ jobs:
           dur=$((end - start))
           {
             echo "### Job wall-clock"
-            echo "- job: workers-${{ matrix.shard }}/2"
+            echo "- job: workers-${{ matrix.shard }}/3"
             echo "- runner: \`${RUNNER_NAME:-unknown}\`"
             echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
             echo "- duration_seconds: **${dur}**"
@@ -542,13 +543,13 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: ☁️ Workers retry (${{ matrix.shard }}/2)
+    name: ☁️ Workers retry (${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
-      WORKERS_TEST_SHARD: ${{ matrix.shard }}/2
+      WORKERS_TEST_SHARD: ${{ matrix.shard }}/3
       WORKERS_ATTEMPT: '2'
       RETRY:
         ${{ needs.workers.outputs[format('outcome_{0}', matrix.shard)] ==
@@ -557,12 +558,14 @@ jobs:
     outputs:
       outcome_1: ${{ steps.attempt.outputs.outcome_1 }}
       outcome_2: ${{ steps.attempt.outputs.outcome_2 }}
+      outcome_3: ${{ steps.attempt.outputs.outcome_3 }}
     needs: [tested_tree, workers]
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
       (github.event_name != 'pull_request' || github.event.pull_request.draft ==
       false) && (needs.workers.outputs.outcome_1 == 'timeout' ||
-      needs.workers.outputs.outcome_2 == 'timeout')
+      needs.workers.outputs.outcome_2 == 'timeout' ||
+      needs.workers.outputs.outcome_3 == 'timeout')
     steps:
       # Self-driving attempt budget (tools/ci/enforce-unit-job-budget.ts):
       # each Workers suite attempt soft-caps at the hard ceiling (780s);
@@ -626,7 +629,7 @@ jobs:
           dur=$((end - start))
           {
             echo "### Job wall-clock"
-            echo "- job: workers-retry-${{ matrix.shard }}/2"
+            echo "- job: workers-retry-${{ matrix.shard }}/3"
             echo "- runner: \`${RUNNER_NAME:-unknown}\`"
             echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
             echo "- duration_seconds: **${dur}**"

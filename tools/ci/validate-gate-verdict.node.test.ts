@@ -15,7 +15,7 @@ function needs(overrides: Needs = {}): Needs {
 		node: success,
 		workers: {
 			result: 'success',
-			outputs: { outcome_1: 'pass', outcome_2: 'pass' },
+			outputs: { outcome_1: 'pass', outcome_2: 'pass', outcome_3: 'pass' },
 		},
 		workers_retry: { result: 'skipped', outputs: {} },
 		mcp: success,
@@ -152,7 +152,7 @@ test('an abandoned job elsewhere is infra, but a real failure still wins', () =>
 test('a Workers shard that hit the budget passes only on its fresh-runner retry', () => {
 	const timedOut = {
 		result: 'failure',
-		outputs: { outcome_1: 'timeout', outcome_2: 'pass' },
+		outputs: { outcome_1: 'timeout', outcome_2: 'pass', outcome_3: 'pass' },
 	}
 	expect(
 		classifyValidateNeeds(
@@ -186,7 +186,7 @@ test('Workers assertion failures never pass through the retry', () => {
 			needs({
 				workers: {
 					result: 'failure',
-					outputs: { outcome_1: 'fail', outcome_2: 'pass' },
+					outputs: { outcome_1: 'fail', outcome_2: 'pass', outcome_3: 'pass' },
 				},
 				workers_retry: { result: 'success', outputs: { outcome_1: 'pass' } },
 			}),
@@ -199,7 +199,7 @@ test('fails closed when a Workers shard reports no outcome', () => {
 		needs({ workers: { result: 'success', outputs: { outcome_1: 'pass' } } }),
 	)
 	expect(result.verdict).toBe('fail')
-	expect(result.jobs.find((job) => job.job === 'workers 2/2')?.detail).toBe(
+	expect(result.jobs.find((job) => job.job === 'workers 2/3')?.detail).toBe(
 		'no outcome reported (workers=success)',
 	)
 })
