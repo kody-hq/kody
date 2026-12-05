@@ -176,6 +176,31 @@ test('a package-scope secret refuses until approved, and its link approves that 
 	expect(passed.allowed).toHaveLength(1)
 })
 
+test('an expired secret keeps the placement its owner approved', async () => {
+	const t = await setup()
+	const id = await t.secret('webhookPath', 'package')
+	const refused = await t.partition(pathFetch('webhookPath'))
+	const link = new URL(refused.blocked[0]!.approvalUrl!)
+	await expect(
+		approveCredentialPlacement({
+			env: t.env,
+			user: t.user,
+			names: ['webhookPath'],
+			parts: ['path'],
+			credentialId: id,
+			target: linkTarget(link),
+		}),
+	).resolves.toMatchObject({ status: 200 })
+	await t.env.APP_DB.prepare(
+		`UPDATE secret_entries SET expires_at = ? WHERE id = ?`,
+	)
+		.bind('2000-01-01T00:00:00.000Z', id)
+		.run()
+	const passed = await t.partition(pathFetch('webhookPath'))
+	expect(passed.blocked).toEqual([])
+	expect(passed.allowed).toHaveLength(1)
+})
+
 test("a package's own secret wins over a same-named org Key, as at run time", async () => {
 	const t = await setup()
 	const orgKey = await t.secret('webhookPath', 'user')

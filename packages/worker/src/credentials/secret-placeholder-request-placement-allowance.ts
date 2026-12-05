@@ -136,6 +136,7 @@ async function readCredentialAllowance(input: {
 			userId: ownerIdFromStored(input.ownerId),
 			name: input.hit.name,
 			storageContext: input.storageContext,
+			includeExpired: true,
 		})
 		if (!found.credentialId) return { credentialId: null, effective: null }
 		return {
