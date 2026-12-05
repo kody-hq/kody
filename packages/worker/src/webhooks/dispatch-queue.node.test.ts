@@ -514,7 +514,7 @@ test('a DLQ replay runs the export even though its delivery row already failed',
 	mocks.getRunRecord.mockReset().mockResolvedValue(null)
 })
 
-test('a park whose pending marker cannot be written acks instead of risking a rerun', async () => {
+test('a park whose pending marker cannot be written still retries so the delivery reaches the DLQ', async () => {
 	consoleError.mockImplementation(() => {})
 	mocks.dispatchWebhookInvocation.mockResolvedValue({
 		status: 503,
@@ -540,7 +540,7 @@ test('a park whose pending marker cannot be written acks instead of risking a re
 		BUNDLE_ARTIFACTS_KV: kv,
 	} as unknown as Env)
 
-	expect(queueOutcome(message)).toEqual(acked)
+	expect(queueOutcome(message)).toEqual(retried)
 })
 
 test('a saved result that cannot be returned is a terminal failure, not parked', async () => {

@@ -665,20 +665,19 @@ async function parkDelivery(
 			endpointId: message.endpoint.id,
 			error,
 		})
-		// Retry only once the next attempt is known to park, not rerun.
-		try {
-			await withDeadline(kvDeadline('mark park pending'), () =>
-				markWebhookDispatchParkPending({ kv, userId, deliveryId }),
-			)
-			return retryDispatch
-		} catch (markError) {
+		// The marker makes the retried message park instead of rerunning.
+		// Without it a retry may rerun, but only inside the queue budget: an
+		// exhausted message still lands in the DLQ, so it is never lost.
+		await withDeadline(kvDeadline('mark park pending'), () =>
+			markWebhookDispatchParkPending({ kv, userId, deliveryId }),
+		).catch((markError: unknown) =>
 			reportConsumerError('webhook-dispatch-park-marker-write-failed', {
 				queueMessageId: queueMessage.id,
 				endpointId: message.endpoint.id,
 				error: markError,
-			})
-			return { kind: 'ack' }
-		}
+			}),
+		)
+		return retryDispatch
 	}
 	await withDeadline(kvDeadline('clear park marker'), () =>
 		clearWebhookDispatchParkPending({ kv, userId, deliveryId }),
