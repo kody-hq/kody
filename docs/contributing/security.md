@@ -312,6 +312,16 @@ only when the preferred base is claimable but taken; a substring-eligible
 reserved base skips to a random compact candidate because `support-2` still
 contains `support`.
 
+Site admins skip the name policy when they claim a handle themselves through
+`createOrg` (`orgCreate` and the website) or `convertPersonalOrg` (their own
+username change): built-in and permanently reserved names (including the `kody`
+prefix lock) and operator-added KV names. Format rules and collisions with an
+existing user or org still apply. Each skip is audit-logged with the admin, the
+handle, and the skipped checks: `org.name_policy_bypassed` in the org audit log,
+`username_policy_bypassed` in the admin audit log. Signup, OAuth signup, guest
+claim, and generated usernames never take the exemption. Kody has no org slug
+rename, so there is no third path.
+
 ### Package app host routing
 
 [`package-app-origin.ts`](../../packages/worker/src/app/package-app-origin.ts)
