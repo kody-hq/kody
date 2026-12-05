@@ -156,6 +156,10 @@ test('Discord and email send to providers directly, and mentions cannot page ext
 		'https://api.cloudflare.com/client/v4/accounts/account/email/sending/send',
 	)
 	expect(String(fetcher.mock.calls[1]?.[1]?.body)).toContain('&lt;script&gt;')
+	expect(fetcher.mock.calls.map(([, init]) => init?.redirect)).toEqual([
+		'manual',
+		'manual',
+	])
 })
 
 test('Sentry verifies raw bytes, handles issue and metric alerts, ignores other resources, and bounds input', async () => {

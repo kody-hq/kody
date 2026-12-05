@@ -85,7 +85,7 @@ export async function probePackageExecution(
 					nonce,
 				},
 			}),
-			redirect: 'error',
+			redirect: 'manual',
 			signal: AbortSignal.timeout(15_000),
 		})
 		const result = response.ok
