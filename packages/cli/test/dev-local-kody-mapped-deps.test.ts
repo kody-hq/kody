@@ -484,6 +484,93 @@ test('kody dev --target mock stops before saving when a mapped dep is from anoth
 	}
 })
 
+test('a refused local Kody save names every item of the full refusal, not the cut last_error', async () => {
+	const scratch = await realpath(
+		await mkdtemp(join(tmpdir(), 'kody-local-refusal-')),
+	)
+	const root = join(scratch, 'package')
+	const previousGitConfig = process.env.GIT_CONFIG_GLOBAL
+	try {
+		await writeTree(
+			root,
+			packageFiles({
+				name: '@danj/stamp-app',
+				source: 'export default async function main() { return null }\n',
+			}),
+		)
+		const remote = join(scratch, 'remote.git')
+		execFileSync('git', ['init', '--quiet', '--bare', remote])
+		process.env.GIT_CONFIG_GLOBAL = join(scratch, 'gitconfig')
+		const keys = Array.from({ length: 40 }, (_, index) => `login-key-${index}`)
+		const refusal = [
+			'Credential stamp publish gate (issue #3836 phase 1):',
+			'Publish failed. Fix each item below, then publish again.',
+			...keys.map(
+				(key) =>
+					`- src/login.ts: credential("${key}") has no kody.credentials slot with a description.`,
+			),
+			'Declare each need in kody.credentials with a real description.'.repeat(
+				20,
+			),
+		].join('\n')
+		const upstream = createLocalKodyUpstream({
+			kody: {
+				origin: 'http://127.0.0.1:9',
+				apiToken: 'local',
+			} as unknown as LocalKody,
+			manifest: await loadPackageManifest(root),
+			runJobs: true,
+			fetchFn: (async (_url: string | URL | Request, init?: RequestInit) => {
+				const call = JSON.parse(String(init?.body))
+				switch (call.path[1]) {
+					case 'packageGetGitRemote':
+						return Response.json({
+							result: {
+								package_id: 'pkg-1',
+								remote,
+								git_extra_header: 'X-Test: local',
+							},
+						})
+					case 'packagePublishExternalPush':
+						return Response.json({
+							result: { status: 'dispatched', workflow_id: 'workflow-1' },
+						})
+					case 'packageRunResult':
+						return Response.json({
+							result: {
+								status: 'errored',
+								last_error: `Publish workflow: packagePublishExternalPush returned checks_failed: credentials: ${refusal.slice(0, 600)}`,
+								result: {
+									status: 'checks_failed',
+									failed_checks: [
+										{ kind: 'credentials', ok: false, message: refusal },
+									],
+									manifest: null,
+								},
+							},
+						})
+					default:
+						throw new Error(`Unexpected capability: ${call.path[1]}`)
+				}
+			}) as typeof fetch,
+		})
+		await assert.rejects(upstream.sync(), (error: Error) => {
+			assert.match(
+				error.message,
+				/^Saving the working tree into local Kody failed: Publish checks failed\.\n- credentials: Credential stamp publish gate/,
+			)
+			for (const key of keys) {
+				assert.ok(error.message.includes(`credential("${key}")`), key)
+			}
+			return true
+		})
+	} finally {
+		if (previousGitConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL
+		else process.env.GIT_CONFIG_GLOBAL = previousGitConfig
+		await rm(scratch, { recursive: true, force: true })
+	}
+})
+
 test('local Kody sync omits kody.app.assets from the saved manifest when the directory has only binary files', async () => {
 	const scratch = await realpath(
 		await mkdtemp(join(tmpdir(), 'kody-local-binary-assets-')),
