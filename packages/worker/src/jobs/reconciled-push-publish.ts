@@ -290,10 +290,7 @@ async function rebuildReconciledPushArtifacts<
 			failedCommit: publishedCommit,
 			sentryScope: 'jobs.reconciled-push-publish.restore',
 		})
-		if (
-			isTransientDurableObjectResetError(error) ||
-			!(isUserCodeError(error) || isPublishUserComputeLimitFailure(error))
-		) {
+		if (isTransientDurableObjectResetError(error) || !isUserCodeError(error)) {
 			throw error
 		}
 		return {

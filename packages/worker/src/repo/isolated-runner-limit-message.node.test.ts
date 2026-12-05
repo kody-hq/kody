@@ -166,10 +166,12 @@ test('every publish phase that runs out of compute on the package is one user fa
 		publishComputeLimitMessage('finalize'),
 		externalPublishResourceLimitMessage('rebuild'),
 		persist,
-		artifactBuildFailureMessage('Worker exceeded its memory limit', 'rebuild'),
 	]) {
 		// What a RepoSession RPC hands back: a plain Error, class lost.
 		expect(isPublishUserComputeLimitFailure(new Error(message))).toBe(true)
+		expect(
+			isPublishUserComputeLimitFailure(new Error(`Error: ${message}`)),
+		).toBe(true)
 		expect(
 			isPublishUserComputeLimitFailure(
 				new Error('Publish invocation failed', { cause: new Error(message) }),
@@ -182,6 +184,13 @@ test('every publish phase that runs out of compute on the package is one user fa
 		),
 		new Error('KV PUT failed: 500 Internal Server Error'),
 		new Error('Network connection lost.'),
+		// A rebuild wave that also failed in storage keeps that platform cause.
+		new Error(
+			`Package source publish succeeded, but bundle artifact rebuild failed. Failed: { app }: ${persist}; { module }: KV PUT failed: 500.`,
+		),
+		new Error(
+			`Package source publish succeeded, but bundle artifact rebuild failed. Failed: { app }: ${artifactBuildFailureMessage('Worker exceeded its memory limit', 'rebuild')}.`,
+		),
 	]) {
 		expect(isPublishUserComputeLimitFailure(error)).toBe(false)
 	}

@@ -384,14 +384,24 @@ export function isPublishComputeLimitMessage(message: string) {
 	)
 }
 
+const publishUserComputeLimitLead = new RegExp(
+	`^(?:[\\w$]*Error: )*(?:${[
+		`This publish ${publishComputeLimitPhrase}`,
+		uploadedBuildPersistLimitPhrase,
+		'packagePublishExternalPush hit the Durable Object isolate memory or CPU limit',
+	].join('|')})`,
+)
+
 /**
- * The one classification for every publish phase (clone, checks, rebuild,
- * persist, finalize): those phases run the package's own work in a throwaway
- * isolate, and when it runs out of compute they throw copy that names the
- * step and ends with what to do. That failure is the package's outcome, not a
- * platform fault. Error classes do not survive RPC, so this keys on the copy
- * anywhere in the cause chain. A bare isolate reset or a storage error names
- * no step and stays a platform failure.
+ * The one classification for every publish phase (clone, checks, persist,
+ * finalize): those phases run the package's own work in a throwaway isolate,
+ * and when it runs out of compute they fail with copy that leads with the
+ * limit, names the step, and ends with what to do. That failure is the
+ * package's outcome, not a platform fault. Error classes do not survive RPC,
+ * so this keys on that copy anywhere in the cause chain. A bare isolate
+ * reset or a storage error does not match, and neither does a rebuild
+ * summary that only quotes a limit next to other causes: the rebuild keeps
+ * its own per-target classification.
  */
 export function isPublishUserComputeLimitFailure(error: unknown) {
 	return publishUserComputeLimitMessage(error) !== null
@@ -401,12 +411,7 @@ export function isPublishUserComputeLimitFailure(error: unknown) {
 export function publishUserComputeLimitMessage(error: unknown) {
 	for (const entry of getErrorCauseChain(error)) {
 		const message = getErrorMessage(entry)
-		if (
-			isPublishComputeLimitMessage(message) ||
-			hasPublishOutsideCloudAdvice(message)
-		) {
-			return message
-		}
+		if (publishUserComputeLimitLead.test(message)) return message
 	}
 	return null
 }
