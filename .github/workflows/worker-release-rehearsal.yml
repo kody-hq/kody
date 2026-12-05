@@ -68,9 +68,18 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            [[ "$REHEARSAL_LABEL" =~ ^release-rehearsal:(normal|broken-package|rollback):([0-9]+)$ ]]
-            REHEARSAL_MODE="${BASH_REMATCH[1]}"
-            VALIDATE_RUN_ID="${BASH_REMATCH[2]}"
+            if [[ "$REHEARSAL_LABEL" =~ ^release-rehearsal:(normal|broken-package|rollback):([1-9][0-9]*)$ ]]; then
+              REHEARSAL_MODE="${BASH_REMATCH[1]}"
+              VALIDATE_RUN_ID="${BASH_REMATCH[2]}"
+            elif [[ "$REHEARSAL_LABEL" =~ ^release-rehearsal:human-rollback:([1-9][0-9]*):([1-9][0-9]*):(rollback-candidate)$ ]]; then
+              REHEARSAL_MODE=human-rollback
+              VALIDATE_RUN_ID="${BASH_REMATCH[1]}"
+              REHEARSAL_RESTORE_RUN_ID="${BASH_REMATCH[2]}"
+              REHEARSAL_CONFIRMATION="${BASH_REMATCH[3]}"
+            else
+              echo "::error::Unrecognized rehearsal label or missing rollback approval."
+              exit 1
+            fi
           fi
           [[ "$VALIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
           curl --silent --show-error --fail --max-time 20 \
@@ -85,6 +94,10 @@ jobs:
           fi
           echo "run_id=$VALIDATE_RUN_ID" >> "$GITHUB_OUTPUT"
           echo "mode=$REHEARSAL_MODE" >> "$GITHUB_OUTPUT"
+          if [[ "$REHEARSAL_MODE" == human-rollback ]]; then
+            echo "confirmation=$REHEARSAL_CONFIRMATION" >> "$GITHUB_OUTPUT"
+            echo "restore_run_id=$REHEARSAL_RESTORE_RUN_ID" >> "$GITHUB_OUTPUT"
+          fi
           echo "hash=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
 
       - name: Download tested Worker bundle
@@ -115,8 +128,8 @@ jobs:
           RELEASE_TREE: ${{ steps.tree.outputs.hash }}
           DEPLOY_COMMIT_SHA: ${{ github.sha }}
           REHEARSAL_MODE: ${{ steps.tree.outputs.mode }}
-          REHEARSAL_CONFIRMATION: ${{ inputs.confirmation }}
-          REHEARSAL_RESTORE_RUN_ID: ${{ inputs.restore_run_id }}
+          REHEARSAL_CONFIRMATION: ${{ steps.tree.outputs.confirmation }}
+          REHEARSAL_RESTORE_RUN_ID: ${{ steps.tree.outputs.restore_run_id }}
         run:
           node tools/ci/worker-release-rehearsal.ts "$REHEARSAL_MODE"
           .tmp/worker-release

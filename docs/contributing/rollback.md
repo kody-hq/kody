@@ -536,7 +536,9 @@ target. The rollback drill sets a rehearsal-only freeze ref. Where workflow
 dispatch is available, select the non-main branch instead of using a label. To
 rehearse a human rollback, select `human-rollback` on that branch, provide the
 successful normal rehearsal run ID and type `rollback-candidate` to approve
-returning to that run's starting tuple.
+returning to that run's starting tuple. Before merge, use the label
+`release-rehearsal:human-rollback:<validate-run-id>:<normal-rehearsal-run-id>:rollback-candidate`
+instead. The final segment is the typed approval.
 
 The saved package must import a second saved package and return
 `kody-deploy-probe-import-ok`. Configure the corresponding production synthetic

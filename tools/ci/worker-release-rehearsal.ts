@@ -79,9 +79,7 @@ async function run(mode: string, root: string) {
 			(event === 'workflow_dispatch' &&
 				ref?.startsWith('refs/heads/') &&
 				ref !== 'refs/heads/main') ||
-			(event === 'pull_request' &&
-				/^refs\/pull\/\d+\/merge$/.test(ref ?? '') &&
-				mode !== 'human-rollback')
+			(event === 'pull_request' && /^refs\/pull\/\d+\/merge$/.test(ref ?? ''))
 		) ||
 		!['normal', 'broken-package', 'rollback', 'human-rollback'].includes(mode)
 	)

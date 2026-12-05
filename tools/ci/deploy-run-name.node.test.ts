@@ -6,6 +6,28 @@ const workflow = readFileSync(
 	'utf8',
 )
 
+test('pre-merge human rollback requires a Validate run, a baseline run, and typed approval', () => {
+	const rehearsal = readFileSync(
+		new URL(
+			'../../.github/workflows/worker-release-rehearsal.yml',
+			import.meta.url,
+		),
+		'utf8',
+	)
+	const pattern = rehearsal.match(
+		/\^release-rehearsal:human-rollback:[^\n]+?\$/,
+	)?.[0]
+	expect(pattern).toBeDefined()
+	const label = new RegExp(pattern!)
+	expect(
+		label.test('release-rehearsal:human-rollback:123:456:rollback-candidate'),
+	).toBe(true)
+	expect(label.test('release-rehearsal:human-rollback:123:456')).toBe(false)
+	expect(
+		label.test('release-rehearsal:human-rollback:123:rollback-candidate'),
+	).toBe(false)
+})
+
 test('manual recovery and rehearsal ignore the ref suffix on the Validate workflow path', () => {
 	const rehearsal = readFileSync(
 		new URL(
