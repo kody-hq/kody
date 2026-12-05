@@ -34,12 +34,8 @@ my-package/
         └── assets/           # optional
 ```
 
-Rules:
-
-- One directory per skill at `skills/<name>/SKILL.md`.
-- `<name>` is lowercase letters, digits, and single hyphens (max 64), and must
-  equal the `name` in the frontmatter.
-- No `kody.skills` manifest key. The directory convention is the declaration.
+One directory per skill; `<name>` is lowercase letters, digits and single
+hyphens (max 64) and equals frontmatter `name`. There is no `kody.skills` key.
 
 ## Minimal `SKILL.md`
 
@@ -59,62 +55,42 @@ description:
    sentence.
 ```
 
-`name` and `description` are required. `description` is at most 1024 characters
-and should say what the skill does and when to use it. Optional frontmatter:
-`license`, `compatibility`, `allowed-tools`, and a string-to-string `metadata`
-map.
+Required: `name`, `description` (max 1024 characters; what and when). Optional:
+`license`, `compatibility`, `allowed-tools`, string-to-string `metadata`.
 
 ## Publish
 
-Skills ride the normal publish path. Publish checks add a `skills` check:
+Publish adds a `skills` check; a malformed skill fails publish and nothing goes
+live. Success stores a content-free digest index per version. Packages without
+`skills/` are unaffected.
 
 ```text
 skills ok   Validated 1 package skill: hello-skill.
 skills fail Skill "skills/hello-skill/SKILL.md" is missing frontmatter "name".
 ```
 
-A malformed skill fails publish, like any other check, and nothing goes live. On
-success Kody digests every file under each skill directory and stores a
-content-free index per published version. Packages without `skills/` are
-unaffected. See [Package authoring](./package-authoring.md) and the
-[package lifecycle](./package-lifecycle.md).
-
 ## Browse skills in Kody
 
-Open **Skills** in the workspace sidebar to browse published skills across
-packages you can read. Use **All skills** for a flat list or **By package** to
-group them. Search matches skill names, descriptions, and package names.
+**Skills** in the sidebar lists published skills from packages you can read
+(**All skills** or **By package**; search covers names, descriptions, packages).
+No MCP connection needed.
 
-Select a skill to read its instructions and supporting files. Markdown has
-rendered and raw views; other text files show their source, and binary files can
-be downloaded. Open **History** to read archived published versions of a skill
-and its supporting files. **Show changes** compares the selected file with
-another version, including added and removed files. Version choices show the
-package commit and publication time, plus the publisher when recorded, not
-mutable drafts.
-
-People with package write access can choose **Restore this version**, then
-**Restore and publish**. This restores only that skill directory, including
-supporting files and binary assets, as a new revision. Other skills and package
-files stay unchanged. Normal publish checks and approval rules still apply. If
-the package changes while history is open, reload before restoring. Read-only
-collaborators can browse and compare versions but cannot restore. History
-includes versions whose skill indexes and source snapshots are still available.
-It does not reconstruct versions from before skills were indexed.
-
-Browsing does not require Skills over MCP or a connected agent. Package read
-permissions still apply.
+- Markdown has rendered and raw views; other text shows source; binaries
+  download.
+- **History** shows archived published versions (commit, time, publisher when
+  recorded); **Show changes** diffs a file against another version, including
+  added and removed files. Versions before indexing are not reconstructed.
+- With write access, **Restore this version** then **Restore and publish**
+  restores only that skill directory as a new revision, through normal checks
+  and approvals. Reload first if the package changed. Read-only collaborators
+  can browse and compare.
 
 ## Over MCP
 
-A connection serves the package's skills when the client connects on the
-2026-07-28 MCP lane and declares the `io.modelcontextprotocol/skills` extension
-in that request's `_meta` client capabilities (the lane is stateless — there is
-no initialize handshake). The
-[client declaration controls registration](../../packages/worker/src/mcp/skills/register-package-skills.node.test.ts);
-there is no feature flag.
-
-Then the connection answers:
+Clients on the 2026-07-28 lane that declare `io.modelcontextprotocol/skills` in
+the request's `_meta` client capabilities (stateless; no initialize) get skills
+([registration](../../packages/worker/src/mcp/skills/register-package-skills.node.test.ts);
+no feature flag):
 
 ```text
 skills/list              -> [{ name, description, uri: "skill://you/my-package/hello-skill/SKILL.md", ... }]
@@ -122,13 +98,13 @@ skills/get               -> one skill's SKILL.md plus its file index (uri, diges
 resources/read           -> skill://you/my-package/hello-skill/references/checklist.md
 ```
 
-Results are scoped to packages that connection can already use (your own, plus
-shared or imported ones). The tool surface stays `search`, `execute`, and `api`.
+Scoped to packages the connection can use. Tools stay `search`, `execute`,
+`api`.
 
 ## Which hosts support it
 
-Honest status against the
-[official extension matrix](https://modelcontextprotocol.io/extensions/client-matrix):
+Per the
+[extension matrix](https://modelcontextprotocol.io/extensions/client-matrix):
 
 | Host                               | Skills over MCP                     |
 | ---------------------------------- | ----------------------------------- |
@@ -137,47 +113,29 @@ Honest status against the
 | MCP Inspector                      | Partial                             |
 | Claude Desktop / claude.ai, Cursor | No (empty Skills cell)              |
 
-Hosts that do not advertise the extension can use the skill through search.
-Discover it, then open the file:
-
-```text
-search({ entity: 'package:@you/my-package#skills/hello-skill/SKILL.md' })
-```
+Other hosts use search:
+`search({ entity: 'package:@you/my-package#skills/hello-skill/SKILL.md' })`.
 
 ## Skill registries
 
-A package can act as a skills registry by shipping many `skills/<name>/`
-directories. A platform-wide personal registry such as `@kentcdodds/skills` is
-out of scope for this feature.
-
-See also: [Connect your agent](./connect-your-agent.md),
-[Package lifecycle](./package-lifecycle.md), and
-[Package authoring](./package-authoring.md). Decision record:
+A package with many `skills/<name>/` directories is a registry. A platform-wide
+personal registry is out of scope. Decision:
 [0058](../contributing/decisions/0058-skills-over-mcp-progressive-enhancement.md).
 
 ## Read metrics
 
-The Skills page shows the last 30 days of instruction reads, supporting-file
-reads, distinct people, most-read skills, and recent reads with reader
-attribution. The Overview includes a smaller Skills widget. Published skill and
-package counts reflect the current catalog; read totals include readable
-packages that no longer publish skills.
+The Skills page (and an Overview widget) shows 30 days of instruction reads,
+supporting-file reads, distinct people, top skills and recent readers.
 
-Kody records authenticated reads through MCP skill resources, search file
-results, repoReadFile, the Skills viewer, the package file viewer, and raw
-package file requests within an organization. Discovery and index requests,
-failed reads, HEAD requests, and browser preloads do not count. Browser
-acknowledgements are signed, bound to the reader and snapshot, and deduplicated
-on retry. Supporting-file reads are separate from SKILL.md reads. Repo sessions
-read mutable drafts, so their logs carry a file digest and no published commit.
+- **Counted:** authenticated org reads via MCP skill resources, search file
+  results, `repoReadFile` (draft reads log a digest, no commit), the Skills
+  viewer, the package file viewer and raw file requests. Browser
+  acknowledgements are signed, bound to reader and snapshot, and deduplicated.
+- **Not counted:** discovery and index requests, failures, HEAD, preloads,
+  anonymous visitors, local Git reads, cached or offline reads. No backfill.
+- **Events** are content-free (org, person or automation, connection, channel,
+  time, package, skill, file, version, digest), live in the org RunLog beyond
+  the 30-day window, appear in exports, are deleted with the account, and are
+  filtered by read permission.
 
-Each content-free event records the organization, person or automation,
-connection, channel, time, package, skill, file, version, and digest. Events
-live in the organization's durable RunLog, are included in account exports, and
-are removed with account deletion. The 30-day dashboard window does not expire
-the underlying events. Metrics are filtered by package read permission.
-
-A read is evidence that Kody delivered or displayed a file, not proof that an
-agent followed its instructions or completed a task. Anonymous visitors, local
-Git file reads, and cached or offline agent reads cannot be attributed to an
-organization and are not counted. There is no historical backfill.
+A read shows delivery, not that an agent followed the skill.
