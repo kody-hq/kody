@@ -530,6 +530,9 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		const label = statusComponentName(component)
 		this.enqueueOpsPage({
 			id: `probe:${component}:${startedAt}:${kind}`,
+			...(opened
+				? {}
+				: { openedPageId: `probe:${component}:${startedAt}:incident_opened` }),
 			kind,
 			title: opened
 				? `[kody status] Incident: ${label}`
@@ -588,6 +591,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				url.hash = `manual-incident-${incident.id}`
 				this.enqueueOpsPage({
 					id: `manual:${incident.id}:${action.action}`,
+					...(opened ? {} : { openedPageId: `manual:${incident.id}:create` }),
 					kind: opened ? 'incident_opened' : 'incident_resolved',
 					title: `[kody status] ${opened ? 'Incident' : 'Resolved'}: ${incident.title}`,
 					body: opened

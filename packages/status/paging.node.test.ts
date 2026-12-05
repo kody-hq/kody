@@ -85,6 +85,39 @@ test('durably deduplicates, isolates channel failure and caps retries without re
 	warn.mockRestore()
 })
 
+test('recovery bypasses the cap only for channels that paged the opening, even after pruning', async () => {
+	const { sql } = outboxDb()
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	const outbox = new OpsOutbox(sql)
+	outbox.initialize()
+	outbox.enqueue(page, now, 1)
+	await outbox.drain(now, async (channel) =>
+		channel === 'email' ? 'delivered' : 'unconfigured',
+	)
+
+	const later = now + 3 * 86_400_000
+	outbox.prune(later)
+	for (let i = 0; i < 20; i++) {
+		outbox.enqueue({ ...page, id: `other:${i}` }, later, 1)
+	}
+	const recovery: OpsPage = {
+		...page,
+		id: 'recovery',
+		kind: 'incident_resolved',
+		openedPageId: page.id,
+	}
+	outbox.enqueue(recovery, later, 1)
+	outbox.enqueue(recovery, later, 1)
+	expect(
+		sql.exec("SELECT channel FROM ops_pages WHERE id = 'recovery'").toArray(),
+	).toEqual([{ channel: 'email' }])
+	outbox.prune(later)
+	expect(
+		sql.exec('SELECT id FROM ops_pages WHERE id = ?', page.id).toArray(),
+	).toEqual([])
+	warn.mockRestore()
+})
+
 test('Discord and email send to providers directly, and mentions cannot page extra people', async () => {
 	const fetcher = vi
 		.fn<typeof fetch>()

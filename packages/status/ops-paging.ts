@@ -10,6 +10,7 @@ export const opsChannels = ['email', 'discord', 'push'] as const
 export type OpsChannel = (typeof opsChannels)[number]
 export type OpsPage = {
 	id: string
+	openedPageId?: string
 	kind: 'incident_opened' | 'incident_resolved' | 'incident_reminder' | 'sentry'
 	title: string
 	body: string

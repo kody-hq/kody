@@ -38,6 +38,18 @@ export class OpsOutbox {
 				? `${page.id}:${Math.floor(now / sentryDedupeMs)}`
 				: page.id
 		for (const channel of channels) {
+			const closesDeliveredPage =
+				page.kind === 'incident_resolved' &&
+				page.openedPageId &&
+				this.sql
+					.exec(
+						`UPDATE ops_pages SET state = 'closed'
+						WHERE id = ? AND channel = ? AND state IN ('delivered', 'partial')
+						RETURNING id`,
+						page.openedPageId,
+						channel,
+					)
+					.toArray().length > 0
 			const cap =
 				channel === 'email' ? emailLimit : source === 'sentry' ? 12 : 20
 			const count =
@@ -50,7 +62,7 @@ export class OpsOutbox {
 						now - filterWindowMs,
 					)
 					.toArray()[0]?.count ?? 0
-			if (count >= cap) {
+			if (!closesDeliveredPage && count >= cap) {
 				console.warn('status-ops-page-capped', { source, channel })
 				continue
 			}
@@ -128,7 +140,8 @@ export class OpsOutbox {
 
 	prune(now: number) {
 		this.sql.exec(
-			`DELETE FROM ops_pages WHERE created_at < ?`,
+			`DELETE FROM ops_pages WHERE created_at < ?
+			AND NOT (state IN ('delivered', 'partial') AND json_extract(page, '$.kind') = 'incident_opened')`,
 			now - 2 * filterWindowMs,
 		)
 	}
