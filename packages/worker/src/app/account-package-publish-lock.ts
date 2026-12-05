@@ -31,6 +31,7 @@ import { runProtectedMainMigrationForPackage } from '#worker/app/package-merge-r
 import { resolveListingBehindPublishHint } from '#worker/community/resolve-listing-behind-publish-hint.ts'
 import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-mount-compat.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
+import { loadPublishedOidcWebhookNotice } from '#worker/package-registry/oidc-webhook-publish.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -133,6 +134,14 @@ export async function loadAccountPackageApprovePublishData(input: {
 			error: `This package is protected. Push changes to a branch and open a merge request: ${mergeRequestsUrl}`,
 		}
 	}
+	const oidcNotice = publishedCommit
+		? loadPublishedOidcWebhookNotice({
+				env: input.env,
+				userId: ownerUserId,
+				sourceId: source.id,
+				source,
+			})
+		: null
 	// The listing, publish notices, and diff use the same resolved commits.
 	const [listing, secretMountCompatNotice, allowedPackagesPublishNotice, diff] =
 		await Promise.all([
@@ -206,6 +215,7 @@ export async function loadAccountPackageApprovePublishData(input: {
 		listing,
 		secretMountCompatNotice,
 		allowedPackagesPublishNotice,
+		oidcWebhookPublishNotice: await oidcNotice,
 		diff,
 	}
 }

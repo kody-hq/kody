@@ -22,6 +22,7 @@ import {
 	normalizePackageWorkspacePath,
 	parseAuthoredPackageJson,
 } from '#worker/package-registry/manifest.ts'
+import { checkOidcWebhookPublish } from '#worker/package-registry/oidc-webhook-publish.ts'
 import {
 	findStaticKodyDependencyCycle,
 	formatStaticKodyDependencyCycleMessage,
@@ -2088,11 +2089,23 @@ export async function runRepoChecks(input: {
 			sourceFiles: {},
 		}
 	}
+	const { failures, notice: oidcNotice } = await checkOidcWebhookPublish(
+		manifest,
+		input,
+	)
+	if (failures.length) {
+		return {
+			ok: false,
+			results: [{ kind: 'manifest', ok: false, message: failures.join('\n') }],
+			manifest,
+			sourceFiles: {},
+		}
+	}
 	const results: Array<RepoCheckResult> = [
 		{
 			kind: 'manifest',
 			ok: true,
-			message: `Validated ${input.manifestPath}.`,
+			message: `Validated ${input.manifestPath}.${oidcNotice ? `\n${oidcNotice}` : ''}`,
 		},
 	]
 

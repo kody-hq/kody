@@ -3,6 +3,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { getStagedJson } from './chunked-kv-staging.ts'
+import type * as PublishedSource from './published-source.ts'
 
 const mockModule = vi.hoisted(() => ({
 	createFileSystemSnapshot: vi.fn(),
@@ -10,6 +11,12 @@ const mockModule = vi.hoisted(() => ({
 	buildKodyAppBundle: vi.fn(),
 	buildKodyImportableModuleBundle: vi.fn(),
 	buildKodyModuleBundle: vi.fn(),
+	loadPublishedEntityManifest: vi.fn(),
+}))
+
+vi.mock('./published-source.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof PublishedSource>()),
+	loadPublishedEntityManifest: mockModule.loadPublishedEntityManifest,
 }))
 
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
@@ -62,6 +69,7 @@ import {
 import { maxRepoSourceFileBytes } from './large-file-policy.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 
 type RepoCheckRun = Awaited<ReturnType<typeof runRepoChecks>>
 
@@ -203,6 +211,102 @@ function isolatedEnv(
 	} as unknown as Env
 	return { kv, namespace, env }
 }
+
+const googleOidcVerification = {
+	type: 'oidc-jwt',
+	issuer: 'https://accounts.google.com',
+	jwksUrl: 'https://www.googleapis.com/oauth2/v3/certs',
+	audience: 'https://hooks.example.com/acme-pubsub-push',
+}
+const pinEmailHelp =
+	'For an oidc-jwt webhook with a Google issuer, pin the push service-account email in verification.email. See https://kody.codes/docs/credentials#webhook-verification.'
+
+function oidcManifest(
+	verification: Record<string, unknown>,
+	name = 'pubsub-push',
+) {
+	return manifest(
+		'push',
+		{
+			webhooks: [{ name, export: '.', verification }],
+		},
+		{ name: '@acme/push' },
+	)
+}
+
+test.each([
+	'accounts.google.com',
+	'https://accounts.google.com',
+	'https://ACCOUNTS.GOOGLE.COM/',
+])(
+	'rejects a new unpinned Google webhook with issuer %s and links to pinning instructions',
+	async (issuer) => {
+		const { result } = await runChecks(
+			packageFiles(oidcManifest({ ...googleOidcVerification, issuer })),
+		)
+		expect(result.ok).toBe(false)
+		expect(findCheck(result, 'manifest')?.message).toContain(pinEmailHelp)
+		if (issuer === 'accounts.google.com') {
+			expect(findCheck(result, 'manifest')?.message).toContain(
+				'issuer must be an absolute https URL',
+			)
+		}
+	},
+)
+
+test('warns on unchanged published Google verification but rejects a new webhook or changed verification', async () => {
+	const content = oidcManifest(googleOidcVerification)
+	mockModule.loadPublishedEntityManifest.mockResolvedValueOnce({
+		manifest: parseAuthoredPackageJson({ content, mode: 'published' }),
+	})
+	const source = { ...bundleContext, sourceId: 'source-push' }
+	const { result } = await runChecks(packageFiles(content), source)
+	expect(result.ok).toBe(true)
+	expect(findCheck(result, 'manifest')).toEqual({
+		kind: 'manifest',
+		ok: true,
+		message: `Validated package.json.\nWarning: Existing webhooks "pubsub-push" use a Google issuer without an email constraint and keep running. ${pinEmailHelp}`,
+	})
+	expect(mockModule.loadPublishedEntityManifest).toHaveBeenCalledWith({
+		env: source.env,
+		userId: source.userId,
+		sourceId: source.sourceId,
+	})
+	for (const candidate of [
+		oidcManifest(googleOidcVerification, 'new-push'),
+		oidcManifest({
+			...googleOidcVerification,
+			audience: 'https://hooks.example.com/other',
+		}),
+	]) {
+		mockModule.loadPublishedEntityManifest.mockResolvedValueOnce({
+			manifest: parseAuthoredPackageJson({ content, mode: 'published' }),
+		})
+		const { result } = await runChecks(packageFiles(candidate), source)
+		expect(result.ok).toBe(false)
+		expect(findCheck(result, 'manifest')?.message).toContain(pinEmailHelp)
+	}
+})
+
+test.each([
+	{
+		...googleOidcVerification,
+		email: 'pubsub-push@acme-project.iam.gserviceaccount.com',
+	},
+	{
+		...googleOidcVerification,
+		issuer: 'https://accounts.google.com.example.com',
+	},
+])(
+	'accepts $issuer without a warning when email is pinned or the issuer is not Google',
+	async (verification) => {
+		const { result } = await runChecks(packageFiles(oidcManifest(verification)))
+		expect(result.ok).toBe(true)
+		expect(findCheck(result, 'manifest')?.message).toBe(
+			'Validated package.json.',
+		)
+	},
+)
 
 test('runRepoChecks fails when the source root exceeds publish file-count, total-byte, or per-file caps', async () => {
 	const tooManyFiles = packageFiles(manifest('too-many-files'))

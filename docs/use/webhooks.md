@@ -893,13 +893,16 @@ publishes a JWKS; there is no per-vendor type.
 - `audience` is never derived from the request URL. Pick a stable value, set the
   same value on the sender, and do not put the minted webhook URL (or its secret
   path segment) in it: the manifest is not a secret.
-- `email` is optional. When set, the token's `email` claim must match it (case
-  insensitive), and a token with `email_verified: false` is refused even if the
-  email matches. Set it whenever the issuer signs tokens for more than one
-  sender, so only your sender's identity is accepted. Google is such an issuer:
-  it signs tokens for every service account with any audience the caller asks
-  for, so a Google `oidc-jwt` webhook without `email` accepts tokens minted for
-  service accounts you do not own.
+- `email` is optional for most issuers. When set, the token's `email` claim must
+  match it (case insensitive), and a token with `email_verified: false` is
+  refused even if the email matches. Set it whenever the issuer signs tokens for
+  more than one sender, so only your sender's identity is accepted. Google is
+  such an issuer: it signs tokens for every service account with any audience
+  the caller asks for, so a Google `oidc-jwt` webhook without `email` accepts
+  tokens minted for service accounts you do not own. Publish checks require
+  `email` for new Google verification settings. Existing webhooks with unchanged
+  unpinned verification keep running and show a warning until you publish a
+  pinned `email`.
 - Kody accepts `RS256` and `ES256` only, and checks `exp`, `nbf`, and `iat` with
   60 seconds of clock skew. `exp` is required.
 - Keys come from `jwksUrl`, cached per `Cache-Control: max-age` (at least 1

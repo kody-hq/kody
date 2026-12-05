@@ -13,7 +13,10 @@ import {
 	type ResolvableInvocationRecord,
 } from '#worker/package-invocations/idempotency.ts'
 import type * as PackageInvocationServiceModule from '#worker/package-invocations/service.ts'
-import type { PackageWebhookManifestEntry } from '#worker/package-registry/manifest.ts'
+import {
+	parseAuthoredPackageJson,
+	type PackageWebhookManifestEntry,
+} from '#worker/package-registry/manifest.ts'
 import { clearRunRecords, listRunRecords } from '#worker/run-records/service.ts'
 import {
 	buildWebhookTimestampBodyPayload,
@@ -2520,6 +2523,37 @@ test('oidc-jwt verification checks the bearer JWT before the export runs and nev
 		expect(invoked(-1).params.request.headers).not.toHaveProperty(
 			'authorization',
 		)
+
+		const googleIssuer = 'https://accounts.google.com'
+		const content = JSON.stringify({
+			name: '@acme/push',
+			exports: { './handle-sentry-webhook': './src/handle.ts' },
+			kody: {
+				description: 'Google Pub/Sub push',
+				webhooks: [
+					{
+						name: 'pubsub-push',
+						export: './handle-sentry-webhook',
+						responseMode: 'sync',
+						verification: {
+							type: 'oidc-jwt',
+							issuer: googleIssuer,
+							jwksUrl,
+							audience,
+						},
+					},
+				],
+			},
+		})
+		mocks.loadPackageManifestBySourceId.mockResolvedValue({
+			manifest: parseAuthoredPackageJson({ content, mode: 'published' }),
+		})
+		expect(
+			await deliver(
+				`Bearer ${await mint({ iss: googleIssuer, email: undefined, email_verified: undefined })}`,
+			),
+		).toBe(200)
+		expect(mocks.invokePackageExport).toHaveBeenCalledTimes(2)
 	} finally {
 		vi.unstubAllGlobals()
 	}

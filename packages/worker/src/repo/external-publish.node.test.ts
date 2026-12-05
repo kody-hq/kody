@@ -236,6 +236,53 @@ const passingChecks = {
 	results: [{ kind: 'manifest', ok: true, message: 'ok' }],
 	manifest,
 }
+
+test.each([
+	{ email: undefined, warn: true },
+	{ email: 'pubsub-push@acme-project.iam.gserviceaccount.com', warn: false },
+])(
+	'publishes with the expected Google webhook notice (warn=$warn)',
+	async ({ email, warn }) => {
+		setupPublish()
+		mockModule.runRepoChecks.mockResolvedValue({
+			...passingChecks,
+			manifest: {
+				...manifest,
+				name: '@acme/push',
+				kody: {
+					id: 'push',
+					description: 'Google Pub/Sub push',
+					webhooks: [
+						{
+							name: 'pubsub-push',
+							export: '.',
+							verification: {
+								type: 'oidc-jwt',
+								issuer: 'https://accounts.google.com',
+								jwksUrl: 'https://www.googleapis.com/oauth2/v3/certs',
+								audience: 'https://hooks.example.com/acme-pubsub-push',
+								...(email ? { email } : {}),
+							},
+						},
+					],
+				},
+			},
+		})
+		const result = await publish()
+		expect(result.status).toBe('published')
+		if (warn) {
+			expect(result).toHaveProperty(
+				'oidc_webhook_publish_notice',
+				expect.stringContaining(
+					'https://kody.codes/docs/credentials#webhook-verification',
+				),
+			)
+		} else {
+			expect(result).not.toHaveProperty('oidc_webhook_publish_notice')
+		}
+	},
+)
+
 const kvEnv = { APP_DB: {}, BUNDLE_ARTIFACTS_KV: {} as KVNamespace } as Env
 
 function source(overrides: Record<string, unknown> = {}) {

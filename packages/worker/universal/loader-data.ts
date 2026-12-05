@@ -2666,6 +2666,7 @@ export type AccountPackageApprovePublishLoaderData = {
 	 * about.
 	 */
 	allowedPackagesPublishNotice: string | null
+	oidcWebhookPublishNotice?: string | null
 	diff: {
 		files: Array<AccountPackagePublishDiffFile>
 		omittedCount: number

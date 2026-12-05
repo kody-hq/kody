@@ -620,6 +620,26 @@ export const packageWebhookOidcJwtVerificationSchema = z
 	})
 	.strict()
 
+export const googleWebhookEmailMessage =
+	'For an oidc-jwt webhook with a Google issuer, pin the push service-account email in verification.email. See https://kody.codes/docs/credentials#webhook-verification.'
+
+export function isUnpinnedGoogleWebhookVerification(verification: {
+	issuer: string
+	email?: unknown
+}) {
+	const issuer = verification.issuer.trim()
+	const url = URL.parse(issuer.includes('://') ? issuer : `https://${issuer}`)
+	return (
+		url?.hostname === 'accounts.google.com' && verification.email === undefined
+	)
+}
+
+export const packageWebhookOidcJwtPublishVerificationSchema =
+	packageWebhookOidcJwtVerificationSchema.refine(
+		(verification) => !isUnpinnedGoogleWebhookVerification(verification),
+		{ path: ['email'], message: googleWebhookEmailMessage },
+	)
+
 export const packageWebhookVerificationSchema = z.discriminatedUnion('type', [
 	packageWebhookHmacVerificationSchema,
 	packageWebhookUrlSecretVerificationSchema,
