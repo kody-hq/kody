@@ -150,13 +150,16 @@ test('only callers with access to a private package see its owning org, without 
 	expect(missing).toContain('--org <slug>')
 	expect(await advice(otherId)).toBe(missing)
 
-	const assertTokenAdvice = async (orgBinding: 'org' | 'user') => {
+	const tokenAdvice = async (
+		orgBinding: 'org' | 'user',
+		scopes: Array<'package:read' | 'package:execute'>,
+	) => {
 		const token = await mintApiToken({
 			db,
 			userId: callerId,
 			name: `${orgBinding} token`,
 			orgBinding,
-			scopes: ['package:read'],
+			scopes,
 			idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
 			maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
 			createdVia: 'api',
@@ -178,8 +181,11 @@ test('only callers with access to a private package see its owning org, without 
 			() => missingSavedPackageAdvice({ env, orgId: callerId, packageName }),
 		)
 	}
-	expect(await assertTokenAdvice('user')).toBe(visible)
-	expect(await assertTokenAdvice('org')).toBe(missing)
+	expect(await tokenAdvice('user', ['package:execute'])).toBe(visible)
+	expect(await tokenAdvice('user', ['package:read'])).toContain(
+		'This package is saved in org "owner", but you need package:execute access there to import it.',
+	)
+	expect(await tokenAdvice('org', ['package:read'])).toBe(missing)
 })
 
 test("an import resolved under another org's storage is wrong_org for the bound request", async () => {

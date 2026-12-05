@@ -30,14 +30,18 @@ export async function missingSavedPackageAdvice(input: {
 	if (org && scope === org.slug.toLowerCase()) {
 		return `No package by that name is saved in @${org.slug}: check the name, or save it there first.`
 	}
-	const slug = await visibleImportOwnerSlug({ ...input, scope })
-	if (slug) {
+	const owner = await visibleImportOwner({ ...input, scope })
+	if (owner) {
+		const { slug, canExecute } = owner
+		if (!canExecute) {
+			return `This package is saved in org "${slug}", but you need package:execute access there to import it. With that access, select the org with --org ${slug} (or set KODY_ORG=${slug}), or use an MCP connection for org "${slug}".`
+		}
 		return `This package is saved in org "${slug}". Run with --org ${slug} (or set KODY_ORG=${slug}), or use an MCP connection for org "${slug}". Imports resolve only within the selected org.`
 	}
 	return "Imports resolve only within the caller's org; to use a package from another org, communityFork it into this org and import the copy. If you have access to the owning org, run with --org <slug> (or set KODY_ORG), or use that org's MCP connection."
 }
 
-async function visibleImportOwnerSlug(input: {
+async function visibleImportOwner(input: {
 	env: Env
 	orgId: string
 	packageName: string
@@ -88,7 +92,12 @@ async function visibleImportOwnerSlug(input: {
 			membership: binding.role ? { role: binding.role } : null,
 		},
 	})
-	return canSeeResource(access, packageResource(row)) ? binding.org.slug : null
+	const resource = packageResource(row)
+	if (!canSeeResource(access, resource)) return null
+	return {
+		slug: binding.org.slug,
+		canExecute: checkPermission(access, 'package:execute', resource).allowed,
+	}
 }
 
 /**
