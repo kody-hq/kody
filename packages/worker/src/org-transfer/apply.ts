@@ -113,6 +113,44 @@ export type OrgTransferEffects = {
 	}): Promise<OrgTransferPostCommitResult>
 }
 
+/**
+ * Narrows a transfer to part of the source org (adminPackageTransfer). The
+ * planner, backup, storage copy, job hand-off, batch, and post-commit stay
+ * shared; the scope picks rows, adds findings, and adds batch statements.
+ */
+export type OrgTransferScope = {
+	narrow(snapshot: OrgTransferSnapshot): OrgTransferSnapshot
+	/** Extra findings plus details folded into the fingerprinted summary. */
+	review(input: {
+		plan: OrgTransferPlan
+		snapshot: OrgTransferSnapshot
+	}): Promise<{
+		clashes: Array<OrgTransferFinding>
+		blockers: Array<OrgTransferFinding>
+		warnings: Array<OrgTransferFinding>
+		details: Record<string, unknown>
+	}>
+	/** Rows the narrowed plan orphans are the moved packages' own; delete them. */
+	cleanupOrphans: boolean
+	/** Keep `saved_packages.is_internet_visible` instead of clearing it. */
+	keepInternetVisibility: boolean
+	statements(input: {
+		db: D1Database
+		plan: OrgTransferPlan
+		details: Record<string, unknown>
+		backupKey: string | null
+		actorUserId: string
+		fingerprint: string
+		now: string
+	}): Array<D1PreparedStatement>
+	auditActions: { out: string; in: string }
+	/** Freeze each copied StorageRunner for the copy and commit. */
+	freezeStorage?: {
+		freeze(input: { userId: OwnerId; storageId: string }): Promise<void>
+		unfreeze(input: { userId: OwnerId; storageId: string }): Promise<void>
+	}
+}
+
 export type OrgTransferOutcome = 'planned' | 'refused' | 'failed' | 'applied'
 
 /** Apply's pre-commit steps, in order. */
@@ -219,20 +257,36 @@ async function planWithFingerprint(input: {
 	to: OrgTransferOrg
 	skipOrphans: boolean
 	expectedFingerprint: string | undefined
+	scope?: OrgTransferScope
 }) {
+	const snapshot = await input.effects.loadSnapshot({
+		from: input.from,
+		to: input.to,
+	})
 	const plan = await addStorageClashes(
 		input.effects,
-		planOrgTransfer(
-			await input.effects.loadSnapshot({ from: input.from, to: input.to }),
-		),
+		planOrgTransfer(input.scope ? input.scope.narrow(snapshot) : snapshot),
 	)
+	let details: Record<string, unknown> = {}
+	if (input.scope) {
+		const reviewed = await input.scope.review({ plan, snapshot })
+		plan.clashes.push(...reviewed.clashes)
+		plan.blockers.push(...reviewed.blockers)
+		plan.warnings.push(...reviewed.warnings)
+		details = reviewed.details
+	}
 	const summary = summarizeOrgTransferPlan(plan)
+	if (input.scope) summary.scope = details
 	const fingerprint = await fingerprintOrgTransferSummary(summary)
 	const refusals: Array<OrgTransferFinding> = [
 		...plan.clashes,
 		...plan.blockers,
 	]
-	if (plan.orphans.length > 0 && !input.skipOrphans) {
+	if (
+		plan.orphans.length > 0 &&
+		!input.skipOrphans &&
+		!input.scope?.cleanupOrphans
+	) {
 		refusals.push({
 			code: 'orphans_present',
 			message: `${plan.orphans.length} orphaned row(s) found; pass skipOrphans to leave them out and clean them up.`,
@@ -247,7 +301,7 @@ async function planWithFingerprint(input: {
 			message: `The plan changed since expectedFingerprint ${input.expectedFingerprint} (now ${fingerprint}); dry-run again and review it.`,
 		})
 	}
-	return { plan, summary, fingerprint, refusals }
+	return { plan, summary, fingerprint, refusals, details }
 }
 
 function notApplied(input: {
@@ -304,6 +358,7 @@ export async function runOrgResourceTransfer(input: {
 	/** Apply refuses unless the plan still hashes to this. */
 	expectedFingerprint?: string
 	now?: () => Date
+	scope?: OrgTransferScope
 }): Promise<OrgTransferResult> {
 	const { db, effects } = input
 	const now = input.now ?? (() => new Date())
@@ -320,6 +375,7 @@ export async function runOrgResourceTransfer(input: {
 			to,
 			skipOrphans: input.skipOrphans,
 			expectedFingerprint: input.expectedFingerprint,
+			scope: input.scope,
 		})
 		return notApplied({ mode: 'dry-run', outcome: 'planned', ...planned })
 	}
@@ -348,14 +404,23 @@ async function applyUnderLease(input: {
 	skipOrphans: boolean
 	expectedFingerprint: string | undefined
 	now: () => Date
+	scope?: OrgTransferScope
 }): Promise<OrgTransferResult> {
-	const { db, effects, from, to } = input
-	const { plan, summary, fingerprint, refusals } = await planWithFingerprint({
+	const { db, effects, from, to, scope } = input
+	const cleanupOrphans = input.skipOrphans || scope?.cleanupOrphans === true
+	const {
+		plan,
+		summary,
+		fingerprint,
+		refusals,
+		details: scopeDetails,
+	} = await planWithFingerprint({
 		effects,
 		from,
 		to,
 		skipOrphans: input.skipOrphans,
 		expectedFingerprint: input.expectedFingerprint,
+		scope,
 	})
 	if (refusals.length > 0) {
 		return notApplied({
@@ -401,6 +466,17 @@ async function applyUnderLease(input: {
 		}
 		step = 'storage_copy'
 		for (const copy of plan.storageCopies) {
+			if (scope?.freezeStorage) {
+				const target = { userId: from.id, storageId: copy.storageId }
+				await scope.freezeStorage.freeze(target)
+				// On success the source copy stays frozen until post-commit clears
+				// it and the freeze ttl ends, so a late writer retries against the
+				// new owner instead of landing in the old copy.
+				compensations.push({
+					label: `unfreeze ${copy.storageId}`,
+					run: () => scope.freezeStorage!.unfreeze(target),
+				})
+			}
 			const clearTarget: Compensation = {
 				label: `storage ${copy.storageId}`,
 				run: () =>
@@ -498,19 +574,34 @@ async function applyUnderLease(input: {
 			counts: summary.counts,
 			orphans_cleaned: plan.orphans.length,
 		}
+		const auditActions = scope?.auditActions ?? {
+			out: 'org.resources_transferred_out',
+			in: 'org.resources_transferred_in',
+		}
+		const auditDetails = scope ? { ...details, ...scopeDetails } : details
 		const audit = effects.planAudit([
-			{ orgId: from.id, action: 'org.resources_transferred_out', details },
-			{ orgId: to.id, action: 'org.resources_transferred_in', details },
+			{ orgId: from.id, action: auditActions.out, details: auditDetails },
+			{ orgId: to.id, action: auditActions.in, details: auditDetails },
 		])
 		await db.batch(
 			buildOrgTransferStatements({
 				db,
 				plan,
 				sealed,
-				cleanupOrphans: input.skipOrphans,
+				cleanupOrphans,
 				now: input.now().toISOString(),
+				keepInternetVisibility: scope?.keepInternetVisibility === true,
 				auditStatements: audit.statements,
 				pinnedWipeStatements: pinnedWipes.statements,
+				scopeStatements: scope?.statements({
+					db,
+					plan,
+					details: scopeDetails,
+					backupKey,
+					actorUserId: input.actorUserId,
+					fingerprint,
+					now: input.now().toISOString(),
+				}),
 			}),
 		)
 		await audit
@@ -545,7 +636,7 @@ async function applyUnderLease(input: {
 	// The move is durable now: an unexpected failure here must still return
 	// the committed result and backup key.
 	const after = await effects
-		.afterCommit({ plan, cleanupOrphans: input.skipOrphans })
+		.afterCommit({ plan, cleanupOrphans })
 		.catch((error: unknown): OrgTransferPostCommitResult => ({
 			leftovers: {},
 			warnings: [

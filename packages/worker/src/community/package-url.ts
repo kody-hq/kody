@@ -1,6 +1,9 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { routes } from '#universal/routes.ts'
-import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
+import {
+	findPublicOwnerIdentityByHandle,
+	resolvePublicHandleForOwner,
+} from '#worker/identity/user-lookup.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
@@ -118,6 +121,35 @@ async function getActiveListingForPackage(input: {
 }
 
 /**
+ * `/@old-org/slug` of a package a selected-package transfer moved: redirect
+ * to the package's pair in its new org.
+ */
+async function transferredPackageRedirect(input: {
+	db: D1Database
+	ownerUserId: string
+	savedPackage: SavedPackageRecord
+}) {
+	if (input.savedPackage.userId === input.ownerUserId) return null
+	const handle = await resolvePublicHandleForOwner({
+		db: input.db,
+		ownerId: input.savedPackage.userId,
+	})
+	if (!handle) return null
+	const listing = await getActiveListingForPackage({
+		db: input.db,
+		ownerUserId: input.savedPackage.userId,
+		packageId: input.savedPackage.id,
+	})
+	return {
+		username: handle,
+		kodyId: listing?.kodyId ?? getPackageNameLeaf(input.savedPackage.name),
+		userId: input.savedPackage.userId,
+		packageId: input.savedPackage.id,
+		listing,
+	}
+}
+
+/**
  * Resolve `/@username/slug` to the listing it addresses, or to the canonical
  * pair a moved package now lives at. Returns null when nothing owns the pair,
  * which the caller renders as a 404 — never as a redirect, so a retired pair
@@ -149,6 +181,22 @@ export async function resolveCommunityPackageUrl(input: {
 				ownerUserId: identity.ownerId,
 				slug,
 			})
+			const transferred = found
+				? await transferredPackageRedirect({
+						db: input.db,
+						ownerUserId: identity.ownerId,
+						savedPackage: found.savedPackage,
+					})
+				: null
+			if (transferred) {
+				if (!transferred.listing) return null
+				return {
+					kind: 'redirect',
+					listingId: transferred.listing.id,
+					username: transferred.username,
+					kodyId: transferred.listing.kodyId,
+				}
+			}
 			const listing =
 				listingAtSlug ??
 				(found
@@ -202,6 +250,24 @@ export async function resolvePackagePageUrl(input: {
 				ownerUserId,
 				slug,
 			})
+			const transferred = found
+				? await transferredPackageRedirect({
+						db: input.db,
+						ownerUserId,
+						savedPackage: found.savedPackage,
+					})
+				: null
+			if (transferred) {
+				return {
+					kind: 'redirect',
+					username: transferred.username,
+					kodyId: transferred.kodyId,
+					userId: transferred.userId,
+					packageId: transferred.packageId,
+					listingId: transferred.listing?.id ?? null,
+					listingKodyId: transferred.listing?.kodyId ?? null,
+				}
+			}
 			let savedPackage = found && !found.retired ? found.savedPackage : null
 			// Listing `kody_id` only moves on republish, so a slug can still
 			// address a listing whose package has a new local slug.
@@ -301,13 +367,77 @@ export async function releasePackageSlugRedirect(input: {
 }) {
 	const slug = normalizeSlug(input.slug)
 	if (!slug) return
-	await input.db.batch(
-		packageSlugRedirectCleanupTables.map(({ table, slugColumn }) =>
+	await input.db.batch([
+		...packageSlugRedirectCleanupTables.map(({ table, slugColumn }) =>
 			input.db
 				.prepare(`DELETE FROM ${table} WHERE user_id = ? AND ${slugColumn} = ?`)
 				.bind(input.userId, slug),
 		),
-	)
+		releasePackageOwnerRedirectStatement(input.db, input.userId, slug),
+	])
+}
+
+/**
+ * A package created in (or renamed to the slug in) the org a transferred
+ * package left takes the name back: the cross-org redirect ends, like GitHub.
+ */
+function releasePackageOwnerRedirectStatement(
+	db: D1Database,
+	userId: string,
+	slug: string,
+) {
+	return db
+		.prepare(
+			`DELETE FROM package_owner_redirects WHERE old_owner_id = ? AND old_slug = ?`,
+		)
+		.bind(userId, slug)
+}
+
+/**
+ * Publish-output warning for a new package that takes back a name a
+ * transferred package left: the redirect ends. Counts only, never who.
+ */
+export async function packageOwnerRedirectEndedNotice(input: {
+	db: D1Database
+	userId: string
+	packageName: string
+}): Promise<string | null> {
+	const slug = getPackageNameLeaf(input.packageName)
+	const counts = await countPackageOwnerRedirectUsers({
+		db: input.db,
+		userId: input.userId,
+		slug,
+	})
+	if (counts.redirects === 0) return null
+	return `This package ends an existing redirect: ${input.packageName} pointed at a package that moved to another org (${counts.followers} ${counts.followers === 1 ? 'follower' : 'followers'}). Old links and imports of this name now reach this package.`
+}
+
+/**
+ * How many follows the package behind a cross-org redirect has, for the
+ * warning a new package claiming the slug shows. A count, never who.
+ */
+export async function countPackageOwnerRedirectUsers(input: {
+	db: D1Database
+	userId: string
+	slug: string
+}): Promise<{ redirects: number; followers: number }> {
+	const row = await input.db
+		.prepare(
+			`SELECT COUNT(DISTINCT r.package_id) AS redirects,
+				(SELECT COUNT(*) FROM follows f
+				 WHERE f.target_kind = 'package' AND f.target_id IN (
+					SELECT package_id FROM package_owner_redirects
+					WHERE old_owner_id = ?1 AND old_slug = ?2
+				 )) AS followers
+			 FROM package_owner_redirects r
+			 WHERE r.old_owner_id = ?1 AND r.old_slug = ?2`,
+		)
+		.bind(input.userId, normalizeSlug(input.slug))
+		.first<{ redirects: number; followers: number }>()
+	return {
+		redirects: Number(row?.redirects ?? 0),
+		followers: Number(row?.followers ?? 0),
+	}
 }
 
 /**
@@ -337,6 +467,7 @@ export async function retirePackageSlug(input: {
 					)
 					.bind(input.userId, newSlug),
 		),
+		releasePackageOwnerRedirectStatement(input.db, input.userId, newSlug),
 		input.db
 			.prepare(
 				`INSERT INTO ${table} (user_id, ${slugColumn}, package_id)

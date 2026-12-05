@@ -328,6 +328,13 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		value: 'deleted-user',
 	},
 	{
+		kind: 'replace_user_column',
+		table: 'package_transfers',
+		matchColumn: 'actor_user_id',
+		setColumn: 'actor_user_id',
+		value: 'deleted-user',
+	},
+	{
 		kind: 'user_columns',
 		table: 'referrals',
 		columns: ['referrer_org_id', 'referee_stable_user_id'],
@@ -943,6 +950,12 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	// gone there is nothing left to redirect to.
 	{ kind: 'user_id', table: 'package_kody_id_redirects' },
 	{ kind: 'user_id', table: 'package_slug_redirects' },
+	// Cross-org forwards a deleted org left behind: nothing addresses them.
+	{
+		kind: 'user_columns',
+		table: 'package_owner_redirects',
+		columns: ['old_owner_id'],
+	},
 	// password_resets.user_id is an INTEGER FK to users.id (predates the
 	// stable mcp string user id), so it must be handled with the database
 	// integer id rather than the mcp user id.

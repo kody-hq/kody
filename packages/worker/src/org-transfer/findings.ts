@@ -13,6 +13,11 @@ export const orgTransferFindingCodes = [
 	'grant_names_source_subjects',
 	'personal_credential_granted_to_org',
 	'package_app_host_label_too_long',
+	// Selected-package transfer (adminPackageTransfer) blockers.
+	'package_not_in_source',
+	'old_org_importer',
+	'event_edge_broken',
+	'webhook_signing_secret_missing',
 	// Refusals raised by apply itself.
 	'orphans_present',
 	'plan_drifted',
@@ -21,6 +26,13 @@ export const orgTransferFindingCodes = [
 	'job_source_missing',
 	'creator_grant_dropped',
 	'profile_grant_dropped',
+	// Selected-package transfer warnings.
+	'credential_reconnect_needed',
+	'package_secret_not_moved',
+	'redirect_ended',
+	'package_app_host_changed',
+	'internet_visibility_cleared',
+	'package_manifest_scope_stale',
 	// Post-commit warnings.
 	'post_commit_step_failed',
 ] as const

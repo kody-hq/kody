@@ -551,7 +551,42 @@ async function withStorageEstimateReadTimeout<T>(
 	}
 }
 
+/**
+ * Thrown while a selected-package transfer copies this storage to another
+ * owner. Callers already retry (webhook queue retry, job retry, sync
+ * webhook 503), so a write during the copy is retried after commit instead
+ * of landing in the source copy and being lost.
+ */
+export const storageMovingErrorMessage =
+	'storage_moving: this package storage is moving to another org; retry shortly.'
+
+export const storageTransferFreezeMaxMs = 5 * 60_000
+
 class StorageRunnerBase extends DurableObject<Env> {
+	#transferFreezeUntilMs = 0
+
+	#assertNotFrozenForTransfer() {
+		if (Date.now() < this.#transferFreezeUntilMs) {
+			throw new Error(storageMovingErrorMessage)
+		}
+	}
+
+	/**
+	 * Refuse package reads and writes until unfrozen or `ttlMs` passes, while
+	 * the operator export and clear paths keep working. In memory only: the
+	 * copy keeps the object busy, and the ttl bounds a stuck freeze.
+	 */
+	async freezeForTransfer(input: { ttlMs: number }): Promise<{ ok: true }> {
+		const ttlMs = Math.min(Math.max(input.ttlMs, 1), storageTransferFreezeMaxMs)
+		this.#transferFreezeUntilMs = Date.now() + ttlMs
+		return { ok: true }
+	}
+
+	async unfreezeForTransfer(): Promise<{ ok: true }> {
+		this.#transferFreezeUntilMs = 0
+		return { ok: true }
+	}
+
 	async getRecoveryBookmark(input: {
 		timestampMs: number
 	}): Promise<{ bookmark: string }> {
@@ -581,6 +616,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		key: string
 		value: unknown
 	}): Promise<StorageSetResult> {
+		this.#assertNotFrozenForTransfer()
 		const key = normalizeStorageKey(input.key)
 		assertCloneableStorageValue(input.value)
 		try {
@@ -596,6 +632,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		value: unknown
 		maxDatabaseBytes: number
 	}): Promise<StorageWriteWithinLimitResult<StorageSetResult>> {
+		this.#assertNotFrozenForTransfer()
 		const key = normalizeStorageKey(input.key)
 		assertCloneableStorageValue(input.value)
 		return runWithinDatabaseLimit(
@@ -613,6 +650,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 	}
 
 	async deleteValue(input: { key: string }): Promise<StorageDeleteResult> {
+		this.#assertNotFrozenForTransfer()
 		const key = normalizeStorageKey(input.key)
 		const deleted = await this.ctx.storage.delete(key)
 		return {
@@ -636,6 +674,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		pageSize?: number
 		startAfter?: string | null
 	}): Promise<StorageListResult> {
+		this.#assertNotFrozenForTransfer()
 		const pageSize = normalizePageSize(input.pageSize)
 		const prefix = input.prefix?.trim() || undefined
 		const startAfter = input.startAfter?.trim() || undefined
@@ -798,6 +837,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		params?: Array<unknown>
 		writable?: boolean
 	}): Promise<StorageSqlReadCollection> {
+		this.#assertNotFrozenForTransfer()
 		return execStorageSqlQuery(this.ctx.storage, input)
 	}
 
@@ -806,6 +846,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		params?: Array<unknown>
 		maxDatabaseBytes: number
 	}): Promise<StorageWriteWithinLimitResult<StorageSqlReadCollection>> {
+		this.#assertNotFrozenForTransfer()
 		return runWithinDatabaseLimit(
 			this.ctx.storage,
 			input.maxDatabaseBytes,
@@ -821,6 +862,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 	async sqlBatchWithinLimit(
 		input: StorageSqlBatchPayload,
 	): Promise<StorageSqlBatchOutcome> {
+		this.#assertNotFrozenForTransfer()
 		const statements = normalizeStorageSqlBatch(input.statements)
 		let rowsRead = 0
 		try {
@@ -889,6 +931,8 @@ export type StorageRunnerTransferStub = {
 		rows: Array<Array<DumpSqlValue>>
 	}) => Promise<{ written: number }>
 	countSqlRows: () => Promise<Record<string, number>>
+	freezeForTransfer: (payload: { ttlMs: number }) => Promise<{ ok: true }>
+	unfreezeForTransfer: () => Promise<{ ok: true }>
 }
 
 /**

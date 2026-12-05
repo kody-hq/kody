@@ -149,6 +149,14 @@ function createDeleteForkDb() {
 			created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 			PRIMARY KEY (user_id, old_slug)
 		);
+		CREATE TABLE package_owner_redirects (
+			old_owner_id TEXT NOT NULL,
+			old_slug TEXT NOT NULL,
+			package_id TEXT NOT NULL,
+			transfer_id TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			PRIMARY KEY (old_owner_id, old_slug)
+		);
 		CREATE TABLE credential_mappings (
 			org_id TEXT NOT NULL,
 			package_id TEXT NOT NULL

@@ -531,8 +531,10 @@ export type SavedPackageRefLookup = {
 	match?: 'any' | 'slug'
 	/**
 	 * When no live package owns the slug, follow `package_slug_redirects` to
-	 * the package that retired it. Only for URLs third parties hold on to
-	 * (webhook ingress, invocation, public pages); collision checks must not.
+	 * the package that retired it, then `package_owner_redirects` to a package
+	 * moved to another org (the row then has the new owner). Only for URLs
+	 * third parties hold on to (webhook ingress, invocation, public pages);
+	 * collision checks must not.
 	 */
 	followRedirects?: boolean
 }
@@ -607,6 +609,30 @@ async function findSavedPackageIdBySlugRedirect(
 	return row?.package_id ?? null
 }
 
+/**
+ * Package a selected-package transfer moved out of `userId` under this slug
+ * (`package_owner_redirects`). The row lives until the old org creates or
+ * receives a package with the slug, like a GitHub repo transfer.
+ */
+export async function findSavedPackageIdByOwnerRedirect(
+	db: D1Database,
+	input: { userId: string; ref: string },
+): Promise<string | null> {
+	const ref = input.ref.trim()
+	const slug = (
+		ref.startsWith('@') ? getPackageNameLeaf(ref) : ref
+	).toLowerCase()
+	if (!kodyPackageIdPattern.test(slug)) return null
+	const row = await db
+		.prepare(
+			`SELECT package_id FROM package_owner_redirects
+			 WHERE old_owner_id = ? AND old_slug = ?`,
+		)
+		.bind(input.userId, slug)
+		.first<{ package_id: string }>()
+	return row?.package_id ?? null
+}
+
 async function resolveSavedPackageRefRow(
 	db: D1Database,
 	input: SavedPackageRefLookup & { columns: string; joins: string },
@@ -626,7 +652,14 @@ async function resolveSavedPackageRefRow(
 		.first<Record<string, unknown>>()
 	if (live || !input.followRedirects) return live ?? null
 	const packageId = await findSavedPackageIdBySlugRedirect(db, input)
-	if (!packageId) return null
+	if (!packageId) {
+		const movedId = await findSavedPackageIdByOwnerRedirect(db, input)
+		if (!movedId) return null
+		return await db
+			.prepare(select('saved_packages.id = ?', 'saved_packages.id'))
+			.bind(movedId)
+			.first<Record<string, unknown>>()
+	}
 	const redirected = await db
 		.prepare(
 			select(

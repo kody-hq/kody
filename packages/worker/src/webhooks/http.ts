@@ -432,12 +432,14 @@ export async function handleWebhookIngressRequest(
 		followRedirects: true,
 	})
 	if (!savedPackage) return notFoundResponse()
+	// A package moved to another org keeps serving its old URL in place.
+	const packageOwnerId = savedPackage.userId
 
 	// Several URLs may share a declared name; match the path secret to the
 	// endpoint that owns it (current or still-live previous), not the oldest.
 	const matched = await resolveWebhookEndpointForIngress({
 		db: env.APP_DB,
-		userId: routeOwner.ownerId,
+		userId: packageOwnerId,
 		packageId: savedPackage.id,
 		webhookName: route.webhookName,
 		urlSecret: route.urlSecret,
@@ -449,7 +451,7 @@ export async function handleWebhookIngressRequest(
 	}
 	const enablementPresence = await getWebhookEnablementPresence({
 		db: env.APP_DB,
-		orgId: routeOwner.ownerId,
+		orgId: packageOwnerId,
 		endpointId: matched.endpoint.id,
 	})
 	if (enablementPresence === 'off') {
@@ -464,7 +466,7 @@ export async function handleWebhookIngressRequest(
 		const loaded = await loadPackageManifestBySourceId({
 			env,
 			baseUrl,
-			userId: routeOwner.ownerId,
+			userId: packageOwnerId,
 			sourceId: savedPackage.sourceId,
 		})
 		declared = listPackageWebhooks(loaded.manifest).find(
