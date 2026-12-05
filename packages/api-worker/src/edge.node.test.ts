@@ -288,38 +288,43 @@ test('names an origin memory or CPU limit and echoes the ray id as the request i
 	expect(body.error.message).not.toContain('kody execute --local')
 })
 
-test('an execute resource limit without run progress suggests smaller runs or a different runner', async () => {
-	consoleError.mockImplementation(() => {})
-	const env: ApiWorkerEnv = {
-		KODY_API: {
-			async fetch() {
-				throw new Error('Worker exceeded CPU time limit.')
-			},
-		} as unknown as Fetcher,
-	}
-	const response = await handleApiEdgeRequest(
-		new Request('https://api.kody.test/v1/execute', {
-			method: 'POST',
-			headers: {
-				Authorization: `Bearer ${token}`,
-				'Content-Type': 'application/json',
-			},
-			body: JSON.stringify({ code: 'export default () => 1' }),
-		}),
-		env,
-	)
-	expect(response.status).toBe(503)
-	expect(response.headers.get('Retry-After')).toBeNull()
-	const body = (await response.json()) as { error: { message: string } }
-	expect(body.error.message).toContain('Batch or paginate reads')
-	expect(body.error.message).toContain('split the work across separate runs')
-	expect(body.error.message).toContain(
-		'https://kody.codes/docs/execution-contexts',
-	)
-	expect(body.error.message).toContain('kody execute --local')
-	expect(body.error.message).toContain('https://kody.codes/docs/local-execute')
-	expect(body.error.message).not.toContain('a retry can pass')
-})
+test.each(['/v1/execute', '/v1/execute/'])(
+	'a resource limit on %s without run progress suggests smaller runs or a different runner',
+	async (path) => {
+		consoleError.mockImplementation(() => {})
+		const env: ApiWorkerEnv = {
+			KODY_API: {
+				async fetch() {
+					throw new Error('Worker exceeded CPU time limit.')
+				},
+			} as unknown as Fetcher,
+		}
+		const response = await handleApiEdgeRequest(
+			new Request(`https://api.kody.test${path}`, {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${token}`,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify({ code: 'export default () => 1' }),
+			}),
+			env,
+		)
+		expect(response.status).toBe(503)
+		expect(response.headers.get('Retry-After')).toBeNull()
+		const body = (await response.json()) as { error: { message: string } }
+		expect(body.error.message).toContain('Batch or paginate reads')
+		expect(body.error.message).toContain('split the work across separate runs')
+		expect(body.error.message).toContain(
+			'https://kody.codes/docs/execution-contexts',
+		)
+		expect(body.error.message).toContain('kody execute --local')
+		expect(body.error.message).toContain(
+			'https://kody.codes/docs/local-execute',
+		)
+		expect(body.error.message).not.toContain('a retry can pass')
+	},
+)
 
 /** An R2 bucket that drains what it is given and records it. */
 function createBucket(options: { fail?: boolean } = {}) {

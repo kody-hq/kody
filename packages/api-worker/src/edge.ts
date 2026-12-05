@@ -8,6 +8,7 @@ import {
 	parseApiRequestProgress,
 	type ApiRequestProgress,
 } from '@kody-internal/shared/api-request-progress.ts'
+import { apiRoutePathSegments } from '@kody-internal/shared/api-route-path.ts'
 import { executeResourceLimitAdvice } from '@kody-internal/shared/execute-resource-limit.ts'
 import {
 	ecpRunHeader,
@@ -47,7 +48,7 @@ export const maxApiRequestBodyBytes = 5 * 1024 * 1024
 export const maxPackageCheckUploadBytes = 24 * 1024 * 1024
 const packageCheckPath = '/v1/packages/check'
 const packageCheckUploadPath = '/v1/packages/check-uploads'
-const executePath = '/v1/execute'
+const executePath = 'v1/execute'
 
 /** Matches `minimumPackageCheckCliVersion` in origin's package-check. */
 export const minimumPackageCheckCliVersion = '3.46.0'
@@ -693,7 +694,8 @@ async function fetchOrigin(
 			error,
 			requestId,
 			progress,
-			forwarded.method === 'POST' && path === executePath,
+			forwarded.method === 'POST' &&
+				apiRoutePathSegments(path).join('/') === executePath,
 		)
 		console.error('api-worker-forward-failed', error, {
 			requestId,

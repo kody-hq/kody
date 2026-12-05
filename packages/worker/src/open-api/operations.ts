@@ -1,3 +1,4 @@
+import { apiRoutePathSegments } from '@kody-internal/shared/api-route-path.ts'
 import type { SurfacePermission } from '#worker/authorization/authorize.ts'
 
 export const apiOperationMethods = [
@@ -926,7 +927,7 @@ export function isCapabilityProxyGatewayFetchOperation(
  * `/v1/tokens/{token_id}`.
  */
 export function matchApiRoute(method: string, pathname: string): ApiRouteMatch {
-	const pathSegments = pathname.split('/').filter(Boolean)
+	const pathSegments = apiRoutePathSegments(pathname)
 	const matches = compiledRoutes
 		.map((route) => ({ route, params: matchRoute(route, pathSegments) }))
 		.filter(
