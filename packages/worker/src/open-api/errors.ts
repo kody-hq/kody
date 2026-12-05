@@ -526,11 +526,16 @@ export function toApiError(
 	// with Retry-After rather than becoming a 400 invalid_request. Match only
 	// non-caller entries: a McpCallerError message can echo caller input (for
 	// example a job id of "SQLITE_BUSY") and must not turn a 404 into a 503.
-	const transientD1Entry = getErrorCauseChain(error).find(
-		(entry) =>
-			!(entry instanceof McpCallerError) &&
-			isRetryableD1LockMessage(getErrorMessage(entry)),
-	)
+	// An Artifacts git request that lost its connection carries the same bare
+	// "Network connection lost." a D1 binding does (KODY-DW); it is mapped as
+	// an Artifacts failure below.
+	const transientD1Entry = isArtifactsGitTransientRemapError(error)
+		? undefined
+		: getErrorCauseChain(error).find(
+				(entry) =>
+					!(entry instanceof McpCallerError) &&
+					isRetryableD1LockMessage(getErrorMessage(entry)),
+			)
 	if (transientD1Entry !== undefined) {
 		captureInfraHiccup({
 			kind: 'd1_transient',

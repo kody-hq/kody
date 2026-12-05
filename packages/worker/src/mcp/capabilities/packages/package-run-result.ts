@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { workflowRunRetry } from '#worker/package-runtime/workflow-statuses.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -20,7 +21,7 @@ export const packageRunResultCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:read',
 		description:
-			'Follow a durable packageCheck or packagePublishExternalPush run by its workflow id, and read its full result once it finishes. Poll until `status` is terminal (`complete`, `errored`, `terminated`, `cancelled`) or `available` is true; `progress` is the current phase, a one-line message, and done/total when the phase is chunked (artifact builds). `kind: "packageCheck"` carries `ok`, `package_name`, `checks`, and `notices` in `result`. `kind: "packagePublishExternalPush"` carries the publish answer in `result` (status, commits, manifest, static dependents, hints, phase timings), including a refusal, whose run ends `errored`. A run Kody itself failed stores no result: its reason is `last_error`. Results expire after one day. `status: null` means no check or publish run with this id exists for the account; other workflow runs are read with workflowRunList.',
+			'Follow a durable packageCheck or packagePublishExternalPush run by its workflow id, and read its full result once it finishes. Poll until `status` is terminal (`complete`, `errored`, `terminated`, `cancelled`) or `available` is true; `progress` is the current phase, a one-line message, and done/total when the phase is chunked (artifact builds). `kind: "packageCheck"` carries `ok`, `package_name`, `checks`, and `notices` in `result`. `kind: "packagePublishExternalPush"` carries the publish answer in `result` (status, commits, manifest, static dependents, hints, phase timings), including a refusal, whose run ends `errored`. A run Kody itself failed stores no result: its reason is `last_error`, and `retryable` with `retry_hint` say whether and how to start it again. Results expire after one day. `status: null` means no check or publish run with this id exists for the account; other workflow runs are read with workflowRunList.',
 		keywords: ['package', 'check', 'publish', 'result', 'workflow', 'run'],
 		readOnly: true,
 		idempotent: true,
@@ -59,7 +60,18 @@ export const packageRunResultCapability = defineDomainCapability(
 			last_error: z
 				.string()
 				.nullable()
-				.describe('Why the run errored; null otherwise.'),
+				.describe(
+					'Why the run errored, was terminated, or was cancelled; null otherwise.',
+				),
+			retryable: z
+				.boolean()
+				.describe(
+					'True when the run failed in a way that starting it again fixes (a Kody infrastructure failure).',
+				),
+			retry_hint: z
+				.string()
+				.nullable()
+				.describe('How to retry when retryable is true; null otherwise.'),
 		}),
 		async handler(args, ctx) {
 			const user = requireMcpUser(ctx.callerContext)
@@ -80,6 +92,10 @@ export const packageRunResultCapability = defineDomainCapability(
 				status: run?.status ?? null,
 				progress: run?.progress ?? null,
 				last_error: run?.lastError ?? null,
+				...workflowRunRetry({
+					status: run?.status ?? null,
+					retryHint: run?.retryHint ?? null,
+				}),
 			}
 			// Read after the status: a run seen terminal has already stored its
 			// result. The key embeds the owner, so another account's run id finds

@@ -23,6 +23,7 @@ import { dispatchDurableRun } from '#mcp/capabilities/durable-escalation.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
+	durableObjectResetRetriesExhaustedMessage,
 	isDurableObjectIsolateResourceLimitResetError,
 	isTransientDurableObjectResetError,
 } from '#worker/durable-object-reset-retry.ts'
@@ -1715,9 +1716,12 @@ async function runExternalPublishAttempt(input: {
 		}
 	}
 	throw new Error(
-		`packagePublishExternalPush could not recover after ${maxAttempts} transient Durable Object reset attempts while ${phase}: ${getErrorMessage(
-			lastTransientError,
-		)}`,
+		durableObjectResetRetriesExhaustedMessage({
+			operation: 'packagePublishExternalPush',
+			attempts: maxAttempts,
+			context: `while ${phase}`,
+			error: lastTransientError,
+		}),
 	)
 }
 
