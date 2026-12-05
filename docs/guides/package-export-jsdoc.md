@@ -12,38 +12,25 @@ audience: agents
 # Write export JSDoc for a package
 
 Search detail (`entity: "package:…"`) shows an Exports table whose **Purpose**
-column comes from each export's JSDoc. When JSDoc is missing, Purpose falls back
-to the generic string `Package export.` Agents skim that column first when
-choosing among sibling exports. Export-specific limits and call gotchas belong
-here, not in MCP server instructions or account memories
-([Where agent guidance lives](./agent-guidance.md)).
+comes from each export's JSDoc, or the generic `Package export.` when missing.
+Agents pick sibling exports from that column, so treat a generic Purpose as
+unfinished, like a missing README `## Intent`. Types say call shape, not when or
+why, and do not protect `execute` callers
+([Runtime input checking](./package-authoring.md#runtime-input-checking)).
+Export limits and gotchas live here, not in MCP instructions or memories
+([Where agent guidance lives](./agent-guidance.md)). Never add a manifest field
+or other primitive to track purpose.
 
-TypeScript types and the export name give call shape when present. They do not
-say **when** or **why** to pick one export over another, and on exposed exports
-they do not protect callers who pass plain objects through `execute` (see
-[Runtime input checking](./package-authoring.md#runtime-input-checking)). README
-`## Intent` is package-scoped and often does not name every export. Neither
-replaces per-export JSDoc.
+For each new or materially changed public export, write JSDoc directly above the
+exported function (or above `export default` for a local binding):
 
-Do not add a package manifest field, runtime object, saved value, or other Kody
-primitive solely to track export purpose. Put it in JSDoc on the exported
-function.
+1. One line: **what** it does and **when** to call it.
+2. `@param` per input, `@returns`.
+3. `@example` that **imports** `kody:@scope/id/export` and **calls** it.
 
-When you create or materially change a public export:
-
-1. Write JSDoc immediately above the exported function (or above
-   `export default` for a local binding in the same file).
-2. Start with one line that states **what** the export does and **when** to call
-   it.
-3. Add `@param` for each input.
-4. Add `@returns`.
-5. Add `@example` that **imports** `kody:@scope/id/export` and **calls** it.
-
-If the export's `package.json` `exports` entry has a `types` condition, put the
-JSDoc on that types file — search reads the types module when it exists. JSDoc
-on an imported re-export (`export default foo` where `foo` is imported) is not
-attributed; implement the function in the export file (or a local binding in
-that file) so the comment sits on the exported symbol.
+With a `types` condition in the `exports` entry, put JSDoc in that types file
+(search reads it). JSDoc on an imported re-export is not attributed; implement
+the function in the export file.
 
 ```ts
 /**
@@ -65,6 +52,3 @@ export default async function formatReport(input: {
 	return { markdown: '' }
 }
 ```
-
-Treat missing or generic Purpose (`Package export.`) as unfinished work, the
-same as a missing README `## Intent` section.
