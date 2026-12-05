@@ -52592,6 +52592,18 @@ export const capabilityManifest = {
 											]
 										},
 										"last_error": {
+											"description": "Why the run did not succeed. Always set when status is errored, terminated, or cancelled, except for runs that ended before Kody recorded reasons.",
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"retryable": {
+											"type": "boolean",
+											"description": "True when the run failed in a way that starting it again fixes (a Kody infrastructure failure); retry_hint says how."
+										},
+										"retry_hint": {
+											"description": "How to retry when retryable is true; null otherwise.",
 											"type": [
 												"string",
 												"null"
@@ -52666,6 +52678,8 @@ export const capabilityManifest = {
 										"updated_at",
 										"completed_at",
 										"last_error",
+										"retryable",
+										"retry_hint",
 										"enqueued_commit",
 										"source_revision",
 										"progress"
@@ -52688,7 +52702,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WorkflowRunListInput = {\n\t/** Optional exact workflow run id (dynwf-… or pkgwf-…) from workflows.create or a dispatched durable handoff. Returns that run alone when present. */\n\tworkflow_id?: string\n\t/** Optional workflow-level status filter such as queued, running, complete, or errored. */\n\tstatus?: \"queued\" | \"running\" | \"paused\" | \"waiting\" | \"waitingForPause\" | \"unknown\" | \"complete\" | \"errored\" | \"terminated\" | \"cancelled\"\n\t/** Optional saved package id: lists runs of its exports and inline runs launched for it (such as packagePublishExternalPush). */\n\tpackage_id?: string\n\t/** Optional ISO 8601 lower bound on created_at (inclusive), for example 2026-07-01T00:00:00.000Z. */\n\tsince?: string\n\t/** Maximum number of recent workflow runs to return per page. Defaults to 25. */\n\tlimit?: number\n\t/** Opaque pagination cursor from a previous next_cursor value. Keep the same filters across pages. */\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type WorkflowRunListOutput = {\n\tworkflows: Array<{\n\tid: string\n\t/** How the run executes: package runs a saved package export; inline runs module code passed at create time (including durable handoffs such as packagePublishExternalPush). */\n\tsource_type: \"package\" | \"inline\"\n\t/** Saved package the run belongs to: the exported package for package runs, or the package an inline run was launched for (for example a durable publish). Null for inline runs with no package. */\n\tpackage_id: string | null\n\tkody_id: string | null\n\t/** Package source the run belongs to, alongside package_id. Null when package_id is null. */\n\tsource_id: string | null\n\tworkflow_name: string\n\texport_name: string | null\n\t/** Opaque dedupe key. Its format is internal, varies by operation and version, and is replaced when a failed run releases it; do not parse it. Use package_id, source_id and enqueued_commit for provenance. */\n\tidempotency_key: string\n\trun_at: string\n\tplan_date: string | null\n\tstatus: \"queued\" | \"running\" | \"paused\" | \"waiting\" | \"waitingForPause\" | \"unknown\" | \"complete\" | \"errored\" | \"terminated\" | \"cancelled\" | null\n\tcreated_at: string\n\tupdated_at: string\n\tcompleted_at: string | null\n\tlast_error: string | null\n\t/** Package workflows: the published commit resolved when the workflow was queued. Each attempt records the commit it actually ran as published_commit on its run (runList / runGet). Package-launched inline runs (such as packagePublishExternalPush): the commit the operation targets. Null when unknown. */\n\tenqueued_commit: string | null\n\t/** Package workflows: latest runs the published revision at each attempt start; pinned refuses to run if the package moved since enqueue. Null for inline workflows and package workflows queued before this was recorded. */\n\tsource_revision: \"latest\" | \"pinned\" | null\n\t/** Where a running packageCheck run is: its current phase, a one-line message, and done/total when the phase is chunked (artifact builds). Null for runs that report no progress. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnext_cursor: string | null\n}"
+					"outputTypeDefinition": "type WorkflowRunListOutput = {\n\tworkflows: Array<{\n\tid: string\n\t/** How the run executes: package runs a saved package export; inline runs module code passed at create time (including durable handoffs such as packagePublishExternalPush). */\n\tsource_type: \"package\" | \"inline\"\n\t/** Saved package the run belongs to: the exported package for package runs, or the package an inline run was launched for (for example a durable publish). Null for inline runs with no package. */\n\tpackage_id: string | null\n\tkody_id: string | null\n\t/** Package source the run belongs to, alongside package_id. Null when package_id is null. */\n\tsource_id: string | null\n\tworkflow_name: string\n\texport_name: string | null\n\t/** Opaque dedupe key. Its format is internal, varies by operation and version, and is replaced when a failed run releases it; do not parse it. Use package_id, source_id and enqueued_commit for provenance. */\n\tidempotency_key: string\n\trun_at: string\n\tplan_date: string | null\n\tstatus: \"queued\" | \"running\" | \"paused\" | \"waiting\" | \"waitingForPause\" | \"unknown\" | \"complete\" | \"errored\" | \"terminated\" | \"cancelled\" | null\n\tcreated_at: string\n\tupdated_at: string\n\tcompleted_at: string | null\n\t/** Why the run did not succeed. Always set when status is errored, terminated, or cancelled, except for runs that ended before Kody recorded reasons. */\n\tlast_error: string | null\n\t/** True when the run failed in a way that starting it again fixes (a Kody infrastructure failure); retry_hint says how. */\n\tretryable: boolean\n\t/** How to retry when retryable is true; null otherwise. */\n\tretry_hint: string | null\n\t/** Package workflows: the published commit resolved when the workflow was queued. Each attempt records the commit it actually ran as published_commit on its run (runList / runGet). Package-launched inline runs (such as packagePublishExternalPush): the commit the operation targets. Null when unknown. */\n\tenqueued_commit: string | null\n\t/** Package workflows: latest runs the published revision at each attempt start; pinned refuses to run if the package moved since enqueue. Null for inline workflows and package workflows queued before this was recorded. */\n\tsource_revision: \"latest\" | \"pinned\" | null\n\t/** Where a running packageCheck run is: its current phase, a one-line message, and done/total when the phase is chunked (artifact builds). Null for runs that report no progress. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnext_cursor: string | null\n}"
 				},
 				{
 					"name": "workflowRunCancel",
@@ -64363,7 +64377,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageRunResult",
 					"domain": "packages",
-					"description": "Follow a durable packageCheck or packagePublishExternalPush run by its workflow id, and read its full result once it finishes. Poll until `status` is terminal (`complete`, `errored`, `terminated`, `cancelled`) or `available` is true; `progress` is the current phase, a one-line message, and done/total when the phase is chunked (artifact builds). `kind: \"packageCheck\"` carries `ok`, `package_name`, `checks`, and `notices` in `result`. `kind: \"packagePublishExternalPush\"` carries the publish answer in `result` (status, commits, manifest, static dependents, hints, phase timings), including a refusal, whose run ends `errored`. A run Kody itself failed stores no result: its reason is `last_error`. Results expire after one day. `status: null` means no check or publish run with this id exists for the account; other workflow runs are read with workflowRunList.",
+					"description": "Follow a durable packageCheck or packagePublishExternalPush run by its workflow id, and read its full result once it finishes. Poll until `status` is terminal (`complete`, `errored`, `terminated`, `cancelled`) or `available` is true; `progress` is the current phase, a one-line message, and done/total when the phase is chunked (artifact builds). `kind: \"packageCheck\"` carries `ok`, `package_name`, `checks`, and `notices` in `result`. `kind: \"packagePublishExternalPush\"` carries the publish answer in `result` (status, commits, manifest, static dependents, hints, phase timings), including a refusal, whose run ends `errored`. A run Kody itself failed stores no result: its reason is `last_error`, and `retryable` with `retry_hint` say whether and how to start it again. Results expire after one day. `status: null` means no check or publish run with this id exists for the account; other workflow runs are read with workflowRunList.",
 					"keywords": [
 						"package",
 						"check",
@@ -64469,7 +64483,18 @@ export const capabilityManifest = {
 								"description": "Where a running run is; null before its first report."
 							},
 							"last_error": {
-								"description": "Why the run errored; null otherwise.",
+								"description": "Why the run errored, was terminated, or was cancelled; null otherwise.",
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"retryable": {
+								"type": "boolean",
+								"description": "True when the run failed in a way that starting it again fixes (a Kody infrastructure failure)."
+							},
+							"retry_hint": {
+								"description": "How to retry when retryable is true; null otherwise.",
 								"type": [
 									"string",
 									"null"
@@ -64482,12 +64507,14 @@ export const capabilityManifest = {
 							"result",
 							"status",
 							"progress",
-							"last_error"
+							"last_error",
+							"retryable",
+							"retry_hint"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageRunResultInput = {\n\t/** `workflow_id` from the dispatched packageCheck or publish. */\n\tworkflow_id: string\n}",
-					"outputTypeDefinition": "type PackageRunResultOutput = {\n\tavailable: boolean\n\t/** Which operation the run executed; null when unavailable. */\n\tkind: \"packageCheck\" | \"packagePublishExternalPush\" | null\n\t/** The stored result; null when unavailable. */\n\tresult: Record<string, unknown> | null\n\t/** Workflow status of the run, such as queued, running, complete, or errored. Null when the account has no check or publish run with this id. */\n\tstatus: string | null\n\t/** Where a running run is; null before its first report. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n\t/** Why the run errored; null otherwise. */\n\tlast_error: string | null\n}"
+					"outputTypeDefinition": "type PackageRunResultOutput = {\n\tavailable: boolean\n\t/** Which operation the run executed; null when unavailable. */\n\tkind: \"packageCheck\" | \"packagePublishExternalPush\" | null\n\t/** The stored result; null when unavailable. */\n\tresult: Record<string, unknown> | null\n\t/** Workflow status of the run, such as queued, running, complete, or errored. Null when the account has no check or publish run with this id. */\n\tstatus: string | null\n\t/** Where a running run is; null before its first report. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n\t/** Why the run errored, was terminated, or was cancelled; null otherwise. */\n\tlast_error: string | null\n\t/** True when the run failed in a way that starting it again fixes (a Kody infrastructure failure). */\n\tretryable: boolean\n\t/** How to retry when retryable is true; null otherwise. */\n\tretry_hint: string | null\n}"
 				},
 				{
 					"name": "packageDelete",
