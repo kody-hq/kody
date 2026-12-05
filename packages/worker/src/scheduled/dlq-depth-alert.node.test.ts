@@ -1,4 +1,6 @@
 import { expect, test, vi } from 'vitest'
+import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
+import { CloudflareApiUnreachableError } from '#mcp/cloudflare/cloudflare-rest-client.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	checkDlqDepthAndAlert,
@@ -25,20 +27,10 @@ vi.mock('@sentry/cloudflare', () => ({
 		}),
 }))
 
-vi.mock('#mcp/cloudflare/cloudflare-rest-client.ts', () => {
-	class CloudflareApiError extends Error {
-		readonly status: number
-		constructor(message: string, options: { status: number }) {
-			super(message)
-			this.name = 'CloudflareApiError'
-			this.status = options.status
-		}
-	}
-	return {
-		CloudflareApiError,
-		createCloudflareRestClient: () => ({ rawRequest: mocks.rawRequest }),
-	}
-})
+vi.mock('#mcp/cloudflare/cloudflare-rest-client.ts', async (importActual) => ({
+	...(await importActual<Record<string, unknown>>()),
+	createCloudflareRestClient: () => ({ rawRequest: mocks.rawRequest }),
+}))
 
 const now = new Date('2026-10-16T12:00:00.000Z')
 const stuckQueue = 'kody-webhook-dispatch-dlq'
@@ -514,4 +506,108 @@ test('a Cloudflare 5xx on the queue list warns and skips the tick', async () => 
 	expect(mocks.captureMessage.mock.calls[0]?.[0]).toContain(
 		'queue list (Failed to list Cloudflare Queues (500).)',
 	)
+})
+
+test('a Cloudflare read past its deadline warns for that queue without a retry or a lane failure', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { kv } = memoryKv()
+	installQueues({
+		[stuckQueue]: {
+			backlogCount: 2,
+			oldestMessageTimestampMs: now.getTime() - 20 * 60_000,
+		},
+	})
+	const healthy = mocks.rawRequest.getMockImplementation()
+	const slowQueue = 'kody-email-delivery-dlq'
+	mocks.rawRequest.mockImplementation(async (input: { path: string }) => {
+		if (input.path.endsWith(`id-${slowQueue}/metrics`)) {
+			throw new CloudflareApiUnreachableError(
+				'deadline_exceeded',
+				new DeadlineExceededError('cloudflare_api.request', 30_000),
+			)
+		}
+		return await healthy?.(input)
+	})
+	const result = await checkDlqDepthAndAlert({
+		env: productionEnv(kv),
+		now,
+		upstreamRetryDelaysMs: [0, 0],
+	})
+	expect(result).toMatchObject({
+		status: 'checked',
+		alerted: 1,
+		upstreamUnavailable: 1,
+	})
+	const slowCalls = mocks.rawRequest.mock.calls.filter(([request]) =>
+		(request as { path: string }).path.endsWith(`id-${slowQueue}/metrics`),
+	)
+	expect(slowCalls).toHaveLength(1)
+	expect(mocks.captureMessage.mock.calls[1]?.[0]).toContain(
+		`${slowQueue} (cloudflare_api.request exceeded its 30000ms deadline)`,
+	)
+	expect(mocks.setFingerprint).toHaveBeenLastCalledWith([
+		'dlq-depth-alert',
+		'cloudflare-upstream',
+	])
+})
+
+test('a Cloudflare transport failure is retried, and one that outlasts retries warns', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { kv } = memoryKv()
+	installQueues()
+	const healthy = mocks.rawRequest.getMockImplementation()
+	const flakyQueue = 'kody-email-delivery-dlq'
+	let listFailures = 0
+	mocks.rawRequest.mockImplementation(async (input: { path: string }) => {
+		if (input.path.endsWith('/queues') && listFailures === 0) {
+			listFailures += 1
+			throw new CloudflareApiUnreachableError(
+				'transport',
+				new TypeError('Network connection lost.'),
+			)
+		}
+		if (input.path.endsWith(`id-${flakyQueue}/metrics`)) {
+			throw new CloudflareApiUnreachableError(
+				'transport',
+				new TypeError('Network connection lost.'),
+			)
+		}
+		return await healthy?.(input)
+	})
+	const result = await checkDlqDepthAndAlert({
+		env: productionEnv(kv),
+		now,
+		upstreamRetryDelaysMs: [0, 0],
+	})
+	expect(result).toMatchObject({ status: 'checked', upstreamUnavailable: 1 })
+	const flakyCalls = mocks.rawRequest.mock.calls.filter(([request]) =>
+		(request as { path: string }).path.endsWith(`id-${flakyQueue}/metrics`),
+	)
+	expect(flakyCalls).toHaveLength(3)
+	expect(mocks.captureMessage).toHaveBeenCalledOnce()
+	expect(mocks.captureMessage.mock.calls[0]?.[0]).toContain(
+		`${flakyQueue} (Cloudflare API request failed without a response: Network connection lost.)`,
+	)
+})
+
+test('a non-Cloudflare error reading one queue still fails the lane', async () => {
+	const { kv } = memoryKv()
+	installQueues()
+	const healthy = mocks.rawRequest.getMockImplementation()
+	mocks.rawRequest.mockImplementation(async (input: { path: string }) => {
+		if (input.path.endsWith(`id-${stuckQueue}/metrics`)) {
+			throw new Error('metrics parser bug')
+		}
+		return await healthy?.(input)
+	})
+	await expect(
+		checkDlqDepthAndAlert({
+			env: productionEnv(kv),
+			now,
+			upstreamRetryDelaysMs: [0, 0],
+		}),
+	).rejects.toThrow(
+		`DLQ depth alert failed for ${stuckQueue} (metrics parser bug).`,
+	)
+	expect(mocks.captureMessage).not.toHaveBeenCalled()
 })
