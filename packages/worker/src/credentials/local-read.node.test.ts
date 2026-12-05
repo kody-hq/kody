@@ -361,6 +361,48 @@ test('only a website session with Reveal turns local reads on', async () => {
 	expect((await readLocalReadSetting(t.db, credentialId))?.enabled).toBe(true)
 })
 
+test.each(['owner', 'admin'] as const)(
+	'%s cannot turn on local reads or reveal a secret without an explicit Reveal grant',
+	async (role) => {
+		const t = await setup()
+		const credentialId = await t.idOf('databaseUrl')
+		const userId = role === 'owner' ? t.ownerStableId : t.memberId
+		t.sqlite
+			.prepare(
+				'UPDATE org_memberships SET role = ? WHERE org_id = ? AND user_id = ?',
+			)
+			.run(role, t.orgId, userId)
+		await t.grant(userId, credentialId, [
+			'secret:view',
+			'secret:use',
+			'secret:write',
+		])
+		const toggle = () =>
+			setCredentialLocalReads({
+				env: t.env,
+				user: sessionUser(t.request(userId, role, role, 'session')),
+				credentialId,
+				enabled: true,
+			})
+		const read = () =>
+			t.read({
+				request: t.request(userId, role, role),
+				token: token('cli-login'),
+				names: ['databaseUrl'],
+			})
+
+		expect((await toggle()).status).toBe(403)
+		await t.turnOn('databaseUrl')
+		await expect(read()).resolves.toMatchObject({
+			ok: false,
+			refusals: [{ reason: 'no_access' }],
+		})
+		await t.grant(userId, credentialId, ['secret:read'])
+		expect((await toggle()).status).toBe(200)
+		await expect(read()).resolves.toMatchObject({ ok: true })
+	},
+)
+
 test('revoking Reveal before the toggle commits refuses the write', async () => {
 	const t = await setup()
 	const credentialId = await t.idOf('databaseUrl')

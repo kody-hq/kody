@@ -8,6 +8,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { ApiTokenRecord } from '#worker/api-tokens/service.ts'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import {
 	AuthorizationError,
 	authorize,
@@ -23,6 +24,7 @@ import { invokeSealedSecretProvider } from '#mcp/secrets/secret-providers/sealed
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { checkRateLimit } from '#worker/rate-limit.ts'
+import { recordServerTiming } from '#worker/request-context.ts'
 import { credentialResource } from './credential-ids.ts'
 import { authorizePersonalCredentialUse } from './personal-credentials.ts'
 import {
@@ -349,6 +351,7 @@ export async function readSecretsLocally(input: {
 					value: await (candidate.readValue as () => Promise<string>)(),
 				})
 			} catch (error) {
+				if (error instanceof AuthorizationUnavailableError) throw error
 				reportHandledError('read-secrets-locally-provider', error)
 				candidate.refusal = 'provider_failed'
 				values.length = 0
@@ -381,7 +384,14 @@ export async function readSecretsLocally(input: {
 				]
 			: [],
 	)
-	await recordLocalReadEvents(env.APP_DB, events)
+	try {
+		await recordServerTiming('credential-reveal-audit', () =>
+			recordLocalReadEvents(env.APP_DB, events),
+		)
+	} catch (error) {
+		if (refused) throw error
+		throw new AuthorizationUnavailableError()
+	}
 	if (!refused) return { ok: true, values }
 	return {
 		ok: false,

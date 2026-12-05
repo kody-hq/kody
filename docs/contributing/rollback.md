@@ -18,6 +18,12 @@ Object classes ([ADR 0034](./decisions/0034-origin-owns-no-durable-objects.md))
 and binds platform/runtime classes cross-script. D1 migrations are forward-only.
 Do not treat “revert the commit and let deploy.yml run” as the fast path.
 
+For the unified-permissions re-land, a rollback target that predates the
+shared-vault credential model is emergency-only. The stored permissions remain
+readable, but the older Worker temporarily restores implicit Owner/Admin
+credential access. Prefer a compatible target that enforces explicit credential
+grants, and restore that enforcement as soon as the incident permits.
+
 `.github/workflows/deploy.yml` deploys **jobs** and **highlight** separately.
 For the product trio, it first rehearses the exact commit in an isolated branch
 preview. Both a saved `kody:` package import execute and a scoped

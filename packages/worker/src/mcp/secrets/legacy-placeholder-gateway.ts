@@ -595,15 +595,16 @@ export async function expandSecretPlaceholders(input: {
 					? undefined
 					: (batchProps.storageContext?.packageId ?? null),
 		}
-		const entriesToResolve = <
+		const entriesToResolve = async <
 			T extends {
 				placeholder: string
 				credential: Parameters<typeof resolveCredential>[0]['credential']
 			},
 		>(
 			entries: ReadonlyArray<T>,
-		) =>
-			entries.flatMap((entry) => {
+		) => {
+			const pending: Array<T> = []
+			for (const entry of entries) {
 				const placements =
 					'placements' in entry.credential
 						? entry.credential.placements
@@ -611,20 +612,23 @@ export async function expandSecretPlaceholders(input: {
 				markPlacementsAudited(entry.placeholder, placements ?? [])
 				if (
 					!replacements.has(entry.placeholder) ||
-					!auditResolvedFetchPlacements({
+					!(await auditResolvedFetchPlacements({
 						...resolveInput,
 						credential: entry.credential,
-					})
+					}))
 				) {
-					return [entry]
+					pending.push(entry)
 				}
-				return []
-			})
-		const secretsToResolve = entriesToResolve(referencedSecrets)
-		const integrationTokensToResolve = entriesToResolve(
+			}
+			return pending
+		}
+		const secretsToResolve = await entriesToResolve(referencedSecrets)
+		const integrationTokensToResolve = await entriesToResolve(
 			referencedIntegrationTokens,
 		)
-		const providerSecretsToResolve = entriesToResolve(referencedProviderSecrets)
+		const providerSecretsToResolve = await entriesToResolve(
+			referencedProviderSecrets,
+		)
 		const declaredNeeds = await assertCredentialUsesDeclared({
 			env: input.env as Env,
 			request: batchProps.request,

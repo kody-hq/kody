@@ -22,6 +22,10 @@ import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
+import {
+	collectServerTiming,
+	runWithRequestContext,
+} from '#worker/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
@@ -325,13 +329,20 @@ async function denial(promise: Promise<unknown>) {
 	)
 }
 
-test('owner resolves an ad-hoc secret; the door schedules exactly one audit row without the value', async () => {
+test('owner resolves an ad-hoc secret only after exactly one audit row without the value', async () => {
 	const t = await setup()
 	const owner = t.personRequest(t.ownerStableId, 'owner', 'owner')
 
-	const resolved = await t.resolveSecretAs(owner)
+	const request = new Request('https://example.com')
+	const resolved = await runWithRequestContext(request, () =>
+		t.resolveSecretAs(owner),
+	)
 	expect(resolved).toMatchObject({ found: true, value: secretValue })
-	expect(scheduledAudits).toHaveLength(1)
+	expect(scheduledAudits).toHaveLength(0)
+	expect(collectServerTiming(request)).toContainEqual({
+		name: 'credential-use-audit',
+		durationMs: expect.any(Number),
+	})
 	const credentialId = await t.secretIdOf('orgToken')
 
 	const rows = await t.auditRows()
@@ -793,7 +804,7 @@ test('fetch placements are one audit row each, and a later place does not read t
 		requestHost: 'api.example.com',
 	}
 	expect(
-		auditResolvedFetchPlacements({
+		await auditResolvedFetchPlacements({
 			env: t.env,
 			orgId: t.orgId,
 			actor: owner,
@@ -822,7 +833,7 @@ test('fetch placements are one audit row each, and a later place does not read t
 	})
 	expect(valueReads.length - readsBefore).toBe(1)
 	expect(
-		auditResolvedFetchPlacements({
+		await auditResolvedFetchPlacements({
 			env: t.env,
 			orgId: t.orgId,
 			actor: owner,
@@ -836,7 +847,7 @@ test('fetch placements are one audit row each, and a later place does not read t
 	).toBe(false)
 	// A different package stamp was not authorized by the earlier read.
 	expect(
-		auditResolvedFetchPlacements({
+		await auditResolvedFetchPlacements({
 			env: t.env,
 			orgId: t.orgId,
 			actor: owner,
@@ -849,7 +860,7 @@ test('fetch placements are one audit row each, and a later place does not read t
 		}),
 	).toBe(false)
 	expect(
-		auditResolvedFetchPlacements({
+		await auditResolvedFetchPlacements({
 			env: t.env,
 			orgId: t.orgId,
 			actor: owner,
@@ -1060,7 +1071,7 @@ test('a failed org access lookup is retried on the next resolution, not cached',
 	expect(rows.map((row) => row.result)).toEqual(['failure', 'success'])
 })
 
-test('an audit write failure is logged without the value and never fails the resolution', async () => {
+test('an audit write failure is logged without the value and fails the resolution closed', async () => {
 	const t = await setup()
 	// D1 failures can echo bound parameters on the Error; keep a sentinel in
 	// the message so a regression that logs the object fails this test.
@@ -1089,7 +1100,10 @@ test('an audit write failure is logged without the value and never fails the res
 				storageContext: { sessionId: null, appId: null, packageId: null },
 			},
 		}),
-	).resolves.toMatchObject({ value: secretValue })
+	).rejects.toMatchObject({
+		code: 'authorization_unavailable',
+		retryAfterSeconds: 30,
+	})
 	await Promise.all(scheduledAudits.splice(0))
 	expect(consoleError).toHaveBeenCalledTimes(1)
 	expect(consoleError.mock.calls[0]?.[0]).toBe(
