@@ -232,7 +232,7 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 	expect(visibility.isError).not.toBe(true)
 	const outsider = await seedE2eUser({
 		email: `merge-review-visitor-${stamp}@example.com`,
-		username: `merge-review-visitor-${stamp}`,
+		username: `mr-visitor-${stamp}`,
 		password: 'package-review-visitor-password',
 	})
 	await login({ ...outsider, mode: 'login' })
