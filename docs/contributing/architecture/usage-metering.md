@@ -174,101 +174,68 @@ loudly when Cloudflare rejects the query.
 
 ### `package_static_call`: statically imported package export calls
 
-Static imports (`import fn from 'kody:@scope/pkg/export'`) are the default way
-package code is reused, so calls through them are metered per call:
+Static imports (`import fn from 'kody:@scope/pkg/export'`) are the default reuse
+path, so each call is metered.
 
-- **Metered unit:** one call of a function-valued export (named or default) that
-  was statically imported from a saved package. Non-function exports pass
-  through unwrapped; imports that are never called record nothing. `userId` is
-  the user the host run executes as, `entityId` is the **callee** package id,
-  `durationMs` is the wall time of the call (through settlement for async
-  functions), and `outcome` is `error` iff the call threw or rejected — the
-  error still propagates to the caller unchanged.
-- **Provenance is bundler stamping, never sandbox strings.** The import
-  rewriter's proxy module (`ensurePackageProxy` in
-  `packages/worker/src/package-runtime/module-graph-import-rewriting.ts`) knows
-  which saved package a `kody:@…` specifier resolved to and bakes that id into
-  the generated proxy (`createMeteredPackageImportProxySource`), which wraps
-  function exports with `__kodyMeterStaticPackageExport` from the virtual
-  runtime module — the same stamping discipline as per-package
-  `packageStorage()` routing. Root self-imports are not stamped (the run already
-  records `package_export` for that package).
-- **Host-side validation (trust model, stated honestly):** stamped ids ride in
-  generated code, but that code still executes inside the sandbox realm, so a
-  malicious module could forge reports. The host
-  (`createPackageStaticCallMeterTools` in
-  `packages/worker/src/usage/package-static-call-usage.ts`) only records events
-  whose stamped id is in the bundle's **static** dependency package ids recorded
-  at build time (`bundle.dependencies`) — a strict subset of the
-  `packageStorage()` grant set, which additionally grants the run's own package
-  id and dynamic-import dependencies, neither of which the bundler ever stamps
-  into a metered proxy — and silently drops the rest with a debug log. Forgery
-  can therefore at worst inflate counts for packages the bundle already
-  statically depends on.
-- **Delivery never blocks the call path.** Each call does one synchronous buffer
-  push (capped at 200 events per run — Analytics Engine allows 250
-  `writeDataPoint` calls per invocation, one per event, and the run's other
-  usage events need headroom; overflow is dropped and the cap is enforced
-  host-side too); the run wrapper in `runBundledModuleWithRegistry` flushes the
-  buffer over a runtime bridge in batches at the end of the run, while the
-  sandbox RPC dispatchers are still live — a fire-and-forget RPC per call would
-  race dispatcher teardown and lose events. The awaited flush is bounded by a
-  short timeout so a slow bridge never owns the run's tail latency, and it loops
-  (bounded) so async calls that settle during an in-flight flush are still
-  delivered; calls that have **not settled when the run's entrypoint finishes**
-  (a promise the run never awaited) are not metered — metering never extends a
-  run's lifetime, and such a dangling promise may never settle inside the
-  sandbox at all. Flush failures are swallowed.
-- **Coverage:** every surface that funnels through
-  `runBundledModuleWithRegistry` (ad hoc execute with static `kody:@…` imports,
-  saved-package invocations, and the job/workflow/service runs built on them).
-  Package-app fetch handlers use a separate runtime bridge and do not bind the
-  meter; the wrapper no-ops there.
-- **Capacity note:** the 200-events-per-run cap shares the ~250
-  `writeDataPoint`-per-invocation Analytics Engine budget with every other usage
-  event in the same invocation — in particular `outbound_fetch`, which also
-  scales per operation. A heavy run (many static calls **and** many gateway
-  fetches) can exceed the budget and Analytics Engine silently drops the
-  overflow points. The eventual fix is aggregation (coalescing per-callee
-  counts/durations into fewer data points), not raising the cap.
+- **Unit:** one call of a function-valued export (named or default); other
+  exports pass through and uncalled imports record nothing. `userId` is the run
+  identity, `entityId` the **callee** package, `durationMs` wall time through
+  settlement, `outcome` `error` iff it threw or rejected (the error still
+  propagates unchanged).
+- **Provenance is bundler stamping, never sandbox strings:**
+  `ensurePackageProxy` (`package-runtime/module-graph-import-rewriting.ts`)
+  bakes the resolved package id into the proxy
+  (`createMeteredPackageImportProxySource`), wrapping functions with
+  `__kodyMeterStaticPackageExport`, like `packageStorage()` routing. Root
+  self-imports are not stamped (`package_export` covers them).
+- **Host validation:** sandbox code could forge reports, so
+  `createPackageStaticCallMeterTools` (`usage/package-static-call-usage.ts`)
+  records only ids in the build-time static `bundle.dependencies` (a strict
+  subset of the `packageStorage()` grant set, which adds the run's own package
+  and dynamic imports) and drops the rest with a debug log. Forgery can at worst
+  inflate counts for existing static dependencies.
+- **Delivery never blocks calls:** one synchronous buffer push per call (cap 200
+  per run, enforced host-side too; overflow dropped).
+  `runBundledModuleWithRegistry` flushes in batches at run end while dispatchers
+  are live (per-call fire-and-forget RPCs would lose events), with a short
+  bounded timeout and bounded loop for calls settling mid-flush. Calls unsettled
+  when the entrypoint finishes are not metered (metering never extends a run).
+  Flush failures are swallowed.
+- **Coverage:** everything through `runBundledModuleWithRegistry` (ad hoc
+  execute, saved-package invocations, jobs, workflows, services). Package-app
+  fetch handlers use another bridge and no-op.
+- **Capacity:** the 200 cap shares the ~250 `writeDataPoint` budget with other
+  events, notably `outbound_fetch`; heavy runs can silently lose points. The fix
+  is aggregation per callee, not a higher cap.
 
 ### Nesting: metrics are independent, do not sum across types
 
-Execution surfaces nest. A package job funnels through the bundled-module runner
-and the sandbox executor, so it produces one `job_run` and one `package_export`.
-It does **not** also emit `execute` — that metric is MCP `execute` tool work
-only, matching `execute_unique_workers_per_day` and `first_execute_at`. A
-bundled execute-tool run that calls statically imported package exports still
-produces one `package_static_call` per call **inside** that run's `execute`
-span. A **re-export chain** that wraps an already-metered export (A re-exports
-B) records that call **once**, at the innermost metered layer — outer proxy
-layers skip so one throw is one event. Independent calls from one package body
-into another still each count. Each metric answers its own question (`execute`
-is ad-hoc execute-tool volume; `job_run` is job activity; `package_export` is
-saved-package entrypoints; `package_static_call` is per-callee reuse).
-`dynamic_worker_day` counts one unique Dynamic Worker billing id per user per
-UTC day on every sandbox surface that creates a worker. The
-[billing id](../../../packages/worker/src/mcp/dynamic-worker-id.ts) is separate
-from the LOADER cache id. The executor cache key includes a runtime version and
-a descriptor of the code and harness options, not the generated harness or Kody
-runtime bytes. `dynamic_worker_invoke` is the observe-only reuse meter: one
-event per execute-sandbox LOADER evaluate, including later claims of the same id
-on the same UTC day. Do not add it to entitlements or fleet event-count
-rankings.
+Surfaces nest, and each metric answers its own question:
 
-Scheduled-job **transient** failures (D1 blips, Durable Object isolate resets,
-storage-estimate misses) leave the claimed run open for retry and do **not**
-count buffered static-call throws as fleet `error` — finalize rewrites them to
-`caught`, matching a successful run that handled a throw.
-`PlanLimits.maxUniqueWorkerDaysPerMonth` is the public included allotment shown
-on `/pricing`. It is not in `entitlementResources` and does not replace the hard
-daily `execute` / `job_run` caps, or the public-ladder weekly execute and
-outbound-fetch windows. `usageGet` and the account usage UI report this meter
-(and Durable Object rows-read) with `whatCounts` / `howToReduce` so the include
-is self-explanatory. When unique-worker-day pressure is hot (limit denial or
-over 80%), those payloads also include a short `mechanic` line: meter name plus
-what a unique worker day is. Agent-facing package docs do not repeat the cost
-model; see [Platform efficiency](../../guides/platform-efficiency.md).
+- A package job emits one `job_run` and one `package_export`, never `execute`
+  (MCP execute-tool work only, matching `execute_unique_workers_per_day` and
+  `first_execute_at`).
+- `package_static_call` events sit **inside** the enclosing run. Re-export
+  chains (A re-exports B) record once at the innermost layer; independent calls
+  each count.
+- `dynamic_worker_day` counts one Dynamic Worker
+  [billing id](../../../packages/worker/src/mcp/dynamic-worker-id.ts) per user
+  per UTC day on every worker-creating surface. It differs from the LOADER cache
+  id, whose key includes runtime version and a code and harness descriptor (not
+  generated bytes). `dynamic_worker_invoke` is observe-only reuse (every
+  evaluate, including same-day repeats); keep it out of entitlements and fleet
+  rankings.
+- Scheduled-job **transient** failures (D1 blips, isolate resets, estimate
+  misses) leave the run open for retry and finalize buffered throws as `caught`,
+  not fleet `error`.
+
+`PlanLimits.maxUniqueWorkerDaysPerMonth` is the public `/pricing` include; it is
+not in `entitlementResources` and does not replace daily `execute` / `job_run`
+caps or the weekly execute and outbound-fetch windows. `usageGet` and account
+usage report it (and rows read) with `whatCounts` / `howToReduce`, plus a short
+`mechanic` line when pressure is hot (denial or over 80%). Agent docs do not
+repeat the cost model
+([platform efficiency](../../guides/platform-efficiency.md)).
 
 ### Unique worker days by surface
 
