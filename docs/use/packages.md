@@ -774,87 +774,41 @@ Repo checks fail when package source imports ambient `storage` from
 
 ## Package apps
 
-A package app is optional.
+Optional. With `package.json#kody.app`, the package is a hosted Worker entry
+served on `kody.run` (or a verified custom domain), never the signed-in app
+origin, so package JavaScript cannot use `kody_session` or call Kody pages as
+the user. **Open app** hands off a short-lived session. Use an app for
+interactive UI, browser forms, hosted callback URLs or package-owned backend
+behavior. Prove OAuth, secret or third-party API access first
+(`guide:integration_bootstrap`).
 
-When `package.json#kody.app` is present, the package is hosted under the package
-app route.
+- `kody.app.entry` default-exports a fetch handler; the host strips the mount.
+  Publish rejects `kody.app.runtime`. Frameworks are ordinary `dependencies`
+  ([Remix recipe](../guides/package-apps.md#remix-recipe)).
+- `kody:runtime` provides `packageStorage()` (the same bucket as exports and
+  jobs), `packageSecrets`, `kody`, `createAuthenticatedFetch`, `workflows` and
+  `packageContext`.
+- Optional `kody.app.client` and `kody.app.assets`
+  ([Browser client and static assets](../guides/package-apps.md#browser-client-and-static-assets)).
+- Build links from `packageContext.hostedUrl` and `appBasePath`. Code outside a
+  request (execute imports, jobs, webhooks, workflows) reads the same fields,
+  `null` only without an app; an imported export reads its own package's URL
+  ([Package app routing](../guides/package-authoring.md#package-app-routing)).
+- Durable Objects and facets are app-internal coordination, not persistence or
+  separate primitives.
 
-Production-hosted package apps run on per-user subdomains of Kody's separate
-`kody.run` domain (`https://{username}.kody.run/<package-name>/...`), or on a
-verified custom domain, not on the signed-in app origin.
-`/packages/<package-name>/...` on the subdomain resolves to the same app. The
-package page links there. People who may run the app still open it through a
-short-lived session handoff from kody.codes, because the hosted origin cannot
-see the kody.codes session cookie. Package author JavaScript cannot use the
-first-party `kody_session` cookie or call authenticated Kody pages as the
-signed-in user.
-
-Package app URLs follow the mount contract: when an app is served under a mount
-(`/<package-name>` on a shared user subdomain), Kody strips it before
-forwarding, so every entry sees `/<path>` and root-relative links such as
-`/audio/123` escape the app. A dedicated app host or verified custom domain
-serves the app at the root (`appBasePath` is empty). Build in-app links,
-redirects, shared links, email links, and OAuth callbacks against
-`packageContext.hostedUrl` and `packageContext.appBasePath`. Code outside a
-request (execute imports, jobs, webhooks, package invocations, workflows) reads
-the same two fields, so links it builds match the app; they are `null` only when
-the package has no app. An export imported from another package reads that
-package's own URL. See
-[Package app routing](../guides/package-authoring.md#package-app-routing) for
-the authoring example and [Package apps](../guides/package-apps.md)
-(`guide:package_apps`) for the fetch contract, Remix recipe, session handoff,
-`appFetch`, asset URLs, and lean forks.
-
-Use the package app model when the package needs:
-
-- interactive UI
-- browser-side forms
-- hosted callback URLs
-- package-owned backend behavior
-
-When a package app depends on OAuth, saved secrets, or a third-party API, run
-the integration bootstrap first: use `search` for the saved integration or
-secret reference, open `search({ entity: "guide:integration_bootstrap" })`, and
-complete a minimal authenticated `execute` smoke test before treating the app as
-ready.
-
-A package app is a hosted Worker entry:
-
-- app code lives in the package repo
-- the entry module is declared by `kody.app.entry` and default-exports a fetch
-  handler (a function, `{ fetch }`, or a named `fetch` export). The host strips
-  the app mount before forwarding. There is no runtime field; publish rejects
-  `kody.app.runtime`. A leftover field on a published snapshot is ignored. Remix
-  is a recipe (`guide:package_apps#remix-recipe`): declare `remix` in
-  `dependencies` like any other package; the platform does not supply frameworks
-- Kody's runtime is available from `kody:runtime` (`packageStorage()`,
-  `packageSecrets`, `kody`, `createAuthenticatedFetch`, `workflows`, and
-  `packageContext`). Remix controllers can also `get(KodyRuntime)`
-- an optional browser entry is declared by `kody.app.client` (a path, or
-  `{ entry, externals }` for import-map packages); Kody bundles it for the
-  browser on publish and serves it as a fingerprinted, immutable module under
-  `<appBasePath>/_assets/`, with the URL on `packageContext.clientModuleUrl`
-- an optional static directory is declared by `kody.app.assets` and served as-is
-  under `packageContext.assetBasePath`. The object form can opt content-hashed
-  subdirectories into immutable caching (see
-  [Browser client and static assets](../guides/package-apps.md#browser-client-and-static-assets))
-- durable package data uses `packageStorage()` — the same shared package bucket
-  as exports and jobs
-- internal Durable Objects or facets are app-only realtime/coordination details
-  layered under the package namespace, not the persistence mechanism and not
-  separate saved primitives
+Everything else: [Package apps](../guides/package-apps.md).
 
 ## Attached MCP servers
 
-Enabled MCP servers from `/@<slug>/-/mcp-servers` are available as
-`kody.mcp["name"]` in execute and in package runtimes that build caller context:
-package apps (when capabilities or nested package imports need them), package
-subscription handlers, package-owned jobs, workflows, and webhook delivery.
+Enabled MCP servers from `/@<slug>/-/mcp-servers` are `kody.mcp["name"]` in
+execute and in package apps, subscription handlers, jobs, workflows and webhook
+delivery.
 
 ## Package subscriptions
 
-Package subscriptions let a saved package react to built-in Kody event topics.
-Define them under `package.json#kody.subscriptions` as a record keyed by topic:
+React to built-in Kody topics with `package.json#kody.subscriptions`, keyed by
+topic:
 
 ```json
 {
@@ -872,117 +826,41 @@ Define them under `package.json#kody.subscriptions` as a record keyed by topic:
 }
 ```
 
-Each subscription has:
-
-- `handler` — required package-local module path for the event handler
-- `description` — optional human-readable purpose surfaced in package detail and
-  subscription listings
-- `filters` — optional topic-specific metadata reserved for event dispatchers
-
-Subscription handlers run as package runtime modules with the signed-in package
-user, package-owned storage via `packageStorage()`, package context, secrets,
-and `kody:runtime` helpers. Published bundle artifacts are rebuilt for
-subscription handlers during package checks and publish, just like exports,
-jobs, and apps.
-
-Use the built-in `packageSubscriptionsList` capability to discover the signed-in
-user's saved package subscriptions, optionally filtered by exact topic. This is
-the generic discovery step before building fan-out, debugging why an event did
-or did not dispatch, or checking which packages subscribe to
-`email.message.received`, `run.error.recorded`, `integration.auth.failed`,
-`integration.auth.succeeded`, `mcp.server.disconnected`,
-`mcp.server.reconnected`, or admin-only topics such as `status.incident.opened`,
-`fleet.package_owner_error_spike`, `fleet.users_affected.elevated`,
-`fleet.users_affected.resolved`, `fleet.entitlement.crossed`,
-`session.stuck_pattern.crossed`, `session.category.merged`, `auth.denial.burst`,
-`email.delivery.burst`, `user.created`, `user.deleted`, `user.guest_claimed`,
-`user.email_verification.failed`, `user.email_verification.stalled`,
-`user.email_outbound.paused`, and `email.system-message.sent`. After publish,
-smoke-test one declared handler from interactive MCP with
-`packageSubscriptionDispatch`
-([Synthetic event dispatch](./synthetic-event-dispatch.md)). Reuse another
-package with a static `kody:@` import ([Package reuse](#package-reuse)).
-
-For accepted stored inbound email, the topic is `email.message.received`.
-Quarantined inbound email dispatches `email.message.quarantined` instead. Both
-payloads are metadata-first: handlers receive the stored message id, recipient
-and sender metadata, timestamps, processing status, and attachment metadata.
-Fetch parsed bodies or attachment bytes only when needed with `emailMessageGet`,
-`emailAttachmentGet`, or the `email` helper from `kody:runtime`. `email.reply`
-refuses a quarantined message (`quarantined_inbound_reply`) until
-`emailMessageClassify` releases it. Operator system-inbox mail dispatches the
-separate `email.system-message.received` topic to packages saved by admin users
-when the message is accepted (quarantined system mail is stored but not
-dispatched); its payload adds an `admin_url` link to the message in the admin
-interface. Successful operator sends from reserved system senders dispatch
-`email.system-message.sent` with the sent correspondence (recipients, subject,
-and bodies) so an admin archive package can record mail that did not go through
-a utility wrapper. See [Email primitives](./email-primitives.md) for the full
-payload shapes.
-
-When a run in your Activity finishes with an error, Kody dispatches
-`run.error.recorded` to your packages that declare that topic. The payload is
-metadata-first (run id, surface, identifiers, truncated error fields, and an
-`activity_url` deep link). Fetch logs and full detail with `runGet` when needed.
-See [Activity](./activity.md) and the
-[package subscriptions guide](../guides/package-subscriptions.md).
-
-When host-side OAuth token refresh fails with reconnectable caller state, Kody
-dispatches `integration.auth.failed` to your packages that declare that topic.
-Successful refreshes and successful `/connect/oauth` persists dispatch
-`integration.auth.succeeded`. Both payloads are metadata-first (connection name,
-account label, scopes, timestamps, and for failed: reason, optional provider
-error fields, and trusted `reconnect_url` / `account_url`; for succeeded:
-`source` and a trusted `account_url`). Every classified attempt emits; notifier
-packages store working ↔ failed in package storage if they want edge-triggered
-pings. See the
-[package subscriptions guide](../guides/package-subscriptions.md).
-
-When a saved MCP server leaves the ready state and stays down after a
-lightweight hub retry — or parks in `authenticating` after a prior ready because
-token refresh failed — Kody dispatches `mcp.server.disconnected`. Waiting and
-search peeks dispatch that pending event; they do not wait for an account-page
-snapshot. Recovery to ready dispatches `mcp.server.reconnected` with the same
-episode id. The payload is metadata-first (server id/name/state, `account_url`).
-See the [package subscriptions guide](../guides/package-subscriptions.md).
-
-Artifacts-backed plain repos and packages also emit `repo.pushed`,
-`repo.created`, and `repo.deleted` when Cloudflare Artifacts reports those
-lifecycle events. Session workspace branch pushes (`sessions/<id>`) and publish
-git-notes (`refs/notes/commits`) do not fan out. See [Plain repos](./repos.md)
-and the [package subscriptions guide](../guides/package-subscriptions.md) for
-payloads and the distinction between live HEAD and package publish.
+`handler` is required; `description` shows in listings; `filters` is
+topic-specific. Handlers run as package modules with `packageStorage()`,
+context, secrets and `kody:runtime`, and are rebuilt with the other artifacts.
+Discover subscriptions with `packageSubscriptionsList` (optional exact topic);
+smoke one with `packageSubscriptionDispatch`
+([Synthetic event dispatch](./synthetic-event-dispatch.md)). Topics, payloads
+and delivery: [Package subscriptions](../guides/package-subscriptions.md); email
+payloads: [Email primitives](./email-primitives.md).
 
 ## Package webhooks
 
-Inbound HTTP webhooks are declared under `package.json#kody.webhooks` and bound
-to a package export. Declaring a webhook does not open ingress — mint a handle
-with `webhookUrlMint` first, then `webhookUrlApply` to register a destination
-(`type: "http"` with `{{webhookUrl}}`; GitHub repo hooks use the Hooks API over
-the same path). Full contract, signature examples, and payload shape:
-[Inbound webhooks](./webhooks.md).
+Declare inbound webhooks under `package.json#kody.webhooks`, bound to an export.
+Declaring opens nothing: `webhookUrlMint`, then `webhookUrlApply`
+([Inbound webhooks](./webhooks.md)).
 
 ## Package-owned jobs
 
-Recurring schedules belong on a saved package:
+Recurring schedules live in `package.json#kody.jobs` with package-local entry
+modules
+([Triggers](../guides/triggers.md#jobs-recurring-schedules-that-travel-with-the-package)).
 
-- Define them under `package.json#kody.jobs`
-- Reference package-local entry modules
-- Schedule and execution metadata are package-owned config (D1 job rows keyed to
-  the package)
-- Each job run binds a job-scoped scratch bucket
-  (`job:package-job:{packageId}:{encodeURIComponent(jobName)}`); that bucket is
-  run-local
-- Package config (secrets and manifest mounts) stays keyed by the saved package
-  id
-- Shared durable data goes through `packageStorage()`
-- Each run, including `jobRunNow`, gets a 5-minute sandbox budget on every plan,
-  including package exports the job imports. Outbound `fetch` keeps its own
-  5-minute deadline and 60s idle timeout
+- Schedule metadata is package-owned (D1 rows keyed to the package); secrets and
+  mounts stay keyed by package id; shared data uses `packageStorage()`.
+- Each run gets a run-local scratch bucket
+  `job:package-job:{packageId}:{encodeURIComponent(jobName)}`.
+- Each run (including `jobRunNow`) gets a 5-minute sandbox budget on every plan,
+  including imported exports. Outbound `fetch` has its own 5-minute deadline and
+  60s idle timeout.
+- `jobUpdate` changes schedule, timezone, enabled, kill switch, params and
+  `expires_at` (UTC ISO auto-disable; null clears). Name and source change in
+  the repo. `jobRunNow` runs it immediately.
+- The scheduler disables a job at `expires_at`, or when it cannot compute the
+  next run (emailing org owners); re-enable at `/@<slug>/-/jobs`.
 
-Jobs are part of the package definition and recur on a cron or interval
-schedule. For a one-shot run at a specific time, use a durable workflow from
-`execute` or package runtime:
+One-shot runs at a time use a workflow (pass `packageId` from `execute`):
 
 ```ts
 import { workflows } from 'kody:runtime'
@@ -995,19 +873,7 @@ await workflows.create({
 })
 ```
 
-From `execute` (outside the package), also pass `packageId`.
-
-See [Workflows](./workflows.md) for `code`-based runs, retries, and run
-inspection.
-
-`jobUpdate` adjusts metadata on an existing job: schedule, timezone, enabled
-state, kill-switch state, params, `expires_at` (UTC ISO auto-disable; null
-clears). Jobs keep name and source in the package repo — change, add, or remove
-the job entry there and publish. `jobRunNow` triggers an existing package job
-immediately for debugging. When `expires_at` is reached the platform stops
-scheduling and auto-disables the job. The scheduler also turns a recurring job
-off, and emails the org owners, when it cannot compute the next run from the
-schedule. The job stays off until someone turns it back on (`/@<slug>/-/jobs`).
+See [Workflows](./workflows.md).
 
 ## Save and edit packages
 
@@ -1514,61 +1380,27 @@ is the listing pin or one of its ancestors.
 
 ## Package size limits and `.kodyignore`
 
-`kody dev check` checks your working tree the way a `git push` publish checks
-the commit it clones, so a dev check result is the best predictor of a publish:
+`kody dev check` predicts a `git push` publish: it sends every file git would
+commit (binary included), applies `.kodyignore` then the tree cap, and runs the
+same checks (lint, credential stamp scan, docs, dependencies, typecheck) in the
+same kind of isolate. It then builds every runtime artifact as the publish
+rebuild does (4 targets per isolate, 2 isolates at a time, stopping after a
+failed wave, skipping unchanged targets) and saves nothing.
 
-- **Same snapshot.** The CLI sends every file `git` would commit, binary files
-  included byte for byte. `.kodyignore` is applied first, then the checked-out
-  tree cap below.
-- **Same checks and limits.** Lint, credential stamp scan, docs, dependencies,
-  and typecheck run in the same kind of throwaway isolate with the same limits.
-- **Same bundling.** Like a `git push` publish, the checks only do the cheap
-  bundle pre-check; every runtime artifact (app, client, exports, importable
-  modules, jobs, subscriptions) is then built the way the publish rebuild builds
-  it: the same targets and builders, 4 targets per throwaway isolate, 2 isolates
-  at a time, stopping after a failed wave. Nothing is saved. Targets whose
-  inputs are unchanged since the published commit are skipped, because publish
-  copies those artifacts instead of building them.
-- **Same run.** Like publish, the server checks run as a durable workflow, not
-  inside the request. The CLI uploads the tree
-  (`POST /v1/packages/check-uploads`, streamed to short-lived storage), starts
-  the run with `packageCheck({ upload_id })`, which answers
-  `{ status: "dispatched", workflow_id }` right away, and polls
-  `packageRunResult({ workflow_id })`. It prints each phase and artifact chunk
-  count as the run reports it, and the same answer carries the full result once
-  the run finishes. Each phase is a durable step in its own throwaway isolate.
-  Ctrl-C cancels the run (`workflowRunCancel`). Checking the same upload again
-  while its run is active returns that run. Following a run needs only
-  `package:read`, so a token with package scopes alone works. Cancelling needs
-  `job:execute`: without it Ctrl-C stops the CLI and says the run keeps going on
-  Kody.
-- **Same retries.** A durable publish retries an attempt that hit a compute
-  limit or timed out, so `kody dev check` runs the server checks up to 3 times
-  (a fresh upload and run each time) when a check reports a memory or CPU limit,
-  the server answers 502/503/504, or it sends no answer before the request times
-  out.
+**Run shape.** The CLI uploads the tree (`POST /v1/packages/check-uploads`),
+calls `packageCheck({ upload_id })` (returns
+`{ status: "dispatched", workflow_id }`) and polls `packageRunResult`
+(`package:read` is enough). Each phase is a durable step in its own isolate.
+Ctrl-C cancels with `workflowRunCancel` (needs `job:execute`; otherwise the run
+keeps going). Re-checking an upload with an active run returns that run. Like
+publish, it retries up to 3 times (fresh upload) on memory or CPU limits,
+502/503/504, or no answer. Inline trees get HTTP 426 `upgrade_required` with
+`details.minimum_cli_version` (3.46.0). Results and abandoned uploads expire
+after one day.
 
-`packageCheck` takes an upload ID, not an inline tree. Clients that send the
-tree inline receive HTTP 426 with `upgrade_required` and
-`details.minimum_cli_version` (3.46.0). To run a fresh check after it finishes,
-upload the tree again. The workflow deletes its staged tree on cleanup; results
-and abandoned uploads expire after one day.
-
-What a dev check cannot run, and says so in its output: cloning the pushed
-commit from Artifacts. `git push` (and the Artifacts push limit) happens before
-publish, and the clone only reads what was pushed, so commit and push to catch
-pack-size or history problems. The CLI sends the package root; a `git push`
-publish also counts the rest of the checked-out repo toward the 32 MiB cap.
-
-The publish clone downloads every file git tracks at the commit, before
-`.kodyignore` applies, so keep the tracked tree under the 20 MiB clone limit.
-Over it, the publish stops during the clone and names the largest tracked files.
-Remove media and other large files the package does not need from git
-(`git rm --cached <path>`, then add them to `.gitignore`) and host them outside
-the repo. `git ls-tree -r -l HEAD | sort -k4 -n | tail` lists the largest
-tracked files. Commit the files a tracked symlink points to in its place: the
-clone holds only tracked files, so a symlink to an untracked or outside path
-stops the publish and names the symlink.
+**What it cannot check**: the Artifacts clone. Commit and push to catch pack
+size or history problems; a `git push` publish also counts the rest of the
+checked-out repo toward 32 MiB.
 
 | Limit                                     | Value                       |
 | ----------------------------------------- | --------------------------- |
@@ -1580,26 +1412,25 @@ stops the publish and names the symlink.
 | JS/TS source scanned in the main isolate  | 256 KiB (more gets its own) |
 | Code the credential stamp scan reads      | 450,000 syntax nodes        |
 
-The credential stamp scan parses every JS/TS module the runtime can import,
-committed build output included, and its cost grows with the amount of code in
-them. Past the limit the scan stops before it reads the rest and names the
-heaviest modules. Import less from the server entry points, or list code the
-runtime never imports in `.kodyignore`.
+- **Clone limit.** The clone downloads every tracked file before `.kodyignore`
+  and stops over 20 MiB, naming the largest. `git rm --cached <path>`, add it to
+  `.gitignore`, host it elsewhere. Find them with
+  `git ls-tree -r -l HEAD | sort -k4 -n | tail`. A symlink to an untracked or
+  outside path stops the publish; commit the target instead. Only the published
+  commit (plus fast-forward history) is cloned.
+- **Stamp scan.** Parses every importable JS/TS module, committed build output
+  included; past the limit it names the heaviest modules. Import less from
+  server entries or `.kodyignore` code the runtime never imports.
+- **Isolate budget.** Out-of-memory or CPU errors name the step (clone, staging,
+  reading the tree, stamp scan, checks, lint, bundle validation, typecheck,
+  finalizing, rebuild), what to shrink and the largest unimported files. Usage
+  varies between runs, so shrink rather than retry.
 
-Each check isolate also has a fixed memory and CPU budget. When a step runs out,
-the error names the step (cloning, staging the package files, reading the source
-tree, the credential stamp scan, package checks, lint, bundle validation,
-typecheck, finalizing, or the artifact rebuild), what to shrink, and the largest
-files under the source root that runtime code does not import. Memory and CPU
-use vary a little between runs (garbage collection timing and other work sharing
-the isolate), so a tree close to the limit can pass one attempt and fail the
-next. Shrink what the checks read rather than retrying. A `git push` publish
-clones only the commit it publishes (plus the history it needs to confirm a
-fast-forward), so a long history does not count against the check budget.
-
-To keep fixtures, generated data, notes, or other non-runtime files in the repo
-without paying for them at publish, list them in a `.kodyignore` file at the
-package source root (next to `package.json`). It uses `.gitignore` syntax:
+**`.kodyignore`** (next to `package.json`, `.gitignore` syntax) drops files
+before staging: checks never read them, they skip the source limits and tree
+cap, and they leave the published snapshot. They still count toward the git pack
+and clone. `package.json` and `.kodyignore` are always kept; ignoring imported
+code fails bundle validation. Kody ignores `package.json#files`.
 
 ```gitignore
 fixtures/
@@ -1610,258 +1441,123 @@ docs/drafts/
 !types/__tests__/
 ```
 
-Matching files are dropped before the tree is staged for the publish checks:
-they are never read by the checks (credential scan, lint, typecheck, bundle
-validation), do not count toward the source limits above or the checked-out tree
-cap, and are left out of the published snapshot. They are still part of the git
-pack and the publish clone, so the clone limit above and the Artifacts push
-limit below still apply; move very large files out of the repo instead.
-`package.json` and `.kodyignore` itself are always kept. Ignoring a file that
-runtime code imports fails bundle validation, so `.kodyignore` cannot hide code
-that runs. Kody does not read `package.json` `files`, because that field usually
-describes an npm build output that Kody does not publish.
-
-Broad patterns also match declaration files: `**/__tests__/` hides
-`types/__tests__/*.d.ts` too, and the typecheck then runs without those types.
-The typecheck result warns when `.kodyignore` hides `.d.ts` files that
-`tsconfig.json` or a `/// <reference>` may rely on. Re-include them with a
-negation after the broader pattern, as in the last line above. As in
-`.gitignore`, a file inside an excluded directory cannot be re-included on its
-own, so negate the directory (`!types/__tests__/`), not just the file.
+Broad patterns also hide `.d.ts` files; typecheck warns when `tsconfig.json` or
+`/// <reference>` may need them. Re-include with a negation after the broad
+pattern, negating the directory (`!types/__tests__/`), not just the file.
 
 ## Author a saved package via direct git push
 
-Saved package source is backed by a Cloudflare Artifacts git repository. You can
-create and edit it with a normal git client without round-tripping each file
-change through `packageSave` or the file-level repo session capabilities
-(`repoEditFiles`, etc.). This lane supports binary assets, which `packageSave`
-and repo sessions do not.
+Saved package source is a Cloudflare Artifacts git repository, so a normal git
+client works without `packageSave` or repo sessions, and supports binary assets.
+Steps and lane choice:
+[Choose an authoring lane](../guides/package-lifecycle.md#choose-an-authoring-lane).
 
-Individual files may be at most 10 MiB (10,485,760 bytes), measured as the
-file's stored byte length — UTF-8 bytes for text files, raw bytes for binary
-assets. Publish checks reject any file over that per-file limit (and any source
-root over the aggregate publish caps) with guidance to host the file on storage
-you manage — for example Cloudflare R2, Amazon S3, Dropbox, or Google Drive —
-and commit a small link or pointer file instead. Kody never rewrites your files
-into pointers for you. The Artifacts remote itself also fails pushes above
-roughly 32 MiB of pack content with a raw HTTP 413 before Kody is involved, so
-oversized files can fail at `git push` with an unhelpful error even before
-publish checks run.
+**Limits.** Files may be at most 10 MiB (10,485,760 stored bytes). Publish
+checks reject larger files (and source roots over the aggregate caps) with
+guidance to host them on R2, S3, Dropbox or Drive and commit a pointer; Kody
+never rewrites files into pointers. The remote rejects packs above about 32 MiB
+with a raw HTTP 413 at `git push`.
 
-1. Mint a short-lived remote credential:
+**`packageGetGitRemote`.** Input: `name` (`@owner/leaf`) or `package_id`,
+`scope` (`read` for inspection, `write` to push), `ttl_seconds` (60 seconds to
+24 hours, default 4 hours; keep it short for agents). `create: true` with `name`
+and optional `description` (max 200 characters) registers a private stub
+(minimal `package.json`, placeholder `README.md` with Intent and `AGENTS.md`, a
+stub root export); replace it in the first push. The result has the remote URL,
+a one-line authenticated clone URL, an `Authorization: Bearer ...` header,
+`git_author`, the default branch, and `setup_commands` that use
+`git -c http.extraHeader=...` (token stays out of history and `.git/config`) and
+set `user.email` / `user.name`. Run them in order; never invent an identity.
 
-   ```json
-   {
-   	"package_id": "pkg_123",
-   	"scope": "write",
-   	"ttl_seconds": 1800
-   }
-   ```
+```bash
+git add .
+git commit -m "fix: update package behavior"
+git -c http.extraHeader='Authorization: Bearer art_v1_...' push origin HEAD:<defaultBranch>
+```
 
-   Call `packageGetGitRemote` with the scoped `@owner/leaf` name for an existing
-   package (or `package_id` when the name is not known). The result includes the
-   plain remote URL, an authenticated one-line clone URL, an
-   `Authorization: Bearer ...` extra header, `git_author` (the signed-in Kody
-   account email and display name), and setup commands that use
-   `git -c http.extraHeader=...` so the token does not need to be saved in shell
-   history or `.git/config`. Those commands also set local `user.email` /
-   `user.name` from `git_author`. Use that identity for commits; do not invent
-   an email.
+### Publish results
 
-   To start a **new** package in this lane, pass `create: true` with `name` set
-   to the new `@owner/leaf` name (or the name leaf) and an optional
-   `description` (at most 200 characters; a short public tagline):
+`packagePublishExternalPush({ package_id })` (CLI `kody package publish`) always
+returns `status: "dispatched"` with a `workflow_id` and
+`phase_timings.total_ms`; the publish runs as a durable workflow. Poll
+`packageRunResult({ workflow_id })` (needs only `package:read`; CLI
+`kody api packageRunResult --params '{"workflow_id":"<id>"}'`) until terminal.
+It carries `progress` (`phase`, `message`, `done` / `total`), `last_error`, and
+`result` (kept one day). `workflowRunList({ workflow_id })` shows the same run
+with `job:read`. Do not retry while a run is active. The CLI prints progress and
+the result; Ctrl-C cancels.
 
-   ```json
-   {
-   	"create": true,
-   	"name": "@you/new-package",
-   	"description": "What this package is for"
-   }
-   ```
+| Result status       | Meaning                                                                                                                                                                 |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `published`         | Tip moved; `previous_commit` is the pre-request tip.                                                                                                                    |
+| `already_published` | Tip already matched HEAD. Still rebuilds artifacts (`artifacts_rebuilt: true` when needed).                                                                             |
+| `locked`            | Checks passed; `pending_commit` and `approval_url` returned ([Publish lock](#publish-lock)).                                                                            |
+| `approval_required` | Internet-visible and credential needs changed ([approval](#approval-when-credential-needs-change)).                                                                     |
+| `checks_failed`     | Failed check entries; storage unchanged. A rebuild failure after promotion also reports this (bundle check) and rolls `published_commit`, projection and job pins back. |
+| `not_fast_forward`  | Kody wrote the tip; merge `kody_commit` first.                                                                                                                          |
 
-   Kody registers a private stub saved package (minimal `package.json`,
-   `README.md` with an Intent placeholder, `AGENTS.md` with import/smoke-test
-   placeholders, and a stub root export) and returns the minted remote in the
-   same call. Replace the stub content in your first push.
+- CLI exits **0** for `published` and `already_published`; **1** for refusals,
+  Kody failures, auth and permission errors, printing `message` to stderr.
+- Success results include `static_dependents` (direct saved packages whose
+  bundles statically reference this one; stale ones captured an older commit;
+  republish them yourself if needed) and `phase_timings` (`clone_ms`,
+  `checks_typecheck_ms`, `checks_bundle_ms`, `rebuild_ms`, `dependents_ms`,
+  `total_ms`; omitted keys did not run).
+- A `complete` run (`success` in `runList`) published; `metadata.result` holds
+  `status`, `previous_commit`, `published_commit`, `enqueued_commit`,
+  `checks_rerun` and `phase_timings` (never the manifest). Different
+  `published_commit` and `enqueued_commit` means another publish moved the tip.
+- Any non-publishing outcome ends the run `errored` with `last_error`, so
+  retrying the same commit starts fresh. `errored`, `terminated` or `cancelled`
+  runs always have `last_error`; Kody-side failures set `retryable: true` and
+  `retry_hint`.
+- Re-publishing the same commit is safe: an active run is deduped, a finished
+  one returns `already_published`. A stamp sealed under an older checker re-runs
+  checks (`checks_rerun: true`).
+- Lost response (`fetch failed: UND_ERR_SOCKET`): check `packageRunResult` or
+  `workflowRunList` (filter `package_id`, `status`, `since`). Connect-phase
+  errors (`UND_ERR_CONNECT_TIMEOUT`, `ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`,
+  `ENETUNREACH`, `EHOSTUNREACH`, `did not connect within …ms`) never reached the
+  server: republish. `--json` errors show `sent: false` vs `sent: "unknown"`.
 
-2. Clone and edit:
+**Artifact rebuild.** Full esbuild runs in the post-promotion rebuild. It reuses
+unchanged callable, importable, app, job and subscription artifacts when entry,
+reachable source and bundler root config (`package.json`, wrangler config,
+vendored `node_modules`) match; shared-module changes dirty every dependent
+target, and stale captured `kody:@` commits force a rebuild. First publish,
+force, missing artifacts and snapshot repairs always rebuild. A published commit
+always has a complete target set. `packageGet` returns `provenance` per artifact
+(build origin, module SHA-256).
 
-   Run every `setup_commands` entry from the `packageGetGitRemote` result, in
-   order, before creating commits. That sequence clones the repo, `cd`s into it,
-   and sets local `user.email` / `user.name` from `git_author`. Then edit,
-   commit, and push:
+**Dependents.** Static `kody:@` imports snapshot at the dependent's publish.
+Computed `import(specifier)` from `execute` and other runtime loads resolve the
+current published package, so they need no republish.
 
-   ```bash
-   git add .
-   git commit -m "fix: update package behavior"
-   git -c http.extraHeader='Authorization: Bearer art_v1_...' push origin HEAD:<defaultBranch>
-   ```
-
-   Use the default branch returned by `packageGetGitRemote` for
-   `<defaultBranch>`.
-
-3. Publish the pushed Artifacts HEAD:
-
-   ```json
-   {
-   	"package_id": "pkg_123"
-   }
-   ```
-
-   Call `packagePublishExternalPush` (CLI: `kody package publish`). Kody checks
-   the pushed tree server-side before recording the new published version,
-   writing the published source snapshot, rebuilding package bundle artifacts,
-   and refreshing search projections. When the package is too large to bundle in
-   a Worker isolate, `kody package publish --build local` or `--build context`
-   builds outside Kody cloud. See
-   [Submit an off-cloud publish build](#submit-an-off-cloud-publish-build) for
-   the underlying build API. Results for uploaded builds can report
-   `build_origin.origin` as `cli` or `context`. `packageGet` also returns
-   `provenance` for each stored artifact of the published commit, with the build
-   origin and a SHA-256 of its modules. See
-   [upload verification](../guides/publish-large-packages.md#what-runs-where)
-   for what the build checks cover. Builds outside Kody cloud need the
-   `publish-offload` feature flag. See
-   [Publish packages too big for Kody cloud](../guides/publish-large-packages.md).
-   If the package tip already matched HEAD before this request began, the tool
-   returns `already_published` (true no-op tip). That result still runs the
-   artifact rebuild and sets `artifacts_rebuilt` true when any target needed
-   rebuild or a forced snapshot repair ran. If `published_commit` moved relative
-   to that pre-request tip, including when an earlier attempt of the durable run
-   already advanced the tip, the status is `published` with `previous_commit`
-   set to the baseline tip, even when the repo session already saw tip==HEAD. If
-   the package is locked, it returns `locked` with a `pending_commit` and
-   `approval_url` after checks pass and leaves `published_commit` unchanged. If
-   it is internet-visible and its credential needs changed, it returns
-   `approval_required` the same way (see
-   [Approval when credential needs change](#approval-when-credential-needs-change)).
-   If checks fail before promotion, it returns `checks_failed` with the failed
-   check entries and leaves the underlying storage state unchanged. The CLI
-   follows the run to its end and exits **0** for `published` and
-   `already_published` (including `artifacts_rebuilt: true`); it exits **1** for
-   a run Kody failed, and for refusal statuses (`checks_failed`, `locked`,
-   `approval_required`, `not_fast_forward`) and prints the API `message` (or a
-   checks summary) to stderr — same convention as npm. Auth and permission
-   failures also exit 1. Full check-time esbuild is deferred to the later
-   published artifact rebuild (callable and importable targets stay distinct).
-   That rebuild copies unchanged callable, importable, app, job, and
-   subscription artifacts from the previous published commit when the target's
-   entry, reachable source, and bundler root config (`package.json`, wrangler
-   config, vendored `node_modules`) match the new snapshot; a shared-module
-   change dirties every dependent target. Stale captured `kody:@` dependency
-   commits also force a rebuild, so republishing a stale dependent still
-   refreshes inlined snapshots. Missing prior artifacts or snapshots, first
-   publish, force, and `already_published` snapshot-mismatch repairs still
-   rebuild. A published commit always has a complete target set — reuse writes
-   the prior modules under the new commit key rather than leaving holes. A
-   rebuild failure after promotion also returns `checks_failed` with a bundle
-   check. The publish did not succeed: Kody drops that commit's publish-checks
-   seal and moves `published_commit`, the package projection, and job pins back
-   to the last good commit (a first publish has no earlier commit, so only the
-   seal is dropped). Re-run the publish capability to repair artifacts.
-   Successful `published` responses, and `already_published` responses when the
-   metadata is available, include a bounded `static_dependents` summary of
-   direct saved packages whose published bundle artifacts statically reference
-   this package. Stale entries mean the dependent bundle captured a dependency
-   commit that differs from the current published commit. Kody does not
-   automatically republish those dependents; inspect and republish only the ones
-   whose static snapshot should reference the current published commit. Those
-   same success results include `phase_timings` with optional millisecond fields
-   `clone_ms`, `checks_typecheck_ms`, `checks_bundle_ms`, `rebuild_ms`,
-   `dependents_ms`, and `total_ms`. Omitted keys did not run on that attempt.
-   `checks_bundle_ms` is the publish bundle-check and is omitted when that
-   esbuild pass is deferred to rebuild; `rebuild_ms` is the later artifact
-   rebuild — they stay separate. Read `phase_timings` on the stored result. A
-   publish never runs inside the request: the tool always returns
-   `status: "dispatched"` with a `workflow_id`, and the publish runs as a
-   durable workflow. `dispatched` includes `phase_timings.total_ms` as
-   time-to-dispatch. Poll with `packageRunResult({ workflow_id })` (CLI:
-   `kody api packageRunResult --params '{"workflow_id":"<id>"}'`), which needs
-   only `package:read`, until its `status` is terminal. It carries `progress`
-   (`phase`, `message`, and `done` / `total` while artifacts build),
-   `last_error`, and, once the run finishes, the full answer in `result`
-   (manifest, static dependents, hints, or the refusal), kept for one day. A run
-   that ends `errored`, `terminated`, or `cancelled` always has a `last_error`.
-   When Kody itself failed (a lost connection to package source storage, a
-   restarted server, a stopped workflow), `retryable` is `true` and `retry_hint`
-   says how to retry; a refusal or a code error is not retryable.
-   `workflowRunList({ workflow_id })` shows the same run, with the same fields,
-   to a caller with `job:read`. Do not retry the same publish while the run is
-   active. `kody package publish` does all of this for you: it prints progress,
-   prints the stored result, and Ctrl-C cancels the run.
-
-   A durable publish run that ends `complete` (its run in `runList` / `runGet`
-   has status `success`) means the publish finished as `published` or
-   `already_published`, and checks passed. The run's `published_commit` is the
-   package tip it left, and `metadata.result` (also `result` on `runGet`) holds
-   a compact summary: `status`, `previous_commit`, `published_commit`,
-   `enqueued_commit` (the commit the publish was asked to ship), `checks_rerun`,
-   and `phase_timings`. It never includes the manifest, so it stays small for
-   packages with many exports. If `published_commit` differs from
-   `enqueued_commit`, another publish moved the tip; read `packageGet` for the
-   current state. Any outcome that did not publish ends the run `errored`
-   instead (see below).
-
-   If the CLI or client loses the HTTP response (for example
-   `fetch failed: UND_ERR_SOCKET`) before you see `dispatched` or a terminal
-   status, the outcome is unknown until you check. Prefer
-   `packageRunResult({ workflow_id })` when you still have the id; otherwise
-   list recent runs with `workflowRunList` (CLI: `kody api workflowRunList`),
-   optionally filtering with `package_id`, `status`, or `since`. Re-calling
-   publish for the **same** commit is safe: an active durable run for that
-   commit is deduped and returns the existing `dispatched` handle; a completed
-   publish returns `already_published`. A durable run whose publish did not
-   publish (`checks_failed`, `not_fast_forward`, `locked`, or
-   `approval_required`) ends `errored` with the reason in `last_error`, so
-   retrying the same commit starts a fresh attempt instead of returning that run
-   again. When the stored check/stamp was sealed under an older checker (or a
-   prior attempt never sealed success), that same-commit publish re-runs checks,
-   refreshes the stamp, and sets `checks_rerun: true` with a status message — a
-   true no-op (same commit, current checker, prior success) skips checks.
-   Connect-phase failures (`UND_ERR_CONNECT_TIMEOUT`, `ECONNREFUSED`,
-   `ENOTFOUND`, `EAI_AGAIN`, `ENETUNREACH`, `EHOSTUNREACH`, and the CLI's
-   `did not connect within …ms` timeout) never reached the server — republish is
-   the right next step. The CLI surfaces that distinction as `sent: false` vs
-   `sent: "unknown"` on `--json` errors.
-
-Computed `import(specifier)` (from `execute`; saved package server code cannot
-use it) and other runtime package loads resolve the current published package at
-call time instead of embedding a source snapshot in the dependent bundle. Those
-loads do not require republishing a dependent just because the called package
-was republished. Static `kody:@` imports inside a saved package still snapshot
-at that dependent's publish.
-
-Choose the narrowest token scope that fits the task. Use `read` for inspection
-or local diffing, and `write` only when the git client needs to push. Keep TTLs
-short for autonomous agents and CI-style helpers; the tool accepts 60 seconds to
-24 hours and defaults to 4 hours.
+Too large for an isolate: `kody package publish --build local` or
+`--build context`
+([Publish large packages](../guides/publish-large-packages.md); needs
+`publish-offload`). Uploaded builds report `build_origin.origin` `cli` or
+`context`.
 
 ### Submit an off-cloud publish build
 
-Prefer `kody package publish --build local` or `--build context`. The CLI
-prepares a build, then calls `packagePublishExternalPush` with its build ID.
+Prefer the CLI flags above. The underlying API:
 
-1. Call `packagePublishBuildCreate` (`POST /v1/packages/publish-builds`) with
-   the package and build origin. Kody selects the pushed Artifacts HEAD. If you
-   supply `expected_commit`, it must match that HEAD before Kody creates a
-   build. The response includes `build_id`, `commit`, and `upload_path`.
-   [Build creation handler](../../packages/worker/src/mcp/capabilities/packages/publish-build-create.ts).
-   - **`origin: "cli"`** returns `status: "uploading"` and the build ticket so
-     the local builder can upload chunks and seal the build.
-   - **`origin: "context"`** uses the named context or your execution chain. The
-     call returns `status: "sealed"` and `context_name` after a context builds
-     and seals the upload.
-     [Context dispatch](../../packages/worker/src/publish-offload/context-dispatch.ts).
-2. Call `packagePublishExternalPush` with the package reference and the sealed
-   `build_id` as `publish_build_id`, using the publisher's credentials. Kody
-   checks the file manifest against the pushed commit, validates the uploaded
-   target set and module metadata, and links published dependencies during
-   finalization. See
-   [What runs where](../guides/publish-large-packages.md#what-runs-where).
+1. `packagePublishBuildCreate` (`POST /v1/packages/publish-builds`) with the
+   package and origin. Kody selects the pushed HEAD (`expected_commit` must
+   match if given) and returns `build_id`, `commit` and `upload_path`
+   ([handler](../../packages/worker/src/mcp/capabilities/packages/publish-build-create.ts)).
+   - `origin: "cli"`: `status: "uploading"` plus a ticket to upload chunks and
+     seal.
+   - `origin: "context"`: a named context (or your execution chain) builds and
+     seals; returns `status: "sealed"` and `context_name`
+     ([dispatch](../../packages/worker/src/publish-offload/context-dispatch.ts)).
+2. `packagePublishExternalPush` with `publish_build_id`, as the publisher. Kody
+   checks the manifest against the commit, validates targets and module
+   metadata, and links dependencies
+   ([What runs where](../guides/publish-large-packages.md#what-runs-where)).
 
-Both origins require `publish-offload`. The context origin also requires
-execution contexts to be enabled.
+Both need `publish-offload`; context also needs execution contexts.
 
 ## Search and discovery
 
