@@ -57,6 +57,7 @@ export function createFetchGatewayAccessDb(
 											permission: 'integration:use',
 										},
 									],
+									true,
 								),
 								meta: { changes: 0 },
 							}

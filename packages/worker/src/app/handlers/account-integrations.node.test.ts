@@ -324,6 +324,7 @@ const { testAccountIntegrationsApiHandler } =
 function createEnv() {
 	const accessDb = personalOrgAccessD1({
 		orgId: 'stable-user-1',
+		coverageActivated: true,
 		grants: [
 			'cred-integration',
 			'google-app-id',
@@ -342,6 +343,7 @@ function createEnv() {
 	})
 	const otherAccessDb = personalOrgAccessD1({
 		orgId: 'stable-user-other',
+		coverageActivated: true,
 		grants: [
 			{ resourceId: 'other-google-app-id', permission: 'integration:write' },
 		],

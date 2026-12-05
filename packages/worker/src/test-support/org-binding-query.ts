@@ -43,12 +43,19 @@ export function fixtureAccessRows(
 	params: ReadonlyArray<unknown>,
 	orgId: string,
 	grants: Iterable<FixtureGrant>,
+	coverageActivated = false,
 ) {
 	if (
 		query.startsWith('select orgs.id, orgs.access_epoch,') &&
 		params.includes(orgId)
 	) {
-		return [{ id: orgId, access_epoch: 1 }]
+		return [
+			{
+				id: orgId,
+				access_epoch: 1,
+				activated_at: coverageActivated ? '2026-01-01T00:00:00.000Z' : null,
+			},
+		]
 	}
 	if (
 		query.includes('from grants g inner join grant_permissions gp') &&
@@ -70,6 +77,7 @@ export function fixtureAccessRows(
 export function personalOrgAccessD1(input?: {
 	orgId: string
 	grants?: Iterable<FixtureGrant>
+	coverageActivated?: boolean
 }): D1Database {
 	return {
 		prepare(query: string) {
@@ -100,6 +108,7 @@ export function personalOrgAccessD1(input?: {
 											params,
 											input.orgId,
 											input.grants ?? [],
+											input.coverageActivated,
 										)
 									: [],
 								meta: { changes: 0 },
