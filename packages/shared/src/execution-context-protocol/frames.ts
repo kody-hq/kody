@@ -361,6 +361,9 @@ export const ecpHopSampleTimingFields = [
 	'storageAuthorityMs',
 	'storageLimitMs',
 	'storageUsageMs',
+	'storageUsageMeterMs',
+	'storageUsageInventoryMs',
+	'storageUsageProbeMs',
 	'storageSetRpcMs',
 ] as const
 
