@@ -9,8 +9,8 @@ import {
 	type OrgTransferScope,
 } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
-import { type OrgTransferPlan } from '#worker/org-transfer/plan.ts'
-import { type OrgTransferSnapshot } from '#worker/org-transfer/snapshot.ts'
+import type { OrgTransferPlan } from '#worker/org-transfer/plan.ts'
+import type { OrgTransferSnapshot } from '#worker/org-transfer/snapshot.ts'
 import { listPackageEmittedEvents } from '#worker/package-registry/manifest.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import { storageRunnerTransferStub } from '#worker/storage-runner.ts'

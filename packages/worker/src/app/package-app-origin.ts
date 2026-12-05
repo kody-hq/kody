@@ -40,7 +40,7 @@ import type {
 	VerifiedOrgCustomHostname,
 	VerifiedPackageAppCustomHostname,
 } from '#worker/package-app-custom-hostnames/types.ts'
-import { type PackageAppSlugLookup } from '#worker/package-invocations/invoke-contract-cache.ts'
+import type { PackageAppSlugLookup } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import {
 	cacheSourceRow,
