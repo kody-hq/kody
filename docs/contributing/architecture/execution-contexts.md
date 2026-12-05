@@ -185,166 +185,147 @@ or a factory card.
 
 ### Machine access data model
 
-Machine access narrows these powers per person, profile and package.
+Machine access narrows these powers per person, profile and package. The machine
+defines capabilities; Kody stores who may use them.
 
-- `machine_capabilities` (migration `0276-machine-capabilities.sql`) holds one
-  row per power a machine offers: kind `shell`, `command`, `lan` or `fs`, plus a
-  name unique within the context and kind. The machine defines a capability;
-  Kody stores who may use it.
-- A grant on one is a `grants` row with resource type `machine_capability` and
-  the permission `machine_capability:use`. Like `execution_context:execute`, it
-  counts only as a grant on the capability, never from a role, so checks must
-  read the grant directly. `allowed_packages_json` is the capability's package
-  list.
-- Who may change those grants is decided on the context
-  (`execution_context:manage_access`). `accessGrant` refuses to add one, and
-  `accessRevoke` removes one.
-- Org transfer leaves capabilities and their grants in the owning org, like the
-  context.
-- The machine layer lives in the local policy file under `capabilities`
-  (`packages/cli/src/execution-context/machine-capabilities.ts`), edited with
-  `kody context capability`. A named command is a fixed `exec` plus a list of
-  allowed argument shapes (exact words, or a pattern the whole argument must
-  match); `resolveMachineCommand` returns the `execFile` call or refuses with
-  `machine_command_args_refused`. A local network entry is IP addresses or CIDR
-  ranges plus ports. Executable paths stay on the machine.
-- A run uses a named command with `kody.command.run({ capability, args })`. The
-  daemon (`HostCommands`) resolves it from local policy, refuses any field but
-  `args`, `timeoutMs` and `maxOutputBytes`, and sends `kody.command.authorize`
-  the name and arguments. Origin (`assertNamedCapabilityAccess`) requires a live
-  `command` row, the operator or a grant (next item), the profile chain and
-  token scope for `machine_capability:use`, and the package rule over the
-  lease's entry packages (`packagesNotAllowed`, a copy of a credential's
-  `allowed_packages` rule; a truncated package set is refused). It does not need
-  the shell opt-in, and turning the shell off leaves named-command jobs running.
-- The unrestricted shell is the entry `shell` / `shell`. Migration 0283 adds it
-  to every context with host commands on and `ensureShellCapability` adds it
-  when a machine turns them on. It is listed only while commands are on and
-  keeps its package list across off and on. With an empty list, shell commands
-  only log the packages the default rule would refuse (`wouldBlockPackageIds` on
-  `command_started`); a list the operator set is enforced.
-- While host commands are on and the shell's package list is empty, the operator
-  holds an `open_shell` notice (`refreshOpenShellNotice` in `box-notices.ts`,
-  backfilled by migration 0286). It is recomputed when the machine turns host
-  commands on or off, when the shell's package list changes, and with the other
-  notices. Its fingerprint is the constant `open-shell`, so a dismissal ("keep
-  the shell") holds until the notice is cleared and raised again.
+**Storage and grants**
+
+- `machine_capabilities` (`0276-machine-capabilities.sql`): one row per power,
+  kind `shell` | `command` | `lan` | `fs`, name unique per context and kind;
+  `allowed_packages_json` is its package list.
+- A grant is a `grants` row (resource type `machine_capability`, permission
+  `machine_capability:use`). Like `execution_context:execute`, it never comes
+  from a role, so checks read the grant directly. Who may change grants is
+  decided on the context (`execution_context:manage_access`); `accessGrant`
+  refuses to add one, `accessRevoke` removes one. Org transfer leaves
+  capabilities and grants in the owning org.
+- Local layer: the policy file's `capabilities`
+  (`packages/cli/src/execution-context/machine-capabilities.ts`, edited with
+  `kody context capability`). A named command is a fixed `exec` plus allowed
+  argument shapes (exact words or whole-argument patterns);
+  `resolveMachineCommand` returns the `execFile` call or refuses with
+  `machine_command_args_refused`. A network entry is IPs or CIDRs plus ports.
+  Executable paths stay on the machine.
+- **Reporting:** `POST /v1/execution-contexts/capabilities`, signed with the
+  context key (like the host commands opt-in) so only the machine adds or
+  widens. Full set (kind, name, description, summary of argument shapes or hosts
+  and ports); `syncMachineDefinedCapabilities` upserts `command` and `lan` rows;
+  dropped definitions get `removed_at`, soft-deleted grants and a cleared list.
+  Reported on `kody context capability add|remove`, daemon start and policy-file
+  change; audited `machine_capabilities_changed`. Folders count toward the
+  100-entry report limit.
+
+```json
+{
+	"name": "kdocker",
+	"description": "Inspect and restart containers on the NAS",
+	"exec": ["node", "/volume1/docker/kody-docker-helper/kdocker.mjs"],
+	"args": [
+		["ps"],
+		["logs", { "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$" }],
+		["compose", "rebuild"]
+	],
+	"background": false,
+	"timeoutMs": 120000
+}
+```
+
+**Named commands:** `kody.command.run({ capability, args })`. `HostCommands`
+resolves from local policy, refuses fields other than `args`, `timeoutMs`,
+`maxOutputBytes`, and sends `kody.command.authorize` (name and args). Origin
+`assertNamedCapabilityAccess` requires a live `command` row, operator or grant,
+the profile chain and token scope for `machine_capability:use`, and the package
+rule over the lease's entry packages (`packagesNotAllowed`, copied from
+credentials' `allowed_packages`; a truncated package set is refused). It does
+not need the shell opt-in; turning the shell off leaves named-command jobs
+running.
+
+**Shell** (`shell` / `shell`): added by migration 0283 where host commands are
+on and by `ensureShellCapability` when turned on; listed only while on; keeps
+its list across off/on. An empty list only logs `wouldBlockPackageIds` on
+`command_started`; an operator-set list is enforced.
+
+- While on with an empty list the operator holds an `open_shell` notice
+  (`refreshOpenShellNotice` in `box-notices.ts`, backfilled by 0286), recomputed
+  on host-command toggle, list change and with other notices. Fingerprint is
+  constant `open-shell`, so "keep the shell" holds until the notice clears and
+  re-raises.
 - `executionContextShellSuggestions` (`suggestShellNarrowing` in
-  `machine-access.ts`, operator only) reads the newest 1000 `command_started`
-  audit rows of the caller's org that carry no `capability` (shell calls, not
-  named commands) from the session DO and groups them by entry package and by
-  the program each command starts with (`shell-suggestions.ts`). The context
-  page shows the counts inside the open shell notice. It is computed on read and
-  stored nowhere, so it never outlives the 30 day audit retention.
-- The machine wide local network switch (`grant.egress.mode` `public-and-lan`)
-  is the entry `lan` / `*`, a name no machine can define. Migration 0284 adds it
-  to every context with the switch on, and `ensureNetworkCapability` adds it
-  when the switch is turned on or first used. It is listed only while the switch
-  is on and is never shareable. `authorizeContextLan` with capability `*` lets
-  anyone who can run on the context through, records `lan_used` with
-  `wholeNetwork` and `wouldBlockPackageIds`, and enforces a non-empty package
-  list. On a context run in `public-and-lan` mode the egress gate asks through
-  the same bridge route with capability `*` before the run's first request to
-  each local address or local name (`localhost`, `.localhost`, `.local`) and
-  port, and blocks the request on a refusal. Parallel first requests to one
-  address ask once. Any other host name that resolves to a local address is not
-  asked about. `kody execute --local --allow-private-network` never asks.
-  `setMachineAccessPackages` saves a list for it only when the context's last
-  reported client is Kody CLI 3.44.0 or newer (`wholeNetworkAskCliVersion`), and
-  refuses with `daemon_outdated` otherwise, since an older machine does not ask.
-  A machine downgraded after the list is saved stops asking.
-- The operator sets an entry's package list with
-  `executionContextMachineAccessPackagesSet` (`setMachineAccessPackages`,
-  `shell`, `command`, `lan` and `fs` kinds, saved package ids, at most 50,
-  audited as `machine_access_packages_changed`). The list lives in
-  `machine_capabilities.allowed_packages_json`, survives the machine's reports
-  and is cleared when the machine removes the entry.
-- Someone other than the operator needs the context shared with them
-  (`access.usable`) and a live `machine_capability` grant holding
-  `machine_capability:use` that reaches them as a user, a team member, or an org
-  member (`hasMachineAccessGrant` in `machine-access.ts`). Only the operator
-  adds one (`grantMachineAccess`, `command` and `lan` kinds only); the operator,
-  Manage holders and org owners list and revoke. The check runs on every use, so
-  a revoke or an unshare stops the next call. On the machine a `sharedRun` gets
-  `HostCommands` with `namedOnly`, which refuses every shell call before asking
-  Kody, and the machine's `lan` entries; host folders stay unmounted.
-- A profile gets a `machine_capability` grant from the person it acts for, who
-  must be the operator or hold a grant themselves (`grantMachineAccess` with a
-  `profile` subject, written by `grantResourceToProfile`, the same writer as
-  package grants to profiles: own active profile, every parent holds it first).
-  `hasMachineAccessGrant` never matches a profile grant; the profile chain check
-  in `assertNamedCapabilityAccess` reads it. That person revokes it, as do the
-  operator, Manage holders and org owners. The three machine access tools pass
-  the surface gate with `execution_context:manage_access` or
-  `execution_context:execute`; without `manage_access`
-  (`MachineAccessScope.withoutManageAccess`) a caller only grants, lists and
-  revokes on their own profiles. A caller acting as a profile grants only to its
-  sub-profiles (`grantResourceToProfile`, packages too). Someone who neither
-  manages the machine nor has it shared with them is refused before any
-  definition is read.
-- Every entry package of a run that uses a named command or local network
-  destination must declare it in its own published `kody.machine`, by name and
-  kind (`packagesNotDeclaring` in `machine-needs.ts`, reading the commit runs
-  are served, not a publish still building), or the call fails with
-  `machine_need_undeclared`, which names the packages and the JSON to add.
-  Packages an entry imports are not asked and do not declare for it; ad hoc code
-  has nothing to declare. For host folders a missing declaration is only logged
-  (`undeclaredPackageIds` on `fs_used`) when a live `fs` row exists. With none,
-  `authorizeContextFolder` returns `machine_capability_off` before checking
-  declarations or writing `fs_used`; the daemon still allows the folder call.
-- A run reaches a named local network destination with a plain `fetch`. The
-  egress gate worker (`packages/cli/src/local-egress.ts`) gets the machine's
-  `lan` entries in its policy. When the grant's egress mode would refuse a
-  request and its host is an IP literal inside an entry's addresses and ports,
-  the gate asks the bridge (`/lan-authorize`), which sends `kody.lan.authorize`
-  with the name, address and port. Origin (`authorizeContextLan`) applies the
-  same checks as a named command against the `lan` row and records `lan_used`.
-  Allowed requests leave through a second workerd network service (`lan`) that
-  only the gate is bound to, with redirects handed back to the run so each hop
-  is checked. The bridge re-reads local policy before each ask
-  (`machineLanCovers`), so an entry narrowed or removed during a run stops
-  working. Host names are never matched, so DNS rebinding cannot widen an entry.
-- Origin also accepts `fs` entries in a machine's report (one per host folder,
-  summary: path and mode) and `kody.fs.authorize` with a folder's name
-  (`authorizeContextFolder`). Folders predate machine capabilities, so that hop
-  requires a live `fs` row and the operator, records `fs_used`, and only logs
-  the packages the default rule would refuse (`wouldBlockPackageIds`); a
-  non-empty `allowed_packages` list is enforced. It asks for no new token scope.
-  The CLI reports each folder in the local policy under a name
-  (`folderCapabilityNames`): the one `kody context policy allow` saved with the
-  rule, else the folder's own name, with a hash of the path when another folder
-  shares it. Names never depend on rule order. Folders count toward the 100
-  entry report limit, checked when one is allowed or defined. `resolveHostPath`
-  asks once per folder per run before the first call that uses it, and a write
-  also asks for every allowed folder inside the path. A refusal fails that call
-  with `EACCES` and is asked again on the next. `machine_capability_off` (Kody
-  has no `fs` row yet) lets the call through, since there is no list to enforce.
-  Run code cannot call `kody.fs.authorize` itself.
-- The machine reports its definitions to Kody with
-  `POST /v1/execution-contexts/capabilities`, signed with the context key like
-  the host commands opt-in, so only the machine can add or widen one. It sends
-  the full set (kind, name, description, and a summary: argument shapes, or
-  hosts and ports); `syncMachineDefinedCapabilities` upserts `command` and `lan`
-  rows, and a definition the machine dropped is marked `removed_at`, its grants
-  are soft-deleted and its package list is cleared.
-  `kody context capability add|remove` reports right away, and the daemon
-  reports when it starts and when the policy file changes. Changes are audited
-  as `machine_capabilities_changed`.
+  `machine-access.ts`, operator only) groups the newest 1000 capability-less
+  `command_started` audit rows of the caller's org from the session DO by entry
+  package and program (`shell-suggestions.ts`), shown in the notice. Computed on
+  read, never stored, so it cannot outlive 30-day audit retention.
 
-  ```json
-  {
-  	"name": "kdocker",
-  	"description": "Inspect and restart containers on the NAS",
-  	"exec": ["node", "/volume1/docker/kody-docker-helper/kdocker.mjs"],
-  	"args": [
-  		["ps"],
-  		["logs", { "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$" }],
-  		["compose", "rebuild"]
-  	],
-  	"background": false,
-  	"timeoutMs": 120000
-  }
-  ```
+**Whole local network** (`grant.egress.mode` `public-and-lan`) is `lan` / `*`, a
+name no machine can define: added by 0284 and `ensureNetworkCapability`, listed
+only while on, never shareable. `authorizeContextLan` with `*` admits anyone who
+can run on the context, records `lan_used` with `wholeNetwork` and
+`wouldBlockPackageIds`, and enforces a non-empty list. In that mode the egress
+gate asks before a run's first request to each local address or name
+(`localhost`, `.localhost`, `.local`) and port (parallel firsts ask once), and
+blocks on refusal; other names resolving locally are not asked;
+`kody execute --local --allow-private-network` never asks.
+`setMachineAccessPackages` saves a `*` list only when the last reported client
+is Kody CLI 3.44.0+ (`wholeNetworkAskCliVersion`), else `daemon_outdated`; a
+later downgrade stops asking.
+
+**Named network destinations:** plain `fetch`. The egress gate
+(`packages/cli/src/local-egress.ts`) holds the machine's `lan` entries; when
+egress mode would refuse and the host is an IP literal inside an entry, it asks
+`/lan-authorize`, which sends `kody.lan.authorize` (name, address, port).
+`authorizeContextLan` applies the named-command checks to the `lan` row and
+records `lan_used`. Allowed traffic leaves through a second workerd network
+service (`lan`) bound only to the gate; redirects return to the run so each hop
+is checked. `machineLanCovers` re-reads policy before each ask, so narrowing
+applies mid-run. Host names never match, so DNS rebinding cannot widen.
+
+**Host folders (`fs`):** reported one per folder (path and mode). Names come
+from `folderCapabilityNames` (the `kody context policy allow` name, else the
+folder name, plus a path hash on collision; never order-dependent).
+`kody.fs.authorize` (`authorizeContextFolder`) needs a live `fs` row and the
+operator, records `fs_used`, logs `wouldBlockPackageIds`, enforces a non-empty
+list, and needs no new scope. `resolveHostPath` asks once per folder per run
+before first use (writes also ask for every allowed folder inside the path);
+refusal fails that call with `EACCES` and re-asks next time.
+`machine_capability_off` (no `fs` row) lets the call through. Run code cannot
+call `kody.fs.authorize`.
+
+**Package lists:** `executionContextMachineAccessPackagesSet`
+(`setMachineAccessPackages`; `shell`, `command`, `lan`, `fs`; saved package ids,
+max 50; audited `machine_access_packages_changed`) writes
+`allowed_packages_json`, which survives reports and clears when the machine
+removes the entry.
+
+**Package declarations:** every entry package of a run using a named command or
+network destination must declare it in its served published `kody.machine` by
+name and kind (`packagesNotDeclaring` in `machine-needs.ts`), else
+`machine_need_undeclared` naming packages and JSON to add. Imported packages and
+ad hoc code do not declare. For folders a missing declaration is only logged
+(`undeclaredPackageIds` on `fs_used`) when a live `fs` row exists; with none,
+`authorizeContextFolder` returns `machine_capability_off` first and the daemon
+allows the call.
+
+**People and profiles**
+
+- Non-operators need the context shared (`access.usable`) plus a live
+  `machine_capability:use` grant reaching them as user, team member or org
+  member (`hasMachineAccessGrant`), rechecked every use so revoke or unshare
+  stops the next call. Only the operator grants (`grantMachineAccess`, `command`
+  and `lan` only); operator, Manage holders and org owners list and revoke. On
+  the machine a `sharedRun` gets `HostCommands` with `namedOnly` (refuses every
+  shell call before asking) and the `lan` entries; host folders stay unmounted.
+- Profiles get a grant from the person they act for, who must be the operator or
+  a grant holder (`grantMachineAccess` with a `profile` subject via
+  `grantResourceToProfile`: own active profile, every parent holds it first).
+  `hasMachineAccessGrant` never matches profile grants; the profile chain check
+  in `assertNamedCapabilityAccess` reads them. That person, the operator, Manage
+  holders and org owners revoke.
+- The three machine access tools pass the surface gate with
+  `execution_context:manage_access` or `execution_context:execute`; without
+  `manage_access` (`MachineAccessScope.withoutManageAccess`) callers only grant,
+  list and revoke on their own profiles, and a profile caller grants only to its
+  sub-profiles. Anyone who neither manages nor has the machine shared is refused
+  before definitions are read.
 
 ### End-to-end check
 
