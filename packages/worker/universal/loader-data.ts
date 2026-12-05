@@ -2591,6 +2591,7 @@ export type PackageMergeRequestReviewData = {
 export type PackageMergeRequestsLoaderData = {
 	package: { id: string; name: string }
 	requests: Array<PackageMergeRequestReviewData>
+	branchesWithoutRequests: Array<{ branch: string; commit: string }>
 }
 
 export type PackageMergeRequestDetailLoaderData = {
