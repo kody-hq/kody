@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+import { storedOrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { expect, test } from 'vitest'
 import { localExecuteOrgPermissions } from '#worker/api-tokens/legacy-scope-rewrite.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -152,7 +153,7 @@ test('migration 0092 restores local-execute parity through the current schema', 
 	) as Array<string>
 	expect(local.sort()).toEqual(
 		[
-			...localExecuteOrgPermissions,
+			...localExecuteOrgPermissions.map(storedOrgPermission),
 			'billing:read',
 			'member:read',
 			'org:read',
@@ -167,7 +168,7 @@ test('migration 0092 restores local-execute parity through the current schema', 
 		).scopes_json,
 	) as Array<string>
 	expect(bootstrap.sort()).toEqual(
-		[...localExecuteOrgPermissions, 'org:read'].sort(),
+		[...localExecuteOrgPermissions.map(storedOrgPermission), 'org:read'].sort(),
 	)
 
 	expect(

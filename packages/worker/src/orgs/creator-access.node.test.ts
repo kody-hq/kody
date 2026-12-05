@@ -126,7 +126,7 @@ test('a credential creator grant carries the credential family', async () => {
 		expect.objectContaining({ resource_type: 'credential', origin: 'created' }),
 	])
 	expect(permissions).toContain('secret:use')
-	expect(permissions).toContain('secret:read')
+	expect(permissions).toContain('secret:read_local')
 	expect(permissions).not.toContain('integration:use')
 })
 

@@ -16,6 +16,7 @@ import {
 	listGrants,
 } from '#worker/orgs/access-writes.ts'
 import { listTeamMembers } from '#worker/orgs/org-teams-list.ts'
+import { readUnifiedPermissionCoverage } from '#worker/orgs/unified-permission-coverage.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { personalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
@@ -91,9 +92,7 @@ async function expandGrantSubjectsToPersonIds(input: {
 }
 
 /**
- * People with effective memory:read on one memory in a team org: org-wide
- * memory:read grantees plus per-memory memory:read grantees (user, team, and
- * everyone-in-org subjects expanded).
+ * People with effective memory:read on one memory in a team org.
  */
 export async function listMemoryReadersForOrgMemory(input: {
 	db: D1Database
@@ -101,6 +100,14 @@ export async function listMemoryReadersForOrgMemory(input: {
 	memoryId: string
 }): Promise<Array<PersonId>> {
 	const readers = new Set<string>()
+	const coverage = await readUnifiedPermissionCoverage(input)
+	if (coverage.activated === 0) {
+		const members = await listOrgMembers(input.db, input.orgId)
+		for (const member of members) {
+			if (member.role === 'owner' || member.role === 'admin')
+				readers.add(member.userId)
+		}
+	}
 
 	const orgGrants = await listGrants({
 		db: input.db,

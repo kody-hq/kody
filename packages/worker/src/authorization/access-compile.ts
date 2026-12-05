@@ -520,6 +520,7 @@ function dbCanPrepare(db: D1Database) {
 type OrgAccessRow = {
 	epoch: number
 	memberCreation: OrgMemberCreation
+	coverageActivated: boolean
 	cache?: AccessCacheRow
 }
 
@@ -544,9 +545,10 @@ async function readOrgEpochs(
 			const result = await db
 				.prepare(
 					`SELECT orgs.id, orgs.access_epoch, orgs.members_can_create_packages,
-					        orgs.members_can_create_credentials
+					        orgs.members_can_create_credentials, coverage.activated_at
 					        ${withCache ? ', cache.compiled_json, cache.valid_until' : ''}
 					 FROM orgs
+					 LEFT JOIN unified_permission_coverage AS coverage ON coverage.org_id = orgs.id
 					 ${
 							withCache
 								? `LEFT JOIN access_cache AS cache
@@ -562,6 +564,7 @@ async function readOrgEpochs(
 					access_epoch: number
 					members_can_create_packages: number | null
 					members_can_create_credentials: number | null
+					activated_at?: string | null
 					compiled_json?: string | null
 					valid_until?: string | null
 				}>()
@@ -569,6 +572,7 @@ async function readOrgEpochs(
 				rows.set(row.id, {
 					epoch: Number(row.access_epoch) || 0,
 					memberCreation: memberCreationFromRow(row),
+					coverageActivated: row.activated_at != null,
 					cache:
 						row.compiled_json == null
 							? undefined
@@ -982,16 +986,14 @@ async function compileUncached(
 	}
 	const epochs = new Map([...orgRows].map(([orgId, row]) => [orgId, row.epoch]))
 	if (epochs.size === 0) return results
-	const withLegacyFloor = await readLegacyPermissionFloorOrgs(
-		db,
-		orgIds.filter(
-			(orgId) =>
-				orgRows.has(orgId) &&
-				(roles.get(orgId) === 'owner' || roles.get(orgId) === 'admin'),
-		),
-	)
 	function forRequest(compiled: CompiledAccess): CompiledAccess {
-		if (!withLegacyFloor.has(compiled.orgId)) return compiled
+		const role = roles.get(compiled.orgId)
+		if (
+			bypassLegacyPermissionFloor.getStore() ||
+			orgRows.get(compiled.orgId)?.coverageActivated ||
+			(role !== 'owner' && role !== 'admin')
+		)
+			return compiled
 		const permissions = new Set(compiled.orgPermissions)
 		for (const permission of orgPermissions) {
 			if (
@@ -1043,28 +1045,6 @@ async function compileUncached(
 		// Cache is derived; a write failure must not block the request.
 	}
 	return results
-}
-
-async function readLegacyPermissionFloorOrgs(
-	db: D1Database,
-	orgIds: ReadonlyArray<string>,
-) {
-	const legacy = new Set<string>()
-	if (bypassLegacyPermissionFloor.getStore()) return legacy
-	for (const ids of chunkArray(orgIds, maxD1BoundParameters)) {
-		const rows = await db
-			.prepare(
-				`SELECT o.id AS org_id FROM orgs o
-			LEFT JOIN unified_permission_coverage c ON c.org_id = o.id
-			WHERE c.activated_at IS NULL
-			${andLiveDeletedAtSql('o')}
-			AND o.id IN (${ids.map(() => '?').join(', ')})`,
-			)
-			.bind(...ids)
-			.all<{ org_id: string }>()
-		for (const row of rows.results ?? []) legacy.add(row.org_id)
-	}
-	return legacy
 }
 
 /**

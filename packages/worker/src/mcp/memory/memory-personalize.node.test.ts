@@ -173,8 +173,9 @@ test('memory readers match Owner read authorization before and after an explicit
 		orgId: org!.id,
 		memoryId,
 	})
-	expect(new Set(readers)).toEqual(new Set([personIdFromStored(guest)]))
-	expect(readers).not.toContain(personIdFromStored(ada))
+	expect(new Set(readers)).toEqual(
+		new Set([personIdFromStored(guest), personIdFromStored(ada)]),
+	)
 	expect(readers).not.toContain(personIdFromStored(bob))
 	const orgId = ownerIdFromStored(org!.id)
 	const ownerCanRead = async () => {
@@ -194,7 +195,16 @@ test('memory readers match Owner read authorization before and after an explicit
 			{ type: 'memory', id: memoryId, orgId },
 		).allowed
 	}
+	expect(await ownerCanRead()).toBe(true)
+	sqlite
+		.prepare(`INSERT INTO unified_permission_coverage
+			(org_id, verified_at, verified_epoch, activated_at)
+			SELECT id, '2026-01-03', access_epoch, '2026-01-03' FROM orgs WHERE id = ?`)
+		.run(orgId)
 	expect(await ownerCanRead()).toBe(false)
+	expect(await listMemoryReadersForOrgMemory({ db, orgId, memoryId })).toEqual([
+		personIdFromStored(guest),
+	])
 	insertFixtureGrant(sqlite, {
 		orgId,
 		personId: ada,
