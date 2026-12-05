@@ -376,8 +376,10 @@ ${orgBlock}
              package apps guide target table.
 
   --reset-storage
-             With \`--target mock\`, wipe the mock session's scratch storage
-             before the command.
+             With \`--target mock\`, delete the mock session store before the
+             command. In a package directory it also deletes that package's
+             local Kody state (package storage, local D1 and Durable Objects,
+             the local account). Refuses while kody dev uses that state.
 
   --app-base-path <path>
              With \`kody dev\`, serve the old path address instead of the

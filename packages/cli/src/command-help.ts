@@ -419,7 +419,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			],
 			[
 				'--reset-storage',
-				'With --target mock, wipe mock scratch storage first',
+				'With --target mock, delete the mock session store first, plus the package local Kody state (package storage, local D1, local account) when run in a package directory',
 			],
 			jsonFlag,
 		],
@@ -442,7 +442,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 					devTargetFlag,
 					[
 						'--reset-storage',
-						'With --target mock, wipe mock scratch storage first',
+						'With --target mock, delete the mock session store first, plus the package local Kody state (package storage, local D1, local account) when run in a package directory',
 					],
 					[
 						'--host <addr>',

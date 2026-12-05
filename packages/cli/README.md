@@ -306,8 +306,14 @@ runtime: run `npm run build -w @kodycodes/dev-runtime` so the CLI finds
 holds `dist/index.js` (for example a published runtime in the Kody cache).
 
 The mock is built into the CLI (no kody-celld). It refuses unimplemented routes
-with `not_implemented_in_mock` rather than faking success. `--reset-storage`
-wipes the mock session's scratch store. Share previews are out of scope;
+with `not_implemented_in_mock` rather than faking success. `--reset-storage` (on
+`dev`, `execute`, and `search`) deletes the mock session store
+(`<kody cache>/mock-sessions/<id>`). Run in a package directory, it also deletes
+that package's local Kody state (`<kody cache>/dev-state/<hash>`: package
+storage, local D1 and Durable Objects, the local account and its API token) and
+prints one line naming both paths. Everything is recreated on the next start. It
+refuses with `dev_state_in_use` while a `kody dev` or one-shot execute still
+uses that state; stop it first. Share previews are out of scope;
 `execute --local` behavior is unchanged when `--target` is omitted (prod).
 
 ```bash

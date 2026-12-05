@@ -1068,6 +1068,7 @@ async function dispatch(
 				const { ensureMockTarget } = await import('./mock/mock-server.js')
 				const mock = await ensureMockTarget({
 					resetStorage: parsed.values['reset-storage'] === true,
+					onStatus: (message) => writeErr(`${message}\n`),
 					...(org ? { orgSlug: org } : {}),
 				})
 				try {
@@ -1141,6 +1142,7 @@ async function dispatch(
 					const { ensureMockTarget } = await import('./mock/mock-server.js')
 					const mock = await ensureMockTarget({
 						resetStorage: parsed.values['reset-storage'] === true,
+						onStatus: (message) => writeErr(`${message}\n`),
 					})
 					apiUrl = mock.apiUrl
 					closeMock = mock.started ? () => mock.server.close() : undefined
@@ -1429,6 +1431,7 @@ async function dispatch(
 					const { ensureMockTarget } = await import('./mock/mock-server.js')
 					const mock = await ensureMockTarget({
 						resetStorage: parsed.values['reset-storage'] === true,
+						onStatus: (message) => writeErr(`${message}\n`),
 						packageId: localPackageRun
 							? `local:${localPackageRun.kodyId}`
 							: undefined,
@@ -2055,6 +2058,7 @@ async function dispatch(
 					? { passthroughHosts }
 					: {}),
 				resetStorage: parsed.values['reset-storage'] === true,
+				onStatus: (message) => io.stderr(`${message}\n`),
 				...(packageId ? { packageId } : {}),
 				...(org && target === 'mock' ? { orgSlug: org } : {}),
 			})
