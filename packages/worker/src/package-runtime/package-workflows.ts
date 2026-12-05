@@ -71,8 +71,9 @@ import {
 	normalizeRunStartedBy,
 } from '#worker/run-records/run-started-by.ts'
 import {
+	isPublishComputeLimitMessage,
 	isPublishUserComputeLimitFailure,
-	publishUserComputeLimitMessage,
+	publishComputeLimitCauseMessage,
 	publishOutsideCloudAdvice,
 } from '#worker/repo/isolated-runner-limit-message.ts'
 import {
@@ -3023,7 +3024,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				const resetMessage =
 					getDurableObjectIsolateResourceLimitResetMessage(error)
 				const causeMessage =
-					publishUserComputeLimitMessage(error) ?? resetMessage
+					publishComputeLimitCauseMessage(error) ?? resetMessage
 				const reason =
 					causeMessage && !errorMessage.includes(causeMessage)
 						? `${errorMessage} Caused by: ${causeMessage}`
@@ -3047,7 +3048,9 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					error = ownerOutcomeWorkflowStepError(message, error)
 				} else {
 					error =
-						isNonRetryableError(error) || resetMessage
+						isNonRetryableError(error) ||
+						resetMessage ||
+						isPublishComputeLimitMessage(message)
 							? terminalWorkflowStepError(message)
 							: new Error(message, { cause: error })
 				}
