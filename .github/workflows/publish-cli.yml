@@ -25,12 +25,12 @@ permissions:
 # Two merges in a row used to plan the same version and race to npm (409).
 # Queue instead; a newer pending run supersedes an older one since it checks
 # out a later main that already contains the older changes.
+# A probe must not read latest while a release is promoting it.
 concurrency:
   group: >-
-    ${{ github.event_name != 'pull_request' && 'publish-cli' ||
-    (github.event.label.name == 'npm-dist-tag-probe' &&
-    github.event.pull_request.head.repo.full_name == github.repository) &&
-    'publish-cli-dist-tag-probe' || format('publish-cli-skipped-{0}',
+    ${{ (github.event_name != 'pull_request' || (github.event.label.name ==
+    'npm-dist-tag-probe' && github.event.pull_request.head.repo.full_name ==
+    github.repository)) && 'publish-cli' || format('publish-cli-skipped-{0}',
     github.run_id) }}
   cancel-in-progress: false
 
@@ -84,60 +84,30 @@ jobs:
             echo "::error::Expected npm 11.21.3 for OIDC dist-tag support (requires 11.21.0 or later), got $version."
             exit 1
           fi
-      - name: Verify OIDC dist-tag write authorization for both packages
+      - name: Check trusted publishing OIDC for both packages
         shell: bash
         run: |
           set -euo pipefail
-          tag=dist-tag-probe
           probe_log="$(mktemp)"
-          cleanup_package=
-          cleanup() {
-            if [[ -n "$cleanup_package" ]] &&
-              ! npm dist-tag rm "$cleanup_package" "$tag" --logs-max 0 >"$probe_log" 2>&1; then
-              echo "::warning::Could not confirm cleanup of $tag for $cleanup_package. Check its dist-tags."
-            fi
-            rm -f "$probe_log"
-          }
-          trap cleanup EXIT
-
-          mutate_probe_tag() {
-            if ! npm dist-tag "$@" --loglevel verbose --logs-max 0 >"$probe_log" 2>&1; then
-              echo "::error::npm dist-tag $* failed."
-              return 1
-            fi
-            if ! grep -Fq 'oidc Successfully retrieved and set token' "$probe_log"; then
-              echo "::error::npm did not confirm an OIDC token exchange for dist-tag $*."
-              return 1
-            fi
-          }
-
+          trap 'rm -f "$probe_log"' EXIT
           for package in @kodycodes/dev-runtime @kodycodes/cli; do
-            tags="$(npm view "$package" dist-tags --json --prefer-online)"
-            if ! current="$(jq -er '.latest | strings | select(length > 0)' <<<"$tags")"; then
+            current="$(npm view "$package@latest" version --prefer-online)"
+            if [ -z "$current" ]; then
               echo "::error::No latest version found for $package."
               exit 1
             fi
-            if ! jq -e --arg tag "$tag" 'has($tag) | not' <<<"$tags" >/dev/null; then
-              echo "::error::$tag already exists for $package. Remove it before retrying."
+            if ! npm dist-tag add "$package@$current" latest --loglevel verbose --logs-max 0 >"$probe_log" 2>&1; then
+              echo "::error::npm dist-tag add failed for $package@$current."
               exit 1
             fi
-
-            cleanup_package="$package"
-            mutate_probe_tag add "$package@$current" "$tag"
-            tags="$(npm view "$package" dist-tags --json --prefer-online)"
-            echo "$tags"
-            if ! jq -e --arg tag "$tag" --arg version "$current" '.[$tag] == $version' <<<"$tags" >/dev/null; then
-              echo "::error::$tag did not appear at $current for $package."
+            npm view "$package" dist-tags --json --prefer-online
+            if ! grep -Fq 'oidc Successfully retrieved and set token' "$probe_log"; then
+              echo "::error::npm did not confirm an OIDC token exchange for $package."
               exit 1
             fi
-
-            mutate_probe_tag rm "$package" "$tag"
-            tags="$(npm view "$package" dist-tags --json --prefer-online)"
-            echo "$tags"
-            if ! jq -e --arg tag "$tag" 'has($tag) | not' <<<"$tags" >/dev/null; then
-              echo "::error::$tag still exists for $package after removal."
+            if ! grep -Fq 'is already set to version' "$probe_log"; then
+              echo "::error::Expected a no-op for $package@$current; inspect the current tags."
               exit 1
             fi
-            cleanup_package=
-            echo "Verified OIDC dist-tag add and rm for $package."
+            echo "OIDC exchange succeeded for $package; npm skipped the write because latest is unchanged."
           done
