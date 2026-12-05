@@ -482,6 +482,17 @@ function manualIncidentImpact(impact: ManualIncident['impact']): string {
 	}[impact]
 }
 
+function renderManualIncidentContent(incident: ManualIncident): string {
+	const timeline = incident.updates
+		.map(
+			({ at, action, note }) =>
+				`<li>${escapeHtml(at)}: ${action === 'create' ? 'Opened' : action === 'resolve' ? 'Resolved' : 'Updated'}${note ? `: ${escapeHtml(note)}` : ''}</li>`,
+		)
+		.join('')
+	return `${renderIncidentMarkdown(incident.bodyMarkdown)}
+	<h3>Incident updates</h3><ol>${timeline}</ol>`
+}
+
 function renderAttachedIncident(attachment: AttachedStatusIncident): string {
 	const { incident, windows } = attachment
 	const timing = windows
@@ -490,7 +501,7 @@ function renderAttachedIncident(attachment: AttachedStatusIncident): string {
 	return `<details class="incident resolved" id="manual-incident-${incident.id}">
 	<summary><span class="incident-title">${escapeHtml(incident.title)}</span>
 	<span class="incident-meta">${manualIncidentImpact(incident.impact)} · ${escapeHtml(timing)}</span></summary>
-	${renderIncidentMarkdown(incident.bodyMarkdown)}
+	${renderManualIncidentContent(incident)}
 </details>`
 }
 
@@ -500,17 +511,10 @@ function renderManualIncident(incident: ManualIncident): string {
 	const timing = resolved
 		? `${incident.startedAt} → ${incident.resolvedAt}`
 		: `since ${incident.startedAt}`
-	const timeline = incident.updates
-		.map(
-			({ at, action, note }) =>
-				`<li>${escapeHtml(at)}: ${action === 'create' ? 'Opened' : action === 'resolve' ? 'Resolved' : 'Updated'}${note ? `: ${escapeHtml(note)}` : ''}</li>`,
-		)
-		.join('')
 	return `<details class="incident${resolved ? ' resolved' : ''}" id="manual-incident-${incident.id}">
 	<summary><span class="incident-title">${escapeHtml(incident.title)}</span>
 	<span class="incident-meta">${manualIncidentImpact(incident.impact)}${resolved ? ' (resolved)' : ''}${components ? ` · ${escapeHtml(components)}` : ''} · ${escapeHtml(timing)}</span></summary>
-	${renderIncidentMarkdown(incident.bodyMarkdown)}
-	<h3>Incident updates</h3><ol>${timeline}</ol>
+	${renderManualIncidentContent(incident)}
 </details>`
 }
 

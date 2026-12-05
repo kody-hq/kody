@@ -402,7 +402,23 @@ test('attached history keeps the manual permalink and marks excluded probe incid
 					components: [],
 					startedAt: '2026-12-05T08:01:12.000Z',
 					resolvedAt: '2026-12-05T08:01:13.000Z',
-					updates: [],
+					updates: [
+						{
+							at: '2026-12-05T08:01:12.000Z',
+							action: 'create',
+							note: null,
+						},
+						{
+							at: '2026-12-05T08:01:13.000Z',
+							action: 'resolve',
+							note: 'Published resolution.',
+						},
+						{
+							at: '2026-12-05T09:00:00.000Z',
+							action: 'update',
+							note: 'Public follow-up & next steps.',
+						},
+					],
 				},
 				windows: [
 					{
@@ -433,7 +449,13 @@ test('attached history keeps the manual permalink and marks excluded probe incid
 		/Package execution incident history[^]*<details class="incident resolved" id="manual-incident-1">\s*<summary>[^]*Major outage · 2026-12-04/,
 	)
 	expect(html).toContain('A <strong>published</strong> body.')
-	expect(html).not.toContain('2026-12-05T08:01:12')
+	const details = html.match(
+		/<details class="incident resolved" id="manual-incident-1">\s*<summary>([^]*?)<\/summary>([^]*?)<\/details>/,
+	)
+	expect(details?.[1]).not.toContain('2026-12-05T08:01:12')
+	expect(details?.[2]).toContain(
+		'<h3>Incident updates</h3><ol><li>2026-12-05T08:01:12.000Z: Opened</li><li>2026-12-05T08:01:13.000Z: Resolved: Published resolution.</li><li>2026-12-05T09:00:00.000Z: Updated: Public follow-up &amp; next steps.</li></ol>',
+	)
 	expect(html).toContain('Excluded from uptime: probe false positive')
 	expect(html).toContain('Package execution probe incident (resolved)')
 	expect(html).not.toMatch(/<details[^>]*\sopen(?:[\s=>])/)
