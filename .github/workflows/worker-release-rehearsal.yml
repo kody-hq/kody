@@ -64,6 +64,7 @@ jobs:
           REHEARSAL_CONFIRMATION: ${{ inputs.confirmation }}
           REHEARSAL_RESTORE_RUN_ID: ${{ inputs.restore_run_id }}
           REHEARSAL_LABEL: ${{ github.event.label.name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -71,7 +72,14 @@ jobs:
             REHEARSAL_MODE="${BASH_REMATCH[1]}"
             VALIDATE_RUN_ID="${BASH_REMATCH[2]}"
           fi
-          [[ "$VALIDATE_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$VALIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          curl --silent --show-error --fail --max-time 20 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$VALIDATE_RUN_ID" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" \
+              '.path == ".github/workflows/validate.yml" and
+               .head_repository.full_name == $repo and .conclusion == "success"' >/dev/null
           if [[ "$REHEARSAL_MODE" == human-rollback ]]; then
             [[ "$REHEARSAL_CONFIRMATION" == rollback-candidate && "$REHEARSAL_RESTORE_RUN_ID" =~ ^[0-9]+$ ]]
           fi
