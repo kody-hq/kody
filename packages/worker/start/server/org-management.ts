@@ -506,7 +506,7 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 			import('../../src/request-context.ts'),
 		])
 		const orgId = input.user.request.org.id
-		const [apps, runHistory, canReadBilling] = await recordServerTiming(
+		const [apps, overviewRuns, canReadBilling] = await recordServerTiming(
 			'page',
 			() =>
 				Promise.all([
@@ -515,13 +515,16 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 					readOrgRunHistoryScope({
 						env: input.env,
 						request: input.user.request,
-					}).then((scope) =>
+					}).then(async (scope) =>
 						scope
-							? loadOverviewRunHistory({
-									env: input.env,
-									userId: orgId,
-									...scope,
-								})
+							? {
+									history: await loadOverviewRunHistory({
+										env: input.env,
+										userId: orgId,
+										...scope,
+									}),
+									canReadRunLocations: !scope.excludeTargetless,
+								}
 							: null,
 					),
 					canReadOrgBilling({
@@ -537,7 +540,8 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 		)
 		return {
 			slug: input.slug,
-			runHistory,
+			runHistory: overviewRuns?.history ?? null,
+			canReadRunLocations: overviewRuns?.canReadRunLocations ?? false,
 			apps: apps.apps,
 			canReadBilling,
 		}
