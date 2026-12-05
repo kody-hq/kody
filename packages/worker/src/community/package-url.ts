@@ -393,6 +393,50 @@ function releasePackageOwnerRedirectStatement(
 		.bind(userId, slug)
 }
 
+export type StoredPackageOwnerRedirect = {
+	old_owner_id: string
+	old_slug: string
+	package_id: string
+	transfer_id: string
+	created_at: string
+}
+
+/** The owner redirect a new package with this name would end, if any. */
+export async function readPackageOwnerRedirect(input: {
+	db: D1Database
+	userId: string
+	slug: string
+}) {
+	return await input.db
+		.prepare(
+			`SELECT old_owner_id, old_slug, package_id, transfer_id, created_at
+			 FROM package_owner_redirects WHERE old_owner_id = ? AND old_slug = ?`,
+		)
+		.bind(input.userId, normalizeSlug(input.slug))
+		.first<StoredPackageOwnerRedirect>()
+}
+
+/** Put back a redirect a package save ended, when that save rolls back. */
+export async function restorePackageOwnerRedirect(
+	db: D1Database,
+	row: StoredPackageOwnerRedirect,
+) {
+	await db
+		.prepare(
+			`INSERT OR IGNORE INTO package_owner_redirects
+				(old_owner_id, old_slug, package_id, transfer_id, created_at)
+			 VALUES (?, ?, ?, ?, ?)`,
+		)
+		.bind(
+			row.old_owner_id,
+			row.old_slug,
+			row.package_id,
+			row.transfer_id,
+			row.created_at,
+		)
+		.run()
+}
+
 /**
  * Publish-output warning for a new package that takes back a name a
  * transferred package left: the redirect ends. Counts only, never who.

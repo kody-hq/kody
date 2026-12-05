@@ -4,6 +4,10 @@ import {
 	insertSavedPackage,
 	resolveSavedPackageRef,
 } from '#worker/package-registry/repo.ts'
+import {
+	readPackageOwnerRedirect,
+	restorePackageOwnerRedirect,
+} from '#worker/community/package-url.ts'
 import { narrowOrgTransferSnapshotToPackages } from '#worker/package-transfer/narrow.ts'
 import {
 	type PackageOwnerRedirectRow,
@@ -263,6 +267,12 @@ test('package transfer apply keeps the id, forwards the old name, and leaves sec
 	).toBeNull()
 
 	// A new package named alpha in the old org takes the name back.
+	const ended = await readPackageOwnerRedirect({
+		db,
+		userId: src,
+		slug: 'alpha',
+	})
+	expect(ended).toMatchObject({ old_owner_id: src, package_id: pkgA })
 	await insertSavedPackage(db, {
 		id: 'pkg-alpha-claimer',
 		user_id: src,
@@ -279,6 +289,12 @@ test('package transfer apply keeps the id, forwards the old name, and leaves sec
 	expect(
 		sqlite.prepare('SELECT COUNT(*) AS n FROM package_owner_redirects').get(),
 	).toEqual({ n: 0 })
+
+	// A claiming save that rolls back puts the redirect back.
+	await restorePackageOwnerRedirect(db, ended!)
+	expect(
+		await readPackageOwnerRedirect({ db, userId: src, slug: 'alpha' }),
+	).toEqual(ended)
 })
 
 test('moving a package back restores its name and drops the redirect', async () => {

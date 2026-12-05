@@ -87,9 +87,15 @@ import {
 	pendingPackageSecretApprovalsSchema,
 } from './shared.ts'
 import { credentialPatternNoticeForFiles } from '#worker/repo/credential-pattern-check.ts'
-import { packageOwnerRedirectEndedNotice } from '#worker/community/package-url.ts'
+import {
+	packageOwnerRedirectEndedNotice,
+	type StoredPackageOwnerRedirect,
+	readPackageOwnerRedirect,
+	restorePackageOwnerRedirect,
+} from '#worker/community/package-url.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
 import { buildOidcWebhookPublishNotice } from '#worker/package-registry/oidc-webhook-publish.ts'
+import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	heldForApprovalStatusDescription,
 	heldForApprovalStatusShape,
@@ -169,9 +175,15 @@ async function rollBackNewPackageSave(input: {
 	userId: Parameters<typeof deleteSavedPackageProjection>[0]['userId']
 	actorUserId: string
 	packageId: string
+	/** The owner redirect the new package's insert ended. */
+	endedRedirect: StoredPackageOwnerRedirect | null
 }) {
+	const { endedRedirect, ...target } = input
 	try {
-		await deleteSavedPackageProjection({ ...input, audit: null })
+		await deleteSavedPackageProjection({ ...target, audit: null })
+		if (endedRedirect) {
+			await restorePackageOwnerRedirect(input.env.APP_DB, endedRedirect)
+		}
 	} catch (error) {
 		console.warn(
 			JSON.stringify({
@@ -550,13 +562,20 @@ export const savePackageCapability = defineDomainCapability(
 				}
 			}
 			// Read before the insert below, which ends the redirect it counts.
-			const redirectEndedNotice = existing
-				? null
-				: await packageOwnerRedirectEndedNotice({
-						db: ctx.env.APP_DB,
-						userId: owner.ownerUserId,
-						packageName: lookupManifest.name,
-					})
+			const [redirectEndedNotice, endedRedirect] = existing
+				? [null, null]
+				: await Promise.all([
+						packageOwnerRedirectEndedNotice({
+							db: ctx.env.APP_DB,
+							userId: owner.ownerUserId,
+							packageName: lookupManifest.name,
+						}),
+						readPackageOwnerRedirect({
+							db: ctx.env.APP_DB,
+							userId: owner.ownerUserId,
+							slug: getPackageNameLeaf(lookupManifest.name),
+						}),
+					])
 			if (!existing) {
 				const now = new Date().toISOString()
 				try {
@@ -647,6 +666,7 @@ export const savePackageCapability = defineDomainCapability(
 						userId: owner.ownerUserId,
 						actorUserId: owner.actorUserId,
 						packageId,
+						endedRedirect,
 					})
 				}
 				throw error
