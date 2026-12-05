@@ -216,23 +216,6 @@ const appHandler = withCors({
 	},
 	async handler(request, env, ctx) {
 		const url = new URL(request.url)
-		if (request.headers.get('x-kody-client') === 'desktop') {
-			ctx.waitUntil(
-				recordClientVersion({
-					env,
-					headers: request.headers,
-					surface: 'website',
-					userId: async () => {
-						setAuthSessionSecret(env.COOKIE_SECRET)
-						const { user } = await loadResolvedRequestAuth(request, env)
-						return user && !user.accountSuspended && !user.accountDeleting
-							? user.mcpUser.userId
-							: null
-					},
-				}),
-			)
-		}
-
 		// Limited browsers (ADR 0094) get sign-in pages without the app bundle.
 		// The flag lives in the URL so cached documents never mix the two.
 		if (
@@ -490,6 +473,22 @@ const appHandler = withCors({
 			}
 		}
 
+		if (request.headers.get('x-kody-client') === 'desktop') {
+			ctx.waitUntil(
+				recordClientVersion({
+					env,
+					headers: request.headers,
+					surface: 'website',
+					userId: async () => {
+						setAuthSessionSecret(env.COOKIE_SECRET)
+						const { user } = await loadResolvedRequestAuth(request, env)
+						return user && !user.accountSuspended && !user.accountDeleting
+							? user.mcpUser.userId
+							: null
+					},
+				}),
+			)
+		}
 		return handleRequest(request, env, ctx)
 	},
 })
