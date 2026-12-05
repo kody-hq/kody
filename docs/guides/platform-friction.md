@@ -68,8 +68,8 @@ to check status. Reads and account export include submitter-visible resolution
 notes and PR URLs, not reviewer identity or admin notes. Account deletion
 removes rows and cancels queued delivery if it wins the race. For notification
 delivery, see
-[the admin event](./admin-events.md#platform.feedback.submitted-admins); for
-retention and access, see
+[the admin event](https://kody.codes/docs/admin-events#platform.feedback.submitted-admins);
+for retention and access, see
 [Platform feedback](../use/privacy.md#platform-feedback).
 
 ## Write feedback admins can act on

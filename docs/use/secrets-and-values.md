@@ -65,7 +65,7 @@ it. See [Organizations](../guides/organizations.md#member-permissions).
 See [personal credentials](../guides/credentials.md#personal-credentials) for
 `credentialOrgGrant`, `credentialOrgRevoke`, and `credentialOrgGrantList`.
 Personal connections made through a team's OAuth app are pinned to that org; see
-[org OAuth](../guides/oauth.md#connect-your-own-account-through-an-org-s-app).
+[org OAuth](https://kody.codes/docs/oauth#connect-your-own-account-through-an-org-s-app).
 
 A connection lets your agent and installed code act as you. Scope it and revoke
 unused access. See the [Terms](/terms).
@@ -73,7 +73,7 @@ unused access. See the [Terms](/terms).
 ## Requests with credentials
 
 Use
-[scoped credential clients](../guides/credentials.md#scoped-clients-credential-key)
+[scoped credential clients](https://kody.codes/docs/credentials#scoped-clients-credential-key)
 for new code. Existing placeholders follow
 [legacy substitution](#legacy-placeholders).
 

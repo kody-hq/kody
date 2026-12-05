@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
+import { resolveMarkdownDocument } from '#worker/guides/document-sections.ts'
 import {
 	loadAccessibleDocDetail,
 	createDocDetailMarkdownHandler,
@@ -128,6 +129,46 @@ test('doc detail handlers serve published docs and return 404 for unknown slugs'
 	expect((await markdownDetail('nope')).status).toBe(404)
 	expect(await apiDetail('nope')).toBeNull()
 })
+
+test.each([
+	[
+		'credentials',
+		'scoped-clients-credentialkey',
+		'scoped-clients-credential-key',
+	],
+	[
+		'credentials',
+		'declare-needs-in-kodycredentials',
+		'declare-needs-in-kody.credentials',
+	],
+	[
+		'oauth',
+		'connect-your-own-account-through-an-orgs-app',
+		'connect-your-own-account-through-an-org-s-app',
+	],
+])(
+	'serves the legacy %s section %s in Markdown and MCP',
+	async (slug, alias, canonical) => {
+		const response = await call(
+			createDocDetailMarkdownHandler,
+			`/docs/${slug}.md`,
+			{ slug },
+		)
+		expect(response.status).toBe(200)
+		const markdown = await response.text()
+		expect(markdown).toContain(`<a id="${alias}"></a>`)
+		const resolve = (section: string) =>
+			resolveMarkdownDocument({
+				markdown,
+				maxChars: 100_000,
+				entityRef: `guide:${slug}`,
+				section,
+			})
+		const selected = resolve(alias)
+		expect(selected.selected?.slug).toBe(canonical)
+		expect(selected.markdown).toBe(resolve(canonical).markdown)
+	},
+)
 
 test('interactive doc JSON includes walkthrough highlight tokens', async () => {
 	let received: Array<{ code: string; lang?: string | null }> | undefined

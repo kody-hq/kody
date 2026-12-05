@@ -10,7 +10,8 @@ import { publicAsset } from '../public-assets.ts'
  *   types, so every string goes through the framework's escaping.
  * - Raw HTML tokens (block and inline) are rendered as escaped literal text,
  *   never as markup. First-party guides (`linkPolicy: 'first-party'`) may
- *   additionally emit allowlisted `<details>` / `<summary>`, GitHub-style
+ *   additionally emit standalone section anchors, allowlisted `<details>` /
+ *   `<summary>`, GitHub-style
  *   `> [!TIP]` callouts, `> [!WATCH]` YouTube figures (validated video
  *   id, privacy-enhanced embed, click to play), and `> [!DIAGRAM] <id>`
  *   figures drawn from a fixed first-party registry. Untrusted markdown
@@ -58,6 +59,7 @@ import { renderMarkdownHeadingAnchor } from './markdown-heading-anchor.tsx'
 import { renderDocDiagram } from './doc-diagrams.tsx'
 import {
 	markdownInlineText,
+	markdownSectionAnchor,
 	decodeMarkdownText,
 	markdownBlockText,
 	firstPartyAlertKind,
@@ -594,7 +596,12 @@ function renderToken(
 			return renderLink(key, token.src, token.alt || token.src, options)
 		}
 		case 'html':
-		case 'inlineHtml':
+		case 'inlineHtml': {
+			const anchor =
+				token.type === 'html' &&
+				options.linkPolicy === 'first-party' &&
+				markdownSectionAnchor(token.value)
+			if (anchor) return <span key={key} id={anchor} aria-hidden="true" />
 			// Comment-only tokens carry author/agent notes (guides embed agent
 			// steering in HTML comments); showing them as literal text would
 			// leak scaffolding into the page, so they render as nothing under
@@ -603,6 +610,7 @@ function renderToken(
 			// document.
 			if (isHtmlCommentOnly(token.value)) return null
 			return token.value
+		}
 		case 'text':
 			return decodeMarkdownText(token.value)
 		default:

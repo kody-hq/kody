@@ -252,8 +252,7 @@ do not dispatch after a newer delivery state has already been stored.
 
 ## `email.system-message.received` package subscription (admins)
 
-See
-[Admin events](../guides/admin-events.md#email.system-message.received-admins)
+See [Admin events](../guides/admin-events.md#emailsystem-messagereceived-admins)
 for delivery and payload. `adminSystemEmailGet` or `admin_url` reads content;
 the user `email` runtime helper is not the system inbox.
 
@@ -267,7 +266,7 @@ so provider retries cannot recreate it.
 ## `email.system-message.sent` package subscription (admins)
 
 Use the
-[admin sent-event topic](../guides/admin-events.md#email.system-message.sent-admins)
+[admin sent-event topic](../guides/admin-events.md#emailsystem-messagesent-admins)
 to archive full outbound content; it is best-effort. Each send records a
 `system_email_sends` row per recipient. `adminSystemEmailSendList` reports
 provider IDs and matched lifecycle events. Review blocked recipients with

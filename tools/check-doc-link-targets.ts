@@ -24,7 +24,10 @@ import {
 	nextMarkdownHeadingId,
 	parseKodyMarkdown,
 } from '#universal/markdown.ts'
-import { markdownInlineText } from '#universal/markdown-first-party.ts'
+import {
+	markdownInlineText,
+	markdownSectionAnchor,
+} from '#universal/markdown-first-party.ts'
 import type { MarkdownFileRefIssue } from './check-markdown-file-refs.ts'
 
 const catalogFile = 'packages/worker/src/guides/catalog.ts'
@@ -190,7 +193,10 @@ function documentAnchors(markdown: string, site: boolean) {
 				while (anchors.has(slug)) slug = base + '-' + String(++suffix)
 				anchors.add(slug)
 			}
-		} else if (node.type === 'html' && !site) {
+		} else if (node.type === 'html' && site) {
+			const alias = markdownSectionAnchor(node.value)
+			if (alias) anchors.add(alias)
+		} else if (node.type === 'html') {
 			for (const match of node.value.matchAll(
 				/<a\b[^>]*\b(?:id|name)=["']([^"']+)["']/gi,
 			)) {

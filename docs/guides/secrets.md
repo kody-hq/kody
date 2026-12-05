@@ -36,8 +36,9 @@ Give the agent the secret's name rather than pasting its value into a prompt.
 
 ## How code uses a secret
 
-Open a [scoped client](./credentials.md#scoped-clients-credential-key). SDKs
-with custom fetch accept `fetch: client.fetch`. Use
+Open a
+[scoped client](https://kody.codes/docs/credentials#scoped-clients-credential-key).
+SDKs with custom fetch accept `fetch: client.fetch`. Use
 [`secretJwtSign`](../use/secrets-and-values.md#signing-jwts-with-saved-secrets)
 for a sealed JWT handle, or [Signing](./credentials.md#signing) for a signature.
 

@@ -21,11 +21,11 @@ need to a saved credential ID. Code requests an operation through
 
 1. [Choose a kind](#the-kinds) and
    [create the credential](#creating-credentials).
-2. [Declare the need](#declare-needs-in-kody.credentials) and
-   [map or substitute a credential](#picking-a-credential).
+2. [Declare the need](https://kody.codes/docs/credentials#declare-needs-in-kody.credentials)
+   and [map or substitute a credential](#picking-a-credential).
 3. [Review host and package approval](#requests-with-credentials).
-4. [Open a scoped client](#scoped-clients-credential-key) and make a small
-   read-only test request.
+4. [Open a scoped client](https://kody.codes/docs/credentials#scoped-clients-credential-key)
+   and make a small read-only test request.
 
 > [!WATCH] https://www.youtube.com/watch?v=YlbJd-amFoQ Watch: declare, map, and
 > lock credentials
@@ -49,7 +49,7 @@ Custom secret providers (vaults such as 1Password) are not a credential kind.
 Granting Kody access to a vault is a separate trust decision, so they have their
 own page; see [Custom secret providers](./secret-providers.md). A saved package
 declares a provider it uses with a `kind: "secret-provider"` need (see
-[Use a provider in a saved package](./secret-providers.md#use-a-provider-in-a-saved-package)).
+[Legacy provider placeholders](./secret-providers.md#legacy-provider-placeholders)).
 No saved credential ever fills that need.
 
 Map by stable ID, not the editable name. A need matches on provider and kind.
@@ -133,6 +133,8 @@ returns a review link. The placement handler requires Write. A
 If the error gives a link to
 `/@<org>/-/credentials/<credential>#fill-placement`, use that form.
 
+<a id="scoped-clients-credentialkey"></a>
+
 ## Scoped clients: `credential(key)`
 
 The **credential** decides where its value goes. Code gets an opaque client
@@ -179,6 +181,8 @@ not type-only references.
 
 Use scope to label results. To require a specific account, map its ID rather
 than branching on scope.
+
+<a id="declare-needs-in-kodycredentials"></a>
 
 ### Declare needs in `kody.credentials`
 
@@ -632,7 +636,7 @@ Add an MCP server to the team org for scoped clients.
 If you saved a credential in the wrong workspace, recreate or reconnect it in
 the right org (select the Credentials page, `--org`, or `?org=`). When the team
 owns the OAuth app, use
-[**Connect your own account**](./oauth.md#connect-your-own-account-through-an-org-s-app)
+[**Connect your own account**](https://kody.codes/docs/oauth#connect-your-own-account-through-an-org-s-app)
 for an org-pinned connection.
 
 ## Large bodies on local execute

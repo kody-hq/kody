@@ -3,7 +3,7 @@ import { createDocLinkValidator } from './check-doc-link-targets.ts'
 
 const intro = '# What is Kody?\n\n## Find & run a `package`\n'
 const apps =
-	'# Package apps\n\n## After an integration smoke test\n\n## Café & `foo.bar`\n\n## Café & `foo.bar`\n'
+	'# Package apps\n\n<a id="legacy-smoke-test"></a>\n\n## After an integration smoke test\n\n## Café & `foo.bar`\n\n## Café & `foo.bar`\n'
 const triggers = '# Triggers\n\n## Inbound webhooks: The external HTTP knock\n'
 const catalog = [
 	"import intro from '../../../../docs/guides/what-is-kody.md'",
@@ -55,6 +55,8 @@ test('resolves public twins, redirects, related markdown and real guide identifi
 		'See https://kody.codes/docs/package-apps.md#cafe-foo.bar-2',
 		'See /guides/webhooks',
 		'See /docs/integration-backed-app-happy-path',
+		'See /docs/package-apps#legacy-smoke-test and /docs/package-apps.md#legacy-smoke-test',
+		'See guide:package_apps#legacy-smoke-test',
 		'See /docs/llms.txt and /docs/connect.md',
 		'See guide:integration_backed_app and guide:webhooks',
 		'See guide:what_can_kody_do and guide:package-apps#after-an-integration-smoke-test',

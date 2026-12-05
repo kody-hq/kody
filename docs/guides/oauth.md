@@ -36,6 +36,8 @@ lookups are confined to the selected org. Saving or rotating a team app requires
 `integration:write`; deleting one requires `integration:delete`. Members can
 connect through existing apps.
 
+<a id="connect-your-own-account-through-an-orgs-app"></a>
+
 ## Connect your own account through an org's app
 
 As an Owner or Member (not Billing or outside collaborator), open the app in
@@ -79,12 +81,12 @@ then paste the client ID and (for confidential flows) secret into
 
 ## Query parameters
 
-| Param          | Purpose                                                                                                                             |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`     | Required. Short integration label used to derive stored names.                                                                      |
-| `authorizeUrl` | Provider authorization endpoint URL. Required for a new provider setup; omitted on reconnect.                                       |
-| `tokenUrl`     | Provider token endpoint URL. Required for a new provider setup; omitted on reconnect.                                               |
-| `mode`         | `personal` with `org` and `app`: [connect your own account](#connect-your-own-account-through-an-org-s-app) through that org's app. |
+| Param          | Purpose                                                                                                                                                          |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`     | Required. Short integration label used to derive stored names.                                                                                                   |
+| `authorizeUrl` | Provider authorization endpoint URL. Required for a new provider setup; omitted on reconnect.                                                                    |
+| `tokenUrl`     | Provider token endpoint URL. Required for a new provider setup; omitted on reconnect.                                                                            |
+| `mode`         | `personal` with `org` and `app`: [connect your own account](https://kody.codes/docs/oauth#connect-your-own-account-through-an-org-s-app) through that org's app. |
 
 For reconnects, `/connect/oauth?provider=<name>` alone is enough - the page
 derives the endpoint URLs from the saved integration.

@@ -82,7 +82,7 @@ owner pays. Cap request size and page count; return structured text.
 1. Create the token Key through `/connect/secret-set` (see
    [secret-backed integration](./secret-backed-integration.md)).
 2. Declare the need in `kody.credentials` and map it to that Key
-   ([Credentials](./credentials.md#declare-needs-in-kody.credentials)).
+   ([Credentials](https://kody.codes/docs/credentials#declare-needs-in-kody.credentials)).
 3. Stop and send the owner the host-approval and package-approval links. Do not
    retry a blocked host.
 4. Smoke-test the published export with a small fixture, not a 50 MB invoice.
