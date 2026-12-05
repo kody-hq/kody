@@ -478,3 +478,45 @@ test('fan-out skips subscriptions deleted after earlier delivery chunks started'
 		received.map((webhook) => webhook.headers['x-mcp-subscription-id']),
 	).not.toContain(lastId)
 })
+
+test('a failed liveness read fails only its chunk; later chunks still deliver', async () => {
+	const { env } = createEnv()
+	consoleWarn.mockImplementation(() => {})
+	await Promise.all(
+		Array.from({ length: 6 }, (_, index) =>
+			subscribe(env, {
+				callbackUrl: 'https://hooks.example.com/ok',
+				oauthClientId: `client-${index}`,
+			}),
+		),
+	)
+	const db = env.APP_DB
+	let livenessReads = 0
+	const flakyDb = {
+		...db,
+		batch: db.batch.bind(db),
+		prepare(query: string) {
+			if (query.includes('AND id IN (') && ++livenessReads === 1) {
+				throw new Error('D1 unavailable')
+			}
+			return db.prepare(query)
+		},
+	} as D1Database
+	await expect(
+		fanOutPackageEventToMcpSubscriptions({
+			env: { ...env, APP_DB: flakyDb },
+			baseUrl,
+			message: message(),
+			now,
+		}),
+	).resolves.toEqual({
+		status: 'fanned_out',
+		delivered: 1,
+		failed: 5,
+		denied: 0,
+	})
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'mcp-event-delivery-failed',
+		expect.objectContaining({ error: expect.any(Error) }),
+	)
+})

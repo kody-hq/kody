@@ -225,11 +225,24 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 	const body = serializeMcpEventOccurrence(occurrence)
 
 	for (const candidates of chunkArray(allowed, mcpEventDeliveryConcurrency)) {
-		const liveIds = await listLiveMcpEventSubscriptionIds({
-			db,
-			userId: subscriptionUserId,
-			ids: candidates.map((subscription) => subscription.id),
-		})
+		let liveIds: Set<string>
+		try {
+			liveIds = await listLiveMcpEventSubscriptionIds({
+				db,
+				userId: subscriptionUserId,
+				ids: candidates.map((subscription) => subscription.id),
+			})
+		} catch (error) {
+			// One failed read must not drop the chunks after it.
+			result.failed += candidates.length
+			console.warn('mcp-event-delivery-failed', {
+				subscriptionIds: candidates.map((subscription) => subscription.id),
+				topic: message.topic,
+				eventId: occurrence.eventId,
+				error,
+			})
+			continue
+		}
 		const chunk = candidates.filter((subscription) =>
 			liveIds.has(subscription.id),
 		)
