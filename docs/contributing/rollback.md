@@ -431,12 +431,20 @@ forward-fix, or when you want Git history and CI to match what is live.
    `APP_DB` / `AUDIT_DB` migrations, uploads platform → runtime → origin,
    health-checks, and runs execute smoke.
 
-`workflow_dispatch` on `.github/workflows/deploy.yml` has **no inputs**. It is
-allowed only when `github.ref_name == 'main'`. `sha-guard` compares the
-dispatched `github.sha` to `origin/main` HEAD and **skips the deploy** when they
-differ — you cannot dispatch an old SHA. Manual dispatch on current `main` HEAD
-forces origin, platform, runtime, jobs, highlight, the DR backup control plane,
-the status worker, and the nx-cache worker.
+`workflow_dispatch` on `.github/workflows/deploy.yml` is allowed only when
+`github.ref_name == 'main'`. `sha-guard` compares the dispatched `github.sha` to
+`origin/main` HEAD and **skips the deploy** when they differ — you cannot
+dispatch an old SHA. Manual dispatch on current `main` HEAD forces origin,
+platform, runtime, jobs, highlight, the DR backup control plane, the status
+worker, and the nx-cache worker.
+
+Both event paths use the exact Worker bundles from Validate. Manual Deploy uses
+the production environment secret `DEPLOY_KODY_API_TOKEN` to resolve a
+successful Validate run for the dispatched main commit through
+`kody:@kody/github/request` and `github-kody-bot`. That token must be allowed to
+execute the GitHub request package with that credential in the kody org. If the
+run or tree-keyed artifact is missing or expired, deploy stops rather than
+rebuilding. Re-run Validate first.
 
 To put a known-good commit live through Path B, make that commit `main` HEAD
 (revert or fix-forward), wait for Validate, then either let the `workflow_run`

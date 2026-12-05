@@ -303,13 +303,43 @@ jobs:
 
       - name: Resolve tested Worker bundle
         id: tested_bundle
-        if:
-          steps.sha_guard.outputs.should_deploy == 'true' && github.event_name
-          == 'workflow_run'
+        if: steps.sha_guard.outputs.should_deploy == 'true'
         env:
           VALIDATE_RUN_ID: ${{ github.event.workflow_run.id }}
+          KODY_API_TOKEN: ${{ secrets.DEPLOY_KODY_API_TOKEN }}
         run: |
           set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if [ -z "$KODY_API_TOKEN" ]; then
+              echo "::error::Manual Deploy requires DEPLOY_KODY_API_TOKEN to find a successful main Validate run."
+              exit 1
+            fi
+            result="$(node packages/cli/dist/bin.js execute --org kody --credential github=github-kody-bot --json --params "{\"sha\":\"$GITHUB_SHA\"}" --code '
+              import request from "kody:@kody/github/request";
+              export default async ({sha}) => {
+                const {status, data} = await request({
+                  method: "GET",
+                  path: "/repos/kody-hq/kody/actions/workflows/validate.yml/runs?branch=main&status=success&per_page=10&head_sha=" + encodeURIComponent(sha),
+                });
+                if (status !== 200) throw new Error("Could not look up Validate runs");
+                const run = data.workflow_runs.find((run) =>
+                  run.head_branch === "main" && run.head_sha === sha &&
+                  run.head_repository?.full_name === "kody-hq/kody" &&
+                  run.conclusion === "success" &&
+                  ["push", "workflow_dispatch"].includes(run.event)
+                );
+                return run?.id ?? null;
+              };
+            ' 2>/dev/null)"
+            VALIDATE_RUN_ID="$(printf '%s' "$result" | node -e '
+              const response = JSON.parse(require("fs").readFileSync(0, "utf8"));
+              const run = response.structuredContent?.result;
+              if (response.isError || !Number.isSafeInteger(run) || run <= 0) {
+                throw new Error("No successful main Validate run was found for the dispatched commit.");
+              }
+              process.stdout.write(String(run));
+            ')"
+          fi
           [[ "$VALIDATE_RUN_ID" =~ ^[0-9]+$ ]]
           echo "run_id=$VALIDATE_RUN_ID" >> "$GITHUB_OUTPUT"
           echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -956,51 +986,13 @@ jobs:
           DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           WRANGLER_CONFIG:
             ${{ steps.platform_config.outputs.platform_wrangler_config }}
-          # Split deploy (tools/ci/split-worker-deploy.ts): versions upload
-          # tagged with this run, then versions deploy of that same id. A
-          # retry redeploys the uploaded version instead of uploading again.
-          # Fresh accounts keep the classic first deploy.
+          RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}
           KODY_SPLIT_DEPLOY_TAG:
-            ${{ steps.resources.outputs.origin_deploy_mode != 'fresh' &&
-            format('gh-{0}-{1}', github.run_id, github.run_attempt) || '' }}
-          KODY_SPLIT_DEPLOY_MESSAGE: ${{ steps.sha_guard.outputs.deploy_sha }}
+            gh-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
 
-          is_retryable_deploy_failure() {
-            node tools/ci/retry-classifiers.ts deploy deploy-platform.log
-          }
-
-          deploy_attempts=3
-          deploy_delay_seconds=10
-          for attempt in $(seq 1 "$deploy_attempts"); do
-            echo "Platform deploy attempt $attempt/$deploy_attempts"
-            set +e
-            # Explicit --name: without it wrangler appends the environment to
-            # the script name (kody-platform-production), which would not
-            # match origin/runtime cross-script bindings.
-            npm run deploy -- --name kody-platform --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}" 2>&1 | tee deploy-platform.log
-            deploy_status="${PIPESTATUS[0]}"
-            set -e
-
-            if [ "$deploy_status" -eq 0 ]; then
-              break
-            fi
-
-            if [ "$attempt" -eq "$deploy_attempts" ]; then
-              echo "Platform deploy failed after $deploy_attempts attempts." >&2
-              exit "$deploy_status"
-            fi
-
-            if ! is_retryable_deploy_failure; then
-              echo "Platform deploy failed with a non-retryable error." >&2
-              exit "$deploy_status"
-            fi
-
-            echo "Retryable Cloudflare deploy failure detected; retrying in ${deploy_delay_seconds}s."
-            sleep "$deploy_delay_seconds"
-            deploy_delay_seconds=$((deploy_delay_seconds * 2))
-          done
+          node tools/ci/worker-release-bundles.ts deploy .tmp/worker-release platform "$WRANGLER_CONFIG" 2>&1 | tee deploy-platform.log
 
           PLATFORM_URL="$(node -e 'const fs = require("node:fs"); const text = fs.readFileSync(process.argv[1], "utf8").replace(/\u001b\[[0-9;]*m/g, ""); const worker = process.argv[2]; const escaped = worker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); const workerUrlRegex = new RegExp(`https://(?:[a-zA-Z0-9-]+\\.)?${escaped}\\.[a-zA-Z0-9._-]+\\.workers\\.dev`, "g"); const matches = text.match(workerUrlRegex); process.stdout.write(matches?.at(-1) ?? "")' deploy-platform.log kody-platform)"
           if [ -n "$PLATFORM_URL" ]; then
@@ -1021,51 +1013,13 @@ jobs:
           DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           WRANGLER_CONFIG:
             ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
-          # Split deploy (tools/ci/split-worker-deploy.ts): versions upload
-          # tagged with this run, then versions deploy of that same id. A
-          # retry redeploys the uploaded version instead of uploading again.
-          # Fresh accounts keep the classic first deploy.
+          RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}
           KODY_SPLIT_DEPLOY_TAG:
-            ${{ steps.resources.outputs.origin_deploy_mode != 'fresh' &&
-            format('gh-{0}-{1}', github.run_id, github.run_attempt) || '' }}
-          KODY_SPLIT_DEPLOY_MESSAGE: ${{ steps.sha_guard.outputs.deploy_sha }}
+            gh-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
 
-          is_retryable_deploy_failure() {
-            node tools/ci/retry-classifiers.ts deploy deploy-runtime.log
-          }
-
-          deploy_attempts=3
-          deploy_delay_seconds=10
-          for attempt in $(seq 1 "$deploy_attempts"); do
-            echo "Runtime deploy attempt $attempt/$deploy_attempts"
-            set +e
-            # Explicit --name: without it wrangler appends the environment to
-            # the script name (kody-runtime-production), which would not match
-            # the main worker's cross-script bindings.
-            npm run deploy -- --name kody-runtime --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}" 2>&1 | tee deploy-runtime.log
-            deploy_status="${PIPESTATUS[0]}"
-            set -e
-
-            if [ "$deploy_status" -eq 0 ]; then
-              break
-            fi
-
-            if [ "$attempt" -eq "$deploy_attempts" ]; then
-              echo "Runtime deploy failed after $deploy_attempts attempts." >&2
-              exit "$deploy_status"
-            fi
-
-            if ! is_retryable_deploy_failure; then
-              echo "Runtime deploy failed with a non-retryable error." >&2
-              exit "$deploy_status"
-            fi
-
-            echo "Retryable Cloudflare deploy failure detected; retrying in ${deploy_delay_seconds}s."
-            sleep "$deploy_delay_seconds"
-            deploy_delay_seconds=$((deploy_delay_seconds * 2))
-          done
+          node tools/ci/worker-release-bundles.ts deploy .tmp/worker-release runtime "$WRANGLER_CONFIG" 2>&1 | tee deploy-runtime.log
 
           RUNTIME_URL="$(node -e 'const fs = require("node:fs"); const text = fs.readFileSync(process.argv[1], "utf8").replace(/\u001b\[[0-9;]*m/g, ""); const worker = process.argv[2]; const escaped = worker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); const workerUrlRegex = new RegExp(`https://(?:[a-zA-Z0-9-]+\\.)?${escaped}\\.[a-zA-Z0-9._-]+\\.workers\\.dev`, "g"); const matches = text.match(workerUrlRegex); process.stdout.write(matches?.at(-1) ?? "")' deploy-runtime.log kody-runtime)"
           if [ -n "$RUNTIME_URL" ]; then
@@ -1138,60 +1092,16 @@ jobs:
             steps.resources.outputs.origin_deploy_mode == 'fresh')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ENV: production
           APP_BASE_URL: ${{ vars.APP_BASE_URL }}
           DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           APP_DEPLOY_INFO: ${{ steps.deploy_info.outputs.app_deploy_info }}
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
-          KODY_RETAIN_CLIENT_ASSETS: '1'
-          # Split deploy (tools/ci/split-worker-deploy.ts): versions upload
-          # tagged with this run, then versions deploy of that same id. A
-          # retry redeploys the uploaded version instead of uploading again.
-          # Fresh accounts keep the classic first deploy.
+          RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}
           KODY_SPLIT_DEPLOY_TAG:
-            ${{ steps.resources.outputs.origin_deploy_mode != 'fresh' &&
-            format('gh-{0}-{1}', github.run_id, github.run_attempt) || '' }}
-          KODY_SPLIT_DEPLOY_MESSAGE: ${{ steps.sha_guard.outputs.deploy_sha }}
+            gh-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          # Explicit --name: Vite emits a flattened wrangler.json whose
-          # `name` is still top-level `kody`. Without this (and without
-          # wrangler-env.ts adding --env production) Wrangler uploads a
-          # new `kody` script and replays origin Durable Object migrations
-          # the slim entry does not export.
-          DEPLOY_ARGS=(--name kody-production --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}" --var "APP_DEPLOY_INFO:${APP_DEPLOY_INFO}")
-
-          is_retryable_deploy_failure() {
-            node tools/ci/retry-classifiers.ts deploy deploy.log
-          }
-
-          deploy_attempts=3
-          deploy_delay_seconds=10
-          for attempt in $(seq 1 "$deploy_attempts"); do
-            echo "Deploy attempt $attempt/$deploy_attempts"
-            set +e
-            npm run deploy -- "${DEPLOY_ARGS[@]}" 2>&1 | tee deploy.log
-            deploy_status="${PIPESTATUS[0]}"
-            set -e
-
-            if [ "$deploy_status" -eq 0 ]; then
-              break
-            fi
-
-            if [ "$attempt" -eq "$deploy_attempts" ]; then
-              echo "Deploy failed after $deploy_attempts attempts." >&2
-              exit "$deploy_status"
-            fi
-
-            if ! is_retryable_deploy_failure; then
-              echo "Deploy failed with a non-retryable error." >&2
-              exit "$deploy_status"
-            fi
-
-            echo "Retryable Cloudflare deploy failure detected; retrying in ${deploy_delay_seconds}s."
-            sleep "$deploy_delay_seconds"
-            deploy_delay_seconds=$((deploy_delay_seconds * 2))
-          done
+          node tools/ci/worker-release-bundles.ts deploy .tmp/worker-release origin "$WRANGLER_CONFIG" 2>&1 | tee deploy.log
 
           DEPLOY_URL="${APP_BASE_URL:-}"
           if [ -z "$DEPLOY_URL" ]; then
@@ -1513,13 +1423,14 @@ jobs:
             "CLOUDFLARE_RUNTIME_API_TOKEN": ${{
             toJSON(secrets.CLOUDFLARE_RUNTIME_API_TOKEN) }},
             "CLOUDFLARE_STATUS_API_TOKEN": ${{
-            toJSON(secrets.CLOUDFLARE_STATUS_API_TOKEN) }}, "COOKIE_SECRET": ${{
-            toJSON(secrets.COOKIE_SECRET) }}, "DISCORD_BOT_TOKEN": ${{
-            toJSON(secrets.DISCORD_BOT_TOKEN) }}, "DISCORD_GUILD_ID": ${{
-            toJSON(secrets.DISCORD_GUILD_ID) }}, "DISCORD_MEMBER_ROLE_ID": ${{
-            toJSON(secrets.DISCORD_MEMBER_ROLE_ID) }}, "DISCORD_PRO_ROLE_ID":
-            ${{ toJSON(secrets.DISCORD_PRO_ROLE_ID) }},
-            "DISCORD_STANDARD_ROLE_ID": ${{
+            toJSON(secrets.CLOUDFLARE_STATUS_API_TOKEN) }},
+            "DEPLOY_KODY_API_TOKEN": ${{ toJSON(secrets.DEPLOY_KODY_API_TOKEN)
+            }}, "COOKIE_SECRET": ${{ toJSON(secrets.COOKIE_SECRET) }},
+            "DISCORD_BOT_TOKEN": ${{ toJSON(secrets.DISCORD_BOT_TOKEN) }},
+            "DISCORD_GUILD_ID": ${{ toJSON(secrets.DISCORD_GUILD_ID) }},
+            "DISCORD_MEMBER_ROLE_ID": ${{ toJSON(secrets.DISCORD_MEMBER_ROLE_ID)
+            }}, "DISCORD_PRO_ROLE_ID": ${{ toJSON(secrets.DISCORD_PRO_ROLE_ID)
+            }}, "DISCORD_STANDARD_ROLE_ID": ${{
             toJSON(secrets.DISCORD_STANDARD_ROLE_ID) }},
             "ECP_FRAME_SIGNING_KEYS": ${{ toJSON(secrets.ECP_FRAME_SIGNING_KEYS)
             }}, "GITHUB_TOKEN": ${{ toJSON(secrets.GITHUB_TOKEN) }},

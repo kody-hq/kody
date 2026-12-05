@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, test } from 'vitest'
 import {
 	readReleaseBundles,
 	recordReleaseBundles,
+	stageReleaseConfig,
 } from './worker-release-bundles.ts'
 
 test('rejects wrong trees, changed deployable files, and missing Worker entries', async () => {
@@ -41,6 +42,46 @@ test('rejects wrong trees, changed deployable files, and missing Worker entries'
 		await expect(recordReleaseBundles(root, 'tested-tree')).rejects.toThrow(
 			'Worker artifact hash mismatch: runtime',
 		)
+	} finally {
+		await rm(root, { recursive: true, force: true })
+	}
+})
+
+test('stages bundled modules and assets with the target environment bindings', async () => {
+	const root = await mkdtemp(path.join(tmpdir(), 'worker-release-'))
+	try {
+		await mkdir(path.join(root, 'origin/server'), { recursive: true })
+		const generatedPath = path.join(root, 'generated.json')
+		await writeFile(
+			generatedPath,
+			JSON.stringify({
+				main: 'unbundled.ts',
+				build: { command: 'not run' },
+				env: {
+					production: {
+						services: [{ binding: 'RUNTIME', service: 'kody-runtime' }],
+						assets: { directory: '../../dist/client', binding: 'ASSETS' },
+					},
+				},
+			}),
+		)
+		const configPath = await stageReleaseConfig({
+			root,
+			worker: 'origin',
+			generatedPath,
+			buildTree: 'tested-tree',
+			envName: 'production',
+		})
+		const config: unknown = JSON.parse(await readFile(configPath, 'utf8'))
+		expect(config).toMatchObject({
+			main: 'index.js',
+			no_bundle: true,
+			services: [{ binding: 'RUNTIME', service: 'kody-runtime' }],
+			assets: { directory: '../client', binding: 'ASSETS' },
+			vars: { APP_BUILD_SHA: 'tested-tree' },
+		})
+		expect(config).not.toHaveProperty('build')
+		expect(config).not.toHaveProperty('env')
 	} finally {
 		await rm(root, { recursive: true, force: true })
 	}

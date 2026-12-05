@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { isExecutedDirectly } from '../node-runtime.ts'
+import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
+import { retainClientAssets } from '../retain-client-assets.ts'
 import { parseJsonc } from './resource-utils.ts'
+import { runSplitWorkerDeploy } from './split-worker-deploy.ts'
 
 export const releaseWorkers = ['platform', 'runtime', 'origin'] as const
 export type ReleaseWorker = (typeof releaseWorkers)[number]
@@ -16,6 +18,12 @@ const entries = {
 	origin: 'origin/server/index.js',
 	platform: 'platform/platform-worker.js',
 	runtime: 'runtime/runtime-worker.js',
+}
+
+export const releaseWorkerNames = {
+	platform: 'kody-platform',
+	runtime: 'kody-runtime',
+	origin: 'kody-production',
 }
 
 const generatedFiles = new Set([
@@ -169,21 +177,92 @@ export async function stageReleaseConfig(input: {
 	return configPath
 }
 
+async function deployReleaseBundle(
+	root: string,
+	worker: ReleaseWorker,
+	generatedPath: string,
+) {
+	const {
+		RELEASE_TREE: buildTree,
+		DEPLOY_COMMIT_SHA: commit,
+		KODY_SPLIT_DEPLOY_TAG: tag,
+		APP_DEPLOY_INFO: deployInfo,
+	} = process.env
+	if (!buildTree || !commit || !tag)
+		throw new Error(
+			'Tested Worker deployment needs a tree, commit, and run tag.',
+		)
+	const config = await stageReleaseConfig({
+		root,
+		worker,
+		generatedPath,
+		buildTree,
+		envName: 'production',
+	})
+	if (worker === 'origin') {
+		retainClientAssets({
+			clientDirectory: path.join(root, 'origin/client'),
+			previousDirectory: '.tmp/previous-client-assets',
+			archiveDirectory: '.tmp/deployed-client-assets',
+		})
+		await mkdir('dist', { recursive: true })
+		for (const directory of ['server', 'client']) {
+			await cp(
+				path.join(root, 'origin', directory),
+				path.join('dist', directory),
+				{
+					recursive: true,
+				},
+			)
+		}
+	} else {
+		const bundle = path.join(
+			`packages/${worker}-worker`,
+			'.wrangler/sentry-bundle',
+		)
+		await mkdir(bundle, { recursive: true })
+		await cp(path.join(root, worker), bundle, { recursive: true })
+	}
+	const result = await runSplitWorkerDeploy({
+		command: resolveLocalBinary('wrangler'),
+		args: [
+			'deploy',
+			'--config',
+			config,
+			'--name',
+			releaseWorkerNames[worker],
+			'--var',
+			`APP_COMMIT_SHA:${commit}`,
+			...(deployInfo ? ['--var', `APP_DEPLOY_INFO:${deployInfo}`] : []),
+		],
+		tag,
+		message: commit,
+	})
+	if (result.status !== 0) process.exitCode = result.status
+}
+
 if (isExecutedDirectly(import.meta.url)) {
-	const [command, root, tree] = process.argv.slice(2)
-	if (command === 'record' && root && !tree) {
+	const [command, root, value, config] = process.argv.slice(2)
+	if (command === 'record' && root && !value) {
 		await recordReleaseBundles(
 			root,
 			execFileSync('git', ['rev-parse', 'HEAD^{tree}'], {
 				encoding: 'utf8',
 			}).trim(),
 		)
-	} else if (command === 'verify' && root && tree) {
-		await readReleaseBundles(root, tree)
+	} else if (command === 'verify' && root && value && !config) {
+		await readReleaseBundles(root, value)
 		console.log('Verified the tested Worker release bundles.')
+	} else if (
+		command === 'deploy' &&
+		root &&
+		config &&
+		releaseWorkers.some((worker) => worker === value)
+	) {
+		await deployReleaseBundle(root, value as ReleaseWorker, config)
 	} else {
 		throw new Error(
-			'Usage: worker-release-bundles.ts record <artifact-directory> | verify <artifact-directory> <tree>',
+			'Usage: worker-release-bundles.ts record <root> | verify <root> <tree> | deploy <root> <worker> <config>',
 		)
 	}
 }

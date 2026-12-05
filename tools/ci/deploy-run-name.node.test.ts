@@ -45,4 +45,11 @@ test('the Validate-triggered deploy verifies the tested tree artifact before wor
 	expect(workflow.indexOf('name: ☁️ Deploy highlight worker')).toBeGreaterThan(
 		verify,
 	)
+	expect(workflow).toContain('kody:@kody/github/request')
+	expect(workflow).toContain('run.head_sha === sha')
+	for (const worker of ['platform', 'runtime', 'origin']) {
+		expect(workflow).toContain(
+			`worker-release-bundles.ts deploy .tmp/worker-release ${worker} "$WRANGLER_CONFIG"`,
+		)
+	}
 })
