@@ -58,6 +58,15 @@ test('fnm and mise use their default and major aliases; nvm and the official ins
 		stableNodePath(mise, fakeFs({ [mise]: mise, [miseMajor]: mise })),
 		miseMajor,
 	)
+	// `fnm use` puts a per-shell link on PATH that a reboot removes: never written.
+	const multishell = '/run/user/1000/fnm_multishells/123_456/bin/node'
+	assert.equal(
+		stableNodePath(multishell, {
+			...fakeFs({ [multishell]: fnm, [fnm]: fnm }),
+			env: { PATH: '/run/user/1000/fnm_multishells/123_456/bin' },
+		}),
+		fnm,
+	)
 	const nvm = '/home/me/.nvm/versions/node/v22.20.0/bin/node'
 	assert.equal(stableNodePath(nvm, fakeFs({ [nvm]: nvm })), nvm)
 	const official = '/usr/local/bin/node'

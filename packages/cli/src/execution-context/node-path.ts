@@ -46,26 +46,29 @@ export function stableNodeAliases(nodePath: string) {
 	return []
 }
 
-function otherNodeCandidates(options: NodePathOptions) {
+function usualNodePaths(platform: NodeJS.Platform) {
+	return platform === 'win32'
+		? []
+		: ['/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node']
+}
+
+function pathNodes(options: NodePathOptions) {
 	const platform = options.platform ?? process.platform
 	const env = options.env ?? process.env
-	const bin = platform === 'win32' ? 'node.exe' : 'node'
 	const path = platform === 'win32' ? win32 : posix
-	const onPath = (env.PATH ?? env.Path ?? '')
+	const bin = platform === 'win32' ? 'node.exe' : 'node'
+	return (env.PATH ?? env.Path ?? '')
 		.split(path.delimiter)
 		.filter((dir) => dir && path.isAbsolute(dir))
 		.map((dir) => path.join(dir, bin))
-	const usual =
-		platform === 'win32'
-			? []
-			: ['/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node']
-	return [...onPath, ...usual]
 }
 
 /**
  * The path a service should start for the `node` at `nodePath`: a stable
- * alias that resolves to the same binary, else `nodePath` itself (nvm, volta
- * and asdf have no such alias: their shims pick a version per folder).
+ * alias that resolves to the same binary, else the resolved binary (nvm, volta
+ * and asdf have no such alias: their shims pick a version per folder). PATH is
+ * not searched: shells put per-session links there (fnm's multishell links)
+ * that are gone after a reboot.
  */
 export function stableNodePath(
 	nodePath: string,
@@ -78,13 +81,12 @@ export function stableNodePath(
 	const candidates = [
 		...stableNodeAliases(nodePath),
 		...(real === nodePath ? [] : stableNodeAliases(real)),
-		...otherNodeCandidates(options),
+		...usualNodePaths(options.platform ?? process.platform),
 	]
 	for (const candidate of candidates) {
-		if (stableNodeAliases(candidate).length > 0) continue
 		if (exists(candidate) && realpath(candidate) === real) return candidate
 	}
-	return nodePath
+	return real
 }
 
 /**
@@ -100,7 +102,8 @@ export function workingNodePath(
 	const candidates = [
 		nodePath,
 		...stableNodeAliases(nodePath),
-		...otherNodeCandidates(options),
+		...pathNodes(options),
+		...usualNodePaths(options.platform ?? process.platform),
 	]
 	return candidates.find((candidate) => exists(candidate)) ?? null
 }
