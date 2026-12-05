@@ -2233,6 +2233,9 @@ export async function handlePackageAppOriginRequest(
 							// servePackageAppRequest logs x-kody-runtime-run-id; a
 							// browser on the package-app origin never sees it.
 							stripRuntimeRunId: true,
+							resourcePolicy: {
+								requestHasCookies: Boolean(request.headers.get('Cookie')),
+							},
 							// Defense in depth for every package-app host response
 							// (author apps, /-/ system routes, apex redirects): never
 							// let Set-Cookie Domain cover the shared apex or another
