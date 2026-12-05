@@ -48,6 +48,11 @@ export const packageSummarySchema = z.object({
 		.describe(
 			'When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false.',
 		),
+	redirect_page_to_app: z
+		.boolean()
+		.describe(
+			'Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false.',
+		),
 	locked_at: z
 		.string()
 		.nullable()
@@ -194,6 +199,7 @@ export function toPackageSummary(savedPackage: SavedPackageRecord) {
 			? ('private' as const)
 			: ('public' as const),
 		internet_visible: savedPackage.isInternetVisible,
+		redirect_page_to_app: savedPackage.redirectPageToApp === true,
 		locked_at: savedPackage.lockedAt ?? null,
 		source_id: savedPackage.sourceId,
 		created_at: savedPackage.createdAt,

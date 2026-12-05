@@ -317,6 +317,7 @@ function plainRepoOwnerPackage(
 		hidden: false,
 		isPrivate: false,
 		isInternetVisible: false,
+		redirectPageToApp: false,
 		hasCommunityListing: false,
 		listingNeedsRepublish: false,
 		listingAhead: null,

@@ -58,6 +58,7 @@ async function ensureSavedPackageArtifactSchema() {
 		is_internet_visible INTEGER NOT NULL DEFAULT 0,
 		locked_at TEXT,
 		codemods_opted_out_at TEXT,
+		redirect_page_to_app INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 		updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
 	)`)
@@ -66,6 +67,7 @@ async function ensureSavedPackageArtifactSchema() {
 		'is_internet_visible INTEGER NOT NULL DEFAULT 0',
 		'locked_at TEXT',
 		'codemods_opted_out_at TEXT',
+		'redirect_page_to_app INTEGER NOT NULL DEFAULT 0',
 	]) {
 		try {
 			await runSql(`ALTER TABLE saved_packages ADD COLUMN ${column}`)

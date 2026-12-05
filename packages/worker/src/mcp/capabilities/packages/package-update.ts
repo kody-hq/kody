@@ -111,9 +111,16 @@ const packageUpdateChangesSchema = z
 			.describe(
 				`Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with ${packageSecurityAuditRecordOperation} using security_audit.args. Recording an audit whose computed verdict is pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name).`,
 			),
+		redirect_page_to_app: z
+			.boolean()
+			.optional()
+			.describe(
+				'Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false.',
+			),
 	})
 	.refine(
 		(changes) =>
+			changes.redirect_page_to_app !== undefined ||
 			changes.hidden !== undefined ||
 			changes.locked !== undefined ||
 			changes.visibility !== undefined ||
@@ -130,7 +137,7 @@ export const packageUpdateCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:write',
 		description:
-			'Update mutable settings for a saved package: hidden search-discovery, publish protection (`changes.locked: true`; agents need package:publish and only the owner can unlock on the website), repo visibility / forkable (`changes.visibility`), and internet-visible app serving (`changes.internet_visible`). Locking a package protects its default branch and migrates pending commits into a merge request. Push later changes to a branch and open a merge request for the owner to merge on the website. Making a package public lists it on /community with full source and fork. Before setting visibility public, review source, README, Intent, description, tags, examples, and hardcoded identifiers for overly personal material. If anything looks personal or household-specific, do not publish yet: tell the user what you found, suggest how to generalize, and wait for explicit go-ahead. No MIT, logo, or Intent platform gates. Making it private unlists it (public URLs 404; forks keep their copies). Pass confirm_name matching the package slug after the owner typed that name. Internet-visible is independent of forkable and requires owner capability approval on the website. Canonical package metadata such as name, description, and tags remains derived from package.json. Visibility is not package.json#private.',
+			'Update mutable settings for a saved package: hidden search-discovery, publish protection (`changes.locked: true`; agents need package:publish and only the owner can unlock on the website), repo visibility / forkable (`changes.visibility`), internet-visible app serving (`changes.internet_visible`), and sending package page visitors to the hosted app (`changes.redirect_page_to_app`). Locking a package protects its default branch and migrates pending commits into a merge request. Push later changes to a branch and open a merge request for the owner to merge on the website. Making a package public lists it on /community with full source and fork. Before setting visibility public, review source, README, Intent, description, tags, examples, and hardcoded identifiers for overly personal material. If anything looks personal or household-specific, do not publish yet: tell the user what you found, suggest how to generalize, and wait for explicit go-ahead. No MIT, logo, or Intent platform gates. Making it private unlists it (public URLs 404; forks keep their copies). Pass confirm_name matching the package slug after the owner typed that name. Internet-visible is independent of forkable and requires owner capability approval on the website. Canonical package metadata such as name, description, and tags remains derived from package.json. Visibility is not package.json#private.',
 		keywords: [
 			'package',
 			'update',
@@ -265,11 +272,20 @@ export const packageUpdateCapability = defineDomainCapability(
 					),
 				)
 			}
-			if (args.changes.hidden !== undefined) {
+			if (args.changes.redirect_page_to_app === true && !existing.hasApp) {
+				throw new McpCallerError(
+					'redirect_page_to_app needs a package with an app. Add kody.app to package.json and publish first.',
+				)
+			}
+			if (
+				args.changes.hidden !== undefined ||
+				args.changes.redirect_page_to_app !== undefined
+			) {
 				const changed = await updateSavedPackage(ctx.env.APP_DB, {
 					userId: owner.ownerUserId,
 					packageId: args.package_id,
 					hidden: args.changes.hidden,
+					redirectPageToApp: args.changes.redirect_page_to_app,
 					audit: optionalOrgAuditWriter(
 						ctx.env,
 						ctx.callerContext.request ?? null,
