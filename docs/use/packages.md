@@ -869,246 +869,167 @@ the CLI follows the run.
 
 ## Approval when credential needs change
 
-An **internet-visible** package pauses a publish whose credential needs change,
-even when it is not locked. Private packages publish without that pause; turning
-internet-visible on still goes through
-[Approval when a package goes internet-visible](#approval-when-a-package-goes-internet-visible),
-which lists declared credentials. A change is a need key the new needs closure
-adds, or a key whose `kind`, `provider`, or `multiple` changes. A dependency can
-cause it: the closure includes the needs of the packages it statically imports.
-Dropping a need, editing a description, and a package's first publish never
-pause.
+**Internet-visible** packages (locked or not) pause a publish whose credential
+needs change: a key added to the needs closure (including statically imported
+dependencies), or a changed `kind`, `provider` or `multiple`. Dropping needs,
+editing descriptions and first publishes never pause; private packages never
+pause (going internet-visible has [its own approval](#approval-when-a-package-goes-internet-visible)).
+Platform codemods do not pause.
 
-A paused publish keeps the previously published commit serving and is never
-published again automatically. A paused `repoPublishSession` or `packageSave`
-leaves Artifacts HEAD on the published commit and keeps its session, which holds
-the paused commit until approval; an idle session is swept after seven days, so
-publish again then. A pushed commit (`packagePublishExternalPush`) is already on
-HEAD. `repoPublishSession` and `packagePublishExternalPush` return
-**`approval_required`** with `pending_commit`, `credential_need_changes`, and an
-**`approval_url`**; `packageSave` fails with the same message and URL. The URL
-opens `/@{username}/{package-name}/approve-capabilities`, the package's one
-approval page. The decision bar at the top shows each paused publish with its
-reason (**Credential needs changed**) and the needs that changed. **Approve and
-publish** needs `package:publish` and runs the real publish (checks,
-fast-forward) for that exact commit, with the paused publish's overwrite
-options; it also counts as the locked-publish approval. A later publish replaces
-the pending request, and a request whose published base moved, or whose pushed
-commit is no longer HEAD, can no longer be approved, so publish again. A locked
-package keeps its locked-publish flow first: approving that publish on
-approve-publish runs this check and pauses there if the needs changed. Platform
-codemods do not pause.
+- The published commit keeps serving; the paused one never auto-publishes.
+  `repoPublishSession` / `packageSave` leave HEAD on the published commit and
+  keep the session holding the paused commit (swept after seven idle days; then
+  publish again). Pushed commits are already on HEAD.
+- `repoPublishSession` and `packagePublishExternalPush` return
+  **`approval_required`** with `pending_commit`, `credential_need_changes` and
+  `approval_url`; `packageSave` fails with the same message and URL.
+- The URL opens `/@{username}/{package-name}/approve-capabilities`, whose
+  decision bar shows **Credential needs changed** and the changed needs.
+  **Approve and publish** (`package:publish`) runs the real publish for that
+  commit with the original overwrite options and also counts as the locked
+  approval.
+- A later publish replaces the request; a moved base or a pushed commit no
+  longer at HEAD cannot be approved (publish again). Locked packages go through
+  approve-publish first, which then runs this check.
 
 ## Approval when a package goes internet-visible
 
-Turning on internet-visible serving in package settings, or with `packageUpdate`
-(`internet_visible: true`), sends you to the same approval page. It lists what
-the package and each of its dependencies declare or were given:
+Turning it on (settings, or `packageUpdate` `internet_visible: true`) opens the
+same approval page, listing for the package and each dependency:
 
-- credentials that fill a `kody.credentials` need: the org's credentials for
-  that provider and kind (including members' personal credentials shared with
-  the org), plus any credential mapped to that need in the package's credential
-  settings
-- credentials named in `kody.secretMounts`
-- the package's own package-scoped credentials
-- credentials you granted that package
-- package storage, when the published source uses `packageStorage()` or a
-  storage capability (or when the source cannot be read). For an app whose entry
-  graph only uses `readOnlyPackageStorage()`, this is read only
-  (`package:read`); see [Read-only package storage](#read-only-package-storage)
+- credentials filling `kody.credentials` needs (the org's for that provider and
+  kind, including members' shared personal ones, plus mapped credentials)
+- credentials in `kody.secretMounts`, package-scoped credentials, and
+  credentials you granted it
+- package storage when source uses `packageStorage()` or a storage capability
+  (or is unreadable); read only for `readOnlyPackageStorage()`-only apps
+  ([Read-only package storage](#read-only-package-storage))
 
-Account credentials a package could read only because you wrote it are not
-listed; they are not a declaration. A package that declares nothing shows **This
-package uses no credentials or other capabilities.**
-
-One **Approve and make internet-visible** click approves that capability set and
-turns internet-visible serving on. Each of the two decisions is still checked
-and recorded in the org activity log on its own. If the capability set was
-already approved, `packageUpdate` and the settings toggle turn internet-visible
-on immediately without another Approve click.
+Credentials readable only because you wrote the package are not listed. With
+nothing declared the page says **This package uses no credentials or other
+capabilities.** **Approve and make internet-visible** approves the set and turns
+it on (both logged separately). An already-approved set turns on immediately.
 
 ### Security audit and self-publish
 
-When a request to make the package internet-visible is pending and the published
-version has no [security audit](#security-audit), `packageUpdate` with
-`internet_visible: true` returns `security_audit` next to `approval_url`. The
-**Internet-visible** settings toggle returns `securityAudit` next to
-`approvalUrl`. Each names the operation (`packageSecurityAuditRecord`), its Open
-API route, and the exact `package_id`, `published_commit`, and `fingerprint` to
-record. The agent runs the audit, records it, and then hands you the approval
-link.
+While going internet-visible is pending without a [security audit](#security-audit)
+for the published version, `packageUpdate` returns `security_audit` (settings
+toggle: `securityAudit`) next to `approval_url`, naming
+`packageSecurityAuditRecord`, its Open API route, and the `package_id`,
+`published_commit` and `fingerprint` to record. Agents audit, record, then hand
+over the link.
 
-The
-[self-publish checks](../../packages/worker/src/package-capabilities/self-publish.node.test.ts)
-require `package:publish`, an empty capability set, and no capability
-declarations in the package or any dependency (no `kody.credentials` slots or
-`secretMounts`, `secretProvider`, `subscriptions`, `emits`, `jobs`, or
-`webhooks`), plus a recorded security audit whose computed verdict is `pass` for
-the current published version. `packageUpdate` (and the settings toggle) then
-turn serving on right away; `packageUpdate` returns `self_published: true`. If
-the audit is missing, the request waits (`self_publish_blocker: 'not_audited'`);
-a `fix_first` or `do_not_approve` audit waits with
-`self_publish_blocker: 'audit_not_passed'`. Recording a passing audit with
-`packageSecurityAuditRecord` re-evaluates it and self-publishes then, and so
-does calling `packageUpdate` again. The org activity log records it as
-`package.went_public.self_publish`. The
-[self-publish credential guard](../../packages/worker/src/credentials/self-published-package-guard.node.test.ts)
-blocks credential resolution while the package stays public this way. To give it
-credentials, declare them, publish, turn internet-visible off, and approve
-turning it on again. When something blocks self-publish, `packageUpdate` returns
-the `approval_url` and a `self_publish_blocker` that says why (`unpublished`,
-`stale_dependencies` (a dependency republished since this package was published;
-publish it again), `declares_credentials`, `declares_capabilities`,
-`not_audited`, `audit_not_passed`, or `not_permitted` when the caller cannot
-publish the package).
+**Self-publish**
+([checks](../../packages/worker/src/package-capabilities/self-publish.node.test.ts))
+turns serving on without a click (`self_published: true`; logged as
+`package.went_public.self_publish`) when the caller has `package:publish`, the
+capability set is empty, nothing in the package or its dependencies declares
+`kody.credentials`, `secretMounts`, `secretProvider`, `subscriptions`, `emits`,
+`jobs` or `webhooks`, and the current version has a `pass` audit. Recording a
+passing audit, or calling `packageUpdate` again, re-evaluates. Otherwise it
+returns `approval_url` and `self_publish_blocker`: `unpublished`,
+`stale_dependencies` (republish), `declares_credentials`,
+`declares_capabilities`, `not_audited`, `audit_not_passed` (`fix_first` or
+`do_not_approve`), or `not_permitted`. The
+[guard](../../packages/worker/src/credentials/self-published-package-guard.node.test.ts)
+blocks credential resolution while self-published; to add credentials, declare,
+publish, turn internet-visible off and approve again.
 
 ### Held publishes
 
-Republishing an approved internet-visible app does not interrupt anyone.
-Everyone keeps the approved version until the new one finishes building. If the
-new version asks for the same capabilities or fewer, its approval carries
-forward and the serving commit advances. If it asks for more or the capability
-check fails, the publish stays on hold and the approved commit keeps serving.
-See
-[how Kody advances the serving commit](../contributing/internet-visible-packages.md#republishing-an-approved-app).
+Republishing an approved internet-visible app keeps everyone on the approved
+version until the new one builds. Same or fewer capabilities carry approval
+forward; more (or a failed check) holds it
+([how serving advances](../contributing/internet-visible-packages.md#republishing-an-approved-app)).
+Non-internet-visible apps switch as soon as the build finishes.
 
-A publish in that state is held, not published. Every publish surface reports it
-with the status `held_for_approval` instead of `published`, `already_published`,
-or `ok`:
-[`repoPublishSession`](../../packages/worker/src/mcp/capabilities/repo/repo-publish-session.node.test.ts)
-and
-[`packageSave`](../../packages/worker/src/mcp/capabilities/packages/save-package-entitlements.node.test.ts)
-in their own result, and
-[`packagePublishExternalPush`](../../packages/worker/src/mcp/capabilities/packages/publish-external-push.node.test.ts)
-in the result of its durable run. That call answers `dispatched` with a
-`workflow_id` first; poll `packageRunResult`, whose run ends errored with the
-reason in `last_error` and whose `result` is the `held_for_approval` result. The
-result carries the commit everyone still runs (`serving_commit`), the commit
-that waits (`held_commit`), `approval_url`, and a `message`.
-`kody package publish` follows the run, prints the message and the approval link
-on stderr, and exits 1. `held_for_approval` is not `locked` or
-`approval_required`. Those two pause a publish before it starts (`locked` for a
-locked package, `approval_required` for changed credential needs), while a held
-publish is already built and only waits to go live.
-
-[`packageGet`](../../packages/worker/src/mcp/capabilities/packages/get-package.ts)
-keeps the two commits apart. `serving_commit` is the live commit, `held_commit`
-is the commit that waits, and `approval_url` is the link to approve it.
-`held_commit` and `approval_url` are null when nothing is held or the caller
-lacks `package:write`. `published_commit` is the latest publish that was not
-held, so it never names the held commit, and the rest of the record (exports,
-credential needs) describes the serving commit. After approval `held_commit` is
-null again and `serving_commit` is the commit that was held.
-
-Kody tells the account owners when a publish is held, whoever caused it: a
-direct publish, an agent, a teammate, or an automatic republish. Kody sends each
-owner one email per held commit with the serving commit, the held commit, and
-the approval link, and the package appears on **Waiting** (and in
-`waitingSummary`) until it is approved. The email is sent once and is not
-retried, so Waiting is the list to trust if a message does not arrive. The
-package page shows **Held for approval: your latest publish is not live** with
-an **Approve to update everyone** link. Approving moves everyone to the new
-version. Jobs, subscriptions, webhooks, events, and skills stay on the approved
-version too: a job the new version removes keeps running as it was, a job it
-adds starts only after you approve (enabled as you), and no job runs the new
-code until then. The **Public release** panel shows the commit everyone is on
-and the held commit that waits for approval. To try the new version before you
-approve it, use local dev or a dev check.
-
-Apps that are not internet-visible switch to each new version as soon as it
-finishes building.
+- **Status** `held_for_approval` (not `published`, `already_published` or
+  `ok`) from
+  [`repoPublishSession`](../../packages/worker/src/mcp/capabilities/repo/repo-publish-session.node.test.ts),
+  [`packageSave`](../../packages/worker/src/mcp/capabilities/packages/save-package-entitlements.node.test.ts),
+  and the durable run of
+  [`packagePublishExternalPush`](../../packages/worker/src/mcp/capabilities/packages/publish-external-push.node.test.ts)
+  (`dispatched` plus `workflow_id`; `packageRunResult` ends errored with the
+  reason in `last_error` and the held result in `result`). Fields:
+  `serving_commit`, `held_commit`, `approval_url`, `message`.
+  `kody package publish` prints the message and link on stderr and exits 1.
+  Unlike `locked` and `approval_required`, which pause before building, a held
+  publish is built and waiting.
+- [`packageGet`](../../packages/worker/src/mcp/capabilities/packages/get-package.ts):
+  `serving_commit` is live; `held_commit` and `approval_url` are null when
+  nothing is held or without `package:write`; `published_commit` is the latest
+  unheld publish and the record describes the serving commit.
+- **Notice.** Each owner gets one email per held commit (not retried) and the
+  package appears on **Waiting** (`waitingSummary`). The page shows **Held for
+  approval: your latest publish is not live** with **Approve to update
+  everyone**; **Public release** shows both commits.
+- Jobs, subscriptions, webhooks, events and skills stay on the approved version:
+  removed jobs keep running, new jobs start only after approval (enabled as
+  you). Try the new version with local dev or a dev check.
 
 ## Approve many changes at once
 
-When several approvals wait on you, an agent can put them on one page. The
-recipient can review them together, use [Approve all](#how-approve-all-runs), or
-choose **Approve** or **Deny** per item.
-
 ### Create an approval page
 
-**`approvalPendingList`** (`GET /v1/approvals`) lists what waits on the
-signed-in person and what they can decide:
+**`approvalPendingList`** (`GET /v1/approvals`) lists what the signed-in person
+can decide, each saying what approving grants (credential, kind, provider,
+hosts, prior approvals):
 
-- paused publishes (`publish`): credential needs changed, or the package goes
-  public
-- internet-visible packages whose credentials or storage changed since you
-  approved them (`capabilities`)
-- credential picks an agent proposed with `credentialMappingPropose`
-  (`credential-picks`)
+- `publish`: paused publishes (needs changed, or going public)
+- `capabilities`: internet-visible packages whose credentials or storage changed
+- `credential-picks`: `credentialMappingPropose` proposals
 
-Each item says in plain words what approving grants: the credential, its kind,
-provider, and hosts, plus what you approved before.
-
-**`approvalBundleCreate`** (`POST /v1/approval-bundles`) takes item keys from
-that list, or everything pending (narrowed by `types` and `packages`), plus an
-optional note. It returns a URL, `/@{org}/-/approvals/{bundleId}`. Only the
-signed-in recipient in that org can open the bundle or decide its items.
-[Recipient access test](../../packages/worker/src/approval-bundles/approval-bundles.node.test.ts).
-
-The create call prepares the page for the recipient to act on. It rejects calls
-from package code.
-[Bundle creation and caller tests](../../packages/worker/src/approval-bundles/approval-bundles.node.test.ts).
-
-A bundle holds at most 100 items and opens for 30 days. When a publish pauses
-and other paused publishes wait on the same person, `repoPublishSession`,
-`packagePublishExternalPush`, and `packageSave` also return an
-**`approval_bundle_url`** (or name it in the message) for reviewing them
-together.
+**`approvalBundleCreate`** (`POST /v1/approval-bundles`) takes item keys or
+everything pending (narrowed by `types`, `packages`) plus an optional note and
+returns `/@{org}/-/approvals/{bundleId}`, openable only by the signed-in
+recipient in that org; package code cannot call it
+([tests](../../packages/worker/src/approval-bundles/approval-bundles.node.test.ts)).
+Bundles hold up to 100 items for 30 days. Paused publishes with others waiting
+also return **`approval_bundle_url`**. Recipients use
+[Approve all](#how-approve-all-runs) or per-item **Approve** / **Deny**.
 
 ### How Approve all runs
 
-Each item uses the same approval path as its package page. **Approve all** runs
-up to four groups in parallel and streams progress and errors per item. Within a
-package, it handles credential picks, capabilities, then the paused publish.
-Kody puts related packages in the same group when their current published
-artifacts record a dependency between them, and processes the dependency first.
-If a package lookup errors, Kody processes the items serially by type. The
-server uses `waitUntil` to keep the batch running when the tab closes.
-[Batch ordering](../../packages/worker/src/app/approval-bundle-decisions.ts) and
-[progress stream](../../packages/worker/start/server/approval-bundles.ts).
+Each item uses its package page's approval path. Up to four groups run in
+parallel with per-item progress; within a package: picks, capabilities, then
+publish. Packages whose published artifacts depend on each other share a group,
+dependency first (lookup errors fall back to serial by type). `waitUntil` keeps
+it running if the tab closes
+([ordering](../../packages/worker/src/app/approval-bundle-decisions.ts),
+[stream](../../packages/worker/start/server/approval-bundles.ts)).
 
 ### What a decision records
 
-Denying a paused publish supersedes its approval request. Other denials are
-recorded on the bundle. While a decision is in flight, its 10-minute claim
-blocks competing bundle decisions for the same item in the org. After expiry, a
-request may claim the item again. Kody records a finalized decision on that
-bundle item and queues its org audit entry in the same batch.
-[Decision claims and finalization](../../packages/worker/src/approval-bundles/repo.ts)
-and
-[concurrent decision tests](../../packages/worker/src/approval-bundles/approval-bundles.node.test.ts).
+Denying a paused publish supersedes its request; other denials are recorded on
+the bundle. A 10-minute claim blocks competing decisions on the item org-wide
+until it expires. Finalized decisions and their audit entries are written in
+one batch ([claims](../../packages/worker/src/approval-bundles/repo.ts)).
 
 ## Security audit
 
-The approval page has a **Security audit** field. It reads **No security audit
-performed** until an audit is recorded for the package's current published
-commit and capability fingerprint. Click it to copy a prompt for your agent. The
-prompt names the package, commit, fingerprint, and approval link, then teaches a
-graded rubric. An agent that moves a package toward internet-visible gets the
-same prompt as the `security_audit` next step (see
-[Approval when a package goes internet-visible](#approval-when-a-package-goes-internet-visible)).
+The approval page's **Security audit** field reads **No security audit
+performed** until one is recorded for the current published commit and
+capability fingerprint. Clicking copies an agent prompt (package, commit,
+fingerprint, link, rubric); agents moving a package toward internet-visible get
+it as the `security_audit` step.
 
 ### Rubric
 
-The agent grades every criterion `pass`, `fail`, `not_applicable`, or
-`not_checked`. A `fail` needs `evidence` (`file:line` or similar) and one
-concrete `fix` step. The audit prompt lists the criteria and their severities
-from the
-[shared rubric](../../packages/worker/universal/package-security-audit-rubric.ts).
-
-The server computes the overall verdict; the agent never sends one:
+Each criterion in the
+[shared rubric](../../packages/worker/universal/package-security-audit-rubric.ts)
+is `pass`, `fail` (with `evidence` like `file:line` and one `fix`),
+`not_applicable` or `not_checked`. The server computes the verdict:
 
 - Any critical `fail`: **Do not approve** (`do_not_approve`).
-- Any high `fail`, or a critical or high criterion left `not_checked`: **Fix
-  first** (`fix_first`).
-- Otherwise: **Pass** (`pass`). Medium fails stay visible and do not block it.
+- Any high `fail`, or critical or high `not_checked`: **Fix first**
+  (`fix_first`).
+- Otherwise **Pass** (`pass`); medium fails stay visible.
 
 ### Recording an audit
 
-The agent records the result with **`packageSecurityAuditRecord`**
+**`packageSecurityAuditRecord`**
 (`POST /v1/packages/{package_id}/security-audits`, `package:write` plus
-`package:read`). It passes `package_id`, `published_commit`, `fingerprint`, a
-plain-language `summary`, a grade for every criterion, and optional `metadata`:
+`package:read`):
 
 ```ts
 await kody.packageSecurityAuditRecord({
@@ -1128,71 +1049,47 @@ await kody.packageSecurityAuditRecord({
 })
 ```
 
-Optional `metadata` is self-reported: `model`, `harness_name`,
-`harness_version`, `started_at`, and `source_coverage` (`full_source`,
-`partial`, `minified`, or `unknown`). Anything left out is stored as `unknown`.
-With `source_coverage: 'minified'`, `reviewability` must be `not_checked` or
-`fail`. The server fills the rest: rubric version, the verified commit and
-fingerprint, the package version when a community listing has one, the recorded
-time, who recorded it, and the reviewer (`agent` for an MCP or OAuth client,
-`user` for a signed-in web session, otherwise `unknown` with the request
-source).
-
-The capability rejects a commit or fingerprint that no longer matches the
-current version, rejects a record missing any criterion, and redacts
-token-shaped strings from every text field. Its response includes the grades,
-computed verdict, rubric version, metadata, `approval_url`, and a `next_step` to
-send the owner that link. Each record is audit-logged. The field shows the
-latest audit matching the current commit and capability fingerprint, or reads as
-not audited if there is no match. The field covers only the published version,
-not a paused publish waiting on the same page. Capability items on an approval
-bundle page show the same state and link to the package's approval page.
+- Self-reported `metadata`: `model`, `harness_name`, `harness_version`,
+  `started_at`, `source_coverage` (`full_source`, `partial`, `minified`,
+  `unknown`); omitted values store `unknown`. `minified` requires
+  `reviewability` to be `not_checked` or `fail`.
+- The server adds rubric version, verified commit and fingerprint, listing
+  package version, time, recorder and reviewer (`agent` for MCP or OAuth,
+  `user` for web, else `unknown` with the source).
+- Rejected: stale commit or fingerprint, missing criteria. Token-shaped strings
+  are redacted. The response has grades, verdict, rubric version, metadata,
+  `approval_url` and a `next_step`. Every record is audit-logged.
+- The field shows the latest match for the published version only (not a paused
+  publish); bundle capability items show the same state.
 
 ### Reading an audit
 
-The field shows the verdict badge and **Audited {date} by {auditor}**. Click it
-for the summary, the metadata, and the grade table; open a row for its evidence
-and fix step. An audit recorded before the rubric keeps its verdict (an old
-`concerns` reads as **Fix first**) and says it has no per-criterion grades, with
-a prompt to re-audit for the full rubric. It still counts as the audit for that
-version.
-
-When a package is internet-visible, its package page shows the audit for the
-commit and capability fingerprint its app serves, which may differ from the
-latest published version. The public view includes the verdict, rubric version,
-grades, model, harness, source coverage, audited commit, and date. That holds
-for the community listing and for a signed-in visitor who cannot open an
-unlisted package (the "You don't have access" page next to **Open the app**). It
-never shows the owner prompt, summary, or recorder. Packages that are not
-internet-visible show no audit publicly
-([public audit test](../../packages/worker/src/package-capabilities/security-audit-state.node.test.ts)).
-
-The audit is informational. It never approves capabilities or makes a package
-internet-visible; Approve stays the owner's own click, except for self-publish
-of a package that declares nothing.
+The field shows the verdict and **Audited {date} by {auditor}**, opening to the
+summary, metadata and grades (rows show evidence and fix). Pre-rubric audits
+keep their verdict (`concerns` reads as **Fix first**), note missing grades and
+still count. Internet-visible packages publicly show the audit for the serving
+commit and fingerprint (verdict, rubric version, grades, model, harness,
+coverage, commit, date), including on the listing and the "You don't have
+access" page, never the prompt, summary or recorder; others show none
+([test](../../packages/worker/src/package-capabilities/security-audit-state.node.test.ts)).
+Audits never approve anything; only self-publish skips the owner's click.
 
 ## Community fork provenance
 
-**`packageList`** and **`packageGet`** return community-fork provenance on each
-package summary (`source_listing_id`, `listing_current`, `listing_name`,
-`origin_commit`, `listing_pinned_commit`, `listing_published_at`,
-`listing_ahead`). Those fields are `null` for self-authored packages.
-`listing_ahead` is true only when the listing pin is not an ancestor of the fork
-tip. When `listing_ahead` is true, the owner profile, the listing page, package
-search, and `package:{package-name}` entity detail surface a **Fork outdated** /
-absorb next step. Full workflow:
-[Public packages → Forking a listing](./community-packages.md#forking-a-listing).
-
-`origin_commit` is always in the history the listing's Git remote serves, so you
-can see what changed upstream since your last absorb with plain git:
+`packageList` and `packageGet` return `source_listing_id`, `listing_current`,
+`listing_name`, `origin_commit`, `listing_pinned_commit`,
+`listing_published_at` and `listing_ahead` (all `null` for self-authored).
+`listing_ahead` means the pin is not an ancestor of the fork tip; profile,
+listing, search and entity detail then show **Fork outdated** with an absorb
+step ([Forking a listing](./community-packages.md#forking-a-listing)).
+`origin_commit` is always in the listing remote's history:
 
 ```sh
 git fetch <listing git remote>
 git diff <origin_commit> <listing_pinned_commit>
 ```
 
-Absorbing an explicit commit (`absorbed_upstream_commit`) is rejected unless it
-is the listing pin or one of its ancestors.
+`absorbed_upstream_commit` must be the listing pin or an ancestor.
 
 ## Package size limits and `.kodyignore`
 
