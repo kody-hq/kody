@@ -56,10 +56,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  sha-guard:
+  deploy:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🧾 Production deploy guard
-    timeout-minutes: 4
+    name: 🚀 Deploy to production
+    timeout-minutes: 60
     if: >-
       (github.event_name == 'workflow_run' &&
         github.event.workflow_run.conclusion == 'success' &&
@@ -87,6 +87,12 @@ jobs:
         ${{ steps.sha_guard.outputs.deploy_api_docs_worker }}
       deploy_nx_cache_worker:
         ${{ steps.sha_guard.outputs.deploy_nx_cache_worker }}
+      capability_vector_reindex_required:
+        ${{ steps.resources.outputs.capability_vector_reindex_required }}
+      deploy_url: ${{ steps.deploy.outputs.url }}
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
     steps:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
@@ -95,6 +101,12 @@ jobs:
             ${{ github.event_name == 'workflow_dispatch' && github.sha ||
             github.event.workflow_run.head_sha }}
           fetch-depth: 0
+
+      - name: 🟢 Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
 
       - name: 🧾 Resolve deploy SHA and ensure production moves forward
         id: sha_guard
@@ -260,38 +272,19 @@ jobs:
           fi
           rm -f "$PATH_FILTER_LIST"
 
-  # Cloudflare token split (#2010). CLOUDFLARE_API_TOKEN is the deploy token:
-  # wrangler and tools/ci authenticate with it, and it is never uploaded to a
-  # Worker. Each Worker's CLOUDFLARE_API_TOKEN secret comes from its own
-  # narrower GitHub secret, overwritten on every sync so no Worker keeps a
-  # stale deploy-scope value:
-  #   kody-production, kody-platform <- CLOUDFLARE_APP_API_TOKEN
-  #   kody-runtime                   <- CLOUDFLARE_RUNTIME_API_TOKEN
-  #   kody-status                    <- CLOUDFLARE_STATUS_API_TOKEN
-  # There is no fallback to the deploy token. Run this before any production
-  # mutation (including jobs/highlight siblings) so a missing token fails the
-  # deploy instead of leaving the fleet half-applied.
-  require-worker-tokens:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🔒 Require Worker-scoped Cloudflare tokens
-    timeout-minutes: 2
-    needs: sha-guard
-    if: needs.sha-guard.outputs.should_deploy == 'true'
-    environment:
-      name: production
-    steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          ref: ${{ needs.sha-guard.outputs.deploy_sha }}
-          fetch-depth: 1
-
-      - name: 🟢 Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 26
-
+      # Cloudflare token split (#2010). CLOUDFLARE_API_TOKEN is the deploy token:
+      # wrangler and tools/ci authenticate with it, and it is never uploaded to a
+      # Worker. Each Worker's CLOUDFLARE_API_TOKEN secret comes from its own
+      # narrower GitHub secret, overwritten on every sync so no Worker keeps a
+      # stale deploy-scope value:
+      #   kody-production, kody-platform <- CLOUDFLARE_APP_API_TOKEN
+      #   kody-runtime                   <- CLOUDFLARE_RUNTIME_API_TOKEN
+      #   kody-status                    <- CLOUDFLARE_STATUS_API_TOKEN
+      # There is no fallback to the deploy token. Run this before any production
+      # mutation (including jobs/highlight siblings) so a missing token fails the
+      # deploy instead of leaving the fleet half-applied.
       - name: 🔒 Check Worker-scoped Cloudflare tokens
+        if: steps.sha_guard.outputs.should_deploy == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_APP_API_TOKEN: ${{ secrets.CLOUDFLARE_APP_API_TOKEN }}
@@ -304,43 +297,17 @@ jobs:
           CLOUDFLARE_APP_API_TOKEN CLOUDFLARE_RUNTIME_API_TOKEN
           CLOUDFLARE_STATUS_API_TOKEN
 
-  # The jobs worker deploys before origin so origin's JOBS service binding
-  # can validate against an existing jobs-worker script. See
-  # docs/contributing/architecture/jobs-worker-migration-runbook.md.
-  deploy-highlight-worker:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🎨 Deploy highlight worker
-    timeout-minutes: 8
-    needs:
-      - sha-guard
-      - require-worker-tokens
-    if: >-
-      needs.sha-guard.outputs.should_deploy == 'true' &&
-      needs.sha-guard.outputs.deploy_highlight == 'true' &&
-      needs.require-worker-tokens.result == 'success'
-    environment:
-      name: production
-    steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          ref: ${{ needs.sha-guard.outputs.deploy_sha }}
-          fetch-depth: 0
-
-      - name: 🟢 Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 26
-          cache: npm
-
       - name: 📥 Install Dependencies
+        if: steps.sha_guard.outputs.should_deploy == 'true'
         run: npm ci
 
+      # Provision these before origin, which binds them as services.
       - name: ☁️ Deploy highlight worker
+        if: steps.sha_guard.outputs.deploy_highlight == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
 
@@ -369,9 +336,10 @@ jobs:
           done
 
       - name: 🩺 Healthcheck (highlight worker)
+        if: steps.sha_guard.outputs.deploy_highlight == 'true'
         shell: bash
         env:
-          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
           HIGHLIGHT_URL="$(node -e 'const fs = require("node:fs"); const text = fs.readFileSync("highlight-deploy.log", "utf8").replace(/\u001b\[[0-9;]*m/g, ""); const matches = text.match(/https:\/\/[a-zA-Z0-9._-]+\.workers\.dev/g); process.stdout.write(matches?.at(-1) ?? "")')"
@@ -403,44 +371,17 @@ jobs:
           fi
           exit 1
 
-  # The push queue worker deploys before origin so origin's REPO_PUSH_QUEUE
-  # service binding validates against an existing kody-push-queue script. It
-  # owns the RepoPushQueueV1 Durable Object (migration tag v1), so this uses
-  # `wrangler deploy`; see packages/push-queue-worker/readme.md.
-  deploy-push-queue-worker:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 📮 Deploy push queue worker
-    timeout-minutes: 8
-    needs:
-      - sha-guard
-      - require-worker-tokens
-    if: >-
-      needs.sha-guard.outputs.should_deploy == 'true' &&
-      needs.sha-guard.outputs.deploy_push_queue == 'true' &&
-      needs.require-worker-tokens.result == 'success'
-    environment:
-      name: production
-    steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          ref: ${{ needs.sha-guard.outputs.deploy_sha }}
-          fetch-depth: 0
-
-      - name: 🟢 Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 26
-          cache: npm
-
-      - name: 📥 Install Dependencies
-        run: npm ci
+      # The push queue worker deploys before origin so origin's REPO_PUSH_QUEUE
+      # service binding validates against an existing kody-push-queue script. It
+      # owns the RepoPushQueueV1 Durable Object (migration tag v1), so this uses
+      # `wrangler deploy`; see packages/push-queue-worker/readme.md.
 
       - name: ☁️ Deploy push queue worker
+        if: steps.sha_guard.outputs.deploy_push_queue == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
 
@@ -469,9 +410,10 @@ jobs:
           done
 
       - name: 🩺 Healthcheck (push queue worker)
+        if: steps.sha_guard.outputs.deploy_push_queue == 'true'
         shell: bash
         env:
-          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
           PUSH_QUEUE_URL="$(node -e 'const fs = require("node:fs"); const text = fs.readFileSync("push-queue-deploy.log", "utf8").replace(/\u001b\[[0-9;]*m/g, ""); const matches = text.match(/https:\/\/[a-zA-Z0-9._-]+\.workers\.dev/g); process.stdout.write(matches?.at(-1) ?? "")')"
@@ -503,36 +445,8 @@ jobs:
           fi
           exit 1
 
-  deploy-jobs-worker:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: ⏰ Deploy jobs worker
-    timeout-minutes: 8
-    needs:
-      - sha-guard
-      - require-worker-tokens
-    if: >-
-      needs.sha-guard.outputs.should_deploy == 'true' &&
-      needs.sha-guard.outputs.deploy_jobs == 'true' &&
-      needs.require-worker-tokens.result == 'success'
-    environment:
-      name: production
-    steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          ref: ${{ needs.sha-guard.outputs.deploy_sha }}
-          fetch-depth: 0
-
-      - name: 🟢 Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 26
-          cache: npm
-
-      - name: 📥 Install Dependencies
-        run: npm ci
-
       - name: 🧱 Ensure jobs worker resources (D1 + Queues)
+        if: steps.sha_guard.outputs.deploy_jobs == 'true'
         id: jobs_resources
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -542,6 +456,7 @@ jobs:
           node tools/ci/jobs-worker-resources.ts ensure --env production --out-config packages/jobs-worker/wrangler-production.generated.json | tee -a "$GITHUB_OUTPUT"
 
       - name: 🗄️ Apply D1 Migrations (jobs)
+        if: steps.sha_guard.outputs.deploy_jobs == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -553,6 +468,7 @@ jobs:
       # Read-only: name an uploaded-but-undeployed version before secret
       # sync can fail on it with Cloudflare 10215.
       - name: 🔎 Check for undeployed Worker versions (jobs, preflight)
+        if: steps.sha_guard.outputs.deploy_jobs == 'true'
         continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -564,6 +480,7 @@ jobs:
           node tools/ci/worker-orphan-check.ts --phase preflight --name kody-jobs --config "$WRANGLER_CONFIG"
 
       - name: 🔐 Sync jobs worker secrets
+        if: steps.sha_guard.outputs.deploy_jobs == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -585,10 +502,11 @@ jobs:
             "$WRANGLER_CONFIG" --name kody-jobs --set-from-env-optional SENTRY_DSN
 
       - name: ☁️ Deploy jobs worker
+        if: steps.sha_guard.outputs.deploy_jobs == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           WRANGLER_CONFIG:
             ${{ steps.jobs_resources.outputs.jobs_wrangler_config }}
           # Split deploy (tools/ci/split-worker-deploy.ts): versions upload
@@ -596,7 +514,7 @@ jobs:
           # retry redeploys the uploaded version instead of uploading again.
           KODY_SPLIT_DEPLOY_TAG:
             gh-${{ github.run_id }}-${{ github.run_attempt }}
-          KODY_SPLIT_DEPLOY_MESSAGE: ${{ needs.sha-guard.outputs.deploy_sha }}
+          KODY_SPLIT_DEPLOY_MESSAGE: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
 
@@ -626,9 +544,10 @@ jobs:
           done
 
       - name: 🩺 Healthcheck (jobs worker)
+        if: steps.sha_guard.outputs.deploy_jobs == 'true'
         shell: bash
         env:
-          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
           JOBS_URL="$(node -e 'const fs = require("node:fs"); const text = fs.readFileSync("jobs-deploy.log", "utf8").replace(/\u001b\[[0-9;]*m/g, ""); const matches = text.match(/https:\/\/[a-zA-Z0-9._-]+\.workers\.dev/g); process.stdout.write(matches?.at(-1) ?? "")')"
@@ -661,7 +580,7 @@ jobs:
           exit 1
 
       - name: 🔎 Check for undeployed Worker versions (jobs, on failure)
-        if: failure()
+        if: steps.sha_guard.outputs.deploy_jobs == 'true' && (failure())
         continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -672,84 +591,24 @@ jobs:
           if [ ! -f tools/ci/worker-orphan-check.ts ] || [ -z "${WRANGLER_CONFIG:-}" ]; then exit 0; fi
           node tools/ci/worker-orphan-check.ts --phase failure --name kody-jobs --config "$WRANGLER_CONFIG"
 
-      - name: 🪵 Collect wrangler logs (jobs, on failure)
-        id: jobs_wrangler_logs
-        if: failure()
-        continue-on-error: true
+      - name: Check whether product Workers changed
+        id: product_workers
+        if: steps.sha_guard.outputs.should_deploy == 'true'
         env:
-          # Scan-only: tools/ci/collect-wrangler-logs.ts drops any log file
-          # that contains one of these values. Values are never printed.
-          # List each secret this job uses by name. Never serialize the
-          # whole secrets context: it hands every repository secret to the
-          # step, and once it landed every Deploy run was held as
-          # action_required.
-          # tools/ci/wrangler-log-scan-secrets.node.test.ts keeps this in sync.
-          WRANGLER_LOG_SCAN_SECRETS: >-
-            {"CLOUDFLARE_API_TOKEN": ${{ toJSON(secrets.CLOUDFLARE_API_TOKEN)
-            }}, "SENTRY_DSN": ${{ toJSON(secrets.SENTRY_DSN) }}}
+          DEPLOY_ORIGIN: ${{ steps.sha_guard.outputs.deploy_main }}
+          DEPLOY_PLATFORM: ${{ steps.sha_guard.outputs.deploy_platform }}
+          DEPLOY_RUNTIME: ${{ steps.sha_guard.outputs.deploy_runtime }}
         run: |
-          if [ ! -f tools/ci/collect-wrangler-logs.ts ]; then exit 0; fi
-          node tools/ci/collect-wrangler-logs.ts --from "$HOME/.config/.wrangler/logs" --out "$RUNNER_TEMP/wrangler-logs"
-
-      - name: 📤 Upload wrangler logs (jobs, on failure)
-        if: failure() && steps.jobs_wrangler_logs.outputs.has_logs == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: wrangler-logs-jobs-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/wrangler-logs/
-          if-no-files-found: ignore
-          retention-days: 5
-
-  deploy:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🚀 Deploy to production
-    timeout-minutes: 60
-    needs:
-      - sha-guard
-      - require-worker-tokens
-      - deploy-jobs-worker
-      - deploy-highlight-worker
-      - deploy-push-queue-worker
-    if: >-
-      always() && !cancelled() && needs.sha-guard.result == 'success' &&
-      needs.require-worker-tokens.result == 'success' &&
-      needs.sha-guard.outputs.should_deploy == 'true' &&
-      (needs.deploy-jobs-worker.result == 'success' ||
-        needs.deploy-jobs-worker.result == 'skipped') &&
-      (needs.deploy-highlight-worker.result == 'success' ||
-        needs.deploy-highlight-worker.result == 'skipped') &&
-      (needs.deploy-push-queue-worker.result == 'success' ||
-        needs.deploy-push-queue-worker.result == 'skipped') &&
-      (needs.sha-guard.outputs.deploy_main == 'true' ||
-        needs.sha-guard.outputs.deploy_platform == 'true' ||
-        needs.sha-guard.outputs.deploy_runtime == 'true')
-    outputs:
-      capability_vector_reindex_required:
-        ${{ steps.resources.outputs.capability_vector_reindex_required }}
-      deploy_url: ${{ steps.deploy.outputs.url }}
-    environment:
-      name: production
-      url: ${{ steps.deploy.outputs.url }}
-    steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          ref: ${{ needs.sha-guard.outputs.deploy_sha }}
-          fetch-depth: 0
-
-      - name: 🟢 Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 26
-          cache: npm
-
-      - name: 📥 Install Dependencies
-        run: npm ci
+          if [[ "$DEPLOY_ORIGIN" == true || "$DEPLOY_PLATFORM" == true || "$DEPLOY_RUNTIME" == true ]]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: 📝 Prepare worker env
+        if: steps.product_workers.outputs.deploy == 'true'
         run: cp packages/worker/.env.example packages/worker/.env
 
       - name: 🧱 Ensure production resources
+        if: steps.product_workers.outputs.deploy == 'true'
         id: resources
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -784,9 +643,10 @@ jobs:
       - name: 🧩 Generate runtime worker config
         id: runtime_config
         if: >-
-          needs.sha-guard.outputs.deploy_runtime == 'true' ||
-          needs.sha-guard.outputs.deploy_platform == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_runtime == 'true' ||
+            steps.sha_guard.outputs.deploy_platform == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         run: |
           set -euo pipefail
           node tools/ci/runtime-worker-config.ts generate \
@@ -803,8 +663,9 @@ jobs:
       - name: 🧩 Generate platform worker config
         id: platform_config
         if: >-
-          needs.sha-guard.outputs.deploy_platform == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_platform == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         run: |
           set -euo pipefail
           node tools/ci/platform-worker-config.ts generate \
@@ -820,7 +681,9 @@ jobs:
       # makes classic secret bulk fail with Cloudflare 10215; report which
       # version and which run uploaded it before secret sync runs.
       - name: 🔎 Check for undeployed Worker versions (preflight)
-        if: steps.resources.outputs.origin_deploy_mode != 'fresh'
+        if:
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.resources.outputs.origin_deploy_mode != 'fresh')
         continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -843,6 +706,7 @@ jobs:
           fi
 
       - name: 🔐 Sync Cloudflare Secrets (bulk)
+        if: steps.product_workers.outputs.deploy == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_APP_API_TOKEN: ${{ secrets.CLOUDFLARE_APP_API_TOKEN }}
@@ -925,8 +789,9 @@ jobs:
       # kody-runtime. Preview uses the same empty-env pin.
       - name: 🔐 Sync Cloudflare Secrets to runtime worker (bulk)
         if: >-
-          needs.sha-guard.outputs.deploy_runtime == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_runtime == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_RUNTIME_API_TOKEN:
@@ -951,8 +816,9 @@ jobs:
       # --env "" with --name: same wrangler suffix pitfall as runtime.
       - name: 🔐 Sync Cloudflare Secrets to platform worker (bulk)
         if: >-
-          needs.sha-guard.outputs.deploy_platform == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_platform == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         env:
           # A fresh account has no Worker version for versions secret bulk to patch.
           PLATFORM_SECRET_MODE:
@@ -1018,6 +884,7 @@ jobs:
           --set-from-env-optional ECP_FRAME_SIGNING_KEYS
 
       - name: 🗄️ Apply D1 Migrations
+        if: steps.product_workers.outputs.deploy == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
@@ -1026,6 +893,7 @@ jobs:
           node ./wrangler-env.ts d1 migrations apply AUDIT_DB --remote --config "$WRANGLER_CONFIG"
 
       - name: Check required data backfills
+        if: steps.product_workers.outputs.deploy == 'true'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -1036,11 +904,13 @@ jobs:
       # entry so platform/runtime transferred_classes have a source script.
       # Steady-state production never takes this path.
       - name: ☁️ Bootstrap fresh origin Worker (full entry)
-        if: steps.resources.outputs.origin_deploy_mode == 'fresh'
+        if:
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.resources.outputs.origin_deploy_mode == 'fresh')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ENV: production
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           WRANGLER_CONFIG:
             ${{ steps.resources.outputs.origin_bootstrap_wrangler_config }}
         run: |
@@ -1088,11 +958,12 @@ jobs:
       - name: ☁️ Deploy platform worker to Cloudflare Workers
         id: deploy_platform
         if: >-
-          needs.sha-guard.outputs.deploy_platform == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_platform == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           WRANGLER_CONFIG:
             ${{ steps.platform_config.outputs.platform_wrangler_config }}
           # Split deploy (tools/ci/split-worker-deploy.ts): versions upload
@@ -1102,7 +973,7 @@ jobs:
           KODY_SPLIT_DEPLOY_TAG:
             ${{ steps.resources.outputs.origin_deploy_mode != 'fresh' &&
             format('gh-{0}-{1}', github.run_id, github.run_attempt) || '' }}
-          KODY_SPLIT_DEPLOY_MESSAGE: ${{ needs.sha-guard.outputs.deploy_sha }}
+          KODY_SPLIT_DEPLOY_MESSAGE: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
 
@@ -1152,11 +1023,12 @@ jobs:
       - name: ☁️ Deploy runtime worker to Cloudflare Workers
         id: deploy_runtime
         if: >-
-          needs.sha-guard.outputs.deploy_runtime == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_runtime == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           WRANGLER_CONFIG:
             ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
           # Split deploy (tools/ci/split-worker-deploy.ts): versions upload
@@ -1166,7 +1038,7 @@ jobs:
           KODY_SPLIT_DEPLOY_TAG:
             ${{ steps.resources.outputs.origin_deploy_mode != 'fresh' &&
             format('gh-{0}-{1}', github.run_id, github.run_attempt) || '' }}
-          KODY_SPLIT_DEPLOY_MESSAGE: ${{ needs.sha-guard.outputs.deploy_sha }}
+          KODY_SPLIT_DEPLOY_MESSAGE: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
 
@@ -1213,10 +1085,11 @@ jobs:
       - name: 🧾 Collect deploy info
         id: deploy_info
         if: >-
-          needs.sha-guard.outputs.deploy_main == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_main == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         env:
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           DEPLOY_ENVIRONMENT: production
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -1227,8 +1100,9 @@ jobs:
       - name: Find retained production client assets
         id: retained_assets
         if: >-
-          needs.sha-guard.outputs.deploy_main == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_main == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         uses: actions/github-script@v8
         with:
           script: |
@@ -1255,7 +1129,9 @@ jobs:
             core.info('No retained archive yet; this deployment starts asset retention.')
 
       - name: Restore retained production client assets
-        if: steps.retained_assets.outputs.artifact_id != ''
+        if:
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.retained_assets.outputs.artifact_id != '')
         uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ steps.retained_assets.outputs.artifact_id }}
@@ -1267,13 +1143,14 @@ jobs:
       - name: ☁️ Deploy to Cloudflare Workers
         id: deploy
         if: >-
-          needs.sha-guard.outputs.deploy_main == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_main == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ENV: production
           APP_BASE_URL: ${{ vars.APP_BASE_URL }}
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           APP_DEPLOY_INFO: ${{ steps.deploy_info.outputs.app_deploy_info }}
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
           KODY_RETAIN_CLIENT_ASSETS: '1'
@@ -1284,7 +1161,7 @@ jobs:
           KODY_SPLIT_DEPLOY_TAG:
             ${{ steps.resources.outputs.origin_deploy_mode != 'fresh' &&
             format('gh-{0}-{1}', github.run_id, github.run_attempt) || '' }}
-          KODY_SPLIT_DEPLOY_MESSAGE: ${{ needs.sha-guard.outputs.deploy_sha }}
+          KODY_SPLIT_DEPLOY_MESSAGE: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
           # Explicit --name: Vite emits a flattened wrangler.json whose
@@ -1335,41 +1212,15 @@ jobs:
             echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Save deployed production client assets
-        if: steps.deploy.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: production-client-assets
-          path: .tmp/deployed-client-assets/
-          if-no-files-found: error
-          retention-days: 8
-
-      - name: 📤 Upload Worker source maps to Sentry
-        env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
-          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
-          APP_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
-          # Workers are already live; keep sourcemap upstream blips visible
-          # via ::warning:: / step summary instead of failing the job and
-          # skipping API/status siblings (#4116).
-          SENTRY_UPLOAD_SOFT_FAIL: '1'
-        run: |
-          set -euo pipefail
-          if [ -z "${SENTRY_AUTH_TOKEN:-}" ] || [ -z "${SENTRY_ORG:-}" ] || [ -z "${SENTRY_PROJECT:-}" ]; then
-            echo "Skipping Sentry source map upload (set SENTRY_AUTH_TOKEN secret and SENTRY_ORG / SENTRY_PROJECT repo variables)."
-            exit 0
-          fi
-          npm run sentry:upload-sourcemaps
-
       - name: 🩺 Healthcheck (production)
         if: >-
-          needs.sha-guard.outputs.deploy_main == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_main == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         shell: bash
         env:
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
 
@@ -1409,12 +1260,13 @@ jobs:
 
       - name: 🩺 Healthcheck platform worker (production)
         if: >-
-          needs.sha-guard.outputs.deploy_platform == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_platform == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         shell: bash
         env:
           PLATFORM_URL: ${{ steps.deploy_platform.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
 
@@ -1454,12 +1306,13 @@ jobs:
 
       - name: 🩺 Healthcheck runtime worker (production)
         if: >-
-          needs.sha-guard.outputs.deploy_runtime == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_runtime == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         shell: bash
         env:
           RUNTIME_URL: ${{ steps.deploy_runtime.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
 
@@ -1499,8 +1352,9 @@ jobs:
 
       - name: 🧪 Origin-only execute smoke check (production)
         if: >-
-          needs.sha-guard.outputs.deploy_main == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_main == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         shell: bash
         env:
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
@@ -1545,12 +1399,13 @@ jobs:
 
       - name: 🌍 Multi-region healthcheck (production)
         if: >-
-          needs.sha-guard.outputs.deploy_main == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.sha_guard.outputs.deploy_main == 'true' ||
+            steps.resources.outputs.origin_deploy_mode == 'fresh')
         shell: bash
         env:
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
           # The healthcheck above runs from this US runner only. Globalping
@@ -1568,7 +1423,38 @@ jobs:
             REGIONAL_HEALTH_WINDOW_SECONDS=150 \
             node tools/ci/regional-health-check.ts
 
+      - name: Save deployed production client assets
+        if:
+          steps.product_workers.outputs.deploy == 'true' &&
+          (steps.deploy.outcome == 'success')
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-client-assets
+          path: .tmp/deployed-client-assets/
+          if-no-files-found: error
+          retention-days: 8
+
+      - name: 📤 Upload Worker source maps to Sentry
+        if: steps.product_workers.outputs.deploy == 'true'
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+          APP_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
+          # Workers are already live; keep sourcemap upstream blips visible
+          # via ::warning:: / step summary instead of failing the job and
+          # skipping API/status siblings (#4116).
+          SENTRY_UPLOAD_SOFT_FAIL: '1'
+        run: |
+          set -euo pipefail
+          if [ -z "${SENTRY_AUTH_TOKEN:-}" ] || [ -z "${SENTRY_ORG:-}" ] || [ -z "${SENTRY_PROJECT:-}" ]; then
+            echo "Skipping Sentry source map upload (set SENTRY_AUTH_TOKEN secret and SENTRY_ORG / SENTRY_PROJECT repo variables)."
+            exit 0
+          fi
+          npm run sentry:upload-sourcemaps
+
       - name: 🧭 Reindex capability vectors (Vectorize)
+        if: steps.product_workers.outputs.deploy == 'true'
         shell: bash
         env:
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
@@ -1589,7 +1475,7 @@ jobs:
           node tools/ci/reindex-capabilities.ts --url "$DEPLOY_URL" --phases capabilities
 
       - name: 🔎 Check for undeployed Worker versions (on failure)
-        if: failure()
+        if: steps.product_workers.outputs.deploy == 'true' && (failure())
         continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -1613,7 +1499,7 @@ jobs:
 
       - name: 🪵 Collect wrangler logs (on failure)
         id: wrangler_logs
-        if: failure()
+        if: failure() && steps.sha_guard.outputs.should_deploy == 'true'
         continue-on-error: true
         env:
           # Scan-only: tools/ci/collect-wrangler-logs.ts drops any log file
@@ -1635,8 +1521,10 @@ jobs:
             "CLOUDFLARE_OBSERVABILITY_READ_TOKEN": ${{
             toJSON(secrets.CLOUDFLARE_OBSERVABILITY_READ_TOKEN) }},
             "CLOUDFLARE_RUNTIME_API_TOKEN": ${{
-            toJSON(secrets.CLOUDFLARE_RUNTIME_API_TOKEN) }}, "COOKIE_SECRET":
-            ${{ toJSON(secrets.COOKIE_SECRET) }}, "DISCORD_BOT_TOKEN": ${{
+            toJSON(secrets.CLOUDFLARE_RUNTIME_API_TOKEN) }},
+            "CLOUDFLARE_STATUS_API_TOKEN": ${{
+            toJSON(secrets.CLOUDFLARE_STATUS_API_TOKEN) }}, "COOKIE_SECRET": ${{
+            toJSON(secrets.COOKIE_SECRET) }}, "DISCORD_BOT_TOKEN": ${{
             toJSON(secrets.DISCORD_BOT_TOKEN) }}, "DISCORD_GUILD_ID": ${{
             toJSON(secrets.DISCORD_GUILD_ID) }}, "DISCORD_MEMBER_ROLE_ID": ${{
             toJSON(secrets.DISCORD_MEMBER_ROLE_ID) }}, "DISCORD_PRO_ROLE_ID":
@@ -1696,7 +1584,6 @@ jobs:
     # `kind`, memory/package/job `userId`/`status`) stop returning nothing.
     # A separate job so re-running it alone retries with the same outputs.
     needs:
-      - sha-guard
       - deploy
     if: >-
       always() && !cancelled() && needs.deploy.result == 'success' &&
@@ -1707,7 +1594,7 @@ jobs:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
-          ref: ${{ needs.sha-guard.outputs.deploy_sha }}
+          ref: ${{ needs.deploy.outputs.deploy_sha }}
 
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
@@ -1739,21 +1626,10 @@ jobs:
     # production worker that predates the endpoints it expects (for example
     # /health/components), which would open spurious incidents.
     needs:
-      - sha-guard
-      - require-worker-tokens
       - deploy
-    # always() is required: `deploy` itself uses always() so it can run
-    # after skipped jobs/highlight siblings. Without always() here, GitHub
-    # skips this job whenever those siblings were skipped — even when the
-    # path filter set deploy_status_worker=true (see #2143: guard matched
-    # packages/status/ but this job never started).
-    # require-worker-tokens already gated STATUS (and APP/RUNTIME) before any
-    # sibling mutation; re-check here only if that job somehow did not run.
     if: >-
-      always() && !cancelled() && needs.sha-guard.result == 'success' &&
-      needs.require-worker-tokens.result == 'success' && needs.deploy.result ==
-      'success' && needs.sha-guard.outputs.should_deploy == 'true' &&
-      needs.sha-guard.outputs.deploy_status_worker == 'true'
+      needs.deploy.outputs.should_deploy == 'true' &&
+      needs.deploy.outputs.deploy_status_worker == 'true'
     environment:
       name: production
       url: https://status.kody.codes
@@ -1761,7 +1637,7 @@ jobs:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
-          ref: ${{ needs.sha-guard.outputs.deploy_sha }}
+          ref: ${{ needs.deploy.outputs.deploy_sha }}
           fetch-depth: 0
 
       - name: 🟢 Setup Node
@@ -1777,7 +1653,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          DEPLOY_COMMIT_SHA: ${{ needs.deploy.outputs.deploy_sha }}
         run: |
           set -euo pipefail
 
@@ -1861,7 +1737,7 @@ jobs:
       - name: 🩺 Healthcheck (status worker)
         shell: bash
         env:
-          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ needs.deploy.outputs.deploy_sha }}
         run: |
           set -euo pipefail
           HEALTHCHECK_URL="https://status.kody.codes/health"
@@ -1892,20 +1768,12 @@ jobs:
     name: 🔌 Deploy API worker (api.kody.codes)
     timeout-minutes: 8
     # The KODY_API service binding targets the origin's KodyApi entrypoint,
-    # so this deploys after origin. `deploy` may be skipped when only the
-    # edge worker changed; the binding then targets the live origin.
-    # require-worker-tokens must succeed: when that job fails, `deploy` is
-    # skipped (not failed), and skipped must not greenlight an API rollout.
+    # so this deploys after origin when the release includes origin changes.
     needs:
-      - sha-guard
-      - require-worker-tokens
       - deploy
     if: >-
-      always() && !cancelled() && needs.sha-guard.result == 'success' &&
-      needs.require-worker-tokens.result == 'success' &&
-      needs.sha-guard.outputs.should_deploy == 'true' &&
-      needs.sha-guard.outputs.deploy_api_worker == 'true' &&
-      (needs.deploy.result == 'success' || needs.deploy.result == 'skipped')
+      needs.deploy.outputs.should_deploy == 'true' &&
+      needs.deploy.outputs.deploy_api_worker == 'true'
     environment:
       name: production
       url: https://api.kody.codes
@@ -1913,7 +1781,7 @@ jobs:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
-          ref: ${{ needs.sha-guard.outputs.deploy_sha }}
+          ref: ${{ needs.deploy.outputs.deploy_sha }}
           fetch-depth: 0
 
       - name: 🟢 Setup Node
@@ -1929,7 +1797,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          DEPLOY_COMMIT_SHA: ${{ needs.deploy.outputs.deploy_sha }}
         run: |
           set -euo pipefail
 
@@ -1962,7 +1830,7 @@ jobs:
       - name: 🩺 Healthcheck (API worker)
         shell: bash
         env:
-          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ needs.deploy.outputs.deploy_sha }}
         run: |
           set -euo pipefail
           API_URL="https://api.kody.codes"
@@ -2000,17 +1868,13 @@ jobs:
     # Independent of origin: docs fetch the live OpenAPI JSON over HTTPS.
     # Deploys after the API worker when that job ran, so a brand-new API
     # hostname is live before docs proxy it; skipped API deploys are fine.
-    # Same require-worker-tokens gate as API: a token failure must not leave
-    # docs deploying while origin/API stay rolled back.
     needs:
-      - sha-guard
-      - require-worker-tokens
+      - deploy
       - deploy-api-worker
     if: >-
-      always() && !cancelled() && needs.sha-guard.result == 'success' &&
-      needs.require-worker-tokens.result == 'success' &&
-      needs.sha-guard.outputs.should_deploy == 'true' &&
-      needs.sha-guard.outputs.deploy_api_docs_worker == 'true' &&
+      always() && !cancelled() && needs.deploy.result == 'success' &&
+      needs.deploy.outputs.should_deploy == 'true' &&
+      needs.deploy.outputs.deploy_api_docs_worker == 'true' &&
       (needs.deploy-api-worker.result == 'success' ||
         needs.deploy-api-worker.result == 'skipped')
     environment:
@@ -2020,7 +1884,7 @@ jobs:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
-          ref: ${{ needs.sha-guard.outputs.deploy_sha }}
+          ref: ${{ needs.deploy.outputs.deploy_sha }}
           fetch-depth: 0
 
       - name: 🟢 Setup Node
@@ -2036,7 +1900,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          DEPLOY_COMMIT_SHA: ${{ needs.deploy.outputs.deploy_sha }}
         run: |
           set -euo pipefail
 
@@ -2066,7 +1930,7 @@ jobs:
       - name: 🩺 Healthcheck (API docs worker)
         shell: bash
         env:
-          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ needs.deploy.outputs.deploy_sha }}
         run: |
           set -euo pipefail
           DOCS_URL="https://api-docs.kody.codes"
@@ -2103,10 +1967,10 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🛟 Deploy DR backup control plane
     timeout-minutes: 8
-    needs: sha-guard
+    needs: deploy
     if: >-
-      needs.sha-guard.outputs.should_deploy == 'true' &&
-      needs.sha-guard.outputs.deploy_backup_control_plane == 'true'
+      needs.deploy.outputs.should_deploy == 'true' &&
+      needs.deploy.outputs.deploy_backup_control_plane == 'true'
     environment:
       name: production
       url: https://kody-dr.kentcdodds.com
@@ -2114,7 +1978,7 @@ jobs:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
-          ref: ${{ needs.sha-guard.outputs.deploy_sha }}
+          ref: ${{ needs.deploy.outputs.deploy_sha }}
           fetch-depth: 0
 
       - name: 🟢 Setup Node
@@ -2158,7 +2022,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.DR_DEPLOY_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.DR_BACKUP_ACCOUNT_ID }}
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          DEPLOY_COMMIT_SHA: ${{ needs.deploy.outputs.deploy_sha }}
         run: |
           set -euo pipefail
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
@@ -2196,11 +2060,11 @@ jobs:
           done
 
   deploy-nx-cache-worker:
-    needs: sha-guard
+    needs: deploy
     if: >-
-      needs.sha-guard.outputs.should_deploy == 'true' &&
-      needs.sha-guard.outputs.deploy_nx_cache_worker == 'true'
+      needs.deploy.outputs.should_deploy == 'true' &&
+      needs.deploy.outputs.deploy_nx_cache_worker == 'true'
     uses: ./.github/workflows/nx-cache-deploy.yml
     secrets: inherit
     with:
-      sha: ${{ needs.sha-guard.outputs.deploy_sha }}
+      sha: ${{ needs.deploy.outputs.deploy_sha }}

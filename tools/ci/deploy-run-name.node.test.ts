@@ -14,3 +14,19 @@ test('deploy run name and summary show the SHA the run deploys', () => {
 		/echo "Deploy SHA: \\`\$DEPLOY_SHA\\`"[\s\S]*>> "\$GITHUB_STEP_SUMMARY"/,
 	)
 })
+
+test('production checks precede installs and worker mutations in the deploy job', () => {
+	expect(workflow).not.toMatch(/^ {2}(sha-guard|require-worker-tokens):/m)
+	const guard = workflow.indexOf('id: sha_guard')
+	const tokens = workflow.indexOf(
+		'name: 🔒 Check Worker-scoped Cloudflare tokens',
+	)
+	const dependencies = workflow.indexOf('name: 📥 Install Dependencies')
+	const jobs = workflow.indexOf('name: 🧱 Ensure jobs worker resources')
+	const origin = workflow.indexOf('name: 🧱 Ensure production resources')
+	expect(guard).toBeGreaterThan(0)
+	expect(tokens).toBeGreaterThan(guard)
+	expect(dependencies).toBeGreaterThan(tokens)
+	expect(jobs).toBeGreaterThan(dependencies)
+	expect(origin).toBeGreaterThan(jobs)
+})
