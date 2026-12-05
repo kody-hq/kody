@@ -15,6 +15,8 @@ on:
       - 'tools/publish-cli.ts'
       - 'tools/npm-release-readiness.ts'
       - '.github/workflows/publish-cli.yml'
+  pull_request:
+    types: [labeled]
 
 permissions:
   contents: write
@@ -23,12 +25,18 @@ permissions:
 # Two merges in a row used to plan the same version and race to npm (409).
 # Queue instead; a newer pending run supersedes an older one since it checks
 # out a later main that already contains the older changes.
+# A probe must not read latest while a release is promoting it.
 concurrency:
-  group: publish-cli
+  group: >-
+    ${{ (github.event_name != 'pull_request' || (github.event.label.name ==
+    'npm-dist-tag-probe' && github.event.pull_request.head.repo.full_name ==
+    github.repository)) && 'publish-cli' || format('publish-cli-skipped-{0}',
+    github.run_id) }}
   cancel-in-progress: false
 
 jobs:
   publish:
+    if: github.event_name != 'pull_request'
     # npm --provenance rejects self-hosted runners ("Unsupported GitHub
     # Actions runner environment: self-hosted"). Keep this job on
     # GitHub-hosted ubuntu-latest even if vars.CI_RUNNER points elsewhere.
@@ -57,3 +65,49 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node tools/publish-cli.ts
+
+  dist-tag-probe:
+    if: >-
+      github.event_name == 'pull_request' && github.event.label.name ==
+      'npm-dist-tag-probe' && github.event.pull_request.head.repo.full_name ==
+      github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - name: 📦 Install npm with OIDC dist-tag support
+        run: |
+          npm install --global npm@11.21.3
+          version="$(npm --version)"
+          if [ "$version" != 11.21.3 ]; then
+            echo "::error::Expected npm 11.21.3 for OIDC dist-tag support (requires 11.21.0 or later), got $version."
+            exit 1
+          fi
+      - name: Check trusted publishing OIDC for both packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe_log="$(mktemp)"
+          trap 'rm -f "$probe_log"' EXIT
+          for package in @kodycodes/dev-runtime @kodycodes/cli; do
+            current="$(npm view "$package@latest" version --prefer-online)"
+            if [ -z "$current" ]; then
+              echo "::error::No latest version found for $package."
+              exit 1
+            fi
+            if ! npm dist-tag add "$package@$current" latest --loglevel verbose --logs-max 0 >"$probe_log" 2>&1; then
+              echo "::error::npm dist-tag add failed for $package@$current."
+              exit 1
+            fi
+            npm view "$package" dist-tags --json --prefer-online
+            if ! grep -Fq 'oidc Successfully retrieved and set token' "$probe_log"; then
+              echo "::error::npm did not confirm an OIDC token exchange for $package."
+              exit 1
+            fi
+            if ! grep -Fq 'is already set to version' "$probe_log"; then
+              echo "::error::Expected a no-op for $package@$current; inspect the current tags."
+              exit 1
+            fi
+            echo "OIDC exchange succeeded for $package; npm skipped the write because latest is unchanged."
+          done
