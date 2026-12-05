@@ -1,29 +1,18 @@
 # Usage metering
 
-## Contents
+Usage events are recorded at runtime chokepoints for cost attribution, credit
+debits, admin cohort views and abuse detection. Plans and enforcement live in
+[Entitlements](./entitlements.md).
 
-- [Per-user isolation](#per-user-isolation)
-- [The event schema](#the-event-schema)
-- [Sinks](#sinks)
-- [Agent package conversation uses](#agent-package-conversation-uses)
-- [Helper contract](#helper-contract)
-- [Recipe: instrumenting a new chokepoint](#recipe-instrumenting-a-new-chokepoint)
-- [Execute interpretable share (`q`)](#execute-interpretable-share-q)
-- [MCP search duration](#mcp-search-duration)
-- [Recap rollups](#recap-rollups)
-- [Onboarding funnel](#onboarding-funnel)
-- [Legacy package-app mount](#legacy-package-app-mount)
-- [Reading the data](#reading-the-data)
-- [Usage campaign](#usage-campaign)
-
-Kody records per-user usage events at runtime chokepoints for cost attribution,
-admin cohort views, and abuse detection. This document describes the event
-schema, the `recordUsage()` helper contract, which chokepoints are instrumented,
-and the recipe for instrumenting a new chokepoint.
-
-Deliberately out of scope: quotas, plans, billing, enforcement, and admin
-dashboards (see [Entitlements](./entitlements.md) for plan limits). This
-document covers event capture and rollups only.
+- Write events with [`recordUsage()`](#helper-contract); it never throws. Add a
+  metric with the [recipe](#recipe-instrumenting-a-new-chokepoint).
+- `eventType` is a closed union in
+  `packages/worker/universal/usage-event-types.ts`.
+- Production writes go to Analytics Engine; D1 `usage_rollups` is an hourly
+  derived recompute ([sinks](#sinks)). Never enforce on Analytics Engine.
+- Never sum durations across event types; layers nest
+  ([nesting](#nesting-metrics-are-independent-do-not-sum-across-types)).
+- Query recipes: [reading the data](#reading-the-data).
 
 ## Per-user isolation
 

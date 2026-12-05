@@ -1,18 +1,18 @@
 # Security
 
-Security-relevant patterns in the Worker, and the reasoning behind them. This
-doc is the authoritative record of what is protected, what is intentionally out
-of scope, and the invariants future changes must not regress. See the 2026-05-01
-and 2026-07-01 internal security audits for the underlying findings, and
-[the 2026-09-16 codebase audit](../audits/2026-09-16-codebase-audit.md) for a
-later cross-cutting review.
+What is protected, what is out of scope, and the invariants changes must not
+regress. The root invariant: **every read and write path is scoped by
+`userId`**; cross-user sharing is a bug. Fleet layout:
+[architecture](architecture/index.md#production-worker-fleet). Later
+cross-cutting review:
+[2026-09-16 codebase audit](../audits/2026-09-16-codebase-audit.md).
 
-Kody is a multi-worker Cloudflare app: a TanStack Start browser UI and
-OAuth-protected MCP HTTP on origin, platform Durable Objects on `kody-platform`,
-package apps on `kody-runtime`, and cron on `kody-jobs`. It is multi-user, so
-the overarching invariant is that **every read/write path is scoped by
-`userId`**. Cross-user data sharing is a bug, not a feature. See
-[architecture](architecture/index.md#production-worker-fleet).
+- Read the [invariants](#invariants-for-future-agents-do-not-regress) before
+  touching auth, routing, responses or package-app surfaces.
+- Fix the pattern, not the line: [variant check](#variant-check).
+- Identity flows: [authentication](./architecture/authentication.md). Roles and
+  grants: [authorization](./architecture/authorization.md). Quotas and abuse
+  ceilings: [entitlements](./architecture/entitlements.md).
 
 ## Invariants for future agents (do not regress)
 
@@ -632,10 +632,9 @@ before the 10 MB cap can apply.
 
 ## Password policy
 
-Signup, password-reset confirmation, and signed-in password change enforce a
-minimum password length via `@kody-internal/shared/password-policy.ts`. The
-server is the trust boundary; the browser hint is advisory. Login does not
-re-check length, so existing accounts are never locked out.
+One server-side policy (`@kody-internal/shared/password-policy.ts`) for signup,
+reset and change; login never re-checks length. Details:
+[authentication](./architecture/authentication.md#password-policy).
 
 ## OAuth / MCP hardening
 
