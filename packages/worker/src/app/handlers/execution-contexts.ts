@@ -619,6 +619,27 @@ export type ExecutionContextDaemonAction =
 	| 'restart'
 	| 'update'
 	| 'logs'
+	| 'problems'
+
+export type ExecutionContextDaemonProblem = {
+	code: string
+	message: string
+	fix: string | null
+}
+
+/** The daemon's own problems from its live status, each with its fix. */
+function daemonProblemsOf(result: Record<string, unknown>) {
+	const daemon = result.daemon as { problems?: unknown } | null | undefined
+	if (!daemon || !Array.isArray(daemon.problems)) return null
+	return daemon.problems.flatMap(
+		(problem): Array<ExecutionContextDaemonProblem> => {
+			if (!problem || typeof problem !== 'object') return []
+			const { code, message, fix } = problem as Record<string, unknown>
+			if (typeof code !== 'string' || typeof message !== 'string') return []
+			return [{ code, message, fix: typeof fix === 'string' ? fix : null }]
+		},
+	)
+}
 
 export async function setExecutionContextHopRecordingForUser(
 	input: ScopedInput & { contextId: string; enabled: boolean },
@@ -647,6 +668,7 @@ export async function runExecutionContextDaemonActionForUser(
 			restart: executionContextCapabilityNames.daemonRestart,
 			update: executionContextCapabilityNames.daemonUpdate,
 			logs: executionContextCapabilityNames.daemonLogs,
+			problems: executionContextCapabilityNames.daemonStatus,
 		}[input.action]
 		const result = await callCapability(scope, name, {
 			id: input.contextId,
@@ -657,6 +679,7 @@ export async function runExecutionContextDaemonActionForUser(
 		})
 		return {
 			ok: true as const,
+			problems: input.action === 'problems' ? daemonProblemsOf(result) : null,
 			lines: Array.isArray(result.lines)
 				? result.lines.filter(
 						(line): line is string => typeof line === 'string',

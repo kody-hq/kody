@@ -18,7 +18,9 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import semver from 'semver'
 import { killProcessTree } from '../process-tree.js'
+import type { ServiceProblem } from './service.js'
 import { cliConfigDir } from '../store.js'
+import { nodeUpgradeHint, nodeVersionOf, workingNodePath } from './node-path.js'
 
 /**
  * Daemon auto-update: every few hours (and on start) the daemon asks npm for
@@ -152,6 +154,46 @@ function updateState(
 	const next = change(readUpdateState(store))
 	writeJsonAtomic(join(store, 'update-state.json'), next)
 	return next
+}
+
+/**
+ * The update this daemon could not make, as a problem for `kody daemon status`
+ * and the context page: the failing install or start of the newest release,
+ * else a failed check.
+ */
+export function autoUpdateProblem(
+	state: UpdateState,
+	selfVersion: string,
+): ServiceProblem | null {
+	const latest = state.lastLatest
+	const failure =
+		latest && isNewer(latest, selfVersion) ? state.failures?.[latest] : null
+	if (failure) {
+		const next = state.bad?.includes(latest!)
+			? 'it is skipped until a newer release'
+			: `next try after ${failure.nextAttemptAt}`
+		return {
+			code: 'auto-update-failed',
+			message: `Auto-update could not move to kody ${latest} (${failure.count} attempt(s), ${next}): ${failure.error}`,
+			fix: 'kody update',
+		}
+	}
+	if (!state.lastError) return null
+	return {
+		code: 'auto-update-failed',
+		message: `The last auto-update check${state.lastCheckAt ? ` (${state.lastCheckAt})` : ''} failed: ${state.lastError}`,
+		fix: 'kody update',
+	}
+}
+
+/** The last check and attempt, for the daemon's status reply. */
+export function autoUpdateSnapshot(state: UpdateState) {
+	return {
+		lastCheckAt: state.lastCheckAt ?? null,
+		latestVersion: state.lastLatest ?? null,
+		lastError: state.lastError ?? null,
+		lastAttempt: state.history?.at(-1) ?? null,
+	}
 }
 
 function recordEvent(store: string, event: UpdateEvent) {
@@ -429,6 +471,7 @@ export function extractPackage(gzipped: Buffer, dest: string) {
 type PackageJson = {
 	name?: string
 	version?: string
+	engines?: { node?: string }
 	dependencies?: Record<string, string>
 	optionalDependencies?: Record<string, string>
 }
@@ -509,8 +552,9 @@ function linkDependenciesFrom(input: {
 /** npm next to node, on PATH, or in the usual install folders. */
 function findNpm(env: NodeJS.ProcessEnv = process.env) {
 	const bin = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+	const node = process.versions.electron ? null : workingNodePath()
 	const dirs = [
-		...(process.versions.electron ? [] : [dirname(process.execPath)]),
+		...(node ? [dirname(node)] : []),
 		...(env.PATH ?? '').split(delimiter),
 		'/opt/homebrew/bin',
 		'/usr/local/bin',
@@ -525,9 +569,13 @@ function findNpm(env: NodeJS.ProcessEnv = process.env) {
 
 type StepResult = { ok: boolean; output: string }
 
+type NodeBinary = { path: string; version: string | null }
+
 export type InstallDeps = {
-	/** Runs `<cli entry> version` and returns stdout; overridable in tests. */
-	smokeTest?: (entry: string) => StepResult | Promise<StepResult>
+	/** Runs `<node> <cli entry> version` and returns stdout; overridable in tests. */
+	smokeTest?: (entry: string, node: string) => StepResult | Promise<StepResult>
+	/** The Node.js a new version runs on; null when there is none. */
+	node?: () => NodeBinary | null | Promise<NodeBinary | null>
 	/** Installs a tarball's dependencies with npm into `prefix`. */
 	npmInstall?: (input: {
 		prefix: string
@@ -571,8 +619,22 @@ function runStep(
 	})
 }
 
-async function defaultSmokeTest(entry: string) {
-	const result = await runStep(process.execPath, [entry, 'version'], {
+/**
+ * The Node.js this daemon relaunches with: its own binary, or, once an upgrade
+ * deleted that, the stable alias or the node on PATH.
+ */
+async function findWorkingNode(): Promise<NodeBinary | null> {
+	const path = workingNodePath()
+	return path ? { path, version: await nodeVersionOf(path) } : null
+}
+
+/** Why no Node.js can run `version`, with the fix. */
+function noWorkingNodeMessage(version: string) {
+	return `no Node.js to run kody ${version} with: ${process.execPath} no longer exists (${nodeUpgradeHint}) and no node was found on PATH or in the usual install folders. Install Node.js, then run: kody daemon install`
+}
+
+async function defaultSmokeTest(entry: string, node: string) {
+	const result = await runStep(node, [entry, 'version'], {
 		timeoutMs: 60_000,
 		env: {
 			...process.env,
@@ -630,7 +692,17 @@ export async function installVersion(input: {
 		join(root, 'node_modules', ...packageName.split('/'), 'dist', 'bin.js')
 	const smoke = input.deps?.smokeTest ?? defaultSmokeTest
 	const proven = async (root: string) => {
-		const result = await smoke(entryIn(root))
+		const node = await (input.deps?.node ?? findWorkingNode)()
+		if (!node) throw new Error(noWorkingNodeMessage(published.version))
+		const range = readJsonFile<PackageJson>(
+			join(root, 'node_modules', ...packageName.split('/'), 'package.json'),
+		)?.engines?.node
+		if (node.version && range && !satisfies(node.version, range)) {
+			throw new Error(
+				`kody ${published.version} needs Node.js ${range}, but ${node.path} is v${node.version}. Install a supported Node.js, then run: kody daemon install`,
+			)
+		}
+		const result = await smoke(entryIn(root), node.path)
 		if (
 			!result.ok ||
 			result.output.trim().split('\n').pop()?.trim() !== published.version
@@ -908,7 +980,8 @@ export async function superviseNewerVersion(input: {
 	args: Array<string>
 	log: (line: string) => void
 	store?: string
-	execPath?: string
+	/** Finds the node for each launch; the daemon's own may be gone by then. */
+	node?: () => string | null
 	env?: NodeJS.ProcessEnv
 	spawnFn?: typeof spawn
 }): Promise<{ kind: 'exit'; code: number } | { kind: 'fallback' }> {
@@ -917,10 +990,19 @@ export async function superviseNewerVersion(input: {
 	let previous = input.selfVersion
 	const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 	for (;;) {
-		input.log(`Auto-update: running kody ${target.version} (from ${previous}).`)
+		const node = (input.node ?? workingNodePath)()
+		if (!node) {
+			input.log(
+				`Auto-update: could not start kody ${target.version}: ${noWorkingNodeMessage(target.version)}`,
+			)
+			return { kind: 'fallback' }
+		}
+		input.log(
+			`Auto-update: running kody ${target.version} (from ${previous})${node === process.execPath ? '' : ` with ${node}, since ${process.execPath} no longer exists`}.`,
+		)
 		const startedAt = Date.now()
 		const child = (input.spawnFn ?? spawn)(
-			input.execPath ?? process.execPath,
+			node,
 			[target.entry, ...input.args],
 			{
 				stdio: 'inherit',

@@ -29,8 +29,11 @@ import {
 } from './client.js'
 import {
 	type CurrentVersion,
+	autoUpdateProblem,
 	autoUpdateSetting,
+	autoUpdateSnapshot,
 	isSourceBuild,
+	readUpdateState,
 	checkForUpdate,
 	newerInstalledVersion,
 	relaunchExitCode,
@@ -110,6 +113,7 @@ import {
 	localContextId,
 	offerInstall,
 	offerUninstallAfterRevoke,
+	repairServiceProgram,
 	runAutoUpdateCommand,
 	runDaemonEnvCommand,
 	runDaemonServiceCommand,
@@ -125,10 +129,13 @@ import {
 	serviceManagerFor,
 	isContextGoneForGood,
 	markContextGoneForGood,
+	missingProgram,
 	servicePaths,
 	stayStoppedExitCode,
 	writeJson,
+	type ServiceProblem,
 } from './service.js'
+import { unsupportedNodeMessage } from '../node-engine.js'
 import {
 	createLocalWorkerTracker,
 	reapLeftoverWorkers,
@@ -714,6 +721,34 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		if (sourceBuild && !supervised) {
 			log(sourceBuildLine(input.clientVersion))
 		}
+		const nodeProblem = unsupportedNodeMessage({
+			version: process.versions.node,
+			nodePath: process.execPath,
+			cliVersion: input.clientVersion,
+		})
+		if (nodeProblem) log(`Node.js: ${nodeProblem}`)
+		/** What `executionContextDaemonStatus` shows, each with its fix. */
+		const daemonProblems = () => {
+			const problems: Array<ServiceProblem> = []
+			if (nodeProblem) {
+				problems.push({
+					code: 'node-unsupported',
+					message: nodeProblem,
+					fix: 'kody daemon install',
+				})
+			}
+			if (manager && paths) {
+				let unit: string | null = null
+				try {
+					unit = readFileSync(paths.unitPath, 'utf8')
+				} catch {}
+				const missing = unit === null ? null : missingProgram(unit, manager)
+				if (missing) problems.push(missing)
+			}
+			const update = autoUpdateProblem(readUpdateState(), input.clientVersion)
+			if (update) problems.push(update)
+			return problems
+		}
 		// A newer verified CLI is installed (by this or another daemon): run it.
 		if (!supervised && (await readAutoUpdate()).enabled) {
 			const newer = newerInstalledVersion({ selfVersion: input.clientVersion })
@@ -1106,6 +1141,8 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 								backgroundCommands: hostCommands.runningBackground(),
 								draining: drain.signal.aborted,
 								paused,
+								updates: autoUpdateSnapshot(readUpdateState()),
+								problems: daemonProblems(),
 							}
 						case 'restart': {
 							if (!restartable) {
@@ -1230,13 +1267,28 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		// count this against the version.
 		if (stop === 'unreachable') return supervised ? startupRefusedExitCode : 1
 		const target: CurrentVersion | null = updateTo
-		if (stop === 'shutdown' && restartRequested && !target && !signalled) {
-			return relaunchExitCode
-		}
-		if (stop === 'shutdown' && target && !signalled) {
+		if (stop === 'shutdown' && !signalled && (target || restartRequested)) {
+			// The service manager starts the program in the service file again,
+			// so that program must still exist (a Node.js upgrade deletes it).
+			const repair = manager
+				? await repairServiceProgram(serviceEnv, { ecid, log })
+				: ({ kind: 'ok' } as const)
+			// The update supervisor relaunches with a node that exists.
+			if (supervised) return relaunchExitCode
+			if (repair.kind === 'failed') {
+				log(
+					`${target ? `Auto-update: staying on kody ${input.clientVersion}` : 'Restart: not exiting'}, since the service could not start again.`,
+				)
+				return await runExecutionContextCommand(input)
+			}
 			// Services and supervised daemons exit so they come back on the new
-			// version; a terminal daemon runs it in place.
-			if (manager || supervised) return relaunchExitCode
+			// version; a terminal daemon, or a service whose manager still holds
+			// the old program, runs it in place.
+			if (repair.kind === 'ok' && manager) return relaunchExitCode
+			if (!target) {
+				log(`Restart: starting kody ${input.clientVersion} again in place.`)
+				return await runExecutionContextCommand(input)
+			}
 			const outcome = await superviseNewerVersion({
 				first: target,
 				selfVersion: input.clientVersion,
