@@ -4,11 +4,13 @@ import { posix } from 'node:path'
 import { collectCliBundleInputs } from './cli-bundle-inputs.ts'
 import {
 	cliBaselineVersion,
+	cliPackageName,
 	cliPathAffectsPublishedPackage,
 	pickReleaseBase,
 	planCliRelease,
 	type ReleaseCommit,
 } from './cli-release-plan.ts'
+import { releaseCliPair } from './publish-cli.ts'
 
 test('the release workflow watches the shipped CLI and publish builder inputs', async () => {
 	const workflow = readFileSync(
@@ -37,6 +39,152 @@ test('the release workflow watches the shipped CLI and publish builder inputs', 
 			inputs,
 		),
 	).toBe(false)
+})
+
+const runtime = '@kodycodes/dev-runtime'
+const version = '3.71.3'
+const gitHead = 'release-commit'
+const runtimePromotion = `npm dist-tag add ${runtime}@${version} latest`
+const cliPromotion = `npm dist-tag add ${cliPackageName}@${version} latest`
+
+function releaseFixture(options?: {
+	staged?: Array<string>
+	latest?: Array<string>
+	failPublish?: string
+	failReadiness?: string
+	failPromotion?: string
+	wrongHead?: string
+	dryRun?: boolean
+}) {
+	const events: Array<string> = []
+	const run = () =>
+		releaseCliPair({
+			version,
+			gitHead,
+			dryRun: options?.dryRun ?? false,
+			readVersion(name, requested) {
+				if (requested === 'latest' && options?.latest?.includes(name)) {
+					return { version, gitHead }
+				}
+				if (requested === version && options?.staged?.includes(name)) {
+					return {
+						version,
+						gitHead: name === options.wrongHead ? 'other-commit' : gitHead,
+					}
+				}
+				return null
+			},
+			async npm(args) {
+				const command = `npm ${args.join(' ')}`
+				events.push(command)
+				if (args[0] === 'publish') {
+					await Promise.resolve()
+					if (args[2] === options?.failPublish) {
+						throw new Error(`Publish failed: ${args[2]}`)
+					}
+					events.push(`Published ${args[2]}`)
+				}
+				if (args[0] === 'dist-tag' && command === options?.failPromotion) {
+					throw new Error('Promotion failed')
+				}
+			},
+			async waitFor(name, requested) {
+				await Promise.resolve()
+				if (name === options?.failReadiness) throw new Error('Not ready')
+				events.push(`Ready ${name}@${requested}`)
+			},
+			log(message) {
+				if (options?.dryRun) events.push(message)
+			},
+		})
+	return { events, run }
+}
+
+test('builds both packages, publishes to next in parallel, and waits to promote even without latest', async () => {
+	const { events, run } = releaseFixture()
+	await run()
+	expect(events).toEqual([
+		`npm run build -w ${runtime}`,
+		`npm run build -w ${cliPackageName}`,
+		`npm publish -w ${runtime} --tag next --provenance --access public`,
+		`npm publish -w ${cliPackageName} --tag next --provenance --access public`,
+		`Published ${runtime}`,
+		`Published ${cliPackageName}`,
+		`Ready ${runtime}@${version}`,
+		`Ready ${cliPackageName}@${version}`,
+		runtimePromotion,
+		cliPromotion,
+	])
+})
+
+test('a publish failure waits for the other publish to settle and does not promote', async () => {
+	const { events, run } = releaseFixture({ failPublish: runtime })
+	await expect(run()).rejects.toThrow(`Publish failed: ${runtime}`)
+	expect(events).toContain(`Published ${cliPackageName}`)
+	expect(events.some((event) => /^(Ready|npm dist-tag)/.test(event))).toBe(
+		false,
+	)
+})
+
+test('a readiness failure does not promote either version', async () => {
+	const { events, run } = releaseFixture({ failReadiness: cliPackageName })
+	await expect(run()).rejects.toThrow('Not ready')
+	expect(events.some((event) => event.startsWith('npm dist-tag'))).toBe(false)
+})
+
+test('resumes staged versions without building or publishing again', async () => {
+	const { events, run } = releaseFixture({ staged: [runtime, cliPackageName] })
+	await run()
+	expect(events).toEqual([
+		`Ready ${runtime}@${version}`,
+		`Ready ${cliPackageName}@${version}`,
+		runtimePromotion,
+		cliPromotion,
+	])
+})
+
+test('resumes after a promotion failure without moving runtime latest again', async () => {
+	const staged = [runtime, cliPackageName]
+	const first = releaseFixture({ staged, failPromotion: cliPromotion })
+	await expect(first.run()).rejects.toThrow('Promotion failed')
+	expect(first.events.slice(-2)).toEqual([runtimePromotion, cliPromotion])
+	const rerun = releaseFixture({ staged, latest: [runtime] })
+	await rerun.run()
+	expect(rerun.events.filter((event) => event.startsWith('npm '))).toEqual([
+		cliPromotion,
+	])
+})
+
+test('does not write to npm when both latest tags already point at the version', async () => {
+	const packages = [runtime, cliPackageName]
+	const { events, run } = releaseFixture({ staged: packages, latest: packages })
+	await run()
+	expect(events.some((event) => event.startsWith('npm '))).toBe(false)
+})
+
+test('rejects a staged version from a different commit before writing to npm', async () => {
+	const { events, run } = releaseFixture({
+		staged: [cliPackageName],
+		wrongHead: cliPackageName,
+	})
+	await expect(run()).rejects.toThrow(
+		`${cliPackageName}@${version} is already published from gitHead other-commit, not ${gitHead}`,
+	)
+	expect(events).toEqual([])
+})
+
+test('dry run prints the npm write commands without executing them', async () => {
+	const { events, run } = releaseFixture({ dryRun: true })
+	await run()
+	expect(events.filter((event) => event.startsWith('[dry-run] npm '))).toEqual([
+		`[dry-run] npm run build -w ${runtime}`,
+		`[dry-run] npm run build -w ${cliPackageName}`,
+		`[dry-run] npm publish -w ${runtime} --tag next --provenance --access public`,
+		`[dry-run] npm publish -w ${cliPackageName} --tag next --provenance --access public`,
+		`[dry-run] ${runtimePromotion}`,
+		`[dry-run] ${cliPromotion}`,
+	])
+	expect(events.some((event) => /^(Ready|npm )/.test(event))).toBe(false)
 })
 
 function commit(

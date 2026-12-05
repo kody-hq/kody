@@ -44,6 +44,15 @@ jobs:
       - name: 🧰 Setup
         uses: ./.github/actions/setup-validate
 
+      - name: 📦 Install npm with OIDC dist-tag support
+        run: |
+          npm install --global npm@11.21.3
+          version="$(npm --version)"
+          if [ "$version" != 11.21.3 ]; then
+            echo "::error::Expected npm 11.21.3 for OIDC dist-tag support (requires 11.21.0 or later), got $version."
+            exit 1
+          fi
+
       - name: 🚀 Publish @kodycodes/cli and @kodycodes/dev-runtime
         env:
           GITHUB_TOKEN: ${{ github.token }}
