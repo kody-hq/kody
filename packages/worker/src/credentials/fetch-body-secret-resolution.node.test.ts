@@ -161,6 +161,8 @@ test.each([
 	["...base, 'x-kody-secret-resolution': 'headers-only'", []],
 	["'x-kody-secret-resolution': 'headers-only', ...base", [1]],
 	["...base, 'x-kody-secret-resolution': mode", [1]],
+	["...base, 'x-kody-secret-resolution': ''", [1]],
+	["...base, 'x-kody-secret-resolution': '  '", [1]],
 	["...base, 'x-kody-secret-resolution': ' ON '", [1]],
 	["...base, 'x-kody-secret-resolution': '\\x6fn'", [1]],
 	[
@@ -184,11 +186,46 @@ test.each([
 test('follows a const with spread headers but warns if init may override it', () => {
 	expect(
 		lines(`
+			const headers = { ...base.headers, 'x-kody-secret-resolution': 'headers-only' }
+			fetch(url, { ...init, body, headers: headers })
+		`),
+	).toEqual([])
+	expect(
+		lines(`
 			const headers = { ...base, 'x-kody-secret-resolution': 'headers-only' }
-			fetch(url, { ...init, body, headers })
 			fetch(url, { body, headers, ...init })
 		`),
+	).toEqual([3])
+})
+
+test.each([
+	"headers['x-kody-secret-resolution'] = 'on'",
+	'mutate(headers)',
+	'const alias = headers; delete alias["x-kody-secret-resolution"]',
+])('warns when a const with spread headers may be mutated: %s', (extraUse) => {
+	expect(
+		lines(`
+			const headers = { ...base, 'x-kody-secret-resolution': 'headers-only' }
+			${extraUse}
+			fetch(url, { body, headers })
+		`),
 	).toEqual([4])
+})
+
+test('warns when a const init or exported const with spread headers may be mutated', () => {
+	expect(
+		lines(`
+			const init = { body, headers: { ...base, 'x-kody-secret-resolution': 'headers-only' } }
+			init.headers = {}
+			fetch(url, init)
+		`),
+	).toEqual([4])
+	expect(
+		lines(`
+			export const headers = { ...base, 'x-kody-secret-resolution': 'headers-only' }
+			export const send = (body) => fetch(url, { body, headers })
+		`),
+	).toEqual([3])
 })
 
 test('ignores an async fetch method on a package app entry', () => {

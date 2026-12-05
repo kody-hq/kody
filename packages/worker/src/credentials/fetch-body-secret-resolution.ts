@@ -65,6 +65,7 @@ type FetchLikeCall = {
 type ConstObjectBinding = {
 	name: string
 	text: string
+	exported: boolean
 	scopeStart: number
 	scopeEnd: number
 }
@@ -74,6 +75,8 @@ type ModuleScan = {
 	constObjects: Array<ConstObjectBinding>
 	/** How many `const` / `let` / `var` / `function` / `class` bind each name. */
 	declarationCounts: Map<string, number>
+	identifierCounts: Map<string, number>
+	hasUnknownReferences: boolean
 	openBraces: Array<number>
 }
 
@@ -90,6 +93,8 @@ function emptyModuleScan(): ModuleScan {
 		calls: [],
 		constObjects: [],
 		declarationCounts: new Map(),
+		identifierCounts: new Map(),
+		hasUnknownReferences: false,
 		openBraces: [],
 	}
 }
@@ -113,6 +118,7 @@ function scanCode(
 ): number {
 	let index = start
 	let lastWord = ''
+	let exportedConst = false
 	let braceDepth = 0
 	let ternaryDepth = 0
 	const openParens: Array<number> = []
@@ -151,9 +157,20 @@ function scanCode(
 			while (index < source.length && isIdentPart(source[index]!)) index += 1
 			const word = source.slice(wordStart, index)
 			if (declarationKeywords.has(lastWord)) {
-				recordDeclaration(source, index, word, lastWord, scan)
+				recordDeclaration(source, index, word, lastWord, exportedConst, scan)
 			}
 			const openParen = skipWhitespaceAndComments(source, index)
+			const propertyName =
+				lastWord === '.' ||
+				((lastWord === '{' || lastWord === ',') && source[openParen] === ':')
+			if (!propertyName) {
+				scan.identifierCounts.set(
+					word,
+					(scan.identifierCounts.get(word) ?? 0) + 1,
+				)
+				if (word === 'eval') scan.hasUnknownReferences = true
+			}
+			if (word === 'const') exportedConst = lastWord === 'export'
 			if (source.startsWith('=>', openParen)) countBinding(scan, word)
 			const isFetch =
 				word === 'fetch' && lastWord !== 'function' && lastWord !== 'async'
@@ -188,7 +205,7 @@ function scanCode(
 		if (char === '{') {
 			braceDepth += 1
 			scan.openBraces.push(index)
-			lastWord = ''
+			lastWord = char
 			index += 1
 			continue
 		}
@@ -196,11 +213,17 @@ function scanCode(
 			if (stop === 'brace' && braceDepth === 0) return index + 1
 			braceDepth -= 1
 			closeBrace(scan, index)
-			lastWord = ''
+			lastWord = char
 			index += 1
 			continue
 		}
-		lastWord = ''
+		if (char === '\\') scan.hasUnknownReferences = true
+		if (source.startsWith('...', index)) {
+			lastWord = '...'
+			index += 3
+			continue
+		}
+		lastWord = char
 		index += 1
 	}
 	return index
@@ -232,6 +255,7 @@ function recordDeclaration(
 	afterName: number,
 	name: string,
 	keyword: string,
+	exported: boolean,
 	scan: ModuleScan,
 ) {
 	countBinding(scan, name)
@@ -241,6 +265,7 @@ function recordDeclaration(
 	scan.constObjects.push({
 		name,
 		text,
+		exported,
 		scopeStart: scan.openBraces.at(-1) ?? -1,
 		scopeEnd: source.length,
 	})
@@ -330,6 +355,20 @@ function resolveObjectLiteral(
 	return binding.text
 }
 
+function isInlineOrSingleReadConst(
+	expression: string,
+	scan: ModuleScan,
+): boolean {
+	const text = expression.trim()
+	if (text.startsWith('{')) return true
+	if (scan.hasUnknownReferences || scan.identifierCounts.get(text) !== 2) {
+		return false
+	}
+	return scan.constObjects.some(
+		(binding) => binding.name === text && !binding.exported,
+	)
+}
+
 function callSendsUnresolvedDynamicBody(
 	call: FetchLikeCall,
 	scan: ModuleScan,
@@ -352,6 +391,8 @@ function callSendsUnresolvedDynamicBody(
 	return headersLeaveBodyResolutionOn(
 		headersObject,
 		() =>
+			isInlineOrSingleReadConst(initArg, scan) &&
+			isInlineOrSingleReadConst(headers.value, scan) &&
 			isWholeObjectLiteral(init) &&
 			lastProperty(properties, 'headers', { stopAtUnknown: true }) === headers,
 	)
@@ -388,7 +429,7 @@ function headersLeaveBodyResolutionOn(
 		}
 		const mode = staticStringValue(literal)?.trim().toLowerCase()
 		return (
-			mode == null ||
+			!mode ||
 			mode === 'on' ||
 			!isWholeObjectLiteral(headersObject) ||
 			!headersAreNotOverridden()
