@@ -252,6 +252,61 @@ test('exclude persists exact probe attribution without rewriting the incident, s
 		uptimePct: 100,
 		days: [{ day: '2026-10-12', total: 98, failed: 0, incidentMinutes: 0 }],
 	})
+
+	vi.setSystemTime(Date.parse('2027-01-10T13:00:00.000Z'))
+	const afterUptimeWindow = await store.getSnapshot()
+	expect(afterUptimeWindow.recentIncidents).toMatchObject([
+		{ id: probeId, excludedReason: 'probe false positive' },
+	])
+})
+
+test('deleting a separate pruned incident preserves the excluded contribution', async () => {
+	const { db, store } = createStore()
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response(null, { status: 503 })),
+	)
+	const excluded = insertIncident(
+		db,
+		'package_execution',
+		'2026-10-12T11:00:00.000Z',
+		'2026-10-12T11:01:00.000Z',
+	)
+	const deleted = insertIncident(
+		db,
+		'package_execution',
+		'2026-10-12T12:00:00.000Z',
+		'2026-10-12T12:03:00.000Z',
+	)
+	insertFailedSample(db, 'package_execution', '2026-10-12T11:00:00.000Z')
+	db.prepare(
+		`INSERT INTO daily_stats (component, day, total, failed) VALUES ('package_execution', '2026-10-12', 100, 2)`,
+	).run()
+	expect(
+		await store.changeManualIncident({
+			action: 'exclude',
+			id: excluded,
+			actor: 'site-admin-id',
+			reason: 'probe false positive',
+		}),
+	).toMatchObject({ ok: true })
+	db.prepare('DELETE FROM samples').run()
+	vi.setSystemTime(Date.parse('2026-10-14T15:00:00.000Z'))
+	expect(await store.deleteIncident(deleted)).toMatchObject({ ok: true })
+	expect(dailyFailed(db, 'package_execution', '2026-10-12')).toBe(1)
+	const snapshot = await store.getSnapshot()
+	expect(
+		snapshot.components.find(
+			(component) => component.id === 'package_execution',
+		),
+	).toMatchObject({
+		uptimePct: 100,
+		days: [
+			{ day: '2026-10-12', total: 99, failed: 0, incidentMinutes: 0 },
+			expect.anything(),
+			expect.anything(),
+		],
+	})
 })
 
 test('exclude refuses expired samples and does not estimate the correction', async () => {
@@ -373,6 +428,28 @@ test('attach preserves the manual body and adds precisely the declared minutes t
 	expect(db.prepare('SELECT COUNT(*) AS count FROM samples').get()).toEqual({
 		count: 0,
 	})
+	const updatedBody = 'An explicit public edit to the attached write-up.'
+	expect(
+		await store.changeManualIncident({
+			action: 'update',
+			id: 1,
+			bodyMarkdown: updatedBody,
+		}),
+	).toMatchObject({
+		ok: true,
+		incidents: [{ id: 1, bodyMarkdown: updatedBody }],
+	})
+	expect(
+		await store.changeManualIncident({ action: 'resolve', id: 1 }),
+	).toEqual({ ok: false, error: 'resolved' })
+	const updatedSnapshot = await store.getSnapshot()
+	expect(updatedSnapshot.manualIncidents).toEqual([])
+	expect(updatedSnapshot.attachedIncidents).toMatchObject([
+		{
+			component: 'package_execution',
+			incident: { id: 1, bodyMarkdown: updatedBody },
+		},
+	])
 })
 
 test('deleteIncident removes a resolved incident and clears its day', async () => {

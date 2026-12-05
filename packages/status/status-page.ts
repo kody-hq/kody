@@ -341,18 +341,27 @@ function renderDayBars(
 			if (day.declaredOutageMinutes) {
 				const start = Date.parse(`${date}T00:00:00.000Z`)
 				const end = start + 86_400_000
-				const attached = attachments.find((entry) =>
+				const attached = attachments.filter((entry) =>
 					entry.windows.some(
 						(window) =>
 							Date.parse(window.startedAt) < end &&
 							Date.parse(window.resolvedAt) > start,
 					),
 				)
-				if (attached) {
+				const first = attached[0]
+				if (first) {
 					const title = escapeHtml(
-						`${dayBarTitle(day)}. ${attached.incident.title}`,
+						`${dayBarTitle(day)}. ${attached.map(({ incident }) => incident.title).join('; ')}`,
 					)
-					return `<a class="${dayBarClassName(kind)}" title="${title}" aria-label="${title}" href="#manual-incident-${attached.incident.id}"></a>`
+					const target =
+						attached.length === 1
+							? `manual-incident-${first.incident.id}`
+							: `incident-history-${component.id}`
+					const label =
+						attached.length === 1
+							? title
+							: `${title}. View component incident history.`
+					return `<a class="${dayBarClassName(kind)}" title="${title}" aria-label="${label}" href="#${target}"></a>`
 				}
 			}
 			return `<div class="${dayBarClassName(kind)}" title="${escapeHtml(dayBarTitle(day))}"></div>`
@@ -417,7 +426,7 @@ function renderComponent(
 	<div class="bars-legend"><span>${escapeHtml(firstDay)}</span><span>${escapeHtml(uptime)}</span><span>${escapeHtml(lastDay)}</span></div>
 	${
 		attachments.length
-			? `<section class="incident-history" aria-label="${escapeHtml(component.name)} incident history">
+			? `<section class="incident-history" id="incident-history-${component.id}" aria-label="${escapeHtml(component.name)} incident history">
 		<h2 class="incident-history-title">Incident history</h2>
 		${attachments.map(renderAttachedIncident).join('\n')}
 	</section>`

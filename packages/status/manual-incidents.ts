@@ -317,8 +317,7 @@ export class ManualIncidents {
 		}
 		const row = sql
 			.exec<{ id: number; content: string }>(
-				`SELECT id, content FROM manual_incidents WHERE id = ?
-				 AND id NOT IN (SELECT incident_id FROM manual_incident_attachments)`,
+				`SELECT id, content FROM manual_incidents WHERE id = ?`,
 				action.id,
 			)
 			.toArray()[0]

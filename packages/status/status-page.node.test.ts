@@ -373,60 +373,59 @@ test('status page keeps resolved incidents glanceable and expands a retrospectiv
 })
 
 test('attached history keeps the manual permalink and marks excluded probe incidents', () => {
-	const html = renderStatusPage(
-		snapshot({
-			generatedAt: '2026-12-05T16:00:00.000Z',
-			components: [
-				componentSnapshot({
-					id: 'package_execution',
-					name: 'Package execution',
-					days: [
-						{
-							day: '2026-12-04',
-							total: 126,
-							failed: 126,
-							incidentMinutes: 126,
-							declaredOutageMinutes: 126,
-						},
-						{ day: '2026-12-05', total: 480, failed: 0, incidentMinutes: 0 },
-					],
-				}),
-			],
-			attachedIncidents: [
-				{
-					component: 'package_execution',
-					incident: {
-						id: 1,
-						title: 'Published retrospective',
-						bodyMarkdown: 'A **published** body.',
-						impact: 'major_outage',
-						components: [],
-						startedAt: '2026-12-05T08:01:12.000Z',
-						resolvedAt: '2026-12-05T08:01:13.000Z',
-						updates: [],
+	const input = snapshot({
+		generatedAt: '2026-12-05T16:00:00.000Z',
+		components: [
+			componentSnapshot({
+				id: 'package_execution',
+				name: 'Package execution',
+				days: [
+					{
+						day: '2026-12-04',
+						total: 126,
+						failed: 126,
+						incidentMinutes: 126,
+						declaredOutageMinutes: 126,
 					},
-					windows: [
-						{
-							startedAt: '2026-12-04T19:15:00.000Z',
-							resolvedAt: '2026-12-04T21:12:00.000Z',
-						},
-						{
-							startedAt: '2026-12-04T21:48:00.000Z',
-							resolvedAt: '2026-12-04T21:57:00.000Z',
-						},
-					],
+					{ day: '2026-12-05', total: 480, failed: 0, incidentMinutes: 0 },
+				],
+			}),
+		],
+		attachedIncidents: [
+			{
+				component: 'package_execution',
+				incident: {
+					id: 1,
+					title: 'Published retrospective',
+					bodyMarkdown: 'A **published** body.',
+					impact: 'major_outage',
+					components: [],
+					startedAt: '2026-12-05T08:01:12.000Z',
+					resolvedAt: '2026-12-05T08:01:13.000Z',
+					updates: [],
 				},
-			],
-			recentIncidents: [
-				incident({
-					id: 17,
-					component: 'package_execution',
-					componentName: 'Package execution',
-					excludedReason: 'probe false positive',
-				}),
-			],
-		}),
-	)
+				windows: [
+					{
+						startedAt: '2026-12-04T19:15:00.000Z',
+						resolvedAt: '2026-12-04T21:12:00.000Z',
+					},
+					{
+						startedAt: '2026-12-04T21:48:00.000Z',
+						resolvedAt: '2026-12-04T21:57:00.000Z',
+					},
+				],
+			},
+		],
+		recentIncidents: [
+			incident({
+				id: 17,
+				component: 'package_execution',
+				componentName: 'Package execution',
+				excludedReason: 'probe false positive',
+			}),
+		],
+	})
+	const html = renderStatusPage(input)
 	expect(html).toContain('126 min declared outage. Published retrospective')
 	expect(html).toContain('href="#manual-incident-1"')
 	expect(html.match(/id="manual-incident-1"/g)).toHaveLength(1)
@@ -438,4 +437,23 @@ test('attached history keeps the manual permalink and marks excluded probe incid
 	expect(html).toContain('Excluded from uptime: probe false positive')
 	expect(html).toContain('Package execution probe incident (resolved)')
 	expect(html).not.toMatch(/<details[^>]*\sopen(?:[\s=>])/)
+
+	const [attachment] = input.attachedIncidents!
+	const multiple = renderStatusPage({
+		...input,
+		attachedIncidents: [
+			attachment!,
+			{
+				...attachment!,
+				incident: { ...attachment!.incident, id: 2, title: 'Second write-up' },
+			},
+		],
+	})
+	expect(multiple).toContain(
+		'126 min declared outage. Published retrospective; Second write-up',
+	)
+	expect(multiple).toContain('href="#incident-history-package_execution"')
+	expect(multiple).toContain('id="incident-history-package_execution"')
+	expect(multiple).toContain('id="manual-incident-1"')
+	expect(multiple).toContain('id="manual-incident-2"')
 })

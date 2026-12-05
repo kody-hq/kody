@@ -146,10 +146,22 @@ const recentIncidentLimit = 20
 
 type ExcludedDay = { day: string; total: number; failed: number }
 type ProbeExclusion = {
-	incident_id: number
 	component: string
-	reason: string
 	counts: string
+}
+
+function excludedFailuresByDay(
+	exclusions: ReadonlyArray<Pick<ProbeExclusion, 'counts'>>,
+) {
+	const failures = new Map<string, number>()
+	for (const exclusion of exclusions) {
+		for (const { day, failed } of JSON.parse(
+			exclusion.counts,
+		) as Array<ExcludedDay>) {
+			failures.set(day, (failures.get(day) ?? 0) + failed)
+		}
+	}
+	return failures
 }
 
 function toDay(epochMs: number): string {
@@ -1137,15 +1149,26 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 					...days,
 				)
 				.toArray()
+			const exclusions = excludedFailuresByDay(
+				this.ctx.storage.sql
+					.exec<Pick<ProbeExclusion, 'counts'>>(
+						`SELECT counts FROM probe_incident_exclusions WHERE component = ?`,
+						row.component,
+					)
+					.toArray(),
+			)
 			const deletedSpan = { startedAt: row.started_at, resolvedAt }
 			const removedFailedSamplesByDay =
 				row.started_at >= now - sampleRetentionMs
 					? this.countFailedSamplesByDay(row.component, deletedSpan)
 					: null
 			const remainingSpans =
-				this.loadIncidentSpans(0, now).get(incident.component) ?? []
+				this.loadIncidentSpans(0, now, true).get(incident.component) ?? []
 			for (const stat of dailyFailedAfterIncidentDelete({
-				stats,
+				stats: stats.map(({ day, failed }) => ({
+					day,
+					failed: Math.max(0, failed - (exclusions.get(day) ?? 0)),
+				})),
 				deletedSpan,
 				removedFailedSamplesByDay,
 				remainingSpans,
@@ -1153,7 +1176,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			})) {
 				this.ctx.storage.sql.exec(
 					`UPDATE daily_stats SET failed = ? WHERE component = ? AND day = ?`,
-					stat.failed,
+					stat.failed + (exclusions.get(stat.day) ?? 0),
 					row.component,
 					stat.day,
 				)
@@ -1214,14 +1237,11 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		const attachedIncidents = this.manualIncidents.listAttachments()
 		const exclusions = this.ctx.storage.sql
 			.exec<ProbeExclusion>(
-				`SELECT incident_id, component, reason, counts FROM probe_incident_exclusions
+				`SELECT component, counts FROM probe_incident_exclusions
 			 WHERE incident_id IN (SELECT id FROM incidents WHERE resolved_at >= ?)`,
 				windowStartMs,
 			)
 			.toArray()
-		const excludedReasons = new Map(
-			exclusions.map((entry) => [entry.incident_id, entry.reason]),
-		)
 		const components = statusComponents.map((component) =>
 			this.buildComponentSnapshot(
 				component.id,
@@ -1245,10 +1265,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			overallStatus,
 			components,
 			openIncidents: this.listIncidents('open'),
-			recentIncidents: this.listIncidents('resolved').map((incident) => {
-				const excludedReason = excludedReasons.get(incident.id)
-				return excludedReason ? { ...incident, excludedReason } : incident
-			}),
+			recentIncidents: this.listIncidents('resolved'),
 			manualIncidents,
 			attachedIncidents,
 			providerIncidents: this.readProviderIncidents(now),
@@ -1329,15 +1346,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			)
 			.toArray()
 		const statsByDay = new Map(statRows.map((row) => [row.day, row]))
-		const excludedByDay = new Map<string, number>()
-		for (const exclusion of exclusions) {
-			for (const day of JSON.parse(exclusion.counts) as Array<ExcludedDay>) {
-				excludedByDay.set(
-					day.day,
-					(excludedByDay.get(day.day) ?? 0) + day.failed,
-				)
-			}
-		}
+		const excludedByDay = excludedFailuresByDay(exclusions)
 		const declaredSpans = mergeIncidentWindows(
 			attachments.flatMap((entry) => entry.windows),
 		)
@@ -1388,15 +1397,21 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			kind === 'open' ? 'resolved_at IS NULL' : 'resolved_at IS NOT NULL'
 		const order = kind === 'open' ? 'started_at ASC' : 'started_at DESC'
 		return this.ctx.storage.sql
-			.exec<IncidentRow>(
-				`SELECT id, component, started_at, resolved_at, detail, retrospective
+			.exec<IncidentRow & { excluded_reason: string | null }>(
+				`SELECT id, component, started_at, resolved_at, detail, retrospective,
+					(SELECT reason FROM probe_incident_exclusions WHERE incident_id = incidents.id) AS excluded_reason
 				FROM incidents WHERE ${where} ORDER BY ${order} LIMIT ?`,
 				recentIncidentLimit,
 			)
 			.toArray()
 			.flatMap((row) => {
 				const incident = incidentRowToView(row)
-				return incident ? [incident] : []
+				if (!incident) return []
+				return [
+					row.excluded_reason
+						? { ...incident, excludedReason: row.excluded_reason }
+						: incident,
+				]
 			})
 	}
 
