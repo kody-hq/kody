@@ -306,495 +306,214 @@ Two D1 reporting projections deliberately remain:
 
 ## KV (`OAUTH_KV`, `BUNDLE_ARTIFACTS_KV`)
 
-OAuth provider state is stored in `OAUTH_KV` through the
-`@cloudflare/workers-oauth-provider` integration. Published package source
-snapshots, bundle artifacts, and legacy community listing snapshots are stored
-in `BUNDLE_ARTIFACTS_KV`. That binding also holds the platform-owned
-`platform-settings:v1:reserved-usernames` runtime reserved-username override and
-short-lived encrypted MCP OAuth refresh-family snapshots
-(`derived-cache:v1:mcp-oauth-refresh-family:` /
-`derived-cache:v1:mcp-oauth-refresh-replay:`).
-
-- Bindings are configured in `packages/worker/wrangler.jsonc` (remote KV IDs are
-  supplied at deploy time via generated Wrangler configs, not committed in the
-  checked-in config).
-- `OAUTH_KV` supports OAuth client and token flows without custom storage code
-  in the app handlers; account deletion revokes all provider grants for the
-  user. Outside the provider's `fetch` wrapper (scheduled purge lane, RPC
-  entrypoints, the `MCP` Durable Object on kody-platform) `env.OAUTH_PROVIDER`
-  is undefined (and the token endpoint never injects it even on origin), so
-  `packages/worker/src/oauth-helpers.ts` builds the same `OAuthHelpers` through
-  the library's `getOAuthApi` (loaded on demand from the pre-bundled
-  `oauth-provider.mjs` additional module, with the provider options shared from
-  `packages/worker/src/oauth-provider-options.ts`) so grant, token, client, and
-  OIDC unwrap/lookup calls hit the same keys.
-  `packages/worker/src/oauth-purge.ts` models the provider's key layout for the
-  orphan/expiry sweep, which the library does not expose.
-- `BUNDLE_ARTIFACTS_KV` keys are deleted from account deletion using D1-derived
-  source ids, published commits, bundle artifact rows, community listing ids,
-  and package ids.
+- `OAUTH_KV`: `@cloudflare/workers-oauth-provider` state; account deletion
+  revokes the user's grants. Outside the provider's `fetch` wrapper (scheduled
+  lanes, RPC entrypoints, the platform `MCP` DO, and always on the token
+  endpoint) `env.OAUTH_PROVIDER` is undefined, so `oauth-helpers.ts` builds the
+  same helpers with `getOAuthApi` and the shared `oauth-provider-options.ts`.
+  `oauth-purge.ts` models the provider key layout for the orphan and expiry
+  sweep.
+- `BUNDLE_ARTIFACTS_KV`: published source snapshots, bundle artifacts, legacy
+  listing snapshots, the `platform-settings:v1:reserved-usernames` override, and
+  short-lived encrypted refresh-family snapshots
+  (`derived-cache:v1:mcp-oauth-refresh-family:` / `-replay:`). Account deletion
+  deletes keys derived from D1 source, commit, artifact, listing and package
+  ids.
 
 ## R2 (`COMMUNITY_ASSETS`, `EMAIL_BLOBS`, `FILE_BLOBS`, `REPO_SESSION_BLOBS`)
 
-Processed public community icons live in the private `COMMUNITY_ASSETS` bucket.
-The public icon route reads the active listing first, then resolves a cachified
-descriptor from `BUNDLE_ARTIFACTS_KV` and streams the referenced R2 object.
-Source files remain in the listing's pinned Artifacts commit; R2 stores only the
-256-pixel WebP ingest (Cloudflare Images, `fit: scale-down`) or a generated
-fallback.
+Bucket names are `kody-<name>` in production and `{worker}-<name>` per preview
+(`tools/ci/preview-resources.ts`); tests simulate the preview name.
 
-- Keys use `community-icon:v3/{listingId}/{commit}/asset`, where the commit is
-  the listing's icon commit (the owner package's current published commit) or
-  its pinned snapshot commit. Derived bytes are a 256-pixel WebP from the
-  Cloudflare Images ingest fit. Account deletion also prefix-deletes leftover
-  `community-icon:v1/` and `community-icon:v2/` objects.
-- Repo- and package-scoped list marks use
-  `identity-icon:v1/{repoId}/{commit}/asset` on the same bucket. The taught
-  source is `.kody/icon.png` (aliases: `.kody/icon.{svg,webp,jpg,jpeg}`, root
-  `icon.*`, root `community-icon.*`, then `icons/icon-192.png` for package
-  apps). Package publish and default-branch push prune superseded commits.
-  Account deletion prefix-deletes every `entity_sources.repo_id`.
-- Descriptor keys include the same listing id and commit, so package publish and
-  listing re-publish cannot serve an older icon.
-- Unpublish, admin hard delete, and re-publish prune all descriptor and object
-  keys under the listing prefix; package publish prunes superseded commits;
-  account deletion removes the pinned and icon commit keys derived from D1.
-- Bucket names are `kody-community-assets` in production and
-  `{worker}-community-assets` for preview deployments.
+**`COMMUNITY_ASSETS`** stores derived 256px WebP icons only (source stays in the
+pinned Artifacts commit). The public route reads the active listing, then a
+cachified KV descriptor, then streams R2.
 
-Raw email MIME payloads live in the `EMAIL_BLOBS` R2 bucket. Mailbox
-`email_messages` stores the object key in `raw_mime_key`
-(`email-raw:v1:{userId}/{messageId}`). R2 is required for inbound MIME — the
-inbound path stores it before `commitInboundMessageGraph`, which writes the
-thread, message, and attachments in one owner-Mailbox SQLite transaction and
-stores only `raw_mime_key`. The MIME reader accepts wire size up to 25 MiB
-(`maxSurvivableInboundRawBytes`, the Email Routing inbound cap). Mail at or
-under the owner's plan `email_message_bytes` persist cap (256 KiB free, 768 KiB
-paid/max; `maxRawMimeBytes` / `maxKeptInboundRawBytes`) is stored as-is,
-including `multipart/related` messages with inline images. Larger accepted mail
-is reduced before parse: text/html is kept, oversized parts are omitted as
-`unavailable` attachments, and the stored raw MIME stays at or under the persist
-cap. R2 or Mailbox commit failures remain retryable; only unsurvivable size
-(above 25 MiB) is a permanent SMTP reject. UserMeter delivery-id idempotency
-prevents a second charge, and the Mailbox delivery ledger stabilizes retries.
-Outbound messages pass `rawMime: null`.
+- Listing icons: `community-icon:v3/{listingId}/{commit}/asset`. Descriptor keys
+  carry the same listing id and commit, so a republish never serves an old icon.
+  Unpublish, hard delete and republish prune the listing prefix; package publish
+  prunes superseded commits; account deletion also removes `v1/` and `v2/`.
+- Repo and package marks: `identity-icon:v1/{repoId}/{commit}/asset` from
+  `.kody/icon.png` (then `.kody/icon.{svg,webp,jpg,jpeg}`, root `icon.*`,
+  `community-icon.*`, `icons/icon-192.png`).
 
-The schema has no inline raw-MIME columns, offload queue, or delete-time claim
-protocol. Sender identities accept only `verified` rows, and
-`ensurePlatformSenderIdentity` provisions that status.
+**`EMAIL_BLOBS`** holds raw MIME (`email-raw:v1:{userId}/{messageId}`) and
+outbound attachment bytes; Mailbox stores only keys (`blob-keys.ts`). Inbound:
 
-- Canonical key builders are `emailRawMimeKey` / `emailAttachmentBlobKey` in
-  `packages/worker/src/email/blob-keys.ts`.
-- USER reads resolve Mailbox metadata and use `loadRawMime` in
-  `packages/worker/src/email/service.ts`, which fetches only the Mailbox-owned
-  `rawMimeKey`. Attachment content extraction re-parses that resolved MIME.
-- USER explicit delete, retention, and account purge call owner Mailbox RPCs.
-  Mailbox deletes each canonical raw-MIME/external-attachment R2 object before
-  deleting authoritative SQLite metadata; a failed blob delete preserves the row
-  and schedules retry. No live path mirrors or repairs a shared D1 graph row.
-  There is no shared D1 email graph. `system:email` uses only its dedicated D1
-  graph and retention path.
-- Bucket names: `kody-email-blobs` (production), per-preview
-  `{worker}-email-blobs` buckets created and cleaned up by
-  `tools/ci/preview-resources.ts`, and the test env reuses the preview-style
-  name locally (Wrangler/vitest-plugin simulate the bucket).
+- Accept up to 25 MiB (`maxSurvivableInboundRawBytes`); only larger mail is a
+  permanent SMTP reject. R2 or Mailbox failures stay retryable.
+- Mail at or under the plan's `email_message_bytes` cap (256 KiB free, 768 KiB
+  paid) is stored as is. Larger mail keeps text and HTML and marks oversized
+  parts `unavailable`, so stored MIME stays under the cap.
+- UserMeter delivery-id idempotency prevents double charges; the Mailbox ledger
+  stabilizes retries. Outbound passes `rawMime: null`. Sender identities accept
+  only `verified` rows.
 
-Immutable org-file revision bytes live in the `FILE_BLOBS` R2 bucket by default.
-A configured provider can store them in an external R2 or Amazon S3 bucket
-(`providerObjectStore`). Account export resolves the provider for each file
-object through `fileObjectReader`. `FileStore` (the `FILE_STORE` Durable Object)
-owns the catalog, revision manifests, upload intents, and quota. Keys use
-`files:v1/{ownerId}/{fileId}/{revisionId}` (`fileBlobKey` in
-`packages/worker/src/files/object-keys.ts`); a live collaboration checkpoint is
-`{key}/yjs`. Account export pages these keys through `section: "r2_object"` from
-`FileStore.inventory` (`collectAccountR2Inventory`). Account deletion calls
-`FileStore.purge`, which deletes external-provider objects, then prefix-deletes
-`files:v1/{ownerId}/` in `FILE_BLOBS` before clearing catalog state.
+**`FILE_BLOBS`** holds immutable org-file revisions
+(`files:v1/{ownerId}/{fileId}/{revisionId}`, checkpoint `{key}/yjs`) unless a
+provider stores them in external R2 or S3 (`providerObjectStore`). `FileStore`
+owns catalog, manifests, upload intents and quota. Export pages keys through
+`section: "r2_object"`; deletion runs `FileStore.purge` (external objects, then
+the `FILE_BLOBS` prefix, then catalog).
 
-- Bucket names: `kody-file-blobs` (production), per-preview
-  `{worker}-file-blobs` buckets created and cleaned up by
-  `tools/ci/preview-resources.ts`, and the test env reuses the preview-style
-  name locally.
-
-RepoSession `@cloudflare/shell` Workspace objects above the inline threshold
-(~1.5 MiB) live in `REPO_SESSION_BLOBS`. This is session scratch, not a
-user-visible rewrite of repo files: the 10 MiB per-file policy still rejects
-oversized writes, and Artifacts remains the durable source. Workspace keys use
-`repo-session:{durableObjectId}/` (`{name}/{namespace}{path}`). `Workspace.rm`
-deletes listed keys while SQL metadata exists; `purgeSession` prefix-purges
-after `deleteAll` so a failed `rm` cannot orphan objects. Discard marks the
-catalog row discarded, then prefix-purges. Expired-session cleanup prefix-purges
-before dropping the catalog row so a failed R2 delete keeps the row for cron
-retry. A missing catalog row is not ownership proof, so discard and cleanup do
-not wipe. Isolated check/rebuild RepoSession isolates never write this
-workspace. The bucket is omitted from DR canonical exports and from the
-`r2_object` account-export section.
-
-- Bucket names: `kody-repo-session-blobs` (production), per-preview
-  `{worker}-repo-session-blobs` buckets created and cleaned up by
-  `tools/ci/preview-resources.ts`, and the test env reuses the preview-style
-  name locally.
+**`REPO_SESSION_BLOBS`** is RepoSession Workspace scratch above about 1.5 MiB
+(`repo-session:{durableObjectId}/`). Artifacts stays the durable source and the
+10 MiB per-file limit still applies. `purgeSession` prefix-purges after
+`deleteAll`; discard and expiry purge before dropping the catalog row so a
+failed delete retries. A missing catalog row is not ownership proof, so cleanup
+never wipes on it. Excluded from DR exports and account export.
 
 ## Durable Objects (`MCP_OBJECT`)
 
-MCP server runtime state is hosted via a Durable Object class (`MCP`) in
-`packages/worker/src/mcp/index.ts`, exposed through the `/mcp` route.
-
-- The Worker forwards authorized MCP requests to `MCP.serve(...).fetch`
-- Durable Objects provide a stateful execution model for MCP operations
-- The DO is keyed by the MCP SDK session id (per-connection); per-user identity
-  is supplied on every request via the OAuth token's `props`
-  (`McpCallerContext.user`) rather than baked into the DO id.
+`MCP` (`packages/worker/src/mcp/index.ts`) serves `/mcp`. It is keyed by MCP
+session id; identity arrives on every request in token `props`
+(`McpCallerContext.user`), never in the DO id.
 
 ## Durable Objects (`JobManager` and `StorageRunner`)
 
-Jobs use two Durable Object roles across workers:
+- `JobManager` (jobs worker, one per user): alarm bookkeeping only. Each alarm
+  runs at most `maxDueJobsPerAlarm` jobs (oldest `next_run_at` first) and arms a
+  near-immediate follow-up while a backlog remains.
+- `StorageRunner` (runtime worker, one per storage id): isolated SQLite bound to
+  execute, jobs and storage capabilities.
+- Job metadata lives in [`JOBS_DB`](#d1-jobs_db); run results live in RunLog.
 
-- `JobManager` (jobs worker): one object per user, responsible only for alarm
-  scheduling and dispatching due jobs from `JOBS_DB`-backed metadata
-- `StorageRunner` (runtime worker): one object per durable storage id,
-  responsible for isolated SQLite state that can be bound to execute calls,
-  jobs, and dedicated storage inspection capabilities
+`user_storage_buckets` inventories StorageRunner buckets and RepoSession
+workspaces for the check-only `storage_bytes` estimate (`kind` picks the DO for
+`getEstimatedBytes`; `estimated_bytes` caches it; lane
+`storage_bucket_estimate_backfill`). Repo-session reconciliation pages
+`repo_session_due_owners` with a per-tick budget and
+`repo_session_storage_bucket_cursor`. The estimate adds to UserMeter D1 bytes
+but is never reserved there.
 
-Each `JobManager` alarm processes at most `maxDueJobsPerAlarm` due jobs
-(`packages/shared/src/jobs/repo.ts`, oldest `next_run_at` first). When more due
-jobs remain after a run, the post-run alarm resync arms a near-immediate
-follow-up alarm so large backlogs drain across multiple short invocations
-instead of one Durable Object wake.
-
-Storage split:
-
-- `JOBS_DB` `jobs` table: job metadata, persisted caller context, schedule
-  fields, `last_run_at` / `last_run_status` as retention anchors, repo source
-  pointers (`source_id`, `published_commit`), and stable `storage_id`. Terminal
-  run error, duration, counters, and pruned execution history live in the
-  per-user `RunLog` (`job_run_observability` and `runs`; see
-  [Run records](../run-records.md))
-- `JobManager` SQLite: only alarm bookkeeping needed to wake the right user's
-  due jobs
-- `StorageRunner` SQLite: isolated durable state addressed by `storageId`
-
-`user_storage_buckets` inventories both StorageRunner buckets and RepoSession
-workspaces for the check-only `storage_bytes` baseline. Rows use `kind` to
-dispatch `getEstimatedBytes` to the correct Durable Object, cache the latest
-`databaseSize` in `estimated_bytes`, and feed the same bounded
-`storage_bucket_estimate_backfill` lane. Index-backed repo-session
-reconciliation pages `repo_session_due_owners` with a per-tick owner budget and
-a platform-owned `repo_session_storage_bucket_cursor` so a sweep cannot walk the
-whole fleet. Repo sessions register on open, opportunistically refresh after
-workspace mutations, and remove the inventory row on discard, purge, scheduled
-cleanup, source deletion, or account deletion. This estimate component is
-composed with the authoritative UserMeter D1 payload bytes; it is not reserved
-into UserMeter.
-
-Package delete clears every package-owned bucket before removing the package
-row. For leftover `package:<uuid>` rows whose package row is gone (soft-deleted
-packages still count as present, and so do ids a community fork reserves),
-`adminOrphanPackageStorageCleanup` previews them by default and, with
-`apply: true`, runs the same per-bucket clear. It is admin-only and audited.
+Package delete clears package buckets first. `adminOrphanPackageStorageCleanup`
+(admin, audited) previews leftover `package:<uuid>` buckets and clears them with
+`apply: true`; soft-deleted and fork-reserved ids count as present.
 
 ## Durable Objects (`UserMeter`)
 
-Daily rate-style entitlement counters and inbound email delivery-id idempotency
-live in a per-user `UserMeter` Durable Object with SQLite
-(`packages/worker/src/entitlements/user-meter-do.ts`). Schema v4
-`storage_bytes_state` is the **authoritative** storage-byte counter (see
-[Entitlements](../entitlements.md#usermeter)). The Worker binding is
-`USER_METER` (class `UserMeter`; Wrangler SQLite migration tag `v21` via
-`new_sqlite_classes` in `packages/worker/wrangler.jsonc`).
+`USER_METER` (`entitlements/user-meter-do.ts`, migration tag `v21`), one object
+per untrimmed stable `userId` (`userMeterDurableObjectName`), schema version
+**14** in `user_meter_meta`. Semantics and enforcement:
+[entitlements UserMeter](../entitlements.md#usermeter).
 
-Naming matches `RunLog` and `JobManager`: one object per untrimmed stable MCP
-`userId` via `userMeterDurableObjectName(userId)` → `idFromName(userId)` in
-`packages/worker/src/user-scoped-durable-object-name.ts`. There is no `user_id`
-column inside the DO because the object identity is the user.
+| Table                                       | Holds                                                                                                                                                                                                |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `daily_counters`                            | authoritative UTC-day counts for `email_sends_per_day`, `email_receives_per_day`, `execute_unique_workers_per_day`, `outbound_fetches_per_day`, `job_runs_per_day`, `automation_invocations_per_day` |
+| `inbound_delivery_claims`                   | delivery-id ledger so Email Routing retries in the 48-hour window cannot double-charge                                                                                                               |
+| `storage_bytes_state`                       | authoritative D1 payload bytes (`reserveStorageBytes`, `initializeStorageBytes`, `setStorageBytes` / `reconcileStorageBytes`); never time-pruned                                                     |
+| `deletion_state` / `account_write_leases`   | deletion tombstone and all write leases (v8); D1 `account_write_lease_repairs` is the audit log, `users.deleting_at` the permanent gate                                                              |
+| `dynamic_worker_days`                       | first-seen Dynamic Worker ids per day for `dynamic_worker_day` events and invoke hit or miss; not exported                                                                                           |
+| `execute_call_days`                         | admitted execute calls per day for the usage trend                                                                                                                                                   |
+| `budget_spend_state` / `budget_spend_users` | this month's org budget spend in micro-USD                                                                                                                                                           |
+| `inbound_mcp_connection_last_used`          | last bearer validation per inbound `clientId`, advanced only when more than five minutes newer; removed on revoke and purge                                                                          |
 
-SQLite ownership (schema version tracked in `user_meter_meta`; current version
-**14**):
-
-- `daily_counters` — authoritative UTC-day counters for `email_sends_per_day`,
-  `email_receives_per_day`, `execute_unique_workers_per_day`,
-  `outbound_fetches_per_day`, `job_runs_per_day`, and
-  `automation_invocations_per_day` (`resource`, `day`, `count`, monotonic
-  `revision`, `updated_at`).
-- `inbound_delivery_claims` — idempotency ledger keyed by inbound `delivery_id`
-  (scoped by DO identity, so the primary key is delivery id alone). Records the
-  claim's resource/day, post-charge counter, revision, and `claimed_at` so
-  Cloudflare Email Routing retries inside the 48-hour inbound dedupe window
-  cannot double-charge `email_receives_per_day`.
-- `storage_bytes_state` — **authoritative** D1 payload byte counter (`id = 1`
-  CHECK constraint, `bytes`, monotonic `revision`, `updated_at`). Written by
-  `reserveStorageBytes` (atomic increment with limit check),
-  `initializeStorageBytes` (INSERT OR IGNORE cold bootstrap / zero-init
-  fallback), and `setStorageBytes` / `reconcileStorageBytes` (absolute set from
-  reconcile). Authoritative for enforcement and usage reads via
-  `readStorageBytes`; cold bootstrap seeds from the physical D1 sum via an
-  immediate per-owner reconcile enqueue, and the reconcile lane sweeps personal
-  and team org owner ids by keyset from `d1_storage_reconcile_cursor`.
-  StorageRunner and RepoSession bucket estimates stay outside this row (see
-  [Entitlements](../entitlements.md#usermeter)).
-- `deletion_state` / `account_write_leases` — deletion tombstone plus write
-  leases (singleton `deleting_at`; lease rows `token` / `holder` / `acquired_at`
-  / `pending_repair_id`). Schema v8 is authoritative for all leases. All callers
-  supply `USER_METER`. D1 `account_write_lease_repairs` is the repair audit log
-  and `users.deleting_at` remains the permanent point gate. `purge()` preserves
-  an existing deleting tombstone across `deleteAll` while cleanup still has a D1
-  user row. After that row is deleted, origin clears the tombstone so the purged
-  object keeps no state. Account export emits a sanitized `deletionState`
-  without raw token/holder.
-- `dynamic_worker_days` — first-seen Dynamic Worker ids per UTC day
-  (`worker_id`, `day`, `created_at`; PK `(day, worker_id)`). Used to emit one
-  `dynamic_worker_day` usage event per unique Cloudflare bill unit, and to
-  classify observe-only `dynamic_worker_invoke` as hit or miss. Not an
-  entitlement counter and not included in `exportCounters`.
-- `execute_call_days` — admitted hosted execute calls per UTC day (`day` PK,
-  `count`), repeats included. Feeds the daily `execute` usage trend; the plan
-  cap counts unique workers in `daily_counters` instead.
-- `budget_spend_state` / `budget_spend_users` — this month's org budget spend
-  (automation total and per-member micro-USD) for real-time budget checks.
-- `inbound_mcp_connection_last_used` — last recorded MCP bearer validation per
-  inbound OAuth `clientId` (`client_id` PK, `last_used_at`). The org's Agents
-  page joins this as last-used next to Revoke. The
-  [UserMeter upsert](../../../../packages/worker/src/entitlements/user-meter-do.ts)
-  advances a stored timestamp when the new timestamp is more than five minutes
-  later. Not time-pruned; revoke and `purge()` remove the row. Account export
-  emits `inboundConnectionLastUsed` on the first `exportCounters` page only.
-
-Retention is self-enforced inside the DO: every read/write path
-opportunistically deletes counter, inbound-claim, unique-worker-day, and
-execute-call-day rows older than fourteen UTC days
-(`userMeterDailyCounterRetentionDays`). Enforcement only needs the current day;
-the window covers timezone edge cases, recent account exports, and inbound
-retries. Storage-byte state is not time-pruned. Write-lease rows clear on
-release/repair/purge.
-
-**Daily counter authority:** enforcement, point reads, bootstrap, and account
-export/deletion paths use `UserMeter`; D1 has no daily entitlement counter table
-or day index. `adminUserMeterParity` reports meter-only daily counts.
-`readDailyTrend` returns one compact RPC of daily counters, unique-worker-day
-counts, and execute-call counts for that retention window;
-`readAccountUsageTrend` / `usageTrendGet` zero-fill missing days and attach a
-cheap `usage_rollups` monthly series. See
-[Entitlements](../entitlements.md#usermeter).
-
-**Daily cold bootstrap:** a missing `(resource, day)` row returns
-`needs_bootstrap`. The service calls `initialize({ count: 0 })` with
-`INSERT OR IGNORE` (concurrent callers stay safe). Warm daily paths never read
-D1 for enforcement.
-
-Account deletion calls `UserMeter.purge()` (one RPC per user, no D1 id scan;
-`deleteAll` clears counters, claims, storage bytes, write leases, and inbound
-MCP last-used rows while preserving an existing deleting tombstone during
-cleanup). After the D1 user row is removed, origin drops that tombstone so the
-purged object keeps no state. A later signup with the same email gets a new
-random `stable_user_id` and never reattaches to the deleted account's storage.
-Account export pages `UserMeter.exportCounters` through the `user_meter`
-manifest section / `accountExportSection` (daily counters plus authoritative
-`storageBytesState`, sanitized `deletionState`, and `inboundConnectionLastUsed`
-on the first page only when present).
+- Rows older than 14 UTC days (`userMeterDailyCounterRetentionDays`) are pruned
+  on every read and write.
+- D1 has no daily counter table. A missing `(resource, day)` returns
+  `needs_bootstrap`, then `initialize({ count: 0 })` (`INSERT OR IGNORE`). Warm
+  paths never read D1. `readDailyTrend` returns one compact RPC; trend tools
+  zero-fill and add `usage_rollups` months.
+- Deletion: `purge()` (one RPC) keeps an existing tombstone until the D1 user
+  row is gone, then origin clears it. Export pages `exportCounters`
+  (`user_meter` section) with sanitized `deletionState` and last-used rows on
+  page one only.
 
 ## Durable Objects (`Mailbox`)
 
-User-owned email **metadata** lives in a per-user `Mailbox` Durable Object with
-SQLite (`packages/worker/src/email/mailbox-do.ts` and siblings under
-`mailbox-*.ts`; client in `packages/worker/src/email/mailbox-client.ts`). The
-Worker binding is `MAILBOX` (class `Mailbox`; Wrangler SQLite migration tag
-`v22` via `new_sqlite_classes` in `packages/worker/wrangler.jsonc`). Raw MIME
-and outbound attachment bytes stay in `EMAIL_BLOBS` R2; the DO stores object
-keys, not payload bytes. Canonical key builders live in
-`packages/worker/src/email/blob-keys.ts`.
+`MAILBOX` (`email/mailbox-do.ts`, `mailbox-*.ts`, client `mailbox-client.ts`,
+migration tag `v22`), one object per untrimmed stable `userId`, schema
+`mailboxSchemaVersion = 5`. It holds USER email **metadata**; bytes stay in
+`EMAIL_BLOBS`.
 
-Naming matches `RunLog`, `JobManager`, and `UserMeter`: one object per untrimmed
-stable MCP `userId` via `mailboxDurableObjectName(userId)` →
-`idFromName(userId)` in
-`packages/worker/src/user-scoped-durable-object-name.ts`. Data rows have no
-`user_id` column (object identity is the user). Because a Durable Object cannot
-introspect its `idFromName` string, a singleton `mailbox_owner_identity` row
-persists `ownerId` on first write and rejects cross-owner RPCs. That persisted
-owner is also used to validate canonical owner-scoped R2 keys (`emailRawMimeKey`
-/ `emailAttachmentBlobKey`).
+**Rule: Mailbox plus R2 is the only USER email graph.** Live, scheduled, admin,
+export and deletion paths never read or fall back to shared D1 graph tables;
+static checks reject production D1 references to USER graph table names. Write
+entry points fail closed without the permanent `email_user_graph_authority`
+marker (`owner_count`, `frozen_at`, `dropped_at`). Recovery restores Mailbox and
+`EMAIL_BLOBS` backups; the historical D1 bookmark is evidence, not a serving
+source.
 
-**SQLite ownership** (schema version in `mailbox_meta`; current
-`mailboxSchemaVersion = 5`):
-
-- `mailbox_owner_identity` — singleton `owner_id` for blob-key validation and
-  cross-user write rejection
-- `email_threads`, `email_messages`, `email_attachments`, and
-  `email_delivery_events` for the owning user
-- `email_outbound_provider_index_repairs` for accepted sends whose operational
-  D1 reverse-index write still needs retry
-- latest per-message delivery status on `email_messages.delivery_status`, kept
-  separate from send-request `processing_status`
-- warm-safe additive inbound-ledger due-work indexes, effect leases, retention
-  state, and message-deletion tombstones; cold objects install the full DDL and
-  warm objects apply guarded additive schema updates.
-
-**USER authority:** live, scheduled, admin, and account USER paths read and
-write the owner Mailbox only. Inbound raw MIME is written to R2 first, then
-`commitInboundMessageGraph` validates the active `storageLease` and writes the
-thread, message, and attachments in one DO SQLite transaction. Only after that
-commit does the delivery transition to `received`. Preclaim bounded rejections,
-stale-delivery reconciliation, usage/subscription effect leases, classification,
-explicit delete, export, and retention are Mailbox operations.
-
-The [Mailbox RPC](../../../../packages/worker/src/email/mailbox-types.ts)
-`getMessage` returns both body fields by default. With `includeTextBody: false`,
-it returns `textBody: null` and still loads the HTML body.
-
-Outbound USER requests write their graph to Mailbox before provider submission.
-After provider acceptance, terminal message/event persistence is retried in
-Mailbox. D1 `email_outbound_provider_index` is the only USER email
-graph-adjacent runtime table: it is a thin, independently idempotent
-`providerMessageId → ownerId/messageId/inboxId` lookup. Contextless provider
-webhooks resolve that index and mutate Mailbox; they never join shared D1 graph
-tables. The terminal Mailbox transaction also records a pending provider-index
-repair. Immediate D1 synchronization clears it on success; the Mailbox alarm
-retries failures with bounded backoff and publishes aggregate repair health.
-
-USER write entry points require the permanent `email_user_graph_authority`
-marker and fail closed when it is absent. The marker retains `owner_count`,
-`frozen_at`, and `dropped_at` as the graph-drop contract. D1
-`email_inbound_due_owners` provides bounded owner discovery for scheduled
-inbound reconciliation, ordered by due time and owner with 25 owners processed
-per tick. `email_delivery_alert_events` preserves short-lived bounced/complained
-signals for operator burst alerts. Static import/SQL architecture checks reject
-production D1 references to USER graph table names; those tables exist only in
-owner-scoped Mailbox SQLite.
-
-For operator mail, `system_email_threads`, `system_email_messages`,
-`system_email_attachments`, and `system_email_delivery_events` are the only live
-metadata and inbound-ledger authority for `system:email`. Reads never fall back
-to shared `email_*` rows, and the reserved owner never gets a Mailbox Durable
-Object. Shared inbox/address/sender configuration remains in D1 because the
-dedicated graph references that operator configuration; account export/deletion
-continues to exclude the reserved owner.
-
-Every authoritative system graph or inbound-ledger mutation writes only the
-dedicated tables and commits with the dedicated authority/provider-link guard.
-R2 retention deletes all referenced blobs first, then atomically deletes
-dedicated metadata. If any blob delete fails, the authoritative row remains for
-retry. Scheduled retention selects age/cap/events/orphan threads only from the
-dedicated graph.
-
-The admin mailbox maintenance `status` action reports content-free dedicated
-counts, authority marker state, invalid-reference count, and provider-link
-count. It has no graph parity or reconcile action.
-
-The detached `email_outbound_provider_index` does not accept `system:email`.
-System outbound sends and provider-linked dedicated messages remain unsupported.
-Runtime marker checks repeat the provider gate so any provider-linked system row
-stops dedicated work.
-
-**USER restore boundary:** Mailbox/R2 is the only USER graph authority. Recovery
-must quiesce email writers and restore the authoritative Mailbox and
-`EMAIL_BLOBS` backups; the verified historical D1 bookmark is disaster-recovery
-evidence, not a serving-source switch.
-
-**Mailbox graph contract:** all live USER RPCs are owner-bound. Complete graph
-writes validate canonical owner-scoped R2 keys. Inbound graph commits
-additionally validate the active storage lease, delivery/message identity, inbox
-identity, and expected attachment count in the same SQLite transaction as the
-graph write. Outbound terminal message/event updates are one SQLite transaction.
-Read, classification, explicit-delete, export, and effect-ledger RPCs reject
-cross-owner access and do not fall back to D1. Users delete their own stored
-messages with `emailMessageDelete` or the delete action on `/@<slug>/-/email`,
-both of which call owner-bound `deleteMessageWithBlobs` and then drop any
-`email_outbound_provider_index` row for that message.
-
-**Retention** is self-enforced inside the DO with alarms
-(`mailboxMessageRetentionDays = 365`, `mailboxDeliveryEventRetentionDays = 90`).
-Alarm-driven deletes derive canonical blob keys from `ownerId` + row ids (rather
-than trusting stored key strings), then apply strict blob-before-row ordering
-for `EMAIL_BLOBS` (failed blob deletes skip the row for retry). Each alarm or
-owner-bound `runRetentionNow({ ownerId })` invocation selects and revalidates at
-most one R2-backed message inside one safe concurrency gate; queued live writes
-run before a continuation turn can select another message. SQLite-only expired
-delivery-event and orphan-thread cleanup remains batched at 100 rows. Successful
-work with expired rows remaining schedules a near-immediate continuation
-(`mailboxRetentionContinuationDelayMs`). An R2 failure writes a durable
-per-message hourly `retry_at` (`mailboxRetentionRetryDelayMs`); candidate
-selection skips that message until due, so a failing oldest message cannot
-head-of-line block newer eligible candidates. Alarm scheduling chooses the
-earliest eligible continuation, retry due-time, or ordinary future retention
-due-time. Write-path alarm selection never postpones an earlier existing alarm
-under sustained writes (near-equal times within skew keep the existing alarm).
-`alarm` and the RPC share natural production cutoffs and the same post-pass
-alarm reschedule; the RPC returns before/after `countMailbox` aggregates plus
-`blobDeleteFailures` / `expiredRemaining` (no row ids or content).
-
-**Admin maintenance** is audited and content-free outside an explicitly
-owner-scoped delete. Fleet status reports the USER authority marker, thin
-provider-index structure, pending provider-index repair owners, inbound due
-owners, delivery-alert health, and dedicated system-email counts/reference
-health. USER retention calls `Mailbox.runRetentionNow`; USER explicit delete
-inventories and deletes canonical R2 keys, deletes Mailbox metadata, and
-idempotently removes any thin provider-index row. The dedicated `system:email`
-maintenance path remains D1-backed.
-
-USER retention returns Mailbox before/after counts (no message ids or email
-content).
-
-Account deletion uses one owner-bound Mailbox object (no shared-graph D1 id
-scan). Before purge it exhaustively pages `listBlobReferences`, deletes those
-canonical keys and the defensive `EMAIL_BLOBS` owner prefixes, and aborts on any
-inventory or cleanup warning. Only then does it call `Mailbox.purge()` (result
-key `mailboxes`). Purge clears DO SQLite/alarm state and reinitializes schema;
-it does **not** delete R2 objects. Account export pages the sole authoritative
-USER graph through the `mailbox` section (`exportMailbox` / `countMailbox`) and
-uses `listBlobReferences` for USER email R2 bytes.
-
-### What stays in D1
-
-- **Operator system-email inbox** — remains permanently in D1 for cross-account
-  admin access, fixed bounded caps, and separate system-email retention. The
-  dedicated `system_email_*` graph is authoritative and stays excluded from
-  account deletion and export (`accountOperatorOwnedD1Surfaces`). Operator mail
-  always remains outside per-user Mailbox objects.
-- **Low-write email config** — sender identities, inboxes, inbox addresses,
-  sender rules, and similar low-churn configuration stay in D1.
-- **Provider-message reverse lookup** — outbound Cloudflare sending webhooks
-  resolve owner/message through the operational D1 lookup table
-  `email_outbound_provider_index`, keyed by `(provider, provider_message_id)`
-  with `user_id`, `message_id`, `inbox_id`, and created/updated timestamps
-  (indexes on `user_id` and unique `message_id`). Mailbox
-  `email_messages.provider_message_id` is authoritative. The index `message_id`
-  is an opaque owner-scoped key with no graph foreign key. Mailbox
-  explicit/account deletion removes index rows separately and idempotently.
-  Outbound send separates provider acceptance, bounded Mailbox terminal
-  persistence, and independently retryable index persistence; an index failure
-  never requests a resend. A pending repair is durable in owner Mailbox SQLite,
-  retried by its alarm with bounded backoff, and summarized in D1 without
-  provider/message identifiers. Account export omits the operational reverse
-  index (`includeInExport: false`); exported Mailbox messages retain their
-  provider ids, but no fleet-wide automatic rebuild is claimed.
-  `recordProviderEmailDeliveryEvent` resolves index-first, then loads the
-  owner-scoped Mailbox message (no shared-message scan). System outbound is
-  unsupported, and the verified `no-system-provider-links` disposition means
-  `system:email` rows are never added to this global index. The admin status
-  exposes an index-only structural report. Contextless provider-id reverse
-  lookups must not enumerate per-user Mailbox objects.
+- **Owner binding:** a DO cannot read its own name, so singleton
+  `mailbox_owner_identity` persists `ownerId` on first write, rejects
+  cross-owner RPCs and validates owner-scoped R2 keys.
+- **Tables:** `email_threads`, `email_messages` (`delivery_status` separate from
+  `processing_status`), `email_attachments`, `email_delivery_events`,
+  `email_outbound_provider_index_repairs`, plus inbound-ledger indexes, effect
+  leases, retention state and deletion tombstones (cold objects get full DDL,
+  warm ones guarded additive updates).
+- **`getMessage`** returns both bodies; `includeTextBody: false` returns
+  `textBody: null`.
+- **Delete:** `emailMessageDelete` or the `/@<slug>/-/email` action call
+  `deleteMessageWithBlobs`, then drop the provider-index row.
 
 ### Inbound durability boundary (USER Mailbox authority)
 
-For USER mail, the owner-bound Mailbox ledger is the lifecycle/effect authority:
+1. Mailbox CAS picks the dedupe winner; UserMeter charges it; Mailbox inserts
+   the charged pending snapshot.
+2. R2 stores raw MIME.
+3. `commitInboundMessageGraph` validates the active storage lease, delivery,
+   message and inbox identity and attachment count, and writes thread, message
+   and attachments in one SQLite transaction.
+4. Mailbox CAS finalizes `received` or `rejected`; effects run under Mailbox
+   leases.
 
-1. Mailbox CAS selects the dedupe winner. UserMeter consumes quota for that
-   winner, then Mailbox inserts the charged pending snapshot.
-2. R2 stores raw MIME before metadata commit.
-3. `commitInboundMessageGraph` validates the active storing lease and writes
-   thread/message/attachments atomically in owner SQLite.
-4. Mailbox CAS finalizes the delivery as `received` or `rejected`; terminal
-   effects run under Mailbox leases.
+Retries and stale reconciliation read Mailbox only. If R2 succeeds but step 3 or
+4 fails, Email Routing retries the same delivery id; the commit is idempotent
+and the lease stops a stale worker. D1 `email_inbound_due_owners` feeds
+scheduled reconciliation (25 owners per tick). `email_delivery_alert_events`
+keeps short-lived bounce and complaint signals for burst alerts.
 
-Retries and stale reconciliation inspect Mailbox state only. Preclaim bounded
-rejection audits are written directly to Mailbox. No live reverse bridge,
-projection, or shared-D1 graph fallback exists.
+### Outbound and provider index
 
-`system:email` is the explicit exception: its inbound lifecycle, effects, and
-reconciliation use the dedicated D1 graph and never bootstrap a Mailbox.
+Outbound writes the graph to Mailbox before submission, then retries terminal
+message and event persistence (one transaction) after acceptance. D1
+`email_outbound_provider_index` (`(provider, provider_message_id)` to `user_id`,
+`message_id`, `inbox_id`) is the only USER graph-adjacent D1 table, with no
+graph foreign key. Mailbox `provider_message_id` is authoritative.
 
-If R2 succeeds but the fenced graph transaction or finalization fails, Email
-Routing retries the stable delivery id. The graph transaction is idempotent and
-the active lease prevents a stale worker from overwriting the winner.
+- An index failure never requests a resend: the terminal transaction records a
+  pending repair, immediate sync clears it, and the Mailbox alarm retries with
+  backoff and publishes aggregate health.
+- Webhooks (`recordProviderEmailDeliveryEvent`) resolve the index, then load the
+  owner Mailbox. Contextless lookups must never enumerate Mailbox objects.
+- Export omits the index (`includeInExport: false`); no fleet rebuild exists.
+- `system:email` never enters the index (`no-system-provider-links`); runtime
+  marker checks stop dedicated work on any provider-linked system row.
+
+### Retention and maintenance
+
+- Alarms enforce `mailboxMessageRetentionDays = 365` and
+  `mailboxDeliveryEventRetentionDays = 90`. Blob keys are derived from `ownerId`
+  and row ids, and blobs are deleted before rows; a failed blob delete keeps the
+  row.
+- Each alarm or `runRetentionNow({ ownerId })` handles at most one R2-backed
+  message per concurrency gate; SQLite-only cleanup batches 100 rows. Remaining
+  work schedules a near-immediate continuation
+  (`mailboxRetentionContinuationDelayMs`); an R2 failure sets an hourly
+  per-message `retry_at` so it cannot block newer candidates. Write paths never
+  postpone an earlier alarm. Results are content-free counts plus
+  `blobDeleteFailures` / `expiredRemaining`.
+- Admin maintenance is audited and content-free except owner-scoped delete.
+  Fleet status covers the authority marker, provider-index structure, pending
+  repairs, due owners, alert health and system-email counts.
+- Account deletion pages `listBlobReferences`, deletes those keys and the
+  defensive owner prefixes, aborts on any warning, then calls `Mailbox.purge()`
+  (SQLite and alarm only, never R2). Export uses the `mailbox` section
+  (`exportMailbox` / `countMailbox`).
+
+### What stays in D1
+
+- **Operator system inbox:** `system_email_threads`, `_messages`,
+  `_attachments`, `_delivery_events` are the only authority for `system:email`.
+  It never gets a Mailbox, never falls back to `email_*`, has its own bounded
+  caps and blob-first retention, and is excluded from account export and
+  deletion (`accountOperatorOwnedD1Surfaces`). System outbound sends are
+  unsupported. Admin `status` reports content-free counts and has no parity or
+  reconcile action.
+- **Low-write email config:** sender identities, inboxes, addresses and sender
+  rules.
+- **Provider reverse lookup:** `email_outbound_provider_index` (above).
 
 ### Package and repo state model
 
