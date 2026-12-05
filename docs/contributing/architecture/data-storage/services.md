@@ -147,6 +147,15 @@ The schema is defined by migrations in `packages/worker/migrations/`:
   `entity_sources` (`0061-community-forks-package-delete-cascade.sql`). Inert
   forks keep an `entity_sources` row and no `saved_packages` row, so a foreign
   key from `forked_package_id` cannot be declared.
+- Package-keyed rows that mean nothing once the package is gone (`enablements`,
+  `webhook_endpoints`, `webhook_apply_destination_grants`,
+  `webhook_apply_destination_pending`, `package_git_write_minters`,
+  `credential_mapping_proposals`, `package_app_capability_allowances`,
+  `saved_package_search_index_debt`) are deleted by the
+  `package_dependents_delete_on_saved_package_delete` `AFTER DELETE` trigger on
+  `saved_packages` (`0356-package-delete-dependent-rows.sql`), so every hard
+  delete (`packageDelete`, account delete, soft-delete purge) removes them in
+  the same statement. Soft-deleted packages keep them until the purge.
 - `community_activity_events`: stored `listing_published` / `listing_updated`
   profile activity events (`actor_user_id` + `listing_id`); public forks are
   derived at read time from `community_forks`
