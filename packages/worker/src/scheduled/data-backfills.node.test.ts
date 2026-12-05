@@ -11,15 +11,14 @@ import {
 
 test('backfill resumes apply and bounded verification before opening either gate', async () => {
 	using sqlite = new DatabaseSync(':memory:')
-	sqlite.exec(
-		readFileSync(
-			new URL(
-				'../../migrations/0355-data-backfill-progress.sql',
-				import.meta.url,
-			),
-			'utf8',
+	const migration = readFileSync(
+		new URL(
+			'../../migrations/0360-data-backfill-progress.sql',
+			import.meta.url,
 		),
+		'utf8',
 	)
+	sqlite.exec(migration)
 	sqlite.exec('CREATE TABLE fixture (id TEXT PRIMARY KEY, value INTEGER)')
 	const d1 = createD1FromSqlite(sqlite)
 	const db = Object.assign(d1, { withSession: () => d1 })
@@ -80,5 +79,7 @@ test('backfill resumes apply and bounded verification before opening either gate
 	await runDataBackfillPage(db, job)
 	expect(verifyCursors).toEqual([null, '5', '5'])
 	await expect(isDataBackfillComplete(db, job.id)).resolves.toBe(true)
+	await expect(checkDeploy([job.id])).resolves.toBeUndefined()
+	sqlite.exec(migration)
 	await expect(checkDeploy([job.id])).resolves.toBeUndefined()
 })

@@ -1,4 +1,4 @@
-CREATE TABLE data_backfill_progress (
+CREATE TABLE IF NOT EXISTS data_backfill_progress (
 	id TEXT PRIMARY KEY NOT NULL,
 	phase TEXT NOT NULL CHECK (phase IN ('apply', 'verify', 'complete')),
 	cursor TEXT,
