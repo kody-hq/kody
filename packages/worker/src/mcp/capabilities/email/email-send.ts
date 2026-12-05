@@ -37,7 +37,7 @@ export const emailSendCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'email:send',
 		description:
-			'Send email from your platform-assigned {username}@<platform domain> to your verified email destinations, optionally attaching files (base64 content). Pass `from` to send from a plus alias of that address ({username}+{tag}@<platform domain>, tag of letters, digits, ".", "_", "-") so replies come back to the alias; any other From (another handle, domain, or a malformed tag) is refused. A plus-alias From also sets Reply-To to the alias unless `reply_to` is given. Destinations expand the allowed to set; Kody is not an open relay. Omit `to` to use the default destination. Every explicit address must be the verified identity email or a verified extra destination; if any `to` is missing or unverified the whole send fails. With attachments, the whole message must fit the plan email_message_bytes cap. Use emailReply to answer stored inbound mail.',
+			'Send from your platform address to verified destinations only. Omit to for the default; one missing/unverified recipient rejects the send. from may be your plus alias ({username}+{tag}@<platform domain>; letters, digits, ".", "_", "-"); other From addresses are refused. An alias sets Reply-To unless reply_to is given. With base64 attachments the whole message must fit email_message_bytes. Use emailReply for stored inbound mail.',
 		keywords: [
 			'email',
 			'send',

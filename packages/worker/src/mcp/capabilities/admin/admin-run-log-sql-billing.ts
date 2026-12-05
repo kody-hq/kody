@@ -93,7 +93,7 @@ export const adminRunLogSqlBillingCapability = defineDomainCapability(
 		name: 'adminRunLogSqlBilling',
 		contextRuns: 'deny',
 		description:
-			'Read-only content-free RunLog SQLite billing and schema snapshot for one user: per-statement rowsRead/rowsWritten since the object last started (SQL text with ? placeholders, highest rows read first), run_logs PRAGMA index_list/table_info, COUNT(*) for runs/run_logs/ledger/workflow_projections, EXPLAIN QUERY PLAN for run_id DELETE/SELECT, and run_count meta versus COUNT(*) FROM runs. Admin-only; never returns run rows, logs, or other user-authored content. Same as listRuns or getSqlBillingStats: the first RPC on an account that has never used RunLog instantiates that Durable Object and writes the empty schema. Prefer inspecting accounts that already have run history.',
+			'Admin-only RunLog SQLite billing/schema snapshot for one user. Returns statement read/write counts since startup (SQL placeholders only), schema, table counts, run ID plans and run_count parity. No run rows, logs or user content. First RPC creates the empty RunLog if absent, as with listRuns/getSqlBillingStats; prefer accounts with history.',
 		keywords: [
 			'admin',
 			'run log',

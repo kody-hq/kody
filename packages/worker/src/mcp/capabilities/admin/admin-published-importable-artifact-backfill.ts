@@ -119,7 +119,7 @@ export const adminPublishedImportableArtifactBackfillCapability =
 		destructive: true,
 		name: 'adminPublishedImportableArtifactBackfill',
 		contextRuns: 'deny',
-		description: `Fleet scan/apply for published packages whose importable-module artifacts are missing, stale, or unusable at the current published commit (a stored bundle the load sites refuse, such as a pre-binding bundle that inlines other packages, counts as missing). Rebuilds artifacts only (no source/content change). Safe and idempotent. ${pagingHint}`,
+		description: `Find missing, stale or unusable importable bundles at the current published commit, including pre-binding bundles that inline packages. dryRun defaults true; false rebuilds only affected artifacts, no source changes. Safe and idempotent. ${pagingHint} Continue through empty pages until nextCursor is null.`,
 		keywords: [
 			'admin',
 			'package',

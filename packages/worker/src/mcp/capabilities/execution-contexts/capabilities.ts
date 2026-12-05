@@ -547,7 +547,7 @@ export const executionContextMachineAccessPackagesSetCapability =
 		contextRuns: 'deny',
 		orgPermission: 'execution_context:manage_access',
 		description:
-			'Choose which saved packages may use one named command, local network destination or host folder of your execution context. The unrestricted shell is kind "shell", name "shell"; the whole local network is kind "lan", name "*", which takes a package list only when the machine runs Kody CLI 3.44.0 or newer. Pass the full list of package ids; it replaces the old one. With packages listed, only runs whose loaded packages are all on the list may use the entry, and code that is not a saved package may not. An empty list lifts the limit: your own code and packages your org wrote or adopted pass again. Operator only. This never shares the entry with anyone; it narrows which code uses it.',
+			'Operator only: replace the full package-ID allowlist for a named command, LAN destination or host folder. Shell: kind "shell", name "shell"; entire LAN: kind "lan", name "*", CLI 3.44.0+. Every loaded package must be on a nonempty list; ad hoc code cannot use it. Empty restores own code and authored/adopted packages. This narrows access; it never shares it.',
 		keywords: ['execution context', 'machine access', 'packages', 'allow'],
 		readOnly: false,
 		idempotent: true,
@@ -576,7 +576,7 @@ export const executionContextShellSuggestionsCapability =
 		contextRuns: 'deny',
 		orgPermission: 'execution_context:manage_access',
 		description:
-			'What the unrestricted shell of your execution context was used for, from its audit log (the newest 1000 shell commands of the last 30 days in this org), as a starting point for narrowing it. `packages` are the saved packages whose runs used the shell: pass their ids to executionContextMachineAccessPackagesSet (kind "shell", name "shell") to limit the shell to them. `adHocCommands` counts commands from code that is not a saved package, which a package list refuses. `programs` are the programs those commands started with, most used first, with examples: each is a candidate for a named command defined on the machine with `kody context capability add command`. `needShell` counts the commands that used pipes, chaining, redirects, substitution or globs, which a named command cannot run as written. Operator only. Read only: it changes nothing.',
+			'Operator-only, read-only shell audit (newest 1000 commands in 30 days for this org). Pass IDs from packages to executionContextMachineAccessPackagesSet (kind "shell", name "shell") to restrict shell access; package lists refuse ad hoc commands. Use ranked programs and examples to define named commands with `kody context capability add command`. needShell counts commands using pipes, chaining, redirects, substitution or globs that cannot run as written.',
 		keywords: ['execution context', 'shell', 'suggest', 'machine access'],
 		readOnly: true,
 		idempotent: true,
