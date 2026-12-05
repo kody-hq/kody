@@ -32,6 +32,10 @@ import {
 	type EffectivePermissions,
 	type OrgResource,
 } from './authorize.ts'
+import {
+	AuthorizationUnavailableError,
+	isAuthorizationUnavailableError,
+} from './authorization-unavailable.ts'
 
 const mocks = vi.hoisted(() => ({
 	compileAccessForRequest: vi.fn(),
@@ -130,6 +134,24 @@ test('every person owns their implicit org and holds every org permission in it'
 			id: 'pkg-1',
 			orgId: request.org.id,
 		}),
+	).resolves.toBeUndefined()
+})
+
+test('a permission read failure is authorization_unavailable, not a denial', async () => {
+	const request = sessionRequestContext('user-unreadable')
+	mocks.compileAccessForRequest.mockRejectedValueOnce(
+		new Error('D1_ERROR: storage unavailable'),
+	)
+	const error = await authorize({ env, request }, 'package:execute').catch(
+		(caught: unknown) => caught,
+	)
+	expect(error).toBeInstanceOf(AuthorizationUnavailableError)
+	expect(error).not.toBeInstanceOf(AuthorizationError)
+	expect(isAuthorizationUnavailableError(error)).toBe(true)
+
+	stubCompile(request)
+	await expect(
+		authorize({ env, request }, 'package:execute'),
 	).resolves.toBeUndefined()
 })
 

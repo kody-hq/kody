@@ -95,7 +95,10 @@ test('a fully healthy pass reports every component ok', async () => {
 	expect(result.outcomes.map((entry) => entry.component).toSorted()).toEqual(
 		[...statusComponentIds].toSorted(),
 	)
-	expect(result.outcomes.filter((entry) => !entry.ok)).toEqual([])
+	expect(result.outcomes.filter((entry) => !entry.ok && !entry.skip)).toEqual(
+		[],
+	)
+	expect(outcome(result, 'package_execution')).toMatchObject({ skip: true })
 	expect(outcome(result, 'app_db')?.latencyMs).toBe(4)
 	expect(result.productionCommitSha).toBe(
 		'abc123def4567890abcdef1234567890abcdef12',

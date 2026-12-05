@@ -26999,6 +26999,247 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminFeatureFlagSetOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n}"
 				},
 				{
+					"name": "adminStatusPushEnrollment",
+					"domain": "admin",
+					"description": "Mint a single-use, five-minute code to enable or disable ops Web Push on the status page. Enter the code in the browser you want to update. Admin-only; do not log or share the code.",
+					"keywords": [
+						"admin",
+						"status",
+						"ops",
+						"paging",
+						"push"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"proof": {
+								"type": "string"
+							},
+							"expiresAt": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"proof",
+							"expiresAt"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminStatusPushEnrollmentInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminStatusPushEnrollmentOutput = {\n\tproof: string\n\texpiresAt: string\n}"
+				},
+				{
+					"name": "adminStatusIncident",
+					"domain": "admin",
+					"description": "Create, update, resolve or list manually authored status-page incidents. Create requires title, bodyMarkdown and impact; update and resolve require id. All writes require confirmPublic: true after reviewing the copy for private information. Admin-only and audited.",
+					"keywords": [
+						"admin",
+						"status page",
+						"outage",
+						"incident",
+						"retrospective",
+						"markdown"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"action": {
+								"type": "string",
+								"enum": [
+									"create",
+									"update",
+									"resolve",
+									"list"
+								]
+							},
+							"id": {
+								"type": "integer",
+								"exclusiveMinimum": 0,
+								"maximum": 9007199254740991
+							},
+							"title": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 140
+							},
+							"bodyMarkdown": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 6000
+							},
+							"impact": {
+								"type": "string",
+								"enum": [
+									"degraded",
+									"partial_outage",
+									"major_outage",
+									"maintenance"
+								]
+							},
+							"components": {
+								"maxItems": 8,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"enum": [
+										"app",
+										"mcp",
+										"package_apps",
+										"package_execution",
+										"jobs",
+										"app_db",
+										"kv",
+										"assets"
+									]
+								}
+							},
+							"note": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 600
+							},
+							"confirmPublic": {
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"action"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"incidents": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "integer",
+											"exclusiveMinimum": 0,
+											"maximum": 9007199254740991
+										},
+										"title": {
+											"type": "string"
+										},
+										"bodyMarkdown": {
+											"type": "string"
+										},
+										"impact": {
+											"type": "string",
+											"enum": [
+												"degraded",
+												"partial_outage",
+												"major_outage",
+												"maintenance"
+											]
+										},
+										"components": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"app",
+													"mcp",
+													"package_apps",
+													"package_execution",
+													"jobs",
+													"app_db",
+													"kv",
+													"assets"
+												]
+											}
+										},
+										"startedAt": {
+											"type": "string"
+										},
+										"resolvedAt": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"updates": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"at": {
+														"type": "string"
+													},
+													"action": {
+														"type": "string",
+														"enum": [
+															"create",
+															"update",
+															"resolve"
+														]
+													},
+													"note": {
+														"type": [
+															"string",
+															"null"
+														]
+													}
+												},
+												"required": [
+													"at",
+													"action",
+													"note"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"title",
+										"bodyMarkdown",
+										"impact",
+										"components",
+										"startedAt",
+										"resolvedAt",
+										"updates"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"incidents"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminStatusIncidentInput = {\n\taction: \"create\" | \"update\" | \"resolve\" | \"list\"\n\tid?: number\n\ttitle?: string\n\tbodyMarkdown?: string\n\timpact?: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents?: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tnote?: string\n\tconfirmPublic?: boolean\n}",
+					"outputTypeDefinition": "type AdminStatusIncidentOutput = {\n\tincidents: Array<{\n\tid: number\n\ttitle: string\n\tbodyMarkdown: string\n\timpact: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tstartedAt: string\n\tresolvedAt: string | null\n\tupdates: Array<{\n\tat: string\n\taction: \"create\" | \"update\" | \"resolve\"\n\tnote: string | null\n}>\n}>\n}"
+				},
+				{
 					"name": "adminFeatureFlagOverride",
 					"domain": "admin",
 					"description": "Set or clear a per-user feature flag override by stable user id or username. Admin-only; never returns user content.",
@@ -34237,6 +34478,133 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminDeadLetterQueuePurgeInput = {\n\t/** Production dead-letter queue name, for example kody-platform-feedback-dispatch-dlq. adminDeadLetterQueueList returns every name. */\n\tqueue: \"kody-email-delivery-dlq\" | \"kody-artifacts-repo-events-dlq\" | \"kody-platform-feedback-dispatch-dlq\" | \"kody-community-activity-dispatch-dlq\" | \"kody-community-listing-published-dispatch-dlq\" | \"kody-package-events-dispatch-dlq\" | \"kody-webhook-dispatch-dlq\" | \"kody-scheduled-dispatch-dlq\"\n\t/** Must equal the queue name exactly. Guards against purging the wrong queue. */\n\tconfirm: string\n}",
 					"outputTypeDefinition": "type AdminDeadLetterQueuePurgeOutput = {\n\tqueue: string\n\tpurged_count: number\n\tmessage_ids: Array<string>\n\t/** Parked messages still in the queue. Call purge again while > 0. */\n\tremaining_count: number\n\toutcome: \"purged\"\n}"
+				},
+				{
+					"name": "adminWebhookDeliveryLedgerReset",
+					"domain": "admin",
+					"description": "List, then optionally delete, the saved failed package-invocation results for provider delivery ids on one webhook endpoint. A provider redelivery reuses the delivery id, so Kody replays a saved failure instead of running the export again; deleting it lets the redelivery run. Only failed records are deleted; others are reported. Defaults to a dry run. Admin-only and audit-logged.",
+					"keywords": [
+						"admin",
+						"webhook",
+						"redelivery",
+						"replay",
+						"idempotency",
+						"ledger"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"owner_id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{64}$",
+								"description": "Org id that owns the webhook endpoint."
+							},
+							"endpoint_id": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"delivery_ids": {
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 200
+								},
+								"description": "Provider delivery ids (the header named by the webhook replay.deliveryIdHeader)."
+							},
+							"apply": {
+								"default": false,
+								"description": "false lists the saved records; true deletes the failed ones.",
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"owner_id",
+							"endpoint_id",
+							"delivery_ids"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"endpoint_id": {
+								"type": "string"
+							},
+							"applied": {
+								"type": "boolean"
+							},
+							"records": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"delivery_id": {
+											"type": "string"
+										},
+										"invocation_id": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string"
+										},
+										"export_name": {
+											"type": "string"
+										},
+										"created_at": {
+											"type": "string"
+										},
+										"deleted": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"delivery_id",
+										"invocation_id",
+										"status",
+										"export_name",
+										"created_at",
+										"deleted"
+									],
+									"additionalProperties": false
+								}
+							},
+							"unmatched_delivery_ids": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"deleted_count": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						},
+						"required": [
+							"endpoint_id",
+							"applied",
+							"records",
+							"unmatched_delivery_ids",
+							"deleted_count"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminWebhookDeliveryLedgerResetInput = {\n\t/** Org id that owns the webhook endpoint. */\n\towner_id: string\n\tendpoint_id: string\n\t/** Provider delivery ids (the header named by the webhook replay.deliveryIdHeader). */\n\tdelivery_ids: Array<string>\n\t/** false lists the saved records; true deletes the failed ones. */\n\tapply?: boolean\n}",
+					"outputTypeDefinition": "type AdminWebhookDeliveryLedgerResetOutput = {\n\tendpoint_id: string\n\tapplied: boolean\n\trecords: Array<{\n\tdelivery_id: string\n\tinvocation_id: string\n\tstatus: string\n\texport_name: string\n\tcreated_at: string\n\tdeleted: boolean\n}>\n\tunmatched_delivery_ids: Array<string>\n\tdeleted_count: number\n}"
 				},
 				{
 					"name": "adminCommunityActivityList",

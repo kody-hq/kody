@@ -10,6 +10,7 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { wrapArtifactsGitHttpError } from '#worker/repo/artifacts-git-retry.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import { QuarantinedInboundReplyError } from '#worker/email/quarantined-inbound-reply.ts'
 import {
 	publishComputeLimitMessage,
@@ -270,6 +271,18 @@ test('toApiError adds required_scope and mint_scopes to credential-scope denials
 			mint_scopes: ['org:execute', 'package:write'],
 		},
 	})
+})
+
+test('toApiError maps authorization_unavailable to a retryable 503, apart from a denial', () => {
+	const apiError = toApiError(
+		new AuthorizationUnavailableError({ cause: new Error('D1 down') }),
+	)
+	expect(apiError).toMatchObject({
+		status: 503,
+		code: 'authorization_unavailable',
+		headers: { 'Retry-After': '30' },
+	})
+	expect(apiError.message).toContain('(authorization_unavailable)')
 })
 
 test('toApiError leaves role denials without mint scopes', () => {
