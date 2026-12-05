@@ -1,61 +1,26 @@
 # Execution contexts
 
-Run `execute` and automations on your own machine instead of Kody cloud. Usage,
-setup, and behavior live in the
+For setup, routing, and sharing, see the
 [Execution contexts guide](../guides/execution-contexts.md)
-(`search({ entity: "guide:execution_contexts" })`).
-
-Execution contexts are an experiment. Turn them on at
-[`/account/experiments`](https://kody.codes/account/experiments) or with
-`experimentSet({ experiment: "execution-contexts", enabled: true })`.
+(`guide:execution_contexts`). This reference covers fields and daemon behavior.
 
 ## Fields
 
-- `execute` takes `context` (id or name), `fallback: "chain"`, `chain` (up to 8
-  contexts, `"cloud"` only last), and `requires: ["fs" | "lan"]`. See
-  [Execute and workflows](./execute.md#execution-contexts).
-- Results carry `ranOn`:
-  `{ kind, id, name, attempts, fellBackToCloud, workerUnits }`. `attempts[]` is
-  `{ target, name?, outcome, reason? }` for each skipped entry (`offline`,
-  `busy`, `rejected`, …). `workerUnits` is 0 on a context and, on Kody cloud, 1
-  only the first time that worker runs that UTC day. An in-progress cloud
-  response omits it. `runGet` `metadata.ranOn` does not include it. See
-  [Search and execute](../guides/search-and-execute.md).
-- Automations (jobs, webhooks, subscriptions, and workflow steps) follow the
-  acting person's execution chain by default when `execution` is omitted, and
-  fall back to Kody cloud immediately if every machine in the chain is offline
-  or busy (even when the stored chain is strict). An explicit `execution`
-  setting (named `context`, explicit `chain`, `requires`, or
-  `{ context: "cloud" }`) overrides the default and keeps strict-chain behavior,
-  including `whenOffline: "fail" | "queue"` and `queueMinutes` (default 60, max
-  1440). A chain change applies to every run Kody routes on the stored chain
-  after `executionChainSet` returns, automation runs included: routing reads the
-  stored chain for each run and does not cache it. A run that passes its own
-  `chain` uses that chain instead. Read and set overrides with
-  `automationExecutionGet` / `automationExecutionSet`. Every declared automation
-  handler can run on a context without being a public package export. On any
-  context, including one shared from another org, an automation run gets 5
-  minutes when grant `timeoutMs` is not explicitly set; an explicit `timeoutMs`
-  still wins (check `grantSummary.timeoutMsExplicit` and pass
-  `grant: { limits: { timeoutMs: null } }` to `executionContextUpdate` to clear
-  an override). See
-  [Time limits on a machine](../guides/execution-contexts.md#time-limits-on-a-machine).
-- Every run on a context uses the requester's own credentials exactly as in Kody
-  cloud, and credentialed requests leave from Kody cloud, so credential values
-  never reach the machine. `execute`'s `credentials` map is stored on the run
-  lease; the machine cannot override those picks.
-- The operator's own runs on a context have the same Kody access as in Kody
-  cloud, workflows included. On a shared context, someone else's runs need their
-  opt-in (`executionContextOptIn`, `POST /v1/execution-contexts/{id}/opt-in`, or
-  the context's page). Opting in is consent: while their run is active, the
-  operator's machine can use their credentials (GitHub, email and others they
-  have connected) and read the responses, and the operator sees their code,
-  inputs, logs and results. Without the opt-in the context is skipped
-  (`not_opted_in`) and the chain falls through; a run that names the context
-  without `fallback: "chain"` fails instead. Their runs start no workflows and
-  get `context_run_denied` from Kody APIs kept for Kody cloud. Host folders in
-  the grant stay on the operator's own runs only; shared runs do not mount them
-  (`fs_operator_only` if a run `requires: ["fs"]`).
+- Run inputs: `context` (id or name), `fallback: "chain"`, `chain`, and
+  `requires`. See
+  [routing](../guides/execution-contexts.md#the-chain-and-cloud-fallback).
+- `ranOn`: `{ kind, id, name, attempts, fellBackToCloud, workerUnits }`.
+  Attempts contain `{ target, name?, outcome, reason? }`. A context charges zero
+  worker units; cloud charges one the first time that worker runs that UTC day.
+  In-progress cloud responses and `runGet` metadata omit the count.
+- Automations read the stored chain on each run after `executionChainSet`. Use
+  `automationExecutionGet` / `automationExecutionSet` for overrides. See
+  [automation routing](../guides/execution-contexts.md#automations) and
+  [time limits](../guides/execution-contexts.md#time-limits-on-a-machine).
+- The run lease retains the execute `credentials` map. Read
+  [Sharing a context](../guides/execution-contexts.md#sharing-a-context) before
+  opting in: the operator can see code, inputs, logs, and results.
+
 - Capabilities: `executionContextList`, `executionContextGet`,
   `executionContextUpdate`, `executionContextRevoke`, `executionContextDelete`,
   `executionContextRunList`, `executionContextRunCancel`, `executionChainGet`,
@@ -95,12 +60,8 @@ Execution contexts are an experiment. Turn them on at
   to a running daemon, no restart), `kody chain show | add | remove`,
   `kody context commands [status | on | off] [--context <name>] [--json]`,
   `kody context cancel-run <name> <run id>`.
-- Cancel a run on a machine with `executionContextRunCancel({ id, run_id })`
-  (Open API `POST /v1/execution-contexts/{id}/runs/{run_id}/cancel`). It ends
-  cancelled with `cancelReason: "user_cancelled"` in run history (its run record
-  is status `error`). Once execute returned an in-progress runId, closing the
-  CLI or MCP client does not cancel the run; disconnecting before execute
-  returns can.
+- [Cancel a run](../guides/execution-contexts.md#cancel-a-run) for the API, CLI,
+  and cancellation result.
 
 ## Listing machines
 
