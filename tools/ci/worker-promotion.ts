@@ -41,8 +41,10 @@ export async function runWorkerPromotion(operations: PromotionOperations) {
 		try {
 			await operations.probe('after', candidate)
 		} catch {
+			console.log('First post-promotion package probe failed; retrying.')
 			await pause()
 			await operations.probe('after', candidate)
+			console.log('Post-promotion package probe passed on retry.')
 		}
 	} catch (error) {
 		const repairs: Array<unknown> = []
