@@ -46,11 +46,14 @@ type TestMiniflareOptions = NonNullable<
 >
 type PlainWorkerOptions = Pick<
 	TestMiniflareOptions,
+	| 'assets'
+	| 'images'
 	| 'compatibilityDate'
 	| 'compatibilityFlags'
 	| 'bindings'
 	| 'd1Databases'
 	| 'kvNamespaces'
+	| 'modulesRules'
 	| 'r2Buckets'
 >
 
@@ -95,10 +98,13 @@ export async function workersUnitProject(runtimeOnly: boolean) {
 							},
 					miniflare: {
 						...(plain && {
+							assets: plain.assets,
+							images: plain.images,
 							compatibilityDate: plain.compatibilityDate,
 							compatibilityFlags: plain.compatibilityFlags,
 							d1Databases: plain.d1Databases,
 							kvNamespaces: plain.kvNamespaces,
+							modulesRules: plain.modulesRules,
 							r2Buckets: plain.r2Buckets,
 						}),
 						// Schema for tests that seed real rows (users, orgs, credentials):
