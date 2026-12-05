@@ -57,6 +57,47 @@ export async function retainParkedWebhookDispatchPayload(input: {
 	return true
 }
 
+const webhookDispatchParkPendingTtlSeconds = 60 * 60
+
+function webhookDispatchParkPendingKvKey(userId: string, deliveryId: string) {
+	return `webhook-dispatch-park-pending:v1:${userId}:${deliveryId}`
+}
+
+/** Set when parking failed, so the retried message parks instead of rerunning. */
+export async function markWebhookDispatchParkPending(input: {
+	kv: Pick<KVNamespace, 'put'>
+	userId: string
+	deliveryId: string
+}) {
+	await input.kv.put(
+		webhookDispatchParkPendingKvKey(input.userId, input.deliveryId),
+		'1',
+		{ expirationTtl: webhookDispatchParkPendingTtlSeconds },
+	)
+}
+
+export async function readWebhookDispatchParkPending(input: {
+	kv: Pick<KVNamespace, 'get'>
+	userId: string
+	deliveryId: string
+}) {
+	return (
+		(await input.kv.get(
+			webhookDispatchParkPendingKvKey(input.userId, input.deliveryId),
+		)) != null
+	)
+}
+
+export async function clearWebhookDispatchParkPending(input: {
+	kv: Pick<KVNamespace, 'delete'>
+	userId: string
+	deliveryId: string
+}) {
+	await input.kv.delete(
+		webhookDispatchParkPendingKvKey(input.userId, input.deliveryId),
+	)
+}
+
 export async function deleteWebhookDispatchPayload(input: {
 	kv: Pick<KVNamespace, 'delete'>
 	key: string

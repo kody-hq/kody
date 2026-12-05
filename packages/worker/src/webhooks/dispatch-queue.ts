@@ -10,7 +10,6 @@ import {
 import { describeDeadLetterBody } from '#worker/dead-letter/metadata.ts'
 import { parkDeadLetterMessage } from '#worker/dead-letter/store.ts'
 import { getRunRecord } from '#worker/run-records/service.ts'
-import { runRecordPlatformInterruptedErrorName } from '#worker/run-records/types.ts'
 import { reportConsumerError } from '#worker/outbound/consumer-errors.ts'
 import {
 	type QueueDisposition,
@@ -34,6 +33,9 @@ import {
 import {
 	deleteWebhookDispatchPayload,
 	hydrateWebhookDispatchQueueMessage,
+	clearWebhookDispatchParkPending,
+	markWebhookDispatchParkPending,
+	readWebhookDispatchParkPending,
 	retainParkedWebhookDispatchPayload,
 } from './dispatch-payload-store.ts'
 import { ownerCapDeferralDelaySeconds } from '#worker/owner-cap-deferral.ts'
@@ -353,51 +355,38 @@ async function runAttempt(
 	)
 	if (!started) return deferForOwnerCap(attempt, env)
 	if (attempt.queueMessage.attempts > 1) {
-		const settled = await settledRedelivery(attempt, env)
-		if (settled) return settled
+		const pending = await parkPending(attempt, env)
+		if (pending) return pending
 	}
 	return dispatchAttempt(attempt, env)
 }
 
 /**
- * A Cloudflare redelivery whose row already finished must not run the export
- * again: its last attempt recorded the outcome but could not ack or park
- * (the ledger freed a platform fault's key, so a rerun would execute). A
- * platform-interrupted row is not finished work and runs normally.
+ * A park that failed left a marker and retried the message, so this attempt
+ * only parks: the ledger freed the key, and running the export again would be
+ * an automatic rerun. A first attempt (including a DLQ replay) never checks.
  */
-async function settledRedelivery(
+async function parkPending(
 	{ queueMessage, message }: DispatchAttempt,
 	env: Env,
 ): Promise<DispatchDecision | null> {
-	let existing: Awaited<ReturnType<typeof getRunRecord>>
 	try {
-		existing = await withDeadline(runLogDeadline('read run record'), () =>
-			getRunRecord({
-				env,
+		const pending = await withDeadline(kvDeadline('read park marker'), () =>
+			readWebhookDispatchParkPending({
+				kv: env.BUNDLE_ARTIFACTS_KV,
 				userId: message.endpoint.userId,
-				runId: message.deliveryId,
+				deliveryId: message.deliveryId,
 			}),
 		)
+		return pending ? { kind: 'park' } : null
 	} catch (error) {
-		reportConsumerError('webhook-dispatch-run-record-read-failed', {
+		reportConsumerError('webhook-dispatch-park-marker-read-failed', {
 			queueMessageId: queueMessage.id,
 			endpointId: message.endpoint.id,
 			error,
 		})
-		return { kind: 'retry', reason: 'run_record_read_failed' }
+		return { kind: 'retry', reason: 'park_marker_read_failed' }
 	}
-	const run = existing?.run
-	if (!run || run.status === 'running') return null
-	if (run.status === 'success') return { kind: 'ack' }
-	if (run.errorName === runRecordPlatformInterruptedErrorName) return null
-	return run.errorName === 'invocation_retry_exhausted' ||
-		isRetryablePackageInvocationInfrastructureCode(
-			typeof run.metadata['invocationErrorCode'] === 'string'
-				? run.metadata['invocationErrorCode']
-				: null,
-		)
-		? { kind: 'park' }
-		: { kind: 'ack' }
 }
 
 async function deferForOwnerCap(
@@ -642,6 +631,9 @@ async function parkDelivery(
 	{ queueMessage, message, attempts }: DispatchAttempt,
 	env: Env,
 ): Promise<QueueDisposition> {
+	const kv = env.BUNDLE_ARTIFACTS_KV
+	const userId = message.endpoint.userId
+	const deliveryId = message.deliveryId
 	try {
 		const payloadKvKey = message.payloadKvKey
 		if (payloadKvKey) {
@@ -667,15 +659,37 @@ async function parkDelivery(
 					parkedAtMs: Date.now(),
 				}),
 		)
-		return { kind: 'ack' }
 	} catch (error) {
 		reportConsumerError('webhook-dispatch-park-failed', {
 			queueMessageId: queueMessage.id,
 			endpointId: message.endpoint.id,
 			error,
 		})
-		return retryDispatch
+		// Retry only once the next attempt is known to park, not rerun.
+		try {
+			await withDeadline(kvDeadline('mark park pending'), () =>
+				markWebhookDispatchParkPending({ kv, userId, deliveryId }),
+			)
+			return retryDispatch
+		} catch (markError) {
+			reportConsumerError('webhook-dispatch-park-marker-write-failed', {
+				queueMessageId: queueMessage.id,
+				endpointId: message.endpoint.id,
+				error: markError,
+			})
+			return { kind: 'ack' }
+		}
 	}
+	await withDeadline(kvDeadline('clear park marker'), () =>
+		clearWebhookDispatchParkPending({ kv, userId, deliveryId }),
+	).catch((error: unknown) =>
+		reportConsumerError('webhook-dispatch-park-marker-clear-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		}),
+	)
+	return { kind: 'ack' }
 }
 
 export { webhookDispatchQueueName }
