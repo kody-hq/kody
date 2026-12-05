@@ -385,7 +385,7 @@ export function isPublishComputeLimitMessage(message: string) {
 }
 
 const publishUserComputeLimitLead = new RegExp(
-	`^(?:[\\w$]*Error: )*(?:${[
+	`^(?:(?:[\\w$]*Error|Failed while [^:]+|Publish workflow|kody-terminal): )*(?:${[
 		`This publish ${publishComputeLimitPhrase}`,
 		uploadedBuildPersistLimitPhrase,
 		'packagePublishExternalPush hit the Durable Object isolate memory or CPU limit',
@@ -396,7 +396,8 @@ const publishUserComputeLimitLead = new RegExp(
  * The one classification for every publish phase (clone, checks, persist,
  * finalize): those phases run the package's own work in a throwaway isolate,
  * and when it runs out of compute they fail with copy that leads with the
- * limit, names the step, and ends with what to do. That failure is the
+ * limit (after the error-name and phase prefixes callers add), names the
+ * step, and ends with what to do. That failure is the
  * package's outcome, not a platform fault. Error classes do not survive RPC,
  * so this keys on that copy anywhere in the cause chain. A bare isolate
  * reset or a storage error does not match, and neither does a rebuild

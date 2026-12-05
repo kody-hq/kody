@@ -174,6 +174,11 @@ test('every publish phase that runs out of compute on the package is one user fa
 		).toBe(true)
 		expect(
 			isPublishUserComputeLimitFailure(
+				new Error(`Error: Failed while storing the uploaded build: ${message}`),
+			),
+		).toBe(true)
+		expect(
+			isPublishUserComputeLimitFailure(
 				new Error('Publish invocation failed', { cause: new Error(message) }),
 			),
 		).toBe(true)
@@ -184,6 +189,9 @@ test('every publish phase that runs out of compute on the package is one user fa
 		),
 		new Error('KV PUT failed: 500 Internal Server Error'),
 		new Error('Network connection lost.'),
+		new Error(
+			`Failed while rebuilding artifacts: Package source publish succeeded, but bundle artifact rebuild failed. Failed: { app }: ${persist}; { module }: KV PUT failed: 500.`,
+		),
 		// A rebuild wave that also failed in storage keeps that platform cause.
 		new Error(
 			`Package source publish succeeded, but bundle artifact rebuild failed. Failed: { app }: ${persist}; { module }: KV PUT failed: 500.`,
