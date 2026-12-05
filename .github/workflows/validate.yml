@@ -271,6 +271,30 @@ jobs:
           node tools/ci/worker-release-bundles.ts record .tmp/worker-release
           tar -C .tmp/worker-release -czf .tmp/worker-release.tar.gz .
 
+      - name: Check both Worker bundle skew directions
+        if: steps.worker_bundles.outcome == 'success'
+        env:
+          SKEW_BASE:
+            ${{ github.event.pull_request.base.sha ||
+            github.event.merge_group.base_sha || github.event.before || '' }}
+        run: |
+          set -euo pipefail
+          base="$SKEW_BASE"
+          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
+            base="$(git rev-parse HEAD^)"
+          fi
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+          old="$RUNNER_TEMP/worker-skew-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git worktree add --detach "$old" "$base"
+          trap 'git worktree remove --force "$old"' EXIT
+          (
+            cd "$old"
+            npm ci --prefer-offline
+            export KODY_APP_COMMIT_SHA="$(git rev-parse 'HEAD^{tree}')"
+            node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
+          )
+          node tools/ci/worker-skew.ts .tmp/worker-release "$old" "$old/.tmp/worker-release"
+
       - name: Upload tested worker bundles
         if: steps.worker_bundles.outcome == 'success'
         uses: actions/upload-artifact@v4
