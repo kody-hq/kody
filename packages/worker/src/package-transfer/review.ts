@@ -197,8 +197,8 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 	}
 
 	// K4: webhook signing material. The endpoint's sealed verification
-	// snapshot is resealed in place; without one, verification needs the
-	// named secret, which must already exist in the target.
+	// key is resealed in place; without one, verification needs the named
+	// secret, which must already exist in the target.
 	const targetSecretNames = new Set<string>()
 	const targetUserBucketIds = new Set(
 		snapshot.target.secret_buckets
@@ -222,7 +222,8 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 		const secretName = row['hmac_secret_name']
 		const credentialId = row['hmac_credential_id']
 		const tracked = secretName != null || credentialId != null
-		if (!tracked || row['hmac_verification_secret_encrypted'] != null) continue
+		// Ingress falls back to the resealed stored key, never the snapshot.
+		if (!tracked || row['hmac_secret_encrypted'] != null) continue
 		if (typeof secretName === 'string' && targetSecretNames.has(secretName)) {
 			continue
 		}
