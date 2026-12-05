@@ -48,8 +48,9 @@ const licenseTextMatchers: ReadonlyArray<{
 	},
 	{
 		spdx: 'LGPL-3.0',
+		// The GPL's own text names the LGPL near its end, so only the title counts.
 		matches: (text) =>
-			text.includes('gnu lesser general public license') &&
+			text.slice(0, 200).includes('gnu lesser general public license') &&
 			text.includes('version 3, 29 june 2007'),
 	},
 	{

@@ -97,7 +97,7 @@ test('tells LGPL 3 apart from GPL 3', () => {
 	).toBe('LGPL-3.0')
 	expect(
 		readPublishedPackageLicense({
-			LICENSE: `GNU GENERAL PUBLIC LICENSE\n${preamble}`,
+			LICENSE: `GNU GENERAL PUBLIC LICENSE\n${preamble}\n${'Terms. '.repeat(40)}\nIf this is what you want to do, use the GNU Lesser General Public License instead of this License.`,
 		}),
 	).toBe('GPL-3.0')
 })
