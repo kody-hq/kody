@@ -38,6 +38,25 @@ export async function loadWebhookDispatchPayload(input: {
 	return await input.kv.get(input.key)
 }
 
+/**
+ * A parked delivery keeps its body as long as its dead-letter row is likely
+ * to be triaged, instead of the queue-lifetime TTL. Returns false when the
+ * body is already gone.
+ */
+export const webhookDispatchParkedPayloadTtlSeconds = 14 * 24 * 60 * 60
+
+export async function retainParkedWebhookDispatchPayload(input: {
+	kv: Pick<KVNamespace, 'get' | 'put'>
+	key: string
+}) {
+	const body = await input.kv.get(input.key)
+	if (body == null) return false
+	await input.kv.put(input.key, body, {
+		expirationTtl: webhookDispatchParkedPayloadTtlSeconds,
+	})
+	return true
+}
+
 export async function deleteWebhookDispatchPayload(input: {
 	kv: Pick<KVNamespace, 'delete'>
 	key: string

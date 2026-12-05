@@ -1546,6 +1546,33 @@ export async function touchPackageInvocationRecord(input: {
 	)
 }
 
+/** See `RunLog.resetFailedPackageInvocations`. */
+export async function resetFailedPackageInvocationRecords(input: {
+	env: Env
+	userId: OwnerId
+	tokenId: string
+	packageId: string
+	idempotencyKeyPrefixes: Array<string>
+	apply: boolean
+}) {
+	return await withDeadline(
+		{
+			label: 'run_log.reset_failed_package_invocations',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).resetFailedPackageInvocations({
+				tokenId: input.tokenId,
+				packageId: input.packageId,
+				idempotencyKeyPrefixes: input.idempotencyKeyPrefixes,
+				apply: input.apply,
+			}),
+	)
+}
+
 export async function releasePackageInvocationRecord(input: {
 	env: Env
 	userId: OwnerId

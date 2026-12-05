@@ -3916,6 +3916,48 @@ class RunLogBase extends DurableObject<Env> {
 	 * an error with diagnostic logs (not deleted) so Activity keeps evidence
 	 * of pre-execution failures.
 	 */
+	/**
+	 * Admin repair: ledger rows under one token and package whose key equals a
+	 * given prefix or starts with `<prefix>:`. With `apply`, deletes the
+	 * `failed` rows so the same key runs again; other rows are only reported.
+	 */
+	async resetFailedPackageInvocations(input: {
+		tokenId: string
+		packageId: string
+		idempotencyKeyPrefixes: Array<string>
+		apply: boolean
+	}): Promise<{
+		records: Array<PackageInvocationLedgerRecord>
+		deletedIds: Array<string>
+	}> {
+		const records = input.idempotencyKeyPrefixes.flatMap((prefix) =>
+			this.sql
+				.exec<Record<string, SqlStorageValue>>(
+					`SELECT * FROM package_invocation_ledger
+					WHERE token_id = ? AND package_id = ?
+						AND (idempotency_key = ? OR substr(idempotency_key, 1, ?) = ?)
+					ORDER BY created_at ASC`,
+					input.tokenId,
+					input.packageId,
+					prefix,
+					prefix.length + 1,
+					`${prefix}:`,
+				)
+				.toArray()
+				.map(mapInvocationLedgerRow),
+		)
+		const deletedIds = input.apply
+			? records.filter((record) => record.status === 'failed').map((r) => r.id)
+			: []
+		for (const id of deletedIds) {
+			this.sql.exec(
+				`DELETE FROM package_invocation_ledger WHERE id = ? AND status = 'failed'`,
+				id,
+			)
+		}
+		return { records, deletedIds }
+	}
+
 	async releasePackageInvocation(input: {
 		invocationId: string
 		claimUpdatedAt: string
@@ -5893,6 +5935,15 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		released: boolean
 		record: PackageInvocationLedgerRecord | null
 		runFinished: boolean
+	}>
+	resetFailedPackageInvocations: (input: {
+		tokenId: string
+		packageId: string
+		idempotencyKeyPrefixes: Array<string>
+		apply: boolean
+	}) => Promise<{
+		records: Array<PackageInvocationLedgerRecord>
+		deletedIds: Array<string>
 	}>
 	upsertWorkflowProjection: (
 		input: WorkflowProjectionUpsertInput,

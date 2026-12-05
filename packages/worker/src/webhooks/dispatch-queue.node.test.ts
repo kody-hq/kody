@@ -30,7 +30,18 @@ const mocks = vi.hoisted(() => ({
 	getRunRecord: vi.fn(
 		async (..._args: Array<unknown>): Promise<unknown> => null,
 	),
+	parkDeadLetterMessage: vi.fn(async (..._args: Array<unknown>) => {}),
 }))
+
+vi.mock('#worker/dead-letter/store.ts', async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import('#worker/dead-letter/store.ts')>()
+	return {
+		...actual,
+		parkDeadLetterMessage: (...args: Array<unknown>) =>
+			mocks.parkDeadLetterMessage(...args),
+	}
+})
 
 vi.mock('#worker/run-records/service.ts', async (importOriginal) => {
 	const actual =
@@ -336,6 +347,124 @@ test('exhausted invocation_in_progress records a visible failed delivery', async
 			]),
 		}),
 	)
+})
+
+test('authorization_unavailable retries inside the queue budget, then parks with its body kept and is never rerun automatically', async () => {
+	const unavailable = {
+		status: 503,
+		body: {
+			ok: false,
+			error: {
+				code: 'authorization_unavailable',
+				message:
+					'Kody could not verify permissions for this request (authorization_unavailable). Retry after 30 seconds.',
+			},
+		},
+	}
+	mocks.dispatchWebhookInvocation.mockResolvedValue(unavailable)
+	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
+	mocks.parkDeadLetterMessage.mockClear()
+	const payloadKvKey = webhookDispatchPayloadKvKey('user-1', 'delivery-1')
+	const puts: Array<[string, string, unknown]> = []
+	const deletes: Array<string> = []
+	const kv = {
+		get: async () => '{"event":"error"}',
+		put: async (key: string, value: string, options: unknown) =>
+			void puts.push([key, value, options]),
+		delete: async (key: string) => void deletes.push(key),
+	}
+	const spilled = { ...createMessage(), payloadKvKey }
+	spilled.params = {
+		...spilled.params,
+		request: { ...spilled.params.request, body: '', json: null },
+	}
+	const env = { BUNDLE_ARTIFACTS_KV: kv, APP_DB: {} } as unknown as Env
+
+	const early = createQueueMessage('early', spilled)
+	await handleWebhookDispatchQueue(createBatch([early]), env)
+	expect(queueOutcome(early)).toEqual(retried)
+	expect(mocks.parkDeadLetterMessage).not.toHaveBeenCalled()
+
+	const last = createQueueMessage('last', spilled)
+	last.attempts = webhookDispatchMaxRetries
+	await handleWebhookDispatchQueue(createBatch([last]), env)
+	expect(queueOutcome(last)).toEqual(acked)
+	expect(mocks.parkDeadLetterMessage).toHaveBeenCalledTimes(1)
+	expect(mocks.parkDeadLetterMessage).toHaveBeenCalledWith(
+		env.APP_DB,
+		expect.objectContaining({
+			deadLetterQueue: 'kody-webhook-dispatch-dlq',
+			messageId: 'last',
+			sourceQueue: 'kody-webhook-dispatch',
+			bodyJson: JSON.stringify(spilled),
+		}),
+	)
+	expect(puts).toEqual([
+		[payloadKvKey, '{"event":"error"}', { expirationTtl: 14 * 24 * 60 * 60 }],
+	])
+	expect(deletes).toEqual([])
+	expect(mocks.recordWebhookDelivery).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			outcome: 'failed',
+			error: 'invocation_retry_exhausted',
+			invocationErrorCode: 'authorization_unavailable',
+		}),
+	)
+})
+
+test('a real permission denial is a terminal failure: acked, body deleted, not parked', async () => {
+	mocks.dispatchWebhookInvocation.mockResolvedValue({
+		status: 500,
+		body: {
+			ok: false,
+			error: {
+				code: 'execution_failed',
+				message:
+					'Kody returned insufficient_scope: your org role does not grant "package:execute".',
+			},
+		},
+	})
+	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
+	mocks.parkDeadLetterMessage.mockClear()
+	const payloadKvKey = webhookDispatchPayloadKvKey('user-1', 'delivery-1')
+	const deletes: Array<string> = []
+	const kv = {
+		get: async () => '{"event":"error"}',
+		delete: async (key: string) => void deletes.push(key),
+	}
+	const spilled = { ...createMessage(), payloadKvKey }
+	const denied = createQueueMessage('denied', spilled)
+
+	await handleWebhookDispatchQueue(createBatch([denied]), {
+		BUNDLE_ARTIFACTS_KV: kv,
+	} as unknown as Env)
+
+	expect(queueOutcome(denied)).toEqual(acked)
+	expect(mocks.parkDeadLetterMessage).not.toHaveBeenCalled()
+	expect(deletes).toEqual([payloadKvKey])
+})
+
+test('a terminal platform fault parks; a park that fails is retried instead of acked', async () => {
+	consoleError.mockImplementation(() => {})
+	mocks.dispatchWebhookInvocation.mockResolvedValue({
+		status: 503,
+		body: {
+			ok: false,
+			error: { code: 'durable_object_reset', message: 'reset' },
+		},
+	})
+	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
+	mocks.parkDeadLetterMessage
+		.mockClear()
+		.mockResolvedValueOnce(undefined)
+		.mockRejectedValueOnce(new Error('APP_DB unavailable'))
+	const parked = createQueueMessage('parked', createMessage())
+	const parkFailed = createQueueMessage('park-failed', createMessage())
+
+	await handleWebhookDispatchQueue(createBatch([parked, parkFailed]), {} as Env)
+
+	expect([parked, parkFailed].map(queueOutcome)).toEqual([acked, retried])
+	expect(mocks.parkDeadLetterMessage).toHaveBeenCalledTimes(2)
 })
 
 test('queue retries pre-execution conflict codes and records failed invokes with logs', async () => {

@@ -55,6 +55,7 @@ import {
 	type PackageInvocationStoredResponse,
 } from './repo.ts'
 import { summarizeInvocationError } from './invocation-error-summary.ts'
+import { isRetryablePackageInvocationInfrastructureCode } from './infrastructure-codes.ts'
 
 export const packageInvocationStaleAfterMs = 15 * 60 * 1000
 /**
@@ -763,6 +764,40 @@ export async function invokeSavedPackageModule(input: {
 			}
 		}
 		case 'failed': {
+			if (
+				isRetryablePackageInvocationInfrastructureCode(
+					readInvocationErrorCode(outcome.response.body),
+				)
+			) {
+				// A platform fault is not this key's answer. Free the key so a
+				// queue retry, DLQ replay, or provider redelivery runs it again.
+				try {
+					const release = await releasePackageInvocationRecord({
+						env: input.env,
+						userId: input.actor.orgId,
+						invocationId: claimed.invocationId,
+						claimUpdatedAt: claimed.claimUpdatedAt,
+						handle: claimed.handle,
+						error: outcome.error,
+						logs: logsWithStartedLine(outcome.logs),
+						waitUntil: input.waitUntil,
+					})
+					const current = release.record
+					if (
+						!release.released &&
+						current &&
+						current.status !== 'in_progress'
+					) {
+						return resolveLedgerRecord(current)
+					}
+				} catch (error) {
+					console.warn(
+						'package invocation platform-fault release failed',
+						getErrorMessage(error),
+					)
+				}
+				return outcome.response
+			}
 			try {
 				const finished = await finishPackageInvocationRecord({
 					env: input.env,

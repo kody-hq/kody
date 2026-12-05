@@ -21,6 +21,23 @@ The registry lives in `packages/worker/src/dead-letter/queues.ts`.
 `tools/ci/production-queue-resources.ts` fails CI when a production DLQ has no
 parking consumer in `packages/worker/wrangler.jsonc`.
 
+## Webhook deliveries
+
+The webhook consumer parks some deliveries itself, in the same rows its DLQ
+consumer writes: a platform fault that outlasts the queue's bounded retries
+(including `authorization_unavailable`), or a terminal platform fault such as
+`durable_object_reset`. Each parked delivery already has a failed `webhook`
+Activity row. The spilled body (`payloadKvKey`) is kept for 14 days after
+parking; a replay after that records `ack_queue_payload_missing`. Real
+permission denials and package errors are not parked.
+
+Nothing in a DLQ is replayed automatically, because when an event runs can
+matter. A parked delivery runs again only when someone calls
+`adminDeadLetterQueueReplay`, which resends it with its original delivery id, or
+the provider redelivers it. The invocation ledger does not keep a saved failure
+for these faults, so that explicit replay executes the export instead of
+returning the old failure.
+
 ## Why park instead of the Queues HTTP API
 
 Cloudflare's pull/ack/purge HTTP endpoints need a pull consumer (a queue has one
