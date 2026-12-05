@@ -83,12 +83,12 @@ The provider-side setup is the same for every provider:
 
 ## Query parameters
 
-| Param          | Purpose                                                                                                                            |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`     | Required. Short integration label used to derive stored names.                                                                     |
-| `authorizeUrl` | Provider authorization endpoint URL. Required for a new provider setup; omitted on reconnect.                                      |
-| `tokenUrl`     | Provider token endpoint URL. Required for a new provider setup; omitted on reconnect.                                              |
-| `mode`         | `personal` with `org` and `app`: [connect your own account](#connect-your-own-account-through-an-orgs-app) through that org's app. |
+| Param          | Purpose                                                                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`     | Required. Short integration label used to derive stored names.                                                                      |
+| `authorizeUrl` | Provider authorization endpoint URL. Required for a new provider setup; omitted on reconnect.                                       |
+| `tokenUrl`     | Provider token endpoint URL. Required for a new provider setup; omitted on reconnect.                                               |
+| `mode`         | `personal` with `org` and `app`: [connect your own account](#connect-your-own-account-through-an-org-s-app) through that org's app. |
 
 For reconnects, `/connect/oauth?provider=<name>` alone is enough - the page
 derives the endpoint URLs from the saved integration.

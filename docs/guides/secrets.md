@@ -36,26 +36,14 @@ Give the agent the secret's name rather than pasting its value into a prompt.
 
 ## How code uses a secret
 
-Use a [scoped client](./credentials.md#scoped-clients-credentialkey). SDKs that
-accept a custom fetch can take `fetch: client.fetch`. For JWT signing with a
-sealed handle use
-[`secretJwtSign`](../use/secrets-and-values.md#signing-jwts-with-saved-secrets);
-scoped [Signing](./credentials.md#signing) instead returns the signature.
+Open a [scoped client](./credentials.md#scoped-clients-credential-key). SDKs
+with custom fetch accept `fetch: client.fetch`. Use
+[`secretJwtSign`](../use/secrets-and-values.md#signing-jwts-with-saved-secrets)
+for a sealed JWT handle, or [Signing](./credentials.md#signing) for a signature.
 
-- **Saving a token from a token exchange**: a token response (`access_token`,
-  `refresh_token`, `id_token`) to a request Kody filled a credential into comes
-  back as a sealed handle, good only in that run for up to an hour. To keep a
-  long-lived one (Plaid's `access_token` from `/item/public_token/exchange`),
-  pass it to `secretSet({ name, scope: 'user', sealed_token })` in the same run.
-  Kody opens it and saves the real token as a Key, never returned to code. The
-  Key goes only to the token endpoint's host, the exact hosts approved on the
-  credentials that minted it, and its JWT audience host, in a header or the body
-  (never the URL). Saving over an existing Key keeps its narrower hosts and
-  placement. `secretSet` refuses a sealed token passed as `value`, one from
-  another run, an expired one, and a signed JWT. Saving works from ad hoc
-  execute (hosted, `--local`, or Open API with a run), not from package code: a
-  package that holds a refresh token uses a
-  [login credential](./credentials.md#login) instead.
+Token endpoint handles last up to one hour in their minting run. Save a
+long-lived token with `secretSet({ name, scope: 'user', sealed_token })`; see
+[storage and host restrictions](../use/secrets-and-values.md#secrets).
 
 ## Two approvals, both yours
 
@@ -66,30 +54,12 @@ approved hosts.
 
 ## Scopes
 
-- **User secrets** belong to the org they were saved in (your personal org or a
-  team org) and can be approved for any package. `user` is a storage scope, not
-  ownership by a person: in that org, `credentialList` and
-  `credential(key).scope` report a user secret as `org`. Only a personal
-  credential granted to another org reads `personal` there. See
-  [Scope in code](./credentials.md#scope-in-code).
-- **Package secrets** belong to one saved package. They are package config,
-  keyed by the package id, and can be used only with package context.
-  `secretList` and `packageGet` expose their metadata with `package_id` even
-  outside an active package run. Search does not return or rank those
-  references. To create or update one from execute, the Open API, or
-  `kody execute --local`, pass `package_id` to `secretSet` (a saved package in
-  this org); Kody applies the same permission check as the website. Details:
-  [Local CLI execute](./local-execute.md#failure).
-
-A Use collaborator running your package in **your** org uses **your** org's
-secrets and integrations under the same host and package allowlists - they still
-cannot read secret values. Details:
-[Share a package](/docs/package-sharing#secrets-and-integrations-on-a-granted-run).
-
-OAuth access and refresh tokens are different: they live on the integration,
-refresh inside `credential(key).fetch` on an OAuth need, and do not appear in
-the secrets list. A pasted API key is a secret; a Slack login is an integration.
-See [Packages, integrations, and MCP servers](./packages-integrations-mcp.md).
+User Keys belong to the current org. Package Keys belong to a package and use
+its runtime context; see [package config](../use/secrets-and-values.md#secrets).
+Neither scope means another caller can read the value. On a
+[granted run](/docs/package-sharing#secrets-and-integrations-on-a-granted-run),
+the owning org's approval rules still apply. OAuth tokens stay on the
+integration and refresh inside scoped fetch.
 
 ## Expiry
 

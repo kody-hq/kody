@@ -241,97 +241,36 @@ package, label, teams, and preset in the details.
 
 ## Automation runs as the person who turned it on
 
-A scheduled job, subscription, or webhook runs only after a person turns it on
-for themselves, by approving it on the package's approval page (or, for a job or
-subscription, with `enablementEnable`). Turning a cron enablement on also turns
-that job's `enabled` flag on and schedules the next tick when the enabler holds
-`job:write`. Without `job:write` the enablement still turns on but leaves the
-job unchanged: a job that was off stays off, and the enablement result's `job`
-field says so (`state: "left_off"`, `missing_permission: "job:write"`); a job
-that was already on stays on (`state: "already_on"`). Minting a webhook URL does
-not turn it on: the mint returns the approval link, and deliveries fail with
-that link until someone approves. A webhook URL runs as one enabler. That person
-is the **enabler**, and every run acts as them:
+Jobs, webhooks, and subscriptions use the enabler's live grants, including Use
+on credentials. Publish and webhook minting do not enable a trigger. Use the
+approval page or `enablementEnable` (job/subscription). Cron enabling needs
+`job:write` to turn on the job; otherwise the result reports `left_off` with
+`missing_permission: "job:write"` or `already_on`.
 
-- The run has the enabler's live access in the org, checked on every run. It can
-  do only what the enabler could do by hand at that moment, never more.
-- Credentials resolve only when the enabler holds Use on them.
-- If the enabler loses access (leaves the org, loses `package:execute`, or loses
-  Use on a credential the run needs), the enablement pauses and its events are
-  dropped. It resumes by itself once access is back. A run never falls back to
-  another person or to Owner.
-- A paused enablement shows on its enabler's own Waiting page for that org, with
-  what the run needed. Other members and Owners do not get that card.
-- Usage counts against the org that owns the trigger, and the run is audited to
-  the enabler.
+Lost org, run, or credential access pauses that enablement and drops events.
+Only the enabler sees the Waiting card. It resumes after access returns, never
+under a replacement identity. Triggers bill the owning org and audit the
+enabler.
 
-Some actions need a live person, even when the enabler is an Owner. No job,
-webhook, subscription, or inbound email handler can do them, and neither can
-package code one of those started or a package app's server code:
+Role, membership, and billing mutations require a live person; automation and
+app server code get `Capability "<name>" needs a live person`. Site-admin tools
+can run as an enabler with live site-admin access and audit the trigger type and
+ID.
 
-- Role and membership changes: adding or removing members, changing a role,
-  invites, and grants that carry member or billing permissions.
-- Billing changes: plan, seats, payment, wallet, budgets, and promo codes.
-
-Do these from the web app, an MCP or CLI call you make yourself, or an execute
-you run. A triggered run that tries one fails with
-`Capability "<name>" needs a live person`, naming the capability it tried.
-Everything else runs unattended with the enabler's live permissions.
-
-Site-admin tools run unattended too when the person the run acts for is a site
-admin: a job, webhook, subscription, inbound email handler, or `jobRunNow` in
-that person's personal org or any team org they enabled (or clicked run-now in)
-may call them, and every such call is audited with its trigger type and id.
-
-Publishing a package never turns anything on, and nobody can enable a trigger
-for someone else. `enablementList` shows your enablements (an Owner or Admin can
-list the whole org's). `enablementDisable` turns one off; its enabler or an
-Owner or Admin may do that.
-
-Every time a job or an enablement turns on or off, the org audit log records who
-did it (a person, an automation run, or a site admin), when, the old and new
-state, where it came from (web app, MCP, API, CLI, the scheduler, and so on),
-and the reason when one was given (`jobUpdate` and `enablementDisable` take an
-optional `reason`). Owners see the last 7 days under **On/off changes** on the
-Activity page. A job that reaches its own expiry time turns off without a row,
-and pause and resume are a separate state with their own reason.
-
-Example: Bea is a Member of `@acme` with Use on `@acme/digest`. She turns on its
-nightly job. Each night it runs as Bea, with Bea's grants. It cannot read a
-secret Bea has no Use on, and it cannot change roles even if Bea becomes an
-Owner. If an Owner removes Bea from `@acme`, the job pauses until someone else
-turns it on for themselves.
+`enablementList` lists your enablements (Owners/Admins can list all); the
+enabler or an Owner/Admin can use `enablementDisable`. Audit stores actor, time,
+source, old and new state, and optional `reason`; Owners see seven days of
+**On/off changes** in Activity. Job expiry does not add a row. Pause/resume is
+separate.
 
 ## Execute limits: one org-wide pool
 
-Hosted execute limits (unique execute workers per day and per week) are one pool
-per org, not per person:
-
-- **Free**: one pool for the whole org (see the table below).
-- **Pro**: the pool is the per-seat include times paid seats, so it grows with
-  every Owner, Admin, and Member. Funded credits carry it further, up to a
-  ceiling that also scales with seats.
-- The runaway brake (execute calls started per minute) is also per org: 300 for
-  each Owner, Admin, and Member, at least 300, on every plan.
-
-A connection draws from the pool of the org it is bound to:
-
-- A **Member** connected to `@acme` draws from acme's pool and is one of acme's
-  seats.
-- A **grant-only collaborator** connected to the owning org draws from that
-  org's pool too, but is not a seat and does not grow the pool.
-- Work in a person's personal org draws from that personal org's own pool.
-
-Example: Jesse holds Use on `@acme/bot` and is not a member. Connected as
-`@acme`, his runs count against acme's execute pool, credits, and budgets.
-Nothing is charged to Jesse's personal plan, and acme's seat count does not
-change.
-
-Visits to an internal **package app** are billed differently: a visitor from
-outside the org pays for the metered work their visits cause from their own
-personal org, and the owning org keeps paying the app's Worker compute.
-Internet-visible apps are always paid by the owning org. See
-[Package apps: who pays for visits](/docs/package-apps#who-pays-for-visits).
+Hosted execute draws from the connected org's pool. Free shares one pool; Pro
+scales the include and funded ceiling with paid seats. Members and grant-only
+collaborators both draw from the owning org, but only Owner, Admin, and Member
+seats grow the pool. The brake is 300 calls per minute per such member, at least
+300 on every plan. Package app visits have
+[separate billing](/docs/package-apps#who-pays-for-visits).
 
 ## Connect one client to two orgs
 
@@ -390,82 +329,30 @@ membership.
 
 ## Help someone check out Pro
 
-When a person asks you to upgrade an org, start checkout, or get a sale price,
-call `billingCheckoutLink` and give them the link it returns. You cannot pay for
-them: the link opens a Kody page, and they finish on Stripe. The link applies a
-running sale on its own, chosen by the billing interval.
+Call `billingCheckoutLink({ org: 'acme', interval: 'year' })` or
+`kody billing checkout-link --org acme --interval year`. Send the URL to the
+person; they sign in and pay on Stripe. Requires `billing:write` on the
+connected org and cannot run from an app or job. After `orgCreate`, bind the
+connection with `kody org use <slug>` or pass `--org <slug>`.
 
-```ts
-const result = await codemode.billingCheckoutLink({
-	org: 'acme', // optional: defaults to the org this connection works for
-	interval: 'year', // or 'month' (default)
-})
-// { ok: true, url: 'https://kody.codes/@acme/-/billing/checkout?plan=pro&interval=year',
-//   org: 'acme', plan: 'pro', interval: 'year',
-//   offer: { applies: true, message: '...' } | null, message: '...' }
-// { ok: false, reason: '@acme already has a paid plan, so there is nothing to check out.
-//   Change or cancel it at https://kody.codes/@acme/-/billing Use billingManageLink ...' }
-```
-
-In a terminal: `kody billing checkout-link --org acme --interval year`.
-
-- You need `billing:write` on the org (Owner or Billing). The org must be the
-  one your connection works for.
-- After `orgCreate`, switch to the new org before you ask for its link:
-  reconnect to it, run `kody org use <slug>`, or pass `--org <slug>`. A
-  connection that works for another org cannot start checkout for the new one.
-- A promo code is optional. Pass `interval` (`month` or `year`), or pass a sale
-  code the person has as `promoCode` (`--promo-code` in the CLI). A code passed
-  as `interval` is read the same way. A sale code picks its own billing
-  interval, even when you also pass `interval`. With no code, the running sale
-  is still applied by interval.
-- A code that is unknown, expired, or no longer active does not fail the call.
-  You still get the link, plus a `note` saying the code could not be applied.
-  The code picks no interval, so a bad code passed as `interval` gives a monthly
-  link. A running sale the person qualifies for is still applied by interval.
-- `ok: false` carries a plain `reason` to pass on: the org already has a paid
-  plan, you cannot manage its billing, the org is unknown, or the plan or
-  interval is invalid. Pro is the only plan sold at checkout.
-- `offer` describes a running sale: the price the person gets, or why it does
-  not apply to them (a sale can be claimed once per person, and only for a Free
-  org with no subscription). When it does not apply, or no sale is running, the
-  link still works at the regular price.
-- The link holds no payment session and does not expire. Whoever opens it signs
-  in, and Kody checks again that they can manage billing for the org and that it
-  has no paid plan before sending them to Stripe. A qualifying sale price is
-  applied for them there. Forwarding the link to someone without billing access
-  shows them the reason instead.
-- Package app and job code cannot call it.
+The interval defaults to `month`. A valid `promoCode` or `--promo-code` sets its
+own interval. Invalid or expired codes return a usable link and a `note`; an
+invalid code passed as interval defaults to monthly. `offer` explains
+eligibility: once per person, for a Free org with no subscription. A link holds
+no payment session, does not expire, and rechecks billing access on open. Pass
+along `ok: false` and its reason; only Pro is sold.
 
 ### An org that already has a paid plan
 
-`billingCheckoutLink` refuses an org with a paid plan, including an older plan
-that is no longer sold. An org on the second-agent Pro trial with no
-subscription can check out and get any running sale price, like a Free org.
-Checkout collects a payment method now. If at least 49 hours remain, the trial
-days carry over and the first charge is on the trial end date shown at checkout.
-This includes the Black Friday monthly discount. A discount that applies to only
-the first charge, such as the Black Friday annual discount, bills today at the
-discounted price instead, and the remaining trial days do not carry over. If
-fewer than 49 hours remain, the first charge is today.
+Use `billingManageLink({ org: 'acme' })` or
+`kody billing manage-link --org acme` to change or cancel a paid plan, including
+retired plans. It uses the same billing permissions and does not start checkout
+or add a promo.
 
-For an org that already has a paid plan, the reason names the org's billing
-page. Call `billingManageLink` and give the person that link:
-
-```ts
-const result = await codemode.billingManageLink({ org: 'acme' })
-// { ok: true, url: 'https://kody.codes/@acme/-/billing', org: 'acme', message: '...' }
-```
-
-In a terminal: `kody billing manage-link --org acme`.
-
-- On the billing page the person changes or cancels the plan, or switches from
-  an older plan to current Pro.
-- It starts no checkout and applies no promo. A promo cannot be added to an
-  existing subscription. The sale price is only for a new subscription on a Free
-  org the person owns, and only if they have not claimed that sale before.
-- It needs the same billing access as `billingCheckoutLink` and returns the same
-  plain reasons. Package app and job code cannot call it.
+A second-agent Pro trial without a subscription can check out. With at least 49
+hours left, remaining days carry to the first charge unless the discount covers
+only that charge. With less time or a first-charge-only offer, Stripe charges
+today.
 
 ## Move a Pro plan
 

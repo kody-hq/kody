@@ -12,19 +12,9 @@ category: platform
 
 # Text your agent
 
-Your spouse or a friend can text your agent from iMessage, SMS, or Discord and
-get answers shaped by your preferences, calendars, and packages. The
-conversation happens with an **agent**. That agent reaches into Kody for the
-durable stuff: memory, secrets, packages, jobs, and webhooks. Keep those three
-layers straight and "text my robot" becomes a wiring problem you can solve with
-tools that already exist.
-
-[What is Kody?](./what-is-kody.md) describes how your agent and Kody split the
-work in general. This page is the worked example for a chat surface.
-
-Also watch:
-[Tesla Grok talks to my Grok bots which talk to Kody](https://www.youtube.com/watch?v=wqbNwBHy2sw)
-and [I built a better OpenClaw](https://www.youtube.com/watch?v=TnztlHzhYvk).
+Use an agent that already supports iMessage, SMS, or Discord, then connect it to
+Kody over MCP. The host holds the conversation; Kody supplies shared memory,
+credentials, packages, and jobs.
 
 ## The three layers
 
@@ -49,30 +39,13 @@ agent answers with your preferences, calendars, and packages in mind.
 
 ### 1. Pick a brain that already speaks a messaging surface
 
-Prefer an agent-native channel. The agent stays the brain; Kody stays the tools.
-
-- **OpenClaw** - the
-  [`@openclaw/imessage`](https://www.npmjs.com/package/@openclaw/imessage)
-  plugin plus the [`imsg`](https://github.com/openclaw/imsg) CLI. The gateway
-  talks to Messages through `imsg rpc` (JSON-RPC over stdio) on a Mac signed
-  into Messages, or through an SSH wrapper that runs `imsg` on that Mac. It
-  reads `~/Library/Messages/chat.db` (needs Full Disk Access) and can send
-  through Messages Automation. Richer features may need the `imsg launch`
-  helper. See [OpenClaw iMessage](https://docs.openclaw.ai/channels/imessage).
-- **Bezalel** - hosted capability plane over MCP (URL + bearer). iMessage shows
-  up as a paired line; inbound events wake agents through an event router.
-  Texting goes through Photon Spectrum: managed iMessage lines in the cloud, so
-  no personal Mac is required. See [Bezalel docs](https://bezalel.sh/docs.md)
-  and [privacy](https://bezalel.sh/privacy.md).
-- **Grok Bot / Cursor (and similar hosts)** - same architecture on a different
-  surface. In the official Kody Discord, `@Kody` / a grok-bot wake hands the
-  message to an agent; the agent replies in-channel. Review the `grok-bot`
-  example in Community.
-
-There is no official personal iMessage API from Apple. Something has to bridge
-Messages (or a hosted line) into the agent. That bridge is the hard part. The
-Kody side - webhook ingress, normalize, optional wake - is the easy part and
-looks like Discord or AgentMail event packages.
+Apple has no personal iMessage API. Use
+[OpenClaw's iMessage plugin](https://docs.openclaw.ai/channels/imessage) with
+`imsg rpc` on a signed-in Mac (Full Disk Access for reading and Messages
+Automation for sending); an SSH wrapper can reach that Mac remotely. Or use a
+managed line via [Bezalel](https://bezalel.sh/docs.md). For Discord search
+Community for `grok-bot`. Kody can receive normalized events; the bridge owns
+conversation and replies.
 
 ### 2. Connect that agent to Kody over MCP
 

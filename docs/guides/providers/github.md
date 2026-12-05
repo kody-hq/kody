@@ -107,38 +107,18 @@ run the call again after they approve it.
 
 ## Pull request readiness
 
-Open this section when writing a readiness package, after the call above
-succeeds.
+Fine-grained PATs get `403 Resource not accessible by personal access token`
+from the check-runs API. Read PR readiness with:
 
-The pull request page shows one combined list: check runs (posted by GitHub
-Actions and other apps), commit statuses, and the pull request itself.
-Fine-grained tokens can't read individual check runs. They have no Checks
-permission, and `GET /repos/{owner}/{repo}/commits/{ref}/check-runs` answers
-`403 Resource not accessible by personal access token`. Read each signal from a
-call a fine-grained token can make:
+| Signal                  | Call                                                                                                                 | Read permission        |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| Combined verdict        | GraphQL `statusCheckRollup.state` and `contexts { totalCount }`; individual `CheckRun` nodes are null                | Reporting scopes above |
+| Commit status names     | `GET /repos/{owner}/{repo}/commits/{ref}/status`                                                                     | Commit statuses        |
+| Actions jobs            | `GET /repos/{owner}/{repo}/actions/runs?head_sha={sha}`, then `GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs` | Actions                |
+| Reviews and `mergeable` | Pull request API                                                                                                     | Pull requests          |
 
-- **CI verdict**: GraphQL
-  `pullRequest.commits(last: 1).nodes.commit.statusCheckRollup.state`
-  ([StatusCheckRollup](https://docs.github.com/en/graphql/reference/objects#statuscheckrollup)).
-  It already combines every check run and commit status on the head commit:
-  `SUCCESS`, `PENDING` or `EXPECTED`, `FAILURE` or `ERROR`. The reporting
-  permissions above cover it. Ask for `contexts { totalCount }`, not
-  `... on CheckRun` fields: each check run node comes back `null` with a
-  `Resource not accessible by personal access token` error.
-- **Commit statuses**: `GET /repos/{owner}/{repo}/commits/{ref}/status`
-  ([combined status](https://docs.github.com/en/rest/commits/statuses#get-the-combined-status-for-a-specific-reference)).
-  Names each status in its `context` field. Fine-grained permission: **Commit
-  statuses: Read-only**.
-- **GitHub Actions job names**:
-  `GET /repos/{owner}/{repo}/actions/runs?head_sha={sha}`, then
-  `GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs` for each run
-  ([workflow runs](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository),
-  [workflow jobs](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run)).
-  Fine-grained permission: **Actions: Read-only**. This names GitHub Actions
-  jobs only. Checks posted by other apps (code review bots, deploy previews)
-  count in the rollup but stay unnamed.
-- **Reviews** and the pull request **`mergeable`** field, from the pull request
-  API. Fine-grained permission: **Pull requests: Read-only**.
+Other apps' checks count in the verdict but are unnamed. Rollup states include
+`SUCCESS`, `PENDING`, `EXPECTED`, `FAILURE`, and `ERROR`.
 
 The verdict query, run in `execute`:
 

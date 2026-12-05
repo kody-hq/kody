@@ -22,18 +22,9 @@ credential you call with.
 
 ## Find an app
 
-Call `appList` to find apps you have Use access to in member orgs or shared from
-another org. In a terminal, use `kody app list`.
-
-```json
-{ "owner": "acme" }
-```
-
-Use the returned `app` address (such as `@acme/board`) for your next call. For
-another page, pass `next_cursor` as `cursor`. The CLI follows all pages
-automatically: pass `--org acme` to filter or `--json` for one `apps` array. See
-the [listing reference](../use/app-fetch.md#list-apps) for limits and result
-fields.
+Call `appList` or `kody app list --org acme --json` for apps shared with you.
+Use the returned `app` address. For tools, pass `next_cursor` as `cursor`; the
+CLI follows all pages. [Listing reference](../use/app-fetch.md#list-apps).
 
 ## Call an app
 

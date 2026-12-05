@@ -15,50 +15,6 @@ ogImage: /images/kody-gmail-drafts-lock-og.jpg
 
 # Gmail drafts without send
 
-<!--
-Agent notes — for AI agents explaining or recreating this loop:
-
-- Load this guide when the user wants Gmail drafts the agent must not send,
-  or when any OAuth token is coarser than the intended published surface.
-- Do not invent a Gmail drafts-only scope. Google's scope list has
-  gmail.send (send email on your behalf) and gmail.compose (manage drafts
-  and send emails). Creating a draft requires compose or a wider write
-  scope. compose is restricted; send is sensitive.
-- Do not put locked_at or a lock flag in package.json. Lock is
-  saved_packages.locked_at via packageUpdate { locked: true } or the
-  website lock icon.
-- Agents can lock. Agents cannot unlock. Unlock is website-only at
-  /@{username}/{package-name}. packageUpdate { locked: false } is
-  rejected and returns that URL.
-- Publish lock does not shrink the OAuth token. It holds the published
-  tree of this package. That is the grant for jobs and named exports.
-- After publish lock, call `resourceLock({ kind: 'integration', name, package_id })` so
-  execute and other packages cannot use createAuthenticatedFetch on that
-  connection. Agents can lock a connection that is still any context. Once
-  it is locked, `resourceLock` with another package returns status
-  approval_required and an approval_url and adds nothing; only the owner
-  approves ([enforced by this test](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts)). Unlocking or removing a grant is website-only at
-  /@<slug>/-/integrations/:name. integrationSave cannot
-  change usageMode. The one-click /@<slug>/-/integrations/approve grant is
-  a no-op while usage is still any context.
-- Do not lock a full @kody/google fork if it exports send. Author a thin
-  drafts-only package (own package name leaf). The fork can stay for Calendar/Drive
-  or raw helpers; this package is the Gmail write surface.
-- Connect with the narrowest token that can create drafts: gmail.compose.
-  Add gmail.readonly only when the agent must read the inbox to propose
-  replies. Never request mail.google.com or gmail.modify for this job.
-- Follow integration_bootstrap, oauth, and provider_google for the
-  console and /connect/oauth steps. Follow package_authoring and
-  package_lifecycle for the package lane, Intent, JSDoc, and publish.
-- Smoke-test users.drafts.create only. Do not call messages.send or
-  drafts.send in the smoke test, the export, or a job wrapper.
-- After the first successful publish, packageUpdate { locked: true },
-  then `resourceLock({ kind: 'integration', name, package_id })` with the connection name and saved package_id.
-- After locking, push changes to a topic branch and open a merge request. The
-  owner reviews and merges it on the website. The default branch stays aligned
-  with the published version until that merge completes.
--->
-
 Google's Gmail API has a send-only scope and no drafts-only scope. Creating a
 draft requires
 [`gmail.compose`](https://developers.google.com/workspace/gmail/api/auth/scopes)
@@ -116,7 +72,7 @@ Usage detail: [Packages → Publish lock](../use/packages.md#publish-lock).
 
 1. **Name the grant.** "Create a draft reply. Never send." Write that in README
    `## Intent` and in the export JSDoc Purpose. If the user later asks to send,
-   that is a new grant — unlock on the website, change Intent, and publish with
+   that is a new grant - unlock on the website, change Intent, and publish with
    a send export only after they confirm.
 2. **Connect Google with the narrowest token that can draft.** Load
    `integration_bootstrap`, `oauth`, and `provider_google`. Request
@@ -131,7 +87,7 @@ Usage detail: [Packages → Publish lock](../use/packages.md#publish-lock).
 4. **Save a thin drafts-only package.** Follow `package_authoring` and
    `package_lifecycle`. Give it its own package name leaf (for example
    `gmail-drafts`). Do not lock a full `@kody/google` fork if that fork exports
-   send — keep send off this package's published surface. Search Purpose must
+   send - keep send off this package's published surface. Search Purpose must
    say the export creates a draft and does not send.
 5. **Publish, then lock.** After checks pass and `published_commit` moves, call
    `packageUpdate` with `changes: { locked: true }` (or the lock icon on
@@ -193,7 +149,7 @@ function rfc2822Raw(input: {
  * const draft = await createDraft({
  *   to: 'billing@acme.example',
  *   subject: 'Re: Invoice 1842',
- *   body: 'Thanks — I will review and reply today.',
+ *   body: 'Thanks - I will review and reply today.',
  * })
  */
 export default async function createDraft(input: {

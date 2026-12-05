@@ -2,8 +2,8 @@
 id: heavy_work_offload
 title: Offload work that does not fit a Worker isolate
 summary:
-  When package checks or publish rebuilds exceed isolate memory or CPU — usually
-  a large npm graph such as PDF.js — keep the Kody package as a thin
+  When package checks or publish rebuilds exceed isolate memory or CPU - usually
+  a large npm graph such as PDF.js - keep the Kody package as a thin
   orchestrator and run the heavy work in a process the owner operates
   (Cloudflare Container, Fly machine, or similar). Do not provision paid infra
   without asking.
@@ -29,7 +29,7 @@ Load this guide when:
 - a Worker-compatible library is too large to bundle (PDF.js / `unpdf`, native
   addons, browsers, multi-minute CPU, large WASM)
 - you are about to vendor or dynamically import the same graph to "get around"
-  the check — that still bundles it
+  the check - that still bundles it
 
 Do **not** use this guide for CJS/ESM helper interop (`tslib` /
 `import_tslib.default`), missing exports, typecheck failures, or host-approval
@@ -97,7 +97,7 @@ need.
 
 - `unpdf`, `pdfjs-dist`, Playwright, native addons, or other graphs that blow
   the isolate
-- "Make the import dynamic so checks skip it" — checks still bundle declared
+- "Make the import dynamic so checks skip it" - checks still bundle declared
   dependencies
 - A Kody-owned container binding or package service
 
@@ -109,9 +109,9 @@ publish signal.
 
 These are examples, not a Kody product surface. The owner picks one and pays it:
 
-- **Cloudflare Containers** — a container next to Workers, called over HTTPS
-- **Fly Machines** — a small always-on or scale-to-zero process
-- **An existing box** — home NAS, VPS, or CI runner with a locked-down API
+- **Cloudflare Containers** - a container next to Workers, called over HTTPS
+- **Fly Machines** - a small always-on or scale-to-zero process
+- **An existing box** - home NAS, VPS, or CI runner with a locked-down API
 
 Write the extractor as a small HTTP service. Cap request body size and page
 count. Return structured text, not a raw PDF.js handle.
@@ -121,7 +121,7 @@ count. Return structured text, not a raw PDF.js handle.
 1. Create the token Key through `/connect/secret-set` (see
    [secret-backed integration](./secret-backed-integration.md)).
 2. Declare the need in `kody.credentials` and map it to that Key
-   ([Credentials](./credentials.md#declare-needs-in-kodycredentials)).
+   ([Credentials](./credentials.md#declare-needs-in-kody.credentials)).
 3. Stop and send the owner the host-approval and package-approval links. Do not
    retry a blocked host.
 4. Smoke-test the published export with a small fixture, not a 50 MB invoice.
@@ -130,7 +130,7 @@ count. Return structured text, not a raw PDF.js handle.
 
 The check message points here on purpose. Typical causes:
 
-- A large npm dependency, even unused by some exports — every bundle target that
+- A large npm dependency, even unused by some exports - every bundle target that
   imports it pays the cost
 - Vendored `node_modules` or generated data files in the repo
 - Twenty exports each inlining the same heavy graph

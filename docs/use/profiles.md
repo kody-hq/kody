@@ -52,10 +52,8 @@ profile to add a grant (**Give access**) or remove one. Owners add
 
 ## Who can change a profile
 
-- You control the profiles you create.
-- A profile can manage only the sub-profiles below it, never itself, its
-  parents, or its siblings.
-- An org Owner can list and revoke any profile in the org but cannot change one.
+See [Shorten or revoke](../guides/profiles.md#shorten-or-revoke) for management
+rights and sole-owner revocation.
 
 ## Grant to an existing profile
 
@@ -93,10 +91,9 @@ call `accessGrant` and `accessRevoke` respectively.
 
 ## Package grants
 
-Share a package from its **Collaborators** tab (**Add one of your profiles**) or
-with `packageCollaboratorSet({ package_id, profile_id, preset })`. A sub-profile
-only gets what its parent holds on that package. Profile grants list with
-`kind: "profile"`.
+See
+[Share a package with a profile](../guides/profiles.md#share-a-package-with-a-profile)
+for the collaborator operation and grant IDs.
 
 ## Running profile
 

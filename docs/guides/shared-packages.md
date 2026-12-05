@@ -17,7 +17,7 @@ write the shared package once; each caller chooses which credential fills it.
 
 ## Declare the need on the shared package
 
-[Declare a need](./credentials.md#declare-needs-in-kodycredentials) with key
+[Declare a need](./credentials.md#declare-needs-in-kody.credentials) with key
 `payments` and provider `square` in the shared package. Open it with
 `credential('payments')` and call `client.fetch('/v2/locations')`. Importing
 that package inherits the need; the caller's Credentials tab identifies the

@@ -26,31 +26,16 @@ normal structured data, return plain values and let `execute` serialize them.
 
 ## Size limits
 
-`execute` has two separate caps:
-
-- **`responseLimit`** (~100 KB by default) applies to ordinary JSON/text return
-  values (and to structured companion data alongside protocol content).
-- **Protocol content** from `__mcpContent` (and from downstream MCP / remote
-  connector tools that pass through images, audio, or resources) uses a separate
-  ~512 KB serialized-content cap. Base64 expands binary by about 4/3, so a ~133
-  KB WebP is roughly ~177 KB of JSON and fits; oversized
-  **image/audio/resource** content fails explicitly instead of being truncated
-  into unusable JSON text. Oversized **text-only** protocol content is truncated
-  with a clear note (narrow the query or paginate) rather than failing the call.
+`responseLimit` defaults to about 100 KB for ordinary values and structured
+companions. Protocol content has a separate serialized cap of about 512 KB;
+base64 expands bytes by about 4/3. Oversized images, audio, or resources fail
+explicitly; oversized text-only content truncates with a note. Narrow or
+paginate that response.
 
 ## Downstream MCP servers
 
-When execute code calls a user-added MCP server (`kody.mcp[...]`) and returns
-that capability result directly, Kody preserves protocol-valid MCP content
-blocks from the downstream tool — including `image`, `audio`, `resource`, and
-`resource_link` — and passes them through to the upstream MCP client.
-
-If the downstream tool returns both `structuredContent` and non-text `content`,
-structured data is available for code (and in execute’s
-`structuredContent.result`) while the content blocks pass through.
-
-Image and audio blocks must already be protocol-valid
-`{ type: 'image' | 'audio', data, mimeType }` with base64 `data`. Kody does not
-fetch image URLs from third-party payloads (SSRF / host-approval risk).
-Malformed blocks fail with a source-specific error naming the MCP server,
-connector tool, or execute `__mcpContent` return.
+Return the `kody.mcp[...]` call result directly to preserve valid `image`,
+`audio`, `resource`, and `resource_link` blocks. Structured data stays in
+`structuredContent.result`. Image/audio need base64 `data` and `mimeType`; Kody
+does not fetch third-party image URLs. Invalid blocks fail with the source
+named.

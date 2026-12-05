@@ -36,39 +36,17 @@ connection.
 
 ## 1. Pre-register a static OAuth client on Kody
 
-Muse's custom-connector flow asks you to supply a Client ID and Client Secret in
-its Secure credentials store; it does not complete dynamic client registration
-for you. Kody's MCP OAuth clients page exists for exactly this case: it
-pre-registers a confidential client for a host that cannot finish dynamic OAuth
-registration. Open Workspace → Agents, then **MCP OAuth clients** in the
-**Advanced** panel (`/account/mcp-oauth-clients`).
-
-Under **Create a client**, set **Label** to something you will recognize (for
-example `Muse chat`). In **Redirect URIs**, enter these two values, one per
-line:
+Under `/account/mcp-oauth-clients` → **Create a client**, add a label and these
+exact callbacks, one per line:
 
 ```text
 https://muse.ai/api/hatch/oauth/callback
 https://agent.meta.ai/api/hatch/oauth/callback
 ```
 
-Copy them exactly. Kody accepts only a redirect URI that matches one saved on
-the client, and a different callback is the most common failure in this setup
-(see Troubleshooting). Muse accepts OAuth callbacks on both `muse.ai` and
-`agent.meta.ai` at `/api/hatch/oauth/callback`. Register both redirect URIs so
-authorize succeeds regardless of which host Muse uses.
-
-Select **Create client**. Kody shows the Client ID and Client secret once under
-**New client credentials** and does not store the secret after you leave the
-page. Keep them for step 2 only, and never paste them into chat.
-
-Do not confuse this page with two other Kody pages:
-
-- **Your clients**, further down the same page, lists the OAuth clients you
-  registered. A client existing there does not by itself prove an agent grant.
-- **Agents** (`/@<slug>/-/agents`) lists inbound agents granted access. A Muse
-  entry there may be for Muse Code, not Muse chat, so read its connection
-  instructions before concluding that Muse chat is granted.
+Register both; Muse may use either host. Copy the one-time ID and secret to
+Muse's Secure credentials store, not chat. A registered client is not a grant;
+**Agents** lists approved connections and can also show Muse Code.
 
 ## 2. Ask Muse to create the custom connector
 

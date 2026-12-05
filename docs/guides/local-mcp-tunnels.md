@@ -12,38 +12,16 @@ ogImage: /images/kody-home-nas-og.jpg
 
 # Connect a home MCP server
 
-Kody runs on Cloudflare Workers. It cannot open `localhost` on your laptop, read
-a vault on disk, or talk to a device that exists only on your home network. Put
-a small MCP server beside that resource, give the server a protected public
-HTTPS URL, and add the URL as a user MCP server. Search ranks that server;
-`search({ entity: "mcp-server:<name>" })` lists its tools.
-
-The [home-mcp-starter](https://github.com/kody-bot/home-mcp-starter) repository
-is a complete, forkable implementation: Streamable HTTP MCP, CIMD-only OAuth,
-Docker, Cloudflare Tunnel and Access docs, and example household-notes tools you
-replace with your own LAN surface.
+Expose a narrow MCP server over protected HTTPS to let Kody call tools on your
+home network. Kody cannot reach your `localhost` or LAN directly. Start with
+[home-mcp-starter](https://github.com/kody-bot/home-mcp-starter), then connect
+its URL and inspect tools with `search({ entity: "mcp-server:<name>" })`.
 
 ## Use cases
 
-A home MCP server is the right shape when the capability has to live next to
-something Kody cannot reach:
-
-- **Notes and vaults.** Search and write a local notes file or an Obsidian vault
-  on the same machine. Keep the tools narrow (search, read, create) instead of
-  exposing the whole filesystem.
-- **Home devices.** Lights, TVs, thermostats, shades, and similar LAN APIs stay
-  on the home process. Kody calls purpose-built tools; it never joins the home
-  network.
-  [Shade automation from an INTENT.md — deterministic code, no model in the loop](https://www.youtube.com/watch?v=OZKDO9Pzmo0)
-  is one example.
-- **Local CLIs.** Wrap explicit commands and validate every argument. Do not
-  expose an unrestricted shell merely to make a CLI reachable.
-- **NAS-hosted automations.** Run the server in Docker on an always-on box so
-  scheduled Kody jobs can call home tools while your laptop is asleep.
-
-Kody-hosted packages, jobs, and memories stay available when the home machine is
-offline. A job that calls a tunneled home tool still depends on that process and
-its network.
+Use a narrow local server for notes or vaults, LAN devices, or allowlisted CLI
+commands. Do not expose an unrestricted filesystem or shell. Kody itself stays
+up if the NAS goes offline, but jobs calling the tunnel still depend on the NAS.
 
 ## The pattern
 

@@ -191,48 +191,28 @@ personal org, invite and remove collaborators from the package's
 > [!WATCH] https://www.youtube.com/watch?v=YlbJd-amFoQ Watch: Kody packages and
 > credentials: declare, map, and lock
 
-A credential is **unmappable** when nobody who runs or visits the package can
-swap in their own, so it always acts as the owning org. A package has one while
-its published version declares a need with `supplier: "publisher"` (while the
-`package-credential-suppliers` flag is on) or `ownerCredentialForVisitors: true`
-(see [Credentials](./credentials.md#choose-who-supplies-a-package-credential)).
-Anyone who can change or publish such a package could make its code use those
-credentials however they like, so Kody surfaces and guards it:
+A published `supplier: "publisher"` need (when `package-credential-suppliers` is
+on), or `ownerCredentialForVisitors: true`, uses the owner's credential without
+caller substitution. See
+[credential suppliers](./credentials.md#choose-who-supplies-a-package-credential).
 
-- **Share-time warning.** Granting a preset that can change or publish the
-  package (Contribute or Manage, or a custom list with `package:write` or
-  `package:publish`) still succeeds, and returns a warning that names each
-  credential (by name and need key, never values or ids) and says the grantee
-  could make the package's code use them. It shows in the Collaborators tab on
-  the web, after `kody package grant`, and in the `warnings` field of
+- Write/publish grants still save, but Collaborators, `kody package grant`,
   `packageCollaboratorSet`, `accessGrant`, `inviteCreate`, and
-  `inviteLinkCreate`. The Collaborators tab also shows it on each existing grant
-  it affects.
-- **Owner-or-Admin changes.** While the package has unmappable credentials, only
-  org Owners and Admins (the owner of a personal org) can push, publish, or
-  otherwise change its code or manifest. Existing collaborators are locked too,
-  with no grandfathering, and the lock applies as soon as a credential becomes
-  unmappable. Read and Use are unaffected: collaborators keep running it.
-  Denials have code `unmappable_credentials`, name the credentials, and say how
-  an Owner or Admin can allow the collaborator.
-- **Allow one collaborator anyway.** An org Owner or Admin can let one person or
-  team change it despite the risk, per grant: the **Allow changes despite
-  unmappable credentials** checkbox on their row in the Collaborators tab,
-  `kody package grant <package> --user <name> --preset contribute --allow-changes-despite-unmappable-credentials`
-  (`--disallow-changes-despite-unmappable-credentials` turns it off), or
-  `allow_changes_despite_unmappable_credentials: true` on
-  `packageCollaboratorSet` or `accessGrant`. Omitting it keeps the grant's
-  current choice. It is not available on everyone-in-org or profile grants.
-- **Owner notice.** Owners and Admins see a notice explaining the lock on the
-  package page, the Collaborators tab (`unmappable_credentials` on
-  `packageCollaboratorList`), `kody dev check` / `packageCheck` (`notices`), and
-  inline `published` / `already_published` publish output
-  (`unmappable_credentials_notice`). Dispatched publish output does not include
-  that notice. No email is sent.
-- **Profiles.** The check uses the acting principal through the profile chain. A
-  profile acting for an Owner changes the package only when every layer of its
-  chain holds the permission; a profile acting for a collaborator follows that
-  collaborator's grant, including its allow option.
+  `inviteLinkCreate` warn with credential names and need keys, not values or
+  IDs.
+- Once unmappable, non-owner collaborator edits fail immediately with
+  `unmappable_credentials`; Read and Use still work. Apply a per-person/team
+  exception in **Collaborators** or pass
+  `allow_changes_despite_unmappable_credentials: true` to
+  `packageCollaboratorSet` or `accessGrant`. The CLI switches are
+  `--allow-changes-despite-unmappable-credentials` and
+  `--disallow-changes-despite-unmappable-credentials`. Omission preserves the
+  existing choice. No org-wide or profile exception; a profile follows each
+  layer of its chain and the acting person's grant.
+- Owners and Admins see the notice on the package page,
+  `packageCollaboratorList.unmappable_credentials`, `packageCheck.notices` /
+  `kody dev check`, and inline publish output (`unmappable_credentials_notice`),
+  not dispatched publish or email.
 
 ## What a collaborator can do
 

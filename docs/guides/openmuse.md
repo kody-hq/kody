@@ -30,11 +30,8 @@ connecting MCP.
 
 ## Connect OpenMuse to Kody
 
-Kody is an MCP server at `https://kody.codes/mcp`. OpenMuse does not ship a Kody
-connector or a settings screen for adding MCP servers. It is a template you
-clone and change, and the agents it runs are CopilotKit agents that do speak
-MCP. Connecting the two means wiring Kody into the harness behind OpenMuse.
-There are two ways to do that.
+Add `https://kody.codes/mcp` to the agent harness. OpenMuse has no built-in Kody
+connector or MCP settings screen.
 
 ### Before you start
 
@@ -77,29 +74,12 @@ const agent = new BuiltInAgent({
 })
 ```
 
-OpenMuse only pulls `@ai-sdk/mcp` and `@modelcontextprotocol/sdk` in through
-CopilotKit, so add both as direct dependencies of its server first.
-
-`kodyOAuth` is an `OAuthClientProvider` from the
-[MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk).
-Kody authenticates MCP clients with OAuth 2.1; there is no static API key for
-`/mcp`. Your provider has two options:
-
-- **Dynamic registration (the default).** The SDK discovers Kody's authorization
-  server from the MCP URL and registers a client for you. Agents and tooling can
-  also read `/auth.md` on the same origin for the registration details.
-- **A pre-registered client.** Mint a confidential client at Account → Agents →
-  Advanced → MCP OAuth clients (`/account/mcp-oauth-clients`) and return its
-  client ID and secret from `clientInformation()`. Most hosts do not need this.
-
-Either way, the first connection opens Kody's authorize page once. Sign in,
-approve, and store the tokens server-side next to OpenMuse's other secrets so
-the agent can refresh them without asking again.
-
-Then add a line to the agent's prompt so it knows Kody is there, for example:
-"Kody holds this person's shared memory, secrets, packages, and jobs. Search
-Kody before saying you do not know something about them, and save durable
-preferences and repeatable work there."
+Add `@ai-sdk/mcp` and `@modelcontextprotocol/sdk` as direct server dependencies.
+`kodyOAuth` implements `OAuthClientProvider`: use discovery and dynamic
+registration or provide a confidential client from `/account/mcp-oauth-clients`
+via `clientInformation()`. Kody uses OAuth 2.1, not an API key. Sign in and
+authorize once, then store refreshable tokens server-side. Tell the agent to
+search Kody for shared state.
 
 ### Option B: put Kody behind your own AG-UI agent
 
@@ -116,21 +96,11 @@ OpenMuse's browser and computer tools.
 
 ## Check that it works
 
-1. **See the tools.** In OpenMuse chat, ask "Search Kody for what you know about
-   me." The agent should call Kody's `search` tool. An empty result is fine on a
-   new account. See [Search and execute](/docs/search-and-execute) for what
-   those two tools do.
-2. **Make one useful thing.** Paste the Step 2 prompt from Get started
-   (`/onboarding/step-2`). The agent loads the
-   [first-run briefing](/docs/onboarding) and helps you save one small memory or
-   package.
-3. **Prove it travels.** Open a different agent connected to the same Kody
-   account, such as Claude or Cursor, and ask it to find what OpenMuse just
-   saved. That is the whole point: the phone conversation furnished a home your
-   other agents already share. [Second agent](/docs/portability) is the
-   playbook.
-4. **Find the connection.** Account → Agents (`/@<slug>/-/agents`) lists the
-   client your OpenMuse deployment registered, with a revoke button.
+Ask OpenMuse to `search` Kody for an existing memory. An empty result is valid
+for a new account. Save a small memory or package through
+[Get started](/onboarding/step-2), then
+[reuse it from a second agent](/docs/portability). Review or revoke the grant at
+`/@<slug>/-/agents`.
 
 ## A worked example
 

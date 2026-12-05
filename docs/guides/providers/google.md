@@ -91,7 +91,7 @@ With your Calendar connection, fetch
 `https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=3`. For
 Gmail, use `https://gmail.googleapis.com/gmail/v1/users/me/profile` and approve
 `gmail.googleapis.com`. Use a
-[scoped client](../credentials.md#scoped-clients-credentialkey).
+[scoped client](../credentials.md#scoped-clients-credential-key).
 
 ## Scopes
 

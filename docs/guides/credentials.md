@@ -21,10 +21,10 @@ need to a saved credential ID. Code requests an operation through
 
 1. [Choose a kind](#the-kinds) and
    [create the credential](#creating-credentials).
-2. [Declare the need](#declare-needs-in-kodycredentials) and
+2. [Declare the need](#declare-needs-in-kody.credentials) and
    [map or substitute a credential](#picking-a-credential).
 3. [Review host and package approval](#requests-with-credentials).
-4. [Open a scoped client](#scoped-clients-credentialkey) and make a small
+4. [Open a scoped client](#scoped-clients-credential-key) and make a small
    read-only test request.
 
 > [!WATCH] https://www.youtube.com/watch?v=YlbJd-amFoQ Watch: declare, map, and
@@ -276,81 +276,35 @@ bindings.
 
 ### Key
 
-Any saved Key can be used through a client. Set its provider so needs match it,
-and its inject if the service does not take `Authorization: Bearer`. This is
-one-time setup on the credential's page on the website, or with the MCP `api`
-tool (`credentialUpdate`). Changing inject or widening placement is refused from
-`execute` (hosted or `--local`), package, and app code, with a link to the
-credential's page; narrowing placement and setting the provider still work
-there. `credentialUpdate` also renames a Key in place with `name`; see
-[Renaming a credential](#renaming-a-credential). `credentialList` returns each
-credential's `id`:
+Configure `provider` and `inject` on the credential page or with MCP `api`:
 
 ```json
 {
 	"operationId": "credentialUpdate",
 	"params": {
-		"credential_id": "cred_…",
+		"credential_id": "<credential-id>",
 		"provider": "anthropic",
 		"inject": { "kind": "header", "name": "x-api-key", "format": "{value}" }
 	}
 }
 ```
 
-```ts
-import { credential } from 'kody:runtime'
+Call the service through the mapped `credential(key).fetch`. Injection defaults
+to Bearer; choose `{ kind: "header", name, format }` (one `{value}`),
+`{ kind: "query", param }`, or
+`{ kind: "basic", valueAs: "password" | "username", other }`. Basic `other` is a
+literal and defaults to empty. Code can narrow placement, not widen it or change
+inject.
 
-const anthropic = await credential('anthropic')
-const response = await anthropic.fetch(
-	'https://api.anthropic.com/v1/messages',
-	{
-		method: 'POST',
-		headers: {
-			'content-type': 'application/json',
-			'anthropic-version': '2023-06-01',
-		},
-		body: JSON.stringify({ model, max_tokens: 512, messages }),
-	},
-)
-```
+[Exact request profiles](../contributing/credential-request-profiles.md) cover
+JSON fields, GraphQL selectors, path segments, sealed-box output, and multi-Key
+composition. For composition save the same profile on every participating Key,
+map the entry Key, omit protected fields, and set
+`publicBody: "application/json"` when the request carries only public JSON.
+Review each Key's **Fill placement**.
 
-The inject options are `{ kind: 'header', name, format }` (the format holds
-`{value}` once), `{ kind: 'basic', valueAs: 'password', other: 'api' }` (the
-saved Key is the password and `other` is the literal username), and
-`{ kind: 'query', param }`. An owner can also approve typed JSON body fields for
-an exact package, HTTPS endpoint, and method. Leave the protected fields out of
-the request body. Kody rejects any caller-supplied value at those paths and does
-not follow redirects. A GraphQL rule also binds the document and operation, with
-selectors to constrain the target resource. An owner can choose sealed-box
-output to encrypt the value to the approved recipient key.
-
-For Basic auth, `valueAs: 'username'` instead makes the Key the username and
-`other` the literal password. `other` defaults to an empty string; it is never a
-credential reference. Configure these fields on the Key, not in the manifest
-need, then use the mapped Key through `credential(key).fetch`.
-
-In the credential detail page, **Approve an exact request** accepts a typed JSON
-profile. A body profile names `kind: "body"`, `packageId`, `endpoint`, `method`,
-`mediaType: "application/json"`, and protected `fields`, as arrays of field
-names or array indexes. Use `selectors` to bind public resource identifiers. A
-path profile uses an approved origin and route, with one credential segment and
-optional slug, integer, or UUID parameters.
-
-A composition profile pins multiple IDs and their exact locations to one
-package, HTTPS endpoint, and method. Save the same profile on every
-participating Key. Map the package need to the entry Key and call its scoped
-fetch. Omit approved headers, query parameters, and body fields from the
-request. An owner can include two Keys for Basic auth, several values in one
-header, or an approved OAuth or Login connection with another Key in the JSON
-body. Keep secret values out of profiles and review **Fill placement** for each
-Key. For a request with no protected body fields, approve caller-supplied JSON
-explicitly with `publicBody: "application/json"` on the composition profile.
-
-To create a vault-backed Key, choose a provider binding, item ID, and field in
-**Secret providers**. Map the resulting Key by ID like any other. The package
-needs its provider item grant, and the destination must match both the approved
-hosts and the item's website allowlist. The package receives neither the vault
-reference nor the value.
+For vault-backed Keys see
+[Custom secret providers](./secret-providers.md#use-a-vault-backed-key).
 
 ### OAuth
 
@@ -511,39 +465,19 @@ of the old one together with the new session, only if the credential did not
 change meanwhile, and records a value replacement in the audit log without the
 value.
 
-For a reusable login session, Kody keeps the session, encrypted, for this
-credential and its current value, exchange, hosts, and inject, until it expires
-(including a 30-second early margin). Isolates share the durable session and
-[coordinate exchanges by credential and revision](../../packages/worker/src/credentials/login-session-store.ts).
-Editing the value, exchange, hosts, or inject, or deleting the credential,
-invalidates that session. When one of the credential's hosts answers 401 to a
-request without a body, Kody drops the session, runs the exchange once more, and
-retries the request once (with the same host and placement checks). A request
-with a body is returned as is.
+Reusable sessions are encrypted and shared per credential revision, expiring 30
+seconds early. Edits to value, exchange, hosts, or inject and deletion
+invalidate them. A bodyless 401 retries after one exchange; requests with a body
+return unchanged.
 
-When the exchange fails, Kody records the failure for the credential's current
-revision and does not run the exchange again until a cooldown passes, so apps
-and jobs sharing one credential never hammer the provider's token endpoint. The
-caller that ran the exchange gets `login_failed`, and so does any caller in the
-same isolate that was sharing that pending exchange. Callers that arrive during
-the recorded cooldown, in any isolate (including ones that were waiting on the
-exchange's lease), fail fast with `login_retry_later` without contacting the
-provider. Both carry `retryAfterSeconds`: wait that long, then retry. The
-cooldown is 30 seconds after the first failure and doubles for each failure in a
-row, up to 15 minutes (or longer when the provider's `Retry-After` asks for it,
-up to an hour). Network errors, timeouts, 5xx, and 429 recover on their own:
-after the cooldown the next request runs the exchange again, and a success
-clears the failure. While a cooldown is running, the 401 retry is skipped and
-the host's 401 is returned; a freshly exchanged session that the host refuses
-again also backs off the next 401 retry the same way.
+| Error                   | Recovery                                                                                                                                                        |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `login_failed`          | The exchange failed. Wait `retryAfterSeconds`.                                                                                                                  |
+| `login_retry_later`     | Shared cooldown: 30 seconds, doubling to 15 minutes; provider `Retry-After` may extend it up to an hour. Cooldown skips 401 replay; success clears the failure. |
+| `login_needs_reconnect` | Provider `invalid_grant` requires the owner to save a new value. **Needs attention** appears; retry does not call the provider.                                 |
 
-When the token endpoint answers `invalid_grant` (the refresh token was revoked
-or is invalid), retrying cannot help: requests fail with
-`login_needs_reconnect`, the credential shows **Needs attention** in the
-credentials list, and Kody stops running the exchange. The owner reconnects it
-by saving a new value (for example a new refresh token, on the website or with
-`secretSet`). Saving a new value, or editing the exchange, hosts, or inject,
-starts a new revision with no failure state.
+[Login session coordination](../../packages/worker/src/credentials/login-session-store.ts)
+covers revisions and reuse.
 
 A refresh token that a token request in an execute run returned sealed
 (`kody-sealed.…`) can become a login credential without code reading it: pass it
@@ -806,53 +740,29 @@ Add an MCP server to the team org for scoped clients.
 If you saved a credential in the wrong workspace, recreate or reconnect it in
 the right org (select the Credentials page, `--org`, or `?org=`). When the team
 owns the OAuth app, use
-[**Connect your own account**](./oauth.md#connect-your-own-account-through-an-orgs-app)
+[**Connect your own account**](./oauth.md#connect-your-own-account-through-an-org-s-app)
 for an org-pinned connection.
 
 ## Large bodies on local execute
 
-`kody execute --local` sends a `credential()` fetch through Kody's gateway
-without copying or base64-encoding the body. This is what a resumable upload can
-rely on:
+`kody execute --local` accepts strings, buffers/views, Blobs, and streams.
+Binary and streams use backpressure; other bodies up to 3 MiB use JSON, larger
+ones stream. Limits: 100 MiB, five minutes total, and 60 seconds idle. Read or
+cancel with `response.body?.cancel()`.
 
-- **Body types**: `ArrayBuffer`, typed arrays, `DataView`, `Blob`,
-  `ReadableStream`, and `string`. Binary and stream bodies stream with
-  backpressure through the gateway stream hop as the object you passed. Other
-  bodies up to 3 MiB take a JSON hop (base64 plus envelope fits the 5 MiB API
-  limit); larger ones stream.
-- **Size and time**: up to 100 MiB per request (the Worker upload limit; above
-  it the request throws `payload_too_large`). The gateway allows 5 minutes per
-  request and aborts after 60 seconds with no bytes.
-- **Memory**: the transport holds no copy of an in-memory body and a fixed
-  socket-buffer window for a stream, so memory does not grow with body size or
-  with how many requests run in a row.
-- **Responses**: the body streams back. Read it or call
-  `response.body?.cancel()`; the transport cancels the copies it makes itself.
-- **Statuses**: every HTTP status from the service (including `308`, `401`,
-  `429`, and `5xx`) comes back as a `Response`. With `redirect: 'manual'`, a
-  `308` comes back as it is, `Location` and `Range` included.
-- **Retries**: none, except the one OAuth refresh replay on a `401`. That replay
-  resends in-memory bodies (any size, the same object). A `ReadableStream` body
-  is sent once: the client refreshes the token and returns the `401`, so resend
-  it yourself. A redirect that would resend a stream body also comes back to
-  you.
-- **Errors**: a failure that is not an HTTP status throws one of:
+HTTP statuses return `Response`, including manual 308 with `Location` and
+`Range`. OAuth replays a 401 once for in-memory bodies. Streams do not replay;
+after token refresh or a redirect that needs replay, resend yourself.
 
-| `name`             | `code`                                                         | When                                                              |
-| ------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `AbortError`       | (none)                                                         | Your `AbortSignal` fired. The upload and the gateway hop stop.    |
-| `KodyGatewayError` | Kody's error code (`payload_too_large`, `host_not_allowed`, …) | Kody refused or failed the hop. `status` is Kody's HTTP status.   |
-| `KodyGatewayError` | `gateway_fetch_failed`, `gateway_failed`                       | The CLI could not finish the hop to Kody (network, disconnect).   |
-| `KodyGatewayError` | `stream_host_missing`                                          | The CLI is too old to stream this body. Upgrade `@kodycodes/cli`. |
+| Error                                                             | Meaning                                             |
+| ----------------------------------------------------------------- | --------------------------------------------------- |
+| `AbortError`                                                      | Your signal stopped the upload and gateway hop.     |
+| `KodyGatewayError` with `payload_too_large` or `host_not_allowed` | Kody rejected the hop; `status` is its HTTP status. |
+| `gateway_fetch_failed` / `gateway_failed`                         | The CLI could not finish the hop.                   |
+| `stream_host_missing`                                             | Upgrade `@kodycodes/cli`.                           |
 
-Each has `mayHaveReachedOrigin` (boolean). `false` means no byte of this request
-reached the service, so it is safe to resend. `true` means some may have: ask
-the service for its state (for a resumable upload, query the session's received
-range) before resending.
-
-Use chunks that are a multiple of 256 KiB; 8 MiB is a good default. Bigger
-chunks mean fewer requests but more to resend after a failure, and each must
-stay under 100 MiB.
+If `mayHaveReachedOrigin` is true, check origin state before resending. Use
+resumable chunks in 256 KiB multiples; start at 8 MiB.
 
 ## Limits
 
@@ -865,42 +775,19 @@ stay under 100 MiB.
 
 ## Secret mounts for bundled dependents
 
-Secret mounts are legacy. New packages declare needs in `kody.credentials` and
-call `credential(key)`. Packages that declare `kody.secretMounts` and read them
-with `packageSecrets.get` get an opaque legacy reference. A dependent that
-statically imported the package bundled that call. The bundled copy still
-resolves the alias against the dependency's **current** published manifest, not
-the commit it was built from.
+Keep a legacy `kody.secretMounts` alias until `static_dependents` shows no stale
+bundle calls `packageSecrets.get`. Publish reports kept aliases and warns which
+dependents would break on removal.
 
-Publish may keep those mount declarations when the package's own source uses
-`kody.credentials` and does not call `packageSecrets.get`. A kept mount grants
-nothing new:
+Bundled code looks up the dependency's current published mount, never a pinned
+or historical alias. The mounted secret name (not the alias) needs an untyped,
+`secret`, or `signing` stamp slot; otherwise `credential_need_undeclared`. A
+fresh lookup, Use, and package approval still apply. Deleting the secret stops
+old callers. New source using the legacy getter fails publish; a dependent
+cannot declare a call under the dependency's stamp.
 
-- Resolution still reads only the mounts on the current manifest. There is no
-  alias fallback, no history of old mounts, and no commit-pinned lookup.
-- The mounted secret **name** must also be a `kody.credentials` slot of kind
-  `secret` or `signing` (or a slot with no kind). The alias is not a stamp key.
-  A kept mount whose name is not declared fails closed
-  (`credential_need_undeclared`) once the package has a credential stamp. A
-  `package` or `session` scope on the mount does not skip that check.
-- Actor Use, package approval, and a fresh secret lookup still run. Deleting the
-  secret cuts off old code on its next call. Old code cannot keep using a
-  deleted secret.
-- New source that calls `packageSecrets.get` or `packageSecretGet` still fails
-  the publish gate. A newly published dependent cannot borrow the dependency's
-  mount: its own `packageSecrets.get` runs as the dependent, which does not
-  declare that mount.
-
-The credentials check says which aliases were kept. Publish results,
-`static_dependents`, locked-publish approval, and the approve-publish page name
-the stale static dependents that still read each mount. They also warn when a
-publish **removes** an alias those dependents bundled: removing the mount or
-deleting the secret will break those named packages.
-
-Retire a mount only after `static_dependents` shows no stale bundle still
-calling `packageSecrets.get` for it (dependents republish onto the credential
-slot). Then delete the mount. Deleting the underlying secret is the other
-revocation lever and works even while the mount declaration remains.
+Migrate the dependency to `credential(key)`, republish dependents, then remove
+the mount.
 
 ## Migrating from placeholders
 

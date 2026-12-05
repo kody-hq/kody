@@ -13,13 +13,9 @@ audience: agents
 
 # Wake your agent
 
-Kody runs jobs, subscriptions, and webhooks while your agent is closed. To pull
-the agent back in when one of them needs it, pick the path the agent's host
-actually supports. A laptop agent with no wake path cannot be woken. Say so, and
-offer to build the Kody half now.
-
-Watch:
-[Bots and Kody: share what your bot builds with your team and agents](https://www.youtube.com/watch?v=ioddamBaK8M).
+Choose the wake channel your agent host supports: MCP Events, an HTTPS wake
+endpoint, or email. If it supports none, Kody can still run the automation;
+check Activity on next start.
 
 ## Pick a path
 

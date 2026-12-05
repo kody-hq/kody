@@ -11,20 +11,11 @@ audience: agents
 
 # MCP Events from packages
 
-MCP Events let a connected host subscribe to things your packages emit: a
-Discord message, a checkout, a job finishing. They wake the agent when they
-happen. Kody implements the **webhook-only** profile of the draft MCP Events
-extension (design sketch 2026-02-19; OpenAI ChatGPT profile on protocol
-`2026-07-28`). Poll and push delivery are out of scope.
-
-This surface is behind the `mcp-events-extension` feature flag. Turn it on at
-`/account/experiments` or with
-`experimentSet({ experiment: "mcp-events", enabled: true })`. Signed-in users
-can also turn it on from this page.
-
-Package subscriptions between your own packages stay on
-[Package subscriptions and events](./package-subscriptions.md). MCP Events is
-the same bus exposed to an external MCP client.
+To wake a connected MCP client when a package emits an event, turn on
+`mcp-events-extension` at `/account/experiments` or call
+`experimentSet({ experiment: "mcp-events", enabled: true })`. MCP Events uses
+signed webhook delivery only, not poll or push. For internal handlers see
+[package subscriptions](./package-subscriptions.md).
 
 ## What you get
 
