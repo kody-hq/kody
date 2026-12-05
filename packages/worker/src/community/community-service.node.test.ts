@@ -522,6 +522,43 @@ test('a failed publish gives the listing it displaced its page back', async () =
 	])
 })
 
+test('publish records the license the published package declares', async () => {
+	mockPublishable()
+	const source = validPublishSource()
+	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
+		...source,
+		files: {
+			...source.files,
+			'package.json': JSON.stringify({ name: '@owner/discord-gateway' }),
+			LICENSE:
+				'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software.',
+		},
+	})
+	mockModule.insertCommunityListing.mockResolvedValue(undefined)
+
+	await publish()
+
+	expect(mockModule.insertCommunityListing).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({ license: 'MIT' }),
+	)
+})
+
+test('republish replaces a stale empty listing license with the declared one', async () => {
+	mockPublishable()
+	mockModule.getCommunityListingByOwnerAndPackage.mockResolvedValue(
+		sampleListing({ license: '' }),
+	)
+	mockModule.updateCommunityListing.mockResolvedValue(true)
+
+	await publish()
+
+	expect(mockModule.updateCommunityListing).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({ listingId: 'listing-1', license: 'MIT' }),
+	)
+})
+
 test('unpublishCommunityListing refuses delisted, missing, and unowned listings without deleting anything', async () => {
 	const unpublish = (listingId = 'listing-1') =>
 		unpublishCommunityListing({

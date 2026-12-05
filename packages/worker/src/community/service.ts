@@ -141,6 +141,7 @@ import { rethrowCommunityForkFailure } from './fork-resource-limit.ts'
 import { withCommunityForkClaim } from './fork-claims.ts'
 import { deleteCommunitySnapshot } from './snapshot.ts'
 import { deleteCommunityIconAssets } from './community-icon.ts'
+import { readPublishedPackageLicense } from './package-license.ts'
 import type {
 	CommunityForkActor,
 	CommunityForkRecord,
@@ -627,7 +628,7 @@ export async function publishCommunityListing(input: {
 			'kody.description must be at most 200 characters (short public tagline).',
 		)
 	}
-	const license = existingListing?.license ?? ''
+	const license = readPublishedPackageLicense(loadedSource.files)
 	const packageVersion = readPackageManifestVersion(packageJsonContent)
 	const fullReadme = buildPackageReadmeDetail({
 		files: loadedSource.files,

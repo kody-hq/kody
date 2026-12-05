@@ -1,3 +1,5 @@
+import { isPackageAppOwnCookieName } from '@kody-internal/shared/package-app-cookie-name.ts'
+
 export async function packageAppCookiePrefix(
 	packageId: string,
 ): Promise<string> {
@@ -9,14 +11,6 @@ export async function packageAppCookiePrefix(
 		.map((byte) => byte.toString(16).padStart(2, '0'))
 		.join('')
 	return `__kapp_${hash.slice(0, 12)}_`
-}
-
-export function isPackageAppOwnCookieName(name: string, prefix: string) {
-	return (
-		name.startsWith(prefix) ||
-		name.startsWith(`__Host-${prefix}`) ||
-		name.startsWith(`__Secure-${prefix}`)
-	)
 }
 
 export function filterPackageAppRequestCookies(
