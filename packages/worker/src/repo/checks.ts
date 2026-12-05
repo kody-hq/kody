@@ -2232,8 +2232,9 @@ export async function runRepoChecks(input: {
 				...(credentialPatternCheck.requestPlacementHits
 					? { hits: credentialPatternCheck.requestPlacementHits }
 					: {}),
-				...(input.env?.APP_DB ? { db: input.env.APP_DB } : {}),
+				...(input.env?.APP_DB ? { env: input.env } : {}),
 				...(input.userId ? { ownerId: input.userId } : {}),
+				...(input.sourceId ? { sourceId: input.sourceId } : {}),
 				...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
 			})
 		: null
@@ -2916,19 +2917,23 @@ async function secretPlaceholderRequestPlacementNotice(input: {
 	mode: SecretPlaceholderRequestPlacementMode
 	/** Already found by the isolated credentials phase. */
 	hits?: ReadonlyArray<SecretPlaceholderRequestPlacementHit>
-	db?: D1Database
+	env?: Env
 	ownerId?: string
+	/** The saved package's source row; absent before its first publish. */
+	sourceId?: string
 	baseUrl?: string
 }): Promise<{ blocks: boolean; message: string } | null> {
 	const hits =
 		input.hits ??
 		(await findSecretPlaceholderRequestPlacements(input.sourceFiles))
+	const { env, ownerId, baseUrl } = input
 	const split =
-		input.mode === 'fail' && input.db && input.ownerId && input.baseUrl
+		input.mode === 'fail' && env && ownerId && baseUrl && hits.length > 0
 			? await partitionSecretPlaceholderRequestPlacementHits({
-					db: input.db,
-					ownerId: input.ownerId,
-					baseUrl: input.baseUrl,
+					env,
+					ownerId,
+					sourceId: input.sourceId ?? null,
+					baseUrl,
 					hits,
 				})
 			: { blocked: [...hits], allowed: [] }

@@ -79,19 +79,14 @@ export const readConnectSecrets = createServerOnlyFn(
 			}),
 			path !== '/connect/secrets'
 				? null
-				: data.approval.scope !== 'user' && data.placement.length > 0
-					? {
-							placementApproval: null,
-							placementApprovalError:
-								'Fill placement can only be requested for your own credentials. Ask for a new link without a package or session scope.',
-						}
-					: loadPlacementApproval({
-							env: bindings,
-							user,
-							names: data.approval.names,
-							parts: data.placement,
-							credentialId: data.placementCredentialId ?? null,
-						}),
+				: loadPlacementApproval({
+						env: bindings,
+						user,
+						names: data.approval.names,
+						parts: data.placement,
+						credentialId: data.placementCredentialId ?? null,
+						target: data.approval,
+					}),
 		])
 		const approvalOrgSlug = user.request?.org.slug ?? null
 		const approvalNames = normalizeBulkPackageSecretApprovalNames(
