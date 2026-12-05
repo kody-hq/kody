@@ -7,6 +7,7 @@ import {
 	formatEcpSignatureHeader,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
+	durableObjectCodeUpdatedResetMessage,
 	durableObjectOverloadedRequestsQueuedTooLongMessage,
 	filterSentryEvent,
 } from '#worker/sentry-options.ts'
@@ -89,11 +90,49 @@ afterEach(() => {
 	vi.clearAllMocks()
 })
 
-test('DO overload during authorizeRunCall returns an actionable 503 ApiError and reaches Sentry without being filtered', async () => {
-	const overloadError = new Error(
+const storageResetMessage =
+	'Internal error in Durable Object storage caused object to be reset; reference = abc123'
+
+test.each([
+	[storageResetMessage, 'session_error', 1],
+	[storageResetMessage, 'session_error', 2],
+	[
+		'Internal error while starting up Durable Object storage caused object to be reset; reference = abc123',
+		'session_error',
+		1,
+	],
+	[durableObjectCodeUpdatedResetMessage, 'session_error', 1],
+	[
 		durableObjectOverloadedRequestsQueuedTooLongMessage,
-	)
-	mocks.authorizeRunCall.mockRejectedValueOnce(overloadError)
+		'session_overloaded',
+		1,
+	],
+] as const)(
+	'transient session failure (%s) returns 503 without reporting or retrying',
+	async (message, reason, requests) => {
+		for (let attempt = 0; attempt < requests; attempt++) {
+			mocks.authorizeRunCall.mockRejectedValueOnce(new Error(message))
+			const error = await authenticateApiRequest({
+				...authBase,
+				request: signedHopRequest(),
+				allowExecutionContextLease: true,
+			}).catch((thrown: unknown) => thrown)
+
+			expect(error).toBeInstanceOf(ApiError)
+			const apiError = error as ApiError
+			expect(apiError.status).toBe(503)
+			expect(apiError.code).toBe('execution_context_unavailable')
+			expect(apiError.message).toContain(reason)
+			expect(apiError.message).not.toContain('Internal error.')
+			expect(mocks.authorizeRunCall).toHaveBeenCalledTimes(attempt + 1)
+		}
+		expect(mocks.captureException).not.toHaveBeenCalled()
+	},
+)
+
+test('genuine session error returns an actionable 503 ApiError and reaches Sentry without being filtered', async () => {
+	const sessionError = new Error('Invalid run lease data')
+	mocks.authorizeRunCall.mockRejectedValueOnce(sessionError)
 
 	const error = await authenticateApiRequest({
 		...authBase,
@@ -105,20 +144,18 @@ test('DO overload during authorizeRunCall returns an actionable 503 ApiError and
 	const apiError = error as ApiError
 	expect(apiError.status).toBe(503)
 	expect(apiError.code).toBe('execution_context_unavailable')
-	expect(apiError.message).toContain('session_overloaded')
+	expect(apiError.message).toContain('session_error')
 	expect(apiError.message).not.toContain('Internal error.')
 
 	expect(mocks.captureException).toHaveBeenCalledTimes(1)
 	const captured = mocks.captureException.mock.calls[0]?.[0] as Error
 	expect(captured).toBeInstanceOf(Error)
 	expect(captured.name).toBe('ExecutionContextHopLeaseRejected')
-	expect(captured.message).toContain('session_overloaded')
-	expect(captured.message).toContain(
-		durableObjectOverloadedRequestsQueuedTooLongMessage,
-	)
+	expect(captured.message).toContain('session_error')
+	expect(captured.message).toContain(sessionError.message)
 	expect(mocks.setTag).toHaveBeenCalledWith(
 		'execution_context_hop_rejection',
-		'session_overloaded',
+		'session_error',
 	)
 	expect(mocks.setTag).toHaveBeenCalledWith('execution_context_id', 'ec_test_1')
 	expect(mocks.setContext).toHaveBeenCalledWith(
@@ -127,7 +164,7 @@ test('DO overload during authorizeRunCall returns an actionable 503 ApiError and
 			ecid: 'ec_test_1',
 			runId: 'run_hop_1',
 			path: '/v1/capability-proxy/call',
-			reason: 'session_overloaded',
+			reason: 'session_error',
 		}),
 	)
 
@@ -137,7 +174,7 @@ test('DO overload during authorizeRunCall returns an actionable 503 ApiError and
 			values: [
 				{
 					type: 'Error',
-					value: durableObjectOverloadedRequestsQueuedTooLongMessage,
+					value: sessionError.message,
 				},
 				{
 					type: captured.name,
