@@ -32,6 +32,8 @@ import {
 	stageBackfillInventoryPage,
 	type BackfillProgress,
 } from './unified-permission-backfill-ledger.ts'
+import { preflightEnablementCredentials } from './unified-permission-credential-preflight.ts'
+import { pageEnablementsForPermissionBackfill } from '#worker/enablements/repo.ts'
 
 const source = 'unified-resource-permissions'
 type Member = { user_id: string; role: OrgRole }
@@ -206,8 +208,34 @@ export async function verifyNextUnifiedPermissionPage(
 			}),
 		})
 	}
+	const enablements = await pageEnablementsForPermissionBackfill(
+		db,
+		orgId,
+		cursor.after,
+	)
+	const reportedCredentialFailures = new Set<string>()
+	for (const enablement of enablements) {
+		const { applied, verified, unresolved } =
+			await preflightEnablementCredentials(env, enablement, cursor.epoch)
+		if (!verified || unresolved) reportedCredentialFailures.add(enablement.id)
+		if (applied) {
+			return checkpointBackfill({
+				db,
+				previous,
+				phase: 'verify',
+				cursorJson: null,
+				planned: applied,
+				applied,
+			})
+		}
+	}
 	const page = await verifyEnablementPermissionPage(env, orgId, cursor.after)
-	if (page.failures.length)
+	if (
+		page.failures.some(
+			(failure) =>
+				!failure.credential || !reportedCredentialFailures.has(failure.id),
+		)
+	)
 		throw new Error(
 			'One or more enablements would lose access after activation.',
 		)
@@ -292,7 +320,7 @@ async function processResourcePage(
 	) => ({ next, planned, applied })
 	if (!resource) return advance(null)
 	const target = { type: resource.resource_type, id: resource.resource_id }
-	if (resource.identity_conflict)
+	if (resource.identity_conflict || target.type === 'credential')
 		return advance({ ...target, afterMember: null })
 	const afterMember =
 		cursor?.type === target.type && cursor.id === target.id

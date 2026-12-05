@@ -27,10 +27,12 @@ import {
 import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { enablementMappingPauseResourceType } from '#universal/credential-contracts.ts'
 import type { EnablementPauseInput } from './repo.ts'
-import type { EnablementPause, EnablementRecord } from './types.ts'
+import type { EnablementRecord } from './types.ts'
 
 /** A pause on a stored trigger pick resumes by re-checking the mapping. */
-export function isEnablementMappingPause(pause: EnablementPause | null) {
+export function isEnablementMappingPause(
+	pause: Pick<EnablementPauseInput, 'reason' | 'resourceType'> | null,
+) {
 	return (
 		pause?.reason === 'credential_access' &&
 		pause.resourceType === enablementMappingPauseResourceType

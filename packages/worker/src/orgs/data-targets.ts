@@ -130,6 +130,8 @@ const orgStructuralHardPurgeTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'org_id', table: 'unified_permission_backfill_inventory' },
 	{ kind: 'org_id', table: 'unified_permission_backfill_ledger' },
 	{ kind: 'org_id', table: 'unified_permission_coverage' },
+	{ kind: 'org_id', table: 'unified_permission_credential_preflight' },
+	{ kind: 'org_id', table: 'unified_permission_schedule_writes' },
 	{ kind: 'org_id', table: 'handles' },
 	{ kind: 'org_id', table: 'org_audit_outbox' },
 	{ kind: 'org_id', table: 'session_analytics_links' },

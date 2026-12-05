@@ -1,6 +1,9 @@
 import { andActiveOrgSql } from '#worker/soft-delete/live-sql.ts'
 import { z } from 'zod'
-import { verifiedUnifiedPermissionCoverageStatement } from './unified-permission-coverage.ts'
+import {
+	credentialPreflightBlockerSql,
+	verifiedUnifiedPermissionCoverageStatement,
+} from './unified-permission-coverage.ts'
 
 type BackfillPhase = 'inventory' | 'apply' | 'verify' | 'complete'
 
@@ -39,7 +42,8 @@ export async function requestPermissionBackfill(
 			await env.APP_DB.prepare(`SELECT 1 FROM unified_permission_coverage AS c
 				JOIN orgs o ON o.id = c.org_id
 				WHERE c.org_id = ? AND c.activated_at IS NULL
-					AND c.verified_epoch <> o.access_epoch ${andActiveOrgSql('o')}`)
+					AND (c.verified_epoch <> o.access_epoch OR ${credentialPreflightBlockerSql})
+					${andActiveOrgSql('o')}`)
 				.bind(orgId)
 				.first()
 		if (!stale) return { workflowId: progress.workflow_id, progress }
@@ -93,7 +97,7 @@ export async function startOrResumeBackfill(input: {
 				OR (unified_permission_backfill_ledger.phase = 'complete' AND EXISTS (
 					SELECT 1 FROM unified_permission_coverage c JOIN orgs o ON o.id = c.org_id
 					WHERE c.org_id = excluded.org_id AND c.activated_at IS NULL
-						AND c.verified_epoch <> o.access_epoch
+						AND (c.verified_epoch <> o.access_epoch OR ${credentialPreflightBlockerSql})
 				))
 			RETURNING *`)
 		.bind(input.workflowId, new Date().toISOString(), input.orgId)

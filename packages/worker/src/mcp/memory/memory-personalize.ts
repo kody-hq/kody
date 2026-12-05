@@ -16,7 +16,6 @@ import {
 	listGrants,
 } from '#worker/orgs/access-writes.ts'
 import { listTeamMembers } from '#worker/orgs/org-teams-list.ts'
-import { readUnifiedPermissionCoverage } from '#worker/orgs/unified-permission-coverage.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { personalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
@@ -100,8 +99,13 @@ export async function listMemoryReadersForOrgMemory(input: {
 	memoryId: string
 }): Promise<Array<PersonId>> {
 	const readers = new Set<string>()
-	const coverage = await readUnifiedPermissionCoverage(input)
-	if (coverage.activated === 0) {
+	const activated = await input.db
+		.prepare(
+			'SELECT 1 FROM unified_permission_coverage WHERE org_id = ? AND activated_at IS NOT NULL',
+		)
+		.bind(input.orgId)
+		.first()
+	if (!activated) {
 		const members = await listOrgMembers(input.db, input.orgId)
 		for (const member of members) {
 			if (member.role === 'owner' || member.role === 'admin')

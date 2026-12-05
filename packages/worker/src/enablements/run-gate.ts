@@ -392,7 +392,7 @@ export async function verifyEnablementPermissionPage(
 		orgId,
 		enablements,
 	)
-	const failures: Array<string> = []
+	const failures: Array<{ id: string; credential: boolean }> = []
 	for (const enablement of enablements) {
 		const args = {
 			env,
@@ -411,7 +411,11 @@ export async function verifyEnablementPermissionPage(
 		const strict = await withoutUnifiedPermissionLegacyFloor(() =>
 			checkEnablerAccess(args),
 		)
-		if (!strict.ok) failures.push(enablement.id)
+		if (!strict.ok)
+			failures.push({
+				id: enablement.id,
+				credential: isEnablementMappingPause(strict.pause),
+			})
 	}
 	return { failures, next: enablements.at(-1)?.id ?? null }
 }

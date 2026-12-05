@@ -147,6 +147,8 @@ test('personal org hard purge is org-graph only so user purge retains inventory'
 			'unified_permission_backfill_inventory',
 			'unified_permission_backfill_ledger',
 			'unified_permission_coverage',
+			'unified_permission_credential_preflight',
+			'unified_permission_schedule_writes',
 		]) {
 			expect(hardPurgeOrgDataTargets(mode)).toContainEqual({
 				kind: 'org_id',

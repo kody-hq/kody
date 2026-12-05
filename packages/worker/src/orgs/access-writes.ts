@@ -60,6 +60,7 @@ import {
 	type OrgAuditOutboxEvent,
 	type OrgAuditWriter,
 } from './org-audit.ts'
+import { newOrgPermissionCoverageStatement } from './unified-permission-coverage.ts'
 import { inviteState, type InviteStatus } from './invite-state.ts'
 import type { MemberAccessReview } from './offboarding.ts'
 import {
@@ -592,12 +593,20 @@ export async function upsertGrant(
 		)
 		if (resource.type === 'org')
 			predicates.push(...(await orgGrantRolePredicates(actor, conferred)))
-		proofs.push(await assertCanConfer(actor, resource, conferred, expiresAt))
+		proofs.push(
+			await assertCanConfer(actor, resource, conferred, expiresAt, {
+				orgCredentialGrant: 'permissions',
+			}),
+		)
 		const revoked = previous.filter(
 			(permission) => !permissions.includes(permission),
 		)
 		if (revoked.length > 0)
-			proofs.push(await assertCanConfer(actor, resource, revoked, 'current'))
+			proofs.push(
+				await assertCanConfer(actor, resource, revoked, 'current', {
+					orgCredentialGrant: 'permissions',
+				}),
+			)
 	}
 	const statements: Array<{ run(): Promise<unknown> }> = []
 	if (input.acceptance) {
@@ -764,6 +773,7 @@ export async function softDeleteGrant(input: {
 				},
 				permissions,
 				'current',
+				{ orgCredentialGrant: 'permissions' },
 			),
 		)
 	}
@@ -812,6 +822,7 @@ export type TrustedBackfillGrantInput = Pick<
 	permissions: ReadonlyArray<OrgPermission>
 	backfillSource: 'unified-resource-permissions'
 	expectedRole: OrgRole
+	expectedEpoch?: number
 }
 
 /** Migration-only writer; does not replace a creator or human grant. */
@@ -839,12 +850,28 @@ export async function insertBackfillGrant(input: TrustedBackfillGrantInput) {
 				WHERE NOT EXISTS (
 					SELECT 1 FROM grants
 					WHERE org_id = ?2 AND resource_type = ?3 AND resource_id = ?4
-						AND subject_type = 'user' AND subject_id = ?5 AND backfill_source = ?9
+						AND subject_type = 'user' AND subject_id = ?5
+						AND (backfill_source = ?9 OR (
+							?3 = 'credential' AND deleted_at IS NOT NULL AND EXISTS (
+								SELECT 1 FROM grant_permissions gp WHERE gp.grant_id = grants.id
+								AND gp.permission = ?11
+							)
+						))
 				)
 				AND EXISTS (
 					SELECT 1 FROM org_memberships WHERE org_id = ?2 AND user_id = ?5
 						AND deleted_at IS NULL AND role = ?10
-				)`,
+				)
+				AND (?12 IS NULL OR EXISTS (
+					SELECT 1 FROM orgs o WHERE o.id = ?2 AND o.access_epoch = ?12
+						AND NOT EXISTS (
+							SELECT 1 FROM unified_permission_schedule_writes w WHERE w.org_id = o.id
+						)
+						AND NOT EXISTS (
+							SELECT 1 FROM unified_permission_coverage c WHERE c.org_id = o.id
+								AND c.activated_at IS NOT NULL
+						)
+				))`,
 				)
 				.bind(
 					id,
@@ -857,6 +884,8 @@ export async function insertBackfillGrant(input: TrustedBackfillGrantInput) {
 					now,
 					input.backfillSource,
 					input.expectedRole,
+					storedOrgPermission(permissions[0]!),
+					input.expectedEpoch ?? null,
 				),
 			...permissions.map((permission) =>
 				input.db
@@ -1048,6 +1077,7 @@ export async function createOrg(input: {
 				 WHERE EXISTS (SELECT 1 FROM orgs WHERE id = ?)`,
 			)
 			.bind(slug, orgId, now, orgId),
+		newOrgPermissionCoverageStatement(input.db, orgId, now),
 	])
 	if (changesOf(results[0]) === 0) {
 		throw new FreeOrgLimitError(FREE_ORG_LIMIT_MESSAGE)

@@ -6,6 +6,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
+import * as stampPresence from '#worker/credentials/credential-stamp-presence.ts'
 import { insertEnablement } from '#worker/enablements/repo.ts'
 import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
 import {
@@ -85,7 +86,7 @@ test('inventory, apply, and verification resume without writing duplicate grants
 	const insertJob = jobsSqlite.prepare(`INSERT INTO jobs (
 		id, user_id, created_by_user_id, name, source_id, storage_id, schedule_json,
 		timezone, caller_context_json, created_at, updated_at, next_run_at
-	) VALUES (?, ?, ?, 'daily', 'src-1', ?, '{}', 'UTC', ?, ?, ?, ?)`)
+	) VALUES (?, ?, ?, 'daily', 'src-1', ?, '{"type":"interval","every":"1d"}', 'UTC', ?, ?, ?, ?)`)
 	const insertOwnedJob = (
 		id: string,
 		ownerId: string,
@@ -219,6 +220,16 @@ test('inventory, apply, and verification resume without writing duplicate grants
 				supplier: 'executor',
 			},
 		])
+	const stamp = vi
+		.spyOn(stampPresence, 'packageCarriesCredentialStamp')
+		.mockResolvedValue(true)
+	await recordOrgAuditEvent(orgAuditWriterForPerson(env, { userId: admin }), {
+		orgId,
+		action: 'credential.resolve',
+		resourceType: 'secret',
+		resourceId: 'credential-test',
+		details: { enablementId: enablement.id },
+	})
 	sqlite
 		.prepare(`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, person_user_id, enablement_id, credential_ids_json, created_at, updated_at)
 		VALUES ('mapping', ?, 'package-test', 'chat', 'enablement', ?, ?, '["credential-test"]', ?, ?)`)
@@ -257,15 +268,22 @@ test('inventory, apply, and verification resume without writing duplicate grants
 				resource_id: 'file-from-do',
 				subject_id: creator,
 			}),
-			expect.objectContaining({
-				resource_id: 'job-from-jobs',
-				subject_id: admin,
-			}),
-			expect.objectContaining({
-				resource_id: 'package-test',
-				subject_id: creator,
-			}),
 		]),
+	)
+	expect(written).not.toContainEqual(
+		expect.objectContaining({
+			resource_id: 'package-test',
+			subject_id: creator,
+		}),
+	)
+	expect(written).not.toContainEqual(
+		expect.objectContaining({
+			resource_id: 'job-from-jobs',
+			subject_id: admin,
+		}),
+	)
+	expect(written).not.toContainEqual(
+		expect.objectContaining({ resource_type: 'credential' }),
 	)
 	expect(written).not.toContainEqual(
 		expect.objectContaining({ resource_id: 'job-owned-elsewhere' }),
@@ -281,13 +299,29 @@ test('inventory, apply, and verification resume without writing duplicate grants
 		total: 1,
 		verified: 1,
 		activated: 0,
+		legacy: 1,
+		preflight: {
+			observedGranted: 1,
+			configuredUnobserved: 0,
+			memberAffectedAutomations: 0,
+			unverifiedAutomations: 0,
+			unresolved: 0,
+		},
 	})
 	expect(await start('again')).toBeNull()
 	expect(
 		sqlite
 			.prepare('SELECT * FROM grants WHERE backfill_source IS NOT NULL')
 			.all(),
-	).toEqual(written)
+	).toEqual([
+		...written,
+		expect.objectContaining({
+			resource_id: 'credential-test',
+			subject_id: admin,
+			created_by_user_id: 'migration',
+		}),
+	])
 	expect(sqlite.prepare('SELECT * FROM access_cache').all()).toEqual([])
 	needs.mockRestore()
+	stamp.mockRestore()
 })
