@@ -96,6 +96,23 @@ vi.mock(
 	}),
 )
 
+vi.mock(
+	'#worker/credentials/credential-needs-closure.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/credentials/credential-needs-closure.ts')
+		>()),
+		loadPublishedCredentialNeeds: async () => [
+			{
+				key: 'teamToken',
+				provider: 'teamToken',
+				description: 'Credential fixture',
+				multiple: false,
+			},
+		],
+	}),
+)
+
 const now = '2026-10-11T00:00:00.000Z'
 const topic = 'email.message.received'
 const teamSecretValue = 'team-secret-value-never-audited'
