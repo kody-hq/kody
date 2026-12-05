@@ -2,7 +2,7 @@
  * Execution Context Protocol (ECP) v1 envelopes: detached Ed25519 signatures
  * over a base64url payload string, with a per-use ASCII prefix so a frame
  * signature can never be replayed as a key set (or an HTTP request) and the
- * other way round. See docs/contributing/architecture/execution-context-protocol.md.
+ * other way round. See docs/contributing/architecture/execution-contexts.md#pieces.
  *
  * WebCrypto only, so the same code runs in Workers and in the Node 22 CLI.
  */
