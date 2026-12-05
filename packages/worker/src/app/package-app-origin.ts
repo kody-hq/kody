@@ -40,19 +40,16 @@ import type {
 	VerifiedOrgCustomHostname,
 	VerifiedPackageAppCustomHostname,
 } from '#worker/package-app-custom-hostnames/types.ts'
-import type { PackageAppSlugLookup } from '#worker/package-invocations/invoke-contract-cache.ts'
-import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import {
+	type PackageAppSlugLookup,
 	cacheSourceRow,
 	getCachedSourceRow,
 	invokeContractFreshnessTtlMs,
 	sourceRowCacheVersion,
 } from '#worker/package-invocations/invoke-contract-cache.ts'
+import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import { getCommunityListingByOwnerAndPackage } from '#worker/community/repo.ts'
-import {
-	getPackageNameLeaf,
-	getPackageNameScope,
-} from '#worker/package-registry/package-name.ts'
+import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	getAppBaseUrl,
 	getPackageAppBaseUrl,
@@ -97,6 +94,7 @@ import {
 } from '#app/package-app-oauth-host-auth.ts'
 import {
 	type PackageAppOrgOwner,
+	resolveCurrentPackageAppOwner,
 	resolvePackageAppOrgOwnerByHandle,
 } from '#app/package-app-owner.ts'
 import { readPackageAppAdmission } from '#app/package-app-admission.ts'
@@ -613,22 +611,27 @@ async function anonymousRoutingAdmission(input: {
 	return createPackageAppAdmissionRead(input)
 }
 
-/**
- * A package moved to another org keeps serving on its old host through the
- * owner redirect; it runs as its current owner, never as the host's org.
- */
-async function currentPackageAppOwner(
+function currentPackageAppOwner(
 	env: Env,
 	hostOrg: PackageAppOrgOwner,
 	lookup: PackageAppSlugLookup | null,
-): Promise<PackageAppOrgOwner | null> {
-	const ownerId = lookup?.savedPackage.userId
-	if (!lookup || !ownerId || ownerId === hostOrg.userId) return hostOrg
-	const handle = getPackageNameScope(lookup.savedPackage.name)
-	const current = handle
-		? await resolvePackageAppOrgOwnerByHandle({ env, handle })
-		: null
-	return current?.userId === ownerId ? current : null
+) {
+	return resolveCurrentPackageAppOwner({
+		env,
+		hostOrg,
+		savedPackage: lookup?.savedPackage,
+	})
+}
+
+/** The path a moved package serves under: its current owner's handle. */
+function packagePathForOwner(
+	packagePath: PackageAppPath,
+	handle: string,
+	owner: { username: string },
+): PackageAppPath {
+	return owner.username === handle
+		? packagePath
+		: { ...packagePath, username: owner.username }
 }
 
 function resolveHostAdmissionOrg(
@@ -1644,7 +1647,7 @@ async function servePackageAppForSession(input: {
 					handle,
 					kodyId: packagePath.kodyId,
 				}),
-				packagePath,
+				packagePath: packagePathForOwner(packagePath, handle, ticket.owner),
 				serverTiming,
 			})
 			return deferPackageAppResponseRewrite(response, {
@@ -1693,7 +1696,7 @@ async function servePackageAppForSession(input: {
 						kodyId: packagePath.kodyId,
 					})
 				: null,
-			packagePath,
+			packagePath: packagePathForOwner(packagePath, handle, authorized.owner),
 			serverTiming,
 			// Agents never give consent: a missing one is reported, not offered.
 			...(authorized.agent ? { dispatch: { agent: true } } : {}),
