@@ -107,3 +107,48 @@ test(
 		expect(b.modules[b.mainModule]).toContain('importer-internals')
 	},
 )
+
+test(
+	'an ES module package that inlines a CommonJS dependency stays inlined',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const files = {
+			'package.json': JSON.stringify({
+				name: '@kentcdodds/shared-cjs-dependency',
+				kody: { exports: { './a': './src/a.ts' } },
+			}),
+			'node_modules/ui/package.json': JSON.stringify({
+				name: 'ui',
+				type: 'module',
+				exports: { '.': './index.js' },
+			}),
+			'node_modules/ui/index.js':
+				'import react from "react"\nexport const Button = () => react.marker\n',
+			'node_modules/react/package.json': JSON.stringify({
+				name: 'react',
+				main: 'index.js',
+			}),
+			'node_modules/react/index.js':
+				'module.exports = { marker: "react-internals" }\n',
+			'src/a.ts':
+				'import react from "react"\nimport { Button } from "ui"\nexport default () => [react, Button()]\n',
+		}
+		const bundle = await buildKodyModuleBundle({
+			env,
+			baseUrl: 'https://kody.dev',
+			userId: 'user-shared-npm-modules',
+			sourceFiles: files,
+			entryPoint: 'src/a.ts',
+			sharedModules: new Map(),
+		})
+		const main = bundle.modules[bundle.mainModule] as string
+		expect(main).not.toContain('.__kody_shared__')
+		expect(main.split('react-internals')).toHaveLength(2)
+		expect(
+			Object.keys(bundle.modules).filter((path) =>
+				path.startsWith('.__kody_shared__/'),
+			),
+		).toEqual([])
+	},
+)

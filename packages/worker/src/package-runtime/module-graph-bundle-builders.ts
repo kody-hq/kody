@@ -52,6 +52,7 @@ import {
 import { createWasmModulesPlugin } from './package-wasm-bundle-plugin.ts'
 import {
 	collectSharedNpmModules,
+	sharedNpmModulesInliningPackages,
 	createSharedNpmModulesPlugin,
 	createSharedNpmModulesRecorder,
 	packagesWithSeveralEntries,
@@ -226,11 +227,27 @@ type WorkerBundleInput = {
 async function createWorkerBundle(input: WorkerBundleInput) {
 	const cache = input.sharedModules
 	if (!cache) return await bundleWorkerFiles(input, null)
-	const { bundle, keys } = await bundleSharingNpmModules(input, cache, false)
-	const shared = await collectSharedNpmModules({ cache, keys: keys.keys() })
-	return {
-		...bundle,
-		modules: { ...(bundle.modules as WorkerLoaderModules), ...shared },
+	let excludedPackages = new Set<string>()
+	while (true) {
+		const { bundle, keys } = await bundleSharingNpmModules(
+			input,
+			cache,
+			false,
+			excludedPackages,
+		)
+		const inlining = await sharedNpmModulesInliningPackages({
+			cache,
+			keys: keys.keys(),
+		})
+		const added = [...inlining].filter((name) => !excludedPackages.has(name))
+		if (added.length === 0) {
+			const shared = await collectSharedNpmModules({ cache, keys: keys.keys() })
+			return {
+				...bundle,
+				modules: { ...(bundle.modules as WorkerLoaderModules), ...shared },
+			}
+		}
+		excludedPackages = new Set([...excludedPackages, ...added])
 	}
 }
 
@@ -238,8 +255,9 @@ async function bundleSharingNpmModules(
 	input: WorkerBundleInput,
 	cache: SharedNpmModuleCache,
 	fromShared: boolean,
+	initiallyExcluded: ReadonlySet<string> = new Set(),
 ) {
-	let excludedPackages = new Set<string>()
+	let excludedPackages = new Set(initiallyExcluded)
 	while (true) {
 		const recorder = createSharedNpmModulesRecorder()
 		const bundle = await bundleWorkerFiles(input, {
@@ -253,9 +271,18 @@ async function bundleSharingNpmModules(
 		if (added.length === 0) {
 			for (const [key, entryPath] of recorder.keys) {
 				if (cache.has(key)) continue
-				cache.set(key, buildSharedNpmModule(input, cache, key, entryPath))
+				cache.set(
+					key,
+					buildSharedNpmModule(
+						input,
+						cache,
+						key,
+						entryPath,
+						recorder.keyPackages.get(key) ?? null,
+					),
+				)
 			}
-			return { bundle, keys: recorder.keys }
+			return { bundle, keys: recorder.keys, recorder }
 		}
 		excludedPackages = new Set([...excludedPackages, ...added])
 	}
@@ -266,8 +293,9 @@ async function buildSharedNpmModule(
 	cache: SharedNpmModuleCache,
 	key: string,
 	entryPath: string,
+	packageName: string | null,
 ): Promise<SharedNpmModule> {
-	const { bundle, keys } = await bundleSharingNpmModules(
+	const { bundle, keys, recorder } = await bundleSharingNpmModules(
 		{
 			files: input.files,
 			entryPoint: entryPath,
@@ -284,6 +312,8 @@ async function buildSharedNpmModule(
 			modules: bundle.modules as WorkerLoaderModules,
 		}),
 		imports: [...keys.keys()],
+		packageName,
+		inlinesPackages: recorder.inlinedPackages.size > 0,
 	}
 }
 

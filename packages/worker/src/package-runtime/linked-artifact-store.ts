@@ -92,10 +92,24 @@ const recentWrites = isolateCollection(
 	}),
 )
 
+/** KV takes one write per key per second. */
+const sameKeyWriteRetryMs = 1_100
+
 async function putOnce(kv: KVNamespace, key: string, value: string) {
 	await recentWrites.getOrCreate({
 		cacheKey: key,
-		create: () => kv.put(key, value),
+		create: async () => {
+			try {
+				await kv.put(key, value)
+			} catch (error) {
+				// Another isolate of this publish may have put the same group (the
+				// key is content-addressed, so its value is the same) a moment ago.
+				await new Promise((resolve) => setTimeout(resolve, sameKeyWriteRetryMs))
+				if ((await kv.get(key)) !== null) return
+				console.warn('Retrying a linked artifact group write', key, error)
+				await kv.put(key, value)
+			}
+		},
 	})
 }
 

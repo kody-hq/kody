@@ -5,6 +5,9 @@ import {
 	createSharedNpmModulesRecorder,
 	packagesWithSeveralEntries,
 	placeSharedNpmModule,
+	sharedNpmModulesInliningPackages,
+	sharedSourceModuleMinBytes,
+	type SharedNpmModule,
 	type SharedNpmModuleCache,
 } from './shared-npm-modules.ts'
 
@@ -26,6 +29,9 @@ const files = {
 		main: 'index.js',
 	}),
 	'node_modules/cjs-only/index.js': 'module.exports = { value: 1 }\n',
+	'src/vendor/lib.js': `export const big = ${JSON.stringify(
+		'x'.repeat(sharedSourceModuleMinBytes),
+	)}\n`,
 }
 
 function setupPlugin(input: {
@@ -46,15 +52,24 @@ function setupPlugin(input: {
 				kind: string
 		  }) => { path: string; external: true } | undefined)
 		| null
+	let resolveRelative = null as
+		| ((args: {
+				path: string
+				resolveDir?: string
+				kind: string
+		  }) => Promise<{ path: string; external: true } | undefined>)
+		| null
 	plugin.setup({
 		onResolve(options, callback) {
 			// Bare specifiers resolve synchronously; relative ones parse files.
 			if (options.filter.test('xstate')) {
 				resolve = callback as unknown as NonNullable<typeof resolve>
+			} else {
+				resolveRelative = async (args) => await callback(args)
 			}
 		},
 	})
-	return { recorder, resolve: resolve! }
+	return { recorder, resolve: resolve!, resolveRelative: resolveRelative! }
 }
 
 test('ES module npm imports resolve to one shared module per entry file', () => {
@@ -111,6 +126,67 @@ test('CommonJS, require, excluded, and unresolved imports stay inlined', () => {
 		}),
 	).toBeUndefined()
 	expect(recorder.keys.size).toBe(0)
+	expect([...recorder.inlinedPackages].sort()).toEqual(['cjs-only', 'xstate'])
+})
+
+test('a vendored leaf is shared under one key with or without its extension', async () => {
+	const { recorder, resolveRelative } = setupPlugin({})
+	const shared = {
+		path: './.__kody_shared__/~src+src+vendor+lib.js/index.js',
+		external: true,
+	}
+	await expect(
+		resolveRelative({
+			path: './vendor/lib.js',
+			resolveDir: 'src',
+			kind: 'import-statement',
+		}),
+	).resolves.toEqual(shared)
+	await expect(
+		resolveRelative({
+			path: './vendor/lib',
+			resolveDir: 'src',
+			kind: 'import-statement',
+		}),
+	).resolves.toEqual(shared)
+	expect([...recorder.keys.values()]).toEqual(['src/vendor/lib.js'])
+})
+
+test('shared modules that inline an npm package, directly or below, are reported', async () => {
+	const cache: SharedNpmModuleCache = new Map<string, Promise<SharedNpmModule>>(
+		[
+			[
+				'ui',
+				Promise.resolve({
+					modules: {},
+					imports: ['helpers'],
+					packageName: 'ui',
+					inlinesPackages: false,
+				}),
+			],
+			[
+				'helpers',
+				Promise.resolve({
+					modules: {},
+					imports: [],
+					packageName: 'helpers',
+					inlinesPackages: true,
+				}),
+			],
+			[
+				'pure',
+				Promise.resolve({
+					modules: {},
+					imports: [],
+					packageName: 'pure',
+					inlinesPackages: false,
+				}),
+			],
+		],
+	)
+	await expect(
+		sharedNpmModulesInliningPackages({ cache, keys: ['ui', 'pure'] }),
+	).resolves.toEqual(new Set(['ui', 'helpers']))
 })
 
 test('shared modules are placed under their key and collected transitively', async () => {
