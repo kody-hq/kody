@@ -381,18 +381,11 @@ Successful Google refreshes fill an empty `account_label` from
 
 ## `integration.auth.succeeded`
 
-When host-side OAuth token refresh persists a new access token, or
-`/connect/oauth` finishes saving tokens for a connection, Kody dispatches
-`integration.auth.succeeded` to packages saved by that same user that declare
-the topic. Every successful refresh and every successful connect persist emits.
-Sequential attempts are not coalesced; concurrent in-flight refreshes of the
-same connection share one attempt. The platform does not track working ↔ failed
-itself; notifier packages store that edge in package storage so a later failure
-can notify only on the working → failed transition.
-
-Delivery is best-effort after the tokens are written. Failures during subscriber
-discovery or package-invocation infrastructure are logged and do not change the
-refresh result or the connect response.
+Emitted when a refresh persists a new access token or `/connect/oauth` saves
+tokens, to that user's subscribed packages. Sequential attempts are not
+coalesced; concurrent refreshes share one. Kody does not track working versus
+failed; store the edge yourself to notify only on transitions. Best-effort
+after tokens are written; failures never change the refresh or connect result.
 
 Handlers receive a metadata-first payload:
 
@@ -417,43 +410,30 @@ type IntegrationAuthSucceededEvent = {
 }
 ```
 
-`source` is `refresh` for `refreshIntegrationTokens` and `oauth_connect` for the
-`/connect/oauth` persist path. `account_url` is built from the trusted
-deployment origin and links to `/@<slug>/-/integrations/<name>`. The event
-deliberately omits token values, secret values, client secrets, and secret
-names.
-
-Use this topic with `integration.auth.failed` to flip stored health back to
-working after a reconnect, or to send an all-clear.
+`source` is `refresh` (`refreshIntegrationTokens`) or `oauth_connect`.
+`account_url` (trusted origin) links `/@<slug>/-/integrations/<name>`. No token
+values, secrets or secret names. Pair with `integration.auth.failed` for
+all-clears.
 
 ## `mcp.server.disconnected` / `mcp.server.reconnected`
 
-When a saved, enabled outbound MCP server leaves `ready` and stays unavailable
-after the hub's lightweight reconnect (two `connectToServer` + discover
-attempts, no OAuth restart), Kody dispatches `mcp.server.disconnected` to
-packages saved by that same user that declare the topic. When that down episode
-later observes `ready` again, Kody dispatches `mcp.server.reconnected` with the
-same `server.episode_id`.
+`mcp.server.disconnected` fires when a saved, enabled MCP server leaves `ready`
+and stays down after the hub's lightweight reconnect (two `connectToServer` plus
+discover attempts, no OAuth restart); `mcp.server.reconnected` follows with the
+same `server.episode_id` on recovery.
 
-Never-ready servers (still `authenticating` after add, with no stored tokens and
-no token-recovery `last_error`), disabled servers, and in-flight `connecting` /
-`connected` / `discovering` states do not emit. A durable token-recovery park
-(`authenticating` plus “no refresh token” / phase token exchange) is a working →
-failed flip: the hub infers previously-ready when the episode bit is missing,
-stamps `last_error`, and queues `mcp.server.disconnected` without the
-lightweight retry. Waiting and search peeks, account-page snapshots, and hub
-mutations dispatch that pending event to same-user packages that declare the
-topic (for example a Discord notifier). Those requests pass `waitUntil` so the
-package invoke can finish after the response; the hub acks only the dispatched
-event ids after fan-out returns complete. Incomplete discovery, retryable invoke
-failures, and a failed enabled-server lookup leave the event pending instead of
-acking it. `mcpServerReconnect` tries stored refresh first, then mints a new
-authorization URL; listener packages should not call it on every event.
-
-Delivery is best-effort after the hub observes the transition — there is no
-Queue / DLQ for these topics. Failures during subscriber discovery or
-package-invocation infrastructure are logged and do not fail the MCP tool call
-or snapshot that noticed the change.
+- No emit for never-ready servers (`authenticating` with no tokens and no
+  token-recovery `last_error`), disabled servers, or `connecting` /
+  `connected` / `discovering`.
+- A token-recovery park (`authenticating` plus "no refresh token" or token
+  exchange phase) counts as working to failed: the hub stamps `last_error` and
+  queues the event without the retry.
+- Waiting and search peeks, account snapshots and hub mutations dispatch pending
+  events; the hub acks only ids whose fan-out completed. Incomplete discovery,
+  retryable invoke failures or a failed server lookup leave it pending.
+- `mcpServerReconnect` tries refresh, then mints an auth URL; do not call it on
+  every event.
+- Best-effort, no Queue or DLQ; failures never fail the noticing call.
 
 Handlers receive a metadata-first payload:
 
@@ -473,30 +453,19 @@ type McpServerConnectionEvent = {
 }
 ```
 
-`account_url` is built from the trusted deployment origin and links to
-`/@<slug>/-/mcp-servers/<id>`. The event omits server URLs, OAuth tokens, bearer
-headers, auth URLs, and discovered tool lists. Fetch live status with
-`mcpServerList` when needed. Idempotency keys include the topic, episode id, and
-subscriber package id, so one disconnected and one reconnected invoke per
-episode.
-
-Use these topics for notifier packages that post to Discord or otherwise tell
-the owner an MCP server (for example `home`) dropped or came back. Do not scrape
-run-error strings for connection health.
+`account_url` links `/@<slug>/-/mcp-servers/<id>`. No server URLs, tokens,
+headers, auth URLs or tool lists (`mcpServerList` for live status). Keys
+include topic, episode id and subscriber, so one invoke each per episode. Use
+for connection-health notifiers rather than parsing run errors.
 
 ## `repo.pushed`
 
-When Cloudflare Artifacts reports commits pushed to a Kody-managed Artifacts
-repo (plain repo or package), Kody dispatches `repo.pushed` to packages saved by
-that same user that declare the topic. Delivery is durable via the
-`kody-artifacts-repo-events` Queue (with DLQ). Session fork repos, session
-workspace branch pushes (`sessions/<id>`), and publish git-notes
-(`refs/notes/commits`) never emit. Opening a repo session git-pushes the session
-ref, and delivering it as `repo.pushed` would let a handler that opens another
-session loop. Publish attaches a metadata note after the source-branch push;
-that second git update is not a content push. Events for other
-`ARTIFACTS_NAMESPACE` values are ignored. Handlers that only care about default
-branch content should still check `push.ref`.
+Cloudflare Artifacts pushes to a Kody-managed repo (plain or package) dispatch
+to the owner's subscribed packages via the `kody-artifacts-repo-events` Queue
+(with DLQ). Session fork repos, `sessions/<id>` pushes (opening a session
+pushes one, which would loop) and `refs/notes/commits` publish notes never emit;
+`ARTIFACTS_NAMESPACE` values are ignored. Check `push.ref` if you only care
+about the default branch.
 
 Handlers receive a metadata-first payload:
 
@@ -535,14 +504,10 @@ type RepoPushedEvent = {
 }
 ```
 
-`repo_id` is the Artifacts repo name (also stored on `entity_sources.repo_id`).
-`name` is the user-facing plain-repo name or package npm name when known; The
-package name leaf is set for packages. For `entity_kind: 'package'`, a push
-updates live HEAD but does not mean the package published commit advanced — use
-publish / external-push / reconcile for activation.
-
-Idempotency keys include the after commit, ref, and subscriber package id, so
-Queue redelivery is safe.
+`repo_id` is the Artifacts repo name (`entity_sources.repo_id`); `name` is the
+plain-repo or package name when known. For packages, a push moves HEAD, not
+`published_commit`. Keys include after commit, ref and subscriber, so
+redelivery is safe.
 
 ## `repo.created` / `repo.deleted`
 
