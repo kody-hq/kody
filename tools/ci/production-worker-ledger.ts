@@ -12,6 +12,7 @@ import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
 import type { VersionTuple } from './worker-promotion.ts'
 
 const ledgerRef = 'refs/heads/deploy-state/production'
+const freezeRef = 'refs/heads/deploy-state/merge-freeze'
 const gitOid = /^[0-9a-f]{40}$/
 const versionId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 
@@ -37,19 +38,21 @@ function git(args: Array<string>, input?: string) {
 	}).trim()
 }
 
-function ledgerTip() {
-	const remote = spawnSync(
-		'git',
-		['ls-remote', '--exit-code', 'origin', ledgerRef],
-		{
-			stdio: ['ignore', 'pipe', 'inherit'],
-		},
-	)
+function stateTip(ref: string) {
+	const remote = spawnSync('git', ['ls-remote', '--exit-code', 'origin', ref], {
+		stdio: ['ignore', 'pipe', 'inherit'],
+	})
 	if (remote.status === 2) return null
 	if (remote.status !== 0)
 		throw new Error('Could not read the production version ledger.')
-	git(['fetch', '--no-tags', 'origin', ledgerRef])
+	git(['fetch', '--no-tags', 'origin', ref])
 	return git(['rev-parse', 'FETCH_HEAD'])
+}
+
+export function freezeProductionMerges() {
+	if (stateTip(freezeRef)) return
+	git(['push', 'origin', `HEAD:${freezeRef}`])
+	console.log('Set the repository merge freeze flag.')
 }
 
 export function readLedgerTuple(source: unknown): VersionTuple {
@@ -99,7 +102,7 @@ function record() {
 		}),
 	)
 	const entry: ReleaseRecord = { commit, versions, migrationHead }
-	const parent = ledgerTip()
+	const parent = stateTip(ledgerRef)
 	const blob = git(
 		['hash-object', '-w', '--stdin'],
 		JSON.stringify(entry, null, '\t') + '\n',
@@ -124,7 +127,7 @@ async function rollback() {
 		throw new Error(
 			'Rollback must run in the approved production Worker operations job.',
 		)
-	const tip = ledgerTip()
+	const tip = stateTip(ledgerRef)
 	if (!tip) throw new Error('No successful production tuple has been recorded.')
 	const inputs = Object.fromEntries(
 		releaseWorkers.map((worker) => [

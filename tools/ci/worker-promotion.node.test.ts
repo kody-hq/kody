@@ -85,7 +85,7 @@ test('two failed live attempts freeze and only re-promote versions read at the s
 	await expect(runWorkerPromotion(operations)).rejects.toThrow(
 		'freeze and rollback attempted',
 	)
-	expect(events.slice(-8)).toEqual([
+	expect(events.slice(-9)).toEqual([
 		'pause',
 		'promote origin o2',
 		'after',
@@ -93,6 +93,7 @@ test('two failed live attempts freeze and only re-promote versions read at the s
 		'after',
 		'freeze',
 		'promote platform p1',
+		'pause',
 		'promote origin o1',
 	])
 })

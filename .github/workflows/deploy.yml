@@ -124,7 +124,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '4'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '5'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -367,6 +367,52 @@ jobs:
           mkdir -p .tmp/worker-release
           tar -xzf .tmp/release-download/worker-release.tar.gz -C .tmp/worker-release
           node tools/ci/worker-release-bundles.ts verify .tmp/worker-release "$RELEASE_TREE"
+
+      - name: Deploy and probe the isolated candidate
+        id: candidate_probe
+        if:
+          steps.sha_guard.outputs.deploy_main == 'true' ||
+          steps.sha_guard.outputs.deploy_platform == 'true' ||
+          steps.sha_guard.outputs.deploy_runtime == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID:
+            ${{ vars.DEPLOY_CANDIDATE_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN:
+            ${{ secrets.DEPLOY_CANDIDATE_CLOUDFLARE_API_TOKEN }}
+          PRODUCTION_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}
+          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
+          DEPLOY_PROBE_MCP_ORIGIN: ${{ vars.DEPLOY_CANDIDATE_MCP_ORIGIN }}
+          DEPLOY_PROBE_API_ORIGIN: ${{ vars.DEPLOY_CANDIDATE_API_ORIGIN }}
+          DEPLOY_PROBE_MCP_TOKEN: ${{ secrets.DEPLOY_CANDIDATE_MCP_TOKEN }}
+          DEPLOY_PROBE_API_TOKEN: ${{ secrets.DEPLOY_CANDIDATE_API_TOKEN }}
+          DEPLOY_PROBE_PACKAGE_IMPORT:
+            ${{ secrets.DEPLOY_CANDIDATE_PACKAGE_IMPORT }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$CLOUDFLARE_API_TOKEN" || -z "$PRODUCTION_ACCOUNT_ID" || "$CLOUDFLARE_ACCOUNT_ID" == "$PRODUCTION_ACCOUNT_ID" ]]; then
+            echo "::error::Configure the isolated candidate Cloudflare account and credential."
+            exit 1
+          fi
+          worker=kody-branch-release-candidate
+          export ORIGIN_CONFIG=packages/worker/wrangler-candidate.generated.json
+          export PLATFORM_CONFIG=packages/platform-worker/wrangler-candidate.generated.json
+          export RUNTIME_CONFIG=packages/runtime-worker/wrangler-candidate.generated.json
+          cp packages/worker/.env.example packages/worker/.env
+          node tools/ci/preview-resources.ts ensure --worker-name "$worker" --out-config "$ORIGIN_CONFIG" > .tmp/candidate-resources
+          if ! grep -qx 'origin_deploy_mode=steady' .tmp/candidate-resources; then
+            echo "::error::Bootstrap the dedicated preview stack before enabling production deployment."
+            exit 1
+          fi
+          node tools/ci/runtime-worker-config.ts generate --env preview \
+            --main-config "$ORIGIN_CONFIG" --worker-name "$worker-runtime" \
+            --platform-worker-name "$worker-platform" --main-worker-name "$worker" --out-config "$RUNTIME_CONFIG"
+          node tools/ci/platform-worker-config.ts generate --env preview \
+            --main-config "$ORIGIN_CONFIG" --worker-name "$worker-platform" \
+            --runtime-worker-name "$worker-runtime" --main-worker-name "$worker" --out-config "$PLATFORM_CONFIG"
+          CLOUDFLARE_ENV=preview node ./wrangler-env.ts d1 migrations apply APP_DB --remote --config "$ORIGIN_CONFIG"
+          CLOUDFLARE_ENV=preview node ./wrangler-env.ts d1 migrations apply AUDIT_DB --remote --config "$ORIGIN_CONFIG"
+          node tools/ci/worker-release-bundles.ts candidate .tmp/worker-release
 
       # Provision these before origin, which binds them as services.
       - name: ☁️ Deploy highlight worker
@@ -1037,6 +1083,15 @@ jobs:
           RUNTIME_CONFIG:
             ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
           RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}
+          CANDIDATE_PROBE_TREE: ${{ steps.candidate_probe.outputs.tree }}
+          DEPLOY_PROBE_MCP_ORIGIN:
+            ${{ vars.APP_BASE_URL || 'https://kody.codes' }}
+          DEPLOY_PROBE_API_ORIGIN:
+            ${{ vars.API_BASE_URL || 'https://api.kody.codes' }}
+          DEPLOY_PROBE_MCP_TOKEN: ${{ secrets.DEPLOY_PROBE_MCP_TOKEN }}
+          DEPLOY_PROBE_API_TOKEN: ${{ secrets.DEPLOY_PROBE_API_TOKEN }}
+          DEPLOY_PROBE_PACKAGE_IMPORT:
+            ${{ secrets.DEPLOY_PROBE_PACKAGE_IMPORT }}
           KODY_SPLIT_DEPLOY_TAG:
             gh-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
@@ -1349,12 +1404,25 @@ jobs:
             "CLOUDFLARE_STATUS_API_TOKEN": ${{
             toJSON(secrets.CLOUDFLARE_STATUS_API_TOKEN) }},
             "DEPLOY_KODY_API_TOKEN": ${{ toJSON(secrets.DEPLOY_KODY_API_TOKEN)
-            }}, "COOKIE_SECRET": ${{ toJSON(secrets.COOKIE_SECRET) }},
-            "DISCORD_BOT_TOKEN": ${{ toJSON(secrets.DISCORD_BOT_TOKEN) }},
-            "DISCORD_GUILD_ID": ${{ toJSON(secrets.DISCORD_GUILD_ID) }},
-            "DISCORD_MEMBER_ROLE_ID": ${{ toJSON(secrets.DISCORD_MEMBER_ROLE_ID)
-            }}, "DISCORD_PRO_ROLE_ID": ${{ toJSON(secrets.DISCORD_PRO_ROLE_ID)
-            }}, "DISCORD_STANDARD_ROLE_ID": ${{
+            }}, "DEPLOY_CANDIDATE_CLOUDFLARE_API_TOKEN": ${{
+            toJSON(secrets.DEPLOY_CANDIDATE_CLOUDFLARE_API_TOKEN) }},
+            "DEPLOY_CANDIDATE_MCP_TOKEN": ${{
+            toJSON(secrets.DEPLOY_CANDIDATE_MCP_TOKEN) }},
+            "DEPLOY_CANDIDATE_API_TOKEN": ${{
+            toJSON(secrets.DEPLOY_CANDIDATE_API_TOKEN) }},
+            "DEPLOY_CANDIDATE_PACKAGE_IMPORT": ${{
+            toJSON(secrets.DEPLOY_CANDIDATE_PACKAGE_IMPORT) }},
+            "DEPLOY_PROBE_MCP_TOKEN": ${{ toJSON(secrets.DEPLOY_PROBE_MCP_TOKEN)
+            }}, "DEPLOY_PROBE_API_TOKEN": ${{
+            toJSON(secrets.DEPLOY_PROBE_API_TOKEN) }},
+            "DEPLOY_PROBE_PACKAGE_IMPORT": ${{
+            toJSON(secrets.DEPLOY_PROBE_PACKAGE_IMPORT) }}, "COOKIE_SECRET": ${{
+            toJSON(secrets.COOKIE_SECRET) }}, "DISCORD_BOT_TOKEN": ${{
+            toJSON(secrets.DISCORD_BOT_TOKEN) }}, "DISCORD_GUILD_ID": ${{
+            toJSON(secrets.DISCORD_GUILD_ID) }}, "DISCORD_MEMBER_ROLE_ID": ${{
+            toJSON(secrets.DISCORD_MEMBER_ROLE_ID) }}, "DISCORD_PRO_ROLE_ID":
+            ${{ toJSON(secrets.DISCORD_PRO_ROLE_ID) }},
+            "DISCORD_STANDARD_ROLE_ID": ${{
             toJSON(secrets.DISCORD_STANDARD_ROLE_ID) }},
             "ECP_FRAME_SIGNING_KEYS": ${{ toJSON(secrets.ECP_FRAME_SIGNING_KEYS)
             }}, "GITHUB_TOKEN": ${{ toJSON(secrets.GITHUB_TOKEN) }},

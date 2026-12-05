@@ -83,10 +83,7 @@ async function readApiProbe(
 	return readExecuteResult(await response.json())
 }
 
-export async function runPackageProbes(
-	input: ProbeConfig,
-	readers = { mcp: readMcpProbe, api: readApiProbe },
-) {
+export function validatePackageProbeConfig(input: ProbeConfig) {
 	validateOrigin(input.mcpOrigin)
 	validateOrigin(input.apiOrigin)
 	if (!input.mcpToken || !input.apiToken || input.mcpToken === input.apiToken) {
@@ -101,6 +98,13 @@ export async function runPackageProbes(
 	) {
 		throw new Error('Package probes need a saved package import specifier.')
 	}
+}
+
+export async function runPackageProbes(
+	input: ProbeConfig,
+	readers = { mcp: readMcpProbe, api: readApiProbe },
+) {
+	validatePackageProbeConfig(input)
 	const code = `import probe from ${JSON.stringify(input.packageImport)}; export default async () => await probe()`
 	const signal = AbortSignal.timeout(probeTimeoutMs)
 	const outcomes = await Promise.allSettled(

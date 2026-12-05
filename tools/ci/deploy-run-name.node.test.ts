@@ -52,3 +52,17 @@ test('the Validate-triggered deploy verifies the tested tree artifact before wor
 	)
 	expect(workflow).not.toMatch(/^ {8}id: deploy_(platform|runtime)$/m)
 })
+
+test('the exact candidate tree must pass its isolated probes before production changes', () => {
+	const verify = workflow.indexOf('name: Verify tested Worker bundles')
+	const candidate = workflow.indexOf('id: candidate_probe')
+	const production = workflow.indexOf('name: ☁️ Deploy highlight worker')
+	expect(candidate).toBeGreaterThan(verify)
+	expect(production).toBeGreaterThan(candidate)
+	expect(workflow).toContain(
+		'"$CLOUDFLARE_ACCOUNT_ID" == "$PRODUCTION_ACCOUNT_ID"',
+	)
+	expect(workflow).toContain(
+		'CANDIDATE_PROBE_TREE: ${{ steps.candidate_probe.outputs.tree }}',
+	)
+})

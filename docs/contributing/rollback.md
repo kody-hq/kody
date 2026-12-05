@@ -508,6 +508,32 @@ npx wrangler versions list --name kody-highlight
 
 ## Approved production Worker operations
 
+The production candidate gate deploys the verified release archive to
+`kody-branch-release-candidate` and its `-platform` and `-runtime` siblings in a
+separate Cloudflare account. Bootstrap that stack first with the preview deploy
+procedure, including its isolated backing services and `-api` edge, and seed a
+synthetic org. The candidate API edge must bind `KODY_API` to the candidate
+origin's `KodyApi` entrypoint. Do not point any candidate binding or credential
+at production.
+
+Set `DEPLOY_CANDIDATE_CLOUDFLARE_ACCOUNT_ID`, `DEPLOY_CANDIDATE_MCP_ORIGIN`, and
+`DEPLOY_CANDIDATE_API_ORIGIN` as variables. Set
+`DEPLOY_CANDIDATE_CLOUDFLARE_API_TOKEN`, `DEPLOY_CANDIDATE_MCP_TOKEN`,
+`DEPLOY_CANDIDATE_API_TOKEN`, and `DEPLOY_CANDIDATE_PACKAGE_IMPORT` as secrets.
+The MCP and API credentials must be separate; the API token needs `org:execute`.
+The saved package must import a second saved package and return
+`kody-deploy-probe-import-ok`. Configure the corresponding production synthetic
+org with `DEPLOY_PROBE_MCP_TOKEN`, `DEPLOY_PROBE_API_TOKEN`, and
+`DEPLOY_PROBE_PACKAGE_IMPORT`. Set the UTC start in
+`DEPLOY_PROBE_MEASUREMENT_START` to collect hourly results for one week.
+
+On two consecutive live probe failures, Deploy sets
+`refs/heads/deploy-state/merge-freeze` and re-promotes the changed workers to
+the exact versions read at the start of that run. The PR 1 queue check will read
+this ref. Restrict writes to deployment automation and approved operators.
+Remove the ref only after verifying production and reviewing the failed
+deployment.
+
 After the production release checks pass, the Deploy workflow appends the three
 live version IDs, the checked-out commit, and the migration heads to
 `refs/heads/deploy-state/production`. Each state commit contains `release.json`;

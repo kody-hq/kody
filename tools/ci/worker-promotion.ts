@@ -9,7 +9,7 @@ export type PromotionOperations = {
 	probe: (phase: 'before' | 'after', tuple: VersionTuple) => Promise<void>
 	promote: (worker: ReleaseWorker, version: string) => Promise<void>
 	freeze: () => Promise<void>
-	record: (tuple: VersionTuple, starting: VersionTuple) => Promise<void>
+	record?: (tuple: VersionTuple, starting: VersionTuple) => Promise<void>
 	pause?: () => Promise<void>
 }
 
@@ -24,7 +24,7 @@ export async function runWorkerPromotion(operations: PromotionOperations) {
 		const upload = uploads[index]
 		if (!upload || upload.status === 'rejected') {
 			throw new Error(`Could not prepare candidate Worker: ${worker}`, {
-				cause: upload?.reason,
+				cause: upload?.status === 'rejected' ? upload.reason : undefined,
 			})
 		}
 		candidate[worker] = upload.value
@@ -51,9 +51,12 @@ export async function runWorkerPromotion(operations: PromotionOperations) {
 		} catch (freezeError) {
 			repairs.push(freezeError)
 		}
+		let restoring = false
 		for (const worker of releaseWorkers) {
 			if (!attempted.includes(worker)) continue
 			try {
+				if (restoring) await pause()
+				restoring = true
 				await operations.promote(worker, starting[worker])
 			} catch (rollbackError) {
 				repairs.push(rollbackError)
@@ -64,6 +67,6 @@ export async function runWorkerPromotion(operations: PromotionOperations) {
 			'Worker promotion did not pass; freeze and rollback attempted.',
 		)
 	}
-	await operations.record(candidate, starting)
+	await operations.record?.(candidate, starting)
 	return candidate
 }
