@@ -220,8 +220,8 @@ without `verification`, which is a permanent supported state treated as
 ([senders that cannot sign](../use/webhooks.md#senders-that-cannot-sign-url-secret)).
 Dry-run and apply report `needs_manual` and never republish. Manual findings for
 invalid `package.json`, non-array `kody.webhooks` or non-object `verification`.
-An earlier version added `"verification": { "type": "url-secret" }`, so it keeps
-`applyMode: 'published-only'` for reverting those runs.
+An earlier version added `"verification": { "type": "url-secret" }`, revert
+those runs normally.
 
 ### `0013-declare-credential-needs`
 
@@ -271,9 +271,9 @@ login).
 unbounded computed names, vault refs, invalid slot keys, declared slots whose
 kind cannot fill the use, `credential` passed around rather than called
 (`typeof credential` is fine), and unparseable `package.json`. Nested packages
-read `manifest_path` and files under `source_root`.
-`applyMode: 'published-only'` updates drifted and locked packages without moving
-HEAD; publish skips the approval pause.
+read `manifest_path` and files under `source_root`. Drifted and locked packages
+follow the engine's [branch lane](./package-codemods.md#drift-and-applymode);
+publish skips the approval pause.
 
 Run with `filters.scope: 'credential-need-enforcement'`; a rescan with that
 filter must be clean before enabling enforcement.
@@ -287,7 +287,7 @@ slots for every stampable literal use (`credential("KEY")`, placeholders,
 Unstampable packages (non-literal names, `|scope=`, `packageSecrets.get`,
 `credential.named`, server eval, dynamic `kody.mcp`) stay `needs_manual`;
 manifest-only `kody.secretMounts` does not block. Prefer `0015` /
-`adminCredentialStampMigrate` first. `applyMode: 'published-only'`.
+`adminCredentialStampMigrate` first.
 
 Then run `adminCredentialStampBackfill` to stamp seal-ready packages lacking a
 KV stamp at `published_commit`. A stored stamp limits runtime to declared slots
@@ -314,7 +314,7 @@ transforms only: declare allowlisted bare npm deps already imported (today
   `@kentcdodds/oauth-integration-health`) and packages with blocking gate
   failures.
 - Never notifies owners or creates values; republishes normally so enablements
-  stay. `applyMode: 'published-only'`; run `adminCredentialStampBackfill` after.
+  stay. Run `adminCredentialStampBackfill` after.
 
 ### `0016-short-package-app-subdomain-path`
 
@@ -342,12 +342,12 @@ Count with `adminPackageCodemodScan` (`codemodId`
 
 ### `0018-declare-package-app-capabilities`
 
-One-time Phase 1 migration (ADR 0068, `applyMode: 'published-only'`) adding to
-`kody.app.capabilities` every builtin-registry capability the app calls by
-static name: in its own modules (`collectModuleKodyCalls`), through its import
-closure (each imported `kody:@scope/name/export` followed along reached
-imports), and from runtime evidence (`capability_not_declared` in
-`package_app_authority_rejections` and `package_app_capability_allowances`).
+One-time Phase 1 migration (ADR 0068) adding to `kody.app.capabilities` every
+builtin-registry capability the app calls by static name: in its own modules
+(`collectModuleKodyCalls`), through its import closure (each imported
+`kody:@scope/name/export` followed along reached imports), and from runtime
+evidence (`capability_not_declared` in `package_app_authority_rejections` and
+`package_app_capability_allowances`).
 
 The codemod stays pure: `hostFacts: ['package-app-capabilities']` makes the
 engine compute facts with I/O (`computePackageAppCapabilityHostFacts`,
@@ -360,10 +360,10 @@ non-platform names, `credential.named` refusals) go to admin-only
 
 ### `0019-detect-package-app-host-migration`
 
-Scan-only inventory (`applyMode: 'published-only'`, `kody.app` packages only,
-skipping tests, `node_modules` and lockfiles) for the move from
-`https://{user}.kody.run/{leaf}` to `https://{leaf}--{user}.kody.run` mounted at
-`/`. Broad text matchers mean "review this file":
+Scan-only inventory (`kody.app` packages only, skipping tests, `node_modules`
+and lockfiles) for the move from `https://{user}.kody.run/{leaf}` to
+`https://{leaf}--{user}.kody.run` mounted at `/`. Broad text matchers mean
+"review this file":
 
 | Labels                                                                           | Finds                                                                        |
 | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -381,7 +381,7 @@ Count with `adminPackageCodemodScan` (`codemodId`
 Apply step: rewrites the package's **own** full `https://{user}.kody.run/{leaf}`
 (and `/packages/{leaf}`) URLs to `https://{leaf}--{user}.kody.run`, keeping
 path, query and hash; absolute new URLs work from both addresses while both
-serve. `applyMode: 'published-only'`.
+serve.
 
 - Only own owner and leaf: siblings, other owners, longer leaves
   (`/notes-archive`) and template fallbacks
@@ -394,7 +394,7 @@ serve. `applyMode: 'published-only'`.
 
 ### `0021-detect-fork-upstream-updated-subscription`
 
-Scan-only (`applyMode: 'published-only'`) count of packages still subscribing to
+Scan-only count of packages still subscribing to
 `community.fork.upstream_updated`; owners move handlers by hand because payload
 and fan-out differ from `follow.published`. Count with `adminPackageCodemodScan`
 (`codemodId` `0021-detect-fork-upstream-updated-subscription`); remove the topic
