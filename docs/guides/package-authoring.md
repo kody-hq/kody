@@ -392,7 +392,7 @@ The steps below apply to existing packages that still use legacy placeholders or
 3. Send `bulk_approval_url` or each `approval_url`. For an unadopted fork, you
    can also review its source and send the `communityForkAdopt` approval URL
    (the
-   [website requires an Owner or Admin of the package's org](../../packages/worker/src/app/package-viewer-access.ts)),
+   [website adoption action requires an Owner or Admin of the package's org](../../packages/worker/src/app/account-package-adopt.ts)),
    then check whether any explicit grants are still needed.
 4. Wait for approval or adoption (when required), then smoke-test from `execute`
    with a static `kody:@scope/package/export` import. Use a read-only export or

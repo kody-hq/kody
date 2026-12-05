@@ -92,7 +92,7 @@ export async function loadOverviewUpcomingJobs(input: {
 }
 
 /**
- * Load the Overview execution summary, seven-day charts, and latest runs.
+ * Load the Overview execution summary and seven-day charts.
  *
  * Total and Running match the chart window; Open errors uses Activity's
  * untriaged count.

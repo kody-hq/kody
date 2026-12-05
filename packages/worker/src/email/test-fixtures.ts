@@ -92,6 +92,7 @@ export function createForwardableEmailMessage(input: {
 		headers,
 		raw: new Blob([encoded]).stream(),
 		rawSize: encoded.byteLength,
+		canBeForwarded: true,
 		rejectedReason: null,
 		setReject(reason: string) {
 			this.rejectedReason = reason
