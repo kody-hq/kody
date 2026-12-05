@@ -6,6 +6,7 @@
  */
 
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import {
 	mkdir,
@@ -78,7 +79,8 @@ const lockPollMs = 100
  * install into a sibling staging dir that is renamed into place, so readers
  * only ever see a complete `root`, an installed `root` is never replaced, and
  * an interrupted install never leaves a half-filled cache. A lock whose owner
- * process is gone is taken over.
+ * process is gone (or that outlived lockMaxAgeMs) is taken over, and an
+ * installer that lost its lock that way never swaps `root`.
  */
 export async function installCacheDirOnce(input: {
 	root: string
@@ -92,39 +94,55 @@ export async function installCacheDirOnce(input: {
 	if (input.installed(input.root)) return
 	const parent = dirname(input.root)
 	await mkdir(parent, { recursive: true })
-	const releaseLock = await acquireCacheDirLock(`${input.root}.lock`)
-	try {
-		if (input.installed(input.root)) return
-		input.onInstall?.()
-		const staging = await mkdtemp(
-			join(parent, `.${input.root.split(/[\\/]/).at(-1) ?? 'deps'}-`),
-		)
+	const lockDir = `${input.root}.lock`
+	for (;;) {
+		const lock = await acquireCacheDirLock(lockDir)
 		try {
-			await input.install(staging)
-			if (!input.installed(staging)) {
-				throw new Error(`install finished but ${input.missing} was missing`)
+			if (input.installed(input.root)) return
+			input.onInstall?.()
+			const staging = await mkdtemp(
+				join(parent, `.${input.root.split(/[\\/]/).at(-1) ?? 'deps'}-`),
+			)
+			try {
+				await input.install(staging)
+				if (!input.installed(staging)) {
+					throw new Error(`install finished but ${input.missing} was missing`)
+				}
+				// A peer evicted this lock as abandoned (say the machine slept past
+				// lockMaxAgeMs): leave `root` to the peer and wait on its lock.
+				if (!(await lock.owned())) continue
+				await rm(input.root, { recursive: true, force: true })
+				await rename(staging, input.root)
+			} finally {
+				await rm(staging, { recursive: true, force: true }).catch(() => {})
 			}
-			await rm(input.root, { recursive: true, force: true })
-			await rename(staging, input.root)
-		} catch (error) {
-			await rm(staging, { recursive: true, force: true }).catch(() => {})
-			throw error
+		} finally {
+			await lock.release()
 		}
-	} finally {
-		await releaseLock()
-	}
-	if (!input.installed(input.root)) {
-		throw new Error(`cache move finished but ${input.missing} was missing`)
+		if (!input.installed(input.root)) {
+			throw new Error(`cache move finished but ${input.missing} was missing`)
+		}
+		return
 	}
 }
 
 async function acquireCacheDirLock(lockDir: string) {
+	const ownerPath = join(lockDir, 'pid')
+	const owner = `${process.pid} ${randomUUID()}`
+	const owned = () =>
+		readFile(ownerPath, 'utf8').then(
+			(text) => text === owner,
+			() => false,
+		)
 	for (;;) {
 		try {
 			await mkdir(lockDir)
-			await writeFile(join(lockDir, 'pid'), String(process.pid))
-			return async () => {
-				await rm(lockDir, { recursive: true, force: true })
+			await writeFile(ownerPath, owner)
+			return {
+				owned,
+				release: async () => {
+					if (await owned()) await rm(lockDir, { recursive: true, force: true })
+				},
 			}
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -165,7 +183,9 @@ async function removeAbandonedLock(lockDir: string) {
 async function cacheDirLockAbandoned(lockDir: string) {
 	if (await lockOlderThan(lockDir, lockMaxAgeMs)) return true
 	const pid = Number(
-		await readFile(join(lockDir, 'pid'), 'utf8').catch(() => ''),
+		(await readFile(join(lockDir, 'pid'), 'utf8').catch(() => '')).split(
+			' ',
+		)[0],
 	)
 	if (Number.isInteger(pid) && pid > 0) return !processAlive(pid)
 	return await lockOlderThan(lockDir, unreadableLockGraceMs)

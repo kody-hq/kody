@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import {
 	mkdir,
 	mkdtemp,
@@ -98,6 +99,36 @@ test('an install lock left by a dead process is taken over by one waiter', async
 			1,
 			'waiters that all saw the dead lock still install once',
 		)
+	} finally {
+		await rm(dir, { recursive: true, force: true })
+	}
+})
+
+test('an installer whose lock a peer evicted leaves the cache to that peer', async () => {
+	const { installCacheDirOnce } = await import(helperModule)
+	const dir = await mkdtemp(join(tmpdir(), 'kody-cache-evicted-'))
+	try {
+		const root = join(dir, 'deps', 'dev-runtime', '1.0.0')
+		const lockDir = `${root}.lock`
+		const marker = (base: string) => join(base, 'ready.txt')
+		await installCacheDirOnce({
+			root,
+			installed: (base: string) => existsSync(marker(base)),
+			missing: 'ready.txt',
+			install: async (staging: string) => {
+				// A peer judges this lock abandoned, takes it, and installs.
+				await rm(lockDir, { recursive: true, force: true })
+				await mkdir(lockDir)
+				await writeFile(join(lockDir, 'pid'), `${process.pid} peer`)
+				setTimeout(() => {
+					void mkdir(root, { recursive: true })
+						.then(() => writeFile(marker(root), 'peer'))
+						.then(() => rm(lockDir, { recursive: true, force: true }))
+				}, 300)
+				await writeFile(marker(staging), 'evicted')
+			},
+		})
+		assert.equal(await readFile(marker(root), 'utf8'), 'peer')
 	} finally {
 		await rm(dir, { recursive: true, force: true })
 	}
