@@ -50,6 +50,19 @@ test('deleteUserAccount enumerates job vectors through JOBS against the real pos
 		.bind(userId, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')
 		.run()
 	const dbUserId = Number(inserted.meta.last_row_id)
+	sqlite
+		.prepare(`INSERT INTO incident_email_audiences
+		(id, incident_key, mode, window_start, window_end, self_user_id, expires_at)
+		VALUES ('self-fixture', 'self-verify:fixture', 'affected', '2026-09-01', '2026-09-02', ?, '2026-09-03')`)
+		.run(dbUserId)
+	sqlite
+		.prepare(`INSERT INTO incident_email_audience_recipients (audience_id, user_id)
+		VALUES ('self-fixture', ?)`)
+		.run(dbUserId)
+	sqlite
+		.prepare(`INSERT INTO incident_email_deliveries (incident_key, user_id, status, updated_at)
+		VALUES ('self-verify:fixture', ?, 'sent', '2026-09-02')`)
+		.run(dbUserId)
 	await db
 		.prepare(
 			`INSERT INTO mcp_memories (id, user_id, subject, summary)
@@ -92,6 +105,11 @@ test('deleteUserAccount enumerates job vectors through JOBS against the real pos
 		sqlite.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()
 	expect(count('users')).toEqual({ count: 0 })
 	expect(count('mcp_memories')).toEqual({ count: 0 })
+	expect(result.deletedRowCounts).toMatchObject({
+		incident_email_audiences: 1,
+		incident_email_audience_recipients: 1,
+		incident_email_deliveries: 1,
+	})
 })
 
 test('account deletion preserves operator-owned system email configuration', async () => {
