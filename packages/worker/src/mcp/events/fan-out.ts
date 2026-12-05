@@ -9,7 +9,6 @@ import {
 	checkPermission,
 	computeEffectivePermissions,
 	packageResource,
-	type EffectivePermissions,
 } from '#worker/authorization/authorize.ts'
 import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { personalOrgIdSql } from '#worker/orgs/personal-org-sql.ts'
@@ -26,10 +25,10 @@ import {
 	type McpEventOccurrence,
 } from './deliver.ts'
 import {
+	decryptMcpEventSubscriptionSigningSecrets,
 	listDeliverableMcpEventSubscriptions,
-	readMcpEventSubscriptionSigningSecrets,
 	recordMcpEventDeliveryOutcome,
-	type McpEventSubscriptionRecord,
+	type StoredMcpEventSubscription,
 } from './subscriptions-repo.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -92,24 +91,6 @@ async function sourcePackageStillExposesTopicOverMcp(input: {
 		})
 		return false
 	}
-}
-
-/**
- * Owned OAuth clients that were revoked must not receive deliveries even when
- * subscription cleanup lagged. Third-party clients (no ownership row) stay
- * eligible; revoke paths delete those rows and retry on already-revoked.
- */
-async function isOwnedOauthClientRevoked(input: {
-	db: D1Database
-	oauthClientId: string
-}): Promise<boolean> {
-	const row = await input.db
-		.prepare(
-			`SELECT revoked_at FROM user_mcp_oauth_clients WHERE client_id = ?`,
-		)
-		.bind(input.oauthClientId)
-		.first<{ revoked_at: string | null }>()
-	return Boolean(row?.revoked_at)
 }
 
 /**
@@ -184,51 +165,44 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 		return result
 	}
 
-	const accessByProfile = new Map<string, Promise<EffectivePermissions>>()
-	const subscriberAccess = (profileId: string | null) => {
-		const key = profileId ?? ''
-		let pending = accessByProfile.get(key)
-		if (!pending) {
-			pending = computeEffectivePermissions({
-				env: input.env,
-				request: deriveRequestContext({
-					user: {
-						userId: subscriberPersonId,
-						personalOrgId: message.userId,
-					},
-					source: { kind: 'mcp-oauth' },
-					profileId,
-				}),
-			})
-			accessByProfile.set(key, pending)
-		}
-		return pending
-	}
-	const revokedClientCache = new Map<string, Promise<boolean>>()
-	const allowed: Array<McpEventSubscriptionRecord> = []
-	for (const subscription of subscriptions) {
-		let revokedPending = revokedClientCache.get(subscription.oauthClientId)
-		if (!revokedPending) {
-			revokedPending = isOwnedOauthClientRevoked({
-				db,
-				oauthClientId: subscription.oauthClientId,
-			})
-			revokedClientCache.set(subscription.oauthClientId, revokedPending)
-		}
-		if (await revokedPending) {
-			result.denied += 1
-			continue
-		}
-		const access = await subscriberAccess(subscription.profileId)
-		const decision = checkPermission(
-			access,
-			'package:read',
-			packageResource({
-				id: message.source.packageId,
-				userId: message.userId,
+	const profileIds = [
+		...new Set(subscriptions.map((subscription) => subscription.profileId)),
+	]
+	const profileReadAllowed = new Map(
+		await Promise.all(
+			profileIds.map(async (profileId) => {
+				const access = await computeEffectivePermissions({
+					env: input.env,
+					request: deriveRequestContext({
+						user: {
+							userId: subscriberPersonId,
+							personalOrgId: message.userId,
+						},
+						source: { kind: 'mcp-oauth' },
+						profileId,
+					}),
+				})
+				const decision = checkPermission(
+					access,
+					'package:read',
+					packageResource({
+						id: message.source.packageId,
+						userId: message.userId,
+					}),
+				)
+				return [profileId, decision.allowed] as const
 			}),
-		)
-		if (decision.allowed) {
+		),
+	)
+	// Owned OAuth clients that were revoked must not receive deliveries even
+	// when subscription cleanup lagged. Third-party clients (no ownership row)
+	// stay eligible; revoke paths delete those rows and retry on already-revoked.
+	const allowed: Array<StoredMcpEventSubscription> = []
+	for (const subscription of subscriptions) {
+		if (
+			!subscription.oauthClientRevoked &&
+			profileReadAllowed.get(subscription.profileId) === true
+		) {
 			allowed.push(subscription)
 		} else {
 			result.denied += 1
@@ -252,11 +226,9 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 	for (const chunk of chunkArray(allowed, mcpEventDeliveryConcurrency)) {
 		const settled = await Promise.allSettled(
 			chunk.map(async (subscription) => {
-				const secrets = await readMcpEventSubscriptionSigningSecrets({
-					db,
+				const secrets = await decryptMcpEventSubscriptionSigningSecrets({
 					env: input.env,
-					userId: subscriptionUserId,
-					id: subscription.id,
+					subscription,
 					now,
 				})
 				const delivery = await deliverMcpEventOccurrence({

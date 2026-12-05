@@ -152,6 +152,7 @@ async function subscribe(
 		refreshBefore: new Date(now.getTime() + 60 * 60 * 1000),
 		verifiedAt: now.toISOString(),
 		now,
+		existing: null,
 	})
 	return id
 }
@@ -408,4 +409,34 @@ test('fan-out skips when the live package no longer declares mcp: true', async (
 		}),
 	).resolves.toMatchObject({ status: 'skipped_not_mcp', delivered: 0 })
 	expect(received).toHaveLength(0)
+})
+
+test('fan-out denies subscriptions whose owned OAuth client was revoked', async () => {
+	const { sqlite, env } = createEnv()
+	await subscribe(env, { callbackUrl: 'https://hooks.example.com/ok' })
+	await subscribe(env, {
+		callbackUrl: 'https://hooks.example.com/ok',
+		oauthClientId: 'client-revoked',
+	})
+	sqlite.exec(`
+		INSERT INTO user_mcp_oauth_clients
+			(id, user_id, client_id, label, redirect_uris_json, created_at, revoked_at)
+		VALUES
+			('owned-live', 1, 'client-a', 'Live', '[]', '${now.toISOString()}', NULL),
+			('owned-revoked', 1, 'client-revoked', 'Revoked', '[]', '${now.toISOString()}', '${now.toISOString()}');
+	`)
+	await expect(
+		fanOutPackageEventToMcpSubscriptions({
+			env,
+			baseUrl,
+			message: message(),
+			now,
+		}),
+	).resolves.toEqual({
+		status: 'fanned_out',
+		delivered: 1,
+		failed: 0,
+		denied: 1,
+	})
+	expect(received).toHaveLength(1)
 })

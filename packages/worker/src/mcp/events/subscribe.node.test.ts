@@ -380,3 +380,61 @@ test('unsubscribe deletes by key and is idempotent', async () => {
 		}),
 	).resolves.toEqual({})
 })
+
+function countD1RoundTrips(db: D1Database) {
+	const counter = { roundTrips: 0 }
+	let inBatch = false
+	const counted = <T>(run: () => Promise<T>) => {
+		// The SQLite shim executes batch members through the same statements.
+		if (!inBatch) counter.roundTrips += 1
+		return run()
+	}
+	const wrapped = {
+		prepare(query: string) {
+			const statement = db.prepare(query)
+			return {
+				bind(...values: Array<unknown>) {
+					const bound = statement.bind(...values)
+					return Object.assign({}, bound, {
+						first: () => counted(() => bound.first()),
+						all: () => counted(() => bound.all()),
+						run: () => counted(() => bound.run()),
+					})
+				},
+			}
+		},
+		async batch(statements: Array<D1PreparedStatement>) {
+			counter.roundTrips += 1
+			inBatch = true
+			try {
+				return await db.batch(statements)
+			} finally {
+				inBatch = false
+			}
+		},
+	} as unknown as D1Database
+	return { db: wrapped, counter }
+}
+
+test('subscribe and refresh each cost two D1 round trips', async () => {
+	const { env, principal } = createPrincipal()
+	const { db, counter } = countD1RoundTrips(env.APP_DB)
+	const countedPrincipal = { ...principal, env: { ...env, APP_DB: db } }
+
+	await subscribeMcpEvent(countedPrincipal, params(), now)
+	expect(counter.roundTrips).toBe(2)
+
+	counter.roundTrips = 0
+	const refreshed = await subscribeMcpEvent(
+		countedPrincipal,
+		params(),
+		new Date(now.getTime() + 30 * 60 * 1000),
+	)
+	expect(counter.roundTrips).toBe(2)
+	expect(refreshed.deliveryStatus).toEqual({
+		active: true,
+		lastDeliveryAt: null,
+		lastError: null,
+	})
+	expect(callbackRequests).toHaveLength(1)
+})

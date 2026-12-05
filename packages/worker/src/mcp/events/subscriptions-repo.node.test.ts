@@ -6,15 +6,13 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { mcpEventSecretRotationGraceMs } from './constants.ts'
 import {
 	buildMcpEventSubscriptionId,
-	countLiveMcpEventSubscriptionsForPrincipal,
-	deleteExpiredMcpEventSubscriptions,
 	deleteMcpEventSubscription,
 	deleteMcpEventSubscriptionsForOauthClient,
 	deleteMcpEventSubscriptionsForUser,
-	findRecentMcpEventCallbackVerification,
 	getMcpEventSubscription,
 	listDeliverableMcpEventSubscriptions,
-	readMcpEventSubscriptionSigningSecrets,
+	decryptMcpEventSubscriptionSigningSecrets,
+	readMcpEventSubscribeState,
 	recordMcpEventDeliveryOutcome,
 	upsertMcpEventSubscription,
 	type McpEventSubscriptionKey,
@@ -65,6 +63,26 @@ async function save(
 		secret: options.secret ?? secretA,
 		refreshBefore: options.refreshBefore ?? new Date(at.getTime() + hourMs),
 		verifiedAt: options.verifiedAt ?? at.toISOString(),
+		now: at,
+		existing: await getMcpEventSubscription({
+			db,
+			userId: subscriptionKey.userId,
+			id,
+		}),
+	})
+}
+
+async function signingSecrets(
+	db: D1Database,
+	userId: ReturnType<typeof ownerIdFromStored>,
+	id: string,
+	at: Date,
+) {
+	const subscription = await getMcpEventSubscription({ db, userId, id })
+	if (!subscription) throw new Error(`subscription ${id} not found`)
+	return await decryptMcpEventSubscriptionSigningSecrets({
+		env,
+		subscription,
 		now: at,
 	})
 }
@@ -118,13 +136,7 @@ test('upsert stores an encrypted secret and refreshes in place', async () => {
 		new Date(later.getTime() + 2 * hourMs).toISOString(),
 	)
 	await expect(
-		readMcpEventSubscriptionSigningSecrets({
-			db,
-			env,
-			userId: ownerIdFromStored('user-1'),
-			id: created.id,
-			now: later,
-		}),
+		signingSecrets(db, ownerIdFromStored('user-1'), created.id, later),
 	).resolves.toEqual([secretA])
 })
 
@@ -134,13 +146,7 @@ test('secret rotation co-signs with the previous secret only during the grace wi
 	const rotatedAt = new Date(now.getTime() + 60_000)
 	await save(db, key(), { secret: secretB, at: rotatedAt })
 	const read = (at: Date) =>
-		readMcpEventSubscriptionSigningSecrets({
-			db,
-			env,
-			userId: ownerIdFromStored('user-1'),
-			id: created.id,
-			now: at,
-		})
+		signingSecrets(db, ownerIdFromStored('user-1'), created.id, at)
 	await expect(read(rotatedAt)).resolves.toEqual([secretB, secretA])
 	await expect(
 		read(new Date(rotatedAt.getTime() + mcpEventSecretRotationGraceMs + 1)),
@@ -149,13 +155,7 @@ test('secret rotation co-signs with the previous secret only during the grace wi
 	await save(db, key(), { secret: secretB, at: rotatedAt })
 	await expect(read(rotatedAt)).resolves.toEqual([secretB, secretA])
 	await expect(
-		readMcpEventSubscriptionSigningSecrets({
-			db,
-			env,
-			userId: ownerIdFromStored('user-2'),
-			id: created.id,
-			now,
-		}),
+		signingSecrets(db, ownerIdFromStored('user-2'), created.id, now),
 	).rejects.toThrow(/not found/)
 })
 
@@ -192,19 +192,19 @@ test('deliverable listing excludes expired, unverified, inactive, and other-topi
 	})
 	expect(deliverable.map((row) => row.id)).toEqual([live.id])
 
-	expect(
-		await countLiveMcpEventSubscriptionsForPrincipal({
-			db,
-			userId: ownerIdFromStored('user-1'),
-			oauthClientId: 'client-a',
-			now,
-		}),
-	).toBe(4)
-	await deleteExpiredMcpEventSubscriptions({
+	expect(deliverable[0]).toMatchObject({ oauthClientRevoked: false })
+
+	const state = await readMcpEventSubscribeState({
 		db,
-		userId: ownerIdFromStored('user-1'),
+		env,
+		id: live.id,
+		key: key(),
+		secret: secretA,
+		verifiedSince: new Date(now.getTime() - hourMs),
 		now,
 	})
+	expect(state.existing).toMatchObject({ id: live.id })
+	expect(state.liveForPrincipal).toBe(4)
 	expect(
 		sqlite
 			.prepare(
@@ -222,15 +222,19 @@ test('callback verification is cached per principal, url, and secret', async () 
 		overrides: Partial<McpEventSubscriptionKey> & { secret?: string },
 		since: Date,
 	) =>
-		findRecentMcpEventCallbackVerification({
+		readMcpEventSubscribeState({
 			db,
 			env,
-			userId: overrides.userId ?? ownerIdFromStored('user-1'),
-			oauthClientId: overrides.oauthClientId ?? 'client-a',
-			callbackUrl: overrides.callbackUrl ?? 'https://hooks.example.com/kody',
+			id: 'sub_lookup',
+			key: {
+				userId: overrides.userId ?? ownerIdFromStored('user-1'),
+				oauthClientId: overrides.oauthClientId ?? 'client-a',
+				callbackUrl: overrides.callbackUrl ?? 'https://hooks.example.com/kody',
+			},
 			secret: overrides.secret ?? secretA,
 			verifiedSince: since,
-		})
+			now,
+		}).then((state) => state.recentVerifiedAt)
 	const dayAgo = new Date(now.getTime() - 24 * hourMs)
 	await expect(lookup({}, dayAgo)).resolves.toBe(verifiedAt)
 	await expect(lookup({ secret: secretB }, dayAgo)).resolves.toBeNull()
