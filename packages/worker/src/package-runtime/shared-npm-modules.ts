@@ -3,6 +3,7 @@ import {
 	resolveNodeModulesImport,
 } from '@kody-internal/shared/node-modules-resolution.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
+import { collectBundlerResolvedSpecifiers } from './import-specifiers.ts'
 import {
 	joinPath,
 	normalizeWorkspaceModulePath,
@@ -57,16 +58,17 @@ function isSharableEntry(path: string, source: string | undefined) {
  */
 export const sharedSourceModuleMinBytes = 16 * 1024
 
-const importOrRequireMarker =
-	/(^|[\s;}])import\s*[\s{*('"a-zA-Z_$]|\brequire\s*\(|(^|[\s;}])export\s*(\*|\{[^}]*\})\s*from\b/m
-
-function isSharableSourceFile(path: string, source: string | undefined) {
+async function isSharableSourceFile(path: string, source: string | undefined) {
 	if (path.startsWith('node_modules/') || path.includes('/node_modules/')) {
 		return false
 	}
 	if (typeof source !== 'string') return false
 	if (source.length < sharedSourceModuleMinBytes) return false
-	return isSharableEntry(path, source) && !importOrRequireMarker.test(source)
+	if (!isSharableEntry(path, source)) return false
+	const specifiers = await collectBundlerResolvedSpecifiers(source, {
+		filePath: path,
+	})
+	return specifiers !== null && specifiers.length === 0
 }
 
 function sharedSourceModuleKey(path: string) {
@@ -111,10 +113,13 @@ export function createSharedNpmModulesPlugin(input: {
 				options: { filter: RegExp },
 				callback: (
 					args: ResolveArgs,
-				) => { path: string; external: true } | undefined,
+				) =>
+					| { path: string; external: true }
+					| undefined
+					| Promise<{ path: string; external: true } | undefined>,
 			): void
 		}) {
-			build.onResolve({ filter: /^\.\.?\// }, (args) => {
+			build.onResolve({ filter: /^\.\.?\// }, async (args) => {
 				if (
 					args.kind !== 'import-statement' &&
 					args.kind !== 'dynamic-import'
@@ -124,7 +129,9 @@ export function createSharedNpmModulesPlugin(input: {
 				const resolved = normalizeWorkspaceModulePath(
 					joinPath(args.resolveDir ?? '', args.path),
 				)
-				if (!isSharableSourceFile(resolved, input.files[resolved])) return
+				if (!(await isSharableSourceFile(resolved, input.files[resolved]))) {
+					return
+				}
 				const key = sharedSourceModuleKey(resolved)
 				input.recorder.keys.set(key, resolved)
 				return {

@@ -74,7 +74,7 @@ test(
 				name: '@kentcdodds/shared-source',
 				kody: { exports: { './a': './src/a.ts', './b': './src/b.ts' } },
 			}),
-			'src/vendor/lib.js': `${padding}const state = { marker: "vendored-internals" }\nexport function make(id) { return { id, state } }\n`,
+			'src/vendor/lib.js': `${padding}// A comment may say import "x" without importing it.\nconst state = { marker: "vendored-internals" }\nexport function make(id) { return { id, state } }\n`,
 			'src/vendor/importer.js': `${padding}import { make } from "./lib.js"\nexport const wrapped = make("importer-internals")\n`,
 			'src/small.js': 'export const small = "small-internals"\n',
 			'src/a.ts':
