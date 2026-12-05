@@ -354,11 +354,14 @@ async function runAttempt(
 		}),
 	)
 	if (!started) return deferForOwnerCap(attempt, env)
-	// Only a failed park retries past the budget; that attempt parks, never runs.
-	if (attempt.attempts > webhookDispatchMaxRetries) return { kind: 'park' }
 	if (attempt.queueMessage.attempts > 1) {
 		const pending = await parkPending(attempt, env)
 		if (pending) return pending
+	}
+	// Only a failed park or exhausted-row write retries past the budget; that
+	// attempt records the failure and parks, never runs.
+	if (attempt.attempts > webhookDispatchMaxRetries) {
+		return { kind: 'retry', reason: 'retry_budget_exhausted' }
 	}
 	return dispatchAttempt(attempt, env)
 }

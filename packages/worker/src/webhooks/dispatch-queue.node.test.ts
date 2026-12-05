@@ -488,7 +488,7 @@ test('a park that fails retries only to park: the retried message never reruns t
 	expect(values.size).toBe(0)
 })
 
-test('an attempt past the retry budget parks without running the export', async () => {
+test('an attempt past the retry budget records the failure and parks without running the export', async () => {
 	mocks.dispatchWebhookInvocation.mockClear()
 	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
 	mocks.parkDeadLetterMessage.mockClear().mockResolvedValueOnce(undefined)
@@ -501,6 +501,13 @@ test('an attempt past the retry budget parks without running the export', async 
 
 	expect(queueOutcome(late)).toEqual(acked)
 	expect(mocks.dispatchWebhookInvocation).not.toHaveBeenCalled()
+	expect(mocks.recordWebhookDelivery).toHaveBeenCalledWith(
+		expect.objectContaining({
+			outcome: 'failed',
+			error: 'invocation_retry_exhausted',
+			invocationErrorCode: 'retry_budget_exhausted',
+		}),
+	)
 	expect(mocks.parkDeadLetterMessage).toHaveBeenCalledTimes(1)
 })
 
