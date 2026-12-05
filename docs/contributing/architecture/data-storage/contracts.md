@@ -4,199 +4,114 @@
 
 ## Frozen storage contract inventory
 
-This section records identifiers and serialized shapes that should be treated as
-permanent unless a planned migration explicitly says otherwise. They are cheap
-to document and expensive to discover after user data depends on them.
+Identifiers and serialized shapes that are permanent unless a planned migration
+says otherwise.
 
 ### D1 JSON shadow schemas
 
-The following columns store JSON whose schema is defined in TypeScript rather
-than in D1 constraints. Changes must be backward compatible on read and additive
-on write unless a migration backfills existing rows.
+These columns hold JSON whose schema lives in TypeScript. Reads stay backward
+compatible and writes additive unless a migration backfills. Migrations are in
+`packages/worker/migrations/` (`0001` = `0001-squashed-init.sql`) unless noted.
 
-- `jobs.params_json`, `jobs.schedule_json`, `jobs.caller_context_json`, and
-  `jobs.repo_check_policy_json`
-  (`packages/jobs-worker/migrations/0001-jobs-init.sql`,
-  `packages/shared/src/jobs/repo.ts`) rely on parser and normalizer
-  compatibility. Package jobs persist both `storageContext.appId` for value
-  scope and `storageContext.packageId` for package-owned secret scope.
-- `saved_packages.tags_json` and `community_listings.tags_json`
-  (`packages/worker/migrations/0001-squashed-init.sql`) are `string[]`
-  projections. `community_listings.category`
-  (`0022-community-listing-category.sql`) is a closed browse category
-  (`integrations`, `examples`, `productivity`, `apps`, `utilities`, or `other`).
-  Publish copies `package.json#kody.category` when it is an author category.
-  Missing or `other` falls back to well-known tag inference (examples, then
-  integrations, productivity, apps) and otherwise stores `other`. The same
-  inference backfills existing `other` rows in
-  `0022-community-listing-category.sql`. Reads use the stored column so browse
-  filters and chip counts stay aligned.
-- `published_bundle_artifacts.dependencies_json` (`0001-squashed-init.sql`)
-  stores package dependency pointers queried with SQLite JSON functions in
-  `packages/worker/src/repo/published-bundle-artifacts-repo.ts`.
-- Keyed invocation replay lives in the RunLog Durable Object ledger (see
-  [Run records](../run-records.md)). D1 has no `package_invocations` or
-  `package_invocation_tokens` table.
-- `webhook_endpoints` (`0001-squashed-init.sql`,
-  `0057-webhook-url-secret-encrypted.sql`,
-  `0062-webhook-url-rotation-grace.sql`,
-  `0072-webhook-hmac-secret-encrypted.sql`,
-  `0127-webhook-hmac-rotation-grace.sql`) stores per-user minted URL state for
-  `package.json#kody.webhooks`, keyed by `(user_id, package_id, webhook_name)`.
-  Webhook on/off state lives only in `enablements` (the legacy `enabled` column
-  was dropped in `0242`). URL secrets are SHA-256 hashed for ingress and AES-GCM
-  encrypted (`url_secret_encrypted`) for server-side apply. Package-owned HMAC
-  signing material lives on the same row (`hmac_secret_encrypted`) when
-  verification omits `secretName`; provider-issued secrets use the secrets
-  primitive via optional `verification.secretName`. Last-seen signing identity
-  (`hmac_secret_name`) and a verification snapshot
-  (`hmac_verification_secret_encrypted`) track declared-secret rotation;
-  `previous_hmac_secret_*` holds the outgoing key for a 24h grace window (same
-  duration as URL rotate overlap). MCP capabilities never return the plaintext
-  URL or HMAC. Delivery history is recorded as `webhook` surface run records
-  (see [Run records](../run-records.md) and [Inbound webhooks](../webhooks.md)),
-  not as D1 rows.
-- `system_email_daily_counters` (`0001-squashed-init.sql`) stores fixed
-  per-local daily receive counters for operator-owned system inboxes. These
-  counters are not user entitlements and are pruned by the system-email
-  retention job.
-- `mcp_memories.tags_json` and `mcp_memories.source_uris_json`
-  (`0001-squashed-init.sql`) back memory search and provenance.
-- `secret_entries.expires_at` (`0023-secret-entry-expires-at.sql`) is the
-  optional per-secret UTC expiry the account UI and `secretSet` write. Session
-  lifetime stays on `secret_buckets.expires_at`. Resolve and fetch placeholders
-  treat an expired entry as missing; list and account views still show the row
-  so it can be rotated. Effective remaining TTL is the earlier of entry and
-  bucket expiry.
-- `secret_entries.allowed_hosts` and `secret_entries.allowed_packages` are JSON
-  string lists used as security policy inputs (`0001-squashed-init.sql`,
-  `0032-drop-secret-allowed-capabilities.sql`). Tightening parse-error behavior
-  requires explicit compatibility review. `allowed_packages` applies only to
-  user-scoped secrets. Unadopted community-forked packages need it for every
-  package read/use path (provenance via `community_forks.forked_package_id` +
-  `forker_user_id`; index in `0001-squashed-init.sql`). Self-authored packages
-  and adopted forks (`community_forks.adopted_at` / `adoption_note`) skip that
-  grant for read/use only. Mutations from package code (`secretSet` /
-  `secretDelete`) always require the grant. Only the account owner can add a
-  package to that grant (secret editor or `/@<slug>/-/secrets/approve`).
-  `resourceLock({ kind: 'secret', name, package_id })` returns an approval URL
-  and does not change `allowed_packages`. Removing a grant is website-only.
-- `secret_provider_bindings` and `secret_provider_grants`
-  (`0064-secret-provider-bindings.sql`) pin one saved package plus door-key
-  secret name to a provider id per account, and grant saved packages use of a
-  canonical `(provider, ref)`. Declaring `kody.secretProvider` is not a binding.
-  Owners revoke grants on `/@<slug>/-/secret-providers`. Unbind, and rebind to a
-  different provider package, drop grants (`ON DELETE CASCADE` from the
-  binding). See [secret providers](../../secret-providers.md). Official OAuth
-  token rotation persists host-side and does not use that write grant.
-  Authorship and adoption never imply a host allowlist. Package-scoped secrets
-  are owned exclusively by the package id in their bucket binding.
-- `user_oauth_apps.extra_authorize_params_json`,
-  `user_integrations.scopes_json`, `user_integrations.required_hosts_json`, and
-  `user_integrations.allowed_packages_json` (`0001-squashed-init.sql` /
-  `0026-integration-owned-credentials.sql`, `packages/worker/src/integrations/`)
-  store a string→string object, a scope string list, a host string list, and a
-  saved-package-id list respectively. Parsers in the integrations data-access
-  layer own the shapes. Access and refresh token ciphertexts live on
-  `user_integrations`; the user-lane client secret ciphertext lives on
-  `user_oauth_apps`. Those columns are the only credential store — there are no
-  `*_secret_name` pointers and the values are not in `secret_entries`. Account
-  export redacts the ciphertext columns.
-- `provider`, `inject_json`, and `source_json` on `secret_entries`,
-  `user_integrations`, `mcp_server_settings`, and `secret_provider_bindings`
-  (`0111-credential-provider-inject-source.sql`) are the credential fields from
-  [ADR 0068](../../decisions/0068-credentials-own-placement-scoped-clients.md).
-  `inject_json` is a header, basic, or query rule and defaults to
-  `Authorization: Bearer {value}`. `source_json` is `"stored"`, or
-  `{"vault": "<provider>"}` on a vault binding. An integration's `provider` is
-  its OAuth app's provider, written on connect and backfilled by the migration.
-  Request placement does not read them; placeholders still decide it.
-- `secret_entries.kind` (`0117-credential-kinds.sql`) is the credential's kind
-  from ADR 0068: `secret` (every existing row and the default), `url`, `login`,
-  or `signing`. Placeholders fill only `secret` rows. A `url` value is a whole
-  HTTPS URL that `resolveCredential` hands to the gateway only for one of the
-  row's `allowed_hosts`; package code sends a relative path, never the URL.
-- `secret_entries.config_json` (`0118-credential-login-config.sql`) is a `login`
-  credential's exchange: an HTTPS URL on one of the row's `allowed_hosts`, the
-  body template, and where the session token is in the response. Other kinds
-  leave it NULL. The value holds the login fields as one JSON object, and
-  `inject_json` places the session token. Kody keeps the session in
-  `login_credential_sessions`, never in `secret_entries`.
-- `login_credential_sessions` (`0206-login-credential-sessions.sql`,
-  `packages/worker/src/credentials/login-session-store.ts`) holds one row per
-  `login` credential: the session token its exchange returned, encrypted with
-  the `login-credential-session` purpose and bound (AAD) to the owner,
-  credential id, and revision, plus `expires_at`. The revision is a digest of
-  the credential's ciphertext, `config_json`, `allowed_hosts`, and
-  `inject_json`, so an edit to any of them strands the session; deleting the
-  credential deletes the row. `lease_id` / `lease_expires_at` are a 60-second D1
-  lease so one exchange runs at a time per credential across isolates.
-  `failure_revision`, `failure_kind`, `failure_count`, and `retry_after`
-  (`0216-login-credential-session-failures.sql`) record the last failed exchange
-  for one revision: callers fail fast until `retry_after` (backoff from 30
-  seconds to 15 minutes), `needs_reconnect` (the provider answered
-  `invalid_grant`) holds until a new revision, and `rejected` backs off the 401
-  retry after a fresh session was refused. A success clears an exchange failure;
-  a new revision ignores the old one. The session is never code-readable and
-  never in capability output, logs, errors, or audit details. Account and org
-  deletion delete rows by `user_id` (the owning org); account export omits the
-  table.
-- `credential_inventory_runs` and `credential_inventory_items`
-  (`0112-credential-inventory.sql`,
-  `packages/worker/src/credentials/credential-inventory.ts`) hold the admin
-  fleet inventory of credential placeholders in published package source.
-  `adminCredentialInventoryScan` pages saved packages into a run; each item's
-  `result_json` holds credential ids, placement shapes, slot providers, and
-  placeholder counts (every placeholder, including ones that match a declared
-  slot), never a credential name or value. Placement shapes may carry package
-  identifiers (a body field, an SDK option key, a callee name) but never one
-  that spells a credential name. A failed item holds only its load error, and
-  the report lists failed package ids. `adminCredentialBackfill` reads a
-  complete run with no failed packages (or whose failed packages the caller
-  lists exactly in `acknowledgedFailedPackageIds`) and writes `provider` and
-  `inject_json` only where they are still unset: `provider` when every slot
-  naming the credential agrees on one provider slug, `inject_json` when every
-  placement is the same header or the same query param.
-- `credential_org_grants` (`0116-credential-org-grants.sql`,
-  `packages/worker/src/credentials/personal-credentials.ts`) records which org
-  each personal credential is granted to. `credential_id` is a credential in the
-  owner's personal org, `user_id` is the owner's person id, and the row is
-  hard-deleted when the owner leaves that org.
-- `credential_mappings` (`0134-credential-mappings.sql`,
-  `packages/worker/src/credentials/credential-mappings.ts`) stores which
-  credentials one package need resolves to: the org-layer default (`target`
-  `org`), one person's own default (`mine`, `person_user_id` set), or one
-  trigger instance's override (`enablement`, `enablement_id` set and
-  `person_user_id` the enabler). `credential_ids_json` is an ordered array of
-  credential ids, and `[]` means "none on purpose". Rows hold ids only. A
-  person's rows in an org are hard-deleted when they leave it, and with their
-  account.
-- `credential_mapping_proposals` (`0137-credential-mapping-proposals.sql`,
-  `packages/worker/src/credentials/agent-credential-proposals.ts`) records each
-  approvable `credentialMappingPropose` call under the agent that made it: the
-  person (`person_user_id`) plus the request credential (`agent_credential_kind`
-  and `agent_credential_id`, an MCP OAuth client, CLI client, or API token).
-  When that person approves the link, `approved_picks_json` holds the trigger
-  picks they approved, as credential ids; `credentialTriggerPickSet` lets the
-  same agent set only those. Unapproved rows older than 30 days are dropped when
-  that agent proposes again. A person's rows in an org are hard-deleted when
-  they leave it, and with their account.
-- `approval_bundles` and `approval_bundle_decisions`
-  (`0144-approval-bundles.sql`, `packages/worker/src/approval-bundles/repo.ts`)
-  store agent-prefilled approval pages (`approvalBundleCreate`). A bundle row
-  names the person it is for (`person_user_id`), the agent credential that made
-  it (`agent_credential_kind`, `agent_credential_id`), an untrusted note, and
-  `items_json`, an ordered array of item keys (`publish:<requestId>`,
-  `capabilities:<packageId>`, `credential-picks:<proposalId>`). Item state is
-  read live from the item's own tables; a bundle holds no approval state. Each
-  approve or deny first claims the item's decision row (`decided_by_user_id`),
-  so one request acts per item, then sets `finalized_at`
-  (`0145-approval-bundle-decision-finalized-at.sql`) when it is done. Until then
-  the row is an in-flight claim, not a decision, and expires after 10 minutes.
-  Within a bundle, the first finalized decision wins. Denying a capability set
-  or credential proposal changes nothing, so it can still be approved from its
-  own page or another bundle. Bundles open for 30 days. A person's bundles in an
-  org are hard-deleted when they leave it, and with their account.
+**Jobs, packages and community**
+
+- `jobs.params_json`, `schedule_json`, `caller_context_json`,
+  `repo_check_policy_json` (`jobs-worker/migrations/0001-jobs-init.sql`,
+  `shared/src/jobs/repo.ts`): parser compatibility. Package jobs store
+  `storageContext.appId` (value scope) and `storageContext.packageId` (secret
+  scope).
+- `saved_packages.tags_json`, `community_listings.tags_json`: `string[]`.
+  `community_listings.category` (`0022`) is closed: `integrations`, `examples`,
+  `productivity`, `apps`, `utilities`, `other`. Publish copies `kody.category`;
+  missing or `other` infers from tags (examples, integrations, productivity,
+  apps) else `other`. Reads use the column.
+- `published_bundle_artifacts.dependencies_json`: dependency pointers queried
+  with SQLite JSON in `published-bundle-artifacts-repo.ts`.
+- Keyed invocation replay is in the RunLog ledger
+  ([run records](../run-records.md)); D1 has no `package_invocations` or
+  `package_invocation_tokens`.
+- `webhook_endpoints` (`0001`, `0057`, `0062`, `0072`, `0127`): minted URL state
+  per `(user_id, package_id, webhook_name)`. On/off lives only in `enablements`
+  (`enabled` dropped in `0242`). URL secrets: SHA-256 for ingress plus AES-GCM
+  `url_secret_encrypted` for apply. Package-owned HMAC is
+  `hmac_secret_encrypted` (without `verification.secretName`); declared-secret
+  rotation tracks `hmac_secret_name` and `hmac_verification_secret_encrypted`;
+  `previous_hmac_secret_*` gives 24 h grace. Plaintext URL and HMAC are never
+  returned; deliveries are `webhook` run records ([webhooks](../webhooks.md)).
+- `system_email_daily_counters`: operator system-inbox receive counters, not
+  entitlements, pruned by system-email retention.
+- `mcp_memories.tags_json`, `source_uris_json`: search and provenance.
+
+**Secrets and credentials**
+
+- `secret_entries.expires_at` (`0023`): optional per-entry expiry; bucket
+  lifetime stays on `secret_buckets.expires_at`; effective TTL is the earlier.
+  Expired entries resolve as missing but stay listed for rotation.
+- `secret_entries.allowed_hosts`, `allowed_packages` (`0032`): security policy
+  lists; tightening parse errors needs compatibility review. `allowed_packages`
+  applies to user-scoped secrets: unadopted community forks
+  (`community_forks.forked_package_id` + `forker_user_id`) need it for every
+  read and use; self-authored and adopted forks skip it for read and use only.
+  Package-code `secretSet` / `secretDelete` always need it. Only the owner adds
+  packages (editor or `/@<slug>/-/secrets/approve`);
+  `resourceLock({ kind: 'secret', name, package_id })` only returns an approval
+  URL; removal is website-only.
+- `secret_provider_bindings`, `secret_provider_grants` (`0064`): bind one
+  package plus door-key name to a provider id and grant packages a canonical
+  `(provider, ref)`. Declaring `kody.secretProvider` is not a binding; unbind or
+  rebind cascades grants ([secret providers](../../secret-providers.md)).
+  Authorship and adoption never imply hosts; package-scoped secrets belong only
+  to their bucket's package.
+- `user_oauth_apps.extra_authorize_params_json` (string map),
+  `user_integrations.scopes_json`, `required_hosts_json`,
+  `allowed_packages_json` (`0026`, `src/integrations/`). Token ciphertexts on
+  `user_integrations` and the user-lane client secret on `user_oauth_apps` are
+  the only credential store (no `*_secret_name`, not in `secret_entries`);
+  export redacts them.
+- `provider`, `inject_json`, `source_json` on `secret_entries`,
+  `user_integrations`, `mcp_server_settings`, `secret_provider_bindings`
+  (`0111`,
+  [ADR 0068](../../decisions/0068-credentials-own-placement-scoped-clients.md)):
+  `inject_json` is header, basic or query (default
+  `Authorization: Bearer {value}`); `source_json` is `"stored"` or
+  `{"vault": "<provider>"}`. Placement still comes from placeholders.
+- `secret_entries.kind` (`0117`): `secret` (default), `url`, `login`, `signing`;
+  placeholders fill only `secret`. A `url` value goes to the gateway only for an
+  `allowed_hosts` host; code sends a relative path.
+- `secret_entries.config_json` (`0118`): a `login` exchange (HTTPS URL on an
+  allowed host, body template, token path); NULL otherwise.
+- `login_credential_sessions` (`0206`, `0216`, `login-session-store.ts`): one
+  encrypted session per `login` credential (purpose `login-credential-session`,
+  AAD owner, id and revision = digest of ciphertext, `config_json`,
+  `allowed_hosts`, `inject_json`, so edits strand it). `lease_id` /
+  `lease_expires_at` is a 60 s single-exchange lease. Failure columns make
+  callers fail fast until `retry_after` (30 s to 15 min); `needs_reconnect`
+  (`invalid_grant`) holds until a new revision; `rejected` backs off the 401
+  retry. Never code-readable or in output, logs, errors or audit; deleted with
+  the owning org; not exported.
+- `credential_inventory_runs`, `credential_inventory_items` (`0112`):
+  `adminCredentialInventoryScan` results (ids, placement shapes, slot providers,
+  counts, never names or values; failures hold only load errors).
+  `adminCredentialBackfill` needs a complete run without failures (or exact
+  `acknowledgedFailedPackageIds`) and only fills unset `provider` (all slots
+  agree) and `inject_json` (one identical header or query placement).
+- `credential_org_grants` (`0116`): personal credential to org; hard-deleted
+  when the owner leaves.
+- `credential_mappings` (`0134`): `credential_ids_json` ordered ids (`[]` = none
+  on purpose) for target `org`, `mine` (`person_user_id`) or `enablement`
+  (`enablement_id`, enabler).
+- `credential_mapping_proposals` (`0137`): approvable proposals per agent
+  (`person_user_id`, `agent_credential_kind`, `agent_credential_id`);
+  `approved_picks_json` bounds `credentialTriggerPickSet`. Unapproved rows over
+  30 days drop on the agent's next proposal.
+- `approval_bundles`, `approval_bundle_decisions` (`0144`, `0145`): agent
+  prefilled pages with `items_json` keys (`publish:<requestId>`,
+  `capabilities:<packageId>`, `credential-picks:<proposalId>`); state is read
+  live from item tables. A decision row is a claim until `finalized_at` (expires
+  after 10 min); first finalized wins; denying changes nothing. Bundles open 30
+  days.
+- Mappings, proposals and bundles are ids only and hard-deleted when the person
+  leaves the org or deletes their account.
 
 ### Durable Object id contracts
 
