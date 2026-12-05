@@ -1,6 +1,6 @@
 ---
 id: organizations
-title: Organizations
+title: Organizations, teams, and package permissions
 summary:
   Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who
   automation runs as, the org-wide execute pool, connecting one client to
