@@ -1,5 +1,6 @@
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import { isRetryableD1LockError } from '#worker/d1-retry.ts'
+import { isStorageMovingError } from '#worker/package-invocations/infrastructure-codes.ts'
 import { isDurableObjectIsolateResetMessage } from '#worker/sentry-options.ts'
 import { isStorageEstimateReadError } from '#worker/storage-estimate-error.ts'
 import {
@@ -31,7 +32,7 @@ export function buildScheduledJobIdempotencyKey(input: {
 
 /**
  * D1 blips, Durable Object isolate resets (including "instance is no longer
- * active"), and storage-estimate misses. Sandbox execute often returns these
+ * active"), storage-estimate misses, and package storage frozen by a transfer. Sandbox execute often returns these
  * on `result.error` instead of throwing; claimed scheduled runs must promote
  * that string through this helper so JobManager backs off the same occurrence.
  */
@@ -40,7 +41,8 @@ export function isTransientJobExecutionError(error: unknown) {
 		error instanceof TransientJobExecutionError ||
 		isRetryableD1LockError(error) ||
 		errorCauseChainIncludes(error, isDurableObjectIsolateResetMessage) ||
-		isStorageEstimateReadError(error)
+		isStorageEstimateReadError(error) ||
+		isStorageMovingError(error)
 	)
 }
 

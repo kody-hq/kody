@@ -863,15 +863,24 @@ test('the consumer marks the accepted row started, then queued with the reason w
 			status: 503,
 			body: { ok: false, error: { code: 'artifact_preparation_failed' } },
 		})
+		.mockResolvedValueOnce({
+			status: 503,
+			body: { ok: false, error: { code: 'storage_moving' } },
+		})
 	const crashed = createQueueMessage('crashed', createMessage())
 	const transient = createQueueMessage('transient', createMessage())
+	const moving = createQueueMessage('moving', createMessage())
 
 	await handleWebhookDispatchQueue(
-		createBatch([crashed, transient]),
+		createBatch([crashed, transient, moving]),
 		emptyKvEnv,
 	)
 
-	expect([crashed, transient].map(queueOutcome)).toEqual([retried, retried])
+	expect([crashed, transient, moving].map(queueOutcome)).toEqual([
+		retried,
+		retried,
+		retried,
+	])
 	expect(mocks.recordWebhookDelivery).not.toHaveBeenCalled()
 	const marks = mocks.markAckWebhookDelivery.mock.calls.map(
 		([input]) =>
@@ -881,7 +890,7 @@ test('the consumer marks the accepted row started, then queued with the reason w
 				input.lastError ?? null,
 			] as const,
 	)
-	expect(mocks.startAckWebhookDeliveryAttempt).toHaveBeenCalledTimes(2)
+	expect(mocks.startAckWebhookDeliveryAttempt).toHaveBeenCalledTimes(3)
 	expect(marks).toEqual([
 		[
 			'delivery-1',
@@ -889,6 +898,7 @@ test('the consumer marks the accepted row started, then queued with the reason w
 			'dispatch_processing_failed: No such module ".__kody_linked__/x"',
 		],
 		['delivery-1', 'queued', 'artifact_preparation_failed'],
+		['delivery-1', 'queued', 'storage_moving'],
 	])
 })
 
