@@ -168,7 +168,7 @@ import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.
  * (`{username}.<package-app host>`), so one user's package apps are a
  * different origin from every other user's: browser state (cookies, storage,
  * `document` access) never crosses accounts. The bare package-app origin (the
- * apex) serves no package code at all — it only redirects legacy path-based
+ * apex) serves no package code at all. It only redirects legacy path-based
  * URLs to the owning user's subdomain and sends the bare origin home.
  *
  * The app origin is the only host that can authenticate the owner, so a
@@ -410,7 +410,7 @@ function createPackageAppSessionRequiredResponse(input: {
 		)
 	}
 	const troubleshooting = input.handoffPresented
-		? 'If Continue keeps bringing you back here with the handoff parameter still in the address bar, the package-app domain did not accept the token. That is not a cookie setting — try once more, and if it still fails this is a server-side handoff problem.'
+		? 'If Continue keeps bringing you back here with the handoff parameter still in the address bar, the package-app domain did not accept the token. That is not a cookie setting. Try once more, and if it still fails this is a server-side handoff problem.'
 		: "If you keep landing here, your browser is refusing this site's cookie. Allow cookies for this domain and try again."
 	return renderKodyHostPage({
 		env: input.env,
@@ -521,7 +521,7 @@ async function redirectRetiredPackageAppSlug(input: {
 	)
 	if (!lookup?.retired) return null
 	// Location must use the name leaf (Kent: slug = package name leaf), not
-	// savedPackage.kodyId — those can diverge until Phase 2's single writer.
+	// savedPackage.kodyId, which can diverge until Phase 2's single writer.
 	const currentSlug = getPackageNameLeaf(lookup.savedPackage.name)
 	const target = new URL(input.buildLocation(currentSlug), input.url)
 	target.search = withoutHandoffToken(input.url).search
@@ -725,6 +725,18 @@ export async function resolveVerifiedCustomHostnameIfEnabled(
 	if (isVerifiedAppCustomHostname(mapping)) return mapping
 	if (isVerifiedOrgCustomHostname(mapping)) return mapping
 	return null
+}
+
+export type ResolveVerifiedCustomHostname =
+	() => Promise<VerifiedPackageAppCustomHostname | null>
+
+export function createVerifiedCustomHostnameResolver(
+	request: Request,
+	env: Env,
+): ResolveVerifiedCustomHostname {
+	let pending: ReturnType<ResolveVerifiedCustomHostname> | undefined
+	return () =>
+		(pending ??= resolveVerifiedCustomHostnameIfEnabled(request, env))
 }
 
 async function buildCustomHostnameHandoffTarget(input: {
@@ -1600,7 +1612,7 @@ async function servePackageAppForSession(input: {
 	}
 
 	// A token that reaches here is stale, forged, or for another package, so
-	// it is still worthless — but it is still an internal auth artifact, and
+	// it is still worthless, but it is still an internal auth artifact, and
 	// package code has no business seeing one. Serve the request as if it
 	// never carried a token, including when the parameter is present but empty.
 	const servedRequest = url.searchParams.has(packageAppHandoffQueryParam)
@@ -1804,7 +1816,7 @@ async function servePackageAppForSession(input: {
  * attaches to their cross-origin requests. A browser that holds sessions
  * for two accounts (shared machine, multiple sign-ins) could therefore let
  * one user's package code send a credentialed mutating request to another
- * user's app — CORS blocks the response, not the side effect. Mutating
+ * user's app. CORS blocks the response, not the side effect. Mutating
  * browser requests must originate from this host itself; requests without
  * an `Origin` header (non-browser clients, synthetic dispatch) authenticate
  * through their own paths and are unaffected.
@@ -2221,6 +2233,7 @@ export async function handlePackageAppOriginRequest(
 	options?: {
 		/** When the Worker received the request, so its pre-handler checks show as `pre`. */
 		receivedAt?: number
+		resolveCustomHostname?: ResolveVerifiedCustomHostname
 	},
 ) {
 	// One request context per package-app request so per-request memos (org
@@ -2252,7 +2265,12 @@ export async function handlePackageAppOriginRequest(
 					})
 				}
 				return runWithPackageAppResponseRewrite(
-					() => dispatchPackageAppOriginRequest(request, env),
+					() =>
+						dispatchPackageAppOriginRequest(
+							request,
+							env,
+							options?.resolveCustomHostname,
+						),
 					// Serve, cache headers, and ticket cookies registered their
 					// parts; this boundary adds its own and the response is
 					// rewritten once.
@@ -2314,7 +2332,12 @@ function packageAppServerTiming(): Array<ServerTimingEntry> {
 	return getRequestContext()?.serverTiming ?? []
 }
 
-async function dispatchPackageAppOriginRequest(request: Request, env: Env) {
+async function dispatchPackageAppOriginRequest(
+	request: Request,
+	env: Env,
+	resolveCustomHostname: ResolveVerifiedCustomHostname = () =>
+		resolveVerifiedCustomHostnameIfEnabled(request, env),
+) {
 	const url = new URL(request.url)
 	const requestHost = parsePackageAppRequestHost({ env, url })
 	const packagePath = parsePackageAppPath(url.pathname)
@@ -2327,7 +2350,7 @@ async function dispatchPackageAppOriginRequest(request: Request, env: Env) {
 		const customHostname = await pushServerTiming(
 			packageAppServerTiming(),
 			'customHost',
-			() => resolveVerifiedCustomHostnameIfEnabled(request, env),
+			resolveCustomHostname,
 		)
 		if (customHostname) {
 			if (customHostname.bindingKind === 'org') {
