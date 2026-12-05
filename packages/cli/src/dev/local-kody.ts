@@ -46,6 +46,7 @@ import {
 } from '@kody-internal/shared/public-urls.ts'
 import { localUsernameFor } from './dev-app-origin.js'
 import { createLocalKodyLogParser, type DevEvent } from './dev-events.js'
+import { localKodyStateDirEnvVar } from './dev-registry.js'
 import { devWorkDirPrefix, startProcessReaper } from './process-reaper.js'
 
 const execFileAsync = promisify(execFile)
@@ -68,8 +69,7 @@ async function runLocalSyncGit(
 
 const devRuntimePackageName = '@kodycodes/dev-runtime'
 
-/** Overrides {@link localKodyStateDir} so a second stack (`kody app check`) never shares ports with `kody dev`. */
-export const localKodyStateDirEnvVar = 'KODY_DEV_STATE_DIR'
+export { localKodyStateDirEnvVar }
 
 export function localKodyStateDir(
 	root: string,

@@ -374,6 +374,13 @@ test('dev registry keys by target and removeDevRegistration refuses successor/un
 			cache,
 		)
 		assert.notEqual(mockPath, prodPath)
+		const ownState = { KODY_DEV_STATE_DIR: '/state/app-check' }
+		assert.notEqual(
+			devRegistryPath('/pkg', 'mock', cache, ownState),
+			mockPath,
+			'a mock stack on its own state dir is not the package dev server',
+		)
+		assert.equal(devRegistryPath('/pkg', 'prod', cache, ownState), prodPath)
 		assert.equal(existsSync(mockPath), true)
 		assert.equal(existsSync(prodPath), true)
 
