@@ -117,9 +117,25 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 	expect(resetOutcome.message).toContain(
 		'search({ entity: "guide:heavy_work_offload" })',
 	)
+	expect(resetOutcome.message).toContain('even on its own')
 	expect(resetOutcome.results).toEqual([
 		expect.objectContaining({ ok: false, target }),
 	])
+	expect(resetOutcome).not.toHaveProperty('retrySmallerBatch')
+
+	// Several builds shared the isolate, so none is "too large on its own".
+	runIsolatedArtifactRebuild.mockRejectedValueOnce(
+		new Error('Durable Object exceeded its CPU time limit and was reset.'),
+	)
+	await expect(
+		runner.run({
+			...runInput,
+			targets: [
+				target,
+				{ ...target, kind: 'app' as const, bundleKind: 'app' as const },
+			],
+		}),
+	).resolves.toMatchObject({ ok: false, retrySmallerBatch: true })
 
 	// Deploy resets must not be remapped to "package too large" — callers retry.
 	runIsolatedArtifactRebuild.mockRejectedValueOnce(

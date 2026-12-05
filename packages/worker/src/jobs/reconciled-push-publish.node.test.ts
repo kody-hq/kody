@@ -153,6 +153,29 @@ test('a reconciled publish whose artifact rebuild fails restores the last good c
 	expect(updates[0]).toContain('commit-new')
 })
 
+test('a reconciled push over the build limits keeps the whole next step in its failed check', async () => {
+	mockModule.publishFromExternalRef.mockReset()
+	mockModule.publishFromExternalRef.mockResolvedValueOnce({
+		status: 'published',
+		previous_commit: 'commit-old',
+		published_commit: 'commit-new',
+	})
+	const { UserCodeError } = await import('#worker/user-code-error.ts')
+	const { isolatedRunnerResourceLimitAdvice, publishOutsideCloudAdvice } =
+		await import('#worker/repo/isolated-runner-limit-message.ts')
+	const message = `Package source publish succeeded, but bundle artifact rebuild failed. Failed: { kind "app", artifact "<default>", entry "app/router.ts", bundle "app" }, { kind "app-client", artifact "<default>", entry "app/assets/entry.ts", bundle "app-client" }, { kind "module", artifact ".", entry "src/index.ts", bundle "module" }, { kind "importable-module", artifact ".", entry "src/index.ts", bundle "importable-module" }: The build exceeded the isolated rebuild runner's memory or CPU limits even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}.`
+	mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockRejectedValueOnce(
+		new UserCodeError(message),
+	)
+	const result = await publishReconciledPush({
+		env: createEnv([]),
+		userId,
+		params,
+		now,
+	})
+	expect(result.failed_checks).toEqual([{ kind: 'bundle', ok: false, message }])
+})
+
 test('a reconciled publish whose checks fail records the failed head and keeps every possible pusher', async () => {
 	mockModule.publishFromExternalRef.mockReset()
 	mockModule.clearExpiredPackageGitWriteMinters.mockClear()

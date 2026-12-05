@@ -259,10 +259,13 @@ test('isolated rebuild lists then stages once, chunks targets per isolate with b
 		sampleTargets.slice(4, 8),
 	])
 
+	// Staging refreshes are spaced at least a second apart (KV write limit).
+	const dateNow = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1_000)
 	gate.releaseAll()
 	await vi.waitFor(() => {
 		expect(run).toHaveBeenCalledTimes(3)
 	})
+	dateNow.mockRestore()
 	expect(touch).toHaveBeenCalledWith(stagingKey)
 	expect(runTargets(run)[2]).toEqual(sampleTargets.slice(8))
 	gate.releaseAll()
@@ -390,7 +393,7 @@ test('force rebuilds already-built targets so already_published can repair stale
 
 test('rebuild failure stops later chunks and reports succeeded versus failed for isolated and fallback paths', async () => {
 	const failurePattern =
-		/Succeeded: \{ kind "module", artifact "\.", entry "src\/a\.ts", bundle "module" \}.+Failed:.+bundle b failed/
+		/Failed:.+bundle b failed.+Succeeded: \{ kind "module", artifact "\.", entry "src\/a\.ts", bundle "module" \}/
 	const isB = (target: Target) => target.artifactName === './b'
 
 	const run = vi.fn(async (input: { targets: Array<Target> }) => ({
@@ -689,6 +692,81 @@ test('mixed caller and platform rebuild failures keep a platform cause for Sentr
 		expect(String((error as Error).cause)).toContain(platformMessage)
 		return true
 	})
+})
+
+test('an isolate reset with several builds retries them in smaller chunks instead of failing them all', async () => {
+	const run = vi.fn(async (input: { targets: Array<Target> }) =>
+		input.targets.length > 1
+			? {
+					ok: false,
+					message: 'isolate limit',
+					retrySmallerBatch: true,
+					results: input.targets.map((target) => ({
+						ok: false,
+						message: 'isolate limit',
+						target,
+					})),
+				}
+			: {
+					ok: true,
+					message: 'rebuilt',
+					results: input.targets.map((target) => ({
+						ok: true,
+						message: 'rebuilt',
+						target,
+					})),
+				},
+	)
+	setup({ targets: sampleTargets.slice(0, 4), run })
+
+	await expect(rebuild()).resolves.toMatchObject({ rebuiltTargetCount: 4 })
+	expect(runTargets(run)).toEqual([
+		sampleTargets.slice(0, 4),
+		sampleTargets.slice(0, 2),
+		[sampleTargets[0]],
+		[sampleTargets[1]],
+		sampleTargets.slice(2, 4),
+		[sampleTargets[2]],
+		[sampleTargets[3]],
+	])
+})
+
+test('a build over the limits on its own states the cause, the targets, and the guidance once, as a caller error', async () => {
+	const { isUserCodeError } = await import('#worker/user-code-error.ts')
+	const { isolatedRunnerResourceLimitAdvice, publishOutsideCloudAdvice } =
+		await import('#worker/repo/isolated-runner-limit-message.ts')
+	const limitMessage = `The build exceeded the isolated rebuild runner's memory or CPU limits even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
+	const sameBuild = [
+		sampleTargets[0]!,
+		{ ...sampleTargets[0]!, kind: 'job' as const, artifactName: 'daily' },
+	] as Array<Target>
+	const run = vi.fn(async (input: { targets: Array<Target> }) => ({
+		ok: false,
+		message: limitMessage,
+		results: input.targets.map((target) => ({
+			ok: false,
+			message: limitMessage,
+			target,
+		})),
+	}))
+	setup({ targets: sameBuild, run })
+
+	const error = await rebuild().catch((caught: unknown) => caught)
+	expect(isUserCodeError(error)).toBe(true)
+	const message = String((error as Error).message)
+	const count = (text: string) => message.split(text).length - 1
+	expect(
+		count("This package is near Kody cloud's build CPU or memory limit."),
+	).toBe(1)
+	expect(count('guide:heavy_work_offload')).toBe(1)
+	expect(count('entry "src/a.ts"')).toBe(2)
+	expect(message).toContain(
+		'Failed: { kind "module", artifact ".", entry "src/a.ts", bundle "module" }, { kind "job", artifact "daily", entry "src/a.ts", bundle "module" }: The build exceeded',
+	)
+	expect(message).not.toContain('Re-run the publish capability')
+	// The cause leads, so a capped message keeps it ahead of succeeded targets.
+	expect(message.indexOf('Failed:')).toBeLessThan(message.indexOf('Succeeded:'))
+	expect(run).toHaveBeenCalledTimes(1)
 })
 
 test('optional targets skip listing and only rebuild the supplied set', async () => {
