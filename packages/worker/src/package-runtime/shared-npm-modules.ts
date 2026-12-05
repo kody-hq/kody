@@ -3,7 +3,10 @@ import {
 	resolveNodeModulesImport,
 } from '@kody-internal/shared/node-modules-resolution.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
-import { normalizeWorkspaceModulePath } from './module-graph-path-basics.ts'
+import {
+	joinPath,
+	normalizeWorkspaceModulePath,
+} from './module-graph-path-basics.ts'
 
 /**
  * npm packages a publish imports from several targets (xstate in most of a
@@ -44,6 +47,30 @@ function isSharableEntry(path: string, source: string | undefined) {
 	if (typeof source !== 'string') return false
 	if (!/\.(m?js)$/.test(path)) return false
 	return esmExportMarker.test(source) && !commonJsMarkers.test(source)
+}
+
+/**
+ * Package source files at least this large that import nothing (a vendored
+ * library such as `src/vendor/xstate.js`) are shared like npm modules. A
+ * leaf has no imports of its own, so sharing it never splits another
+ * module's state between a shared copy and an inlined one.
+ */
+export const sharedSourceModuleMinBytes = 16 * 1024
+
+const importOrRequireMarker =
+	/(^|[\s;}])import\s*[\s{*('"a-zA-Z_$]|\brequire\s*\(|(^|[\s;}])export\s*(\*|\{[^}]*\})\s*from\b/m
+
+function isSharableSourceFile(path: string, source: string | undefined) {
+	if (path.startsWith('node_modules/') || path.includes('/node_modules/')) {
+		return false
+	}
+	if (typeof source !== 'string') return false
+	if (source.length < sharedSourceModuleMinBytes) return false
+	return isSharableEntry(path, source) && !importOrRequireMarker.test(source)
+}
+
+function sharedSourceModuleKey(path: string) {
+	return `~src+${sharedNpmModuleKey(path.replace(/^\.__kody_root__\//, ''))}`
 }
 
 function sharedNpmModuleKey(resolvedPath: string) {
@@ -87,6 +114,26 @@ export function createSharedNpmModulesPlugin(input: {
 				) => { path: string; external: true } | undefined,
 			): void
 		}) {
+			build.onResolve({ filter: /^\.\.?\// }, (args) => {
+				if (
+					args.kind !== 'import-statement' &&
+					args.kind !== 'dynamic-import'
+				) {
+					return
+				}
+				const resolved = normalizeWorkspaceModulePath(
+					joinPath(args.resolveDir ?? '', args.path),
+				)
+				if (!isSharableSourceFile(resolved, input.files[resolved])) return
+				const key = sharedSourceModuleKey(resolved)
+				input.recorder.keys.set(key, resolved)
+				return {
+					path: input.fromShared
+						? `../${key}/index.js`
+						: `./${sharedNpmModuleEntryPath(key)}`,
+					external: true,
+				}
+			})
 			build.onResolve({ filter: /^[^./]/ }, (args) => {
 				if (
 					args.kind !== 'import-statement' &&

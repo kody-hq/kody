@@ -62,3 +62,48 @@ test(
 		expect(b.modules[b.mainModule]).toContain('legacy-internals')
 	},
 )
+
+test(
+	'publish targets import a large vendored source leaf from one shared module',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const padding = `/*${'v'.repeat(17 * 1024)}*/\n`
+		const files = {
+			'package.json': JSON.stringify({
+				name: '@kentcdodds/shared-source',
+				kody: { exports: { './a': './src/a.ts', './b': './src/b.ts' } },
+			}),
+			'src/vendor/lib.js': `${padding}const state = { marker: "vendored-internals" }\nexport function make(id) { return { id, state } }\n`,
+			'src/vendor/importer.js': `${padding}import { make } from "./lib.js"\nexport const wrapped = make("importer-internals")\n`,
+			'src/small.js': 'export const small = "small-internals"\n',
+			'src/a.ts':
+				'import { make } from "./vendor/lib.js"\nimport { small } from "./small.js"\nexport default () => [make("a"), small]\n',
+			'src/b.ts':
+				'import { make } from "./vendor/lib.js"\nimport { wrapped } from "./vendor/importer.js"\nexport default () => [make("b"), wrapped]\n',
+		}
+		const sharedModules: SharedNpmModuleCache = new Map()
+		const build = (entryPoint: string) =>
+			buildKodyModuleBundle({
+				env,
+				baseUrl: 'https://kody.dev',
+				userId: 'user-shared-source-modules',
+				sourceFiles: files,
+				entryPoint,
+				sharedModules,
+			})
+		const a = await build('src/a.ts')
+		const b = await build('src/b.ts')
+		const libPath = '.__kody_shared__/~src+src+vendor+lib.js/index.js'
+		expect([...sharedModules.keys()]).toEqual(['~src+src+vendor+lib.js'])
+		for (const bundle of [a, b]) {
+			const main = bundle.modules[bundle.mainModule]
+			expect(main).toContain(`./${libPath}`)
+			expect(main).not.toContain('vendored-internals')
+			expect(bundle.modules[libPath]).toContain('vendored-internals')
+		}
+		expect(a.modules[a.mainModule]).toContain('small-internals')
+		// A file with imports of its own stays inlined.
+		expect(b.modules[b.mainModule]).toContain('importer-internals')
+	},
+)
