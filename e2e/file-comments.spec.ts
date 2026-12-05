@@ -53,7 +53,7 @@ test.beforeEach(async ({ page }) => {
 test('selection creates a real Yjs text anchor, focuses the composer, and preserves document focus when reopening a thread', async ({
 	page,
 }) => {
-	const errors: string[] = []
+	const errors: Array<string> = []
 	page.on('pageerror', (error) => errors.push(error.message))
 	await page.goto('https://comments.test/')
 	const editor = page.getByRole('textbox', { name: 'Page content' })

@@ -478,7 +478,7 @@ function columnCss(column: RecordTableColumn) {
 
 const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
 	row: RecordTableRow
-	columns: RecordTableColumn[]
+	columns: Array<RecordTableColumn>
 	mode: RecordTableProps['mode']
 	selected: boolean
 	expanded: boolean

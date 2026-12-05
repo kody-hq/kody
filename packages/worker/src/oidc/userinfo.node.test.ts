@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import { handleOidcUserinfoRequest } from '#worker/oidc/userinfo.ts'
 
 function createOidcEnv(
-	scope: string[] | null = ['openid', 'email', 'profile'],
+	scope: Array<string> | null = ['openid', 'email', 'profile'],
 ) {
 	return {
 		APP_DB: {

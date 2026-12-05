@@ -40,10 +40,8 @@ export class BundleError extends Error {
 
 /**
  * Node builtins workerd resolves under `nodejs_compat` without the `node:`
- * prefix. Must match the hosted publish list
- * (`nodeBuiltinPackageNames` in the worker's bare-package-import-declarations),
- * so a dependency that does `require('stream')` bundles locally exactly when it
- * publishes.
+ * prefix, so a dependency that does `require('stream')` bundles locally exactly
+ * when it publishes.
  */
 export const nodeBuiltinModuleNames = [
 	'_http_agent',

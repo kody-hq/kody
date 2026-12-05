@@ -40,14 +40,14 @@ export function WorkspaceBreadcrumbs({
 	collection,
 	rootHref = `/@${orgSlug}/-/files`,
 }: {
-	files: BreadcrumbEntry[]
+	files: Array<BreadcrumbEntry>
 	directory?: BreadcrumbEntry
 	orgSlug: string
 	rootHref?: string
 	itemHref?: (id: string) => string
 	collection?: { name: string; href: string }
 }) {
-	const ancestors: BreadcrumbEntry[] = []
+	const ancestors: Array<BreadcrumbEntry> = []
 	const seen = new Set<string>()
 	let current = directory
 	while (current && !seen.has(current.id)) {

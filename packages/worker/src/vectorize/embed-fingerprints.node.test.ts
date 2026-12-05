@@ -50,7 +50,10 @@ test('vector embed fingerprints skip unchanged text and force rebuilds Vectorize
 		namespace: 'user-me',
 		metadata: { kind: 'memory' },
 	}
-	const reindex = (candidates: VectorReindexCandidate[], force?: boolean) => {
+	const reindex = (
+		candidates: Array<VectorReindexCandidate>,
+		force?: boolean,
+	) => {
 		embedSpy.mockClear()
 		upsert.mockClear()
 		return reindexVectorCandidates({

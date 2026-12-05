@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 	request: new Request('https://example.com/_serverFn/credits'),
 }))
 vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: (...args: unknown[]) =>
+	readAuthenticatedAppUser: (...args: Array<unknown>) =>
 		mocks.readAuthenticatedAppUser(...args),
 }))
 vi.mock('#app/org-credits-data.ts', async (importOriginal) => ({

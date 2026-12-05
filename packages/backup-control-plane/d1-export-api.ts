@@ -10,7 +10,7 @@ import type {
 	ExportState,
 } from './backup-types.ts'
 
-export interface ApiOptions {
+export type ApiOptions = {
 	fetcher?: typeof fetch
 	sleep?: (milliseconds: number) => Promise<void>
 	maxRequestAttempts?: number
@@ -21,7 +21,7 @@ export interface ApiOptions {
 	maxExportRestarts?: number
 }
 
-interface JsonObject {
+type JsonObject = {
 	[key: string]: unknown
 }
 

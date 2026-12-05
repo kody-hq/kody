@@ -101,7 +101,7 @@ test('Credentials lists a key, filters by kind, and opens its detail pane withou
 
 	// A filter changes only the displayed rows. Keep the same mounted table and
 	// do not invoke either a page loader or the session verifier.
-	const requests: string[] = []
+	const requests: Array<string> = []
 	const collectRequest = (request: { url(): string }) => {
 		if (request.url().includes('/_serverFn/')) requests.push(request.url())
 	}
@@ -660,7 +660,7 @@ export default async function main(input) {
 		'picker_mail is saved',
 	)
 
-	const pickerRequests: string[] = []
+	const pickerRequests: Array<string> = []
 	page.on('request', (request) => {
 		const url = new URL(request.url())
 		if (

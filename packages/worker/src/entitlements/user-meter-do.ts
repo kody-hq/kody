@@ -67,8 +67,7 @@ const maxExportPageSize = 500
 const maxInboundDeliveryIdLength = 256
 const maxDynamicWorkerIdLength = 128
 const maxInboundMcpClientIdLength = 1024
-/** Keep in sync with inbound-mcp-connection-last-used.ts. */
-const inboundMcpConnectionLastUsedMinIntervalMs = 5 * 60 * 1000
+export const inboundMcpConnectionLastUsedMinIntervalMs = 5 * 60 * 1000
 const maxWriteLeaseTokenLength = 64
 const maxWriteLeaseHolderLength = 256
 const maxWriteLeaseRepairIdLength = 64

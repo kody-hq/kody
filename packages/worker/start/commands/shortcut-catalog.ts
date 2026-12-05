@@ -18,7 +18,7 @@ export type ShortcutContextId = (typeof shortcutContexts)[number]['id']
 
 export type ShortcutRow = {
 	action: string
-	keys: Hotkey[]
+	keys: Array<Hotkey>
 	/** Show the keys as first to last. */
 	range: boolean
 }
@@ -26,13 +26,13 @@ export type ShortcutSection = {
 	id: ShortcutContextId
 	title: string
 	current: boolean
-	rows: ShortcutRow[]
+	rows: Array<ShortcutRow>
 }
 
 type StaticShortcut = {
 	context: ShortcutContextId
 	action: string
-	keys: Hotkey[]
+	keys: Array<Hotkey>
 }
 
 /**
@@ -40,7 +40,7 @@ type StaticShortcut = {
  * slide viewer frame, and the Kody Desktop menu. They are listed in the
  * dialog and stay registered where they run.
  */
-const staticShortcuts: StaticShortcut[] = [
+const staticShortcuts: Array<StaticShortcut> = [
 	{
 		context: 'editor',
 		action: 'Bold, italic, underline',
@@ -70,7 +70,7 @@ const staticShortcuts: StaticShortcut[] = [
 	{ context: 'desktop', action: 'Copy page address', keys: ['Mod+Shift+C'] },
 ]
 
-function rowsFor(hotkeys: AppHotkey[]): ShortcutRow[] {
+function rowsFor(hotkeys: Array<AppHotkey>): Array<ShortcutRow> {
 	const rows = new Map<string, ShortcutRow>()
 	for (const { hotkey, meta } of hotkeys) {
 		if (!hotkey || !meta?.name) continue
@@ -94,10 +94,10 @@ export function groupShortcuts({
 	current,
 	available = () => true,
 }: {
-	hotkeys: AppHotkey[]
+	hotkeys: Array<AppHotkey>
 	current: ReadonlyArray<string>
 	available?: (id: ShortcutContextId) => boolean
-}): { global: ShortcutRow[]; sections: ShortcutSection[] } {
+}): { global: Array<ShortcutRow>; sections: Array<ShortcutSection> } {
 	const sections = shortcutContexts
 		.filter(({ id }) => available(id))
 		.map(({ id, title }) => ({

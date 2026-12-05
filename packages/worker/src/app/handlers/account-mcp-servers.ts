@@ -326,7 +326,7 @@ async function handleSetUsageAction(input: {
 	user: AuthenticatedUser
 	id: string
 	usageMode: 'any' | 'packages'
-	allowedPackageIds: string[]
+	allowedPackageIds: Array<string>
 	request: Request
 }) {
 	const setting = await requireSetting(input)

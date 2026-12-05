@@ -5,8 +5,8 @@ import {
 	manualEmailClassificationReason,
 	type EmailClassification,
 } from '#universal/email-message-view.ts'
-import type { EmailPageData } from './email-resources.ts'
 import {
+	type EmailPageData,
 	emailKeys,
 	isEmailMissingGrant,
 	type EmailListResult,

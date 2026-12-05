@@ -34,7 +34,7 @@ export function CommandDialog({
 }: {
 	session: SessionInfo | null
 	pathname: string
-	pageCommands: Command[]
+	pageCommands: Array<Command>
 	onClose: () => void
 	/** Close the menu and open the keyboard shortcuts dialog. */
 	onShortcuts: () => void
@@ -182,7 +182,7 @@ export function CommandDialog({
 									cached.state.data !== undefined,
 							)
 							.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]
-							?.state.data as Command[] | undefined) ??
+							?.state.data as Array<Command> | undefined) ??
 						[],
 				)
 			: [],
@@ -211,7 +211,7 @@ export function CommandDialog({
 	const selected = selectionId
 		? results.find((command) => command.id === selectionId)
 		: results[Math.min(index, Math.max(0, results.length - 1))]
-	const rows: Command[] = actions
+	const rows: Array<Command> = actions
 		? [
 				{
 					...actions,

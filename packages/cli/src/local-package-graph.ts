@@ -567,7 +567,7 @@ export async function writePackageModuleFiles(
 	workDir: string,
 	graph: LocalPackageGraph,
 	writeFile: (path: string, data: string | Uint8Array) => Promise<void>,
-	joinPath: (...parts: string[]) => string,
+	joinPath: (...parts: Array<string>) => string,
 ): Promise<Array<WorkerdPackageModuleFile>> {
 	const written: Array<WorkerdPackageModuleFile> = []
 	const names = new Set<string>()

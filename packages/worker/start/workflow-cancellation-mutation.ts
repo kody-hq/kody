@@ -8,7 +8,7 @@ type WorkflowCancellationScope = {
 	orgSlug: string | null
 }
 
-const resources: readonly PageResource[] = [
+const resources: ReadonlyArray<PageResource> = [
 	'loadWorkflowsPage',
 	'loadWorkflowDetail',
 	'loadWaitingPage',

@@ -20,7 +20,7 @@ export function WorkspaceGallery({
 	renderPreview,
 	pointerHover = true,
 }: {
-	files: FileMetadata[]
+	files: Array<FileMetadata>
 	orgSlug: string
 	itemHref?: (id: string) => string
 	activeId?: string

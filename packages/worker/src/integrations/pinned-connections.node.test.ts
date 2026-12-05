@@ -417,7 +417,7 @@ test('admins list members’ connections without tokens and revoke them upstream
 		upstream: 'revoked',
 	})
 	expect(fetchMock).toHaveBeenCalledTimes(1)
-	expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe(
+	expect(String((fetchMock.mock.calls[0] as Array<unknown>)[0])).toBe(
 		'https://api.github.com/applications/fixture-client-id/token',
 	)
 	expect(

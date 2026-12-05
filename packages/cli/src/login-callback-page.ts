@@ -305,7 +305,7 @@ function closeScript(): string {
 function renderSuccess(page: LoginCallbackSuccess): string {
 	const org = page.org?.trim()
 	const account = page.account ? accountLabel(page.account) : undefined
-	const facts: string[] = []
+	const facts: Array<string> = []
 	if (org) {
 		facts.push(
 			`<li><span class="label">Org</span><span class="value">${escapeHtml(org)}</span></li>`,

@@ -58,7 +58,7 @@ for (const view of modes)
 			localStorage.setItem('kody.files.columnWidth', '300')
 			localStorage.setItem('kody.files.columnWidths', '[260,340]')
 		}, view)
-		const errors: string[] = []
+		const errors: Array<string> = []
 		page.on('pageerror', (error) => errors.push(error.message))
 		await page.goto('https://finder-preferences.test/')
 		expect(
@@ -85,7 +85,7 @@ for (const view of modes)
 		).toBe('260,340')
 		expect(
 			await page.evaluate(() =>
-				(window as unknown as { views: string[] }).views.every(
+				(window as unknown as { views: Array<string> }).views.every(
 					(value) =>
 						value ===
 						document.querySelector('section')!.getAttribute('data-view'),
@@ -114,7 +114,9 @@ test('legacy local storage migrates without rendering the default view', async (
 	).toBe('pending')
 	await expect(page.getByTestId('view')).toHaveAttribute('data-view', 'gallery')
 	expect(
-		await page.evaluate(() => (window as unknown as { views: string[] }).views),
+		await page.evaluate(
+			() => (window as unknown as { views: Array<string> }).views,
+		),
 	).not.toContain('columns')
 	await expect
 		.poll(async () => {

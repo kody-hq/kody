@@ -69,7 +69,7 @@ export function BlockPicker({
 }: {
 	anchor: DOMRect
 	initialQuery?: string
-	files: FileMetadata[]
+	files: Array<FileMetadata>
 	includeFiles: boolean
 	includeContents: boolean
 	onSelect: (choice: BlockChoice) => void

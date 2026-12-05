@@ -2,11 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { cwd as processCwd } from 'node:process'
 
-/**
- * Must match `maxChars` in
- * `packages/worker/src/mcp/tools/search-constants.ts`.
- */
-const maxGuideSectionChars = 6_000 * 4
+export const maxGuideSectionChars = 6_000 * 4
 const guideContentsModeLine =
 	'- Contents: oversized guide; open a heading with `guide:{id}#{slug}`'
 

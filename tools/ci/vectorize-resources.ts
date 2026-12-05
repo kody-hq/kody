@@ -8,10 +8,9 @@ import {
 /**
  * Every metadata property a Vectorize query filters on. Vectorize only filters
  * on properties that have a metadata index, so a freshly created index without
- * these silently returns no matches. Keep in sync with the metadata contracts
- * in docs/contributing/architecture/data-storage.md.
+ * these silently returns no matches.
  */
-const vectorizeMetadataIndexProperties = [
+export const vectorizeMetadataIndexProperties = [
 	'kind',
 	'userId',
 	'status',

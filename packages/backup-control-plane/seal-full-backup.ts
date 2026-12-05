@@ -797,7 +797,7 @@ export async function sealFullBackupDay(
  * of the previous UTC day (lookback 14 → today+14 = 15 calendar days;
  * +1 more day covers that overnight gap).
  */
-const sealRecentCompleteDayCount = 16
+export const sealRecentCompleteDayCount = 16
 
 /**
  * R2 calls one hourly scan may spend. A first-time seal of one production

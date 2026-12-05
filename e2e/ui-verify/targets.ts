@@ -5,7 +5,7 @@ import { seedStableUserIdFromEmail } from '../../tools/seed-sql.ts'
 import { expect } from '../playwright-utils.ts'
 
 export type Theme = 'light' | 'dark'
-export const themes: Theme[] = ['light', 'dark']
+export const themes: Array<Theme> = ['light', 'dark']
 
 export const viewports = {
 	desktop: { width: 1280, height: 800 },
@@ -21,7 +21,7 @@ export type ViewportName = keyof typeof viewports
  */
 export type VisualCheck =
 	| { kind: 'sections' }
-	| { kind: 'page'; mask?: string[] }
+	| { kind: 'page'; mask?: Array<string> }
 	| { kind: 'none'; reason: string }
 
 export type UiVerifyTarget = {
@@ -48,7 +48,7 @@ async function expectSubmitSettled(page: Page) {
 	await expect(submit).toHaveCSS('opacity', '1')
 }
 
-export const uiVerifyTargets: UiVerifyTarget[] = [
+export const uiVerifyTargets: Array<UiVerifyTarget> = [
 	{
 		id: 'guest-claim-merge',
 		path: '/claim/uiverifyguestclaimabcdef',

@@ -43,7 +43,7 @@ export async function loadAccountCredentialsData(input: {
 	selectedId?: string | null
 	listPackageLabelsOnly?: boolean
 	/** Labels named in the create link. Other package choices load on demand. */
-	creationPackageLabelIds?: string[]
+	creationPackageLabelIds?: Array<string>
 }): Promise<AccountCredentialsResponse> {
 	const orgId = ownerIdFromCaller({
 		request: input.user.request,

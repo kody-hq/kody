@@ -191,21 +191,21 @@ export const threadCommentPageSchema = z.object({
 export type RoomSnapshot = {
 	commentCursors: Record<string, string | null>
 	nextCursor: string | null
-	notifications: FileNotification[]
+	notifications: Array<FileNotification>
 	state: string
 	revisionId: string
 	sequence: number
-	threads: FileThread[]
-	comments: FileComment[]
-	recent: RecentParticipant[]
-	presence: FilePresence[]
+	threads: Array<FileThread>
+	comments: Array<FileComment>
+	recent: Array<RecentParticipant>
+	presence: Array<FilePresence>
 	actor: CollaborationActor
 	access: CollaborationAccess
 }
 export type RoomServerMessage =
 	| { type: 'snapshot'; snapshot: RoomSnapshot }
 	| { type: 'file'; revisionId: string; sequence: number }
-	| { type: 'notifications'; notifications: FileNotification[] }
+	| { type: 'notifications'; notifications: Array<FileNotification> }
 	| {
 			type: 'update'
 			update: string
@@ -214,12 +214,16 @@ export type RoomServerMessage =
 			agent?: Pick<CollaborationActor, 'id' | 'name'>
 	  }
 	| { type: 'ack'; operationId: string; sequence: number; revisionId: string }
-	| { type: 'presence'; presence: FilePresence[]; recent: RecentParticipant[] }
+	| {
+			type: 'presence'
+			presence: Array<FilePresence>
+			recent: Array<RecentParticipant>
+	  }
 	| {
 			type: 'comments'
 			commentCursors?: Record<string, string | null>
-			threads: FileThread[]
-			comments: FileComment[]
+			threads: Array<FileThread>
+			comments: Array<FileComment>
 			sequence: number
 	  }
 	| {

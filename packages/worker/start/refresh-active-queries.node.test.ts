@@ -6,7 +6,7 @@ import {
 import { afterEach, expect, test, vi } from 'vitest'
 import { refreshActiveQueries } from './refresh-active-queries.ts'
 
-const clients: QueryClient[] = []
+const clients: Array<QueryClient> = []
 const unsubscribes: Array<() => void> = []
 afterEach(() => {
 	unsubscribes.splice(0).forEach((unsubscribe) => unsubscribe())

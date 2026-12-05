@@ -31,7 +31,7 @@ function fixture(
 	input: {
 		files?: Record<string, string>
 		sourceRoot?: string
-		commits?: string[]
+		commits?: Array<string>
 		previous?: Record<
 			string,
 			{

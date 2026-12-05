@@ -12,25 +12,25 @@ type JsonToken = {
 export type JsonLine = {
 	number: number
 	continuation: boolean
-	tokens: JsonToken[]
+	tokens: Array<JsonToken>
 }
 export type JsonRequest =
 	| { type: 'load'; src: string; content?: string }
 	| { type: 'children'; id: string; offset: number }
 export type JsonResponse =
-	| { type: 'ready'; lines: JsonLine[]; root?: JsonNode; invalid?: string }
+	| { type: 'ready'; lines: Array<JsonLine>; root?: JsonNode; invalid?: string }
 	| {
 			type: 'children'
 			id: string
 			offset: number
-			children: JsonNode[]
+			children: Array<JsonNode>
 			total: number
 	  }
 	| { type: 'error'; message: string }
 
 /** Tokenize JSON without interpreting markup. Long lines become visual continuations. */
-export function jsonSourceLines(source: string): JsonLine[] {
-	const lines: JsonLine[] = []
+export function jsonSourceLines(source: string): Array<JsonLine> {
+	const lines: Array<JsonLine> = []
 	let line: JsonLine = { number: 1, continuation: false, tokens: [] },
 		length = 0
 	const append = (text: string, kind: JsonToken['kind']) => {

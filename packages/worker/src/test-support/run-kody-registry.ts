@@ -361,7 +361,7 @@ export function createJobMutationDatabase(input: {
 										(row) =>
 											row['user_id'] === params[0] &&
 											row['source_id'] === params[1],
-									) as T[],
+									) as Array<T>,
 								}
 							}
 							throw new Error(`Unsupported all query: ${query}`)

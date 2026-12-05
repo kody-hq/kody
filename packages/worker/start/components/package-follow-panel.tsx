@@ -97,7 +97,7 @@ function FollowProvider({
 	const [selectedSlug, setSelectedSlug] = useState<string | null>(null)
 	const [draft, setDraft] = useState<{
 		slug: string
-		events: FollowEvent[]
+		events: Array<FollowEvent>
 	} | null>(null)
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(null, 'info'),
@@ -122,7 +122,9 @@ function FollowProvider({
 				? draft.events
 				: initialFollowEventChoice(state, workspace.follow)
 			: []
-	function setChosenEvents(update: (previous: FollowEvent[]) => FollowEvent[]) {
+	function setChosenEvents(
+		update: (previous: Array<FollowEvent>) => Array<FollowEvent>,
+	) {
 		if (workspace)
 			setDraft({ slug: workspace.slug, events: update(chosenEvents) })
 	}
@@ -141,7 +143,7 @@ function FollowProvider({
 				orgSlug: string
 				name: string
 				kind: 'package' | 'repo'
-				events?: FollowEvent[]
+				events?: Array<FollowEvent>
 			}) => followTarget({ data: input }),
 		),
 	)

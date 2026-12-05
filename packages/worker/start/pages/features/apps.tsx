@@ -23,7 +23,7 @@ const recordLimit = 4
 
 export function AppsFeature() {
 	const [draft, setDraft] = useState({ ...initialBrief })
-	const [records, setRecords] = useState<Brief[]>([{ ...initialBrief }])
+	const [records, setRecords] = useState<Array<Brief>>([{ ...initialBrief }])
 	const [showAllRecords, setShowAllRecords] = useState(false)
 	const [view, setView] = useState<'form' | 'records' | 'detail'>('form')
 	const [opened, setOpened] = useState<Brief | undefined>()

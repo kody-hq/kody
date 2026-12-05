@@ -82,7 +82,7 @@ for (const kind of Object.keys(formats) as Array<keyof typeof formats>)
 		page,
 	}) => {
 		const [name, type] = formats[kind],
-			requests: string[] = []
+			requests: Array<string> = []
 		const file = readFileSync(resolve('e2e/fixtures/files', name))
 		await page.route('https://viewers.test/**', async (route) => {
 			const request = route.request(),

@@ -20,6 +20,7 @@ import {
 	spacing,
 } from '#universal/styles/tokens.ts'
 import {
+	articleMeasure,
 	getSurfaceCardCss,
 	pageHeadCss,
 	proseCss,
@@ -215,7 +216,7 @@ function SeriesNav({
 }
 
 const postCss = {
-	maxWidth: '43rem',
+	maxWidth: articleMeasure,
 	marginInline: 'auto',
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr)',

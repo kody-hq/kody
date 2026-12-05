@@ -13,9 +13,9 @@ import { toast } from '#client/toast.ts'
 import type { Command } from './model.ts'
 
 export function useJobCommands(
-	commands: Command[],
+	commands: Array<Command>,
 	orgSlug: string | undefined,
-): Command[] {
+): Array<Command> {
 	const client = useQueryClient()
 	const { actorKey } = Route.useRouteContext()
 	const mutationKey = ['jobs', actorKey, orgSlug ?? null] as const

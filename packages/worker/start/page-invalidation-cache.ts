@@ -2,7 +2,9 @@ import { pageQueryInputOrg, type PageOrgScope } from './page-query-scope.ts'
 import type { QueryClient, Query } from '@tanstack/react-query'
 import type { PageResource } from './page-resources.ts'
 
-export type PageMutationDependencies = readonly PageResource[] | 'permissions'
+export type PageMutationDependencies =
+	| ReadonlyArray<PageResource>
+	| 'permissions'
 
 /** Permission policy changes can affect every resource. Ordinary writes name
  * their dependencies, including inactive cached pages visited later. */

@@ -7,11 +7,11 @@ import type { Command } from './model.ts'
 
 export const CommandContext = createContext<{
 	open: () => void
-	register: (id: string, commands: Command[]) => () => void
+	register: (id: string, commands: Array<Command>) => () => void
 } | null>(null)
 
 /** Page actions use the same mutation and settlement as their visible controls. */
-export function usePageCommands(commands: Command[]) {
+export function usePageCommands(commands: Array<Command>) {
 	const context = useContext(CommandContext)
 	const id = useId()
 	const latest = useRef(commands)
@@ -41,7 +41,10 @@ function commandMetadata({ run: _run, ...command }: Command) {
 	return JSON.stringify(command)
 }
 
-export function runCurrentPageCommand(commands: Command[], expected: Command) {
+export function runCurrentPageCommand(
+	commands: Array<Command>,
+	expected: Command,
+) {
 	const current = commands.find((command) => command.id === expected.id)
 	if (!current?.run || commandMetadata(current) !== commandMetadata(expected))
 		throw new Error('This action is no longer available. Search again.')

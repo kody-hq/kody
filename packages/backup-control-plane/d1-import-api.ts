@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { BackupError } from './backup-policy.ts'
 import { type ApiOptions, classifyHttpStatus } from './d1-export-api.ts'
 
-interface JsonObject {
+type JsonObject = {
 	[key: string]: unknown
 }
 

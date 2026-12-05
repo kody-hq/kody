@@ -10,6 +10,7 @@ import {
 	onVitePreloadError,
 	reloadOnStaleRouteChunk,
 	resetStaleRouteChunkReloadTriggered,
+	tanstackSplitExportNames,
 	shouldSuppressStaleRouteChunkFollowOnError,
 	staleRouteChunkReloadFlag,
 	wasStaleRouteChunkReloadTriggered,
@@ -65,20 +66,6 @@ const chromium =
 const firefox =
 	'error loading dynamically imported module: https://kody.codes/assets/pricing-CgSDztSN.js'
 const webkit = 'Importing a module script failed.'
-
-/**
- * TanStack split export names emitted by `@tanstack/router-plugin`
- * (`lazyRouteComponent` / `lazyFn`). Keep in sync with
- * `tanstackSplitExportName` in reload-on-stale-route-chunk.ts.
- */
-const tanstackSplitExportNames = [
-	'default',
-	'component',
-	'pendingComponent',
-	'errorComponent',
-	'notFoundComponent',
-	'loader',
-] as const
 
 function safariUndefinedModule(exportName: string) {
 	return `undefined is not an object (evaluating 'e[i??\`${exportName}\`]')`

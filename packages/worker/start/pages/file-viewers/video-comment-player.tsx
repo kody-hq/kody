@@ -72,7 +72,7 @@ export function VideoCommentPlayer({
 	src: string
 	download: string
 	name: string
-	threads: FileThread[]
+	threads: Array<FileThread>
 	activeId: string | null
 	onSelect: (thread: FileThread) => void
 	onComment?: (timeMs: number) => void
@@ -230,7 +230,7 @@ export function VideoCommentPlayer({
 			void element.play().catch(() => setError('Could not start playback.'))
 		} else element.pause()
 	}
-	const markers = new Map<number, FileThread[]>()
+	const markers = new Map<number, Array<FileThread>>()
 	for (const thread of threads) {
 		if (
 			!duration ||

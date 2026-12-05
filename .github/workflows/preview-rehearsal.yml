@@ -87,9 +87,8 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           set -euo pipefail
-          # Keep in sync with resolveRehearsalWorkerName in
-          # tools/preview-rehearsal/d1-rehearsal.ts. This step runs before
-          # checkout so a bad name fails in seconds, not after npm ci.
+          # This step runs before checkout so a bad name fails in seconds,
+          # not after npm ci.
           resolve_rehearsal_preview_name() {
             local raw="$1"
             local name

@@ -46,7 +46,7 @@ export const workspaceTableNodes = {
 	},
 } satisfies Record<string, NodeSpec>
 
-export function inlineContent(value: string): JSONContent[] {
+export function inlineContent(value: string): Array<JSONContent> {
 	return value
 		.split('\n')
 		.flatMap((text, index) => [
@@ -55,7 +55,7 @@ export function inlineContent(value: string): JSONContent[] {
 		])
 }
 
-export function blocksToDocument(blocks: PageBlock[]): JSONContent {
+export function blocksToDocument(blocks: Array<PageBlock>): JSONContent {
 	return {
 		type: 'doc',
 		content: blocks.map((block) => {
@@ -96,8 +96,8 @@ function plainText(node: DocumentNode) {
 	return node.textBetween(0, node.content.size, '\n', '\n')
 }
 
-export function documentToBlocks(doc: DocumentNode): PageBlock[] {
-	const blocks: PageBlock[] = []
+export function documentToBlocks(doc: DocumentNode): Array<PageBlock> {
+	const blocks: Array<PageBlock> = []
 	doc.forEach((node) => {
 		const { id, kind, checked, title, fileId } = node.attrs
 		if (node.type.name === 'workspaceFile') {
@@ -105,9 +105,9 @@ export function documentToBlocks(doc: DocumentNode): PageBlock[] {
 		} else if (node.type.name === 'workspaceContents') {
 			blocks.push({ id, kind: 'contents' })
 		} else if (node.type.name === 'workspaceTable') {
-			const rows: string[][] = []
+			const rows: Array<Array<string>> = []
 			node.forEach((row) => {
-				const cells: string[] = []
+				const cells: Array<string> = []
 				row.forEach((cell) => cells.push(plainText(cell)))
 				rows.push(cells)
 			})

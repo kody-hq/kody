@@ -33,7 +33,7 @@ test('startD1Export classifies auth, transient, and malformed responses', async 
 
 	for (const status of [429, 500, 503]) {
 		let calls = 0
-		const sleeps: number[] = []
+		const sleeps: Array<number> = []
 		const result = await startD1Export(environment(), {
 			fetcher: async () => {
 				calls += 1

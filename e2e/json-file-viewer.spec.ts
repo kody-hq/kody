@@ -152,7 +152,7 @@ test('invalid JSON stays readable in raw mode', async ({ page }) => {
 test('current draft content is previewed without fetching the saved revision', async ({
 	page,
 }) => {
-	const requests: string[] = []
+	const requests: Array<string> = []
 	page.on('request', (request) => requests.push(request.url()))
 	await page.goto('https://json.test/?draft')
 	await expect(page.getByRole('tree')).toContainText('current: true')

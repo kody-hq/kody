@@ -59,7 +59,7 @@ import {
 
 type MessageTone = 'info' | 'error'
 
-const workflowColumns: RecordTableColumn[] = [
+const workflowColumns: Array<RecordTableColumn> = [
 	{ key: 'name', label: 'Workflow', primary: true },
 	{ key: 'source', label: 'Source' },
 	{ key: 'status', label: 'Status' },

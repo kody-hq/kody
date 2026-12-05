@@ -7,7 +7,6 @@
  */
 type JsonRecord = Record<string, unknown>
 
-/** Must match `vectorIndexSplitCount` in the worker's vector-index-resolver.ts. */
 export const splitVectorIndexCount = 16
 
 export const vectorIndexLayoutVar = 'CAPABILITY_VECTOR_INDEX_LAYOUT'

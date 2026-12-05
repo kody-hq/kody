@@ -632,7 +632,7 @@ export function FilesPage({
 	}
 
 	function enqueueUploads(
-		files: File[],
+		files: Array<File>,
 		target?: FileMetadata,
 		explicit?: { id: string | undefined },
 	) {
@@ -832,7 +832,7 @@ export function FilesPage({
 			/>
 		)
 	}
-	function contextActions(target: Element): ContextAction[] | undefined {
+	function contextActions(target: Element): Array<ContextAction> | undefined {
 		// A file kept on screen while the next one loads is not the selected
 		// file, so no action here would mean what the reader sees.
 		if (target.closest('[data-stale-preview]')) return
@@ -918,7 +918,7 @@ export function FilesPage({
 						},
 					]
 				: undefined
-		const actions: ContextAction[] = [
+		const actions: Array<ContextAction> = [
 			{
 				id: 'open',
 				label:
@@ -2526,7 +2526,11 @@ export function FilesPage({
 		</ContextMenuSurface>
 	)
 }
-function isDescendant(files: FileMetadata[], id: string, ancestorId: string) {
+function isDescendant(
+	files: Array<FileMetadata>,
+	id: string,
+	ancestorId: string,
+) {
 	const visited = new Set<string>()
 	let current: string | undefined = id
 	while (current && !visited.has(current)) {
@@ -2537,8 +2541,8 @@ function isDescendant(files: FileMetadata[], id: string, ancestorId: string) {
 	return false
 }
 
-function itemPath(files: FileMetadata[], id: string) {
-	const path: string[] = []
+function itemPath(files: Array<FileMetadata>, id: string) {
+	const path: Array<string> = []
 	const visited = new Set<string>()
 	let current: string | undefined = id
 	while (current && !visited.has(current)) {
@@ -3028,7 +3032,7 @@ function WorkspaceHome({
 	onCommitRename,
 }: {
 	repoBrowser?: {
-		columnFiles: FileMetadata[]
+		columnFiles: Array<FileMetadata>
 		loadingFolderId?: string
 		href: (id: string) => string
 		openHref: (id: string) => string
