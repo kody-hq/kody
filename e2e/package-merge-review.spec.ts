@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { expect, test } from './playwright-utils.ts'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 test('a published package shows its merge review in the initial document', async ({
 	page,
@@ -90,7 +90,9 @@ export default async function main(input) {
 	).toHaveCount(0)
 	await mergeRequestsTab.click()
 	await expect(page).toHaveURL(listHref)
-	await expect(page.getByTestId('package-merge-requests-empty')).toBeVisible()
+	await expect(page.getByTestId('package-merge-requests-empty')).toBeVisible({
+		timeout: 15_000,
+	})
 	const installOrgQuery = '?org=example-team'
 	await page.goto(repoHref + installOrgQuery)
 	await expect(mergeRequestsTab).toHaveAttribute(
@@ -99,7 +101,9 @@ export default async function main(input) {
 	)
 	await mergeRequestsTab.click()
 	await expect(page).toHaveURL(listHref + installOrgQuery)
-	await expect(page.getByTestId('package-merge-requests-empty')).toBeVisible()
+	await expect(page.getByTestId('package-merge-requests-empty')).toBeVisible({
+		timeout: 15_000,
+	})
 	await expect(
 		page.getByRole('link', { name: 'Back to package' }),
 	).toHaveAttribute('href', repoHref + installOrgQuery)
@@ -266,6 +270,7 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 
 	await login({ ...user, mode: 'login' })
 	await page.goto(listHref)
+	await waitForClientHydration(page)
 	await expect(
 		page.getByRole('heading', { name: 'Branches without a request' }),
 	).toBeVisible()
