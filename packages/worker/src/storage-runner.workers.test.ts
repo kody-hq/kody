@@ -319,6 +319,30 @@ test('in-write storage check rolls back key/value writes that exceed the limit',
 	})
 })
 
+test('limited set times the real StorageRunner RPC without changing the write result', async () => {
+	await ensureStorageRunnerTestSchema()
+	const runner = runnerFor('user-timed-limited-set')
+	const timing: Array<{ name: string; durationMs: number }> = []
+	const payload = { key: 'key', value: 'value', maxDatabaseBytes: 1_000_000 }
+	const timed = await runner.setValueWithinLimit(payload, timing)
+	expect(timed).toMatchObject({
+		withinLimit: true,
+		result: { ok: true, key: 'key' },
+	})
+	expect(timing).toEqual([
+		{ name: 'storage_set_setup', durationMs: expect.any(Number) },
+		{ name: 'storage_set_post_write', durationMs: expect.any(Number) },
+		{ name: 'storage_set_to_do_entry', durationMs: expect.any(Number) },
+		{ name: 'storage_set_sqlite', durationMs: expect.any(Number) },
+	])
+	const untimed = await runner.setValueWithinLimit(payload)
+	expect(untimed).not.toHaveProperty('writeTiming')
+	expect(untimed).toMatchObject({
+		withinLimit: true,
+		result: { ok: true, key: 'key' },
+	})
+})
+
 test('in-write storage check rolls back SQL writes and keeps RETURNING rows', async () => {
 	const { runner, tools } = await seedBucketNearLimit(
 		'storage-inwrite-sql',

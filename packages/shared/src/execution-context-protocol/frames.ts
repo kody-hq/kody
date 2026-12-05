@@ -349,6 +349,7 @@ export const ecpHopSampleTimingFields = [
 	'atMs',
 	'ms',
 	'connectMs',
+	// Sum of the exclusive top-level Server-Timing phases.
 	'serverMs',
 	'leaseMs',
 	'leaseSessionMs',
@@ -363,14 +364,27 @@ export const ecpHopSampleTimingFields = [
 	'storageUsageMs',
 	'storageUsageMeterMs',
 	'storageUsageInventoryMs',
+	'storageInventorySqlMs',
+	'storageInventoryRowsRead',
+	'storageInventoryRetryCount',
+	'storageInventoryD1RetryCount',
+	'storageInventoryBackoffMs',
 	'storageUsageProbeMs',
 	'storageSetRpcMs',
+	'storageSetSetupMs',
+	'storageSetToDoEntryMs',
+	'storageSetSqliteMs',
+	'storageSetPostWriteMs',
 ] as const
+
+export const ecpStorageInventoryRegionPattern = /^[A-Za-z0-9_-]{1,32}$/
 
 export type EcpHopSample = {
 	op: string
 	atMs: number
 	ms: number
+	storageInventoryRegion?: string
+	storageInventoryPrimary?: boolean
 } & Partial<Record<(typeof ecpHopSampleTimingFields)[number], number>>
 export const ecpHopOpMaxLength = 80
 export const ecpHopOperationLimit = 20

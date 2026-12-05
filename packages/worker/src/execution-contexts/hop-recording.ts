@@ -2,6 +2,7 @@ import {
 	ecpHopOpMaxLength,
 	ecpHopRecordingChunkSize,
 	ecpHopSampleTimingFields,
+	ecpStorageInventoryRegionPattern,
 	type EcpHopSample,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import * as Sentry from '@sentry/cloudflare'
@@ -75,7 +76,8 @@ export function readHopRecordingChunk(
 	const samples: Array<EcpHopSample> = []
 	for (const item of value) {
 		if (!item || typeof item !== 'object') return null
-		const { op, atMs, ms } = item as Record<string, unknown>
+		const { op, atMs, ms, storageInventoryRegion, storageInventoryPrimary } =
+			item as Record<string, unknown>
 		if (
 			typeof op !== 'string' ||
 			op.length > ecpHopOpMaxLength ||
@@ -88,6 +90,15 @@ export function readHopRecordingChunk(
 		for (const field of ecpHopSampleTimingFields) {
 			const metric = item[field] as unknown
 			if (isTiming(metric)) sample[field] = metric
+		}
+		if (
+			typeof storageInventoryRegion === 'string' &&
+			ecpStorageInventoryRegionPattern.test(storageInventoryRegion)
+		) {
+			sample.storageInventoryRegion = storageInventoryRegion
+		}
+		if (typeof storageInventoryPrimary === 'boolean') {
+			sample.storageInventoryPrimary = storageInventoryPrimary
 		}
 		samples.push(sample)
 	}
