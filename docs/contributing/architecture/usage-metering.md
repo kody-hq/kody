@@ -366,124 +366,84 @@ per-user dollars are not a bill share. Worker ids stay in UserMeter and AE
 
 ## Sinks
 
-`recordUsage()` picks its sink by environment:
+`recordUsage()` picks a sink by environment.
 
-1. **Workers Analytics Engine is the write path in production and preview**
-   (`USAGE_EVENTS` dataset binding, configured for the `production` and
-   `preview` environments in `packages/worker/wrangler.jsonc`). When the binding
-   is present, each event is one non-blocking `writeDataPoint` call and nothing
-   else — a per-event D1 upsert would serialize every metered request (execute,
-   fetch, email, jobs, ...) on D1's single writer. Data point layout (see
-   `usageEventBlobIndexes` in `packages/worker/src/usage/record-usage.ts`):
-   - `indexes`: `[userId]` where `userId` is the org billing id
-   - `blobs` (Analytics Engine `blob1` through `blob12`):
-     - blob1: org billing id (same as `UsageEvent.userId`)
-     - blob2: `eventType`
-     - blob3: `entityId ?? ''`
-     - blob4: `outcome`
-     - blob5: event `timestamp` (ISO 8601)
-     - blob6: `surface ?? ''`
-     - blob7: `executeShape ?? ''`
-     - blob8: `cacheReuse ?? ''`
-     - blob9: `packageId ?? ''` (empty means Ad hoc for customer credit
-       attribution on `/@<slug>/-/usage`)
-     - blob10: `actorUserId` (`''` for Automation; otherwise defaults to org
-       billing id when unset on the event)
-     - blob11: `automationSource` (`''` | `webhook` | `schedule` | `email`)
-     - blob12: `connectionKey ?? ''` (see Connection attribution)
-   - `doubles`:
+1. **Analytics Engine (production and preview write path).** `USAGE_EVENTS`
+   (`packages/worker/wrangler.jsonc`): one non-blocking `writeDataPoint` per
+   event and nothing else, because per-event D1 upserts would serialize every
+   metered request on D1's single writer. Layout (`usageEventBlobIndexes`):
+   - `indexes`: `[userId]` (org billing id).
+   - blobs: 1 billing id, 2 `eventType`, 3 `entityId ?? ''`, 4 `outcome`, 5 ISO
+     `timestamp`, 6 `surface`, 7 `executeShape`, 8 `cacheReuse`, 9 `packageId`
+     (empty is Ad hoc on `/@<slug>/-/usage`), 10 `actorUserId`, 11
+     `automationSource`, 12 `connectionKey`, 13 `errorName` (empty strings when
+     unset).
+   - doubles:
      `[durationMs ?? 0, cpuMs ?? 0, bytes ?? 0, codeChars ?? 0, paramsChars ?? 0]`.
-     Coalesced points (`coalescedCountUsageEventTypes`:
+     Coalesced types (`coalescedCountUsageEventTypes`:
      `durable_object_gb_seconds`, `durable_object_rows_read`,
-     `durable_object_platform_rows_read`) store the coalesced unit count in the
-     third double instead of bytes so hourly rollups can recover `event_count`.
-     `codeChars` is double4 (module-graph text length on
-     `dynamic_worker_invoke`). `paramsChars` is double5 (key-sorted JSON length
-     of evaluate `params`; **0** when `params` is omitted, `null`, a non-object,
-     an array, or empty `{}`). `git_push` points append `waitMs`, `queueDepth`,
-     and `attempts` as double6 to double8; other event types keep five doubles.
+     `durable_object_platform_rows_read`) store the unit count in double3 so
+     rollups recover `event_count`. `git_push` appends `waitMs`, `queueDepth`,
+     `attempts` as double6 to double8.
 
-   Analytics Engine is the analysis store (sampling-tolerant, high cardinality).
-   Do not build enforcement on it.
+   AE is the sampling-tolerant analysis store. Never enforce on it.
 
-2. **D1 `usage_rollups` is a derived aggregate** (defined in
-   `packages/worker/migrations/0001-squashed-init.sql`): per-user, per-metric,
-   per-month counters:
-   - key: `(user_id, metric, month)` where `metric` is the `eventType` and
-     `month` is the UTC `YYYY-MM` prefix of the event timestamp
-   - counters: `event_count`, `error_count`, `total_duration_ms`,
-     `total_cpu_ms`, `total_bytes`
+2. **D1 `usage_rollups` (derived).** Key `(user_id, metric, month)` (metric is
+   `eventType`, month UTC `YYYY-MM`); counters `event_count`, `error_count`,
+   `total_duration_ms`, `total_cpu_ms`, `total_bytes`. `kody-jobs` cron forwards
+   to origin `JobsHost`, which runs `aggregateUsageRollups`
+   (`usage/aggregate-rollups.ts`, gated by `shouldRunUsageAggregationCron`)
+   hourly: AE SQL for the current month by billing id and metric, weighted by
+   `_sample_interval`, batch-upserting absolute values (idempotent, not
+   increments).
+   - Live-owner guard keeps live users and live orgs (team wallets need a row);
+     soft-deleted owners are dropped and their current-month rows removed.
+   - AE retention (~90 days) covers the month; prior months stay untouched.
+   - AE returns HTTP 422 when an `if()` mixes a `doubleN` branch with an Integer
+     literal, so fallbacks are `1.0` / `0.0` (`aggregate-rollups.node.test.ts`
+     guards it).
+   - Needs `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` and `USAGE_EVENTS`;
+     otherwise no-ops with a debug log.
+   - **Local-dev fallback:** without `USAGE_EVENTS`, `recordUsage` upserts
+     `usage_rollups` per event.
 
-   In production/preview the rows are recomputed hourly by
-   `aggregateUsageRollups` in `packages/worker/src/usage/aggregate-rollups.ts`
-   (gated by `shouldRunUsageAggregationCron` in the scheduled handler).
-   `kody-jobs` fires cron and forwards to origin `JobsHost`, which runs this
-   lane: it queries the Analytics Engine SQL API for the current UTC month
-   grouped by billing id and metric (weighting by `_sample_interval`, since
-   Analytics Engine samples under load) and batch-upserts absolute values — an
-   idempotent recompute, not increments. The live-owner guard keeps a row when
-   the id is a live user or a live org, so a team org wallet still has a rollup
-   to debit. Soft-deleted owners are left out and their current-month rows are
-   removed. Analytics Engine retention (~90 days) always covers a full month, so
-   month-to-date recompute is complete; prior months already in D1 stay
-   untouched. Analytics Engine rejects the whole query (HTTP 422) when an `if()`
-   mixes a `doubleN` branch with an Integer literal, so fallbacks in that query
-   are Float literals (`1.0`, `0.0`); `aggregate-rollups.node.test.ts` guards
-   this. The aggregation needs `CLOUDFLARE_ACCOUNT_ID` and
-   `CLOUDFLARE_API_TOKEN` and no-ops with a debug log when either (or the
-   `USAGE_EVENTS` binding) is missing.
+   Rollups are the cheap month-to-date read: one lookup per user, metric and
+   month.
 
-   **Local-dev direct fallback:** when `USAGE_EVENTS` is absent (local dev,
-   tests), `recordUsage` upserts `usage_rollups` directly per event, so local
-   admin pages and workers-unit tests work without Analytics Engine access.
+3. **D1 `usage_attribution_daily`** (`/@<slug>/-/usage` breakdown): daily units
+   per billing id, package and meter, with `actor_user_id` and
+   `automation_source` mirroring `blob10` / `blob11`. Local dev upserts per
+   write; production recomputes in `usage/credit-attribution.ts`. Populate
+   attribution on events (or rely on defaults) so these are not null.
 
-   The rollup is the cheap read path for month-to-date admin and cohort views:
-   one point lookup per user, metric, and month.
-
-3. **D1 `usage_attribution_daily`** (billable-unit breakdown for
-   `/@<slug>/-/usage`) stores daily units per org billing id, package, and
-   meter. Columns `actor_user_id` and `automation_source` mirror Analytics
-   Engine `blob10` and `blob11`. Local dev upserts them on each billable
-   `recordUsage` write; production recomputes from Analytics Engine in
-   `packages/worker/src/usage/credit-attribution.ts`. Writers should populate
-   attribution on the event (or rely on the `usageEventBlobs()` defaults) so
-   these columns are not left null when actor or automation context exists.
-
-4. **D1 `usage_connection_daily`** (per-connection usage for the Agents page)
-   stores daily units per org billing id, connection (`credential_kind`,
-   `holder_user_id`, `credential_id` split from `blob12`), package (`blob9`),
-   and event type (`execute`, `dynamic_worker_day`, `dynamic_worker_invoke`).
-   The hourly `usage_aggregation` lane runs `aggregateConnectionUsageDaily`
-   (`packages/worker/src/usage/connection-usage-rollup.ts`): it rewrites
-   yesterday and today with absolute `_sample_interval` sums, writes only rows
-   that changed, deletes yesterday's rows Analytics Engine no longer reports
-   (only when it returned rows for yesterday; today's rows are never deleted
-   because ingestion lags), and prunes days older than 14. Local dev upserts on
-   each `recordUsage` write. Rows with an empty `credential_kind` predate
-   connection tracking. `loadConnectionUsage` in `connection-usage.ts` reads it
-   for the page org on `/@<slug>/-/agents`: everyone sees their own connections;
-   `billing:read` adds Automation, other people by username only, and untracked
-   units. Package names follow the team Repositories rule (`canSeeResource`): a
-   package the viewer cannot see keeps its units under a generic label, and team
-   packages do not link until they have detail pages.
+4. **D1 `usage_connection_daily`** (Agents page): daily units per billing id,
+   connection (`credential_kind`, `holder_user_id`, `credential_id` from
+   `blob12`), package and type (`execute`, `dynamic_worker_day`,
+   `dynamic_worker_invoke`). The hourly lane runs
+   `aggregateConnectionUsageDaily` (`usage/connection-usage-rollup.ts`):
+   rewrites yesterday and today with absolute sums, writes only changes, deletes
+   yesterday's vanished rows only when AE returned rows for yesterday (never
+   today's, ingestion lags) and prunes days older than 14. Empty
+   `credential_kind` predates tracking. `loadConnectionUsage` serves
+   `/@<slug>/-/agents`: everyone sees their own connections; `billing:read` adds
+   Automation, others by username only, and untracked units. Packages the viewer
+   cannot see (`canSeeResource`) keep a generic label; team packages do not link
+   until they have detail pages.
 
 ## Agent package conversation uses
 
-Separate from `usage_rollups`, D1 table `agent_package_conversation_uses` (also
-defined in `0001-squashed-init.sql`) tracks **distinct conversations** in which
-a signed-in user’s agents used a saved package via MCP `execute` (package-export
-runs attributed to that execute call, plus static/dynamic `kody:@…` deps
-attributed to that execute call’s `conversationId`).
+D1 `agent_package_conversation_uses` (not `usage_rollups`) counts **distinct
+conversations** where a user's agents used a saved package via MCP `execute`
+(export runs plus static and dynamic `kody:@…` deps under that call's
+`conversationId`).
 
-- Key: `(user_id, package_id, conversation_id)` — upsert updates `last_used_at`;
-  the same package in the same conversation counts once. Stored
-  `conversation_id` values are SHA-256 hex digests of the MCP conversation id
-  (cardinality only; not reversible to the raw id).
-- MCP server instructions do **not** inject popularity rankings from this table.
-- Writes are best-effort and never throw into the invoke path (same spirit as
-  `recordUsage`). Do **not** widen `usage_rollups` for conversation cardinality.
+- Key `(user_id, package_id, conversation_id)`; upserts bump `last_used_at`.
+  `conversation_id` is a SHA-256 hex digest (cardinality only).
+- MCP instructions never inject popularity rankings from it.
+- Writes are best-effort and never throw. Do **not** widen `usage_rollups` for
+  conversation cardinality.
 
-Helpers live in `packages/worker/src/usage/agent-package-conversation-uses.ts`.
+Helpers: `usage/agent-package-conversation-uses.ts`.
 
 ## Helper contract
 
@@ -503,34 +463,20 @@ await recordUsage(env, {
 })
 ```
 
-`usageAttributionFieldsFromRequest` maps a `RequestContext` to `actorUserId` /
-`automationSource` when the chokepoint has one: interactive requests stamp the
-signed-in actor; Automation requests use `actorUserId: ''` and the closed
-automation source when present.
+`usageAttributionFieldsFromRequest` stamps the signed-in actor, or
+`actorUserId: ''` plus the automation source for Automation.
 
-Guarantees and rules:
-
-- `recordUsage` **never throws and never rejects.** Metering must not break the
-  path it observes. Sink failures are logged at warn level; expected local-dev
-  degradation is logged at debug level.
-- Every recorded event also emits a `kody.usage.{eventType}` **trace span**
-  (when Workers tracing is available) with `kody.user_id`, `kody.event_type`,
-  `kody.outcome`, and the optional `kody.entity_id` / `kody.duration_ms` /
-  `kody.bytes` attributes. It nests under the active platform span, so traces
-  become searchable by user and feature with no chokepoint changes. Span
-  emission follows the same never-throws contract.
-- It accepts any object with optional `USAGE_EVENTS` / `APP_DB` bindings
-  (`UsageEnv`), so the full `Env` can be passed directly.
-- **Graceful degradation:** in local dev and tests where the Analytics Engine
-  binding is not present, the event is logged via `console.debug` and upserted
-  into `usage_rollups` directly; when `APP_DB` is missing (or the table does not
-  exist), the rollup write is skipped with a debug log.
-- If `userId` is empty, the event is skipped entirely. Callers on paths that can
-  run without a user (for example anonymous gateway fetches) must guard with
-  `if (userId)` and not invent placeholder ids.
-- The returned promise resolves quickly (one `writeDataPoint`, or one D1 upsert
-  in local dev). `await` it inline, or pass it to `ctx.waitUntil(...)` inside
-  Durable Objects when the caller must not block.
+- **Never throws or rejects.** Sink failures log at warn; expected local
+  degradation at debug.
+- Emits a `kody.usage.{eventType}` trace span (`kody.user_id`,
+  `kody.event_type`, `kody.outcome`, optional `kody.entity_id`,
+  `kody.duration_ms`, `kody.bytes`) under the active span, same no-throw rule.
+- Accepts any `UsageEnv` (optional `USAGE_EVENTS` / `APP_DB`), so pass `Env`.
+- Without AE: `console.debug` plus direct rollup upsert; without `APP_DB` or the
+  table, skipped with a debug log.
+- Empty `userId` skips the event. Paths that can run anonymously guard with
+  `if (userId)`; never invent placeholder ids.
+- Resolves quickly: `await` inline, or `ctx.waitUntil(...)` in Durable Objects.
 
 ## Recipe: instrumenting a new chokepoint
 
