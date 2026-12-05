@@ -63,6 +63,11 @@ test('forwards API routes with only safe headers and CORS on the response', asyn
 				'If-None-Match': '"abc"',
 				'Kody-Package-Wasm-Grant': 'kwg1.grant',
 				'X-Kody-Client-Capabilities': 'esm-modules, wasm-modules',
+				'X-Kody-Client': 'cli',
+				'X-Kody-Client-Version': '3.68.9',
+				'X-Kody-Client-Built-At': '2026-01-01T00:00:00.000Z',
+				'X-Kody-Client-Platform': 'linux/x64/node26',
+				'X-Kody-Client-Install-Id': '120b3425-b6ec-4466-b4f3-f194d9a1f112',
 			},
 			body: JSON.stringify({ path: ['kody', 'x'], args: [] }),
 		}),
@@ -76,6 +81,17 @@ test('forwards API routes with only safe headers and CORS on the response', asyn
 	expect(request?.headers.get('Authorization')).toBe(`Bearer ${token}`)
 	expect(request?.headers.get('Cookie')).toBeNull()
 	expect(request?.headers.get('X-Kody-Internal')).toBeNull()
+	expect(request?.headers.get('X-Kody-Client')).toBe('cli')
+	expect(request?.headers.get('X-Kody-Client-Version')).toBe('3.68.9')
+	expect(request?.headers.get('X-Kody-Client-Built-At')).toBe(
+		'2026-01-01T00:00:00.000Z',
+	)
+	expect(request?.headers.get('X-Kody-Client-Platform')).toBe(
+		'linux/x64/node26',
+	)
+	expect(request?.headers.get('X-Kody-Client-Install-Id')).toBe(
+		'120b3425-b6ec-4466-b4f3-f194d9a1f112',
+	)
 	expect(request?.headers.get('If-None-Match')).toBe('"abc"')
 	expect(request?.headers.get('Kody-Package-Wasm-Grant')).toBe('kwg1.grant')
 	expect(request?.headers.get('X-Kody-Client-Capabilities')).toBe(
@@ -149,6 +165,9 @@ test('answers CORS preflight without forwarding', async () => {
 	expect(response.status).toBe(204)
 	expect(response.headers.get('Access-Control-Allow-Headers')).toContain(
 		'Authorization',
+	)
+	expect(response.headers.get('Access-Control-Allow-Headers')).toContain(
+		'X-Kody-Client-Install-Id',
 	)
 	expect(forwarded).toHaveLength(0)
 })

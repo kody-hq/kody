@@ -28,6 +28,11 @@
 			"pattern": "status.kody.codes",
 			"custom_domain": true,
 		},
+		// The *kody.build/* redirect route would otherwise shadow the custom domain.
+		{
+			"pattern": "status.kody.build/*",
+			"zone_name": "kody.build",
+		},
 	],
 	"services": [
 		{

@@ -404,7 +404,9 @@ a public jobs hostname. It does not probe `kody-platform` HTTP (`kody-platform`
 is health-only and not a public product surface). It never touches `APP_DB` (see
 decision record [0004](./decisions/0004-status-page-separate-worker.md)).
 Component probes do not use the status hostname. The legacy `status.kody.codes`
-custom domain stays attached on the `kody.codes` zone for redirects.
+custom domain stays attached on the `kody.codes` zone for redirects. The
+`status.kody.build/*` Worker route takes precedence over the `*kody.build/*`
+redirect route.
 
 Code deploys are automated by the production deploy workflow
 (`.github/workflows/deploy.yml` job `deploy-status-worker`) when a `main` push

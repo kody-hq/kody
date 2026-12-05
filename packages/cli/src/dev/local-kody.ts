@@ -37,6 +37,7 @@ import {
 import { collectPackageCheckFiles } from '../package-check-files.js'
 import type { KodyPackageManifest } from '../package-manifest.js'
 import { readPackageVersion } from '../package-info.js'
+import { cliApiHeaders } from '../client-telemetry.js'
 import { publishRefusalMessage } from '../publish-exit.js'
 import { StructuredCliError } from '../structured-error.js'
 import { userCacheDir } from '../workerd-binary.js'
@@ -455,9 +456,11 @@ export function createLocalKodyUpstream(input: {
 				`${input.kody.origin}/v1/capability-proxy/call`,
 				{
 					method: 'POST',
+					redirect: 'error',
 					headers: {
 						authorization: `Bearer ${input.kody.apiToken}`,
 						'content-type': 'application/json',
+						...cliApiHeaders(),
 					},
 					body: JSON.stringify({ path: ['kody', operation], args: [args] }),
 				},

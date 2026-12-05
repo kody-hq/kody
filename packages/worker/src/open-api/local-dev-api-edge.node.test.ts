@@ -31,6 +31,7 @@ test('forwarded API requests drop cookies and internal headers', () => {
 				Authorization: 'Bearer abc',
 				Cookie: 'kody_session=secret',
 				'X-Kody-Internal': '1',
+				'X-Kody-Client': 'cli',
 				'Content-Type': 'application/json',
 			},
 			body: '{}',
@@ -39,6 +40,7 @@ test('forwarded API requests drop cookies and internal headers', () => {
 	expect(forwarded.headers.get('Authorization')).toBe('Bearer abc')
 	expect(forwarded.headers.get('Cookie')).toBeNull()
 	expect(forwarded.headers.get('X-Kody-Internal')).toBeNull()
+	expect(forwarded.headers.get('X-Kody-Client')).toBe('cli')
 	expect(forwarded.method).toBe('POST')
 })
 

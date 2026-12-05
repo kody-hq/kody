@@ -17,6 +17,8 @@ Local admin: `kody@example.com` / `ilikecode`.
 ```bash
 npm run control-kody -- login
 npm run control-kody -- request GET /admin 403
+npm run control-kody -- request GET /admin/insights/client-versions 403
+npm run control-kody -- request GET /admin/insights/client-versions.json 403
 ```
 
 ## Assert
@@ -24,6 +26,10 @@ npm run control-kody -- request GET /admin 403
 - `/admin/`, `/admin/$`, `/admin/users`, `/admin/orgs`, `/admin/orgs/$orgSlug`,
   `/admin/feature-flags`, `/admin/starter-templates`,
   `/admin/starter-templates/new`
+- `/admin/insights/client-versions` switches between install and distinct-user
+  curves for CLI and desktop. `/admin/insights/client-versions.json?days=30` and
+  `adminClientVersionReport({ days: 30 })` expose the same admin-only
+  aggregates.
 - Starter templates list existing `@kody` packages with rank, enabled, and a
   Ready or Failed manifest badge. Add validates `package.json#kody.starter` and
   blocks until every check passes.

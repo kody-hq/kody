@@ -734,6 +734,10 @@
 					"dataset": "kody_recap_events",
 				},
 				{
+					"binding": "CLIENT_VERSION_EVENTS",
+					"dataset": "kody_client_version_events",
+				},
+				{
 					"binding": "D1_REPLICA_READ_EVENTS",
 					"dataset": "kody_d1_replica_read_events",
 				},
@@ -1340,6 +1344,10 @@
 				{
 					"binding": "RECAP_EVENTS",
 					"dataset": "kody_recap_events_preview",
+				},
+				{
+					"binding": "CLIENT_VERSION_EVENTS",
+					"dataset": "kody_client_version_events_preview",
 				},
 				{
 					"binding": "D1_REPLICA_READ_EVENTS",

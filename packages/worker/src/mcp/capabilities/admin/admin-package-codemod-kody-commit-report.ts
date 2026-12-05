@@ -1,19 +1,13 @@
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
+import { codemodParentFixAt } from '#worker/package-codemods/kody-commit.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	adminCapabilityAccess,
 	auditAdminCapabilityInvocation,
 	resolveActingAdminPerson,
 } from './admin-shared.ts'
-
-/**
- * Codemod writes before this went through a destructive repo session publish
- * that committed with no parent (fixed by "apply writes only changed text
- * files and keeps the parent commit").
- */
-export const codemodParentFixAt = '2026-11-16T16:10:56.000Z'
 
 const count = z.number().int().nonnegative()
 

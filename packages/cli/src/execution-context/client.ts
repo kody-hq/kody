@@ -13,6 +13,7 @@ import {
 	type EcpCryptoKey,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import type { AdvertisedMachineCapability } from './machine-capabilities.js'
+import { cliApiHeaders } from '../client-telemetry.js'
 import {
 	formatUnreachableApiMessage,
 	requestSentStatus,
@@ -132,9 +133,11 @@ export async function signedFetch(input: {
 			new URL(input.pathAndQuery, input.apiUrl),
 			{
 				method: input.method,
+				redirect: 'error',
 				signal: input.signal,
 				headers: {
 					...input.headers,
+					...cliApiHeaders(),
 					[ecpSignatureHeader]: formatEcpSignatureHeader(signature),
 					...(input.runId ? { [ecpRunHeader]: input.runId } : {}),
 				},
@@ -206,7 +209,11 @@ export async function registerContext(input: {
 				`${executionContextsPath}/registration-challenge${query}`,
 				input.apiUrl,
 			),
-			{ method: 'POST', headers: auth },
+			{
+				method: 'POST',
+				redirect: 'error',
+				headers: { ...cliApiHeaders(), ...auth },
+			},
 		)
 	} catch (error) {
 		throwUnreachableApi(input.apiUrl, error)
@@ -418,6 +425,7 @@ export async function fetchServerKeys(input: {
 	try {
 		response = await (input.fetchFn ?? fetch)(
 			new URL(`${executionContextsPath}/server-keys`, input.apiUrl),
+			{ redirect: 'error', headers: cliApiHeaders(input.env) },
 		)
 	} catch (error) {
 		throwUnreachableApi(input.apiUrl, error)
@@ -473,7 +481,9 @@ export async function apiJson(input: {
 	try {
 		response = await (input.fetchFn ?? fetch)(url, {
 			method: input.method,
+			redirect: 'error',
 			headers: {
+				...cliApiHeaders(),
 				authorization: `Bearer ${input.token}`,
 				...(input.body === undefined
 					? {}

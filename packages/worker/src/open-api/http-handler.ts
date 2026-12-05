@@ -36,6 +36,7 @@ import {
 	usageAttributionFieldsFromRequest,
 } from '#worker/usage/record-usage.ts'
 import { authenticateApiRequest } from './authenticate.ts'
+import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
 import {
 	handleExecutionContextKeyRoute,
@@ -327,6 +328,14 @@ async function handleOperation(input: {
 			),
 		)
 		const result = { ...redeemed.token, login_org: redeemed.loginOrg }
+		input.waitUntil(
+			recordClientVersion({
+				env: input.env,
+				headers: input.request.headers,
+				surface: 'api',
+				userId: () => redeemed.userId,
+			}),
+		)
 		if (shouldCheckNativeOutput(input.env)) {
 			assertNativeOutputMatchesSchema({
 				operationId: matchedOperation.operationId,

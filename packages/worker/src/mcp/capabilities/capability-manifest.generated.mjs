@@ -14193,6 +14193,147 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPackageCodemodKodyCommitReportOutput = {\n\tparentFixAt: string\n\tbyCodemod: Array<{\n\tcodemodId: string\n\t/** Live packages a codemod wrote a commit to. */\n\tpackages: number\n\t/** Of those, packages written before the parent fix: upper bound on packages given a parentless commit. */\n\tpackagesBeforeParentFix: number\n\t/** Packages still serving the codemod commit; packageGet reads the serving commit while a publish is held, so it reports kody_commit for them. */\n\tpackagesStillServingKodyCommit: number\n}>\n\t/** Distinct live packages any codemod wrote to before the parent fix. */\n\tpackagesBeforeParentFix: number\n}"
 				},
 				{
+					"name": "adminPackageHistoryRepair",
+					"domain": "admin",
+					"description": "Reconnect public package history that a pre-fix codemod cut with a parentless commit, so fork owners can plain-git diff their origin_commit against the listing pin. Adds one merge commit per package (files unchanged, no history rewritten) through the normal publish path; only publicly listed packages whose listing predates the codemod, never history an owner replaced with a confirmed destructive overwrite, skips packages opted out of Kody migrations or whose owner rejected a repair, and locked packages get a merge request instead. Dry run by default; page with cursor, which keeps the packageIds filter.",
+					"keywords": [
+						"admin",
+						"codemod",
+						"parentless",
+						"history",
+						"repair",
+						"origin_commit",
+						"fork",
+						"graft"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"apply": {
+								"description": "Publish repairs. Omit or false for a dry run.",
+								"type": "boolean"
+							},
+							"packageIds": {
+								"description": "Limit to these packages, for a canary.",
+								"maxItems": 50,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
+							},
+							"cursor": {
+								"type": "string",
+								"minLength": 1
+							},
+							"limit": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 10
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"runId": {
+								"description": "Ledger run for this page when applying; null on a dry run.",
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"items": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"packageId": {
+											"type": "string"
+										},
+										"kodyId": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string",
+											"enum": [
+												"repaired",
+												"would_repair",
+												"proposed",
+												"clean",
+												"skipped",
+												"failed"
+											],
+											"description": "repaired: repair merge published. proposed: locked package, a merge request holds it for owner approval. clean: nothing cut off is missing."
+										},
+										"grafts": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											},
+											"description": "Previously served commits the repair merge adds as parents."
+										},
+										"beforeCommit": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"commit": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"detail": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"packageId",
+										"kodyId",
+										"status",
+										"grafts",
+										"beforeCommit",
+										"commit",
+										"detail"
+									],
+									"additionalProperties": false
+								}
+							},
+							"nextCursor": {
+								"description": "Pass as cursor for the next page; null when done.",
+								"type": [
+									"string",
+									"null"
+								]
+							}
+						},
+						"required": [
+							"runId",
+							"items",
+							"nextCursor"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageHistoryRepairInput = {\n\t/** Publish repairs. Omit or false for a dry run. */\n\tapply?: boolean\n\t/** Limit to these packages, for a canary. */\n\tpackageIds?: Array<string>\n\tcursor?: string\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminPackageHistoryRepairOutput = {\n\t/** Ledger run for this page when applying; null on a dry run. */\n\trunId: string | null\n\titems: Array<{\n\tpackageId: string\n\tkodyId: string\n\t/** repaired: repair merge published. proposed: locked package, a merge request holds it for owner approval. clean: nothing cut off is missing. */\n\tstatus: \"repaired\" | \"would_repair\" | \"proposed\" | \"clean\" | \"skipped\" | \"failed\"\n\t/** Previously served commits the repair merge adds as parents. */\n\tgrafts: Array<string>\n\tbeforeCommit: string | null\n\tcommit: string | null\n\tdetail: string | null\n}>\n\t/** Pass as cursor for the next page; null when done. */\n\tnextCursor: string | null\n}"
+				},
+				{
 					"name": "adminPackageCodemodOwnerNotice",
 					"domain": "admin",
 					"description": "Email the owners of packages a codemod scan flagged before a breaking gateway or credential rule change: what breaks, when, and how to fix it, naming each affected package. Dry run by default; set dryRun false to send. Each owner is emailed once per noticeId. Page with nextCursor.",
@@ -24573,6 +24714,147 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminOrgSeatQuantityReportInput = {\n\tsince?: string\n\tcheckStripe?: boolean\n\tlimit?: number\n\toffset?: number\n}",
 					"outputTypeDefinition": "type AdminOrgSeatQuantityReportOutput = {\n\tsyncs: {\n\tsince: string\n\tevents: number\n\torgs: number\n\tchanges: Array<{\n\tpreviousQuantity: number\n\tnextQuantity: number\n\torgs: number\n}>\n}\n\tstripe?: {\n\tchecked: number\n\tmatching: number\n\tmismatched: number\n\tskipped: number\n\tmismatches: Array<{\n\tstripeQuantity: number\n\tliveSeats: number\n\torgs: number\n}>\n\tnextOffset: number | null\n}\n}"
+				},
+				{
+					"name": "adminClientVersionReport",
+					"domain": "admin",
+					"description": "Read the percentage of 30-day-active CLI and desktop installs or signed-in users on a build older than the given number of days. Includes only dated builds in the denominator; distinct users count by their oldest known active build.",
+					"keywords": [
+						"admin",
+						"client",
+						"version",
+						"age",
+						"compatibility",
+						"telemetry"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"days": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991,
+								"description": "Age threshold, in whole days."
+							}
+						},
+						"required": [
+							"days"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"asOf": {
+								"type": "string"
+							},
+							"activeDays": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"series": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"mode": {
+											"type": "string",
+											"enum": [
+												"installs",
+												"users"
+											]
+										},
+										"clients": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"client": {
+														"type": "string",
+														"enum": [
+															"cli",
+															"desktop"
+														]
+													},
+													"active": {
+														"type": "integer",
+														"minimum": -9007199254740991,
+														"maximum": 9007199254740991
+													},
+													"known": {
+														"type": "integer",
+														"minimum": -9007199254740991,
+														"maximum": 9007199254740991
+													},
+													"points": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"days": {
+																	"type": "integer",
+																	"minimum": -9007199254740991,
+																	"maximum": 9007199254740991
+																},
+																"older": {
+																	"type": "integer",
+																	"minimum": -9007199254740991,
+																	"maximum": 9007199254740991
+																},
+																"percent": {
+																	"type": [
+																		"number",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"days",
+																"older",
+																"percent"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"client",
+													"active",
+													"known",
+													"points"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"mode",
+										"clients"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"asOf",
+							"activeDays",
+							"series"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminClientVersionReportInput = {\n\t/** Age threshold, in whole days. */\n\tdays: number\n}",
+					"outputTypeDefinition": "type AdminClientVersionReportOutput = {\n\tasOf: string\n\tactiveDays: number\n\tseries: Array<{\n\tmode: \"installs\" | \"users\"\n\tclients: Array<{\n\tclient: \"cli\" | \"desktop\"\n\tactive: number\n\tknown: number\n\tpoints: Array<{\n\tdays: number\n\tolder: number\n\tpercent: number | null\n}>\n}>\n}>\n}"
 				},
 				{
 					"name": "adminRecapRollupReport",
