@@ -24,11 +24,16 @@ import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import * as packageSource from '#worker/package-registry/source.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import * as needsClosure from './credential-needs-closure.ts'
+import {
+	buildWriteCredentialMappingStatement,
+	runCredentialMappingWrite,
+} from './credential-mappings.ts'
 import * as stampPresence from './credential-stamp-presence.ts'
 import { attestedPackageStamp, claimedPackageStamp } from './package-stamp.ts'
 import { resolveCredential } from './resolve-credential.ts'
@@ -99,7 +104,7 @@ async function settle<T>(promise: Promise<T>) {
 	)
 }
 
-async function setup() {
+async function setup(activated = false) {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
@@ -110,6 +115,12 @@ async function setup() {
 		username: 'owner',
 		createdAt: now,
 	})
+	if (!activated)
+		await db
+			.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+			.bind(orgId)
+			.run()
+	else await seedActivatedPermissionCoverage(db, orgId)
 	const packageId = crypto.randomUUID()
 	await insertSavedPackage(
 		db,
@@ -240,10 +251,103 @@ async function setup() {
 			actor: callerContext.request?.actor?.userId ?? null,
 		},
 	})
-	return { env, packageId, packageBinding, callerContext, resolve }
+	return {
+		env,
+		orgId,
+		ownerStableId,
+		packageId,
+		packageBinding,
+		callerContext,
+		resolve,
+	}
 }
 
 const aliases = [...Object.keys(values), 'GOOGLE', 'UNKNOWN']
+
+test.each([false, true])(
+	'secret mounts cannot use undeclared names after activation: %s',
+	async (activated) => {
+		const needs = vi
+			.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
+			.mockResolvedValue([])
+		try {
+			const t = await setup(activated)
+			const result = t.resolve('SIGNING_KEY', attestedPackageStamp)
+			if (activated)
+				await expect(result).rejects.toMatchObject({
+					code: 'credential_need_undeclared',
+					key: 'SIGNING_KEY',
+				})
+			else
+				await expect(result).resolves.toMatchObject({
+					ref: '{{secret:SIGNING_KEY|scope=user}}',
+				})
+		} finally {
+			needs.mockRestore()
+		}
+	},
+)
+
+test.each([false, true])(
+	'secret mounts ignore a legacy mapping after activation: %s',
+	async (activated) => {
+		const t = await setup(activated)
+		const { credentialId } = await secretService.findSecret({
+			env: t.env,
+			userId: t.orgId,
+			name: 'SIGNING_KEY',
+		})
+		if (!credentialId) throw new Error('Missing fixture credential')
+		const needs = vi
+			.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
+			.mockResolvedValue([
+				{
+					key: 'HEADER_KEY',
+					provider: 'aws',
+					description: 'Key',
+					multiple: false,
+				},
+			])
+		try {
+			await t.env.APP_DB.prepare(
+				"UPDATE secret_entries SET provider = 'aws' WHERE id = ?",
+			)
+				.bind(credentialId)
+				.run()
+			await runCredentialMappingWrite(
+				t.env.APP_DB,
+				buildWriteCredentialMappingStatement({
+					db: t.env.APP_DB,
+					orgId: t.orgId,
+					packageId: t.packageId,
+					needKey: 'HEADER_KEY',
+					target: { target: 'org' },
+					credentialIds: [credentialId],
+					updatedByUserId: t.ownerStableId,
+					now,
+				}),
+			)
+			await t.resolve('HEADER_KEY', attestedPackageStamp)
+			expect(
+				await t.env.AUDIT_DB.prepare(
+					"SELECT resource_id FROM org_audit_events WHERE action = 'credential.resolve' AND result = 'success'",
+				).first(),
+			).toMatchObject({
+				resource_id: activated
+					? (
+							await secretService.findSecret({
+								env: t.env,
+								userId: t.orgId,
+								name: 'HEADER_KEY',
+							})
+						).credentialId
+					: credentialId,
+			})
+		} finally {
+			needs.mockRestore()
+		}
+	},
+)
 
 test('packageSecrets.get resolves only opaque refs for every alias, stamp, and grant', async () => {
 	const t = await setup()

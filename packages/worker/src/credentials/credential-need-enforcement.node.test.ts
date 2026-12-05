@@ -23,6 +23,7 @@ import * as runtimeArtifacts from '#worker/package-runtime/published-runtime-art
 import * as entitySources from '#worker/repo/entity-sources.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import {
 	createAuditTestDb,
 	createTestOrgAuditWriter,
@@ -31,6 +32,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { openCredentialClient } from './credential-client.ts'
+import type { CredentialCallMapJson } from './credential-call-map.ts'
 import {
 	findDeclaredNeed,
 	isCredentialReferenceDeclared,
@@ -98,6 +100,10 @@ async function setup() {
 		.first<{ id: string }>()
 	const acmeId = ownerIdFromStored(acme!.id)
 	const personalId = personalOrgId(personId)
+	await db
+		.prepare('DELETE FROM unified_permission_coverage WHERE org_id IN (?, ?)')
+		.bind(acmeId, personalId)
+		.run()
 	const storeSecret = async (ownerId: OwnerId, name: string) => {
 		await saveSecret({
 			env,
@@ -180,6 +186,7 @@ async function setup() {
 		orgId: OwnerId
 		packageId: string | null
 		header: string
+		legacyCredentialPicks?: CredentialCallMapJson
 	}) =>
 		expandSecretPlaceholders({
 			request: new Request('https://api.resend.com/emails', {
@@ -190,6 +197,7 @@ async function setup() {
 				userId: input.orgId,
 				email: null,
 				request: requestIn(input.orgId),
+				legacyCredentialPicks: input.legacyCredentialPicks,
 				storageContext: input.packageId
 					? {
 							sessionId: null,
@@ -263,6 +271,78 @@ test('with the flag off a team package fills any placeholder, as today', async (
 		t.fill({ orgId: t.acmeId, packageId, header: 'Bearer {{secret:RESEND}}' }),
 	).resolves.toBe(`Bearer ${keyValue}`)
 })
+
+test.each([false, true])(
+	'package declarations govern gateway, direct reads, and credential(key) after activation: %s',
+	async (activated) => {
+		const t = await setup()
+		await t.storeSecret(t.acmeId, 'resend')
+		const packageId = await t.savePackage({
+			ownerId: t.acmeId,
+			name: '@acme/mailer',
+		})
+		if (activated) await seedActivatedPermissionCoverage(t.db, t.acmeId)
+		enforcement(false)
+		stamp(false)
+		const declarations = declare([])
+		const fill = () =>
+			t.fill({ orgId: t.acmeId, packageId, header: 'Bearer {{secret:resend}}' })
+		const read = () =>
+			resolveCredential({
+				env: t.env,
+				orgId: t.acmeId,
+				actor: t.requestIn(t.acmeId),
+				packageStamp: { kind: 'attested', packageId },
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'secret',
+					name: 'resend',
+					scope: 'user',
+					storageContext: { sessionId: null, appId: null, packageId },
+				},
+			})
+		const key = () =>
+			openCredentialClient(t.clientContext(t.acmeId, packageId), {
+				key: 'resend',
+			})
+		if (activated) {
+			await expect(fill()).rejects.toThrow('credential_need_undeclared')
+			await expect(read()).rejects.toMatchObject({
+				code: 'credential_need_undeclared',
+			})
+			await expect(key()).rejects.toMatchObject({
+				body: { code: 'credential_need_undeclared' },
+			})
+			declarations.mockResolvedValue([need('resend')])
+		}
+		await expect(fill()).resolves.toBe(`Bearer ${keyValue}`)
+		await expect(read()).resolves.toMatchObject({ found: true })
+		await expect(key()).resolves.toMatchObject({ key: 'resend' })
+	},
+)
+
+test.each([false, true])(
+	'the gateway ignores legacy call picks after activation: %s',
+	async (activated) => {
+		const t = await setup()
+		await t.storeSecret(t.acmeId, 'resend')
+		const { credentialId } = await findSecret({
+			env: t.env,
+			userId: t.acmeId,
+			name: 'resend',
+		})
+		if (!credentialId) throw new Error('Missing fixture credential')
+		if (activated) await seedActivatedPermissionCoverage(t.db, t.acmeId)
+		const fill = t.fill({
+			orgId: t.acmeId,
+			packageId: null,
+			header: 'Bearer {{secret:mail}}',
+			legacyCredentialPicks: { mail: [{ id: credentialId }] },
+		})
+		if (activated) await expect(fill).rejects.toThrow(/mail/)
+		else await expect(fill).resolves.toBe(`Bearer ${keyValue}`)
+	},
+)
 
 test('a stamped package fills only declared slots even when the flag is off', async () => {
 	const t = await setup()

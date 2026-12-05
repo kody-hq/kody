@@ -37,7 +37,10 @@ import {
 	secretProviderSlotExample,
 	type CredentialNeed,
 } from './credential-needs.ts'
-import { packageCarriesCredentialStamp } from './credential-stamp-presence.ts'
+import {
+	orgRequiresCredentialDeclarations,
+	packageCarriesCredentialStamp,
+} from './credential-stamp-presence.ts'
 import { pendingCredentialApprovalUrl } from './pending-credential-approval-url.ts'
 
 export const credentialNeedUndeclaredCode = 'credential_need_undeclared'
@@ -83,8 +86,7 @@ type EnforcedPackage =
 	| { kind: 'exempt' }
 	| {
 			kind: 'enforced'
-			/** Stamp enforcement applies to the author too. */
-			stamped: boolean
+			mode: DeclarationMode
 			saved: SavedPackageRecord | null
 			stored: () => Promise<Declarations>
 			fresh: () => Promise<Declarations>
@@ -95,6 +97,8 @@ const enforcementByRequest = new WeakMap<
 	Map<string, Promise<EnforcedPackage>>
 >()
 const flagByRequest = new WeakMap<RequestContext, Promise<boolean>>()
+
+type DeclarationMode = 'activated' | 'stamped' | 'legacy'
 
 function memo<T>(load: () => Promise<T>) {
 	let promise: Promise<T> | null = null
@@ -237,15 +241,18 @@ function providerFix(
 function undeclaredError(
 	reference: CredentialNeedReference,
 	saved: SavedPackageRecord | null,
-	stamped: boolean,
+	mode: DeclarationMode,
 	declarations: Declarations,
 	approvalUrl?: string,
 ) {
 	const key = referenceKey(reference)
 	const subject = saved ? `Package ${saved.name}` : 'This package'
-	const rule = stamped
-		? 'A package with a credential stamp may use only the credentials it declares.'
-		: 'A package run by anyone but its author may use only the credentials it declares.'
+	const rule =
+		mode === 'activated'
+			? 'Packages in this org may use only the credentials they declare.'
+			: mode === 'stamped'
+				? 'A package with a credential stamp may use only the credentials it declares.'
+				: 'A package run by anyone but its author may use only the credentials it declares.'
 	const fix =
 		reference.use === 'provider'
 			? providerFix(reference, declarations)
@@ -289,6 +296,7 @@ async function loadEnforcedPackage(input: {
 	request: RequestContext | null
 	orgId: string
 	packageId: string
+	mode: DeclarationMode
 }): Promise<EnforcedPackage> {
 	// Needs are a fact about the package. An imported dependency lives in
 	// another org than the run that is using it.
@@ -297,11 +305,11 @@ async function loadEnforcedPackage(input: {
 		input.packageId,
 	)
 	const empty = async (): Promise<Declarations> => []
-	const stamped = await packageCarriesCredentialStamp(input)
+	const { mode } = input
 	if (!saved) {
 		return {
 			kind: 'enforced',
-			stamped,
+			mode,
 			saved: null,
 			stored: empty,
 			fresh: empty,
@@ -309,7 +317,7 @@ async function loadEnforcedPackage(input: {
 	}
 	// Author exemption is the legacy flag path. A stamp replaces it.
 	// Remove when: no published package declares `ownerCredentialForVisitors`.
-	if (!stamped && (await isAuthorsOwnPackage({ ...input, saved }))) {
+	if (mode === 'legacy' && (await isAuthorsOwnPackage({ ...input, saved }))) {
 		return { kind: 'exempt' }
 	}
 	// Declarations of the commit the app runs, not one held for approval.
@@ -330,7 +338,7 @@ async function loadEnforcedPackage(input: {
 		)
 	return {
 		kind: 'enforced',
-		stamped,
+		mode,
 		saved,
 		stored: declarations(false),
 		fresh: declarations(true),
@@ -342,6 +350,7 @@ function enforcedPackageFor(input: {
 	request: RequestContext | null
 	orgId: string
 	packageId: string
+	mode: DeclarationMode
 }) {
 	if (!input.request) return loadEnforcedPackage(input)
 	let byPackage = enforcementByRequest.get(input.request)
@@ -359,6 +368,16 @@ function enforcedPackageFor(input: {
 		byPackage.set(cacheKey, loaded)
 	}
 	return loaded
+}
+
+async function declarationMode(input: {
+	env: Env
+	request: RequestContext | null
+	orgId: string
+	packageId: string
+}): Promise<DeclarationMode> {
+	if (await orgRequiresCredentialDeclarations(input)) return 'activated'
+	return (await packageCarriesCredentialStamp(input)) ? 'stamped' : 'legacy'
 }
 
 function isEnforcementOn(env: Env, request: RequestContext | null) {
@@ -385,9 +404,10 @@ function isEnforcementOn(env: Env, request: RequestContext | null) {
 }
 
 /**
- * Whether this package is limited to its declared credentials. A stored
- * credential stamp always limits it. Otherwise the global flag does, and the
- * author's own package stays exempt. Ad hoc code never is.
+ * Activated orgs always limit packages to declared credentials. Legacy orgs
+ * use the package stamp, then the global flag with its author exemption.
+ * Ad hoc code is not limited by package declarations.
+ * Remove when: unified permission coverage reports legacy: 0. Keep activated declaration checks.
  */
 export async function isPackageCredentialUseLimited(input: {
 	env: Env
@@ -396,16 +416,17 @@ export async function isPackageCredentialUseLimited(input: {
 	packageId: string | null
 }) {
 	if (!input.packageId) return false
-	const stamped = await packageCarriesCredentialStamp({
+	const mode = await declarationMode({
 		...input,
 		packageId: input.packageId,
 	})
-	if (!stamped && !(await isEnforcementOn(input.env, input.request))) {
+	if (mode === 'legacy' && !(await isEnforcementOn(input.env, input.request))) {
 		return false
 	}
 	const enforced = await enforcedPackageFor({
 		...input,
 		packageId: input.packageId,
+		mode,
 	})
 	return enforced.kind === 'enforced'
 }
@@ -468,11 +489,11 @@ export async function assertCredentialUsesDeclared(input: {
 }): Promise<ReadonlyMap<string, CredentialNeed>> {
 	const declared = new Map<string, CredentialNeed>()
 	if (!input.packageId || input.references.length === 0) return declared
-	const stamped = await packageCarriesCredentialStamp({
+	const mode = await declarationMode({
 		...input,
 		packageId: input.packageId,
 	})
-	if (!stamped && !(await isEnforcementOn(input.env, input.request))) {
+	if (mode === 'legacy' && !(await isEnforcementOn(input.env, input.request))) {
 		return declared
 	}
 	const enforced = await enforcedPackageFor({
@@ -480,6 +501,7 @@ export async function assertCredentialUsesDeclared(input: {
 		request: input.request,
 		orgId: input.orgId,
 		packageId: input.packageId,
+		mode,
 	})
 	if (enforced.kind === 'exempt') return declared
 	const references = await withBoundProviderPackages({
@@ -508,7 +530,7 @@ export async function assertCredentialUsesDeclared(input: {
 		throw undeclaredError(
 			undeclared,
 			enforced.saved,
-			enforced.stamped,
+			enforced.mode,
 			fresh,
 			approvalUrl,
 		)
