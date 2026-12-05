@@ -5,6 +5,7 @@ import {
 	buildRepoSessionDirectoryTargetMessage,
 	buildRepoSessionEmptyBaseMovedMessage,
 	buildRepoSessionEmptyPublishMessage,
+	buildRepoSessionInactiveMessage,
 	externalPathFromRawWorkspaceEisdirMessage,
 	isGitPushNotFastForwardError,
 	isGitPushNotFastForwardMessage,
@@ -15,8 +16,6 @@ import {
 	isRepoSessionDirectoryTargetCallerMessage,
 	isRepoSessionEmptyBaseMovedMessage,
 	isRepoSessionEmptyPublishMessage,
-	isRepoSessionInactiveMessage,
-	isRepoSessionNotFoundMessage,
 	isRepoSessionRebaseStoppedMessage,
 	isRepoSessionSourceBranchMismatchMessage,
 	isRepoSessionStructuralEditCallerMessage,
@@ -70,33 +69,14 @@ test('isRepoSearchEmptyPatternMessage matches blank-pattern phrases only', () =>
 	).toBe(false)
 })
 
-test('isRepoSessionNotFoundMessage matches missing and wrong-user phrases only', () => {
-	expect(
-		isRepoSessionNotFoundMessage('Repo session "none" was not found.'),
-	).toBe(true)
-	expect(
-		isRepoSessionNotFoundMessage(
-			'Repo session "none" was not found. Use repoListSessions or repoOpenSession to obtain a valid session_id.',
-		),
-	).toBe(true)
-	expect(
-		isRepoSessionNotFoundMessage(
-			'Repo session "de72ddd6-e277-4f69-a5db-3d6ece06ca6b" was not found for this user.',
-		),
-	).toBe(true)
-	expect(
-		isRepoSessionNotFoundMessage(
-			'Repo session "de72ddd6-e277-4f69-a5db-3d6ece06ca6b" is published; open a new session before continuing.',
-		),
-	).toBe(false)
-	expect(isRepoSessionNotFoundMessage('Source "abc" was not found.')).toBe(
-		false,
+test('buildRepoSessionInactiveMessage tells the caller the session is closed and what to call next', () => {
+	const published = buildRepoSessionInactiveMessage('session-1', 'published')
+	expect(published).toContain('Repo session "session-1" is published')
+	expect(published).toContain('repoRunChecks passed')
+	expect(published).toContain('Call repoOpenSession')
+	expect(buildRepoSessionInactiveMessage('session-1', 'discarded')).toBe(
+		'Repo session "session-1" is discarded, so it is closed. Call repoOpenSession to start a new session for further edits or checks.',
 	)
-	expect(
-		isRepoSessionInactiveMessage(
-			'Repo session "de72ddd6-e277-4f69-a5db-3d6ece06ca6b" is published; open a new session before continuing.',
-		),
-	).toBe(true)
 })
 
 test('isRepoSessionStructuralEditCallerMessage matches delete and move validation only', () => {

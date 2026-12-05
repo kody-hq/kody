@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
 import {
@@ -221,6 +222,7 @@ import {
 	buildRepoSessionDirectoryTargetMessage,
 	buildRepoSessionEmptyBaseMovedMessage,
 	buildRepoSessionEmptyPublishMessage,
+	buildRepoSessionInactiveMessage,
 	buildRepoSessionNotFoundForUserMessage,
 	buildRepoSessionNotFoundMessage,
 	externalPathFromRawWorkspaceEisdirMessage,
@@ -334,7 +336,7 @@ const publishedSessionRetentionMs = 14 * 24 * 60 * 60 * 1000
  * stay for {@link publishedSessionRetentionMs} (or until discard).
  */
 export const publishedSessionScratchReleasedNotice =
-	'Session scratch no longer counts toward storage; the catalog row is retained for 14 days (repoDiscardSession removes it sooner).'
+	'This session is now closed: later edits and checks on it fail, so call repoOpenSession for a new session to keep working. Session scratch no longer counts toward storage; the catalog row is retained for 14 days (repoDiscardSession removes it sooner).'
 const sessionCommitAuthor = {
 	name: 'Kody Repo Session',
 	email: 'repo-session@local.invalid',
@@ -735,15 +737,17 @@ class RepoSessionBase extends DurableObject<Env> {
 			cachedState?.sessionRow ??
 			null
 		if (!sessionRow) {
-			throw new Error(buildRepoSessionNotFoundMessage(sessionId))
+			throw new McpCallerError(buildRepoSessionNotFoundMessage(sessionId))
 		}
 		if (sessionRow.user_id !== userId) {
-			throw new Error(buildRepoSessionNotFoundForUserMessage(sessionId))
+			throw new McpCallerError(
+				buildRepoSessionNotFoundForUserMessage(sessionId),
+			)
 		}
 		const allowedStatuses = options.allowedStatuses ?? ['active']
 		if (!allowedStatuses.includes(sessionRow.status)) {
-			throw new Error(
-				`Repo session "${sessionId}" is ${sessionRow.status}; open a new session before continuing.`,
+			throw new McpCallerError(
+				buildRepoSessionInactiveMessage(sessionId, sessionRow.status),
 			)
 		}
 		const source =
@@ -2093,11 +2097,13 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 		} else {
 			if (sessionRow.user_id !== input.userId) {
-				throw new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId))
+				throw new McpCallerError(
+					buildRepoSessionNotFoundForUserMessage(input.sessionId),
+				)
 			}
 			if (sessionRow.status !== 'active') {
-				throw new Error(
-					`Repo session "${input.sessionId}" is ${sessionRow.status}; open a new session before continuing.`,
+				throw new McpCallerError(
+					buildRepoSessionInactiveMessage(input.sessionId, sessionRow.status),
 				)
 			}
 			const source = await getEntitySourceById(
@@ -2496,7 +2502,9 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 		}
 		if (sessionRow.user_id !== input.userId) {
-			throw new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId))
+			throw new McpCallerError(
+				buildRepoSessionNotFoundForUserMessage(input.sessionId),
+			)
 		}
 		repoSessionState.parse(
 			repoSessionState.is(sessionRow.status) ? 'discarded' : sessionRow.status,
@@ -2525,7 +2533,9 @@ class RepoSessionBase extends DurableObject<Env> {
 			sessionId: input.sessionId,
 		})
 		if (sessionRow && sessionRow.user_id !== input.userId) {
-			throw new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId))
+			throw new McpCallerError(
+				buildRepoSessionNotFoundForUserMessage(input.sessionId),
+			)
 		}
 		await this.clearCachedSessionState(input.sessionId)
 		await this.resetWorkspace().catch(() => {
@@ -2562,7 +2572,9 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 		}
 		if (sessionRow.user_id !== input.userId) {
-			throw new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId))
+			throw new McpCallerError(
+				buildRepoSessionNotFoundForUserMessage(input.sessionId),
+			)
 		}
 		const sessionBranch = sessionRow.session_branch
 		// Remote branch delete is best-effort. Cron selects the same expired

@@ -1,32 +1,21 @@
-/**
- * Stable phrase from RepoSession DO `requireSession` when a session is no
- * longer `active` (typically `published`). Subclass identity does not survive
- * Durable Object RPC, so MCP observability matches this phrase to keep those
- * expected workflow misses on `mcp-event` and out of Sentry.
- */
-export const repoSessionInactiveMessagePhrase =
-	'; open a new session before continuing.'
-
-export function isRepoSessionInactiveMessage(message: string) {
-	return (
-		message.startsWith('Repo session "') &&
-		message.includes(repoSessionInactiveMessagePhrase)
-	)
-}
+import type { RepoSessionStatus } from './repo-session-state.ts'
 
 /**
- * Stable phrases from RepoSession DO `getSessionState` when the catalog has no
- * row for the given id (or the row belongs to another user). Agents often pass
- * placeholders (`none`, `null`) or stale ids; treat those as caller-correctable
- * so they stay on `mcp-event` and out of Sentry. KODY-CLOUDFLARE-5V.
- *
- * Match allows an optional trailing guidance sentence after the period.
+ * Session-state preconditions from RepoSession DO `getSessionState`: the id
+ * does not resolve for this user (agents pass placeholders such as `none` or
+ * stale ids, KODY-CLOUDFLARE-5V) or the session is no longer `active`
+ * (KODY-9B, KODY-JZ). The DO throws these as `McpCallerError`, whose name
+ * survives RPC, so every surface answers 4xx and keeps them out of Sentry.
  */
-export function isRepoSessionNotFoundMessage(message: string) {
-	return (
-		message.startsWith('Repo session "') &&
-		/" was not found(\.| for this user\.)/.test(message)
-	)
+export function buildRepoSessionInactiveMessage(
+	sessionId: string,
+	status: RepoSessionStatus,
+) {
+	const closed =
+		status === 'published'
+			? 'is published, so it is closed: its changes are live, and publish only ran after repoRunChecks passed on that tree.'
+			: `is ${status}, so it is closed.`
+	return `Repo session "${sessionId}" ${closed} Call repoOpenSession to start a new session for further edits or checks.`
 }
 
 export const repoSessionNotFoundGuidance =
