@@ -118,7 +118,7 @@ function resolveRecipients(to: string | Array<string>): Array<string> {
  * runaway caller cannot burn the apex domain's sending reputation. Mail
  * From `kody@<domain>` sets Reply-To to `support@<domain>` unless the
  * caller passes an explicit `replyTo`. Callers are responsible for the
- * authorization check — today only admin-gated, audit-logged capabilities
+ * authorization check: today only admin-gated, audit-logged capabilities
  * and internal platform alerts reach it.
  *
  * Every send is recorded in `system_email_sends` so delivery reports match
