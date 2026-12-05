@@ -256,98 +256,42 @@ community code.
 
 ## MCP capabilities
 
-Domain module: `packages/worker/src/mcp/capabilities/community/`
+Domain `mcp/capabilities/community/`: `communityPublish`, `communityUnpublish`,
+`communitySearch`, `communityGet`, `communityFork`, `communityForkAdopt`
+(read-only; returns the website link, only the signed-in session adopts via
+`POST /account/packages.json`), `communityRate`, `communityProfileGet` /
+`communityProfileUpdate`, `communityReport`, and admin-only
+`communitySetFeatured`. Admin domain: `adminCommunityActivityList` and
+`adminCommunityOrphanForksCleanup` (rows whose inert source **and** package are
+both gone; healthy forks have a source but no package; `apply` defaults false;
+`fork_ids` still skip rows with a source or package).
 
-Capabilities:
-
-- `communityPublish`
-- `communityUnpublish`
-- `communitySearch`
-- `communityGet`
-- `communityFork`
-- `communityForkAdopt` (read-only: returns the website adoption link; only the
-  signed-in account session adopts via `POST /account/packages.json`)
-- `communityRate`
-- `communityProfileGet` / `communityProfileUpdate`
-- `communityReport`
-- `communitySetFeatured` (admin-only via `requiredRole`)
-
-The admin domain also exposes `adminCommunityActivityList`, guarded by
-`requiredRole: 'admin'`, for the narrow operator activity feed, and
-`adminCommunityOrphanForksCleanup` for leftover `community_forks` rows whose
-inert entity source and saved package are both gone. Healthy community forks
-stay inert (no `saved_packages` row) and keep an `entity_sources` row, so a
-missing package alone is not an orphan. `apply` defaults to false (preview);
-optional `fork_ids` still skip any row that still has a source or package.
-
-Register the domain in `builtinDomains` and `capabilityDomainNames` like other
-builtin domains (see [Adding capabilities](./adding-capabilities.md)). Do not
-surface community listings through the general capability/package search path.
+Register in `builtinDomains` and `capabilityDomainNames`
+([adding capabilities](./adding-capabilities.md)); never surface listings in
+general search.
 
 ## Public routes and Open Graph images
 
-App handlers: `packages/worker/src/app/handlers/community*` (index, detail,
-og:image).
+Handlers `app/handlers/community*`; pages `start/pages/community*`.
 
-Client pages: `packages/worker/start/pages/community*`
+| Route                                    | Contract                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/community`                             | Active listings grouped by category (`?category=`); empty categories omit chips, empty catalog hides facets                                                                                                                                                                                                                                                                                     |
+| `/@:username/:kodyId`                    | Canonical page (package by leaf, then listing by `package_id`; JSON `/profiles/:username/packages/:kodyId.json`). `package_slug_redirects` handles old slugs; usernames never change                                                                                                                                                                                                            |
+| `/@:username/:kodyId/tree/:ref(/*path)`  | Source explorer; `HEAD` and `/files` 301 to `/tree/{defaultBranch}` (`main` on miss). Allowlisted media previews via `/raw/`; SVG only as `image/svg+xml` in `<img>`, never injected; other binaries get a message                                                                                                                                                                              |
+| `/@:username/:kodyId/raw/:ref(/*path)`   | Raw bytes with explorer authz. Every denial 404; agents use `Bearer kody_at_…` with `package:read` (without it, signed-out; invalid 401); pin-only hex refs 404. Sniffed media keeps type, text is `text/plain; charset=utf-8`, binaries `application/octet-stream`; always `nosniff` plus `Content-Security-Policy: default-src 'none'; sandbox`. Fallback `/community/:listingId/raw(/*path)` |
+| `/community/:listingId`                  | Redirects to canonical; one-click install and report need login                                                                                                                                                                                                                                                                                                                                 |
+| `/community/:listingId/icon/:iconCommit` | Current or pinned icon commit only                                                                                                                                                                                                                                                                                                                                                              |
 
-- `/community` — searchable index of active listings, grouped by category on the
-  unfiltered browse page (`?category=` filters to one category). Empty
-  categories omit their chip; an empty catalog hides the facet and sort row.
-- `/@:username/:kodyId` — the canonical package page, resolved from the owner
-  plus the package slug (the saved package by name leaf, then its listing by
-  `package_id`; JSON companion: `/profiles/:username/packages/:kodyId.json`).
-  The listing slug stays the public pair until republish.
-  `package_slug_redirects` maps prior package slugs to a redirect at that URL
-  (usernames are permanent, so there is no username redirect)
-- `/@:username/:kodyId/tree/:ref(/*relativePath)` — GitHub-lite source explorer
-  (default-branch name from git, SHA, or another branch). `HEAD` and leftover
-  `/files` URLs 301 to `/tree/{defaultBranch}` (`main` when lookup misses).
-  Allowlisted images, video, and audio preview in the blob pane via a
-  same-origin `/raw/` route (`<img>` / `<video>` / `<audio>`). SVG is served
-  only as `image/svg+xml` for `<img src>` — markup is never injected. Other
-  binaries show a non-preview message instead of a latin1 code dump.
-- `/@:username/:kodyId/raw/:ref(/*relativePath)` — GitHub-style raw bytes for
-  any file the viewer can open in the explorer (same authz and tree resolution;
-  the file view links it as **Raw**). Every denial, including private,
-  other-org, and signed-out reads, is a 404. Browsers use the session cookie;
-  agents send `Authorization: Bearer kody_at_…` with `package:read` (a token
-  without it reads like a signed-out visitor; an invalid token is 401). A hex
-  ref that only falls back to the listing pin snapshot 404s, same as the tree.
-  Listing-uuid fallback: `/community/:listingId/raw(/*relativePath)` (public
-  listing tree only). Sniffed media (extension allowlist plus magic bytes) keeps
-  its type for `<img>` / `<video>` previews; other text is
-  `text/plain; charset=utf-8`, and binaries download as
-  `application/octet-stream`. Every response is `nosniff` with
-  `Content-Security-Policy: default-src 'none'; sandbox`, so HTML, SVG, and JS
-  never run on the app origin.
-- `/community/:listingId` — the same page by listing id; redirects to the
-  canonical URL. Metadata, ratings, README, one-click install (login required;
-  `pressFork` forks into the only org or opens `ForkTargetDialog` when there are
-  several; `acknowledged: true` is sent after the target is determined, and
-  cancelling the dialog sends nothing), fork prompt, and report link (report
-  requires login)
-- `/community/:listingId/icon/:iconCommit` — cached package icon or generated
-  fallback; serves the current icon commit or the pinned snapshot commit, and
-  rejects stale commit URLs
-
-Shared OG rendering lives in `packages/worker/src/og/`: a light-mode palette
-mirroring app design tokens, satori layout + resvg rasterization, Twemoji images
-for emoji graphemes (`loadAdditionalAsset` — the Latin OG fonts have no color
-emoji), and the `publicOgPages` registry. Static public pages serve generated
-images from `/og/:page.png` (page ids such as `home`, `community`, `login`).
-Community listing cards use `og-image.ts` on that same pipeline and are served
-at `/community/:listingId/og.png` (package identity as the visual hero —
-community icon, package name, and byline — with a truncated muted description as
-supporting text, then star rating and fork count).
+OG (`src/og/`): light palette from tokens, satori plus resvg, Twemoji via
+`loadAdditionalAsset`, `publicOgPages` served at `/og/:page.png`; listing cards
+at `/community/:listingId/og.png` (icon, name, byline hero; muted description;
+stars and forks).
 
 ## Admin moderation
 
-Handler: `packages/worker/src/app/handlers/admin-community-reports*`
-
-Route: `/admin/community-reports` (admin role)
-
-Queue shows reporter, reason, and listing metadata. Actions use double-confirm:
+`/admin/community-reports` (admin, `admin-community-reports*`), double-confirm
+actions:
 
 | Action                      | Effect                                                           |
 | --------------------------- | ---------------------------------------------------------------- |
@@ -356,91 +300,53 @@ Queue shows reporter, reason, and listing metadata. Actions use double-confirm:
 | Hard delete                 | Remove listing, KV snapshot, and ratings                         |
 | Ban reporter / ban reportee | `community_bans` row; user cannot publish, fork, rate, or report |
 
-`resolveCommunityReport` in `service.ts` implements dismiss, delist, and delete.
-`banCommunityUser` / `unbanCommunityUser` manage community-wide bans.
+`resolveCommunityReport` implements the first three; `banCommunityUser` /
+`unbanCommunityUser` manage bans.
 
-Successful fork and rating writes enqueue `{ eventId, kind, activityId }` for
-durable `community.activity.recorded` delivery. The Queue consumer reloads the
-same metadata-only projection and uses the shared admin package-subscription
-fan-out, which resolves admin package owners fresh for every attempt. The event
-therefore reaches only admin-owned subscribed packages and is suitable for
-operator notifications such as Discord.
+**Events** (shared admin package-subscription fan-out, owners resolved per
+attempt):
 
-The first successful listing publish enqueues `{ eventId, listingId }` for
-durable `community.listing.published` delivery (same admin fan-out as activity
-events). Republishes write `listing_updated` for profile activity but do not
-enqueue this topic. Enqueue failures are logged and never fail
-`communityPublish`. See
-[the admin events guide](../guides/admin-events.md#communitylistingpublished-admins)
-for the handler payload.
-
-A republish whose pinned commit differs from the stored listing notifies follows
-of that package (`follow.published`) and emits `community.fork.upstream_updated`
-from that same pipeline, one event per fork still behind the new pin. Queue
-consumers acknowledge leftover `{ kind: 'fork_upstream_updated' }` copies
-without fan-out. Forking also creates a follow of the upstream. Watching without
-a fork is `followAdd`. The alias payload is unchanged. Payload:
-[Package subscriptions](../guides/package-subscriptions.md#communityforkupstream_updated).
+- Fork and rating writes enqueue `{ eventId, kind, activityId }` for
+  `community.activity.recorded` (metadata-only projection).
+- The **first** publish enqueues `{ eventId, listingId }` for
+  `community.listing.published`; republishes only write `listing_updated`.
+  Enqueue failures log and never fail `communityPublish`
+  ([payload](../guides/admin-events.md#communitylistingpublished-admins)).
+- A republish with a new pin notifies follows (`follow.published`) and emits
+  `community.fork.upstream_updated` once per fork behind the pin; leftover
+  `{ kind: 'fork_upstream_updated' }` queue copies ack without fan-out. Forking
+  follows upstream; watching without forking is `followAdd`
+  ([payload](../guides/package-subscriptions.md#communityforkupstream_updated)).
 
 ## Inert fork mechanism
 
-Forks create an **`entity_sources`** row and Artifacts snapshot but **no**
-`saved_packages` row. Without a saved package row:
-
-- package exports, jobs, subscriptions, and apps do not register
-- `kody:@…` imports from the fork do not execute
-- search and execute cannot treat the fork as a live saved package
-
-Activation happens through two paths: the forker runs `repoPublishSession`, or a
-one-click `installCommunityListing` whose publish checks pass — both end in the
-same saved-package projection. Repo checks reject publishes that still contain
-cross-scope static imports or foreign `kody.dependencies` entries
-(`fork-scan.ts` surfaces these at fork time).
+Forks get `entity_sources` and an Artifacts snapshot but **no** `saved_packages`
+row, so no exports, jobs, subscriptions or apps register, its `kody:@…` imports
+never run, and search and execute ignore it. Activation is `repoPublishSession`
+or a passing `installCommunityListing` (same projection). Repo checks reject
+cross-scope static imports and foreign `kody.dependencies`.
 
 ## Search ranking
 
-`searchCommunityListings` ranks **active** listings only:
+`searchCommunityListings` (active only):
 
-1. Build a search document from name, package name leaf, description, tags,
-   search text, and a README snippet. Category filters apply after scoring.
-2. Score query terms against that document (`scoreCommunityListingSearch`): an
-   exact term counts 1, a term of 3+ characters inside a longer word counts 0.5,
-   and relevance is the mean. Listings under 0.2 are dropped, so a query with no
-   matching term returns no results. There is no vector component: the
-   hash-based deterministic embedding is not semantic and let unrelated listings
-   through for nonsense queries.
-3. Multiply by a **Bayesian average** of star ratings:
+1. Document = name, leaf, description, tags, search text, README snippet;
+   category filters apply after scoring.
+2. `scoreCommunityListingSearch`: exact term 1, 3+ char substring 0.5, mean;
+   below 0.2 dropped, so nonsense returns nothing. No vector component (the hash
+   embedding was not semantic).
+3. Multiply by `computeCommunityBayesianScore`: prior mean **3.25**, weight
+   **5**, `(5 × 3.25 + count × averageStars) / (5 + count)`.
 
-   prior mean **3.25**, prior weight **5**
+Empty queries sort by score then `publishedAt` (last publish; republish
+overwrites). `sort: "newest"` / `?sort=newest` orders by `publishedAt` desc;
+unfiltered browse ranks only the newest 500 and groups by category.
 
-   `(5 × 3.25 + count × averageStars) / (5 + count)`
-
-Empty queries sort by Bayesian score, then `publishedAt`. Pass `sort: "newest"`
-(or `/community?sort=newest`) to order matching listings by `publishedAt`
-descending instead. `published_at` is last community publish time: republishing
-overwrites it. Pass `category` (or `/community?category=integrations`) to keep
-only that browse category. Unfiltered `/community` browse groups the newest
-candidates by category and shows a few cards in each section.
-
-Public fork counts are live `COUNT(*)` aggregates over `community_forks`, joined
-to live saved packages in active orgs and filtered to packages with
-`is_private = 0` and `hidden = 0`. Detail, browse, and search counts use this
-public-only aggregate for each materialized result, although unfiltered browse
-intentionally ranks only the newest 500 candidates. A new fork starts private,
-so it does not increment the public count until it becomes public. The package
-page can add viewer-readable private forks through its viewer-specific overlay.
-Failed fork cleanup and `packageDelete` of the forked copy remove the matching
-`community_forks` row (application delete plus D1 `AFTER DELETE` triggers on
-`saved_packages` and `entity_sources` in
-`0061-community-forks-package-delete-cascade.sql`), so the live count drops
-without a separate recount and the viewer overlay cannot keep showing **Fork
-outdated** for a package that is gone. Healthy inert forks keep their
-`entity_sources` row and are not dropped. `adminCommunityOrphanForksCleanup`
-remains a backstop for leftover rows whose source and saved package are both
-already gone.
-
-`computeCommunityBayesianScore` in `service.ts` implements the prior so a few
-5-star ratings do not beat many good ratings.
+Public fork counts are live `COUNT(*)` over public live forks (new forks start
+private). Failed fork cleanup and `packageDelete` remove the fork row (app
+delete plus `AFTER DELETE` triggers in
+`0061-community-forks-package-delete-cascade.sql`), so counts and **Fork
+outdated** overlays drop at once; orphan cleanup is the backstop.
 
 ## Isolation invariants
 
@@ -453,17 +359,10 @@ already gone.
   browsing does not require exposing a stable owner user id on every search hit.
 - Community results stay out of general MCP `search` and per-user package vector
   indexes.
+- Account deletion and export cover `community_activity_events` by actor and
+  owned listing through `accountUserDataTargets`.
 
-Account deletion and export cover community activity through
-`accountUserDataTargets` (`community_activity_events` by actor and by owned
-listing), matching the multi-column pattern used for `community_reports`.
-
-## Related docs
-
-- [Public packages (usage)](../use/community-packages.md) — catalog, profiles,
-  and ratings
-- [Packages and manifests](./packages-and-manifests.md) — saved package model
-- [Repo-backed editing sessions](../use/repo-sessions.md) — fork activation path
-- [Adding capabilities](./adding-capabilities.md) — domain registration
-- [Primitives map](./architecture/primitives.yaml) — `community-listings`
-  primitive entry
+Related: [usage](../use/community-packages.md),
+[packages and manifests](./packages-and-manifests.md),
+[repo sessions](../use/repo-sessions.md),
+[primitives](./architecture/primitives.yaml) (`community-listings`).
