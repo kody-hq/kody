@@ -36,6 +36,7 @@ import { resolveKodyDependenciesForEntryPoint } from './module-graph-workspace.t
 import {
 	assertNoPlatformSuppliedNodeModules,
 	createNodeModulesResolutionPlugin,
+	bundleWithInstalledNpmDependencies,
 } from './package-bundle-node-modules.ts'
 import {
 	createPackageAppJsxBundleOptions,
@@ -336,36 +337,42 @@ async function bundleWorkerFiles(
 	})
 	// Keep the experimental bundler out of the Worker's top-level deploy graph.
 	const { createWorker } = await importWorkerBundler()
-	const bundle = await createWorker({
-		files: input.files,
-		entryPoint: input.entryPoint,
-		target: executeModuleTarget,
-		loader: packageTypeScriptLoaderOverrides,
-		...createPackageAppJsxBundleOptions(snapshotFiles),
-		__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
-			...(input.rejectWasmImports
-				? []
-				: [
-						createWasmModulesPlugin({
-							files: input.files,
-							collected: wasmModules,
-						}),
-					]),
-			createUnsupportedImportsPlugin({
+	const bundle = await bundleWithInstalledNpmDependencies({
+		bundleLabel: 'Package bundle',
+		build: () =>
+			createWorker({
 				files: input.files,
-				side: input.rejectWasmImports ? 'execute' : 'worker',
+				entryPoint: input.entryPoint,
+				target: executeModuleTarget,
+				loader: packageTypeScriptLoaderOverrides,
+				...createPackageAppJsxBundleOptions(snapshotFiles),
+				__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
+					...(input.rejectWasmImports
+						? []
+						: [
+								createWasmModulesPlugin({
+									files: input.files,
+									collected: wasmModules,
+								}),
+							]),
+					createUnsupportedImportsPlugin({
+						files: input.files,
+						side: input.rejectWasmImports ? 'execute' : 'worker',
+					}),
+					kodyRuntimeExternalsPlugin,
+					...(input.linkKodyPackageImports
+						? [kodyLinkedPackageImportsPlugin]
+						: []),
+					...(input.attachedModulePaths?.size
+						? [createAttachedModulesExternalsPlugin(input.attachedModulePaths)]
+						: []),
+					...(sharing
+						? [createSharedNpmModulesPlugin({ files: input.files, ...sharing })]
+						: []),
+					createNodeModulesResolutionPlugin(input.files),
+					createUnresolvedRelativeImportsPlugin(),
+				],
 			}),
-			kodyRuntimeExternalsPlugin,
-			...(input.linkKodyPackageImports ? [kodyLinkedPackageImportsPlugin] : []),
-			...(input.attachedModulePaths?.size
-				? [createAttachedModulesExternalsPlugin(input.attachedModulePaths)]
-				: []),
-			...(sharing
-				? [createSharedNpmModulesPlugin({ files: input.files, ...sharing })]
-				: []),
-			createNodeModulesResolutionPlugin(input.files),
-			createUnresolvedRelativeImportsPlugin(),
-		],
 	})
 	if (wasmModules.size === 0) return bundle
 	const modules: WorkerLoaderModules = {
