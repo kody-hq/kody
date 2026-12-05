@@ -66,6 +66,8 @@ export type WorkflowProjectionRecord = {
 	updatedAt: string
 	completedAt: string | null
 	lastError: string | null
+	/** How to retry a run that failed in a way retrying fixes; null otherwise. */
+	retryHint: string | null
 	/** Package workflows: published commit resolved at enqueue (null before v14). */
 	enqueuedCommit: string | null
 	sourceRevision: WorkflowSourceRevisionPolicy | null
@@ -117,6 +119,8 @@ export type WorkflowProjectionUpsertInput = {
 	updatedAt?: string | null
 	completedAt?: string | null
 	lastError?: string | null
+	/** Written with `lastError`; kept when a write carries no error. */
+	retryHint?: string | null
 	/** Insert-only: later status upserts never change it. */
 	enqueuedCommit?: string | null
 	/** Insert-only: later status upserts never change it. */

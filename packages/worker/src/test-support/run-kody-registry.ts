@@ -102,6 +102,8 @@ export function createFakeRunLogNamespace() {
 						updatedAt: nextUpdatedAt,
 						completedAt: input.completedAt ?? null,
 						lastError: input.lastError ?? null,
+						retryHint:
+							input.lastError == null ? null : (input.retryHint ?? null),
 						enqueuedCommit: input.enqueuedCommit ?? null,
 						sourceRevision: input.sourceRevision ?? null,
 					})
@@ -117,6 +119,10 @@ export function createFakeRunLogNamespace() {
 					updatedAt: nextUpdatedAt,
 					completedAt: input.completedAt ?? prior.completedAt,
 					lastError: input.lastError ?? prior.lastError,
+					retryHint:
+						input.lastError == null
+							? prior.retryHint
+							: (input.retryHint ?? null),
 				})
 				return { ok: true as const }
 			},
@@ -224,6 +230,7 @@ export function createFakeRunLogNamespace() {
 					updatedAt,
 					completedAt: null,
 					lastError: null,
+					retryHint: null,
 					enqueuedCommit: input.enqueuedCommit ?? null,
 					sourceRevision: input.sourceRevision ?? null,
 				})

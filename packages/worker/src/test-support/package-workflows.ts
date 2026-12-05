@@ -82,6 +82,10 @@ export const packageWorkflowsRunRecordMocks = (() => {
 				input.lastError === undefined
 					? (existing?.lastError ?? null)
 					: input.lastError,
+			retryHint:
+				input.lastError == null
+					? (existing?.retryHint ?? null)
+					: (input.retryHint ?? null),
 			// Insert-only, like the RunLog DO.
 			enqueuedCommit: existing
 				? existing.enqueuedCommit
@@ -127,6 +131,10 @@ export const packageWorkflowsRunRecordMocks = (() => {
 			updatedAt: nextUpdatedAt,
 			completedAt: projection.completedAt ?? existing.completedAt ?? null,
 			lastError: projection.lastError ?? existing.lastError ?? null,
+			retryHint:
+				projection.lastError == null
+					? existing.retryHint
+					: (projection.retryHint ?? null),
 		})
 	}
 
@@ -369,7 +377,7 @@ export async function seedActiveWorkflowProjections(input: {
 }
 
 export function createWorkflowBinding(options?: {
-	existing?: { id: string; status?: string } | null
+	existing?: { id: string; status?: string; error?: string } | null
 	getThrows?: Error
 	createThrows?: Error
 	statusThrows?: Error
@@ -394,7 +402,12 @@ export function createWorkflowBinding(options?: {
 			id: existing.id,
 			status: async () => {
 				if (options.statusThrows) throw options.statusThrows
-				return { status: existing.status ?? 'waiting' }
+				return {
+					status: existing.status ?? 'waiting',
+					...(existing.error
+						? { error: { name: 'Error', message: existing.error } }
+						: {}),
+				}
 			},
 		}
 	})

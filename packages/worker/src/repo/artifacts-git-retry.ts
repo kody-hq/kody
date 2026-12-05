@@ -34,6 +34,7 @@ export type ArtifactsGitExhaustedStatusClass =
 	| 'http_429'
 	| 'packfile_corruption'
 	| 'timeout'
+	| 'network'
 	| 'missing_object'
 	| 'unknown'
 
@@ -74,6 +75,8 @@ export function artifactsGitStatusClassLabel(
 			return 'corrupt pack'
 		case 'timeout':
 			return 'read timeout'
+		case 'network':
+			return 'network connection lost'
 		case 'missing_object':
 			return 'missing object or ref'
 		case 'unknown':
@@ -134,6 +137,9 @@ export function classifyArtifactsGitExhaustedFailure(error: unknown): {
 	}
 	if (isArtifactsGitTimeoutError(error)) {
 		return { statusClass: 'timeout', httpStatus }
+	}
+	if (isArtifactsGitNetworkLossError(error)) {
+		return { statusClass: 'network', httpStatus }
 	}
 	if (isArtifactsGitMissingObjectError(error)) {
 		return { statusClass: 'missing_object', httpStatus }
@@ -281,11 +287,28 @@ export function isArtifactsGitTimeoutError(error: unknown) {
 	return false
 }
 
+const networkConnectionLostPattern =
+	/^(?:Error:\s*)?Network connection lost\.?$/i
+
+/**
+ * The Workers runtime dropped the connection mid git request (KODY-DW). The
+ * bare sentence is the same one a D1 binding reports, so outside a git
+ * operation only the Artifacts wrapper tells the two apart.
+ */
+export function isArtifactsGitNetworkLossError(error: unknown) {
+	return getErrorCauseChain(error).some(
+		(entry) =>
+			entry instanceof Error &&
+			networkConnectionLostPattern.test(entry.message.trim()),
+	)
+}
+
 export function isTransientArtifactsGitError(error: unknown) {
 	return (
 		isTransientArtifactsGitHttpError(error) ||
 		isIsomorphicGitPackfileCorruptionError(error) ||
-		isArtifactsGitTimeoutError(error)
+		isArtifactsGitTimeoutError(error) ||
+		isArtifactsGitNetworkLossError(error)
 	)
 }
 
@@ -346,6 +369,12 @@ export function isArtifactsGitTransientRemapError(error: unknown) {
 		)
 	) {
 		return false
+	}
+	if (
+		isArtifactsGitWrappedFailureError(error) &&
+		isArtifactsGitNetworkLossError(error)
+	) {
+		return true
 	}
 	return chain.some((entry) => {
 		if (!(entry instanceof Error)) return false
