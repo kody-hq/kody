@@ -6,6 +6,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
+import { buildCredentialStamp } from '#worker/credentials/credential-stamp.ts'
 import * as stampPresence from '#worker/credentials/credential-stamp-presence.ts'
 import { insertEnablement } from '#worker/enablements/repo.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -37,87 +38,97 @@ import { preflightEnablementCredentials } from './unified-permission-credential-
 
 const migrations = new URL('../../migrations/', import.meta.url)
 
-test('an owner automation with no serving stamp cannot activate', async () => {
-	using sqlite = new DatabaseSync(':memory:')
-	applyAllMigrations(sqlite, migrations)
-	const db = createD1FromSqlite(sqlite)
-	const owner = personIdFromStored('person-owner')
-	const orgId = ownerIdFromStored('person-owner')
-	const now = '2026-01-01T00:00:00.000Z'
-	insertTestUser(sqlite, { id: 1, username: 'owner', stableUserId: owner })
-	await provisionPersonalOrg(db, {
-		stableUserId: owner,
-		username: 'owner',
-		createdAt: now,
-	})
-	sqlite
-		.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
-		.run(orgId)
-	sqlite
-		.prepare(`INSERT INTO entity_sources
+test.each(['stamp', 'manifest'] as const)(
+	'an owner automation with missing serving %s cannot activate',
+	async (missing) => {
+		using sqlite = new DatabaseSync(':memory:')
+		applyAllMigrations(sqlite, migrations)
+		const db = createD1FromSqlite(sqlite)
+		const owner = personIdFromStored('person-owner')
+		const orgId = ownerIdFromStored('person-owner')
+		const now = '2026-01-01T00:00:00.000Z'
+		insertTestUser(sqlite, { id: 1, username: 'owner', stableUserId: owner })
+		await provisionPersonalOrg(db, {
+			stableUserId: owner,
+			username: 'owner',
+			createdAt: now,
+		})
+		sqlite
+			.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+			.run(orgId)
+		sqlite
+			.prepare(`INSERT INTO entity_sources
 		(id, user_id, entity_kind, entity_id, repo_id, published_commit, serving_commit, created_at, updated_at)
 		VALUES ('source-fixture', ?, 'package', 'package-test', 'repo-fixture', 'commit-one', 'commit-one', ?, ?)`)
-		.run(orgId, now, now)
-	sqlite
-		.prepare(`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
-		VALUES ('package-test', ?, '@acme/test', 'test', '', 'source-fixture')`)
-		.run(orgId)
-	const automation = await insertEnablement({
-		db,
-		enablement: {
-			orgId,
-			packageId: 'package-test',
-			triggerKind: 'webhook',
-			instanceId: 'webhook-test',
-			triggerName: 'hook',
-			enablerUserId: owner,
-			origin: 'migrated',
-		},
-	})
-	const epoch = Number(
-		sqlite.prepare('SELECT access_epoch FROM orgs WHERE id = ?').get(orgId)
-			?.access_epoch,
-	)
-	const artifactGet = vi.fn().mockResolvedValue(null)
-	const env = {
-		APP_DB: db,
-		AUDIT_DB: createAuditTestDb(),
-		BUNDLE_ARTIFACTS_KV: { get: artifactGet },
-	} as unknown as Env
-	expect(await loadEnablementRunIdentity(db, automation)).toMatchObject({
-		run: { role: 'owner' },
-	})
-	const needs = vi
-		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
-		.mockResolvedValue([])
-	try {
-		await expect(
-			preflightEnablementCredentials(env, automation, epoch),
-		).resolves.toMatchObject({ verified: false })
-		expect(artifactGet).toHaveBeenCalledWith(
-			expect.stringContaining('credential-stamp'),
-			'json',
-		)
-	} finally {
-		needs.mockRestore()
-	}
-	expect(
+			.run(orgId, now, now)
 		sqlite
-			.prepare(
-				'SELECT inventory_verified FROM unified_permission_credential_preflight WHERE org_id = ? AND enablement_id = ?',
+			.prepare(`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+		VALUES ('package-test', ?, '@acme/test', 'test', '', 'source-fixture')`)
+			.run(orgId)
+		const automation = await insertEnablement({
+			db,
+			enablement: {
+				orgId,
+				packageId: 'package-test',
+				triggerKind: 'webhook',
+				instanceId: 'webhook-test',
+				triggerName: 'hook',
+				enablerUserId: owner,
+				origin: 'migrated',
+			},
+		})
+		const epoch = Number(
+			sqlite.prepare('SELECT access_epoch FROM orgs WHERE id = ?').get(orgId)
+				?.access_epoch,
+		)
+		const stampBlob =
+			missing === 'stamp' ? null : await buildCredentialStamp({ keys: [] })
+		const artifactGet = vi.fn(async (key: string) =>
+			key.includes('credential-stamp') ? stampBlob : null,
+		)
+		const env = {
+			APP_DB: db,
+			AUDIT_DB: createAuditTestDb(),
+			BUNDLE_ARTIFACTS_KV: { get: artifactGet },
+		} as unknown as Env
+		expect(await loadEnablementRunIdentity(db, automation)).toMatchObject({
+			run: { role: 'owner' },
+		})
+		const needs =
+			missing === 'stamp'
+				? vi
+						.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
+						.mockResolvedValue([])
+				: null
+		try {
+			await expect(
+				preflightEnablementCredentials(env, automation, epoch),
+			).resolves.toMatchObject({ verified: false })
+			expect(artifactGet).toHaveBeenCalledWith(
+				expect.stringContaining('credential-stamp'),
+				'json',
 			)
-			.get(orgId, automation.id),
-	).toMatchObject({ inventory_verified: 0 })
-	await recordVerifiedUnifiedPermissionCoverage({
-		db,
-		orgId,
-		epoch,
-		verifiedAt: now,
-	})
-	await expect(
-		activateVerifiedUnifiedPermissionCoverage({ db, orgId }),
-	).resolves.toEqual({ activated: 0 })
-})
+		} finally {
+			needs?.mockRestore()
+		}
+		expect(
+			sqlite
+				.prepare(
+					'SELECT inventory_verified FROM unified_permission_credential_preflight WHERE org_id = ? AND enablement_id = ?',
+				)
+				.get(orgId, automation.id),
+		).toMatchObject({ inventory_verified: 0 })
+		await recordVerifiedUnifiedPermissionCoverage({
+			db,
+			orgId,
+			epoch,
+			verifiedAt: now,
+		})
+		await expect(
+			activateVerifiedUnifiedPermissionCoverage({ db, orgId }),
+		).resolves.toEqual({ activated: 0 })
+	},
+)
 
 test('inventory, apply, and verification resume without writing duplicate grants', async () => {
 	const sqlite = new DatabaseSync(':memory:')

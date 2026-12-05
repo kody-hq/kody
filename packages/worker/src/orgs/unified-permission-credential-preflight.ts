@@ -19,6 +19,7 @@ import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { loadEnablementRunIdentity } from '#worker/enablements/run-gate.ts'
 import type { EnablementRecord } from '#worker/enablements/types.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { insertBackfillGrant } from './access-writes.ts'
 import {
 	auditDatabaseFromEnvOrThrow,
@@ -63,7 +64,16 @@ export async function preflightEnablementCredentials(
 			enablementIds: [id],
 			includeInvalid: true,
 		})
-		const needs = await loadPackageNeeds({ env, orgId, packageId })
+		const needs = await loadPackageNeeds({
+			env,
+			orgId,
+			packageId,
+			requireCompleteInventory: true,
+		}).catch((error: unknown) => {
+			verified = false
+			reportHandledError('credential-preflight-package-inventory', error)
+			return []
+		})
 		const ids = new Set<string>()
 		for (const need of needs) {
 			const rows = mappings.filter((row) => row.needKey === need.key)
