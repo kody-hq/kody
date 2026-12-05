@@ -129,38 +129,36 @@ curl -X POST \
 
 ### Disaster-recovery control plane
 
-Production backup **resources** (R2 bucket locks/lifecycle) are provisioned
-out-of-band with `tools/ci/backup-resources-cli.ts`. The control-plane
-Worker/Workflows under `packages/backup-control-plane/` live in the
-independently administered DR Cloudflare account. Its `BACKUP_BUCKET` R2 binding
-is private. Immutable prefixes include `daily/`, `weekly/`, `daily/full/`, and
-content-addressed `blobs/sha256/`.
+`packages/backup-control-plane/` runs in the separately administered DR account
+with a private `BACKUP_BUCKET` (immutable `daily/`, `weekly/`, `daily/full/`,
+`blobs/sha256/`). Overview: [disaster recovery](./disaster-recovery.md).
 
-Code deploys are automated by the production deploy workflow
-(`.github/workflows/deploy.yml` job `deploy-backup-control-plane`) when a `main`
-push changes `packages/backup-control-plane/` or `packages/shared/src/backup-*`
-inside the 15-commit path-filter lookback, and on every manual
-`workflow_dispatch` of that workflow. A longer Validate gap can skip the job
-even when `main` still contains those paths; dispatch Deploy on current `main`
-HEAD to force the control plane (and every other worker) live. The job uses
-`DR_DEPLOY_TOKEN` + `DR_BACKUP_ACCOUNT_ID` (never the production-account
-`CLOUDFLARE_API_TOKEN`) and sets `BUILD_COMMIT` to the deploy SHA. Worker
-secrets on the control plane remain one-time / out-of-band.
+- **Deploy:** job `deploy-backup-control-plane` in
+  `.github/workflows/deploy.yml` runs when `main` changes
+  `packages/backup-control-plane/` or `packages/shared/src/backup-*` within the
+  15-commit lookback, and on every manual dispatch (dispatch on `main` HEAD to
+  force it). Uses `DR_DEPLOY_TOKEN` and `DR_BACKUP_ACCOUNT_ID`, never the
+  production `CLOUDFLARE_API_TOKEN`.
+- **Exports:** the production Worker stages non-D1 stores when
+  `DR_EXPORT_ENABLED=true` and walks APP_DB, AUDIT_DB and JOBS_DB into
+  `d1-paced/` when `DR_D1_PACED_BACKUP_ENABLED=true`. `REPO_SESSION_BLOBS` is
+  scratch and not exported. The seal cron runs only when
+  `ENABLE_PRODUCTION_D1_BACKUPS` and `BACKUP_BENCHMARK_APPROVED` are exactly
+  `"true"`.
+- **Tokens stay separate:** provisioner token (never a Worker secret),
+  control-plane `CLOUDFLARE_API_TOKEN` (source-account D1 Edit; account-wide and
+  unscoped by
+  [`backup-policy.ts`](../../packages/backup-control-plane/backup-policy.ts)),
+  `DRILL_API_TOKEN`, and the app Worker's production-to-DR S3 credentials.
+- **Config:** vars for manifest key id and public key, `ACCESS_TEAM_DOMAIN`,
+  `ACCESS_APP_AUD`, `ACCESS_ALLOWED_EMAIL`, `DRILL_ACCOUNT_ID`,
+  `PRIMARY_WORKER_ORIGIN`; secrets
+  `BACKUP_MANIFEST_SIGNING_PRIVATE_KEY_PKCS8_BASE64`, `DRILL_API_TOKEN`,
+  `RESTORE_CONFIRM_SECRET`, `DR_RESTORE_SECRET`. Offline CLI restore trusts only
+  the checked-in key, identity and baseline registries.
 
-The production Worker also stages non-D1 canonical stores into the same bucket
-when `DR_EXPORT_ENABLED=true` (StorageRunner dumps, `EMAIL_BLOBS` /
-`COMMUNITY_ASSETS` blobs, published `BUNDLE_ARTIFACTS_KV` source snapshots).
-When `DR_D1_PACED_BACKUP_ENABLED=true` and the DR S3 credentials are set, the
-same Worker walks APP_DB, AUDIT_DB, and JOBS_DB into `d1-paced/` prefixes. The
-UI drill and graduated production restore replay sealed paced chains.
-`REPO_SESSION_BLOBS` is ephemeral RepoSession Workspace scratch and is not
-exported. The control plane seals complete days and hosts the Access-protected
-Admin UI for drills and graduated production restore. See
-[Disaster recovery](./disaster-recovery.md) and
-[environment variables](./environment-variables.md).
-
-Use a separate provisioner token (never a Worker secret) to create the bucket
-and apply 35-day daily and 400-day weekly lock/lifecycle rules:
+Provision bucket locks (35-day daily, 400-day weekly) with a plan, then review
+before `apply`:
 
 ```sh
 node tools/ci/backup-resources-cli.ts plan \
@@ -172,258 +170,62 @@ node tools/ci/backup-resources-cli.ts plan \
   --deny-production-resource kody-repo-session-blobs
 ```
 
-`apply` is an explicit mutation and must be run only after reviewing the plan.
-The control-plane runtime receives a source-account token with Cloudflare
-Account D1 Edit as `CLOUDFLARE_API_TOKEN` for dashboard D1 size lookups and
-graduated production restore (including pre-restore safety exports). Cloudflare
-grants this permission account-wide and it can mutate D1; the
-[runtime's source configuration checks](../../packages/backup-control-plane/backup-policy.ts)
-do not scope the token. Keep that token separate from the provisioner token,
-drill token (`DRILL_API_TOKEN`), and production→DR S3 credentials on the app
-Worker. The control-plane seal cron runs when both
-`ENABLE_PRODUCTION_D1_BACKUPS` and `BACKUP_BENCHMARK_APPROVED` are exactly
-`"true"`. The production Worker's paced D1 capture has its own
-`DR_D1_PACED_BACKUP_ENABLED` gate.
-
-Reviewed non-secret control-plane vars include manifest signing key id /
-verifying public key, Access (`ACCESS_TEAM_DOMAIN`, `ACCESS_APP_AUD`,
-`ACCESS_ALLOWED_EMAIL`), `DRILL_ACCOUNT_ID`, and `PRIMARY_WORKER_ORIGIN`. Worker
-secrets include `BACKUP_MANIFEST_SIGNING_PRIVATE_KEY_PKCS8_BASE64`,
-`DRILL_API_TOKEN`, `RESTORE_CONFIRM_SECRET`, and `DR_RESTORE_SECRET`. Never
-commit private keys. Offline CLI restore still trusts only the checked-in
-manifest public-key, production-identity, and restore-baseline registries.
-
 ### Status page worker
 
-The public status page (`packages/status/`, served at `status.kody.build` via a
-Wrangler custom domain on the `kody.build` zone) is an independently deployed
-Worker with a cron trigger and one `StatusStore` Durable Object (SQLite). It
-probes public endpoints on the origin worker (`/health`, `/health/components`)
-and package-runtime liveness on `kody.run` (`/__runtime/health`), and probes the
-jobs worker over a service binding — never through the origin app and never via
-a public jobs hostname. It does not probe `kody-platform` HTTP (`kody-platform`
-is health-only and not a public product surface). It never touches `APP_DB` (see
-decision record [0004](./decisions/0004-status-page-separate-worker.md)).
-Component probes do not use the status hostname. The legacy `status.kody.codes`
-custom domain stays attached on the `kody.codes` zone for redirects.
+`packages/status/` serves `status.kody.build`: a separate Worker with a cron and
+one `StatusStore` Durable Object. It probes origin `/health` and
+`/health/components`, `kody.run/__runtime/health`, and jobs over a service
+binding; never `kody-platform` HTTP or `APP_DB`
+([ADR 0004](./decisions/0004-status-page-separate-worker.md)).
+`status.kody.codes` stays attached for redirects.
 
-The zone route `status.kody.build/*` → `kody-status` is managed manually in
-Cloudflare. The CI deploy token cannot edit `kody.build` zone routes, and
-`wrangler deploy` leaves this route alone. It must exist because the wildcard
-route `*kody.build/*` → `kody-domain-redirect` would otherwise shadow the custom
-domain. To recreate it, send a Cloudflare API
-`POST /zones/3558b8d70e6928cde6bc77d72a0a1990/workers/routes` with this JSON
-body:
-
-```json
-{ "pattern": "status.kody.build/*", "script": "kody-status" }
-```
-
-Code deploys are automated by the production deploy workflow
-(`.github/workflows/deploy.yml` job `deploy-status-worker`) when a `main` push
-changes `packages/status/` inside the 15-commit path-filter lookback, and on
-every manual `workflow_dispatch` of that workflow. A longer Validate gap can
-skip the job even when `main` still contains those paths; dispatch Deploy on
-current `main` HEAD to force it. The job deploys with the production-account
-`CLOUDFLARE_API_TOKEN`, sets `BUILD_COMMIT` to the deploy SHA, and syncs the
-Email Sending-only `CLOUDFLARE_STATUS_API_TOKEN` GitHub secret as the Worker
-secret `CLOUDFLARE_API_TOKEN` so the status worker can send operator alert email
-through the Cloudflare Email REST API (from `ALERT_EMAIL_FROM` to
-`ALERT_EMAIL_TO`, both non-secret vars in `packages/status/wrangler.jsonc`).
-Without that secret, alert sends are skipped and logged.
-
-MCP execute evidence on the status page is a timestamp-only last-success
-heartbeat from real authenticated execute completions, plus at most one hourly
-synthetic when the last organic success is older than a minute. The public card
-is "recent · organic" when that heartbeat is younger than one hour — organic
-traffic alone keeps it green. Public status GETs and origin `GET /health` never
-trigger that execute. When the status worker's stored last-success is already
-older than a minute, public `/` and `/status.json` re-read origin
-`GET /health/components` `executeEvidence` so the card can pick up a newer
-heartbeat without waiting for the next cron write. The optional origin Worker
-secret `MCP_EXECUTE_HEALTH_CANARY_ACCESS_TOKEN` is a dedicated canary OAuth
-access token for the synthetic; when it is unset the fallback stays unknown
-rather than impersonating a customer, and the card still stays recent from
-organic traffic within the hour.
-
-An optional Worker secret `STATUS_INCIDENT_EVENT_SECRET` (synced from the
-same-named GitHub Actions secret when present) is shared with the main worker.
-On incident open or resolve the status worker POSTs metadata to
-`https://kody.codes/__maintenance/status-incidents` so admin packages can
-subscribe to `status.incident.opened` / `status.incident.resolved`. The notify
-is fire-and-forget with a short timeout so a down or missing secret cannot stall
-probes or email. The same bearer authenticates
-`POST https://status.kody.build/__maintenance/incidents/:id/retrospective`,
-which attaches an operator writeup to a resolved probe-derived incident on the
-status Durable Object, and
-`DELETE https://status.kody.build/__maintenance/incidents/:id`, which removes a
-resolved health-check-only incident. Those writes stay on the status worker so
-origin / `APP_DB` being down cannot block them. When the GitHub secret is unset,
-emit stays skipped and both incident maintenance routes return 503; packages can
-reconcile incident open/resolve from the public `/status.json` snapshot.
-
-Because that emit rides the main origin, the status worker also wakes a Grok Bot
-directly when the optional Worker secrets `STATUS_GROK_BOT_WAKE_URL` and
-`STATUS_GROK_BOT_WAKE_TOKEN` are set (synced from the same-named GitHub Actions
-secrets when present). See `packages/status/readme.md` for the batching, dedupe,
-and daily cap.
+- **Manual route:** `status.kody.build/*` to `kody-status` must exist or
+  `*kody.build/*` (`kody-domain-redirect`) shadows it. CI cannot edit it.
+  Recreate with `POST /zones/3558b8d70e6928cde6bc77d72a0a1990/workers/routes`
+  and `{ "pattern": "status.kody.build/*", "script": "kody-status" }`.
+- **Deploy:** job `deploy-status-worker`, same trigger rules as the control
+  plane for `packages/status/`. Syncs `CLOUDFLARE_STATUS_API_TOKEN` as the
+  Worker's `CLOUDFLARE_API_TOKEN` for alert mail (`ALERT_EMAIL_FROM` to
+  `ALERT_EMAIL_TO`); unset skips alerts.
+- **Execute evidence:** a timestamp-only heartbeat from real execute
+  completions, plus at most one hourly synthetic using optional
+  `MCP_EXECUTE_HEALTH_CANARY_ACCESS_TOKEN` (unset stays unknown, never
+  impersonates). The card is green while the heartbeat is under an hour old.
+  Public reads never trigger an execute.
+- **Incidents:** optional `STATUS_INCIDENT_EVENT_SECRET` lets the status worker
+  POST to `/__maintenance/status-incidents` (fire and forget) for
+  `status.incident.opened` / `.resolved`, and authenticates
+  `POST /__maintenance/incidents/:id/retrospective` and
+  `DELETE /__maintenance/incidents/:id` on the status worker. Unset: no emit,
+  both routes 503. `STATUS_GROK_BOT_WAKE_URL` / `_TOKEN` wake a Grok Bot
+  directly (`packages/status/readme.md`).
 
 ## Optional Cloudflare offerings
 
-The default footprint stays intentionally small. If you want to add additional
-Cloudflare offerings (R2, Workers AI, AI Gateway, or a separate KV namespace for
-app data), see:
-
-- `docs/contributing/cloudflare-offerings.md`
+See [Cloudflare offerings](./cloudflare-offerings.md).
 
 ## Rate limiting (Cloudflare dashboard)
 
-Use Cloudflare's built-in rate limiting rules instead of custom Worker logic.
-
-1. Open the Cloudflare dashboard for the zone that routes to your Worker.
-2. Go to `Security` → `WAF` → `Rate limiting rules` (or `Rules` →
-   `Rate limiting rules`).
-3. Create a rule that targets auth endpoints, for example:
-   - Expression:
-     `(http.request.method eq "POST" and http.request.uri.path in {"/auth" "/oauth/authorize" "/oauth/token" "/oauth/register"})`
-   - Threshold: `10` requests per `1 minute` per IP (tune as needed).
-   - Action: `Block` or `Managed Challenge`.
+Use a WAF rate limiting rule, not Worker logic: expression
+`(http.request.method eq "POST" and http.request.uri.path in {"/auth" "/oauth/authorize" "/oauth/token" "/oauth/register"})`,
+`10` requests per minute per IP, action `Block` or `Managed Challenge`.
 
 ## Environment variables
 
-Local development uses `packages/worker/.env`, which Wrangler loads
-automatically:
+Local development reads `packages/worker/.env` (copy `.env.example`); tests run
+with `CLOUDFLARE_ENV=test`. Required locally:
 
-- `COOKIE_SECRET` (generate with `openssl rand -hex 32`)
-- `SECRET_STORE_KEY` (required; generate with `openssl rand -base64 48`)
-- `OIDC_SIGNING_KEY_ID` (non-empty JWT `kid` for MCP OIDC ID tokens; production
-  should use a deployment-specific value such as `kody-oidc-2026-09`)
-- `OIDC_SIGNING_PRIVATE_KEY_PEM` (PKCS#8 RSA private key PEM for RS256 ID
-  tokens; generate with
-  `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out oidc.pem`.
-  Local dev and tests use the committed example key in `.env.example`;
-  production must set a dedicated secret via `sync-worker-secrets`)
-- `APP_BASE_URL` (optional; used as the fallback public origin when no request
-  URL is available — e.g. workflows and email. Example `https://kody.codes`.
-  Most request-scoped app/MCP URLs use the inbound request origin so OAuth
-  metadata matches the host the client connected to. Password reset email sends
-  require a system email domain and use `kody@<domain>` as the sender — the
-  `SYSTEM_EMAIL_DOMAIN` override when set, otherwise the `APP_BASE_URL`
-  hostname.)
-- `PACKAGE_APP_BASE_URL` (Wrangler `var`; required in production and optional
-  for confirmed local/preview/test runtimes; origin for hosted package apps.
-  Production sets `https://kody.run` in `packages/worker/wrangler.jsonc`, and
-  the deploy publishes apex and wildcard zone routes (`kody.run/*`,
-  `*.kody.run/*`) on the runtime Worker (see the Cloudflare resources list above
-  — never a custom domain in this zone). Per-user apps use `{username}.kody.run`
-  subdomains; production CI ensures the proxied apex and wildcard DNS records.
-  Must be a **separate registrable domain** from `APP_BASE_URL` — see
-  [Hosted package app origin isolation](./security.md#hosted-package-app-origin-isolation).
-  Local dev ignores any value it cannot serve itself, and preview/test leave it
-  unset, so those keep serving package apps inline on the app origin. Point it
-  at `http://packages.localhost:<port>` in `packages/worker/.env` to exercise
-  the two-origin flow locally.)
-- `PACKAGE_APP_LEGACY_HOSTS` (optional Wrangler `var` or GitHub Actions
-  variable; additional package-app apex hostnames dual-served alongside
-  `PACKAGE_APP_BASE_URL`. Generated runtime zone routes replace the whole set,
-  so omitting a listed host detaches it and deletes its DNS. Production leaves
-  this unset.)
-- `PACKAGE_APP_LEGACY_REDIRECT` (optional GitHub Actions variable; exact string
-  `true` enables GET/HEAD 308s from `{username}.<legacy-apex>` to
-  `{username}.kody.run`. Leave unset to dual-serve. Production leaves this
-  unset.)
-- `APP_COMMIT_SHA` (optional; set automatically by deploy workflows for
-  version-aware `/health` checks)
-- `APP_DEPLOY_INFO` (optional; set automatically by deploy workflows as
-  base64url JSON. `GET /health` decodes it for commit message/date, commit and
-  PR links, and deploy job metadata. Invalid values are ignored.)
-- `CLOUDFLARE_ACCOUNT_ID` (required for the Cloudflare Email Service REST API
-  fallback used by local mocks and preview deploys)
-- `CLOUDFLARE_API_TOKEN` (used by the Cloudflare Email Service REST API fallback
-  when local/preview email is routed through the Cloudflare mock or API)
-- `SENTRY_DSN` (optional Cloudflare Worker secret; enables error reporting and
-  tracing for the Worker and Durable Objects)
-- `SENTRY_ENVIRONMENT` (set per deploy via `packages/worker/wrangler.jsonc`
-  `vars` as `production`, `preview`, or `test`; optional override via env for
-  local dev)
-- `SENTRY_TRACES_SAMPLE_RATE` (optional `0`–`1`, defaults to **`1.0`** in code
-  when unset; production pins `0` via a Wrangler var — see
-  [environment-variables.md](./environment-variables.md))
-- `FATHOM_SITE_ID` (optional public Wrangler var; when set, SSR pages embed the
-  Fathom Analytics tracker script. Committed for production in
-  `packages/worker/wrangler.jsonc`; intentionally unset for local dev, preview,
-  and tests — see [environment-variables.md](./environment-variables.md))
-- `YOUTUBE_ALLOWED_PLAYLIST_IDS` (optional public Wrangler var; comma-separated
-  playlist ids for the `/?youtubeId=` overlay. `none` disables playlists. Unset
-  skips playlist fetch. Production and preview set Kent's public playlist in
-  `packages/worker/wrangler.jsonc` — see
-  [environment-variables.md](./environment-variables.md))
-- `YOUTUBE_ALLOWED_VIDEO_IDS` (optional public Wrangler var; extra YouTube video
-  ids allowed by the overlay and `/youtube-thumb/:videoId` proxy)
-- `YOUTUBE_DATA_API_KEY` (optional origin-only Worker secret; YouTube Data API
-  key for the homepage hero chooser playlist order. When unset, origin reads the
-  unlisted playlist through YouTube's public browse endpoint — see
-  [environment-variables.md](./environment-variables.md))
-- `APP_COMMIT_SHA` (used as the Sentry **release** when present, in addition to
-  `/health` versioning)
-- `CLOUDFLARE_API_BASE_URL` (optional; defaults to `https://api.cloudflare.com`.
-  Production email uses the default public API base when this is unset. Local
-  `npm run dev` targets the Cloudflare mock unless `SKIP_CLOUDFLARE_MOCK=1`. The
-  internal Cloudflare API client expects paths under `/client/v4/`.)
-- `ARTIFACTS_NAMESPACE` (optional Worker var; defaults to `default`. Set per
-  Wrangler environment in `packages/worker/wrangler.jsonc` — e.g. `production`
-  and `preview` — so Artifacts repos are partitioned by deploy environment.)
-- `AI_GATEWAY_ID` (optional Worker secret; routes Workers AI embedding and Jev
-  Score calls through the configured Cloudflare AI Gateway when set. For
-  `typesafe/jev`, that gateway must have authentication enabled and Unified
-  Billing credits, or BYOK; authentication off yields HTTP 403, zero credits
-  yields HTTP 402. Embeddings work without Gateway; Jev does not.)
-- `CAPABILITY_REINDEX_SECRET` (strongly recommended for production — CI skips
-  the post-deploy reindex and origin-only execute smoke check when unset;
-  optional locally and for previews; bearer auth for
-  `POST /__maintenance/reindex-capabilities`. Production deploy refreshes
-  builtin capability vectors only (`{ "phases": ["capabilities"] }`). Omit
-  `phases` to rebuild memories, jobs, and saved packages too. Saved package
-  projections also refresh when packages are saved or published.)
-- `JOB_REINDEX_SECRET` (optional Worker secret; bearer auth for
-  `POST /__maintenance/reindex-jobs` for a jobs-only Vectorize rebuild. Not
-  required for production deploys — job vectors upsert on write. Omit locally
-  and for previews unless you need the jobs-only endpoint.)
-- `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID` /
-  `GOOGLE_CLIENT_SECRET`, `X_CLIENT_ID` / `X_CLIENT_SECRET`, `DISCORD_CLIENT_ID`
-  / `DISCORD_CLIENT_SECRET` (optional Worker secrets; enable the "Sign in with
-  GitHub / Google / X / Discord" login buttons. A `MOCK_`-prefixed client id
-  activates the in-worker mock flow on non-production runtimes. See
-  `docs/contributing/social-login.md`.)
-- `DISCORD_BOT_TOKEN` / `DISCORD_GUILD_ID` / `DISCORD_MEMBER_ROLE_ID` /
-  `DISCORD_STANDARD_ROLE_ID` / `DISCORD_PRO_ROLE_ID` (optional Worker secrets;
-  when bot token and guild id are set, Discord social login best-effort joins
-  the official guild. At least one role id enables member/plan role writes on
-  login and Stripe plan refresh. The bot needs Create Instant Invite and Manage
-  Roles. See `docs/contributing/social-login.md`.)
-- `STRIPE_SECRET_KEY` (optional Worker secret; enables Stripe checkout linking,
-  billing portal, and `orgs.stripe_plan` refresh. When unset, billing degrades
-  to manual plans.)
-- `STRIPE_WEBHOOK_SECRET` (optional Worker secret; Stripe webhook signing secret
-  for `POST /webhooks/stripe`. When unset, the webhook endpoint returns 503.)
-- `STRIPE_API_BASE_URL` (optional; defaults to `https://api.stripe.com`.
-  Override for tests/mocks.)
-- `STRIPE_PRO_PRICE_ID` (optional public Wrangler var committed in
-  `packages/worker/wrangler.jsonc`; Stripe Price id for the purchasable
-  $12/month Pro with the prepaid credit wallet, used for authenticated Checkout
-  Sessions.)
-- `STRIPE_PRO_YEARLY_PRICE_ID` (optional public Wrangler var committed in
-  `packages/worker/wrangler.jsonc`; Stripe Price id for the purchasable
-  $120/year Pro.) Each price id is independent; an unset value only disables
-  checkout for that interval.
-- `STRIPE_BILLING_PORTAL_CONFIGURATION_ID` (optional public Wrangler var
-  committed in `packages/worker/wrangler.jsonc` for production; Stripe Billing
-  Portal configuration `bpc_...` used for Manage subscription and the prorated
-  `subscription_update` flow that existing subscribers use to switch plans.
-  Preview and test leave it unset so Stripe uses the account default.)
+- `COOKIE_SECRET`: `openssl rand -hex 32`
+- `SECRET_STORE_KEY`: `openssl rand -base64 48`
+- `OIDC_SIGNING_KEY_ID` and `OIDC_SIGNING_PRIVATE_KEY_PEM` (PKCS#8 RSA, from
+  `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out oidc.pem`).
+  Local uses the example key; production sets its own.
 
-Tests run with `CLOUDFLARE_ENV=test` (set by Playwright) and read local secrets
-from `packages/worker/.env`.
+Everything else is optional or deploy-set: origin and domains (`APP_BASE_URL`,
+`PACKAGE_APP_*`, email domains), Sentry, Fathom, YouTube, Cloudflare API,
+`ARTIFACTS_NAMESPACE`, `AI_GATEWAY_ID`, reindex secrets, social login, Discord,
+and Stripe. Defaults, effects when unset and production values:
+[environment variables](./environment-variables.md).
 
 ## GitHub Actions configuration
 
