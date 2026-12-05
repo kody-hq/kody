@@ -1,7 +1,10 @@
 import { expect, test } from 'vitest'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
+import { executeCapability } from '#mcp/capabilities/meta/execute.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { hostedExecuteTransportBudgetMs } from '#mcp/execute-transport-budget.ts'
+import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import { importGuideCatalog } from '#worker/guide-catalog-modules.ts'
 
 import { guideSearchBodyBudget } from '../guide-search-budget.ts'
@@ -370,5 +373,72 @@ test('a title match outranks another guide whose summary matches', async () => {
 	})
 	expect(matches[0]).toEqual(
 		expect.objectContaining({ type: 'guide', id: 'connect_your_agent' }),
+	)
+})
+
+test('heading, body, and "<topic> guide" time-limit queries surface guide:execution_contexts without regressing title guide queries', async () => {
+	const fullRegistry = await getStaticRegistry()
+
+	const exactHeading = await searchUnified({
+		env: {} as Env,
+		query: 'time limits on a machine',
+		limit: 5,
+		registry: fullRegistry,
+		optionalRows: emptyOptionalRows,
+	})
+	expect(exactHeading.matches[0]).toEqual(
+		expect.objectContaining({ type: 'guide', id: 'execution_contexts' }),
+	)
+
+	const topicGuide = await searchUnified({
+		env: {} as Env,
+		query: 'execute time limit guide',
+		limit: 5,
+		registry: fullRegistry,
+		optionalRows: emptyOptionalRows,
+	})
+	expect(topicGuide.matches.slice(0, 3)).toContainEqual(
+		expect.objectContaining({ type: 'guide', id: 'execution_contexts' }),
+	)
+
+	const bodyQuestion = await searchUnified({
+		env: {} as Env,
+		query:
+			'how long can a hosted execute run before it times out or returns inProgress',
+		limit: 5,
+		registry: fullRegistry,
+		optionalRows: emptyOptionalRows,
+	})
+	expect(bodyQuestion.matches.slice(0, 3)).toContainEqual(
+		expect.objectContaining({ type: 'guide', id: 'execution_contexts' }),
+	)
+
+	const reportFriction = await searchUnified({
+		env: {} as Env,
+		query: 'report friction guide',
+		limit: 5,
+		registry: fullRegistry,
+		optionalRows: emptyOptionalRows,
+	})
+	expect(reportFriction.matches[0]).toEqual(
+		expect.objectContaining({ type: 'guide', id: 'platform_friction' }),
+	)
+})
+
+test('execute capability description states the configured run budget and points to time-limit docs', () => {
+	const expectedRunSeconds = Math.round(defaultExecutorTimeoutMs / 1000)
+	const expectedTransportSeconds = Math.round(
+		hostedExecuteTransportBudgetMs / 1000,
+	)
+	expect(executeCapability.description).toContain(`${expectedRunSeconds}s`)
+	expect(executeCapability.description).toContain(
+		`${expectedTransportSeconds}s`,
+	)
+	expect(executeCapability.description).toContain('inProgress')
+	expect(executeCapability.description).toContain(
+		'guide:execution_contexts#time-limits-on-a-machine',
+	)
+	expect(executeCapability.description).toContain(
+		'docs/use/execute.md#time-limits',
 	)
 })

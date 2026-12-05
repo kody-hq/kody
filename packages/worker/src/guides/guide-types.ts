@@ -62,4 +62,7 @@ export type Guide = GuideFrontmatter & {
  * `parseGuideMarkdown` itself) can reference this module without pulling
  * `parse-frontmatter.ts`'s parser into its bundle.
  */
-export type GuideMetadata = Omit<Guide, 'body'>
+export type GuideMetadata = Omit<Guide, 'body'> & {
+	/** Section headings (level >= 2) extracted from the guide body for search. */
+	headings: ReadonlyArray<string>
+}

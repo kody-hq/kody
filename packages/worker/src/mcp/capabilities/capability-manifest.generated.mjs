@@ -53752,7 +53752,7 @@ export const capabilityManifest = {
 				{
 					"name": "execute",
 					"domain": "meta",
-					"description": "Run `execute({ code, params })`: one ephemeral ESM module whose default export receives `params`. Example: `export default async function main(params) { return await kody.emailSend(params) }`. Same user and module graph reuse one isolate for the UTC day when varying args stay in `params`. Use this inside package and execute runtimes when reusable code needs the same module execution surface as the public MCP execute tool.",
+					"description": "Run `execute({ code, params })`: one ephemeral ESM module whose default export receives `params`. Example: `export default async function main(params) { return await kody.emailSend(params) }`. Same user and module graph reuse one isolate for the UTC day when varying args stay in `params`. Hosted execute defaults to a 90s run budget (MCP calls return `inProgress` after 45s so you can poll `runGet`; see `guide:execution_contexts#time-limits-on-a-machine` and `docs/use/execute.md#time-limits` for other run limits and workflows). Use this inside package and execute runtimes when reusable code needs the same module execution surface as the public MCP execute tool.",
 					"keywords": [
 						"execute",
 						"kody",
