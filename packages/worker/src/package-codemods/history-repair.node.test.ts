@@ -317,4 +317,11 @@ test('continuing a canary with the cursor keeps its package filter', async () =>
 
 	expect(second.items.map((item) => item.packageId)).toEqual(['canary-b'])
 	expect(second.nextCursor).toBeNull()
+
+	const fleet = await step(false, { limit: 1 })
+	await expect(
+		step(true, { cursor: fleet.nextCursor, packageIds: ['canary-a'] }),
+	).rejects.toThrow(
+		'packageIds must match the filter the cursor was issued for.',
+	)
 })

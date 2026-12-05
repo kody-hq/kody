@@ -289,6 +289,15 @@ export async function runPackageHistoryRepairStep(input: {
 	const scope = input.cursor
 		? decodeHistoryRepairCursor(input.cursor)
 		: { after: '', packageIds: input.packageIds }
+	if (
+		input.packageIds &&
+		[...input.packageIds].sort().join(',') !==
+			[...(scope.packageIds ?? [])].sort().join(',')
+	) {
+		throw new Error(
+			'packageIds must match the filter the cursor was issued for.',
+		)
+	}
 	const candidates = await listHistoryRepairCandidates(input.env.APP_DB, scope)
 	const page = candidates.slice(0, input.limit)
 	const runId = input.apply ? crypto.randomUUID() : null
