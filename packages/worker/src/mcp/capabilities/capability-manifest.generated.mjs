@@ -37741,7 +37741,7 @@ export const capabilityManifest = {
 				{
 					"name": "codingGuideGet",
 					"domain": "coding",
-					"description": "Load an official Kody guide from execute-module code (markdown, bundled from the kody repository).\nPrefer `search({ entity: \"guide:{id}\" })` to read a guide — do not execute this capability just to load documentation. Oversized guides return a table of contents; pass `section` or use `guide:{id}#{slug}` on search. Line anchors use `section: \"L165\"` or `section: \"L165-L180\"` (same as `guide:{id}#L165`).\nUse this from execute-module code when you need the markdown body programmatically.\nThe `guide` input lists each available id. Discover guides with `search({ query: \"… guide\" })`.",
+					"description": "Load official Kody guide Markdown programmatically from execute code. To read a guide yourself, use search({ entity: \"guide:{id}\" }). For a long guide, request a heading or line range: section: \"L165-L180\" here, or guide:{id}#L165-L180 in search. Find IDs with search({ query: \"… guide\" }).",
 					"keywords": [
 						"codingGuideGet",
 						"official guide capability",
@@ -61057,7 +61057,7 @@ export const capabilityManifest = {
 				{
 					"name": "appFetch",
 					"domain": "packages",
-					"description": "Send an HTTP request to a hosted package app as the signed-in person, e.g. appFetch({ app: \"@acme/board\", path: \"/api/cards\" }). Follows redirects within the app (listed in redirects); redirect: \"manual\" returns the 3xx. Use appList to find an address, including apps shared from another org. Calls can have real side effects, even with synthetic: true. See /docs/agent-apps for access and consent.",
+					"description": "Call a hosted package app as the signed-in person: appFetch({ app: \"@example/board\", path: \"/api/cards\" }). Find shared apps with appList. Calls can have real side effects even with synthetic: true. Set redirect: \"manual\" to return the 3xx instead of following it within the app. See /docs/agent-apps.",
 					"keywords": [
 						"app",
 						"package app",
@@ -61224,7 +61224,7 @@ export const capabilityManifest = {
 				{
 					"name": "appList",
 					"domain": "packages",
-					"description": "Find hosted package apps you have Use access to, including apps shared from another org. Pass the returned @org/app address to appFetch. To filter by org, call appList({ owner: \"acme\" }). See /docs/agent-apps for access and paging.",
+					"description": "List hosted package apps you can Use, including shared apps. Filter with appList({ owner: \"example\" }); pass the returned address to appFetch. See /docs/agent-apps.",
 					"keywords": [
 						"app",
 						"apps",
@@ -61340,7 +61340,7 @@ export const capabilityManifest = {
 				{
 					"name": "appOpenLink",
 					"domain": "packages",
-					"description": "Get a link that opens a hosted package app in your own browser as the signed-in person, e.g. appOpenLink({ app: \"@acme/board\" }). The link works once, within 5 minutes, and signs that browser in to that one app for an hour with this credential's profile and scopes. Use appFetch for programmatic calls. See /docs/agent-apps.",
+					"description": "Open a hosted app in a browser as the signed-in person: appOpenLink({ app: \"@example/board\" }). Treat the one-use link like a password. It expires after five minutes and signs the browser in with this credential's profile and scopes for an hour. Use appFetch for code. See /docs/agent-apps.",
 					"keywords": [
 						"app",
 						"package app",

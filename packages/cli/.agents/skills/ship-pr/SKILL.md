@@ -6,3 +6,5 @@ description: >
 ---
 
 Follow the [repo ship-pr skill](../../../../../.agents/skills/ship-pr/SKILL.md).
+For medium-risk changes, wait for AI review and address valid feedback before
+merging. After publishing, send the Discord summary.
