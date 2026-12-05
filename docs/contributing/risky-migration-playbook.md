@@ -16,8 +16,11 @@
    compatibility window, not to override a failing rehearsal.
 4. **Gate promotion.** Check the actual caller, callee, and schema versions. Run
    a real cloud package execute with a `kody:` import and a CLI API-token
-   request; a health endpoint or an origin-only smoke isn't enough. Record the
-   known-good tuple only after the canaries pass.
+   request on an isolated fleet built from the same commit. A health endpoint or
+   an origin-only smoke isn't enough. Repeat both canaries against the live
+   fleet, compare exact Worker version IDs from health to the staged IDs, and
+   record the known-good tuple only after these checks pass. An isolated
+   rehearsal uses the same commit, not production's staged version IDs.
 5. **Roll back first.** If the deploy fails after callees go live, safely roll
    back before investigating or rolling forward. Proposed budget: begin within
    **10 minutes**, complete within **20 minutes**. See

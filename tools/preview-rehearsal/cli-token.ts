@@ -1,4 +1,7 @@
-import { apiTokenScopes } from '#worker/api-tokens/scopes.ts'
+import {
+	apiTokenScopes,
+	type ApiTokenScope,
+} from '#worker/api-tokens/scopes.ts'
 import {
 	describeFailure,
 	postJson,
@@ -71,11 +74,12 @@ export async function mintCliToken(
 	origins: RehearsalOrigins,
 	name: string,
 	lifetime: TokenLifetime,
+	scopes: ReadonlyArray<ApiTokenScope> = apiTokenScopes,
 ) {
 	// cliCredentialBootstrap is MCP `api`-only; execute code refuses it.
 	const bootstrap = await session.api('cliCredentialBootstrap', {
 		name,
-		scopes: apiTokenScopes,
+		scopes,
 		...lifetime,
 	})
 	const code = readStringAt(

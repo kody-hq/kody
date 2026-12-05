@@ -18,17 +18,43 @@ Object classes ([ADR 0034](./decisions/0034-origin-owns-no-durable-objects.md))
 and binds platform/runtime classes cross-script. D1 migrations are forward-only.
 Do not treat “revert the commit and let deploy.yml run” as the fast path.
 
-`.github/workflows/deploy.yml` deploys **jobs** and **highlight** first
-(parallel), then the production job applies `APP_DB` / `AUDIT_DB` migrations and
-uploads **platform**, then **runtime**, then **origin**, then health-checks and
-the origin-only execute smoke. Concurrency group `deploy-production` queues
-rather than cancelling (`cancel-in-progress: false`): a mid-sequence cancel
-leaves new schema with old code or mismatched Durable Object bindings. Do not
-cancel a Deploy run, queued or in progress. Wait for any queued or in-progress
-Deploy run to finish, then roll back from the resulting live versions.
+`.github/workflows/deploy.yml` deploys **jobs** and **highlight** separately.
+For the product trio, it first rehearses the exact commit in an isolated branch
+preview. Both a saved `kody:` package import execute and a scoped
+`kody api integrationList` call must pass there. It stages all three versions
+without shifting traffic, checks the staged tag and commit, requires both callee
+compatibility ranges to cover the live and staged origins, and applies only
+rollback-compatible `APP_DB` / `AUDIT_DB` migrations.
+
+Promotion is **platform → runtime → origin**. CI compares all three active
+version IDs with their health responses and repeats both canaries before
+recording the verified tuple. If promotion or verification fails, it tries to
+restore the prior tuple in reverse order; it refuses to overwrite a version from
+an unrelated deployment. D1 migrations and trigger configuration are not
+automatically reverted. Missing first versions or pending DO migrations require
+a separate bootstrap/migration; the staged path cannot fall back to live
+uploads. Concurrency group `deploy-production` queues rather than cancelling
+(`cancel-in-progress: false`): a mid-sequence cancel leaves new schema with old
+code or mismatched Durable Object bindings. Do not cancel a Deploy run, queued
+or in progress. Wait for any queued or in-progress Deploy run to finish, then
+roll back from the resulting live versions.
 [Freeze the deploy queue](#freeze-the-deploy-queue) before Path A. Freeze merges
 so nothing new queues. GitHub keeps at most one pending run in that group and
 replaces it with a newer pending run.
+
+Before enabling coordinated Deploy, set `KODY_PLATFORM_ORIGIN` to the production
+platform workers.dev origin. Provision a read-only synthetic package with at
+least one export (`KODY_ROLLBACK_CANARY_PACKAGE` repository variable) and two
+production canary credentials: `KODY_FLEET_EXECUTE_TOKEN` with `org:execute` and
+read/execute access to that package, and `KODY_FLEET_CLI_TOKEN` with only
+`integration:view`. The status Worker uses these scoped tokens for hourly Open
+API canaries and probes the three health endpoints every minute. Configure
+`STATUS_INCIDENT_EVENT_SECRET`, `STATUS_DISCORD_OPS_WEBHOOK` (the ops-alerts
+channel), and the existing status email sender before the first rollout. The
+status Worker sends both Discord and email alerts independently of package
+execution, deduplicated per event and channel. A hard runner termination can
+prevent the deploy alert step from running; the status synthetic independently
+detects a sustained mixed tuple.
 
 ## 1. Decide fast
 
@@ -37,7 +63,7 @@ Identify the **bad SHA** (GitHub Actions deploy, Sentry release, or `commitSha`
 
 | Symptom                                                                | First action                                                                                                                                                                                                                                                                     |
 | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Origin `/health` failing; platform and runtime health ok               | Treat as origin. UI-only deploys skip platform, runtime, and jobs — Path A on `kody-production` is the usual fix after the Path A safety checks.                                                                                                                                 |
+| Origin `/health` failing; platform and runtime health ok               | Treat as origin. Inspect the verified tuple and assess Path A for `kody-production` only if the remaining versions are known compatible.                                                                                                                                         |
 | One of platform / runtime / jobs / highlight health failing; others ok | Treat as that script. Path A on that `--name` only when the [callee version is a known-compatible tuple](#callee-only-rollback). Origin health/UI do not prove `RUNTIME_WORKER`, `JOBS`, `HIGHLIGHT`, or cross-script Durable Object contracts. Otherwise roll the product trio. |
 | All product workers failing or returning mixed SHAs                    | Coordinated Path A in [rollback order](#rollback-order) after the Path A safety checks. If any check fails, Path B.                                                                                                                                                              |
 | `POST /__maintenance/execute-smoke` failing; `/health` ok              | Origin `KodyFetchGateway` only. The smoke is **origin-only** (`scope: "origin-only"`). It does not prove MCP `execute` (that gateway lives on `kody-platform`). Path A origin if the smoke started failing on this deploy and Path A is safe; otherwise Path B.                  |

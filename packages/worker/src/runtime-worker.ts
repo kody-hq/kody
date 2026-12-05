@@ -146,10 +146,14 @@ async function fetchRuntimeWorkerRequest(
 		})
 	) {
 		return Response.json(
-			buildRuntimeWorkerHealth({
-				commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
-				cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
-			}),
+			{
+				...buildRuntimeWorkerHealth({
+					commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
+					cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
+				}),
+				versionId: env.CF_VERSION_METADATA?.id ?? null,
+			},
+			{ headers: { 'Cache-Control': 'no-store' } },
 		)
 	}
 

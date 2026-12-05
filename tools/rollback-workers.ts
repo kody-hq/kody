@@ -167,7 +167,10 @@ export async function runWorkerRollback(ops: RollbackOperations, undo?: Undo) {
 	return true
 }
 
-async function wrangler(worker: Worker, args: ReadonlyArray<string>) {
+export async function workerVersionCommand(
+	worker: Worker,
+	args: ReadonlyArray<string>,
+) {
 	const { stdout } = await execute(
 		resolveLocalBinary('wrangler'),
 		[
@@ -186,13 +189,17 @@ async function wrangler(worker: Worker, args: ReadonlyArray<string>) {
 	return stdout
 }
 
-async function readLive() {
+export async function readLiveWorkerTuple() {
 	return tupleFromIds(
 		await Promise.all(
 			order.map(async (worker) => {
 				const active = liveVersion(
 					JSON.parse(
-						await wrangler(worker, ['deployments', 'status', '--json']),
+						await workerVersionCommand(worker, [
+							'deployments',
+							'status',
+							'--json',
+						]),
 					),
 				)
 				if (!active)
@@ -206,13 +213,13 @@ async function readLive() {
 }
 
 export async function recordVerifiedWorkerTuple(expected: WorkerTuple) {
-	const actual = await readLive()
+	const actual = await readLiveWorkerTuple()
 	if (order.some((worker) => actual[worker] !== expected[worker])) {
 		throw new Error(
 			'The live deployment changed before recording the verified tuple.',
 		)
 	}
-	await wrangler('kody-production', [
+	await workerVersionCommand('kody-production', [
 		'versions',
 		'deploy',
 		`${expected['kody-production']}@100%`,
@@ -244,11 +251,11 @@ async function main() {
 		: undefined
 	const result = await runWorkerRollback(
 		{
-			readLive,
+			readLive: readLiveWorkerTuple,
 			async discover() {
 				return discoverLastGoodTuple(
 					JSON.parse(
-						await wrangler('kody-production', [
+						await workerVersionCommand('kody-production', [
 							'deployments',
 							'list',
 							'--json',
@@ -261,7 +268,7 @@ async function main() {
 					order.map(async (worker) => {
 						const version = record(
 							JSON.parse(
-								await wrangler(worker, [
+								await workerVersionCommand(worker, [
 									'versions',
 									'view',
 									target[worker],
@@ -301,7 +308,7 @@ async function main() {
 				return file
 			},
 			async deploy(worker, id) {
-				await wrangler(worker, [
+				await workerVersionCommand(worker, [
 					'rollback',
 					id,
 					'--yes',
@@ -310,7 +317,7 @@ async function main() {
 				])
 			},
 			async verify(target) {
-				const actual = await readLive()
+				const actual = await readLiveWorkerTuple()
 				if (order.some((worker) => actual[worker] !== target[worker])) {
 					throw new Error(
 						'Cloudflare live versions do not match the rollback target.',

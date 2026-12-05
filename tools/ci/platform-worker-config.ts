@@ -338,6 +338,7 @@ export async function generate(options: CliOptions) {
 	// secret-bulks `--env production` as `<name>-production`, which would
 	// not match the origin worker's cross-script bindings (`kody-platform`).
 	platformEnv.name = options.platformWorkerName
+	platformEnv.version_metadata = { binding: 'CF_VERSION_METADATA' }
 	delete platformConfig.$schema
 	alignSplitVectorEntriesWithMain({ workerEnv: platformEnv, mainEnv })
 	copyResourceIdentifiers({

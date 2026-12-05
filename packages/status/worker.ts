@@ -1,4 +1,5 @@
 import { faviconIcoRedirectLocation } from './favicon.ts'
+import { deployAlertPath, handleDeployAlert } from './fleet-alert.ts'
 import {
 	handleIncidentDeleteRequest,
 	handleIncidentRetrospectiveRequest,
@@ -25,6 +26,13 @@ async function handleMaintenance(
 	env: StatusWorkerEnv,
 	pathname: string,
 ): Promise<Response> {
+	if (pathname === deployAlertPath) {
+		return handleDeployAlert(
+			request,
+			env.STATUS_INCIDENT_EVENT_SECRET,
+			(event) => getStore(env).reportDeployFailure(event),
+		)
+	}
 	const retrospectiveIncidentId = parseIncidentRetrospectivePath(pathname)
 	if (retrospectiveIncidentId !== null) {
 		const store = getStore(env)
