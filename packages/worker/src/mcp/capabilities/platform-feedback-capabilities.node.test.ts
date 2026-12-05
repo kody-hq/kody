@@ -6,7 +6,7 @@ import type * as PlatformFeedbackOutcomeEmail from '#worker/platform-feedback/ou
 import type * as PlatformFeedbackService from '#worker/platform-feedback/service.ts'
 import type * as PlatformFeedbackSubmitterMail from '#worker/platform-feedback/submitter-mail.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { assert, expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
@@ -420,6 +420,7 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 		{ id: resolvedFeedback.id },
 		adminContext,
 	)
+	assert(resolvedGet.feedback)
 	expect(resolvedList.feedback[0]).toMatchObject({
 		resolution_note: resolvedGet.feedback.resolution_note,
 		resolution_pr_urls: resolvedGet.feedback.resolution_pr_urls,
