@@ -42,7 +42,7 @@ test('an owner automation with no serving stamp cannot activate', async () => {
 	applyAllMigrations(sqlite, migrations)
 	const db = createD1FromSqlite(sqlite)
 	const owner = personIdFromStored('person-owner')
-	const orgId = ownerIdFromStored(owner)
+	const orgId = ownerIdFromStored('person-owner')
 	const now = '2026-01-01T00:00:00.000Z'
 	insertTestUser(sqlite, { id: 1, username: 'owner', stableUserId: owner })
 	await provisionPersonalOrg(db, {
