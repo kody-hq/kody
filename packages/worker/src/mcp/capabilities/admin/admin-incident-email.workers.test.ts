@@ -213,6 +213,10 @@ test('empty analytics actors resolve org members even when the org ID matches it
 				WHERE stable_user_id = ? AND deleted_at IS NULL`)
 			.bind(founderId),
 		db
+			.prepare(`UPDATE org_memberships SET created_at = ?
+				WHERE org_id = ? AND user_id = ?`)
+			.bind(windowStart, founderId, founderId),
+		db
 			.prepare(`INSERT INTO org_memberships (org_id, user_id, role, created_at)
 				VALUES (?, ?, 'member', ?)`)
 			.bind(founderId, testStableUserIdFromEmail(readerEmail), windowStart),
@@ -247,6 +251,59 @@ test('empty analytics actors resolve org members even when the org ID matches it
 		countsBySource: { failedPackageRuns: 2, executeErrors: 1 },
 		totalRecipients: 2,
 	})
+})
+
+test('org evidence includes members through the incident end but excludes later joiners', async () => {
+	const day = new Date(now - 86_400_000).toISOString().slice(0, 10)
+	const start = `${day}T11:50:00.000Z`
+	const end = `${day}T12:00:00.250Z`
+	const org = 'incident-membership-window'
+	const member = testStableUserIdFromEmail(readerEmail)
+	const atEnd = testStableUserIdFromEmail(optedOutEmail)
+	await db.batch([
+		db
+			.prepare(
+				'INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, ?, ?)',
+			)
+			.bind(org, org, start, start),
+		...[
+			[member, `${day} 11:55:00`],
+			[atEnd, end],
+			[testStableUserIdFromEmail(suppressedEmail), `${day}T12:00:00.251Z`],
+			[stableId, `${day} 12:00:01`],
+		].map(([userId, joinedAt]) =>
+			db
+				.prepare(`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+					VALUES (?, ?, 'member', ?)`)
+				.bind(org, userId, joinedAt),
+		),
+	])
+	using _server = createMswWorkerServer(
+		[
+			http.post(analytics, () =>
+				HttpResponse.json({ data: [{ actor: '', owner: org, sampled: 1 }] }),
+			),
+		],
+		serverOptions,
+	)
+	const result = await resolve.handler(
+		{ components: ['jobs'], windowStart: start, windowEnd: end },
+		context(),
+	)
+	expect(result).toMatchObject({
+		mode: 'affected',
+		countsBySource: { failedPackageRuns: 2 },
+		totalRecipients: 2,
+	})
+	const { results } = await db
+		.prepare(`SELECT u.stable_user_id FROM incident_email_audience_recipients r
+			JOIN users u ON u.id = r.user_id
+			WHERE r.audience_id = ? AND u.deleted_at IS NULL`)
+		.bind(result.audienceId)
+		.all<{ stable_user_id: string }>()
+	expect(results.map((row) => row.stable_user_id).sort()).toEqual(
+		[member, atEnd].sort(),
+	)
 })
 
 test('rejects non-admin callers for both capabilities', async () => {

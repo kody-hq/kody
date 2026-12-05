@@ -75,7 +75,11 @@ function toAnalyticsTime(value: string, round: (n: number) => number) {
 		.replace('T', ' ')
 }
 
-async function resolveActors(db: D1Database, evidence: Array<EvidenceRow>) {
+async function resolveActors(
+	db: D1Database,
+	evidence: Array<EvidenceRow>,
+	windowEnd: string,
+) {
 	const ids = new Set<number>()
 	for (let offset = 0; offset < evidence.length; offset += 500) {
 		const rows = evidence
@@ -102,11 +106,12 @@ async function resolveActors(db: D1Database, evidence: Array<EvidenceRow>) {
 			SELECT u.id FROM targets t
 			JOIN orgs o ON o.id = t.id AND o.deleted_at IS NULL AND o.deleting_at IS NULL
 			JOIN org_memberships m ON m.org_id = o.id AND m.deleted_at IS NULL
+				AND julianday(m.created_at) <= julianday(?)
 			JOIN users u ON u.stable_user_id = m.user_id
 			WHERE ${liveDeletedAtSql('u')} AND ${incidentEmailEligibleUser}
 				AND (t.org_first OR NOT EXISTS (SELECT 1 FROM users matched WHERE matched.stable_user_id = t.id))
 		`)
-			.bind(JSON.stringify(rows))
+			.bind(JSON.stringify(rows), windowEnd)
 			.all<{ id: number }>()
 		for (const { id } of results) ids.add(id)
 	}
@@ -200,7 +205,7 @@ export async function readIncidentEvidence(input: {
 						GROUP BY metric, actor, owner LIMIT ${evidenceLimit}
 						FORMAT JSON`,
 						})
-						const ids = await resolveActors(env.APP_DB, rows)
+						const ids = await resolveActors(env.APP_DB, rows, end)
 						return { kind: 'observed' as const, ids, rows }
 					} catch {
 						return { kind: 'unavailable' as const }
