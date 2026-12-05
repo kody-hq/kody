@@ -1059,6 +1059,7 @@ function createEntitlementsDatabase(input: {
 							if (
 								query.includes('DELETE FROM package_slug_redirects') ||
 								query.includes('DELETE FROM package_kody_id_redirects') ||
+								query.includes('DELETE FROM package_owner_redirects') ||
 								query.includes('DELETE FROM credential_mappings')
 							) {
 								return { meta: { changes: 0 } }

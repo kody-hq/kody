@@ -22,9 +22,9 @@ import {
 } from '#worker/orgs/org-audit-outbox.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import type { OrgTransferEffects } from './apply.ts'
-import { resealOrgTransferSecrets } from './reencrypt.ts'
-import { loadOrgTransferSnapshot } from './snapshot.ts'
+import type { OrgTransferEffects } from '#worker/org-transfer/apply.ts'
+import { resealOrgTransferSecrets } from '#worker/org-transfer/reencrypt.ts'
+import { loadOrgTransferSnapshot } from '#worker/org-transfer/snapshot.ts'
 
 export const env = {
 	SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
@@ -227,7 +227,7 @@ export async function seed() {
 	return { sqlite, db }
 }
 
-type Calls = Array<string>
+export type Calls = Array<string>
 
 export function packageJob(packageId: string, name: string, sourceId: string) {
 	const id = buildPackageJobId(packageId, name)

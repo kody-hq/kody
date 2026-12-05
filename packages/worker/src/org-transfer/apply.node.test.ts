@@ -1,5 +1,5 @@
 import { buildPackageJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
-import { type DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	decryptSecretValue,
@@ -27,6 +27,7 @@ import { orgTransferMemoriesStayNote } from './report.ts'
 import { OrgTransferStorageNotEmptyError } from './storage-copy.ts'
 
 import {
+	type Calls,
 	createEffects,
 	dst,
 	dumpOwnedRows,
@@ -42,7 +43,7 @@ import {
 	plaintexts,
 	seed,
 	src,
-} from '#worker/org-transfer/transfer.test-support.ts'
+} from '#worker/test-support/org-transfer.ts'
 
 const jobsMock = vi.hoisted(() => ({ jobs: [] as Array<unknown> }))
 

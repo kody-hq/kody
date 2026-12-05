@@ -25,7 +25,7 @@ import {
 	pkgC,
 	seed,
 	src,
-} from '#worker/org-transfer/transfer.test-support.ts'
+} from '#worker/test-support/org-transfer.ts'
 
 const jobsMock = vi.hoisted(() => ({ jobs: [] as Array<unknown> }))
 
