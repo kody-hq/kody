@@ -113,20 +113,21 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   also restarts Vite once if the first process exits before Playwright reaches
   `/health`, and retries `migrate:e2e` once after resetting disposable
   `.wrangler/state/e2e` persist when local D1 returns `SQLITE_BUSY`. On CI,
-  Validate runs Playwright as two `E2E_SHARD=i/2` matrix jobs (each on its own
-  runner / D1 file; `workers: 1` stays). Each shard retries once when
-  `tools/ci/retry-classifiers.ts e2e` matches a webServer start crash
+  Validate runs three `E2E_PAIR` jobs. Each runs two of the six logical
+  Playwright shards in parallel, with one worker, server port, and D1 directory
+  per shard. Either shard failing fails the job. Each shard retries once when
+  `tools/ci/retry-classifiers.ts` matches a webServer start crash
   (`Process from config.webServer was not able to start`, including Vite
   `__LOAD__ is not defined` during Cloudflare export-type inspection), a
-  mid-suite death on port 3847, or a recovered workerd crash
+  mid-suite death on the shard's port, or a recovered workerd crash
   (`The Workers runtime crashed unexpectedly and is being restarted`). Genuine
-  assertion failures do not retry. `E2E_SHARD` is an Nx env input, separating
-  every shard and unsharded local run. Successful shard cache hits restore
-  `blob-report` for upload and merge; a matching main tree can reuse the PR's
-  result. No-cache benchmark dispatches still bypass Nx cache. Shards upload
-  Playwright `blob` reports; the `🎭 E2E Report` job merges them with
+  assertion failures do not retry. `E2E_PAIR` and `E2E_SHARD` are Nx env inputs,
+  separating paired, single-shard, and unsharded runs. Successful cache hits
+  restore `blob-report` for upload and merge; a matching main tree can reuse the
+  PR's result. No-cache benchmark dispatches still bypass Nx cache. Shards
+  upload Playwright `blob` reports; the `🎭 E2E Report` job merges them with
   `playwright merge-reports` into one HTML artifact. Failed shards also upload
-  `logs.local/` as `e2e-wrangler-logs-<shard>`.
+  `logs.local/` as `e2e-wrangler-logs-<pair>`.
 - Ensure the `env.test` section in `packages/worker/wrangler.jsonc` includes
   assets, KV, and durable objects since these are not inherited from top-level
   Wrangler config.

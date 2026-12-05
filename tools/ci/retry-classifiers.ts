@@ -118,20 +118,23 @@ const e2eWebServerStartFailurePattern =
 
 const midSuiteWebServerDeathPatterns = [
 	/E2eWebServerDeadError/,
-	/ECONNREFUSED (?:127\.0\.0\.1|localhost):3847/,
-	/ERR_CONNECTION_REFUSED at https?:\/\/(?:127\.0\.0\.1|localhost):3847/,
 	// Vite + @cloudflare/vite-plugin restarts workerd after a crash. The
 	// Playwright webServer process stays up, so later tests fail as ordinary
 	// assertion timeouts instead of ECONNREFUSED. Validate #38206666510.
 	/The Workers runtime crashed unexpectedly and is being restarted/,
 ] as const
 
-export function isRetryableE2eFailure(logText: string) {
+export function isRetryableE2eFailure(logText: string, port = 3847) {
 	const text = stripLogAnsi(logText)
 	if (midSuiteWebServerDeathPatterns.some((pattern) => pattern.test(text))) {
 		return true
 	}
-	return e2eWebServerStartFailurePattern.test(text)
+	return (
+		e2eWebServerStartFailurePattern.test(text) ||
+		new RegExp(
+			`(?:ECONNREFUSED |ERR_CONNECTION_REFUSED at https?://)(?:127\\.0\\.0\\.1|localhost):${port}\\b`,
+		).test(text)
+	)
 }
 
 /**

@@ -58,15 +58,14 @@ test('CI matrices hash shards, retain crash retry and aggregate every shard at t
 		expect(ifExpression).not.toMatch(/\|\|/)
 		expect(ifExpression).toMatch(/\benv\.RETRY\s*==\s*'true'/)
 	}
-	expect(e2e).toContain('shard: [1, 2, 3, 4, 5, 6]')
-	expect(e2e).toContain('E2E_SHARD: ${{ matrix.shard }}/6')
+	expect(e2e).toContain('pair: [1, 2, 3]')
+	expect(e2e).toContain('E2E_PAIR: ${{ matrix.pair }}')
 	expect(e2e).toContain('fail-fast: false')
 	expect(e2e).not.toContain('--skipNxCache')
 	expect(e2e).not.toContain('--shard=')
 	expect(e2e.match(/node tools\/run-nx.ts run worker:test-e2e/g)).toHaveLength(
-		2,
+		1,
 	)
-	expect(e2e).toContain('retry-classifiers.ts e2e e2e-attempt-1.log')
 	expect(e2e).toContain('path: blob-report')
 	expect(e2e).toMatch(
 		/Upload Playwright blob report[\s\S]*?continue-on-error: true[\s\S]*?timeout-minutes: 2[\s\S]*?path: blob-report/,
@@ -172,7 +171,7 @@ test.each(['', 'bench / iteration-2 / '])(
 				'🧰 CLI',
 				...[1, 2, 3].map((i) => `🧪 Node (${i}/3)`),
 				...[1, 2, 3].map((i) => `☁️ Workers (${i}/3)`),
-				...[1, 2, 3, 4, 5, 6].map((i) => `🎭 E2E (${i}/6)`),
+				...[1, 2, 3].map((i) => `🎭 E2E (${i}/3)`),
 			]
 			const jobs = names.map((name) => ({
 				name: prefix + name,
@@ -181,7 +180,7 @@ test.each(['', 'bench / iteration-2 / '])(
 				completed_at: '2026-10-23T00:00:10Z',
 			}))
 			if (prefix) {
-				for (const leaf of ['🎭 E2E (1/6)', '☁️ Workers (1/3)']) {
+				for (const leaf of ['🎭 E2E (1/3)', '☁️ Workers (1/3)']) {
 					jobs.push({ ...jobs[0]!, name: `bench / iteration-1 / ${leaf}` })
 				}
 			}
@@ -199,8 +198,8 @@ test.each(['', 'bench / iteration-2 / '])(
 			const report = JSON.parse(
 				await readFile(join(root, 'validate-timings/timings.json'), 'utf8'),
 			)
-			expect(report.jobs).toHaveLength(15)
-			expect(report.sum_job_duration_seconds).toBe(150)
+			expect(report.jobs).toHaveLength(names.length)
+			expect(report.sum_job_duration_seconds).toBe(names.length * 10)
 			expect(report.jobs.map((job: { job: string }) => job.job).sort()).toEqual(
 				names.sort(),
 			)

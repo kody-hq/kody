@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
+import { e2ePersistPath } from '../tools/e2e-persist-path.ts'
 import {
 	buildDeleteUserAndPersonalOrgSql,
 	buildRoleAssignmentSql,
@@ -13,9 +14,8 @@ function sleepSync(ms: number) {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
-// Parallel Playwright workers and the test web server share one local D1
-// SQLite file, so concurrent `d1 execute` calls can hit transient
-// SQLITE_BUSY lock contention. Retry those with backoff.
+// D1 commands share the slot's SQLite file with its web server, so
+// `d1 execute` can hit transient SQLITE_BUSY lock contention.
 export function executeE2eD1Command(sql: string) {
 	const maxAttempts = 6
 	let lastFailure = ''
@@ -30,7 +30,7 @@ export function executeE2eD1Command(sql: string) {
 				'APP_DB',
 				'--local',
 				'--persist-to',
-				'.wrangler/state/e2e',
+				e2ePersistPath(),
 				'--command',
 				sql,
 			],

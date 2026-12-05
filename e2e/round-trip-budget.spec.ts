@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { formatCookieFile } from '../tools/control-kody/session-cookie.ts'
+import { e2ePersistPath } from '../tools/e2e-persist-path.ts'
 import {
 	describeOverBudget,
 	formatDepthTable,
@@ -35,7 +36,7 @@ test('every page stays within its round-trip depth budget on a large account', a
 			'--email',
 			user.email,
 			'--persist-to',
-			'.wrangler/state/e2e',
+			e2ePersistPath(),
 			'--wrangler-env',
 			'test',
 			'--skip-run-log',

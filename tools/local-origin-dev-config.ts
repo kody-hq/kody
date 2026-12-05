@@ -81,9 +81,11 @@ const localE2eGeneratedConfigBasename = 'wrangler-local-e2e.generated.json'
 export function localGeneratedConfigBasename(
 	env: NodeJS.ProcessEnv = process.env,
 ) {
-	return env.KODY_E2E_WEB_SERVER === '1'
-		? localE2eGeneratedConfigBasename
-		: localDevGeneratedConfigBasename
+	if (env.KODY_E2E_WEB_SERVER !== '1') return localDevGeneratedConfigBasename
+	if (env.KODY_E2E_SLOT_DIR && /^\d+$/.test(env.PLAYWRIGHT_PORT ?? '')) {
+		return `wrangler-local-e2e-${env.PLAYWRIGHT_PORT}.generated.json`
+	}
+	return localE2eGeneratedConfigBasename
 }
 
 export async function writeLocalOriginDevConfig({

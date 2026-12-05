@@ -682,18 +682,16 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🎭 E2E (${{ matrix.shard }}/6)
-    # Each shard owns its own runner (and D1 file), so shards never share
-    # SQLITE_BUSY. Keep workers: 1 inside a shard (playwright.config.ts).
-    # The Playwright reporter assigns whole specs using measured runtimes.
+    name: 🎭 E2E (${{ matrix.pair }}/3)
+    # Each job runs two timing-balanced shards. Each shard has one Playwright
+    # worker, its own D1 copy, and its own local web server.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        pair: [1, 2, 3]
     env:
-      E2E_SHARD: ${{ matrix.shard }}/6
-    # Room for one shard plus one permitted workerd-crash
-    # retry.
+      E2E_PAIR: ${{ matrix.pair }}
+    # Room for both shards and one permitted workerd-crash retry per shard.
     timeout-minutes: 25
     needs: tested_tree
     if: >-
@@ -721,42 +719,17 @@ jobs:
         with:
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
-      # Wrangler's local workerd occasionally crashes mid-suite ("Broken
-      # pipe" → "Network connection lost"), which kills the Playwright
-      # webServer and fails every remaining test with ECONNREFUSED /
-      # E2eWebServerDeadError (see e2e/web-server-liveness.ts). Vite +
-      # @cloudflare/vite-plugin can also die on first start with
-      # `ReferenceError: __LOAD__ is not defined` during live export-type
-      # inspection (Validate #36669175020), or restart workerd after
-      # "The Workers runtime crashed unexpectedly" while the webServer
-      # process stays up (Validate #38206666510). Retry the whole shard
-      # once with a fresh server, but only when the failure matches that
-      # crash signature — genuine test failures never retry.
-      # E2E_SHARD is an Nx env input; cached shards restore blob-report.
+      # The runner can retry a shard once after a workerd/webServer crash.
+      # Each shard result gates the pair. Nx caches both blob reports together.
       - name: 🎭 Playwright E2E
         env:
           VITE_KODY_PERF_PROBE: '1'
-        run: |
-          # No pipefail: the runner's implicit `bash -e` would abort on the
-          # failing pipeline before the flake check; PIPESTATUS captures the
-          # suite's exit code instead.
-          set -u
-          shard="$E2E_SHARD"
-          node tools/run-nx.ts run worker:test-e2e 2>&1 | tee e2e-attempt-1.log
-          status=${PIPESTATUS[0]}
-          if [ "$status" -eq 0 ]; then
-            exit 0
-          fi
-          if ! node tools/ci/retry-classifiers.ts e2e e2e-attempt-1.log; then
-            exit "$status"
-          fi
-          echo "::warning::Playwright webServer died on start or mid-suite; retrying shard ${shard} once with a fresh server."
-          node tools/run-nx.ts run worker:test-e2e
+        run: node tools/run-nx.ts run worker:test-e2e
 
       # Bundles the desktop execution UI with its server fixtures and drives it
       # in Chromium; nothing else catches fixture drift (#4915).
       - name: 🖥️ Desktop execution UI smoke
-        if: matrix.shard == 1
+        if: matrix.pair == 1
         run: npm run test:execution-ui --workspace @kodycodes/desktop
 
       # Diagnostic only: GitHub's FinalizeArtifact can return an HTML error
@@ -769,7 +742,7 @@ jobs:
         timeout-minutes: 2
         uses: actions/upload-artifact@v6
         with:
-          name: playwright-blob-report-${{ matrix.shard }}
+          name: playwright-blob-report-${{ matrix.pair }}
           path: blob-report
           if-no-files-found: ignore
           retention-days: 14
@@ -781,7 +754,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: e2e-wrangler-logs-${{ matrix.shard }}
+          name: e2e-wrangler-logs-${{ matrix.pair }}
           path: logs.local/
           if-no-files-found: ignore
           retention-days: 14
@@ -794,7 +767,7 @@ jobs:
           dur=$((end - start))
           {
             echo "### Job wall-clock"
-            echo "- job: e2e-${{ matrix.shard }}/6"
+            echo "- job: e2e-${{ matrix.pair }}/3"
             echo "- runner: \`${RUNNER_NAME:-unknown}\`"
             echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
             echo "- duration_seconds: **${dur}**"
@@ -1242,7 +1215,7 @@ jobs:
           def main():
               payload = json.loads(os.environ["JOBS_JSON"])
               jobs = payload.get("jobs", [])
-              # Sharded E2E jobs are named "🎭 E2E (1/6)" … "🎭 E2E (6/6)" (or
+              # Paired E2E jobs are named "🎭 E2E (1/3)" … "🎭 E2E (3/3)" (or
               # nested under validate-bench). Match any job whose leaf starts
               # with "🎭 E2E (" so timings stay accurate after the split.
               e2e_prefix = "🎭 E2E ("

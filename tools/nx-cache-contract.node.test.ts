@@ -245,6 +245,7 @@ test.each([
 	['test-node', 'NODE_TEST_SHARD'],
 	['test-workers', 'WORKERS_TEST_SHARD'],
 	['test-e2e', 'E2E_SHARD'],
+	['test-e2e', 'E2E_PAIR'],
 ])(
 	'%s hashes its shard separately from local unsharded runs',
 	async (target, env) => {

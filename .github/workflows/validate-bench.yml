@@ -119,7 +119,7 @@ jobs:
               *(f"🧪 Node ({shard}/3)" for shard in range(1, 4)),
               *(f"☁️ Workers ({shard}/3)" for shard in range(1, 4)),
               "🔌 MCP",
-              *(f"🎭 E2E ({shard}/6)" for shard in range(1, 7)),
+              *(f"🎭 E2E ({pair}/3)" for pair in range(1, 4)),
               "🧰 CLI",
           ]
 

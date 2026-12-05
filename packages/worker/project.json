@@ -141,7 +141,7 @@
 				"{workspaceRoot}/blob-report"
 			],
 			"options": {
-				"command": "playwright test"
+				"command": "node tools/run-playwright-e2e.ts"
 			}
 		},
 		"deploy": {

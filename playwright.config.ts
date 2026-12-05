@@ -4,8 +4,8 @@ import {
 	devices,
 	type ReporterDescription,
 } from '@playwright/test'
-import { disposableE2ePersistPath } from './tools/check-stale-local-migrations.ts'
 import { parseCiShard } from './tools/ci-shard.ts'
+import { e2ePersistPath } from './tools/e2e-persist-path.ts'
 import { balancedE2eShardCount } from './tools/e2e-shard-reporter.ts'
 
 const hasExplicitBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL)
@@ -14,8 +14,15 @@ const baseURL =
 	process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${defaultPlaywrightPort}`
 const webServerCommand = `npm run e2e:web-server -- --port ${defaultPlaywrightPort}`
 const shard = parseCiShard(process.env.E2E_SHARD)
+const slot = process.env.KODY_E2E_SLOT_DIR ? shard?.current : undefined
 const reporters: Array<ReporterDescription> = process.env.CI
-	? [['blob', { outputDir: 'blob-report' }], ['github']]
+	? [
+			[
+				'blob',
+				{ outputDir: slot ? `blob-report/shard-${slot}` : 'blob-report' },
+			],
+			['github'],
+		]
 	: [['list']]
 if (shard?.total === balancedE2eShardCount) {
 	reporters.push(['./tools/e2e-shard-reporter.ts'])
@@ -35,10 +42,11 @@ export default defineConfig({
 	// concurrently on one runner. The default 30s per-test budget flakes under
 	// that resource contention (page.goto alone has been observed taking >30s).
 	timeout: process.env.CI ? 60_000 : 30_000,
-	// Every worker hits the same local D1 file (`.wrangler/state/e2e`) through
+	// Workers within one Playwright process hit the same local D1 file through
 	// Wrangler and the `d1 execute` helpers. Parallel workers cause SQLITE_BUSY
 	// and transient 500s during auth/admin flows.
 	workers: 1,
+	...(slot ? { outputDir: `test-results/shard-${slot}` } : {}),
 	// CI shards upload blob reports; the Validate merge job runs
 	// `playwright merge-reports` into one HTML artifact. Keep `github` for
 	// per-shard annotations on the Actions UI.
@@ -75,9 +83,7 @@ export default defineConfig({
 		// A fresh local persist dir first applies every APP_DB migration (about
 		// two minutes on an 8-core VM), so it gets the CI budget too.
 		timeout:
-			process.env.CI || !existsSync(disposableE2ePersistPath)
-				? 300_000
-				: 150_000,
+			process.env.CI || !existsSync(e2ePersistPath()) ? 300_000 : 150_000,
 		reuseExistingServer: hasExplicitBaseUrl,
 		// Playwright ignores webServer stdout by default, which hid why a start
 		// failed (`Exit code: 1` and nothing else, #4916). Vite, wrangler and
@@ -89,7 +95,7 @@ export default defineConfig({
 			FILES_COLLABORATION_ENABLED: 'true',
 			// Fatal wrangler exits land here; CI uploads this directory on E2E
 			// failure (see validate.yml + e2e/web-server-liveness.ts).
-			WRANGLER_LOG_PATH: './logs.local',
+			WRANGLER_LOG_PATH: slot ? `logs.local/shard-${slot}` : './logs.local',
 			// Keep wrangler's default incoming-body drain. Setting
 			// WRANGLER_DISABLE_REQUEST_BODY_DRAINING=true recreates the
 			// workers-sdk#5106 ProxyWorker "Network connection lost" race on

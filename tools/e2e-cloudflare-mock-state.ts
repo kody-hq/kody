@@ -1,13 +1,13 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { e2ePersistPath } from './e2e-persist-path.ts'
 
 export const e2eCloudflareMockAccountId = 'cf_account_mock_123'
 
-const e2eCloudflareMockStatePath = path.resolve(
-	process.cwd(),
-	'.wrangler/state/e2e/cloudflare-mock.json',
-)
+function mockStatePath() {
+	return path.resolve(e2ePersistPath(), 'cloudflare-mock.json')
+}
 
 export type E2eCloudflareMockState = {
 	origin: string
@@ -18,6 +18,7 @@ export type E2eCloudflareMockState = {
 export async function writeE2eCloudflareMockState(
 	state: E2eCloudflareMockState,
 ) {
+	const e2eCloudflareMockStatePath = mockStatePath()
 	await mkdir(path.dirname(e2eCloudflareMockStatePath), { recursive: true })
 	await writeFile(
 		e2eCloudflareMockStatePath,
@@ -27,6 +28,7 @@ export async function writeE2eCloudflareMockState(
 }
 
 export function readE2eCloudflareMockState(): E2eCloudflareMockState {
+	const e2eCloudflareMockStatePath = mockStatePath()
 	let raw: string
 	try {
 		raw = readFileSync(e2eCloudflareMockStatePath, 'utf8')
