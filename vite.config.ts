@@ -67,14 +67,8 @@ function clientChunkFileName({ name }: { name: string }) {
 }
 
 export default defineConfig(async ({ command }) => {
-	if (
-		command !== 'serve' ||
-		!process.env.KODY_E2E_SLOT_DIR ||
-		process.env.KODY_E2E_ARTIFACTS_READY !== '1'
-	) {
-		await ensureWorkerBundlerModules()
-		await ensureGuideCatalogModules()
-	}
+	await ensureWorkerBundlerModules()
+	await ensureGuideCatalogModules()
 
 	const auxiliaryWorkers: Array<{
 		configPath: string
@@ -186,9 +180,6 @@ export default defineConfig(async ({ command }) => {
 
 	return {
 		base: '/',
-		...(process.env.KODY_E2E_SLOT_DIR
-			? { cacheDir: `${process.env.KODY_E2E_SLOT_DIR}/vite-cache` }
-			: {}),
 		publicDir: 'packages/worker/public',
 		define: {
 			__KODY_APP_COMMIT_SHA__: JSON.stringify(bakedAppCommitSha),

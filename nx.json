@@ -118,9 +118,6 @@
 				},
 				{
 					"env": "E2E_SHARD"
-				},
-				{
-					"env": "E2E_PAIR"
 				}
 			]
 		},

@@ -46,6 +46,15 @@ test.each(['failure', 'cancelled', 'skipped'])(
 	},
 )
 
+test.each(['failure', 'cancelled', 'skipped'])(
+	'UI Verify matrix result %s prevents the gate from passing',
+	(result) => {
+		expect(
+			classifyValidateNeeds(needs({ ui_verify: { result } })).verdict,
+		).toBe('fail')
+	},
+)
+
 test('a never-assigned macos-15 job passes only when the Intel fallback runs and passes', () => {
 	const recovered = classifyValidateNeeds(
 		needs({

@@ -8,14 +8,16 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isRetryableD1LockMessage } from '@kody-internal/shared/d1-retry.ts'
 import { startCloudflareMock } from '#worker/test-support/cloudflare-mock-server.ts'
-import { resetDisposableE2ePersist } from './check-stale-local-migrations.ts'
-import { e2ePersistPath } from './e2e-persist-path.ts'
+import {
+	disposableE2ePersistPath,
+	resetDisposableE2ePersist,
+} from './check-stale-local-migrations.ts'
 import {
 	e2eCloudflareMockAccountId,
 	writeE2eCloudflareMockState,
 } from './e2e-cloudflare-mock-state.ts'
 import { startMockArtifactsGitServer } from './mock-artifacts-git-server.ts'
-import { isExecutedDirectly } from './node-runtime.ts'
+import { isExecutedDirectly, resolveNpmCommand } from './node-runtime.ts'
 import { describeChildExit } from './apply-local-app-migrations.ts'
 import { spawnChildProcess, stopChildProcessTree } from './dev-process-utils.ts'
 import { workerOriginForPort } from './dev-server.ts'
@@ -184,16 +186,12 @@ function runSetup(command: string, args: Array<string>) {
 }
 
 function runMigrateE2e(): E2eMigrateRunResult {
-	const result = spawnSync(
-		process.execPath,
-		['tools/apply-local-app-migrations.ts', '--persist-to', e2ePersistPath()],
-		{
-			encoding: 'utf8',
-			env: process.env,
-			// Captured for SQLITE_BUSY retry detection; migration tables run past 16 MiB.
-			maxBuffer: 256 * 1024 * 1024,
-		},
-	)
+	const result = spawnSync(resolveNpmCommand(), ['run', 'migrate:e2e'], {
+		encoding: 'utf8',
+		env: process.env,
+		// Captured for SQLITE_BUSY retry detection; migration tables run past 16 MiB.
+		maxBuffer: 256 * 1024 * 1024,
+	})
 	if (result.stdout) process.stdout.write(result.stdout)
 	if (result.stderr) process.stderr.write(result.stderr)
 	if (result.status !== 0) {
@@ -227,12 +225,10 @@ async function startE2eWebServer() {
 	process.env.SENTRY_DSN = ''
 	process.env.SENTRY_ENVIRONMENT = 'test'
 
-	if (!process.env.KODY_E2E_SLOT_DIR) {
-		runSetup(process.execPath, ['tools/prepare-e2e-env.ts'])
-	}
+	runSetup(process.execPath, ['tools/prepare-e2e-env.ts'])
 	const migrate = runE2eMigrateWithLockRetry({
 		run: runMigrateE2e,
-		resetPersist: () => resetDisposableE2ePersist(e2ePersistPath()),
+		resetPersist: () => resetDisposableE2ePersist(disposableE2ePersistPath),
 		log: (message) => console.error(message),
 	})
 	if ((migrate.status ?? 1) !== 0) {
@@ -291,7 +287,7 @@ async function startE2eWebServer() {
 		// in the separate Worker unit-test fixtures or sending external mail.
 		USER_EMAIL_DOMAIN: 'inbox.localhost',
 		SYSTEM_EMAIL_DOMAIN: 'localhost',
-		WRANGLER_PERSIST_TO: e2ePersistPath(),
+		WRANGLER_PERSIST_TO: '.wrangler/state/e2e',
 		X_LOCAL_EXPLORER: 'false',
 		KODY_E2E_WEB_SERVER: '1',
 		// Select wrangler env=test (loads .dev.vars.test, not .env) even when

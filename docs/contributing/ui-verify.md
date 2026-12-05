@@ -21,7 +21,8 @@ Output, always at the same paths:
 | `.tmp/ui-verify/test-results/` | Expected, actual and diff images for mismatches   |
 
 CI runs it as the `🖼️ UI verify` job and uploads `.tmp/ui-verify` as the
-`ui-verify` artifact on every run, so reviewers can open the screenshots.
+`ui-verify-1` and `ui-verify-2` artifacts on every run, so reviewers can open
+the screenshots from both required shards.
 
 ## Commands
 
