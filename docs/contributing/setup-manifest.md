@@ -1,330 +1,131 @@
 # Setup manifest
 
-This document describes the infrastructure and secrets that kody expects.
+Infrastructure, secrets and variables kody expects. Env var semantics:
+[environment variables](./environment-variables.md).
 
 ## Cloudflare resources
 
-This project uses the following resources:
+`packages/worker/wrangler.jsonc` declares bindings and names but never commits
+remote D1 `database_id` or KV ids, so forks cannot bind another project's
+resources. `node tools/ci/production-resources.ts ensure` (Deploy) and
+`tools/ci/preview-resources.ts` (previews) create missing resources and write
+`wrangler-production.generated.json` / `wrangler-preview.generated.json` before
+migrations and deploy. Committed `kody-preview-*` names are placeholders the
+generated config replaces.
 
-- D1 database
-  - `database_name`: `<app-name>`
-- R2 bucket for the self-hosted Nx remote cache
-  - `bucket_name`: `kody-nx-cache`
-  - Worker: `kody-nx-cache` at `nx-cache.kody.codes` (`packages/nx-cache`)
-  - Production deploy ensures the bucket and a 14-day `v1/` lifecycle (1-day
-    incomplete multipart abort) when the cache worker path changes or that
-    workflow is dispatched on `main`. The dedicated
-    `.github/workflows/nx-cache-deploy.yml` workflow does the same on its own
-    `workflow_dispatch` without a full production deploy.
-- R2 bucket for operator rollback snapshots
-  - `binding`: `OPERATOR_BACKUPS` (origin and platform workers)
-  - `bucket_name`: `kody-operator-backups`; previews use
-    `{worker}-operator-backups`
-  - Production and preview deploys ensure the bucket. Written only by admin
-    operations such as [org resource transfer](./org-resource-transfer.md).
-- R2 bucket for the current-year recap activity archive
-  - `binding`: `RECAP_ARCHIVE` (origin worker)
-  - `bucket_name`: `kody-recap-archive`; previews use `{worker}-recap-archive`
-  - Production and preview deploys ensure the bucket. Written only by the
-    `recap_rollups` scheduled lane; see
-    [usage metering](./architecture/usage-metering.md#recap-rollups).
-- KV namespace for OAuth/session storage
-  - `binding`: `OAUTH_KV`
-  - `title`: `<app-name>-oauth`
-- Cloudflare Email Sending / Email Service Worker binding
-  - `binding`: `EMAIL`
-  - `wrangler` key: `send_email`
-  - Production domains need Cloudflare-side sender/domain verification before
-    sends succeed.
-- Cloudflare Email Routing for inbound mail
-  - Configure MX records and selected route aliases in the Cloudflare dashboard.
-  - Route only aliases that should persist inbound mail to the Worker.
-  - Production CI also ensures a Routing rule that forwards
-    `dmarc@<SYSTEM_EMAIL_DOMAIN>` to a verified destination
-    (`DMARC_REPORT_FORWARD_TO`, default `me@kentcdodds.com`) so DMARC aggregate
-    reports land in an operator mailbox. Destination verification is
-    dashboard-only (Cloudflare sends a confirm link).
-  - `kent@<SYSTEM_EMAIL_DOMAIN>` (the founder welcome Reply-To) has a zone
-    Routing rule that forwards straight to Kent's verified destination. It
-    bypasses the Worker, so it has no system inbox copy; without the rule the
-    catch-all still stores it in the system inbox.
-- DMARC reporting TXT
-  - Production CI upserts `_dmarc.<SYSTEM_EMAIL_DOMAIN>` and
-    `_dmarc.<USER_EMAIL_DOMAIN>` (when distinct) to
-    `v=DMARC1; p=reject; rua=mailto:dmarc@<SYSTEM_EMAIL_DOMAIN>`.
-  - Deploy token needs DNS Edit on the mail zone (`CLOUDFLARE_ZONE_ID`).
-- Cloudflare Queue for Email Sending delivery events
-  - Production CI ensures `kody-email-delivery` and `kody-email-delivery-dlq`,
-    then reconciles `email.sending` event subscriptions for both the user inbox
-    domain (`USER_EMAIL_DOMAIN`, e.g. `inbox.kody.codes` →
-    `kody-email-delivery-events`) and the system/transactional domain
-    (`SYSTEM_EMAIL_DOMAIN`, e.g. `kody.codes` →
-    `kody-system-email-delivery-events`) when they differ. Both point at the
-    same queue. Signup verification and other `kody@` mail only receive
-    delivered/bounced/failed lifecycle events when the system domain is
-    subscribed.
-  - The API token needs `Workers Queues:Edit`; the domain must already be
-    enabled for Cloudflare Email Sending.
-- Cloudflare Queue for Artifacts repository lifecycle events
-  - Queue: `kody-artifacts-repo-events`
-  - Dead-letter queue: `kody-artifacts-repo-events-dlq`
-  - Production CI ensures both queues and reconciles an account-level
-    `artifacts` event subscription for `repo.created` / `repo.deleted` /
-    `repo.pushed`. New repos do not create per-repo `artifacts.repo` push
-    subscriptions; leftover per-repo rows are still deleted during artifact
-    cleanup. Uses `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN`.
-  - Production and preview Workers bind `ARTIFACTS` (wrangler `artifacts`,
-    namespaces `production` / per-PR `kody-pr-<n>`). Create/get prefer that
-    JSRPC binding and fall back to REST when the binding is absent
-    (local/tests). Preview ensure creates the per-PR Artifacts namespace and
-    rewrites generated origin/platform/runtime configs away from the shared
-    committed `preview` template value.
-  - The production consumer batches at most 10 messages for 5 seconds, retries
-    three times, and routes exhausted messages to the dedicated dead-letter
-    queue. Consumers filter by `ARTIFACTS_NAMESPACE` and ignore session fork
-    repos, session workspace branch pushes (`sessions/<id>`), and publish
-    git-notes (`refs/notes/commits`). Mapped package topics: `repo.pushed`,
-    `repo.created`, `repo.deleted`.
-- Cloudflare Queue for durable platform-feedback subscription dispatch
-  - Producer binding: `PLATFORM_FEEDBACK_DISPATCH_QUEUE`
-  - Queue: `kody-platform-feedback-dispatch`
-  - Dead-letter queue: `kody-platform-feedback-dispatch-dlq`
-  - The production consumer batches at most 10 messages for 5 seconds, retries
-    three times, and routes exhausted messages to the dedicated dead-letter
-    queue. Production CI ensures both resources.
-  - Preview ensure creates a per-PR copy of this queue from the same producer
-    binding (`tools/ci/preview-queue-plan.ts`). The committed `kody-preview-*`
-    queue names are placeholders the generated config replaces.
-  - Queue messages contain only `{ feedbackId }`. The consumer reloads current
-    feedback metadata, acknowledges invalid or deleted ids, and retries
-    transient load, subscription-discovery, or package-invocation wrapper
-    infrastructure failures before routing exhausted messages to the DLQ. Stored
-    failures replay under the same idempotency key rather than automatically
-    rerunning; terminal handler execution failures stay isolated.
-- Cloudflare Queue for durable community-activity subscription dispatch
-  - Producer binding: `COMMUNITY_ACTIVITY_DISPATCH_QUEUE`
-  - Queue: `kody-community-activity-dispatch`
-  - Dead-letter queue: `kody-community-activity-dispatch-dlq`
-  - The production consumer uses the same batch, retry, and DLQ settings as
-    platform-feedback dispatch. Production CI ensures both resources.
-  - Queue messages contain only `{ eventId, kind, activityId }`. The consumer
-    reloads the metadata-only activity projection, acknowledges invalid or
-    deleted activity, and retries transient lookup, subscription-discovery, or
-    package-invocation infrastructure failures.
-- Cloudflare Queue for durable community-listing-published subscription dispatch
-  - Producer binding: `COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE`
-  - Queue: `kody-community-listing-published-dispatch`
-  - Dead-letter queue: `kody-community-listing-published-dispatch-dlq`
-  - The production consumer uses the same batch, retry, and DLQ settings as
-    platform-feedback dispatch. Production CI ensures both resources.
-  - Queue messages contain only `{ eventId, listingId }`. The consumer reloads
-    the metadata-only listing projection, acknowledges invalid or inactive
-    listings, and retries transient lookup, subscription-discovery, or
-    package-invocation infrastructure failures. Only first publish enqueues this
-    shape. For a republish that moves the pinned commit, the follow pipeline
-    emits `community.fork.upstream_updated` with the same payload. The consumer
-    acknowledges legacy `kind: 'fork_upstream_updated'` messages without
-    fan-out.
-- Cloudflare Queue for durable package-emitted event dispatch
-  - Producer binding: `PACKAGE_EVENTS_DISPATCH_QUEUE`
-  - Queue: `kody-package-events-dispatch`
-  - Dead-letter queue: `kody-package-events-dispatch-dlq`
-  - The production consumer uses the same batch, retry, and DLQ settings as
-    platform-feedback dispatch. Production CI ensures both resources.
-  - Queue messages carry the full event (emitting user, source package, topic,
-    idempotency key, payload, and invocation depth). The consumer resolves the
-    emitting user's subscribed packages at delivery time, invokes handlers with
-    exactly-once idempotency, acknowledges terminal handler failures, and
-    retries pre-execution package-invocation infrastructure failures.
-  - Preview and local runtimes without this production-only queue binding
-    deliver inline through the same consumer code path so package events remain
-    testable.
-- Cloudflare Queue for isolated scheduled maintenance
-  - Producer binding: `SCHEDULED_DISPATCH_QUEUE`
-  - Queue: `kody-scheduled-dispatch`
-  - Dead-letter queue: `kody-scheduled-dispatch-dlq`
-  - `dlq_depth_alert` does not use this queue. The cron runs it directly and
-    opens a Sentry issue when any production dead-letter queue has had
-    unacknowledged messages for more than 15 minutes.
-  - The production consumer receives one lane message per invocation, permits up
-    to 16 concurrent lane invocations, and retries only replay-safe
-    `d1_lock_contention` outcomes three times (10s / 30s / 90s backoff) before
-    routing exhausted messages to the dedicated dead-letter queue. Other handled
-    lane failures and invalid bodies are acknowledged as terminal. Production CI
-    ensures both resources.
-  - Preview and local runtimes without this production-only queue binding run
-    the same registry inline so maintenance behavior remains testable.
-- Vectorize indexes for MCP capability search (`CAPABILITY_VECTOR_INDEX`)
-  - Production: `kody-capabilities-prod`. The Deploy workflow
-    (`tools/ci/production-resources.ts`) adds any missing metadata index
-    (`kind`, `userId`, `status`, `category`, `domain`) without touching the
-    index itself. When it creates one, the
-    `reindex-vectors-for-new-metadata-indexes` job runs a full `--force`
-    reindex, because Vectorize only filters vectors upserted after the index
-    exists.
-  - Preview: `<preview-worker-name>-vectors`, created and deleted per preview by
-    `tools/ci/preview-resources.ts` (with metadata indexes) and filled by the
-    preview workflow's builtin reindex. `kody-capabilities-preview` is only the
-    committed placeholder the generated preview config replaces.
-  - Create production once per account, for example:
-    `wrangler vectorize create kody-capabilities-prod --dimensions=384 --metric=cosine`.
-    **Dimensions must match** the embedding model in
-    `packages/worker/src/vectorize/embedding.ts` (`@cf/baai/bge-small-en-v1.5`,
-    384 dimensions, `cls` pooling).
-- Cloudflare Images binding for package-icon and integration-logo ingest
-  - `binding`: `IMAGES`
-  - Origin (`packages/worker/wrangler.jsonc`) and platform
-    (`packages/platform-worker/wrangler.jsonc`) bind the same Images API.
-    Derived community icons and OAuth / MCP logos are fitted to 256px WebP at
-    ingest. No extra Cloudflare resource to create; local wrangler uses the
-    offline simulator.
-- Workers AI binding for semantic search embeddings and ranked-search scoring
-  - `binding`: `AI`
-  - Production and preview route embedding and Jev Score (`typesafe/jev`) calls
-    through this binding. When `AI_GATEWAY_ID` is configured, calls are sent
-    through AI Gateway via the Workers AI binding options. `typesafe/jev`
-    requires that gateway (authentication plus Unified Billing credits or BYOK);
-    embeddings call Workers AI directly when the id is unset.
-- Second registrable domain for hosted package apps
-  - Production: `kody.run` (zone in the same Cloudflare account, on Cloudflare
-    nameservers), served by the runtime Worker via **zone routes** plus proxied
-    placeholder DNS records — deliberately **not** a Workers custom domain.
-    Per-user package apps are served from
-    `https://{username}.kody.run/{leaf}/...`; the apex serves redirects
-    (`/@user/packages/...` → per-user subdomain, `/` to the app origin).
-    `__Host-kody_pkg_session` is host-only, so each package-app zone has its own
-    sessions.
-  - **No custom domain in this zone.** The deploy publishes this zone's Worker
-    route table, and replacing a zone's routes detaches any Workers custom
-    domain in that zone and deletes its DNS record. Package-app hosts therefore
-    use zone routes plus proxied placeholder DNS only. Custom domains stay
-    reserved for the app-origin zones, whose route tables the deploy never
-    publishes.
-  - **DNS records (idempotent, per deploy).** Zone routes do not create DNS
-    records. Production CI (`tools/ci/production-resources.ts ensure`)
-    idempotently ensures proxied records for these names in every package-app
-    zone (canonical plus any `PACKAGE_APP_LEGACY_HOSTS`): `kody.run`,
-    `*.kody.run`, and `domains.kody.run` → AAAA `100::` (orange-cloud proxied).
-    `domains.<apex>` is the Cloudflare for SaaS fallback origin and the CNAME
-    target customers point at (ADR 0071). The deploy token needs **DNS:Edit** on
-    those zones (in addition to Workers deploy permissions). Forks must create
-    the zone and either run `ensure` or add the records manually before the
-    first per-user-subdomain deploy.
-  - **Browser Integrity Check is off on package-app zones.** Package apps are
-    public APIs as well as pages, and Browser Integrity Check answers a library
-    default User-Agent (for example Python's `Python-urllib/3.x`) with
-    Cloudflare `error code: 1010` before the request reaches the Worker.
-    Production `kody.run` has the zone setting `browser_check` set to `off`
-    (changed by API on 2026-11-20; the deploy does not manage zone security
-    settings). It was never a rate limit: abuse limits for package apps stay in
-    the Worker (`kody.appRateLimit`, the billed org's usage breaker). The
-    app-origin zone (`kody.codes`) keeps Browser Integrity Check on. Forks that
-    serve package apps should turn it off in their package-app zone.
-  - **Zone routes.** `tools/ci/runtime-worker-config.ts` publishes
-    `{ pattern: "kody.run/*", zone_name: "kody.run" }`,
-    `{ pattern: "*.kody.run/*", zone_name: "kody.run" }`, and
-    `{ pattern: "*/*", zone_name: "kody.run" }` on the runtime Worker. The
-    catch-all is required for Cloudflare for SaaS custom hostnames and is
-    published only for the **canonical** package-app zone (not
-    `PACKAGE_APP_LEGACY_HOSTS` zones, which may be shared). More specific
-    apex/wildcard routes still win for first-party package-app traffic.
-    Cloudflare Universal SSL covers one wildcard label (`*.kody.run`), which is
-    enough for `{username}.kody.run`. Do **not** attach `*kody.run/*` to
-    `kody-domain-redirect`: that wildcard would shadow the runtime Worker.
-    `www.kody.run/*` is the only redirect route on this zone (301 to the app
-    origin), matching `www.kody.codes`.
-  - The attach happens on deploy, but the routes are **generated, not
-    committed**: `writeGeneratedWranglerConfig` derives one `custom_domain`
-    route per app-origin var (`APP_BASE_URL` and `APP_LEGACY_HOSTS`) while
-    writing `packages/worker/wrangler-production.generated.json`; the
-    package-app zone routes are generated into the runtime Worker config. Those
-    vars are the single source of truth for both the hosts the Workers route on
-    and the domains the deploy attaches, so the two cannot drift.
-  - **`routes` replaces the Worker's whole route set — it does not add to it.**
-    Omitting an attached custom domain detaches that origin and deletes its DNS
-    record. The generator therefore always lists the app origin alongside the
-    package-app apex and wildcard zone route, and fails the deploy when
-    `PACKAGE_APP_BASE_URL` is set without `APP_BASE_URL` rather than publishing
-    a partial set. Any domain attached out-of-band must be added here before the
-    next deploy, or that deploy will remove it. List every dual-served legacy
-    app host in the `APP_LEGACY_HOSTS` repository variable (comma-separated bare
-    hostnames) so generated routes keep those origins attached. List every
-    dual-served package-app host in `PACKAGE_APP_LEGACY_HOSTS` so the runtime
-    Worker publishes matching apex and wildcard zone routes alongside
-    `PACKAGE_APP_BASE_URL`. Production leaves both lists unset.
-  - Publishing routes also flips `workers_dev` to `false`, which silently drops
-    the `<name>.<subdomain>.workers.dev` trigger (Cloudflare then answers that
-    hostname with error 1042). The generator sets `workers_dev: true` alongside
-    the routes so that backup access path — which MCP clients may point at, and
-    which the deploy's URL fallback looks for — survives.
-  - The routes deliberately do **not** live in `packages/worker/wrangler.jsonc`:
-    `npm run dev` runs `wrangler dev` against the **production** environment,
-    and Wrangler resolves local request URLs against the first configured route,
-    so a committed route makes every local request arrive as
-    `http://kody.run/...` — canonical URLs, OAuth resource metadata, and login
-    redirects then point at the production domain from localhost.
-  - Attaching a custom domain needs a deploy token with edit access to the
-    target zone. Without it the deploy step fails on the custom domain instead
-    of silently skipping it.
-  - The domain exists to be a **different registrable domain** from the app
-    origin so author-supplied package code is cross-site. Do not point it at a
-    subdomain of the app origin, and do not host anything first-party on it. See
-    [Hosted package app origin isolation](./security.md#hosted-package-app-origin-isolation).
-  - Production forks must register a second domain and set
-    `PACKAGE_APP_BASE_URL`; package-app requests return `500` when it is missing
-    or not on a separate registrable domain. Confirmed local, preview, and test
-    runtimes may leave it unset and use inline serving.
-- Workers Observability OTLP destination (account-level)
-  - Workers automatic tracing is enabled via `observability.traces` in
-    `packages/worker/wrangler.jsonc`; traces are viewable in the Workers
-    Observability dashboard with no further setup.
-  - Production traces are additionally exported to Sentry through the
-    account-level **Traces** destination `sentry-otlp-traces`, referenced from
-    `observability.traces.destinations` in the **production** environment only
-    (preview and test deploys keep dashboard-only tracing). In the production
-    Cloudflare account it points at the `kody` Sentry project's OTLP endpoint
-    (`https://<HOST>/api/<PROJECT_ID>/integration/otlp/v1/traces` with the
-    `x-sentry-auth: sentry sentry_key=<public key>` header derived from the
-    project DSN).
-  - Forks must create their own destination under the same name, or remove the
-    `destinations` line — deploys can fail on unknown destinations. Create it in
-    the dashboard (**Workers Observability → Destinations**, type Traces) or via
-    the API:
+| Resource            | Name / binding                                                                                 | Notes                                                                                                                                                                                                                                                                          |
+| ------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| D1                  | `database_name` `<app-name>`                                                                   | APP_DB, AUDIT_DB, JOBS_DB                                                                                                                                                                                                                                                      |
+| KV                  | `OAUTH_KV` (`<app-name>-oauth`)                                                                | OAuth and session storage                                                                                                                                                                                                                                                      |
+| R2 Nx cache         | `kody-nx-cache`, worker at `nx-cache.kody.codes` (`packages/nx-cache`)                         | 14-day `v1/` lifecycle, 1-day multipart abort; ensured by Deploy or `.github/workflows/nx-cache-deploy.yml`                                                                                                                                                                    |
+| R2 operator backups | `OPERATOR_BACKUPS` (`kody-operator-backups`, previews `{worker}-operator-backups`)             | written only by admin ops such as [org resource transfer](./org-resource-transfer.md)                                                                                                                                                                                          |
+| R2 recap archive    | `RECAP_ARCHIVE` (`kody-recap-archive`, previews `{worker}-recap-archive`)                      | written only by the `recap_rollups` lane ([recap rollups](./architecture/usage-metering.md#recap-rollups))                                                                                                                                                                     |
+| Email Sending       | `EMAIL` (wrangler `send_email`)                                                                | sender domains need Cloudflare verification                                                                                                                                                                                                                                    |
+| Images              | `IMAGES` (origin and platform)                                                                 | icons and logos fitted to 256px WebP; offline simulator locally                                                                                                                                                                                                                |
+| Workers AI          | `AI`                                                                                           | embeddings and Jev Score; `typesafe/jev` needs `AI_GATEWAY_ID` (auth plus credits or BYOK)                                                                                                                                                                                     |
+| Vectorize           | `CAPABILITY_VECTOR_INDEX` (`kody-capabilities-prod`; previews `<preview-worker-name>-vectors`) | 384 dims, cosine, must match `vectorize/embedding.ts` (`@cf/baai/bge-small-en-v1.5`). Deploy adds missing metadata indexes (`kind`, `userId`, `status`, `category`, `domain`) and then forces a reindex, because Vectorize only filters vectors upserted after an index exists |
+| Artifacts           | `ARTIFACTS` (namespaces `production`, per-PR `kody-pr-<n>`)                                    | JSRPC binding, REST fallback locally                                                                                                                                                                                                                                           |
 
-    ```sh
-    curl -X POST \
-      "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/workers/observability/destinations" \
-      -H "Authorization: Bearer <API_TOKEN>" \
-      -H "Content-Type: application/json" \
-      -d '{
-        "name": "sentry-otlp-traces",
-        "enabled": true,
-        "configuration": {
-          "type": "logpush",
-          "logpushDataset": "opentelemetry-traces",
-          "url": "https://<HOST>/api/<PROJECT_ID>/integration/otlp/v1/traces",
-          "headers": { "x-sentry-auth": "sentry sentry_key=<public key>" }
-        }
-      }'
-    ```
+Create the production index once:
+`wrangler vectorize create kody-capabilities-prod --dimensions=384 --metric=cosine`.
 
-  - Production pins `SENTRY_TRACES_SAMPLE_RATE` to `0` (Wrangler var) so the
-    Sentry SDK does not duplicate the exported traces; see
-    [environment-variables.md](./environment-variables.md).
+### Queues
 
-The checked-in
-[`packages/worker/wrangler.jsonc`](../../packages/worker/wrangler.jsonc)
-declares bindings and names but **does not** commit remote D1 `database_id` or
-KV `id` / `preview_id`, so forks do not accidentally bind to another project’s
-resources.
+All durable dispatch consumers batch 10 messages for 5 s, retry three times and
+route exhausted messages to a dedicated `-dlq`. Production CI ensures each pair;
+previews create per-PR copies (`tools/ci/preview-queue-plan.ts`) or run the
+consumer inline when the binding is production-only.
 
-Production CI deploys ensure these resources exist (create when missing) and
-write resolved IDs into `packages/worker/wrangler-production.generated.json`
-before migrations and deploy. Preview deploys do the same per preview worker via
-`packages/worker/wrangler-preview.generated.json` (see
-[`docs/contributing/setup/local-development.md`](./setup/local-development.md)).
-Cloudflare deploys do not auto-create these resources from bindings alone, so
-the deploy workflow runs `node tools/ci/production-resources.ts ensure` first.
+| Queue                                       | Producer binding                             | Body                                          |
+| ------------------------------------------- | -------------------------------------------- | --------------------------------------------- |
+| `kody-email-delivery`                       | Email Sending `email.sending` subscriptions  | delivery lifecycle events                     |
+| `kody-artifacts-repo-events`                | account-level `artifacts` subscription       | `repo.created`, `repo.deleted`, `repo.pushed` |
+| `kody-platform-feedback-dispatch`           | `PLATFORM_FEEDBACK_DISPATCH_QUEUE`           | `{ feedbackId }`                              |
+| `kody-community-activity-dispatch`          | `COMMUNITY_ACTIVITY_DISPATCH_QUEUE`          | `{ eventId, kind, activityId }`               |
+| `kody-community-listing-published-dispatch` | `COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE` | `{ eventId, listingId }` (first publish only) |
+| `kody-package-events-dispatch`              | `PACKAGE_EVENTS_DISPATCH_QUEUE`              | full emitted event                            |
+| `kody-scheduled-dispatch`                   | `SCHEDULED_DISPATCH_QUEUE`                   | one maintenance lane per message              |
+
+- Email Sending events are subscribed for both `USER_EMAIL_DOMAIN` and
+  `SYSTEM_EMAIL_DOMAIN` when they differ; without the system domain, `kody@`
+  mail never sees delivered or bounced events. Needs `Workers Queues:Edit`.
+- Artifacts consumers filter by `ARTIFACTS_NAMESPACE` and ignore session fork
+  repos, `sessions/<id>` pushes and `refs/notes/commits`. No per-repo push
+  subscriptions are created.
+- Subscription dispatch consumers reload metadata, acknowledge invalid or
+  deleted ids, retry infrastructure failures, and replay stored failures under
+  the same idempotency key. Legacy `kind: 'fork_upstream_updated'` messages are
+  acknowledged without fan-out.
+- Scheduled dispatch allows 16 concurrent lanes and retries only replay-safe
+  `d1_lock_contention` (10 s, 30 s, 90 s). `dlq_depth_alert` runs directly from
+  cron and opens a Sentry issue when any production DLQ holds messages older
+  than 15 minutes.
+
+### Email routing and DNS
+
+- Email Routing MX and aliases are dashboard-configured; route only aliases that
+  should persist mail. CI ensures `dmarc@<SYSTEM_EMAIL_DOMAIN>` forwards to
+  `DMARC_REPORT_FORWARD_TO` (destination verification is dashboard-only).
+  `kent@<SYSTEM_EMAIL_DOMAIN>` forwards directly and has no system inbox copy.
+- CI upserts `_dmarc` TXT for both email domains
+  (`v=DMARC1; p=reject; rua=mailto:dmarc@<SYSTEM_EMAIL_DOMAIN>`); needs DNS Edit
+  on `CLOUDFLARE_ZONE_ID`.
+
+### Package-app domain
+
+Production serves package apps from `kody.run`, a separate registrable domain so
+author code is cross-site
+([origin isolation](./security.md#hosted-package-app-origin-isolation)). Never
+point it at an app-origin subdomain or host first-party code there. Production
+returns `500` when `PACKAGE_APP_BASE_URL` is missing or unsafe; local, preview
+and test may serve inline.
+
+- **Zone routes, never a custom domain.** Deploy publishes the zone's whole
+  route table (`tools/ci/runtime-worker-config.ts`: `kody.run/*`,
+  `*.kody.run/*`, and the SaaS catch-all `*/*` on the canonical zone only).
+  Replacing routes detaches any custom domain in that zone and deletes its DNS.
+  `www.kody.run/*` is the only redirect route; never attach `*kody.run/*` to
+  `kody-domain-redirect`.
+- **DNS:** `ensure` keeps proxied AAAA `100::` records for `kody.run`,
+  `*.kody.run` and `domains.kody.run` (the Cloudflare for SaaS fallback origin,
+  ADR 0071) in every package-app zone. Needs DNS:Edit. Forks add them before the
+  first deploy.
+- **Browser Integrity Check is off** on package-app zones (it answers library
+  user agents with error 1010); abuse limits live in the Worker. The deploy does
+  not manage it.
+- **App-origin routes are generated, not committed.**
+  `writeGeneratedWranglerConfig` derives one `custom_domain` per `APP_BASE_URL`
+  and `APP_LEGACY_HOSTS` entry. `routes` replaces the whole set, so any domain
+  attached out of band is removed on the next deploy unless listed. The
+  generator fails when `PACKAGE_APP_BASE_URL` is set without `APP_BASE_URL`, and
+  sets `workers_dev: true` so the workers.dev trigger survives. Routes stay out
+  of `wrangler.jsonc` because `npm run dev` would resolve every local request
+  against the first route.
+
+### Workers Observability
+
+`observability.traces` is on for every environment. Production also exports to
+Sentry through the account-level Traces destination `sentry-otlp-traces`. Forks
+create their own destination with that name or remove the `destinations` line
+(unknown destinations fail deploys). Production pins
+`SENTRY_TRACES_SAMPLE_RATE=0` to avoid duplicate traces.
+
+```sh
+curl -X POST \
+  "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/workers/observability/destinations" \
+  -H "Authorization: Bearer <API_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "sentry-otlp-traces",
+    "enabled": true,
+    "configuration": {
+      "type": "logpush",
+      "logpushDataset": "opentelemetry-traces",
+      "url": "https://<HOST>/api/<PROJECT_ID>/integration/otlp/v1/traces",
+      "headers": { "x-sentry-auth": "sentry sentry_key=<public key>" }
+    }
+  }'
+```
 
 ### Disaster-recovery control plane
 
