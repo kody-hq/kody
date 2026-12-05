@@ -332,9 +332,9 @@ email, write to Sheets or spawn an agent.
 
 ## `integration.auth.failed`
 
-Emitted on every classified reconnectable refresh failure: missing refresh
-token on an expiring sign-in, provider 4xx or `invalid_grant` (not 429),
-missing secrets, host-approval gaps, invalid config. No coalescing: pair with
+Emitted on every classified reconnectable refresh failure: missing refresh token
+on an expiring sign-in, provider 4xx or `invalid_grant` (not 429), missing
+secrets, host-approval gaps, invalid config. No coalescing: pair with
 `integration.auth.succeeded` and store health in package storage. Not emitted
 for 5xx, 429, missing connections, or non-expiring grants (`refreshed: false`).
 Best-effort, no Queue or DLQ; failures never change the caller's refresh error.
@@ -376,16 +376,16 @@ type IntegrationAuthFailedEvent = {
 `reconnect_url` (trusted origin) links `/connect/oauth?provider=<name>`, with
 `loginHint` when `account_label` looks like an email. `account_url` is
 `/@<slug>/-/integrations/<name>`. No token values, secrets or secret names.
-Successful Google refreshes fill an empty `account_label` from
-`userinfo.email`. Use for reconnect notifiers.
+Successful Google refreshes fill an empty `account_label` from `userinfo.email`.
+Use for reconnect notifiers.
 
 ## `integration.auth.succeeded`
 
 Emitted when a refresh persists a new access token or `/connect/oauth` saves
 tokens, to that user's subscribed packages. Sequential attempts are not
 coalesced; concurrent refreshes share one. Kody does not track working versus
-failed; store the edge yourself to notify only on transitions. Best-effort
-after tokens are written; failures never change the refresh or connect result.
+failed; store the edge yourself to notify only on transitions. Best-effort after
+tokens are written; failures never change the refresh or connect result.
 
 Handlers receive a metadata-first payload:
 
@@ -423,8 +423,8 @@ discover attempts, no OAuth restart); `mcp.server.reconnected` follows with the
 same `server.episode_id` on recovery.
 
 - No emit for never-ready servers (`authenticating` with no tokens and no
-  token-recovery `last_error`), disabled servers, or `connecting` /
-  `connected` / `discovering`.
+  token-recovery `last_error`), disabled servers, or `connecting` / `connected`
+  / `discovering`.
 - A token-recovery park (`authenticating` plus "no refresh token" or token
   exchange phase) counts as working to failed: the hub stamps `last_error` and
   queues the event without the retry.
@@ -454,16 +454,16 @@ type McpServerConnectionEvent = {
 ```
 
 `account_url` links `/@<slug>/-/mcp-servers/<id>`. No server URLs, tokens,
-headers, auth URLs or tool lists (`mcpServerList` for live status). Keys
-include topic, episode id and subscriber, so one invoke each per episode. Use
-for connection-health notifiers rather than parsing run errors.
+headers, auth URLs or tool lists (`mcpServerList` for live status). Keys include
+topic, episode id and subscriber, so one invoke each per episode. Use for
+connection-health notifiers rather than parsing run errors.
 
 ## `repo.pushed`
 
 Cloudflare Artifacts pushes to a Kody-managed repo (plain or package) dispatch
 to the owner's subscribed packages via the `kody-artifacts-repo-events` Queue
-(with DLQ). Session fork repos, `sessions/<id>` pushes (opening a session
-pushes one, which would loop) and `refs/notes/commits` publish notes never emit;
+(with DLQ). Session fork repos, `sessions/<id>` pushes (opening a session pushes
+one, which would loop) and `refs/notes/commits` publish notes never emit;
 `ARTIFACTS_NAMESPACE` values are ignored. Check `push.ref` if you only care
 about the default branch.
 
@@ -506,8 +506,8 @@ type RepoPushedEvent = {
 
 `repo_id` is the Artifacts repo name (`entity_sources.repo_id`); `name` is the
 plain-repo or package name when known. For packages, a push moves HEAD, not
-`published_commit`. Keys include after commit, ref and subscriber, so
-redelivery is safe.
+`published_commit`. Keys include after commit, ref and subscriber, so redelivery
+is safe.
 
 ## `repo.created` / `repo.deleted`
 
@@ -519,17 +519,12 @@ already gone) are acknowledged without retry.
 
 ## `follow.published`
 
-`follow.published` fires when a package's live version moves: `published_commit`
-advanced. Followers of that package who still have create-level access receive
-the event on packages in **their** org that declare the topic. Filters narrow
-which of those handlers run; a filter never grants a topic the manifest does not
-declare.
-
-Anyone signed in can follow a public package (`is_private = 0`). A private
-package requires `package:read` on that package (a `use` grant includes read;
-`package:execute` alone does not). Losing that access pauses the follow. At zero
-credits the handler is skipped, the skip is stored on the follow, and nothing is
-queued.
+Fires when `published_commit` advances. Followers with create-level access
+receive it on packages in **their** org that declare the topic (filters narrow,
+never grant). Public packages (`is_private = 0`) are followable by anyone signed
+in; private ones need `package:read` (a `use` grant includes it;
+`package:execute` does not), and losing it pauses the follow. At zero credits
+the skip is stored on the follow and nothing is queued.
 
 ```ts
 type FollowPublishedEvent = {
@@ -542,39 +537,29 @@ type FollowPublishedEvent = {
 }
 ```
 
-`target.name` is `@handle/name`. The payload does not include internal ids.
-Create, list, and remove follows with `followAdd` / `followList` /
-`followRemove` (`kody follow add` / `kody follow list` on the CLI), or with
-**Follow** on the package or repo page. Each follow chooses its events
-(`published`, `pushed`, or both); a follow only delivers the events it chose.
-The workspace's Follows page (`/@<slug>/-/follows`) lists them with status and
-pause reason.
+`target.name` is `@handle/name`; no internal ids. Manage follows with
+`followAdd` / `followList` / `followRemove` (`kody follow add` / `list`) or
+**Follow** on the package or repo page; each chooses `published`, `pushed` or
+both. `/@<slug>/-/follows` shows status and pause reasons.
 
-When no package subscription in the follower org has an enablement turned on for
-the topic, the event is not lost: after the same access recheck, Kody stores it
-as a **Recent update** on that follow (one entry per published version or per
-coalesced push window, latest 20 per follow, kept 30 days, zero credits). The
-Follows page and the package Follow panel say which selected events nothing
-handles and list those entries; `followList` returns them as `recent_updates`.
-Handled events, events a subscription's filters drop, zero-credit skips, failed
-handlers or incomplete subscription discovery, paused follows, and pushes the
-follower cannot read are not recorded. See
-[decision 0081](../contributing/decisions/0081-follow-recent-updates-default-delivery.md).
-See the [follow CLI contract](../contributing/contracts/follow-cli.md).
+**Recent updates.** With no enabled subscription for the topic in the follower
+org, Kody stores the event (after the access recheck) on the follow: one per
+version or push window, latest 20, kept 30 days, zero credits. The Follows page
+and Follow panel list them; `followList` returns `recent_updates`. Not recorded:
+handled or filter-dropped events, zero-credit skips, failed handlers or
+incomplete discovery, paused follows, unreadable pushes. See
+[decision 0081](../contributing/decisions/0081-follow-recent-updates-default-delivery.md)
+and the [follow CLI contract](../contributing/contracts/follow-cli.md).
 
 ## `follow.pushed`
 
-`follow.pushed` fires when the target's default branch moves. Pushes inside a
-five-minute window collapse into one pending record (one row per target) and
-flush on the scheduled follow-maintenance lane. Each event carries at most 20
-commits; `push.commits_truncated` is true when `total_commits_count` is larger.
-
-Push delivery is stricter than create. A package follow also needs
-`package:read` on that package. A plain-repo follow needs org-wide
-`package:read` in the owner org. A package grant is not enough for a repo, and a
-grant preset name is never the check. If the follow exists but push is not
-allowed, the push is skipped and the follow stays active so `follow.published`
-can still fire. Owners cannot turn push follows off.
+Fires when the default branch moves. Pushes in a five-minute window collapse
+into one pending row per target, flushed by follow maintenance; at most 20
+commits (`push.commits_truncated` when `total_commits_count` is larger). Package
+follows also need `package:read` on the package; repo follows need org-wide
+`package:read` in the owner org (package grants and preset names do not count).
+Disallowed pushes are skipped and the follow stays active for
+`follow.published`. Owners cannot disable push follows.
 
 ```ts
 type FollowPushedEvent = {
@@ -603,34 +588,20 @@ type FollowPushedEvent = {
 
 ## `community.fork.upstream_updated`
 
-This topic is deprecated and will be removed. Subscribe to `follow.published`
-instead: it fires once per active follow and names the upstream package in
-`target.name`. Its payload has no `fork`, `listing`, `previous`, or `current`
-fields, so update your handler when you switch. Delivery also needs an active
-follow on the upstream package in the subscribing org with `published` among its
-events. Forking a listing creates that follow. If it was paused, removed, or set
-to `pushed` only, call `followAdd` with `events` that include `published` (list
-`pushed` too if you want to keep it), or nothing is delivered.
+**Deprecated; will be removed.** Switch to `follow.published` (one per active
+follow, upstream in `target.name`, no `fork`, `listing`, `previous` or `current`
+fields). Delivery needs an active follow on the upstream with `published` among
+its events; forking creates it. If paused, removed or `pushed` only, call
+`followAdd` with `events` including `published` (and `pushed` to keep it).
 
-When a public package you forked is republished and the listing pin moves, Kody
-delivers `community.fork.upstream_updated` to packages saved by the forking
-account that declare the topic. The event is a compatibility alias emitted from
-the follow pipeline in the same turn as `follow.published`, with the payload
-shape below. Emission walks every fork of the listing that is still behind the
-new pin (forking the same listing twice produces two events). A paused follow
-still leaves those fork subscribers receiving the alias. Republishes that keep
-the same pinned commit do not emit, and forks already at the new pinned commit
-are skipped. Forking the listing also follows the upstream package for the org
-the fork landed in (the forker's personal org, or the active org when the fork
-is made into a team org). Watching a public package without forking it is
-supported: `followAdd` on `@handle/name` delivers `follow.published` (and
-`follow.pushed` when you can read the target). The alias itself still requires a
-fork, because its payload names that fork.
-
-The alias runs on the follow publish path. Subscriber discovery and invocation
-failures are logged and do not fail the publish. Idempotency keys include the
-listing id, the new pinned commit, the fork id, and the subscriber package id,
-so a repeated notify replays stored results instead of re-running handlers.
+The alias fires to the forking account's subscribed packages when a forked
+public listing republishes and its pin moves, emitted alongside
+`follow.published`. Each fork still behind the new pin gets one (two forks, two
+events), even with a paused follow. Same-pin republishes and forks already at
+the pin are skipped. Forking follows the upstream in the fork's org (personal,
+or the active team org). To watch without forking, `followAdd` on
+`@handle/name`. Discovery and invoke failures never fail the publish; keys
+(listing id, pinned commit, fork id, subscriber) replay stored results.
 
 Handlers receive a metadata-only payload:
 
@@ -660,29 +631,20 @@ type CommunityForkUpstreamUpdatedEvent = {
 }
 ```
 
-`fork.package_id` and `fork.kody_id` identify your forked package (it may still
-be an inert fork with no live saved package). `fork.origin_commit` is the
-listing commit your fork last absorbed. `previous` and `current` are the
-listing's pinned commit and author-supplied `package.json#version` before and
-after the republish. `listing` and `publisher` are read when the event is
-delivered, so if the listing republished again before delivery they describe the
-newer release; key rebase logic on `current.pinned_commit`. The event omits
-listing source and the publisher's account identifiers. Read upstream files from
-`listing.public_url` or the community capabilities. When your changes are
-ported, publish with `repoPublishSession` and `absorbed_upstream_commit` (see
-[Community packages](../use/community-packages.md)).
-
-Use this topic for packages that auto-rebase a fork, open a review session, or
-post a Discord ping when an upstream package changes.
+`fork.package_id` / `fork.kody_id` name your fork (possibly inert);
+`fork.origin_commit` is the last absorbed listing commit. `previous` / `current`
+hold pinned commit and `package.json#version`. `listing` and `publisher` are
+read at delivery and may describe a newer release, so key on
+`current.pinned_commit`. No listing source or publisher identifiers; read files
+from `listing.public_url` or community capabilities. After porting, publish with
+`repoPublishSession` and `absorbed_upstream_commit`
+([Community packages](../use/community-packages.md)).
 
 ## `package.codemod.applied`
 
-After a successful package codemod **apply**, Kody dispatches
-`package.codemod.applied` to packages saved by the **owning user** of the
-migrated package that declare the topic. Delivery follows the same best-effort
-host dispatch path as `run.error.recorded` — there is no Queue / DLQ for this
-topic. Failures during subscriber discovery or package-invocation infrastructure
-are logged and do not fail the codemod apply.
+A successful codemod **apply** dispatches to the migrated package owner's
+subscribed packages, best-effort like `run.error.recorded` (no Queue or DLQ;
+failures never fail the apply).
 
 Handlers receive a metadata-first payload:
 
@@ -707,63 +669,24 @@ type PackageCodemodSubscriptionEnvelope = {
 }
 ```
 
-`changed_paths` lists published-tree paths the codemod transform modified.
-`before_commit` and `after_commit` are the package's published commit before and
-after apply. The event deliberately omits file contents — fetch the current
-published source with repo or package capabilities when a handler needs diffs or
-full files. Apply does not rewrite community listing snapshots; only the owning
-saved package advances. `run.item_id` is the apply ledger item id.
-
-Use this topic for notifier packages that record migrations, ping owners, or
-trigger follow-up automation when platform codemods rewrite user package source.
+`changed_paths` lists modified published paths; `before_commit` / `after_commit`
+are the published commits around apply; `run.item_id` is the apply ledger item.
+No file contents (fetch source when needed). Listing snapshots are not
+rewritten; only the owning package advances.
 
 ## `package.codemod.reverted`
 
-After a successful package codemod **revert**, Kody dispatches
-`package.codemod.reverted` to packages saved by the **owning user** of the
-restored package that declare the topic. Delivery semantics match
-`package.codemod.applied` and `run.error.recorded`.
-
-Handlers receive the same envelope shape with
-`event: 'package.codemod.reverted'`:
-
-```ts
-type PackageCodemodSubscriptionEnvelope = {
-	event: 'package.codemod.reverted'
-	codemod: {
-		id: string
-		description: string
-	}
-	package: {
-		package_id: string
-		kody_id: string
-	}
-	run: {
-		run_id: string
-		item_id: string
-	}
-	changed_paths: Array<string>
-	before_commit: string | null
-	after_commit: string | null
-}
-```
-
-For revert, `before_commit` is the post-codemod published commit (the source
-apply item's `afterCommit`) and `after_commit` is the restored pre-codemod
-commit. `changed_paths` is copied from the source apply item (paths the codemod
-originally changed), not recomputed at revert time. `run.item_id` is the new
-revert-run ledger item id. Revert snapshots expire from KV after 90 days, so
-revert and this event are unavailable once the snapshot is gone.
-
-Use this topic when automation must react to an operator or user undoing a prior
-codemod apply.
+A successful **revert** dispatches the same envelope with
+`event: 'package.codemod.reverted'` and the same delivery. `before_commit` is
+the post-codemod commit (the apply item's `afterCommit`), `after_commit` the
+restored commit; `changed_paths` is copied from the apply item; `run.item_id` is
+the revert ledger item. Revert snapshots expire from KV after 90 days, after
+which neither revert nor this event is available.
 
 ## Resource change events
 
-When something in an org changes, Kody sends one event to the org's packages
-that subscribe to its topic. Every event comes from a successful change that the
-org audit log recorded, so a change that is not audited does not emit, and a
-failed or denied change never emits.
+Each audited, successful org change sends one event to subscribed org packages;
+unaudited, failed or denied changes never emit.
 
 | Resource                                             | Topics                                                                                                            |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -774,9 +697,9 @@ failed or denied change never emits.
 | Org membership                                       | `membership.created`, `membership.updated`, `membership.deleted`                                                  |
 | Memories                                             | `memory.created`, `memory.updated`, `memory.deleted`                                                              |
 
-`credential.rotated` means a credential got a new value. `package.created` is a
-package's first publish, and later publishes are `package.published`. Access
-changes (grants) are `<resource>.updated` with `changed_fields: ['access']`.
+`credential.rotated` is a new value; `package.created` is the first publish
+(later ones are `package.published`); grant changes are `<resource>.updated`
+with `changed_fields: ['access']`.
 
 ```ts
 type ResourceChangeEvent = {
