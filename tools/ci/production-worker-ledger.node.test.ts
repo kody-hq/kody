@@ -1,0 +1,46 @@
+import { readFileSync } from 'node:fs'
+import { expect, test } from 'vitest'
+import {
+	readLedgerTuple,
+	selectRollbackTuple,
+} from './production-worker-ledger.ts'
+
+const v1 = '11111111-1111-1111-1111-111111111111'
+const v2 = '22222222-2222-2222-2222-222222222222'
+const prior = { platform: v1, runtime: v1, origin: v1 }
+const latest = { ...prior, origin: v2 }
+
+test('rejects malformed and incomplete production tuples', () => {
+	expect(readLedgerTuple(prior)).toEqual(prior)
+	expect(() => readLedgerTuple({ origin: v1 })).toThrow(
+		'Invalid Worker version',
+	)
+	expect(() => readLedgerTuple({ ...prior, origin: '--yes' })).toThrow(
+		'Invalid Worker version',
+	)
+})
+
+test('selects the newest verified tuple that is not already serving', () => {
+	expect(selectRollbackTuple([latest, prior], latest)).toEqual(prior)
+	expect(
+		selectRollbackTuple([latest, prior], { ...latest, platform: v2 }),
+	).toEqual(latest)
+	expect(selectRollbackTuple([latest], latest)).toBeUndefined()
+})
+
+test('production operations require a typed confirmation and an independent environment', () => {
+	const workflow = readFileSync(
+		new URL(
+			'../../.github/workflows/production-worker-operations.yml',
+			import.meta.url,
+		),
+		'utf8',
+	)
+	expect(workflow).toContain('inputs.operation == inputs.confirmation')
+	expect(workflow).toContain('environment: production-worker-operations')
+	expect(workflow).toContain('secrets.PRODUCTION_WORKER_OPERATIONS_TOKEN')
+	expect(workflow).not.toContain('secrets.CLOUDFLARE_API_TOKEN')
+	expect(workflow).toContain(
+		'node tools/ci/production-worker-ledger.ts rollback',
+	)
+})

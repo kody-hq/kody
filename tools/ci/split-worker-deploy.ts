@@ -383,7 +383,10 @@ export async function uploadWorkerVersion(
 }
 
 export async function promoteWorkerVersion(
-	input: SplitWorkerDeployInput & { versionId: string },
+	input: SplitWorkerDeployInput & {
+		versionId: string
+		deployTriggers?: boolean
+	},
 ): Promise<SplitWorkerDeployResult> {
 	const run = input.run ?? spawnWranglerDeploy
 	const readRun = input.readRun ?? quietRun
@@ -461,14 +464,17 @@ export async function promoteWorkerVersion(
 		await wait(delayMs)
 	}
 
-	const triggers = await runWranglerDeployWithRetry({
-		command: input.command,
-		args: ['triggers', 'deploy', ...targetArgs],
-		env,
-		run,
-		sleep: wait,
-		log,
-	})
+	const triggers =
+		input.deployTriggers === false
+			? { status: 0, output: '', errorMessage: '' }
+			: await runWranglerDeployWithRetry({
+					command: input.command,
+					args: ['triggers', 'deploy', ...targetArgs],
+					env,
+					run,
+					sleep: wait,
+					log,
+				})
 	if (triggers.status !== 0) {
 		log(
 			`Worker version ${versionId} is deployed, but wrangler triggers deploy failed. Re-run wrangler triggers deploy; do not re-upload.`,

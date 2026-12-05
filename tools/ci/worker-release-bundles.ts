@@ -313,10 +313,12 @@ async function deployReleaseBundles(root: string) {
 		)
 	let promoted = false
 	const outputs = [`url=${APP_BASE_URL || 'https://kody.codes'}`]
+	const versions: Partial<Record<ReleaseWorker, string>> = {}
 	for (const [index, { worker, input, live }] of targets.entries()) {
 		const candidate = uploads[index]
 		if (!candidate || candidate.status !== 'fulfilled')
 			throw new Error(`Missing uploaded Worker version: ${worker}`)
+		versions[worker] = candidate.value
 		if (live.versionId === candidate.value) continue
 		if (promoted) await wait(2_000)
 		const result = await promoteWorkerVersion({
@@ -334,7 +336,10 @@ async function deployReleaseBundles(root: string) {
 		)
 		if (url) outputs.push(`${worker}_url=${url}`)
 	}
-	await appendFile(output, outputs.join('\n') + '\n')
+	await appendFile(
+		output,
+		[...outputs, `versions=${JSON.stringify(versions)}`].join('\n') + '\n',
+	)
 }
 
 if (isExecutedDirectly(import.meta.url)) {

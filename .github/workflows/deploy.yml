@@ -60,6 +60,11 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🚀 Deploy to production
     timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: write
+      deployments: write
+      pull-requests: read
     if: >-
       (github.event_name == 'workflow_run' &&
         github.event.workflow_run.conclusion == 'success' &&
@@ -1233,6 +1238,13 @@ jobs:
           REGIONAL_HEALTH_URL="${DEPLOY_URL%/}/health" \
             REGIONAL_HEALTH_WINDOW_SECONDS=150 \
             node tools/ci/regional-health-check.ts
+
+      - name: Record successful production Worker tuple
+        if: steps.deploy.outcome == 'success'
+        env:
+          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
+          RELEASE_VERSIONS: ${{ steps.deploy.outputs.versions }}
+        run: node tools/ci/production-worker-ledger.ts record
 
       - name: Save deployed production client assets
         if: steps.deploy.outputs.origin_changed == 'true'
