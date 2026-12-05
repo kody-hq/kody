@@ -1,238 +1,172 @@
 # OAuth integrations (apps and connections)
 
-Saved third-party OAuth config is a first-class primitive: an **OAuth app**
-(shared client credentials and provider endpoints) plus one or more
-**connections** (connected accounts that share that app). An app lives in one of
-two lanes: **user lane** — a per-user `user_oauth_apps` row the user registered
-with the provider — or **platform lane** — an operator-provisioned built-in
-`platform_oauth_apps` row (see
-[Platform (built-in) OAuth apps](#platform-built-in-oauth-apps)). New built-in
-connects are limited to enabled + published apps; everything else is
-bring-your-own. Per-user access and refresh tokens live encrypted on the
-connection (`access_token_encrypted` / `refresh_token_encrypted`). User-lane
-client secrets live encrypted on the app (`client_secret_encrypted`). Those
-values are not stored in `secret_entries` and do not appear on
-`/@<slug>/-/secrets`, `secretList`, or search. `credential(key).fetch` on an
-OAuth need (and legacy authenticated fetch) attaches a reference to the
-connection; the fetch gateway resolves it from connection ciphertext.
+An **OAuth app** (client credentials and provider endpoints) plus one or more
+**connections** (connected accounts sharing it). Apps are **user lane**
+(`user_oauth_apps`, registered by the user) or **platform lane**
+(operator-provisioned `platform_oauth_apps`,
+[below](#platform-built-in-oauth-apps)); new built-in connects require enabled +
+published apps, everything else is bring-your-own.
 
-Data access lives under `packages/worker/src/integrations/`. MCP capabilities
-live under `packages/worker/src/mcp/capabilities/integrations/`. The hosted
-connect UI is `/connect/oauth`.
+Tokens are ciphertext on the connection (`access_token_encrypted`,
+`refresh_token_encrypted`); user-lane client secrets on the app
+(`client_secret_encrypted`). None live in `secret_entries`, so they never appear
+on `/@<slug>/-/secrets`, `secretList` or search. `credential(key).fetch` on an
+OAuth need (and legacy authenticated fetch) attaches a connection reference that
+the fetch gateway resolves from ciphertext. Code: `src/integrations/`,
+capabilities `src/mcp/capabilities/integrations/`, connect UI `/connect/oauth`.
 
 ## App / connection split
 
-An **OAuth app** (`user_oauth_apps`) holds the provider client identity and
-endpoint config that many connections can share:
+**App** (`user_oauth_apps`): `client_id`; `client_secret_encrypted` (purpose
+`user-oauth-client-secret`, absent for public PKCE); `token_url`, optional
+`authorize_url` / `api_base_url`; `flow` (`pkce` | `confidential`), optional
+`use_pkce`, `token_exchange_style`, `scope_separator`,
+`extra_authorize_params_json`.
 
-- `client_id` (inline non-secret identifier)
-- `client_secret_encrypted` (user-lane AES-GCM ciphertext; purpose
-  `user-oauth-client-secret`; absent for public PKCE apps)
-- `token_url`, optional `authorize_url` / `api_base_url`
-- `flow` (`pkce` | `confidential`), optional `use_pkce`, `token_exchange_style`,
-  `scope_separator`, and `extra_authorize_params_json`
+**Connection** (`user_integrations`), one account in either lane:
 
-A **connection** (`user_integrations`) is one connected account on an app in
-either lane:
+- `name`: canonical key agents pass to `createAuthenticatedFetch`.
+- Exactly one of `app_slug` (composite FK to the user-lane app) or
+  `platform_app_slug` (FK `platform_oauth_apps(slug)`), enforced by `CHECK`.
+- `scopes_json`, `required_hosts_json`; token ciphertexts (purposes
+  `user-oauth-access-token`, `user-oauth-refresh-token`).
+- `usage_mode` + `allowed_packages_json`: `any` = execute plus every package;
+  `packages` = listed saved package ids only, execute denied.
+- Optional `account_label` / `description`, connect and refresh timestamps.
+- `connected_at`: set on platform upsert and every token persist (`COALESCE`
+  keeps the first; migration `0140-backfill-integration-connected-at.sql`
+  backfilled). `connected_at IS NOT NULL` means connected for list status and
+  candidate resolution (`integrations/connected.ts`); auth failure is a separate
+  overlay.
+- `provider` from `providerFromSlug` (`integrations/provider-from-slug.ts`):
+  collapse to a family only when it is a known mark (`google-calendar` →
+  `google`); otherwise keep the longest known mark prefix (`kody-exchange-work`
+  → `kody-exchange`) so package needs match
+  (`0141-fix-compound-provider-marks.sql` repaired truncated rows).
 
-- `name` (canonical integration key agents pass to `createAuthenticatedFetch`)
-- exactly one of `app_slug` (composite FK to the owning user-lane app) or
-  `platform_app_slug` (FK to `platform_oauth_apps(slug)`), enforced by a `CHECK`
-  constraint
-- `scopes_json`, `required_hosts_json`
-- `access_token_encrypted` / optional `refresh_token_encrypted` (AES-GCM;
-  purposes `user-oauth-access-token` / `user-oauth-refresh-token`)
-- `usage_mode` (`any` | `packages`) and `allowed_packages_json` (user-gated
-  grant: `any` is execute plus every package; `packages` is only the listed
-  saved package ids, and execute is denied)
-- optional `account_label` / `description`, plus connect/refresh timestamps
-- `connected_at` — set on platform-lane connection upsert, on every successful
-  token persist (`COALESCE` so refreshes keep the first connect time), and by
-  migration `0140-backfill-integration-connected-at.sql` for live rows that
-  already held tokens. Credential list status and candidate resolution both
-  treat `connected_at IS NOT NULL` as connected
-  (`packages/worker/src/integrations/connected.ts`); auth failure is a separate
-  list-status overlay.
-- `provider` — derived from the OAuth app slug via `providerFromSlug`
-  (`packages/worker/src/integrations/provider-from-slug.ts`). Collapse into a
-  parent family only when that family is a known provider mark
-  (`google-calendar` → `google`); compound products whose first segment is not a
-  mark keep the longest known mark prefix (`kody-exchange-work` →
-  `kody-exchange`) so package credential needs match. Migration
-  `0141-fix-compound-provider-marks.sql` restores truncated user and platform
-  rows, including suffixed account names.
+`JoinedIntegration` (`integrations/types.ts`) is a union with
+`lane: 'user' | 'platform'`. The split makes client-credential rotation one
+write: multiple Google accounts share one app; connections with the same client
+id and endpoints (`x`, `x-kodykoala`) reuse one app.
 
-`JoinedIntegration` (`packages/worker/src/integrations/types.ts`) joins a
-connection to the app that owns its client credentials as a discriminated union
-with `lane: 'user' | 'platform'`, matching which slug column is set.
-
-The split exists so rotating client credentials is one write on the shared app
-instead of one write per connection. Multiple Google accounts share one app; `x`
-and `x-kodykoala` share one app when their app-level fields match. Two
-connections that share a client id and the same provider endpoints reuse one
-app.
-
-Composite primary keys `(user_id, slug)` / `(user_id, name)` and the composite
-FK `(user_id, app_slug) → user_oauth_apps(user_id, slug)` keep per-user
-isolation structural. Both connection FKs use `ON DELETE RESTRICT`, so
-connections must be removed before their app (user lane) and a platform app
-cannot be deleted while any user's connection references it. Platform-lane
-connections point at a global app row, but the connection itself and its token
-ciphertexts stay scoped by `user_id`, so per-user isolation is unaffected.
-Disconnect deletes that connection row and its token ciphertext, not a sibling
-connection's shared user-lane client secret. Deleting the app removes the
-client-secret ciphertext.
+Isolation is structural: keys `(user_id, slug)` / `(user_id, name)` and FK
+`(user_id, app_slug) → user_oauth_apps(user_id, slug)`. Both FKs are
+`ON DELETE RESTRICT`: remove connections before a user app; a platform app
+cannot be deleted while referenced. Platform connections and their tokens stay
+`user_id`-scoped. Disconnect deletes the connection and its tokens, never a
+shared app secret; deleting the app removes its secret.
 
 ## Platform (built-in) OAuth apps
 
-`platform_oauth_apps` (migration
-`packages/worker/migrations/0004-platform-oauth-apps.sql`) holds
-operator-provisioned OAuth app registrations. The table is global (no `user_id`)
-— operator config like feature flags, not user data — so it is not a
-per-user-isolation exception. Rows are keyed by `slug` and carry `provider`,
-`label`, the inline non-secret `client_id`, `client_secret_encrypted`, endpoints
-(`token_url`, `authorize_url`, `api_base_url`), flow options (`flow`,
-`use_pkce`, `token_exchange_style`, `scope_separator`,
-`extra_authorize_params_json`), the scope menu, `required_hosts_json`,
-`enabled`, and `visibility`.
+`platform_oauth_apps` (`migrations/0004-platform-oauth-apps.sql`) is global
+operator config like feature flags, not a per-user-isolation exception. Keyed by
+`slug`: `provider`, `label`, `client_id`, `client_secret_encrypted`, endpoints,
+flow options, scope menu, `required_hosts_json`, `enabled`, `visibility`.
 
 ### Enabled and visibility
 
-Two independent switches decide what a platform app does:
-
-- `enabled` is the hard kill. A disabled app accepts no new connects and does
-  not resolve for existing-connection paths that require an enabled app.
-- `visibility` (`draft` | `published`, migration
-  `0075-platform-oauth-app-visibility.sql`, default `draft`) decides
-  discoverability. Only **enabled + published** apps
-  (`listDiscoverablePlatformOauthApps` / `getDiscoverablePlatformOauthApp` /
+- `enabled` is the hard kill: no new connects, and existing-connection paths
+  needing an enabled app stop resolving.
+- `visibility` (`draft` | `published`, `0075-platform-oauth-app-visibility.sql`,
+  default `draft`): only **enabled + published** apps
+  (`listDiscoverablePlatformOauthApps`, `getDiscoverablePlatformOauthApp`,
   `isPlatformOauthAppDiscoverable` in `platform-apps.ts`) appear on onboarding
-  Step 2, the account Integrations **Connect with Kody** section, the
-  `/connect/oauth` chooser, and `integrationPlatformAppList`, and only they
-  accept new connects, in-lane reconnects, and add-account connects.
+  Step 2, Integrations **Connect with Kody**, the `/connect/oauth` chooser and
+  `integrationPlatformAppList`, and accept new, in-lane reconnect and
+  add-account connects.
 
-A draft app keeps serving the connections users already have (fetch and
-host-side refresh), but it is hidden from discovery and its reconnect is
-bring-your-own. Never disable an app to hide it: that breaks existing
-connections. Move it to draft instead.
-
-Onboarding features a short ordered allowlist in code
-(`onboardingFeaturedPlatformIntegrationSlugs` in
-`packages/worker/src/app/platform-integration-catalog.ts`). A listed slug still
-has to be published and enabled to appear. The account catalog shows every
-discoverable app. Both drop apps the user already connected and apps whose slug
-is already a connection name.
+Drafts keep serving existing connections (fetch, refresh) but are hidden and
+reconnect is bring-your-own. **Never disable to hide**; move to draft.
+Onboarding features an ordered allowlist
+(`onboardingFeaturedPlatformIntegrationSlugs`,
+`app/platform-integration-catalog.ts`), still subject to published + enabled;
+the account catalog shows every discoverable app. Both drop apps already
+connected or whose slug is already a connection name.
 
 ### Shared client secret stays server-side
 
-The shared client secret is stored encrypted in
-`platform_oauth_apps.client_secret_encrypted` (AES-GCM keyed off
-`SECRET_STORE_KEY` with the dedicated purpose `platform-oauth-client-secret`;
-`encryptPlatformOauthClientSecret` / `decryptPlatformOauthClientSecret` in
-`packages/worker/src/mcp/secrets/crypto.ts`). It is deliberately **outside** the
-user secret store (`secret_entries`): no credential reference can name it, so
-sandboxed code has no resolution path to the shared credential.
+Encrypted in `platform_oauth_apps.client_secret_encrypted` (purpose
+`platform-oauth-client-secret`; `encryptPlatformOauthClientSecret` /
+`decryptPlatformOauthClientSecret`, `mcp/secrets/crypto.ts`), deliberately
+outside `secret_entries` so no credential reference, and no sandbox code, can
+reach it.
 
-**Invariant:** `getPlatformOauthAppClientSecret`
-(`packages/worker/src/integrations/platform-apps.ts`) is the only decrypt
-accessor. Its callers are host-side token refresh (`integrationTokenRefresh`)
-and the `/connect/oauth` `oauth_exchange` action for a discoverable app. That
-exchange takes every input from the app row (token URL, flow, exchange style),
-pins `client_id`, and drops any caller-supplied `client_secret`, so a request
-cannot point the shared secret at another token URL. The decrypted value must
-never appear in capability outputs, loader payloads, or logs. Public projections
-(`platform-app-shared.ts`) expose at most a `hasClientSecret` boolean.
+**Invariant:** `getPlatformOauthAppClientSecret` (`platform-apps.ts`) is the
+only decrypt accessor, called only by host-side refresh
+(`integrationTokenRefresh`) and the `/connect/oauth` `oauth_exchange` action for
+a discoverable app. That exchange takes every input from the app row, pins
+`client_id` and drops any caller `client_secret`, so the secret cannot be aimed
+at another token URL. The value never appears in outputs, loader payloads or
+logs; projections (`platform-app-shared.ts`) expose at most `hasClientSecret`.
 
 ### Scope menu
 
-Platform apps carry two scope lists: `allowed_scopes_json` is the verified scope
-superset a connection may ever request (the menu shown when a user edits
-scopes), and `default_scopes_json` is the minimal set the connect flow requests
-during onboarding. Saves fold default scopes into the allowed set.
+`allowed_scopes_json` is the verified superset a connection may request (the
+edit menu); `default_scopes_json` is the minimal onboarding request. Saves fold
+defaults into allowed.
 
 ### Host-side token refresh
 
-Both lanes refresh host-side by default through `createAuthenticatedFetch`.
-`integrationTokenRefresh` (implemented by `refreshIntegrationTokens` in
-`packages/worker/src/integrations/token-refresh.ts`) resolves the refresh token
-and client secret server-side, POSTs to the provider token URL, persists rotated
-tokens on the connection, and returns only
-`{ ok, refreshed, skippedReason, refreshedAt, refreshTokenRotated }` — never
-token values. Platform connections require this path — the shared client secret
-stays on the platform app row. User-lane connections may also refresh through
-it. Refresh enforces the connection's `requiredHosts` against the token host.
-`integrationSave` cannot add new hosts or retarget `tokenUrl` to an unapproved
-host; reconnect at `/connect/oauth` to approve a new destination. Platform-lane
-destinations are operator-pinned rows, so no user-secret allowlist applies.
+`integrationTokenRefresh` (`refreshIntegrationTokens`,
+`integrations/token-refresh.ts`) resolves refresh token and client secret
+server-side, POSTs the token URL, persists rotations and returns only
+`{ ok, refreshed, skippedReason, refreshedAt, refreshTokenRotated }`. Platform
+connections must use it; user-lane may. It enforces `requiredHosts` against the
+token host. `integrationSave` cannot add hosts or retarget `tokenUrl` to an
+unapproved host (reconnect at `/connect/oauth` instead); platform destinations
+are operator-pinned.
 
-The website's
-[`setCredentialHosts` handler](../../../packages/worker/src/app/credential-host-mutation.ts)
-updates a Key or user-lane connection with the credential family's `:write`
-permission. The
-[host input parser](../../../packages/worker/universal/credential-host-input.ts)
-accepts exact public hostnames, optionally prefixed with `https://`. The
-[host editor](../../../packages/worker/src/credentials/credential-hosts.ts) caps
-editable hosts at 20 unless an existing longer list stays the same size or
-shrinks. On a connection update it retains any stored API base host, includes
-the token host, and records `credential.hosts_updated`. Platform-lane
-connections use the app's hosts instead. Migration `0143` backfilled
-`api.dropboxapi.com`, `content.dropboxapi.com`, and `notify.dropboxapi.com` onto
-the host allowlists of existing connections whose app mints tokens at Dropbox's
-token endpoint ([Dropbox guide](../../guides/providers/dropbox.md)). A user-lane
-host edit can remove `content.dropboxapi.com` and `notify.dropboxapi.com`.
-Support can check a connection's hosts with the `adminOauthConnectionHostsList`
-capability.
+**Host edits:**
+[`setCredentialHosts`](../../../packages/worker/src/app/credential-host-mutation.ts)
+updates a Key or user-lane connection with the family `:write` permission.
+[Input](../../../packages/worker/universal/credential-host-input.ts) is exact
+public hostnames, optional `https://`.
+[Editor](../../../packages/worker/src/credentials/credential-hosts.ts) caps at
+20 (a longer existing list may stay or shrink), keeps the stored API base host,
+includes the token host and records `credential.hosts_updated`; platform
+connections use app hosts. Migration `0143` added `api.dropboxapi.com`,
+`content.dropboxapi.com` and `notify.dropboxapi.com` to Dropbox-token
+connections ([Dropbox](../../guides/providers/dropbox.md)); users may remove the
+latter two. Support: `adminOauthConnectionHostsList`.
 
-Each `/connect/oauth` token persist writes `user_integrations.refresh_policy`
-from the provider token response (`refresh-policy.ts`): `required` when it
-carries a refresh token or an access-token expiry (`expires_in` / `expires_at`),
-otherwise `not_applicable`. Reconnect overwrites it; a successful refresh stamps
-`required`; `NULL` (no token persisted yet) behaves like `required`. A
-`not_applicable` connection is a non-expiring grant (for example a GitHub OAuth
-App with token expiration off): refresh returns `refreshed: false` without
-calling the provider, `createAuthenticatedFetch` hands back the original 401
-instead of retrying, and a stale `missing_refresh_token` snapshot is hidden from
-every surface. There are no app- or provider-level refresh defaults; see
-[decision 0052](../decisions/0052-oauth-refresh-policy-from-token-response.md).
+**Refresh policy** (`refresh-policy.ts`,
+[decision 0052](../decisions/0052-oauth-refresh-policy-from-token-response.md)):
+each persist writes `refresh_policy` `required` when the response has a refresh
+token or expiry (`expires_in` / `expires_at`), else `not_applicable`; reconnect
+overwrites, successful refresh stamps `required`, `NULL` acts as `required`.
+`not_applicable` (non-expiring grant such as a GitHub OAuth App without expiry):
+refresh returns `refreshed: false` without calling the provider,
+`createAuthenticatedFetch` returns the original 401 without retry, and stale
+`missing_refresh_token` snapshots are hidden. No app or provider defaults.
 
-Reconnectable caller-errors (`IntegrationTokenRefreshCallerError`: missing
-refresh token on a `required` connection, provider HTTP 4xx / `invalid_grant`,
-user-lane missing secrets, host-approval gaps, invalid connection config)
-persist a last-failure snapshot on `user_integrations` (`auth_failed_*`) and
-best-effort dispatch `integration.auth.failed` to the owning user's packages
-that declare the topic. Successful refreshes and successful `/connect/oauth`
-token persists clear that snapshot and dispatch `integration.auth.succeeded`.
-Sequential classified attempts each emit; the platform does not coalesce those
-repeats. Concurrent in-flight refreshes of the same connection share one
-provider POST, persist, and event so a 401 stampede cannot rotate the refresh
-token out from under itself. Within an isolate they share one promise; across
-isolates a lease on `user_integrations` (claimed by compare-and-swap on
-`token_refreshed_at`) admits one refresher, and the others return the token it
-stored without calling the provider. Provider HTTP 5xx and token endpoint
-timeouts persist `provider_unavailable` for Integrations / `integrationGet`
-without emitting failed and without a Waiting card. Missing connections do not
-write or emit failed. Both payloads are metadata-first (connection name, lane,
-account label, description, scopes, connect/refresh timestamps, and for failed:
-reason, optional provider error fields, trusted `reconnect_url` and
-`account_url`; for succeeded: `source` and trusted `account_url`) and never
-include token or secret values. When `account_label` is an email,
-`reconnect_url` includes `loginHint` so the provider account chooser can
-preselect it. A successful Google refresh that still has no `account_label`
-persists `userinfo.email` onto the connection. See
-[Package subscriptions](../../guides/package-subscriptions.md).
+**Failures and events:**
 
-On 401, `createAuthenticatedFetch` calls `integrationTokenRefresh` then retries
-with a gateway-filled `Authorization` header, so raw tokens never enter the
-sandbox heap. Package code that triggers refresh through
-`createAuthenticatedFetch` does not need a secret-write (`allowed_packages`)
-grant — the system persists rotated tokens host-side and the package never sees
-or writes token values. Host-side refresh returns metadata only; there is no
-raw-token helper. The integration usage grant (`any`, or `packages` that
-includes that package) decides whether a package — including an unadopted
-community fork — can refresh tokens. Token-exchange request building is shared:
-`packages/worker/src/integrations/oauth-token-exchange.ts` lives in the
-shared-primitive layer so both the `/connect/oauth` handlers and the MCP refresh
-capability use it within the import boundaries.
+- Reconnectable `IntegrationTokenRefreshCallerError` (missing refresh token on
+  `required`, provider 4xx / `invalid_grant`, missing user-lane secrets, host
+  gaps, bad config) writes an `auth_failed_*` snapshot and best-effort
+  dispatches `integration.auth.failed` to subscribing packages. Successful
+  refresh or connect clears it and dispatches `integration.auth.succeeded`.
+  Sequential attempts each emit (no coalescing).
+- Concurrent refreshes share one POST, persist and event so a 401 stampede
+  cannot rotate the token away: one promise per isolate, and across isolates a
+  lease on `user_integrations` (CAS on `token_refreshed_at`); losers return the
+  stored token.
+- Provider 5xx or timeout persists `provider_unavailable` (Integrations,
+  `integrationGet`) with no failed event or Waiting card; missing connections
+  write and emit nothing.
+- Payloads are metadata-first, never tokens: name, lane, account label,
+  description, scopes, timestamps; failed adds reason, optional provider error
+  fields, trusted `reconnect_url` (with `loginHint` when the label is an email)
+  and `account_url`; succeeded adds `source` and `account_url`
+  ([package subscriptions](../../guides/package-subscriptions.md)). A Google
+  refresh without `account_label` persists `userinfo.email`.
+
+On 401, `createAuthenticatedFetch` refreshes and retries with a gateway-filled
+`Authorization`, so raw tokens never enter the sandbox. Refresh needs no
+secret-write grant; the usage grant (`any`, or `packages` including it, even an
+unadopted fork) decides. There is no raw-token helper. Token-exchange building
+(`integrations/oauth-token-exchange.ts`) is a shared primitive used by
+`/connect/oauth` and the refresh capability.
 
 ### Provider logos
 
