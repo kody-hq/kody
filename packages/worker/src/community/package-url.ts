@@ -5,6 +5,7 @@ import {
 	resolvePublicHandleForOwner,
 } from '#worker/identity/user-lookup.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	getSavedPackageById,
@@ -416,7 +417,10 @@ export async function readPackageOwnerRedirect(input: {
 		.first<StoredPackageOwnerRedirect>()
 }
 
-/** Put back a redirect a package save ended, when that save rolls back. */
+/**
+ * Put back a redirect a package save ended, when that save rolls back. A
+ * live package that took the name meanwhile keeps it.
+ */
 export async function restorePackageOwnerRedirect(
 	db: D1Database,
 	row: StoredPackageOwnerRedirect,
@@ -425,7 +429,11 @@ export async function restorePackageOwnerRedirect(
 		.prepare(
 			`INSERT OR IGNORE INTO package_owner_redirects
 				(old_owner_id, old_slug, package_id, transfer_id, created_at)
-			 VALUES (?, ?, ?, ?, ?)`,
+			 SELECT ?1, ?2, ?3, ?4, ?5
+			 WHERE NOT EXISTS (
+				SELECT 1 FROM saved_packages
+				WHERE user_id = ?1 AND kody_id = ?2${andLiveDeletedAtSql()}
+			 )`,
 		)
 		.bind(
 			row.old_owner_id,

@@ -290,7 +290,16 @@ test('package transfer apply keeps the id, forwards the old name, and leaves sec
 		sqlite.prepare('SELECT COUNT(*) AS n FROM package_owner_redirects').get(),
 	).toEqual({ n: 0 })
 
+	// While the claimer is live, a rolled-back save cannot revive the redirect.
+	await restorePackageOwnerRedirect(db, ended!)
+	expect(
+		await readPackageOwnerRedirect({ db, userId: src, slug: 'alpha' }),
+	).toBeNull()
+
 	// A claiming save that rolls back puts the redirect back.
+	sqlite
+		.prepare(`DELETE FROM saved_packages WHERE id = 'pkg-alpha-claimer'`)
+		.run()
 	await restorePackageOwnerRedirect(db, ended!)
 	expect(
 		await readPackageOwnerRedirect({ db, userId: src, slug: 'alpha' }),
