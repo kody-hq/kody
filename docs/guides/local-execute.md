@@ -121,7 +121,7 @@ Prefer the env var over `--token`. When set, `KODY_API_TOKEN` wins over
 			"org:read",
 			"package:execute",
 			"package:read",
-			"integration:read",
+			"integration:view",
 			"integration:use",
 			"secret:use"
 		],

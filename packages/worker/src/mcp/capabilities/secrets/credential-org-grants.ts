@@ -139,7 +139,7 @@ export const credentialOrgGrantCapability = defineDomainCapability(
 		orgPermission: 'none',
 		requiresLivePerson: true,
 		description:
-			'Grant one of your personal credentials (a secret, OAuth connection, or MCP server in your personal org) to an org you belong to (ADR 0068). It then works in that org only in your own runs: through scoped `credential(key)` clients for secrets and OAuth connections (when an org credential also matches the need, `credential(key)` reports it as ambiguous until a mapping picks one; personal MCP servers are not usable through `credential(key)` yet), and through legacy name references during migration (for those, an org credential with the same name wins first). Nobody else there can use it, Owners and Automation included. Granting again is a no-op. Needs Write on the credential (a token needs secret:write, or integration:write for OAuth connections and MCP servers) and a live person, and is audited in your personal org. Never takes or returns a value. This is not an "assign to org" move: credentials cannot be transferred between orgs. If a credential was created under the wrong workspace, reconnect or create it under the right org instead of granting or inventing a move control.',
+			'Grant one of your personal credentials (a secret, OAuth connection, or MCP server in your personal org) to an org you belong to (ADR 0068). It then works in that org only in your own runs: through scoped `credential(key)` clients for secrets and OAuth connections (when an org credential also matches the need, `credential(key)` reports it as ambiguous until a mapping picks one; personal MCP servers are not usable through `credential(key)` yet), and through legacy name references during migration (for those, an org credential with the same name wins first). Nobody else there can use it, Owners and Automation included. Granting again is a no-op. Needs Write and permanent Use on the exact credential in your personal org, after profile and scope narrowing. An expiring API token cannot create this permanent grant. Audited in your personal org. Never takes or returns a value. This is not an "assign to org" move: credentials cannot be transferred between orgs. If a credential was created under the wrong workspace, reconnect or create it under the right org instead of granting or inventing a move control.',
 		keywords: [
 			'credential',
 			'personal',
@@ -167,13 +167,13 @@ export const credentialOrgGrantCapability = defineDomainCapability(
 		}),
 		async handler(parsed, ctx: CapabilityContext) {
 			const { request, personId } = requireOwner(ctx, 'change')
-			await authorizeGrantChange(ctx, request, parsed.credential_id)
 			const org = await resolveTargetOrg(ctx, request, parsed.org)
 			const granted = await grantPersonalCredentialToOrg({
 				db: ctx.env.APP_DB,
 				ownerPersonId: personId,
 				credentialId: parsed.credential_id,
 				orgId: org.id,
+				actor: { env: ctx.env, request },
 				audit: orgAuditWriterFromRequest(ctx.env, request),
 			})
 			return {
@@ -258,7 +258,12 @@ export const credentialOrgGrantListCapability = defineDomainCapability(
 			const { request, personId } = requireOwner(ctx, 'read')
 			const scopes = request.credential.scopes
 			const readable = (kind: CredentialKind) =>
-				!scopes || scopes.includes(`${credentialPermissionFamily(kind)}:read`)
+				!scopes ||
+				scopes.includes(
+					credentialPermissionFamily(kind) === 'secret'
+						? 'secret:read'
+						: 'integration:view',
+				)
 			const grants = await listPersonalCredentialOrgGrants({
 				db: ctx.env.APP_DB,
 				ownerPersonId: personId,

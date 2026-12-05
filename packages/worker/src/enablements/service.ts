@@ -754,7 +754,7 @@ export type EnablementJobOutcome = {
 
 export function jobLeftOffMessage(jobName: string | null) {
 	const job = jobName ? `job "${jobName}"` : 'job'
-	return `The enablement is on, but its ${job} is still off, so it will not run yet. Turning a job on needs job:write (what jobUpdate needs), and you do not hold it in this org. Ask an Owner to grant you job:write (accessGrant on the org), or to turn the job on with jobUpdate.`
+	return `The enablement is on, but its ${job} is still off, so it will not run yet. Turning a job on needs job:write (what jobUpdate needs), and you do not hold it on this job. Ask an Owner who holds job:write to grant it or turn the job on with jobUpdate.`
 }
 
 function toEnablementJobOutcome(input: {
@@ -1165,7 +1165,15 @@ export async function armCronJobForCallerEnablement(input: {
 		env: input.env,
 		request: input.request,
 	})
-	if (!checkPermission(access, 'job:write').allowed) return 'not_permitted'
+	if (
+		!checkPermission(access, 'job:write', {
+			type: 'job',
+			id: enablement.instanceId,
+			orgId: enablement.orgId,
+		}).allowed
+	) {
+		return 'not_permitted'
+	}
 	return await armJobForEnablement({
 		env: input.env,
 		orgId: enablement.orgId,

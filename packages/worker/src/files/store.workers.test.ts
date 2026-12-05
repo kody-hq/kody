@@ -52,6 +52,61 @@ function workspace() {
 	return { ownerId, store, input }
 }
 
+test('backfill inventory returns creator ids scoped to the FileStore owner', async () => {
+	const { store, input, ownerId } = workspace()
+	expect(
+		(await store.permissionBackfillInventoryPage(ownerId, null, 25)).resources,
+	).toEqual([])
+	await store.write(input)
+	expect(
+		(await store.permissionBackfillInventoryPage(ownerId, null, 25)).resources,
+	).toEqual([
+		{ id: input.fileId, creator: input.actorId, createdAt: expect.any(String) },
+	])
+	const stub = env.FILE_STORE.get(
+		env.FILE_STORE.idFromName(fileStoreName(ownerId)),
+	)
+	const mismatch = await runInDurableObject(
+		stub,
+		async (instance: FileStore) => {
+			try {
+				await instance.permissionBackfillInventoryPage(
+					ownerIdFromStored('org-other'),
+					null,
+					25,
+				)
+				return null
+			} catch (error) {
+				return String(error)
+			}
+		},
+	)
+	expect(mismatch).toContain('File storage owner mismatch')
+})
+
+test('permission backfill inventory pages by file id with no gaps', async () => {
+	const { store, input, ownerId } = workspace()
+	const ids = [input.fileId, crypto.randomUUID(), crypto.randomUUID()].sort()
+	for (const id of ids.toReversed()) {
+		await store.write({
+			...input,
+			fileId: id,
+			writeId: crypto.randomUUID(),
+			create: { ...input.create, name: `${id}.md` },
+		})
+	}
+	const first = await store.permissionBackfillInventoryPage(ownerId, null, 2)
+	expect(first.resources.map(({ id }) => id)).toEqual(ids.slice(0, 2))
+	expect(first.nextCursor).toBe(ids[1])
+	const last = await store.permissionBackfillInventoryPage(
+		ownerId,
+		first.nextCursor,
+		2,
+	)
+	expect(last.resources.map(({ id }) => id)).toEqual(ids.slice(2))
+	expect(last.nextCursor).toBeNull()
+})
+
 test('immutable revisions survive retries and conflicting concurrent writes', async () => {
 	const { store, input, ownerId } = workspace()
 	const first = await store.write(input)

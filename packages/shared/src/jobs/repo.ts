@@ -369,6 +369,30 @@ export async function listJobRowsPage(
 	return (results ?? []).map(mapRow)
 }
 
+export type JobPermissionInventoryPage = {
+	userId: string
+	afterId: string | null
+	limit: number
+}
+
+export async function listJobPermissionInventory(
+	db: D1Database,
+	input: JobPermissionInventoryPage,
+) {
+	if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 100)
+		throw new Error('Job inventory page size must be an integer from 1 to 100.')
+	const { results } = await db
+		.prepare(
+			`SELECT id, created_at AS createdAt, created_by_user_id AS creator
+			FROM jobs WHERE user_id = ? AND id > ?
+			AND deleted_at IS NULL AND deleting_at IS NULL
+			ORDER BY id LIMIT ?`,
+		)
+		.bind(input.userId, input.afterId ?? '', input.limit)
+		.all<{ id: string; createdAt: string; creator: string | null }>()
+	return results ?? []
+}
+
 export async function listDueJobRows(
 	db: D1Database,
 	userId: string,

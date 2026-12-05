@@ -19,7 +19,7 @@ export const repoStatusCapability = defineDomainCapability(
 	{
 		name: 'repoStatus',
 		contextRuns: 'allow',
-		orgPermission: 'package:read',
+		orgPermission: { targetlessOwner: 'package:read' },
 		description: [
 			'Return git status for the active repo session workspace.',
 			fileLevelApiNote,

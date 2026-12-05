@@ -12,7 +12,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	authorizeGrantRevoke,
 	authorizeGrantTarget,
-	resolveAuthorizedGrantPermissions,
+	checkGrantRevokeTarget,
 } from '#mcp/capabilities/access/shared.ts'
 import type {
 	OrgGrantPersonView,
@@ -22,7 +22,17 @@ import type {
 	OrgGrantTeamView,
 	OrgWideReadSubjectView,
 } from '#universal/loader-data.ts'
-import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import {
+	AuthorizationError,
+	computeEffectivePermissions,
+	loadEffectiveFromCompile,
+	type EffectivePermissions,
+} from '#worker/authorization/authorize.ts'
+import {
+	assertCanConfer,
+	checkConferPermission,
+} from '#worker/authorization/assert-can-confer.ts'
+import { compileAccessForConfer } from '#worker/authorization/access-compile.ts'
 import {
 	getGrantById,
 	isGrantResourceType,
@@ -61,11 +71,15 @@ import {
 export async function grantRevokeAllowed(
 	env: Env,
 	user: AuthenticatedAppUser,
-	grant: { resourceType: string; resourceId: string },
+	grant: {
+		resourceType: string
+		resourceId: string
+		permissions: ReadonlyArray<string>
+	},
 ) {
 	if (!isGrantResourceType(grant.resourceType)) return false
 	try {
-		await authorizeGrantRevoke(
+		const { authority } = await authorizeGrantRevoke(
 			{
 				env,
 				callerContext: {
@@ -75,6 +89,14 @@ export async function grantRevokeAllowed(
 			},
 			grant.resourceType,
 			grant.resourceId,
+		)
+		const permissions = grant.permissions.filter(isOrgPermission)
+		const orgId = user.request.org.id
+		await assertCanConfer(
+			authority.actor,
+			{ type: grant.resourceType, id: grant.resourceId, orgId },
+			permissions,
+			'current',
 		)
 		return true
 	} catch (error) {
@@ -90,48 +112,127 @@ export async function loadOrgGrantsData(input: {
 	org: ManagedOrg
 	includeOrgWideAccess?: boolean
 }): Promise<OrgGrantsLoaderData> {
-	const canManage = await orgHasPermission(
-		input.env,
-		input.user,
-		'member:write',
-	)
-	const grants = await listOrgGrantsForView(input.env.APP_DB, input.org.id)
+	const { env, org, user } = input
+	const db = env.APP_DB
+	const request = user.request
+	const actor = { env, request }
+	const [canManage, grants, access, memberCount] = await Promise.all([
+		orgHasPermission(env, user, 'member:write'),
+		listOrgGrantsForView(db, org.id),
+		computeEffectivePermissions(actor),
+		countOrgMembers(db, org.id),
+	])
+	const canOfferOrgWide = canManage && !input.org.personal
+	const includeOrgWideAccess =
+		canOfferOrgWide && input.includeOrgWideAccess !== false
+	const targets = new Map<
+		string,
+		Promise<Awaited<ReturnType<typeof checkGrantRevokeTarget>>>
+	>()
+	const [conferable, orgWideSubjects, listedGrants, people, subjects, teams] =
+		await Promise.all([
+			includeOrgWideAccess
+				? listConferableOrgPermissions(actor, org.id, access)
+				: [],
+			includeOrgWideAccess ? listOrgWideReadSubjects(db, org.id, grants) : [],
+			Promise.all(
+				grants.map(async (grant) => {
+					let canRevoke = false
+					if (request.actor && isGrantResourceType(grant.resourceType)) {
+						try {
+							const key = `${grant.resourceType}:${grant.resourceId}`
+							let target = targets.get(key)
+							if (!target) {
+								target = checkGrantRevokeTarget(
+									actor,
+									grant.resourceType,
+									grant.resourceId,
+								)
+								targets.set(key, target)
+							}
+							const { resource, permission } = await target
+							const heldResource = {
+								type: grant.resourceType,
+								id: grant.resourceId,
+								orgId: request.org.id,
+							}
+							canRevoke =
+								checkConferPermission(access, resource, permission).allowed &&
+								grant.permissions
+									.filter(isOrgPermission)
+									.every(
+										(held) =>
+											checkConferPermission(access, heldResource, held).allowed,
+									)
+						} catch (error) {
+							if (!(error instanceof McpCallerError)) throw error
+						}
+					}
+					return { ...grant, canRevoke }
+				}),
+			),
+			canOfferOrgWide ? listGrantPeople(db, org.id) : [],
+			listGrantSubjects(db, {
+				orgId: org.id,
+				grants,
+				includeEveryone: canOfferOrgWide,
+			}),
+			listGrantTeams(db, {
+				orgId: org.id,
+				grants,
+				includeEveryone: canOfferOrgWide,
+			}),
+		])
 	return {
 		ok: true,
-		org: input.org,
+		org,
 		canManage,
-		orgWideRead:
-			canManage && !input.org.personal && input.includeOrgWideAccess !== false
-				? {
-						subjects: await listOrgWideReadSubjects(
-							input.env.APP_DB,
-							input.org.id,
-							grants,
-						),
-					}
-				: null,
-		grants: await Promise.all(
-			grants.map(async (grant) => ({
-				...grant,
-				canRevoke: await grantRevokeAllowed(input.env, input.user, grant),
-			})),
-		),
-		people:
-			canManage && !input.org.personal
-				? await listGrantPeople(input.env.APP_DB, input.org.id)
-				: [],
-		subjects: await listGrantSubjects(input.env.APP_DB, {
-			orgId: input.org.id,
-			grants,
-			includeEveryone: canManage && !input.org.personal,
-		}),
-		teams: await listGrantTeams(input.env.APP_DB, {
-			orgId: input.org.id,
-			grants,
-			includeEveryone: canManage && !input.org.personal,
-		}),
-		memberCount: await countOrgMembers(input.env.APP_DB, input.org.id),
+		orgWideRead: includeOrgWideAccess
+			? { conferable, subjects: orgWideSubjects }
+			: null,
+		grants: listedGrants,
+		people,
+		subjects,
+		teams,
+		memberCount,
 	}
+}
+
+async function listConferableOrgPermissions(
+	actor: Parameters<typeof assertCanConfer>[0],
+	orgId: string,
+	current: EffectivePermissions,
+) {
+	const { env, request } = actor
+	if (
+		!request.actor ||
+		orgId !== request.org.id ||
+		request.credential.kind === 'api-token'
+	)
+		return []
+	const permanent = await compileAccessForConfer({
+		db: env.APP_DB,
+		orgId: request.org.id,
+		userId: request.actor.userId,
+		now: new Date().toISOString(),
+		through: null,
+	})
+	const lasting = await loadEffectiveFromCompile(actor, permanent.through, null)
+	const resource = { type: 'org' as const, id: orgId, orgId: request.org.id }
+	return [
+		...orgWideReadPermissions,
+		...orgCreateAccessOptions.map(({ permission }) => permission),
+		...orgWideManagePermissions,
+	].filter((permission) => {
+		const required = isOrgWideManagePermission(permission)
+			? [permission, ...orgWideReadsFor([permission])]
+			: [permission]
+		return required.every(
+			(held) =>
+				checkConferPermission(current, resource, held).allowed &&
+				checkConferPermission(lasting, resource, held).allowed,
+		)
+	})
 }
 
 /** Members of an organization, every role. */
@@ -239,7 +340,7 @@ async function listGrantPeople(
 	])
 	return [
 		...members
-			.filter((member) => member.role !== 'owner' && member.role !== 'admin')
+			.filter((member) => member.role !== 'owner')
 			.map((member) => ({
 				userId: member.userId,
 				label: memberLabel(member),
@@ -318,7 +419,7 @@ async function revokeOneGrant({
 		}
 	}
 	try {
-		await authorizeGrantRevoke(
+		const { authority } = await authorizeGrantRevoke(
 			{
 				env,
 				callerContext: {
@@ -329,23 +430,17 @@ async function revokeOneGrant({
 			grant.resourceType,
 			grant.resourceId,
 		)
-	} catch (error) {
-		if (error instanceof AuthorizationError) {
-			return { ok: false, error: error.message, status: 403 }
-		}
-		if (error instanceof McpCallerError) {
-			return { ok: false, error: error.message, status: 400 }
-		}
-		throw error
-	}
-	try {
 		await softDeleteGrant({
 			db: env.APP_DB,
 			orgId,
 			grantId: grant.id,
+			authority,
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {
+		if (error instanceof AuthorizationError) {
+			return { ok: false, error: error.message, status: 403 }
+		}
 		const message =
 			error instanceof Error ? error.message : 'Unable to revoke that grant.'
 		return { ok: false, error: message, status: 400 }
@@ -414,9 +509,21 @@ function memberLabel(member: {
  * Members (Owners already hold every permission) and teams an organization
  * grant can give read-only access to, with the reads each already holds.
  */
-export async function loadOrgWideAccessSubjects(env: Env, orgId: string) {
-	const grants = await listOrgGrantsForView(env.APP_DB, orgId)
-	return { subjects: await listOrgWideReadSubjects(env.APP_DB, orgId, grants) }
+export async function loadOrgWideAccessSubjects(
+	env: Env,
+	user: AuthenticatedAppUser,
+	orgId: string,
+) {
+	const actor = { env, request: user.request }
+	const [subjects, conferable] = await Promise.all([
+		listOrgGrantsForView(env.APP_DB, orgId).then((grants) =>
+			listOrgWideReadSubjects(env.APP_DB, orgId, grants),
+		),
+		computeEffectivePermissions(actor).then((current) =>
+			listConferableOrgPermissions(actor, orgId, current),
+		),
+	])
+	return { subjects, conferable }
 }
 
 async function listOrgWideReadSubjects(
@@ -449,7 +556,7 @@ async function listOrgWideReadSubjects(
 	])
 	const subjects: Array<OrgWideReadSubjectView> = []
 	for (const member of members) {
-		if (member.role === 'owner' || member.role === 'admin') continue
+		if (member.role === 'owner') continue
 		const key = subjectKey({ type: 'user', id: member.userId })
 		subjects.push({
 			key,
@@ -489,7 +596,7 @@ async function resolveOrgWideReadSubject(
 			)
 			.bind(orgId, id)
 			.first<{ role: string }>()
-		if (!row || row.role === 'owner' || row.role === 'admin') return null
+		if (!row || row.role === 'owner') return null
 		return { type: 'user', id }
 	}
 	if (type === 'team') {
@@ -629,14 +736,16 @@ async function setOrganizationAccess(
 		env,
 		callerContext: { user: user.mcpUser, request: user.request },
 	}
-	const existing = await listGrants({
-		db: env.APP_DB,
-		orgId: access.org.id,
-		resourceType: 'org',
-		resourceId: access.org.id,
-		subjectType: subject.type,
-		subjectId: subject.id,
-	})
+	const existing = (
+		await listGrants({
+			db: env.APP_DB,
+			orgId: access.org.id,
+			resourceType: 'org',
+			resourceId: access.org.id,
+			subjectType: subject.type,
+			subjectId: subject.id,
+		})
+	).filter((grant) => !grant.backfillSource)
 	const keptFrom = (grants: typeof existing) =>
 		grants
 			.flatMap((grant) => grant.permissions)
@@ -645,11 +754,6 @@ async function setOrganizationAccess(
 					isOrgPermission(permission) && !config.allows(permission),
 			)
 	const kept = keptFrom(existing)
-	// Saving clears a past expiry, so only a live grant's permissions skip the Owner check.
-	const now = new Date().toISOString()
-	const liveKept = keptFrom(
-		existing.filter((grant) => !grant.expiresAt || grant.expiresAt > now),
-	)
 	const permissions = [
 		...new Set([
 			...kept,
@@ -661,7 +765,8 @@ async function setOrganizationAccess(
 		return operationResult({ ok: false, error: config.emptyError }, 400)
 	}
 	try {
-		await authorizeGrantTarget(ctx, 'org', access.org.id)
+		const authorityOf = async () =>
+			(await authorizeGrantTarget(ctx, 'org', access.org.id)).authority
 		if (permissions.length === 0) {
 			// Unchecking the last box clears a grant that held only these.
 			for (const grant of existing) {
@@ -669,25 +774,23 @@ async function setOrganizationAccess(
 					db: env.APP_DB,
 					orgId: access.org.id,
 					grantId: grant.id,
+					authority: await authorityOf(),
 					audit: orgAuditWriterFromRequest(env, user.request),
 				})
 			}
 			return operationResult({ ok: true as const, permissions: chosen })
 		}
-		const resolved = await resolveAuthorizedGrantPermissions(ctx, {
-			family: 'org',
-			permissions,
-			alreadyHeld: liveKept,
-		})
 		await upsertGrant({
 			db: env.APP_DB,
+			preserveUnchangedPermissions: true,
 			orgId: access.org.id,
 			resourceType: 'org',
 			resourceId: access.org.id,
 			family: 'org',
 			subject,
 			preset: null,
-			permissions: resolved,
+			permissions,
+			authority: await authorityOf(),
 			createdByUserId: user.mcpUser.userId,
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})

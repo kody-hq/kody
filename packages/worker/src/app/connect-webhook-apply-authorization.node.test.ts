@@ -19,6 +19,7 @@ import {
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
@@ -79,6 +80,13 @@ async function setup() {
 		)
 		.bind(packageId, ownerId, now, now)
 		.run()
+	insertFixtureGrant(sqlite, {
+		orgId: ownerId,
+		personId: ownerId,
+		resourceType: 'package',
+		resourceId: packageId,
+		permissions: ['package:write'],
+	})
 	await db
 		.prepare(
 			`INSERT INTO webhook_endpoints (

@@ -15,6 +15,7 @@ import { createCapabilityProxyCredentialClientTools } from '#worker/open-api/cap
 import type { ApiInvocationContext } from '#worker/open-api/context.ts'
 import { signLocalExecutePackageBinding } from '#worker/package-runtime/local-execute-package-binding.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
 import { credentialClientHeaderName } from './credential-client-header.ts'
@@ -318,7 +319,10 @@ test('open reports unbound and ambiguous picks with ready-to-retry options, list
 	const firstId = await t.storeKey({ name: 'resend-a' })
 	const secondId = await t.storeKey({ name: 'resend-b' })
 	const ambiguous = await rejection(
-		openCredentialClient(bea, { key: 'resend' }),
+		openCredentialClient(
+			t.contextFor({ request: t.requestAs('bea', 'owner') }),
+			{ key: 'resend' },
+		),
 	)
 	expect(ambiguous.body).toMatchObject({
 		code: 'credential_ambiguous',
@@ -698,21 +702,25 @@ test('a need a republish added fails only that call in a trigger run, with an or
 		ownerId: t.acmeId,
 		name: '@acme/digest',
 	})
-	const beaTrigger = deriveRequestContext({
-		user: { userId: t.people.bea.personId },
-		source: {
-			kind: 'schedule',
-			jobId: 'job-1',
-			enablement: {
-				id: 'enablement-bea-daily',
-				enabler: { userId: t.people.bea.personId },
+	const beaTrigger = () =>
+		deriveRequestContext({
+			user: { userId: t.people.bea.personId },
+			source: {
+				kind: 'schedule',
+				jobId: 'job-1',
+				enablement: {
+					id: 'enablement-bea-daily',
+					enabler: { userId: t.people.bea.personId },
+					role: 'owner',
+				},
+			},
+			orgBinding: {
+				org: { id: t.acmeId, slug: 'acme-clients' },
 				role: 'owner',
 			},
-		},
-		orgBinding: { org: { id: t.acmeId, slug: 'acme-clients' }, role: 'owner' },
-	})
+		})
 	const open = (key: string) =>
-		openCredentialClient(t.contextFor({ request: beaTrigger, packageId }), {
+		openCredentialClient(t.contextFor({ request: beaTrigger(), packageId }), {
 			key,
 		})
 	mockNeeds([{ key: 'mail', provider: 'resend' }])
@@ -867,6 +875,18 @@ test('a stored mapping stops applying when the need changes or is removed, and a
 		)
 		.bind(t.acmeId)
 		.run()
+	await grantCreatorAccess({
+		env: t.env,
+		orgId: t.acmeId,
+		creatorUserId: t.people.bea.stableUserId,
+		resources: [
+			{
+				resourceType: 'credential',
+				resourceId: 'mcp-resend',
+				family: 'integration',
+			},
+		],
+	})
 	const packageId = await t.savePackage({
 		ownerId: t.acmeId,
 		name: '@acme-clients/digest',
@@ -1036,9 +1056,12 @@ test('a call map picks by name among several matches, and credentials() opens ev
 
 	// No map entry: a multiple need still gets only the one match.
 	await t.storeKey({ name: 'solo', provider: 'solo' })
-	const solo = await openCredentialClients(t.contextFor({ request }), {
-		key: 'solo',
-	})
+	const solo = await openCredentialClients(
+		t.contextFor({ request: t.requestAs('bea', 'owner') }),
+		{
+			key: 'solo',
+		},
+	)
 	expect(solo.map((client) => client.name)).toEqual(['solo'])
 })
 

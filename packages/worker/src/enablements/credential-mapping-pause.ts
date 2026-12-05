@@ -10,6 +10,7 @@
  * falls through, as the run's own resolution does.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import {
 	listUsableCredentials,
 	liveUsableCredentials,
@@ -36,7 +37,10 @@ export function isEnablementMappingPause(pause: EnablementPause | null) {
 	)
 }
 
-async function loadTriggerPicks(db: D1Database, enablement: EnablementRecord) {
+export async function loadTriggerPicks(
+	db: D1Database,
+	enablement: EnablementRecord,
+) {
 	const result = await db
 		.prepare(
 			`SELECT need_key, credential_ids_json FROM credential_mappings
@@ -46,19 +50,55 @@ async function loadTriggerPicks(db: D1Database, enablement: EnablementRecord) {
 		)
 		.bind(enablement.orgId, enablement.packageId, enablement.id)
 		.all<{ need_key: string; credential_ids_json: string }>()
-	return (result.results ?? []).map((row) => {
-		// A corrupt row reads as unset, as the run's own resolution reads it.
-		let parsed: unknown = null
-		try {
-			parsed = JSON.parse(row.credential_ids_json)
-		} catch {}
-		return {
-			needKey: row.need_key,
-			ids: Array.isArray(parsed)
-				? parsed.filter((id): id is string => typeof id === 'string')
-				: [],
+	return (result.results ?? []).map(readTriggerPick)
+}
+
+function readTriggerPick(row: {
+	need_key: string
+	credential_ids_json: string
+}) {
+	// A corrupt row reads as unset, as the run's own resolution reads it.
+	let parsed: unknown = null
+	try {
+		parsed = JSON.parse(row.credential_ids_json)
+	} catch {}
+	return {
+		needKey: row.need_key,
+		ids: Array.isArray(parsed)
+			? parsed.filter((id): id is string => typeof id === 'string')
+			: [],
+	}
+}
+
+export async function loadTriggerPicksForEnablements(
+	db: D1Database,
+	orgId: string,
+	enablements: ReadonlyArray<EnablementRecord>,
+) {
+	const picks = new Map<string, Array<ReturnType<typeof readTriggerPick>>>()
+	for (const group of chunkArray(enablements, 25)) {
+		const { results } = await db
+			.prepare(
+				`SELECT m.enablement_id, m.need_key, m.credential_ids_json
+			 FROM credential_mappings m JOIN enablements e
+			  ON e.org_id = m.org_id AND e.id = m.enablement_id AND e.package_id = m.package_id
+			 WHERE m.org_id = ? AND m.target = 'enablement'
+			 AND m.enablement_id IN (${group.map(() => '?').join(', ')})
+			 ORDER BY m.need_key`,
+			)
+			.bind(orgId, ...group.map((row) => row.id))
+			.all<{
+				enablement_id: string
+				need_key: string
+				credential_ids_json: string
+			}>()
+		for (const row of results) {
+			const list = picks.get(row.enablement_id) ?? []
+			list.push(readTriggerPick(row))
+			picks.set(row.enablement_id, list)
 		}
-	})
+	}
+	return picks
 }
 
 /**
@@ -71,9 +111,13 @@ export async function checkEnablementMappedCredentials(input: {
 	env: Env
 	request: RequestContext
 	enablement: EnablementRecord
+	credentialIds?: Set<string>
+	triggerPicks?: ReadonlyArray<ReturnType<typeof readTriggerPick>>
 }): Promise<EnablementPauseInput | null> {
 	const { packageId } = input.enablement
-	const picks = await loadTriggerPicks(input.env.APP_DB, input.enablement)
+	const picks =
+		input.triggerPicks ??
+		(await loadTriggerPicks(input.env.APP_DB, input.enablement))
 	const suppliersEnabled = await isPackageCredentialSuppliersEnabled({
 		db: input.env.APP_DB,
 		orgId: input.request.org.id,
@@ -101,6 +145,8 @@ export async function checkEnablementMappedCredentials(input: {
 	const declared = picks.filter(
 		(pick) => pick.ids.length > 0 && needs.has(pick.needKey),
 	)
+	for (const pick of declared)
+		for (const id of pick.ids) input.credentialIds?.add(id)
 	if (declared.length === 0 && requiredExecutorNeeds.length === 0) return null
 	const usable = new Map(
 		liveUsableCredentials(
@@ -135,7 +181,11 @@ export async function checkEnablementMappedCredentials(input: {
 				usable: usableCredentials,
 				accepts: (credential) => mappedCredentialFitsNeed(credential, need),
 			})
-			if (resolution?.status === 'ready') continue
+			if (resolution?.status === 'ready') {
+				for (const id of triggerIds ?? mapped('mine') ?? [])
+					input.credentialIds?.add(id)
+				continue
+			}
 			if (resolution) {
 				return {
 					reason: 'credential_access',
@@ -148,7 +198,11 @@ export async function checkEnablementMappedCredentials(input: {
 							: null,
 				}
 			}
-			if (resolveNeedCandidates(need, usableCredentials).autoPick) continue
+			const autoPick = resolveNeedCandidates(need, usableCredentials).autoPick
+			if (autoPick) {
+				input.credentialIds?.add(autoPick.id)
+				continue
+			}
 			return {
 				reason: 'credential_access',
 				permission: null,

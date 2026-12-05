@@ -2,10 +2,13 @@ import {
 	personIdFromStored,
 	ownerIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { permissionsForCreator } from '@kody-internal/shared/grant-presets.ts'
 import { env } from 'cloudflare:workers'
 import { vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
+import { getSecretBindingKey } from '#mcp/secrets/secret-bindings.ts'
+import { saveSecret } from '#mcp/secrets/service.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
@@ -20,6 +23,35 @@ import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import { communityForksTableSql } from '#worker/community/community-forks-test-schema.ts'
 import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
+import { insertWorkerFixtureGrant } from '#worker/test-support/workers-seed.ts'
+
+export async function saveCreatorSecret(
+	input: Omit<Parameters<typeof saveSecret>[0], 'env' | 'audit' | 'scope'> & {
+		scope: 'user' | 'package'
+	},
+) {
+	await saveSecret({ ...input, env, audit: null })
+	const row = await env.APP_DB.prepare(
+		`SELECT e.id FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
+		 WHERE b.user_id = ? AND b.scope = ? AND b.binding_key = ? AND e.name = ?
+		 AND b.deleted_at IS NULL AND e.deleted_at IS NULL`,
+	)
+		.bind(
+			input.userId,
+			input.scope,
+			getSecretBindingKey(input.scope, input.storageContext ?? null),
+			input.name,
+		)
+		.first<{ id: string }>()
+	if (!row?.id) throw new Error('Missing fixture credential')
+	await insertWorkerFixtureGrant(env.APP_DB, {
+		orgId: input.userId,
+		personId: input.userId,
+		resourceType: 'credential',
+		resourceId: row.id,
+		permissions: permissionsForCreator('secret'),
+	})
+}
 
 export async function runSql(sql: string, ...values: Array<unknown>) {
 	await env.APP_DB.prepare(sql)
@@ -133,6 +165,15 @@ export async function insertSavedPackage(input: {
 		now,
 		now,
 	)
+	for (const resourceType of ['package', 'app'] as const) {
+		await insertWorkerFixtureGrant(env.APP_DB, {
+			orgId: input.userId,
+			personId: input.userId,
+			resourceType,
+			resourceId: input.packageId,
+			permissions: permissionsForCreator(resourceType),
+		})
+	}
 	return {
 		id: input.sourceId,
 		user_id: ownerIdFromStored(input.userId),

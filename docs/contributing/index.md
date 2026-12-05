@@ -20,6 +20,8 @@ style, tests, MCP capabilities, and runtime architecture.
   Windows daemon check)
 - [Preview migration rehearsal](./preview-migration-rehearsal.md) (seed,
   snapshot, migrate, verify, restore on a branch preview; operator/CI only)
+- [Risky migration playbook](./risky-migration-playbook.md) (expand, backfill,
+  activate, verify, roll back)
 - [control-kody](./control-kody.md) (Feature Map + CLI; daily
   `@kentcdodds/verification-skill-maintain`)
 - [UI verify](./ui-verify.md) (`npm run ui:verify`: gallery and key pages, axe,

@@ -8,7 +8,10 @@ import type * as RunRecordsServiceModule from '#worker/run-records/service.ts'
 import { isEntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { planLimits } from '#universal/plans.ts'
 import { activeWorkflowStatusValues } from '#worker/package-runtime/workflow-statuses.ts'
-import { creatingWorkflowProjectionStatus } from '#worker/run-records/workflow-projection.ts'
+import {
+	creatingWorkflowProjectionStatus,
+	decodeWorkflowProjectionCursor,
+} from '#worker/run-records/workflow-projection.ts'
 import { runRecordMaxResultSnapshotBytes } from '#worker/run-records/types.ts'
 import { durablePublishWorkflowCode } from '#worker/package-runtime/durable-publish-result.ts'
 import type { WorkflowProjectionUpsertInput } from '#worker/run-records/service.ts'
@@ -647,16 +650,44 @@ test('getPackageRunForUser follows check and publish runs only, refreshed from t
 	await seed('dynwf-other', 'nightly-sync', 'errored')
 
 	await expect(
-		getPackageRunForUser({ env, userId, id: 'dynwf-stopped' }),
+		getPackageRunForUser({
+			env,
+			userId,
+			id: 'dynwf-stopped',
+			canRead: () => true,
+		}),
 	).resolves.toMatchObject({ status: 'errored' })
 	await expect(
-		getPackageRunForUser({ env, userId, id: 'dynwf-creating' }),
+		getPackageRunForUser({
+			env,
+			userId,
+			id: 'dynwf-creating',
+			canRead: () => true,
+		}),
 	).resolves.toMatchObject({ status: 'queued' })
 	await expect(
-		getPackageRunForUser({ env, userId, id: 'dynwf-other' }),
+		getPackageRunForUser({
+			env,
+			userId,
+			id: 'dynwf-other',
+			canRead: () => true,
+		}),
 	).resolves.toBeNull()
 	await expect(
-		getPackageRunForUser({ env, userId, id: 'dynwf-missing' }),
+		getPackageRunForUser({
+			env,
+			userId,
+			id: 'dynwf-missing',
+			canRead: () => true,
+		}),
+	).resolves.toBeNull()
+	await expect(
+		getPackageRunForUser({
+			env,
+			userId,
+			id: 'dynwf-stopped',
+			canRead: () => false,
+		}),
 	).resolves.toBeNull()
 })
 
@@ -1157,6 +1188,27 @@ test('listWorkflowRunPageForUser pages past one page with next_cursor', async ()
 		} while (cursor && pages < 10)
 		expect(seen).toEqual(newestFirst)
 		expect(pages).toBe(3)
+	}
+	for (const filter of [{}, { status: 'complete' }]) {
+		const input = {
+			env,
+			userId: ownerIdFromStored('user-1'),
+			limit: 2,
+			filter,
+			canRead: ({ id }: { id: string }) => id !== ids[3] && id !== ids[1],
+		}
+		const first = await listWorkflowRunPageForUser(input)
+		expect(first.workflows.map(({ id }) => id)).toEqual([ids[4], ids[2]])
+		expect(decodeWorkflowProjectionCursor(first.nextCursor ?? '')).toEqual({
+			createdAt: first.workflows[1]?.createdAt,
+			id: ids[2],
+		})
+		const second = await listWorkflowRunPageForUser({
+			...input,
+			cursor: first.nextCursor,
+		})
+		expect(second.workflows.map(({ id }) => id)).toEqual([ids[0]])
+		expect(second.nextCursor).toBeNull()
 	}
 })
 

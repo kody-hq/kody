@@ -5,11 +5,13 @@ import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-t
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import { packageAppHandoffQueryParam } from '#app/package-app-handoff.ts'
 import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
+import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { silenceExpectedConsoleErrors } from '#worker/test-support/console-spies.ts'
 import {
 	ensurePackageSubscriptionTestSchema,
 	ensureRbacTestSchema,
+	insertWorkerFixtureGrant,
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
 import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.ts'
@@ -94,6 +96,8 @@ async function deleteProfilePackage() {
 
 async function seedProfilePackage() {
 	await deleteProfilePackage()
+	await ensureOrgsTestSchema(env.APP_DB)
+	const ownerId = testStableUserIdFromEmail(ownerEmail)
 	const now = '2026-11-15T00:00:00.000Z'
 	await env.APP_DB.prepare(
 		`INSERT INTO saved_packages (
@@ -103,7 +107,7 @@ async function seedProfilePackage() {
 	)
 		.bind(
 			profilePackageId,
-			testStableUserIdFromEmail(ownerEmail),
+			ownerId,
 			`@${ownerUsername}/${ownerUsername}`,
 			ownerUsername,
 			'Profile package.',
@@ -112,6 +116,13 @@ async function seedProfilePackage() {
 			now,
 		)
 		.run()
+	await insertWorkerFixtureGrant(env.APP_DB, {
+		orgId: ownerId,
+		personId: ownerId,
+		resourceType: 'app',
+		resourceId: profilePackageId,
+		permissions: ['app:execute'],
+	})
 }
 
 test('a profile package owns every path on the owner host except /-/', async () => {

@@ -179,6 +179,7 @@ export const teamMemberAddCapability = defineDomainCapability(
 					teamId,
 					userId,
 					addedByUserId: user.userId,
+					actor: { env: ctx.env, request },
 					audit: orgAuditWriterFromRequest(ctx.env, request),
 				})
 				return { team_id: teamId, user_id: userId }

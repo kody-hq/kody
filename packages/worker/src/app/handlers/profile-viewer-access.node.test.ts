@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -125,6 +126,15 @@ function createEnv() {
 		now,
 		now,
 	)
+	for (const resourceId of ['pkg-public', 'pkg-private', 'pkg-shared']) {
+		insertFixtureGrant(sqlite, {
+			orgId: ownerOrgId,
+			personId: ownerPersonId,
+			resourceType: 'package',
+			resourceId,
+			permissions: ['package:read'],
+		})
+	}
 	// Wrong key: packages stored under the person id must not appear.
 	insertPackage.run(
 		'pkg-person-key',

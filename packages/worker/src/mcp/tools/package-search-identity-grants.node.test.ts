@@ -113,12 +113,19 @@ function access(
 }
 
 const principals = {
-	owner: access({ isOwner: true }),
+	owner: access({
+		isOwner: true,
+		resourcePermissions: grants([[pkgB.id, ['package:read']]]),
+	}),
 	orgWideReader: access({
 		permissions: new Set<OrgPermission>(['package:read', 'search:read']),
 	}),
 	profileGrantedPkgA: access({
 		isOwner: true,
+		resourcePermissions: grants([
+			[pkgA.id, ['package:read']],
+			[pkgB.id, ['package:read']],
+		]),
 		profileChain: {
 			inactive: null,
 			layers: [

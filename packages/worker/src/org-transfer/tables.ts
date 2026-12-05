@@ -247,6 +247,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	org_limit_overrides: keep(orgMembershipShape),
 	org_memberships: keep(orgMembershipShape),
 	unified_permission_cutover_members: keep(orgMembershipShape),
+	unified_permission_backfill_inventory: keep(orgMembershipShape),
 	org_user_budgets: keep(orgMembershipShape),
 	orgs: keep(orgMembershipShape),
 	package_codemod_run_items: keep(

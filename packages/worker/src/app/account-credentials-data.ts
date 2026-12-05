@@ -9,7 +9,7 @@ import { listLocalReadSettings } from '#worker/credentials/local-read-store.ts'
 import { loadCredentialLocalReadsView } from '#app/credential-local-reads.ts'
 import { loadCredentialRawSigningView } from '#app/credential-raw-signing.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
-import { listCredentialProviderBindings } from '#worker/credentials/credential-provider-bindings.ts'
+import { listCredentialProviderBindingsForViewer } from '#worker/credentials/credential-provider-bindings.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import {
 	listSavedPackagesByIds,
@@ -65,7 +65,12 @@ export async function loadAccountCredentialsData(input: {
 			request: input.user.request,
 			actorPersonalOrgId: input.user.mcpUser.personalOrgId,
 		}),
-		creation ? [] : listCredentialProviderBindings(input.env.APP_DB, orgId),
+		creation
+			? []
+			: listCredentialProviderBindingsForViewer({
+					env: input.env,
+					request: input.user.request,
+				}),
 		input.creationPackageLabelIds
 			? listSavedPackagesByIds(input.env.APP_DB, {
 					userId: orgId,

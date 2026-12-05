@@ -310,6 +310,7 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 						orgId: request.org.id,
 						target,
 						createdByUserId: user.userId,
+						actor: { env: ctx.env, request },
 						tokenHash,
 						allowedEmailDomains,
 						teamIds,

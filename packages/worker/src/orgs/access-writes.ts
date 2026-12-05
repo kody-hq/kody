@@ -14,17 +14,32 @@ import {
 	type GrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
 import {
-	readStoredOrgPermissions,
+	canonicalOrgPermission,
+	isOrgPermission,
+	storedOrgPermission,
+	withoutRetiredOrgPermissions,
 	type OrgGrantResourceType,
 	type OrgPermission,
 	type OrgResourceType,
 } from '@kody-internal/shared/org-permissions.ts'
-import { mintPersonId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	mintPersonId,
+	ownerIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	orgRoles,
 	type OrgRole,
 } from '@kody-internal/shared/request-context.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
+import {
+	ConferConflictError,
+	assertCanConfer,
+	conferBatchGuard,
+	rethrowConferConflict,
+	type ConferProof,
+	type ConferActor,
+	type ConferPredicate,
+} from '#worker/authorization/assert-can-confer.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import {
 	FREE_ORG_LIMIT_MESSAGE,
@@ -46,6 +61,12 @@ import {
 	type OrgAuditWriter,
 } from './org-audit.ts'
 import { inviteState, type InviteStatus } from './invite-state.ts'
+import type { MemberAccessReview } from './offboarding.ts'
+import {
+	orgGrantRolePredicates,
+	proveMembershipEffects,
+	type AccessEffects,
+} from './access-delegation.ts'
 
 export type { InviteStatus } from './invite-state.ts'
 
@@ -56,13 +77,23 @@ async function runAccessBatchWithAudit(input: {
 	audit: OrgAuditWriter
 	statements: Array<{ run(): Promise<unknown> }>
 	event: OrgAuditOutboxEvent
+	proofs?: ReadonlyArray<ConferProof>
+	predicates?: ReadonlyArray<ConferPredicate>
 }) {
-	await runAppDbBatchWithOrgAudit({
-		appDb: input.db,
-		audit: input.audit,
-		statements: input.statements,
-		event: input.event,
-	})
+	const guard =
+		input.proofs && conferBatchGuard(input.db, input.proofs, input.predicates)
+	try {
+		await runAppDbBatchWithOrgAudit({
+			appDb: input.db,
+			audit: input.audit,
+			statements: guard
+				? [...guard.before, ...input.statements, guard.after]
+				: input.statements,
+			event: input.event,
+		})
+	} catch (error) {
+		rethrowConferConflict(error)
+	}
 }
 
 /**
@@ -244,8 +275,16 @@ export async function addTeamMember(input: {
 	teamId: string
 	userId: string
 	addedByUserId: string
+	actor?: ConferActor
 	audit: OrgAuditWriter
 }) {
+	const effects =
+		input.actor &&
+		(await proveMembershipEffects({
+			actor: input.actor,
+			teamIds: [input.teamId],
+			operation: ['team:write'],
+		}))
 	const membership = await input.db
 		.prepare(
 			`SELECT user_id FROM org_memberships
@@ -266,33 +305,33 @@ export async function addTeamMember(input: {
 	if (!team) throw new Error('Team was not found in this org.')
 	const alreadyLive = await input.db
 		.prepare(
-			`SELECT 1 AS ok FROM team_members
-			 WHERE team_id = ? AND user_id = ? AND deleted_at IS NULL`,
+			'SELECT 1 AS ok FROM team_members WHERE team_id = ? AND user_id = ? AND deleted_at IS NULL',
 		)
 		.bind(input.teamId, input.userId)
 		.first<{ ok: number }>()
+	if (alreadyLive) return
 	const now = new Date().toISOString()
-	const memberStatements = [
-		input.db
-			.prepare(
-				`INSERT INTO team_members (team_id, user_id, added_by_user_id, created_at)
-				 VALUES (?, ?, ?, ?)
-				 ON CONFLICT(team_id, user_id) DO UPDATE SET
-				   deleted_at = NULL,
-				   added_by_user_id = excluded.added_by_user_id,
-				   created_at = excluded.created_at`,
-			)
-			.bind(input.teamId, input.userId, input.addedByUserId, now),
-		bumpAccessEpochStatement(input.db, input.orgId),
-	]
-	if (alreadyLive) {
-		await runBatch(input.db, memberStatements)
-		return
-	}
 	await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
-		statements: memberStatements,
+		proofs: effects?.proofs,
+		predicates: effects && [
+			...effects.predicates,
+			{
+				sql: 'EXISTS (SELECT 1 FROM org_memberships WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL)',
+				binds: [input.orgId, input.userId],
+			},
+		],
+		statements: [
+			teamMemberStatement(
+				input.db,
+				input.teamId,
+				input.userId,
+				input.addedByUserId,
+				now,
+			),
+			bumpAccessEpochStatement(input.db, input.orgId),
+		],
 		event: {
 			orgId: input.orgId,
 			action: 'team.member_added',
@@ -301,6 +340,26 @@ export async function addTeamMember(input: {
 			targetUserId: input.userId,
 		},
 	})
+}
+
+function teamMemberStatement(
+	db: D1Database,
+	teamId: string,
+	userId: string,
+	addedBy: string,
+	now: string,
+) {
+	return db
+		.prepare(
+			`INSERT INTO team_members (team_id, user_id, added_by_user_id, created_at)
+				 VALUES (?, ?, ?, ?)
+				 ON CONFLICT(team_id, user_id) DO UPDATE SET
+				   deleted_at = NULL,
+				   added_by_user_id = excluded.added_by_user_id,
+				   created_at = excluded.created_at
+				 WHERE team_members.deleted_at IS NOT NULL`,
+		)
+		.bind(teamId, userId, addedBy, now)
 }
 
 export async function removeTeamMember(input: {
@@ -411,7 +470,7 @@ function grantFamilyOf(
 	return resourceType
 }
 
-export async function upsertGrant(input: {
+export type GrantWriteInput = {
 	db: D1Database
 	orgId: string
 	resourceType: GrantResourceType
@@ -445,7 +504,22 @@ export async function upsertGrant(input: {
 	 */
 	allowUnmappableCredentialChanges?: boolean
 	audit: OrgAuditWriter
-}) {
+}
+
+export type GrantWriteAuthority = {
+	actor: ConferActor
+	/** Operation/domain checks as applicable; use 'current' for entry authority. */
+	proofs: ReadonlyArray<ConferProof>
+	predicates?: ReadonlyArray<ConferPredicate>
+}
+
+export async function upsertGrant(
+	input: GrantWriteInput & {
+		authority?: GrantWriteAuthority
+		acceptance?: InviteAcceptance
+		preserveUnchangedPermissions?: boolean
+	},
+) {
 	assertGrantSubjectInOrg(input)
 	const origin = input.origin ?? 'manual'
 	const family = input.family ?? grantFamilyOf(input.resourceType)
@@ -469,13 +543,13 @@ export async function upsertGrant(input: {
 	const now = new Date().toISOString()
 	const existing = await input.db
 		.prepare(
-			`SELECT id, expires_at FROM grants
+			`SELECT id, expires_at, updated_at FROM grants
 			 WHERE org_id = ?
 			   AND resource_type = ?
 			   AND resource_id = ?
 			   AND subject_type = ?
 			   AND subject_id = ?
-			   AND deleted_at IS NULL`,
+			   AND deleted_at IS NULL AND backfill_source IS NULL`,
 		)
 		.bind(
 			input.orgId,
@@ -484,14 +558,52 @@ export async function upsertGrant(input: {
 			input.subject.type,
 			input.subject.id,
 		)
-		.first<{ id: string; expires_at: string | null }>()
+		.first<{ id: string; expires_at: string | null; updated_at: string }>()
 	const grantId = existing?.id ?? crypto.randomUUID()
 	const keptExpiry =
 		existing?.expires_at && existing.expires_at > now
 			? existing.expires_at
 			: null
 	const expiresAt = input.expiresAt === undefined ? keptExpiry : input.expiresAt
+	const orgId = ownerIdFromStored(input.orgId)
+	const resource = { type: input.resourceType, id: input.resourceId, orgId }
+	const proofs = input.authority ? [...input.authority.proofs] : undefined
+	const predicates = [...(input.authority?.predicates ?? [])]
+	if (input.authority && proofs) {
+		const { actor } = input.authority
+		const previous = existing
+			? (
+					await input.db
+						.prepare(
+							'SELECT permission FROM grant_permissions WHERE grant_id = ?',
+						)
+						.bind(grantId)
+						.all<{ permission: string }>()
+				).results
+					.map((row) => canonicalOrgPermission(row.permission))
+					.filter(isOrgPermission)
+			: []
+		const conferred = permissions.filter(
+			(permission) =>
+				!input.preserveUnchangedPermissions ||
+				!previous.includes(permission) ||
+				(existing?.expires_at != null &&
+					(expiresAt == null || expiresAt > existing.expires_at)),
+		)
+		if (resource.type === 'org')
+			predicates.push(...(await orgGrantRolePredicates(actor, conferred)))
+		proofs.push(await assertCanConfer(actor, resource, conferred, expiresAt))
+		const revoked = previous.filter(
+			(permission) => !permissions.includes(permission),
+		)
+		if (revoked.length > 0)
+			proofs.push(await assertCanConfer(actor, resource, revoked, 'current'))
+	}
 	const statements: Array<{ run(): Promise<unknown> }> = []
+	if (input.acceptance) {
+		predicates.push(pendingInvitePredicate(input.acceptance, input.orgId))
+		statements.push(acceptInviteStatement(input.db, input.acceptance, now))
+	}
 	if (existing) {
 		statements.push(
 			input.db
@@ -559,7 +671,7 @@ export async function upsertGrant(input: {
 				.prepare(
 					`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
 				)
-				.bind(grantId, permission),
+				.bind(grantId, storedOrgPermission(permission)),
 		)
 	}
 	statements.push(bumpAccessEpochStatement(input.db, input.orgId))
@@ -567,6 +679,18 @@ export async function upsertGrant(input: {
 		db: input.db,
 		audit: input.audit,
 		statements,
+		proofs,
+		predicates: [
+			...predicates,
+			...(existing
+				? [
+						{
+							sql: 'EXISTS (SELECT 1 FROM grants WHERE id = ? AND updated_at = ? AND deleted_at IS NULL)',
+							binds: [grantId, existing.updated_at],
+						},
+					]
+				: []),
+		],
 		event: {
 			orgId: input.orgId,
 			action: existing ? 'grant.updated' : 'grant.created',
@@ -598,11 +722,12 @@ export async function softDeleteGrant(input: {
 	orgId: string
 	grantId: string
 	audit: OrgAuditWriter
+	authority?: GrantWriteAuthority
 }) {
 	const now = new Date().toISOString()
 	const existing = await input.db
 		.prepare(
-			`SELECT id, resource_type, resource_id, subject_type, subject_id
+			`SELECT id, resource_type, resource_id, subject_type, subject_id, updated_at
 			 FROM grants
 			 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
 		)
@@ -613,11 +738,46 @@ export async function softDeleteGrant(input: {
 			resource_id: string
 			subject_type: string
 			subject_id: string
+			updated_at: string
 		}>()
 	if (!existing) throw new Error('Grant was not found in this org.')
+	const proofs = input.authority ? [...input.authority.proofs] : undefined
+	const predicates = [...(input.authority?.predicates ?? [])]
+	if (input.authority && proofs) {
+		if (!isGrantResourceType(existing.resource_type)) {
+			throw new Error('Unknown grant resource type.')
+		}
+		const rows = await input.db
+			.prepare('SELECT permission FROM grant_permissions WHERE grant_id = ?')
+			.bind(input.grantId)
+			.all<{ permission: string }>()
+		const permissions = rows.results
+			.map((row) => canonicalOrgPermission(row.permission))
+			.filter(isOrgPermission)
+		proofs.push(
+			await assertCanConfer(
+				input.authority.actor,
+				{
+					type: existing.resource_type,
+					id: existing.resource_id,
+					orgId: ownerIdFromStored(input.orgId),
+				},
+				permissions,
+				'current',
+			),
+		)
+	}
 	await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
+		proofs,
+		predicates: [
+			...predicates,
+			{
+				sql: 'EXISTS (SELECT 1 FROM grants WHERE id = ? AND updated_at = ? AND deleted_at IS NULL)',
+				binds: [input.grantId, existing.updated_at],
+			},
+		],
 		statements: [
 			input.db
 				.prepare(
@@ -644,25 +804,117 @@ export async function softDeleteGrant(input: {
 	})
 }
 
+export type TrustedBackfillGrantInput = Pick<
+	GrantWriteInput,
+	'audit' | 'db' | 'orgId' | 'resourceType' | 'resourceId' | 'createdByUserId'
+> & {
+	subject: Extract<GrantSubject, { type: 'user' }>
+	permissions: ReadonlyArray<OrgPermission>
+	backfillSource: 'unified-resource-permissions'
+	expectedRole: OrgRole
+}
+
+/** Migration-only writer; does not replace a creator or human grant. */
+export async function insertBackfillGrant(input: TrustedBackfillGrantInput) {
+	if (input.permissions.length === 0 || input.resourceType === 'org') {
+		throw new Error(
+			'A resource backfill requires concrete resource permissions.',
+		)
+	}
+	const now = new Date().toISOString()
+	const id = crypto.randomUUID()
+	const permissions = [
+		...new Set(input.permissions.map(canonicalOrgPermission)),
+	]
+	const { changed } = await runAppDbBatchWithOrgAudit({
+		appDb: input.db,
+		audit: input.audit,
+		onlyIfChanged: true,
+		statements: [
+			input.db
+				.prepare(
+					`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type,
+					subject_id, created_by_user_id, created_at, updated_at, backfill_source)
+				SELECT ?1, ?2, ?3, ?4, 'user', ?5, ?6, ?7, ?8, ?9
+				WHERE NOT EXISTS (
+					SELECT 1 FROM grants
+					WHERE org_id = ?2 AND resource_type = ?3 AND resource_id = ?4
+						AND subject_type = 'user' AND subject_id = ?5 AND backfill_source = ?9
+				)
+				AND EXISTS (
+					SELECT 1 FROM org_memberships WHERE org_id = ?2 AND user_id = ?5
+						AND deleted_at IS NULL AND role = ?10
+				)`,
+				)
+				.bind(
+					id,
+					input.orgId,
+					input.resourceType,
+					input.resourceId,
+					input.subject.id,
+					input.createdByUserId,
+					now,
+					now,
+					input.backfillSource,
+					input.expectedRole,
+				),
+			...permissions.map((permission) =>
+				input.db
+					.prepare(
+						'INSERT INTO grant_permissions (grant_id, permission) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM grants WHERE id = ?1 AND deleted_at IS NULL)',
+					)
+					.bind(id, storedOrgPermission(permission)),
+			),
+			bumpAccessEpochStatement(input.db, input.orgId, {
+				onlyIfPreviousChanged: true,
+			}),
+		],
+		event: {
+			orgId: input.orgId,
+			action: 'grant.created',
+			resourceType: input.resourceType,
+			resourceId: input.resourceId,
+			targetUserId: input.subject.id,
+			details: {
+				grantId: id,
+				permissions,
+				backfillSource: input.backfillSource,
+			},
+		},
+	})
+	return { id, changed }
+}
+
 export async function updateOrgMemberRole(input: {
 	db: D1Database
 	orgId: string
 	userId: string
 	role: OrgRole
+	/** The target role loaded before authorizing the change. */
+	expectedRole?: OrgRole
+	proofs?: ReadonlyArray<ConferProof>
+	predicates?: ReadonlyArray<ConferPredicate>
 	/**
 	 * When demoting an Owner, fold the last-Owner guard into the UPDATE so two
 	 * concurrent demotions cannot both succeed and leave zero Owners.
 	 */
 	protectLastOwner?: boolean
+	accessReview?: MemberAccessReview
 	audit: OrgAuditWriter
 }) {
-	const before = await input.db
-		.prepare(
-			`SELECT role FROM org_memberships
+	const before =
+		input.expectedRole ??
+		(
+			await input.db
+				.prepare(
+					`SELECT role FROM org_memberships
 			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.orgId, input.userId)
-		.first<{ role: OrgRole }>()
+				)
+				.bind(input.orgId, input.userId)
+				.first<{ role: OrgRole }>()
+		)?.role
+	if (!before)
+		throw new Error('That person is not a member of this organization.')
 	const guardSeat = isSeatRole(input.role)
 	const statement = input.protectLastOwner
 		? input.db
@@ -670,38 +922,47 @@ export async function updateOrgMemberRole(input: {
 					`UPDATE org_memberships
 					 SET role = ?
 					 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL
-					   AND role = 'owner'
+					   AND role = ? AND role = 'owner'
 					   AND (
 					     SELECT COUNT(*) FROM org_memberships
 					     WHERE org_id = ? AND role = 'owner' AND deleted_at IS NULL
 					   ) > 1`,
 				)
-				.bind(input.role, input.orgId, input.userId, input.orgId)
+				.bind(input.role, input.orgId, input.userId, before, input.orgId)
 		: input.db
 				.prepare(
 					`UPDATE org_memberships
 					 SET role = ?
-					 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL${guardSeat ? seatRoleOrCompedSeatAvailableSql : ''}`,
+					 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL
+					   AND role = ?${guardSeat ? seatRoleOrCompedSeatAvailableSql : ''}`,
 				)
 				.bind(
 					input.role,
 					input.orgId,
 					input.userId,
+					before,
 					...(guardSeat ? [input.orgId] : []),
 				)
+	const guard =
+		input.proofs && conferBatchGuard(input.db, input.proofs, input.predicates)
 	const results = await runBatch(input.db, [
+		...(guard?.before ?? []),
 		statement,
-		bumpAccessEpochStatement(input.db, input.orgId),
-	])
-	if (!changesOf(results[0])) {
+		bumpAccessEpochStatement(input.db, input.orgId, {
+			onlyIfPreviousChanged: true,
+		}),
+		...(guard ? [guard.after] : []),
+	]).catch(rethrowConferConflict)
+	if (!changesOf(results[guard?.before.length ?? 0])) {
+		const current = await input.db
+			.prepare(
+				`SELECT role FROM org_memberships
+				WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
+			)
+			.bind(input.orgId, input.userId)
+			.first<{ role: OrgRole }>()
+		if (current && current.role !== before) throw new ConferConflictError()
 		if (guardSeat && !input.protectLastOwner) {
-			const current = await input.db
-				.prepare(
-					`SELECT role FROM org_memberships
-					 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
-				)
-				.bind(input.orgId, input.userId)
-				.first<{ role: OrgRole }>()
 			if (current && !isSeatRole(current.role)) {
 				await throwIfCompedSeatCapFull(input.db, input.orgId)
 			}
@@ -712,12 +973,16 @@ export async function updateOrgMemberRole(input: {
 				: 'That person is not a member of this organization.',
 		)
 	}
-	if (before?.role === input.role) return
+	if (before === input.role) return
 	await recordOrgAuditEvent(input.audit, {
 		orgId: input.orgId,
 		action: 'member.role_changed',
 		targetUserId: input.userId,
-		details: { role: input.role, previousRole: before?.role ?? null },
+		details: {
+			role: input.role,
+			previousRole: before,
+			...(input.accessReview ? { accessReview: input.accessReview } : {}),
+		},
 	})
 }
 
@@ -812,6 +1077,7 @@ export async function createInvite(input: {
 	invitedByUserId: string
 	expiresAt?: string
 	tokenHash: string
+	effects?: AccessEffects
 	audit: OrgAuditWriter
 }) {
 	if (!input.inviteeEmail && !input.inviteeUsername) {
@@ -828,6 +1094,8 @@ export async function createInvite(input: {
 	await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
+		proofs: input.effects?.proofs,
+		predicates: input.effects?.predicates,
 		statements: [
 			input.db
 				.prepare(
@@ -846,7 +1114,9 @@ export async function createInvite(input: {
 					input.teamIds ? JSON.stringify(input.teamIds) : null,
 					input.resourceType ?? null,
 					input.resourceId ?? null,
-					input.permissions ? JSON.stringify(input.permissions) : null,
+					input.permissions
+						? JSON.stringify(input.permissions.map(storedOrgPermission))
+						: null,
 					input.preset ?? null,
 					input.inviteeEmail?.trim().toLowerCase() || null,
 					input.inviteeUsername
@@ -891,6 +1161,7 @@ export type GrantView = {
 	expiresAt: string | null
 	/** The owner let this subject change the package despite unmappable credentials. */
 	allowUnmappableCredentialChanges: boolean
+	backfillSource?: string
 }
 
 type GrantJoinRow = {
@@ -906,6 +1177,7 @@ type GrantJoinRow = {
 	updated_at: string
 	expires_at: string | null
 	allow_unmappable_credential_changes?: number | null
+	backfill_source?: string | null
 	permission: string | null
 }
 
@@ -935,13 +1207,16 @@ function groupGrantRows(rows: ReadonlyArray<GrantJoinRow>): Array<GrantView> {
 				expiresAt: row.expires_at ?? null,
 				allowUnmappableCredentialChanges:
 					row.allow_unmappable_credential_changes === 1,
+				...(row.backfill_source ? { backfillSource: row.backfill_source } : {}),
 			}
 			byId.set(row.id, grant)
 		}
-		if (row.permission) grant.permissions.push(row.permission)
+		const permission = canonicalOrgPermission(row.permission)
+		if (permission && !grant.permissions.includes(permission))
+			grant.permissions.push(permission)
 	}
 	for (const grant of byId.values()) {
-		grant.permissions = readStoredOrgPermissions(grant.permissions).sort()
+		grant.permissions.sort()
 	}
 	return [...byId.values()]
 }
@@ -995,6 +1270,7 @@ export async function listGrants(input: {
 			        g.updated_at AS updated_at,
 			        g.expires_at AS expires_at,
 			        g.allow_unmappable_credential_changes AS allow_unmappable_credential_changes,
+			        g.backfill_source AS backfill_source,
 			        gp.permission AS permission
 			 FROM grants g
 			 LEFT JOIN grant_permissions gp ON gp.grant_id = g.id
@@ -1025,6 +1301,9 @@ export async function addOrgMember(input: {
 	userId: string
 	role: OrgRole
 	invitedByUserId: string
+	effects?: AccessEffects
+	teamIds?: ReadonlyArray<string>
+	acceptance?: InviteAcceptance
 	audit: OrgAuditWriter
 }) {
 	const alreadyLive = await input.db
@@ -1035,6 +1314,64 @@ export async function addOrgMember(input: {
 		.bind(input.orgId, input.userId)
 		.first<{ ok: number }>()
 	const now = new Date().toISOString()
+	if (input.effects) {
+		const { proofs, predicates } = input.effects
+		const accepted = input.acceptance
+		const seatPredicate = isSeatRole(input.role)
+			? [
+					{
+						sql: `(EXISTS (SELECT 1 FROM org_memberships WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL)
+				OR ${compedSeatCapNotFullSql})`,
+						binds: [input.orgId, input.userId, input.orgId],
+					},
+				]
+			: []
+		await runAccessBatchWithAudit({
+			db: input.db,
+			audit: input.audit,
+			proofs,
+			predicates: [
+				...predicates,
+				...seatPredicate,
+				...(accepted ? [pendingInvitePredicate(accepted, input.orgId)] : []),
+			],
+			statements: [
+				...(accepted ? [acceptInviteStatement(input.db, accepted, now)] : []),
+				input.db
+					.prepare(
+						`INSERT INTO org_memberships (org_id, user_id, role, invited_by_user_id, created_at)
+					 VALUES (?, ?, ?, ?, ?)
+					 ON CONFLICT(org_id, user_id) DO UPDATE SET deleted_at = NULL,
+					   invited_by_user_id = excluded.invited_by_user_id, role = excluded.role
+					 WHERE org_memberships.deleted_at IS NOT NULL`,
+					)
+					.bind(
+						input.orgId,
+						input.userId,
+						input.role,
+						input.invitedByUserId,
+						now,
+					),
+				...(input.teamIds ?? []).map((teamId) =>
+					teamMemberStatement(
+						input.db,
+						teamId,
+						input.userId,
+						input.invitedByUserId,
+						now,
+					),
+				),
+				bumpAccessEpochStatement(input.db, input.orgId),
+			],
+			event: {
+				orgId: input.orgId,
+				action: 'member.added',
+				targetUserId: input.userId,
+				details: { role: input.role, teamIds: input.teamIds ?? [] },
+			},
+		})
+		return
+	}
 	const guardSeat = !alreadyLive && isSeatRole(input.role)
 	const membershipStatements = [
 		bumpAccessEpochStatement(input.db, input.orgId),
@@ -1120,6 +1457,35 @@ export type StoredInvite = {
 	createdAt: string
 }
 
+type InviteAcceptance = {
+	inviteId: string
+	acceptedByUserId: string
+}
+
+function pendingInvitePredicate(
+	input: InviteAcceptance,
+	orgId: string,
+): ConferPredicate {
+	return {
+		sql: `EXISTS (SELECT 1 FROM invites WHERE id = ? AND org_id = ? AND status = 'pending'
+			AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+		binds: [input.inviteId, orgId],
+	}
+}
+
+function acceptInviteStatement(
+	db: D1Database,
+	input: InviteAcceptance,
+	now: string,
+) {
+	return db
+		.prepare(
+			`UPDATE invites SET status = 'accepted', accepted_by_user_id = ?, accepted_at = ?
+		 WHERE id = ? AND status = 'pending'`,
+		)
+		.bind(input.acceptedByUserId, now, input.inviteId)
+}
+
 type InviteRow = {
 	id: string
 	org_id: string
@@ -1177,7 +1543,13 @@ function parseStoredInvite(row: InviteRow): StoredInvite {
 		? parseJsonStringList(row.permissions_json, `Invite ${row.id} permissions`)
 		: null
 	const permissions = permissionValues
-		? readStoredOrgPermissions(permissionValues)
+		? withoutRetiredOrgPermissions(permissionValues).map((atom) => {
+				const permission = canonicalOrgPermission(atom)
+				if (!isOrgPermission(permission)) {
+					throw new Error(`Invite ${row.id} has permission ${permission}.`)
+				}
+				return permission
+			})
 		: null
 	return {
 		id: row.id,

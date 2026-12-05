@@ -66,6 +66,7 @@ import { discardUnreadRequestBody } from '#worker/request-body.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { handleCapabilityReindexRequest } from './capability-maintenance.ts'
 import { handleExecuteSmokeRequest } from './execute-maintenance.ts'
+import { handleUnifiedPermissionsMaintenance } from '#worker/orgs/unified-permissions-maintenance.ts'
 import {
 	executeHealthMaintenancePath,
 	handleExecuteHealthProbeRequest,
@@ -184,6 +185,7 @@ const rateLimitedAuthPaths = new Set([
 ])
 
 const protectedPublicJsonFormPaths = new Set(['/webauthn/authentication'])
+const unifiedPermissionsMaintenancePath = '/__maintenance/unified-permissions'
 
 const appHandler = withCors({
 	getCorsHeaders(request): Record<string, string> | null {
@@ -335,6 +337,9 @@ const appHandler = withCors({
 
 		if (url.pathname === '/__maintenance/reindex-capabilities') {
 			return handleCapabilityReindexRequest(request, env)
+		}
+		if (url.pathname === unifiedPermissionsMaintenancePath) {
+			return handleUnifiedPermissionsMaintenance(request, env)
 		}
 
 		if (url.pathname === '/__maintenance/execute-smoke') {

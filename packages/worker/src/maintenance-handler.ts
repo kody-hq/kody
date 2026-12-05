@@ -26,6 +26,7 @@ type SecretMaintenanceRequestInput = {
 	secret: string | null | undefined
 	notConfiguredMessage: string
 	run: () => Promise<MaintenanceResult>
+	captureUnexpectedError?: (error: unknown) => void
 }
 
 function readBearerToken(request: Request) {
@@ -66,6 +67,7 @@ export async function handleSecretMaintenanceRequest(
 			)
 		}
 		reportHandledError('handle-secret-maintenance-request', error)
+		input.captureUnexpectedError?.(error)
 		return Response.json(
 			{ ok: false, error: getErrorMessage(error) },
 			{ status: 500 },

@@ -102,7 +102,7 @@ export async function loadConnectOauthLoaderData(
 		const [listScope, orgApps] = await Promise.all([
 			loadResourceListScope(
 				{ env, request: user.request },
-				'integration:read',
+				'integration:view',
 				'credential',
 			),
 			input.orgSlug

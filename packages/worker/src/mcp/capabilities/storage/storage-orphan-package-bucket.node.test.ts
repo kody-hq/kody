@@ -2,6 +2,7 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -50,7 +51,15 @@ const savedPackageId = 'c3a1f0d2-7b4e-4c8a-9f21-5d6e7a8b9c0d'
 
 function createContext() {
 	return {
-		env: { APP_DB: {} } as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: 'user-1',
+				personId: 'user-1',
+				resourceType: 'package',
+				resourceId: savedPackageId,
+				permissions: ['package:read', 'package:write'],
+			}),
+		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://example.com',

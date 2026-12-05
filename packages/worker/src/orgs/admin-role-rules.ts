@@ -6,12 +6,23 @@
  */
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { hasOwnerAuthority } from '#worker/authorization/authorize.ts'
+import { rolePresets } from '#worker/authorization/access-compile.ts'
 
 type RoleActor = { isOwner: boolean; isAdmin?: boolean }
 
 /** Roles that hold a paid seat. */
 export function isSeatRole(role: string) {
 	return role === 'owner' || role === 'admin' || role === 'member'
+}
+
+export function roleLosesAccess(current: OrgRole, next: OrgRole) {
+	return (
+		current !== next &&
+		(current === 'owner' ||
+			[...rolePresets[current]].some(
+				(permission) => !rolePresets[next].has(permission),
+			))
+	)
 }
 
 /** Why `actor` may not move a member from `currentRole` to `nextRole`, or null. */

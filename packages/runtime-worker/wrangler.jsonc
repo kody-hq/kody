@@ -170,6 +170,11 @@
 					"name": "kody-runtime-dynamic-callable-workflows",
 					"class_name": "DynamicCallableWorkflow",
 				},
+				{
+					"binding": "UNIFIED_PERMISSION_BACKFILL",
+					"name": "kody-runtime-permission-backfill",
+					"class_name": "UnifiedPermissionBackfillWorkflow",
+				},
 			],
 			"durable_objects": {
 				"bindings": [
@@ -487,6 +492,11 @@
 					"binding": "DYNAMIC_CALLABLE_WORKFLOWS",
 					"name": "kody-runtime-preview-dynamic-callable-workflows",
 					"class_name": "DynamicCallableWorkflow",
+				},
+				{
+					"binding": "UNIFIED_PERMISSION_BACKFILL",
+					"name": "kody-runtime-preview-permission-backfill",
+					"class_name": "UnifiedPermissionBackfillWorkflow",
 				},
 			],
 			"durable_objects": {

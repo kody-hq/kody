@@ -144,7 +144,7 @@ old default) is minted only when a caller passes it explicitly (for example
 `kody auth bootstrap --scopes …`). Redeem returns `login_org` like
 `POST /v1/tokens/device`, and the CLI saves the token where `kody login` saves
 its device token. `created_via` stays `cli-bootstrap` for provenance; local
-secret reads key off the `secret:read_local` scope, which the default holds.
+secret reads require the `secret:read` scope and live Reveal access.
 `cli_command` keeps lifetime flags because older CLIs refuse to redeem without
 them. Existing bootstrap tokens keep their scopes until they expire. This
 replaces the "no silent default lifetime" rule above for bootstrap.

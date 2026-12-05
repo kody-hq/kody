@@ -16,6 +16,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { resolveSecret } from '#mcp/secrets/service.ts'
 import { credentialUpdateCapability } from './credential-update.ts'
@@ -97,7 +98,6 @@ async function setup() {
 			},
 		}),
 	})
-	const owner = ctx(ownerId, 'owneruser', 'owner')
 	const member = ctx(memberId, 'memberuser', 'member')
 	const ownerReadOnlyToken = ctx(ownerId, 'owneruser', 'owner', [
 		'secret:read',
@@ -135,13 +135,17 @@ async function setup() {
 			details: JSON.parse(row.details_json) as Record<string, unknown>,
 		}))
 	}
-	const set = (input: Record<string, unknown>, as = owner) =>
-		secretSetCapability.handler({ scope: 'user', ...input } as never, as)
+	const set = (
+		input: Record<string, unknown>,
+		as = ctx(ownerId, 'owneruser', 'owner'),
+	) => secretSetCapability.handler({ scope: 'user', ...input } as never, as)
 	return {
 		sqlite,
 		env,
 		ownerId,
-		owner,
+		get owner() {
+			return ctx(ownerId, 'owneruser', 'owner')
+		},
 		member,
 		ownerReadOnlyToken,
 		entry,
@@ -354,7 +358,7 @@ test('credentialUpdate sets provider and inject by credential id for a writer on
 			{ credential_id: 'cred_missing', provider: 'x' },
 			t.owner,
 		),
-	).rejects.toThrow('No credential with that id')
+	).rejects.toThrow('Missing secret:write on secret cred_missing.')
 })
 
 test('a padded name saves the opt-in credential under the trimmed name', async () => {
@@ -805,7 +809,8 @@ test('credentialUpdate rename refuses a taken or malformed name and leaves the s
 })
 
 test('credentialUpdate rename only renames the account secret it was given, not a same-named one in another scope', async () => {
-	const { sqlite, ownerId, owner, entry, set } = await setup()
+	const t = await setup()
+	const { sqlite, ownerId, entry, set } = t
 	await set({ name: 'shared', value: 'account' })
 	const account = await entry('shared')
 	sqlite.exec(
@@ -814,10 +819,22 @@ test('credentialUpdate rename only renames the account secret it was given, not 
 		 INSERT INTO secret_entries (id, bucket_id, name, encrypted_value, allowed_hosts, kind)
 		 VALUES ('pkg-shared', 'pkg-bucket', 'shared', 'ct', '[]', 'secret');`,
 	)
+	await grantCreatorAccess({
+		env: t.env,
+		orgId: ownerId,
+		creatorUserId: ownerId,
+		resources: [
+			{
+				resourceType: 'credential',
+				resourceId: 'pkg-shared',
+				family: 'secret',
+			},
+		],
+	})
 	await expect(
 		credentialUpdateCapability.handler(
 			{ credential_id: 'pkg-shared', name: 'renamed' },
-			owner,
+			t.owner,
 		),
 	).rejects.toThrow(/Only account secrets can be renamed/)
 	expect((await entry('shared'))?.id).toBe(account!.id)

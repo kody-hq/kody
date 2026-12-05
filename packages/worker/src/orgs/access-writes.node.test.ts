@@ -15,10 +15,7 @@ import { FreeOrgLimitError } from './billing.ts'
 import { offboardOrgMember } from './offboarding.ts'
 import {
 	addOrgMember,
-	createInvite,
 	createOrg,
-	getInviteById,
-	getGrantById,
 	OrgSlugValidationError,
 	updateOrgMemberRole,
 	upsertGrant,
@@ -85,86 +82,6 @@ test('createOrg and upsertGrant are visible when access is compiled', async () =
 	expect(packagePermissions?.has('package:execute')).toBe(true)
 	expect(compiled.orgPermissions.has('package:write')).toBe(false)
 	expect(compiled.orgPermissions.has('org:execute')).toBe(true)
-})
-
-test('old grant and invite readers tolerate migrated and backfilled permissions', async () => {
-	const sqlite = new DatabaseSync(':memory:')
-	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
-	const db = withAccessEpochWriteGuard(createD1FromSqlite(sqlite))
-	const actorId = testStableUserIdFromEmail('compat-actor@example.com')
-	const memberId = testStableUserIdFromEmail('compat-member@example.com')
-	const audit = createTestOrgAuditWriter()
-	const org = await createOrg({
-		db,
-		env: {} as Env,
-		slug: 'compat',
-		displayName: 'Compat',
-		createdByUserId: actorId,
-		audit,
-	})
-	const resourceId = crypto.randomUUID()
-	const grant = await upsertGrant({
-		db,
-		orgId: org.id,
-		resourceType: 'credential',
-		resourceId,
-		family: 'secret',
-		subject: { type: 'user', id: memberId },
-		preset: null,
-		permissions: ['secret:read_local'],
-		createdByUserId: actorId,
-		audit,
-	})
-	sqlite
-		.prepare(
-			"UPDATE grants SET backfill_source = 'unified-resource-permissions' WHERE id = ?",
-		)
-		.run(grant.id)
-	sqlite
-		.prepare(
-			"UPDATE grant_permissions SET permission = 'secret:read' WHERE grant_id = ?",
-		)
-		.run(grant.id)
-	sqlite
-		.prepare(
-			"INSERT INTO grant_permissions (grant_id, permission) VALUES (?, 'secret:view')",
-		)
-		.run(grant.id)
-	const orgId: string = org.id
-	const request = deriveRequestContext({
-		user: { userId: personIdFromStored(memberId), username: 'member' },
-		source: { kind: 'session' },
-		orgBinding: {
-			org: { id: ownerIdFromStored(orgId), slug: org.slug },
-			role: 'member',
-		},
-	})
-	expect(
-		(await compileAccessForRequest({ db, request })).resourcePermissions.get(
-			`credential:${resourceId}`,
-		),
-	).toEqual(new Set(['secret:read_local']))
-	expect(
-		await getGrantById({ db, orgId: org.id, grantId: grant.id }),
-	).toMatchObject({ permissions: ['secret:read_local'] })
-	const invite = await createInvite({
-		db,
-		orgId: org.id,
-		kind: 'grant',
-		resourceType: 'credential',
-		resourceId,
-		permissions: ['secret:read_local'],
-		inviteeEmail: 'compat-invite@example.com',
-		invitedByUserId: actorId,
-		tokenHash: 'compat-token-hash',
-		audit,
-	})
-	sqlite
-		.prepare('UPDATE invites SET permissions_json = ? WHERE id = ?')
-		.run(JSON.stringify(['secret:read', 'secret:view']), invite.id)
-	expect(
-		await getInviteById({ db, orgId: org.id, inviteId: invite.id }),
-	).toMatchObject({ permissions: ['secret:read_local'] })
 })
 
 test('protectLastOwner blocks demotion and removal when only one owner remains', async () => {

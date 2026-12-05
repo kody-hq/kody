@@ -2,6 +2,8 @@ import {
 	recordCommittedOrgAuditEvent,
 	type OrgAuditWriter,
 } from '#worker/orgs/org-audit.ts'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * Org audit rows for a job's lifecycle: created, changed (schedule,
@@ -40,7 +42,7 @@ export async function recordJobAudit(
 		enabled?: boolean
 	},
 ) {
-	return await recordCommittedOrgAuditEvent(writer, {
+	const recorded = await recordCommittedOrgAuditEvent(writer, {
 		orgId: input.orgId,
 		action: input.action,
 		resourceType: 'job',
@@ -51,6 +53,19 @@ export async function recordJobAudit(
 			...(input.enabled === undefined ? {} : { enabled: input.enabled }),
 		},
 	})
+	if (input.action === jobAuditActions.created && writer?.env) {
+		await grantCreatorAccess({
+			env: writer.env,
+			orgId: input.orgId,
+			creatorUserId: writer.actorUserId,
+			creatorProfileId: writer.actorProfileId,
+			resources: [{ resourceType: 'job', resourceId: input.jobId }],
+			audit: writer,
+		}).catch((error: unknown) => {
+			reportHandledError('grant-job-creator-access', error)
+		})
+	}
+	return recorded
 }
 
 /** Who ran a job by hand and whether its run succeeded. */

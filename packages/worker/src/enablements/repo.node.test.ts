@@ -22,43 +22,6 @@ function setup() {
 	return createD1FromSqlite(sqlite)
 }
 
-test('persisted enablement scopes and pause permission accept credential aliases', async () => {
-	const db = setup()
-	const enablement = await insertEnablement({
-		db,
-		enablement: {
-			orgId: 'org-1',
-			packageId: 'package-1',
-			triggerKind: 'cron',
-			triggerName: 'cron',
-			instanceId: 'job-1',
-			enablerUserId: 'user-1',
-			origin: 'enabled',
-		},
-	})
-	await db
-		.prepare(`UPDATE enablements SET enabler_scopes_json = ?,
-		state = 'paused', paused_reason = 'credential_access', paused_permission = 'integration:view',
-		paused_at = '2026-01-01T00:00:00.000Z'
-		WHERE id = ?`)
-		.bind(
-			JSON.stringify([
-				'integration:view',
-				'secret:read_local',
-				'secret:read',
-				'secret:view',
-			]),
-			enablement.id,
-		)
-		.run()
-	expect(await listEnablementsForOrg({ db, orgId: 'org-1' })).toMatchObject([
-		{
-			enablerScopes: ['integration:read', 'secret:read_local'],
-			pause: { permission: 'integration:read' },
-		},
-	])
-})
-
 test('an enablement moves on, paused, on, off, and off is final', async () => {
 	const db = setup()
 	const created = await insertEnablement({

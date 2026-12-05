@@ -34,22 +34,24 @@ vi.mock('#worker/email/outbound.ts', () => ({
 	sendOutboundEmail: mocks.sendOutboundEmail,
 }))
 
+import { createEmailCapabilityTestDb } from '#worker/test-support/create-email-capability-db.ts'
+
 const { emailSendCapability } = await import('./email-send.ts')
 
-function createContext(options: { emailVerifiedAt?: string | null } = {}) {
+async function createContext(
+	options: { emailVerifiedAt?: string | null } = {},
+) {
 	const emailVerifiedAt =
 		options.emailVerifiedAt === undefined
 			? '2026-01-01T00:00:00.000Z'
 			: options.emailVerifiedAt
+	const { db } = await createEmailCapabilityTestDb({
+		userId: 'user-1',
+		emailVerifiedAt,
+	})
 	return {
 		env: {
-			APP_DB: {
-				prepare: () => ({
-					bind: () => ({
-						first: async () => ({ email_verified_at: emailVerifiedAt }),
-					}),
-				}),
-			},
+			APP_DB: db,
 		} as unknown as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
@@ -102,7 +104,7 @@ test('emailSend forwards optional attachments and rejects invalid attachment sha
 			subject: 'Hello',
 			text: 'Body',
 		},
-		createContext(),
+		await createContext(),
 	)
 	expect(withoutAttachments).toMatchObject({
 		provider_message_id: 'provider-1',
@@ -138,7 +140,7 @@ test('emailSend forwards optional attachments and rejects invalid attachment sha
 				},
 			],
 		},
-		createContext(),
+		await createContext(),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -167,7 +169,7 @@ test('emailSend forwards optional attachments and rejects invalid attachment sha
 		const error = await emailSendCapability
 			.handler(
 				{ subject: 'Hello', text: 'Body', attachments } as never,
-				createContext(),
+				await createContext(),
 			)
 			.catch((caught: unknown) => caught)
 		expect(error).toBeInstanceOf(McpCallerError)
@@ -192,7 +194,7 @@ test('emailSend forwards an explicit from alias to the outbound sender', async (
 			text: 'Body',
 			from: 'examplebot+support@inbox.kody.codes',
 		},
-		createContext(),
+		await createContext(),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -216,7 +218,7 @@ test('emailSend by an unverified account is a caller error kept off Sentry', asy
 	const error = await emailSendCapability
 		.handler(
 			{ subject: 'Daily triage', text: 'Body' },
-			createContext({ emailVerifiedAt: null }),
+			await createContext({ emailVerifiedAt: null }),
 		)
 		.catch((caught: unknown) => caught)
 	expect(error).toBeInstanceOf(McpCallerError)
@@ -233,39 +235,24 @@ test('emailSend platform failures still reach Sentry', async () => {
 	const platformFailure = new Error('Mailbox RPC failed.')
 	mocks.sendOutboundEmail.mockRejectedValueOnce(platformFailure)
 	const error = await emailSendCapability
-		.handler({ subject: 'Daily triage', text: 'Body' }, createContext())
+		.handler({ subject: 'Daily triage', text: 'Body' }, await createContext())
 		.catch((caught: unknown) => caught)
 	expect(error).toBe(platformFailure)
 	expect(sentryEventFor(platformFailure)).not.toBeNull()
 	expect(mocks.captureException).toHaveBeenCalledWith(platformFailure)
 })
 
-function teamOrgScheduledRunContext(options: {
+async function teamOrgScheduledRunContext(options: {
 	enablerVerifiedAt: string | null
 }) {
 	const teamOrgId = ownerIdFromStored('org-team')
 	const enablerId = personIdFromStored('person-owner')
-	const enabler = {
-		id: 7,
+	const { db } = await createEmailCapabilityTestDb({
+		userId: enablerId,
 		email: 'owner@example.com',
-		username: 'owner',
-		display_name: 'Owner',
-		stable_user_id: enablerId,
-		personal_org_id: 'org-owner-personal',
-		suspended_at: null,
-		deleting_at: null,
-		deleted_at: null,
-		email_verified_at: options.enablerVerifiedAt,
-	}
-	const db = {
-		prepare: (sql: string) => ({
-			bind: (...values: Array<unknown>) => ({
-				first: async () =>
-					/FROM users/.test(sql) && values.includes(enablerId) ? enabler : null,
-				all: async () => ({ results: [] }),
-			}),
-		}),
-	}
+		orgId: teamOrgId,
+		emailVerifiedAt: options.enablerVerifiedAt,
+	})
 	// The shape `resolveJobRuntimeCallerContext` builds for a team-org tick:
 	// the MCP user is the org's identity, the enablement names the person.
 	return {
@@ -305,7 +292,7 @@ test('a team-org scheduled run sends as its verified enabler into the team mailb
 		providerMessageId: 'provider-1',
 		message: sentMessage(),
 	})
-	const { ctx, teamOrgId, enablerId } = teamOrgScheduledRunContext({
+	const { ctx, teamOrgId, enablerId } = await teamOrgScheduledRunContext({
 		enablerVerifiedAt: '2026-01-01T00:00:00.000Z',
 	})
 
@@ -323,7 +310,7 @@ test('a team-org scheduled run sends as its verified enabler into the team mailb
 
 test('a team-org scheduled run refuses to send when its enabler is unverified', async () => {
 	mocks.sendOutboundEmail.mockReset()
-	const { ctx } = teamOrgScheduledRunContext({ enablerVerifiedAt: null })
+	const { ctx } = await teamOrgScheduledRunContext({ enablerVerifiedAt: null })
 
 	const error = await emailSendCapability
 		.handler({ subject: 'Digest', text: 'Body' }, ctx)

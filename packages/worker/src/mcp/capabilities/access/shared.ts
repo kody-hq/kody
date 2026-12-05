@@ -2,7 +2,6 @@ import { statesOf } from '@kody-internal/shared/state-machine.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
 	grantPresets,
-	orgWideManagePermissions,
 	resolveGrantPermissions,
 	type GrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
@@ -24,12 +23,12 @@ import {
 	requireMcpRequest,
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
+import { authorize, type OrgResource } from '#worker/authorization/authorize.ts'
 import {
-	authorize,
-	computeEffectivePermissions,
-	hasOwnerAuthority,
-	type OrgResource,
-} from '#worker/authorization/authorize.ts'
+	assertCanConfer,
+	type ConferActor,
+} from '#worker/authorization/assert-can-confer.ts'
+import { orgTarget } from '#worker/orgs/access-delegation.ts'
 import {
 	credentialPermissionFamily,
 	credentialResource,
@@ -393,6 +392,34 @@ async function grantTargetCheck(
 	}
 }
 
+export async function checkGrantRevokeTarget(
+	actor: ConferActor,
+	resourceType: GrantResourceType,
+	resourceId: string,
+) {
+	const { env, request } = actor
+	const check = await grantTargetCheck(
+		{ env, callerContext: { request } },
+		request.org.id,
+		resourceType,
+		resourceId,
+		'revoke',
+	)
+	if (resourceType === 'file') await requireFileGrantManage(actor, resourceId)
+	return { ...check, resource: check.resource ?? orgTarget(request.org.id) }
+}
+
+async function requireFileGrantManage(
+	{ env, request }: ConferActor,
+	resourceId: string,
+) {
+	const { fileCollaborationAccess } =
+		await import('#worker/files/collaboration-access.ts')
+	const { access } = await fileCollaborationAccess(env, request, resourceId)
+	if (!access.manage)
+		throw new McpCallerError('File access management is required.')
+}
+
 /**
  * Check the permission that allows changing who can use a resource, and
  * return the permission family its grants resolve against. Organization
@@ -454,116 +481,69 @@ async function authorizeGrantChange(
 ) {
 	const user = requireMcpUser(ctx.callerContext)
 	const request = requireMcpRequest(ctx.callerContext)
+	const { authority, family } = await proveGrantOperation(
+		{ env: ctx.env, request },
+		resourceType,
+		resourceId,
+		purpose,
+	)
+	return { user, request, db: ctx.env.APP_DB, family, authority }
+}
+
+export async function proveGrantOperation(
+	actor: ConferActor,
+	resourceType: GrantResourceType,
+	resourceId: string,
+	purpose: 'grant' | 'revoke',
+) {
+	const { env, request } = actor
 	if (purpose === 'grant' && resourceType === 'memory') {
-		await assertMemoryGrantsAllowedOnOrg(ctx.env.APP_DB, request.org.id)
+		await assertMemoryGrantsAllowedOnOrg(env.APP_DB, request.org.id)
 	}
 	const check = await grantTargetCheck(
-		ctx,
+		{ env, callerContext: { request } },
 		request.org.id,
 		resourceType,
 		resourceId,
 		purpose,
 	)
-	if (resourceType === 'file') {
-		const { fileCollaborationAccess } =
-			await import('#worker/files/collaboration-access.ts')
-		const { access } = await fileCollaborationAccess(
-			ctx.env,
-			request,
-			resourceId,
-		)
-		if (!access.manage)
-			throw new McpCallerError('File access management is required.')
-	} else
-		await authorize({ env: ctx.env, request }, check.permission, check.resource)
-	return { user, request, db: ctx.env.APP_DB, family: check.family }
+	if (resourceType === 'file') await requireFileGrantManage(actor, resourceId)
+	const proof = await assertCanConfer(
+		actor,
+		check.resource ?? orgTarget(request.org.id),
+		[check.permission],
+		'current',
+	)
+	return { family: check.family, authority: { actor, proofs: [proof] } }
 }
 
 /**
- * Org-level permissions that need Owner authority to put on an org grant.
- * Admin may hand out all of these except `org:delete`. `org:write` and
- * `org:delete` would let a delegate elevate past Owner; `member:write` would
- * let a delegate re-delegate; `member:delete` is an Owner-held control a
- * `member:write` holder must not hand out (to anyone, including themselves).
- * The org-wide package and app manage permissions reach every package anyone
- * in the org made, so only Owner authority hands them out. `billing:*` never
- * appears here because it is not grantable on an org grant at all.
- */
-const ownerOnlyOrgGrantPermissions: ReadonlySet<OrgPermission> =
-	new Set<OrgPermission>([
-		'org:delete',
-		'org:write',
-		'member:write',
-		'member:delete',
-		...orgWideManagePermissions,
-	])
-
-/**
- * Whether a grant hands out or takes away member or billing permissions. Only
- * an organization grant can, and that change needs a live person. Organization
- * grants take only an explicit permission list (presets do not apply to them).
- */
+/** Whether this operation changes org membership or billing permissions. */
 export function grantChangesMemberOrBilling(input: {
 	resourceType: string
 	permissions: ReadonlyArray<string> | null | undefined
 }): boolean {
-	if (input.resourceType !== 'org') return false
-	return (input.permissions ?? []).some(
-		(permission) =>
-			permission.startsWith('member:') || permission.startsWith('billing:'),
+	return (
+		input.resourceType === 'org' &&
+		(input.permissions ?? []).some(
+			(permission) =>
+				permission.startsWith('member:') || permission.startsWith('billing:'),
+		)
 	)
 }
 
-/**
- * Resolve grant permissions for a resource, and require Owner authority when
- * an organization grant includes any of `ownerOnlyOrgGrantPermissions`.
- * Admin may grant those except `org:delete`, which stays Owner-only.
- */
-export async function resolveAuthorizedGrantPermissions(
-	ctx: GrantChangeContext,
-	input: {
-		family: OrgResourceType | 'org'
-		preset?: GrantPreset | null
-		permissions: Array<OrgPermission> | null
-		/** Already on this subject's grant; keeping them needs no Owner. */
-		alreadyHeld?: ReadonlyArray<OrgPermission>
-	},
-) {
-	let permissions: ReadonlyArray<OrgPermission>
+export function resolveAccessGrantPermissions(input: {
+	family: OrgResourceType | 'org'
+	preset?: GrantPreset | null
+	permissions: Array<OrgPermission> | null
+}) {
 	try {
-		permissions = resolveGrantPermissions({
-			family: input.family,
-			preset: input.preset ?? null,
-			permissions: input.permissions,
-		})
+		return resolveGrantPermissions({ ...input, preset: input.preset ?? null })
 	} catch (error) {
 		throw new McpCallerError(
 			error instanceof Error ? error.message : 'Invalid grant permissions.',
 		)
 	}
-	if (input.family !== 'org') return permissions
-	const ownerOnly = permissions.filter(
-		(permission) =>
-			ownerOnlyOrgGrantPermissions.has(permission) &&
-			!input.alreadyHeld?.includes(permission),
-	)
-	if (ownerOnly.length === 0) return permissions
-	const request = requireMcpRequest(ctx.callerContext)
-	const access = await computeEffectivePermissions({
-		env: ctx.env,
-		request,
-	})
-	// An Admin holds every Owner permission but org:delete, so it may hand
-	// out the rest.
-	const allowed = access.isOwner
-		? true
-		: hasOwnerAuthority(access) && !ownerOnly.includes('org:delete')
-	if (!allowed) {
-		throw new McpCallerError(
-			`Only an Owner can grant ${ownerOnly.join(', ')} on an organization.`,
-		)
-	}
-	return permissions
 }
 
 export function readPermissionList(values: Array<string> | undefined) {

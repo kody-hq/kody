@@ -1,5 +1,13 @@
 # Production rollback
 
+**If a deploy fails after either callee goes live, roll back first when it is
+safe, then investigate and roll forward.** Proposed response budget: start
+rollback within **10 minutes** of the failure and complete it within **20
+minutes**. Do not spend the outage debugging a forward fix. If the old code
+cannot read current data, Cloudflare rejects the version rollback, or you cannot
+establish a compatible tuple, escalate immediately and use the documented
+unsafe-rollback path below.
+
 Operator runbook for a bad production deploy of the product fleet. This is not
 disaster recovery: if D1 or Durable Object **data** is wrong, use
 [Disaster recovery](./disaster-recovery.md).
@@ -129,6 +137,34 @@ pass. Origin attributes `worker` vs `miss` from the highlight worker's
 `x-kody-highlight-cache` header.
 
 ## 2. Path A — Cloudflare version rollback (minutes)
+
+### Human-approved fleet rollback
+
+From a repo checkout with installed dependencies, an authenticated `wrangler`,
+and a Kody CLI credential scoped for the read-only health package:
+
+```sh
+npm run rollback:workers
+```
+
+Set `KODY_ROLLBACK_CANARY_PACKAGE` to the monitored no-side-effect
+`kody:@scope/package/export` import in advance (or pass
+`-- --canary-package "$KODY_ROLLBACK_CANARY_PACKAGE"`). The tool discovers the
+most recent verified tuple recorded in Cloudflare origin deployment annotations,
+prints every current and target version, and waits for `ROLL BACK` in an
+interactive terminal. Confirm only after freezing the deploy queue and checking
+D1, Durable Object and secret compatibility. It restores only changed Workers,
+in origin → runtime → platform order, then checks the live version IDs,
+`/health`, and a real cloud package execute that resolves the canary's `kody:`
+import.
+
+The tool writes a private JSON file in your home directory with the previous
+version IDs **before** changing any Worker. It prints the exact
+`npm run rollback:workers -- --undo <file>` command. Undo also requires
+confirmation; do not undo a working rollback until the earlier tuple is safe to
+serve again. If Cloudflare history no longer has a verified tuple, use the
+manual fallback below. A recently uploaded version or orphan is never evidence
+of a successful deployment.
 
 [Cloudflare rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)
 create a new deployment of a stored Worker version and send 100% of traffic

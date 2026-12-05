@@ -19,7 +19,7 @@ export const repoCommitCapability = defineDomainCapability(
 	{
 		name: 'repoCommit',
 		contextRuns: 'allow',
-		orgPermission: 'package:write',
+		orgPermission: { targetlessOwner: 'package:write' },
 		description: [
 			'Stage all session workspace changes and create a git commit with the given message.',
 			fileLevelApiNote,

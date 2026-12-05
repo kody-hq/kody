@@ -7,6 +7,7 @@ import { expect, test, vi } from 'vitest'
 import type * as KodyCommit from '#worker/package-codemods/kody-commit.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { KODY_DESCRIPTION_MAX_LENGTH } from '#worker/package-registry/types.ts'
 
 const mockModule = vi.hoisted(() => ({
@@ -154,7 +155,13 @@ async function getRemote(
 ) {
 	const result = await getGitRemoteCapability.handler(args, {
 		env: {
-			APP_DB: {},
+			APP_DB: createFixtureGrantDb({
+				orgId: orgBinding?.org.id ?? 'user-1',
+				personId: 'user-1',
+				resourceType: 'package',
+				resourceId: 'package-1',
+				permissions: ['package:read', 'package:write'],
+			}),
 			COOKIE_SECRET: 'cookie-secret-for-package-git-remote-tests',
 			BUNDLE_ARTIFACTS_KV: {
 				async get(_key: string, type?: 'text' | 'json') {

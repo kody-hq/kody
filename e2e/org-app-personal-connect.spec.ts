@@ -130,7 +130,15 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 		const appSlug = optionHref.searchParams.get('app')!
 		expect(appSlug).toBeTruthy()
 		const detail = `/@${orgSlug}/-/integrations/apps/${appSlug}`
+		await memberPage.goto(detail)
 		const memberSection = memberPage.getByTestId('org-app-member-connections')
+		await expect(
+			memberSection.getByRole('link', { name: 'Connect your own account' }),
+		).toBeVisible()
+		await expect(memberPage.getByTestId('delete-integration')).toHaveCount(0)
+		await expect(
+			memberPage.getByText('Client ID', { exact: true }),
+		).toHaveCount(0)
 		// The documented short form omits `provider`.
 		await memberPage.goto(
 			`/connect/oauth?${new URLSearchParams({ org: orgSlug, app: appSlug, mode: 'personal' })}`,

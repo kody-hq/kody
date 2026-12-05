@@ -44,6 +44,7 @@ import {
 	type MailboxDeleteMessageMetadataInput,
 	type MailboxDeleteResult,
 	type MailboxDeleteThreadIfEmptyInput,
+	type MailboxDeliveryEventFilter,
 	type MailboxDeliveryEventInput,
 	type MailboxDeliveryEventRecord,
 	type MailboxExportResult,
@@ -607,11 +608,9 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		return this.store.listAttachmentsForMessage(input.messageId)
 	}
 
-	async listDeliveryEvents(input: {
-		messageId?: string | null
-		eventType?: EmailDeliveryEventType | null
-		limit?: number
-	}): Promise<Array<MailboxDeliveryEventRecord>> {
+	async listDeliveryEvents(
+		input: MailboxDeliveryEventFilter,
+	): Promise<Array<MailboxDeliveryEventRecord>> {
 		this.assertReadable()
 		return this.store.listDeliveryEvents(input)
 	}

@@ -735,7 +735,19 @@ const dynamicCallableWorkflowNameDigestLength = 8
  * cross-script binding name matches.
  */
 export function dynamicCallableWorkflowName(runtimeWorkerName: string) {
-	const suffix = dynamicCallableWorkflowNameSuffix
+	return runtimeWorkflowName(
+		runtimeWorkerName,
+		dynamicCallableWorkflowNameSuffix,
+	)
+}
+
+export function unifiedPermissionBackfillWorkflowName(
+	runtimeWorkerName: string,
+) {
+	return runtimeWorkflowName(runtimeWorkerName, '-permission-backfill')
+}
+
+function runtimeWorkflowName(runtimeWorkerName: string, suffix: string) {
 	if (
 		runtimeWorkerName.length + suffix.length <=
 		cloudflareWorkflowNameMaxLength

@@ -405,6 +405,7 @@ export async function getStoredCredentialEntry(input: {
 
 function prepareUpsertSecretEntryStatement(input: {
 	db: D1Database
+	createOnlyId?: string
 	row: Omit<SecretEntryRow, 'id' | 'created_at' | 'updated_at'> & {
 		created_at?: string
 		updated_at?: string
@@ -422,19 +423,24 @@ function prepareUpsertSecretEntryStatement(input: {
 	return input.db
 		.prepare(
 			`INSERT INTO secret_entries (
-				bucket_id, name, description, encrypted_value, allowed_hosts, allowed_packages,
+				id, bucket_id, name, description, encrypted_value, allowed_hosts, allowed_packages,
 				expires_at, created_at, updated_at, placement_json, placement_origin
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(bucket_id, name)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			${
+				input.createOnlyId
+					? ''
+					: `ON CONFLICT(bucket_id, name)
 			DO UPDATE SET
 				description = excluded.description,
 				encrypted_value = excluded.encrypted_value,
 				allowed_hosts = excluded.allowed_hosts,
 				allowed_packages = excluded.allowed_packages,
 				expires_at = excluded.expires_at,
-				updated_at = excluded.updated_at`,
+				updated_at = excluded.updated_at`
+			}`,
 		)
 		.bind(
+			input.createOnlyId ?? null,
 			input.row.bucket_id,
 			input.row.name,
 			input.row.description,
@@ -521,6 +527,7 @@ export function prepareUpsertCredentialSecretEntryStatement(input: {
 
 export async function upsertSecretEntry(input: {
 	db: D1Database
+	createOnlyId?: string
 	row: Omit<SecretEntryRow, 'id' | 'created_at' | 'updated_at'> & {
 		created_at?: string
 		updated_at?: string
@@ -537,6 +544,7 @@ export async function upsertSecretEntry(input: {
 }): Promise<void> {
 	const upsert = prepareUpsertSecretEntryStatement({
 		db: input.db,
+		createOnlyId: input.createOnlyId,
 		row: input.row,
 		newCredentialPlacementJson:
 			'placementOnInsert' in input

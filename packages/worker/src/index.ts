@@ -64,4 +64,5 @@ export {
 	ExecutionContextSessionV1,
 }
 
+export { UnifiedPermissionBackfillWorkflow } from './orgs/unified-permission-backfill-workflow.ts'
 export default originWorkerHandler

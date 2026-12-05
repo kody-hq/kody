@@ -682,7 +682,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageCollaboratorSet",
 					"domain": "access",
-					"description": "Add a team, a person, or everyone in this organization as a collaborator on one package in the organization this request is bound to, or change the preset of one who already is. Pass exactly one of team_slug, team_id, username, user_id, everyone: true, or profile_id (an agent profile, profiles experiment), and a preset (read, use, contribute, or manage). read shares only the source: they can read, clone, and fork it into their own Kody (packageFork) but cannot run the package or open its app. A username outside this organization becomes an outside collaborator. everyone covers current and future members, resolved live, so someone who leaves loses it at once; the package stays private to everyone else. Owners already have full access. You need manage access on the package. Member, team, and org grants are audited like accessGrant; profile grants are not audited yet.",
+					"description": "Add a team, a person, or everyone in this organization as a collaborator on one package in the organization this request is bound to, or change the preset of one who already is. Pass exactly one of team_slug, team_id, username, user_id, everyone: true, or profile_id (an agent profile, profiles experiment), and a preset (read, use, contribute, or manage). read shares only the source: they can read, clone, and fork it into their own Kody (packageFork) but cannot run the package or open its app. A username outside this organization becomes an outside collaborator. everyone covers current and future members, resolved live, so someone who leaves loses it at once. Owners and Admins can be explicit collaborators. You need manage access on the package and may give only permissions you hold yourself. Member, team, and org grants are audited like accessGrant; profile grants are not audited yet.",
 					"keywords": [
 						"collaborators",
 						"package",
@@ -934,7 +934,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageCollaboratorRemove",
 					"domain": "access",
-					"description": "Remove one collaborator from a package in the organization this request is bound to, by the grant_id from packageCollaboratorList. Works for teams, org members, and outside collaborators. You need manage access on the package. Member, team, and org removals are audited like accessRevoke; profile grant removals are not audited yet.",
+					"description": "Remove one collaborator from a package in the organization this request is bound to, by the grant_id from packageCollaboratorList. Works for teams, org members, and outside collaborators. You need manage access on the package and must still hold every permission the grant carries. Member, team, and org removals are audited like accessRevoke; profile grant removals are not audited yet.",
 					"keywords": [
 						"collaborators",
 						"package",
@@ -2287,6 +2287,176 @@ export const capabilityManifest = {
 									"member",
 									"billing"
 								]
+							},
+							"access_review": {
+								"type": "object",
+								"properties": {
+									"issuedGrants": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"resourceType": {
+													"type": "string"
+												},
+												"resourceId": {
+													"type": "string"
+												},
+												"subjectType": {
+													"type": "string"
+												},
+												"subjectId": {
+													"type": "string"
+												},
+												"issuedByUserId": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"backfillSource": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"permissions": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												}
+											},
+											"required": [
+												"id",
+												"resourceType",
+												"resourceId",
+												"subjectType",
+												"subjectId",
+												"issuedByUserId",
+												"expiresAt",
+												"backfillSource",
+												"permissions"
+											],
+											"additionalProperties": false
+										}
+									},
+									"heldBackfillGrants": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"resourceType": {
+													"type": "string"
+												},
+												"resourceId": {
+													"type": "string"
+												},
+												"subjectType": {
+													"type": "string"
+												},
+												"subjectId": {
+													"type": "string"
+												},
+												"issuedByUserId": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"backfillSource": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"permissions": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												}
+											},
+											"required": [
+												"id",
+												"resourceType",
+												"resourceId",
+												"subjectType",
+												"subjectId",
+												"issuedByUserId",
+												"expiresAt",
+												"backfillSource",
+												"permissions"
+											],
+											"additionalProperties": false
+										}
+									},
+									"pendingInvites": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"kind": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"kind",
+												"expiresAt"
+											],
+											"additionalProperties": false
+										}
+									},
+									"activeInviteLinks": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"kind": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"kind",
+												"expiresAt"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"issuedGrants",
+									"heldBackfillGrants",
+									"pendingInvites",
+									"activeInviteLinks"
+								],
+								"additionalProperties": false
 							}
 						},
 						"required": [
@@ -2296,7 +2466,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type OrgMemberUpdateInput = {\n\tuser_id?: string\n\tusername?: string\n\trole: \"owner\" | \"admin\" | \"member\" | \"billing\"\n}",
-					"outputTypeDefinition": "type OrgMemberUpdateOutput = {\n\tuser_id: string\n\trole: \"owner\" | \"admin\" | \"member\" | \"billing\"\n}"
+					"outputTypeDefinition": "type OrgMemberUpdateOutput = {\n\tuser_id: string\n\trole: \"owner\" | \"admin\" | \"member\" | \"billing\"\n\taccess_review?: {\n\tissuedGrants: Array<{\n\tid: string\n\tresourceType: string\n\tresourceId: string\n\tsubjectType: string\n\tsubjectId: string\n\tissuedByUserId: string\n\texpiresAt: string | null\n\tbackfillSource: string | null\n\tpermissions: Array<string>\n}>\n\theldBackfillGrants: Array<{\n\tid: string\n\tresourceType: string\n\tresourceId: string\n\tsubjectType: string\n\tsubjectId: string\n\tissuedByUserId: string\n\texpiresAt: string | null\n\tbackfillSource: string | null\n\tpermissions: Array<string>\n}>\n\tpendingInvites: Array<{\n\tid: string\n\tkind: string\n\texpiresAt: string\n}>\n\tactiveInviteLinks: Array<{\n\tid: string\n\tkind: string\n\texpiresAt: string\n}>\n}\n}"
 				},
 				{
 					"name": "orgMemberRemove",
@@ -2339,6 +2509,176 @@ export const capabilityManifest = {
 							"removed": {
 								"type": "boolean",
 								"const": true
+							},
+							"access_review": {
+								"type": "object",
+								"properties": {
+									"issuedGrants": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"resourceType": {
+													"type": "string"
+												},
+												"resourceId": {
+													"type": "string"
+												},
+												"subjectType": {
+													"type": "string"
+												},
+												"subjectId": {
+													"type": "string"
+												},
+												"issuedByUserId": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"backfillSource": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"permissions": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												}
+											},
+											"required": [
+												"id",
+												"resourceType",
+												"resourceId",
+												"subjectType",
+												"subjectId",
+												"issuedByUserId",
+												"expiresAt",
+												"backfillSource",
+												"permissions"
+											],
+											"additionalProperties": false
+										}
+									},
+									"heldBackfillGrants": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"resourceType": {
+													"type": "string"
+												},
+												"resourceId": {
+													"type": "string"
+												},
+												"subjectType": {
+													"type": "string"
+												},
+												"subjectId": {
+													"type": "string"
+												},
+												"issuedByUserId": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"backfillSource": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"permissions": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												}
+											},
+											"required": [
+												"id",
+												"resourceType",
+												"resourceId",
+												"subjectType",
+												"subjectId",
+												"issuedByUserId",
+												"expiresAt",
+												"backfillSource",
+												"permissions"
+											],
+											"additionalProperties": false
+										}
+									},
+									"pendingInvites": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"kind": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"kind",
+												"expiresAt"
+											],
+											"additionalProperties": false
+										}
+									},
+									"activeInviteLinks": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"kind": {
+													"type": "string"
+												},
+												"expiresAt": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"kind",
+												"expiresAt"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"issuedGrants",
+									"heldBackfillGrants",
+									"pendingInvites",
+									"activeInviteLinks"
+								],
+								"additionalProperties": false
 							}
 						},
 						"required": [
@@ -2348,7 +2688,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type OrgMemberRemoveInput = {\n\tuser_id?: string\n\tusername?: string\n}",
-					"outputTypeDefinition": "type OrgMemberRemoveOutput = {\n\tuser_id: string\n\tremoved: true\n}"
+					"outputTypeDefinition": "type OrgMemberRemoveOutput = {\n\tuser_id: string\n\tremoved: true\n\taccess_review?: {\n\tissuedGrants: Array<{\n\tid: string\n\tresourceType: string\n\tresourceId: string\n\tsubjectType: string\n\tsubjectId: string\n\tissuedByUserId: string\n\texpiresAt: string | null\n\tbackfillSource: string | null\n\tpermissions: Array<string>\n}>\n\theldBackfillGrants: Array<{\n\tid: string\n\tresourceType: string\n\tresourceId: string\n\tsubjectType: string\n\tsubjectId: string\n\tissuedByUserId: string\n\texpiresAt: string | null\n\tbackfillSource: string | null\n\tpermissions: Array<string>\n}>\n\tpendingInvites: Array<{\n\tid: string\n\tkind: string\n\texpiresAt: string\n}>\n\tactiveInviteLinks: Array<{\n\tid: string\n\tkind: string\n\texpiresAt: string\n}>\n}\n}"
 				},
 				{
 					"name": "teamList",
@@ -7888,6 +8228,226 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminUserMeterParityInput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n}",
 					"outputTypeDefinition": "type AdminUserMeterParityOutput = {\n\treport: {\n\tgeneratedAt: string\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\t/** UserMeter-only daily counter reads. There is no D1 entitlement_daily_counters mirror, so no D1 comparison exists. */\n\tdaily: {\n\tday: string\n\tresources: Array<{\n\tresource: \"email_sends_per_day\" | \"email_receives_per_day\" | \"execute_unique_workers_per_day\" | \"outbound_fetches_per_day\" | \"job_runs_per_day\" | \"automation_invocations_per_day\"\n\tmeterCount: number | null\n\tneedsBootstrap: boolean\n}>\n}\n\tstorage: {\n\t/** Physical recompute from D1 payload tables (the reconcile-lane source), not a stored mirror. */\n\td1Bytes: number\n\tmeterBytes: number | null\n\tneedsBootstrap: boolean\n\tdelta: number | null\n\tparity: boolean\n}\n\tdeletion: {\n\td1DeletingAt: string | null\n\tmeterDeletingAt: string | null\n\t/** True when D1 users.deleting_at matches the UserMeter tombstone. */\n\tdeletingAtParity: boolean\n\t/** Count of active write leases in the authoritative UserMeter Durable Object. */\n\tactiveLeaseCount: number\n}\n} | null\n}"
+				},
+				{
+					"name": "adminUnifiedPermissionsBackfill",
+					"domain": "admin",
+					"description": "Read progress or start or resume unified permission backfill for the active org. Requires an org Owner who is also a site admin.",
+					"keywords": [
+						"admin",
+						"permission",
+						"backfill",
+						"parity",
+						"enablement"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"apply": {
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"workflowId": {
+								"type": "string"
+							},
+							"progress": {
+								"anyOf": [
+									{
+										"type": "object",
+										"properties": {
+											"org_id": {
+												"type": "string"
+											},
+											"workflow_id": {
+												"type": "string"
+											},
+											"phase": {
+												"type": "string",
+												"enum": [
+													"inventory",
+													"apply",
+													"verify",
+													"complete"
+												]
+											},
+											"cursor_json": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"sequence": {
+												"type": "number"
+											},
+											"planned": {
+												"type": "number"
+											},
+											"applied": {
+												"type": "number"
+											},
+											"failed_at": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"updated_at": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"org_id",
+											"workflow_id",
+											"phase",
+											"cursor_json",
+											"sequence",
+											"planned",
+											"applied",
+											"failed_at",
+											"updated_at"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "null"
+									}
+								]
+							}
+						},
+						"required": [
+							"progress"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminUnifiedPermissionsBackfillInput = {\n\tapply?: boolean\n}",
+					"outputTypeDefinition": "type AdminUnifiedPermissionsBackfillOutput = {\n\tworkflowId?: string\n\tprogress: {\n\torg_id: string\n\tworkflow_id: string\n\tphase: \"inventory\" | \"apply\" | \"verify\" | \"complete\"\n\tcursor_json: string | null\n\tsequence: number\n\tplanned: number\n\tapplied: number\n\tfailed_at: string | null\n\tupdated_at: string\n} | null\n}"
+				},
+				{
+					"name": "adminUnifiedPermissionsCoverage",
+					"domain": "admin",
+					"description": "Read unified-permission coverage counts or activate the verified model for one org or all verified orgs.",
+					"keywords": [
+						"admin",
+						"permission",
+						"backfill",
+						"coverage",
+						"activate"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"oneOf": [
+							{
+								"type": "object",
+								"properties": {
+									"action": {
+										"type": "string",
+										"const": "status"
+									},
+									"orgId": {
+										"type": "string",
+										"minLength": 1
+									}
+								},
+								"required": [
+									"action"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"action": {
+										"type": "string",
+										"const": "activate"
+									},
+									"orgId": {
+										"type": "string",
+										"minLength": 1
+									}
+								},
+								"required": [
+									"action",
+									"orgId"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"action": {
+										"type": "string",
+										"const": "activate_all_verified"
+									}
+								},
+								"required": [
+									"action"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"total": {
+										"type": "number"
+									},
+									"verified": {
+										"type": "number"
+									},
+									"activated": {
+										"type": "number"
+									}
+								},
+								"required": [
+									"total",
+									"verified",
+									"activated"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"activated": {
+										"type": "number"
+									}
+								},
+								"required": [
+									"activated"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type AdminUnifiedPermissionsCoverageInput = {\n\taction: \"status\"\n\torgId?: string\n} | {\n\taction: \"activate\"\n\torgId: string\n} | {\n\taction: \"activate_all_verified\"\n}",
+					"outputTypeDefinition": "type AdminUnifiedPermissionsCoverageOutput = {\n\ttotal: number\n\tverified: number\n\tactivated: number\n} | {\n\tactivated: number\n}"
 				},
 				{
 					"name": "adminRunLogSqlBilling",
@@ -37283,7 +37843,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "email:read",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -37385,7 +37945,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "email:read",
+					"orgPermission": {
+						"targetlessOwner": "email:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -37475,7 +38037,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "email:read",
+					"orgPermission": {
+						"targetlessOwner": "email:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -37618,7 +38182,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "email:read",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -38140,7 +38704,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "email:read",
+					"orgPermission": {
+						"targetlessOwner": "email:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -38485,7 +39051,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": true,
-					"orgPermission": "email:delete",
+					"orgPermission": {
+						"targetlessOwner": "email:delete"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -38542,7 +39110,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": false,
-					"orgPermission": "email:write",
+					"orgPermission": {
+						"targetlessOwner": "email:write"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -42625,7 +43195,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "file:read",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"featureFlag": "files-workspace",
@@ -45176,7 +45746,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "file:read",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"featureFlag": "files-workspace",
@@ -48289,7 +48859,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "integration:read",
+					"orgPermission": "integration:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -48618,7 +49188,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "integration:read",
+					"orgPermission": "integration:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -48972,7 +49542,7 @@ export const capabilityManifest = {
 				{
 					"name": "integrationMemberConnectionList",
 					"domain": "integrations",
-					"description": "List members' own OAuth connections made through this org's OAuth apps (ADR 0068). Each one belongs to the member and works only in this org, only in that member's runs. Shows the member, app, account label, and connected date; never tokens or scopes.",
+					"description": "List members' OAuth connections made through this org's OAuth apps on which you hold integration:manage_access. Each connection belongs to the member and works only in this org, only in that member's runs. Shows the member, app, account label, and connected date; never tokens or scopes.",
 					"keywords": [
 						"integration",
 						"oauth",
@@ -49091,7 +49661,7 @@ export const capabilityManifest = {
 				{
 					"name": "integrationMemberConnectionRevoke",
 					"domain": "integrations",
-					"description": "Revoke a member's own OAuth connection made through this org's OAuth app (ADR 0068). Wipes it from the member's personal org, removes its grant to this org, and revokes the token with the provider when the provider supports it. `upstream` says what the provider did; a provider failure never blocks the local wipe.",
+					"description": "Revoke a member's OAuth connection made through an app on which you hold integration:manage_access. Wipes it from the member's personal org, removes its grant to this org, and revokes the token with the provider when supported. `upstream` says what the provider did; a provider failure never blocks the local wipe.",
 					"keywords": [
 						"integration",
 						"oauth",
@@ -49153,7 +49723,7 @@ export const capabilityManifest = {
 				{
 					"name": "integrationOauthAppList",
 					"domain": "integrations",
-					"description": "List OAuth apps for the signed-in user with connection counts and the connection names that share each app. Use this before rotating client credentials so one write updates every sibling connection.",
+					"description": "List OAuth apps you can view, with their grantable credential IDs, connection counts, and the connection names that share each app. Use this before rotating client credentials so one write updates every sibling connection.",
 					"keywords": [
 						"integration",
 						"oauth",
@@ -49167,7 +49737,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "integration:read",
+					"orgPermission": "integration:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -49186,6 +49756,10 @@ export const capabilityManifest = {
 								"items": {
 									"type": "object",
 									"properties": {
+										"credential_id": {
+											"type": "string",
+											"minLength": 1
+										},
 										"slug": {
 											"type": "string",
 											"minLength": 1
@@ -49352,6 +49926,7 @@ export const capabilityManifest = {
 										}
 									},
 									"required": [
+										"credential_id",
 										"slug",
 										"provider",
 										"label",
@@ -49381,12 +49956,12 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type IntegrationOauthAppListInput = Record<string, never>",
-					"outputTypeDefinition": "type IntegrationOauthAppListOutput = {\n\tapps: Array<{\n\tslug: string\n\tprovider: string\n\tlabel: string | null\n\tclientId: string\n\thasClientSecret: boolean\n\ttokenUrl: string\n\tauthorizeUrl: string | null\n\tdeviceAuthorizationUrl: string | null\n\tapiBaseUrl: string | null\n\tflow: \"pkce\" | \"confidential\" | \"device\"\n\tusePkce: boolean | null\n\ttokenExchangeStyle: \"form\" | \"basic-json\" | \"basic-form\" | null\n\tscopeSeparator: string | null\n\textraAuthorizeParams: Record<string, string>\n\tconnectionCount: number\n\tconnections: Array<{\n\tname: string\n\taccountLabel: string | null\n}>\n\tlogoPath?: string | null\n\tautoLogoPath?: string | null\n\tlogoSource?: \"upload\" | \"favicon\" | null\n\tcreatedAt: string\n\tupdatedAt: string\n}>\n}"
+					"outputTypeDefinition": "type IntegrationOauthAppListOutput = {\n\tapps: Array<{\n\tcredential_id: string\n\tslug: string\n\tprovider: string\n\tlabel: string | null\n\tclientId: string\n\thasClientSecret: boolean\n\ttokenUrl: string\n\tauthorizeUrl: string | null\n\tdeviceAuthorizationUrl: string | null\n\tapiBaseUrl: string | null\n\tflow: \"pkce\" | \"confidential\" | \"device\"\n\tusePkce: boolean | null\n\ttokenExchangeStyle: \"form\" | \"basic-json\" | \"basic-form\" | null\n\tscopeSeparator: string | null\n\textraAuthorizeParams: Record<string, string>\n\tconnectionCount: number\n\tconnections: Array<{\n\tname: string\n\taccountLabel: string | null\n}>\n\tlogoPath?: string | null\n\tautoLogoPath?: string | null\n\tlogoSource?: \"upload\" | \"favicon\" | null\n\tcreatedAt: string\n\tupdatedAt: string\n}>\n}"
 				},
 				{
 					"name": "integrationOauthAppDelete",
 					"domain": "integrations",
-					"description": "Delete a user-registered OAuth app and every connection on it. Built-in (platform) apps cannot be deleted this way — disconnect their connections with integrationDelete instead.",
+					"description": "Delete a user-registered OAuth app you hold integration:delete on and every connection on it. Built-in (platform) apps cannot be deleted this way — disconnect their connections with integrationDelete instead.",
 					"keywords": [
 						"integration",
 						"oauth",
@@ -49443,7 +50018,7 @@ export const capabilityManifest = {
 				{
 					"name": "integrationOauthAppRotateCredentials",
 					"domain": "integrations",
-					"description": "Rotate the client id on a shared OAuth app. Every connection on that app sees the new client id on the next join — one write instead of updating each connection. A new client id drops the saved client secret; enter the new secret at /account/integrations.",
+					"description": "Rotate the client id on a shared OAuth app you hold integration:write on. Every connection on that app sees the new client id on the next join — one write instead of updating each connection. A new client id drops the saved client secret; enter the new secret at /account/integrations.",
 					"keywords": [
 						"integration",
 						"oauth",
@@ -49489,6 +50064,10 @@ export const capabilityManifest = {
 							"app": {
 								"type": "object",
 								"properties": {
+									"credential_id": {
+										"type": "string",
+										"minLength": 1
+									},
 									"slug": {
 										"type": "string",
 										"minLength": 1
@@ -49655,6 +50234,7 @@ export const capabilityManifest = {
 									}
 								},
 								"required": [
+									"credential_id",
 									"slug",
 									"provider",
 									"label",
@@ -49683,7 +50263,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type IntegrationOauthAppRotateCredentialsInput = {\n\t/** OAuth app slug whose client credentials should be rotated. */\n\tslug: string\n\t/** New OAuth client id (inline value). */\n\tclientId: string\n}",
-					"outputTypeDefinition": "type IntegrationOauthAppRotateCredentialsOutput = {\n\tapp: {\n\tslug: string\n\tprovider: string\n\tlabel: string | null\n\tclientId: string\n\thasClientSecret: boolean\n\ttokenUrl: string\n\tauthorizeUrl: string | null\n\tdeviceAuthorizationUrl: string | null\n\tapiBaseUrl: string | null\n\tflow: \"pkce\" | \"confidential\" | \"device\"\n\tusePkce: boolean | null\n\ttokenExchangeStyle: \"form\" | \"basic-json\" | \"basic-form\" | null\n\tscopeSeparator: string | null\n\textraAuthorizeParams: Record<string, string>\n\tconnectionCount: number\n\tconnections: Array<{\n\tname: string\n\taccountLabel: string | null\n}>\n\tlogoPath?: string | null\n\tautoLogoPath?: string | null\n\tlogoSource?: \"upload\" | \"favicon\" | null\n\tcreatedAt: string\n\tupdatedAt: string\n}\n}"
+					"outputTypeDefinition": "type IntegrationOauthAppRotateCredentialsOutput = {\n\tapp: {\n\tcredential_id: string\n\tslug: string\n\tprovider: string\n\tlabel: string | null\n\tclientId: string\n\thasClientSecret: boolean\n\ttokenUrl: string\n\tauthorizeUrl: string | null\n\tdeviceAuthorizationUrl: string | null\n\tapiBaseUrl: string | null\n\tflow: \"pkce\" | \"confidential\" | \"device\"\n\tusePkce: boolean | null\n\ttokenExchangeStyle: \"form\" | \"basic-json\" | \"basic-form\" | null\n\tscopeSeparator: string | null\n\textraAuthorizeParams: Record<string, string>\n\tconnectionCount: number\n\tconnections: Array<{\n\tname: string\n\taccountLabel: string | null\n}>\n\tlogoPath?: string | null\n\tautoLogoPath?: string | null\n\tlogoSource?: \"upload\" | \"favicon\" | null\n\tcreatedAt: string\n\tupdatedAt: string\n}\n}"
 				},
 				{
 					"name": "integrationPlatformAppList",
@@ -49701,7 +50281,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "integration:read",
+					"orgPermission": "integration:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -50358,7 +50938,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "job:read",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -51792,7 +52372,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "job:read",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -52057,7 +52637,7 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": true,
 					"destructive": true,
-					"orgPermission": "job:execute",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -52281,7 +52861,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "integration:read",
+					"orgPermission": "integration:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -55186,7 +55766,7 @@ export const capabilityManifest = {
 								"maxLength": 100
 							},
 							"scopes": {
-								"description": "Org-permission scopes for the eventual `kody_at_`. Omit for the same scopes `kody login` gets: every org permission, capped by your org role on each request and by a parent API token's own scopes. Pass a list only when you want a narrower token; it replaces the default. There is no write-implies-read hierarchy.\n`file:read`: Granted `file:read` in this org.\n`file:comment`: Granted `file:comment` in this org.\n`file:write`: Granted `file:write` in this org.\n`file:delete`: Granted `file:delete` in this org.\n`file:manage_access`: Granted `file:manage_access` in this org.\n`package:read`: Read saved packages and package-backed resources.\n`package:execute`: Execute saved packages.\n`package:write`: Change saved packages and package-backed resources.\n`package:delete`: Delete saved packages.\n`package:publish`: Publish packages to the community catalog.\n`package:manage_access`: Manage package access grants.\n`app:read`: Read package apps.\n`app:execute`: Run package apps.\n`app:write`: Granted `app:write` in this org.\n`app:delete`: Granted `app:delete` in this org.\n`app:manage_access`: Granted `app:manage_access` in this org.\n`job:read`: Read package jobs and workflow runs.\n`job:execute`: Run package jobs.\n`job:write`: Granted `job:write` in this org.\n`job:manage_access`: Granted `job:manage_access` in this org.\n`secret:use`: Use secrets without reading plaintext.\n`secret:read`: Granted `secret:read` in this org.\n`secret:read_local`: Read secret values on this machine with the Kody CLI, only for secrets a person turned on local reads for.\n`secret:write`: Change existing secrets (plaintext is never returned).\n`secret:delete`: Granted `secret:delete` in this org.\n`secret:manage_access`: Granted `secret:manage_access` in this org.\n`integration:use`: Use connected integrations.\n`integration:read`: Read OAuth integrations and connected MCP servers.\n`integration:write`: Granted `integration:write` in this org.\n`integration:delete`: Granted `integration:delete` in this org.\n`integration:manage_access`: Granted `integration:manage_access` in this org.\n`memory:read`: Read memories and MCP server instructions.\n`memory:write`: Change existing memories.\n`memory:delete`: Granted `memory:delete` in this org.\n`memory:manage_access`: Granted `memory:manage_access` in this org.\n`email:read`: Read inboxes and messages.\n`email:send`: Send email.\n`email:write`: Granted `email:write` in this org.\n`email:delete`: Granted `email:delete` in this org.\n`email:manage_access`: Granted `email:manage_access` in this org.\n`execution_context:read`: Granted `execution_context:read` in this org.\n`execution_context:execute`: Granted `execution_context:execute` in this org.\n`execution_context:command`: Granted `execution_context:command` in this org.\n`execution_context:write`: Granted `execution_context:write` in this org.\n`execution_context:delete`: Granted `execution_context:delete` in this org.\n`execution_context:manage_access`: Granted `execution_context:manage_access` in this org.\n`machine_capability:use`: Granted `machine_capability:use` in this org.\n`file:create`: Granted `file:create` in this org.\n`package:create`: Create saved packages.\n`secret:create`: Create new secrets.\n`integration:create`: Granted `integration:create` in this org.\n`memory:create`: Create new memories.\n`execution_context:create`: Granted `execution_context:create` in this org.\n`org:read`: Read this org’s profile, members, and billing summary.\n`org:write`: Change this org’s profile and settings.\n`org:delete`: Delete this org.\n`org:execute`: Run execute and local CapabilityProxy hops for this org (API tokens need this scope; CLI `kody login` OAuth is a separate credential).\n`search:read`: Run unified Kody search.\n`member:read`: Read org members.\n`member:write`: Invite and change org members.\n`member:delete`: Remove org members.\n`team:read`: Read teams.\n`team:write`: Create and change teams.\n`team:delete`: Delete teams.\n`billing:read`: Read billing and plan.\n`billing:write`: Change billing and plan.\n`audit:read`: Read the org audit log.\n`token:read`: List and inspect API tokens.\n`token:delete`: Revoke API tokens.\n`profile:manage`: Create, list, shorten, and revoke your profiles (Owners: list and revoke any profile in the org).",
+								"description": "Org-permission scopes for the eventual `kody_at_`. Omit for the same scopes `kody login` gets: every org permission, capped by your org role on each request and by a parent API token's own scopes. Pass a list only when you want a narrower token; it replaces the default. There is no write-implies-read hierarchy.\n`file:read`: Granted `file:read` in this org.\n`file:comment`: Granted `file:comment` in this org.\n`file:write`: Granted `file:write` in this org.\n`file:delete`: Granted `file:delete` in this org.\n`file:manage_access`: Granted `file:manage_access` in this org.\n`package:read`: Read saved packages and package-backed resources.\n`package:execute`: Execute saved packages.\n`package:write`: Change saved packages and package-backed resources.\n`package:delete`: Delete saved packages.\n`package:publish`: Publish packages to the community catalog.\n`package:manage_access`: Manage package access grants.\n`app:read`: Read package apps.\n`app:execute`: Run package apps.\n`app:write`: Granted `app:write` in this org.\n`app:delete`: Granted `app:delete` in this org.\n`app:manage_access`: Granted `app:manage_access` in this org.\n`job:read`: Read package jobs and workflow runs.\n`job:execute`: Run package jobs.\n`job:write`: Granted `job:write` in this org.\n`job:manage_access`: Granted `job:manage_access` in this org.\n`secret:use`: Use secrets without reading plaintext.\n`secret:view`: See secret metadata without reading plaintext.\n`secret:read`: Read secret values on this machine with the Kody CLI, only for secrets a person turned on local reads for.\n`secret:write`: Change existing secrets (plaintext is never returned).\n`secret:delete`: Granted `secret:delete` in this org.\n`secret:manage_access`: Granted `secret:manage_access` in this org.\n`integration:use`: Use connected integrations.\n`integration:view`: See OAuth integration and connected MCP server metadata.\n`integration:write`: Granted `integration:write` in this org.\n`integration:delete`: Granted `integration:delete` in this org.\n`integration:manage_access`: Granted `integration:manage_access` in this org.\n`memory:read`: Read memories and MCP server instructions.\n`memory:write`: Change existing memories.\n`memory:delete`: Granted `memory:delete` in this org.\n`memory:manage_access`: Granted `memory:manage_access` in this org.\n`email:read`: Read inboxes and messages.\n`email:send`: Send email.\n`email:write`: Granted `email:write` in this org.\n`email:delete`: Granted `email:delete` in this org.\n`email:manage_access`: Granted `email:manage_access` in this org.\n`execution_context:read`: Granted `execution_context:read` in this org.\n`execution_context:execute`: Granted `execution_context:execute` in this org.\n`execution_context:command`: Granted `execution_context:command` in this org.\n`execution_context:write`: Granted `execution_context:write` in this org.\n`execution_context:delete`: Granted `execution_context:delete` in this org.\n`execution_context:manage_access`: Granted `execution_context:manage_access` in this org.\n`machine_capability:use`: Granted `machine_capability:use` in this org.\n`file:create`: Granted `file:create` in this org.\n`package:create`: Create saved packages.\n`secret:create`: Create new secrets.\n`integration:create`: Granted `integration:create` in this org.\n`memory:create`: Create new memories.\n`execution_context:create`: Granted `execution_context:create` in this org.\n`org:read`: Read this org’s profile, members, and billing summary.\n`org:write`: Change this org’s profile and settings.\n`org:delete`: Delete this org.\n`org:execute`: Run execute and local CapabilityProxy hops for this org (API tokens need this scope; CLI `kody login` OAuth is a separate credential).\n`search:read`: Run unified Kody search.\n`member:read`: Read org members.\n`member:write`: Invite and change org members.\n`member:delete`: Remove org members.\n`team:read`: Read teams.\n`team:write`: Create and change teams.\n`team:delete`: Delete teams.\n`billing:read`: Read billing and plan.\n`billing:write`: Change billing and plan.\n`audit:read`: Read the org audit log.\n`token:read`: List and inspect API tokens.\n`token:delete`: Revoke API tokens.\n`profile:manage`: Create, list, shorten, and revoke your profiles (Owners: list and revoke any profile in the org).",
 								"minItems": 1,
 								"type": "array",
 								"items": {
@@ -55215,13 +55795,13 @@ export const capabilityManifest = {
 												"job:write",
 												"job:manage_access",
 												"secret:use",
+												"secret:view",
 												"secret:read",
-												"secret:read_local",
 												"secret:write",
 												"secret:delete",
 												"secret:manage_access",
 												"integration:use",
-												"integration:read",
+												"integration:view",
 												"integration:write",
 												"integration:delete",
 												"integration:manage_access",
@@ -55352,13 +55932,13 @@ export const capabilityManifest = {
 										"job:write",
 										"job:manage_access",
 										"secret:use",
+										"secret:view",
 										"secret:read",
-										"secret:read_local",
 										"secret:write",
 										"secret:delete",
 										"secret:manage_access",
 										"integration:use",
-										"integration:read",
+										"integration:view",
 										"integration:write",
 										"integration:delete",
 										"integration:manage_access",
@@ -55426,8 +56006,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type CliCredentialBootstrapInput = {\n\t/** Label for the eventual API token (default `kody-cli-bootstrap`). */\n\tname?: string\n\t/**\n\t * Org-permission scopes for the eventual `kody_at_`. Omit for the same scopes `kody login` gets: every org permission, capped by your org role on each request and by a parent API token's own scopes. Pass a list only when you want a narrower token; it replaces the default. There is no write-implies-read hierarchy.\n\t * `file:read`: Granted `file:read` in this org.\n\t * `file:comment`: Granted `file:comment` in this org.\n\t * `file:write`: Granted `file:write` in this org.\n\t * `file:delete`: Granted `file:delete` in this org.\n\t * `file:manage_access`: Granted `file:manage_access` in this org.\n\t * `package:read`: Read saved packages and package-backed resources.\n\t * `package:execute`: Execute saved packages.\n\t * `package:write`: Change saved packages and package-backed resources.\n\t * `package:delete`: Delete saved packages.\n\t * `package:publish`: Publish packages to the community catalog.\n\t * `package:manage_access`: Manage package access grants.\n\t * `app:read`: Read package apps.\n\t * `app:execute`: Run package apps.\n\t * `app:write`: Granted `app:write` in this org.\n\t * `app:delete`: Granted `app:delete` in this org.\n\t * `app:manage_access`: Granted `app:manage_access` in this org.\n\t * `job:read`: Read package jobs and workflow runs.\n\t * `job:execute`: Run package jobs.\n\t * `job:write`: Granted `job:write` in this org.\n\t * `job:manage_access`: Granted `job:manage_access` in this org.\n\t * `secret:use`: Use secrets without reading plaintext.\n\t * `secret:read`: Granted `secret:read` in this org.\n\t * `secret:read_local`: Read secret values on this machine with the Kody CLI, only for secrets a person turned on local reads for.\n\t * `secret:write`: Change existing secrets (plaintext is never returned).\n\t * `secret:delete`: Granted `secret:delete` in this org.\n\t * `secret:manage_access`: Granted `secret:manage_access` in this org.\n\t * `integration:use`: Use connected integrations.\n\t * `integration:read`: Read OAuth integrations and connected MCP servers.\n\t * `integration:write`: Granted `integration:write` in this org.\n\t * `integration:delete`: Granted `integration:delete` in this org.\n\t * `integration:manage_access`: Granted `integration:manage_access` in this org.\n\t * `memory:read`: Read memories and MCP server instructions.\n\t * `memory:write`: Change existing memories.\n\t * `memory:delete`: Granted `memory:delete` in this org.\n\t * `memory:manage_access`: Granted `memory:manage_access` in this org.\n\t * `email:read`: Read inboxes and messages.\n\t * `email:send`: Send email.\n\t * `email:write`: Granted `email:write` in this org.\n\t * `email:delete`: Granted `email:delete` in this org.\n\t * `email:manage_access`: Granted `email:manage_access` in this org.\n\t * `execution_context:read`: Granted `execution_context:read` in this org.\n\t * `execution_context:execute`: Granted `execution_context:execute` in this org.\n\t * `execution_context:command`: Granted `execution_context:command` in this org.\n\t * `execution_context:write`: Granted `execution_context:write` in this org.\n\t * `execution_context:delete`: Granted `execution_context:delete` in this org.\n\t * `execution_context:manage_access`: Granted `execution_context:manage_access` in this org.\n\t * `machine_capability:use`: Granted `machine_capability:use` in this org.\n\t * `file:create`: Granted `file:create` in this org.\n\t * `package:create`: Create saved packages.\n\t * `secret:create`: Create new secrets.\n\t * `integration:create`: Granted `integration:create` in this org.\n\t * `memory:create`: Create new memories.\n\t * `execution_context:create`: Granted `execution_context:create` in this org.\n\t * `org:read`: Read this org’s profile, members, and billing summary.\n\t * `org:write`: Change this org’s profile and settings.\n\t * `org:delete`: Delete this org.\n\t * `org:execute`: Run execute and local CapabilityProxy hops for this org (API tokens need this scope; CLI `kody login` OAuth is a separate credential).\n\t * `search:read`: Run unified Kody search.\n\t * `member:read`: Read org members.\n\t * `member:write`: Invite and change org members.\n\t * `member:delete`: Remove org members.\n\t * `team:read`: Read teams.\n\t * `team:write`: Create and change teams.\n\t * `team:delete`: Delete teams.\n\t * `billing:read`: Read billing and plan.\n\t * `billing:write`: Change billing and plan.\n\t * `audit:read`: Read the org audit log.\n\t * `token:read`: List and inspect API tokens.\n\t * `token:delete`: Revoke API tokens.\n\t * `profile:manage`: Create, list, shorten, and revoke your profiles (Owners: list and revoke any profile in the org).\n\t */\n\tscopes?: Array<\"file:read\" | \"file:comment\" | \"file:write\" | \"file:delete\" | \"file:manage_access\" | \"package:read\" | \"package:execute\" | \"package:write\" | \"package:delete\" | \"package:publish\" | \"package:manage_access\" | \"app:read\" | \"app:execute\" | \"app:write\" | \"app:delete\" | \"app:manage_access\" | \"job:read\" | \"job:execute\" | \"job:write\" | \"job:manage_access\" | \"secret:use\" | \"secret:read\" | \"secret:read_local\" | \"secret:write\" | \"secret:delete\" | \"secret:manage_access\" | \"integration:use\" | \"integration:read\" | \"integration:write\" | \"integration:delete\" | \"integration:manage_access\" | \"memory:read\" | \"memory:write\" | \"memory:delete\" | \"memory:manage_access\" | \"email:read\" | \"email:send\" | \"email:write\" | \"email:delete\" | \"email:manage_access\" | \"execution_context:read\" | \"execution_context:execute\" | \"execution_context:command\" | \"execution_context:write\" | \"execution_context:delete\" | \"execution_context:manage_access\" | \"machine_capability:use\" | \"file:create\" | \"package:create\" | \"secret:create\" | \"integration:create\" | \"memory:create\" | \"execution_context:create\" | \"org:read\" | \"org:write\" | \"org:delete\" | \"org:execute\" | \"search:read\" | \"member:read\" | \"member:write\" | \"member:delete\" | \"team:read\" | \"team:write\" | \"team:delete\" | \"billing:read\" | \"billing:write\" | \"audit:read\" | \"token:read\" | \"token:delete\" | \"profile:manage\" | \"app:create\" | \"email:create\" | \"job:create\" | \"job:delete\">\n\t/** Optional. Omit for the `kody login` lifetime (`long` = 14d idle / 3mo max, clamped to a parent API token). `short` = 1h idle / 24h max. Or set both idle_ttl_seconds and max_lifetime_seconds. */\n\tlifetime?: \"short\" | \"long\"\n\t/** Seconds without use before the eventual token expires. Set together with max_lifetime_seconds instead of lifetime. */\n\tidle_ttl_seconds?: number\n\t/** Absolute lifetime cap for the eventual token in seconds. Set together with idle_ttl_seconds instead of lifetime. */\n\tmax_lifetime_seconds?: number\n\t/** How long the one-shot bootstrap code stays redeemable (default 600). */\n\tredeem_ttl_seconds?: number\n}",
-					"outputTypeDefinition": "type CliCredentialBootstrapOutput = {\n\t/** One-shot code for the CLI (`kody_bc_…`). Not an API token. Run the returned `cli_command` — do not paste a `kody_at_` into chat. */\n\tbootstrap_code: string\n\t/** Absolute redeem deadline (ISO-8601). */\n\texpires_at: string\n\t/** Ready-to-run CLI command that redeems the code and saves it as the CLI credential, the same slot `kody login` uses, without a second interactive OAuth. Includes lifetime flags for older CLIs. */\n\tcli_command: string\n\tname: string\n\tscopes: Array<\"file:read\" | \"file:comment\" | \"file:write\" | \"file:delete\" | \"file:manage_access\" | \"package:read\" | \"package:execute\" | \"package:write\" | \"package:delete\" | \"package:publish\" | \"package:manage_access\" | \"app:read\" | \"app:execute\" | \"app:write\" | \"app:delete\" | \"app:manage_access\" | \"job:read\" | \"job:execute\" | \"job:write\" | \"job:manage_access\" | \"secret:use\" | \"secret:read\" | \"secret:read_local\" | \"secret:write\" | \"secret:delete\" | \"secret:manage_access\" | \"integration:use\" | \"integration:read\" | \"integration:write\" | \"integration:delete\" | \"integration:manage_access\" | \"memory:read\" | \"memory:write\" | \"memory:delete\" | \"memory:manage_access\" | \"email:read\" | \"email:send\" | \"email:write\" | \"email:delete\" | \"email:manage_access\" | \"execution_context:read\" | \"execution_context:execute\" | \"execution_context:command\" | \"execution_context:write\" | \"execution_context:delete\" | \"execution_context:manage_access\" | \"machine_capability:use\" | \"file:create\" | \"package:create\" | \"secret:create\" | \"integration:create\" | \"memory:create\" | \"execution_context:create\" | \"org:read\" | \"org:write\" | \"org:delete\" | \"org:execute\" | \"search:read\" | \"member:read\" | \"member:write\" | \"member:delete\" | \"team:read\" | \"team:write\" | \"team:delete\" | \"billing:read\" | \"billing:write\" | \"audit:read\" | \"token:read\" | \"token:delete\" | \"profile:manage\">\n\tidle_ttl_seconds: number\n\tmax_lifetime_seconds: number\n}"
+					"inputTypeDefinition": "type CliCredentialBootstrapInput = {\n\t/** Label for the eventual API token (default `kody-cli-bootstrap`). */\n\tname?: string\n\t/**\n\t * Org-permission scopes for the eventual `kody_at_`. Omit for the same scopes `kody login` gets: every org permission, capped by your org role on each request and by a parent API token's own scopes. Pass a list only when you want a narrower token; it replaces the default. There is no write-implies-read hierarchy.\n\t * `file:read`: Granted `file:read` in this org.\n\t * `file:comment`: Granted `file:comment` in this org.\n\t * `file:write`: Granted `file:write` in this org.\n\t * `file:delete`: Granted `file:delete` in this org.\n\t * `file:manage_access`: Granted `file:manage_access` in this org.\n\t * `package:read`: Read saved packages and package-backed resources.\n\t * `package:execute`: Execute saved packages.\n\t * `package:write`: Change saved packages and package-backed resources.\n\t * `package:delete`: Delete saved packages.\n\t * `package:publish`: Publish packages to the community catalog.\n\t * `package:manage_access`: Manage package access grants.\n\t * `app:read`: Read package apps.\n\t * `app:execute`: Run package apps.\n\t * `app:write`: Granted `app:write` in this org.\n\t * `app:delete`: Granted `app:delete` in this org.\n\t * `app:manage_access`: Granted `app:manage_access` in this org.\n\t * `job:read`: Read package jobs and workflow runs.\n\t * `job:execute`: Run package jobs.\n\t * `job:write`: Granted `job:write` in this org.\n\t * `job:manage_access`: Granted `job:manage_access` in this org.\n\t * `secret:use`: Use secrets without reading plaintext.\n\t * `secret:view`: See secret metadata without reading plaintext.\n\t * `secret:read`: Read secret values on this machine with the Kody CLI, only for secrets a person turned on local reads for.\n\t * `secret:write`: Change existing secrets (plaintext is never returned).\n\t * `secret:delete`: Granted `secret:delete` in this org.\n\t * `secret:manage_access`: Granted `secret:manage_access` in this org.\n\t * `integration:use`: Use connected integrations.\n\t * `integration:view`: See OAuth integration and connected MCP server metadata.\n\t * `integration:write`: Granted `integration:write` in this org.\n\t * `integration:delete`: Granted `integration:delete` in this org.\n\t * `integration:manage_access`: Granted `integration:manage_access` in this org.\n\t * `memory:read`: Read memories and MCP server instructions.\n\t * `memory:write`: Change existing memories.\n\t * `memory:delete`: Granted `memory:delete` in this org.\n\t * `memory:manage_access`: Granted `memory:manage_access` in this org.\n\t * `email:read`: Read inboxes and messages.\n\t * `email:send`: Send email.\n\t * `email:write`: Granted `email:write` in this org.\n\t * `email:delete`: Granted `email:delete` in this org.\n\t * `email:manage_access`: Granted `email:manage_access` in this org.\n\t * `execution_context:read`: Granted `execution_context:read` in this org.\n\t * `execution_context:execute`: Granted `execution_context:execute` in this org.\n\t * `execution_context:command`: Granted `execution_context:command` in this org.\n\t * `execution_context:write`: Granted `execution_context:write` in this org.\n\t * `execution_context:delete`: Granted `execution_context:delete` in this org.\n\t * `execution_context:manage_access`: Granted `execution_context:manage_access` in this org.\n\t * `machine_capability:use`: Granted `machine_capability:use` in this org.\n\t * `file:create`: Granted `file:create` in this org.\n\t * `package:create`: Create saved packages.\n\t * `secret:create`: Create new secrets.\n\t * `integration:create`: Granted `integration:create` in this org.\n\t * `memory:create`: Create new memories.\n\t * `execution_context:create`: Granted `execution_context:create` in this org.\n\t * `org:read`: Read this org’s profile, members, and billing summary.\n\t * `org:write`: Change this org’s profile and settings.\n\t * `org:delete`: Delete this org.\n\t * `org:execute`: Run execute and local CapabilityProxy hops for this org (API tokens need this scope; CLI `kody login` OAuth is a separate credential).\n\t * `search:read`: Run unified Kody search.\n\t * `member:read`: Read org members.\n\t * `member:write`: Invite and change org members.\n\t * `member:delete`: Remove org members.\n\t * `team:read`: Read teams.\n\t * `team:write`: Create and change teams.\n\t * `team:delete`: Delete teams.\n\t * `billing:read`: Read billing and plan.\n\t * `billing:write`: Change billing and plan.\n\t * `audit:read`: Read the org audit log.\n\t * `token:read`: List and inspect API tokens.\n\t * `token:delete`: Revoke API tokens.\n\t * `profile:manage`: Create, list, shorten, and revoke your profiles (Owners: list and revoke any profile in the org).\n\t */\n\tscopes?: Array<\"file:read\" | \"file:comment\" | \"file:write\" | \"file:delete\" | \"file:manage_access\" | \"package:read\" | \"package:execute\" | \"package:write\" | \"package:delete\" | \"package:publish\" | \"package:manage_access\" | \"app:read\" | \"app:execute\" | \"app:write\" | \"app:delete\" | \"app:manage_access\" | \"job:read\" | \"job:execute\" | \"job:write\" | \"job:manage_access\" | \"secret:use\" | \"secret:view\" | \"secret:read\" | \"secret:write\" | \"secret:delete\" | \"secret:manage_access\" | \"integration:use\" | \"integration:view\" | \"integration:write\" | \"integration:delete\" | \"integration:manage_access\" | \"memory:read\" | \"memory:write\" | \"memory:delete\" | \"memory:manage_access\" | \"email:read\" | \"email:send\" | \"email:write\" | \"email:delete\" | \"email:manage_access\" | \"execution_context:read\" | \"execution_context:execute\" | \"execution_context:command\" | \"execution_context:write\" | \"execution_context:delete\" | \"execution_context:manage_access\" | \"machine_capability:use\" | \"file:create\" | \"package:create\" | \"secret:create\" | \"integration:create\" | \"memory:create\" | \"execution_context:create\" | \"org:read\" | \"org:write\" | \"org:delete\" | \"org:execute\" | \"search:read\" | \"member:read\" | \"member:write\" | \"member:delete\" | \"team:read\" | \"team:write\" | \"team:delete\" | \"billing:read\" | \"billing:write\" | \"audit:read\" | \"token:read\" | \"token:delete\" | \"profile:manage\" | \"app:create\" | \"email:create\" | \"job:create\" | \"job:delete\">\n\t/** Optional. Omit for the `kody login` lifetime (`long` = 14d idle / 3mo max, clamped to a parent API token). `short` = 1h idle / 24h max. Or set both idle_ttl_seconds and max_lifetime_seconds. */\n\tlifetime?: \"short\" | \"long\"\n\t/** Seconds without use before the eventual token expires. Set together with max_lifetime_seconds instead of lifetime. */\n\tidle_ttl_seconds?: number\n\t/** Absolute lifetime cap for the eventual token in seconds. Set together with idle_ttl_seconds instead of lifetime. */\n\tmax_lifetime_seconds?: number\n\t/** How long the one-shot bootstrap code stays redeemable (default 600). */\n\tredeem_ttl_seconds?: number\n}",
+					"outputTypeDefinition": "type CliCredentialBootstrapOutput = {\n\t/** One-shot code for the CLI (`kody_bc_…`). Not an API token. Run the returned `cli_command` — do not paste a `kody_at_` into chat. */\n\tbootstrap_code: string\n\t/** Absolute redeem deadline (ISO-8601). */\n\texpires_at: string\n\t/** Ready-to-run CLI command that redeems the code and saves it as the CLI credential, the same slot `kody login` uses, without a second interactive OAuth. Includes lifetime flags for older CLIs. */\n\tcli_command: string\n\tname: string\n\tscopes: Array<\"file:read\" | \"file:comment\" | \"file:write\" | \"file:delete\" | \"file:manage_access\" | \"package:read\" | \"package:execute\" | \"package:write\" | \"package:delete\" | \"package:publish\" | \"package:manage_access\" | \"app:read\" | \"app:execute\" | \"app:write\" | \"app:delete\" | \"app:manage_access\" | \"job:read\" | \"job:execute\" | \"job:write\" | \"job:manage_access\" | \"secret:use\" | \"secret:view\" | \"secret:read\" | \"secret:write\" | \"secret:delete\" | \"secret:manage_access\" | \"integration:use\" | \"integration:view\" | \"integration:write\" | \"integration:delete\" | \"integration:manage_access\" | \"memory:read\" | \"memory:write\" | \"memory:delete\" | \"memory:manage_access\" | \"email:read\" | \"email:send\" | \"email:write\" | \"email:delete\" | \"email:manage_access\" | \"execution_context:read\" | \"execution_context:execute\" | \"execution_context:command\" | \"execution_context:write\" | \"execution_context:delete\" | \"execution_context:manage_access\" | \"machine_capability:use\" | \"file:create\" | \"package:create\" | \"secret:create\" | \"integration:create\" | \"memory:create\" | \"execution_context:create\" | \"org:read\" | \"org:write\" | \"org:delete\" | \"org:execute\" | \"search:read\" | \"member:read\" | \"member:write\" | \"member:delete\" | \"team:read\" | \"team:write\" | \"team:delete\" | \"billing:read\" | \"billing:write\" | \"audit:read\" | \"token:read\" | \"token:delete\" | \"profile:manage\">\n\tidle_ttl_seconds: number\n\tmax_lifetime_seconds: number\n}"
 				},
 				{
 					"name": "experimentList",
@@ -59968,7 +60548,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -66053,7 +66633,10 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read",
+						"targetlessOnly": true
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -66140,7 +66723,10 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read",
+						"targetlessOnly": true
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -66251,7 +66837,10 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:write",
+					"orgPermission": {
+						"targetlessOwner": "package:write",
+						"targetlessOnly": true
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -66341,7 +66930,10 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": true,
-					"orgPermission": "package:delete",
+					"orgPermission": {
+						"targetlessOwner": "package:delete",
+						"targetlessOnly": true
+					},
 					"contextRuns": "deny",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -66408,7 +67000,10 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read",
+						"targetlessOnly": true
+					},
 					"contextRuns": "deny",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -66610,7 +67205,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -66934,7 +67531,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": false,
-					"orgPermission": "package:write",
+					"orgPermission": {
+						"targetlessOwner": "package:write"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -67319,7 +67918,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": true,
-					"orgPermission": "package:write",
+					"orgPermission": {
+						"targetlessOwner": "package:write"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -67578,7 +68179,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": true,
-					"orgPermission": "package:write",
+					"orgPermission": {
+						"targetlessOwner": "package:write"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -67671,7 +68274,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -67718,7 +68323,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -67765,7 +68372,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -67818,7 +68427,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": false,
-					"orgPermission": "package:write",
+					"orgPermission": {
+						"targetlessOwner": "package:write"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -67878,7 +68489,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": true,
-					"orgPermission": "package:write",
+					"orgPermission": {
+						"targetlessOwner": "package:write"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -67948,7 +68561,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -68148,7 +68763,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -68238,7 +68855,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -68382,7 +69001,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -68572,7 +69193,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:write",
+					"orgPermission": {
+						"targetlessOwner": "package:write"
+					},
 					"contextRuns": "deny",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -68690,7 +69313,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -68798,7 +69423,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "package:read",
+					"orgPermission": {
+						"targetlessOwner": "package:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -69022,7 +69649,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": true,
-					"orgPermission": "package:write",
+					"orgPermission": {
+						"targetlessOwner": "package:write"
+					},
 					"contextRuns": "deny",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -69460,7 +70089,9 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": false,
 					"destructive": false,
-					"orgPermission": "package:write",
+					"orgPermission": {
+						"targetlessOwner": "package:write"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -69529,7 +70160,7 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": true,
 					"destructive": true,
-					"orgPermission": "package:write",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -70019,7 +70650,9 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "job:read",
+					"orgPermission": {
+						"targetlessOwner": "job:read"
+					},
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -70578,7 +71211,7 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "job:write",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -70905,7 +71538,7 @@ export const capabilityManifest = {
 					"readOnly": false,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "job:write",
+					"orgPermission": "none",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -71065,7 +71698,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "secret:use",
+					"orgPermission": "secret:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -75514,7 +76147,7 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "secret:use",
+					"orgPermission": "secret:view",
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -75895,7 +76528,7 @@ export const capabilityManifest = {
 				{
 					"name": "credentialList",
 					"domain": "secrets",
-					"description": "List every credential you can use in this org as one shape: Keys (secrets) and the opt-in url, login, and signing kinds, OAuth integrations, and MCP servers (kind \"mcp\"). Includes your own personal credentials granted to this org (scope \"personal\"). Filter by text, kind, scope, package-scoped Keys, or package locks. Metadata only: never values. To add one, send the person to /connect/credential (kind, kindMode=hint|required, name, provider, allowedHosts).",
+					"description": "List credentials you have permission to view as one shape: Keys (secrets) and the opt-in url, login, and signing kinds, OAuth integrations, and MCP servers (kind \"mcp\"). Includes your own viewable personal credentials granted to this org (scope \"personal\"). Filter by text, kind, scope, package-scoped Keys, or package locks. Metadata only: never values. To add one, send the person to /connect/credential (kind, kindMode=hint|required, name, provider, allowedHosts).",
 					"keywords": [
 						"credential",
 						"credentials",
@@ -79080,7 +79713,7 @@ export const capabilityManifest = {
 				{
 					"name": "credentialOrgGrant",
 					"domain": "secrets",
-					"description": "Grant one of your personal credentials (a secret, OAuth connection, or MCP server in your personal org) to an org you belong to (ADR 0068). It then works in that org only in your own runs: through scoped `credential(key)` clients for secrets and OAuth connections (when an org credential also matches the need, `credential(key)` reports it as ambiguous until a mapping picks one; personal MCP servers are not usable through `credential(key)` yet), and through legacy name references during migration (for those, an org credential with the same name wins first). Nobody else there can use it, Owners and Automation included. Granting again is a no-op. Needs Write on the credential (a token needs secret:write, or integration:write for OAuth connections and MCP servers) and a live person, and is audited in your personal org. Never takes or returns a value. This is not an \"assign to org\" move: credentials cannot be transferred between orgs. If a credential was created under the wrong workspace, reconnect or create it under the right org instead of granting or inventing a move control.",
+					"description": "Grant one of your personal credentials (a secret, OAuth connection, or MCP server in your personal org) to an org you belong to (ADR 0068). It then works in that org only in your own runs: through scoped `credential(key)` clients for secrets and OAuth connections (when an org credential also matches the need, `credential(key)` reports it as ambiguous until a mapping picks one; personal MCP servers are not usable through `credential(key)` yet), and through legacy name references during migration (for those, an org credential with the same name wins first). Nobody else there can use it, Owners and Automation included. Granting again is a no-op. Needs Write and permanent Use on the exact credential in your personal org, after profile and scope narrowing. An expiring API token cannot create this permanent grant. Audited in your personal org. Never takes or returns a value. This is not an \"assign to org\" move: credentials cannot be transferred between orgs. If a credential was created under the wrong workspace, reconnect or create it under the right org instead of granting or inventing a move control.",
 					"keywords": [
 						"credential",
 						"personal",

@@ -1,11 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import {
-	dynamicCallableWorkflowName,
 	parseJsonc,
 	setArtifactsNamespaceOnWranglerEnv,
 } from './resource-utils.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import { alignSplitVectorEntriesWithMain } from './vectorize-split-config.ts'
+import { alignRuntimeWorkflowName } from './runtime-worker-config.ts'
 
 /**
  * Generate deployable Wrangler configs for the platform Durable Object
@@ -250,15 +250,9 @@ function alignCrossScriptWorkflowName(
 	runtimeWorkerName: string,
 ) {
 	if (!Array.isArray(envRecord.workflows)) return
-	if (envRecord.workflows.length > 1) {
-		fail(
-			`platform workflows declares ${String(envRecord.workflows.length)} entries; the generator only knows how to name the single dynamic-callable workflow. Extend the naming logic before adding workflows.`,
-		)
-	}
-	const workflowName = dynamicCallableWorkflowName(runtimeWorkerName)
 	for (const entry of envRecord.workflows) {
 		if (entry && typeof entry === 'object') {
-			;(entry as JsonRecord).name = workflowName
+			alignRuntimeWorkflowName(entry as JsonRecord, runtimeWorkerName)
 		}
 	}
 }

@@ -196,7 +196,7 @@ async function setup() {
 		subjectId: collaboratorId,
 		resourceType: 'credential',
 		resourceId: credentialIdOf(grantedIntegration),
-		permissions: ['integration:use', 'integration:read'],
+		permissions: ['integration:use', 'integration:view'],
 	})
 	await seedGrant({
 		db,
@@ -204,8 +204,25 @@ async function setup() {
 		subjectId: collaboratorId,
 		resourceType: 'credential',
 		resourceId: credentialIdOf(grantedSecret),
-		permissions: ['secret:use', 'secret:write', 'secret:delete'],
+		permissions: ['secret:use', 'secret:view', 'secret:write', 'secret:delete'],
 	})
+	for (const [resourceType, resourceId, permission] of [
+		['job', grantedJobId, 'job:read'],
+		['job', otherJobId, 'job:read'],
+		['credential', credentialIdOf(grantedIntegration), 'integration:view'],
+		['credential', credentialIdOf(otherIntegration), 'integration:view'],
+		['credential', credentialIdOf(grantedSecret), 'secret:view'],
+		['credential', credentialIdOf(otherSecret), 'secret:view'],
+	] as const) {
+		await seedGrant({
+			db,
+			orgId: ownerId,
+			subjectId: ownerId,
+			resourceType,
+			resourceId,
+			permissions: [permission],
+		})
+	}
 	const env = { APP_DB: db, AUDIT_DB: createAuditTestDb() } as unknown as Env
 	function contextFor(input: {
 		userId: string
@@ -326,6 +343,14 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 		stableUserId: collaboratorPersonId,
 		username: `g${collaboratorPersonId.slice(0, 7)}`,
 	})
+	await seedGrant({
+		db: collaborator.env.APP_DB,
+		orgId: personalOrgId(collaboratorPersonId),
+		subjectId: collaboratorPersonId,
+		resourceType: 'memory',
+		resourceId: grantedMemoryId,
+		permissions: ['memory:read'],
+	})
 	mocks.searchMemoryRecords.mockResolvedValue({
 		query: 'q',
 		matches: [],
@@ -339,7 +364,7 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 	expect(mocks.searchMemoryRecords).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			userId: personalOrgId(collaboratorPersonId),
-			scope: { kind: 'all' },
+			scope: { kind: 'granted', ids: new Set([grantedMemoryId]) },
 		}),
 	)
 
@@ -347,7 +372,7 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 	expect(mocks.searchMemoryRecords).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			userId: personalOrgId(ownerPersonId),
-			scope: { kind: 'all' },
+			scope: { kind: 'granted', ids: new Set() },
 		}),
 	)
 
@@ -411,7 +436,7 @@ test('job list and get return only the granted job to a collaborator', async () 
 })
 
 test('run history needs org-wide job:read unless scoped to a granted job', async () => {
-	const { owner, collaborator } = await setup()
+	const { db, ownerId, owner, collaborator, contextFor } = await setup()
 	mocks.listRunRecords.mockResolvedValue({ runs: [], nextCursor: null })
 
 	await expect(
@@ -426,7 +451,23 @@ test('run history needs org-wide job:read unless scoped to a granted job', async
 			filter: expect.objectContaining({ jobId: grantedJobId }),
 		}),
 	)
-	await runListCapability.handler({}, owner)
+	await expect(runListCapability.handler({}, owner)).rejects.toBeInstanceOf(
+		AuthorizationError,
+	)
+	await seedGrant({
+		db,
+		orgId: ownerId,
+		subjectId: ownerId,
+		resourceType: 'org',
+		resourceId: ownerId,
+		permissions: ['job:read'],
+	})
+	await db
+		.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
+		.bind(ownerId)
+		.run()
+	const freshOwner = contextFor({ userId: ownerId, role: 'owner' })
+	await runListCapability.handler({}, freshOwner)
 
 	mocks.getRunRecord.mockResolvedValue({
 		run: { id: 'run-1', jobId: otherJobId },
@@ -510,7 +551,7 @@ test('an org grant with job:read lets a Member read run history org-wide, never 
 			{ run_ids: ['run-1'], triage: 'resolved' },
 			reader,
 		),
-	).rejects.toThrow(/Missing job:write/)
+	).rejects.toThrow(/Bulk run triage.*restricted to org Owners/)
 	await expect(
 		jobUpdateCapability.handler({ id: otherJobId, name: 'Renamed' }, reader),
 	).rejects.toThrow(/Missing job:write/)

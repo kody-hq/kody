@@ -131,8 +131,9 @@ import {
 	ownerIdFromCaller,
 } from '#worker/request-context/owner-id.ts'
 import {
+	requireWebsiteCreatePermission,
 	requireWebsitePermission,
-	requireWebsiteIntegrationPermission,
+	requireWebsiteOauthAppPermission,
 	requireWebsiteOauthAppConnectAccess,
 } from '#app/handlers/website-integration-access.ts'
 import {
@@ -142,6 +143,7 @@ import {
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { normalizeSecretExpiresAt } from '@kody-internal/shared/secret-expires-at.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
+import { PermissionDeniedError } from '#universal/permission-denied.ts'
 import { waitUntil } from 'cloudflare:workers'
 import { z } from 'zod'
 import {
@@ -230,15 +232,25 @@ export async function saveAccountOAuthApp(input: {
 		}
 	}
 
-	await requireWebsiteIntegrationPermission({
-		env: input.env,
-		user: input.user,
-		permission: 'integration:write',
-		action: 'save OAuth apps',
-	})
 	try {
 		const app = await upsertOauthAppWithoutConnection({
 			env: input.env,
+			audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			authorizeAppCreate: () =>
+				requireWebsiteCreatePermission({
+					env: input.env,
+					user: input.user,
+					permission: 'integration:create',
+					action: 'add OAuth apps',
+				}),
+			authorizeAppWrite: (app) =>
+				requireWebsiteOauthAppPermission({
+					env: input.env,
+					user: input.user,
+					permission: 'integration:write',
+					slug: app.slug,
+					credentialId: app.credentialId,
+				}),
 			liveConnectionGuard: {
 				confirmed: input.fields.replaceLiveConnection === true,
 				newConnection: input.fields.newConnection === true,
@@ -309,6 +321,7 @@ export async function saveAccountOAuthApp(input: {
 			},
 		})
 	} catch (error) {
+		if (error instanceof PermissionDeniedError) throw error
 		reportHandledError('save-account-oauth-app', error)
 		return operationResult(
 			{
@@ -516,6 +529,7 @@ export async function connectAccountOAuth(input: {
 			).name
 		: await saveIntegrationConfig({
 				env: input.env,
+				user: input.user,
 				liveConnectionGuard: {
 					confirmed: input.fields.replaceLiveConnection === true,
 				},
@@ -1208,6 +1222,7 @@ async function exchangeOAuthToken(input: {
 
 async function saveIntegrationConfig(input: {
 	env: Env
+	user: WebsiteUser
 	liveConnectionGuard: LiveConnectionGuard
 	userId: OwnerId
 	provider: string
@@ -1252,6 +1267,14 @@ async function saveIntegrationConfig(input: {
 	}
 	const integration = await upsertIntegration({
 		env: input.env,
+		authorizeAppWrite: (app) =>
+			requireWebsiteOauthAppPermission({
+				env: input.env,
+				user: input.user,
+				permission: 'integration:write',
+				slug: app.slug,
+				credentialId: app.credentialId,
+			}),
 		userId: input.userId,
 		config: normalizeIntegrationConfig(parsed.data),
 		liveConnectionGuard: input.liveConnectionGuard,
@@ -1295,7 +1318,12 @@ async function refuseUnauthorized(check: () => Promise<void>) {
 }
 
 function credentialDenial(error: AuthorizationError) {
-	const access = error.permission === 'secret:delete' ? 'Delete' : 'Write'
+	const access =
+		error.permission === 'secret:delete'
+			? 'Delete'
+			: error.permission === 'secret:read'
+				? 'Reveal'
+				: 'Write'
 	return `You need ${access} on this credential to do that. Ask an org Owner for ${access} on it. Nothing was changed.`
 }
 
@@ -1795,33 +1823,6 @@ export async function saveAccountSecret(input: {
 		)
 	}
 
-	if (!value && currentId) {
-		const parsed = parseAccountSecretId(currentId)
-		if (parsed) {
-			const existing = await resolveSecret({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				name: parsed.name,
-				scope: parsed.scope,
-				includeExpired: true,
-				storageContext: getSecretContextForAccountSecret(parsed),
-			})
-			if (existing.found && existing.value != null) {
-				value = existing.value
-			}
-		}
-	}
-
-	if (!value) {
-		return operationResult(
-			{ ok: false, error: 'Secret value is required.' },
-			400,
-		)
-	}
-
 	const savedPackages = await listSavedPackagesByUserId(input.env.APP_DB, {
 		userId: ownerIdFromCaller({
 			request: input.user.request,
@@ -1883,25 +1884,53 @@ export async function saveAccountSecret(input: {
 			}
 			await authorizeSecret(ctx, 'secret:write', current)
 			if (!samePlacement) await authorizeSecret(ctx, 'secret:delete', current)
+			if (!samePlacement && !value)
+				await authorizeSecret(ctx, 'secret:read', current)
 		}
 	})
 	if (refused) return refused
+	if (!value && currentSecret) {
+		const existing = await resolveSecret({
+			env: input.env,
+			userId: ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+			name: currentSecret.name,
+			scope: currentSecret.scope,
+			includeExpired: true,
+			storageContext: getSecretContextForAccountSecret(currentSecret),
+		})
+		if (existing.found && existing.value != null) value = existing.value
+	}
+	if (!value) {
+		return operationResult(
+			{ ok: false, error: 'Secret value is required.' },
+			400,
+		)
+	}
 	// A same-placement rename keeps the credential id, so Write is enough.
 	// A new credential or a move lands at a free name, which needs Create.
+	let creating = false
 	if (!currentSecret || !samePlacement) {
 		await requireWebsitePermission({
 			user: input.user,
 			permission: 'secret:create',
 			action: 'add credentials',
-			check: () =>
-				authorizeSecretSet(websiteSecretAuthorization(input), {
-					name,
-					scope,
-					storageContext: getSecretContextForAccountSecret({
+			check: async () => {
+				const decision = await authorizeSecretSet(
+					websiteSecretAuthorization(input),
+					{
+						name,
 						scope,
-						packageId,
-					}),
-				}),
+						storageContext: getSecretContextForAccountSecret({
+							scope,
+							packageId,
+						}),
+					},
+				)
+				creating = decision.creating
+			},
 		})
 	}
 
@@ -2090,9 +2119,13 @@ export async function saveAccountSecret(input: {
 	let saved: Awaited<ReturnType<typeof saveSecret>>
 	let credentialId: string
 	try {
+		const audit = orgAuditWriterFromRequest(input.env, input.user.request)
 		saved = await saveSecret({
 			env: input.env,
-			audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			audit,
+			...(scope === 'package' && creating
+				? { packageCreator: audit, createOnly: true }
+				: {}),
 			userId: ownerIdFromCaller(secretCaller),
 			userEmail: entitlementEmailForOwner(
 				secretCaller,

@@ -2,7 +2,9 @@ import { isState, sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { enablementState } from './enablement-state.ts'
 import {
-	readStoredOrgPermissions,
+	canonicalOrgPermission,
+	isOrgPermission,
+	storedOrgPermission,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
@@ -108,8 +110,7 @@ function toPause(row: EnablementRow): EnablementPause | null {
 	}
 	return {
 		reason: row.paused_reason,
-		permission:
-			readStoredOrgPermissions([row.paused_permission]).at(-1) ?? null,
+		permission: canonicalOrgPermission(row.paused_permission),
 		resourceType: row.paused_resource_type,
 		resourceId: row.paused_resource_id,
 		credentialId: row.paused_credential_id,
@@ -124,7 +125,10 @@ function parseEnablerScopes(
 	if (value == null) return null
 	try {
 		const parsed: unknown = JSON.parse(value)
-		if (Array.isArray(parsed)) return readStoredOrgPermissions(parsed)
+		if (Array.isArray(parsed))
+			return [
+				...new Set(parsed.map(canonicalOrgPermission).filter(isOrgPermission)),
+			]
 	} catch {}
 	return []
 }
@@ -175,7 +179,7 @@ export type NewEnablement = {
 function enablerScopesJson(enablement: Pick<NewEnablement, 'enablerScopes'>) {
 	return enablement.enablerScopes == null
 		? null
-		: JSON.stringify([...enablement.enablerScopes])
+		: JSON.stringify(enablement.enablerScopes.map(storedOrgPermission))
 }
 
 export function buildInsertEnablementStatement(input: {
@@ -522,6 +526,21 @@ export async function listEnablementsForOrg(input: {
 	return (result.results ?? []).map(toRecord)
 }
 
+export async function pageEnablementsForPermissionBackfill(
+	db: D1Database,
+	orgId: string,
+	after: string,
+) {
+	const { results } = await db
+		.prepare(
+			`SELECT ${enablementColumns} FROM enablements
+		 WHERE org_id = ? AND id > ? AND state <> 'off' ORDER BY id LIMIT 8`,
+		)
+		.bind(orgId, after)
+		.all<EnablementRow>()
+	return results.map(toRecord)
+}
+
 const resumeEnablementGuard = sqlSourcesOf(enablementState, 'RESUME', [
 	'paused',
 ])
@@ -562,7 +581,7 @@ export async function pauseEnablement(input: {
 		)
 		.bind(
 			input.pause.reason,
-			input.pause.permission ?? null,
+			storedOrgPermission(input.pause.permission ?? null),
 			input.pause.resourceType ?? null,
 			input.pause.resourceId ?? null,
 			input.pause.credentialId ?? null,

@@ -3,30 +3,28 @@
  * team and package links are single use per person and never remove access
  * the person already has.
  */
-import { hasOwnerAuthority } from '#worker/authorization/authorize.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { ConferConflictError } from '#worker/authorization/assert-can-confer.ts'
+import { issuerActor, type AccessEffects } from './access-delegation.ts'
 import {
 	resolveGrantPermissions,
 	type GrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
 import {
-	readStoredOrgPermissions,
+	canonicalOrgPermission,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
-import {
-	compileAccessForActor,
-	resourceGrantKey,
-} from '#worker/authorization/access-compile.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { isOrgActive } from '#worker/orgs/repo.ts'
-import { addOrgMember, addTeamMember, upsertGrant } from './access-writes.ts'
+import { addOrgMember, upsertGrant } from './access-writes.ts'
 import { assertCompedSeatAvailable, CompedSeatLimitError } from './billing.ts'
 import {
 	emailMatchesInviteLinkDomains,
 	getInviteLinkByTokenHash,
 	inviteLinkBlockMessage,
 	inviteLinkIsRedeemable,
+	proveInviteLinkEffects,
 	targetIsLive,
 	targetNeedsTeamOrg,
 	type InviteLinkRedeemBlockReason,
@@ -62,102 +60,57 @@ async function claimInviteLinkUse(input: {
 		return 'already'
 	}
 
-	const insert = await input.db
-		.prepare(
-			`INSERT OR IGNORE INTO org_invite_link_redemptions (
+	const [insert] = await input.db.batch([
+		input.db
+			.prepare(
+				`INSERT OR IGNORE INTO org_invite_link_redemptions (
 				link_id, user_id, created_at
-			) VALUES (?, ?, ?)`,
-		)
-		.bind(input.linkId, input.userId, input.nowIso)
-		.run()
-	if ((insert.meta?.changes ?? 0) === 0) return 'already'
-
-	const bumped = await input.db
-		.prepare(
-			`UPDATE org_invite_links
+			) SELECT ?, ?, ? FROM org_invite_links
+			  WHERE id = ? AND status = 'active'
+			    AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+			    AND (max_uses IS NULL OR use_count < max_uses)`,
+			)
+			.bind(input.linkId, input.userId, input.nowIso, input.linkId),
+		input.db
+			.prepare(
+				`UPDATE org_invite_links
 			 SET use_count = use_count + 1,
 			     last_used_at = ?
-			 WHERE id = ?
-			   AND status = 'active'
-			   AND expires_at > ?
-			   AND (max_uses IS NULL OR use_count < max_uses)`,
-		)
-		.bind(input.nowIso, input.linkId, input.nowIso)
-		.run()
-	if ((bumped.meta?.changes ?? 0) === 0) {
-		await input.db
-			.prepare(
-				`DELETE FROM org_invite_link_redemptions
-				 WHERE link_id = ? AND user_id = ?`,
+			 WHERE id = ? AND changes() > 0`,
 			)
-			.bind(input.linkId, input.userId)
-			.run()
-		return 'unavailable'
-	}
-	return 'claimed'
-}
-
-/**
- * A link keeps working only while its creator could still make it. A
- * membership link needs member:write. A team link needs team:write and member:write. A package link needs Manage
- * on that package, which an outside collaborator can hold through a grant.
- */
-export async function inviteLinkCreatorStillValid(
-	db: D1Database,
-	link: InviteLinkCreatorCheck,
-) {
-	const role = await liveMembershipRole(db, link.orgId, link.createdByUserId)
-	const target = link.target
-	switch (target.kind) {
-		case 'membership': {
-			if (role == null) return false
-			const access = await creatorAccess(db, link, role)
-			return (
-				hasOwnerAuthority(access) || access.orgPermissions.has('member:write')
-			)
-		}
-		case 'team': {
-			if (role == null) return false
-			const access = await creatorAccess(db, link, role)
-			return (
-				hasOwnerAuthority(access) ||
-				(access.orgPermissions.has('team:write') &&
-					access.orgPermissions.has('member:write'))
-			)
-		}
-		case 'resource': {
-			const access = await creatorAccess(db, link, role)
-			if (hasOwnerAuthority(access)) return true
-			if (access.orgPermissions.has('package:manage_access')) return true
-			return (
-				access.resourcePermissions
-					.get(resourceGrantKey(target.resourceType, target.resourceId))
-					?.has('package:manage_access') ?? false
-			)
-		}
-		default: {
-			const exhaustive: never = target
-			throw new Error(`Unknown invite link target: ${String(exhaustive)}`)
-		}
-	}
+			.bind(input.nowIso, input.linkId),
+	])
+	if ((insert?.meta.changes ?? 0) > 0) return 'claimed'
+	return (await hasRedeemedInviteLink(input.db, input.linkId, input.userId))
+		? 'already'
+		: 'unavailable'
 }
 
 type InviteLinkCreatorCheck = Pick<
 	StoredInviteLink,
-	'orgId' | 'createdByUserId' | 'target'
+	'orgId' | 'createdByUserId' | 'target' | 'teamIds'
 >
 
-async function creatorAccess(
-	db: D1Database,
+async function creatorEffects(env: Env, link: InviteLinkCreatorCheck) {
+	const teamIds = await liveDefaultTeamIds(env.APP_DB, link.orgId, link.teamIds)
+	try {
+		const effects = await proveInviteLinkEffects(
+			issuerActor(env, link.orgId, link.createdByUserId),
+			link.target,
+			teamIds,
+		)
+		return { ...effects, teamIds }
+	} catch (error) {
+		if (!(error instanceof McpCallerError)) throw error
+		return null
+	}
+}
+
+export async function inviteLinkCreatorStillValid(
+	env: Env,
 	link: InviteLinkCreatorCheck,
-	role: OrgRole | null,
 ) {
-	return await compileAccessForActor({
-		db,
-		orgId: ownerIdFromStored(link.orgId),
-		userId: link.createdByUserId,
-		role,
-	})
+	return Boolean(await creatorEffects(env, link))
 }
 
 function seatRole(role: OrgRole) {
@@ -227,9 +180,13 @@ async function directUserGrant(
 		.all<{ permission: OrgPermission }>()
 	return {
 		id: grant.id,
-		permissions: readStoredOrgPermissions(
-			(permissions.results ?? []).map((row) => row.permission),
-		),
+		permissions: [
+			...new Set(
+				(permissions.results ?? []).map((row) =>
+					canonicalOrgPermission(row.permission),
+				),
+			),
+		],
 	}
 }
 
@@ -295,7 +252,6 @@ export async function inviteLinkAlreadySatisfied(
 		case 'team':
 			return role != null && (await isLiveTeamMember(db, target.teamId, userId))
 		case 'resource':
-			if (role === 'owner' || role === 'admin') return true
 			return (
 				(await plannedResourceGrant(db, link.orgId, target, userId)) == null
 			)
@@ -368,7 +324,8 @@ export async function redeemOrgInviteLink(input: {
 	const { link } = input
 	const linkBlock = await inviteLinkTargetBlock(input.db, link, nowIso)
 	if (linkBlock) return blocked(linkBlock)
-	if (!(await inviteLinkCreatorStillValid(input.db, link))) {
+	const effects = await creatorEffects(input.env, link)
+	if (!effects) {
 		return blocked('inviter_gone')
 	}
 	if (link.allowedEmailDomains.length > 0) {
@@ -380,21 +337,35 @@ export async function redeemOrgInviteLink(input: {
 		}
 	}
 	const target = link.target
-	switch (target.kind) {
-		case 'membership':
-			return await seatLimitBlocked(() =>
-				redeemMembershipLink({ ...input, target, nowIso }),
-			)
-		case 'team':
-			return await seatLimitBlocked(() =>
-				redeemTeamLink({ ...input, target, nowIso }),
-			)
-		case 'resource':
-			return await redeemResourceLink({ ...input, target, nowIso })
-		default: {
-			const exhaustive: never = target
-			throw new Error(`Unknown invite link target: ${String(exhaustive)}`)
+	effects.predicates.push({
+		sql: `EXISTS (SELECT 1 FROM org_invite_links WHERE id = ? AND org_id = ?
+			AND status = 'active' AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+		binds: [link.id, link.orgId],
+	})
+	try {
+		switch (target.kind) {
+			case 'membership':
+				return await seatLimitBlocked(() =>
+					redeemMembershipLink({ ...input, target, nowIso, effects }),
+				)
+			case 'team':
+				return await seatLimitBlocked(() =>
+					redeemTeamLink({ ...input, target, nowIso, effects }),
+				)
+			case 'resource':
+				return await redeemResourceLink({ ...input, target, nowIso, effects })
+			default: {
+				const exhaustive: never = target
+				throw new Error(`Unknown invite link target: ${String(exhaustive)}`)
+			}
 		}
+	} catch (error) {
+		if (
+			error instanceof ConferConflictError &&
+			!(await inviteLinkCreatorStillValid(input.env, link))
+		)
+			return blocked('inviter_gone')
+		throw error
 	}
 }
 
@@ -419,6 +390,7 @@ type RedeemInput<Target extends InviteLinkTarget> = {
 	user: { userId: string }
 	audit: OrgAuditWriter
 	nowIso: string
+	effects: AccessEffects & { teamIds: Array<string> }
 }
 
 async function blockedAfterUnavailableClaim(
@@ -467,22 +439,6 @@ async function liveDefaultTeamIds(
 	return liveTeamIds
 }
 
-async function addLiveDefaultTeams(
-	input: RedeemInput<Extract<InviteLinkTarget, { kind: 'membership' }>>,
-	liveTeamIds: ReadonlyArray<string>,
-) {
-	for (const teamId of liveTeamIds) {
-		await addTeamMember({
-			db: input.db,
-			orgId: input.link.orgId,
-			teamId,
-			userId: input.user.userId,
-			addedByUserId: input.link.createdByUserId,
-			audit: input.audit,
-		})
-	}
-}
-
 async function redeemMembershipLink(
 	input: RedeemInput<Extract<InviteLinkTarget, { kind: 'membership' }>>,
 ): Promise<RedeemInviteLinkResult> {
@@ -494,9 +450,19 @@ async function redeemMembershipLink(
 		target,
 		orgId: link.orgId,
 	})
-	const liveTeamIds = await liveDefaultTeamIds(db, link.orgId, link.teamIds)
+	const liveTeamIds = input.effects.teamIds
+	const applyMembership = () =>
+		addOrgMember({
+			db,
+			orgId: link.orgId,
+			userId: user.userId,
+			role: target.role,
+			invitedByUserId: link.createdByUserId,
+			audit: input.audit,
+			teamIds: liveTeamIds,
+			effects: input.effects,
+		})
 	const finishMembershipAccess = async () => {
-		await addLiveDefaultTeams(input, liveTeamIds)
 		// Seat sync sits after teams. A prior attempt may have added the
 		// member and then failed before sync; retries must still catch up.
 		if (seatRole(target.role)) {
@@ -511,6 +477,8 @@ async function redeemMembershipLink(
 	// may have granted membership and then failed mid-team-write; releasing
 	// the claim would leave a member with no redemption and no teams.
 	if (await liveMembershipRole(db, link.orgId, user.userId)) {
+		if (!(await inviteLinkAlreadySatisfied(db, link, user.userId)))
+			await applyMembership()
 		await finishMembershipAccess()
 		return success(true)
 	}
@@ -535,19 +503,14 @@ async function redeemMembershipLink(
 		alreadyRedeemed &&
 		(await liveMembershipRole(db, link.orgId, user.userId))
 	) {
+		if (!(await inviteLinkAlreadySatisfied(db, link, user.userId)))
+			await applyMembership()
 		await finishMembershipAccess()
 		return success(true)
 	}
 
 	const writeMembership = async () => {
-		await addOrgMember({
-			db,
-			orgId: link.orgId,
-			userId: user.userId,
-			role: target.role,
-			invitedByUserId: link.createdByUserId,
-			audit: input.audit,
-		})
+		await applyMembership()
 		await finishMembershipAccess()
 	}
 	if (alreadyRedeemed) {
@@ -652,31 +615,28 @@ async function redeemTeamLink(
 	}
 	const claimBlock = await claimSingleUse(input)
 	if (claimBlock) return claimBlock
-	await withClaimReleasedOnFailure(input, async () => {
-		if (!role) {
-			await addOrgMember({
-				db,
-				orgId: link.orgId,
-				userId: user.userId,
-				role: 'member',
-				invitedByUserId: link.createdByUserId,
-				audit: input.audit,
-			})
-			await syncSeatsAfterMembershipChange({
-				db,
-				env: input.env,
-				orgId: link.orgId,
-			})
-		}
-		await addTeamMember({
+	try {
+		await addOrgMember({
 			db,
 			orgId: link.orgId,
-			teamId: target.teamId,
 			userId: user.userId,
-			addedByUserId: link.createdByUserId,
+			role: 'member',
+			invitedByUserId: link.createdByUserId,
 			audit: input.audit,
+			effects: input.effects,
+			teamIds: [target.teamId],
 		})
-	})
+	} catch (error) {
+		await releaseClaim(input)
+		throw error
+	}
+	if (!role) {
+		await syncSeatsAfterMembershipChange({
+			db,
+			env: input.env,
+			orgId: link.orgId,
+		})
+	}
 	await recordJoined(input, {
 		kind: 'team',
 		teamId: target.teamId,
@@ -697,7 +657,6 @@ async function redeemResourceLink(
 		orgId: link.orgId,
 	})
 	const role = await liveMembershipRole(db, link.orgId, user.userId)
-	if (role === 'owner' || role === 'admin') return success(true)
 	if (!(await plannedResourceGrant(db, link.orgId, target, user.userId))) {
 		return success(true)
 	}
@@ -726,6 +685,10 @@ async function redeemResourceLink(
 			preset: planned.preset,
 			permissions: planned.permissions,
 			createdByUserId: link.createdByUserId,
+			authority: {
+				actor: issuerActor(input.env, link.orgId, link.createdByUserId),
+				...input.effects,
+			},
 			audit: input.audit,
 		}),
 	)

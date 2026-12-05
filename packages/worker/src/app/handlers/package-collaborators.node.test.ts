@@ -18,8 +18,10 @@ import type {
 } from '#universal/package-collaborators.ts'
 import {
 	type CollaboratorPerson,
+	collaboratorCapabilityContext,
 	collaboratorPeople,
 	insertCollaboratorGrant,
+	insertCreatorGrants,
 	type PackageCollaboratorsSeed,
 	seedPackageCollaborators,
 } from '#worker/test-support/package-collaborators-seed.ts'
@@ -96,6 +98,7 @@ vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 
 const {
 	readPackageCollaborators,
+	readPackageCollaboratorProfiles,
 	readPackageCollaboratorOptions,
 	grantPackageCollaborator,
 	revokePackageCollaborator,
@@ -107,6 +110,7 @@ let seed: PackageCollaboratorsSeed
 
 beforeEach(async () => {
 	seed = await seedPackageCollaborators()
+	insertCreatorGrants(seed)
 	mocks.failListReads = false
 	mocks.listReads = 0
 	mocks.unmappableLocked = new Set()
@@ -206,7 +210,18 @@ async function call(
 	}
 }
 
+/** The collaborators read, without the fixture's creator Manage grants. */
 function view(result: Awaited<ReturnType<typeof call>>) {
+	const body = viewWithCreator(result)
+	return {
+		...body,
+		collaborators: body.collaborators.filter(
+			(collaborator) => !collaborator.grantId.startsWith('creator-'),
+		),
+	}
+}
+
+function viewWithCreator(result: Awaited<ReturnType<typeof call>>) {
 	if (!result.body.ok) throw new Error(result.body.error)
 	if (!('package' in result.body))
 		throw new Error('Expected a separate collaborators read.')
@@ -249,9 +264,15 @@ async function readGrantOptions(person: CollaboratorPerson) {
 }
 
 test('an owner sees the teams and members they can add', async () => {
-	const loaded = view(await call('ada'))
+	const loaded = viewWithCreator(await call('ada'))
 	expect(loaded.org).toEqual({ slug: 'zeta-co', personal: false })
-	expect(loaded.collaborators).toEqual([])
+	expect(loaded.collaborators).toEqual([
+		expect.objectContaining({
+			grantId: 'creator-ada-pkg-1',
+			username: 'ada',
+			preset: 'manage',
+		}),
+	])
 	expect(loaded).not.toHaveProperty('options')
 	const options = await readGrantOptions('ada')
 	expect(options.teams.map((team) => team.slug)).toEqual(['design'])
@@ -276,7 +297,7 @@ test('an organization-wide grant keeps its member count on the access list', asy
 	expect((await readGrantOptions('ada')).everyone).toBeNull()
 })
 
-test('the package member picker omits Owners and Admins who already have access', async () => {
+test('the package member picker includes Owners and Admins without a direct grant', async () => {
 	for (const [person, role] of [
 		['dan', 'owner'],
 		['erin', 'admin'],
@@ -294,7 +315,28 @@ test('the package member picker omits Owners and Admins who already have access'
 	}
 	expect(
 		(await readGrantOptions('ada')).members.map(({ username }) => username),
-	).toEqual(['bob'])
+	).toEqual(expect.arrayContaining(['dan', 'erin']))
+	for (const person of ['dan', 'erin'] as const) {
+		const subjectId = collaboratorPeople[person].personId
+		const loaded = await changeAndRead('ada', {
+			intent: 'grant',
+			subjectType: 'user',
+			subjectId,
+			preset: 'use',
+		})
+		expect(loaded.collaborators).toContainEqual(
+			expect.objectContaining({
+				subjectId,
+				kind: 'member',
+				preset: 'use',
+			}),
+		)
+		expect(
+			(await readGrantOptions('ada')).members.some(
+				({ userId }) => userId === subjectId,
+			),
+		).toBe(false)
+	}
 })
 
 test('adding a team and a member, changing a preset, and removing are audited', async () => {
@@ -474,6 +516,16 @@ async function addPersonalPackage() {
 		name: 'ada-tools',
 		userId: org.id,
 	})
+	insertCollaboratorGrant(
+		{ ...seed, orgId: org.id },
+		{
+			id: 'creator-ada-pkg-ada',
+			packageId: 'pkg-ada',
+			subjectType: 'user',
+			subjectId: collaboratorPeople.ada.personId,
+			preset: 'manage',
+		},
+	)
 	return org.id
 }
 
@@ -591,6 +643,106 @@ test('a personal invite takes an email, and refuses a malformed username', async
 	expect(refused.status).toBe(400)
 	expect(view(await callPersonal()).invites).toHaveLength(1)
 })
+
+test.each(['website', 'mcp'] as const)(
+	'%s applies person, level and lifetime caps to personal package invites',
+	async (transport) => {
+		const orgId = await addPersonalPackage()
+		const { inviteCreateCapability, inviteRevokeCapability } =
+			await import('#mcp/capabilities/access/invites.ts')
+		const personalSeed = { ...seed, orgId }
+		insertCollaboratorGrant(personalSeed, {
+			id: 'invite-manager',
+			packageId: 'pkg-ada',
+			subjectType: 'user',
+			subjectId: collaboratorPeople.bob.personId,
+			preset: 'read',
+		})
+		seed.sqlite
+			.prepare(
+				"INSERT INTO grant_permissions (grant_id, permission) VALUES ('invite-manager', 'package:manage_access')",
+			)
+			.run()
+		seed.sqlite
+			.prepare(
+				"UPDATE grants SET expires_at = '2999-01-01T00:00:00.000Z' WHERE id = 'invite-manager'",
+			)
+			.run()
+		const ctx = (person: 'bob' | 'ada') =>
+			collaboratorCapabilityContext(
+				personalSeed,
+				person,
+				person === 'ada' ? 'owner' : null,
+			)
+		const create = async (
+			person: 'bob' | 'ada',
+			preset: 'read' | 'use',
+			invitee: 'bob' | 'dan',
+		) => {
+			if (transport === 'website') {
+				const result = await call(
+					person,
+					{ intent: 'invite', invitee, preset },
+					personalPackage,
+				)
+				return result.body.ok && 'invite' in result.body
+					? result.body.invite?.id
+					: undefined
+			}
+			return inviteCreateCapability
+				.handler(
+					{
+						kind: 'grant',
+						resource_type: 'package',
+						resource_id: 'pkg-ada',
+						username: invitee,
+						preset,
+					},
+					ctx(person),
+				)
+				.then(
+					({ invite }) => invite.id,
+					(error: unknown) => {
+						expect(error).toMatchObject({
+							name: expect.stringMatching(
+								/^(McpCallerError|AuthorizationError)$/,
+							),
+						})
+						return undefined
+					},
+				)
+		}
+		expect(await create('bob', 'read', 'dan')).toBeUndefined()
+		expect(await create('bob', 'use', 'bob')).toBeUndefined()
+		expect(
+			await seed.db.prepare('SELECT count(*) AS count FROM invites').first(),
+		).toEqual({ count: 0 })
+		const inviteId = await create('ada', 'use', 'dan')
+		expect(inviteId).toEqual(expect.any(String))
+		if (!inviteId) throw new Error('Invite was not created.')
+		expect(
+			await seed.db
+				.prepare('SELECT status, preset FROM invites WHERE id = ?')
+				.bind(inviteId)
+				.first(),
+		).toEqual({ status: 'pending', preset: 'use' })
+		if (transport === 'website') {
+			expect(
+				(await callPersonal({ intent: 'revoke-invite', inviteId })).body.ok,
+			).toBe(true)
+		} else {
+			await expect(
+				inviteRevokeCapability.handler({ invite_id: inviteId }, ctx('ada')),
+			).resolves.toMatchObject({ status: 'revoked' })
+		}
+		expect(
+			await seed.db
+				.prepare('SELECT status FROM invites WHERE id = ?')
+				.bind(inviteId)
+				.first(),
+		).toEqual({ status: 'revoked' })
+	},
+)
 
 test('a pending invite on another package cannot be revoked here', async () => {
 	await addPersonalPackage()
@@ -916,3 +1068,138 @@ test('a package without unmappable credentials shows no notice or warnings', asy
 	const read = view(await call('ada'))
 	expect(read.unmappableCredentials ?? null).toBeNull()
 })
+
+test('profile picker checks package access without loading the collaborators list', async () => {
+	insertCollaboratorGrant(seed, {
+		id: 'grant-bob',
+		packageId: 'pkg-1',
+		subjectType: 'user',
+		subjectId: collaboratorPeople.bob.personId,
+		preset: 'contribute',
+	})
+	const readProfiles = (person: CollaboratorPerson) =>
+		readPackageCollaboratorProfiles({
+			user: signIn(person),
+			request: new Request('https://kody.test/_serverFn/profiles'),
+			env: { APP_DB: seed.db, AUDIT_DB: seed.auditDb } as Env,
+			username: 'zeta-co',
+			kodyId: 'demo-package',
+		})
+
+	expect(await readProfiles('ada')).toMatchObject({
+		status: 200,
+		data: { ok: true, profiles: [] },
+	})
+	expect(await readProfiles('bob')).toMatchObject({ status: 403 })
+	expect(await readProfiles('erin')).toMatchObject({ status: 404 })
+	expect(mocks.listReads).toBe(0)
+})
+
+test('the web handler and MCP refuse to confer what the manager lacks, alike', async () => {
+	seed.sqlite
+		.prepare(
+			`INSERT INTO grants (
+			   id, org_id, resource_type, resource_id, subject_type, subject_id,
+			   created_by_user_id, created_at, updated_at
+			 ) VALUES ('grant-bob', ?, 'package', 'pkg-1', 'user', ?, ?, ?, ?)`,
+		)
+		.run(
+			seed.orgId,
+			collaboratorPeople.bob.personId,
+			collaboratorPeople.ada.personId,
+			'2026-01-01T00:00:00.000Z',
+			'2026-01-01T00:00:00.000Z',
+		)
+	for (const permission of ['package:read', 'package:manage_access']) {
+		seed.sqlite
+			.prepare(
+				`INSERT INTO grant_permissions (grant_id, permission) VALUES ('grant-bob', ?)`,
+			)
+			.run(permission)
+	}
+	const web = await call('bob', {
+		intent: 'grant',
+		subjectType: 'user',
+		subjectId: collaboratorPeople.dan.personId,
+		preset: 'use',
+	})
+	expect(web.body).toMatchObject({
+		ok: false,
+		error: expect.stringMatching(/package:execute/),
+	})
+	const { packageCollaboratorSetCapability } =
+		await import('#mcp/capabilities/access/package-collaborators.ts')
+	await expect(
+		packageCollaboratorSetCapability.handler(
+			{ package_id: 'pkg-1', username: 'dan', preset: 'use' },
+			collaboratorCapabilityContext(seed, 'bob', 'member'),
+		),
+	).rejects.toThrow(/package:execute/)
+	expect(
+		view(await call('ada')).collaborators.map((row) => row.username),
+	).toEqual(['bob'])
+})
+
+test.each([
+	{ person: 'bob', role: 'admin' },
+	{ person: 'bob', role: 'member' },
+	{ person: 'erin', role: null },
+] as const)(
+	'package sharing agrees across web and MCP for $role with finite and permanent Manage',
+	async ({ person, role }) => {
+		if (role === 'admin') {
+			seed.sqlite
+				.prepare(
+					'UPDATE org_memberships SET role = ? WHERE org_id = ? AND user_id = ?',
+				)
+				.run(role, seed.orgId, collaboratorPeople[person].personId)
+		}
+		insertCollaboratorGrant(seed, {
+			id: 'manage-fixture',
+			packageId: 'pkg-1',
+			subjectType: 'user',
+			subjectId: collaboratorPeople[person].personId,
+			preset: 'manage',
+		})
+		seed.sqlite
+			.prepare(
+				"UPDATE grants SET expires_at = '2999-01-01T00:00:00.000Z' WHERE id = 'manage-fixture'",
+			)
+			.run()
+		const webGrant = () =>
+			call(person, {
+				intent: 'grant',
+				subjectType: 'user',
+				subjectId: collaboratorPeople.dan.personId,
+				preset: 'use',
+			})
+		const { packageCollaboratorSetCapability } =
+			await import('#mcp/capabilities/access/package-collaborators.ts')
+		const mcpGrant = () =>
+			packageCollaboratorSetCapability.handler(
+				{ package_id: 'pkg-1', username: 'dan', preset: 'use' },
+				collaboratorCapabilityContext(seed, person, role),
+			)
+		expect((await webGrant()).body).toMatchObject({
+			ok: false,
+			error: expect.stringMatching(/longer than you hold it/i),
+		})
+		await expect(mcpGrant()).rejects.toThrow(/longer than you hold it/i)
+		expect(
+			view(await call('ada')).collaborators.map(({ username }) => username),
+		).toEqual([person])
+
+		seed.sqlite
+			.prepare(
+				"UPDATE grants SET expires_at = NULL WHERE id = 'manage-fixture'",
+			)
+			.run()
+		seed.sqlite
+			.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
+			.run(seed.orgId)
+		expect((await webGrant()).body).toMatchObject({ ok: true })
+		await expect(mcpGrant()).resolves.toMatchObject({
+			collaborator: { preset: 'use' },
+		})
+	},
+)
