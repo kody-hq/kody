@@ -170,75 +170,59 @@ unadopted fork) decides. There is no raw-token helper. Token-exchange building
 
 ### Provider logos
 
-Operators may attach a logo per platform app (`adminPlatformOauthAppSave`
-`logoBase64`; `null` clears). Uploads accept SVG, PNG, JPEG, or WebP. The shared
-community-icon pipeline sanitizes SVG, then Cloudflare Images fits every
-accepted source to a 256-pixel WebP (`fit: scale-down`, quality 90), so a newly
-ingested asset is stored and served as WebP. GET paths whose stored object
-predates ingest fitting (`iconFitVersion` other than `2`) rewrite the hashed key
-in place; if Images fails they fall back to the original bytes so the mark still
-renders. Assets live in the `COMMUNITY_ASSETS` R2 bucket under content-hashed
-`platform-oauth-app-logos/{slug}/` keys (operator-owned, like the app row);
-`platform_oauth_apps.logo_key` / `logo_content_type` point at the current asset.
-Serving is the public `/integrations/logos/:integrationSlug` route with
-immutable caching; projections expose the relative `logoPath`. The connect page
-and account integration views render it, falling back to the operator-curated
-provider mark, then the auto-favicon, then the letter.
+**Platform apps:** `adminPlatformOauthAppSave` `logoBase64` (`null` clears)
+accepts SVG, PNG, JPEG or WebP. The community-icon pipeline sanitizes SVG, then
+Cloudflare Images fits every source to 256-pixel WebP (`fit: scale-down`,
+quality 90). GETs of objects with `iconFitVersion` other than `2` rewrite the
+hashed key in place, falling back to original bytes if Images fails. Assets:
+`COMMUNITY_ASSETS` R2 under content-hashed `platform-oauth-app-logos/{slug}/`,
+pointed to by `logo_key` / `logo_content_type`; served immutable at public
+`/integrations/logos/:integrationSlug`; projections expose `logoPath`.
 
-User-lane OAuth apps have the same asset pipeline on `user_oauth_apps`
-(`logo_key`, `logo_content_type`, `logo_source`, `favicon_source_host`).
-`integrationSave.logoBase64` is omit / value / `null` like the platform field.
-When no explicit upload is stored, connect and account-page loads fetch the
-registrable-domain favicon of `authorizeUrl` (then `apiBaseUrl` / `tokenUrl`)
-over HTTPS with manual redirects, prefer `apple-touch-icon` then `rel=icon`,
-accept `/favicon.ico` only when it embeds a PNG, and store a raster under
-`user-oauth-app-logos/{userId}/{slug}/`. Display order is explicit upload,
-operator-curated provider mark, auto-favicon, then the letter fallback.
-User-added MCP servers on `/@<slug>/-/mcp-servers` use the same order (matched
-by server name or `url` host). The same `/integrations/logos/:slug` route serves
-user assets only to the signed-in owner after a platform miss.
+**User-lane apps:** same pipeline on `user_oauth_apps` (`logo_key`,
+`logo_content_type`, `logo_source`, `favicon_source_host`);
+`integrationSave.logoBase64` is omit / value / `null`. Without an upload,
+connect and account loads fetch the registrable-domain favicon of `authorizeUrl`
+(then `apiBaseUrl` / `tokenUrl`) over HTTPS with manual redirects, preferring
+`apple-touch-icon` then `rel=icon`, accepting `/favicon.ico` only if it embeds
+PNG, stored under `user-oauth-app-logos/{userId}/{slug}/`. The logos route
+serves user assets only to the signed-in owner after a platform miss.
 
-Operator-curated provider marks live in `platform_provider_marks` (slug, label,
-aliases, logo). Operators add them on `/admin/provider-marks` or through
-`adminPlatformProviderMarkSave` / `_list` / `_delete` so a Google (or any other)
-brand mark is data, not a deploy. Matching prefers an exact slug, then a stored
-or built-in alias (`google-youtube-brand` → `youtube`, `nodejs` → `nodedotjs`),
-then the longest family key (`github-kent` → `github`, `x-kodykoala` → `x`),
-then an authorize-host token. The slug itself is a host label (`api.github.com`
-matches `github`) unless the token is shorter than three characters or a generic
-TLD (`com`, `app`). Host fallback prefers an exact or suffix alias over a slug
-label so `mail.google.com` uses `gmail` rather than `google`. Built-in keys and
-hosts live in `default-provider-mark-aliases.ts` so a catalog row that omitted
-`github.com` still resolves. Saves strip those built-ins from stored aliases;
-the admin editor lists them as read-only. Assets use the same SVG/PNG/JPEG/WebP
-ingest pipeline under `platform-provider-marks/{slug}/` and serve at the public
-`/integrations/provider-marks/:slug` route. Login and onboarding use the inline
-`ProviderIcon` set. The admin catalog page groups marks by first letter and
-opens the editor inside the selected group so a multi-thousand-mark catalog does
-not render every tile at once.
+**Display order** (integrations and `/@<slug>/-/mcp-servers`, matched by name or
+`url` host): explicit upload → provider mark → auto-favicon → letter. Login and
+onboarding use inline `ProviderIcon`.
+
+**Provider marks** (`platform_provider_marks`: slug, label, aliases, logo) make
+brand marks data, not deploys (`/admin/provider-marks`,
+`adminPlatformProviderMarkSave` / `_list` / `_delete`). Matching: exact slug →
+stored or built-in alias (`google-youtube-brand` → `youtube`, `nodejs` →
+`nodedotjs`) → longest family key (`github-kent` → `github`, `x-kodykoala` →
+`x`) → authorize-host token. The slug is a host label (`api.github.com` matches
+`github`) unless the token is under three characters or a generic TLD (`com`,
+`app`); exact or suffix aliases beat slug labels (`mail.google.com` → `gmail`).
+Built-ins live in `default-provider-mark-aliases.ts`, are stripped from stored
+aliases and shown read-only. Assets under `platform-provider-marks/{slug}/`,
+served at `/integrations/provider-marks/:slug`. The admin catalog groups by
+first letter so thousands of marks do not render at once.
 
 ### Admin provisioning
 
-Operators manage platform apps through role-gated capabilities in the `admin`
-domain, all audited via `auditAdminCapabilityInvocation`:
+Role-gated `admin` capabilities, audited via `auditAdminCapabilityInvocation`:
 
-| Capability                        | Role                                                                                                                                                                                                            |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `adminPlatformOauthAppSave`       | Create/update; plaintext `clientSecret` stored encrypted, never returned; optional `visibility` (omit keeps it); optional `newSlug` renames in place (secret, logo, and user connections carry over atomically) |
-| `adminPlatformOauthAppList`       | Includes `hasClientSecret` and per-app user connection counts                                                                                                                                                   |
-| `adminPlatformOauthAppDelete`     | Fails while user connections reference the app — disable (`enabled = 0`) instead                                                                                                                                |
-| `adminPlatformProviderMarkSave`   | Create/update a brand mark (slug, label, aliases, `logoBase64`) used after an explicit upload and before auto-favicon on integrations and MCP servers                                                           |
-| `adminPlatformProviderMarkList`   | Lists marks with serving paths; no user data                                                                                                                                                                    |
-| `adminPlatformProviderMarkDelete` | Deletes the mark row and its R2 asset                                                                                                                                                                           |
+| Capability                        | Role                                                                                                                                                               |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `adminPlatformOauthAppSave`       | Create/update; `clientSecret` stored encrypted, never returned; optional `visibility` (omit keeps); `newSlug` renames atomically with secret, logo and connections |
+| `adminPlatformOauthAppList`       | Includes `hasClientSecret` and connection counts                                                                                                                   |
+| `adminPlatformOauthAppDelete`     | Fails while connections reference it; disable (`enabled = 0`) instead                                                                                              |
+| `adminPlatformProviderMarkSave`   | Create/update a mark (slug, label, aliases, `logoBase64`)                                                                                                          |
+| `adminPlatformProviderMarkList`   | Marks with serving paths; no user data                                                                                                                             |
+| `adminPlatformProviderMarkDelete` | Deletes the row and its R2 asset                                                                                                                                   |
 
-Confidential apps require a stored client secret only while `enabled`. An agent
-can therefore stage a complete provider config through `save` with
-`enabled: false` and a placeholder client id; the operator pastes the real
-client id and secret in `/admin/platform-integrations` and enables it. The
-enable transition re-validates, so a secretless confidential app can never
-become reachable. `/admin/platform-integrations` shows each app's visibility and
-has separate **Publish** / **Move to draft** and **Enable** / **Disable**
-controls.
+Confidential apps need a stored secret only while `enabled`, so an agent can
+stage a config with `enabled: false` and a placeholder client id; the operator
+pastes real credentials in `/admin/platform-integrations` and enables. Enabling
+re-validates, so a secretless confidential app is never reachable. That page has
+separate **Publish** / **Move to draft** and **Enable** / **Disable** controls.
 
 ## Where credentials live
 
@@ -250,120 +234,86 @@ controls.
 | Access token                  | `user_integrations.access_token_encrypted`    | AES-GCM; resolved by the fetch gateway     |
 | Refresh token                 | `user_integrations.refresh_token_encrypted`   | AES-GCM; host-side refresh only            |
 
-Access and refresh tokens are per-user ciphertext on the connection in **both**
-lanes. Account export includes both per-user tables; rows contain the inline
-`client_id` and never encrypted secret payloads. Exporting `client_id` is
-deliberate: it is a non-secret OAuth client identifier, not a credential value.
-`platform_oauth_apps` is global operator config and is not part of any user's
-export.
+Tokens are per-user in **both** lanes. Account export includes both per-user
+tables with inline `client_id` (deliberately: non-secret) and never secret
+payloads; `platform_oauth_apps` is in no user's export.
 
 ## Two independent host gates
 
-Outbound OAuth calls enforce two allowlists that are not collapsed:
+Both must allow a destination for connect → refresh → API call:
 
-1. **Connection `requiredHosts`** (plus the host of `apiBaseUrl`) — enforced by
-   `createAuthenticatedFetch` / `assertIntegrationHostAllowed` before an OAuth
-   bearer token is attached. A materialized token is not a credential reference
-   the gateway fills, so the fetch gateway cannot apply secret host policy to
-   it.
-2. **Each secret's `allowedHosts`** — enforced when secret placeholders resolve
-   through the fetch gateway (client secret on token exchange, token mounts, and
-   similar paths).
+1. **Connection `requiredHosts`** (plus the `apiBaseUrl` host), enforced by
+   `createAuthenticatedFetch` / `assertIntegrationHostAllowed` before a bearer
+   is attached. A materialized token is not a gateway-filled reference, so
+   secret host policy cannot apply to it.
+2. **Each secret's `allowedHosts`**, enforced when placeholders resolve in the
+   fetch gateway (client secret on exchange, token mounts).
 
-Both must allow a destination for the full connect → refresh → API call path to
-succeed. See the
-[OAuth integration host allowlist](./index.md#oauth-integration-host-allowlist)
-note on the architecture index.
+See
+[OAuth integration host allowlist](./index.md#oauth-integration-host-allowlist).
 
 ## `/connect/oauth` and authenticated fetch
 
-`/connect/oauth` runs authorize → callback → token exchange in the browser
-session, writes access/refresh tokens as ciphertext on the connection, and
-upserts the app + connection via the integrations service. A signed-in visit
-with no `provider` renders a chooser of saved connections that can start from a
-name alone, followed by discoverable built-ins the user has not connected yet.
-`/connect/oauth?provider=<slug>&platform=<slug>` starts a built-in connect: the
-lookup resolves the discoverable app, the page clamps requested scopes to the
-app's allowed menu, and `oauth_exchange` / `connect_oauth` take endpoints,
-hosts, and credentials from the app row (`connect_oauth` re-validates scopes
-before persisting tokens). A `platformAppSlug` for a draft or disabled app is
-a 400. Existing connections on a discoverable app reconnect in-lane; connections
-on a draft or disabled app stay listed so their tokens keep refreshing, but
-reconnect is bring-your-own: `?provider=<name>` prefills endpoints and scopes
-and asks for the user's own client credentials. Reconnect with
-`?provider=<integration-name>` reuses saved authorize metadata (scopes,
-`scopeSeparator`, `extraAuthorizeParams`) from a user-lane app.
+`/connect/oauth` runs authorize → callback → exchange in the browser session,
+stores token ciphertext and upserts app + connection.
 
-RFC 8628 **device authorization** is one server backend with two entry points:
-`startDeviceConnect` / `pollDeviceConnect` (browser
-`/connect/oauth?flow=device`) and MCP `integrationDeviceConnectStart` /
-`integrationDeviceConnectPoll`. Shared resolve + persist lives in
-`packages/worker/src/integrations/device-connect.ts` and
-`connect-oauth-persist.ts`. The provider `device_code` and client secret never
-leave the server; callers see an opaque session id, `user_code`, and
-verification URI. App config stores optional `device_authorization_url`
-additively — existing rows need no backfill.
+- No `provider`: a chooser of saved connections startable by name, then
+  undiscovered built-ins.
+- `?provider=<slug>&platform=<slug>`: built-in connect; scopes clamp to the
+  allowed menu; `oauth_exchange` / `connect_oauth` take endpoints, hosts and
+  credentials from the app row (`connect_oauth` re-validates scopes). A draft or
+  disabled `platformAppSlug` is 400.
+- Connections on discoverable apps reconnect in-lane; on draft or disabled apps
+  they stay listed and refreshing, but reconnect is bring-your-own
+  (`?provider=<name>` prefills endpoints and scopes, asks for client
+  credentials, and reuses saved `scopeSeparator` / `extraAuthorizeParams` from a
+  user-lane app).
+- **Device authorization** (RFC 8628): browser `/connect/oauth?flow=device`
+  (`startDeviceConnect` / `pollDeviceConnect`) and MCP
+  `integrationDeviceConnectStart` / `integrationDeviceConnectPoll` share
+  `integrations/device-connect.ts` and `connect-oauth-persist.ts`. `device_code`
+  and client secret never leave the server; callers see an opaque session id,
+  `user_code` and verification URI. `device_authorization_url` is additive.
+- The page leads with provider mark, credentials or connect button, terms and
+  **Change scopes**; endpoints, hosts and config sit behind an advanced
+  disclosure. An unresolvable `?provider=` offers an agent copy-prompt.
 
-The hosted page leads with the provider mark, credentials or a connect button, a
-terms note, and a **Change scopes** disclosure. Endpoints, host allowlists, and
-stored config stay behind an advanced disclosure. A `?provider=` visit that
-cannot resolve authorize and token URLs offers a copy-prompt for an agent.
-
-`createAuthenticatedFetch(providerName)` (execute runtime helper) loads the
-named connection joined to its app, refreshes the access token when needed, and
-returns a fetch wrapper that:
-
-1. asserts the request host against the connection allowlist
-2. attaches the bearer token only after that check passes
-
-Capability and search detail surfaces keep a **flat connection-shaped** config
-(`clientId`, endpoints, `authorization`, `requiredHosts`) so callers do not need
-to join app and connection themselves. Search does not list token or
-client-secret values.
+`createAuthenticatedFetch(providerName)` loads the joined connection, refreshes
+when needed, and returns a fetch that (1) asserts the host against the
+connection allowlist, then (2) attaches the bearer. Capability and search detail
+keep a **flat connection-shaped** config (`clientId`, endpoints,
+`authorization`, `requiredHosts`); search lists no token or secret values.
 
 ## Account UI
 
-`/@<slug>/-/integrations` is a list of integrations (the services you connect:
-Google, GitHub). Selecting a row shows that integration and the connections
-(signed-in accounts) on it. Each connection shows **Requested scopes** (the
-saved request for the next reconnect; on a built-in app, scopes no longer on the
-app's current menu are dropped from the authorize request) and **Granted
-scopes** (what the provider actually granted, with missing and extra versus the
-request), plus how many requested scopes sit on the built-in menu when one
-exists. A mismatch asks the user to reconnect. Reconnecting requests the scopes
-again but does not guarantee what the provider grants, so check **Granted
-scopes** afterward. A copy-prompt asks an agent to change that connection's
-reconnect scopes, then reconnect. Existing built-in connections show a small
-“Provided by Kody” indicator. Reconnect and add-account links resolve to the
-built-in lane while the app is discoverable and to bring-your-own
-`/connect/oauth` setup otherwise. A **Connect with Kody** section lists
-discoverable built-ins the user has not connected; it renders nothing while
-every app is draft. Deep links to a connection (`/@<slug>/-/integrations/:name`)
-open the parent integration and highlight that connection. User-registered
-integrations also have `/@<slug>/-/integrations/apps/:appSlug` (a connection
-named `apps` resolves at `/@<slug>/-/integrations/apps`). Endpoints, host
-allowlists, flow / PKCE / exchange style, and credential rotation stay behind an
-advanced disclosure. Each connection also shows a usage grant: **any context**
-(execute and every package) or **specific packages** only. Agents tighten that
-grant with `resourceLock({ kind: 'integration', name, package_id })`: on an
-any-context connection it switches to packages mode with that saved package id;
-on a locked connection it adds nothing and returns an owner `approval_url`
-(unlocking, removing, or adding a grant is website-only). One-click approval
-lives at `/@<slug>/-/integrations/approve?name=&package_id=`; approving a
-package while the connection is still `any` leaves it `any` so execute stays
-usable. Rotate (`rotateOauthAppCredentials`) stores a new client-secret value on
-the app, then calls `rotateOauthAppClientCredentials` so every sibling
-connection picks up the new client id on the next join. Each connection has a
-double-checked Disconnect control; user-registered integrations also have Delete
-integration. Both are delayed-commit undoable actions: the UI updates
-immediately, and `disconnectIntegration` / `deleteOauthApp` run only after the
-undo window (or when the user leaves). Built-in apps cannot be deleted;
-disconnect their connections instead.
+`/@<slug>/-/integrations` lists integrations; a row shows its connections. Deep
+links `/@<slug>/-/integrations/:name` open the parent and highlight the
+connection; user apps also have `/@<slug>/-/integrations/apps/:appSlug` (a
+connection named `apps` resolves at `/@<slug>/-/integrations/apps`).
+
+- **Requested scopes** (next reconnect's request; built-in scopes no longer on
+  the menu are dropped) vs **Granted scopes** (provider grant, with missing and
+  extra), plus built-in menu coverage. Mismatches ask for reconnect, which does
+  not guarantee the grant, so recheck; a copy-prompt asks an agent to change
+  reconnect scopes.
+- Built-ins show "Provided by Kody"; reconnect and add-account use the built-in
+  lane while discoverable, else bring-your-own. **Connect with Kody** lists
+  undiscovered built-ins (empty while all are draft).
+- **Usage grant:** **any context** or **specific packages**.
+  `resourceLock({ kind: 'integration', name, package_id })` turns `any` into
+  packages mode with that id; on a locked connection it adds nothing and returns
+  an owner `approval_url` (unlock, remove or add are website-only). Approval at
+  `/@<slug>/-/integrations/approve?name=&package_id=`; approving while `any`
+  leaves it `any`.
+- **Rotate** (`rotateOauthAppCredentials`) stores a new secret, then
+  `rotateOauthAppClientCredentials` so siblings pick up the new client id.
+- **Disconnect** (double-checked) and **Delete integration** (user apps) are
+  delayed-commit undoable: `disconnectIntegration` / `deleteOauthApp` run after
+  the undo window or on leave. Built-ins cannot be deleted.
 
 ## Capability surface
 
-Domain: `integrations`
-(`packages/worker/src/mcp/capabilities/integrations/domain.ts`).
+Domain `integrations` (`mcp/capabilities/integrations/domain.ts`):
 
 | Capability                                       | Role                                                                                                |
 | ------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
@@ -378,15 +328,14 @@ Domain: `integrations`
 
 ## Account deletion order
 
-Deletion targets in `account-data-targets.ts` list `user_integrations` before
-`user_oauth_apps` so the `ON DELETE RESTRICT` FK cannot block cleanup when
-cascades are disabled. `platform_oauth_apps` is global operator config and is
-not a deletion target; removing a user's connections is what releases their
-`ON DELETE RESTRICT` references to it.
+`account-data-targets.ts` lists `user_integrations` before `user_oauth_apps` so
+`ON DELETE RESTRICT` cannot block cleanup without cascades. Global
+`platform_oauth_apps` is not a target; deleting a user's connections releases
+their references to it.
 
 ## Related docs
 
-- [Data storage](./data-storage.md) — D1 inventory and JSON shadow schemas
-- [OAuth guide](../../guides/oauth.md) — agent-facing `/connect/oauth` workflow
-- [Primitives map](./primitives.yaml) — `integrations` primitive and
+- [Data storage](./data-storage.md): D1 inventory and JSON shadow schemas
+- [OAuth guide](../../guides/oauth.md): agent-facing `/connect/oauth` workflow
+- [Primitives map](./primitives.yaml): `integrations` primitive and
   `integration-host-allowlist` invariant
