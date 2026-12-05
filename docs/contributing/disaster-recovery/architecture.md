@@ -128,109 +128,80 @@ Contract: `packages/shared/src/backup-staging.ts`.
      [status endpoint](../../../packages/worker/src/dr/d1-paced-status.ts)
      reports freshness and the latest drill.
 
-2. **Other canonical stores (production worker)** — When
-   `DR_EXPORT_ENABLED=true` and DR S3 credentials are set, nightly ticks
-   (`packages/worker/src/dr/exporter.ts`) stage:
-   - **Mailbox** — owner inventory from D1 `users.stable_user_id`, with one
-     keyset-paged `Mailbox.exportMailbox` NDJSON dump per owner and a
-     checksummed mailbox index. Mailbox is the sole authority for USER email
-     threads, messages, attachments, and delivery-event metadata; raw MIME and
-     external attachment bytes remain in `EMAIL_BLOBS` and are captured by the
-     R2 lane.
-   - **Selected RunLog state** — the same owner inventory, with `exportRuns`
-     started at its `job-run-observability:` cursor so only the never-pruned
-     `job_run_observability`, `package_run_successes`, and
-     `activation_milestones` tables are staged. Retained run/log history,
-     invocation-ledger rows, and workflow projections are deliberately skipped.
-   - **StorageRunner** — platform-wide inventory from D1, NDJSON dump per
-     storage identity via `exportStorage`
-   - **R2** — `EMAIL_BLOBS` and `COMMUNITY_ASSETS` listed and copied into
-     `blobs/sha256/{hash}` with per-bucket NDJSON indexes (objects above 25 MiB
-     are skipped with a warning in the staging summary). A `StorageRunner` dump
-     larger than the 16 MiB buffer is written as consecutive parts under
-     `storage-parts/{id}/{sha256}.ndjson` (content-addressed, so a retried part
-     never adopts different bytes), each a `storage-index.json` entry with its
-     `part`, and restore imports them in order into one replace. Until
-     2026-11-18 such a dump was skipped with a `storage dump too large` warning
-     and was not backed up. An object whose key, size, ETag, and uploaded
-     timestamp match the latest retained sealed-day index reuses that index
-     entry and content-addressed blob without downloading or hashing the source
-     object. Missing, malformed, or checksum-mismatched sealed indexes fall back
-     to the full download and hash path.
-   - **Published artifacts** — `BUNDLE_ARTIFACTS_KV` published source snapshots
-     for rows in `entity_sources` with a `published_commit`. Snapshots are
-     settled 8 at a time: each is hashed as a stream and its
-     `blobs/sha256/{hash}` key is checked, so a snapshot whose blob is already
-     stored is never buffered. Only a new snapshot is read into memory, one at a
-     time. Progress is persisted once per wave. Unchanged R2 objects check their
-     blob keys in the same waves of 8. A source with no snapshot for its
-     `published_commit` is a summary `warnings` entry when that commit has a
-     bundle (`published_bundle_artifacts`): a snapshot went missing. A source
-     whose published commit has neither a snapshot nor a bundle never built that
-     commit, so there is nothing to back up, and it is listed in the summary's
-     `neverBundledSources` (`sourceId@commit`) instead. Publish stores the
-     snapshot before it writes `published_commit`, so new rows of that kind
-     cannot appear.
-   - **Stranded-day drain** — a night with more staging work than the
-     00:30–06:10 window can hold ends with `exporter/progress.json` but no
-     `exporter/summary.json` (a _stranded day_; first hit live on 2026-08-07).
-     Every worker cron tick (nightly window and daytime catch-up) scans today
-     plus the previous 14 days for progress-without-summary and resumes the
-     oldest stranded day under the normal ~45 s budget and progress lease until
-     its summary is written; when none are stranded, nightly ticks stage today.
-     When nightly defers today for an older stranded day, it create-only seeds
-     today's `exporter/progress.json` if neither progress nor summary exists so
-     catch-up can resume tonight after backlog drains. Catch-up is disabled
-     during the nightly window so the two lanes do not double-run the same tick.
-     The 14-day lookback stays above both the 2026-09 failure (eleven days aged
-     out under a 2-day window) and the 2026-10 pace (~28h wall clock per staged
-     day at ~700 Mailbox owners). Mailbox and RunLog fetch 8 owners per wave
-     inside the 45s tick, which should finish a day well inside 24h; the wide
-     lookback is what keeps a regression from aging a day out mid-phase.
-     Catch-up is resume-only: a day that never staged progress is not started
-     fresh (its dumps would contain current data, not that day's). Data staged
-     during catch-up is read at resume time; a slightly newer dump is preferred
-     over an unsealable day.
-   - **Resumable phase state** — `exporter/progress.json` contains phase
-     cursors, counters, bounded index-entry tails, and conditional-write
-     revision data. Mailbox, selected RunLog, and StorageRunner dump pages plus
-     all phase index entries are written under `exporter/chunks/` as bounded
-     NDJSON objects. Finalization reads those chunks and emits the stable
-     mailbox, RunLog, storage, R2, and artifact index contracts referenced by
-     `exporter/summary.json`. Chunk objects are content-addressed linked lists
-     whose head keys and counts live in progress. Stale writers can therefore
-     leave only unreferenced chunks; they cannot overwrite chunks selected by a
-     newer lease. Progress updates retain `If-Match` ownership semantics.
-     Canonical per-day dumps, indexes, and the completion summary are
-     create-only; a resumed writer adopts an already completed object instead of
-     replacing it. A per-owner Mailbox or RunLog dump larger than the 16 MiB
-     buffer is split the same way, into `mailbox-parts/{owner}/{sha256}.ndjson`
-     or `run-log-parts/{owner}/{sha256}.ndjson` entries that carry `part` in the
-     owner index. See
-     [Mailbox re-import](./restore.md#automated-mailbox-re-import) for how
-     recovery reads split dumps.
-3. **Seal** — Control plane verifies staged checksums against
-   `staging/{day}/exporter/summary.json`, requires the sealed paced D1 night for
-   every `D1_PACED_SOURCES` entry (APP_DB, AUDIT_DB, JOBS_DB) when sealing a new
-   day, copies staged files under `daily/full/{day}/...`, and signs a
-   full-backup manifest (`packages/shared/src/backup-full-manifest.ts`).
-   Schema-v3 seals list each paced night (key and SHA-256) under `d1Paced`, the
-   D1 source of truth. A missing or unparseable paced night returns
-   `paced-d1-seal-missing` or `paced-d1-seal-corrupt` with the source name. New
-   seals carry no REST D1 fields (`d1ManifestKey`, `d1ManifestSha256`,
-   `d1Sources`); some schema-v3 manifests sealed while the REST export lane
-   existed still carry them as signed, never-read evidence. Graduated production
-   restore of a schema-v3 day replays each sealed paced chain into its source
-   database, one workflow step per unit, then re-hashes every restored row and
-   fails with `restore-paced-verify-mismatch` when a count or checksum differs
-   from the sealed tip manifest. A paced source without a sealed manifest is
-   refused before the safety export (`restore-paced-seal-missing`). REST
-   evidence on a v3 day is not used to select restore targets.
-   [Restore rejects schema-v1 and schema-v2 days before the first production API call](../../../packages/backup-control-plane/production-restore.node.test.ts)
-   with `restore-rest-era-day`. Already-sealed days short-circuit before source
-   checks. The hourly `:45` cron attempts to seal the last sixteen complete days
-   synchronously. The UI seal action enqueues workflow
-   `kody-production-seal-day` for that day and returns immediately.
+2. **Other canonical stores (production worker, `dr/exporter.ts`)**, when
+   `DR_EXPORT_ENABLED=true` with DR S3 credentials:
+   - **Mailbox:** owners from D1 `users.stable_user_id`; one keyset-paged
+     `Mailbox.exportMailbox` NDJSON dump per owner plus a checksummed index.
+     Mailbox is the sole authority for USER threads, messages, attachments and
+     delivery metadata; raw MIME and external attachments come via the R2 lane.
+   - **Selected RunLog:** same owners, `exportRuns` from its
+     `job-run-observability:` cursor, staging only never-pruned
+     `job_run_observability`, `package_run_successes`, `activation_milestones`;
+     run/log history, invocation ledgers and workflow projections are skipped.
+   - **StorageRunner:** platform-wide inventory from D1, one `exportStorage`
+     dump per identity.
+   - **R2:** `EMAIL_BLOBS` and `COMMUNITY_ASSETS` copied to
+     `blobs/sha256/{hash}` with per-bucket NDJSON indexes; objects above 25 MiB
+     are skipped with a summary warning. Objects whose key, size, ETag and
+     upload time match the latest retained sealed index reuse its entry and blob
+     without download; missing, malformed or mismatched indexes fall back to
+     download and hash.
+   - **Split dumps:** StorageRunner, Mailbox and RunLog dumps over the 16 MiB
+     buffer are written as content-addressed parts
+     (`storage-parts/{id}/{sha256}.ndjson`,
+     `mailbox-parts/{owner}/{sha256}.ndjson`,
+     `run-log-parts/{owner}/{sha256}.ndjson`) carrying `part` in the index, so
+     retries never adopt different bytes; restore imports them in order into one
+     replace ([Mailbox re-import](./restore.md#automated-mailbox-re-import)).
+     Before 2026-11-18 oversized storage dumps were skipped
+     (`storage dump too large`).
+   - **Published artifacts:** `BUNDLE_ARTIFACTS_KV` snapshots for
+     `entity_sources` with `published_commit`, settled 8 at a time: stream-hash,
+     check the blob key, buffer only new snapshots one at a time; progress
+     persists per wave (unchanged R2 objects use the same waves). A missing
+     snapshot for a commit that has a bundle (`published_bundle_artifacts`) is a
+     `warnings` entry; a commit with neither never built and lands in
+     `neverBundledSources` (`sourceId@commit`). Publish stores the snapshot
+     before `published_commit`, so new gaps cannot appear.
+   - **Stranded-day drain:** a night that outgrows 00:30–06:10 leaves
+     `exporter/progress.json` without `exporter/summary.json` (first seen
+     2026-08-07). Every tick scans today plus 14 prior days and resumes the
+     oldest stranded day (~45 s budget, progress lease) until summarized;
+     otherwise nightly stages today. When deferring, nightly create-only seeds
+     today's progress so catch-up can resume it. Daytime catch-up is disabled in
+     the nightly window and is resume-only (a never-started day is not begun,
+     since dumps would hold current data); slightly newer data beats an
+     unsealable day. The 14-day lookback exceeds the 2026-09 failure (eleven
+     days aged out under 2 days) and the 2026-10 pace (~28h per day at ~700
+     owners); Mailbox and RunLog fetch 8 owners per wave.
+   - **Resumable phase state:** progress holds phase cursors, counters, bounded
+     index tails and revision data with `If-Match` ownership. Dump pages and
+     index entries go to `exporter/chunks/` as bounded, content-addressed linked
+     lists whose heads and counts live in progress, so stale writers leave only
+     unreferenced chunks. Finalization emits the stable index contracts named in
+     `exporter/summary.json`. Canonical dumps, indexes and the summary are
+     create-only; resumed writers adopt completed objects.
+3. **Seal** (control plane): verify staged checksums against
+   `staging/{day}/exporter/summary.json`, require the sealed paced night for
+   every `D1_PACED_SOURCES` entry (APP_DB, AUDIT_DB, JOBS_DB) on new days, copy
+   to `daily/full/{day}/...`, and sign the full-backup manifest
+   (`shared/src/backup-full-manifest.ts`).
+   - Schema-v3 lists each paced night (key, SHA-256) under `d1Paced`, the D1
+     source of truth; missing or unparseable nights return
+     `paced-d1-seal-missing` / `paced-d1-seal-corrupt` with the source. New
+     seals carry no REST fields (`d1ManifestKey`, `d1ManifestSha256`,
+     `d1Sources`); older v3 manifests may hold them as signed, never-read
+     evidence that never selects restore targets.
+   - Graduated restore of a v3 day replays each chain into its database (one
+     workflow step per unit), re-hashes every row and fails
+     `restore-paced-verify-mismatch` on count or checksum drift; a source
+     without a sealed manifest is refused before the safety export
+     (`restore-paced-seal-missing`). v1/v2 days are
+     [rejected before any production API call](../../../packages/backup-control-plane/production-restore.node.test.ts)
+     with `restore-rest-era-day`.
+   - Sealed days short-circuit before source checks. Hourly `:45` seals the last
+     sixteen complete days synchronously; the UI seal action enqueues
+     `kody-production-seal-day` and returns.
 
 ### Restore-safe row sizes
 
