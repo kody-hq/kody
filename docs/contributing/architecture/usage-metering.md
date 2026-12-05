@@ -239,18 +239,14 @@ repeat the cost model
 
 ### Unique worker days by surface
 
-Every `dynamic_worker_day` event carries a closed `surface` tag (Analytics
-Engine blob6): `execute`, `job`, `package_export`, `workflow`, `subscription`,
-`app_fetch`, `app_realtime`, `webhook`, or `unknown`. `package_export` is the
-usage name for run-record surface `export`. Call sites pass the mapped surface;
-`unknown` is only for a missing mapping. When the registry does not own the run
-record (keyed package invocations, inline workflows), callers pass `runSurface`
-so UWD is not inferred as `package_export`.
+`dynamic_worker_day` carries a closed `surface` (blob6): `execute`, `job`,
+`package_export` (run-record `export`), `workflow`, `subscription`, `app_fetch`,
+`app_realtime`, `webhook`, or `unknown` (missing mapping only). When the
+registry does not own the run record (keyed invocations, inline workflows),
+callers pass `runSurface` so UWD is not inferred as `package_export`.
 
-D1 `usage_rollups` stay keyed by `(user_id, metric, month)` for the monthly
-total. Surface share is an Analytics Engine query. Hourly aggregation does not
-write a second rollup dimension. Use `buildUniqueWorkerDayBySurfaceQuery` in
-`packages/worker/src/usage/aggregate-rollups.ts`:
+D1 `usage_rollups` stay `(user_id, metric, month)`; surface share is an AE query
+(`buildUniqueWorkerDayBySurfaceQuery`, `usage/aggregate-rollups.ts`):
 
 ```sql
 SELECT
@@ -264,34 +260,25 @@ GROUP BY surface
 ORDER BY unique_worker_days DESC
 ```
 
-Empty `blob6` means the event has no surface tag. Preview uses
-`kody_usage_events_preview`. Execute share for the month is
-`sumIf(_sample_interval, blob6 = 'execute') / sum(_sample_interval)` on that
-same filter.
-
-Ad hoc execute events may also carry `executeShape` on blob7
-(`thin_single_export` | `thin_few_exports` | `glue`): a host-side best-effort
-class of the caller-authored source string. It is not used for billing and is
-not shown to agents. Unparseable source omits the field.
+Preview uses `kody_usage_events_preview`. Execute share is
+`sumIf(_sample_interval, blob6 = 'execute') / sum(_sample_interval)`. Ad hoc
+execute may carry `executeShape` (blob7: `thin_single_export` |
+`thin_few_exports` | `glue`), a best-effort host classification of the source,
+never billed or shown to agents, omitted when unparseable.
 
 ### Dynamic Worker reuse (hit vs miss)
 
-Every execute-sandbox LOADER evaluate records `dynamic_worker_invoke` after
-`claimDynamicWorkerDay`, including when the claim returns `created: false`.
-`cacheReuse` is billing-aligned: `miss` on the first `(user, workerId, UTC day)`
-claim, `hit` on later claims of that id the same day. The event also carries
-`durationMs` (sandbox evaluate wall-clock), `codeChars` (total character length
-of the module-graph text hashed into the id), `surface`, `executeShape` when the
-run classified one, and `paramsChars` (character length of a key-sorted JSON
-serialization of `params`; **0** when `params` is omitted, `null`, a non-object,
-an array, or empty `{}` — not 2 from stringifying `{}`). Payloads never include
-source, param keys or values, package names, or worker ids.
+`dynamic_worker_invoke` is recorded after every `claimDynamicWorkerDay`,
+including `created: false`. `cacheReuse` is `miss` on the first
+`(user, workerId, UTC day)` claim, else `hit`. Fields: `durationMs`, `codeChars`
+(module-graph text hashed into the id), `surface`, `executeShape`, and
+`paramsChars` (key-sorted JSON length; **0** for omitted, `null`, non-object,
+array or `{}`, not 2). Never source, param keys or values, package names or
+worker ids.
 
-D1 `usage_rollups` for `dynamic_worker_invoke` is the monthly invoke count (and
-summed duration). Hit rate and average `paramsChars` are Analytics Engine
-queries. Use `buildDynamicWorkerInvokeReuseQuery` and
-`buildDynamicWorkerReuseRatioQuery` in
-`packages/worker/src/usage/aggregate-rollups.ts`:
+Rollups hold monthly count and duration; hit rate and `paramsChars` are AE
+queries (`buildDynamicWorkerInvokeReuseQuery`,
+`buildDynamicWorkerReuseRatioQuery`):
 
 ```sql
 SELECT
@@ -309,108 +296,73 @@ GROUP BY cache_reuse, surface
 ORDER BY invokes DESC
 ```
 
-Fleet hit rate is
-`sumIf(_sample_interval, blob8 = 'hit') / sum(_sample_interval)` on
-`blob2 = 'dynamic_worker_invoke'`. Unique-day yield is
-`dynamic_worker_day / dynamic_worker_invoke` (or `/ execute` for execute-tool
-volume). Same-user same-graph executes that vary only `params` reuse one worker
-id; execute-surface hit rate and unique-day yield are the fleet readouts for
-that reuse.
+Fleet hit rate: `sumIf(_sample_interval, blob8 = 'hit') / sum(_sample_interval)`
+on `blob2 = 'dynamic_worker_invoke'`. Unique-day yield:
+`dynamic_worker_day / dynamic_worker_invoke` (or `/ execute`). Executes varying
+only `params` reuse one worker id.
 
-Package-app billing
+**Package-app billing**
 ([ADR 0095](../decisions/0095-cross-org-package-app-visits-bill-the-visitor-org.md)):
-a visit from another org to an internal app carries `RequestContext.billing`
-(visit ticket claim `bo`). Metering sites read `billedOrgIdOf(request, owner)`
-for `userId` (storage rows read and duration, outbound fetch and its daily
-quota, package export, static calls, email sends), and storage events also set
-`packageAppOwnerOrgId` (Analytics Engine `blob16`) so visitor attribution stays
-under the owning org with `billed_org_id`. `dynamic_worker_day` always stays on
-the owning org.
+cross-org visits to internal apps carry `RequestContext.billing` (ticket claim
+`bo`). Metering reads `billedOrgIdOf(request, owner)` for `userId` (storage rows
+read and duration, outbound fetch and its quota, package export, static calls,
+email sends); storage events also set `packageAppOwnerOrgId` (`blob16`).
+`dynamic_worker_day` always stays on the owning org. Agent-profile visits
+(`appFetch`, `appOpenLink` sessions) set `packageAppVisitorProfileId` (`blob17`)
+beside `packageAppVisitorUserId`, so Visitors counts the person once and names
+the profiles.
 
-An agent profile's visit (`appFetch`, or a browser session opened with
-`appOpenLink`) sets `packageAppVisitorProfileId` (Analytics Engine `blob17`) on
-package-app units next to the person's `packageAppVisitorUserId`. Visitor
-attribution keeps the row under that person with `visitor_profile_id`, so the
-publisher's Visitors view counts one visitor and names the profiles that acted
-for them.
-
-APP_LOADER package-app isolates record UWD (`dynamic_worker_day`) when the
-worker id is stable (`app_fetch` / `app_realtime`). They do not emit
-`dynamic_worker_invoke`. One-off `APP_LOADER.load()` without a hashed id has no
-worker id to claim and does not emit `dynamic_worker_day`.
+`APP_LOADER` records UWD only with a stable id (`app_fetch` / `app_realtime`),
+never `dynamic_worker_invoke`; one-off `APP_LOADER.load()` records nothing.
 
 ### LOADER worker identity
 
-`createStableDynamicWorkerId` in `packages/worker/src/mcp/dynamic-worker-id.ts`
-mints the execute-sandbox worker id. The hash is the sandbox-contract version
-(`dynamicWorkerCacheKeyVersion`, bumped only when the executor or identity
-contract changes), the in-worker runtime security version
-(`dynamicWorkerRuntimeVersion`, bumped only when a security-relevant change must
-evict already-loaded isolates), the `LOADER` binding name, the acting `userId`
-and `storageContext`, compatibility date/flags, the main module name, the
-user-owned modules (`stripKodyRuntimeModules`, omitting Kody runtime modules),
-and a minimal main-module fingerprint (`normalizedCode`, sorted provider names,
-and `shadowGlobalThis`) rather than the generated executor harness text.
+`createStableDynamicWorkerId` (`mcp/dynamic-worker-id.ts`) hashes:
+`dynamicWorkerCacheKeyVersion` (bump only for executor or identity contract
+changes), `dynamicWorkerRuntimeVersion` (bump only to evict isolates for
+security), the `LOADER` binding name, acting `userId` and `storageContext`,
+compatibility date and flags, main module name, user modules
+(`stripKodyRuntimeModules`), and a minimal main fingerprint (`normalizedCode`,
+sorted provider names, `shadowGlobalThis`), not harness text.
 
-Execute `params`, `packageContext`, `timeoutMs`, `timeoutMessage`,
-`excludedHostname`, live MCP connect/tool metadata, and the unstamped
-`packageSecrets` binding (present only when that evaluate's package id is set)
-arrive on `evaluate` RPC and are not part of the key: the same user and module
-graph reuse one isolate when only those per-call values change. Deploy SHA
-(`APP_COMMIT_SHA`), email, and other request-only `gatewayProps` fields are also
-omitted, so ordinary harness/runtime deploys keep warm isolates alive until
-`dynamicWorkerRuntimeVersion` or `dynamicWorkerCacheKeyVersion` is bumped.
+- **Not in the key** (arrive on `evaluate` RPC): `params`, `packageContext`,
+  `timeoutMs`, `timeoutMessage`, `excludedHostname`, live MCP metadata, the
+  unstamped `packageSecrets` binding, `APP_COMMIT_SHA`, email and other
+  request-only `gatewayProps`. Ordinary deploys keep warm isolates until a
+  version bump.
+- **`userId` and `storageContext` stay in** because `LOADER.get` reuses the
+  first factory's WorkerCode, including the `KodyFetchGateway` `globalOutbound`
+  that authorizes fetch, secrets and quota.
+- **Billing id is separate:** `createDynamicWorkerBillingId` hashes only
+  `userId`, `storageContext`, raw `code` and stripped user modules (a republish
+  is a new worker). Harness, compatibility settings and cache version are
+  excluded, so Kody deploys never bill an extra worker that day.
+  `claimDynamicWorkerDay` and `dynamic_worker_day` use the billing id;
+  `onWorkerId`, the cache and `dynamic_worker_cpu` use the LOADER id.
+  `APP_LOADER` ids (owner, package, commit, mount) are unchanged. Bump
+  `dynamicWorkerBillingKeyVersion` only for billing contract changes; each bump
+  bills every live worker once more that day.
+- **Deterministic hashing:** strings, `ArrayBuffer` and typed-array bytes
+  (including `wasm`) and JSON. Functions or symbols throw rather than mint a
+  one-off id that would bill every call. Ids stay stable with null `userId` or
+  unset `APP_COMMIT_SHA`.
+- **Tails:** metered scripts (origin, platform, runtime) bind `USAGE_EVENTS` and
+  export `DynamicWorkerUsageTail`, so counted ids always load as
+  `${workerId}-cpu1`: one Cloudflare worker per metered id per day. Untailed
+  loads happen only without a user or binding (local, tests).
 
-`userId` and `storageContext` stay in the key because `LOADER.get` reuses the
-first factory's WorkerCode for a given id, including the `KodyFetchGateway`
-`globalOutbound` stub. Those props authorize outbound fetch, secrets, and quota,
-so two users (or two storage contexts) with the same module graph still get
-distinct ids.
+**Customer meters** are unique worker days and DO rows read. Above the include,
+the hourly `usage_aggregation` lane (after rollups) debits a funded
+purchasable-Pro wallet (`creditDebitRates`: $0.004 per unique worker day, $0.002
+per million rows read); an empty wallet stops new execute, job and automation
+runs once either include is used. Nobody is invoiced
+([prepaid credits](./entitlements.md#prepaid-credits)). Within one `eventType`
+sums are safe; never across types.
 
-UWD billing and caps do not use that id. `createDynamicWorkerBillingId` (same
-file) hashes only user-owned inputs: `userId`, `storageContext`, the raw execute
-`code`, and the user module graph with Kody runtime modules removed
-(`stripKodyRuntimeModules`; saved and published package sources, so a republish
-is a new worker). The executor harness, compatibility date/flags, and
-`dynamicWorkerCacheKeyVersion` are left out on purpose: a Kody deploy that
-changes them reloads the isolate under a new LOADER id, but unchanged user code
-does not start another billed worker that UTC day (Kody absorbs those extra
-Cloudflare isolates). `claimDynamicWorkerDay` and `dynamic_worker_day`
-(`entityId`) carry the billing id; `onWorkerId`, the LOADER cache, and
-`dynamic_worker_cpu` keep the LOADER id. Package-app `APP_LOADER` ids are
-already owner + package + commit + mount, so they are unchanged. Bump
-`dynamicWorkerBillingKeyVersion` only when the billing contract changes: every
-bump bills each live worker once more that day.
-
-Every module value is hashed deterministically: strings, `ArrayBuffer` and
-typed-array bytes (including fields such as `wasm`), and JSON values. A function
-or symbol inside a module throws instead of minting a one-off id, because a
-one-off id would bill and count as a new worker on every call. Ids stay stable
-when `userId` is null or `APP_COMMIT_SHA` is unset.
-
-Tailed isolates load under `${workerId}-cpu1` (see `dynamic_worker_cpu`). Every
-deployed script that runs metered sandboxes (origin, platform, runtime) binds
-`USAGE_EVENTS` and exports `DynamicWorkerUsageTail`, so a counted id always
-loads under that one suffixed LOADER id: Cloudflare sees one worker per metered
-id per day. Untailed loads happen only without a user (no metering) or without
-the binding (local and tests).
-
-The customer-facing monthly meters are unique worker days plus Durable Object
-rows-read. Usage above the include debits a funded purchasable-Pro credit wallet
-(`creditDebitRates`: $0.004 per unique worker day, $0.002 per million rows read)
-in the hourly `usage_aggregation` lane, right after the rollup recompute. On an
-empty purchasable-Pro wallet, the same rollups stop new execute, job, and
-automation runs once either include is used up. Nobody is invoiced for overage.
-See [Entitlements](./entitlements.md#prepaid-credits). Never add durations
-across different `eventType` values — that double counts nested layers. Within
-one `eventType`, each chokepoint records exactly one event per metered unit, so
-sums are safe.
-
-Admin usage and insights convert `dynamic_worker_day` counts to a **gross**
-Cloudflare estimate (`unique days × $0.002`). The 1,000 included unique
-worker-days per month are account-wide, so per-user dollars are not a net bill
-share. Worker ids stay inside UserMeter and Analytics Engine `entityId`; account
-export does not list them.
+Admin converts `dynamic_worker_day` to a **gross** estimate
+(`unique days × $0.002`); the 1,000 included worker-days are account-wide, so
+per-user dollars are not a bill share. Worker ids stay in UserMeter and AE
+`entityId`, never account export.
 
 ## Sinks
 
