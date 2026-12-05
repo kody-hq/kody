@@ -224,6 +224,8 @@ test.each(['other-package', null])(
 			status: null,
 			progress: null,
 			last_error: null,
+			retryable: false,
+			retry_hint: null,
 		})
 		expect(env.REPO_SESSION_BLOBS.get).not.toHaveBeenCalled()
 	},

@@ -39,7 +39,7 @@ export async function probeFleetCanaries(
 							...(body ? { 'Content-Type': 'application/json' } : {}),
 						},
 						...(body ? { body: JSON.stringify(body) } : {}),
-						redirect: 'error',
+						redirect: 'manual',
 						signal: AbortSignal.timeout(25_000),
 					},
 				)
@@ -69,7 +69,7 @@ export async function observeFleet(input: {
 			try {
 				const response = await (input.fetcher ?? fetch)(new URL(path, origin), {
 					headers: { Accept: 'application/json' },
-					redirect: 'error',
+					redirect: 'manual',
 					signal: AbortSignal.timeout(5_000),
 				})
 				if (!response.ok) return null
@@ -177,7 +177,7 @@ export async function sendFleetDiscord(
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
-		redirect: 'error',
+		redirect: 'manual',
 		signal: AbortSignal.timeout(7_000),
 	})
 	return response.ok

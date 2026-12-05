@@ -236,7 +236,7 @@ test('a permission read failure is authorization_unavailable, not a denial', asy
 	mocks.compileAccessForRequest.mockRejectedValueOnce(
 		new Error('D1_ERROR: storage unavailable'),
 	)
-	const error = await authorize({ env, request }, 'package:execute').catch(
+	const error = await authorize({ env, request }, 'org:read').catch(
 		(caught: unknown) => caught,
 	)
 	expect(error).toBeInstanceOf(AuthorizationUnavailableError)
@@ -244,9 +244,7 @@ test('a permission read failure is authorization_unavailable, not a denial', asy
 	expect(isAuthorizationUnavailableError(error)).toBe(true)
 
 	stubCompile(request)
-	await expect(
-		authorize({ env, request }, 'package:execute'),
-	).resolves.toBeUndefined()
+	await expect(authorize({ env, request }, 'org:read')).resolves.toBeUndefined()
 })
 
 test('Automation acts for its org with no actor', async () => {

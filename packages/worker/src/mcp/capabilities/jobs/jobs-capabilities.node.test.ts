@@ -797,6 +797,7 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 		)
 		expect(ungranted.workflows.map((workflow) => workflow.id)).toEqual([
 			'dynwf-123',
+			'dynwf-errored',
 		])
 		expect(workflowListResult.workflows[0]).toMatchObject({
 			retryable: false,
