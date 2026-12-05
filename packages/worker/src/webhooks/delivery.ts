@@ -1,4 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { getWebhookEndpointOwnerId } from './repo.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { planEnablementRuns } from '#worker/enablements/run-gate.ts'
 import { buildJsonErrorResponse } from '#worker/package-invocations/responses.ts'
@@ -428,8 +430,20 @@ export type WebhookInvocationDispatch = PackageInvocationResponse & {
  * fails with 409 `enablement_not_on`, carrying the approval link.
  */
 export async function dispatchWebhookInvocation(
-	input: WebhookInvocationInput,
+	queued: WebhookInvocationInput,
 ): Promise<WebhookInvocationDispatch> {
+	// A delivery queued before a package transfer still names the old owner.
+	const ownerId = await getWebhookEndpointOwnerId({
+		db: queued.env.APP_DB,
+		endpointId: queued.endpoint.id,
+	})
+	const input =
+		ownerId && ownerId !== queued.endpoint.userId
+			? {
+					...queued,
+					endpoint: { ...queued.endpoint, userId: ownerIdFromStored(ownerId) },
+				}
+			: queued
 	const plan = await planEnablementRuns({
 		env: input.env,
 		orgId: input.endpoint.userId,

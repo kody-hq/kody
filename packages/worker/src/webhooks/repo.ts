@@ -489,6 +489,21 @@ export async function listWebhookEndpointsByName(input: {
 	return (result.results ?? []).map(mapEndpointRow)
 }
 
+/** Current owner of an endpoint; a package transfer can move it after enqueue. */
+export async function getWebhookEndpointOwnerId(input: {
+	db: D1Database
+	endpointId: string
+}): Promise<string | null> {
+	const row = await input.db
+		.prepare(
+			`SELECT user_id FROM webhook_endpoints
+			WHERE id = ? ${andLiveDeletedAtSql()} LIMIT 1`,
+		)
+		.bind(input.endpointId)
+		.first<{ user_id: string }>()
+	return row?.user_id ?? null
+}
+
 export async function getWebhookEndpointByIdForUser(input: {
 	db: D1Database
 	userId: string
