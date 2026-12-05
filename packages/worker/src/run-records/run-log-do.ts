@@ -40,7 +40,10 @@ import {
 	getRecoveryBookmark,
 	restoreToBookmark,
 } from '#worker/dr/do-pitr.ts'
-import { terminalWorkflowStatusValues } from '#worker/package-runtime/workflow-statuses.ts'
+import {
+	deadTerminalWorkflowStatusValues,
+	terminalWorkflowStatusValues,
+} from '#worker/package-runtime/workflow-statuses.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import {
 	countHopRecordingFailure,
@@ -4054,6 +4057,11 @@ class RunLogBase extends DurableObject<Env> {
 		const terminalPlaceholders = workflowProjectionTerminalStatuses
 			.map(() => '?')
 			.join(', ')
+		// The first recorded failure of a dead run is its reason: a later engine
+		// read (a cancel racing the failure) must not replace it.
+		const firstFailureKept = `workflow_projections.last_error IS NOT NULL AND COALESCE(workflow_projections.status, '') IN (${deadTerminalWorkflowStatusValues
+			.map((status) => `'${status}'`)
+			.join(', ')})`
 		this.sql.exec(
 			`INSERT INTO workflow_projections (
 				id, binding_name, source_type, package_id, kody_id, source_id,
@@ -4066,10 +4074,14 @@ class RunLogBase extends DurableObject<Env> {
 				updated_at = excluded.updated_at,
 				completed_at = COALESCE(excluded.completed_at, workflow_projections.completed_at),
 				retry_hint = CASE
+					WHEN ${firstFailureKept} THEN workflow_projections.retry_hint
 					WHEN excluded.last_error IS NULL THEN workflow_projections.retry_hint
 					ELSE excluded.retry_hint
 				END,
-				last_error = COALESCE(excluded.last_error, workflow_projections.last_error)
+				last_error = CASE
+					WHEN ${firstFailureKept} THEN workflow_projections.last_error
+					ELSE COALESCE(excluded.last_error, workflow_projections.last_error)
+				END
 			WHERE excluded.updated_at >= workflow_projections.updated_at
 				AND (
 					COALESCE(workflow_projections.status, '') NOT IN (${terminalPlaceholders})
