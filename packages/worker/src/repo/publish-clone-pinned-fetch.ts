@@ -58,6 +58,7 @@ export function buildPinnedCommitUploadPackRequest(input: {
 export function createPinnedPackReader() {
 	let pending: Uint8Array = new Uint8Array(0)
 	let inPack = false
+	let packEnded = false
 	const shallows: Array<string> = []
 	let packChunks: Array<Uint8Array> = []
 
@@ -69,7 +70,11 @@ export function createPinnedPackReader() {
 				throw new PinnedFetchUnsupportedError('malformed pkt-line')
 			}
 			const length = Number.parseInt(lengthHex, 16)
+			if (packEnded) {
+				throw new PinnedFetchUnsupportedError('data after pack flush')
+			}
 			if (length < 4) {
+				if (inPack) packEnded = true
 				offset += 4
 				continue
 			}
@@ -83,6 +88,8 @@ export function createPinnedPackReader() {
 					throw new PinnedFetchUnsupportedError(
 						textDecoder.decode(payload.subarray(1)).trim(),
 					)
+				} else if (band !== 2) {
+					throw new PinnedFetchUnsupportedError('unexpected side-band packet')
 				}
 				continue
 			}
@@ -119,6 +126,14 @@ export function createPinnedPackReader() {
 				textDecoder.decode(pack.subarray(0, 4)) !== 'PACK'
 			) {
 				throw new PinnedFetchUnsupportedError('response carried no pack')
+			}
+			if (
+				new DataView(pack.buffer, pack.byteOffset + 4, 4).getUint32(0) !== 2
+			) {
+				throw new PinnedFetchUnsupportedError('unsupported pack version')
+			}
+			if (!packEnded) {
+				throw new PinnedFetchUnsupportedError('response ended before flush')
 			}
 			return { pack, shallows }
 		},

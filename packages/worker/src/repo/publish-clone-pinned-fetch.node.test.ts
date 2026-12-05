@@ -101,3 +101,46 @@ test('a response cut off inside a pkt-line is unsupported', () => {
 	reader.push(response.subarray(0, response.length - 5))
 	expect(() => reader.finish()).toThrow('truncated pkt-line')
 })
+
+test.each([
+	[
+		'an ERR packet inside the pack stream',
+		join([
+			pkt('NAK\n'),
+			band(1, pack),
+			pkt('ERR upload-pack: aborted\n'),
+			encoder.encode('0000'),
+		]),
+		'unexpected side-band packet',
+	],
+	[
+		'a pack version the indexer cannot read',
+		join([
+			pkt('NAK\n'),
+			band(
+				1,
+				join([
+					encoder.encode('PACK'),
+					new Uint8Array([0, 0, 0, 3]),
+					pack.subarray(8),
+				]),
+			),
+			encoder.encode('0000'),
+		]),
+		'unsupported pack version',
+	],
+	[
+		'a response that ends between pkt-lines before the flush',
+		join([pkt('NAK\n'), band(1, pack)]),
+		'response ended before flush',
+	],
+])(
+	'%s is a pinned fetch the caller falls back from',
+	(_label, body, message) => {
+		const reader = createPinnedPackReader()
+		expect(() => {
+			reader.push(body)
+			reader.finish()
+		}).toThrow(new PinnedFetchUnsupportedError(message))
+	},
+)
