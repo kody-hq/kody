@@ -480,15 +480,13 @@ await recordUsage(env, {
 
 ## Recipe: instrumenting a new chokepoint
 
-1. **Pick the metered unit.** One event per semantic unit (one run, one fetch,
-   one send). If your chokepoint already funnels through an instrumented layer,
-   that is fine — you are adding a new metric, not replacing one — but never
-   record the same `eventType` twice for one unit.
-2. **Add the `eventType`** to the `UsageEventType` union in
-   `packages/worker/src/usage/record-usage.ts` if it does not exist, and add a
-   row to the metric table in this document.
-3. **Find the narrowest span** where you have all of: the `userId`, the entity
-   id, the start time, and the outcome. Wrap it:
+1. **One event per semantic unit** (run, fetch, send). Adding a metric on an
+   already-instrumented layer is fine; recording one `eventType` twice for one
+   unit is not.
+2. **Add the `eventType`** to `packages/worker/universal/usage-event-types.ts`
+   and a row to the [metric table](#metrics-and-their-chokepoints).
+3. **Wrap the narrowest span** that has `userId`, entity id, start time and
+   outcome:
 
    ```ts
    const startedAtMs = Date.now()
@@ -511,21 +509,17 @@ await recordUsage(env, {
    }
    ```
 
-   A result object that carries an `error` field (like `ExecuteResult`) counts
-   as `outcome: 'error'` even when nothing throws.
+   A result with an `error` field (like `ExecuteResult`) is `outcome: 'error'`
+   even without a throw.
 
-4. **Populate optional fields when cheap.** `bytes` for transfer-shaped metrics,
-   `cpuMs` only when the platform exposes it. Leave fields you cannot measure as
-   `undefined` — do not approximate, and never use wall clock as CPU. Worker
-   Loader CPU arrives through the `dynamic_worker_cpu` tail; other chokepoints
-   (host-side execute, jobs, fetch gateway) have no per-call CPU API and leave
-   `cpuMs` unset. Open-source workerd reports `cpuTime` 0, so real values only
-   appear on deployed Workers.
-5. **Do not change behavior.** No new throws, no altered return values, no added
-   latency beyond the awaited write (use `ctx.waitUntil` in DOs if needed).
-6. **Test it.** Pick the flavor with the
-   [test flavor decision matrix](../test-runners.md#test-flavor-decision-matrix).
-   In `*.node.test.ts`, spy on the helper:
+4. **Optional fields only when measured:** `bytes` for transfers, `cpuMs` only
+   from the platform (never wall clock). Loader CPU comes from the
+   `dynamic_worker_cpu` tail; other chokepoints have no CPU API. Open-source
+   workerd reports `cpuTime` 0.
+5. **No behavior change:** no new throws, altered returns or latency beyond the
+   write (`ctx.waitUntil` in DOs).
+6. **Test** ([flavor matrix](../test-runners.md#test-flavor-decision-matrix)).
+   In `*.node.test.ts`:
 
    ```ts
    const usageModule = await import('#worker/usage/record-usage.ts')
@@ -534,34 +528,27 @@ await recordUsage(env, {
    	.mockResolvedValue(undefined)
    ```
 
-   Assert one call per metered unit with the expected `userId`, `eventType`,
-   `entityId`, and `outcome` for both a success and a failure path, then
-   `recordUsageSpy.mockRestore()`. The exemplar is the usage test in
-   `packages/worker/src/mcp/executor.node.test.ts`. For `*.workers.test.ts`
-   suites with a real local D1, create the table with
-   `ensureUsageRollupsTestSchema` from
-   `packages/worker/src/usage/test-schema.ts` and assert on `usage_rollups` rows
-   instead.
+   Assert one call per unit with `userId`, `eventType`, `entityId` and `outcome`
+   on success and failure, then `recordUsageSpy.mockRestore()` (exemplar:
+   `mcp/executor.node.test.ts`). In `*.workers.test.ts` with local D1, call
+   `ensureUsageRollupsTestSchema` (`usage/test-schema.ts`) and assert
+   `usage_rollups` rows.
 
 ## Execute interpretable share (`q`)
 
-Measurement-only Analytics Engine dataset for the share of MCP execute modules
-that are interpretable pure glue (suitable for a hypothetical fixed-interpreter
-tier). This is **not** a `recordUsage()` event and does not enter
-`usage_rollups`. The classifier and write path live in
-`packages/worker/src/mcp/execute-interpretable.ts`.
+The measurement datasets below are **not** `recordUsage()` events, never enter
+`usage_rollups`, are not UWD surfaces, carry no identity beyond the listed
+fields, never throw, and no-op without their binding. Preview datasets add
+`_preview`. Weight queries by `_sample_interval`.
 
-A module is the `q` numerator when it is pure orchestration over `kody.*` /
-`kody:runtime` and has none of: `kody:@` package imports, bare npm imports,
-`node:` builtins, ambient `fetch` / `createAuthenticatedFetch` /
-`oauthClientCredentials`, computed `import(expr)`, or any other
-non-`kody:runtime` specifier. Type-only imports are ignored. Unparseable source
-is conservative (not interpretable). This is not an interpreter runtime.
-
-Production dataset `kody_execute_interpretable_events` (preview:
-`kody_execute_interpretable_events_preview`). Binding
-`EXECUTE_INTERPRETABLE_EVENTS` on origin and platform (where MCP execute runs).
-Schema:
+Share of MCP execute modules that are pure glue (for a hypothetical
+fixed-interpreter tier; `mcp/execute-interpretable.ts`). Numerator: pure
+orchestration over `kody.*` / `kody:runtime` with no `kody:@` imports, bare npm
+imports, `node:` builtins, ambient `fetch` / `createAuthenticatedFetch` /
+`oauthClientCredentials`, computed `import(expr)` or other specifiers. Type-only
+imports are ignored; unparseable source is not interpretable. Dataset
+`kody_execute_interpretable_events`, binding `EXECUTE_INTERPRETABLE_EVENTS`
+(origin, platform):
 
 | Field     | Value                                                                                                                                                          |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -569,9 +556,6 @@ Schema:
 | `blob1`   | `interpretable` or `non_interpretable`                                                                                                                         |
 | `blob2`   | `glue`, or first disqualifier: `has_package_import`, `has_npm`, `has_node_builtin`, `has_fetch`, `has_dynamic_import`, `has_unsupported_import`, `unparseable` |
 | `double1` | `1`                                                                                                                                                            |
-
-No user, source, run, or request identity. Recording is a no-op without the
-binding. Query with `sum(_sample_interval)`:
 
 ```sql
 SELECT
@@ -589,15 +573,11 @@ ORDER BY executes DESC
 
 ## MCP search duration
 
-Measurement-only Analytics Engine dataset for MCP `search` wall clock and the
-exclusive tiles that should sum to it. This is **not** a `recordUsage()` event,
-does not enter `usage_rollups`, and is not a UWD surface. Search-scope and
-memory enrichment does not mint `dynamic_worker_day` events. The write path
-lives in `packages/worker/src/mcp/tools/search-observability.ts`.
-
-Production dataset `kody_mcp_search_events` (preview:
-`kody_mcp_search_events_preview`). Binding `MCP_SEARCH_EVENTS` on origin and
-platform (where MCP search runs). Schema:
+MCP `search` wall clock and the exclusive tiles that should sum to it
+(`mcp/tools/search-observability.ts`; session fields `blob6`, `blob9`,
+`double19` in `search-session-metrics.ts`). Search-scope and memory enrichment
+mint no `dynamic_worker_day`. Dataset `kody_mcp_search_events`, binding
+`MCP_SEARCH_EVENTS` (origin, platform):
 
 | Field                 | Value                                                                                                                                                                  |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -623,12 +603,6 @@ platform (where MCP search runs). Schema:
 | `double10`–`double18` | Jev counts, mean confidence, duration, top-1 type code, AI call count, and token counts (`-1` if absent)                                                               |
 | `double19`            | running per-session search call count (`0` before a conversation's first ranked search, and on non-ranked list calls such as domain browse and exact package identity) |
 
-Session-level cohort and follow-up lookup tracking (`blob6`, `blob9`,
-`double19`) lives in `packages/worker/src/mcp/tools/search-session-metrics.ts`.
-
-No user, query, conversation, or request identity. Recording is a no-op without
-the binding. Query with `_sample_interval` weights:
-
 ```sql
 SELECT
   quantile(0.5)(double1) AS p50_ms,
@@ -642,22 +616,15 @@ WHERE timestamp > NOW() - INTERVAL '1' HOUR
 
 ## Recap rollups
 
-Long-term monthly activity summaries per person and per org
-(`recap_monthly_rollups` in D1, hourly `RECAP_ARCHIVE` in R2, and `RECAP_EVENTS`
-in Analytics Engine) are kept separate from billing `usage_rollups`. See
-[Recap rollups](./recap-rollups.md) for storage, event chokepoints, rollup
-fields, the hourly `recap_rollups` lane, and account deletion/export rules.
+Monthly person and org summaries (`recap_monthly_rollups` D1, hourly
+`RECAP_ARCHIVE` R2, `RECAP_EVENTS` AE) stay separate from billing rollups:
+[recap rollups](./recap-rollups.md).
 
 ## Onboarding funnel
 
-Best-effort Analytics Engine points for the signup-to-checkout funnel. Not a
-`recordUsage()` event and not a UWD surface. First-seen stages also write the
-matching `users.first_*_at` column so a repeat does not emit again. Recording
-never throws and is a no-op without the binding.
-
-Production dataset `kody_onboarding_funnel_events` (preview:
-`kody_onboarding_funnel_events_preview`). Binding `ONBOARDING_FUNNEL_EVENTS` on
-origin, platform, and runtime. Schema:
+Signup-to-checkout funnel. First-seen stages also write `users.first_*_at` so
+repeats do not re-emit. Dataset `kody_onboarding_funnel_events`, binding
+`ONBOARDING_FUNNEL_EVENTS` (origin, platform, runtime):
 
 | Field     | Value                                                             |
 | --------- | ----------------------------------------------------------------- |
@@ -668,10 +635,9 @@ origin, platform, and runtime. Schema:
 | `blob4`   | sanitized OAuth client id (hostname when the id is a URL)         |
 | `double1` | `1`                                                               |
 
-No email, prompt, secret, or free-text error. `/admin/insights` reads unique
-users per stage for 7 and 28 days with `count(DISTINCT index1)`. Those counts
-are sampled, so they are a floor. Local dev and missing credentials render the
-table empty.
+No email, prompt, secret or free-text error. `/admin/insights` reads unique
+users per stage over 7 and 28 days (`count(DISTINCT index1)`, sampled, so a
+floor); empty locally or without credentials.
 
 ```sql
 SELECT
@@ -684,17 +650,11 @@ GROUP BY stage
 
 ## Legacy package-app mount
 
-Best-effort Analytics Engine points for requests to the legacy
-`{username}.kody.run/packages/{name}` mount, so its removal (#4119) can be
-judged on real traffic. Recording never throws and is a no-op without the
-binding or in local dev.
-
-Production dataset `kody_package_app_legacy_events` (preview:
-`kody_package_app_legacy_events_preview`). Binding `PACKAGE_APP_LEGACY_EVENTS`
-on runtime only, because `kody-runtime` is the Worker that serves package-app
-hosts. Analytics Engine creates the dataset on its first write, so it is missing
-from `SHOW TABLES` until a real legacy hit lands, and the removal window starts
-from that first recorded hit, not from a deploy. Schema:
+Hits on the legacy `{username}.kody.run/packages/{name}` mount, to judge removal
+(#4119). Dataset `kody_package_app_legacy_events`, binding
+`PACKAGE_APP_LEGACY_EVENTS` on runtime only (it serves package-app hosts). AE
+creates the dataset on first write, so it is absent from `SHOW TABLES` until a
+real hit, and the removal window starts from that hit, not a deploy:
 
 | Field     | Value                                       |
 | --------- | ------------------------------------------- |
