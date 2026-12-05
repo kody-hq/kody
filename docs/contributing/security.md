@@ -16,165 +16,123 @@ cross-cutting review:
 
 ## Invariants for future agents (do not regress)
 
-Read this list before touching auth, routing, response construction, or the
-package-app surfaces:
-
-1. **First-party HTML keeps its security headers.** All trusted account/auth
-   pages must go through `render()` (`packages/worker/src/app/render.ts`), which
-   applies `packages/worker/src/app/security-headers.ts`. Never add
-   `'unsafe-inline'` to the CSP `script-src`. The scroll-restoration restore
-   script is allowed only by its sha256 hash, not by relaxing `script-src`.
+1. **First-party HTML keeps its security headers.** Trusted pages render through
+   `render()` (`packages/worker/src/app/render.ts`), which applies
+   `app/security-headers.ts`. Never add `'unsafe-inline'` to `script-src`; the
+   scroll-restoration script is allowed by sha256 hash only.
 2. **Untrusted surfaces stay off the strict CSP.** Hosted package apps
-   (`https://{username}.<package-app host>/*` in production, or
-   `/@username/packages/*` when served inline) execute author-supplied HTML/JS
-   and intentionally do not use the first-party CSP. Do not "unify" the two.
-   Because they have no CSP backstop, their isolation comes from the origin they
-   run on and the credentials they never receive — see invariant 9.
-3. **Developer-only routes fail closed.** Anything that runs attacker-authored
-   content or aids debugging must be gated behind `isNonProductionRuntime`
-   (`packages/worker/src/app/deployment-env.ts`) so it is unreachable in
-   production.
-4. **Credential endpoints are rate limited.** Any new endpoint that accepts a
-   password, token, or reset code must join the shared `auth:ip` bucket: either
-   list the path in `packages/worker/src/origin-handler.ts`
-   (`rateLimitedAuthPaths`), or consume the same bucket from the Start function
-   that handles the request (password reset and two-factor login do this today).
-5. **New passwords go through the shared policy.** Use `getPasswordPolicyError`
-   from `@kody-internal/shared/password-policy.ts` wherever a password is set.
-6. **OAuth PKCE stays S256-only.** Keep the `getPkceValidationError` check in
-   `oauth-handlers.ts` (reject `code_challenge_method` other than S256 when a
-   challenge is present). `@cloudflare/workers-oauth-provider` is S256-only (no
-   `allowPlainPKCE`); see the OAuth section below.
-7. **Every data path is `userId`-scoped.** New D1 queries, Durable Object names,
-   and Vectorize filters must include `userId`. Prefer parameterized SQL
-   (`.prepare(...).bind(...)`); never interpolate user input into SQL.
-8. **Untrusted markdown renders through the safe renderer only.** Community
-   READMEs (and any future third-party-authored markdown shown on first-party
-   pages) must go through `packages/worker/start/components/markdown-view.tsx`,
-   which builds JSX from an allowlist of TanStack Markdown document nodes: raw
-   HTML renders as escaped text (first-party guides may additionally emit
-   allowlisted `<details>`/`<summary>` and GitHub-style `> [!TIP]` callouts;
-   untrusted markdown never does), and links are restricted to absolute
-   `http:`/`https:`/`mailto:` URLs with `/@...` user-scope paths and
-   `/packages/...` package-app mount paths refused on any host so a README can
-   never point viewers at hosted package endpoints. `<img>` is emitted only for
-   in-repo relative image paths rewritten to that package's first-party
-   `/assets/` route (published or pinned package bytes, sniffed type,
-   size-capped) and only when the viewed markdown is that same commit. Remote
-   and other author-chosen URLs stay links. Never render third-party markdown
-   via an HTML string, `innerHTML`, or a markdown-to-HTML renderer.
-9. **Package code never receives first-party credentials, and never executes on
-   the app origin in production.** Every request handed to package code goes
-   through `createPackageCodeRequest`
-   (`packages/worker/src/app/handlers/package-app.ts`), which strips `Cookie`,
-   `Authorization`, `Proxy-Authorization`, and every `X-Kody-*` header — for the
-   forwarded HTTP request _and_ the realtime connect upgrade, because the
-   realtime `connect` hook is handed the request headers too. Production also
-   sets `PACKAGE_APP_BASE_URL` so package apps run on their own registrable
-   domain, cross-site from the app origin. Do not add a first-party route to the
-   package-app origin, and do not reintroduce cookie forwarding "just for
-   convenience". See
-   [Hosted package app origin isolation](#hosted-package-app-origin-isolation).
-10. **CSRF protection is `SameSite=Lax` + JSON content types, not tokens.**
-    Every mutating first-party endpoint must keep requiring a JSON
-    `Content-Type` (which cross-site form posts cannot send) and the
-    `kody_session` cookie must stay `SameSite=Lax`. Do not add a mutating
-    endpoint that accepts `application/x-www-form-urlencoded` or
-    `multipart/form-data` from the browser, and do not relax the cookie to
-    `SameSite=None`, without adding CSRF tokens at the same time.
+   (`https://{username}.<package-app host>/*`, or `/@username/packages/*`
+   inline) run author HTML/JS without the first-party CSP. Do not unify them;
+   their isolation is their origin and the credentials they never get (invariant
+   9).
+3. **Developer-only routes fail closed** behind `isNonProductionRuntime`
+   (`app/deployment-env.ts`).
+4. **Credential endpoints are rate limited.** Anything accepting a password,
+   token or reset code joins the `auth:ip` bucket: list it in
+   `rateLimitedAuthPaths` (`origin-handler.ts`) or consume the bucket from its
+   Start function (password reset and two-factor login do).
+5. **New passwords use `getPasswordPolicyError`**
+   (`@kody-internal/shared/password-policy.ts`).
+6. **OAuth PKCE stays S256-only.** Keep `getPkceValidationError` in
+   `oauth-handlers.ts`; `@cloudflare/workers-oauth-provider` has no
+   `allowPlainPKCE` ([OAuth](#oauth--mcp-hardening)).
+7. **Every data path is `userId`-scoped:** D1 queries, DO names, Vectorize
+   filters. Use `.prepare(...).bind(...)`; never interpolate input into SQL.
+8. **Untrusted markdown uses the safe renderer only**
+   (`start/components/markdown-view.tsx`, JSX from an allowlist of TanStack
+   Markdown nodes). Never an HTML string, `innerHTML` or markdown-to-HTML.
+   - Raw HTML renders as escaped text. Only first-party guides may emit
+     allowlisted `<details>`/`<summary>` and `> [!TIP]` callouts.
+   - Links: absolute `http:`/`https:`/`mailto:` only; `/@...` and
+     `/packages/...` paths are refused on any host, so READMEs never point at
+     hosted package endpoints.
+   - `<img>` only for in-repo relative paths rewritten to that package's
+     first-party `/assets/` route (published or pinned bytes, sniffed type,
+     size-capped) when viewing that same commit. Other URLs stay links.
+9. **Package code never receives first-party credentials or runs on the app
+   origin in production.** `createPackageCodeRequest`
+   (`app/handlers/package-app.ts`) strips `Cookie`, `Authorization`,
+   `Proxy-Authorization` and every `X-Kody-*` header from the HTTP request _and_
+   the realtime connect upgrade (the `connect` hook sees headers).
+   `PACKAGE_APP_BASE_URL` puts apps on their own registrable domain. Never add a
+   first-party route there or forward cookies
+   ([origin isolation](#hosted-package-app-origin-isolation)).
+10. **CSRF is `SameSite=Lax` + JSON content types, not tokens.** Mutating
+    first-party endpoints require JSON `Content-Type` and `kody_session` stays
+    `SameSite=Lax`. Accepting browser `application/x-www-form-urlencoded` or
+    `multipart/form-data`, or `SameSite=None`, needs CSRF tokens in the same
+    change.
 11. **Email change requires a verified current address.**
-    `POST /account/email-change.json` refuses to start a change when
-    `users.email_verified_at` is null (403, audit reason `email_unverified`).
-    Starting a change also requires the current password. The new address must
-    confirm via `/verify-email-change` before `users.email` updates. After that
-    commit, Kody emails the previous address (`email_changed` transactional
-    kind) with a partial mask of the new address, when/IP/UA/country when
-    available, and links to account settings, password reset, and `support@` on
-    the system email domain. A former-email claim collision at password or
-    social-login signup is a controlled 409 with audit reason
-    `former_email_claimed` (copy tells the person to sign in with the email that
-    account uses now, or release the address from Account settings — never
-    leaking the current email). The owner re-verifies the former address
-    (`POST /account/email-claim-release.json` plus
-    `/verify-email-claim-release`) to drop the claim; that path is rate limited.
-    New accounts get random `stable_user_id` values. Only `users.email` and
-    active `user_email_claims` rows reserve an address; a legacy email-hash
-    `stable_user_id` reserves nothing and is never recomputed from an email.
+    - `POST /account/email-change.json` returns 403 (audit `email_unverified`)
+      when `users.email_verified_at` is null, and requires the current password.
+      `users.email` updates only after `/verify-email-change`; then the old
+      address gets `email_changed` mail (partial new-address mask, when, IP, UA,
+      country, links to settings, reset and system-domain `support@`).
+    - Signup colliding with a former-email claim is a 409 (audit
+      `former_email_claimed`) that never leaks the current email. The owner
+      releases it via `POST /account/email-claim-release.json` plus
+      `/verify-email-claim-release` (rate limited).
+    - New `stable_user_id`s are random. Only `users.email` and active
+      `user_email_claims` reserve an address; legacy email-hash ids reserve
+      nothing and are never recomputed.
 12. **Unverified accounts are reclaimed on a provider-verified social match.**
-    When a social login profile presents a verified email that matches
-    `users.email` and `email_verified_at` is null, treat the row as a possible
-    squat before linking: rotate `password_hash` to an unusable sentinel, stamp
-    `password_changed_at` (browser sessions and MCP bearers fail closed), revoke
-    MCP grants, delete TOTP rows, passkeys, other `oauth_connections`, and
-    outstanding `password_resets`, then link the provider and mark the account
-    verified. An already-verified match only links and signs in.
-13. **Unverified person accounts older than seven days are purged.** The hourly
-    `unverified_account_purge` lane deletes `person` accounts whose
-    `email_verified_at` is still null, `created_at` is older than seven days,
-    and no `oauth_connections` row exists. The `oauth_connections` exemption is
-    sound only because signed-in provider linking refuses a live
-    `email_verified_at IS NULL` row (the insert is fenced on
-    `email_verified_at IS NOT NULL AND deleting_at IS NULL`) and unauthenticated
-    social sign-in always verifies. Each candidate is claimed with an atomic
-    `UPDATE` that restamps `deleting_at` only while that eligibility still
-    holds. Once claimed, email verification and social-login reclaim refuse the
-    fenced row. A claim-created fence is released only on pre-cleanup failures
-    (active writers or inventory); a partial-cleanup failure leaves the fence
-    for retry. Never-attempted rows are processed before retries. Deletion uses
-    the inventory-driven account-deletion path. Each purge writes an
-    `unverified_account_purged` audit row; each failed deletion writes an
-    `unverified_account_purge_failed` audit row (hashed email, reason
-    `<ErrorClassName>: <first inventory/cleanup warning or message>` with email
-    addresses redacted and bounded to 200 characters) and a Sentry event tagged
-    `scheduled.lane`, so a lane that fails every hour is visible without Workers
-    Logs. Both are best-effort: an `AUDIT_DB` or Sentry outage is logged and
-    skipped, not fatal. Operators run one pass on demand with the admin-only
-    `adminUnverifiedAccountPurgeRun` MCP capability (`dryRun` previews the next
-    claim page; results carry stable user ids, never emails or usernames).
-    Password signups are the only unverified path; social-login accounts are
-    verified at creation. Signed-in linking of a provider to a password account
-    also requires that live verified email.
+    If a verified social email matches `users.email` with null
+    `email_verified_at`, treat it as a squat: set `password_hash` to an unusable
+    sentinel, stamp `password_changed_at` (sessions and MCP bearers fail
+    closed), revoke MCP grants, delete TOTP, passkeys, other `oauth_connections`
+    and `password_resets`, then link and verify. A verified match only links and
+    signs in.
+13. **Unverified person accounts older than seven days are purged** by hourly
+    `unverified_account_purge` (null `email_verified_at`, `created_at` over
+    seven days, no `oauth_connections`).
+    - The `oauth_connections` exemption holds because signed-in linking refuses
+      unverified rows (insert fenced on
+      `email_verified_at IS NOT NULL AND deleting_at IS NULL`) and anonymous
+      social sign-in always verifies. Password signup is the only unverified
+      path; linking a provider to a password account needs a verified email.
+    - Claims are an atomic `UPDATE` restamping `deleting_at` while still
+      eligible; verification and social reclaim then refuse the row. The fence
+      is released only on pre-cleanup failures (active writers, inventory);
+      partial cleanup keeps it for retry. Never-attempted rows go first.
+      Deletion uses the inventory-driven path.
+    - Audit rows `unverified_account_purged` and
+      `unverified_account_purge_failed` (hashed email, reason
+      `<ErrorClassName>: <first inventory/cleanup warning or message>`, emails
+      redacted, ≤200 chars) plus a Sentry event tagged `scheduled.lane`; both
+      best-effort.
+    - On demand: admin-only `adminUnverifiedAccountPurgeRun` (`dryRun` previews
+      the next claim page; results carry stable user ids only).
 14. **Password-reset confirmation clears second factors and linked providers.**
-    `confirmWebsitePasswordReset` on `/reset-password` disables TOTP, deletes
-    passkeys and `oauth_connections`, and tells the owner in the confirmation
-    email. Signed-in `changePassword` leaves those factors in place.
-15. **User-secret trust grants are never applied by MCP or package runtimes.**
+    `confirmWebsitePasswordReset` disables TOTP, deletes passkeys and
+    `oauth_connections`, and says so in the email. Signed-in `changePassword`
+    keeps them.
+15. **MCP and package runtimes never apply user-secret trust grants.**
     `resourceLock({ kind: 'secret', name, package_id })` returns a website
-    approval URL and does not write `allowed_packages`. Community fork adoption
-    widens implicit user-secret read/use for a fork, so only the signed-in
-    account session writes it (`adopt-community-fork` on
-    `POST /account/packages.json`, from the package settings page).
-    `communityForkAdopt` is read-only and returns that link. Interactive
-    `execute` runs imported package code with the agent's caller context, so no
-    `kody.*` capability may adopt: an unadopted fork would adopt itself. Package
-    apps, jobs, webhooks, and other package runtimes cannot adopt or grant
-    themselves secrets.
-
-16. **Agents may narrow access; only owners widen it.** An agent or package
-    runtime holding only Use on a resource (`secret:use`, `integration:use`) may
-    lock a resource that any context can use to its first package, since that
-    only removes access. Adding a package to an existing grant list returns
+    approval URL and writes no `allowed_packages`. Fork adoption widens implicit
+    secret read/use, so only the signed-in session writes it
+    (`adopt-community-fork` on `POST /account/packages.json`);
+    `communityForkAdopt` is read-only and returns that link. No `kody.*`
+    capability may adopt, because interactive `execute` runs imported package
+    code with the agent's context (a fork would adopt itself). Apps, jobs and
+    webhooks cannot grant themselves secrets.
+16. **Agents may narrow access; only owners widen it.** Use-only holders
+    (`secret:use`, `integration:use`) may lock an any-context resource to its
+    first package. Adding a package to an existing list returns
     `approval_required` with an owner `approval_url` and writes nothing.
-    Integration and MCP server locks decide through `planPackageLock`
-    ([`allowed-packages.ts`](../../packages/worker/src/mcp/secrets/allowed-packages.ts)),
-    and a table-driven contract test with one row per kind
+    Integration and MCP server locks go through `planPackageLock`
+    ([`allowed-packages.ts`](../../packages/worker/src/mcp/secrets/allowed-packages.ts));
+    the table test
     ([`resource-lock.node.test.ts`](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts))
-    fails when a kind widens or a new kind has no row.
+    fails when a kind widens or lacks a row.
 
 ## Variant check
 
-A security fix covers the pattern, not only the reported line. Before shipping,
-look for the same pattern in:
-
-- **Sibling kinds** of the same operation (for example every `resourceLock`
-  kind, every grant-list mutator, every surface that reaches the same service).
-- **The other repo.** kody-hq/kody and kody-hq/kody-celld implement many of the
-  same flows; check the matching code in the one you are not fixing.
-- **Docs** that describe the behavior, including guides that promise a security
-  property. Fix any claim the code does not back, and link the claim to its test
-  (see [Documentation](./documentation.md)).
-
-Record what you checked under **Variants checked** in the PR body.
+Fix the pattern, not the line. Before shipping, check **sibling kinds** (every
+`resourceLock` kind, grant-list mutator, surface reaching the same service),
+**the other repo** (kody-hq/kody and kody-hq/kody-celld share flows) and
+**docs** promising the property (fix unbacked claims, link claims to tests:
+[documentation](./documentation.md)). List them under **Variants checked** in
+the PR body.
 
 ## First-party HTTP security headers
 
