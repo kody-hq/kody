@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { expect, test, vi } from 'vitest'
 import { planPreviewOriginQueues } from './preview-queue-plan.ts'
 import {
@@ -29,6 +32,43 @@ test('candidate commands can complete without buffering migration output', () =>
 	expect(() => runCandidateCommand(['-e', 'process.exit(1)'])).toThrow(
 		'Isolated candidate command failed',
 	)
+})
+
+test('candidate jobs bootstrap keeps the generated config suffix', async () => {
+	const directory = await mkdtemp(path.join(os.tmpdir(), 'candidate-jobs-'))
+	try {
+		const config = path.join(directory, 'wrangler-candidate.generated.json')
+		const bootstrap = path.join(
+			directory,
+			'wrangler-candidate-bootstrap.generated.json',
+		)
+		const outputs = runCandidateCommand(
+			[
+				'tools/ci/jobs-worker-resources.ts',
+				'ensure',
+				'--env',
+				'preview',
+				'--worker-name',
+				`${rehearsalStack}-jobs`,
+				'--host-worker-name',
+				rehearsalStack,
+				'--jobs-d1-name',
+				`${rehearsalStack}-jobs-db`,
+				'--out-config',
+				config,
+				'--dry-run',
+			],
+			{ captureOutput: true },
+		)
+		expect(outputs.split('\n')).toContain(
+			`jobs_wrangler_bootstrap_config=${bootstrap}`,
+		)
+		expect(
+			JSON.parse(await readFile(bootstrap, 'utf8')).env.preview.services,
+		).toBeUndefined()
+	} finally {
+		await rm(directory, { recursive: true, force: true })
+	}
 })
 
 test('candidate Artifacts prefers its dedicated credential and otherwise matches PR previews', () => {

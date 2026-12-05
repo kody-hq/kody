@@ -331,8 +331,8 @@ async function ensureJobsWorkerResources(options: CliOptions) {
 		>
 		delete bootstrapEnv.services
 		const bootstrapConfigPath = options.outConfigPath.replace(
-			/\.json$/,
-			'-bootstrap.json',
+			/(\.generated)?\.json$/,
+			'-bootstrap$1.json',
 		)
 		writeFileSync(
 			bootstrapConfigPath,
