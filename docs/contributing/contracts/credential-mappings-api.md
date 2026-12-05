@@ -95,82 +95,29 @@ the live grant and the visitor's Use.
 
 ## Shared types
 
-```ts
-export const credentialKinds = [
-	'secret',
-	'oauth',
-	'mcp',
-	'url',
-	'login',
-	'signing',
-] as const
-export type CredentialKind = (typeof credentialKinds)[number]
-export type CredentialScope = 'org' | 'personal'
+Source of truth:
+[`credential-contracts.ts`](../../../packages/worker/universal/credential-contracts.ts)
+(`credentialKinds`, `CredentialRef`, `CredentialPick` (`{ name, scope? }` or
+`{ id }`), `CredentialMappingLayer` (`org` | `mine`), `CredentialTriggerRef`
+(`cron` | `subscription` | `webhook` plus `name`), `StoredCredentialMapping`,
+`EffectiveCredentialMapping`, `CredentialMappingTarget`,
+`CredentialMappingChange`). Semantics to keep:
 
-export type CredentialRef = {
-	id: string
-	name: string
-	scope: CredentialScope
-	kind: CredentialKind
-}
-
-/** A pick as an agent or a form sends it: by name (optionally scoped) or id. */
-export type CredentialPick =
-	{ name: string; scope?: CredentialScope } | { id: string }
-
-export type CredentialMappingLayer = 'org' | 'mine'
-
-export type CredentialTriggerKind = 'cron' | 'subscription' | 'webhook'
-export type CredentialTriggerRef = {
-	kind: CredentialTriggerKind
-	name: string
-}
-
-export type StoredCredentialMapping = {
-	/** `[]` is "none on purpose". */
-	credentials: Array<CredentialRef>
-	/** Refs the viewer can no longer Use (deleted or Use revoked); ids only. */
-	unusableIds: Array<string>
-	updatedAt: string
-	updatedBy: { username: string } | null
-}
-
-export type CredentialMappingSource =
-	'call' | 'trigger' | 'mine' | 'org' | 'auto' | 'none'
-
-export type EffectiveCredentialMapping = {
-	source: CredentialMappingSource
-	/**
-	 * - `ready`: a run would use `credentials`.
-	 * - `none`: mapped to `[]` on purpose; the need is unbound.
-	 * - `unbound`: nothing mapped and no provider match. Credentials of the
-	 *   right kind with no provider sit in `candidates` as possible matches a
-	 *   mapping could link.
-	 * - `ambiguous`: nothing mapped and several candidates (`candidates`).
-	 * - `unusable`: a trigger mapping names a credential the enabler cannot Use.
-	 * - `expired`: bound to a Key whose expiry has passed (still listed; not
-	 *   missing). A sole auto-pick sits in `credentials`; several expired-only
-	 *   matches for a non-`multiple` need sit in `candidates` with empty
-	 *   `credentials`. Runtime still refuses to fill expired values.
-	 */
-	status: 'ready' | 'none' | 'unbound' | 'ambiguous' | 'unusable' | 'expired'
-	credentials: Array<CredentialRef>
-	candidates: Array<CredentialRef>
-	/** Absolute creation link; set when status is neither `ready` nor `expired`. */
-	createUrl: string | null
-}
-
-export type CredentialMappingTarget =
-	| { type: 'default'; layer: CredentialMappingLayer }
-	| { type: 'trigger'; trigger: CredentialTriggerRef }
-
-export type CredentialMappingChange = {
-	target: CredentialMappingTarget
-	needKey: string
-	/** `null` clears the override (inherit); `[]` is "none on purpose". */
-	credentials: Array<CredentialPick> | null
-}
-```
+- `StoredCredentialMapping.credentials: []` is "none on purpose"; `unusableIds`
+  are refs the viewer can no longer Use (ids only).
+- `CredentialMappingChange.credentials: null` clears the override (inherit).
+- `EffectiveCredentialMapping.source`: `call` | `trigger` | `mine` | `org` |
+  `auto` | `none`. `status`:
+  - `ready`: a run would use `credentials`.
+  - `none`: mapped to `[]`; the need is unbound.
+  - `unbound`: nothing mapped, no provider match; kind-matching credentials with
+    no provider sit in `candidates` as possible links.
+  - `ambiguous`: several `candidates`.
+  - `unusable`: a trigger mapping names a credential the enabler cannot Use.
+  - `expired`: bound to a past-expiry Key (a sole auto-pick stays in
+    `credentials`; several expired-only matches for a non-`multiple` need sit in
+    `candidates`); runtime still refuses expired values.
+- `createUrl` is absolute and set unless status is `ready` or `expired`.
 
 ## Credential creation link
 
@@ -221,39 +168,14 @@ Website: `loadCredentialsPage`. MCP / Open API: `credentialList`
 | `packageScoped` | `true`: only package-scoped Keys; `false`: exclude them.                              |
 | `locked`        | `true`: only credentials locked to packages; or a package id: locked to that package. |
 
-```ts
-export type CredentialListItem = {
-	id: string
-	kind: CredentialKind
-	name: string
-	scope: CredentialScope
-	provider: string | null
-	description: string
-	hosts: Array<string>
-	/** Placement through a scoped client; null when the kind has none. */
-	inject:
-		| { kind: 'header'; name: string; format: string }
-		| { kind: 'basic'; valueAs: 'username' | 'password'; other: string }
-		| { kind: 'query'; param: string }
-		| null
-	/** Package-scoped Key: the package it belongs to. */
-	packageId: string | null
-	/** Non-empty when locked to these packages (allowed packages / usage mode). */
-	lockedToPackageIds: Array<string>
-	expiresAt: string | null
-	createdAt: string
-	updatedAt: string
-	status: 'ok' | 'expired' | 'needs_attention' | 'disabled'
-	statusMessage: string | null
-	/** MCP servers only. */
-	mcp: { url: string; enabled: boolean } | null
-}
-
-export type CredentialListResponse = {
-	ok: true
-	credentials: Array<CredentialListItem>
-}
-```
+`CredentialListItem`
+([`credential-contracts.ts`](../../../packages/worker/universal/credential-contracts.ts))
+carries `id`, `kind`, `name`, `scope`, `provider`, `description`, `hosts`,
+`inject` (header, basic, query or `null`), `packageId` (package-scoped Key),
+`lockedToPackageIds`, `expiresAt`, `createdAt`, `updatedAt`, `status` (`ok` |
+`expired` | `needs_attention` | `disabled`), `statusMessage`, and `mcp`
+(`{ url, enabled }` for MCP servers). `CredentialListResponse` is
+`{ ok: true, credentials }`.
 
 - MCP servers list as `kind: 'mcp'`, `hosts: [<server hostname>]`, `mcp.url`;
   `status` is stored state, not a live probe.
@@ -274,99 +196,27 @@ POST /profiles/:username/packages/:kodyId/credentials.json
 Feeds the package Credentials, Default mappings, and Triggers tabs. Requires
 `package:execute` on the package; anything else is a 404.
 
-```ts
-export type PackageCredentialNeedView = {
-	key: string
-	/** Null when the manifest omits `kind` (any fetch-capable kind). */
-	kind: CredentialKind | null
-	provider: string
-	description: string
-	multiple: boolean
-	/** Who supplies the need when `package-credential-suppliers` is on. */
-	supplier?: 'publisher' | 'executor'
-	/** Executor needs only. Defaults to required. */
-	required?: boolean
-	/** The dependency that declared an inherited need. */
-	from?: string
-	defaults: {
-		org: StoredCredentialMapping | null
-		mine: StoredCredentialMapping | null
-	}
-	/** What an interactive run by the viewer would use. */
-	effective: EffectiveCredentialMapping
-	/** What the viewer may pick for this need. */
-	options: Array<CredentialRef>
-	/** Always set: the creation link for this need. */
-	createUrl: string
-}
+`PackageCredentialsView`
+([`credential-contracts.ts`](../../../packages/worker/universal/credential-contracts.ts))
+is
+`{ ok: true, package: { id, kodyId, canManage }, needs, triggers, locked, incomplete }`:
 
-export type PackageTriggerInstanceView = {
-	enablement: {
-		id: string
-		state: 'on' | 'paused' | 'off'
-		enabledByYou: boolean
-		emailSender?: (CredentialProposalSender & { narrowable: boolean }) | null
-	}
-	canEdit: boolean
-	endpointId?: string | null
-	instanceLabel?: string | null
-	mappings: Array<{
-		needKey: string
-		override: StoredCredentialMapping | null
-		effective: EffectiveCredentialMapping
-	}>
-}
-
-export type PackageTriggerView = {
-	trigger: CredentialTriggerRef
-	/** First minted webhook endpoint id, job id, or package id; null for an unminted webhook. */
-	instanceId: string | null
-	/** Selected enablement for the trigger card; use instances for per-copy data. */
-	enablement: {
-		id: string
-		state: 'on' | 'paused' | 'off'
-		enabledByYou: boolean
-	} | null
-	/** Only the enabler edits; true when the viewer is (or would become) it. */
-	canEdit: boolean
-	mappings: Array<{
-		needKey: string
-		override: StoredCredentialMapping | null
-		effective: EffectiveCredentialMapping
-	}>
-	/** The viewer's rows, including any off rows returned by the query, or one read-only webhook row. */
-	instances: Array<PackageTriggerInstanceView>
-	/**
-	 * The UI can offer another copy of a cron or non-email subscription,
-	 * or mint another webhook URL when the card is editable and already has one.
-	 */
-	canAddInstance: boolean
-	hasApprovedOffEnablement?: boolean
-}
-
-export type PackageCredentialsView = {
-	ok: true
-	package: { id: string; kodyId: string; canManage: boolean }
-	needs: Array<PackageCredentialNeedView>
-	triggers: Array<PackageTriggerView>
-	/** Credentials locked to this package, plus its package-scoped Keys. */
-	locked: Array<CredentialListItem>
-	/** Every need, per default and per trigger, whose effective status is not `ready` or `none`. */
-	incomplete: Array<{
-		needKey: string
-		where:
-			| { type: 'default' }
-			| {
-					type: 'trigger'
-					trigger: CredentialTriggerRef
-					enablementId?: string
-			  }
-		status: 'unbound' | 'ambiguous' | 'unusable'
-		/** Unbound only: credentials of the right kind with no provider that a pick could link. */
-		possibleMatches?: Array<CredentialRef>
-	}>
-}
-```
+- `needs[]` (`PackageCredentialNeedView`): manifest fields (`kind` null when
+  omitted, meaning any fetch-capable kind), `supplier` / `required` when
+  `package-credential-suppliers` is on, `from` for inherited needs,
+  `defaults: { org, mine }`, `effective` (an interactive run by the viewer),
+  `options` (what the viewer may pick), and an always-set `createUrl`.
+- `triggers[]` (`PackageTriggerView`): `trigger`, `instanceId` (first webhook
+  endpoint, job or package id; null for unminted webhooks), selected
+  `enablement` (`on` | `paused` | `off`, `enabledByYou`), `canEdit` (viewer is
+  or would become the enabler), `mappings` (`override` + `effective` per need),
+  `instances` (`PackageTriggerInstanceView` rows, with `endpointId`,
+  `instanceLabel`, inbound-email `emailSender`), `canAddInstance` (another cron
+  or non-email subscription copy, or another webhook URL) and
+  `hasApprovedOffEnablement`.
+- `locked`: credentials locked to the package plus its package-scoped Keys.
+- `incomplete`: every default and trigger need whose status is not `ready` or
+  `none`, with `where` and `possibleMatches` for unbound.
 
 - The
   [view builder](../../../packages/worker/src/credentials/package-credential-mappings.ts)
