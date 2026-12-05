@@ -30,7 +30,6 @@ import { dispatchInboundEmailSubscriptionEvents } from '#worker/email/package-su
 import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
-import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import type { PackageInvocationResponse } from '#worker/package-invocations/common.ts'
 import type * as IdempotentModuleInvocation from '#worker/package-invocations/idempotent-module-invocation.ts'
 import type * as ModuleArtifacts from '#worker/package-invocations/module-artifacts.ts'
@@ -50,7 +49,7 @@ import {
 	createTestOrgAuditWriter,
 } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { insertEnablementTestAccount } from '#worker/test-support/enablement-test-account.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { dispatchWebhookInvocation } from '#worker/webhooks/delivery.ts'
 import { orgMemberUpdateCapability } from '#mcp/capabilities/access/org-members.ts'
@@ -168,26 +167,6 @@ type PackageCode = (
 	packageId: string,
 ) => Promise<unknown>
 
-async function insertAccount(
-	db: D1Database,
-	input: { email: string; username: string },
-) {
-	const stableUserId = testStableUserIdFromEmail(input.email)
-	await db
-		.prepare(
-			`INSERT INTO users (username, email, password_hash, email_verified_at, stable_user_id)
-			 VALUES (?, ?, 'test-password-hash', ?, ?)`,
-		)
-		.bind(input.username, input.email, now, stableUserId)
-		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: input.username,
-		createdAt: now,
-	})
-	return personIdFromStored(stableUserId)
-}
-
 async function setup() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
@@ -198,15 +177,17 @@ async function setup() {
 	)
 	const db = createD1FromSqlite(sqlite)
 	const auditDb = createAuditTestDb()
-	const ownerId = await insertAccount(db, {
+	const insertAccount = (input: { email: string; username: string }) =>
+		insertEnablementTestAccount(db, { ...input, now })
+	const ownerId = await insertAccount({
 		email: 'owner@acme.example',
 		username: 'owner',
 	})
-	const beaId = await insertAccount(db, {
+	const beaId = await insertAccount({
 		email: 'bea@acme.example',
 		username: 'bea',
 	})
-	const cyId = await insertAccount(db, {
+	const cyId = await insertAccount({
 		email: 'cy@acme.example',
 		username: 'cy',
 	})
@@ -592,8 +573,7 @@ async function setup() {
 		env,
 		orgId,
 		people,
-		insertAccount: (input: { email: string; username: string }) =>
-			insertAccount(db, input),
+		insertAccount,
 		runs,
 		grant,
 		sessionFor,
