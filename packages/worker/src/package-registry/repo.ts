@@ -202,32 +202,40 @@ export async function insertSavedPackage(
 ): Promise<boolean> {
 	const now = new Date().toISOString()
 	const kodyId = getPackageNameLeaf(row.name)
-	await db
-		.prepare(
-			`INSERT INTO saved_packages (
+	// A new package takes back a name a transferred package left in this org,
+	// so the cross-org redirect ends in the same write (like GitHub).
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO saved_packages (
 				id, user_id, name, kody_id, description, tags_json, search_text,
 				source_id, has_app, has_skills, hidden, is_private,
 				is_internet_visible, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			row.id,
-			row.user_id,
-			row.name,
-			kodyId,
-			row.description,
-			row.tags_json,
-			row.search_text ?? null,
-			row.source_id,
-			row.has_app,
-			row.has_skills,
-			row.hidden ?? 0,
-			row.is_private ?? 1,
-			row.is_internet_visible ?? 0,
-			row.created_at ?? now,
-			row.updated_at ?? now,
-		)
-		.run()
+			)
+			.bind(
+				row.id,
+				row.user_id,
+				row.name,
+				kodyId,
+				row.description,
+				row.tags_json,
+				row.search_text ?? null,
+				row.source_id,
+				row.has_app,
+				row.has_skills,
+				row.hidden ?? 0,
+				row.is_private ?? 1,
+				row.is_internet_visible ?? 0,
+				row.created_at ?? now,
+				row.updated_at ?? now,
+			),
+		db
+			.prepare(
+				`DELETE FROM package_owner_redirects WHERE old_owner_id = ? AND old_slug = ?`,
+			)
+			.bind(row.user_id, kodyId),
+	])
 	if (options?.stamp === false) return false
 	return await stampFirstSavedPackage(
 		db,

@@ -549,6 +549,14 @@ export const savePackageCapability = defineDomainCapability(
 					throw error
 				}
 			}
+			// Read before the insert below, which ends the redirect it counts.
+			const redirectEndedNotice = existing
+				? null
+				: await packageOwnerRedirectEndedNotice({
+						db: ctx.env.APP_DB,
+						userId: owner.ownerUserId,
+						packageName: lookupManifest.name,
+					})
 			if (!existing) {
 				const now = new Date().toISOString()
 				try {
@@ -610,13 +618,6 @@ export const savePackageCapability = defineDomainCapability(
 				message:
 					'Publishing the saved-package projection — jobs, artifacts, and a tidy D1 row…',
 			})
-			const redirectEndedNotice = existing
-				? null
-				: await packageOwnerRedirectEndedNotice({
-						db: ctx.env.APP_DB,
-						userId: owner.ownerUserId,
-						packageName: lookupManifest.name,
-					})
 			const refreshed = await refreshSavedPackageProjection({
 				env: ctx.env,
 				baseUrl: ctx.callerContext.baseUrl,

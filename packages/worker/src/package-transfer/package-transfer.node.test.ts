@@ -1,7 +1,9 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
-import { releasePackageSlugRedirect } from '#worker/community/package-url.ts'
-import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
+import {
+	insertSavedPackage,
+	resolveSavedPackageRef,
+} from '#worker/package-registry/repo.ts'
 import { narrowOrgTransferSnapshotToPackages } from '#worker/package-transfer/narrow.ts'
 import {
 	type PackageOwnerRedirectRow,
@@ -261,7 +263,19 @@ test('package transfer apply keeps the id, forwards the old name, and leaves sec
 	).toBeNull()
 
 	// A new package named alpha in the old org takes the name back.
-	await releasePackageSlugRedirect({ db, userId: src, slug: 'alpha' })
+	await insertSavedPackage(db, {
+		id: 'pkg-alpha-claimer',
+		user_id: src,
+		name: '@src/alpha',
+		description: 'claimer',
+		tags_json: '[]',
+		search_text: null,
+		source_id: 'source-alpha-claimer',
+		has_app: 0,
+		has_skills: 0,
+		hidden: 0,
+		is_private: 1,
+	})
 	expect(
 		sqlite.prepare('SELECT COUNT(*) AS n FROM package_owner_redirects').get(),
 	).toEqual({ n: 0 })
