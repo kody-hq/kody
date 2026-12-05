@@ -260,7 +260,9 @@ export default async function main() {
 `dynwf-…` for inline runs and `pkgwf-…` for package runs; get them from
 `workflows.create` output or `workflowRunList`. The call terminates the
 underlying Cloudflare Workflow instance and marks the run `cancelled` in
-`workflowRunList`.
+`workflowRunList`. A step that was still running when you cancelled never
+records its own result, so its `runList` record closes as an ignored
+`workflow_attempt_stopped` error instead of staying `running`.
 
 You can only cancel your own runs. Unknown ids or another user's id return a
 "not found" error.

@@ -320,6 +320,49 @@ test('isolated rebuild skips already-built or unchanged targets and does not sta
 	expect(mockModule.stagePublishedPackageArtifactRebuild).not.toHaveBeenCalled()
 })
 
+test('a package with many exports loads current artifacts in bounded passes, not all at once', async () => {
+	// A large package (kody-factory has 150 artifact targets) used to hydrate
+	// every current bundle into one isolate before checking any of them.
+	const manyTargets = Array.from({ length: 150 }, (_, index) => ({
+		kind: 'module' as const,
+		artifactName: `./export-${index}`,
+		entryPoint: `src/export-${index}.ts`,
+		bundleKind: 'module' as const,
+	}))
+	const { run } = setup({ targets: manyTargets })
+	let inFlightTargets = 0
+	let maxInFlightTargets = 0
+	mockModule.loadPublishedBundleArtifactsForPackageTargets.mockImplementation(
+		async (input: { targets: Array<Target> }) => {
+			inFlightTargets = input.targets.length
+			maxInFlightTargets = Math.max(maxInFlightTargets, inFlightTargets)
+			return new Map()
+		},
+	)
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockImplementation(
+		async (input: { target: Target }) => {
+			expect(inFlightTargets).toBeGreaterThan(0)
+			return input.target.entryPoint.endsWith('-0.ts')
+		},
+	)
+
+	expect(await rebuild()).toEqual({
+		rebuiltTargetCount: 149,
+		remainingTargetCount: 0,
+	})
+
+	const loadCalls =
+		mockModule.loadPublishedBundleArtifactsForPackageTargets.mock.calls.map(
+			(call) => (call[0] as { targets: Array<Target> }).targets,
+		)
+	expect(maxInFlightTargets).toBeLessThanOrEqual(16)
+	expect(loadCalls.flat()).toEqual(manyTargets)
+	expect(
+		mockModule.isPublishedPackageArtifactBuiltForCommit,
+	).toHaveBeenCalledTimes(150)
+	expect(runTargets(run).flat()).toEqual(manyTargets.slice(1))
+})
+
 test('force rebuilds already-built targets so already_published can repair stale same-commit artifacts', async () => {
 	const { run, discard } = setup()
 	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
