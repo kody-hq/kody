@@ -1,41 +1,23 @@
 # Run records
 
-An execution-context run can receive a hop recording pointer after its terminal
-record is written. The samples are not run metadata. They live in a private R2
-artifact scoped to the run record owner and are read through `runGet` with the
-same authorization as the run itself.
-
-Kody records what each runtime surface ran and how it ended so users (and their
-agents) can debug failures without scanning platform logs. This document
-describes the contract, the per-user Durable Object store, persistence policy,
-retention, and the recipe for instrumenting a new surface.
-
-Deliberately out of scope: Analytics Engine aggregates (see
-[Usage metering](./usage-metering.md)), Sentry platform alerts, and D1 job
-schedule/retention anchors (`jobs.last_run_at` / `last_run_status` — not
-last-run error, duration, or counters). Those neighbors are covered in
-[Neighboring systems](#neighboring-systems).
+Every runtime surface records what it ran and how it ended, so users and agents
+can debug without platform logs. Records live in a per-user `RunLog` Durable
+Object (`packages/worker/src/run-records/`), are read with `runList` / `runGet`
+/ summary / `runUpdate` (`mcp/capabilities/runs/`), and render at
+`/@<slug>/-/activity`. Analytics Engine aggregates, Sentry and D1 job anchors
+are [neighbors](#neighboring-systems), not run records.
 
 ## What a run record is
 
-A run record is one execution attempt on a named **surface**: status (`running`
-/ `success` / `error`), optional package/job/workflow identifiers, start and
-finish timestamps, duration, truncated error fields, optional soft error triage
-(`error_triage`: `ignored` / `resolved`, plus note / who / when — separate from
-execution status), who started the run (`started_by`: person id / handle +
-client such as MCP, CLI, API token, schedule, or webhook — the interactive
-caller or the enablement owner; `null` only when neither an explicit
-`context.startedBy` nor request-derived attribution exists), JSON metadata, and
-up to 200 captured log lines.
-
-Package ownership is optional. Ad-hoc MCP `execute` and inline workflows have no
-`package_id`; the record still lands under the signed-in user. That optionality
-is why run records are not shaped as package-scoped debug rows.
-
-Code lives in `packages/worker/src/run-records/` (types, worker service, and the
-`RunLog` Durable Object). MCP capabilities live under
-`packages/worker/src/mcp/capabilities/runs/` (list/get/summary plus soft triage
-via `runUpdate`). The account UI is `/@<slug>/-/activity`.
+One attempt on a **surface**: status (`running`, `success`, `error`), optional
+package, job and workflow ids, timestamps, duration, truncated error fields,
+optional soft `error_triage` (`ignored` or `resolved`, separate from status),
+`started_by` (person and client: MCP, CLI, API token, schedule, webhook; `null`
+only without explicit or request-derived attribution), JSON metadata, and up to
+200 log lines. `package_id` is optional because ad-hoc `execute` and inline
+workflows have no package. Execution-context runs may get a hop recording
+pointer after finish; samples live in a private owner-scoped R2 artifact read
+through `runGet` with the run's authorization.
 
 ## Surfaces
 
@@ -50,51 +32,33 @@ via `runUpdate`). The account UI is `/@<slug>/-/activity`.
 | `workflow`     | Cloudflare Workflow run (`DynamicCallableWorkflow`)            |
 | `webhook`      | Authenticated inbound webhook delivery (and post-auth rejects) |
 
-The closed union is `RunSurface` in `packages/worker/src/run-records/types.ts`.
-Add new members there — never invent ad hoc surface strings at call sites.
+Add members only to the closed `RunSurface` union in `run-records/types.ts`.
 
 ## Persistence policy
 
-`runPersistenceForSurface(surface)` returns **`eager` for every surface**,
-including `export`. A `running` row is written at begin so an evicted or hung
-run is still visible in history, and both success and error persist. Ad-hoc
-`execute` is eager with or without an `idempotencyKey`, so successful one-off
-executes show up in Activity the same way jobs and webhooks do.
+`runPersistenceForSurface` is `eager` for every surface: a `running` row is
+written at begin so hung or evicted runs stay visible, and success and error
+both persist. `runPersistenceForContext` (used by begin and finish) differs in
+one case: **key-less `export` is `on-failure`**, because the caller has the
+result inline and the parent run is the visible history. An execute
+`idempotencyKey` never changes persistence; it lets a timed-out client poll or
+retry.
 
-`runPersistenceForContext(context)` is what begin/finish actually use. It
-matches that surface default, except **key-less `export` downgrades to
-`on-failure`**: nothing is persisted unless the run ends in `error`.
+**Long hosted execute:** MCP clients time out near 60 s (`-32001`). Hosted
+`execute` returns first with `inProgress: true`, `runId` and `idempotencyKey`
+(server-assigned if omitted) and keeps running; poll `runGet` or retry the key.
+Retrying while running returns `inProgress` without a second sandbox. A caller
+abort before that response stops the sandbox with
+`errorName=client_disconnected`, which a retry replays. Keyed package
+invocations log `package invocation started: …` in the claim RPC so a killed
+isolate still leaves a line when reconciliation marks `platform_interrupted`.
 
-Key-less package export stays on-failure because it is the lean hot path: the
-caller already holds the result inline, and the user-visible history is the
-parent execute, job, webhook, or app run. An execute `idempotencyKey` does not
-change persistence. It claims the row so a client timeout can poll `runGet` or
-retry the same key. Success counts for every surface, including ad-hoc execute,
-also land in Analytics Engine via [usage metering](./usage-metering.md).
-
-Hosted MCP clients time out at about 60 seconds (JSON-RPC `-32001`) while the
-sandbox can still be running. Hosted `execute` returns before that deadline with
-`inProgress: true`, `runId`, and `idempotencyKey` (server-assigned when the
-caller omitted one) and leaves the sandbox running. The caller polls `runGet` or
-retries `execute` with that key. A caller abort before that follow response
-still stops the sandbox and finishes the run as `errorName=client_disconnected`.
-Retrying that same key replays the disconnect error (or the retained result
-after a normal finish). Retrying while the first attempt is still running
-returns `inProgress: true` without starting a duplicate sandbox. Keyed package
-invocations write `package invocation started: …` in the claim RPC, before
-sandbox work, so an isolate killed before finish still leaves a diagnostic line
-when reconciliation later marks `platform_interrupted`.
-
-Package app `app_fetch` runs survive a caller disconnect. The runtime cancels an
-invocation when its caller goes away (mail proxies do this to open-tracking
-pixels on a cold isolate), and only `waitUntil` work keeps running, so the app
-entrypoint holds the handler in `waitUntil` and the run finishes with its real
-outcome. `request.signal` aborts on disconnect (`enable_request_signal` on the
-Dynamic Worker): the entrypoint logs `package-app-caller-disconnected`, and a
-handler still running 25 seconds later is finished as
-`errorName=client_disconnected` with
-`package-app-caller-disconnect-grace-expired` in Workers Logs instead of waiting
-for reconciliation.
+**`app_fetch` survives disconnect:** the entrypoint holds the handler in
+`waitUntil` (mail proxies abandon tracking pixels). `request.signal` aborts
+(`enable_request_signal`), the entrypoint logs
+`package-app-caller-disconnected`, and a handler still running 25 s later
+finishes as `client_disconnected` with
+`package-app-caller-disconnect-grace-expired`.
 
 ## Begin / finish contract
 
@@ -118,110 +82,57 @@ const handle = beginRunRecord({
 
 try {
 	// … do the work …
-	await finishRunRecord({
-		env,
-		handle,
-		status: 'success',
-		logs,
-	})
+	await finishRunRecord({ env, handle, status: 'success', logs })
 } catch (error) {
-	await finishRunRecord({
-		env,
-		handle,
-		status: 'error',
-		logs,
-		error,
-	})
+	await finishRunRecord({ env, handle, status: 'error', logs, error })
 	throw error
 }
 ```
 
-Rules:
-
-- **`beginRunRecord` is synchronous and non-blocking.** For `eager` surfaces it
-  fire-and-forgets `startRun` (optionally via `waitUntil`). It returns a handle
-  that already carries a minted run id, `startedAt`, persistence mode, and the
-  full context — or `null` when there is no user / no `RUN_LOG` binding /
-  missing context. Pass the live `request` (and optional `startedByLabel`) so
-  begin can stamp `started_by` when `context.startedBy` is omitted; without a
-  request or explicit stamp, Activity shows the run as unknown. Callers that
-  reach begin through a WorkerEntrypoint RPC (package-app isolates:
-  `packageRuntimeRunStart`) must not await that RPC on the HTTP/realtime
-  response path — kick it off, run user code, and `waitUntil` begin-then-finish.
-  A dropped `running` insert is still harmless because finish upserts the
-  terminal row.
-- **`finishRunRecord` awaits the complete-row upsert in one RPC** (`finishRun`),
-  then replaces logs and enforces retention. A supplied `waitUntil` applies only
-  to post-terminal observers such as `run.error.recorded`, never to the terminal
-  write itself. A dropped `running` insert is harmless: finish still writes the
-  terminal row. That is why begin can stay off the request critical path.
-- **`on-failure` + `success` is a no-op** at finish (no DO write).
-- Finish **never throws into the observed path**. Sink failures log a warning.
-  It resolves `true` when the terminal write succeeds (or persistence is not
-  required by policy) and `false` when no terminal row was written.
-- Finish may accept an optional JSON-serializable **`result`**. When present it
-  is stored under `metadata.result` after a bounded snapshot
-  (`runRecordMaxResultSnapshotBytes`, currently 4 KiB). Oversized values become
-  `{ __truncated__: true, preview }`. Eager surfaces that produce a handler
-  return value (at minimum webhook deliveries, package exports, and ad-hoc
-  execute) should pass it so `runGet` can show what the handler returned.
-- Ad-hoc **execute** runs (MCP tool and in-runtime `meta.execute`) stamp
-  forward-only attribution in metadata: `entry` (`code`) and `workerId` (the
-  stable LOADER id unique_worker_days already meters) once the module graph is
-  minted. Older rows may carry `entry: invoke` plus an `invoke` specifier from
-  the removed execute shortcut
-  ([ADR 0085](../decisions/0085-execute-takes-code-only.md)); readers keep
-  showing them. Package columns (`package_id`, `published_commit`, …) stay
-  first-class. `published_commit` is the bundle that executed, which can trail
-  `entity_sources.published_commit` for a short npm-backed republish window
-  (bounded by the published source snapshot `createdAt`, not
-  `entity_sources.updated_at`). No historical backfill.
-- Keyed execute claims the idempotency key through `claimRunRecord` (awaited DO
-  RPC) before sandbox work so a concurrent retry sees `running` or the terminal
-  row instead of starting a second attempt. Lookups are scoped by
-  `(surface, idempotency_key)` so execute keys cannot collide with
-  package/workflow history. Claim is select-then-insert inside one DO RPC
-  (serialized), not a unique SQL constraint — other surfaces may reuse
-  idempotency keys across history. Setup failures before sandbox work
-  `abandonRunRecord` (delete if still `running`) so keys are not poisoned.
-- Bundled-module runners (`runBundledModuleWithRegistry`) accept a `runRecord`
-  context (and an optional pre-claimed `runRecordHandle`) and call begin/finish
-  internally; surfaces that do not go through that helper call the service
-  directly (webhooks, package apps, and similar).
+- **Begin is synchronous.** It mints the run id and fire-and-forgets `startRun`
+  (via `waitUntil` when given), returning `null` without a user, `RUN_LOG`
+  binding or context. Pass `request` so `started_by` is stamped; otherwise
+  Activity shows unknown. Package-app isolates reach begin through
+  `packageRuntimeRunStart` RPC and must not await it on the response path.
+- **Finish awaits one `finishRun` upsert** of the complete row, then replaces
+  logs and enforces retention, so a dropped `running` insert is harmless.
+  `waitUntil` only covers observers such as `run.error.recorded`. `on-failure`
+  plus `success` writes nothing. Finish never throws; it resolves `false` when
+  no required terminal row was written.
+- **`result`:** optional JSON stored at `metadata.result`, capped by
+  `runRecordMaxResultSnapshotBytes` (4 KiB) as
+  `{ __truncated__: true, preview }`. Webhooks, exports and execute should pass
+  it.
+- **Execute attribution:** metadata `entry` (`code`) and `workerId` (the LOADER
+  id metered as unique workers). Old rows may show `entry: invoke`
+  ([ADR 0085](../decisions/0085-execute-takes-code-only.md)). `published_commit`
+  is the bundle that ran and can briefly trail `entity_sources.published_commit`
+  after an npm-backed republish.
+- **Keyed execute** awaits `claimRunRecord` before sandbox work, scoped by
+  `(surface, idempotency_key)` and serialized in one DO RPC (not a SQL unique
+  constraint). Setup failures call `abandonRunRecord` so keys are not poisoned.
+- `runBundledModuleWithRegistry` takes a `runRecord` context (or pre-claimed
+  `runRecordHandle`) and calls begin and finish itself; webhooks and package
+  apps call the service directly.
 
 ## Per-user Durable Object
 
-Records live in a per-user `RunLog` Durable Object with SQLite (`runs` and
-`run_logs` tables). One DO per user:
-
-```ts
-runLogDurableObjectName(userId) // → idFromName(userId)
-```
-
-There is deliberately **no `user_id` column** inside the DO. The object identity
-_is_ the user, so cross-user reads are structurally impossible: a caller that
-passes the authenticated `userId` can only open that user’s stub. Binding name:
-`RUN_LOG` (class `RunLog`).
-
-This satisfies the repo-wide per-user isolation invariant the same way
-`JobManager` and `McpClientHub` do — by namespacing Durable Object identity —
-rather than by filtering a shared table.
+`RUN_LOG` (class `RunLog`, tables `runs` and `run_logs`), one object per user
+via `runLogDurableObjectName(userId)` → `idFromName(userId)`. There is no
+`user_id` column: object identity is the user, so a caller with the
+authenticated `userId` can only open that user's stub (same isolation pattern as
+`JobManager` and `McpClientHub`).
 
 ## Why not D1
 
-Run records are per-event writes. D1 is a single shared writer for the whole
-deployment. Putting every execute failure, job run, webhook delivery, and
-service wake on that writer would serialize unrelated user traffic — the same
-reason usage metering writes Analytics Engine data points instead of upserting
-D1 per event (see [Usage metering](./usage-metering.md) § Sinks). Per-user DO
-SQLite keeps write contention on the user who produced the events. That is the
-`no-per-event-shared-writes` invariant: per-event writes go to Analytics Engine
-or per-user DO SQLite, never the shared D1 writer.
+D1 is one shared writer for the deployment. Per-event writes (every execute
+failure, job run, webhook delivery) there would serialize unrelated users.
+Invariant `no-per-event-shared-writes`: per-event writes go to Analytics Engine
+or per-user DO SQLite, never shared D1 ([usage metering](./usage-metering.md)).
 
 ## Retention
 
-Enforced **inside the DO on every `finishRun`**, not by a global cron lane over
-a shared D1 table:
+Enforced inside the DO on every `finishRun`, in small bounded batches:
 
 | Cap                        | Value                                           |
 | -------------------------- | ----------------------------------------------- |
@@ -235,133 +146,81 @@ a shared D1 table:
 | Stale `running` (job)      | ~6 hours                                        |
 | Stale `running` (long)     | ~24 hours for service/workflow                  |
 
-Age prune deletes finished runs older than the cutoff (rows still `running` are
-kept). Count prune deletes the oldest excess rows in three lanes: handled
-(`ignored` / `resolved`) errors first, then successes, then open errors. This
-makes soft triage relieve duplicate-error saturation while preserving useful
-success history and keeping active failures strongest. Orphan log lines are
-cleaned in the same pass. Caps are applied in small batches per finish so a
-single RPC stays bounded.
-
-The retention alarm is one-shot at the next due-time (oldest finished + age,
-oldest in-flight + surface stale TTL, or now when over-cap **and** a terminal
-row is evictable). Over-cap with only `running` rows is not treated as due now.
-An empty pass (deleted no run rows) that would otherwise wake immediately backs
-off from 15s, doubling to a 15-minute cap, instead of rescheduling every 1s. A
-later start or finish resets that backoff. Passes run at most every 15s
-(`runRecordRetentionMinPassIntervalMs`): a busy object at the run cap or with
-many short-lived runs would otherwise wake once per run. Stale heal and cap
-eviction can lag by up to that long.
-
-Every retention query must be an index seek bounded by `LIMIT`, never a scan of
-a table that grows with history. Ledger and terminal workflow-projection lookups
-run once per terminal status (`status = ?` on `(status, created_at)` and
-`(status, COALESCE(completed_at, updated_at))`); `status != ?` or
-`status IN (...)` with `ORDER BY` reads every row. Before this rule, each pass
-read about three times the ledger size. `retention-scan-bounds.workers.test.ts`
-seeds a busy object and fails if a pass, finish, or keyed invocation reads more
-than a fixed row budget.
+- Age prune skips `running` rows. Count prune evicts triaged errors first, then
+  successes, then open errors, so triage relieves duplicate-error saturation.
+  Orphan log lines go in the same pass.
+- The alarm is one-shot at the next due time (oldest finished plus age, oldest
+  in-flight plus stale TTL, or now when over cap with an evictable terminal
+  row). Empty passes back off from 15 s to 15 min; start or finish resets it.
+  Passes run at most every 15 s (`runRecordRetentionMinPassIntervalMs`), so heal
+  and eviction can lag that long.
+- **Every retention query is an index seek with `LIMIT`.** Query once per
+  terminal status (`status = ?` on `(status, created_at)` and
+  `(status, COALESCE(completed_at, updated_at))`); `status != ?` or `IN (...)`
+  with `ORDER BY` scans. `retention-scan-bounds.workers.test.ts` fails when a
+  pass, finish or keyed invocation exceeds a row budget.
 
 ### SQL rows-read instrumentation
 
-Every RunLog statement runs through `RunLogSqlStats` (`run-log-sql-stats.ts`),
-which reads `SqlStorageCursor.rowsRead` / `rowsWritten` per statement (SQL text
-with `?` placeholders). Counters live in the isolate only, so instrumentation
-writes no rows. Each minute with traffic logs one `run_log_sql_rows` line
-(`objectId`, window totals, top 10 statements). A single statement that reads
-5,000 rows or more logs `run_log_sql_large_scan` once per window. Search Workers
-Logs for those events on script `kody-runtime` to find a regression.
+`RunLogSqlStats` (`run-log-sql-stats.ts`) reads `rowsRead` / `rowsWritten` per
+statement in isolate memory. Each minute with traffic logs `run_log_sql_rows`
+(top 10 statements); any statement reading 5,000+ rows logs
+`run_log_sql_large_scan` once per window. Search Workers Logs on `kody-runtime`.
 
-Stranded `running` rows (isolate reset, lost `waitUntil` finish, hung Worker
-Loader `evaluate`) are reconciled to `status=error` with the stable
-`errorName=platform_interrupted`. This name means platform weather ended the
-host execution and its outcome is unknown; Activity, `runList`, and triage
-automation must not classify it as a user-authored package failure.
-Reconciliation uses the surface-aware TTLs above and runs on the DO alarm and on
-retention passes. Readers heal only the row they already loaded (`getRun`, keyed
-lookup, and each `listRuns` page row) so Activity and keyed-execute recovery do
-not wait for an alarm. `summarize` does not reconcile — it counts current rows
-and reuses a same-isolate memo for the same `since` minute.
+### Interrupted runs
 
-Interrupted scheduled-job occurrences (`idempotency_key` beginning
-`scheduled-job:`), keyed subscription deliveries, and keyed package-export
-invocations are retained with `error_triage=ignored` because their scheduler,
-delivery queue, or webhook caller retries the same idempotent unit. Manual jobs,
-keyed execute calls, and other surfaces stay open: their caller may need to
-recover or act on the unknown outcome. A later terminal finish still replaces
-the reconciled row when the outcome becomes known.
+Stranded `running` rows (isolate reset, lost finish, hung `evaluate`) become
+`status=error` with `errorName=platform_interrupted`: platform weather, outcome
+unknown, never a user package failure. Reconciliation runs on alarm and
+retention; readers heal only rows they loaded (`getRun`, keyed lookup,
+`listRuns` pages). `summarize` does not heal and memoizes per `since` minute.
+Interrupted `scheduled-job:` occurrences, keyed subscription deliveries and
+keyed exports get `error_triage=ignored` because their caller retries the same
+unit; manual jobs and keyed execute stay open. A later finish replaces the row.
 
 ## Keyed package-invocation idempotency ledger
 
-The same per-user `RunLog` DO also hosts the **keyed package-invocation
-idempotency ledger** (`package_invocation_ledger` table). This is correctness
-state, not observability: it holds the claims and bounded replay responses that
-keyed package-export runs dedupe against. Unlike run history it cannot be
-rebuilt — a lost terminal row means a replayed delivery for that key re-executes
-instead of replaying.
+`package_invocation_ledger` in the same DO is correctness state, not
+observability: it cannot be rebuilt, and a lost terminal row means a replay
+re-executes.
 
-- **Claim + run-record begin are one awaited DO RPC**
-  (`claimPackageInvocation`): lookup-then-insert is atomic because DO execution
-  is serialized, and the eager `running` run row is written in the same call.
-  Stale `in_progress` claims (15 minutes, matching request hash) are reclaimed
-  in place.
-- **Terminal response + run-record finish are one awaited DO RPC**
-  (`finishPackageInvocation`): the bounded replay response (restore-safe byte
-  ceiling) and the terminal run row land together; the ledger update is fenced
-  on the claim timestamp so a competing reclaim cannot be overwritten. If that
-  RPC fails after package code completed, the caller receives
-  `idempotency_persistence_failed` rather than a false success. Durable callers
-  retry the same key; the live claim prevents duplicate execution while the
-  terminal result is unresolved.
-- **Ledger retention is DO-local**: terminal rows keep replay responses for 90
-  days (`packageInvocationLedgerRetentionDays`), pruned by the same retention
-  passes and alarm as run rows; `in_progress` rows are never pruned. There is no
-  D1 ledger or D1 sweep for this state.
-- **The DO is the only store**: the keyed path performs no D1 ledger reads or
-  writes; the current schema in
-  `packages/worker/migrations/0001-squashed-init.sql` has no D1
-  `package_invocations` table. Only keys claimed in this DO ledger can replay; a
-  redelivery for an unknown key executes fresh. Delivery-id webhook replays pass
-  `idempotencyParamsHash: 'ignore'` so the ledger returns the retained response
-  by key even when `receivedAt` (and the rest of the hashed params) differ.
-- Account export pages ledger rows through the same `run_records` section cursor
-  (runs first, then ledger rows, then dedicated unpruned state); account
-  deletion purges them with `clearAll` (every DO table, then schema
-  reinitialization). Disaster recovery deliberately does not stage the DO —
-  losing it risks duplicate execution of replayed webhooks (see
-  [disaster recovery](../disaster-recovery.md)).
+- `claimPackageInvocation` claims and writes the eager `running` row in one
+  serialized RPC; stale `in_progress` claims (15 min, same request hash) are
+  reclaimed in place.
+- `finishPackageInvocation` writes the bounded replay response and terminal run
+  together, fenced on the claim timestamp. If it fails after package code
+  finished, the caller gets `idempotency_persistence_failed`, never false
+  success; retries of the same key cannot double-run.
+- Terminal rows keep replays 90 days (`packageInvocationLedgerRetentionDays`);
+  `in_progress` rows are never pruned. No D1 ledger exists (no
+  `package_invocations` table); unknown keys execute fresh. Delivery-id webhook
+  replays pass `idempotencyParamsHash: 'ignore'`.
+- Export pages it through the `run_records` cursor (runs, ledger, dedicated
+  state); deletion runs `clearAll`. DR does not stage this DO, so losing it
+  risks duplicate replays ([disaster recovery](../disaster-recovery.md)).
 
 ## Invariant: state vs history
 
-Entity rows hold **current state**. Run records hold **history**. Jobs keep
-schedule metadata and `last_run_at` / `last_run_status` on the D1 `jobs` row;
-last-run error, duration, and counters for observability live in RunLog
-`job_run_observability` and survive run-history pruning. Package activation
-counters and milestones live in the same DO (`package_run_successes`,
-`activation_milestones`).
+Entity rows hold current state; run records hold history. D1 `jobs` keeps
+schedule fields and `last_run_at` / `last_run_status` anchors; last-run error,
+duration and counters live in RunLog `job_run_observability`, which survives
+pruning. Activation counters live in `package_run_successes` and
+`activation_milestones`. Never make entitlements or UI infer "is it running?"
+from history.
 
 ## Recipe: instrumenting a new surface
 
-Modelled on the
+Same shape as the
 [usage-metering chokepoint recipe](./usage-metering.md#recipe-instrumenting-a-new-chokepoint).
 
-1. **Pick the semantic unit.** One run record per user-visible attempt (one job
-   execution or one webhook delivery). Nested layers may each record their own
-   surface; do not double-write the same surface for one unit.
-2. **Add the `RunSurface` member** to `runSurfaceValues` in
-   `packages/worker/src/run-records/types.ts` if it does not exist. Choose
-   persistence in `runPersistenceForSurface` (`eager` unless the caller already
-   holds the full success result inline and volume is high — then consider
-   `on-failure` and document why).
-3. **Begin as soon as you have `userId` and context**, before the work that can
-   fail:
+1. One record per user-visible attempt; nested layers record their own surface,
+   never the same surface twice.
+2. Add the member to `runSurfaceValues` and choose persistence (`eager` unless
+   the caller holds the success inline at high volume; document `on-failure`).
+3. Begin as soon as `userId` and context exist, before fallible work, and finish
+   in `finally`:
 
    ```ts
-   import {
-   	beginRunRecord,
-   	finishRunRecord,
-   } from '#worker/run-records/service.ts'
-
    const handle = beginRunRecord({
    	env,
    	userId,
@@ -374,12 +233,11 @@ Modelled on the
    	request, // stamps started_by when context omits it
    	waitUntil: ctx.waitUntil.bind(ctx),
    })
-
    let status: 'success' | 'error' = 'success'
    let error: unknown
    const logs: Array<string> = []
    try {
-   	// existing work; push console-equivalent lines into logs when available
+   	// existing work
    } catch (cause) {
    	status = 'error'
    	error = cause
@@ -389,24 +247,13 @@ Modelled on the
    }
    ```
 
-   If the path already goes through `runBundledModuleWithRegistry`, pass
-   `runRecord: { surface, … }` instead of calling begin/finish yourself.
+   Through `runBundledModuleWithRegistry`, pass `runRecord: { surface, … }`.
 
-4. **Do not put secrets in metadata or logs.** Truncation helpers already bound
-   size; redaction is still the caller’s job.
-5. **Do not change behavior.** Recording must not alter return values or add
-   critical-path latency beyond the awaited finish RPC (begin stays
-   fire-and-forget).
-6. **Keep state updates on the entity.** For jobs, update RunLog
-   `job_run_observability` (error, duration, counters) and D1 schedule fields
-   plus `last_run_at` / `last_run_status` retention anchors — not pruned run
-   history. Other surfaces may update a dedicated state table when they have “is
-   it running?” semantics — never teach entitlements or UI to infer that from
-   run history.
-7. **Test it.** Prefer a `*.workers.test.ts` against the real `RUN_LOG` binding
-   (see `packages/worker/src/run-records/run-records.workers.test.ts`), or spy
-   on `beginRunRecord` / `finishRunRecord` in Node unit tests the way usage
-   metering spies on `recordUsage`.
+4. Never put secrets in metadata or logs; truncation is not redaction.
+5. Do not change behavior or add latency beyond the awaited finish.
+6. Keep state on the entity (see above).
+7. Test against the real `RUN_LOG` binding (`run-records.workers.test.ts`) or
+   spy on begin and finish in Node tests.
 
 ## Neighboring systems
 
@@ -418,37 +265,14 @@ Modelled on the
 | **Entity state columns/tables** | Current job status and counters               | RunLog `job_run_observability`; D1 `jobs` schedule and retention anchors |
 | **Package subscriptions**       | Same-user reaction to terminal errors         | Best-effort dispatch after `finishRun`                                   |
 
-After a successful terminal `finishRun` with `status: 'error'`,
-`finishRunRecord` best-effort dispatches `run.error.recorded` to the owning
-user’s packages that declare the topic (see
-`packages/worker/src/run-records/package-subscriptions.ts` and
-[Package subscriptions](../../guides/package-subscriptions.md)). Emission skips
-`surface === 'subscription'` so a failing notifier cannot recurse, and skips
-child runs (`parentRunId`, such as an execution-context run): the parent's
-record carries the same outcome, so each failed run notifies once. Discovery and
-invocation infrastructure failures are warned, never thrown into the observed
-run path. There is no Queue for this topic.
-
-**Usage metering** and run records are the aggregates/records pair: metering is
-sampling-tolerant and quota-oriented; run records are user-facing history.
-Ad-hoc `execute` successes are retained as run records and counted in metering.
-An idempotency key on execute is what makes a timed-out client able to replay
-that same result.
-
-**Sentry** must not open issues for user-authored failures. Boundaries that know
-the code is user-supplied throw `UserCodeError`
-(`packages/worker/src/user-code-error.ts`). Sentry `beforeSend`
-(`filterSentryEvent` in `packages/worker/src/sentry-options.ts`) drops events
-when `isUserCodeError(hint.originalException)` — including nested causes.
-String-match filters for bundler failures and sandbox timeouts remain only as
-backstops for unmarked paths. Run records still store those failures for the
-user.
-
-**Entity state** stays on the entity (or its dedicated projection table). Job
-last-run error, duration, and counters live in RunLog `job_run_observability`;
-D1 `jobs` keeps schedule fields and `last_run_at` / `last_run_status` as
-retention anchors only. History browsers (`/@<slug>/-/activity`, `runList` /
-`runGet` / `runSummary`) read `RunLog`.
+- After a terminal `error`, finish best-effort dispatches `run.error.recorded`
+  to the owner's subscribed packages (`run-records/package-subscriptions.ts`,
+  [package subscriptions](../../guides/package-subscriptions.md)). It skips
+  `surface === 'subscription'` (no recursion) and child runs with `parentRunId`
+  (the parent notifies once). No Queue; failures only warn.
+- Sentry must not open issues for user code: boundaries throw `UserCodeError`
+  (`user-code-error.ts`) and `filterSentryEvent` drops them, including nested
+  causes. String filters are backstops only.
 
 ## Soft error triage
 
