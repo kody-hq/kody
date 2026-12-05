@@ -27,6 +27,8 @@ export type RehearsalSession = {
 	close: () => Promise<void>
 }
 
+type ConnectedRehearsalSession = RehearsalSession & { accessToken: string }
+
 export type OpenRehearsalSessionOptions = {
 	orgSlug?: string
 	/** Skip `/auth` when this session cookie is still valid. */
@@ -84,7 +86,7 @@ export async function openRehearsalSession(
 	origin: string,
 	credentials: RehearsalCredentials,
 	options: OpenRehearsalSessionOptions = {},
-): Promise<RehearsalSession> {
+): Promise<ConnectedRehearsalSession> {
 	const cookieHeader =
 		options.cookieHeader ?? (await loginToApp(origin, credentials))
 	const connection = await connectAppMcpClient(origin, credentials, {
@@ -97,6 +99,7 @@ export async function openRehearsalSession(
 	return {
 		email: credentials.email,
 		cookieHeader: connection.cookieHeader,
+		accessToken: connection.oauth.accessToken,
 		async execute(code, params) {
 			return readExecuteResult(
 				await callTool('execute', { code, ...(params ? { params } : {}) }),

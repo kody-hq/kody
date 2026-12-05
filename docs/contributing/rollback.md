@@ -431,12 +431,28 @@ forward-fix, or when you want Git history and CI to match what is live.
    `APP_DB` / `AUDIT_DB` migrations, uploads platform → runtime → origin,
    health-checks, and runs execute smoke.
 
-`workflow_dispatch` on `.github/workflows/deploy.yml` has **no inputs**. It is
-allowed only when `github.ref_name == 'main'`. `sha-guard` compares the
-dispatched `github.sha` to `origin/main` HEAD and **skips the deploy** when they
-differ — you cannot dispatch an old SHA. Manual dispatch on current `main` HEAD
-forces origin, platform, runtime, jobs, highlight, the DR backup control plane,
-the status worker, and the nx-cache worker.
+`workflow_dispatch` on `.github/workflows/deploy.yml` is allowed only when
+`github.ref_name == 'main'`. `sha-guard` compares the dispatched `github.sha` to
+`origin/main` HEAD and **skips the deploy** when they differ — you cannot
+dispatch an old SHA. Manual dispatch on current `main` HEAD forces origin,
+platform, runtime, jobs, highlight, the DR backup control plane, the status
+worker, and the nx-cache worker.
+
+Both event paths use the exact Worker bundles from Validate. To recover without
+live Kody Execute, set `validate_run_id` to a successful main Validate run for
+the dispatched commit. Deploy checks the run with its read-only Actions
+permission and still verifies the exact tree and bundle digests before mutation.
+Without an explicit run ID, Manual Deploy uses the production environment secret
+`DEPLOY_KODY_API_TOKEN` to resolve a successful Validate run for the dispatched
+main commit through `kody:@kody/github/request` and `github-kody-bot`. That
+token must be allowed to execute the GitHub request package with that credential
+in the kody org. If the run or tree-keyed artifact is missing or expired, deploy
+stops rather than rebuilding. Re-run Validate first.
+
+The origin uses the tested tree as its browser build ID. Keep the
+`APP_COMMIT_SHA` fallback for launch paths that do not use the tested release
+bundle, including direct bootstrap and local development. Remove it only after
+all origin launch paths supply `APP_BUILD_SHA`.
 
 To put a known-good commit live through Path B, make that commit `main` HEAD
 (revert or fix-forward), wait for Validate, then either let the `workflow_run`
@@ -498,6 +514,122 @@ npx wrangler versions list --name kody-highlight
 - [ ] Confirm Path A safety on the last deploy: no Durable Object migration tag,
       no non-additive D1 migration, no secret rotation in the same window.
 
+## Approved production Worker operations
+
+The production candidate gate deploys the verified release archive to
+`kody-release-candidate` and its `-platform` and `-runtime` siblings in a fixed
+preview stack in the CI Cloudflare account. It uses the existing preview
+generators to provision separate data and service bindings and to bind the
+candidate API edge to the candidate origin's `KodyApi` entrypoint. Each run
+seeds the synthetic org and packages, then mints an MCP OAuth credential and a
+short-lived API credential scoped to executing the saved packages.
+
+Candidate and rehearsal Workers use the same repository Cloudflare credential as
+PR previews for Artifacts REST unless the repository supplies a narrower
+`CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN`. Do not put the preview credential in
+the production environment or attach the rehearsal job to it. The
+[Artifacts-only token follow-up](https://factory.kody.build/c/wi_d3c9b031750c422a)
+tracks removing the deploy-token fallback for both PR previews and release
+stacks.
+
+Before merging, add one label at a time to a same-repository PR:
+`release-rehearsal:normal:<validate-run-id>`,
+`release-rehearsal:broken-package:<validate-run-id>`, or
+`release-rehearsal:rollback:<validate-run-id>`. Use the run ID for a passing
+Validate run for that exact PR tree. These modes test the same artifact on a
+dedicated rehearsal gate stack and exercise promotion or failure against a
+separate rehearsal target. Run normal first to establish a live rehearsal
+baseline. The broken-package and rollback drills refuse to bootstrap that
+target. The rollback drill sets a rehearsal-only freeze ref. Where workflow
+dispatch is available, select the non-main branch instead of using a label. To
+rehearse a human rollback, select `human-rollback` on that branch, provide the
+successful normal rehearsal run ID and type `rollback-candidate` to approve
+returning to that run's starting tuple. Before merge, use the label
+`release-rehearsal:human-rollback:<normal-rehearsal-run-id>:yes` instead. The
+final segment is the typed approval. The normal run records its Validate run ID
+so the label fits GitHub's 50-character limit. The label verifies the normal
+run's checked-out tree even if the PR has advanced.
+
+The saved package must import a second saved package and return
+`kody-deploy-probe-import-ok`. The production synthetic org is
+`release-probe-7c25`. Its production environment needs `DEPLOY_PROBE_API_TOKEN`
+(a separate org-bound token with `org:execute` and the package read/execute
+scopes) and `DEPLOY_PROBE_PACKAGE_IMPORT`. Set the UTC start in
+`DEPLOY_PROBE_MEASUREMENT_START` to collect hourly results for one week.
+
+To provision MCP, run `npm ci` on the PR branch and sign into the `kody` org
+with the Kody CLI using an account authorized to invoke `github-kody-bot`. Then
+run locally:
+
+```sh
+node tools/ci/provision-deploy-probe-oauth.ts
+```
+
+The helper dynamically registers **Kody production deployment probe** for
+`https://kody.codes/mcp`, with a callback at
+`http://127.0.0.1:<local-port>/oauth/callback`. Open the one-time
+`https://kody.codes/oauth/authorize` URL printed by the helper on the same
+machine. Sign in as Kent, confirm **release-probe-7c25** under **Organization**,
+and select **Approve connection**. Wait for the terminal to confirm storage. Do
+not paste the URL, callback, or any credentials into chat or the PR. The helper
+seals the client ID, client secret, and refresh token locally and writes
+`DEPLOY_PROBE_MCP_CLIENT_ID`, `DEPLOY_PROBE_MCP_CLIENT_SECRET`, and
+`DEPLOY_PROBE_MCP_REFRESH_TOKEN` to the production environment through
+`kody:@kody/github/request` as `github-kody-bot` (dry run, then confirmation).
+
+Deploy and scheduled measurements exchange the grant once per run and persist
+any rotated refresh token through the same bot, using the existing production
+`DEPLOY_KODY_API_TOKEN`. The workflows share the production queue so two jobs
+cannot consume and overwrite the grant concurrently. Missing credentials fail
+with the secret name; no static MCP bearer is accepted. If rotation storage
+fails, restore bot access before retrying. If Kody rejects the stored grant, run
+the consent helper again.
+
+On two consecutive live probe failures, Deploy sets
+`refs/heads/deploy-state/merge-freeze` and re-promotes the changed workers to
+the exact versions read at the start of that run. The PR 1 queue check will read
+this ref. Restrict writes to deployment automation and approved operators.
+Remove the ref only after verifying production and reviewing the failed
+deployment.
+
+After the production release checks pass, the Deploy workflow appends the three
+live version IDs, the checked-out commit, and the migration heads to
+`refs/heads/deploy-state/production`. Each state commit contains `release.json`;
+its first-parent history is the ledger.
+
+Production reconciliation derives a separate, purpose-specific encryption and
+fingerprint key from the existing production `COOKIE_SECRET`. Allow the deploy
+workflow to write `refs/heads/deploy-state/reconcile-*`. These refs store
+authenticated encrypted state, including generated configuration and keyed
+fingerprints, never Worker secret values. Rotating the cookie secret requires
+retiring the old reconcile refs with an approved operator before the next deploy
+can seed new state.
+
+The daily production reconciliation workflow bypasses the resource cache and
+checks managed secret bindings against the last sync. It fails on drift so the
+existing default-branch `@kody/ci-cards` integration opens a Factory card.
+Cloudflare does not expose deployed secret values, so this audit can detect
+missing managed bindings, not out-of-band value changes. Use GitHub's production
+secrets as the source of truth for rotations.
+
+To roll back, dispatch **Approved production Worker operation** on `main` with
+operation and confirmation both set to `rollback`. The workflow checks that the
+dispatching actor and any rerun initiator have repository maintain or admin
+permission. It restores the newest recorded tuple other than the one already
+live, in platform, runtime, origin order. It does not replay old triggers or
+roll back data. Check migration compatibility before approving.
+
+For a fresh topology, select `bootstrap`. For an approved Durable Object
+migration on a steady topology, select `migrate-platform` or `migrate-runtime`.
+Type the operation again to confirm. These operations can start serving before
+the usual release verdict. Review bindings, secrets, and migrations before
+approval, and run normal Deploy afterward to verify and record the tuple. Do not
+use bootstrap to recover an ambiguous partial transfer.
+
+The workflow uses the existing `production` environment and Cloudflare deploy
+credential. Allow the Deploy workflow's token to fast-forward
+`deploy-state/production` without allowing force pushes.
+
 ## CI-only production deploys
 
 Production Workers (`kody-production`, `kody-platform`, `kody-runtime`,
@@ -538,9 +670,11 @@ How the workflow avoids and reports that state
 - `wrangler triggers deploy` then applies routes, custom domains, crons, queue
   consumers, and workflows, the same work `wrangler deploy` does after its
   deployment call.
-- A pending Durable Object migration cannot ride a version upload, so that case
-  falls back to `wrangler deploy`, whose script upload applies the migration and
-  deploys in one call.
+- A pending Durable Object migration cannot ride a version upload, and a fresh
+  script has no version to extend. Automatic deploy stops in either case. An
+  operator must review and approve a separate bootstrap or migration operation
+  before retrying the release. Do not retry with the split tag removed: classic
+  `wrangler deploy` applies the migration and starts serving in one operation.
 - Secrets synced earlier in the job carry over: `versions upload` inherits
   secrets from the latest version exactly like `wrangler deploy` does.
 - Before secret sync, and again when the job fails, a read-only check compares

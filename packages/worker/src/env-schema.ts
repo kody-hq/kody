@@ -304,6 +304,7 @@ export const EnvSchema = object({
 	// canonical SYSTEM_EMAIL_DOMAIN.
 	LEGACY_SYSTEM_EMAIL_DOMAINS: optionalNonEmptyStringSchema,
 	APP_COMMIT_SHA: optionalCommitShaSchema,
+	APP_BUILD_SHA: optionalCommitShaSchema,
 	FILES_INCLUDED_BYTES: optionalNonEmptyStringSchema,
 	FILES_COLLABORATION_ENABLED: optionalNonEmptyStringSchema,
 	// Opaque deploy metadata (JSON or base64url JSON) for GET /health. Set

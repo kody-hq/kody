@@ -37,6 +37,7 @@ function matchFor(target: UserScopedDataTarget) {
 test('operator-owned tables are explicit deletion/export exclusions', () => {
 	using db = createMigratedDb()
 	const expectedTables = [
+		'data_backfill_progress',
 		'platform_oauth_apps',
 		'platform_provider_marks',
 		'repo_session_storage_bucket_cursor',
@@ -69,7 +70,8 @@ test('operator-owned tables are explicit deletion/export exclusions', () => {
 								? 'Operator-owned provider brand marks'
 								: table === 'scheduled_lane_leases'
 									? 'Platform single-flight leases'
-									: table.startsWith('repo_session_')
+									: table.startsWith('repo_session_') ||
+										  table === 'data_backfill_progress'
 										? 'Platform-owned'
 										: 'operator-owned system email',
 					),

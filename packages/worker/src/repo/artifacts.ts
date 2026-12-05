@@ -524,14 +524,11 @@ function createArtifactsRestBinding(env: Env, namespace: string) {
 		configuredBaseUrl && !isCloudflareProductionApiBase(configuredBaseUrl),
 	)
 	const client =
-		native && usingNonDefaultApiBase
-			? artifactsApiToken
-				? new CloudflareRestClient({
-						apiToken: artifactsApiToken,
-						baseUrl: 'https://api.cloudflare.com',
-					})
-				: null
-			: createCloudflareRestClient(env)
+		native && artifactsApiToken
+			? new CloudflareRestClient({ apiToken: artifactsApiToken })
+			: native && usingNonDefaultApiBase
+				? null
+				: createCloudflareRestClient(env)
 	if (!client) {
 		return null
 	}

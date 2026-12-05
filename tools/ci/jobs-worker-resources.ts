@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 import {
+	countResourceMutations,
 	ensureCloudflareQueue,
 	fail,
 	listCloudflareQueues,
@@ -9,7 +10,7 @@ import {
 	parseJsonc,
 	runWrangler,
 } from './resource-utils.ts'
-import { previewResourceNamePattern } from './preview-resources.ts'
+import { isPreviewProvisioningName } from './preview-resources.ts'
 
 type EnvName = 'production' | 'preview'
 
@@ -22,6 +23,7 @@ type CliOptions = {
 	dryRun: boolean
 	d1Location?: string
 	jobsD1Name: string
+	fresh: boolean
 }
 
 function parseArgs(argv: Array<string>): CliOptions {
@@ -41,6 +43,7 @@ function parseArgs(argv: Array<string>): CliOptions {
 		dryRun: false,
 		d1Location: undefined,
 		jobsD1Name: '',
+		fresh: false,
 	}
 
 	for (let index = 1; index < argv.length; index += 1) {
@@ -90,6 +93,10 @@ function parseArgs(argv: Array<string>): CliOptions {
 				options.dryRun = true
 				break
 			}
+			case '--fresh': {
+				options.fresh = true
+				break
+			}
 			default: {
 				if (arg.startsWith('-')) {
 					fail(`Unknown flag: ${arg}`)
@@ -115,9 +122,11 @@ function parseArgs(argv: Array<string>): CliOptions {
 				'Missing required flag for preview: --jobs-d1-name <name> (the per-preview `jobs_d1_database_name` from preview-resources.ts ensure).',
 			)
 		}
-		if (!previewResourceNamePattern.test(options.jobsD1Name)) {
+		if (
+			!isPreviewProvisioningName(options.jobsD1Name, options.hostWorkerName)
+		) {
 			fail(
-				`--jobs-d1-name "${options.jobsD1Name}" does not match the preview resource naming scheme ${String(previewResourceNamePattern)}.`,
+				`--jobs-d1-name "${options.jobsD1Name}" does not match the preview resource naming scheme.`,
 			)
 		}
 	} else if (options.jobsD1Name) {
@@ -269,12 +278,16 @@ async function ensureJobsWorkerResources(options: CliOptions) {
 		// generated preview config creates the class fresh instead.
 		workerName = options.workerName
 		baseConfig.name = workerName
+	}
+	if (options.envName === 'preview' || options.fresh) {
 		baseConfig.migrations = [
 			{
 				tag: 'v1',
 				new_sqlite_classes: ['JobManager'],
 			},
 		]
+	}
+	if (options.envName === 'preview') {
 		const services = envConfig.services
 		if (!Array.isArray(services)) {
 			fail(
@@ -318,8 +331,8 @@ async function ensureJobsWorkerResources(options: CliOptions) {
 		>
 		delete bootstrapEnv.services
 		const bootstrapConfigPath = options.outConfigPath.replace(
-			/\.json$/,
-			'-bootstrap.json',
+			/(\.generated)?\.json$/,
+			'-bootstrap$1.json',
 		)
 		writeFileSync(
 			bootstrapConfigPath,
@@ -330,6 +343,7 @@ async function ensureJobsWorkerResources(options: CliOptions) {
 
 	// Emit GitHub Actions-friendly outputs (stdout only).
 	console.log(`jobs_wrangler_config=${options.outConfigPath}`)
+	console.log(`resource_mutations=${countResourceMutations()}`)
 	console.log(`jobs_worker_name=${workerName}`)
 	console.log(`jobs_d1_database_name=${d1.name}`)
 	console.log(`jobs_d1_database_id=${d1.id}`)

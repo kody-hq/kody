@@ -127,7 +127,9 @@ export const loadShell = createServerFn({ method: 'GET' })
 			actorKey:
 				session && resolvedAuth.user ? resolvedAuth.user.mcpUser.userId : null,
 			session,
-			buildId: normalizeDeploySkewBuildId(appEnv.APP_COMMIT_SHA),
+			buildId: normalizeDeploySkewBuildId(
+				appEnv.APP_BUILD_SHA ?? appEnv.APP_COMMIT_SHA,
+			),
 			sentryConfig: buildSsrSentryClientConfig({
 				dsn: appEnv.SENTRY_DSN,
 				environment: appEnv.SENTRY_ENVIRONMENT,
