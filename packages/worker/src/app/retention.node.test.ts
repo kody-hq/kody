@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { quoteSqlIdentifier } from '@kody-internal/shared/sql-literals.ts'
+import { readFileSync } from 'node:fs'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import {
@@ -30,6 +31,12 @@ import type { RepoSessionRow } from '#worker/repo/types.ts'
 function createRetentionDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec('PRAGMA foreign_keys = ON')
+	sqlite.exec(
+		readFileSync(
+			new URL('../../migrations/0354-client-installs.sql', import.meta.url),
+			'utf8',
+		),
+	)
 	sqlite.exec(`
 		CREATE TABLE mcp_memory_conversation_suppressions (
 			user_id TEXT NOT NULL,

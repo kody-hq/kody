@@ -302,6 +302,7 @@ const routeDocumentHeads = {
 	adminCommunityReports: titleOnly('Community reports'),
 	adminInsights: titleOnly('Admin insights'),
 	adminSessionInsights: titleOnly('Admin session insights'),
+	adminClientVersions: titleOnly('Admin client version age'),
 	adminPlatformFeedback: titleOnly('Admin platform feedback'),
 	adminSystemEmail: titleOnly('Admin system email'),
 	blog: publicPageHead('blog', 'Blog', {

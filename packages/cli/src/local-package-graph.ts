@@ -23,13 +23,12 @@ import {
 	rejectedApiTokenMessage,
 	rejectedOauthBearerMessage,
 } from './api-token.js'
-import { cliName } from './defaults.js'
 import {
 	formatUnreachableApiMessage,
 	requestSentStatus,
 	type RequestSentStatus,
 } from './network-error.js'
-import { readPackageVersion } from './package-info.js'
+import { cliApiHeaders } from './client-telemetry.js'
 import {
 	loadPackageGraphWasm,
 	type PackageGraphWasmRef,
@@ -993,12 +992,13 @@ export async function fetchLocalPackageGraph(
 	try {
 		response = await fetchFn(url, {
 			method: 'POST',
+			redirect: 'error',
 			signal: input.signal,
 			headers: {
 				accept: 'application/json',
 				'content-type': 'application/json',
 				authorization: `Bearer ${input.token}`,
-				'user-agent': `${cliName}/${readPackageVersion()}`,
+				...cliApiHeaders(),
 				[packageGraphClientCapabilitiesHeader]: packageGraphClientCapabilities,
 			},
 			body: JSON.stringify({

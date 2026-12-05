@@ -6,6 +6,7 @@ import {
 import { buildCliClientIdMetadataDocument } from '#worker/cli-client-metadata.ts'
 import { isLoopbackHostname } from '#worker/repo/artifacts.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { clientVersionHeaderNames } from '#worker/usage/client-version-telemetry.ts'
 
 /**
  * Local `npm run dev` / `control-kody dev` has no `kody-api` edge worker, so
@@ -36,6 +37,7 @@ const forwardedHeaderNames = [
 	'Accept',
 	'If-None-Match',
 	'User-Agent',
+	...clientVersionHeaderNames,
 	'X-Kody-Gateway-Url',
 	'X-Kody-Gateway-Method',
 	'X-Kody-Gateway-Package-Id',

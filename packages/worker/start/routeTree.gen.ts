@@ -173,6 +173,7 @@ import { Route as AppAdminStarterTemplatesRouteImport } from './routes/_app.admi
 import { Route as AppAdminSystemEmailRouteImport } from './routes/_app.admin.system-email'
 import { Route as AppAdminUsersRouteImport } from './routes/_app.admin.users'
 import { Route as KodyAuthSplatRouteImport } from './routes/[_]kody.auth.$'
+import { Route as AdminInsightsClientVersionsDotjsonRouteImport } from './routes/admin_.insights_.client-versions[.]json'
 import { Route as AuthProviderCallbackRouteImport } from './routes/auth_.$provider_.callback'
 import { Route as BlogCategoryCategoryRouteImport } from './routes/blog.category.$category'
 import { Route as BlogSeriesSeriesRouteImport } from './routes/blog.series.$series'
@@ -260,6 +261,7 @@ import { Route as AppAccountSecretsApproveRouteImport } from './routes/_app.acco
 import { Route as AppAccountSecretsNewRouteImport } from './routes/_app.account_.secrets_.new'
 import { Route as AppAccountWorkflowsWorkflowIdRouteImport } from './routes/_app.account_.workflows_.$workflowId'
 import { Route as AppAdminAccountDeletionsApprovalIdRouteImport } from './routes/_app.admin.account-deletions_.$approvalId'
+import { Route as AppAdminInsightsClientVersionsRouteImport } from './routes/_app.admin.insights_.client-versions'
 import { Route as AppAdminInsightsSessionsRouteImport } from './routes/_app.admin.insights_.sessions'
 import { Route as AppAdminOrgsOrgSlugRouteImport } from './routes/_app.admin.orgs_.$orgSlug'
 import { Route as AppAdminPlatformIntegrationsSlugRouteImport } from './routes/_app.admin.platform-integrations_.$slug'
@@ -1173,6 +1175,12 @@ const KodyAuthSplatRoute = KodyAuthSplatRouteImport.update({
   path: '/_kody/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminInsightsClientVersionsDotjsonRoute =
+  AdminInsightsClientVersionsDotjsonRouteImport.update({
+    id: '/admin_/insights_/client-versions.json',
+    path: '/admin/insights/client-versions.json',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AuthProviderCallbackRoute = AuthProviderCallbackRouteImport.update({
   id: '/auth_/$provider_/callback',
   path: '/auth/$provider/callback',
@@ -1672,6 +1680,12 @@ const AppAdminAccountDeletionsApprovalIdRoute =
   AppAdminAccountDeletionsApprovalIdRouteImport.update({
     id: '/admin/account-deletions_/$approvalId',
     path: '/admin/account-deletions/$approvalId',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppAdminInsightsClientVersionsRoute =
+  AppAdminInsightsClientVersionsRouteImport.update({
+    id: '/admin/insights_/client-versions',
+    path: '/admin/insights/client-versions',
     getParentRoute: () => AppRoute,
   } as any)
 const AppAdminInsightsSessionsRoute =
@@ -2253,6 +2267,7 @@ export interface FileRoutesByFullPath {
   '/admin/system-email': typeof AppAdminSystemEmailRoute
   '/admin/users': typeof AppAdminUsersRoute
   '/_kody/auth/$': typeof KodyAuthSplatRoute
+  '/admin/insights/client-versions.json': typeof AdminInsightsClientVersionsDotjsonRoute
   '/auth/$provider/callback': typeof AuthProviderCallbackRoute
   '/blog/category/$category': typeof BlogCategoryCategoryRoute
   '/blog/series/$series': typeof BlogSeriesSeriesRoute
@@ -2340,6 +2355,7 @@ export interface FileRoutesByFullPath {
   '/account/secrets/new': typeof AppAccountSecretsNewRoute
   '/account/workflows/$workflowId': typeof AppAccountWorkflowsWorkflowIdRoute
   '/admin/account-deletions/$approvalId': typeof AppAdminAccountDeletionsApprovalIdRoute
+  '/admin/insights/client-versions': typeof AppAdminInsightsClientVersionsRoute
   '/admin/insights/sessions': typeof AppAdminInsightsSessionsRoute
   '/admin/orgs/$orgSlug': typeof AppAdminOrgsOrgSlugRoute
   '/admin/platform-integrations/$slug': typeof AppAdminPlatformIntegrationsSlugRoute
@@ -2572,6 +2588,7 @@ export interface FileRoutesByTo {
   '/admin/system-email': typeof AppAdminSystemEmailRoute
   '/admin/users': typeof AppAdminUsersRoute
   '/_kody/auth/$': typeof KodyAuthSplatRoute
+  '/admin/insights/client-versions.json': typeof AdminInsightsClientVersionsDotjsonRoute
   '/auth/$provider/callback': typeof AuthProviderCallbackRoute
   '/blog/category/$category': typeof BlogCategoryCategoryRoute
   '/blog/series/$series': typeof BlogSeriesSeriesRoute
@@ -2659,6 +2676,7 @@ export interface FileRoutesByTo {
   '/account/secrets/new': typeof AppAccountSecretsNewRoute
   '/account/workflows/$workflowId': typeof AppAccountWorkflowsWorkflowIdRoute
   '/admin/account-deletions/$approvalId': typeof AppAdminAccountDeletionsApprovalIdRoute
+  '/admin/insights/client-versions': typeof AppAdminInsightsClientVersionsRoute
   '/admin/insights/sessions': typeof AppAdminInsightsSessionsRoute
   '/admin/orgs/$orgSlug': typeof AppAdminOrgsOrgSlugRoute
   '/admin/platform-integrations/$slug': typeof AppAdminPlatformIntegrationsSlugRoute
@@ -2894,6 +2912,7 @@ export interface FileRoutesById {
   '/_app/admin/system-email': typeof AppAdminSystemEmailRoute
   '/_app/admin/users': typeof AppAdminUsersRoute
   '/_kody/auth/$': typeof KodyAuthSplatRoute
+  '/admin_/insights_/client-versions.json': typeof AdminInsightsClientVersionsDotjsonRoute
   '/auth_/$provider_/callback': typeof AuthProviderCallbackRoute
   '/blog/category/$category': typeof BlogCategoryCategoryRoute
   '/blog/series/$series': typeof BlogSeriesSeriesRoute
@@ -2981,6 +3000,7 @@ export interface FileRoutesById {
   '/_app/account_/secrets_/new': typeof AppAccountSecretsNewRoute
   '/_app/account_/workflows_/$workflowId': typeof AppAccountWorkflowsWorkflowIdRoute
   '/_app/admin/account-deletions_/$approvalId': typeof AppAdminAccountDeletionsApprovalIdRoute
+  '/_app/admin/insights_/client-versions': typeof AppAdminInsightsClientVersionsRoute
   '/_app/admin/insights_/sessions': typeof AppAdminInsightsSessionsRoute
   '/_app/admin/orgs_/$orgSlug': typeof AppAdminOrgsOrgSlugRoute
   '/_app/admin/platform-integrations_/$slug': typeof AppAdminPlatformIntegrationsSlugRoute
@@ -3216,6 +3236,7 @@ export interface FileRouteTypes {
     | '/admin/system-email'
     | '/admin/users'
     | '/_kody/auth/$'
+    | '/admin/insights/client-versions.json'
     | '/auth/$provider/callback'
     | '/blog/category/$category'
     | '/blog/series/$series'
@@ -3303,6 +3324,7 @@ export interface FileRouteTypes {
     | '/account/secrets/new'
     | '/account/workflows/$workflowId'
     | '/admin/account-deletions/$approvalId'
+    | '/admin/insights/client-versions'
     | '/admin/insights/sessions'
     | '/admin/orgs/$orgSlug'
     | '/admin/platform-integrations/$slug'
@@ -3535,6 +3557,7 @@ export interface FileRouteTypes {
     | '/admin/system-email'
     | '/admin/users'
     | '/_kody/auth/$'
+    | '/admin/insights/client-versions.json'
     | '/auth/$provider/callback'
     | '/blog/category/$category'
     | '/blog/series/$series'
@@ -3622,6 +3645,7 @@ export interface FileRouteTypes {
     | '/account/secrets/new'
     | '/account/workflows/$workflowId'
     | '/admin/account-deletions/$approvalId'
+    | '/admin/insights/client-versions'
     | '/admin/insights/sessions'
     | '/admin/orgs/$orgSlug'
     | '/admin/platform-integrations/$slug'
@@ -3856,6 +3880,7 @@ export interface FileRouteTypes {
     | '/_app/admin/system-email'
     | '/_app/admin/users'
     | '/_kody/auth/$'
+    | '/admin_/insights_/client-versions.json'
     | '/auth_/$provider_/callback'
     | '/blog/category/$category'
     | '/blog/series/$series'
@@ -3943,6 +3968,7 @@ export interface FileRouteTypes {
     | '/_app/account_/secrets_/new'
     | '/_app/account_/workflows_/$workflowId'
     | '/_app/admin/account-deletions_/$approvalId'
+    | '/_app/admin/insights_/client-versions'
     | '/_app/admin/insights_/sessions'
     | '/_app/admin/orgs_/$orgSlug'
     | '/_app/admin/platform-integrations_/$slug'
@@ -4129,6 +4155,7 @@ export interface RootRouteChildren {
   DotwellKnownMcpServerCardDotjsonRoute: typeof DotwellKnownMcpServerCardDotjsonRoute
   AtChar123orgSlugChar125ConnectionsRoute: typeof AtChar123orgSlugChar125ConnectionsRoute
   KodyAuthSplatRoute: typeof KodyAuthSplatRoute
+  AdminInsightsClientVersionsDotjsonRoute: typeof AdminInsightsClientVersionsDotjsonRoute
   AuthProviderCallbackRoute: typeof AuthProviderCallbackRoute
   BlogCategoryCategoryRoute: typeof BlogCategoryCategoryRoute
   BlogSeriesSeriesRoute: typeof BlogSeriesSeriesRoute
@@ -5318,6 +5345,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof KodyAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin_/insights_/client-versions.json': {
+      id: '/admin_/insights_/client-versions.json'
+      path: '/admin/insights/client-versions.json'
+      fullPath: '/admin/insights/client-versions.json'
+      preLoaderRoute: typeof AdminInsightsClientVersionsDotjsonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/auth_/$provider_/callback': {
       id: '/auth_/$provider_/callback'
       path: '/auth/$provider/callback'
@@ -5927,6 +5961,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminAccountDeletionsApprovalIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/admin/insights_/client-versions': {
+      id: '/_app/admin/insights_/client-versions'
+      path: '/admin/insights/client-versions'
+      fullPath: '/admin/insights/client-versions'
+      preLoaderRoute: typeof AppAdminInsightsClientVersionsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/admin/insights_/sessions': {
       id: '/_app/admin/insights_/sessions'
       path: '/admin/insights/sessions'
@@ -6528,6 +6569,7 @@ interface AppRouteChildren {
   AppAccountSecretsNewRoute: typeof AppAccountSecretsNewRoute
   AppAccountWorkflowsWorkflowIdRoute: typeof AppAccountWorkflowsWorkflowIdRoute
   AppAdminAccountDeletionsApprovalIdRoute: typeof AppAdminAccountDeletionsApprovalIdRoute
+  AppAdminInsightsClientVersionsRoute: typeof AppAdminInsightsClientVersionsRoute
   AppAdminInsightsSessionsRoute: typeof AppAdminInsightsSessionsRoute
   AppAdminOrgsOrgSlugRoute: typeof AppAdminOrgsOrgSlugRoute
   AppAdminPlatformIntegrationsSlugRoute: typeof AppAdminPlatformIntegrationsSlugRoute
@@ -6725,6 +6767,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountWorkflowsWorkflowIdRoute: AppAccountWorkflowsWorkflowIdRoute,
   AppAdminAccountDeletionsApprovalIdRoute:
     AppAdminAccountDeletionsApprovalIdRoute,
+  AppAdminInsightsClientVersionsRoute: AppAdminInsightsClientVersionsRoute,
   AppAdminInsightsSessionsRoute: AppAdminInsightsSessionsRoute,
   AppAdminOrgsOrgSlugRoute: AppAdminOrgsOrgSlugRoute,
   AppAdminPlatformIntegrationsSlugRoute: AppAdminPlatformIntegrationsSlugRoute,
@@ -6978,6 +7021,8 @@ const rootRouteChildren: RootRouteChildren = {
   AtChar123orgSlugChar125ConnectionsRoute:
     AtChar123orgSlugChar125ConnectionsRoute,
   KodyAuthSplatRoute: KodyAuthSplatRoute,
+  AdminInsightsClientVersionsDotjsonRoute:
+    AdminInsightsClientVersionsDotjsonRoute,
   AuthProviderCallbackRoute: AuthProviderCallbackRoute,
   BlogCategoryCategoryRoute: BlogCategoryCategoryRoute,
   BlogSeriesSeriesRoute: BlogSeriesSeriesRoute,

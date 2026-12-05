@@ -75,6 +75,18 @@ export function PrivacyRoute() {
 					metadata described below, and the referral details described here.
 				</p>
 				<p css={descriptionCss}>
+					The Kody CLI and desktop app send their version, build date (when
+					available), platform (OS and CPU architecture, plus Node major version
+					for the CLI), and an optional random install ID on existing requests.
+					We record first and last seen and may associate them with your
+					signed-in user ID. This telemetry stores no IP addresses or hardware
+					identifiers, expires after 180 days of inactivity, and is available to
+					admins only as aggregates. Set <code>KODY_TELEMETRY=0</code> or{' '}
+					<code>DO_NOT_TRACK=1</code> in the app’s environment to omit the
+					install ID. Version and platform are still sent; signed-in activity
+					can still count toward distinct-user totals.
+				</p>
+				<p css={descriptionCss}>
 					If an organization refers you, its billing summary can show your
 					username, whether the referral is pending or rewarded, and the reward
 					date when recorded.

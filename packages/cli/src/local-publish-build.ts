@@ -5,6 +5,7 @@ import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { cliApiHeaders } from './client-telemetry.js'
 import {
 	publishBuilderVersion,
 	type EcpPublishBuildSource,
@@ -505,9 +506,11 @@ async function ticketFetch(
 ) {
 	const response = await fetchFn(`${ticket.uploadUrl}${suffix}`, {
 		...init,
+		redirect: 'error',
 		headers: {
 			...(init.headers as Record<string, string> | undefined),
 			authorization: `Bearer ${ticket.ticket}`,
+			...cliApiHeaders(),
 		},
 	})
 	const body = (await response.json().catch(() => null)) as Record<
