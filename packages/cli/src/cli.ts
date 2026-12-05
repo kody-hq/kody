@@ -2400,6 +2400,9 @@ async function dispatch(
 			const params = packagePublishParams({
 				positional: parsed.positionals[1],
 				params: await readParamsFlags(parsed.values),
+				workingDirectoryPackageName: parsed.positionals[1]
+					? undefined
+					: await readWorkingDirectoryPackageName(),
 			})
 			const { callOpenApiOperation } = await import('./open-api-client.js')
 			const publishToken = await accessTokenForOpenApi({
@@ -2466,7 +2469,9 @@ async function dispatch(
 						status: 'failed',
 						workflow_id: error.workflowId,
 						run_status: error.runStatus,
-						message: error.message,
+						message: error.reason,
+						retryable: error.retryHint !== null,
+						retry_hint: error.retryHint,
 					}
 				} finally {
 					interrupt.dispose()
@@ -2849,21 +2854,48 @@ const packageIdUuidPattern =
 /**
  * Build `packagePublishExternalPush` params for `kody package publish`.
  * Optional positional is `package_id` when UUID-shaped, otherwise `kody_id`.
+ * Without a positional, the package in the working directory is published.
  * Explicit `--params` / `--params-file` keys win over the positional.
  */
 export function packagePublishParams(input: {
 	positional?: string
 	params?: Record<string, unknown>
+	/** Scoped `package.json#name` of the Kody package in the working directory. */
+	workingDirectoryPackageName?: string
 }): Record<string, unknown> {
 	const params = { ...input.params }
 	const ref = input.positional?.trim()
-	if (!ref) return params
+	if (!ref) {
+		const hasTarget =
+			params.package_id !== undefined ||
+			params.kody_id !== undefined ||
+			params.name !== undefined
+		const inferred = input.workingDirectoryPackageName?.trim()
+		// Kody resolves an exact `name` itself (package:write is enough).
+		if (!hasTarget && inferred) params.name = inferred
+		return params
+	}
 	if (packageIdUuidPattern.test(ref)) {
 		if (params.package_id === undefined) params.package_id = ref
 	} else if (params.kody_id === undefined) {
 		params.kody_id = ref
 	}
 	return params
+}
+
+/** Only a Kody package (a `kody` field and a scoped name) names a publish target. */
+export async function readWorkingDirectoryPackageName(cwd = process.cwd()) {
+	const { loadPackageManifest } = await import('./package-manifest.js')
+	const manifest = await loadPackageManifest(cwd).catch(() => null)
+	if (!manifest) return undefined
+	const raw = await readFile(manifest.packageJsonPath, 'utf8')
+		.then((text) => JSON.parse(text) as Record<string, unknown>)
+		.catch(() => null)
+	const kody = raw?.kody
+	if (!kody || typeof kody !== 'object' || Array.isArray(kody)) return undefined
+	return typeof raw.name === 'string' && /^@[^/]+\/[^/]+$/.test(raw.name)
+		? raw.name
+		: undefined
 }
 
 /**

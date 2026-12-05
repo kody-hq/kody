@@ -302,7 +302,7 @@ export function PackageCollaboratorsRoute({
 
 	async function addProfile(
 		event: FormEvent<HTMLFormElement>,
-		profiles: PackageCollaboratorProfileOption[],
+		profiles: Array<PackageCollaboratorProfileOption>,
 	) {
 		event.preventDefault()
 		const profile = profiles.find((option) => option.id === profileId)
@@ -320,7 +320,7 @@ export function PackageCollaboratorsRoute({
 		if (accepted) setProfileId('')
 	}
 
-	function renderAddProfile(profiles: PackageCollaboratorProfileOption[]) {
+	function renderAddProfile(profiles: Array<PackageCollaboratorProfileOption>) {
 		return (
 			<AccountManagementPanel
 				title="Add one of your profiles"
@@ -759,6 +759,7 @@ export function PackageCollaboratorsRoute({
 				viewerCanManageAccess: true,
 				viewerCanSeeConnectedPeople:
 					shell?.viewerCanSeeConnectedPeople ?? false,
+				openMergeRequestCount: shell?.openMergeRequestCount,
 				active: 'collaborators',
 				filesHref: getPackageTreeHref({
 					username,

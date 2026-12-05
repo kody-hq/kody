@@ -13,7 +13,7 @@ import type {
 
 export function workspaceCommentMarks(
 	current: () => {
-		threads: FileThread[]
+		threads: Array<FileThread>
 		select?: (thread: FileThread) => void
 		activeThreadId?: string | null
 		draftAnchor?: CommentAnchor
@@ -26,7 +26,7 @@ export function workspaceCommentMarks(
 				new Plugin({
 					props: {
 						decorations(state) {
-							const marks: Decoration[] = []
+							const marks: Array<Decoration> = []
 							const binding = ySyncPluginKey.getState(state)?.binding
 							const data = current()
 							const threads = data.threads.filter(

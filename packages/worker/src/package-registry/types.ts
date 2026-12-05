@@ -604,7 +604,7 @@ function absoluteHttpsUrlSchema(
 /**
  * For senders that sign deliveries with an OIDC JWT in
  * `Authorization: Bearer`. Ingress verifies the signature against `jwksUrl`
- * and checks `iss`, `aud`, `exp`, `nbf`, and the optional `email` before the
+ * and checks `iss`, `aud`, `exp`, `nbf`, and any pinned `sub` or `email` before the
  * export runs. Ingress refuses a non-public `jwksUrl` host when it fetches
  * keys. Strict so a misspelled or unsupported check fails publish
  * instead of being silently ignored.
@@ -616,9 +616,24 @@ export const packageWebhookOidcJwtVerificationSchema = z
 		issuer: absoluteHttpsUrlSchema('issuer', { allowFragment: false }),
 		jwksUrl: absoluteHttpsUrlSchema('jwksUrl', { allowFragment: false }),
 		audience: absoluteHttpsUrlSchema('audience', { allowFragment: true }),
+		sub: z.string().min(1).optional(),
 		email: z.string().trim().email().max(320).optional(),
 	})
 	.strict()
+
+export const oidcWebhookSenderPinMessage =
+	'Pin the claim that identifies the token sender. Prefer verification.sub: OIDC Core requires sub in every ID token. The email claim is optional in OIDC, but pinning verification.email also satisfies this check. See https://kody.codes/docs/credentials#webhook-verification.'
+
+export function hasOidcWebhookSenderPin(
+	verification: z.infer<typeof packageWebhookOidcJwtVerificationSchema>,
+) {
+	return verification.sub !== undefined || verification.email !== undefined
+}
+
+export const packageWebhookOidcJwtPublishVerificationSchema =
+	packageWebhookOidcJwtVerificationSchema.refine(hasOidcWebhookSenderPin, {
+		message: oidcWebhookSenderPinMessage,
+	})
 
 export const packageWebhookVerificationSchema = z.discriminatedUnion('type', [
 	packageWebhookHmacVerificationSchema,
@@ -1343,6 +1358,7 @@ export type SavedPackageRow = {
 	is_private: 0 | 1
 	/** Anonymous public app serving. Independent of forkable (`is_private`). */
 	is_internet_visible: 0 | 1
+	redirect_page_to_app?: 0 | 1
 	locked_at: string | null
 	created_at: string
 	updated_at: string
@@ -1366,6 +1382,11 @@ export type SavedPackageRecord = {
 	 * capability approval. Independent of `isPrivate` (forkable/public source).
 	 */
 	isInternetVisible: boolean
+	/**
+	 * Owner opt-in: browser visitors to the package page are sent to the
+	 * hosted app. Only takes effect while the package has an app.
+	 */
+	redirectPageToApp?: boolean
 	lockedAt: string | null
 	codemodsOptedOutAt?: string | null
 	createdAt: string

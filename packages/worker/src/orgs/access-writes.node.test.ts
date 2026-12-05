@@ -5,6 +5,7 @@ import {
 	personalOrgId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
+import { assignUserRole } from '#worker/identity/permissions-db.ts'
 import { compileAccessForRequest } from '#worker/authorization/access-compile.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -503,4 +504,87 @@ test('createOrg refuses a third free org inside the insert and leaves no partial
 		.bind(creatorId)
 		.first<{ count: number }>()
 	expect(owned?.count).toBe(2)
+})
+
+async function seedUser(db: D1Database, email: string, username: string) {
+	const stableUserId = testStableUserIdFromEmail(email)
+	await db
+		.prepare(
+			`INSERT INTO users (email, username, password_hash, stable_user_id)
+			 VALUES (?, ?, 'x', ?)`,
+		)
+		.bind(email, username, stableUserId)
+		.run()
+	return stableUserId
+}
+
+async function makeSiteAdmin(db: D1Database, stableUserId: string) {
+	const user = await db
+		.prepare(`SELECT id FROM users WHERE stable_user_id = ?`)
+		.bind(stableUserId)
+		.first<{ id: number }>()
+	await assignUserRole({ db, userId: user!.id, roleName: 'admin' })
+}
+
+test('createOrg refuses reserved slugs for non-admins', async () => {
+	const db = await createDb()
+	const creatorId = await seedUser(db, 'plain@example.com', 'plain-person')
+	await expect(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'kody-ops',
+			createdByUserId: creatorId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	).rejects.toBeInstanceOf(OrgSlugValidationError)
+})
+
+test('createOrg lets a site admin take a reserved slug and audits the bypass', async () => {
+	const db = await createDb()
+	const adminId = await seedUser(db, 'site-admin@example.com', 'site-admin-one')
+	await makeSiteAdmin(db, adminId)
+	const audit = createTestOrgAuditWriter({ actorUserId: adminId })
+	const org = await createOrg({
+		db,
+		env: {} as Env,
+		slug: 'kody-ops',
+		profileVisibility: 'private',
+		createdByUserId: adminId,
+		audit,
+	})
+	expect(org.slug).toBe('kody-ops')
+	const rows = await audit.db
+		.prepare(
+			`SELECT action, details_json FROM org_audit_events WHERE org_id = ? ORDER BY rowid ASC`,
+		)
+		.bind(org.id)
+		.all<{ action: string; details_json: string | null }>()
+	const bypass = rows.results.find(
+		(row) => row.action === 'org.name_policy_bypassed',
+	)
+	expect(JSON.parse(bypass?.details_json ?? '{}')).toMatchObject({
+		slug: 'kody-ops',
+		surface: 'org_create',
+		site_admin_user_id: adminId,
+		bypassed_checks: ['built_in_reserved'],
+	})
+	await expect(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'kody-ops',
+			createdByUserId: adminId,
+			audit,
+		}),
+	).rejects.toBeInstanceOf(OrgSlugValidationError)
+	await expect(
+		createOrg({
+			db,
+			env: {} as Env,
+			slug: 'kody_ops!',
+			createdByUserId: adminId,
+			audit,
+		}),
+	).rejects.toBeInstanceOf(OrgSlugValidationError)
 })

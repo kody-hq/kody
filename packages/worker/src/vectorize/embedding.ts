@@ -42,7 +42,7 @@ export function truncateEmbeddingInput(text: string) {
 export function deterministicEmbedding(
 	text: string,
 	dimensions: number = CAPABILITY_EMBEDDING_DIMENSIONS,
-): number[] {
+): Array<number> {
 	const normalized = text.toLowerCase().trim()
 	const vec = new Float64Array(dimensions)
 	for (let i = 0; i < dimensions; i += 1) {

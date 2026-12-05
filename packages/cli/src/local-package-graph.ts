@@ -567,7 +567,7 @@ export async function writePackageModuleFiles(
 	workDir: string,
 	graph: LocalPackageGraph,
 	writeFile: (path: string, data: string | Uint8Array) => Promise<void>,
-	joinPath: (...parts: string[]) => string,
+	joinPath: (...parts: Array<string>) => string,
 ): Promise<Array<WorkerdPackageModuleFile>> {
 	const written: Array<WorkerdPackageModuleFile> = []
 	const names = new Set<string>()
@@ -1212,6 +1212,13 @@ function describePackageGraphFailure(
 				`The CLI will not silently fall back to cloud kody.execute for --local. ` +
 				`Platform work: ${localPackageGraphPlatformIssueUrl}.${detail}`,
 			{ status, code: code ?? 'not_found' },
+		)
+	}
+	if (code === 'execution_context_lease_invalid') {
+		return new LocalPackageGraphError(
+			failure?.message ??
+				`Execution context hop lease was rejected with HTTP ${status} (${url.pathname}).`,
+			{ status, code },
 		)
 	}
 	if (status === 401) {

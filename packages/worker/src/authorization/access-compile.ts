@@ -3,7 +3,8 @@
  *
  * Use `compileAccessForRequest` for one request or
  * `compileAccessForRequests` to batch reads across orgs. Grant-based compiles
- * use the derived access_cache keyed by access_epoch.
+ * normalize stored permission names and use the derived access_cache keyed by
+ * access_epoch.
  */
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
@@ -127,9 +128,8 @@ type AccessCacheRow = {
 }
 
 /**
- * Bumped when a compile starts deriving permissions an older cache row lacks,
- * so those rows recompile instead of serving stale access. 2: Use on
- * execution contexts shared with all members.
+ * Cache rows with a different format recompile even at the current access
+ * epoch. Format 5 includes normalized stored grant permissions.
  */
 const compiledCacheFormat = 5
 

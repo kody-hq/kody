@@ -1,6 +1,7 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { deleteKvKeysByPrefix } from '../kv-delete.ts'
 import { linkedPackageImportPrefix } from './module-graph-paths.ts'
+import { sharedNpmModulePrefix } from './shared-npm-modules.ts'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
@@ -9,7 +10,9 @@ import { PromiseLruCache } from '#worker/package-registry/published-package-cach
  * published artifact as its own modules under `.__kody_linked__/artifacts/…`.
  * Those module groups are stored here, once per published commit and content
  * hash, and the artifact keeps a reference. Several targets that import the
- * same dependency share one blob when the hash matches.
+ * same dependency share one blob when the hash matches. Shared npm modules
+ * (`.__kody_shared__/<key>/`, see shared-npm-modules.ts) are stored the same
+ * way, so a package that most targets import is stored once per commit.
  *
  * Keys are scoped to the importing source and commit, so a group is deleted
  * with that commit's artifacts and never needs reference counting.
@@ -17,6 +20,7 @@ import { PromiseLruCache } from '#worker/package-registry/published-package-cach
 const linkedArtifactStorePrefix = 'linked-artifact'
 const linkedArtifactStoreVersion = 1
 const linkedArtifactsMarker = `${linkedPackageImportPrefix}/artifacts/`
+const sharedNpmModulesMarker = `${sharedNpmModulePrefix}/`
 const fullPathChunk = /^[0-9a-f]{96}$/
 const lastPathChunk = /^[0-9a-f]{1,95}$/
 
@@ -46,6 +50,10 @@ export function linkedArtifactCommitKvPrefix(input: {
  * match only changes how modules are grouped, never where they are restored.
  */
 function linkedArtifactGroupPrefix(modulePath: string) {
+	if (modulePath.startsWith(sharedNpmModulesMarker)) {
+		const end = modulePath.indexOf('/', sharedNpmModulesMarker.length)
+		return end === -1 ? null : modulePath.slice(0, end)
+	}
 	const markerIndex = `/${modulePath}`.indexOf(`/${linkedArtifactsMarker}`)
 	if (markerIndex === -1) return null
 	const start = markerIndex + linkedArtifactsMarker.length
@@ -84,10 +92,24 @@ const recentWrites = isolateCollection(
 	}),
 )
 
+/** KV takes one write per key per second. */
+const sameKeyWriteRetryMs = 1_100
+
 async function putOnce(kv: KVNamespace, key: string, value: string) {
 	await recentWrites.getOrCreate({
 		cacheKey: key,
-		create: () => kv.put(key, value),
+		create: async () => {
+			try {
+				await kv.put(key, value)
+			} catch (error) {
+				// Another isolate of this publish may have put the same group (the
+				// key is content-addressed, so its value is the same) a moment ago.
+				await new Promise((resolve) => setTimeout(resolve, sameKeyWriteRetryMs))
+				if ((await kv.get(key)) !== null) return
+				console.warn('Retrying a linked artifact group write', key, error)
+				await kv.put(key, value)
+			}
+		},
 	})
 }
 

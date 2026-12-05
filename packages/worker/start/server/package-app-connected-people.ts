@@ -32,6 +32,7 @@ export const loadPackageAppConnectedPeople = createServerFn({ method: 'GET' })
 			return await withWebsiteRead({}, async ({ request, env, user }) => {
 				const page = await loadPackagePage({
 					view: 'tab',
+					includeOpenMergeRequestCount: true,
 					env,
 					request,
 					username: data.username,
@@ -76,6 +77,7 @@ export const loadPackageAppConnectedPeople = createServerFn({ method: 'GET' })
 						viewerIsOwner: page.viewerIsOwner,
 						viewerCanManage: page.viewerCanManage,
 						viewerCanManageAccess: page.viewerCanManageAccess,
+						openMergeRequestCount: page.openMergeRequestCount,
 					},
 					view: result.data,
 				}

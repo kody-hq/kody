@@ -1,4 +1,8 @@
 import {
+	getErrorCauseChain,
+	getErrorMessage,
+} from '@kody-internal/shared/error-message.ts'
+import {
 	formatBytes,
 	formatHintList,
 	formatPublishSizeHints,
@@ -378,4 +382,56 @@ export function isPublishComputeLimitMessage(message: string) {
 			'packagePublishExternalPush hit the Durable Object isolate memory or CPU limit',
 		)
 	)
+}
+
+const publishUserComputeLimitLead = new RegExp(
+	`^(?:(?:[\\w$]*Error|Failed while [^:]+|Publish workflow|kody-terminal): )*(?:${[
+		`This publish ${publishComputeLimitPhrase}`,
+		uploadedBuildPersistLimitPhrase,
+		'packagePublishExternalPush hit the Durable Object isolate memory or CPU limit',
+	].join('|')})`,
+)
+
+/** The first compute limit copy in the cause chain, from any publish step. */
+export function publishComputeLimitCauseMessage(error: unknown) {
+	for (const entry of getErrorCauseChain(error)) {
+		const message = getErrorMessage(entry)
+		if (isPublishComputeLimitMessage(message)) return message
+	}
+	return null
+}
+
+const publishCloneLimitWhere = ` during ${repoCheckStepLabel('clone')},`
+
+/**
+ * The one classification for every publish phase (checks, persist,
+ * finalize): those phases run the package's own work in a throwaway isolate,
+ * and when it runs out of compute they fail with copy that leads with the
+ * limit (after the error-name and phase prefixes callers add), names the
+ * step, and ends with what to do. That failure is the
+ * package's outcome, not a platform fault. Error classes do not survive RPC,
+ * so this keys on that copy anywhere in the cause chain. A bare isolate
+ * reset or a storage error does not match, and neither does a rebuild
+ * summary that only quotes a limit next to other causes: the rebuild keeps
+ * its own per-target classification. A clone reset does not match either:
+ * the clone refuses an oversized repo before inflating it
+ * (`externalPublishCloneMaxResponseBytes`), so running out of memory past
+ * that guard is a platform fault to fix, not the package's size.
+ */
+export function isPublishUserComputeLimitFailure(error: unknown) {
+	return publishUserComputeLimitMessage(error) !== null
+}
+
+/** The copy {@link isPublishUserComputeLimitFailure} matched, or null. */
+export function publishUserComputeLimitMessage(error: unknown) {
+	for (const entry of getErrorCauseChain(error)) {
+		const message = getErrorMessage(entry)
+		if (
+			publishUserComputeLimitLead.test(message) &&
+			!message.includes(publishCloneLimitWhere)
+		) {
+			return message
+		}
+	}
+	return null
 }

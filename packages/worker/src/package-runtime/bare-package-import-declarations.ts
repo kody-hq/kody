@@ -97,13 +97,19 @@ function formatQuotedList(values: ReadonlyArray<string>) {
  * the unscoped root (`fs` covers `fs/promises`). This is a host runtime
  * affordance, not a framework special case.
  */
-const nodeBuiltinPackageNames = new Set([
+export const nodeBuiltinPackageNames = new Set([
 	'_http_agent',
 	'_http_client',
 	'_http_common',
 	'_http_incoming',
 	'_http_outgoing',
 	'_http_server',
+	'_stream_duplex',
+	'_stream_passthrough',
+	'_stream_readable',
+	'_stream_transform',
+	'_stream_wrap',
+	'_stream_writable',
 	'_tls_common',
 	'_tls_wrap',
 	'assert',

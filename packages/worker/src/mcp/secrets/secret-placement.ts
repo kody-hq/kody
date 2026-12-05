@@ -60,7 +60,7 @@ type PlacedReference =
 	| { kind: 'integration-token'; name: string; placeholder: string }
 	| { kind: 'provider-secret'; provider: string; placeholder: string }
 
-function referencesIn(value: string): PlacedReference[] {
+function referencesIn(value: string): Array<PlacedReference> {
 	return [
 		...parseSecretPlaceholders(value).map((secret) => ({
 			kind: 'secret' as const,

@@ -58,6 +58,7 @@ const runRecordMocks = vi.hoisted(() => {
 			updatedAt: input.updatedAt?.trim() || now,
 			completedAt: input.completedAt ?? null,
 			lastError: input.lastError ?? null,
+			retryHint: input.retryHint ?? null,
 			enqueuedCommit: input.enqueuedCommit ?? null,
 			sourceRevision: input.sourceRevision ?? null,
 		}

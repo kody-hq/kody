@@ -15,6 +15,8 @@ export type CommunityDetailApiPayload = {
 	viewerIsAdmin: boolean
 	viewerIsOwner: boolean
 	viewerCanManage: boolean
+	/** The owner sends browser visitors of the package page to the app. */
+	redirectsToApp?: boolean
 	viewerCanManageAccess?: boolean
 	/** Manage on a package with an app: shows the Connected people tab. */
 	viewerCanSeeConnectedPeople?: boolean
@@ -36,19 +38,7 @@ export type CommunityDetailApiPayload = {
 	invocationUrlOrigin: string
 	/** Graded security audit, only for an internet-visible package. */
 	securityAudit?: PackageSecurityAuditView | null
-	pendingChanges?: {
-		packageId: string
-		openCount: number
-		openRequests: Array<{
-			id: string
-			title: string
-			branch: string
-		}>
-		branchesWithoutRequests: Array<{
-			branch: string
-			commit: string
-		}>
-	}
+	openMergeRequestCount?: number
 }
 
 export type CommunityInstallApiPayload = {

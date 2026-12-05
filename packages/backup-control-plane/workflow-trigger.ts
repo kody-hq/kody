@@ -12,12 +12,12 @@ export type WorkflowInstanceStatus =
 
 export type EnqueueResult = 'created' | 'duplicate' | 'restarted'
 
-interface WorkflowHandle {
+type WorkflowHandle = {
 	status(): Promise<{ status: WorkflowInstanceStatus }>
 	restart(): Promise<void>
 }
 
-interface WorkflowStarter<Params> {
+type WorkflowStarter<Params> = {
 	create(options: { id: string; params: Params }): Promise<unknown>
 	get(id: string): Promise<WorkflowHandle>
 }

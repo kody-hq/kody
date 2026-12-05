@@ -229,6 +229,7 @@ function publishProjection(
 		updatedAt: '2026-10-31T00:02:00.000Z',
 		completedAt: '2026-10-31T00:02:00.000Z',
 		lastError: `push_rejected: Authorization: Bearer ${secretMarker}`,
+		retryHint: null,
 		enqueuedCommit: published,
 		sourceRevision: null,
 		...overrides,

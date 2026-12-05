@@ -217,6 +217,7 @@ function toListItem(
 		hidden: record.hidden,
 		isPrivate: record.isPrivate,
 		isInternetVisible: record.isInternetVisible,
+		redirectPageToApp: record.redirectPageToApp === true,
 		hasCommunityListing: false,
 		listingNeedsRepublish: false,
 		listingAhead,
@@ -337,7 +338,7 @@ async function toDetail(input: {
 			pendingCommit,
 			pendingCommitKnown: sourceAndPending.pendingCommitKnown,
 		}),
-		// Owner-only, like credit attribution.
+		// The caller supplies an owner username when including unpublished commits.
 		input.username
 			? loadUnpublishedPackageCommits({
 					env: input.env,

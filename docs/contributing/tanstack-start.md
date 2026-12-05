@@ -77,12 +77,10 @@ the page payload itself.
 
 The
 [Overview route](../../packages/worker/start/routes/_app.@{$orgSlug}_.-.overview.tsx)
-starts billing and skill metrics alongside `loadOrgOverview` through
-`loadPageQuery` sections. The loader awaits the page read and up to the
-request's render budget for sections; any still-pending query streams through
-Query hydration. The mounted
+loader waits for `loadOrgOverview`. The mounted
 [`WorkspaceOverview`](../../packages/worker/start/pages/workspace-overview.tsx)
-renders each section with `PageSection` and a same-size placeholder.
+uses `PageSection` to load repositories, recent runs, upcoming jobs, billing,
+run locations, and skill metrics as their sections come into view.
 
 The
 [Overview server functions](../../packages/worker/start/server/org-management.ts)

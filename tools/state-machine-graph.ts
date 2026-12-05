@@ -5,9 +5,9 @@ import type { LifecycleMachine } from '../packages/shared/src/state-machine.ts'
 
 export type LifecycleGraph = {
 	initial: string
-	states: string[]
-	finals: string[]
-	declaredEvents: string[]
+	states: Array<string>
+	finals: Array<string>
+	declaredEvents: Array<string>
 	handlers: Array<{ source: string; event: string }>
 	edges: Array<{ source: string; event: string; target: string; guard: string }>
 }
@@ -223,16 +223,19 @@ function extractMachineGraphSource(
 					'Conditional transition requires a named guard or human-readable description',
 				)
 			}
-			function returned(value: ts.Expression | undefined, paths: string[][]) {
+			function returned(
+				value: ts.Expression | undefined,
+				paths: Array<Array<string>>,
+			) {
 				if (value) value = unwrap(value)
 				if (!value || (ts.isIdentifier(value) && value.text === 'undefined'))
 					return
 				for (const path of paths) edge(value, state, event, path.join(' && '))
 			}
 			function statements(
-				nodes: readonly ts.Statement[],
-				paths: string[][],
-			): string[][] {
+				nodes: ReadonlyArray<ts.Statement>,
+				paths: Array<Array<string>>,
+			): Array<Array<string>> {
 				for (const node of nodes) {
 					if (!paths.length) fail(node, 'Unreachable transition statement')
 					if (ts.isReturnStatement(node)) {
@@ -240,7 +243,7 @@ function extractMachineGraphSource(
 						paths = []
 					} else if (ts.isIfStatement(node)) {
 						const label = condition(node.expression)
-						const branch = (body: ts.Statement, next: string[][]) =>
+						const branch = (body: ts.Statement, next: Array<Array<string>>) =>
 							statements(ts.isBlock(body) ? body.statements : [body], next)
 						const yes = branch(
 							node.thenStatement,

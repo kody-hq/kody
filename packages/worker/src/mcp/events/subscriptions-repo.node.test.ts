@@ -3,18 +3,17 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { readMcpEventSigningSecrets } from '#worker/test-support/mcp-event-signing-secrets.ts'
 import { mcpEventSecretRotationGraceMs } from './constants.ts'
 import {
 	buildMcpEventSubscriptionId,
-	countLiveMcpEventSubscriptionsForPrincipal,
-	deleteExpiredMcpEventSubscriptions,
 	deleteMcpEventSubscription,
 	deleteMcpEventSubscriptionsForOauthClient,
 	deleteMcpEventSubscriptionsForUser,
 	findRecentMcpEventCallbackVerification,
 	getMcpEventSubscription,
 	listDeliverableMcpEventSubscriptions,
-	readMcpEventSubscriptionSigningSecrets,
+	loadMcpEventSubscriptionForSubscribe,
 	recordMcpEventDeliveryOutcome,
 	upsertMcpEventSubscription,
 	type McpEventSubscriptionKey,
@@ -57,12 +56,22 @@ async function save(
 ) {
 	const id = await buildMcpEventSubscriptionId(subscriptionKey)
 	const at = options.at ?? now
+	const secret = options.secret ?? secretA
+	const { existing } = await loadMcpEventSubscriptionForSubscribe({
+		db,
+		env,
+		key: subscriptionKey,
+		id,
+		secret,
+		now: at,
+	})
 	return await upsertMcpEventSubscription({
 		db,
 		env,
 		id,
 		key: subscriptionKey,
-		secret: options.secret ?? secretA,
+		secret,
+		existing,
 		refreshBefore: options.refreshBefore ?? new Date(at.getTime() + hourMs),
 		verifiedAt: options.verifiedAt ?? at.toISOString(),
 		now: at,
@@ -118,7 +127,7 @@ test('upsert stores an encrypted secret and refreshes in place', async () => {
 		new Date(later.getTime() + 2 * hourMs).toISOString(),
 	)
 	await expect(
-		readMcpEventSubscriptionSigningSecrets({
+		readMcpEventSigningSecrets({
 			db,
 			env,
 			userId: ownerIdFromStored('user-1'),
@@ -134,7 +143,7 @@ test('secret rotation co-signs with the previous secret only during the grace wi
 	const rotatedAt = new Date(now.getTime() + 60_000)
 	await save(db, key(), { secret: secretB, at: rotatedAt })
 	const read = (at: Date) =>
-		readMcpEventSubscriptionSigningSecrets({
+		readMcpEventSigningSecrets({
 			db,
 			env,
 			userId: ownerIdFromStored('user-1'),
@@ -149,7 +158,7 @@ test('secret rotation co-signs with the previous secret only during the grace wi
 	await save(db, key(), { secret: secretB, at: rotatedAt })
 	await expect(read(rotatedAt)).resolves.toEqual([secretB, secretA])
 	await expect(
-		readMcpEventSubscriptionSigningSecrets({
+		readMcpEventSigningSecrets({
 			db,
 			env,
 			userId: ownerIdFromStored('user-2'),
@@ -157,6 +166,169 @@ test('secret rotation co-signs with the previous secret only during the grace wi
 			now,
 		}),
 	).rejects.toThrow(/not found/)
+})
+
+test('a rotation that lands after subscribe loaded the row keeps the newer secret as co-signer', async () => {
+	const { db } = createDb()
+	const subscriptionKey = key()
+	const created = await save(db, subscriptionKey, { secret: secretA })
+	const id = created.id
+	const at = new Date(now.getTime() + 60_000)
+	const secretC = `whsec_${Buffer.alloc(32, 9).toString('base64')}`
+	const { existing: stale } = await loadMcpEventSubscriptionForSubscribe({
+		db,
+		env,
+		key: subscriptionKey,
+		id,
+		secret: secretC,
+		now: at,
+	})
+	// Another subscribe rotates to secretB while this one verifies secretC.
+	await save(db, subscriptionKey, { secret: secretB, at })
+	await upsertMcpEventSubscription({
+		db,
+		env,
+		id,
+		key: subscriptionKey,
+		secret: secretC,
+		existing: stale,
+		refreshBefore: new Date(at.getTime() + hourMs),
+		verifiedAt: at.toISOString(),
+		now: at,
+	})
+	await expect(
+		readMcpEventSigningSecrets({
+			db,
+			env,
+			userId: ownerIdFromStored('user-1'),
+			id,
+			now: at,
+		}),
+	).resolves.toEqual([secretC, secretB])
+})
+
+test('overlapping same-secret refreshes during a rotation keep the old co-signer', async () => {
+	const { db } = createDb()
+	const subscriptionKey = key()
+	const created = await save(db, subscriptionKey, { secret: secretA })
+	const id = created.id
+	const at = new Date(now.getTime() + 60_000)
+	await save(db, subscriptionKey, { secret: secretB, at })
+	const { existing: stale } = await loadMcpEventSubscriptionForSubscribe({
+		db,
+		env,
+		key: subscriptionKey,
+		id,
+		secret: secretB,
+		now: at,
+	})
+	// Another same-secret refresh lands while this one is in flight.
+	await save(db, subscriptionKey, { secret: secretB, at })
+	await upsertMcpEventSubscription({
+		db,
+		env,
+		id,
+		key: subscriptionKey,
+		secret: secretB,
+		existing: stale,
+		refreshBefore: new Date(at.getTime() + hourMs),
+		verifiedAt: at.toISOString(),
+		now: at,
+	})
+	await expect(
+		readMcpEventSigningSecrets({
+			db,
+			env,
+			userId: ownerIdFromStored('user-1'),
+			id,
+			now: at,
+		}),
+	).resolves.toEqual([secretB, secretA])
+})
+
+test('refreshes that loaded the row before an unsubscribe do not restore its co-signer', async () => {
+	const { db } = createDb()
+	const subscriptionKey = key()
+	const created = await save(db, subscriptionKey, { secret: secretA })
+	const id = created.id
+	const at = new Date(now.getTime() + 60_000)
+	await save(db, subscriptionKey, { secret: secretB, at })
+	const load = async () =>
+		(
+			await loadMcpEventSubscriptionForSubscribe({
+				db,
+				env,
+				key: subscriptionKey,
+				id,
+				secret: secretB,
+				now: at,
+			})
+		).existing
+	const staleFirst = await load()
+	const staleSecond = await load()
+	await deleteMcpEventSubscription({
+		db,
+		userId: ownerIdFromStored('user-1'),
+		id,
+	})
+	for (const existing of [staleFirst, staleSecond]) {
+		await upsertMcpEventSubscription({
+			db,
+			env,
+			id,
+			key: subscriptionKey,
+			secret: secretB,
+			existing,
+			refreshBefore: new Date(at.getTime() + hourMs),
+			verifiedAt: at.toISOString(),
+			now: at,
+		})
+	}
+	await expect(
+		readMcpEventSigningSecrets({
+			db,
+			env,
+			userId: ownerIdFromStored('user-1'),
+			id,
+			now: at,
+		}),
+	).resolves.toEqual([secretB])
+})
+
+test('a create that races another create rotates from the secret that landed first', async () => {
+	const { db } = createDb()
+	const subscriptionKey = key()
+	const id = await buildMcpEventSubscriptionId(subscriptionKey)
+	const { existing: stale } = await loadMcpEventSubscriptionForSubscribe({
+		db,
+		env,
+		key: subscriptionKey,
+		id,
+		secret: secretB,
+		now,
+	})
+	expect(stale).toBeNull()
+	await save(db, subscriptionKey, { secret: secretA })
+	await upsertMcpEventSubscription({
+		db,
+		env,
+		id,
+		key: subscriptionKey,
+		secret: secretB,
+		existing: stale,
+		refreshBefore: new Date(now.getTime() + hourMs),
+		verifiedAt: now.toISOString(),
+		now,
+	})
+	await expect(
+		readMcpEventSigningSecrets({
+			db,
+			env,
+			userId: ownerIdFromStored('user-1'),
+			id,
+			now,
+		}),
+	).resolves.toEqual([secretB, secretA])
 })
 
 test('deliverable listing excludes expired, unverified, inactive, and other-topic rows', async () => {
@@ -192,18 +364,18 @@ test('deliverable listing excludes expired, unverified, inactive, and other-topi
 	})
 	expect(deliverable.map((row) => row.id)).toEqual([live.id])
 
-	expect(
-		await countLiveMcpEventSubscriptionsForPrincipal({
-			db,
-			userId: ownerIdFromStored('user-1'),
-			oauthClientId: 'client-a',
-			now,
-		}),
-	).toBe(4)
-	await deleteExpiredMcpEventSubscriptions({
+	const loaded = await loadMcpEventSubscriptionForSubscribe({
 		db,
-		userId: ownerIdFromStored('user-1'),
+		env,
+		key: key(),
+		id: live.id,
+		secret: secretB,
 		now,
+	})
+	expect(loaded.livePrincipalSubscriptions).toBe(4)
+	expect(loaded.existing).toMatchObject({
+		record: { id: live.id },
+		secretMatches: false,
 	})
 	expect(
 		sqlite

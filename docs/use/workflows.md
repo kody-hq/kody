@@ -1,28 +1,19 @@
 # Workflows
 
-Kody exposes Cloudflare Workflows through `kody:runtime` in every server-side
-runtime context: `execute`, package jobs, package subscriptions, package
-exports, and package apps.
+`workflows` from `kody:runtime` creates durable Cloudflare Workflow runs from
+`execute`, package jobs, subscriptions, exports and apps. Use one for batch
+sweeps, migrations, polling, retryable steps, or anything past execute's ~90s.
+Choosing triggers: [Triggers](../guides/triggers.md).
 
-Use workflows instead of plain `execute` for durable batch sweeps, migrations,
-polling loops, retryable steps, or work that may run longer than execute's
-timeout (~90s). Workflow-invoked package exports and inline workflow code get a
-longer sandbox budget (5 minutes, the same background budget jobs get, under the
-6-minute Cloudflare Workflow step timeout; on an execution context, an explicit
-`grant.limits.timeoutMs` override replaces that budget until cleared with
-`timeoutMs: null`) and run without the package-invocation idempotency ledger, so
-a step retry re-executes instead of replaying a cached timeout. Each outbound
-`fetch` has a 5-minute total deadline (the same on every surface), from request
-start to the end of the response body, so a single slow upstream, such as a
-streamed AI-provider response that runs past a minute, can finish inside a
-workflow. A response body that sends no bytes for 60s is aborted; one that keeps
-streaming runs until the deadline or the sandbox budget, whichever comes first.
-The initial `execute` call should submit one `workflows.create`; inspect that
-workflow later with `workflowRunList({ workflow_id })`, or cancel it with
-`workflowRunCancel`. Check-heavy admin steps such as fleet apply, dry-run, and
-revert take one page per workflow sandbox; when `nextCursor` is set, create
-another workflow with that `runId` and cursor instead of looping in the same
-run.
+- **Budget.** Workflow steps get 5 minutes (the job budget, under the 6-minute
+  step timeout). On an execution context, `grant.limits.timeoutMs` replaces it
+  until cleared with `timeoutMs: null`. Steps skip the package-invocation
+  idempotency ledger, so a retry re-executes instead of replaying a timeout.
+- **Fetch.** Each outbound `fetch` has a 5-minute total deadline (every
+  surface); a body silent for 60s is aborted.
+- **Pattern.** One `execute` submits one `workflows.create`; later calls check
+  back. Paged admin steps (fleet apply, dry-run, revert) do one page per run; on
+  `nextCursor`, create another workflow with that `runId` and cursor.
 
 ```ts
 import { workflows } from 'kody:runtime'
@@ -37,9 +28,7 @@ export default async function main(params) {
 
 ### Start a workflow and check back
 
-This is the pattern for any call too long for one MCP `execute`. Start the
-workflow, keep the returned `id`, and end the call. In a later `execute`, read
-the run by that id:
+Keep the returned `id`, end the call, and read the run later:
 
 ```ts
 import { kody } from 'kody:runtime'
@@ -59,128 +48,61 @@ export default async function main(params) {
 }
 ```
 
-The run appears once the workflow step starts (an empty list means it is still
-queued or waiting for `runAt`). Each step attempt is its own run, newest first,
-so a failed attempt that is being retried shows up as an older `error` row. The
-newest run's `status` is `running`, `success`, or `error`. A successful run
-keeps the workflow's return value in `metadata.result`, capped at 4 KiB (larger
-values are stored as a truncated `{ __truncated__: true, preview }`). Console
-output lands in the run's logs; use `runGet({ run_id })` with the run's `id` to
-read them. Return a small summary from the workflow and write bulky output to
-storage. `workflowRunList` shows the workflow-level status (`queued`, `running`,
-`complete`, …) without the result.
+- An empty list means still queued or waiting for `runAt`.
+- Each step attempt is a run, newest first; retried failures are older `error`
+  rows. Status is `running`, `success` or `error`.
+- `metadata.result` holds the return value up to 4 KiB (else
+  `{ __truncated__: true, preview }`); return a summary and store bulk output.
+  Logs: `runGet({ run_id })`.
+- `workflowRunList` gives workflow-level status (`queued`, `running`,
+  `complete`, …) without the result.
 
-`workflows.create` accepts one durable workflow request with two source shapes:
+### `workflows.create` fields
 
-- `code`: a complete ESM module string with a default export. Kody runs it later
-  through the same module loader used by `execute`, including static `kody:@`
-  imports and `import(specifier)` when the package name is data.
-- `exportName`: a saved-package export to invoke later. In package runtime code,
-  Kody resolves `packageId` from `packageContext`. Outside a package runtime,
-  pass `packageId` explicitly.
+| Field            | Meaning                                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `code`           | Complete ESM module string with a default export; same loader as `execute` (static `kody:@`, data-driven `import(specifier)`)                          |
+| `exportName`     | Saved-package export; `packageId` comes from `packageContext` in package code, else pass it                                                            |
+| `workflowName`   | Display name; defaults to `inline-code` (shown with the idempotency key as subtitle) or the export path                                                |
+| `runAt`          | ISO string or `Date`; default now                                                                                                                      |
+| `idempotencyKey` | Same key and identity for the same user returns the existing run (include the job identity, for example `storage-sweep:2026-05-08`); omitted = new run |
+| `params`         | JSON object for the body                                                                                                                               |
+| `execution`      | `exportName` only: `context`, `fallback`, `chain`, `requires` as in [Execute](./execute.md#execution-contexts). Rejects `whenOffline: "queue"`         |
+| `sourceRevision` | `exportName` only: `'latest'` (default) or `'pinned'` ([below](#source-revision-across-queue-waits-and-retries))                                       |
+| `safeToRepeat`   | Keep normal retries after external writes ([below](#external-writes-and-step-retries))                                                                 |
 
-Both shapes accept:
+`exportName` runs follow your [execution contexts](./execution-contexts.md)
+chain when that experiment is on (falling back to cloud if all are offline or
+busy). An offline context, or a context run outliving the step wait, fails the
+step (retries apply). Inline `code` rejects `execution`.
 
-- `workflowName`: optional display name. When omitted, inline workflows fall
-  back to `inline-code` and package workflows fall back to the export path. On
-  `/@<slug>/-/workflows` and Activity, a displayed `inline-code` name shows the
-  idempotency key as a subtitle so those runs stay distinguishable.
-- `runAt`: optional ISO date-time string or `Date`; defaults to now
-- `idempotencyKey`: optional caller-chosen dedupe key; omitted keys create a
-  fresh run
-- `params`: optional JSON object passed to the workflow body
+A per-user concurrent workflow cap comes from the plan
+([pricing](https://kody.codes/pricing)); over it, `create` returns a quota
+error.
 
-`exportName` workflows follow your [execution contexts](./execution-contexts.md)
-chain by default when the execution contexts experiment is on (falling back to
-Kody cloud immediately if every context is offline or busy). Pass `execution` to
-override placement with the same `context`, `fallback`, `chain`, and `requires`
-fields as an execute run (see [Execute](./execute.md#execution-contexts)):
-
-```ts
-import { workflows } from 'kody:runtime'
-
-export default async function main() {
-	return await workflows.create({
-		exportName: './nightly-sync',
-		packageId: 'pkg_123',
-		execution: { context: 'my-laptop' },
-	})
-}
-```
-
-A step needs its result before the next step runs, so `execution` rejects
-`whenOffline: "queue"`. An offline context fails the step (Workflow retries
-apply), and a context run that outlives the step wait fails the step too. Inline
-`code` workflows reject `execution`: a context runs a package export.
-
-`exportName` workflows also accept `sourceRevision`: `'latest'` (the default) or
-`'pinned'`. See
-[Source revision across queue waits and retries](#source-revision-across-queue-waits-and-retries).
-
-Calling `create` again with the same explicit `idempotencyKey` and matching
-workflow identity for the same user returns the existing workflow instead of
-starting a duplicate. Choose keys that include the logical job identity, for
-example `storage-sweep:2026-05-08`. Kody enforces a finite per-user concurrent
-workflow limit from the account plan (see
-[Plans and pricing](https://kody.codes/pricing)); if the cap is reached,
-`workflows.create` returns a clear quota error.
-
-Use `workflowRunList` to inspect recent workflow runs and statuses. Pass
-`workflow_id` for one run (for example after a durable `dispatched` handoff), or
-combine `status`, `package_id`, and `since` like `runList`. Results are newest
-first; pass `next_cursor` back as `cursor` (with the same filters) for older
-pages. Unknown input fields are rejected. Use `workflowRunCancel` to stop a run
-by id.
-
-`package_id` matches package export runs and inline runs launched for a package.
-A durable publish (`packagePublishExternalPush`) is an inline run with
-`package_id`, `source_id`, and `enqueued_commit` (the commit being published)
-set when it is queued, so you can find a package's publish runs, or the run for
-one commit, without the dispatch response. Treat `idempotency_key` as opaque:
-its format is internal and a failed run's key is replaced when it is released.
+**Listing.** `workflowRunList` takes `workflow_id`, or `status`, `package_id`
+and `since`; newest first, paginate with `next_cursor` as `cursor`; unknown
+fields are rejected. `package_id` matches export runs and inline runs launched
+for a package, including durable publishes (which also set `source_id` and
+`enqueued_commit`). Treat `idempotency_key` as opaque; a failed run's key is
+replaced when released.
 
 ## Source revision across queue waits and retries
 
-A package workflow (`exportName`) runs the package's published code, so the
-question is which published commit each attempt runs. Kody records both ends:
+`create` stores the package's current `published_commit` as `enqueued_commit`
+(returned with `source_revision`). Each attempt resolves the published commit
+when it starts (after `runAt`, queue delay, and every retry) and records it as
+`published_commit` on `runList` / `runGet` (**Published commit** on Activity),
+with `metadata.enqueued_commit` and `metadata.source_revision`.
 
-- At enqueue, `workflows.create` resolves the package's current
-  `published_commit` and stores it with the workflow. The create result and
-  `workflowRunList` return it as `enqueued_commit`, plus `source_revision`
-  (`latest` or `pinned`).
-- At each attempt, the run record gets the exact immutable commit SHA that
-  attempt loaded and ran, as `published_commit` on `runList` and `runGet` (and
-  **Published commit** on the Activity run page). The run's
-  `metadata.enqueued_commit` and `metadata.source_revision` repeat the enqueue
-  side, so one run record answers "what was queued and what actually ran".
-
-Each attempt resolves the published revision when it starts: after the `runAt`
-wait, after any queue delay, and again on every step retry. What happens when
-the package was republished in between depends on `sourceRevision`:
-
-- `latest` (default): the attempt runs the commit that is published when it
-  starts. If that differs from `enqueued_commit`, the run record says so with
-  `metadata.source_revision_changed: true` and `metadata.resolved_commit`. A
-  retry after a republish runs the new commit, and its own run record shows
-  which one. This is the default so a queued or self-rescheduling workflow picks
-  up a fix you publish while it waits.
-- `pinned`: every attempt must run `enqueued_commit`. If the package was
-  republished since enqueue, the attempt refuses before any package code runs,
-  fails once with error code `source_revision_changed` (no retries, since a
-  retry would find the same moved commit), and records `published_commit: null`
-  with the commit it found in `metadata.resolved_commit`. Kody does not keep
-  older published bundles around to run, so a pin guarantees the exact revision
-  or nothing. To run the new revision, create a new workflow (a new
-  `idempotencyKey`). Pinning needs a published commit at enqueue;
-  `workflows.create` rejects `sourceRevision: 'pinned'` for a package that has
-  never been published.
-
-Workflow steps retry transient failures up to the engine limit. They do not
-retry when the attempt hits `source_revision_changed` on a pinned workflow, when
-the owner account is `account_suspended`, or when the step already made an
-external write (`failed_after_side_effect`, see
-[External writes and step retries](#external-writes-and-step-retries)). Those
-runs fail once and show as errored in Activity.
+- **`latest`** (default) runs whatever is published at attempt start, so a fix
+  published while it waits is picked up. A change sets
+  `metadata.source_revision_changed: true` and `metadata.resolved_commit`.
+- **`pinned`** must run `enqueued_commit`. After a republish the attempt refuses
+  before package code runs and fails once with `source_revision_changed`
+  (`published_commit: null`, found commit in `metadata.resolved_commit`). Old
+  bundles are not kept, so create a new workflow (new key) to run the new
+  revision. Requires a published commit at enqueue.
 
 ```ts
 import { workflows } from 'kody:runtime'
@@ -194,52 +116,35 @@ export default async function main() {
 }
 ```
 
-Inline `code` workflows store their module source in the workflow itself, so
-every attempt runs that same code. Their run records leave `published_commit`
-null, and `sourceRevision` is rejected for them. Static `kody:@` imports inside
-inline code still load each imported package's current published revision at
-attempt time.
+Inline `code` stores its source, leaves `published_commit` null, and rejects
+`sourceRevision`; its static `kody:@` imports load the current revision per
+attempt. Workflows from before enqueue recording have no `enqueued_commit` and
+act as `latest`.
 
-Workflows queued before Kody recorded enqueue revisions have no
-`enqueued_commit` and behave as `latest`.
+Steps retry transient failures up to the engine limit, except
+`source_revision_changed`, `account_suspended`, and `failed_after_side_effect`;
+those fail once and show errored.
 
 ## External writes and step retries
 
-A workflow step that fails is normally retried from the start. If Kody has
-recorded an external write for the step, it skips that retry unless the step
-opts in with `safeToRepeat`. See the
-[workflow retry tests](../../packages/worker/src/package-runtime/package-workflows.node.test.ts).
-This is not an exactly-once guarantee: use an idempotency key when the external
-service supports one.
+A failed step normally retries from the start. After a recorded external write
+it fails once instead, unless `safeToRepeat: true`
+([tests](../../packages/worker/src/package-runtime/package-workflows.node.test.ts)).
+This is not exactly-once; use the service's idempotency key when it has one.
 
-**What is covered.** Every outbound request a workflow step sends through Kody:
-`fetch` from cloud package code, credential clients, and legacy credentialed
-fetch. On an execution context, the same credentialed fetch and credential
-client calls are covered, because they go through Kody. A plain `fetch` that a
-context runner sends straight from its own machine is not. Kody's own storage
-and database calls are not counted: a retry runs them again, so keep them
-idempotent (upsert by a stable key).
-
-**What is an external write.** A request with any method other than `GET`,
-`HEAD`, or `OPTIONS` that the service answered with a status other than 429 or
-5xx. Token requests count too. A request that never got an answer, or got 429 or
-5xx, is not counted. The service may still have committed that write, so a retry
-can send it again. A failed
-[run-log read](../../packages/worker/src/run-records/service.ts) also leaves the
-normal retry policy in place.
-
-**A step that fails after a write fails once.** The run record shows the error
-prefixed `failed_after_side_effect:`, and its metadata has
-`failed_after_side_effect: true`, `side_effect_count`, and `side_effect_writes`
-(method, origin, status, and time of each write; no path or query, since those
-can carry a token). The workflow shows as errored, the usual run error
-notifications go out, and Kody attempts to file an ops alert. A step without
-recorded writes keeps the normal retries.
-
-**Opt in for steps that are safe to repeat.** Pass `safeToRepeat: true` when the
-workflow's step can run again from the start, writes included (for example, it
-only upserts by a stable id). The step keeps the normal retries and Kody does
-not count its writes.
+- **Covered:** every outbound request through Kody: cloud `fetch`, credential
+  clients, legacy credentialed fetch, including on execution contexts. Not a
+  context runner's direct `fetch`, and not Kody storage or database calls (keep
+  those idempotent).
+- **A write** is any method except `GET`, `HEAD`, `OPTIONS` answered with a
+  status other than 429 or 5xx (token requests count). Unanswered, 429 and 5xx
+  requests do not count, though the service may have committed them. A failed
+  [run-log read](../../packages/worker/src/run-records/service.ts) keeps normal
+  retries.
+- **Failure record:** error prefixed `failed_after_side_effect:`, metadata
+  `failed_after_side_effect: true`, `side_effect_count`, `side_effect_writes`
+  (method, origin, status, time; no path or query). Run error notifications go
+  out and Kody tries to file an ops alert.
 
 ```ts
 import { workflows } from 'kody:runtime'
@@ -256,37 +161,17 @@ export default async function main() {
 
 ## Cancelling workflow runs
 
-`workflowRunCancel({ id })` cancels one workflow run by id. Run ids look like
-`dynwf-…` for inline runs and `pkgwf-…` for package runs; get them from
-`workflows.create` output or `workflowRunList`. The call terminates the
-underlying Cloudflare Workflow instance and marks the run `cancelled` in
-`workflowRunList`. A step that was still running when you cancelled never
-records its own result, so its `runList` record closes as an ignored
-`workflow_attempt_stopped` error instead of staying `running`.
+`workflowRunCancel({ id })` (ids `dynwf-…` inline, `pkgwf-…` package) terminates
+the instance and marks it `cancelled`; a step still running closes in `runList`
+as an ignored `workflow_attempt_stopped` error. Own runs only; others are "not
+found".
 
-You can only cancel your own runs. Unknown ids or another user's id return a
-"not found" error.
-
-Cancelling an already-finished run (`complete`, `errored`, `terminated`, or
-`cancelled`) is a safe no-op: the response has `cancelled: false` and
-`already_terminal: true` with the run's terminal status. Cancelling is
-idempotent. If the run finishes in the moment you cancel it, the cancel reports
-the run's actual terminal status instead of pretending it was cancelled. In rare
-races a cancelled run can instead surface as `terminated` (the engine's own
-terminal status) — treat `cancelled` and `terminated` both as "the run was
-stopped".
-
-A cancelled run keeps single-flighting its idempotency key, exactly like a
-`complete` or `errored` run — calling `workflows.create` again with the same key
-returns the cancelled run instead of starting a new one. To genuinely re-run,
-pick a new idempotency key. This prevents a cancelled self-rescheduling chain
-from being accidentally revived by a retry that reuses old keys.
-
-Cancelling one run does not un-schedule runs it already created. Each queued run
-is an independent workflow instance — use `workflowRunList` to find every queued
-run in the chain and cancel each one by id. A run that is mid-execution may
-still create its successor before termination lands, so list again after
-cancelling to catch stragglers.
+- Already finished: no-op with `cancelled: false`, `already_terminal: true` and
+  the terminal status. Idempotent; a race reports the real status, and a
+  cancelled run may show `terminated` (treat both as stopped).
+- A cancelled run still holds its idempotency key; re-run with a new key.
+- Cancelling does not cancel runs it already created. List the chain, cancel
+  each, then list again for stragglers.
 
 ```ts
 import { kody } from 'kody:runtime'
@@ -297,6 +182,8 @@ export default async function main() {
 ```
 
 ## Package export example
+
+No `kody.workflows` declaration is needed; any export resolves by name:
 
 ```ts
 import { workflows } from 'kody:runtime'
@@ -311,9 +198,3 @@ export default async function main() {
 	})
 }
 ```
-
-Saved package jobs and subscriptions call the same `workflows.create` helper.
-Workflow entrypoints are not declared under `kody.workflows`; the hub resolves
-any package export by name at runtime, so calling
-`workflows.create({ exportName: './workflow-run-event' })` from a package
-runtime context is enough.

@@ -88,6 +88,7 @@ import {
 } from './shared.ts'
 import { credentialPatternNoticeForFiles } from '#worker/repo/credential-pattern-check.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
+import { buildOidcWebhookPublishNotice } from '#worker/package-registry/oidc-webhook-publish.ts'
 import {
 	heldForApprovalStatusDescription,
 	heldForApprovalStatusShape,
@@ -187,6 +188,7 @@ export function buildPackageSaveNextSteps(input: {
 	pendingSecretApprovalsGuidance?: string | null
 	credentialPatternsNotice?: string | null
 	allowedPackagesPublishNotice?: string | null
+	oidcWebhookPublishNotice?: string | null
 }) {
 	const steps = [
 		'Coding agents with local filesystem/git access should use the git lane for further edits instead of re-sending full file sets:',
@@ -201,6 +203,7 @@ export function buildPackageSaveNextSteps(input: {
 	const notices = [
 		input.credentialPatternsNotice,
 		input.allowedPackagesPublishNotice,
+		input.oidcWebhookPublishNotice,
 	].filter((notice): notice is string => Boolean(notice?.trim()))
 	const next = steps.join(' ')
 	const mergeRequestStep = input.mergeRequestUrl
@@ -259,7 +262,7 @@ export const savePackageCapability = defineDomainCapability(
 		walletGuard: 'repo_change',
 		contextRuns: 'allow',
 		orgPermission: ['package:write', 'package:create'],
-		description: `Create or replace a saved package by writing a complete UTF-8 text file set (no binary assets). Coding agents with local filesystem/git access should prefer packageGetGitRemote (pass create: true for new packages) to clone, edit, push, and publish with packagePublishExternalPush; tool-only agents use packageSave or repo sessions. The package repo is rooted at package.json and package.json#kody is the Kody-specific metadata block. Publish requires non-empty root README.md (human-focused: what it does, prerequisites, setup, done-when, plus a concise Intent section) and AGENTS.md (agent-focused: imports, smoke tests, edge cases). Ask the user if intent is unclear. ${defaultPackagePrivateGuidance} ${productionPackageSourceSafetyPolicy}`,
+		description: `Create or replace a package with a complete UTF-8 tree, no binary assets. With local git, prefer packageGetGitRemote (create: true for new packages), clone/edit/push, then packagePublishExternalPush. Tool-only agents can use packageSave or repo sessions. Root package.json#kody holds Kody metadata. Publish needs nonempty root README.md (purpose, prerequisites, setup, done-when, Intent) and AGENTS.md (imports, smoke tests, edge cases). Ask if intent is unclear. ${defaultPackagePrivateGuidance} Use packageUpdate / repoUpdate, not package.json "private". ${productionPackageSourceSafetyPolicy}`,
 		keywords: [
 			'package',
 			'save',
@@ -708,6 +711,7 @@ export const savePackageCapability = defineDomainCapability(
 					? ('private' as const)
 					: ('public' as const),
 				internet_visible: saved.isInternetVisible,
+				redirect_page_to_app: saved.redirectPageToApp === true,
 				locked_at: saved.lockedAt ?? null,
 				source_id: saved.sourceId,
 				created_at: saved.createdAt,
@@ -735,6 +739,7 @@ export const savePackageCapability = defineDomainCapability(
 					credentialPatternsNotice:
 						await credentialPatternNoticeForFiles(publishedFiles),
 					allowedPackagesPublishNotice,
+					oidcWebhookPublishNotice: buildOidcWebhookPublishNotice(manifest),
 				}),
 			}
 		},

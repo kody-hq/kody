@@ -102,8 +102,8 @@ export async function loadAccountSecretsSelection(input: {
 	user: AuthenticatedUser
 	selectedSecretId: string | null
 	approval: {
-		hosts: string[]
-		names: string[]
+		hosts: Array<string>
+		names: Array<string>
 		packageId?: string
 		scope: 'user' | 'package' | 'session'
 		storagePackageId?: string

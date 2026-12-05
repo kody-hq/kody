@@ -40,14 +40,31 @@ export const terminalWorkflowStatusValues = [
  */
 export const terminalInlineWorkflowErrorPrefix = 'kody-terminal: '
 
-export const deadTerminalWorkflowStatusValues =
-	terminalWorkflowStatusValues.filter((status) => status !== 'complete')
+export const deadTerminalWorkflowStatusValues = [
+	'errored',
+	'terminated',
+	'cancelled',
+] as const satisfies ReadonlyArray<WorkflowRunStatus>
+
+export type DeadTerminalWorkflowStatus =
+	(typeof deadTerminalWorkflowStatusValues)[number]
 
 export function isDeadTerminalWorkflowStatus(
 	status: string | null | undefined,
-): boolean {
+): status is DeadTerminalWorkflowStatus {
 	return (
 		status != null &&
 		(deadTerminalWorkflowStatusValues as ReadonlyArray<string>).includes(status)
 	)
+}
+
+/** Retry fields shown with a run: a hint only on a run that ended failed. */
+export function workflowRunRetry(run: {
+	status: string | null
+	retryHint: string | null
+}): { retryable: boolean; retry_hint: string | null } {
+	const retryHint = isDeadTerminalWorkflowStatus(run.status)
+		? run.retryHint
+		: null
+	return { retryable: retryHint !== null, retry_hint: retryHint }
 }

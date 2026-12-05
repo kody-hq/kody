@@ -23,7 +23,7 @@ async function document(path: string, cookie?: string) {
 	return { html, response, url }
 }
 
-function contains(html: string, markers: string[]) {
+function contains(html: string, markers: Array<string>) {
 	for (const marker of markers) expect(html).toContain(marker)
 }
 

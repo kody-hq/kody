@@ -250,6 +250,21 @@ export const loadPackage = createServerFn({ method: 'GET' })
 				statusCode: isPublic ? 301 : 302,
 			})
 		}
+		if (!data.listingId && data.page !== 'settings') {
+			const { resolvePackagePageAppRedirect } =
+				await import('../../src/app/package-page-app-redirect.ts')
+			const appHref = resolvePackagePageAppRedirect({
+				request,
+				search: data.search,
+				loaded,
+			})
+			if (appHref) {
+				// Temporary and unshared so turning the setting off applies at once.
+				setResponseHeader('Cache-Control', 'private, no-store')
+				setResponseHeader('Vary', 'Cookie')
+				throw redirect({ href: appHref, statusCode: 302, reloadDocument: true })
+			}
+		}
 		if (loaded.kind === 'no_access') {
 			const { packageNoAccessResult } = await import('./package-no-access.ts')
 			return packageNoAccessResult(loaded, path)
@@ -283,7 +298,7 @@ export const loadPackage = createServerFn({ method: 'GET' })
 			hasPackage: result.hasPackage,
 			packageShaped: result.packageShaped === true,
 			repoActions: result.repoActions ?? null,
-			pendingChanges: result.pendingChanges,
+			openMergeRequestCount: result.openMergeRequestCount,
 			iconUrl:
 				listing?.iconUrl ??
 				resolvePackageListIconUrl({

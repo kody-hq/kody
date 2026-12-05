@@ -4,7 +4,7 @@ type JsonValue =
 	| string
 	| number
 	| boolean
-	| JsonValue[]
+	| Array<JsonValue>
 	| { [key: string]: JsonValue }
 function readJsonValue(value: unknown): JsonValue {
 	if (value === null || typeof value === 'string' || typeof value === 'boolean')

@@ -13,7 +13,7 @@ const state = vi.hoisted(() => ({
 	suspended: false,
 	deleting: false,
 	grantOnly: false,
-	destinations: [] as string[],
+	destinations: [] as Array<string>,
 }))
 vi.mock('@tanstack/react-start', () => ({
 	createIsomorphicFn: () => {

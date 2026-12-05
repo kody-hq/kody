@@ -31,7 +31,7 @@ import {
 beforeAll(async () => {
 	await applyD1Migrations(
 		env.APP_DB,
-		(env as Env & { TEST_MIGRATIONS: D1Migration[] }).TEST_MIGRATIONS,
+		(env as Env & { TEST_MIGRATIONS: Array<D1Migration> }).TEST_MIGRATIONS,
 	)
 })
 async function fixture() {
@@ -768,7 +768,7 @@ test('agent presence appears in the live room and clears on request', async () =
 })
 
 type RoomInternals = {
-	resolveAccess: (...args: unknown[]) => Promise<unknown>
+	resolveAccess: (...args: Array<unknown>) => Promise<unknown>
 	broadcastPresence: () => Promise<void>
 }
 async function openSockets(

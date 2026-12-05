@@ -11,32 +11,20 @@ lastVerified: 2026-08
 
 # Connect Slack
 
-`@kody/slack` talks Slack with a **user token**. Create your own Slack app with
-**User Token Scopes**, register Kody's redirect URI, then finish on
-`/connect/oauth`. The helpers reject bot-only grants (`xoxb-` / `auth.test` with
-`bot_id` and no `user_id`).
-
-## What you get
-
-Once connected, you can ask Kody things like:
-
-- "List the public channels I can see in Slack."
-- "Post this deploy summary to #eng-alerts."
-- "Find recent messages mentioning the billing outage."
-
-Exact capabilities depend on the User Token Scopes granted at connect time.
+Connect a Slack OAuth **user** token for the workspace to list channels and post
+with the user-token helpers.
 
 ## Create a user-token Slack app
 
 1. Confirm there is no existing **user-token** Slack connection:
    `integrationList`. A connection named `slack` that only has a bot grant does
-   not count — leave it and use a distinct name such as `slack-user`.
+   not count - leave it and use a distinct name such as `slack-user`.
 2. Create a Slack app at <https://api.slack.com/apps> with **User Token
    Scopes**. User-token Slack uses `oauth/v2_user` + `oauth.v2.user.access`, not
    the bot-token `oauth/v2` + `oauth.v2.access`.
 3. Register the redirect URI `https://kody.codes/connect/oauth`.
 4. Ask the user for the **client id**. They paste the **client secret** on
-   `/connect/oauth` — never in chat.
+   `/connect/oauth` - never in chat.
 5. Open `/connect/oauth` (or `/connect/oauth?provider=slack-user` when `slack`
    is already a bot grant). Fill:
    - **Name:** `slack` when free, otherwise a distinct name
@@ -56,45 +44,10 @@ and reconnect behavior.
 
 ## Verify
 
-Run this smoke test in `execute` after connecting (adjust the integration name
-if you chose something other than `slack`):
-
-```ts
-import { createAuthenticatedFetch } from 'kody:runtime'
-
-export default async function main() {
-	const slackFetch = await createAuthenticatedFetch('slack')
-	const response = await slackFetch('https://slack.com/api/auth.test', {
-		method: 'POST',
-	})
-	if (!response.ok) {
-		throw new Error(
-			`Slack smoke test HTTP failed: ${response.status} ${await response.text()}`,
-		)
-	}
-	const data = (await response.json()) as {
-		ok?: boolean
-		error?: string
-		user?: string
-		user_id?: string
-		bot_id?: string
-		team?: string
-	}
-	if (!data.ok) {
-		throw new Error(`Slack auth.test failed: ${data.error ?? 'unknown'}`)
-	}
-	if (!data.user_id || data.bot_id) {
-		throw new Error(
-			'Slack auth.test returned a bot grant. @kody/slack needs a user token.',
-		)
-	}
-	return { user: data.user, userId: data.user_id, team: data.team }
-}
-```
-
-After the connection exists, call Slack through
-`createAuthenticatedFetch('slack')` (or the connection name you chose). Do not
-store Slack OAuth tokens as named secrets.
+Send `POST https://slack.com/api/auth.test` through the Slack connection. A
+working user grant returns `ok: true` and `user_id`. If it returns `bot_id`
+without `user_id`, reconnect the app with **User Token Scopes** before using
+`@kody/slack`.
 
 ## Troubleshooting
 
@@ -109,8 +62,5 @@ store Slack OAuth tokens as named secrets.
 
 ## Do not
 
-- Do not send the user to `/connect/secret-set` for Slack OAuth tokens.
-- Do not `secretSet` Slack access or refresh tokens.
-- Do not paste tokens or the Slack client secret in chat.
-- Do not treat a bot-token Slack connection as a working `@kody/slack` setup.
-- Do not invent `xoxp-` / `xoxb-` token collection outside `/connect/oauth`.
+Use [the OAuth form](#create-a-user-token-slack-app) for Slack OAuth tokens and
+the client secret, not the Key form, a saved Key, or chat.

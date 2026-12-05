@@ -26,9 +26,10 @@ parking consumer in `packages/worker/wrangler.jsonc`.
 The webhook consumer parks some deliveries itself, in the same rows its DLQ
 consumer writes: a platform fault that outlasts the queue's bounded retries
 (including `authorization_unavailable`), or a terminal platform fault such as
-`durable_object_reset`. Each parked delivery already has a failed `webhook`
-Activity row. The spilled body (`payloadKvKey`) is kept for 14 days after
-parking; a replay after that records `ack_queue_payload_missing`. Real
+`durable_object_reset`, or an invoke past its dispatch deadline
+(`invocation_deadline_exceeded`). Each parked delivery already has a failed
+`webhook` Activity row. The spilled body (`payloadKvKey`) is kept for 14 days
+after parking; a replay after that records `ack_queue_payload_missing`. Real
 permission denials and package errors are not parked.
 
 Nothing in a DLQ is replayed automatically, because when an event runs can
@@ -114,11 +115,12 @@ export default async function main() {
   outbound mail, so nothing it holds can resend an email. A report still
   unmatched on its last attempt is acked
   (`email-delivery-event-unmatched-dropped`) instead of parked.
-- Cloudflare's queue list and metrics APIs intermittently return 429/5xx. The
-  depth check retries those reads twice with backoff; a read that still fails
-  raises one Sentry warning (`dlq-depth-alert` / `cloudflare-upstream`
-  fingerprint) instead of failing the lane, and the next tick reads again.
-  Non-transient errors (4xx, a missing queue, KV or APP_DB failures) still fail
-  the lane.
+- Cloudflare's queue list and metrics APIs intermittently return 429/5xx, drop
+  the connection, or stall past the 30s request deadline. The depth check
+  retries 429/5xx and dropped connections twice with backoff (a stalled read is
+  not retried, so the tick stays short); a read that still fails raises one
+  Sentry warning (`dlq-depth-alert` / `cloudflare-upstream` fingerprint) instead
+  of failing the lane, and the next tick reads again. Non-transient errors (4xx,
+  a missing queue, KV or APP_DB failures) still fail the lane.
 - Production mutation is operator-controlled. Agents must not replay, ack, or
   purge production messages unless the operator asks for that exact action.

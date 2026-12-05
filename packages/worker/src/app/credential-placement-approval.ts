@@ -1,9 +1,8 @@
 /**
- * Owner approval of a credential placement request from `/connect/secrets`
- * (`placement=query,path,body`). Approving widens the stored placement to the
- * requested parts and records the owner opt-in for exactly those parts (plus
- * the ones already opted in), in the same audited batch. Only the website
- * calls this; agents can only build the link.
+ * Website approval of a credential placement request from `/connect/secrets`.
+ * Approving needs Write on the linked org or package credential. The audited
+ * update widens placement and records opt-in for the requested parts, preserving
+ * existing opt-ins.
  */
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'

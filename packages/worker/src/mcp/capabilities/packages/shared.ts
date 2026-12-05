@@ -48,6 +48,11 @@ export const packageSummarySchema = z.object({
 		.describe(
 			'When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false.',
 		),
+	redirect_page_to_app: z
+		.boolean()
+		.describe(
+			'Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false.',
+		),
 	locked_at: z
 		.string()
 		.nullable()
@@ -194,6 +199,7 @@ export function toPackageSummary(savedPackage: SavedPackageRecord) {
 			? ('private' as const)
 			: ('public' as const),
 		internet_visible: savedPackage.isInternetVisible,
+		redirect_page_to_app: savedPackage.redirectPageToApp === true,
 		locked_at: savedPackage.lockedAt ?? null,
 		source_id: savedPackage.sourceId,
 		created_at: savedPackage.createdAt,
@@ -320,7 +326,7 @@ export const packageCredentialNeedSchema = z.object({
 	status: z
 		.enum(['ready', 'ambiguous', 'unbound', 'expired', 'executor_supplied'])
 		.describe(
-			'executor_supplied: a `supplier: "executor"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key bound to this package is named exactly like the need key); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it).',
+			'executor_supplied: a `supplier: "executor"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key stored for this package, package scope, is named exactly like the need key; a Key only locked to the package does not count); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose; nearMisses names same-named credentials that did not match and how to fix each. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it).',
 		),
 	autoPick: z
 		.string()
@@ -351,6 +357,21 @@ export const packageCredentialNeedSchema = z.object({
 		.nonnegative()
 		.describe(
 			'Matching-kind credentials you can Use that have no provider set. A call map may still pick one by name; set its provider to list and auto-resolve it.',
+		),
+	nearMisses: z
+		.array(
+			z.object({
+				id: z.string(),
+				name: z.string(),
+				scope: z.enum(['org', 'personal']),
+				kind: z.enum(packageCredentialKindValues),
+				provider: z.string().nullable(),
+				reason: z.enum(['no_provider', 'provider_mismatch', 'kind_mismatch']),
+				hint: z.string().describe('Why it did not match and the exact fix.'),
+			}),
+		)
+		.describe(
+			'Unbound needs only (source auto): credentials you can Use named exactly like the need key that still did not fill it, each with the reason and the fix (set its provider with credentialUpdate, map it with credentialMappingPropose, or store a credential of the right kind). A name alone never fills a need unless the Key is stored for this package. Never carries values.',
 		),
 })
 

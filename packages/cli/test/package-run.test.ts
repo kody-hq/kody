@@ -185,6 +185,42 @@ test('a run Kody failed rejects with its last error; a stored refusal is returne
 	)
 })
 
+test('a failed run reports its retry hint, and a run with no recorded reason still says what to do', async () => {
+	const network = createApi(
+		[
+			{
+				status: 'errored',
+				last_error:
+					'The package source could not be read after retries (network connection lost). Report id: r-1.',
+				retry_hint: 'Safe to retry: run the same publish again.',
+			},
+		],
+		null,
+	)
+	await assert.rejects(
+		followPackageRun({ ...network.client, workflowId: 'wf-1' }),
+		(error: unknown) =>
+			error instanceof PackageRunFailedError &&
+			error.retryHint === 'Safe to retry: run the same publish again.' &&
+			error.message ===
+				'The package source could not be read after retries (network connection lost). Report id: r-1. Safe to retry: run the same publish again.',
+	)
+
+	const unexplained = createApi(
+		[{ status: 'errored', last_error: null, retry_hint: null }],
+		null,
+	)
+	await assert.rejects(
+		followPackageRun({ ...unexplained.client, workflowId: 'wf-2' }),
+		(error: unknown) =>
+			error instanceof PackageRunFailedError &&
+			error.retryHint === null &&
+			/before Kody recorded why\. Retry; if it fails the same way, report run wf-2\./.test(
+				error.message,
+			),
+	)
+})
+
 test('a token that cannot cancel says the run keeps going', async () => {
 	const api = createApi([{ status: 'running' }], null, { canCancel: false })
 	const controller = new AbortController()

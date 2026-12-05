@@ -34,7 +34,10 @@ export async function loadCredentialPackageChoices(input: {
 	return packages.map(({ id, kodyId, name }) => ({ id, kodyId, name }))
 }
 
-/** The Credentials list for the org this request is bound to. */
+/**
+ * Load Credentials for the bound org, with detail for a selected credential.
+ * Use {@link loadCredentialPackageChoices} for the on-demand package picker.
+ */
 export async function loadAccountCredentialsData(input: {
 	env: Env
 	user: AuthenticatedAppUser
@@ -43,7 +46,7 @@ export async function loadAccountCredentialsData(input: {
 	selectedId?: string | null
 	listPackageLabelsOnly?: boolean
 	/** Labels named in the create link. Other package choices load on demand. */
-	creationPackageLabelIds?: string[]
+	creationPackageLabelIds?: Array<string>
 }): Promise<AccountCredentialsResponse> {
 	const orgId = ownerIdFromCaller({
 		request: input.user.request,

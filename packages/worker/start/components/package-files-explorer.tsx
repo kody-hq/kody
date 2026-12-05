@@ -82,6 +82,7 @@ function fileByteLength(data: PackageFilesLoaderData) {
 }
 
 declare module '@tanstack/history' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface HistoryState {
 		fileColumnNavigation?: boolean
 	}
@@ -341,6 +342,7 @@ function PackageFilesExplorerContent({
 					viewerCanManage: data.viewerCanManage ?? false,
 					viewerCanManageAccess: data.viewerCanManageAccess,
 					viewerCanSeeConnectedPeople: data.viewerCanSeeConnectedPeople,
+					openMergeRequestCount: data.openMergeRequestCount,
 					active: 'files',
 					actions: renderPackageRepoActions(data.repoActions ?? null),
 					filesHref: data.filesBasePath,

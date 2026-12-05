@@ -69,7 +69,7 @@ for (const target of uiVerifyTargets) {
 		})
 
 		for (const theme of themes) {
-			for (const viewport of Object.keys(viewports) as ViewportName[]) {
+			for (const viewport of Object.keys(viewports) as Array<ViewportName>) {
 				const name = `${target.id}-${theme}-${viewport}`
 				test(`${target.id} ${target.path} (${theme}, ${viewport})`, async ({
 					page,

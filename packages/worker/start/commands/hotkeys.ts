@@ -1,12 +1,14 @@
 import { defineAppHotkeys } from '@tanstack/react-hotkeys'
 
 declare module '@tanstack/react-hotkeys' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface HotkeyMeta {
 		/** Row label in the keyboard shortcuts dialog. Shortcuts that share a row are listed together. Defaults to `name`. */
 		row?: string
 		/** Show a shared row as its first and last key, such as 0 to 9. */
 		range?: boolean
 	}
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface Register {
 		appHotkeys: typeof appHotkeys
 	}

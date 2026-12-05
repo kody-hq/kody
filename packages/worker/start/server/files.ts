@@ -117,7 +117,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 		])
 		const list = listSchema.parse(files)
 
-		const embeds: z.infer<typeof fileDocumentSchema>[] = []
+		const embeds: Array<z.infer<typeof fileDocumentSchema>> = []
 		return {
 			...list,
 			canManageStorage: user.request.membership?.role === 'owner',

@@ -114,7 +114,7 @@ export const adminPublishedSourceSnapshotBackfillCapability =
 		destructive: true,
 		name: 'adminPublishedSourceSnapshotBackfill',
 		contextRuns: 'deny',
-		description: `Fleet scan/apply for published packages whose source-snapshot KV key is missing at the current published commit (entity_sources.published_commit with no BUNDLE_ARTIFACTS_KV snapshot). Rebuilds the snapshot from the Artifacts git tip only (no source/content change). Safe and idempotent. ${pagingHint}`,
+		description: `Find missing BUNDLE_ARTIFACTS_KV source snapshots for entity_sources.published_commit. dryRun defaults true; false rebuilds only the missing snapshot from Artifacts git tip, no source changes. Safe and idempotent. ${pagingHint} Continue through empty pages until nextCursor is null.`,
 		keywords: [
 			'admin',
 			'package',

@@ -24,8 +24,6 @@ export function shouldRunDrExportCron(now: Date) {
  * waves 8 Durable Object reads inside a 45s tick so a day should finish
  * inside 24h, but the 14-day window stays: a regression must not age a day
  * out mid-phase the way 2026-09-12..2026-09-22 did under a 2-day lookback.
- * Keep in sync with `sealRecentCompleteDays` so a newly written summary is
- * still within the hourly seal scan.
  */
 export const drExportCatchUpLookbackDays = 14
 

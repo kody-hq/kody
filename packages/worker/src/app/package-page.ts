@@ -1,3 +1,4 @@
+import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadAccountPackageDetail } from '#app/account-packages-data.ts'
 import { loadCommunityDetailData } from '#app/community-data.ts'
@@ -42,14 +43,9 @@ import type {
 } from '#universal/loader-data.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { loadPublicPackageSecurityAudit } from '#worker/package-capabilities/security-audit-state.ts'
+import { countOpenPackageMergeRequests } from '#worker/package-capabilities/merge-requests-repo.ts'
 import type { PackageSecurityAuditView } from '#universal/package-security-audit-rubric.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-
-type PackagePageManagePreload = (input: {
-	ownerUserId: string
-	packageId: string
-	sourceId: string
-}) => void
 
 type PackageTabOwner = { repoId?: string | null } & Pick<
 	AccountPackageDetail,
@@ -66,7 +62,14 @@ type PackageTabOwner = { repoId?: string | null } & Pick<
 
 export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 	| { kind: 'redirect'; to: string; shared: boolean }
-	| { kind: 'not_found' }
+	| {
+			kind: 'not_found'
+			/**
+			 * Set for a signed-out visitor when the owner sends package page
+			 * visitors to an internet-visible app. Only the app URL leaks.
+			 */
+			appRedirectHref?: string
+	  }
 	| { kind: 'unauthorized' }
 	/**
 	 * Signed-in viewer reached a real saved package they cannot read. Distinct
@@ -85,6 +88,7 @@ export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 			 * package page is closed, but the app itself is not.
 			 */
 			packageAppHref?: string | null
+			redirectsToApp?: boolean
 			/** Public graded audit, only when the package is internet-visible. */
 			securityAudit?: PackageSecurityAuditView
 	  }
@@ -100,14 +104,14 @@ export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 			 */
 			hasPackage: boolean
 			/**
-			 * Plain repos only: root `package.json` at the indexed/published
-			 * commit. Computed for org members so the detail chrome can offer
-			 * promote guidance; guests skip the Artifacts read.
+			 * Plain repos only: promote guidance for org members outside the Files
+			 * view, based on root `package.json` at HEAD or the indexed/published
+			 * commit if HEAD cannot be resolved.
 			 */
 			packageShaped?: boolean
 			/** The viewer may open the private view (details, source files). */
 			viewerIsOwner: boolean
-			/** The viewer may change the package (settings, publish). */
+			/** The viewer may change package settings. */
 			viewerCanManage: boolean
 			viewerCanPublish: boolean
 			viewerCanDelete: boolean
@@ -115,13 +119,16 @@ export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 			viewerCanManageAccess: boolean
 			/** Sees the Connected people tab (Manage on a package with an app). */
 			viewerCanSeeConnectedPeople: boolean
-			/** May adopt a community fork (org owner only; widens secret access). */
+			openMergeRequestCount?: number
+			/** May adopt a community fork (Owner or Admin of the owning org). */
 			viewerCanAdoptCommunityFork: boolean
 			/**
 			 * The viewer may run this package's hosted app (`app:execute`).
 			 * Distinct from `viewerIsOwner`, which is `package:read`.
 			 */
 			viewerMayRun?: boolean
+			/** The owner sends browser visitors of this page to the app. */
+			redirectsToApp?: boolean
 			loggedIn: boolean
 			/** Saved package or plain repo a Follow control acts on. */
 			followTarget: { kind: FollowTargetKind; id: string } | null
@@ -200,7 +207,8 @@ type PackagePageInput = {
 	view?: 'tab' | 'files'
 	/** Include owner controls used by the Settings page. */
 	includeManagementDetails?: boolean
-	onManagePackage?: PackagePageManagePreload
+	/** Include the badge count when rendering the repository tab row. */
+	includeOpenMergeRequestCount?: boolean
 }
 
 async function loadPackagePageWithD1Retry(
@@ -215,10 +223,8 @@ async function loadPackagePageWithD1Retry(
 }
 
 /**
- * One SSR request resolves the same package several times: the page handler,
- * the `community-detail` frame rendered while the response streams, and the
- * files loader that gates on the same access decision. Memoize per request so
- * the URL resolution, auth, and detail loads run once.
+ * Resolve package access and memoize per request and view. Tab and Files views
+ * load only the owner fields they need instead of the full package detail.
  */
 export function loadPackagePage(
 	input: PackagePageInput & { view: 'tab' | 'files' },
@@ -235,7 +241,7 @@ export function loadPackagePage(
 			: `viewer:${input.viewer?.userId ?? 'anonymous'}`
 	return memoizePerRequest({
 		request: input.request,
-		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${input.installOrg ?? ''}:${input.view ?? 'detail'}:${input.includeManagementDetails !== false}`,
+		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${input.installOrg ?? ''}:${input.view ?? 'detail'}:${input.includeManagementDetails !== false}:${input.includeOpenMergeRequestCount === true}`,
 		load: () =>
 			recordServerTiming(
 				'package-page',
@@ -288,6 +294,7 @@ function toPlainRepoOwnerPackage(input: {
 		hidden: false,
 		isPrivate: input.repo.isPrivate,
 		isInternetVisible: false,
+		redirectPageToApp: false,
 		hasCommunityListing: false,
 		listingNeedsRepublish: false,
 		listingAhead: null,
@@ -454,6 +461,14 @@ async function loadPackagePageUncached(
 	}
 }
 
+function savedPackageRedirectsToApp(
+	savedPackage: Pick<SavedPackageRecord, 'hasApp' | 'redirectPageToApp'> | null,
+) {
+	return (
+		savedPackage?.hasApp === true && savedPackage.redirectPageToApp === true
+	)
+}
+
 async function resolvePackagePageForViewer(
 	input: PackagePageInput,
 	target: Awaited<ReturnType<typeof resolvePackagePageUrl>>,
@@ -551,7 +566,10 @@ async function resolvePackagePageForViewer(
 		const packageId = pkg.id
 		const ownerId = target.userId
 		const allows = (permission: OrgPermission) =>
-			savedPackageViewerAllows(viewerAccess, permission, { ownerId, packageId })
+			savedPackageViewerAllows(viewerAccess, permission, {
+				ownerId,
+				packageId,
+			})
 		const viewerCanManage = allows('package:write')
 		const viewerCanPublish = allows('package:publish')
 		const viewerCanDelete = allows('package:delete')
@@ -563,13 +581,6 @@ async function resolvePackagePageForViewer(
 			ownerId,
 			appId: packageId,
 		})
-		if (viewerCanManage) {
-			input.onManagePackage?.({
-				ownerUserId: ownerId,
-				packageId,
-				sourceId: target.savedPackage.sourceId,
-			})
-		}
 		const ownerProfilePublicPromise = target.listingId
 			? null
 			: resolvePackagePageOwnerProfilePublic({
@@ -581,7 +592,7 @@ async function resolvePackagePageForViewer(
 		void ownerProfilePublicPromise?.catch((error) => {
 			reportHandledError('package-page-owner-profile', error)
 		})
-		const [listing, ownerPackage] = await Promise.all([
+		const [listing, ownerPackage, openMergeRequestCount] = await Promise.all([
 			target.listingId
 				? loadCommunityDetailData(
 						input.env,
@@ -625,6 +636,12 @@ async function resolvePackagePageForViewer(
 							: {}),
 						packageId,
 					}),
+			input.includeOpenMergeRequestCount
+				? countOpenPackageMergeRequests(input.env.APP_DB, {
+						ownerUserId: ownerId,
+						packageId,
+					})
+				: undefined,
 		])
 		const ownerProfilePublic =
 			(await ownerProfilePublicPromise) ??
@@ -647,8 +664,10 @@ async function resolvePackagePageForViewer(
 			viewerCanManageAccess,
 			viewerCanSeeConnectedPeople:
 				viewerCanManage && ownerPackage?.hasApp === true,
+			openMergeRequestCount,
 			viewerCanAdoptCommunityFork,
 			viewerMayRun,
+			redirectsToApp: savedPackageRedirectsToApp(target.savedPackage),
 			loggedIn: true,
 			followTarget: { kind: 'package', id: packageId },
 			invocationUrlOrigin,
@@ -686,6 +705,7 @@ async function resolvePackagePageForViewer(
 			viewerCanSeeConnectedPeople: false,
 			viewerCanAdoptCommunityFork: false,
 			viewerMayRun,
+			redirectsToApp: savedPackageRedirectsToApp(target.savedPackage),
 			loggedIn: Boolean(viewer),
 			followTarget: target.savedPackage
 				? { kind: 'package', id: target.savedPackage.id }
@@ -734,7 +754,24 @@ async function resolvePackagePageForViewer(
 				packageName: target.savedPackage.name,
 				viewerUsername: viewer.username ?? 'unknown',
 				...(packageAppHref ? { packageAppHref } : {}),
+				...(savedPackageRedirectsToApp(target.savedPackage)
+					? { redirectsToApp: true }
+					: {}),
 				...(securityAudit ? { securityAudit } : {}),
+			}
+		}
+		if (savedPackageRedirectsToApp(target.savedPackage)) {
+			const links = await resolvePackageAppLinks({
+				env: input.env,
+				username: target.username,
+				kodyId: target.kodyId,
+				viewerMayRun: false,
+				hasPackage: true,
+				ownerUserId: target.userId,
+				hasApp: true,
+			})
+			if (links?.packageAppHref) {
+				return { kind: 'not_found', appRedirectHref: links.packageAppHref }
 			}
 		}
 		return { kind: 'not_found' }

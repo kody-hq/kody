@@ -23,13 +23,14 @@ import { dispatchDurableRun } from '#mcp/capabilities/durable-escalation.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
+	durableObjectResetRetriesExhaustedMessage,
 	isDurableObjectIsolateResourceLimitResetError,
 	isTransientDurableObjectResetError,
 } from '#worker/durable-object-reset-retry.ts'
 import { notePackageAppPublishRequester } from '#worker/package-runtime/package-app-authority.ts'
 import {
 	externalPublishResourceLimitMessage,
-	isPublishComputeLimitMessage,
+	isPublishUserComputeLimitFailure,
 	type RepoCheckStep,
 } from '#worker/repo/isolated-runner-limit-message.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
@@ -215,7 +216,7 @@ export function publishRequesterPersonId(
 function isExternalPublishResourceLimitError(error: unknown) {
 	if (isMcpCallerError(error)) return false
 	if (isDurableObjectIsolateResourceLimitResetError(error)) return true
-	return isPublishComputeLimitMessage(getErrorMessage(error))
+	return isPublishUserComputeLimitFailure(error)
 }
 
 function throwIfExternalPublishResourceLimit(
@@ -226,7 +227,7 @@ function throwIfExternalPublishResourceLimit(
 	if (isMcpCallerError(error)) throw error
 	if (isDurableObjectIsolateResourceLimitResetError(error)) {
 		throw new McpCallerError(
-			isPublishComputeLimitMessage(getErrorMessage(error))
+			isPublishUserComputeLimitFailure(error)
 				? getErrorMessage(error)
 				: externalPublishResourceLimitMessage(step, offloadedBuild),
 			{ cause: error },
@@ -236,7 +237,7 @@ function throwIfExternalPublishResourceLimit(
 	// A publish step that hit the limit in its own throwaway isolate: the
 	// message already names the step and what to do, and a retry of the
 	// same tree would hit it again.
-	if (isPublishComputeLimitMessage(message)) {
+	if (isPublishUserComputeLimitFailure(error)) {
 		throw new McpCallerError(message, { cause: error })
 	}
 }
@@ -505,6 +506,13 @@ const allowedPackagesPublishNoticeSchema = z
 		'Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish.',
 	)
 
+const oidcWebhookPublishNoticeSchema = z
+	.string()
+	.optional()
+	.describe(
+		'Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish.',
+	)
+
 const artifactsRebuiltSchema = z
 	.boolean()
 	.describe(
@@ -560,6 +568,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		static_dependents: staticDependentsSchema,
 		pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
 		allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
+		oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
 		build_origin: publishBuildOriginSchema.optional(),
@@ -629,6 +638,7 @@ const outputSchema = z.discriminatedUnion('status', [
 		static_dependents: staticDependentsSchema,
 		pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
 		allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
+		oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
 		build_origin: publishBuildOriginSchema.optional(),
@@ -647,6 +657,7 @@ const outputSchema = z.discriminatedUnion('status', [
 			static_dependents: staticDependentsSchema,
 			pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
 			allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
+			oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
 			listing: communityListingBehindHintSchema.optional(),
 			phase_timings: publishPhaseTimingsSchema,
 			build_origin: publishBuildOriginSchema.optional(),
@@ -714,6 +725,7 @@ function publishRecordedFields(input: {
 		static_dependents: PublishedResult['static_dependents']
 		pending_secret_package_approvals: PublishedResult['pending_secret_package_approvals']
 		allowed_packages_publish_notice: PublishedResult['allowed_packages_publish_notice']
+		oidc_webhook_publish_notice?: string | null
 		held: HeldForApprovalPublishStatus | null
 		listing?: PublishedResult['listing'] | null
 	}
@@ -728,6 +740,9 @@ function publishRecordedFields(input: {
 		static_dependents: extras.static_dependents,
 		pending_secret_package_approvals: extras.pending_secret_package_approvals,
 		allowed_packages_publish_notice: extras.allowed_packages_publish_notice,
+		...(extras.oidc_webhook_publish_notice
+			? { oidc_webhook_publish_notice: extras.oidc_webhook_publish_notice }
+			: {}),
 		...(extras.listing ? { listing: extras.listing } : {}),
 		phase_timings: input.phaseTimings,
 		...buildOriginField(input.uploadedBuild, input.cloudRouting),
@@ -1364,6 +1379,7 @@ async function runExternalPublishAttempt(input: {
 										kodyId: published.kodyId,
 										sourceId: input.source.id,
 									}),
+								oidc_webhook_publish_notice: result.oidc_webhook_publish_notice,
 							}
 						},
 					)
@@ -1435,7 +1451,10 @@ async function runExternalPublishAttempt(input: {
 					previous_commit: result.previous_commit,
 					pending_commit: result.pending_commit,
 					merge_request_url: mergeRequestUrl,
-					message: `This package is protected. Push a branch, then open a merge request: ${mergeRequestUrl}.`,
+					message: appendSecretMountCompatNotice(
+						`This package is protected. Push a branch, then open a merge request: ${mergeRequestUrl}.`,
+						result.oidc_webhook_publish_notice,
+					),
 				}
 			}
 			if (result.status === 'approval_required') {
@@ -1465,7 +1484,10 @@ async function runExternalPublishAttempt(input: {
 					credential_need_changes: result.approval.changes,
 					message: appendSecretMountCompatNotice(
 						appendSecretMountCompatNotice(
-							approvalMessage,
+							appendSecretMountCompatNotice(
+								approvalMessage,
+								result.oidc_webhook_publish_notice,
+							),
 							result.secret_mount_compat,
 						),
 						result.allowed_packages_publish_notice,
@@ -1636,6 +1658,7 @@ async function runExternalPublishAttempt(input: {
 									kodyId: published.kodyId,
 									sourceId: input.source.id,
 								})),
+							oidc_webhook_publish_notice: result.oidc_webhook_publish_notice,
 						}
 					},
 				)
@@ -1715,9 +1738,12 @@ async function runExternalPublishAttempt(input: {
 		}
 	}
 	throw new Error(
-		`packagePublishExternalPush could not recover after ${maxAttempts} transient Durable Object reset attempts while ${phase}: ${getErrorMessage(
-			lastTransientError,
-		)}`,
+		durableObjectResetRetriesExhaustedMessage({
+			operation: 'packagePublishExternalPush',
+			attempts: maxAttempts,
+			context: `while ${phase}`,
+			error: lastTransientError,
+		}),
 	)
 }
 
@@ -1729,7 +1755,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'package:write',
 		description:
-			'Publish the current Artifacts git HEAD for a saved package after a packageGetGitRemote clone/edit/push workflow and server-side checks pass. Non-fast-forward publishes require explicit destructive overwrite confirmation and a verified restorable backup snapshot. Full check-time esbuild is deferred to the published artifact rebuild so callable and importable targets are bundled once; unchanged targets are copied from the previous published commit when their reachable inputs match, and a rebuild failure returns checks_failed with a bundle check. A publish whose commit is built but not live returns held_for_approval, never published or already_published: an internet-visible app asked for more capabilities than its approved version, so everyone stays on serving_commit until the owner approves held_commit at approval_url (ADR 0069). That is different from locked and approval_required, which pause a publish before it starts. Published, already_published, and held_for_approval responses include hosted_app_url when the package declares an app, plus bounded static dependent metadata so agents can decide whether stale kody:@ bundled snapshots need inspection or dependent republish; Kody does not republish dependents automatically. already_published means the package tip already matched HEAD before this request began; a true no-op (same checker version, prior success) skips checks, while a missing or older stored checker version re-runs checks, refreshes the stamp, and sets checks_rerun true with a message. It still runs the artifact rebuild and sets artifacts_rebuilt true when any target needed rebuild or a forced snapshot repair ran. If published_commit moved relative to that pre-request tip — including a durable step retry after an earlier attempt advanced the tip — the status is published with previous_commit set to the baseline tip, even when RepoSession reported tip==HEAD. Those success results also include phase_timings with optional millisecond fields clone_ms, checks_typecheck_ms, checks_bundle_ms, rebuild_ms, dependents_ms, and total_ms — omitted keys did not run; checks_bundle_ms is omitted when bundle validation is deferred to rebuild; checks_bundle_ms and rebuild_ms stay separate. The publish always runs as a durable workflow, never in the calling request: this capability returns status dispatched with a workflow_id right away (idempotent per acting caller plus the full semantic publish input, including force/overwrite flags). Poll packageRunResult({ workflow_id }) until its `status` is terminal; the same answer then carries the full publish result. Active and published durable runs still dedupe. A durable run whose publish did not go live (checks_failed, not_fast_forward, locked, approval_required, held_for_approval) ends errored with the reason in packageRunResult `last_error`, and like any terminal failure (for example a Durable Object reset because its code was updated) retrying the same commit starts a fresh run with a new workflow_id. dispatched includes phase_timings.total_ms as time-to-dispatch.',
+			'Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.',
 		keywords: ['package', 'publish', 'git', 'artifacts', 'external', 'push'],
 		readOnly: false,
 		idempotent: true,

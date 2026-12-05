@@ -1,52 +1,40 @@
 # Dependency overrides
 
-This file documents every `overrides` entry in the root `package.json` and
-explains why it exists. The overrides member of `npm run deps:check` (part of
-`npm run validate` and the CI static job) fails when an override has no `###`
-heading here whose first code span is the overridden package (nested overrides
-also name each parent in backticks before the `→`), when a heading documents a
-package or parent with no matching override, or when `package.json` repeats a
-key.
+Every `overrides` entry in the root `package.json`, with why it exists. The
+overrides member of `npm run deps:check` (in `npm run validate` and CI static)
+fails when an override lacks a `###` heading here whose first code span is the
+package (nested overrides name each parent in backticks before the `→`), when a
+heading has no matching override, or when `package.json` repeats a key.
 
-After changing overrides, `npm run audit:prod` is the production-dependency
-check (`tools/ci/audit-gate.ts`, which runs `npm audit --omit=dev`). Moderate,
-high, and critical findings fail only when the change touches a dependency
-manifest: any `package.json` or `package-lock.json` in the workspace, compared
-with the merge base of `AUDIT_BASE` (the PR base in CI) or `origin/main`, plus
-uncommitted edits. Every other change, and every `main` push, reports findings
-as warnings (`::warning` annotations in CI) without failing, so a newly
-published advisory does not break unrelated work. Low findings never fail.
-`AUDIT_MODE=enforce` or `AUDIT_MODE=report` forces a mode. It is part of
-`npm run validate` and the CI static job (see [`checks`](./setup/checks.md)).
-Clearing these override targets does not mean every advisory is gone; other
-transitive packages can still report findings outside this file's scope.
+**Audit gate:** after changing overrides run `npm run audit:prod`
+(`tools/ci/audit-gate.ts`, `npm audit --omit=dev`; also in `validate` and CI,
+see [checks](./setup/checks.md)). Moderate, high and critical findings fail only
+when the change touches a `package.json` or `package-lock.json` (vs the merge
+base of `AUDIT_BASE`, the PR base in CI, or `origin/main`, plus uncommitted
+edits); otherwise, and on every `main` push, they are `::warning`s. Low never
+fails. `AUDIT_MODE=enforce` or `AUDIT_MODE=report` forces a mode. Clearing these
+targets does not clear every advisory.
 
-The scheduled `🔐 Audit bump` workflow (`.github/workflows/audit-bump.yml`) runs
-the audit on `main` every day. When it finds advisories it runs `npm audit fix`
-and opens or updates a single PR from the `ci/audit-bump` branch, then
-dispatches ✅ Validate on that branch (where the audit enforces, because the
-lockfile changed). Findings that `npm audit fix` cannot resolve are listed in
-that PR body and the job summary; they need an override or floor documented
-below. If the open `ci/audit-bump` PR has a commit from anyone other than
-`github-actions[bot]`, the workflow keeps that branch and only refreshes the PR
-body.
+**`🔐 Audit bump`** (`.github/workflows/audit-bump.yml`) audits `main` daily; on
+findings it runs `npm audit fix`, opens or updates one PR from `ci/audit-bump`,
+and dispatches ✅ Validate there (enforcing, since the lockfile changed).
+Unfixable findings are listed in the PR body and summary and need an override
+below. If that PR has a commit from anyone but `github-actions[bot]`, the
+workflow keeps the branch and only refreshes the body.
 
-The project `.npmrc` keeps `legacy-peer-deps=false` so local installs and CI
-resolve the same peer dependencies. A global `legacy-peer-deps=true` setting can
-otherwise prune peers from the lockfile and break a fresh `npm ci`.
+The project `.npmrc` keeps `legacy-peer-deps=false` so local and CI resolve the
+same peers; a global `true` can prune peers and break `npm ci`.
 
 ## Dependency bump PRs
 
-Agents often notice the same advisory at the same time. Before opening a PR that
-bumps, floors, or overrides a dependency (including an audit fix):
+Before opening a PR that bumps, floors or overrides a dependency (including an
+audit fix):
 
-1. Look for an open PR that already touches that package:
-   `gh pr list --state open --search "<package> in:title,body"` and the open
-   `ci/audit-bump` PR (`gh pr list --state open --head ci/audit-bump`).
-2. If one exists, push your fix to that branch or leave it alone. Do not open a
-   second PR for the same package.
-3. Otherwise open one PR that names the package and advisory in its title, so
-   the next agent's search finds it.
+1. Search: `gh pr list --state open --search "<package> in:title,body"` and
+   `gh pr list --state open --head ci/audit-bump`.
+2. If one exists, push to that branch or leave it; never open a second PR for
+   the same package.
+3. Otherwise open one PR naming the package and advisory in its title.
 
 ## Production overrides
 
@@ -355,9 +343,9 @@ releases. Their ranges still allow `7.0.6`.
 
 ### `ws` → `>=8.23.0 <9`
 
-Keeps Miniflare's WebSocket implementation within patched 8.x releases. Wrangler
-`4.147.0` in `@kodycodes/dev-runtime` uses a Miniflare release that pins
-`ws@8.21.0`, so a lockfile refresh alone cannot fix it.
+Keeps Miniflare's WebSocket implementation within patched 8.x releases.
+Miniflare pins `ws` exactly, and older releases pinned vulnerable versions
+(`ws@8.21.0`), so a lockfile refresh alone cannot fix it.
 
 - [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) —
   memory exhaustion through unbounded automatic pong responses

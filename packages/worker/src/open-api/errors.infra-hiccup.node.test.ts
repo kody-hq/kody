@@ -1,7 +1,9 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import { consoleError } from '#worker/test-support/console-spies.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { EntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { wrapArtifactsGitHttpError } from '#worker/repo/artifacts-git-retry.ts'
 
 const mocks = vi.hoisted(() => ({
 	captureInfraHiccup: vi.fn((_report: unknown) => undefined),
@@ -62,4 +64,31 @@ test('caller errors, bad SQL, and limits are not reported as infra hiccups', () 
 		expect(toApiError(error).status).not.toBe(503)
 	}
 	expect(mocks.captureInfraHiccup).not.toHaveBeenCalled()
+})
+
+test('an Artifacts git fetch that lost its connection is an Artifacts failure, not a D1 hiccup (KODY-DW)', () => {
+	consoleError.mockImplementation(() => {})
+	const apiError = toApiError(
+		wrapArtifactsGitHttpError({
+			operation: 'git fetch',
+			remote: 'https://example.test/repo.git',
+			error: new Error('Network connection lost.'),
+		}),
+		{ operation: 'packagePublishExternalPush' },
+	)
+
+	expect(apiError.status).toBe(503)
+	expect(apiError.message).toMatch(
+		/package source could not be read after retries \(network connection lost\)/,
+	)
+	expect(consoleError).toHaveBeenCalledOnce()
+	expect(mocks.captureInfraHiccup).not.toHaveBeenCalled()
+
+	// The same bare sentence from a D1 binding is still a D1 hiccup.
+	toApiError(new Error('D1_ERROR: Network connection lost.'), {
+		operation: 'packagePublishExternalPush',
+	})
+	expect(mocks.captureInfraHiccup).toHaveBeenCalledWith(
+		expect.objectContaining({ kind: 'd1_transient' }),
+	)
 })

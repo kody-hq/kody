@@ -11,7 +11,7 @@ export async function saveKeyThroughUi(
 		name: string
 		value: string
 		description?: string
-		allowedHosts?: string[]
+		allowedHosts?: Array<string>
 	},
 ) {
 	await page.goto(

@@ -108,8 +108,8 @@ test('seal day enqueues a workflow and status reports progress, already sealed, 
 	const statuses: Array<{
 		instance: SealInstance | null
 		status: number
-		matches: RegExp[]
-		absent: string[]
+		matches: Array<RegExp>
+		absent: Array<string>
 	}> = [
 		{
 			instance: null,

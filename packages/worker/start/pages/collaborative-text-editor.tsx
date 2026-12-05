@@ -39,11 +39,11 @@ export function CollaborativeTextEditor({
 }: {
 	client: FileRoomClient
 	content: string
-	participants: FilePresence[]
+	participants: Array<FilePresence>
 	readOnly: boolean
 	onComment?: (anchor: CommentAnchor) => void
 	activeAnchor?: CommentAnchor
-	threads: FileThread[]
+	threads: Array<FileThread>
 	activeThreadId: string | null
 	onSelectThread: (thread: FileThread) => void
 }) {
@@ -69,7 +69,7 @@ export function CollaborativeTextEditor({
 				const to = Y.createAbsolutePositionFromRelativePosition(end, client.doc)
 				if (from?.type !== text || to?.type !== text || to.index < from.index)
 					return []
-				const rects: DOMRect[] = []
+				const rects: Array<DOMRect> = []
 				for (const span of surface.querySelectorAll<HTMLElement>(
 					'[data-text-start]',
 				)) {
@@ -142,9 +142,9 @@ export function CollaborativeTextEditor({
 			? [{ thread, offset: range.from }]
 			: []
 	})
-	const [markers, setMarkers] = useState<Array<{ top: number; ids: string[] }>>(
-		[],
-	)
+	const [markers, setMarkers] = useState<
+		Array<{ top: number; ids: Array<string> }>
+	>([])
 	const [scrollTop, setScrollTop] = useState(0)
 	const anchorKey = JSON.stringify(
 		threadAnchors.map(({ thread, offset }) => [thread.id, offset]),
@@ -152,10 +152,10 @@ export function CollaborativeTextEditor({
 	useLayoutMeasure(() => {
 		const surface = mirror.current
 		if (!surface) return
-		const anchors: [string, number][] = JSON.parse(anchorKey)
+		const anchors: Array<[string, number]> = JSON.parse(anchorKey)
 		const measure = () => {
 			const top = surface.getBoundingClientRect().top
-			const lines = new Map<number, string[]>()
+			const lines = new Map<number, Array<string>>()
 			for (const [id, offset] of anchors) {
 				const node = surface.querySelector(`[data-text-start="${offset}"]`)
 				const first = node?.getClientRects()[0]

@@ -72,7 +72,7 @@ export async function loadSessionInfo(
 	env: Env,
 	/** Page path when it differs from `request.url`; supplies flag org context. */
 	pathname?: string,
-	/** The desktop session endpoint includes the invite count in its response. */
+	/** Load pending invite counts for `/session`; other callers skip the read. */
 	options?: { includeInvites?: boolean },
 ): Promise<LoadedSessionResult> {
 	const resolved = await loadSessionViewer(request, env)

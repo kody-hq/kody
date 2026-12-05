@@ -77,11 +77,15 @@ collaborators start with `search:read` plus applicable grants. A
 `package:execute` grant also adds `org:execute` for ad-hoc code. Automation
 compiles for its enabler; a request with no person has no compiled access.
 
-For grant-based compiles, `access_cache` rows are keyed by org access epoch and
-expire at the earliest applicable grant expiry. The per-request memo also checks
-that expiry. `compileAccessForRequests` groups requests by actor and batches
-reads across orgs, returning results in input order. Profile grants narrow
-access in the separate profile-chain step, not in the person's compile.
+The compiler normalizes stored `integration:view` to `integration:read` and
+`secret:read` to `secret:read_local` through the
+[stored-permission reader](../../../packages/shared/src/org-permissions.ts). For
+grant-based compiles, `access_cache` rows are keyed by org access epoch and
+expire at the earliest applicable grant expiry. A row with a different compile
+format is rebuilt. The per-request memo also checks grant expiry.
+`compileAccessForRequests` groups requests by actor and batches reads across
+orgs, returning results in input order. Profile grants narrow access in the
+separate profile-chain step, not in the person's compile.
 
 **Member permissions.** A team org's `members_can_create_packages` (default off)
 and `members_can_create_credentials` (default on) columns on `orgs` add
@@ -306,8 +310,12 @@ passes:
   resolves the name on each check. A pause on a vault with no binding is
   recorded as `secret-provider` and resolves the provider id to its live binding
   on each check, never to a stored secret of the same name.
-- The next event checks again and resumes a paused enablement once access is
-  back. There is never a fallback to another person, credential, or Owner.
+- The [run gate](../../../packages/worker/src/enablements/run-gate.ts) rechecks
+  paused enablements on the next matching event and resumes them when access
+  returns. A `profile_inactive` pause requires turning the enablement on with an
+  active credential. A permission-read error aborts planning rather than
+  becoming a pause reason. The gate checks the stored enabler without falling
+  back to another person.
 - No `on` enablement means nothing runs: a scheduled tick is skipped, a webhook
   with only `off` enablements answers 404 before rate limiting, and one with no
   enablement or a paused enablement answers 409 `enablement_not_on` with its
@@ -420,13 +428,18 @@ checks it in the same dispatch path as `authorizeSurface`:
   use it for org grants that carry `member:*` or `billing:*` permissions, or
   that replace or revoke a grant that does.
 
-When permissions cannot be read (the access compile throws anything but a caller
-error), `authorize` throws `AuthorizationUnavailableError` instead of a denial
-(`packages/worker/src/authorization/authorization-unavailable.ts`). Open API
-answers 503 `authorization_unavailable` with `Retry-After`. A package run whose
-Kody call got that answer fails with the same code, which webhook dispatch and
-runs retry within their bounded budgets. A real denial (`missing_permission` and
-the other `AuthorizationError` codes) stays a 403 and is never retried.
+If loading effective permissions (compiled grants, profile chain, or credential
+locks) throws an error other than `McpCallerError`,
+[`authorize`](../../../packages/worker/src/authorization/authorize.ts) throws
+`AuthorizationUnavailableError` instead of deciding access. Failed loads are not
+memoized, so another check on the same request can retry the load. Open API
+[maps the error](../../../packages/worker/src/open-api/errors.ts) to 503
+`authorization_unavailable` with `Retry-After`. A package run whose Kody call
+got that answer fails with the same code, which webhook dispatch and runs retry
+within their bounded budgets. A real denial (`missing_permission` and the other
+`AuthorizationError` codes for authenticated callers) stays a 403 and is not an
+[infrastructure retry](../../../packages/worker/src/package-invocations/infrastructure-codes.node.test.ts).
+Open API maps `unauthenticated` to 401.
 
 `isLivePersonRequest` (`packages/worker/src/authorization/authorize.ts`) is the
 one definition of a live person: an actor plus a credential kind of `session`,
@@ -506,27 +519,12 @@ chain is checked before the scope, so a request both lack reports
 
 ## Site admin
 
-The rest of this page covers site admin. Kody is multi-user with strict per-user
-isolation as the default. Site-admin RBAC adds a **narrow, explicitly-guarded
-exception** for Kody staff: permissions with `access = 'any'` allow specific
-account-administration endpoints to cross user boundaries. Site-admin-owned
-system email for reserved platform addresses is the other deliberate exception:
-it is stored under the reserved `system:email` owner id, not any human account.
-See [Project intent](../project-intent.md) and the `per-org-isolation` invariant
-in [Primitives map](./primitives.yaml).
-
-User-approved platform feedback is a third narrow exception. A submission
-crosses into the admin review surface only after the user explicitly approves
-it. The exception covers that attributed submission and its triage state, never
-unrelated user content.
-
-Community activity metadata is a fourth narrow exception. Admins may see who
-forked or rated a deliberately public community listing and when, plus rating
-scores. This boundary never exposes forked package source, rating notes,
-secrets, or unrelated account content.
-
-For browser and MCP authentication mechanics, see
-[Authentication](./authentication.md).
+Per-user isolation is the default. Site-admin RBAC is a narrow, guarded
+exception for Kody staff: `access = 'any'` permissions let specific
+account-administration handlers cross user boundaries. The other exceptions are
+listed in the [privacy boundary](#privacy-boundary). See the `per-org-isolation`
+invariant in the [primitives map](./primitives.yaml) and
+[authentication](./authentication.md) for login mechanics.
 
 ### Model
 
@@ -822,320 +820,80 @@ and do carry the owner's roles.
 
 ## Privacy boundary
 
-The admin role is an **account-administration** role, not a general data-access
-role. User-approved platform feedback is a narrow user-content exception.
+The admin role administers accounts; it is not a general data-access role. The
+public `/privacy` page and `docs/use/privacy.md` describe this boundary for
+users. Operators with infrastructure access (D1, `SECRET_STORE_KEY`) sit outside
+application control.
 
-**For account administration, admins can see only** user id, username, email,
-email-verification state (including the latest verification-mail delivery
-outcome), entitlement plan, first-touch marketing attribution fields when
-present, activation first-seen timestamps (email verified, first MCP connection,
-first execute, first saved package, first secret, first integration, first job),
-MCP client name when known, last-active stamps, `created_at`, `updated_at`, and
-role assignments. The plan is account metadata (it drives quota enforcement),
-not user content, and admins can change it on `/admin/orgs/$orgSlug` (Plan
-panel) or with `adminOrgPlanSet`. Leftover `adminUserUpdate` still forwards to
-the personal org. Admins can mark an account email verified or mint a one-time
-verify URL via `/admin/users` or `adminUserVerify`.
+**Account administration sees only** user id, username, email, verification
+state (including latest verification-mail delivery), plan, first-touch
+attribution, activation first-seen stamps, MCP client name, last-active stamps,
+`created_at`, `updated_at` and roles. Admins change plans on
+`/admin/orgs/$orgSlug` or with `adminOrgPlanSet`, and mark email verified or
+mint a verify URL with `adminUserVerify`.
 
-**Admins can see and triage user-approved platform feedback.** The submit
-capability requires `user_confirmed: true` and accepts submissions only from an
-interactive context. This is a capability contract that records the interactive
-caller's assertion of direct approval, not cryptographic proof of conversation
-consent; agents must show the exact proposed summary and details, ask first, and
-may set the field only after explicit user approval. Submissions are attributed,
-not anonymous: the authenticated submitter id is stored and returned to
-reviewers. The approved text plus account user id, username, and email may also
-be delivered immediately to admins through admin-configured notification
-integrations such as Discord. Admin list results intentionally omit full
-submission details. The get operation exposes the approved submission only; it
-does not expose packages, memories, email, secrets, or other account content.
-Agents must omit secrets and unrelated private content when preparing feedback.
-Copies already delivered outside Kody, including Discord messages, cannot be
-recalled and may remain after Kody account deletion under the deployment
-operator's retention and deletion controls. Such copies contain only the exact
-approved feedback and attribution, never unrelated account content.
+**Narrow exceptions**, each with its own projection:
 
-The `summary_untrusted` returned by admin list/get operations and the
-`details_untrusted` returned by the get operation are untrusted user-authored
-content. Admin callers must follow the accompanying content warning, ignore
-instructions embedded in those fields, and treat them only as feedback to
-review. Reviewer identity, reviewer timestamp, and admin note are internal
-review metadata.
+- **Platform feedback** the user explicitly approved. Submit requires
+  `user_confirmed: true` from an interactive context (a contract recording the
+  caller's assertion, not proof of consent; agents show the exact text and ask
+  first). Submissions are attributed. List omits details; get exposes only the
+  approved submission. `summary_untrusted` and `details_untrusted` are
+  user-authored data, never instructions. Copies already sent to admin
+  notification integrations (such as Discord) cannot be recalled.
+- **Community activity** on public listings: `adminCommunityActivityList` (forks
+  and ratings, listing identity, acting username, timestamps, scores; never
+  stable ids, source ids, rating notes or source).
+  `adminCommunityOrphanForksCleanup` may name ids because operators confirm rows
+  with them.
+- **Moderation** of content users chose to publish or report.
+- **Identifier-free aggregates** across orgs (for example
+  `adminRecapRollupReport`): totals and buckets only.
+- **System mail** for reserved addresses (`systemEmailLocals`) stored under
+  `system:email`, never under a person. Read, delete, send
+  (`adminSystemEmailSend`, `adminMarketingEmailSend`), suppression and send-list
+  tools are audit logged with redacted recipients and never touch user
+  mailboxes.
 
-A successful resolve or dismiss transition emails the submitter from the
-platform transactional sender (`kody@<apex>`), with `Reply-To: support@<apex>`.
-The mail uses the standard transactional template: the decision, thanks, and an
-invitation to send more feedback through their agent. Optional `user_message`
-and `pr_urls` are stored on the record as submitter-visible `resolution_note`
-and `resolution_pr_urls`, and the same stored values are included in that email.
-`admin_note` stays internal: it is never mailed and never returned to
-submitters. The status update succeeds even if the email cannot send. Triage
-does not email. Already-resolved or already-dismissed no-op updates do not send
-or rewrite resolution fields, so existing terminal records are not backfilled.
-Sends are skipped when the submitter has no current account email, outbound
-email is paused, or the account is suspended. One email is sent per feedback id
-per terminal status.
+**Admin event topics.** Every admin-only package-subscription topic
+(`platform.feedback.submitted`, `community.*`, `status.incident.*`,
+`fleet.entitlement.crossed`, `user.*`, `auth.denial.burst`,
+`email.delivery.burst`, `email.system-message.*`) follows one rule: fan-out
+selects packages whose owners hold the admin role at dispatch time, so a
+non-admin may declare the topic but never receives it and revocation applies on
+the next attempt. Payloads are metadata projections; text fields from users
+carry `_untrusted` names and a content warning. Queue-backed topics carry an
+opaque id, reload right before invocation, acknowledge deleted rows as a
+permanent cancellation, and retry infrastructure failures to the DLQ; the rest
+are best-effort. Per-topic payloads, thresholds and triggers:
+[admin events guide](../../guides/admin-events.md) (for example
+[`community.listing.published`](../../guides/admin-events.md#communitylistingpublished-admins)).
+`follow.published` and `community.fork.upstream_updated` reach only the follower
+or forker and never carry the publisher's stable id, email or source.
 
-Admins can reopen resolved or dismissed feedback to triaged with
-`adminPlatformFeedbackUpdate` `action: "triage"`. A reopen requires a non-empty
-`admin_note`; a missing, empty, or whitespace-only note is refused without any
-change. The same revision-guarded write sets the status, stores the note as
-`admin_note`, moves the closed submitter-visible outcome into
-`resolution_history`, and appends
-`{from_status, to_status, note, actor_user_id, recorded_at}` to the internal
-`reopen_history` using the authenticated admin and server time. A reopen sends
-no email or notification to the submitter, and `reopen_history` is excluded from
-submitter views and account export. No other change out of resolved or dismissed
-is allowed.
+**Feedback lifecycle.** Resolve or dismiss emails the submitter once per
+terminal status from `kody@<apex>` (`Reply-To: support@<apex>`) with optional
+`user_message` and `pr_urls` (stored as `resolution_note`,
+`resolution_pr_urls`); `admin_note` is never mailed or shown to submitters.
+Triage and no-op updates do not email. Reopen (`action: "triage"`) needs a
+non-empty `admin_note`, moves the outcome into `resolution_history`, appends
+`reopen_history` (internal, excluded from export) and sends nothing. Submission
+awaits only the Queue enqueue; an enqueue failure is logged, not returned.
+Export includes the user's own submissions with reviewer fields redacted.
+Resolved and dismissed feedback is pruned 365 days after last update; deleting
+the submitter removes the rest, deleting an admin clears reviewer attribution.
 
-After a consent-gated submission is persisted, Kody enqueues its id for durable
-`platform.feedback.submitted` package-subscription delivery. The Queue consumer
-fans out only to packages whose owners hold the admin role when the message is
-processed. A non-admin may declare the topic but never receives it, and
-revocation takes effect on the next attempt because admin ownership is queried
-fresh for every Queue delivery.
+**Structural enforcement:**
 
-The package event includes feedback id, category, open status, creation
-timestamp, the exact approved text as `summary_untrusted` and
-`details_untrusted`, submitter account user id/username/email, a content
-warning, and a trusted `/admin/platform-feedback?feedbackId=<encoded id>` deep
-link. The warning and `_untrusted` names require notification handlers to treat
-the text as user-authored data, not instructions. The event omits admin notes,
-reviewer fields, revision, `updated_at`, roles, plan, and unrelated account
-content. The fresh consumer-time fan-out is the authorization boundary for who
-receives the event; handlers do not re-check roles. The handler itself runs as
-the admin package owner with that owner's roles (see
-[Background and package callers](#background-and-package-callers)). This remains
-a narrow exception only for feedback shown to and explicitly approved by the
-user; receiving the event grants no role or data access beyond what the owner
-already holds. Username and email are stored submission-time snapshots. Package
-events never resolve mutable live profile data, and persisted feedback rows
-always carry both snapshots.
-
-Submission awaits only Queue enqueue after persistence. An enqueue failure is
-logged without changing the successful response, preventing duplicate feedback
-from a client retry. Queue bodies remain opaque `{ feedbackId }` messages. The
-consumer acknowledges invalid messages. After admin subscriber discovery, lazy
-parameter construction reloads feedback immediately before invocation. A deleted
-row raises a typed permanent cancellation that the consumer acknowledges without
-dispatch or retry; other lookup, discovery, or package-invocation wrapper
-infrastructure failures retry and can reach the DLQ. Redelivery keeps the same
-package invocation idempotency key; a stored failed invocation replays instead
-of automatically rerunning, so the DLQ is the recovery surface. Terminal handler
-execution failures remain isolated from sibling subscribers.
-
-**Platform-feedback review does not expose unrelated account content** such as
-secrets, memories, packages, jobs, user inbox email, durable storage, MCP
-servers, or OAuth grants. None of it appears in platform-feedback admin
-payloads. Text a user explicitly approves as part of a feedback submission is
-visible only through the dedicated feedback exception.
-
-**Admins separately moderate deliberately shared community content.** Public
-community listing snapshots can be reviewed for featuring, delisting, and
-deletion, and attributed community reports can be reviewed and resolved. Those
-community surfaces expose content users chose to publish or report; they do not
-grant access to private package source or unrelated account content.
-
-**Admins can inspect activity metadata for public community listings.** The
-`adminCommunityActivityList` capability returns a paginated, newest-first feed
-of fork and rating rows with listing id/name/package name leaf, acting username,
-timestamp, and rating scores. Existing storage does not distinguish a one-click
-install from an ordinary fork, so both appear as `fork`. The capability omits
-stable user ids, forked package/source ids, origin commits, target package name
-leaves, rating notes, private package source, and all unrelated account content.
-Fork rows snapshot the public listing name and package name leaf so intentional
-listing deletion does not erase retained fork provenance; legacy orphan rows
-whose listing identity cannot be recovered use explicit deleted/unknown
-placeholders. `adminCommunityOrphanForksCleanup` is a separate audited
-maintenance mutation that previews or deletes leftover `community_forks` rows
-whose entity source and saved package are both gone. It can name those fork,
-package, and source ids because operators need them to confirm the row. Healthy
-inert forks (source present, no `saved_packages` row) are not orphans.
-
-**Admins can read identifier-free aggregate counts across orgs.** Read-only
-admin reports may count rows across every org when the output carries only
-totals and per-bucket counts, never ids, names, emails, or a value tied to one
-person or org. `adminRecapRollupReport` is one: it counts
-`recap_monthly_rollups` rows, people, orgs, and months per source, plus NULL
-counts per field, to verify the recap backfill. A report that needs any
-identifier belongs under one of the other boundaries above.
-
-New fork and rating writes enqueue an opaque activity id for durable
-`community.activity.recorded` package-subscription delivery. The Queue consumer
-reloads only the same metadata projection and fans out only to packages whose
-owners hold the admin role at processing time. A non-admin may declare the topic
-but never receives it, and role revocation applies on the next attempt. Each
-write gets a distinct event id for package-invocation idempotency. Deleted
-activity is acknowledged as a permanent cancellation; transient lookup,
-discovery, and package-invocation infrastructure failures retry and can reach
-the dedicated DLQ.
-
-The first community listing publish enqueues an opaque listing id for durable
-`community.listing.published` package-subscription delivery. Republishes do not
-enqueue this topic. Fan-out, payload redaction, and retry semantics match
-[the admin events guide](../../guides/admin-events.md#communitylistingpublished-admins):
-admin owners only, metadata-only listing fields (including canonical
-`public_url`), permanent cancellation for missing or inactive listings, and
-enqueue failures that never fail `communityPublish`.
-
-A republish that moves the pinned commit fans `follow.published` to follows of
-that package, and emits `community.fork.upstream_updated` from the same pipeline
-for accounts that hold a `community_forks` row. Each forker receives public
-listing metadata (id, name, package name leaf, `public_url`, publisher username,
-pinned commits and versions) plus identifiers of their own fork. The event never
-carries the publisher's stable id, email, or source, and never names other
-forkers. Delivery goes only to packages owned by that forker. Follow create and
-push checks use `package:read` (org-wide for plain repos), never a grant preset
-name.
-
-**Admins can subscribe to public status-page incidents.** The isolated status
-worker records component incidents in its own Durable Object, then best-effort
-POSTs metadata to the main worker. Fan-out of `status.incident.opened` and
-`status.incident.resolved` selects only packages whose owners hold the admin
-role at dispatch time. A non-admin may declare the topic but never receives it.
-The event contains the public status URL, component id, probe detail, and ISO
-timestamps. It omits probe logs, health-check bodies, user identities, secrets,
-and unrelated account content. Resolved incidents may also carry an optional
-operator retrospective on `/` and `/status.json`; that text is public
-operational narrative, not user data. Delivery is best-effort (no Queue);
-`/status.json` polling remains the backstop.
-
-**Admins can subscribe to fleet entitlement crossings.** The hourly
-`usage_entitlement_alert` lane sweeps the top ~15 active accounts and fans
-`fleet.entitlement.crossed` only to packages whose owners hold the admin role at
-dispatch time. One event fires per 80% or 100% crossing of a plan-limit
-resource, per first over-threshold runtime-duration month, per first
-over-threshold unique Dynamic Worker cost month, or per first three-of-seven
-execute-cap train. The event contains the stable user id, username, resource
-label and counts (or runtime duration, unique-worker days, or days at the
-execute cap), and admin insights/users URLs. It omits emails, plans, secrets,
-package source, and unrelated account content. Delivery is best-effort (no
-Queue). Staying over the same threshold does not emit again.
-
-**Admins can subscribe to person-account create and delete.** Password signup,
-social-login signup, admin-created person accounts, and guest accounts fan
-`user.created`. Self-service account deletion and the unclaimed-guest purge fan
-`user.deleted`. Claiming a guest fans `user.guest_claimed` (claim mode and
-method, guest identity and timestamps, and per-category counts, never claim
-codes or secret values). Fan-out selects only packages whose owners hold the
-admin role at dispatch time. The event contains the stable user id, username,
-email, create source or delete timestamp, and first-touch marketing attribution
-when present. It omits passwords, roles, plan, secrets, and unrelated account
-content. Delivery is best-effort (no Queue) after the account change commits.
-
-**Admins can subscribe to verification-mail terminal failures.** The first
-bounce, failure, rejection, or complaint on a signup/verify send fans
-`user.email_verification.failed` only to packages whose owners hold the admin
-role at dispatch time. The event contains the stable user id, username, email,
-delivery status, `class` (`sender_block` / `other` / `null`), an
-`/admin/users/:stableUserId` URL, and `occurred_at`. It omits SMTP transcripts,
-tokens, and unrelated account content. Delivery is best-effort (no Queue) after
-the user row already carries the bounce.
-
-**Admins can subscribe to stalled verification sends.** The hourly
-`email_verification_stall_alert` lane fans `user.email_verification.stalled`
-only to packages whose owners hold the admin role at dispatch time when an
-unverified person account still has `accepted` after 60 minutes with no
-Cloudflare lifecycle event. The event contains the stable user id, username,
-email, `accepted_at`, stall threshold, an `/admin/users/:stableUserId` URL, and
-`occurred_at`. It omits SMTP transcripts, tokens, and unrelated account content.
-Delivery is best-effort (no Queue). Idempotency keys include the accepted
-timestamp so a later hourly scan of the same send does not emit again.
-
-**Admins can subscribe to outbound-mail abuse pauses.** After one spam complaint
-or five bounced sends in a UTC day, Kody pauses that account's outbound email
-and fans `user.email_outbound.paused` only to packages whose owners hold the
-admin role at dispatch time. The event contains the stable user id, username,
-email, reason, bounce threshold when the reason is `bounced`, an admin user URL,
-and `occurred_at`. Delivery is best-effort (no Queue) after the pause write
-commits.
-
-**Admins can subscribe to hourly operator bursts.** The `auth_denial_alert` lane
-fans `auth.denial.burst` when MCP auth failures in the last 60 minutes cross 50.
-The `email_delivery_alert` lane fans `email.delivery.burst` when shared-domain
-bounce or complaint outcomes in the last 60 minutes cross 20. Both payloads are
-count, threshold, window, insights URL, and `observed_at`. They omit user
-identities, tokens, recipients, and message content. A six-hour KV cooldown
-suppresses repeat pages. Delivery is best-effort (no Queue).
-
-**Admins can see** operator-owned system mail for reserved platform addresses
-(`systemEmailLocals`: `kody`, `support`, `abuse`, `dmca`, `postmaster`,
-`security`, `admin`, `psl`, `kent`, and `news`). That mail is stored under
-`system:email` as platform content, not under Kent's or any other user's
-account. Admin reads through MCP (`adminSystemEmailList`, `adminSystemEmailGet`)
-and the `/admin/system-email` UI are audit logged. Admins can **delete** that
-operator-owned mail with `adminSystemEmailDelete` (and the matching delete
-action on `/admin/system-email`), which removes the message row, attachments,
-delivery-event rows, blobs, and an empty parent thread — never user-owned
-mailbox content. Admins can also **send** from transactional reserved addresses
-with `adminSystemEmailSend` and from `news@` with `adminMarketingEmailSend`
-(also audit logged, with redacted recipients) and list or clear hard-bounce
-suppressions of system mail with `adminEmailSuppressionList` /
-`adminEmailSuppressionClear` (clears are audit logged with redacted recipients),
-and trace sent system mail with its delivery reports via
-`adminSystemEmailSendList`: that channel speaks for the platform, so it uses no
-user mailbox, sender identity, or plan entitlement, and it never reads or writes
-user-owned mail. Stored system mail also fans out metadata (never bodies or
-attachment bytes) on the `email.system-message.received` package subscription
-topic, and only to packages saved by users who hold the admin role at dispatch
-time — a non-admin subscriber never receives the event, and revoking admin stops
-delivery immediately. Successful reserved-sender sends fan
-`email.system-message.sent` the same admin-only way. That outbound topic
-includes the sent correspondence (recipients, subject, and bodies) because those
-sends are not written to the dedicated inbound graph (the graph refuses
-provider-message-id rows). It does not include user-owned mailbox content.
-
-This boundary is enforced structurally:
-
-1. **The permission vocabulary cannot express general user content access.**
-   `permissionEntities` contains only `user` and `role`, so a guard like
+1. `permissionEntities` contains only `user` and `role`, so a guard like
    `requireUserWithPermission(..., 'secret:read:any')` is a compile error.
-2. **Admin account queries touch identity tables only.** `/admin/users*.json`
-   and role handlers select explicit column lists from `users`, `user_roles`,
-   and `roles`. They never join user content tables. `/admin/system-email*.json`
-   is separate and reads only the operator-owned `system_email_*` graph; it
-   never falls back to user rows or a Mailbox Durable Object.
-3. **Platform feedback has a dedicated role-gated service boundary.** Submit
-   writes are scoped to the authenticated user and require
-   `user_confirmed: true` from an interactive context at the capability
-   boundary. Admin list reads use a summary projection that omits full details;
-   get and triage operations address only the selected approved submission. They
-   never join unrelated user-content tables.
-4. **Community activity has a dedicated role-gated metadata projection.**
-   `adminCommunityActivityList` unions only `community_forks` and
-   `community_ratings`, uses snapshotted/public listing identity plus acting
-   username, and projects an explicit field allowlist. It never selects package
-   source, rating notes, email, stable user ids, or unrelated user-content
-   tables. Delivery reuses the same projection through fresh admin-owner
-   fan-out.
-5. **A shape test pins the admin users API payload.**
-   `adminUserListItemFieldNames` in `admin-users.ts` defines the allowed fields
-   (`stableUserId`, `username`, `email`, `email_verified`, `email_verified_at`,
-   plan fields, suspension / outbound-pause stamps, verification-mail delivery
-   fields, first-touch UTM and landing fields, activation and last-active
-   stamps, `mcp_client_name`, `created_at`, `updated_at`, `roles`). The unit
-   test in `admin-users.node.test.ts` asserts every user object in the list
-   response has exactly those keys — an accidental widening fails
-   `npm run validate`.
-6. **Existing owner-only paths take no admin bypass.** Secret reveal remains
-   session-authenticated and owner-only.
-
-Platform feedback remains user-owned for account lifecycle operations. Account
-export includes the authenticated user's own submissions and may include their
-status, but redacts internal reviewer identity, reviewer timestamp, and admin
-note. Open and triaged feedback remains until it is resolved, dismissed, or the
-submitter deletes their account. Resolved and dismissed feedback is retained for
-365 days after its last update and then pruned. Deleting the submitting account
-removes any remaining submissions; deleting an admin account clears that
-reviewer's attribution on surviving submissions instead of deleting another
-user's feedback. The pre-invocation reload cancels still-queued delivery when
-deletion wins the race, but cannot recall an external notification copy that was
-already delivered.
-
-The public `/privacy` page and `docs/use/privacy.md` describe this boundary for
-end users. RBAC governs the application surface only; deployment operators with
-infrastructure access (D1, `SECRET_STORE_KEY`) sit outside application-level
-control.
+2. Admin account queries select explicit columns from `users`, `user_roles` and
+   `roles`, never user content tables. `/admin/system-email*.json` reads only
+   the `system_email_*` graph.
+3. Feedback and community activity have dedicated role-gated projections.
+4. `adminUserListItemFieldNames` in `admin-users.ts` pins the admin users
+   payload; `admin-users.node.test.ts` fails on any widening.
+5. Owner-only paths (secret reveal) take no admin bypass.
 
 ## First admin bootstrap
 

@@ -7,6 +7,7 @@ import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { composioAlternatives as page } from '#universal/acquisition/composioAlternatives.ts'
 import { acquisitionPageMeta } from '#universal/acquisition/metadata.ts'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
+import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
 const architectures = {
 	personal: {
 		label: 'My own workflows',
@@ -190,7 +191,7 @@ export function ComposioAlternativesPage() {
 	)
 }
 const styles: CSSObject = {
-	maxWidth: '72rem',
+	maxWidth: layoutMaxWidths.extended,
 	margin: '0 auto',
 	padding: `calc(${spacing['2xl']} + ${spacing.md}) ${spacing.lg} calc(${spacing['2xl']} + ${spacing['2xl']})`,
 	color: colors.text,

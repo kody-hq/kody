@@ -90,7 +90,7 @@ export default function CollaborativeFileView(props: {
 	onVersionChange?: () => void
 	canManageStorage?: boolean
 	content: string
-	files: FileMetadata[]
+	files: Array<FileMetadata>
 	renderFile: (id: string) => ReactNode
 	loadLinkTitle?: (url: string) => Promise<string | null>
 	toolbarRef: RefObject<HTMLElement | null>

@@ -1,6 +1,7 @@
 import type { ParsedHistoryState } from '@tanstack/history'
 
 declare module '@tanstack/history' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface HistoryState {
 		oauthCallbackFlow?: { key: string; href: string }
 	}

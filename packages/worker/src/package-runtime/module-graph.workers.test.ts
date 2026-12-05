@@ -47,6 +47,7 @@ async function ensureSavedPackageArtifactSchema() {
 		is_internet_visible INTEGER NOT NULL DEFAULT 0,
 		locked_at TEXT,
 		codemods_opted_out_at TEXT,
+		redirect_page_to_app INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 		updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
 	)`)
@@ -55,6 +56,7 @@ async function ensureSavedPackageArtifactSchema() {
 		'is_internet_visible INTEGER NOT NULL DEFAULT 0',
 		'locked_at TEXT',
 		'codemods_opted_out_at TEXT',
+		'redirect_page_to_app INTEGER NOT NULL DEFAULT 0',
 	]) {
 		try {
 			await runSql(`ALTER TABLE saved_packages ADD COLUMN ${column}`)
@@ -252,8 +254,9 @@ async function publishImportablePackage(input: {
 test(
 	'saved package bundles and executes npm dependencies declared in package.json',
 	// Contended `npm run validate` on Cloud Agent VMs can spend ~20s here
-	// (Friction #2760). Isolated run is ~14s for the whole file.
-	{ timeout: 40_000 },
+	// (Friction #2760), and a busy CI Workers shard has passed 40s.
+	// Isolated run is ~14s for the whole file.
+	{ timeout: 90_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
 		const bundle = await buildKodyModuleBundle({

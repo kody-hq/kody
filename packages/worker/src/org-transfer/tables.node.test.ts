@@ -74,3 +74,14 @@ test('memories stay with their owning user', () => {
 		'mcp_memory_conversation_suppressions',
 	)
 })
+
+test('site-wide incident email state does not transfer with org resources', () => {
+	for (const table of [
+		'incident_email_audience_recipients',
+		'incident_email_audiences',
+		'incident_email_deliveries',
+	]) {
+		expect(orgTransferTables[table]?.disposition).toBe('keep')
+		expect(orgTransferRepointedTables).not.toContain(table)
+	}
+})

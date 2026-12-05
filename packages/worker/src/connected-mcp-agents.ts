@@ -32,6 +32,7 @@ export type InboundMcpConnectionState = {
 	listingFailed?: boolean
 }
 
+/** Check for a grant with a client ID across orgs, without classifying it. */
 export async function hasInboundMcpConnection(
 	helpers: OAuthGrantListHelpers | undefined,
 	userId: OwnerId,
@@ -100,9 +101,9 @@ export async function loadInboundMcpConnectionState(
 
 /**
  * Kinds of the person's connected agents across all orgs, for counting
- * ecosystems. Pages grants keeping only each client's first redirect URI, so
- * a person with many grants never holds every grant (and its metadata) at
- * once. Throws when listing fails.
+ * ecosystems. Keeps the first nonempty grant redirect URI for each client,
+ * then classifies it with best-effort client metadata. Throws when listing
+ * grants fails.
  */
 export async function loadInboundMcpAgentKinds(
 	helpers: OAuthGrantListHelpers,

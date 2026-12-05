@@ -29,7 +29,10 @@ import type { PackageInvocationStoredResponse } from '#worker/package-invocation
 import type { WorkflowProjectionUpsertInput } from '#worker/run-records/service.ts'
 import { UserCodeError, isUserCodeError } from '#worker/user-code-error.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
-import { publishOutsideCloudAdvice } from '#worker/repo/isolated-runner-limit-message.ts'
+import {
+	publishComputeLimitMessage,
+	publishOutsideCloudAdvice,
+} from '#worker/repo/isolated-runner-limit-message.ts'
 import {
 	durableObjectIsolateCpuResetMessage,
 	durableObjectIsolateMemoryResetMessage,
@@ -708,52 +711,70 @@ test('inline code that throws a kody-terminal error fails its step once with tha
 })
 
 test.each([
-	['a returned memory reset', durableObjectIsolateMemoryResetMessage, false],
-	['a thrown CPU reset', durableObjectIsolateCpuResetMessage, true],
+	[
+		'a returned memory reset',
+		durableObjectIsolateMemoryResetMessage,
+		false,
+		true,
+	],
+	['a thrown CPU reset', durableObjectIsolateCpuResetMessage, true, true],
 	[
 		'a mapped publish limit',
 		'This publish exceeded a Kody compute limit (Durable Object CPU time or memory)',
 		false,
+		false,
 	],
-] as const)('a durable publish stops after %s', async (_, message, thrown) => {
-	runRecordMocks.resetProjections()
-	const { step, attempts } = createRetryingStep()
-	const { created, run } = await queueWorkflow(
-		{
-			code: durablePublishWorkflowCode,
-			workflowName: 'packagePublishExternalPush',
-			runAt,
-			idempotencyKey: 'publish-compute-limit',
-		},
-		null,
-		{ step },
-	)
-	const invoke = invocationMocks.runModuleWithRegistry
-	invoke.mockReset()
-	if (thrown) {
-		invoke.mockRejectedValue(
-			new Error('Publish invocation failed', { cause: new Error(message) }),
+	['a thrown clone limit', publishComputeLimitMessage('clone'), true, true],
+] as const)(
+	'a durable publish stops after %s',
+	async (_, message, thrown, reported) => {
+		runRecordMocks.resetProjections()
+		const { step, attempts } = createRetryingStep()
+		const { created, run } = await queueWorkflow(
+			{
+				code: durablePublishWorkflowCode,
+				workflowName: 'packagePublishExternalPush',
+				runAt,
+				idempotencyKey: 'publish-compute-limit',
+			},
+			null,
+			{ step },
 		)
-	} else {
-		invoke.mockResolvedValue({ result: undefined, error: message, logs: [] })
-	}
-	try {
-		await expect(run()).rejects.toBeInstanceOf(NonRetryableError)
-		expect(attempts.get('execute inline workflow code')).toBe(1)
-		expect(findRun(created.id)).toMatchObject({
-			status: 'errored',
-			lastError: expect.stringContaining('Package state:'),
-		})
-		expect(findRun(created.id)?.lastError).toContain(message)
-		expect(lastFinish()).toMatchObject({
-			status: 'error',
-			skipErrorSubscriptions: false,
-			error: { message: expect.stringContaining(publishOutsideCloudAdvice()) },
-		})
-	} finally {
+		const invoke = invocationMocks.runModuleWithRegistry
 		invoke.mockReset()
-	}
-})
+		if (thrown) {
+			invoke.mockRejectedValue(
+				new Error('Publish invocation failed', { cause: new Error(message) }),
+			)
+		} else {
+			invoke.mockResolvedValue({ result: undefined, error: message, logs: [] })
+		}
+		try {
+			const failure = await run().catch((caught: unknown) => caught)
+			if (!(failure instanceof NonRetryableError)) {
+				throw new Error('Expected a NonRetryableError.')
+			}
+			// A bare isolate reset names no package step, and the clone refuses
+			// oversized repos before inflating, so both are Kody's to fix.
+			expect(sentryEventFor(failure) !== null).toBe(reported)
+			expect(attempts.get('execute inline workflow code')).toBe(1)
+			expect(findRun(created.id)).toMatchObject({
+				status: 'errored',
+				lastError: expect.stringContaining('Package state:'),
+			})
+			expect(findRun(created.id)?.lastError).toContain(message)
+			expect(lastFinish()).toMatchObject({
+				status: 'error',
+				skipErrorSubscriptions: false,
+				error: {
+					message: expect.stringContaining(publishOutsideCloudAdvice()),
+				},
+			})
+		} finally {
+			invoke.mockReset()
+		}
+	},
+)
 
 test('a durable publish can still retry a deploy reset', async () => {
 	runRecordMocks.resetProjections()

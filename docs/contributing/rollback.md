@@ -1,43 +1,38 @@
 # Production rollback
 
-Operator runbook for a bad production deploy of the product fleet. This is not
-disaster recovery: if D1 or Durable Object **data** is wrong, use
-[Disaster recovery](./disaster-recovery.md).
+Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
+[disaster recovery](./disaster-recovery.md) instead.
 
-Production is five interdependent scripts (`kody-production`, `kody-platform`,
-`kody-runtime`, `kody-jobs`, `kody-highlight`). Origin owns **zero** Durable
-Object classes ([ADR 0034](./decisions/0034-origin-owns-no-durable-objects.md))
-and binds platform/runtime classes cross-script. D1 migrations are forward-only.
-Do not treat “revert the commit and let deploy.yml run” as the fast path.
-
-`.github/workflows/deploy.yml` deploys **jobs** and **highlight** first
-(parallel), then the production job applies `APP_DB` / `AUDIT_DB` migrations and
-uploads **platform**, then **runtime**, then **origin**, then health-checks and
-the origin-only execute smoke. Concurrency group `deploy-production` queues
-rather than cancelling (`cancel-in-progress: false`): a mid-sequence cancel
-leaves new schema with old code or mismatched Durable Object bindings. Do not
-cancel a Deploy run, queued or in progress. Wait for any queued or in-progress
-Deploy run to finish, then roll back from the resulting live versions.
-[Freeze the deploy queue](#freeze-the-deploy-queue) before Path A. Freeze merges
-so nothing new queues. GitHub keeps at most one pending run in that group and
-replaces it with a newer pending run.
+- Five interdependent scripts: `kody-production`, `kody-platform`,
+  `kody-runtime`, `kody-jobs`, `kody-highlight`. Origin owns **zero** Durable
+  Object classes
+  ([ADR 0034](./decisions/0034-origin-owns-no-durable-objects.md)) and binds
+  platform and runtime classes cross-script. D1 migrations are forward-only.
+  "Revert the commit and let deploy.yml run" is not the fast path.
+- `deploy.yml` order: jobs and highlight (parallel), then `APP_DB` / `AUDIT_DB`
+  migrations, platform, runtime, origin, health checks, origin-only execute
+  smoke. Group `deploy-production` queues (`cancel-in-progress: false`); GitHub
+  keeps one pending run and replaces it with newer ones.
+- **Never cancel a Deploy run**, queued or running: a mid-sequence cancel leaves
+  new schema with old code or mismatched DO bindings. Wait, then roll back from
+  the resulting live versions, after you
+  [freeze the deploy queue](#freeze-the-deploy-queue).
 
 ## 1. Decide fast
 
-Identify the **bad SHA** (GitHub Actions deploy, Sentry release, or `commitSha`
-/ `commit` on a health endpoint). Then:
+Find the **bad SHA** (Actions deploy, Sentry release, or `commitSha` / `commit`
+on health). Path A is version rollback; Path B is a forward fix.
 
-| Symptom                                                                | First action                                                                                                                                                                                                                                                                     |
-| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Origin `/health` failing; platform and runtime health ok               | Treat as origin. UI-only deploys skip platform, runtime, and jobs — Path A on `kody-production` is the usual fix after the Path A safety checks.                                                                                                                                 |
-| One of platform / runtime / jobs / highlight health failing; others ok | Treat as that script. Path A on that `--name` only when the [callee version is a known-compatible tuple](#callee-only-rollback). Origin health/UI do not prove `RUNTIME_WORKER`, `JOBS`, `HIGHLIGHT`, or cross-script Durable Object contracts. Otherwise roll the product trio. |
-| All product workers failing or returning mixed SHAs                    | Coordinated Path A in [rollback order](#rollback-order) after the Path A safety checks. If any check fails, Path B.                                                                                                                                                              |
-| `POST /__maintenance/execute-smoke` failing; `/health` ok              | Origin `KodyFetchGateway` only. The smoke is **origin-only** (`scope: "origin-only"`). It does not prove MCP `execute` (that gateway lives on `kody-platform`). Path A origin if the smoke started failing on this deploy and Path A is safe; otherwise Path B.                  |
-| Elevated Sentry errors after deploy; health green                      | Confirm the Sentry release SHA matches `/health`. If the errors are website/UI, Path A origin. If they are MCP, mailbox, or package-runtime, include platform and/or runtime. If a D1 or Durable Object migration shipped with the SHA, Path B.                                  |
-| Bad UI only (layout, copy, client bundle); APIs and MCP fine           | Path A on `kody-production` after confirming the SHA did not include a D1 or Durable Object migration.                                                                                                                                                                           |
+| Symptom                                                         | First action                                                                                                                                                                                                      |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Origin `/health` failing; platform and runtime health ok        | Origin. UI-only deploys skip platform, runtime and jobs, so Path A on `kody-production` after the safety checks.                                                                                                  |
+| One of platform / runtime / jobs / highlight failing; others ok | Path A on that `--name` only for a [known-compatible tuple](#callee-only-rollback) (origin health does not prove `RUNTIME_WORKER`, `JOBS`, `HIGHLIGHT` or cross-script DO contracts); else roll the product trio. |
+| All product workers failing or mixed SHAs                       | Coordinated Path A in [rollback order](#rollback-order) after the safety checks; any failed check means Path B.                                                                                                   |
+| `POST /__maintenance/execute-smoke` failing; `/health` ok       | Origin `KodyFetchGateway` only (`scope: "origin-only"`; not MCP `execute`, which is on `kody-platform`). Path A origin if it started with this deploy and is safe; else Path B.                                   |
+| Sentry errors after deploy; health green                        | Confirm Sentry SHA equals `/health`. UI errors: Path A origin. MCP, mailbox or package-runtime: include platform and/or runtime. A D1 or DO migration in the SHA: Path B.                                         |
+| Bad UI only; APIs and MCP fine                                  | Path A on `kody-production` once the SHA has no D1 or DO migration.                                                                                                                                               |
 
-Verification (expect JSON `ok` / `status: "ok"` and the SHA you intend to be
-live):
+Verify (expect `ok` / `status: "ok"` and the intended SHA):
 
 ```sh
 npm run control-kody -- health --origin https://kody.codes --sha <sha>
@@ -48,11 +43,9 @@ curl --fail --silent --show-error --header "Accept: application/json" \
   https://kody.run/__runtime/health
 ```
 
-Platform has no public product hostname. Curl `GET /__platform/health` on the
-`kody-platform` workers.dev URL from the last successful deploy log (CI writes
-that URL as the healthcheck target).
-`npx wrangler deployments status --name kody-platform` shows the live version if
-you need to find it.
+Platform has no public hostname: use the `kody-platform` workers.dev URL from
+the last successful deploy log (or
+`npx wrangler deployments status --name kody-platform`).
 
 ```sh
 # Replace PLATFORM_WORKERS_DEV with that host, no trailing slash.
@@ -60,11 +53,9 @@ curl --fail --silent --show-error --header "Accept: application/json" \
   "${PLATFORM_WORKERS_DEV}/__platform/health"
 ```
 
-Execute smoke (origin-only; bearer is GitHub secret
-`CAPABILITY_REINDEX_SECRET`). Do not put the secret on `curl`'s argv.
-`npm run control-kody -- request` is session-cookie HTTP and does not send this
-bearer. `curl -H @-` reads one header line from stdin (`curl --help`:
-`--header <header/@file>`):
+Execute smoke (origin-only; bearer is GitHub secret `CAPABILITY_REINDEX_SECRET`,
+never on argv; `control-kody -- request` cannot send it; `-H @-` reads the
+header from stdin since the endpoint has no body):
 
 ```sh
 printf 'Authorization: Bearer %s\n' "$CAPABILITY_REINDEX_SECRET" | \
@@ -75,32 +66,25 @@ printf 'Authorization: Bearer %s\n' "$CAPABILITY_REINDEX_SECRET" | \
   https://kody.codes/__maintenance/execute-smoke
 ```
 
-The endpoint has no request body, so stdin is free for the header.
-
-A passing body is `ok: true`, `result: 42`, `scope: "origin-only"`. That smoke
-does **not** prove MCP `execute`. After a platform or runtime rollback, also
-pass the [MCP execute check](#mcp-execute-jobs-and-highlight). Jobs and
-highlight have no public hostname; CI healthchecks their workers.dev `/health`
-from the deploy log (`ok` plus `commit`, not `commitSha`).
-[status.kody.build](https://status.kody.build) probes origin, `kody.run` runtime
-health, MCP OAuth challenge, and jobs over a service binding.
+Pass is `ok: true`, `result: 42`, `scope: "origin-only"`. Jobs and highlight
+health come from workers.dev `/health` in the deploy log (`ok` plus `commit`).
+[status.kody.build](https://status.kody.build) probes origin, runtime health,
+MCP OAuth challenge and jobs.
 
 ### MCP execute, jobs, and highlight
 
-`npm run test:mcp` is the local MCP HTTP/OAuth smoke; it does not hit
-production. There is no production HTTP execute-smoke on `kody-platform`.
+`npm run test:mcp` is local only; production has no platform execute smoke.
 
-After a **platform or runtime** rollback, all of these must pass:
+**After a platform or runtime rollback**, all must pass:
 
-- `GET /__platform/health` on the platform workers.dev host (`status: "ok"`,
-  intended `commitSha`).
-- `GET https://kody.run/__runtime/health` (`status: "ok"`, intended
+- `GET /__platform/health` on workers.dev and
+  `GET https://kody.run/__runtime/health` (`status: "ok"`, intended
   `commitSha`).
-- An authenticated MCP `execute` from the operator's own connected host
-  ([Connect your agent](../use/connect-your-agent.md); MCP URL
-  `https://kody.codes/mcp`). Call `execute` with a module that default-exports a
-  function returning a constant, matching the
-  [execute module shape](../use/execute.md#shape-of-the-code):
+- An authenticated MCP `execute` from your own connected host
+  ([connect](../use/connect-your-agent.md), `https://kody.codes/mcp`,
+  [module shape](../use/execute.md#shape-of-the-code)) returning `ok: true`,
+  `result: 42`. This exercises platform's `MCP` DO, `KodyFetchGateway` and
+  runtime; the origin smoke is no substitute.
 
 ```ts
 export default async function main() {
@@ -108,80 +92,60 @@ export default async function main() {
 }
 ```
 
-Pass: the tool result has `ok: true` and `result: 42`. That path uses
-`kody-platform`'s `MCP` Durable Object and `KodyFetchGateway` plus the runtime
-lane. The origin-only `/__maintenance/execute-smoke` is not a substitute.
+**After a jobs rollback:** a due job runs end-to-end (`JobManager` alarm →
+`HOST.runDueJobsForUser` → run on `/@<slug>/-/activity`; five-minute cron, or
+`jobRunNow`), plus `/@<slug>/-/jobs`, MCP `jobs_*` on `JOBS_DB`
+([runbook](./architecture/jobs-worker-migration-runbook.md)) and
+`/admin/insights`.
 
-After a **jobs** rollback: a due job runs end-to-end (`JobManager` alarm →
-`HOST.runDueJobsForUser` → a run on `/@<slug>/-/activity`). The
-[jobs worker migration runbook](./architecture/jobs-worker-migration-runbook.md)
-also checks `/@<slug>/-/jobs` and MCP `jobs_*` listing `JOBS_DB` rows. The
-five-minute cron on `kody-jobs` is the scheduler; `jobRunNow` from MCP can
-trigger an existing package job immediately. Check `/admin/insights` as well.
-
-After a **highlight** rollback: fetch a code-bearing page (guides, blog,
-onboarding — for example `https://kody.codes/docs/how-kody-works`) and require
-an HTTP `Server-Timing` `highlight` phase whose `desc` is `hit`, `worker`, or
-`miss`
-([request lifecycle](./architecture/request-lifecycle.md#page-server-timing)).
-`fallback` means the `HIGHLIGHT` binding failed or is missing; that is not a
-pass. Origin attributes `worker` vs `miss` from the highlight worker's
-`x-kody-highlight-cache` header.
+**After a highlight rollback:** a code page (for example
+`https://kody.codes/docs/how-kody-works`) must return a `Server-Timing`
+`highlight` phase with `desc` `hit`, `worker` or `miss`
+([page timing](./architecture/request-lifecycle.md#page-server-timing));
+`fallback` (binding failed or missing) fails. `worker` vs `miss` comes from
+`x-kody-highlight-cache`.
 
 ## 2. Path A — Cloudflare version rollback (minutes)
 
-[Cloudflare rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)
-create a new deployment of a stored Worker version and send 100% of traffic
-there. You can only roll back to one of the 100 most recently published
-versions. Kody production deploys are single-version deploys (no gradual split):
-the Deploy workflow runs `wrangler versions upload` with
-`--tag gh-<run_id>-<attempt>` and `--message <sha>`, then
+[Rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)
+deploys a stored version (one of the last 100) at 100%. Production deploys are
+single-version:
+`wrangler versions upload --tag gh-<run_id>-<attempt> --message <sha>`,
 `wrangler versions deploy <version-id>@100%`, then `wrangler triggers deploy`
 ([split deploy](#ci-only-production-deploys)).
 
 ### Freeze the deploy queue
 
-Do this **before** any `wrangler rollback`. A queued `workflow_run` of
-`.github/workflows/deploy.yml` still deploys whatever SHA `sha-guard` accepts:
-`origin/main` HEAD, or an older validated `main` commit that is ahead of the
-live production SHA. After a rollback, live production is behind every later
-`main` commit, so any Validate run on `main` that finishes queues a deploy that
-promotes code over the rollback. Waiting is the only supported path for a queued
-or in-progress Deploy or `main` Validate run.
+Do this **before** any `wrangler rollback`. A queued Deploy still ships what
+`sha-guard` accepts (`origin/main` HEAD or an older validated commit ahead of
+live), and after a rollback every later `main` commit is ahead, so any finishing
+`main` Validate would promote over the rollback. Waiting is the only supported
+handling for queued or running Deploy and `main` Validate runs.
 
-1. Freeze merges to `main` (no squash-merges, no Path B land, no
-   `workflow_dispatch` of Deploy) until Path A is verified or you switch to Path
-   B. That freeze is what keeps a new Deploy from queueing. Also run
-   `gh workflow disable main-validate-watchdog.yml`: it dispatches Validate on
-   `main` HEAD when GitHub dropped that commit's push run, and a dispatched main
-   Validate deploys like a push run. Re-enable it after the freeze.
-2. Inspect queued and in-progress Deploy runs and `main` Validate runs:
+1. Freeze merges to `main` (no squash-merge, Path B land or Deploy
+   `workflow_dispatch`) until Path A is verified or you switch to Path B. Run
+   `gh workflow disable main-validate-watchdog.yml` (it re-dispatches Validate,
+   which deploys); re-enable after.
+2. Inspect:
 
 ```sh
 gh run list --workflow=deploy.yml --limit 5
 gh run list --workflow=validate.yml --branch main --limit 5
 ```
 
-3. If any Deploy or `main` Validate run is **queued** or **in progress**, wait
-   until it and the Deploy it queues finish. Then re-check health and Path A
-   safety, and roll back from the resulting live versions (or abort Path A if
-   the deploy already landed a Durable Object / D1 / secrets change that fails
-   those checks).
-4. Do **not** cancel a Deploy run. A status check followed by `gh run cancel`
-   races the run leaving `queued`: the cancel can land after jobs or highlight
-   are live, or after a D1 migration has already applied.
-   `cancel-in-progress: false` exists so GitHub itself will not auto-cancel an
-   in-flight deploy.
-5. Confirm no Deploy or `main` Validate run is queued or in progress before you
-   start wrangler rollbacks.
+3. If anything is queued or in progress, wait for it and the Deploy it queues,
+   then re-check health and safety and roll back from the new live versions (or
+   abort Path A if it landed a DO, D1 or secrets change).
+4. **Do not cancel**: `gh run cancel` races the run leaving `queued` and can
+   land after jobs or highlight go live or a D1 migration applies.
+5. Confirm nothing is queued or running before rolling back.
 
 ### Commands
 
-From the repo root, with `CLOUDFLARE_API_TOKEN` (or `npx wrangler login`) and
-`CLOUDFLARE_ACCOUNT_ID`. Syntax is from
-[Wrangler Workers commands](https://developers.cloudflare.com/workers/wrangler/commands/workers/):
-`VERSION_ID` is positional. There is no `--version-id` flag on
-`wrangler rollback`. `--message` skips the interactive confirmation prompts.
+From the repo root with `CLOUDFLARE_API_TOKEN` (or `npx wrangler login`) and
+`CLOUDFLARE_ACCOUNT_ID`
+([syntax](https://developers.cloudflare.com/workers/wrangler/commands/workers/)).
+`VERSION_ID` is positional (no `--version-id`); `--message` skips prompts.
 
 ```sh
 npx wrangler versions list --name <script>
@@ -189,8 +153,7 @@ npx wrangler versions view <VERSION_ID> --name <script>
 npx wrangler rollback [<VERSION_ID>] --name <script> --message "rollback: <reason>"
 ```
 
-Omit `VERSION_ID` only to take Wrangler's default (the version uploaded before
-the latest version). Prefer an explicit id from `versions list`.
+Prefer an explicit id; omitting it takes the version before the latest.
 
 | Script    | `--name`          |
 | --------- | ----------------- |
@@ -200,124 +163,73 @@ the latest version). Prefer an explicit id from `versions list`.
 | Jobs      | `kody-jobs`       |
 | Highlight | `kody-highlight`  |
 
-`--name` alone is enough. Rollback reactivates a version already stored on
-Cloudflare; it does not upload local Wrangler config. You do **not** need the
-CI-generated files (`packages/worker/wrangler-production.generated.json`,
-`packages/platform-worker/wrangler-production.generated.json`,
-`packages/runtime-worker/wrangler-production.generated.json`,
-`packages/jobs-worker/wrangler-production.generated.json`). Those generators
-(`tools/ci/production-resources.ts`, `tools/ci/platform-worker-config.ts`,
-`tools/ci/runtime-worker-config.ts`, `tools/ci/jobs-worker-resources.ts`) exist
-to inject resource ids and to pin `env.production.name` so a deploy with
-`--env production` does not suffix `-production` onto platform/runtime/jobs.
-
-Do **not** pass `--env production` without `--name`. Committed configs use named
-envs (`env.production` in each `packages/*/wrangler.jsonc`). Wrangler suffixes
-`-<env>` onto the top-level `name` unless that env pins `name` or you pass
-`--name`. Origin's committed name is `kody`, so `--env production` without
-`--name` targets `kody-production` (correct). The same pattern against
-`packages/platform-worker/wrangler.jsonc` targets `kody-platform-production`
-(wrong). CI avoids that by pinning `env.production.name` in the generated
-configs and by passing `--name` on platform, runtime, jobs, and highlight
-uploads.
-
-Avoid `node ./wrangler-env.ts rollback …`: `wrangler-env.ts` injects
-`--env production` when `--env` is absent.
+- `--name` alone is enough: rollback reactivates a stored version and needs no
+  CI-generated `wrangler-production.generated.json` files (their generators in
+  `tools/ci/` only inject resource ids and pin `env.production.name`).
+- **Never `--env production` without `--name`**: Wrangler suffixes `-<env>`
+  unless the env pins `name`, so origin (`kody`) hits `kody-production` but
+  platform would hit `kody-platform-production`.
+- Avoid `node ./wrangler-env.ts rollback …`, which injects `--env production`.
 
 ### What a rollback restores
 
-A Worker version includes that version's **code, bindings, and vars**. Rolling
-back therefore reverts any plain Worker var shipped with the bad version
-(including `APP_COMMIT_SHA`, which is why `/health` SHA changes). Cloudflare
-does **not** roll back connected resource **data** (D1 rows, KV keys, R2
-objects, Durable Object storage). Secrets are not vars: if secrets changed since
-the target version, Wrangler asks for extra confirmation — see
-[When Path A is not safe](#3-when-path-a-is-not-safe).
-
-[Cloudflare rollback limits](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/):
-the API refuses the rollback when a Durable Object class lifecycle change (via
-`exports` or the legacy `migrations` array) sits between the live version and
-the target, or when the target version binds an R2 bucket, KV namespace, or
-queue that no longer exists.
+A version is **code, bindings and vars** (including `APP_COMMIT_SHA`, so
+`/health` changes). Resource **data** (D1, KV, R2, DO storage) is not rolled
+back. Changed secrets trigger extra confirmation
+([when Path A is not safe](#3-when-path-a-is-not-safe)). Cloudflare refuses when
+a DO class lifecycle change (`exports` or legacy `migrations`) sits between live
+and target, or the target binds a deleted R2 bucket, KV namespace or queue
+([limits](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)).
 
 ### Rollback order
 
-`.github/workflows/deploy.yml` uploads platform, then runtime, then origin
-(after jobs/highlight). Roll the product trio in **reverse of those uploads**:
+Reverse of the deploy uploads:
 
 1. `kody-production` (origin — public caller)
 2. `kody-runtime`
 3. `kody-platform`
 4. `kody-jobs` and `kody-highlight` only if they are implicated
 
-Origin binds platform and runtime Durable Objects cross-script (`script_name`)
-and binds `RUNTIME_WORKER`, `JOBS`, and `HIGHLIGHT`. A new caller talking to an
-old callee is the failure mode (new RPC the old script does not export). The
-reverse also fails while a deploy is in flight: callees upload first, so an old
-caller can read a new callee's changed RPC arguments or return shape. A
-cross-script RPC change keeps the previous shape working for one deploy. Rolling
-the caller first leaves new callees accepting the rolled-back caller's
-expectations. Rolling a callee first leaves new origin talking to old
-platform/runtime.
-
-Re-check health after each script, not only at the end.
+Origin binds platform and runtime DOs (`script_name`) plus `RUNTIME_WORKER`,
+`JOBS` and `HIGHLIGHT`. The failure mode is a new caller calling an old callee.
+Cross-script RPC changes keep the previous shape for one deploy, so rolling the
+caller first leaves new callees serving the old caller. Re-check health after
+each script.
 
 ### Callee-only rollback
 
-A single-script rollback of `kody-platform`, `kody-runtime`, `kody-jobs`, or
-`kody-highlight` is allowed only when the target version is part of a
-**known-compatible tuple**: origin, platform, and runtime (plus jobs/highlight
-when those scripts moved) were uploaded in the **same**
-`.github/workflows/deploy.yml` run.
+Rolling back only `kody-platform`, `kody-runtime`, `kody-jobs` or
+`kody-highlight` is allowed only for a **known-compatible tuple**: origin,
+platform and runtime (plus jobs and highlight if they moved) uploaded in the
+**same** Deploy run. Green origin health does not exercise `RUNTIME_WORKER`,
+`JOBS`, `HIGHLIGHT` or cross-script DO RPC. Timestamps and SHAs in
+`versions list` are not proof (retries, generated configs, redeploys); the proof
+is the Deploy **run id** plus the version ids it uploaded.
 
-Origin `/health` and UI do not exercise `RUNTIME_WORKER`, `JOBS`, `HIGHLIGHT`,
-or cross-script Durable Object RPC. A green origin does not mean the live origin
-can call the callee version you are about to restore.
-
-Timestamps and Git SHAs in `npx wrangler versions list` are not proof of a
-shared Deploy run. Uploads retry, each Worker uses a generated config, and the
-same SHA can be redeployed later. The evidence that counts is the GitHub Deploy
-**run id** plus the version ids that run uploaded.
-
-1. Identify the Deploy run that produced the tuple
-   (`gh run list --workflow=deploy.yml`).
-2. Read the version ids from that run's deploy-step logs. Each deploy step
-   prints `Current Version ID: <uuid>` after the `Uploaded <script>` line (the
-   split deploy prints the same line once `versions deploy` and
-   `triggers deploy` succeed). The version's tag `gh-<run_id>-<attempt>` in
-   `npx wrangler versions list --name <script>` names the run as well:
+1. Find the run: `gh run list --workflow=deploy.yml`.
+2. Read its version ids (each deploy step prints `Current Version ID: <uuid>`
+   after `Uploaded <script>`; the version tag `gh-<run_id>-<attempt>` also names
+   the run). Logs may redact `kody` as `***` (`Uploaded ***-platform`); prefer
+   this pair over `grep -i version` noise:
 
    ```sh
    gh run view <id> --log | grep -E 'Uploaded |Current Version ID:'
    ```
 
-   `grep -i version` also matches those lines, plus runner, git, and Node
-   version noise. Prefer the `Uploaded` / `Current Version ID:` pair. The
-   production job uploads platform, then runtime, then origin, in that order.
-   Jobs and highlight are earlier parallel jobs. GitHub may redact the `kody`
-   prefix as `***` in some log lines (`Uploaded ***-platform`); match on
-   `Uploaded` and `Current Version ID:` anyway.
+3. If `npx wrangler deployments status --name kody-production` equals that run's
+   origin version, rolling callees to that run's ids is in contract. Otherwise,
+   or with no run id and tuple, roll the trio in
+   [rollback order](#rollback-order).
 
-3. Compare the **current** origin (`kody-production`) version id
-   (`npx wrangler deployments status --name kody-production`) to the origin
-   version id from that run. If they match, a callee-only rollback to that run's
-   platform and/or runtime (or jobs/highlight) version ids is in contract. If
-   they do not, or you cannot produce that run id and version-id tuple, roll the
-   product trio in [rollback order](#rollback-order) instead of one script.
-
-`npx wrangler versions list --name <script>` lists the 10 most recent versions
-(`--json` is the same cap; there is no paging flag). For versions older than
-those 10, use the Worker's **Deployments** tab in the Cloudflare dashboard.
-Inspect a candidate with
-`npx wrangler versions view <VERSION_ID> --name <script>` before rolling.
+`versions list` shows only the 10 newest (`--json` too, no paging); older ones
+are in the dashboard **Deployments** tab. Check a candidate with
+`npx wrangler versions view <VERSION_ID> --name <script>`.
 
 ## 3. When Path A is not safe
 
-Skip Path A and use Path B (or disaster recovery) in these cases.
+Use Path B (or disaster recovery) in these cases.
 
 ### (a) The bad deploy included a Durable Object migration
-
-Look at the bad SHA:
 
 ```sh
 git diff <good>..<bad> -- \
@@ -329,28 +241,19 @@ git diff <good>..<bad> -- \
   tools/ci/do-deletion-allowlist.json
 ```
 
-Any new or changed legacy `migrations` field is a class lifecycle change:
-`new_classes`, `new_sqlite_classes`, `renamed_classes`, `transferred_classes`,
-or `deleted_classes`. Cloudflare **refuses** a rollback that crosses it.
-Applying a reverse transfer or a `deleted_classes` tag to “undo” a transfer
-strands or destroys objects. `transferred_classes` is one-shot; the
-[platform](./architecture/platform-worker-migration-runbook.md),
-[runtime](./architecture/runtime-worker-migration-runbook.md), and
-[jobs](./architecture/jobs-worker-migration-runbook.md) runbooks forbid a second
-transfer or `deleted_classes` for transferred names.
-
-`npm run deploy-guardrails:check` (`tools/check-deploy-guardrails.ts`) protects
-the reviewed baseline in `tools/ci/durable-object-baseline.json`: it rejects
-removal, rename, or class-list edits of protected `new_sqlite_classes` and
-`transferred_classes` tags, and it rejects Durable Object binding identity
-changes (`name`, `class_name`, `script_name`, `environment`). Every
-`deleted_classes` tag must match `tools/ci/do-deletion-allowlist.json` exactly.
-That check is the code-review gate that keeps an accidental class deletion off
-`main`. It does **not** make Path A safe after a reviewed migration has already
-applied in production. Forward-fix (Path B). If objects were deleted, that is
-[disaster recovery](./disaster-recovery.md), not rollback.
-
-Kody uses the Wrangler `migrations` array, not `exports`.
+Kody uses the legacy `migrations` array (not `exports`). Any new or changed
+`new_classes`, `new_sqlite_classes`, `renamed_classes`, `transferred_classes` or
+`deleted_classes` is a lifecycle change Cloudflare **refuses** to roll back
+across. A reverse transfer or `deleted_classes` "undo" strands or destroys
+objects; `transferred_classes` is one-shot
+([platform](./architecture/platform-worker-migration-runbook.md),
+[runtime](./architecture/runtime-worker-migration-runbook.md),
+[jobs](./architecture/jobs-worker-migration-runbook.md) runbooks).
+`npm run deploy-guardrails:check` (baseline
+`tools/ci/durable-object-baseline.json`, deletions must match
+`tools/ci/do-deletion-allowlist.json`, binding identity frozen) is a review
+gate, not a rollback safety proof. Forward-fix; deleted objects are
+[disaster recovery](./disaster-recovery.md).
 
 ### (b) The bad deploy included a D1 migration
 
@@ -361,82 +264,53 @@ git diff <good>..<bad> -- \
   tools/migration-ledger
 ```
 
-`tools/check-migrations.ts` and `tools/migration-ledger/` are append-only:
-applied files cannot be edited, renamed, or deleted, and the ledger hash must
-match the SQL. D1 has no down-migrations — Wrangler can create, list, and apply
-remaining `.sql` files
+Migrations and the ledger are append-only (`tools/check-migrations.ts`), and D1
+has no down-migrations
 ([D1 migrations](https://developers.cloudflare.com/d1/reference/migrations/)).
-
-Code rollback is compatible with an already-applied migration **only** when the
-SQL is additive (new table, new nullable/defaulted column, new index) and the
-older Worker ignores the new objects. Read the migration file named in the
-ledger diff. `DROP TABLE` / `DROP COLUMN` / rename / tighter CHECK / NOT NULL
-without a default is not additive: old code will error or write the wrong shape.
-
-When it is not additive: ship a **forward-fix** migration on `main` (Path B)
-that restores compatibility. Do not run D1 Time Travel as a routine rollback.
-Time Travel is an in-place restore to a bookmark in the last 30 days
-([D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/))
-and is the disaster path in [disaster-recovery.md](./disaster-recovery.md),
-which also records that D1 has no non-destructive clone.
-
-`APP_DB` / `AUDIT_DB` apply in the production job before origin/platform/runtime
-upload. `JOBS_DB` applies in `deploy-jobs-worker` before the jobs upload.
+Old code is compatible **only** with additive SQL (new table, nullable or
+defaulted column, index) it ignores. `DROP TABLE`, `DROP COLUMN`, renames,
+tighter CHECK or NOT NULL without default are not: ship a forward-fix migration
+(Path B). Time Travel (30-day in-place restore,
+[docs](https://developers.cloudflare.com/d1/reference/time-travel/)) is the
+[disaster path](./disaster-recovery.md), never a routine rollback. `APP_DB` /
+`AUDIT_DB` apply before origin, platform and runtime upload; `JOBS_DB` in
+`deploy-jobs-worker` before jobs.
 
 ### (c) Secrets rotated in the same window
 
-If `COOKIE_SECRET`, `SECRET_STORE_KEY`, or the OIDC signing pair rotated with or
-just before the bad deploy, Path A puts old code against new secret values (or
-prompts you to proceed despite changed secrets). That invalidates sessions or
-bricks saved-secret ciphertext. Follow [Secret rotation](./secret-rotation.md)
-and Path B; do not confirm Wrangler's “secrets have changed” prompt unless you
-intend that pairing.
+If `COOKIE_SECRET`, `SECRET_STORE_KEY` or the OIDC signing pair rotated with or
+just before the bad deploy, Path A pairs old code with new secrets, invalidating
+sessions or bricking saved-secret ciphertext. Follow
+[secret rotation](./secret-rotation.md) and Path B; do not confirm Wrangler's
+"secrets have changed" prompt unless you intend that pairing.
 
 ## 4. Path B — forward fix via `main`
 
-Use Path B when Path A is unsafe, when you need a schema or Durable Object
-forward-fix, or when you want Git history and CI to match what is live.
+For unsafe Path A, schema or DO forward-fixes, or keeping Git and live aligned.
 
-1. Open a revert PR or a fix PR against `main`.
-2. ✅ Validate must succeed on that `main` push (same gate as
-   `npm run validate`: format, lint, typecheck, Node/Workers tests, Playwright
-   E2E, MCP E2E, worker builds, startup, primitives, migrations, deploy
-   guardrails, docs checkers, production dependency audit). CI Validate jobs
-   time out at 10–15 minutes (E2E 15).
-3. 🚀 Deploy (production) then runs because Validate completed on `main`. GitHub
-   still enqueues a Deploy `workflow_run` when a Validate run completes with a
-   non-success conclusion (for example a pending `main` Validate that GitHub
-   replaced with a newer push). That run's jobs are all skipped because
-   `sha-guard` requires `workflow_run.conclusion == success`. Wait for ✅
-   Validate success on the merge SHA, then watch the subsequent Deploy run. Do
-   not treat the all-skipped run as a failed deploy or poll production `/health`
-   against the previous SHA. `main` Validate runs queue instead of cancelling,
-   one in progress at a time. `sha-guard` deploys the current `origin/main`
-   HEAD, or an older validated `main` commit when live production `/health`
-   reports an ancestor of it (`tools/ci/deploy-sha-guard.ts`). It never deploys
-   a commit that is already live, older than live, or compared against an
-   unreadable live SHA. Before path filters or uploads, it also requires the
-   checkout to satisfy `EXPECTED_DEPLOY_WORKFLOW_CONTRACT` from tip-of-main
-   `deploy.yml` (`tools/ci/deploy-workflow-contract.ts`): an older SHA that
-   predates a checkout-coupled workflow change fails fast with a plain redeploy
-   message instead of dying midway. Compatible commits that already carry the
-   required contract version still deploy. Path-filtered push deploys skip
-   unchanged workers. Optional workers (backup control plane, status, nx-cache)
-   path-filter against a 15-commit lookback from the deploy SHA, so a Validate
-   gap longer than that window can leave those workers on an older tree even
-   when `main` still contains the change. Manual `workflow_dispatch` on current
-   `main` HEAD force-deploys every worker, including those optional ones. The
-   production job timeout is 20 minutes, jobs/highlight 8 minutes each. Wall
-   time is one Validate cycle plus one Deploy cycle. The deploy job applies
-   `APP_DB` / `AUDIT_DB` migrations, uploads platform → runtime → origin,
-   health-checks, and runs execute smoke.
+1. Open a revert or fix PR against `main`.
+2. ✅ Validate must pass on the `main` push (the `npm run validate` gate; jobs
+   time out at 10 to 15 minutes).
+3. 🚀 Deploy runs from that Validate. Wait for Validate success on the merge SHA
+   and watch the following Deploy. A Deploy enqueued by a non-success Validate
+   (for example a replaced pending run) skips every job via `sha-guard`; it is
+   not a failed deploy.
 
-`workflow_dispatch` on `.github/workflows/deploy.yml` is allowed only when
-`github.ref_name == 'main'`. `sha-guard` compares the dispatched `github.sha` to
-`origin/main` HEAD and **skips the deploy** when they differ — you cannot
-dispatch an old SHA. Manual dispatch on current `main` HEAD forces origin,
-platform, runtime, jobs, highlight, the DR backup control plane, the status
-worker, and the nx-cache worker.
+**`sha-guard` rules** (`tools/ci/deploy-sha-guard.ts`):
+
+- Deploys `origin/main` HEAD, or an older validated commit whose ancestor is
+  live; never a commit already live, older than live, or against an unreadable
+  live SHA. `main` Validate queues one at a time.
+- Requires `EXPECTED_DEPLOY_WORKFLOW_CONTRACT` from tip-of-main `deploy.yml`
+  (`tools/ci/deploy-workflow-contract.ts`), so older SHAs predating a
+  checkout-coupled workflow change fail fast with a redeploy message.
+- Push deploys path-filter unchanged workers; optional workers (backup control
+  plane, status, nx-cache) use a 15-commit lookback, so longer Validate gaps can
+  leave them stale.
+- `workflow_dispatch` runs only on `main` and skips when `github.sha` is not
+  `origin/main` HEAD (you cannot dispatch an old SHA). On HEAD it force-deploys
+  origin, platform, runtime, jobs, highlight, DR backup control plane, status
+  and nx-cache.
 
 Both event paths use the exact Worker bundles from Validate. To recover without
 live Kody Execute, set `validate_run_id` to a successful main Validate run for
@@ -454,45 +328,35 @@ The origin uses the tested tree as its browser build ID. Keep the
 bundle, including direct bootstrap and local development. Remove it only after
 all origin launch paths supply `APP_BUILD_SHA`.
 
-To put a known-good commit live through Path B, make that commit `main` HEAD
-(revert or fix-forward), wait for Validate, then either let the `workflow_run`
-deploy proceed or dispatch Deploy on that HEAD.
+Timeouts: production job 20 minutes, jobs and highlight 8 each; wall time is one
+Validate plus one Deploy. To put a known-good commit live, make it `main` HEAD
+(revert or fix), wait for Validate, then let Deploy run or dispatch it.
 
 ## 5. After any rollback
 
-1. Re-run the [verification commands](#1-decide-fast) against the SHA you
-   restored (or the Path B SHA). Include origin execute smoke when origin moved.
-   Include the
-   [MCP execute, jobs, and highlight checks](#mcp-execute-jobs-and-highlight)
-   when those scripts moved.
-2. Check `/admin/insights` for error-rate and delivery charts.
-3. Confirm Sentry: production deploys upload source maps under `APP_COMMIT_SHA`.
-   Events after Path A should attach to the restored version's `APP_COMMIT_SHA`
-   var (same value `/health` reports as `commitSha`).
-4. Post a **manual note** in Discord. `kody:@kentcdodds/discord/send-shipped-pr`
-   is the merged-PR summary convention; there is no rollback equivalent.
-5. If the incident left a leftover (shim, dual-write, a later `deleted_classes`
-   tag, an extra column), open a `Cleanup:` issue per
-   [Cleanup after migrations](./cleanup-after-migrations.md).
-6. If the incident involved data (D1 apply, Time Travel, Durable Object storage,
-   Mailbox), add a row to the
-   [live evidence log](./disaster-recovery/evidence-log.md) in that document's
-   table format (UTC date, lane proven).
+1. Re-run the [verification commands](#1-decide-fast) for the restored SHA, with
+   execute smoke if origin moved and the
+   [MCP execute, jobs, and highlight checks](#mcp-execute-jobs-and-highlight) if
+   those moved.
+2. Check `/admin/insights` error and delivery charts.
+3. Sentry events should attach to the restored `APP_COMMIT_SHA` (source maps
+   upload under it; equals `/health` `commitSha`).
+4. Post a **manual** Discord note (`kody:@kentcdodds/discord/send-shipped-pr` is
+   for merged PRs; no rollback equivalent).
+5. Leftovers (shim, dual-write, later `deleted_classes`, extra column) get a
+   `Cleanup:` issue ([cleanup](./cleanup-after-migrations.md)).
+6. Data incidents (D1 apply, Time Travel, DO storage, Mailbox) get a row in the
+   [evidence log](./disaster-recovery/evidence-log.md) (UTC date, lane proven).
 
 ## 6. Rehearsal
 
-Run once before a launch and quarterly. Do **not** pass `wrangler rollback`
-during rehearsal.
+Before launch and quarterly. **Never run `wrangler rollback`** in rehearsal.
 
-- [ ] `CLOUDFLARE_API_TOKEN` (or an operator token) has `Workers Scripts:Edit`.
-      CI's production token is documented in
-      [setup-manifest.md](./setup-manifest.md) (Workers deploy + D1 edit);
-      [Cloudflare offerings](./cloudflare-offerings.md) lists
-      `Workers Scripts:Edit` as the deploy permission. `wrangler rollback` needs
-      that Edit scope.
-- [ ] `CLOUDFLARE_ACCOUNT_ID` is the production (Kody) account, not the DR
-      account.
-- [ ] For each script, list versions and record the **current** version id:
+- [ ] The token has `Workers Scripts:Edit` (CI token:
+      [setup manifest](./setup-manifest.md);
+      [offerings](./cloudflare-offerings.md)).
+- [ ] `CLOUDFLARE_ACCOUNT_ID` is the production account, not DR.
+- [ ] Record each current version id:
 
 ```sh
 npx wrangler versions list --name kody-production
@@ -502,17 +366,14 @@ npx wrangler versions list --name kody-jobs
 npx wrangler versions list --name kody-highlight
 ```
 
-- [ ] `npx wrangler deployments status --name kody-production` (and the other
-      four names) matches those current ids.
-- [ ] Origin health SHA matches `origin/main` HEAD:
+- [ ] `npx wrangler deployments status --name <each>` matches.
+- [ ] Origin:
       `npm run control-kody -- health --origin https://kody.codes --sha $(git rev-parse origin/main)`
-- [ ] Runtime: `curl` `https://kody.run/__runtime/health`.
-- [ ] Platform: `curl` `/__platform/health` on the workers.dev host from the
-      last deploy.
-- [ ] Confirm you can locate `CAPABILITY_REINDEX_SECRET` for execute smoke
-      without putting it in chat or tickets.
-- [ ] Confirm Path A safety on the last deploy: no Durable Object migration tag,
-      no non-additive D1 migration, no secret rotation in the same window.
+- [ ] Runtime `https://kody.run/__runtime/health` and platform
+      `/__platform/health` on workers.dev.
+- [ ] You can locate `CAPABILITY_REINDEX_SECRET` without pasting it anywhere.
+- [ ] The last deploy is Path A safe: no DO migration, non-additive D1 migration
+      or secret rotation.
 
 ## Approved production Worker operations
 
@@ -632,57 +493,42 @@ credential. Allow the Deploy workflow's token to fast-forward
 
 ## CI-only production deploys
 
-Production Workers (`kody-production`, `kody-platform`, `kody-runtime`,
-`kody-jobs`, and the other production scripts) change only through
-`.github/workflows/deploy.yml`. Agents and local shells never run
-`wrangler deploy`, `wrangler versions upload`, `wrangler versions deploy`,
-`wrangler secret put`, `wrangler secret bulk`, or
-`wrangler versions secret bulk` against them. Read-only commands
-(`versions list`, `versions view`, `deployments status`) are fine. The rollback
-commands above are an incident-only exception for a human operator.
+Production Workers change only through `.github/workflows/deploy.yml`. Agents
+and local shells never run `wrangler deploy`, `wrangler versions upload`,
+`wrangler versions deploy`, `wrangler secret put`, `wrangler secret bulk` or
+`wrangler versions secret bulk` against them. Read-only `versions list`,
+`versions view` and `deployments status` are fine; the rollback commands above
+are an incident-only exception for a human operator.
 
-After the origin healthcheck, the `🌍 Multi-region healthcheck (production)`
-step (`tools/ci/regional-health-check.ts`) GETs `/health` from Globalping probes
-in Paris, London, Amsterdam, Frankfurt, Madrid, Chicago, and Ashburn for about
-150 seconds. It fails the job when two or more probes get a Cloudflare 503 or
-`error code: 1105`, or any probe still serves another commit; a Globalping
-outage or rate limit only warns. The job does not remediate on its own. Re-run
-the failed deploy job: the new run attempt gets a new split deploy tag, so it
-uploads and deploys a fresh version of the same build, which is what cleared the
-2026-11-20 Western Europe 1105 outage. If the fresh version fails the same way,
-decide between Path A and Path B above.
+**Multi-region check:** after origin health, `tools/ci/regional-health-check.ts`
+GETs `/health` from Globalping probes in Paris, London, Amsterdam, Frankfurt,
+Madrid, Chicago and Ashburn for ~150 s, failing when two or more probes get a
+Cloudflare 503 or `error code: 1105`, or any serves another commit (Globalping
+outages only warn). It does not remediate: **re-run the failed deploy job**; the
+new attempt's tag uploads a fresh version of the same build (this cleared the
+2026-11-20 Western Europe 1105 outage). If that fails too, choose Path A or B.
 
-Why: an upload that never gets deployed leaves the Worker's newest version
-undeployed. Classic `wrangler secret bulk` then fails with Cloudflare 10215 on
-every later deploy until something promotes a newer version.
+**Split deploy** (`tools/ci/split-worker-deploy.ts`,
+`tools/ci/worker-orphan-check.ts`) exists because an uploaded but undeployed
+newest version makes classic `wrangler secret bulk` fail with 10215 on every
+later deploy.
 
-How the workflow avoids and reports that state
-(`tools/ci/split-worker-deploy.ts`, `tools/ci/worker-orphan-check.ts`):
-
-- Each production deploy step sets
-  `KODY_SPLIT_DEPLOY_TAG=gh-<run_id>-<attempt>`. The deploy uploads with
-  `wrangler versions upload --tag <tag> --message <sha>`, captures the version
-  id, and deploys it with `wrangler versions deploy <id>@100%`. Transient
-  failures (10013 and the other classes in `tools/ci/retry-classifiers.ts`)
-  retry the deployment of that same id. A retry never uploads a second version.
-  An outer workflow retry first looks up a version with the same tag and reuses
-  it.
-- `wrangler triggers deploy` then applies routes, custom domains, crons, queue
-  consumers, and workflows, the same work `wrangler deploy` does after its
-  deployment call.
-- A pending Durable Object migration cannot ride a version upload, and a fresh
-  script has no version to extend. Automatic deploy stops in either case. An
-  operator must review and approve a separate bootstrap or migration operation
-  before retrying the release. Do not retry with the split tag removed: classic
-  `wrangler deploy` applies the migration and starts serving in one operation.
-- Secrets synced earlier in the job carry over: `versions upload` inherits
-  secrets from the latest version exactly like `wrangler deploy` does.
-- Before secret sync, and again when the job fails, a read-only check compares
-  each Worker's newest version with its active deployment. A mismatch is written
-  to the job summary (version id, time, tag, message) with an error annotation.
-- On failure, the job uploads `~/.config/.wrangler/logs` as a short-lived
-  `wrangler-logs-*` artifact. `tools/ci/collect-wrangler-logs.ts` drops any log
-  file that contains a secret value or a credential-shaped string first.
+- `KODY_SPLIT_DEPLOY_TAG=gh-<run_id>-<attempt>`; upload with
+  `wrangler versions upload --tag <tag> --message <sha>`, deploy that id
+  `@100%`. Transient failures (`tools/ci/retry-classifiers.ts`, such as 10013)
+  retry the same id, never a second upload; outer retries reuse the tagged
+  version.
+- `wrangler triggers deploy` applies routes, custom domains, crons, queue
+  consumers and workflows.
+- Automatic deploy stops for a pending Durable Object migration or fresh script.
+  An operator must approve a separate bootstrap or migration operation. Do not
+  retry without the split tag; classic `wrangler deploy` can apply a migration
+  and start serving in one operation. Earlier-synced secrets carry over.
+- Before secret sync and on failure, a read-only check reports newest-vs-active
+  mismatches in the job summary with an error annotation.
+- Failures upload `~/.config/.wrangler/logs` as `wrangler-logs-*` after
+  `tools/ci/collect-wrangler-logs.ts` drops files with secrets or
+  credential-shaped strings.
 
 ## Related
 

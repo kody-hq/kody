@@ -4,6 +4,7 @@ import { pageNavigationForMatches } from './page-navigation.ts'
 
 type WorkspaceLayoutPolicy = 'private' | 'profile' | 'resource'
 declare module '@tanstack/router-core' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface StaticDataRouteOption {
 		workspaceLayout?: WorkspaceLayoutPolicy
 	}
@@ -19,7 +20,7 @@ type LayoutMatch = Parameters<typeof pageNavigationForMatches>[0][number] & {
 
 /** Presentation only. Each existing loader still authorizes its own resource. */
 export function workspaceLayoutNavigation(
-	matches: readonly LayoutMatch[],
+	matches: ReadonlyArray<LayoutMatch>,
 	session: Pick<SessionInfo, 'username' | 'organizations'> | null,
 ) {
 	if (

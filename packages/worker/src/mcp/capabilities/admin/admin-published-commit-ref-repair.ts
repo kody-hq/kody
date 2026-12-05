@@ -101,7 +101,7 @@ export const adminPublishedCommitRefRepairCapability = defineDomainCapability(
 		name: 'adminPublishedCommitRefRepair',
 		contextRuns: 'deny',
 		description:
-			'Find published packages whose published_commit is not reachable from any Artifacts ref (a publish advanced the pointer but the git ref never moved), and repair them from the published source snapshot. Repair backs up the source row, refs, and affected sessions to KV, commits the snapshot tree as a fast-forward child of the default-branch tip, confirms the ref, moves session branches and records that pointed at the lost commit, then advances published_commit and rebuilds artifacts. Never force-pushes the default branch and never deletes. Packages with no snapshot are reported as unrecoverable. dryRun defaults to true; apply requires packageIds. One page per execute; resume with nextCursor until null.',
+			'Repair published_commit unreachable from Artifacts refs. Back up rows, refs and sessions to KV; fast-forward the default branch from its tip using the published source snapshot, verify it, repoint affected sessions, advance published_commit and rebuild. No force-push or delete. Missing snapshot is unrecoverable. dryRun defaults true; apply requires packageIds. Page one call at a time until nextCursor is null.',
 		keywords: [
 			'admin',
 			'package',

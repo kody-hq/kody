@@ -89,7 +89,7 @@ test('skill reads deduplicate retries, preserve attribution, isolate organizatio
 	expect(
 		await log.skillReadSummary({ ...input, packageIds: [] }),
 	).toMatchObject({ instructionReads: 0, readers: 0, recentReads: [] })
-	const exported: SkillReadEvent[] = []
+	const exported: Array<SkillReadEvent> = []
 	let cursor: string | undefined
 	do {
 		const page = await exportRunRecords({

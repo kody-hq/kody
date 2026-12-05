@@ -889,6 +889,13 @@ function describeFailure(
 	const failure = readErrorBody(body)
 	const code = failure?.code ?? null
 	const detail = failure?.message ? ` Server said: ${failure.message}` : ''
+	if (code === 'execution_context_lease_invalid') {
+		return new CapabilityProxyError(
+			failure?.message ??
+				`Execution context hop lease was rejected with HTTP ${status} (${url.pathname}).`,
+			{ status, code },
+		)
+	}
 	if (status === 401) {
 		const message = isScopedApiToken(token)
 			? rejectedApiTokenMessage(detail)

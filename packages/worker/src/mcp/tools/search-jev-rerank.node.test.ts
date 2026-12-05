@@ -882,3 +882,43 @@ test('evaluateJevSearchNecessity: mixed kinds run Jev only when the top gap is n
 		),
 	).toEqual({ run: true, reason: 'tight-gap' })
 })
+
+test('rerankSearchCandidatesWithJev sends candidate.rerankSummary in the skinny card when present', async () => {
+	const seenCards: Array<unknown> = []
+	const run = vi.fn(
+		(
+			_model: string,
+			input: {
+				state?: { candidates?: Array<{ id: string; summary: string }> }
+				questions: Record<string, unknown>
+			},
+		) => {
+			seenCards.push(...(input.state?.candidates ?? []))
+			return Promise.resolve({
+				answers: scoreAnswersForQuestions(input.questions, (key) =>
+					key === 'c0'
+						? { score: 3, confidence: 0.9 }
+						: { score: 1, confidence: 0.9 },
+				),
+			})
+		},
+	)
+	const pool = makeNecessityRunPool()
+	pool[0] = {
+		...pool[0]!,
+		type: 'guide',
+		id: 'execution_contexts',
+		title: 'Execution contexts',
+		rerankSummary:
+			'Time limits on a machine: 90 s for execute, 5 minutes for jobs and workflows.',
+	}
+	const result = await rerank(run, { candidates: pool, limit: 5 })
+	expect(result.outcome).toBe('applied')
+	expect(seenCards).toContainEqual(
+		expect.objectContaining({
+			id: 'execution_contexts',
+			summary:
+				'Time limits on a machine: 90 s for execute, 5 minutes for jobs and workflows.',
+		}),
+	)
+})

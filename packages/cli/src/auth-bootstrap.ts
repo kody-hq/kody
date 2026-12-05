@@ -51,7 +51,7 @@ export const cliTokenLifetimeAliases = {
 	},
 } as const
 
-type CliTokenLifetimeAlias = keyof typeof cliTokenLifetimeAliases
+export type CliTokenLifetimeAlias = keyof typeof cliTokenLifetimeAliases
 
 /**
  * Resolved lifetime for redeem. Alias form keeps the label only for the

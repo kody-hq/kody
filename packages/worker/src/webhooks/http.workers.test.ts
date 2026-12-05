@@ -13,7 +13,10 @@ import {
 	type ResolvableInvocationRecord,
 } from '#worker/package-invocations/idempotency.ts'
 import type * as PackageInvocationServiceModule from '#worker/package-invocations/service.ts'
-import type { PackageWebhookManifestEntry } from '#worker/package-registry/manifest.ts'
+import {
+	parseAuthoredPackageJson,
+	type PackageWebhookManifestEntry,
+} from '#worker/package-registry/manifest.ts'
 import { clearRunRecords, listRunRecords } from '#worker/run-records/service.ts'
 import {
 	buildWebhookTimestampBodyPayload,
@@ -38,7 +41,7 @@ import {
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import {
-	ensureSavedPackageCodemodsOptedOutAtColumn,
+	ensureSavedPackageOwnerSettingColumns,
 	ensureSavedPackageInternetVisibleColumn,
 } from '#worker/package-registry/internet-visible-column-test-schema.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
@@ -182,7 +185,7 @@ async function ensureSchema(db: D1Database) {
 		)
 		.run()
 	await ensureSavedPackageInternetVisibleColumn(db)
-	await ensureSavedPackageCodemodsOptedOutAtColumn(db)
+	await ensureSavedPackageOwnerSettingColumns(db)
 	for (const [table, slugColumn] of [
 		['package_slug_redirects', 'old_slug'],
 		['package_kody_id_redirects', 'old_kody_id'],
@@ -2520,6 +2523,36 @@ test('oidc-jwt verification checks the bearer JWT before the export runs and nev
 		expect(invoked(-1).params.request.headers).not.toHaveProperty(
 			'authorization',
 		)
+
+		const content = JSON.stringify({
+			name: '@acme/push',
+			exports: { './handle-sentry-webhook': './src/handle.ts' },
+			kody: {
+				description: 'OIDC push receiver',
+				webhooks: [
+					{
+						name: 'pubsub-push',
+						export: './handle-sentry-webhook',
+						responseMode: 'sync',
+						verification: {
+							type: 'oidc-jwt',
+							issuer,
+							jwksUrl,
+							audience,
+						},
+					},
+				],
+			},
+		})
+		mocks.loadPackageManifestBySourceId.mockResolvedValue({
+			manifest: parseAuthoredPackageJson({ content, mode: 'published' }),
+		})
+		expect(
+			await deliver(
+				`Bearer ${await mint({ email: undefined, email_verified: undefined })}`,
+			),
+		).toBe(200)
+		expect(mocks.invokePackageExport).toHaveBeenCalledTimes(2)
 	} finally {
 		vi.unstubAllGlobals()
 	}

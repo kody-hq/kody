@@ -17,6 +17,7 @@ type CloudflareEmailClientConfig = {
 	apiBaseUrl?: string
 	apiToken?: string
 	retryTransportErrors?: boolean
+	privateDelivery?: boolean
 }
 
 const defaultCloudflareApiBaseUrl = 'https://api.cloudflare.com'
@@ -29,9 +30,9 @@ type CloudflareApiEnvelope = {
 	}>
 	result?: {
 		message_id?: string
-		delivered?: string[]
-		permanent_bounces?: string[]
-		queued?: string[]
+		delivered?: Array<string>
+		permanent_bounces?: Array<string>
+		queued?: Array<string>
 	}
 }
 
@@ -100,7 +101,10 @@ async function sendViaCloudflareApi(
 	config: Required<
 		Pick<CloudflareEmailClientConfig, 'accountId' | 'apiBaseUrl' | 'apiToken'>
 	> &
-		Pick<CloudflareEmailClientConfig, 'retryTransportErrors'>,
+		Pick<
+			CloudflareEmailClientConfig,
+			'retryTransportErrors' | 'privateDelivery'
+		>,
 	message: OutboundEmail & OutboundEmailCc,
 ): Promise<CloudflareSendResult> {
 	const endpoint = new URL(
@@ -131,12 +135,14 @@ async function sendViaCloudflareApi(
 				!isRetryableFetchError(error)
 			)
 				throw error
-			console.warn('cloudflare-email-api-request-retrying', error)
+			if (!config.privateDelivery)
+				console.warn('cloudflare-email-api-request-retrying', error)
 			await new Promise((resolve) => setTimeout(resolve, 250))
 			return send()
 		})
 	} catch (error) {
-		console.warn('cloudflare-email-api-request-failed', error)
+		if (!config.privateDelivery)
+			console.warn('cloudflare-email-api-request-failed', error)
 		return {
 			ok: false,
 			error:
@@ -153,22 +159,24 @@ async function sendViaCloudflareApi(
 		response.ok
 			? await response.json()
 			: await response.json().catch((error: unknown) => {
-					reportHandledError('send-via-cloudflare-api-error-body-read', error)
+					if (!config.privateDelivery)
+						reportHandledError('send-via-cloudflare-api-error-body-read', error)
 					bodyError = error instanceof Error ? error.message : String(error)
 					return null
 				})
 	) as CloudflareApiEnvelope | null
 	if (!response.ok || payload?.success !== true) {
-		console.warn(
-			'cloudflare-email-api-failed',
-			JSON.stringify({
-				status: response.status,
-				body: payload,
-				...(bodyError ? { bodyError } : {}),
-				to: redactRecipients(message.to),
-				from: message.from,
-			}),
-		)
+		if (!config.privateDelivery)
+			console.warn(
+				'cloudflare-email-api-failed',
+				JSON.stringify({
+					status: response.status,
+					body: payload,
+					...(bodyError ? { bodyError } : {}),
+					to: redactRecipients(message.to),
+					from: message.from,
+				}),
+			)
 		const providerCode = payload?.errors?.[0]?.code
 		return {
 			ok: false,
@@ -188,18 +196,19 @@ async function sendViaCloudflareApi(
 		payload.result,
 	)
 	if (bounceError) {
-		console.warn(
-			'cloudflare-email-api-permanent-bounce',
-			JSON.stringify({
-				to: redactRecipients(message.to),
-				from: message.from,
-				subject: message.subject,
-				permanent_bounces: redactRecipients(
-					payload.result?.permanent_bounces ?? [],
-				),
-				message_id: payload.result?.message_id ?? null,
-			}),
-		)
+		if (!config.privateDelivery)
+			console.warn(
+				'cloudflare-email-api-permanent-bounce',
+				JSON.stringify({
+					to: redactRecipients(message.to),
+					from: message.from,
+					subject: message.subject,
+					permanent_bounces: redactRecipients(
+						payload.result?.permanent_bounces ?? [],
+					),
+					message_id: payload.result?.message_id ?? null,
+				}),
+			)
 		return {
 			ok: false,
 			error: bounceError,
@@ -383,11 +392,13 @@ export async function sendCloudflareEmail(
 				apiBaseUrl,
 				apiToken: config.apiToken!.trim(),
 				retryTransportErrors: config.retryTransportErrors,
+				privateDelivery: config.privateDelivery,
 			},
 			normalized,
 		)
 	}
 
-	logSkippedEmail('cloudflare-email-unconfigured', normalized)
+	if (!config.privateDelivery)
+		logSkippedEmail('cloudflare-email-unconfigured', normalized)
 	return { ok: false, skipped: true }
 }

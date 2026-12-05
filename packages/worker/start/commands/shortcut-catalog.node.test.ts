@@ -3,7 +3,7 @@ import type { AppHotkey } from '@tanstack/react-hotkeys'
 import { appHotkeys } from './hotkeys.ts'
 import { groupShortcuts, shortcutContexts } from './shortcut-catalog.ts'
 
-const hotkeys = Object.values(appHotkeys) as AppHotkey[]
+const hotkeys = Object.values(appHotkeys) as Array<AppHotkey>
 
 test('global shortcuts are listed apart from every context', () => {
 	const { global, sections } = groupShortcuts({ hotkeys, current: [] })

@@ -117,7 +117,7 @@ export const adminPreBindingArtifactRebuildCapability = defineDomainCapability(
 		name: 'adminPreBindingArtifactRebuild',
 		contextRuns: 'deny',
 		description:
-			'Fleet scan/apply for published packages whose stored isolate bundles (module, importable, job, app; not browser app-client) were built before package fetch/kody became lexically bound (GHSA-5fv3), including bundles that inline other packages. In those bundles a wrapper package can be attributed to its caller. Rebuilds artifacts only at the current published commit (no source, version, visibility, enablement, job, or hostname change) and rechecks each target afterwards (a target that does not read as current yet is reported rebuilt_unverified, not failed). One page per execute; resume with nextCursor until null. Pass maxTargets to split a package with many targets across calls. dryRun default is true.',
+			'Rebuild pre-binding module/importable/job/app bundles (GHSA-5fv3), not browser app-client bundles. Works at the current published commit without source, version, visibility, enablement, job or hostname changes. Rechecks each target; not yet current is rebuilt_unverified, not failed. dryRun defaults true. Page one call at a time until nextCursor is null. Use maxTargets to split large packages.',
 		keywords: [
 			'admin',
 			'package',

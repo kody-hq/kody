@@ -352,6 +352,53 @@ test('approve-publish resolves HEAD, missing published, and missing HEAD diffs',
 	expect(missingHead.diff).toEqual(emptyDiff)
 })
 
+test('approve-publish only warns about unpinned verification unchanged in the pending revision', async () => {
+	const publishedCommit = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+	const pendingCommit = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+	const verification = {
+		type: 'oidc-jwt',
+		issuer: 'https://idp.acme.dev',
+		jwksUrl: 'https://idp.acme.dev/jwks',
+		audience: 'https://hooks.acme.dev/push',
+	}
+	const manifest = (pin?: { sub?: string; audience?: string }) =>
+		JSON.stringify({
+			name: '@user/notes',
+			exports: { '.': './src/index.ts' },
+			kody: {
+				description: 'Webhook package',
+				webhooks: [
+					{
+						name: 'push',
+						export: '.',
+						verification: { ...verification, ...pin },
+					},
+				],
+			},
+		})
+	mockModule.writablePackage = unlockedPackage
+	mockModule.getEntitySourceById.mockResolvedValue(sourceRow(publishedCommit))
+	let pending = manifest()
+	mockModule.loadPublicTreeFiles.mockImplementation(async ({ commit }) => ({
+		files: {
+			'package.json': commit === publishedCommit ? manifest() : pending,
+		},
+		fromListingSnapshot: false,
+	}))
+
+	expect(
+		(await loadApproveOk(pendingCommit)).oidcWebhookPublishNotice,
+	).toContain('Existing oidc-jwt webhooks "push" have no sender pin')
+	pending = manifest({ sub: 'acme:push' })
+	expect(
+		(await loadApproveOk(pendingCommit)).oidcWebhookPublishNotice,
+	).toBeNull()
+	pending = manifest({ audience: 'https://hooks.acme.dev/other' })
+	expect(
+		(await loadApproveOk(pendingCommit)).oidcWebhookPublishNotice,
+	).toBeNull()
+})
+
 test('approve-publish mutation rejects a short commit SHA', async () => {
 	mockModule.writablePackage = lockedPackage
 	mockModule.getEntitySourceById.mockResolvedValue(sourceRow(fullCommit))

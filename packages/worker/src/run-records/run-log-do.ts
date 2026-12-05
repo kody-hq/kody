@@ -40,7 +40,10 @@ import {
 	getRecoveryBookmark,
 	restoreToBookmark,
 } from '#worker/dr/do-pitr.ts'
-import { terminalWorkflowStatusValues } from '#worker/package-runtime/workflow-statuses.ts'
+import {
+	deadTerminalWorkflowStatusValues,
+	terminalWorkflowStatusValues,
+} from '#worker/package-runtime/workflow-statuses.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import {
 	countHopRecordingFailure,
@@ -146,7 +149,7 @@ const metaSchemaVersionKey = 'schema_version'
 /** YYYYMMDD coverage floor for warm v12→v13 (no backfill). Fresh DOs omit this. */
 const metaRunDayCountsSinceKey = 'run_day_counts_since'
 /** Bump when initializeSchema's DDL set changes; warm objects skip DDL. */
-export const runLogSchemaVersion = 25
+export const runLogSchemaVersion = 26
 
 function utcDayToMetaInt(day: string): number {
 	return Number(day.replaceAll('-', ''))
@@ -785,6 +788,7 @@ function mapWorkflowProjectionRow(
 		completedAt:
 			row['completed_at'] == null ? null : String(row['completed_at']),
 		lastError: row['last_error'] == null ? null : String(row['last_error']),
+		retryHint: row['retry_hint'] == null ? null : String(row['retry_hint']),
 		enqueuedCommit:
 			row['enqueued_commit'] == null ? null : String(row['enqueued_commit']),
 		sourceRevision: parseWorkflowProjectionSourceRevision(
@@ -1137,7 +1141,8 @@ class RunLogBase extends DurableObject<Env> {
 				last_error TEXT,
 				enqueued_commit TEXT,
 				source_revision TEXT,
-				progress_json TEXT
+				progress_json TEXT,
+				retry_hint TEXT
 			)
 		`)
 		if (installedVersion != null && installedVersion < 14) {
@@ -1148,6 +1153,9 @@ class RunLogBase extends DurableObject<Env> {
 		}
 		if (installedVersion != null && installedVersion < 24) {
 			this.migrateWorkflowProjectionProgressForV24()
+		}
+		if (installedVersion != null && installedVersion < 26) {
+			this.migrateWorkflowProjectionRetryHintForV26()
 		}
 		this.sql.exec(
 			`CREATE INDEX IF NOT EXISTS idx_workflow_projections_created
@@ -1537,6 +1545,16 @@ class RunLogBase extends DurableObject<Env> {
 		try {
 			this.sql.exec(
 				`ALTER TABLE workflow_projections ADD COLUMN progress_json TEXT`,
+			)
+		} catch {
+			// Column already present on a partially migrated object.
+		}
+	}
+
+	private migrateWorkflowProjectionRetryHintForV26() {
+		try {
+			this.sql.exec(
+				`ALTER TABLE workflow_projections ADD COLUMN retry_hint TEXT`,
 			)
 		} catch {
 			// Column already present on a partially migrated object.
@@ -4039,18 +4057,31 @@ class RunLogBase extends DurableObject<Env> {
 		const terminalPlaceholders = workflowProjectionTerminalStatuses
 			.map(() => '?')
 			.join(', ')
+		// The first recorded failure of a dead run is its reason: a later engine
+		// read (a cancel racing the failure) must not replace it.
+		const firstFailureKept = `workflow_projections.last_error IS NOT NULL AND COALESCE(workflow_projections.status, '') IN (${deadTerminalWorkflowStatusValues
+			.map((status) => `'${status}'`)
+			.join(', ')})`
 		this.sql.exec(
 			`INSERT INTO workflow_projections (
 				id, binding_name, source_type, package_id, kody_id, source_id,
 				workflow_name, export_name, idempotency_key, run_at, plan_date,
 				status, created_at, updated_at, completed_at, last_error,
-				enqueued_commit, source_revision
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				retry_hint, enqueued_commit, source_revision
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				status = excluded.status,
 				updated_at = excluded.updated_at,
 				completed_at = COALESCE(excluded.completed_at, workflow_projections.completed_at),
-				last_error = COALESCE(excluded.last_error, workflow_projections.last_error)
+				retry_hint = CASE
+					WHEN ${firstFailureKept} THEN workflow_projections.retry_hint
+					WHEN excluded.last_error IS NULL THEN workflow_projections.retry_hint
+					ELSE excluded.retry_hint
+				END,
+				last_error = CASE
+					WHEN ${firstFailureKept} THEN workflow_projections.last_error
+					ELSE COALESCE(excluded.last_error, workflow_projections.last_error)
+				END
 			WHERE excluded.updated_at >= workflow_projections.updated_at
 				AND (
 					COALESCE(workflow_projections.status, '') NOT IN (${terminalPlaceholders})
@@ -4072,6 +4103,7 @@ class RunLogBase extends DurableObject<Env> {
 			updatedAt,
 			input.completedAt ?? null,
 			input.lastError ?? null,
+			input.lastError == null ? null : (input.retryHint ?? null),
 			input.enqueuedCommit ?? null,
 			input.sourceRevision ?? null,
 			...workflowProjectionTerminalStatuses,

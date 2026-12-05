@@ -28,7 +28,7 @@ export function PublicFileShell({
 }: {
 	scope: { orgSlug: string; rootId: string; token: string }
 	file: SharedItem
-	files: SharedItem[]
+	files: Array<SharedItem>
 	children: ReactNode
 	openUse?: boolean
 }) {
@@ -36,7 +36,7 @@ export function PublicFileShell({
 		`/shared-files/${scope.orgSlug}/${scope.rootId}/${scope.token}?item=${id}`
 	const asset = `/shared-file-assets/${scope.orgSlug}/${scope.rootId}/${scope.token}/${file.id}`
 	const byId = new Map(files.map((item) => [item.id, item])),
-		chain: SharedItem[] = [],
+		chain: Array<SharedItem> = [],
 		seen = new Set<string>()
 	let current: SharedItem | undefined = file
 	while (current && !seen.has(current.id)) {

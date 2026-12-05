@@ -232,6 +232,20 @@ export async function getOpenPackageMergeRequestForBranch(
 	return row ? mapRow(row) : null
 }
 
+export async function countOpenPackageMergeRequests(
+	db: D1Database,
+	input: { packageId: string; ownerUserId: string },
+): Promise<number> {
+	const row = await db
+		.prepare(
+			`SELECT COUNT(*) AS count FROM package_merge_requests
+			 WHERE package_id = ? AND owner_user_id = ? AND status = 'open'`,
+		)
+		.bind(input.packageId, input.ownerUserId)
+		.first<{ count: number }>()
+	return row?.count ?? 0
+}
+
 export async function listPackageMergeRequests(
 	db: D1Database,
 	input: {

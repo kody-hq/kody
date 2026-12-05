@@ -59,46 +59,20 @@ Provide the user a URL like:
 
 ## Approval policy reminders
 
-- Saving writes the reviewed list with the secret. Enter public host names such
-  as `api.example.com` or `https://api.example.com`. Correct invalid entries
-  before saving. Kody lowercases and deduplicates the saved list.
-- When replacing a key, the field starts with the current hosts plus any hosts
-  suggested by the link. Edit that list to replace it. A blank field keeps the
-  current hosts. For a new key, a blank field gives it no approved hosts.
-- To approve a host later, open **`/@<org-slug>/-/connect/secrets`** (`name` /
-  `names` and `hosts`). Package grants use `/@<slug>/-/secrets/approve`.
-- `hosts` must be hostname-shaped. Truncated or path-bearing values are rejected
-  on that page and are not written to `allowedHosts`.
+The form lowercases and deduplicates approved hosts. For replacements it starts
+with current plus suggested hosts; a blank field keeps the current list. A new
+Key with no approved hosts sends nowhere. See
+[host approval](./credentials.md#host-approval) for adding hosts later.
 
 ## Package approval URLs (after a package exists)
 
-Package approval rules live in [Secrets](./secrets.md#two-approvals-both-yours)
-(`guide:secrets`). `resourceLock({ kind: 'secret', name, package_id })` returns
-the approval URL. Send the link and wait. For an unadopted community fork, adopt
-it after reviewing the source or send the approval link. When the secret's
-`allowed_packages` list is non-empty, every package that is not on it needs the
-approval link, including packages you authored or adopted.
-
-- Single secret:
-  `/@<slug>/-/secrets/user/{secretName}?package_id={savedPackageId}&package={kodyId}`
-- Multiple secrets for one package (preferred):
-  `/@<slug>/-/secrets/approve?package_id={savedPackageId}&package={kodyId}&names={secret1},{secret2}`
-
-Prefer the bulk `/@<slug>/-/secrets/approve?...&names=...` URL whenever two or
-more secrets still need package approval. The account UI shows every listed
-secret and lets the user approve them in one click.
+Follow [package approval](./credentials.md#package-approval). Use the link
+returned by `resourceLock` or the save/publish result; prefer the bulk link for
+several Keys.
 
 ## Agent instructions
 
-1. Generate the URL with the required `name` and any optional params.
-   - When using `scope=package`, include the saved package id in `packageId`.
-2. Ask the user to open the URL in their browser.
-3. Wait until they confirm the secret is saved.
-4. If the secret will back a package or package app, run the authenticated smoke
-   test described in `guide: "integration_bootstrap"` before saving the
-   downstream package.
-5. For common non-OAuth integrations, continue with
-   `guide: "secret_backed_integration"` after the secret exists.
-6. Map the declared need to the saved credential's ID. Use the
-   [scoped credential client](./credentials.md#scoped-clients-credentialkey) for
-   authenticated requests or signing.
+Send the form link, not a chat request for the value. Wait for confirmation,
+then follow the
+[non-OAuth smoke test](./secret-backed-integration.md#default-recipe) and
+[credential mapping](./credentials.md#picking-a-credential).

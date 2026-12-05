@@ -169,7 +169,7 @@ for (const change of ['expired', 'switched'] as const) {
 				mode: 'login',
 			})
 		}
-		const callbackRequests: string[] = []
+		const callbackRequests: Array<string> = []
 		page.on('request', (outgoing) => {
 			if (outgoing.url().startsWith(callbackRedirectUri)) {
 				callbackRequests.push(outgoing.url())

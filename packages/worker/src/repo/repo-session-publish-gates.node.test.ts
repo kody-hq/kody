@@ -1380,3 +1380,44 @@ test('rebaseSession reports merge conflicts as a caller error and leaves the ses
 	expect(mockModule.git.push).not.toHaveBeenCalled()
 	expect(mockModule.updateRepoSession).not.toHaveBeenCalled()
 })
+
+test('session operations on a published session fail as caller errors that say to open a new session', async () => {
+	setCommonSessionFixtures()
+	mockModule.getRepoSessionById.mockResolvedValue(
+		sessionRow({ id: 'session-1', status: 'published' }),
+	)
+	const durable = repoSession()
+	for (const call of [
+		() => durable.runChecks(session),
+		() => durable.getCheckStatus(session),
+		() => durable.sessionLog(session),
+		() => durable.rebaseSession(session),
+		() => durable.publishSession(session),
+		() =>
+			durable.applyEdits({
+				...session,
+				edits: [{ kind: 'write', path: 'README.md', content: 'x' }],
+			}),
+	]) {
+		await expect(call()).rejects.toMatchObject({
+			name: 'McpCallerError',
+			message: expect.stringContaining(
+				'Repo session "session-1" is published, so it is closed',
+			),
+		})
+	}
+	await expect(durable.runChecks(session)).rejects.toThrow(
+		'Call repoOpenSession to start a new session',
+	)
+})
+
+test('session operations on a missing session fail as caller errors', async () => {
+	setCommonSessionFixtures()
+	mockModule.getRepoSessionById.mockResolvedValue(null)
+	await expect(
+		repoSession().runChecks({ ...session, sessionId: 'none' }),
+	).rejects.toMatchObject({
+		name: 'McpCallerError',
+		message: expect.stringContaining('Repo session "none" was not found.'),
+	})
+})

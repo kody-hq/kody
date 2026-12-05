@@ -192,3 +192,90 @@ test('executor needs read as visitor-supplied, and only provider matches are lis
 		},
 	])
 })
+
+test('an unbound need names a same-named Key locked to the package that has no provider, with the fix', async () => {
+	const t = await setup()
+	const mail = await t.storeKey('mail', null)
+	await t.env.APP_DB.prepare(
+		`UPDATE secret_entries SET allowed_packages = ? WHERE id = ?`,
+	)
+		.bind(JSON.stringify([t.savedPackage.id]), mail)
+		.run()
+	const needsByKey = async () =>
+		Object.fromEntries(
+			(
+				await describePackageCredentialNeeds({
+					env: t.env,
+					request: t.requestAs('bea', 'owner'),
+					ownerUserId: t.acmeId,
+					sourceId: t.savedPackage.sourceId,
+					packageId: t.savedPackage.id,
+				})
+			).map((need) => [need.key, need]),
+		)
+
+	// A Key locked to the package is not a Key stored for the package, so its name
+	// alone does not fill the need.
+	const before = await needsByKey()
+	expect(before.mail).toMatchObject({
+		status: 'unbound',
+		autoPick: null,
+		source: 'auto',
+		yourOptions: [],
+		possibleMatchCount: 1,
+		nearMisses: [
+			{
+				id: mail,
+				name: 'mail',
+				scope: 'org',
+				kind: 'secret',
+				provider: null,
+				reason: 'no_provider',
+			},
+		],
+	})
+	expect(before.mail?.nearMisses[0]?.hint).toBe(
+		`Credential "mail" (id ${mail}) is named like this need but has no provider, and only a Key stored for this package (package scope) matches a need by name. To fill it, set its provider with credentialUpdate { credential_id: "${mail}", provider: "resend" }, or map it to this need with credentialMappingPropose (mine: { "mail": { id: "${mail}" } }).`,
+	)
+	expect(before.chat?.nearMisses).toEqual([])
+
+	await t.env.APP_DB.prepare(
+		`UPDATE secret_entries SET provider = 'postmark' WHERE id = ?`,
+	)
+		.bind(mail)
+		.run()
+	expect((await needsByKey()).mail?.nearMisses).toEqual([
+		expect.objectContaining({
+			name: 'mail',
+			provider: 'postmark',
+			reason: 'provider_mismatch',
+			hint: expect.stringContaining(
+				`its provider is "postmark", and this need takes provider "resend"`,
+			),
+		}),
+	])
+
+	// Mapped to none on purpose: the mapping wins, so no fix is offered.
+	await t.apply('bea', 'owner', [
+		{ target: mine, needKey: 'mail', credentials: [] },
+	])
+	expect((await needsByKey()).mail).toMatchObject({
+		status: 'unbound',
+		source: 'mine',
+		nearMisses: [],
+	})
+	await t.apply('bea', 'owner', [
+		{ target: mine, needKey: 'mail', credentials: null },
+	])
+
+	await t.env.APP_DB.prepare(
+		`UPDATE secret_entries SET provider = 'resend' WHERE id = ?`,
+	)
+		.bind(mail)
+		.run()
+	expect((await needsByKey()).mail).toMatchObject({
+		status: 'ready',
+		autoPick: 'mail',
+		nearMisses: [],
+	})
+})

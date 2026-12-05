@@ -42,6 +42,7 @@ import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.t
 import { describeUserExecutionChain } from '#worker/execution-contexts/service.ts'
 import { ranOnFromMetadata } from '#worker/execution-contexts/routing.ts'
 import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+import { hostedExecuteTransportBudgetMs } from '#mcp/execute-transport-budget.ts'
 import {
 	runRecordMaxIdempotencyKeyLength,
 	type RunRecordHandle,
@@ -78,14 +79,20 @@ const executeOutputSchema = z.object({
 		.optional(),
 })
 
+const defaultExecutorTimeoutSeconds = Math.round(
+	defaultExecutorTimeoutMs / 1000,
+)
+const hostedExecuteTransportBudgetSeconds = Math.round(
+	hostedExecuteTransportBudgetMs / 1000,
+)
+
 export const executeCapability = defineDomainCapability(
 	capabilityDomainNames.meta,
 	{
 		name: 'execute',
 		contextRuns: 'deny',
 		orgPermission: 'org:execute',
-		description:
-			'Run `execute({ code, params })`: one ephemeral ESM module whose default export receives `params`. Example: `export default async function main(params) { return await kody.emailSend(params) }`. Same user and module graph reuse one isolate for the UTC day when varying args stay in `params`. Use this inside package and execute runtimes when reusable code needs the same module execution surface as the public MCP execute tool.',
+		description: `Run \`execute({ code, params })\` from a package or execute runtime. The ephemeral ESM default export receives params: \`export default async function main(params) { return await kody.emailSend(params) }\`. Same user/graph reuses a UTC-day isolate; vary params. Hosted budget: ${defaultExecutorTimeoutSeconds}s; MCP returns inProgress after ${hostedExecuteTransportBudgetSeconds}s, then poll runGet. See \`guide:execution_contexts#time-limits-on-a-machine\` and \`docs/use/execute.md#time-limits\`.`,
 		keywords: ['execute', 'kody', 'module', 'sandbox', 'runtime', 'params'],
 		readOnly: false,
 		idempotent: false,

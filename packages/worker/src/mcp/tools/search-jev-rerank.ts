@@ -344,7 +344,9 @@ function buildJevSearchSkinnyCard(
 ): JevSearchSkinnyCard {
 	const match = candidate.match
 	let summary = ''
-	if ('description' in match && typeof match.description === 'string') {
+	if (candidate.rerankSummary) {
+		summary = candidate.rerankSummary
+	} else if ('description' in match && typeof match.description === 'string') {
 		summary = match.description
 	} else if ('summary' in match && typeof match.summary === 'string') {
 		summary = match.summary
@@ -369,7 +371,7 @@ function buildJevSearchSkinnyCard(
 		type: candidate.type,
 		id: candidate.id,
 		title: oneLine(candidate.title, 80),
-		summary: oneLine(summaryWithExport, 160),
+		summary: oneLine(summaryWithExport, candidate.rerankSummary ? 280 : 160),
 		...(domain ? { domain: oneLine(domain, 64) } : {}),
 		...(exportSubpath ? { exportSubpath: oneLine(exportSubpath, 64) } : {}),
 	}

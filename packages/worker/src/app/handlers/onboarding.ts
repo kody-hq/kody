@@ -261,6 +261,7 @@ export async function loadOnboardingResumeProgress(
 	userId: OwnerId,
 	personId: OwnerId,
 ): Promise<OnboardingWizardProgress> {
+	// Agent connections belong to the person; the access win is scoped to the org.
 	const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(env)
 	const [inbound, hasAccessWin] = await Promise.all([
 		loadInboundMcpConnectionState(helpers, personId),

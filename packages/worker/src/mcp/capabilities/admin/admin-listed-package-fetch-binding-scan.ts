@@ -99,7 +99,7 @@ export const adminListedPackageFetchBindingScanCapability =
 		name: 'adminListedPackageFetchBindingScan',
 		contextRuns: 'deny',
 		description:
-			"Read-only scan of the stored bundles of every package on a credential's allowed packages list for reads of fetch through the global object (globalThis.fetch, self.fetch). Per package: whether such reads exist, whether they sit in a single-package bundle (bindable in place), in a bundle that inlines other packages (needs a rebuild from source, with or without an npm install), or reach the global object in a way the on-load bind does not cover (unbound_reads: another name for the global object, followed through assignments, properties, parameters and return values). Reads that cannot be resolved either way are reported separately as an upper bound. Writes nothing. One page per call, cut short once it has read a fixed number of bundles, so a package with many bundles can span pages (partial: true). Resume with nextCursor until null.",
+			"Read-only scan for globalThis.fetch, self.fetch and indirect global reads in stored bundles on a credential's allowlist. Single-package bundles can bind in place; bundles that inline packages need source rebuilds. unbound_reads traces aliases outside the on-load bind; unresolved reads are a separate upper bound. Bundle limits can split a package across pages (partial: true). Resume with nextCursor until null.",
 		keywords: [
 			'admin',
 			'credential',

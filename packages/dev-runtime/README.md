@@ -1,13 +1,7 @@
 # @kodycodes/dev-runtime
 
-The real [Kody](https://kody.codes) workers, built to run on your machine for
-`kody dev`.
-
-You don't need to install this package yourself. The first time you run
-`kody dev` from
-[`@kodycodes/cli`](https://www.npmjs.com/package/@kodycodes/cli), the CLI
-installs the matching version of `@kodycodes/dev-runtime` into the Kody cache
-and starts it for you. Both packages are released together at the same version.
+`kody dev` installs and starts this matching-version local worker bundle for
+[the CLI](https://www.npmjs.com/package/@kodycodes/cli). No separate install.
 
 ```bash
 cd ./my-package
@@ -16,17 +10,10 @@ npx @kodycodes/cli@latest dev
 
 ## What's inside
 
-- The hosted origin, platform, runtime, jobs and highlight workers, plus a mock
-  Cloudflare worker for Artifacts.
-- Local wrangler configs for those workers, with local D1, Durable Objects, KV,
-  R2, queues, workflows and worker loaders.
-- D1 migrations initialize local database state.
-
-Your package app runs through the same package runtime as hosted Kody:
-`packageStorage` uses the real StorageRunner Durable Object, and `events`,
-`email`, `workflows`, realtime, jobs and `kody.*` capability calls run the real
-handlers against local data. Nothing is proxied to hosted Kody, and nothing you
-do locally touches your hosted account.
+The origin, platform, runtime, jobs, and highlight workers use local D1, Durable
+Objects, KV, R2, queues, workflows, and loaders. The CLI mocks Artifacts.
+Package storage, events, email, workflows, realtime, jobs, and capabilities run
+their handlers against local data, not your hosted account.
 
 ## What's mocked
 

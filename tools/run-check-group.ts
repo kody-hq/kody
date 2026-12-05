@@ -45,7 +45,7 @@ export const checkGroups = {
 		{ name: 'skills-lock:check', tool: 'tools/check-skills-lock.ts' },
 		{ name: 'npm-floor:check', tool: 'tools/check-npm-install-floor.ts' },
 	],
-} as const satisfies Record<string, readonly CheckGroupMember[]>
+} as const satisfies Record<string, ReadonlyArray<CheckGroupMember>>
 
 export type CheckGroupName = keyof typeof checkGroups
 
@@ -81,11 +81,11 @@ export async function runCheckGroup(
 		log?: (line: string) => void
 		runMember?: (member: CheckGroupMember) => Promise<number>
 	} = {},
-): Promise<{ ok: boolean; failed: string[] }> {
+): Promise<{ ok: boolean; failed: Array<string> }> {
 	const log = options.log ?? ((line) => console.log(line))
 	const runMember = options.runMember ?? ((member) => runNodeTool(member.tool))
 	const members = checkGroups[groupName]
-	const failed: string[] = []
+	const failed: Array<string> = []
 	for (const member of members) {
 		log(`${groupName}: running ${member.name}`)
 		let code: number

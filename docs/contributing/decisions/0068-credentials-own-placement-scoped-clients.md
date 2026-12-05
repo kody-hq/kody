@@ -25,7 +25,7 @@
   [Amendment 2026-10-15](#amendment-2026-10-15-credential-need-enforcement));
   2026-10-16 (Kent: multiple minted URLs per declared webhook name with instance
   labels and separate Approve each — see
-  [Amendment 2026-10-16](#amendment-2026-10-16-webhook-multi-instance));
+  [Amendment 2026-10-16](#amendment-2026-10-16-webhook-multi-instance-per-declared-name));
   2026-10-16 (Kent: packages that stored a credential stamp may use only
   declared slots; unstamped packages keep the legacy path — see
   [Amendment 2026-10-16](#amendment-2026-10-16-stamped-packages-fail-closed));
@@ -601,7 +601,8 @@ Kent: manifest credential need `kind` becomes **optional**.
   and any an earlier mint created, stay untouched; remint and rotate never
   change them. **Webhook URLs are identities;** the declared webhook name is
   display metadata only. (Amended 2026-10-16: several URLs may share one name —
-  see [Amendment 2026-10-16](#amendment-2026-10-16-webhook-multi-instance).)
+  see
+  [Amendment 2026-10-16](#amendment-2026-10-16-webhook-multi-instance-per-declared-name).)
 
 ## Amendment 2026-10-16: webhook multi-instance per declared name
 

@@ -400,7 +400,7 @@ test('a shallow clone deepens until it reaches the requested commit and the ance
 	).resolves.toBe(true)
 	expect(gitMocks.fetch).toHaveBeenCalledTimes(2)
 	expect(gitMocks.fetch).toHaveBeenLastCalledWith(
-		expect.objectContaining({ depth: 256 }),
+		expect.objectContaining({ depth: 32 }),
 	)
 
 	// Full history and still no ancestor: not a fast-forward, no more fetches.

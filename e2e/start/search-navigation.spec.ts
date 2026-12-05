@@ -45,7 +45,7 @@ test('skills search, sorting, page size and view keep the mounted table and scro
 	await waitForClientHydration(page)
 	const search = page.getByRole('searchbox', { name: 'Search skills' })
 	const check = await watchControl(page, search)
-	const reads: string[] = []
+	const reads: Array<string> = []
 	page.on('request', (request) => {
 		if (request.url().includes('/_serverFn/')) reads.push(request.url())
 	})
@@ -110,7 +110,7 @@ test('admin feedback and system inbox filters retain controls during slow reads'
 			exact: true,
 		})
 		const check = await watchControl(page, control)
-		const requests: string[] = []
+		const requests: Array<string> = []
 		await page.route('**/_serverFn/**', async (route) => {
 			requests.push(decodeURIComponent(route.request().url()))
 			await new Promise((resolve) => setTimeout(resolve, 500))

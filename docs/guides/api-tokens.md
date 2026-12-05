@@ -47,25 +47,21 @@ using the token gets `401 API token was revoked.`
 
 ## Where to call these
 
-- **MCP `api` tool** (preferred for connected agents): pass the JSON above.
-- **CLI**: `npx @kodycodes/cli api tokenList` and
-  `npx @kodycodes/cli api tokenRevoke --params '{"token_id":"<id>"}'` after
-  `npx @kodycodes/cli login` (see [Local CLI execute](./local-execute.md)).
-  Every command picks `--token`, then `KODY_API_TOKEN`, then the one saved CLI
-  credential (`kody login` or `kody auth bootstrap`). `kody whoami` reports that
-  same pick. A leftover token from an older CLI's separate API-token slot is
-  moved into the saved credential when nothing else is saved and the command
-  names no org; a command run with `--org` or `KODY_ORG` never adopts it,
-  because that old token has no org. A terminal `kody login` tries to delete it
-  and says so when it could not. A desktop login
-  (`KODY_CREDENTIAL_SOURCE=login`) never reads or adopts that old slot.
-- **HTTPS**: `GET /v1/tokens` and `DELETE /v1/tokens/{token_id}` on
-  [api.kody.codes](https://api.kody.codes) with a token that holds `token:read`
-  / `token:delete`.
+- **MCP:** Call `api` with the JSON above.
+- **CLI:** After `npx @kodycodes/cli login`, run
+  `npx @kodycodes/cli api tokenList` or
+  `npx @kodycodes/cli api tokenRevoke --params '{"token_id":"<id>"}'`.
+  Precedence: `--token`, `KODY_API_TOKEN`, then the saved credential. Check the
+  selection with `kody whoami`. A legacy token from the separate API-token slot
+  migrates only if no credential is saved and neither `--org` nor `KODY_ORG` is
+  set. Terminal `kody login` tries to remove that slot and reports failure.
+  Desktop login (`KODY_CREDENTIAL_SOURCE=login`) ignores it. See
+  [Local CLI execute](./local-execute.md).
+- **HTTPS:** `GET /v1/tokens` or `DELETE /v1/tokens/{token_id}` with
+  `token:read` or `token:delete` respectively.
 
-Token operations are not `kody.*` capabilities, so `execute` (hosted or
-`--local`) cannot call them, and `search` lists this guide rather than a
-capability.
+These are Open API operations, not `execute` capabilities. Search returns the
+guide, not a callable capability.
 
 ## Only `search` and `execute` in your tool list?
 

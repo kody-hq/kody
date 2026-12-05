@@ -21,11 +21,11 @@ export function buildInternalErrorAgentPrompt(input: { path?: string | null }) {
 			'Something went wrong on our end. The illustrated 500 page was shown.',
 		ids: { path: input.path },
 		likelyCause:
-			'An uncaught server or render failure on kody.codes. The agent does not receive this HTML through MCP/CLI.',
+			'Uncaught server/render failure on kody.codes. MCP/CLI cannot see this HTML.',
 		nextSteps: [
 			'Search recent changes and logs for this path if you have them.',
 			'Reproduce by opening the same path while signed in as me.',
-			'If this is a known package or account action, inspect related runs with runList / runGet.',
+			'For package or account actions, check runList / runGet.',
 		],
 		kodyTools: ['runSummary', 'runList', 'runGet'],
 		docs: [
@@ -41,14 +41,13 @@ export function buildNotFoundErrorAgentPrompt(input: { path?: string | null }) {
 		activity:
 			'Opening a Kody URL that returned the illustrated not-found page (404).',
 		errorCode: 'not_found',
-		errorMessage:
-			'That address is not a page Kody has. It may have moved, never existed, or a package was unpublished.',
+		errorMessage: 'Page not found: moved, nonexistent, or package unpublished.',
 		ids: { path: input.path },
 		likelyCause:
 			'Wrong URL, unpublished package, or a stale link from an email or agent.',
 		nextSteps: [
 			'Confirm the path against routes and public package URLs.',
-			'If this was a package page, search packages and check whether it was unpublished.',
+			'For package pages, search packages and check for unpublish.',
 			'Give me the correct URL or a package install/fork prompt.',
 		],
 		kodyTools: [
@@ -71,8 +70,7 @@ export function buildUnauthorizedErrorAgentPrompt(input: {
 		errorCode: 'unauthorized',
 		errorMessage: 'You are not allowed to view this page.',
 		ids: { path: input.path },
-		likelyCause:
-			'Missing or wrong session, wrong org context, or a page that requires a different role.',
+		likelyCause: 'Missing/wrong session, wrong org, or insufficient role.',
 		nextSteps: [
 			'Confirm I am signed in as the right user and org.',
 			'If this is an org page, check membership and permissions.',
@@ -132,11 +130,11 @@ export function buildPackageNoAccessErrorAgentPrompt(input: {
 		errorMessage: `Signed in as @${input.viewerUsername}, but this account cannot open ${input.packageName}.`,
 		ids: { path: input.path, packageName: input.packageName },
 		likelyCause:
-			'The package exists under the owner org, but this person lacks package:read (package Use) and/or app:execute on the matching app resource. Org membership alone does not include app:execute.',
+			'The package exists. Access requires package:read (package Use) and, for the app, app:execute. Org membership alone does not grant app:execute.',
 		nextSteps: [
-			`Ask @${input.ownerUsername} to grant Use on package ${input.packageName} (accessGrant resource_type package, preset use) so @${input.viewerUsername} can open the package page.`,
-			`For the hosted package app handoff, also grant Use on the app resource with the same package id (accessGrant resource_type app, permissions including app:execute).`,
-			'Do not treat this as a missing or unpublished package. Do not assume an org membership invite alone unlocks the app.',
+			`Ask @${input.ownerUsername} to grant @${input.viewerUsername} Use on ${input.packageName} (accessGrant resource_type package, preset use).`,
+			'For app handoff, also grant Use on the app with the same package ID (accessGrant resource_type app, permissions including app:execute).',
+			'Do not diagnose this as missing/unpublished or rely on an org invite.',
 		],
 		kodyTools: [
 			'search({ entity: "guide:package_sharing" })',
@@ -177,20 +175,18 @@ export function buildPackageAppErrorAgentPrompt(input: {
 		'publish-pending': 'Package app has unpublished changes',
 	}
 	const causes: Record<PackageAppFailureKindForPrompt, string> = {
-		'host-setup':
-			'Host could not load or prepare the package app runtime before package code ran.',
-		'package-entrypoint':
-			'The package app started, but its request handler failed while processing this request.',
+		'host-setup': 'Host could not prepare the runtime before package code ran.',
+		'package-entrypoint': 'The app started; its request handler failed.',
 		'realtime-connect':
 			'Kody could not establish the realtime session for this package app.',
 		'include-used-up':
 			'This month’s included Pro usage is used up and there are no credits left.',
 		'runtime-bundle-pending':
-			'The published runtime bundle is not ready yet (common right after a publish while npm dependencies are installed).',
+			'Published bundle not ready, often while npm dependencies install after publish.',
 		'not-published':
 			'Code was pushed to the package repo, but no commit has been published yet.',
 		'publish-pending':
-			'The published commit failed this request, and the package repo HEAD is newer than the published commit (not published yet, or its publish checks failed).',
+			'Published commit failed; newer repo HEAD is unpublished or failed publish checks.',
 	}
 	const nextByKind: Record<PackageAppFailureKindForPrompt, Array<string>> = {
 		'host-setup': [
@@ -212,7 +208,7 @@ export function buildPackageAppErrorAgentPrompt(input: {
 		],
 		'runtime-bundle-pending': [
 			'Retry shortly while the post-publish runtime bundle rebuild finishes.',
-			'If this persists long after publish, ask the owner to republish so artifacts rebuild.',
+			'If it persists, ask the owner to republish to rebuild artifacts.',
 		],
 		'not-published': [
 			'Publish the package (`kody package publish <name>` or the package page Publish action).',
@@ -265,11 +261,11 @@ export function buildConnectOauthFailureAgentPrompt(input: {
 			path: input.path ?? '/connect/oauth',
 		},
 		likelyCause:
-			'Missing client credentials, provider error, state mismatch, token exchange failure, or inability to save tokens.',
+			'Missing client credentials, provider/state error, or token exchange/save failure.',
 		nextSteps: [
 			'Open guide:oauth and the matching guide:provider_<slug> if one exists.',
 			'Confirm authorizeUrl, tokenUrl, client id/secret setup, redirect URI, and scopes.',
-			'Give me a corrected /connect/oauth URL or exact UI steps to finish the connect.',
+			'Give me the corrected /connect/oauth URL or exact UI steps.',
 		],
 		kodyTools: [
 			'search({ entity: "guide:oauth" })',
@@ -286,20 +282,19 @@ export function buildIncompleteConnectOauthAgentPrompt(input: {
 }) {
 	const provider = normalizeProviderKey(input.provider) || 'this provider'
 	return buildErrorAgentPrompt({
-		activity: `Opened /connect/oauth to connect "${provider}", but the URL is missing authorize and/or token configuration.`,
+		activity: `Opened /connect/oauth for "${provider}" without complete authorize/token configuration.`,
 		errorCode: 'connect_oauth_incomplete_config',
-		errorMessage:
-			'Kody does not have enough OAuth configuration to start the flow (missing authorize URL and/or token URL).',
+		errorMessage: 'Cannot start OAuth: missing authorize URL and/or token URL.',
 		ids: {
 			provider,
 			path: `/connect/oauth?provider=${encodeURIComponent(provider)}`,
 		},
 		likelyCause:
-			'The connect link was incomplete. Platform menus and bring-your-own flows need authorizeUrl and tokenUrl.',
+			'Platform and bring-your-own flows both need authorizeUrl and tokenUrl.',
 		nextSteps: [
 			'Open search({ entity: "guide:oauth" }) and, if a provider guide exists, search({ entity: "guide:provider_<slug>" }).',
 			'Return a complete /connect/oauth URL with provider, authorizeUrl, tokenUrl, and any scopes, flow, and allowedHosts the provider needs.',
-			'When the app belongs to a team organization, add org=<team-slug>; without it the page saves to the personal organization.',
+			'For team apps add org=<team-slug>; otherwise saves to the personal org.',
 		],
 		kodyTools: [
 			'search({ entity: "guide:oauth" })',
@@ -327,10 +322,10 @@ export function buildHumanApprovalErrorAgentPrompt(input: {
 		ids: input.ids,
 		likelyCause:
 			input.likelyCause ??
-			'This is a human-only approval or connect gate. Agents cannot click Allow for the user.',
+			'Human-only approval/connect gate: agents cannot click Allow.',
 		nextSteps: input.nextSteps ?? [
 			'Explain what I must approve or fix in the browser.',
-			'If the request is invalid or expired, tell me how to regenerate a fresh approval link.',
+			'If invalid or expired, explain how to regenerate the approval link.',
 			'Do not claim you can complete the human Allow step yourself.',
 		],
 		kodyTools: input.kodyTools ?? [
@@ -386,7 +381,7 @@ export function buildBillingFailureAgentPrompt(input: {
 			path: input.path ?? '/account/billing',
 		},
 		likelyCause:
-			'Stripe could not charge the card, the subscription is past due, an org budget was hit, or checkout could not start.',
+			'Card charge failed, subscription past due, org budget hit, or checkout failed.',
 		nextSteps: [
 			'Explain how to update the payment method on the billing page.',
 			'If this is an org budget, explain how to raise or reset the budget.',
@@ -447,26 +442,26 @@ export function buildMcpAuthorizeClientFailureAgentPrompt(input: {
 					? `ChatGPT (client metadata at ${failure.host})`
 					: `An MCP client that publishes its client metadata at ${failure.host}`
 		lines.push(
-			`I tried to connect an MCP client to Kody (${mcpUrl}) and Kody's authorize page said it could not load the client's details.`,
+			`The Kody authorize page (${mcpUrl}) could not load my MCP client's details.`,
 			`Client: ${client}`,
 			`What failed: Kody could not download the client's metadata document from ${failure.host} (${oauthAuthorizeFetchStatusLabel(failure)})${time ? ` at ${time}` : ''}. This is a problem on ${failure.host}'s side, not with my Kody account.`,
 		)
 	} else {
 		lines.push(
-			`I tried to connect an MCP client to Kody (${mcpUrl}) and Kody's authorize page said it has no registration for this client.`,
-			'Client: a dynamically registered client (it registered itself with Kody earlier)',
+			`The Kody authorize page (${mcpUrl}) could not find my MCP client's registration.`,
+			'Client: dynamically registered with Kody earlier',
 			`What failed: Kody has no registration for the client_id my app sent${time ? ` (at ${time})` : ''}. My app is reusing a saved registration that Kody no longer has.`,
 		)
 	}
 	lines.push(
 		'You are not connected to Kody yet, so do not use Kody MCP tools. Work on my machine instead:',
-		'1. Find how my client is configured to reach Kody (for Codex: run `codex mcp list` and note the server name).',
+		'1. Find my Kody connection (Codex: run `codex mcp list` and note the server name).',
 	)
 	if (failure.kind === 'metadata_fetch') {
 		lines.push(
-			'2. Wait a few minutes, then retry the sign-in once (or press Retry on the Kody page).',
-			`3. If it still fails and this is the Codex CLI, sign in with dynamic registration instead: \`${codexDcrLoginCommand}\`. That choice applies to that login only.`,
-			'4. ChatGPT and the Codex app have no switch for this. Tell me to try again later, and keep the Kody connection as it is.',
+			'2. Wait a few minutes, then retry sign-in once (or press Retry).',
+			`3. If Codex CLI still fails, use dynamic registration for this login only: \`${codexDcrLoginCommand}\`.`,
+			'4. ChatGPT and the Codex app have no switch for this. Keep the connection and tell me to retry later.',
 			'5. Tell me when to open the new authorize link and approve it.',
 		)
 	} else {
@@ -478,7 +473,7 @@ export function buildMcpAuthorizeClientFailureAgentPrompt(input: {
 		)
 	}
 	lines.push(
-		'If it still fails, have me email support@kody.codes with the time it happened and the client name. Never ask me to paste credentials (tokens, refresh tokens, client secrets, or passwords) into chat.',
+		'Still failing? Email support@kody.codes with the failure time and client name. Never ask me to paste credentials into chat.',
 	)
 	return lines.map((line) => redactErrorAgentPromptText(line)).join('\n')
 }

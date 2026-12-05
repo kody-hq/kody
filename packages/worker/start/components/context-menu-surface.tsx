@@ -69,7 +69,7 @@ export function ContextMenuSurface({
 	resolve: (
 		target: Element,
 		point?: { x: number; y: number },
-	) => ContextAction[] | undefined
+	) => Array<ContextAction> | undefined
 }) {
 	const trigger = useRef<HTMLElement | null>(null)
 	const [hold] = useState(createTouchHold)
@@ -77,7 +77,7 @@ export function ContextMenuSurface({
 	const [open, setOpen] = useState<{
 		anchor: { getBoundingClientRect: () => DOMRect }
 		container: HTMLElement | null
-		actions: ContextAction[]
+		actions: Array<ContextAction>
 	} | null>(null)
 	const cancelHoldOnDetach = useCallback(
 		(node: HTMLDivElement | null) => (node ? hold.cancel : undefined),
@@ -105,7 +105,7 @@ export function ContextMenuSurface({
 		target: Element,
 		x: number,
 		y: number,
-		actions: ContextAction[],
+		actions: Array<ContextAction>,
 	) {
 		trigger.current =
 			target.closest<HTMLElement>('a, button, [tabindex]') ?? null

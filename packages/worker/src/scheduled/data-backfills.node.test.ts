@@ -13,7 +13,7 @@ test('backfill resumes apply and bounded verification before opening either gate
 	using sqlite = new DatabaseSync(':memory:')
 	const migration = readFileSync(
 		new URL(
-			'../../migrations/0360-data-backfill-progress.sql',
+			'../../migrations/0363-data-backfill-progress.sql',
 			import.meta.url,
 		),
 		'utf8',

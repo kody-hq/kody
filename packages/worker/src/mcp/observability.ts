@@ -25,8 +25,6 @@ import {
 	isRepoSearchInvalidRegexMessage,
 	isRepoSessionApplyPatchCallerMessage,
 	isRepoSessionDirectoryTargetCallerMessage,
-	isRepoSessionInactiveMessage,
-	isRepoSessionNotFoundMessage,
 	isRepoSessionRebaseStoppedMessage,
 	isRepoSessionEmptyBaseMovedMessage,
 	isRepoSessionEmptyPublishMessage,
@@ -205,22 +203,20 @@ function isCallerFailure(payload: McpObservabilityPayload, cause?: unknown) {
 	) {
 		return true
 	}
-	// Published / inactive / missing repo sessions, invalid repoSearch
-	// regexes, blank/whitespace-only repoSearch patterns (KODY-BA),
+	// Invalid repoSearch regexes, blank/whitespace-only repoSearch patterns (KODY-BA),
 	// disallowed repo paths, structural delete/move validation, directory
 	// read/edit targets (KODY-A6, KODY-CA), and malformed / non-applying repoApplyPatch
 	// diffs, and rebase merge/checkout conflicts are thrown inside the
 	// RepoSession Durable Object as plain Errors. Match the stable phrases so
 	// they stay out of Sentry even when a capability forgets to re-wrap as
 	// McpCallerError.
-	// KODY-9B, KODY-A3, KODY-A6, KODY-BA, KODY-CA, KODY-HH.
+	// KODY-A3, KODY-A6, KODY-BA, KODY-CA, KODY-HH. Published and missing
+	// sessions are McpCallerError at the throw site (KODY-9B, KODY-JZ).
 	if (
 		getErrorCauseChain(cause).some(
 			(entry) =>
 				entry instanceof Error &&
-				(isRepoSessionInactiveMessage(entry.message) ||
-					isRepoSessionNotFoundMessage(entry.message) ||
-					isRepoSearchInvalidRegexMessage(entry.message) ||
+				(isRepoSearchInvalidRegexMessage(entry.message) ||
 					isRepoSearchEmptyPatternMessage(entry.message) ||
 					isRepoDisallowedPathMessage(entry.message) ||
 					isRepoSessionStructuralEditCallerMessage(entry.message) ||
