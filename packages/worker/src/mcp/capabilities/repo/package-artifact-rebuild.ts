@@ -187,11 +187,13 @@ function buildRebuildFailureMessage(input: {
 	)
 		? ''
 		: ' Re-run the publish capability to repair artifacts.'
+	// Failures and next steps lead: callers cap the message, and a large package
+	// can list many succeeded targets.
 	// Partial artifact writes were already possible with sequential rebuilds
 	// (earlier targets stay written when a later one fails). Bounded concurrency
 	// only widens that to the in-flight peer in the current chunk; later chunks
 	// are not scheduled after a failure.
-	return `Package source publish succeeded, but bundle artifact rebuild failed for source "${input.sourceId}" at commit "${input.publishedCommit}". Succeeded: ${succeededSummary}. Failed: ${failedSummary}.${nextStep}`
+	return `Package source publish succeeded, but bundle artifact rebuild failed for source "${input.sourceId}" at commit "${input.publishedCommit}". Failed: ${failedSummary}.${nextStep} Succeeded: ${succeededSummary}.`
 }
 
 /**

@@ -393,7 +393,7 @@ test('force rebuilds already-built targets so already_published can repair stale
 
 test('rebuild failure stops later chunks and reports succeeded versus failed for isolated and fallback paths', async () => {
 	const failurePattern =
-		/Succeeded: \{ kind "module", artifact "\.", entry "src\/a\.ts", bundle "module" \}.+Failed:.+bundle b failed/
+		/Failed:.+bundle b failed.+Succeeded: \{ kind "module", artifact "\.", entry "src\/a\.ts", bundle "module" \}/
 	const isB = (target: Target) => target.artifactName === './b'
 
 	const run = vi.fn(async (input: { targets: Array<Target> }) => ({
@@ -764,6 +764,8 @@ test('a build over the limits on its own states the cause, the targets, and the 
 		'Failed: { kind "module", artifact ".", entry "src/a.ts", bundle "module" }, { kind "job", artifact "daily", entry "src/a.ts", bundle "module" }: The build exceeded',
 	)
 	expect(message).not.toContain('Re-run the publish capability')
+	// The cause leads, so a capped message keeps it ahead of succeeded targets.
+	expect(message.indexOf('Failed:')).toBeLessThan(message.indexOf('Succeeded:'))
 	expect(run).toHaveBeenCalledTimes(1)
 })
 
