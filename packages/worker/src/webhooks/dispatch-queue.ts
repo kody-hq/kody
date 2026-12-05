@@ -10,6 +10,7 @@ import {
 import { describeDeadLetterBody } from '#worker/dead-letter/metadata.ts'
 import { parkDeadLetterMessage } from '#worker/dead-letter/store.ts'
 import { getRunRecord } from '#worker/run-records/service.ts'
+import { runRecordPlatformInterruptedErrorName } from '#worker/run-records/types.ts'
 import { reportConsumerError } from '#worker/outbound/consumer-errors.ts'
 import {
 	type QueueDisposition,
@@ -351,7 +352,52 @@ async function runAttempt(
 		}),
 	)
 	if (!started) return deferForOwnerCap(attempt, env)
+	if (attempt.queueMessage.attempts > 1) {
+		const settled = await settledRedelivery(attempt, env)
+		if (settled) return settled
+	}
 	return dispatchAttempt(attempt, env)
+}
+
+/**
+ * A Cloudflare redelivery whose row already finished must not run the export
+ * again: its last attempt recorded the outcome but could not ack or park
+ * (the ledger freed a platform fault's key, so a rerun would execute). A
+ * platform-interrupted row is not finished work and runs normally.
+ */
+async function settledRedelivery(
+	{ queueMessage, message }: DispatchAttempt,
+	env: Env,
+): Promise<DispatchDecision | null> {
+	let existing: Awaited<ReturnType<typeof getRunRecord>>
+	try {
+		existing = await withDeadline(runLogDeadline('read run record'), () =>
+			getRunRecord({
+				env,
+				userId: message.endpoint.userId,
+				runId: message.deliveryId,
+			}),
+		)
+	} catch (error) {
+		reportConsumerError('webhook-dispatch-run-record-read-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+		return { kind: 'retry', reason: 'run_record_read_failed' }
+	}
+	const run = existing?.run
+	if (!run || run.status === 'running') return null
+	if (run.status === 'success') return { kind: 'ack' }
+	if (run.errorName === runRecordPlatformInterruptedErrorName) return null
+	return run.errorName === 'invocation_retry_exhausted' ||
+		isRetryablePackageInvocationInfrastructureCode(
+			typeof run.metadata['invocationErrorCode'] === 'string'
+				? run.metadata['invocationErrorCode']
+				: null,
+		)
+		? { kind: 'park' }
+		: { kind: 'ack' }
 }
 
 async function deferForOwnerCap(

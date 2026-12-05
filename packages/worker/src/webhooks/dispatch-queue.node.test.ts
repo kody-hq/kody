@@ -467,6 +467,63 @@ test('a terminal platform fault parks; a park that fails is retried instead of a
 	expect(mocks.parkDeadLetterMessage).toHaveBeenCalledTimes(2)
 })
 
+test('a redelivery whose row already finished never reruns the export: a platform fault parks, anything else acks', async () => {
+	mocks.dispatchWebhookInvocation.mockClear()
+	mocks.parkDeadLetterMessage.mockClear().mockResolvedValue(undefined)
+	const rows = [
+		{ status: 'error', errorName: 'invocation_retry_exhausted', metadata: {} },
+		{
+			status: 'error',
+			errorName: 'invocation_status_503',
+			metadata: { invocationErrorCode: 'durable_object_reset' },
+		},
+		{ status: 'success', errorName: null, metadata: {} },
+		{
+			status: 'error',
+			errorName: 'invocation_status_500',
+			metadata: { invocationErrorCode: 'execution_failed' },
+		},
+	]
+	const messages = rows.map((run, index) => {
+		mocks.getRunRecord.mockResolvedValueOnce({ run, logs: [] })
+		return {
+			...createQueueMessage(`redelivered-${index}`, createMessage()),
+			attempts: 2,
+		}
+	})
+
+	await handleWebhookDispatchQueue(createBatch(messages), {} as Env)
+
+	expect(messages.map(queueOutcome)).toEqual([acked, acked, acked, acked])
+	expect(mocks.dispatchWebhookInvocation).not.toHaveBeenCalled()
+	expect(
+		mocks.parkDeadLetterMessage.mock.calls.map(
+			([, parked]) => (parked as { messageId: string }).messageId,
+		),
+	).toEqual(['redelivered-0', 'redelivered-1'])
+})
+
+test('a saved result that cannot be returned is a terminal failure, not parked', async () => {
+	mocks.dispatchWebhookInvocation.mockResolvedValue({
+		status: 500,
+		body: {
+			ok: false,
+			error: {
+				code: 'idempotency_response_unavailable',
+				message: 'Stored package invocation response is unavailable.',
+			},
+		},
+	})
+	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
+	mocks.parkDeadLetterMessage.mockClear()
+	const replayed = createQueueMessage('replayed', createMessage())
+
+	await handleWebhookDispatchQueue(createBatch([replayed]), {} as Env)
+
+	expect(queueOutcome(replayed)).toEqual(acked)
+	expect(mocks.parkDeadLetterMessage).not.toHaveBeenCalled()
+})
+
 test('queue retries pre-execution conflict codes and records failed invokes with logs', async () => {
 	mocks.dispatchWebhookInvocation
 		.mockResolvedValueOnce({
