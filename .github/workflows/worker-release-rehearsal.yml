@@ -78,7 +78,7 @@ jobs:
             -H 'Accept: application/vnd.github+json' \
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$VALIDATE_RUN_ID" |
             jq -e --arg repo "$GITHUB_REPOSITORY" \
-              '.path == ".github/workflows/validate.yml" and
+              '(.path | split("@")[0]) == ".github/workflows/validate.yml" and
                .head_repository.full_name == $repo and .conclusion == "success"' >/dev/null
           if [[ "$REHEARSAL_MODE" == human-rollback ]]; then
             [[ "$REHEARSAL_CONFIRMATION" == rollback-candidate && "$REHEARSAL_RESTORE_RUN_ID" =~ ^[0-9]+$ ]]

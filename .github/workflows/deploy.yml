@@ -328,7 +328,7 @@ jobs:
               -H 'Accept: application/vnd.github+json' \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$VALIDATE_RUN_ID" |
               jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" \
-                '.path == ".github/workflows/validate.yml" and .head_branch == "main" and
+                '(.path | split("@")[0]) == ".github/workflows/validate.yml" and .head_branch == "main" and
                  .head_sha == $sha and .head_repository.full_name == $repo and
                  .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch")' >/dev/null
           elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then

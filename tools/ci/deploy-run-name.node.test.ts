@@ -6,6 +6,21 @@ const workflow = readFileSync(
 	'utf8',
 )
 
+test('manual recovery and rehearsal ignore the ref suffix on the Validate workflow path', () => {
+	const rehearsal = readFileSync(
+		new URL(
+			'../../.github/workflows/worker-release-rehearsal.yml',
+			import.meta.url,
+		),
+		'utf8',
+	)
+	for (const source of [workflow, rehearsal]) {
+		expect(source).toContain(
+			'(.path | split("@")[0]) == ".github/workflows/validate.yml"',
+		)
+	}
+})
+
 test('deploy run name and summary show the SHA the run deploys', () => {
 	const runName = /^run-name: >-\n((?: {2}.*\n)+)/m.exec(workflow)?.[1] ?? ''
 	expect(runName).toContain('github.event.workflow_run.head_sha')
