@@ -19,6 +19,7 @@ import {
 	devErrorHeader,
 	devRequestIdHeader,
 } from './dev/dev-protocol.js'
+import { packageAppOwnCookieNameSource } from '@kody-internal/shared/package-app-cookie-name.ts'
 import { devPublicUrlHeader } from './dev/dev-proxy-origin.js'
 
 export type PackageLocalContext = {
@@ -539,6 +540,7 @@ import { formatWithOptions } from 'node:util';
 import {
 	__kodyInstallLocalBridge,
 	__kodyRunInLocalRuntime,
+	packageContext as __kodyPackageContext,
 } from ${JSON.stringify(localWorkerModuleNames.runtime)};
 
 const __kodyRunSecretHeader = ${JSON.stringify(runSecretHeader)};
@@ -590,6 +592,53 @@ function __kodyErrorResponse(error) {
 			headers: { 'content-type': 'application/json', [__kodyDevErrorHeader]: '1' },
 		},
 	);
+}
+
+${packageAppOwnCookieNameSource}
+
+// Like the hosted app host: the app only sees and sets cookies named with its
+// packageContext.cookiePrefix. Dropped Set-Cookie names are reported to the CLI.
+function __kodyOwnRequestCookies(cookieHeader) {
+	if (!cookieHeader) return null;
+	const own = cookieHeader
+		.split(';')
+		.map((cookie) => cookie.trim())
+		.filter((cookie) =>
+			__kodyIsPackageAppOwnCookieName(
+				(cookie.split('=', 1)[0] ?? '').trim(),
+				__kodyPackageContext.cookiePrefix,
+			),
+		);
+	return own.length > 0 ? own.join('; ') : null;
+}
+
+function __kodyDropForeignSetCookies(response, tag) {
+	if (!response || (response.status === 101 && !response.webSocket)) return response;
+	const dropped = [];
+	const kept = [];
+	for (const cookie of response.headers.getSetCookie()) {
+		const name = (cookie.split(';', 1)[0].split('=', 1)[0] ?? '').trim() || '(unknown)';
+		if (__kodyIsPackageAppOwnCookieName(name, __kodyPackageContext.cookiePrefix)) {
+			kept.push(cookie);
+		} else {
+			dropped.push(name);
+		}
+	}
+	if (dropped.length === 0) return response;
+	__kodyNativeConsole.log(
+		__kodyLogMarker + JSON.stringify({ kind: 'cookie_dropped', cookies: dropped, request: tag }),
+	);
+	const headers = new Headers(response.headers);
+	headers.delete('Set-Cookie');
+	for (const cookie of kept) headers.append('Set-Cookie', cookie);
+	const nullBody = [204, 205, 304].includes(response.status) || response.webSocket;
+	const init = {
+		status: response.webSocket ? 200 : response.status,
+		statusText: response.statusText,
+		headers,
+	};
+	if (response.webSocket) init.webSocket = response.webSocket;
+	return new Response(nullBody ? null : response.body, init);
 }
 
 let __kodyDevBridgeInstalled = false;
@@ -644,13 +693,17 @@ export default {
 		appRequest.headers.delete(__kodyRequestIdHeader);
 		appRequest.headers.delete(__kodyPublicUrlHeader);
 		appRequest.headers.set('host', url.host);
+		const ownCookies = __kodyOwnRequestCookies(appRequest.headers.get('cookie'));
+		if (ownCookies) appRequest.headers.set('cookie', ownCookies);
+		else appRequest.headers.delete('cookie');
 		return await __kodyDevRequest.run(tag, async () => {
 			try {
-				return await __kodyRunInLocalRuntime(async () => {
+				const response = await __kodyRunInLocalRuntime(async () => {
 					const module = await import(${JSON.stringify(`./${localWorkerModuleNames.user}`)});
 					const fetchHandler = __kodyResolveFetch(module);
 					return await fetchHandler(appRequest, env);
 				});
+				return __kodyDropForeignSetCookies(response, tag);
 			} catch (error) {
 				return __kodyErrorResponse(error);
 			}

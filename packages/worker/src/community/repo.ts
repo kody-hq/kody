@@ -569,6 +569,29 @@ export async function getCommunityListingByOwnerAndPackage(
  * Active catalog rows whose pin lags the package runtime `published_commit`.
  * Used by the one-shot listing-behind backfill after auto-follow landed.
  */
+/** Active listings with an empty license, keyset-paged by id (license backfill). */
+export async function listActiveCommunityListingsWithoutLicense(
+	db: D1Database,
+	input: { afterId: string | null; limit: number },
+): Promise<Array<CommunityListingRecord>> {
+	const rows = await db
+		.prepare(
+			`SELECT ${communityListingSelectColumns},
+				entity_sources.published_commit AS source_published_commit
+			FROM community_listings
+			${communityListingSourceJoin}
+			WHERE community_listings.status IN ${activeListingSql}
+				AND TRIM(community_listings.license) = ''
+				AND community_listings.id > ?
+				${andLiveDeletedAtSql('community_listings')}
+			ORDER BY community_listings.id ASC
+			LIMIT ?`,
+		)
+		.bind(input.afterId ?? '', input.limit)
+		.all<Record<string, unknown>>()
+	return (rows.results ?? []).map(mapCommunityListingRow)
+}
+
 export async function listActiveCommunityListingsBehindPublished(
 	db: D1Database,
 	input: { limit: number },

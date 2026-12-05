@@ -1973,10 +1973,14 @@ from its saved package id rather than its name or slug. Use this prefix for
 every cookie your app sets, including `__Host-${cookiePrefix}session` or
 `__Secure-${cookiePrefix}session` names. Kody forwards only those cookies to
 your app and drops every `Set-Cookie` whose name is not app-prefixed; it does
-not forward arbitrary non-Kody cookies. Apps on a shared package-app host still
-share an origin, so client JavaScript can read cookies from sibling apps with
-`document.cookie`; mark session cookies `HttpOnly` and use `Secure` and an
-appropriate `SameSite` value.
+not forward arbitrary non-Kody cookies. This prefix rule is a security boundary
+between apps on the shared host, so a plain name such as `session` never reaches
+the browser. `kody dev` applies the same rule and prints a warning naming each
+dropped cookie, `kody app check` lists those warnings in its report, and the
+hosted app records them in the run's Activity logs. Apps on a shared package-app
+host still share an origin, so client JavaScript can read cookies from sibling
+apps with `document.cookie`; mark session cookies `HttpOnly` and use `Secure`
+and an appropriate `SameSite` value.
 
 Kody appends HttpOnly to `Set-Cookie` headers it identifies as auth or session
 cookies. To decide, Kody removes an optional `__Host-` or `__Secure-` prefix and

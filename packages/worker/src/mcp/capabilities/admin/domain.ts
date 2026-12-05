@@ -25,6 +25,7 @@ import { adminRecapRollupReportCapability } from './admin-recap-rollup-report.ts
 import { adminOrgResourceTransferCapability } from './admin-org-resource-transfer.ts'
 import { adminOrgRestoreCapability } from './admin-org-restore.ts'
 import { adminPackageAppCustomHostnameRemoveCapability } from './admin-package-app-custom-hostname-remove.ts'
+import { adminCommunityListingLicenseBackfillCapability } from './admin-community-listing-license-backfill.ts'
 import { adminCommunityOrphanForksCleanupCapability } from './admin-community-orphan-forks-cleanup.ts'
 import { adminOrphanPackageStorageCleanupCapability } from './admin-orphan-package-storage-cleanup.ts'
 import { adminFeatureFlagDeleteStaleCapability } from './admin-feature-flag-delete-stale.ts'
@@ -352,6 +353,7 @@ export const adminDomain = defineDomain({
 		adminWebhookDeliveryLedgerResetCapability,
 		adminCommunityActivityListCapability,
 		adminCommunityOrphanForksCleanupCapability,
+		adminCommunityListingLicenseBackfillCapability,
 		adminOrphanPackageStorageCleanupCapability,
 		adminOrgResourceTransferCapability,
 		adminOrgRestoreCapability,

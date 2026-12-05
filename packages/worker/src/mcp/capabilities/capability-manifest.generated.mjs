@@ -34909,6 +34909,118 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminCommunityOrphanForksCleanupOutput = {\n\tapplied: boolean\n\tdeleted_count: number\n\torphans: Array<{\n\tfork_id: string\n\tlisting_id: string | null\n\tlisting_name: string | null\n\tlisting_kody_id: string | null\n\tforker_user_id: string\n\tforked_package_id: string\n\tforked_source_id: string\n\ttarget_kody_id: string\n\tcreated_at: string\n}>\n}"
 				},
 				{
+					"name": "adminCommunityListingLicenseBackfill",
+					"domain": "admin",
+					"description": "Admin-only backfill for active community listings whose license is empty: reads the license each package declares (package.json license, else a root LICENSE file) at the listing's pinned commit and writes only the listing license. apply defaults to false (preview). One page per call; resume with next_cursor until it is null. Audited.",
+					"keywords": [
+						"admin",
+						"community",
+						"listing",
+						"license",
+						"backfill"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"apply": {
+								"description": "When true, write the detected licenses. Defaults to false (preview only).",
+								"type": "boolean"
+							},
+							"cursor": {
+								"description": "Resume after this listing id from a prior next_cursor.",
+								"type": "string",
+								"minLength": 1
+							},
+							"limit": {
+								"description": "Listings to inspect this call (default 25, max 50).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 50
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"applied": {
+								"type": "boolean"
+							},
+							"next_cursor": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"outcomes": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"listing_id": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"pinned_commit": {
+											"type": "string"
+										},
+										"outcome": {
+											"type": "string",
+											"enum": [
+												"would_update",
+												"updated",
+												"no_license",
+												"failed"
+											]
+										},
+										"license": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"error": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"listing_id",
+										"name",
+										"pinned_commit",
+										"outcome",
+										"license",
+										"error"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"applied",
+							"next_cursor",
+							"outcomes"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCommunityListingLicenseBackfillInput = {\n\t/** When true, write the detected licenses. Defaults to false (preview only). */\n\tapply?: boolean\n\t/** Resume after this listing id from a prior next_cursor. */\n\tcursor?: string\n\t/** Listings to inspect this call (default 25, max 50). */\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminCommunityListingLicenseBackfillOutput = {\n\tapplied: boolean\n\tnext_cursor: string | null\n\toutcomes: Array<{\n\tlisting_id: string\n\tname: string\n\tpinned_commit: string\n\toutcome: \"would_update\" | \"updated\" | \"no_license\" | \"failed\"\n\tlicense: string | null\n\terror: string | null\n}>\n}"
+				},
+				{
 					"name": "adminOrphanPackageStorageCleanup",
 					"domain": "admin",
 					"description": "Admin-only maintenance for leftover package storage buckets: live `package:<uuid>` user_storage_buckets rows whose package has no saved_packages row (soft-deleted packages count as present) and no community fork reserving the id. apply defaults to false (preview). When true, clears each bucket and removes its inventory row, the same cleanup packageDelete runs. Each id is rechecked right before its clear; ids a package or fork claimed since the listing are skipped. Audited.",
