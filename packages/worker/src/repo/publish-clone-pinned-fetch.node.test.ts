@@ -94,3 +94,10 @@ test('a response without a pack is unsupported', () => {
 	reader.push(pkt('NAK\n'))
 	expect(() => reader.finish()).toThrow(PinnedFetchUnsupportedError)
 })
+
+test('a response cut off inside a pkt-line is unsupported', () => {
+	const reader = createPinnedPackReader()
+	const response = join([pkt('NAK\n'), band(1, pack)])
+	reader.push(response.subarray(0, response.length - 5))
+	expect(() => reader.finish()).toThrow('truncated pkt-line')
+})

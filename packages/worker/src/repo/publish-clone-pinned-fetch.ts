@@ -109,6 +109,9 @@ export function createPinnedPackReader() {
 		},
 		/** Joins the pack once and drops the received chunks. */
 		finish() {
+			if (pending.byteLength > 0) {
+				throw new PinnedFetchUnsupportedError('truncated pkt-line')
+			}
 			const pack = concatBytes(packChunks)
 			packChunks = []
 			if (

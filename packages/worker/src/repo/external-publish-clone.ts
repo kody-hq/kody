@@ -554,6 +554,9 @@ export async function cloneExternalPublishWorkspace(input: {
 		headCommit = pinned.tip
 	} catch (error) {
 		if (error instanceof PinnedFetchUnsupportedError) {
+			// The branch clone fallback can fetch more history and hold more
+			// pack bytes at once than the pinned fetch.
+			reportHandledError('publish-clone-pinned-fetch-fallback', error)
 			cloneRefusal = null
 		} else {
 			if (cloneRefusal) throw cloneRefusal
