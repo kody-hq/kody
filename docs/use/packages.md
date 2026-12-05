@@ -539,36 +539,22 @@ export, `webhookUrlMint`, `webhookUrlApply`, `inputMode: "params"`,
 
 ## Package storage
 
-Every saved package owns one durable storage bucket in the org that owns it
-(`storageId = package:{encodeURIComponent(packageId)}`), reached via
-`packageStorage()` from `kody:runtime`. Every member, job, and app of that org
-reads the same bucket. Inspect it with `storageQuery` or `storageExport` using
-`storage_id: package:<packageId>`; a bare package id is rejected. One rule per
-context:
+Each saved package owns one durable bucket in its org
+(`storageId = package:{encodeURIComponent(packageId)}`), shared by every member,
+job and app of that org. Inspect with `storageQuery` / `storageExport` and
+`storage_id: package:<packageId>` (bare ids are rejected).
 
-- **Writing a saved package?** Use `packageStorage()` for the package's own data
-  — from package apps, exports, subscriptions, jobs, and workflows.
-- **Writing ad hoc `execute` code?** Persist durable state from a saved package
-  with `packageStorage()`, or statically import the owning package's export. Ad
-  hoc execute has no scratch SQLite helper.
-- **Touching another package's data?** Statically import that package's export
-  (`import fn from 'kody:@scope/package/export'`) so its stamped
-  `packageStorage()` does the reading and writing.
-
-`packageStorage()` returns
+`packageStorage()` from `kody:runtime` returns
 `get`/`set`/`list`/`sql`/`sqlBatch`/`delete`/`clear`/`id`, always bound to the
-declaring package's own bucket no matter where the code runs:
+**declaring** package's bucket:
 
-- In the package's own export/invocation runtime it is the only way to reach the
-  package bucket.
-- In package apps and jobs it reaches the same shared package bucket. Keep
-  run-scoped state in that bucket under run-scoped keys.
-- When the module is statically imported (`kody:@scope/package/export`) into an
-  ad hoc `execute` call or into another package, each module reads and writes
-  the bucket of the package it came from, in the calling user's account. Grants
-  are per-bundle, not per-module: statically importing a package grants the
-  whole bundle read/write access to that package's bucket, so treat static
-  imports of unadopted community forks as a trust decision (adopt after review).
+- Package exports, apps, jobs, subscriptions and workflows use it for their own
+  data (run-scoped state under run-scoped keys).
+- Ad hoc `execute` has no scratch SQLite; statically import the owning
+  package's export, which reads and writes its own bucket in the caller's
+  account. The same applies to another package's data.
+- Grants are per bundle: importing a package gives the whole bundle access to
+  its bucket, so review unadopted community forks before importing.
 
 ```ts
 import { packageStorage } from 'kody:runtime'
@@ -582,8 +568,7 @@ export default async function listItems() {
 
 ### Atomic SQL batches
 
-Use `sqlBatch` on a writable package storage handle to run several statements in
-one transaction and one storage call:
+`sqlBatch` runs several statements in one transaction and call:
 
 ```ts
 const [inserted, totals] = await packageStorage().sqlBatch([
@@ -595,30 +580,20 @@ const [inserted, totals] = await packageStorage().sqlBatch([
 ])
 ```
 
-Pass 1–50 entries, each with exactly one SQL statement and at most 100 bound
-parameters. The results have the same shape as `sql()` and are returned in
-statement order. If a statement fails or the batch exceeds a storage or result
-limit, the whole batch rolls back. The batch's combined results may not exceed 1
-MiB; statement errors identify the zero-based index. A batch of only reads on a
-writable handle can still run when the account exceeds its storage-byte
-entitlement; see the
-[SQL batch tests](../../packages/worker/src/storage-runner.workers.test.ts).
-
-Writable `sql()` can accept semicolon-separated statements, but only the last
-statement can have bindings or return rows. Use `sqlBatch()` for all-or-nothing
-writes with bindings and results per statement. Interactive read-then-write
-transactions across separate calls are not supported: you cannot begin, read,
-decide in JavaScript, write, and commit across separate storage calls.
+1 to 50 entries, one statement each, at most 100 bound parameters; results match
+`sql()` in order. Any failure or limit (combined results 1 MiB) rolls back the
+batch; errors name the zero-based index. Read-only batches on a writable handle
+still run over the storage entitlement
+([tests](../../packages/worker/src/storage-runner.workers.test.ts)). Writable
+`sql()` accepts semicolon-separated statements, but only the last may bind or
+return rows. Read-decide-write transactions across calls are not supported.
 
 ### Read-only package storage
 
-A package app that only reads its data should use `readOnlyPackageStorage()`
-from `kody:runtime`. It reaches the same bucket as `packageStorage()` but has
-only `get`, `list`, `sql`, `id`, and `readOnly: true`. `sql(...)` runs one read
-statement (`SELECT`, `WITH ... SELECT`, `EXPLAIN`, or a schema `PRAGMA`). `set`,
-`delete`, `clear`, and `sqlBatch` do not exist on the handle, and every write is
-rejected with: "This package storage handle is read-only, so writes are not
-allowed."
+Read-only apps should use `readOnlyPackageStorage()`: same bucket, only `get`,
+`list`, `sql` (one `SELECT`, `WITH ... SELECT`, `EXPLAIN` or schema `PRAGMA`),
+`id` and `readOnly: true`. Writes fail with "This package storage handle is
+read-only, so writes are not allowed."
 
 ```ts
 import { readOnlyPackageStorage } from 'kody:runtime'
@@ -631,39 +606,27 @@ export async function listItems() {
 }
 ```
 
-When every storage use in the app entry's import graph is
-`readOnlyPackageStorage()`, the app's approval lists package storage as read
-only and the app grant holds `package:read` without `package:write`. The app
-worker then rejects every write to that bucket, from any handle. Any other
-storage use in the app graph (`packageStorage()`, `storageQuery`,
-`storageExport`, computed `kody[...]` access, a bracket key other than
-`["readOnlyPackageStorage"]`, or any storage use in a file that does not parse)
-keeps the approval at read and write.
+When every storage use in the app entry's graph is `readOnlyPackageStorage()`,
+the approval lists storage as read only, the grant holds `package:read` without
+`package:write`, and the app worker rejects all bucket writes. Anything else
+(`packageStorage()`, `storageQuery`, `storageExport`, computed `kody[...]`, a
+bracket key other than `["readOnlyPackageStorage"]`, or storage use in an
+unparseable file) keeps read and write. Jobs, webhooks, exports and execute keep
+full access through `packageStorage()`.
 
-The read-only limit applies only to the app. Jobs, webhooks, exports, and ad hoc
-execute calls on the same package keep full read and write on the same bucket
-through `packageStorage()`. A `readOnlyPackageStorage()` handle is read-only
-wherever it runs, so use `packageStorage()` in the code that writes.
-
-`sql(...)` returns at most 1000 rows and sets `truncated: true` when more
-matched. Page large reads with `LIMIT`/`OFFSET` (or a keyset). Mutating
-statements that yield rows (`INSERT`/`UPDATE`/`DELETE … RETURNING`) still finish
-the write when truncated — only the returned row list is capped. A scan of at
-least 1,000,000 rows is allowed, metered, and reported on `warning`; a single
-read stops after 1,000,000,000 rows examined. See
-[Execute → Storage](./execute.md#storage) for the full result shape.
-
-Each `get`, `set`, and `delete` call is an independent request, with no
-multi-key transaction or compare-and-swap. For indexes that concurrent writers
-share, see
-[Concurrency and multi-key updates](../guides/kody-factory.md#concurrency-and-multi-key-updates).
+**Reads.** `sql(...)` returns at most 1000 rows with `truncated: true`; page with
+`LIMIT`/`OFFSET` or a keyset. Truncated `RETURNING` writes still complete. Scans
+of 1,000,000+ rows are metered and flagged on `warning`; a read stops after
+1,000,000,000 rows examined ([Execute → Storage](./execute.md#storage)). Each
+`get`, `set`, `delete` is independent (no multi-key transaction or
+compare-and-swap;
+[concurrency patterns](../guides/kody-factory.md#concurrency-and-multi-key-updates)).
 
 ### Storage size limits
 
-A package bucket is one SQLite-backed Durable Object, so it inherits the
-[Durable Object SQL limits](https://developers.cloudflare.com/durable-objects/platform/limits/)
-on top of Kody's own limits. A write past a limit fails as a whole and stores
-nothing.
+Buckets are SQLite Durable Objects
+([DO SQL limits](https://developers.cloudflare.com/durable-objects/platform/limits/)
+plus Kody's). A write past a limit stores nothing.
 
 | Limit                                        | Value                     | Error the caller sees                                                                                                                                                                                                                                                              |
 | -------------------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -678,43 +641,27 @@ nothing.
 | All storage in the account (`storage_bytes`) | Your plan's storage limit | `Kody plan limit reached for @<org>: your "<plan>" plan allows at most <limit> storage bytes and you currently have <current>. …`                                                                                                                                                  |
 | One bucket                                   | 10 GB                     | SQLite reports the bucket as full (`SQLITE_FULL`)                                                                                                                                                                                                                                  |
 
-In `sqlBatch`, a statement-level error starts with
-`packageStorage().sqlBatch statement index <n>: ` and the whole batch rolls
-back. Keep each value well under 8 MiB: split large JSON across rows or keys and
-page through it, and pass values as bound parameters instead of inlining them in
-the SQL text. A plan-limit error counts every bucket, job, and open repo session
-in the account; deleting data you no longer need frees room.
+Keep values well under 8 MiB (split JSON across rows or keys; bind parameters
+instead of inlining). Plan limits count every bucket, job and open repo session.
+HTTP calls (`storageQuery` over `/v1`, `kody execute --local`) cap bodies at
+5 MiB (`Request body exceeds 5242880 bytes.`). The local mock (`--target mock`,
+`kody dev`) uses Node SQLite without DO value, statement or parameter limits, so
+test large writes hosted.
 
-Calls that go through the HTTP API (`storageQuery` over `/v1`, or
-`kody execute --local`) also cap one request body at 5 MiB with
-`Request body exceeds 5242880 bytes.` The local mock under
-`kody execute --target mock` and `kody dev` uses Node's SQLite, which does not
-enforce the Durable Object value, statement, or parameter limits; check large
-writes against hosted storage.
+**Provenance.** Publish stamps each module with its origin package; bucket
+access comes only from that record (the running package and its static imports,
+transitively through imported exports). Code cannot claim another id. Inline
+`execute` has none, so `packageStorage()` throws an actionable error. Importing
+A, which imports B, keeps B's code on B's bucket; unrelated exports of A grant
+nothing.
 
-`packageStorage()` identity comes from the bundler, not from source code: the
-publish pipeline stamps each module with the saved package it originated from,
-and execution grants bucket access only from that recorded provenance — the
-running package itself and the packages the bundle statically imported, directly
-or through another imported package's export. Hand-written code cannot claim
-another package's id to read its bucket. Two consequences:
-
-- Inline `execute` code has no package provenance, so `packageStorage()` throws
-  an actionable error there. Statically import the owning package's export.
-- When A's export statically imports B, importing A is enough: B's code keeps
-  B's bucket. You do not also import B. Only files reachable from the export you
-  import count, so A's unrelated exports grant nothing.
-
-User secrets follow the same stamp. An export that reads a secret locked to its
-declaring package (or declared in that package's `kody.secretMounts`) keeps that
-authority when another package or ad hoc execute statically imports it. The
-importer does not need its own `allowed_packages` grant. The importer's own code
-still cannot read that secret, including by passing the declaring package's id
-to `kody.packageSecretGet` / `Has`. See
-[Package approval](./secrets-and-values.md#package-approval). Publish and save
-warn when a package fills a user credential whose `allowed_packages` list is
-non-empty and does not include that package, because Kody denies that use at
-runtime for every package, including ones you authored or adopted.
+**Secrets** follow the same stamp: an export reading a secret locked to its
+package (or in `kody.secretMounts`) keeps that authority when imported, without
+the importer's own `allowed_packages` grant, while the importer's own code still
+cannot read it (even via `kody.packageSecretGet` / `Has` with the declaring id;
+[Package approval](./secrets-and-values.md#package-approval)). Publish and save
+warn when a package fills a credential whose non-empty `allowed_packages`
+excludes it, since runtime denies that for every package.
 
 ### Ambient `storage` is not a `kody:runtime` export
 
