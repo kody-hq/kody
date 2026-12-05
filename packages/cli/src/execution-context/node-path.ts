@@ -65,10 +65,10 @@ function pathNodes(options: NodePathOptions) {
 
 /**
  * The path a service should start for the `node` at `nodePath`: a stable
- * alias that resolves to the same binary, else the resolved binary (nvm, volta
- * and asdf have no such alias: their shims pick a version per folder). PATH is
- * not searched: shells put per-session links there (fnm's multishell links)
- * that are gone after a reboot.
+ * alias that resolves to the same binary, else `nodePath` (nvm, volta and
+ * asdf have no such alias: their shims pick a version per folder; nvm-windows
+ * runs through its stable symlink folder already). PATH is not searched, and
+ * fnm's per-shell links resolve to the install: both are gone after a reboot.
  */
 export function stableNodePath(
 	nodePath: string,
@@ -86,7 +86,7 @@ export function stableNodePath(
 	for (const candidate of candidates) {
 		if (exists(candidate) && realpath(candidate) === real) return candidate
 	}
-	return real
+	return nodePath.split(/[\\/]/).includes('fnm_multishells') ? real : nodePath
 }
 
 /**

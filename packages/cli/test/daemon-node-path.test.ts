@@ -67,6 +67,16 @@ test('fnm and mise use their default and major aliases; nvm and the official ins
 		}),
 		fnm,
 	)
+	// nvm-windows runs node through its stable symlink folder: kept as is.
+	const nvmWindows = 'C:\\Program Files\\nodejs\\node.exe'
+	assert.equal(
+		stableNodePath(nvmWindows, {
+			exists: () => true,
+			realpath: () => 'C:\\nvm\\v22.20.0\\node.exe',
+			platform: 'win32',
+		}),
+		nvmWindows,
+	)
 	const nvm = '/home/me/.nvm/versions/node/v22.20.0/bin/node'
 	assert.equal(stableNodePath(nvm, fakeFs({ [nvm]: nvm })), nvm)
 	const official = '/usr/local/bin/node'
