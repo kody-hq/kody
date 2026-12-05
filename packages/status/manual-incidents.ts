@@ -14,6 +14,14 @@ import {
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { readBoundedBody } from './bounded-body.ts'
 
+// A JSON unicode escape uses six bytes per UTF-16 code unit.
+const maxBodyBytes =
+	6 *
+		(manualIncidentTitleLimit +
+			manualIncidentBodyLimit +
+			manualIncidentNoteLimit) +
+	4096
+
 type MutationNote = { note?: string }
 export type ManualIncidentAction =
 	| { action: 'list' }
@@ -228,7 +236,7 @@ export async function handleManualIncidents(input: {
 	) {
 		return new Response(null, { status: 401, headers })
 	}
-	const bytes = await readBoundedBody(request, 16 * 1024)
+	const bytes = await readBoundedBody(request, maxBodyBytes)
 	if (!bytes) return new Response(null, { status: 413, headers })
 	let action: ManualIncidentAction | null
 	try {
