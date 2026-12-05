@@ -423,6 +423,25 @@ test('heading, body, and "<topic> guide" time-limit queries surface guide:execut
 	expect(reportFriction.matches[0]).toEqual(
 		expect.objectContaining({ type: 'guide', id: 'platform_friction' }),
 	)
+
+	for (const query of [
+		'time limits on a machine',
+		'execute time limit guide',
+		'how long can a hosted execute run before it times out or returns inProgress',
+	]) {
+		const candidates = await guideSearchEntityPlugin.buildCandidates!({
+			env: {} as Env,
+			query,
+			limit: 15,
+			offline: true,
+			registry: fullRegistry,
+			optionalRows: emptyOptionalRows,
+			queryEmbedding: [],
+		})
+		const match = candidates.find((c) => c.id === 'execution_contexts')
+		expect(match?.rerankSummary).toContain('Time limits on a machine')
+		expect(match?.rerankSummary).toMatch(/90 s|time budget|execute/i)
+	}
 })
 
 test('execute capability description states the configured run budget and points to time-limit docs', () => {
