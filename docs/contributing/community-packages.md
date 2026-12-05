@@ -139,8 +139,9 @@ private, so a listing older than the codemod proves the cut history was already
 public. Private, hidden, or later-relisted packages are not repaired, and
 history an owner replaced with a confirmed destructive overwrite stays cut
 because the walk stops at that parentless owner root. Locked packages get a
-`kody/codemod-history-repair` merge request instead. See
-[Package codemods](./package-codemods.md#mcp--fleet-admin-domain).
+`kody/codemod-history-repair` merge request instead. Packages opted out of Kody
+migrations, and packages whose owner rejected that merge request, are skipped.
+See [Package codemods](./package-codemods.md#mcp--fleet-admin-domain).
 
 `community_listings` enforces one listing per `(owner_user_id, package_id)`.
 Admin **delist** sets `status = 'delisted'`, blocks owner re-publish, and blocks
