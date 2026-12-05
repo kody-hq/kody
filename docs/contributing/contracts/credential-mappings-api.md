@@ -178,11 +178,10 @@ export type CredentialMappingChange = {
 GET /@<org>/-/credentials/new?kind=<kind>&kindMode=hint|required&...
 ```
 
-Agents hand people this org-scoped link (organization in the URL segment; no org
-picker on the page). Runtime errors build it when the run's org is known (see
-[Runtime errors](#runtime-errors)). Legacy entry points `/connect/credential`
-and `/connect/secret-set` still redirect here (signup org when the link has no
-org context).
+Org-scoped link agents hand to people (no org picker); runtime errors build it
+when the org is known ([runtime errors](#runtime-errors)). Legacy
+`/connect/credential` and `/connect/secret-set` redirect here (signup org when
+the link has no org).
 
 | Param                | Meaning                                                                                                                                                                                                                                              |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -196,26 +195,23 @@ org context).
 | `loginExchange`      | For `kind=login`: the `login_exchange` JSON (`url`, `bodyFormat`, `body`, `tokenPath`, ...) the need expects. The page asks only for the login fields its `body` names (`{email}`, `{password}`, ...). Without it, the person fills in the exchange. |
 | anything else        | Passed through unchanged to the reused form: `/connect/secret-set` params (`scope`, `packageId`, `expiresAt`, `allowedPackages`) or `/connect/oauth` params (`authorizeUrl`, `tokenUrl`, `scopes`, `flow`, ...).                                     |
 
-The page saves `secret`, `url`, `login`, and `signing` in place through
-`saveSecret`, which accepts `kind`, `hosts`, and `loginExchange` and validates
-them exactly as `secretSet` does. The person types the value, so no agent ever
-holds it. `oauth` hands off to `/connect/oauth` with the same query plus
-`org=<org>` (the OAuth redirect URI stays org-less; `org` binds account writes
-to the creation org), and `mcp` to `/@<org>/-/mcp-servers/new`.
+The page saves `secret`, `url`, `login` and `signing` through `saveSecret`
+(validates `kind`, `hosts`, `loginExchange` exactly like `secretSet`), so the
+person types the value and no agent holds it. `oauth` hands off to
+`/connect/oauth` with the query plus `org=<org>` (redirect URI stays org-less);
+`mcp` goes to `/@<org>/-/mcp-servers/new`.
 
-Pass `allowedHosts: ['api.example.com', 'uploads.example.com']` to
-`buildCredentialCreateHref(input)` or
-`buildCredentialCreateUrl(baseUrl, input)`. `parseCredentialCreateQuery(search)`
-reads the list for the form. On a Key, a nonempty field replaces the allowlist
-with the reviewed hosts. An empty field preserves the current hosts on
-replacement and gives a new Key no approved hosts.
+Build with `buildCredentialCreateHref(input)` or
+`buildCredentialCreateUrl(baseUrl, input)` (for example
+`allowedHosts: ['api.example.com', 'uploads.example.com']`); parse with
+`parseCredentialCreateQuery(search)`. A nonempty host field replaces a Key's
+allowlist; an empty one keeps current hosts and gives a new Key none.
 
 ## Credentials list API
 
-The website credentials page loads through `loadCredentialsPage` (same filters
-on the current org binding). The MCP / Open API twin is the `credentialList`
-capability (`GET /v1/credentials`, with `kinds` in place of `kind`) taking the
-same filters and returning the same `credentials` array.
+Website: `loadCredentialsPage`. MCP / Open API: `credentialList`
+(`GET /v1/credentials`, `kinds` instead of `kind`), same filters and
+`credentials` array. Package code cannot call it.
 
 | Filter          | Values                                                                                |
 | --------------- | ------------------------------------------------------------------------------------- |
@@ -259,18 +255,14 @@ export type CredentialListResponse = {
 }
 ```
 
-- MCP servers are listed with `kind: 'mcp'`, `hosts: [<server hostname>]`, and
-  `mcp.url`. Their `status` comes from stored state (enabled flag, last error),
-  not a live connection probe.
-- Session-scoped Keys are not listed.
-- `scope: 'personal'` rows are the viewer's own personal credentials granted to
-  this org. Nobody else's personal credentials appear.
-- Org binding works like the other org-owned account JSON: a same-origin fetch
-  from an `/@slug/-/…` page binds that org, and the Secrets section gate
-  applies. Without such a Referer the signup org is used.
-- Org rows follow the viewer's grants: Keys need `secret:use`; OAuth and MCP
-  rows need `integration:read` (org-wide or granted on that credential).
-- Package code cannot call `credentialList`.
+- MCP servers list as `kind: 'mcp'`, `hosts: [<server hostname>]`, `mcp.url`;
+  `status` is stored state, not a live probe.
+- Session-scoped Keys are hidden; `personal` rows are only the viewer's own
+  grants to this org.
+- Org binding: a same-origin fetch from an `/@slug/-/…` page binds that org
+  (Secrets section gate applies); otherwise the signup org.
+- Keys need `secret:use`; OAuth and MCP rows need `integration:read` (org-wide
+  or on that credential).
 
 ## Package credentials API
 
@@ -376,68 +368,49 @@ export type PackageCredentialsView = {
 }
 ```
 
-The
-[view builder](../../../packages/worker/src/credentials/package-credential-mappings.ts)
-groups minted webhook URLs under their declared trigger name. Read the
-`endpointId`, `instanceLabel`, and credential mappings from the instance row
-when displaying a particular URL. Inbound email rows use `emailSender` instead
-and add new sender rules through Approve, not `canAddInstance`. A webhook's
-`hasApprovedOffEnablement` indicates that an off row has an approval on record;
-it does not report whether the current settings still match.
-
-The credentials tab includes the credential inventory; the triggers tab loads
-the webhook reapproval indicator. An unscoped view includes both. The website
-overview omits per-need picker choices until a picker is opened. It then calls
-`buildPackageMappingPickerChoices` for that need, including the signing-eligible
-subset for any webhook triggers that use it.
-
-For webhook signing, the view checks org default mappings and mappings on the
-matching webhook instance against the
-[package's mapped-secret lookup](../../../packages/worker/src/credentials/webhook-secret-lookup.ts).
-An ineligible credential ID appears as unusable. The
-[webhook secret resolver](../../../packages/worker/src/credentials/secret-resolvers.ts)
-supports stored secrets and, for mappings by ID, stored signing credentials.
+- The
+  [view builder](../../../packages/worker/src/credentials/package-credential-mappings.ts)
+  groups minted webhook URLs under their trigger; read `endpointId`,
+  `instanceLabel` and mappings from the instance row. Inbound email rows use
+  `emailSender` and add sender rules through Approve, not `canAddInstance`.
+  `hasApprovedOffEnablement` means an off row has an approval on record, not
+  that settings still match.
+- Credentials tab includes inventory, Triggers tab the webhook reapproval
+  indicator; unscoped includes both. The website overview loads picker choices
+  lazily via `buildPackageMappingPickerChoices` (with the signing-eligible
+  subset for webhooks).
+- Webhook signing checks org defaults and the instance's mappings against the
+  [mapped-secret lookup](../../../packages/worker/src/credentials/webhook-secret-lookup.ts);
+  ineligible ids show as unusable. The
+  [resolver](../../../packages/worker/src/credentials/secret-resolvers.ts) takes
+  stored secrets and, by id, stored signing credentials.
 
 `POST { changes?: Array<CredentialMappingChange>, enablements?: Array<{ trigger, state: 'on'|'off', enablementId?, createInstance? }> }`
-applies edits made directly on the website (a person editing a tab) and/or turns
-the viewer's enablements on or off, then returns the updated
-`PackageCredentialsView`. Mapping changes use the same validator and writer as
-Approve and are atomic: every change applies, or none does. `enablements` is how
-the Triggers tab toggle calls `enablementEnable` / `enablementDisable` for the
-signed-in person (`createInstance: true` inserts another enablement for a cron
-or non-email subscription). A trigger mapping target may include `enablementId`
-(edit that instance) or `createInstance: true` (map onto a new instance). This
-endpoint is session-only; MCP and API tokens cannot reach it.
+(session only; MCP and API tokens cannot reach it) applies website edits and
+toggles the viewer's enablements (`enablementEnable` / `enablementDisable`;
+`createInstance: true` adds a cron or non-email subscription copy), returning
+the updated view. Changes use Approve's validator and writer and are atomic;
+mapping writes run before enablement actions. A trigger target may carry
+`enablementId` or `createInstance: true`.
 
-- `:username` is the org slug. The viewer must belong to the org (or hold a
-  grant in it) and have `package:execute` on the package; otherwise `404`.
-- A malformed body (missing both `changes` and `enablements`, empty arrays for
-  both, or more than 64 mapping changes / 16 enablement actions, or a value of
-  the wrong shape) is `400 { ok: false, error }`. At least one of `changes` or
-  `enablements` must be non-empty. When both are present, mapping writes run
-  first; enablement actions run only after those succeed.
-- An `off` enablement action must name an `enablementId` that belongs to the
-  viewer on this package and matches `trigger`. Owners cannot use this endpoint
-  to disable someone else's enablement on another package.
-- An `on` action with `enablementId` is idempotent only when that enablement is
-  already live for the viewer on this trigger; it does not revive an `off` row.
-- Changes that cannot apply are `400 PackageCredentialsWriteFailure`:
-  `{ ok: false, errors: Array<{ needKey, target, code, message, createUrl? }> }`
-  with the approval error codes. Nothing is written. A trigger that disappears
-  between reading and writing is the same `400` (`trigger_unknown` or
-  `webhook_not_minted`).
-- `409 { ok: false, error }` only when a webhook was turned on by someone else
-  between reading and writing.
-- When one request edits the same need and target more than once, the last edit
-  wins (a set then clear on a trigger that is off never turns it on).
-- A webhook another person enabled shows `enablement.enabledByYou: false`,
-  `canEdit: false`, and no `mappings` (its overrides are theirs).
-- `incomplete` lists the default per need, plus each trigger the viewer has
-  turned on (a trigger that is off never runs).
-- Every written mapping (create, update, or clear), including Approve, records
-  one `credential.mapping.update` org audit event. The row names the actor and
-  automation credential (kind/id), and details carry package, trigger (when
-  applicable), need, and old/new credential ids — never values.
+| Response                             | When                                                                                                                                                                             |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `404`                                | `:username` (org slug) not the viewer's org or grant, or no `package:execute`                                                                                                    |
+| `400 { ok: false, error }`           | Both arrays missing or empty, over 64 changes or 16 enablement actions, or wrong shape                                                                                           |
+| `400 PackageCredentialsWriteFailure` | `{ ok: false, errors: Array<{ needKey, target, code, message, createUrl? }> }` with approval codes, including vanished `trigger_unknown` / `webhook_not_minted`; nothing written |
+| `409 { ok: false, error }`           | A webhook was turned on by someone else between read and write                                                                                                                   |
+
+- `off` needs an `enablementId` the viewer owns on this package matching
+  `trigger`; `on` with `enablementId` is idempotent only for a live row and
+  never revives `off`.
+- Repeated edits of one need and target: last wins (set then clear on an off
+  trigger never turns it on).
+- Another person's webhook shows `enabledByYou: false`, `canEdit: false`, no
+  `mappings`.
+- `incomplete` covers defaults plus triggers the viewer turned on.
+- Every mapping write, including Approve, records one
+  `credential.mapping.update` org audit event (actor, automation credential,
+  package, trigger, need, old and new ids; never values).
 
 Who can write:
 
@@ -447,11 +420,10 @@ Who can write:
 | `default` / `mine` | Anyone with `package:execute`. Refs must be credentials they can Use.                                                                                                                                                         |
 | `trigger`          | The enabler only. Writing a trigger mapping for a trigger the writer has not enabled turns it on for them (webhooks must be minted first, and minting alone never turns one on; a webhook another person enabled is refused). |
 
-Validation per change: the need exists in the published closure; each ref exists
-and the writer can Use it; kind matches when the need declares one (otherwise
-any fetch-capable kind, the same set as ADR 0068 resolution rule 1: `secret`,
-`oauth`, `login`); provider matches when both sides have one; at most one ref
-unless `multiple`.
+Validation per change: need is in the published closure; each ref exists and the
+writer can Use it; kind matches if declared (else any fetch-capable kind:
+`secret`, `oauth`, `login`); provider matches when both have one; one ref unless
+`multiple`.
 
 ## Mapping proposals and the approval page
 
@@ -471,37 +443,29 @@ GET /@:username/:kodyId/approve-credentials?<proposal>
 | `enable=<kind>:<name>`           | Turn a trigger on for the approver with no mapping. Repeatable.        |
 | `reason`                         | Optional agent note (at most 500 characters), shown as untrusted text. |
 
-Each mapping param is repeatable, one value per credential:
+Each mapping param repeats once per credential:
 
-- `work` (name), `org:work` or `personal:work` (scoped name), or
-  `id:<credentialId>`. A name that itself starts with `org:`, `personal:`,
-  `id:`, or `name:` is written `name:<name>` (`name:id:abc` is the credential
-  named `id:abc`).
-- A single empty value (`default[github]=`) maps the need to `[]`. An empty
-  value beside other values, or a value that is not a valid pick (`org:`), is a
-  proposal error, never `[]`.
-- Inside the brackets, `%`, `[`, and `]` in a need key or trigger name are
-  percent-encoded a second time (`%25`, `%5B`, `%5D`), so a cron job named
-  `daily]backup` is `trigger[cron:daily%5Dbackup][github]` after query decoding.
-  The codecs do this; hand-built links only need it for those three characters.
+- Values: `work`, `org:work`, `personal:work` or `id:<credentialId>`. Names
+  starting with `org:`, `personal:`, `id:` or `name:` use `name:<name>`
+  (`name:id:abc` is the credential named `id:abc`).
+- A single empty value (`default[github]=`) maps to `[]`. An empty value beside
+  others, or an invalid pick (`org:`), is a proposal error, never `[]`.
+- Inside brackets, `%`, `[` and `]` are percent-encoded twice (`%25`, `%5B`,
+  `%5D`): cron `daily]backup` is `trigger[cron:daily%5Dbackup][github]` after
+  decoding. The codecs handle this.
 
-`enable` splits at the first colon (`enable=subscription:acme.thing:happened`)
-and needs no bracket encoding. It is how a trigger with no credential needs
-reaches Approve: minting a webhook URL never turns it on, and the mint returns
-`enable=webhook:<name>` as its approval link. Each distinct `enable` value
-counts as one param.
+`enable` splits at the first colon (`enable=subscription:acme.thing:happened`),
+needs no bracket encoding, and counts once per distinct value. It reaches
+Approve for triggers without needs: minting a webhook never turns it on, so the
+mint returns `enable=webhook:<name>`.
 
-`sender_kind` and `sender_value` name who an inbound-email subscription runs
-for. Kinds are `member`, `address`, `domain`, and `any_authenticated`. `member`
-needs a person id (`user_id` from `orgMemberList`; turning a package on from a
-message on the org Email page fills it in), `address` a normalized email
-address, and `domain` a bare domain. The page shows a member sender as "one org
-member" and keeps the person id in a collapsed Details disclosure.
-`any_authenticated` ignores `sender_value`. Approving
+`sender_kind` / `sender_value` set who an inbound-email subscription runs for:
+`member` (person `user_id` from `orgMemberList`; shown as "one org member" with
+the id under Details), `address` (normalized email), `domain` (bare) or
+`any_authenticated` (ignores value). Approving
 `enable=subscription:email.message.received` or `email.message.quarantined`
-stores that sender on the new enablement. `enablementEnable` refuses those
-topics and points at this page, unless it is turning the caller's own off sender
-rule back on unchanged since its approval.
+stores it. `enablementEnable` refuses those topics and points here, unless
+re-enabling the caller's own off rule unchanged since approval.
 
 At most 64 mapping params (a param's repeated values count once). Param names
 that decode to the same target and need (`default[github]` and
