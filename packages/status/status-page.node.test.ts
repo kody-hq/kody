@@ -35,7 +35,7 @@ function componentSnapshot(
 
 function snapshot(overrides: Partial<StatusSnapshot> = {}): StatusSnapshot {
 	return {
-		generatedAt: '2026-08-04T12:00:00.000Z',
+		generatedAt: '2026-08-06T12:00:00.000Z',
 		overallStatus: 'operational',
 		components: statusComponents.map((component) =>
 			componentSnapshot({ id: component.id, name: component.name }),
@@ -81,6 +81,58 @@ const providerIncident = (shortlink: string): ProviderIncident => ({
 const missing = (html: string, fragments: Array<string>) =>
 	fragments.filter((fragment) => !html.includes(fragment))
 const commitUrl = 'https://github.com/kody-hq/kody/commit/'
+
+test('component history keeps 90 dated slots with one tracked day or no data', () => {
+	const html = renderStatusPage(
+		snapshot({
+			generatedAt: '2026-12-05T12:00:00.000Z',
+			components: [
+				componentSnapshot({
+					id: 'package_execution',
+					name: 'Package execution',
+					uptimePct: 75.27,
+					days: [
+						{
+							day: '2026-12-05',
+							total: 465,
+							failed: 115,
+							incidentMinutes: 115,
+						},
+					],
+				}),
+				componentSnapshot({
+					status: 'unknown',
+					latencyMs: null,
+					uptimePct: null,
+					days: [],
+				}),
+			],
+		}),
+	)
+
+	const rows = Array.from(
+		html.matchAll(
+			/<div class="bars">((?:<div class="bar[^"]*" title="[^"]*"><\/div>)+)<\/div>/g,
+		),
+		(match) => match[1] ?? '',
+	)
+	expect(rows).toHaveLength(2)
+	expect(rows[0]?.match(/class="bar-vacant"/g)).toHaveLength(89)
+	expect(rows[0]?.match(/class="bar bad"/g)).toHaveLength(1)
+	expect(rows[0]).toMatch(
+		/^<div class="bar-vacant" title="2026-09-07: no data"/,
+	)
+	expect(rows[0]).toMatch(
+		/<div class="bar bad" title="2026-12-05: 115 min incident · 75\.27% up"><\/div>$/,
+	)
+	expect(rows[1]?.match(/class="bar-vacant"/g)).toHaveLength(90)
+	expect(html).toContain(
+		'<span>2026-09-07</span><span>75.27% uptime (1 day)</span><span>2026-12-05</span>',
+	)
+	expect(html).toContain(
+		'<span>2026-09-07</span><span>no data yet</span><span>2026-12-05</span>',
+	)
+})
 
 test('manual copy uses safe Markdown and includes a public incident timeline and PWA enrollment', () => {
 	const startedAt = '2026-08-04T12:00:00.000Z'
