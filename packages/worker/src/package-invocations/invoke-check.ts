@@ -106,7 +106,7 @@ export async function checkPackageInvokeForRuntimeWithPreloads(input: {
 	})
 	if (!savedPackage) {
 		const advice = await missingSavedPackageAdvice({
-			db: input.env.APP_DB,
+			env: input.env,
 			orgId: input.userId,
 			packageName: parseKodyPackageSpecifier(request.specifier).packageName,
 		})

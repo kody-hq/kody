@@ -22,6 +22,7 @@ import { runtimeModulePath } from './module-graph-paths.ts'
 const mocks = vi.hoisted(() => ({
 	buildUnsigned: vi.fn(),
 	resolveSavedPackageImport: vi.fn(),
+	missingSavedPackageAdvice: vi.fn(),
 	loadPackageSourceRowForUser: vi.fn(),
 	listArtifacts: vi.fn(),
 }))
@@ -48,6 +49,8 @@ vi.mock('./package-import-resolution.ts', async () => {
 		...actual,
 		resolveSavedPackageImport: (...args: Array<unknown>) =>
 			mocks.resolveSavedPackageImport(...args),
+		missingSavedPackageAdvice: (...args: Array<unknown>) =>
+			mocks.missingSavedPackageAdvice(...args),
 	}
 })
 
@@ -610,10 +613,19 @@ test('graph errors from the isolate keep their code and message', async () => {
 
 test('unresolved imports and import-free code never start an isolate', async () => {
 	const { env, isolateNames } = createEnv()
+	mocks.missingSavedPackageAdvice.mockResolvedValueOnce('Run with --org owner.')
 
 	await expect(
 		serve(env, `import x from 'kody:@acme/missing/run'\nexport default x`),
-	).rejects.toMatchObject({ code: 'package_import_unresolved' })
+	).rejects.toMatchObject({
+		code: 'package_import_unresolved',
+		message: expect.stringContaining('Run with --org owner.'),
+	})
+	expect(mocks.missingSavedPackageAdvice).toHaveBeenCalledWith({
+		env,
+		orgId: userId,
+		packageName: '@acme/missing',
+	})
 	const empty = await serve(env, 'export default async () => 1')
 
 	expect(empty.modules.map((module) => module.name)).toEqual([

@@ -113,6 +113,8 @@ test('platform feedback workflow submits, lists, reads, transitions, and preserv
 			'category',
 			'createdAt',
 			'id',
+			'resolutionNote',
+			'resolutionPrUrls',
 			'reviewedAt',
 			'reviewedByUserId',
 			'status',
@@ -678,6 +680,16 @@ test('resolve stores submitter-visible resolution note and PR URLs separate from
 		'Internal triage: assign to setup team.',
 	)
 	expect(forSubmitter).not.toHaveProperty('adminNote')
+
+	const adminList = await listPlatformFeedbackForAdmin({
+		db,
+		status: 'resolved',
+	})
+	expect(adminList.items[0]).toMatchObject({
+		id: submitted.id,
+		resolutionNote: resolved.feedback.resolutionNote,
+		resolutionPrUrls: resolved.feedback.resolutionPrUrls,
+	})
 
 	const listed = await listPlatformFeedbackForSubmitter({
 		db,

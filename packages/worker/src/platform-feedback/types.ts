@@ -125,8 +125,6 @@ export type PlatformFeedbackListItem = Omit<
 	PlatformFeedbackRecord,
 	| 'details'
 	| 'adminNote'
-	| 'resolutionNote'
-	| 'resolutionPrUrls'
 	| 'resolutionHistory'
 	| 'reopenHistory'
 	| 'submitterUsername'

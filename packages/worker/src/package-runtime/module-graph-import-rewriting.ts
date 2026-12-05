@@ -396,7 +396,7 @@ async function ensurePackageResolved(
 		throw new SavedPackageNotFoundError(
 			parsed.packageName,
 			await missingSavedPackageAdvice({
-				db: state.env.APP_DB,
+				env: state.env,
 				orgId: state.userId,
 				packageName: parsed.packageName,
 			}),
