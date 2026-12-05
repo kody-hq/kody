@@ -29,7 +29,7 @@ import {
 	listDeliverableMcpEventSubscriptions,
 	listLiveMcpEventSubscriptionIds,
 	recordMcpEventDeliveryOutcome,
-	type StoredMcpEventSubscription,
+	type DeliverableMcpEventSubscription,
 } from './subscriptions-repo.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -198,7 +198,7 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 	// Owned OAuth clients that were revoked must not receive deliveries even
 	// when subscription cleanup lagged. Third-party clients (no ownership row)
 	// stay eligible; revoke paths delete those rows and retry on already-revoked.
-	const allowed: Array<StoredMcpEventSubscription> = []
+	const allowed: Array<DeliverableMcpEventSubscription> = []
 	for (const subscription of subscriptions) {
 		if (
 			!subscription.oauthClientRevoked &&

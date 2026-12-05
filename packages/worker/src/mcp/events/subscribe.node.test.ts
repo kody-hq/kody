@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { readMcpEventSigningSecrets } from '#worker/test-support/mcp-event-signing-secrets.ts'
 import { mcpEventSubscriptionsPerPrincipalMax } from './constants.ts'
 import {
 	subscribeMcpEvent,
@@ -27,6 +28,7 @@ vi.mock('./list-events.ts', async (importOriginal) => ({
 const topic = '@kentcdodds/discord.message.created'
 const callbackUrl = 'https://hooks.example.com/kody'
 const secret = `whsec_${Buffer.alloc(32, 5).toString('base64')}`
+const rotatedSecret = `whsec_${Buffer.alloc(32, 6).toString('base64')}`
 const now = new Date('2026-10-07T12:00:00.000Z')
 
 type CallbackRequest = {
@@ -193,6 +195,84 @@ test('refresh reuses verification, regrants the TTL, and reports delivery status
 	)
 	expect(other.id).not.toBe(created.id)
 	expect(callbackRequests).toHaveLength(1)
+})
+
+/**
+ * Records each D1 round trip: one per `batch()` call and one per statement
+ * run outside a batch, labelled by its leading SQL keyword.
+ */
+function recordD1RoundTrips(env: Env) {
+	const inner = env.APP_DB
+	const trips: Array<string> = []
+	let inBatch = false
+	const track = <T>(query: string, run: () => Promise<T>) => {
+		if (!inBatch) trips.push(query.trim().split(/\s+/)[0]!.toUpperCase())
+		return run()
+	}
+	env.APP_DB = {
+		prepare(query: string) {
+			return {
+				bind(...values: Array<unknown>) {
+					const bound = inner.prepare(query).bind(...values)
+					return {
+						query,
+						first: () => track(query, () => bound.first()),
+						all: () => track(query, () => bound.all()),
+						run: () => track(query, () => bound.run()),
+					}
+				},
+			}
+		},
+		async batch(statements: Array<D1PreparedStatement>) {
+			trips.push('BATCH')
+			inBatch = true
+			try {
+				return await inner.batch(statements)
+			} finally {
+				inBatch = false
+			}
+		},
+	} as unknown as D1Database
+	return trips
+}
+
+test('refreshing an existing subscription reads its row once and writes once', async () => {
+	const { env, principal } = createPrincipal()
+	const trips = recordD1RoundTrips(env)
+	const created = await subscribeMcpEvent(principal, params(), now)
+	expect(trips).toEqual(['BATCH', 'SELECT', 'INSERT'])
+
+	trips.length = 0
+	const later = new Date(now.getTime() + 30 * 60 * 1000)
+	const refreshed = await subscribeMcpEvent(principal, params(), later)
+	expect(refreshed.id).toBe(created.id)
+	expect(trips).toEqual(['BATCH', 'INSERT'])
+	expect(callbackRequests).toHaveLength(1)
+})
+
+test('refreshing with a new secret re-verifies and co-signs with the old secret', async () => {
+	const { env, principal } = createPrincipal()
+	const created = await subscribeMcpEvent(principal, params(), now)
+	const later = new Date(now.getTime() + 60_000)
+	const trips = recordD1RoundTrips(env)
+	await subscribeMcpEvent(
+		principal,
+		params({
+			delivery: { mode: 'webhook', url: callbackUrl, secret: rotatedSecret },
+		}),
+		later,
+	)
+	expect(trips).toEqual(['BATCH', 'SELECT', 'INSERT'])
+	expect(callbackRequests).toHaveLength(2)
+	await expect(
+		readMcpEventSigningSecrets({
+			db: env.APP_DB,
+			env,
+			userId: ownerIdFromStored('user-1'),
+			id: created.id,
+			now: later,
+		}),
+	).resolves.toEqual([rotatedSecret, secret])
 })
 
 test('subscribe maps each refusal to its draft error code', async () => {
@@ -379,62 +459,4 @@ test('unsubscribe deletes by key and is idempotent', async () => {
 			delivery: { url: 'not a url' },
 		}),
 	).resolves.toEqual({})
-})
-
-function countD1RoundTrips(db: D1Database) {
-	const counter = { roundTrips: 0 }
-	let inBatch = false
-	const counted = <T>(run: () => Promise<T>) => {
-		// The SQLite shim executes batch members through the same statements.
-		if (!inBatch) counter.roundTrips += 1
-		return run()
-	}
-	const wrapped = {
-		prepare(query: string) {
-			const statement = db.prepare(query)
-			return {
-				bind(...values: Array<unknown>) {
-					const bound = statement.bind(...values)
-					return Object.assign({}, bound, {
-						first: () => counted(() => bound.first()),
-						all: () => counted(() => bound.all()),
-						run: () => counted(() => bound.run()),
-					})
-				},
-			}
-		},
-		async batch(statements: Array<D1PreparedStatement>) {
-			counter.roundTrips += 1
-			inBatch = true
-			try {
-				return await db.batch(statements)
-			} finally {
-				inBatch = false
-			}
-		},
-	} as unknown as D1Database
-	return { db: wrapped, counter }
-}
-
-test('subscribe and refresh each cost two D1 round trips', async () => {
-	const { env, principal } = createPrincipal()
-	const { db, counter } = countD1RoundTrips(env.APP_DB)
-	const countedPrincipal = { ...principal, env: { ...env, APP_DB: db } }
-
-	await subscribeMcpEvent(countedPrincipal, params(), now)
-	expect(counter.roundTrips).toBe(2)
-
-	counter.roundTrips = 0
-	const refreshed = await subscribeMcpEvent(
-		countedPrincipal,
-		params(),
-		new Date(now.getTime() + 30 * 60 * 1000),
-	)
-	expect(counter.roundTrips).toBe(2)
-	expect(refreshed.deliveryStatus).toEqual({
-		active: true,
-		lastDeliveryAt: null,
-		lastError: null,
-	})
-	expect(callbackRequests).toHaveLength(1)
 })

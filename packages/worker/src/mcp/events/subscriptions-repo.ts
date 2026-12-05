@@ -18,10 +18,7 @@ import {
  * is part of the id so a refresh from a different (or unrestricted) grant
  * cannot overwrite another grant's stored limits.
  */
-import {
-	andLiveDeletedAtSql,
-	liveDeletedAtSql,
-} from '#worker/soft-delete/live-sql.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 export type McpEventSubscriptionKey = {
 	userId: OwnerId
@@ -50,16 +47,14 @@ export type McpEventSubscriptionRecord = {
 	updatedAt: string
 }
 
-/** A subscription with its encrypted signing secrets, as stored. */
-export type StoredMcpEventSubscription = McpEventSubscriptionRecord & {
-	encryptedSecrets: {
-		current: string
-		previous: string | null
-		previousExpiresAt: string | null
-	}
+export type McpEventSubscriptionEncryptedSecrets = {
+	current: string
+	previous: string | null
+	previousExpiresAt: string | null
 }
 
-export type DeliverableMcpEventSubscription = StoredMcpEventSubscription & {
+export type DeliverableMcpEventSubscription = McpEventSubscriptionRecord & {
+	encryptedSecrets: McpEventSubscriptionEncryptedSecrets
 	/** The OAuth client is an owned client that was revoked. */
 	oauthClientRevoked: boolean
 }
@@ -138,17 +133,6 @@ function toRecord(row: McpEventSubscriptionRow): McpEventSubscriptionRecord {
 	}
 }
 
-function toStored(row: McpEventSubscriptionRow): StoredMcpEventSubscription {
-	return {
-		...toRecord(row),
-		encryptedSecrets: {
-			current: row.secret_encrypted,
-			previous: row.previous_secret_encrypted,
-			previousExpiresAt: row.previous_secret_expires_at,
-		},
-	}
-}
-
 export function canonicalMcpEventArgumentsJson(
 	value: Record<string, unknown>,
 ): string {
@@ -180,109 +164,134 @@ export async function buildMcpEventSubscriptionId(
 	return `sub_${toHex(new Uint8Array(digest)).slice(0, 32)}`
 }
 
+const selectByIdSql = `SELECT ${selectColumns} FROM mcp_event_subscriptions
+	 WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`
+
 export async function getMcpEventSubscription(input: {
 	db: D1Database
 	userId: OwnerId
 	id: string
-}): Promise<StoredMcpEventSubscription | null> {
+}): Promise<McpEventSubscriptionRecord | null> {
 	const row = await input.db
-		.prepare(
-			`SELECT ${selectColumns} FROM mcp_event_subscriptions
-			 WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
-		)
+		.prepare(selectByIdSql)
 		.bind(input.userId, input.id)
 		.first<McpEventSubscriptionRow>()
-	return row ? toStored(row) : null
+	return row ? toRecord(row) : null
 }
 
-export type McpEventSubscribeState = {
-	existing: StoredMcpEventSubscription | null
-	liveForPrincipal: number
-	/** Latest verification of this principal's callback with this secret. */
-	recentVerifiedAt: string | null
+/** A subscription row as subscribe read it, with the presented secret compared. */
+export type StoredMcpEventSubscription = {
+	record: McpEventSubscriptionRecord
+	/** True when the stored current secret decrypts to the presented secret. */
+	secretMatches: boolean
+	secretEncrypted: string
+	previousSecretEncrypted: string | null
+	previousSecretExpiresAt: string | null
 }
 
 /**
- * Everything events/subscribe reads, in one D1 round trip: prune the user's
- * expired rows, then read the target row, the principal's live count, and
- * recent callback verifications. Verification is cached per (principal, url,
- * secret): secret rotation must re-challenge, since a URL-only cache hit would
- * skip proving the receiver still accepts the new secret.
+ * Everything subscribe reads before deciding, in one D1 round trip: prune
+ * the user's expired rows, then read the subscription row and the
+ * principal's live count (both see the prune).
  */
-export async function readMcpEventSubscribeState(input: {
+export async function loadMcpEventSubscriptionForSubscribe(input: {
 	db: D1Database
 	env: Pick<Env, 'SECRET_STORE_KEY'>
+	key: McpEventSubscriptionKey
 	id: string
-	key: Pick<McpEventSubscriptionKey, 'userId' | 'oauthClientId' | 'callbackUrl'>
 	secret: string
-	verifiedSince: Date
 	now: Date
-}): Promise<McpEventSubscribeState> {
-	const { db, key } = input
+}): Promise<{
+	existing: StoredMcpEventSubscription | null
+	livePrincipalSubscriptions: number
+}> {
+	const { userId, oauthClientId } = input.key
 	const nowIso = input.now.toISOString()
-	const [, existingResult, countResult, verifiedResult] = await db.batch([
-		db
+	const [, rowResult, countResult] = await input.db.batch([
+		input.db
 			.prepare(
 				`DELETE FROM mcp_event_subscriptions
 				 WHERE user_id = ? AND refresh_before IS NOT NULL AND refresh_before <= ?${andLiveDeletedAtSql()}`,
 			)
-			.bind(key.userId, nowIso),
-		db
-			.prepare(
-				`SELECT ${selectColumns} FROM mcp_event_subscriptions
-				 WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(key.userId, input.id),
-		db
+			.bind(userId, nowIso),
+		input.db.prepare(selectByIdSql).bind(userId, input.id),
+		input.db
 			.prepare(
 				`SELECT COUNT(*) AS count FROM mcp_event_subscriptions
 				 WHERE user_id = ? AND oauth_client_id = ?
 				   AND (refresh_before IS NULL OR refresh_before > ?)${andLiveDeletedAtSql()}`,
 			)
-			.bind(key.userId, key.oauthClientId, nowIso),
-		db
-			.prepare(
-				`SELECT id, secret_encrypted, verified_at FROM mcp_event_subscriptions
-				 WHERE user_id = ? AND oauth_client_id = ? AND callback_url = ?
-				   AND verified_at IS NOT NULL AND verified_at > ?
-				${andLiveDeletedAtSql()} ORDER BY verified_at DESC`,
-			)
-			.bind(
-				key.userId,
-				key.oauthClientId,
-				key.callbackUrl,
-				input.verifiedSince.toISOString(),
-			),
+			.bind(userId, oauthClientId, nowIso),
 	])
-	const existingRow = (
-		existingResult?.results as Array<McpEventSubscriptionRow> | undefined
-	)?.[0]
-	const countRow = (
-		countResult?.results as Array<{ count: number }> | undefined
-	)?.[0]
-	const verifiedRows =
-		(verifiedResult?.results as
-			| Array<{ id: string; secret_encrypted: string; verified_at: string }>
-			| undefined) ?? []
+	const row =
+		(rowResult?.results as Array<McpEventSubscriptionRow> | undefined)?.[0] ??
+		null
+	const livePrincipalSubscriptions =
+		(countResult?.results as Array<{ count: number }> | undefined)?.[0]
+			?.count ?? 0
 	return {
-		existing: existingRow ? toStored(existingRow) : null,
-		liveForPrincipal: countRow?.count ?? 0,
-		recentVerifiedAt: await firstVerifiedAtForSecret({
-			env: input.env,
-			userId: key.userId,
-			rows: verifiedRows,
-			secret: input.secret,
-		}),
+		existing: row ? await toStoredSubscription(input, row) : null,
+		livePrincipalSubscriptions,
 	}
 }
 
-async function firstVerifiedAtForSecret(input: {
+async function toStoredSubscription(
+	input: {
+		env: Pick<Env, 'SECRET_STORE_KEY'>
+		key: McpEventSubscriptionKey
+		id: string
+		secret: string
+	},
+	row: McpEventSubscriptionRow,
+): Promise<StoredMcpEventSubscription> {
+	const storedSecret = await decryptMcpEventSubscriptionSecret(
+		input.env,
+		row.secret_encrypted,
+		userMcpEventSubscriptionSecretContext(input.key.userId, input.id),
+	)
+	return {
+		record: toRecord(row),
+		secretMatches: storedSecret === input.secret,
+		secretEncrypted: row.secret_encrypted,
+		previousSecretEncrypted: row.previous_secret_encrypted,
+		previousSecretExpiresAt: row.previous_secret_expires_at,
+	}
+}
+
+/**
+ * Verification is cached per (principal, url, secret): a recent row for
+ * this principal and callback whose current signing secret matches
+ * `secret`. Secret rotation must re-challenge; URL-only cache hits would
+ * skip proving the receiver still accepts the new secret.
+ */
+export async function findRecentMcpEventCallbackVerification(input: {
+	db: D1Database
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	userId: OwnerId
-	rows: Array<{ id: string; secret_encrypted: string; verified_at: string }>
+	oauthClientId: string
+	callbackUrl: string
 	secret: string
+	verifiedSince: Date
 }): Promise<string | null> {
-	for (const row of input.rows) {
+	const rows = await input.db
+		.prepare(
+			`SELECT id, secret_encrypted, verified_at FROM mcp_event_subscriptions
+			 WHERE user_id = ? AND oauth_client_id = ? AND callback_url = ?
+			   AND verified_at IS NOT NULL AND verified_at > ?
+			${andLiveDeletedAtSql()} ORDER BY verified_at DESC`,
+		)
+		.bind(
+			input.userId,
+			input.oauthClientId,
+			input.callbackUrl,
+			input.verifiedSince.toISOString(),
+		)
+		.all<{
+			id: string
+			secret_encrypted: string
+			verified_at: string
+		}>()
+	for (const row of rows.results ?? []) {
 		try {
 			const stored = await decryptMcpEventSubscriptionSecret(
 				input.env,
@@ -305,6 +314,10 @@ async function firstVerifiedAtForSecret(input: {
  * Idempotent create-or-refresh. Key columns are immutable; secret, grant,
  * profile binding, and verification are replaced. A changed secret keeps
  * the previous ciphertext as a co-signer for a short rotation window.
+ * `existing` is the row subscribe loaded. The write only applies while the
+ * stored secret is still the one loaded; if another write replaced it, the
+ * row is read again and the write retried, so rotation always builds on the
+ * secret current at write time.
  */
 export async function upsertMcpEventSubscription(input: {
 	db: D1Database
@@ -312,59 +325,76 @@ export async function upsertMcpEventSubscription(input: {
 	id: string
 	key: McpEventSubscriptionKey
 	secret: string
+	existing: StoredMcpEventSubscription | null
 	refreshBefore: Date
 	verifiedAt: string
 	now: Date
-	/** The row read before this write (`readMcpEventSubscribeState`). */
-	existing: StoredMcpEventSubscription | null
 }): Promise<McpEventSubscriptionRecord> {
-	const context = userMcpEventSubscriptionSecretContext(
-		input.key.userId,
-		input.id,
+	let existing = input.existing
+	for (let attempt = 0; attempt < maxUpsertAttempts; attempt++) {
+		const saved = await writeMcpEventSubscription({ ...input, existing })
+		if (saved) return toRecord(saved)
+		const row = await input.db
+			.prepare(selectByIdSql)
+			.bind(input.key.userId, input.id)
+			.first<McpEventSubscriptionRow>()
+		existing = row ? await toStoredSubscription(input, row) : null
+	}
+	throw new Error(
+		`MCP event subscription ${input.id} kept changing during refresh.`,
 	)
+}
+
+const maxUpsertAttempts = 3
+
+async function writeMcpEventSubscription(input: {
+	db: D1Database
+	env: Pick<Env, 'SECRET_STORE_KEY'>
+	id: string
+	key: McpEventSubscriptionKey
+	secret: string
+	existing: StoredMcpEventSubscription | null
+	refreshBefore: Date
+	verifiedAt: string
+	now: Date
+}): Promise<McpEventSubscriptionRow | null> {
+	const { existing } = input
 	let previousSecretEncrypted: string | null = null
 	let previousSecretExpiresAt: string | null = null
-	if (input.existing) {
-		const existingSecrets = input.existing.encryptedSecrets
-		const existingSecret = await decryptMcpEventSubscriptionSecret(
-			input.env,
-			existingSecrets.current,
-			context,
-		)
-		if (existingSecret !== input.secret) {
-			previousSecretEncrypted = existingSecrets.current
-			previousSecretExpiresAt = new Date(
-				input.now.getTime() + mcpEventSecretRotationGraceMs,
-			).toISOString()
-		} else {
-			previousSecretEncrypted = existingSecrets.previous
-			previousSecretExpiresAt = existingSecrets.previousExpiresAt
-		}
+	if (existing && !existing.secretMatches) {
+		previousSecretEncrypted = existing.secretEncrypted
+		previousSecretExpiresAt = new Date(
+			input.now.getTime() + mcpEventSecretRotationGraceMs,
+		).toISOString()
+	} else if (existing) {
+		previousSecretEncrypted = existing.previousSecretEncrypted
+		previousSecretExpiresAt = existing.previousSecretExpiresAt
 	}
+	// Fresh ciphertext on every write keeps the swap check below unique per write.
 	const secretEncrypted = await encryptMcpEventSubscriptionSecret(
 		input.env,
 		input.secret,
-		context,
+		userMcpEventSubscriptionSecretContext(input.key.userId, input.id),
 	)
 	const nowIso = input.now.toISOString()
-	const saved = await input.db
+	return input.db
 		.prepare(
 			`INSERT INTO mcp_event_subscriptions (
 				id, user_id, oauth_client_id, profile_id,
 				event_name, arguments_json, callback_url, secret_encrypted,
 				previous_secret_encrypted, previous_secret_expires_at,
 				refresh_before, verified_at, active, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 1, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				profile_id = excluded.profile_id,
 				secret_encrypted = excluded.secret_encrypted,
-				previous_secret_encrypted = excluded.previous_secret_encrypted,
-				previous_secret_expires_at = excluded.previous_secret_expires_at,
+				previous_secret_encrypted = ?,
+				previous_secret_expires_at = ?,
 				refresh_before = excluded.refresh_before,
 				verified_at = excluded.verified_at,
 				active = 1,
 				updated_at = excluded.updated_at
-			WHERE ${liveDeletedAtSql('mcp_event_subscriptions')}
+			WHERE mcp_event_subscriptions.secret_encrypted IS ?
 			RETURNING ${selectColumns}`,
 		)
 		.bind(
@@ -376,18 +406,15 @@ export async function upsertMcpEventSubscription(input: {
 			canonicalMcpEventArgumentsJson(input.key.arguments),
 			input.key.callbackUrl,
 			secretEncrypted,
-			previousSecretEncrypted,
-			previousSecretExpiresAt,
 			input.refreshBefore.toISOString(),
 			input.verifiedAt,
 			nowIso,
 			nowIso,
+			previousSecretEncrypted,
+			previousSecretExpiresAt,
+			existing?.secretEncrypted ?? null,
 		)
 		.first<McpEventSubscriptionRow>()
-	if (!saved) {
-		throw new Error(`MCP event subscription ${input.id} was not persisted.`)
-	}
-	return toRecord(saved)
 }
 
 export async function deleteMcpEventSubscription(input: {
@@ -428,7 +455,12 @@ export async function listDeliverableMcpEventSubscriptions(input: {
 		.bind(input.userId, input.eventName, input.now.toISOString())
 		.all<McpEventSubscriptionRow & { oauth_client_revoked: number }>()
 	return (result.results ?? []).map((row) => ({
-		...toStored(row),
+		...toRecord(row),
+		encryptedSecrets: {
+			current: row.secret_encrypted,
+			previous: row.previous_secret_encrypted,
+			previousExpiresAt: row.previous_secret_expires_at,
+		},
 		oauthClientRevoked: row.oauth_client_revoked === 1,
 	}))
 }
@@ -456,7 +488,10 @@ export async function listLiveMcpEventSubscriptionIds(input: {
  */
 export async function decryptMcpEventSubscriptionSigningSecrets(input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
-	subscription: StoredMcpEventSubscription
+	subscription: Pick<
+		DeliverableMcpEventSubscription,
+		'id' | 'userId' | 'encryptedSecrets'
+	>
 	now: Date
 }): Promise<Array<string>> {
 	const { subscription } = input

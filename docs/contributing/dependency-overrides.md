@@ -355,9 +355,9 @@ releases. Their ranges still allow `7.0.6`.
 
 ### `ws` → `>=8.23.0 <9`
 
-Keeps Miniflare's WebSocket implementation within patched 8.x releases. Wrangler
-`4.147.0` in `@kodycodes/dev-runtime` uses a Miniflare release that pins
-`ws@8.21.0`, so a lockfile refresh alone cannot fix it.
+Keeps Miniflare's WebSocket implementation within patched 8.x releases.
+Miniflare pins `ws` exactly, and older releases pinned vulnerable versions
+(`ws@8.21.0`), so a lockfile refresh alone cannot fix it.
 
 - [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) —
   memory exhaustion through unbounded automatic pong responses
