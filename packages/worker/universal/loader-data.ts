@@ -2237,6 +2237,7 @@ export type AccountIntegrationsLoaderData = {
 	ok: true
 	email: string
 	username: string
+	canWriteShared?: boolean
 	integrations: Array<AccountIntegrationListItem>
 	apps: Array<AccountOauthAppListItem>
 	savedPackages?: Array<{ id: string; kodyId: string }>
@@ -2289,14 +2290,13 @@ export type ConnectOauthLoaderData = {
 	provider: string | null
 	integration: AccountIntegrationListItem | null
 	/**
-	 * `mode=personal`: the member connects their own account through this
-	 * org app (ADR 0068). Never carries a client secret.
+	 * The member's own credential through this org app.
 	 */
 	pinnedConnect?: {
 		orgSlug: string
 		appSlug: string
 		appLabel: string | null
-		connectionName: string
+		existing: { credentialId: string; accountLabel: string | null } | null
 	}
 	/** Why `mode=personal` cannot connect here (not a member, no app, ...). */
 	pinnedConnectError?: string
@@ -2321,6 +2321,7 @@ export type ConnectOauthLoaderData = {
 	 */
 	chooser?: {
 		options: Array<ConnectOauthChooserOption>
+		pinnedOnly?: boolean
 	}
 }
 

@@ -69,6 +69,7 @@ export function orgOptionLabel(
 export function ConnectOauthOrgTarget(props: {
 	org: OrganizationSummary
 	viewer: ConnectOauthViewer
+	pinned?: boolean
 }) {
 	const identity = orgIdentity(props.org, props.viewer)
 	return (
@@ -80,7 +81,7 @@ export function ConnectOauthOrgTarget(props: {
 				variant="well"
 			/>
 			<p css={targetTextCss}>
-				<span css={mutedCss}>Saving to</span>{' '}
+				<span css={mutedCss}>{props.pinned ? 'Use in' : 'Saving to'}</span>{' '}
 				<strong css={targetNameCss}>{identity.name}</strong>{' '}
 				<span css={mutedCss}>
 					{props.org.personal

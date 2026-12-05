@@ -5,7 +5,10 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { authorizeIntegration } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { getIntegration } from '#worker/integrations/service.ts'
+import {
+	getManagedJoinedIntegration,
+	toJoinedIntegrationConfig,
+} from '#worker/integrations/service.ts'
 import {
 	canonicalIntegrationName,
 	integrationConfigSchema,
@@ -47,12 +50,12 @@ export const integrationGetCapability = defineDomainCapability(
 				'integration:read',
 				canonicalIntegrationName(args.name),
 			)
-			const integration = await getIntegration({
+			const joined = await getManagedJoinedIntegration({
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),
 				name: args.name,
 			})
-			return { integration }
+			return { integration: joined ? toJoinedIntegrationConfig(joined) : null }
 		},
 	},
 )
