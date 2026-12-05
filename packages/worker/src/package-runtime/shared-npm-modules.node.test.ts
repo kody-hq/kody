@@ -7,7 +7,7 @@ import {
 	placeSharedNpmModule,
 	sharedNpmModulesInliningPackages,
 	sharedSourceModuleMinBytes,
-	sourceFilesBothRequiredAndShared,
+	sourceFilesInlinedAndShared,
 	type SharedNpmModule,
 	type SharedNpmModuleCache,
 } from './shared-npm-modules.ts'
@@ -36,6 +36,8 @@ const files = {
 	'src/a.js':
 		'import { big } from "./vendor/lib.js"\nimport { big as b } from "./vendor/lib"\n',
 	'src/bad.js': 'import { missing } from "./vendor/lib.js"\n',
+	'src/typed.ts':
+		'import type { Shape } from "./vendor/lib"\nexport type { Other } from "./vendor/lib"\nimport { big } from "./vendor/lib"\n',
 }
 
 function setupPlugin(input: {
@@ -157,6 +159,16 @@ test('a vendored leaf is shared under one key with or without its extension', as
 		}),
 	).resolves.toEqual(shared)
 	expect([...recorder.keys.values()]).toEqual(['src/vendor/lib.js'])
+	// Type-only imports are erased, so they do not block sharing.
+	expect(
+		await resolveRelative({
+			path: './vendor/lib',
+			resolveDir: 'src',
+			kind: 'import-statement',
+			importer: 'src/typed.ts',
+		}),
+	).toEqual(expect.objectContaining({ external: true }))
+	expect(recorder.inlinedSourceFiles.size).toBe(0)
 	// A missing export stays inlined, so esbuild reports it.
 	await expect(
 		resolveRelative({
@@ -174,8 +186,8 @@ test('a vendored leaf is shared under one key with or without its extension', as
 			importer: 'src/a.js',
 		}),
 	).resolves.toBeUndefined()
-	expect([...recorder.requiredSourceFiles]).toEqual(['src/vendor/lib.js'])
-	expect(sourceFilesBothRequiredAndShared(recorder)).toEqual(
+	expect([...recorder.inlinedSourceFiles]).toEqual(['src/vendor/lib.js'])
+	expect(sourceFilesInlinedAndShared(recorder)).toEqual(
 		new Set(['~src+src+vendor+lib.js']),
 	)
 })

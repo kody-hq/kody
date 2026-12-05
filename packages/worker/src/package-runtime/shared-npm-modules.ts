@@ -182,6 +182,7 @@ async function staticallyImportedNames(input: {
 		) {
 			continue
 		}
+		if (node.importKind === 'type' || node.exportKind === 'type') continue
 		for (const specifier of (node.specifiers as Array<ParsedNode>) ?? []) {
 			if (specifier.importKind === 'type' || specifier.exportKind === 'type') {
 				continue
@@ -263,8 +264,8 @@ export type SharedNpmModulesRecorder = {
 	keyPackages: Map<string, string>
 	/** npm packages this build inlines (CommonJS, required, or excluded). */
 	inlinedPackages: Set<string>
-	/** Package source files this build requires, and so inlines. */
-	requiredSourceFiles: Set<string>
+	/** Package source files this build inlines (required, or an import it cannot check). */
+	inlinedSourceFiles: Set<string>
 }
 
 /**
@@ -306,7 +307,7 @@ export function createSharedNpmModulesPlugin(input: {
 					args.kind !== 'import-statement' &&
 					args.kind !== 'dynamic-import'
 				) {
-					input.recorder.requiredSourceFiles.add(resolved)
+					input.recorder.inlinedSourceFiles.add(resolved)
 					return
 				}
 				const key = sharedSourceModuleKey(resolved)
@@ -318,18 +319,25 @@ export function createSharedNpmModulesPlugin(input: {
 				if (exports === null) return
 				if (args.kind === 'import-statement') {
 					// A missing export stays a build error, as when inlined.
+					// Inlining it here inlines it for the whole build (see
+					// sourceFilesInlinedAndShared), so its state is never split.
 					const importerPath = args.importer
 						? findImporterPath(input.files, args.importer)
 						: null
-					if (importerPath === null) return
-					const imported = await staticallyImportedNames({
-						importerPath,
-						importerSource: input.files[importerPath]!,
-						specifier: args.path,
-					})
-					if (imported === null) return
-					for (const name of imported) {
-						if (!exports.has(name)) return
+					const imported =
+						importerPath === null
+							? null
+							: await staticallyImportedNames({
+									importerPath,
+									importerSource: input.files[importerPath]!,
+									specifier: args.path,
+								})
+					if (
+						imported === null ||
+						[...imported].some((name) => !exports.has(name))
+					) {
+						input.recorder.inlinedSourceFiles.add(resolved)
+						return
 					}
 				}
 				input.recorder.keys.set(key, resolved)
@@ -385,7 +393,7 @@ export function createSharedNpmModulesRecorder(): SharedNpmModulesRecorder {
 		packageEntries: new Map(),
 		keyPackages: new Map(),
 		inlinedPackages: new Set(),
-		requiredSourceFiles: new Set(),
+		inlinedSourceFiles: new Set(),
 	}
 }
 
@@ -475,12 +483,12 @@ export async function sharedNpmModulesInliningPackages(input: {
  * a required file, so the import shares one copy and the require another;
  * the build inlines both instead.
  */
-export function sourceFilesBothRequiredAndShared(
+export function sourceFilesInlinedAndShared(
 	recorder: SharedNpmModulesRecorder,
 ) {
 	const keys = new Set<string>()
 	for (const [key, path] of recorder.keys) {
-		if (recorder.requiredSourceFiles.has(path)) keys.add(key)
+		if (recorder.inlinedSourceFiles.has(path)) keys.add(key)
 	}
 	return keys
 }
