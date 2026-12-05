@@ -16,7 +16,6 @@ import { retainClientAssets } from '../retain-client-assets.ts'
 import {
 	deployPackageProbeConfigFromEnv,
 	runPackageProbes,
-	validatePackageProbeConfig,
 } from './deploy-package-probe.ts'
 import { cloudflareApiRequest, parseJsonc } from './resource-utils.ts'
 import {
@@ -269,8 +268,7 @@ async function deployReleaseBundles(root: string) {
 		platform: PLATFORM_CONFIG,
 		runtime: RUNTIME_CONFIG,
 	}
-	const liveProbe = deployPackageProbeConfigFromEnv()
-	validatePackageProbeConfig(liveProbe)
+	const liveProbe = await deployPackageProbeConfigFromEnv()
 	const manifest = await readReleaseBundles(root, buildTree)
 	const command = resolveLocalBinary('wrangler')
 	const targets = await Promise.all(

@@ -152,6 +152,7 @@
     "get-port": "^7.2.0",
     "husky": "^9.1.7",
     "knip": "^6.39.0",
+    "libsodium-wrappers": "0.8.4",
     "lint-staged": "^17.6.0",
     "mermaid": "^11.17.2",
     "miniflare": "^5.20261001.0-alpha",

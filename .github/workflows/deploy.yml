@@ -1078,7 +1078,12 @@ jobs:
             ${{ vars.APP_BASE_URL || 'https://kody.codes' }}
           DEPLOY_PROBE_API_ORIGIN:
             ${{ vars.API_BASE_URL || 'https://api.kody.codes' }}
-          DEPLOY_PROBE_MCP_TOKEN: ${{ secrets.DEPLOY_PROBE_MCP_TOKEN }}
+          DEPLOY_KODY_API_TOKEN: ${{ secrets.DEPLOY_KODY_API_TOKEN }}
+          DEPLOY_PROBE_MCP_CLIENT_ID: ${{ secrets.DEPLOY_PROBE_MCP_CLIENT_ID }}
+          DEPLOY_PROBE_MCP_CLIENT_SECRET:
+            ${{ secrets.DEPLOY_PROBE_MCP_CLIENT_SECRET }}
+          DEPLOY_PROBE_MCP_REFRESH_TOKEN:
+            ${{ secrets.DEPLOY_PROBE_MCP_REFRESH_TOKEN }}
           DEPLOY_PROBE_API_TOKEN: ${{ secrets.DEPLOY_PROBE_API_TOKEN }}
           DEPLOY_PROBE_PACKAGE_IMPORT:
             ${{ secrets.DEPLOY_PROBE_PACKAGE_IMPORT }}
@@ -1402,10 +1407,14 @@ jobs:
             "CLOUDFLARE_STATUS_API_TOKEN": ${{
             toJSON(secrets.CLOUDFLARE_STATUS_API_TOKEN) }},
             "DEPLOY_KODY_API_TOKEN": ${{ toJSON(secrets.DEPLOY_KODY_API_TOKEN)
-            }}, "DEPLOY_PROBE_MCP_TOKEN": ${{
-            toJSON(secrets.DEPLOY_PROBE_MCP_TOKEN) }}, "DEPLOY_PROBE_API_TOKEN":
-            ${{ toJSON(secrets.DEPLOY_PROBE_API_TOKEN) }},
-            "DEPLOY_PROBE_PACKAGE_IMPORT": ${{
+            }}, "DEPLOY_PROBE_MCP_CLIENT_ID": ${{
+            toJSON(secrets.DEPLOY_PROBE_MCP_CLIENT_ID) }},
+            "DEPLOY_PROBE_MCP_CLIENT_SECRET": ${{
+            toJSON(secrets.DEPLOY_PROBE_MCP_CLIENT_SECRET) }},
+            "DEPLOY_PROBE_MCP_REFRESH_TOKEN": ${{
+            toJSON(secrets.DEPLOY_PROBE_MCP_REFRESH_TOKEN) }},
+            "DEPLOY_PROBE_API_TOKEN": ${{ toJSON(secrets.DEPLOY_PROBE_API_TOKEN)
+            }}, "DEPLOY_PROBE_PACKAGE_IMPORT": ${{
             toJSON(secrets.DEPLOY_PROBE_PACKAGE_IMPORT) }}, "COOKIE_SECRET": ${{
             toJSON(secrets.COOKIE_SECRET) }}, "DISCORD_BOT_TOKEN": ${{
             toJSON(secrets.DISCORD_BOT_TOKEN) }}, "DISCORD_GUILD_ID": ${{

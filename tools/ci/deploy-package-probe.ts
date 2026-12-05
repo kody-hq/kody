@@ -2,6 +2,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { readExecuteResult } from '../control-kody/mcp-tool-result.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
+import {
+	refreshProductionProbeAccessToken,
+	requiredProbeSetting,
+} from './deploy-probe-oauth.ts'
 
 export const deploymentProbeResult = 'kody-deploy-probe-import-ok'
 const probeTimeoutMs = 15_000
@@ -90,7 +94,7 @@ async function readApiProbe(
 	return readExecuteResult(await response.json())
 }
 
-export function validatePackageProbeConfig(input: ProbeConfig) {
+function validatePackageProbeConfig(input: ProbeConfig) {
 	if (!input.mcpToken || !input.apiToken || input.mcpToken === input.apiToken) {
 		throw new Error(
 			'Package probes need separate MCP and scoped API credentials.',
@@ -132,15 +136,32 @@ export async function runPackageProbes(
 	}
 }
 
-export function deployPackageProbeConfigFromEnv() {
-	const env = process.env
-	return {
-		mcpOrigin: env.DEPLOY_PROBE_MCP_ORIGIN ?? '',
-		apiOrigin: env.DEPLOY_PROBE_API_ORIGIN ?? '',
-		mcpToken: env.DEPLOY_PROBE_MCP_TOKEN ?? '',
-		apiToken: env.DEPLOY_PROBE_API_TOKEN ?? '',
-		packageImport: env.DEPLOY_PROBE_PACKAGE_IMPORT ?? '',
+export async function deployPackageProbeConfigFromEnv(
+	env = process.env,
+	refresh = refreshProductionProbeAccessToken,
+) {
+	const mcpOrigin = requiredProbeSetting(
+		env,
+		'DEPLOY_PROBE_MCP_ORIGIN',
+		'input',
+	)
+	const apiOrigin = requiredProbeSetting(
+		env,
+		'DEPLOY_PROBE_API_ORIGIN',
+		'input',
+	)
+	const apiToken = requiredProbeSetting(env, 'DEPLOY_PROBE_API_TOKEN')
+	const packageImport = requiredProbeSetting(env, 'DEPLOY_PROBE_PACKAGE_IMPORT')
+	validateOrigin(apiOrigin)
+	const config = {
+		mcpOrigin,
+		apiOrigin,
+		apiToken,
+		packageImport,
+		mcpToken: await refresh(validateOrigin(mcpOrigin), env),
 	}
+	validatePackageProbeConfig(config)
+	return config
 }
 
 export async function measurePackageProbe(probe: () => Promise<void>) {
@@ -158,9 +179,8 @@ export async function measurePackageProbe(probe: () => Promise<void>) {
 }
 
 if (isExecutedDirectly(import.meta.url)) {
-	const config = deployPackageProbeConfigFromEnv()
+	const config = await deployPackageProbeConfigFromEnv()
 	if (process.argv[2] === '--measure') {
-		validatePackageProbeConfig(config)
 		const outcome = await measurePackageProbe(() => runPackageProbes(config))
 		console.log(outcome)
 		if (outcome === 'failed-twice') process.exitCode = 1

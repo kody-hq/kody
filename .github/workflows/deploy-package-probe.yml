@@ -10,12 +10,14 @@ permissions:
 
 jobs:
   probe:
-    if:
-      github.ref == 'refs/heads/main' && vars.DEPLOY_PROBE_MEASUREMENT_START !=
-      ''
+    if: github.ref == 'refs/heads/main'
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     environment: production
     timeout-minutes: 5
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+      queue: max
     steps:
       - name: Check measurement window
         id: window
@@ -23,6 +25,10 @@ jobs:
           MEASUREMENT_START: ${{ vars.DEPLOY_PROBE_MEASUREMENT_START }}
         run: |
           set -euo pipefail
+          if [[ -z "$MEASUREMENT_START" ]]; then
+            echo "::error::Missing production variable: DEPLOY_PROBE_MEASUREMENT_START."
+            exit 1
+          fi
           start="$(date -u -d "$MEASUREMENT_START" +%s)"
           now="$(date -u +%s)"
           if (( now >= start && now < start + 7 * 24 * 60 * 60 )); then
@@ -49,7 +55,12 @@ jobs:
             ${{ vars.APP_BASE_URL || 'https://kody.codes' }}
           DEPLOY_PROBE_API_ORIGIN:
             ${{ vars.API_BASE_URL || 'https://api.kody.codes' }}
-          DEPLOY_PROBE_MCP_TOKEN: ${{ secrets.DEPLOY_PROBE_MCP_TOKEN }}
+          DEPLOY_KODY_API_TOKEN: ${{ secrets.DEPLOY_KODY_API_TOKEN }}
+          DEPLOY_PROBE_MCP_CLIENT_ID: ${{ secrets.DEPLOY_PROBE_MCP_CLIENT_ID }}
+          DEPLOY_PROBE_MCP_CLIENT_SECRET:
+            ${{ secrets.DEPLOY_PROBE_MCP_CLIENT_SECRET }}
+          DEPLOY_PROBE_MCP_REFRESH_TOKEN:
+            ${{ secrets.DEPLOY_PROBE_MCP_REFRESH_TOKEN }}
           DEPLOY_PROBE_API_TOKEN: ${{ secrets.DEPLOY_PROBE_API_TOKEN }}
           DEPLOY_PROBE_PACKAGE_IMPORT:
             ${{ secrets.DEPLOY_PROBE_PACKAGE_IMPORT }}

@@ -551,10 +551,39 @@ so the label fits GitHub's 50-character limit. The label verifies the normal
 run's checked-out tree even if the PR has advanced.
 
 The saved package must import a second saved package and return
-`kody-deploy-probe-import-ok`. Configure the corresponding production synthetic
-org with `DEPLOY_PROBE_MCP_TOKEN`, `DEPLOY_PROBE_API_TOKEN`, and
-`DEPLOY_PROBE_PACKAGE_IMPORT`. Set the UTC start in
+`kody-deploy-probe-import-ok`. The production synthetic org is
+`release-probe-7c25`. Its production environment needs `DEPLOY_PROBE_API_TOKEN`
+(a separate org-bound token with `org:execute` and the package read/execute
+scopes) and `DEPLOY_PROBE_PACKAGE_IMPORT`. Set the UTC start in
 `DEPLOY_PROBE_MEASUREMENT_START` to collect hourly results for one week.
+
+To provision MCP, run `npm ci` on the PR branch and sign into the `kody` org
+with the Kody CLI using an account authorized to invoke `github-kody-bot`. Then
+run locally:
+
+```sh
+node tools/ci/provision-deploy-probe-oauth.ts
+```
+
+The helper dynamically registers **Kody production deployment probe** for
+`https://kody.codes/mcp`, with a callback at
+`http://127.0.0.1:<local-port>/oauth/callback`. Open the one-time
+`https://kody.codes/oauth/authorize` URL printed by the helper on the same
+machine. Sign in as Kent, confirm **release-probe-7c25** under **Organization**,
+and select **Approve connection**. Wait for the terminal to confirm storage. Do
+not paste the URL, callback, or any credentials into chat or the PR. The helper
+seals the client ID, client secret, and refresh token locally and writes
+`DEPLOY_PROBE_MCP_CLIENT_ID`, `DEPLOY_PROBE_MCP_CLIENT_SECRET`, and
+`DEPLOY_PROBE_MCP_REFRESH_TOKEN` to the production environment through
+`kody:@kody/github/request` as `github-kody-bot` (dry run, then confirmation).
+
+Deploy and scheduled measurements exchange the grant once per run and persist
+any rotated refresh token through the same bot, using the existing production
+`DEPLOY_KODY_API_TOKEN`. The workflows share the production queue so two jobs
+cannot consume and overwrite the grant concurrently. Missing credentials fail
+with the secret name; no static MCP bearer is accepted. If rotation storage
+fails, restore bot access before retrying; if Kody no longer accepts the stored
+grant, run the consent helper again.
 
 On two consecutive live probe failures, Deploy sets
 `refs/heads/deploy-state/merge-freeze` and re-promotes the changed workers to

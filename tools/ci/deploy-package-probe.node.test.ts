@@ -1,8 +1,10 @@
 import { expect, test, vi } from 'vitest'
 import {
+	deployPackageProbeConfigFromEnv,
 	measurePackageProbe,
 	runPackageProbes,
 } from './deploy-package-probe.ts'
+import { refreshProductionProbeAccessToken } from './deploy-probe-oauth.ts'
 
 const config = {
 	mcpOrigin: 'https://mcp.example.test',
@@ -11,6 +13,63 @@ const config = {
 	apiToken: 'fake-api-token',
 	packageImport: 'kody:@synthetic/probe',
 }
+
+const production = {
+	DEPLOY_PROBE_MCP_ORIGIN: config.mcpOrigin,
+	DEPLOY_PROBE_API_ORIGIN: config.apiOrigin,
+	DEPLOY_PROBE_API_TOKEN: config.apiToken,
+	DEPLOY_PROBE_PACKAGE_IMPORT: config.packageImport,
+	DEPLOY_PROBE_MCP_CLIENT_ID: 'client-id',
+	DEPLOY_PROBE_MCP_CLIENT_SECRET: 'client-secret',
+	DEPLOY_PROBE_MCP_REFRESH_TOKEN: 'refresh-token',
+}
+
+test.each([
+	'DEPLOY_PROBE_MCP_CLIENT_ID',
+	'DEPLOY_PROBE_MCP_CLIENT_SECRET',
+	'DEPLOY_PROBE_MCP_REFRESH_TOKEN',
+	'DEPLOY_PROBE_API_TOKEN',
+	'DEPLOY_PROBE_PACKAGE_IMPORT',
+] as const)('fails before executing a probe if %s is missing', async (name) => {
+	const fetcher = vi.fn<typeof fetch>()
+	await expect(
+		deployPackageProbeConfigFromEnv(
+			{ ...production, [name]: '' },
+			(origin, env) =>
+				refreshProductionProbeAccessToken(origin, env, { fetcher }),
+		),
+	).rejects.toThrow(`Missing production secret: ${name}.`)
+	expect(fetcher).not.toHaveBeenCalled()
+})
+
+test('refreshes the access token and persists a rotated grant before probing', async () => {
+	const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+		expect(String(input)).toBe(`${config.mcpOrigin}/oauth/token`)
+		expect(init?.redirect).toBe('error')
+		expect(Object.fromEntries(init?.body as URLSearchParams)).toEqual({
+			grant_type: 'refresh_token',
+			refresh_token: production.DEPLOY_PROBE_MCP_REFRESH_TOKEN,
+			client_id: production.DEPLOY_PROBE_MCP_CLIENT_ID,
+			client_secret: production.DEPLOY_PROBE_MCP_CLIENT_SECRET,
+			resource: `${config.mcpOrigin}/mcp`,
+		})
+		return Response.json({
+			access_token: config.mcpToken,
+			refresh_token: 'rotated-grant',
+		})
+	})
+	const persist = vi.fn(async () => {})
+	const live = await deployPackageProbeConfigFromEnv(
+		production,
+		(origin, env) =>
+			refreshProductionProbeAccessToken(origin, env, { fetcher, persist }),
+	)
+	expect(persist).toHaveBeenCalledExactlyOnceWith(
+		'DEPLOY_PROBE_MCP_REFRESH_TOKEN',
+		'rotated-grant',
+	)
+	expect(live).toEqual(config)
+})
 
 test.each([
 	[0, 'pass', 1],
