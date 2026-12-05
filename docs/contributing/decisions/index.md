@@ -52,6 +52,9 @@ Add new steering records to the steering list, not a catch-all numbered dump.
 
 ## Steering list
 
+- [0106: Post-quantum cryptography audit and migration plan](./0106-post-quantum-crypto-audit.md)
+  proposed; hybrid signatures and TLS coverage first, no re-encryption at rest
+
 - [0105: Promise + required helpers + lint, not Effect](./0105-promise-helpers-lint-not-effect.md)
 
 - [0104: Package apps act as a hidden publisher profile](./0104-package-apps-act-as-a-publisher-profile.md)
