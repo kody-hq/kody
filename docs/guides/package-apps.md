@@ -678,6 +678,15 @@ with `Ran on this machine, via running kody dev (pid <pid>).` or
 non-export files cannot directly access local package state; put storage
 operations in a package export and invoke it instead.
 
+A one-shot run pays for starting and stopping local Kody on every call. The
+first call also installs `@kodycodes/dev-runtime` into the Kody cache and
+applies the first-run D1 migrations; later calls reuse both. On an 8-core Linux
+machine a later one-shot call takes about 8 s: about 5 s to start the local
+workers, about 3 s to sync the package and run the export, and well under a
+second for CLI startup, migrations, the local login and shutdown. Slower or
+busier machines take longer. Attaching to a running `kody dev --target mock`
+skips the worker startup, so keep one running when you call exports repeatedly.
+
 ### Boundary mocks in `kody dev`
 
 These are the only places `kody dev` swaps real code for a mock. CI fails if a
