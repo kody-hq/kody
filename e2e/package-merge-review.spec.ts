@@ -167,6 +167,7 @@ export default (input) => kody.packageGetGitRemote({ name: input.name, scope: 'w
 	})
 	expect(remoteResult.isError).not.toBe(true)
 	const remote = remoteResult.structuredContent?.result as {
+		package_id: string
 		remote: string
 		git_extra_header: string
 		git_author: { name: string; email: string }
@@ -208,6 +209,50 @@ export default (input) => kody.packageGetGitRemote({ name: input.name, scope: 'w
 	} finally {
 		await rm(dir, { recursive: true, force: true })
 	}
+	const visibility = await connection.client.callTool({
+		name: 'execute',
+		arguments: {
+			code: `import { kody } from 'kody:runtime'
+export default (input) => kody.packageUpdate({ package_id: input.id, changes: { visibility: 'public' } })`,
+			params: { id: remote.package_id },
+		},
+	})
+	expect(visibility.isError).not.toBe(true)
+	const outsider = await seedE2eUser({
+		email: `merge-review-visitor-${stamp}@example.com`,
+		username: `merge-review-visitor-${stamp}`,
+		password: 'package-review-visitor-password',
+	})
+	await login({ ...outsider, mode: 'login' })
+	expect((await page.goto(repoHref))?.status()).toBe(200)
+	await expect(
+		nav.getByRole('link', { name: 'Repo', exact: true }),
+	).toBeVisible()
+	await expect(mergeRequestsTab).toHaveCount(0)
+	expect((await page.goto(listHref))?.status()).toBe(404)
+
+	const grantId = crypto.randomUUID()
+	executeE2eD1Command(`
+		INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			preset, created_by_user_id, created_at, updated_at
+		)
+		SELECT ${quoteSqlString(grantId)}, p.user_id, 'package', p.id, 'user', reader.stable_user_id,
+			'use', owner.stable_user_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+		FROM saved_packages p JOIN users owner ON owner.personal_org_id = p.user_id
+		JOIN users reader ON reader.email = ${quoteSqlString(outsider.email)}
+		WHERE p.id = ${quoteSqlString(remote.package_id)} AND owner.email = ${quoteSqlString(user.email)};
+		INSERT INTO grant_permissions (grant_id, permission) VALUES (${quoteSqlString(grantId)}, 'package:read');
+	`)
+	await page.goto(repoHref)
+	await expect(mergeRequestsTab).toBeVisible()
+	await mergeRequestsTab.click()
+	await expect(page.getByTestId('package-merge-requests-list')).toBeVisible()
+	await expect(page.getByTestId('package-branch-without-request')).toHaveCount(
+		0,
+	)
+
+	await login({ ...user, mode: 'login' })
 	await page.goto(listHref)
 	await expect(
 		page.getByRole('heading', { name: 'Branches without a request' }),

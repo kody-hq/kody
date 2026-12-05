@@ -41,7 +41,6 @@ function renderPackageRepoNav(input: {
 	viewerCanManage: boolean
 	/** Saved packages the viewer's org owns: credential and trigger tabs. */
 	showCredentialTabs: boolean
-	showMergeRequestsTab: boolean
 	openMergeRequestCount?: number
 	/** Saved packages the viewer may manage access to (`package:manage_access`). */
 	showCollaboratorsTab: boolean
@@ -64,7 +63,7 @@ function renderPackageRepoNav(input: {
 		kodyId: input.kodyId,
 	})
 	const showFilesNav = input.showFilesNav !== false
-	const openMergeRequestCount = input.openMergeRequestCount ?? 0
+	const { openMergeRequestCount } = input
 	return (
 		<nav
 			aria-label="Repository"
@@ -90,7 +89,7 @@ function renderPackageRepoNav(input: {
 					Files
 				</SiteLink>
 			) : null}
-			{input.showMergeRequestsTab ? (
+			{openMergeRequestCount !== undefined ? (
 				<SiteLink
 					href={routes.communityPackageMergeRequests.href(input)}
 					data-testid="package-repo-nav-merge-requests"
@@ -281,7 +280,6 @@ export function renderPackageRepoChrome(input: {
 					installOrg: input.installOrg,
 					viewerCanManage: input.viewerCanManage,
 					showCredentialTabs: input.viewerIsOwner && hasPackage,
-					showMergeRequestsTab: hasPackage,
 					openMergeRequestCount: input.openMergeRequestCount,
 					showCollaboratorsTab:
 						input.viewerCanManageAccess === true && hasPackage,
