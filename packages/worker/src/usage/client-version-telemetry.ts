@@ -142,7 +142,7 @@ export function createClientVersionRecorder() {
 			const userId = await input.userId()
 			if (!installId && !userId) return
 			const key = installId
-				? `${client}:install:${installId}:${userId ?? ''}`
+				? `${client}:install:${installId}:${userId ?? ''}:${version}`
 				: `${client}:user:${userId}:${version}`
 			if (cache.keys.has(key)) return
 			if (cache.keys.size >= deduplicationLimit) cache.keys.clear()
@@ -168,11 +168,22 @@ export function createClientVersionRecorder() {
 				if (!result.meta.changes && installId && userId) {
 					await runOnD1Primary(() =>
 						db
-							.prepare(`UPDATE client_installs SET user_id = ?
-								WHERE client = ? AND install_id = ?
-								AND last_seen_at >= ? AND last_seen_at <= ?
-								AND user_id IS NOT ?`)
-							.bind(userId, client, installId, dayStart, timestamp, userId)
+							.prepare(`UPDATE client_installs SET user_id = ?1, version = ?2,
+								built_at = CASE WHEN version = ?2 THEN coalesce(?3, built_at) ELSE ?3 END,
+								platform = coalesce(?4, platform)
+								WHERE client = ?5 AND install_id = ?6
+								AND last_seen_at >= ?7 AND last_seen_at <= ?8
+								AND (user_id IS NOT ?1 OR version <> ?2)`)
+							.bind(
+								userId,
+								version,
+								builtAt,
+								platform,
+								client,
+								installId,
+								dayStart,
+								timestamp,
+							)
 							.run(),
 					)
 				}

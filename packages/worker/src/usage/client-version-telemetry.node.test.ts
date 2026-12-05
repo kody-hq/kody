@@ -140,6 +140,30 @@ test('desktop sign-in attributes an existing same-day sighting without a second 
 	expect(writeDataPoint).toHaveBeenCalledTimes(2)
 })
 
+test('desktop sign-in uses the signed-in build after a same-day update', async () => {
+	const { frame, sqlite, writeDataPoint } = fixture()
+	const desktop = new Headers(headers)
+	desktop.set('x-kody-client', 'desktop')
+	desktop.set('x-kody-client-platform', 'darwin/arm64')
+	const record = createClientVersionRecorder()
+	const sighting = { ...frame, surface: 'website' as const, headers: desktop }
+	await record({ ...sighting, userId: () => null })
+	const updated = new Headers(desktop)
+	updated.set('x-kody-client-version', '3.68.10')
+	updated.set('x-kody-client-built-at', '2026-07-31T00:00:00.000Z')
+	await record({ ...sighting, headers: updated, userId: () => 'desktop-user' })
+	expect(
+		sqlite
+			.prepare('SELECT user_id, version, built_at FROM client_installs')
+			.get(),
+	).toEqual({
+		user_id: 'desktop-user',
+		version: '3.68.10',
+		built_at: '2026-07-31T00:00:00.000Z',
+	})
+	expect(writeDataPoint).toHaveBeenCalledTimes(1)
+})
+
 test('signed-out opt-out is skipped; signed-in opt-out and legacy are user-only', async () => {
 	const { frame, sqlite, queries, writeDataPoint } = fixture()
 	const noInstall = new Headers(headers)
