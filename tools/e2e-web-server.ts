@@ -1,6 +1,7 @@
 import { startStripeMock } from '../e2e/stripe-mock-server.ts'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:net'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,12 +31,12 @@ import {
 export const defaultE2eWebServerPort = '3847'
 
 export function resolveE2eWebServerPort(args: ReadonlyArray<string>) {
-	const inlinePort = args
-		.find((arg) => arg.startsWith('--port='))
-		?.slice('--port='.length)
-	const portIndex = args.indexOf('--port')
-	const portArg =
-		inlinePort ?? (portIndex === -1 ? undefined : args[portIndex + 1])
+	// Vite keeps the last `--port`, in either form.
+	let portArg: string | undefined
+	for (const [index, arg] of args.entries()) {
+		if (arg === '--port') portArg = args[index + 1]
+		else if (arg.startsWith('--port=')) portArg = arg.slice('--port='.length)
+	}
 	return portArg && !portArg.startsWith('-') ? portArg : defaultE2eWebServerPort
 }
 
@@ -51,16 +52,18 @@ export function resolveE2eWebServerHealthUrl(
  * port by an earlier run would answer Playwright's health check meanwhile, so
  * the suite would test that stale server instead of this checkout.
  */
-export function findE2eWebServerPortInUseMessage(input: {
-	port: number
-	listListenerPids: (port: number) => Array<number>
-	protectedPids: ReadonlySet<number>
-}) {
-	const pids = input
-		.listListenerPids(input.port)
-		.filter((pid) => !input.protectedPids.has(pid))
-	if (pids.length === 0) return null
-	return `Port ${input.port} is already in use (pid ${pids.join(', ')}), likely by an e2e web server from an earlier run. Stop it before running e2e, or set PLAYWRIGHT_BASE_URL to reuse a server on purpose.`
+export async function findE2eWebServerPortInUseMessage(
+	port: number,
+	host = '127.0.0.1',
+) {
+	const error = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
+		const server = createServer()
+		server.once('error', resolve)
+		server.listen(port, host, () => server.close(() => resolve(null)))
+	})
+	if (!error) return null
+	if (error.code !== 'EADDRINUSE') throw error
+	return `Port ${port} is already in use, likely by an e2e web server from an earlier run. Stop it before running e2e, or set PLAYWRIGHT_BASE_URL to reuse a server on purpose.`
 }
 
 /**
@@ -201,15 +204,15 @@ function runMigrateE2e(): E2eMigrateRunResult {
 }
 
 async function startE2eWebServer() {
-	const ensureDevDeps = createDefaultEnsureDevDeps()
-	const staleOrigin = await findUnhealthyOriginDevServerMessage(ensureDevDeps)
+	const staleOrigin = await findUnhealthyOriginDevServerMessage(
+		createDefaultEnsureDevDeps(),
+	)
 	if (staleOrigin) {
 		throw new Error(staleOrigin)
 	}
-	const portInUse = findE2eWebServerPortInUseMessage({
-		...ensureDevDeps,
-		port: Number(resolveE2eWebServerPort(process.argv.slice(2))),
-	})
+	const portInUse = await findE2eWebServerPortInUseMessage(
+		Number(resolveE2eWebServerPort(process.argv.slice(2))),
+	)
 	if (portInUse) {
 		throw new Error(portInUse)
 	}
@@ -306,6 +309,8 @@ async function startE2eWebServer() {
 				'127.0.0.1',
 				// Fail on a busy port rather than testing another checkout's server.
 				'--strictPort',
+				'--port',
+				resolveE2eWebServerPort(extraArgs),
 				...extraArgs,
 			],
 			{
