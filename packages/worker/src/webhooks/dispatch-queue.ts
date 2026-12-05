@@ -402,13 +402,14 @@ async function decideWebhookDispatch(
 	queueMessage: Message<unknown>,
 	env: Env,
 ): Promise<QueueDisposition> {
-	const message = parseWebhookDispatchQueueMessage(queueMessage.body)
-	if (!message) {
+	const parsed = parseWebhookDispatchQueueMessage(queueMessage.body)
+	if (!parsed) {
 		reportConsumerError('webhook-dispatch-message-invalid', {
 			queueMessageId: queueMessage.id,
 		})
 		return { kind: 'ack' }
 	}
+	const message = await withCurrentEndpointOwner(parsed, env)
 	const attempt: DispatchAttempt = {
 		queueMessage,
 		message,
@@ -575,11 +576,7 @@ async function dispatchAttempt(
 		}),
 	)
 	if (!hydrated) return payloadMissing(attempt, env)
-	const outcome = await processWebhookDispatch(
-		await withCurrentEndpointOwner(hydrated, env),
-		env,
-		{ attempts },
-	)
+	const outcome = await processWebhookDispatch(hydrated, env, { attempts })
 	if (outcome === 'retry') return { kind: 'retry', reason: 'invocation_retry' }
 	if (outcome === 'park') return { kind: 'park' }
 	const payloadKvKey = message.payloadKvKey
