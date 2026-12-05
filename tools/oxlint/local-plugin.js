@@ -1020,6 +1020,315 @@ const preferSpacingTokensRule = {
 	},
 }
 
+const ACCENT_EDGE_SIDE_PROPERTIES = new Set([
+	'borderLeft',
+	'borderRight',
+	'borderTop',
+	'borderBottom',
+	'borderInlineStart',
+	'borderInlineEnd',
+	'borderBlockStart',
+	'borderBlockEnd',
+	'border-left',
+	'border-right',
+	'border-top',
+	'border-bottom',
+	'border-inline-start',
+	'border-inline-end',
+	'border-block-start',
+	'border-block-end',
+])
+const ACCENT_EDGE_WIDTH_PATTERN =
+	/^border(Left|Right|Top|Bottom|InlineStart|InlineEnd|BlockStart|BlockEnd)Width$/
+// The two corners each side border touches, in physical terms.
+const ACCENT_EDGE_SIDE_CORNERS = {
+	left: ['topLeft', 'bottomLeft'],
+	right: ['topRight', 'bottomRight'],
+	top: ['topLeft', 'topRight'],
+	bottom: ['bottomLeft', 'bottomRight'],
+	inlinestart: ['topLeft', 'bottomLeft'],
+	inlineend: ['topRight', 'bottomRight'],
+	blockstart: ['topLeft', 'topRight'],
+	blockend: ['bottomLeft', 'bottomRight'],
+}
+const ACCENT_EDGE_CORNER_RADII = {
+	borderradius: ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'],
+	bordertopleftradius: ['topLeft'],
+	borderstartstartradius: ['topLeft'],
+	bordertoprightradius: ['topRight'],
+	borderstartendradius: ['topRight'],
+	borderbottomrightradius: ['bottomRight'],
+	borderendendradius: ['bottomRight'],
+	borderbottomleftradius: ['bottomLeft'],
+	borderendstartradius: ['bottomLeft'],
+}
+// Shared surfaces that are rounded, so spreading one makes the element round.
+const ROUNDED_SURFACE_NAMES = new Set([
+	'cardCss',
+	'insetCardCss',
+	'surfaceCardCss',
+	'getSurfaceCardCss',
+	'getCardCss',
+	'getInsetCardCss',
+	'getAccentCalloutCss',
+])
+const ACCENT_EDGE_PRIMITIVE_FILE =
+	/\/packages\/worker\/universal\/styles\/style-primitives\.ts$/
+
+function normalizedCssName(name) {
+	return name.replace(/-/g, '').toLowerCase()
+}
+
+function sideBorderCorners(name) {
+	const side = normalizedCssName(name)
+		.replace(/^border/, '')
+		.replace(/(width|color)$/, '')
+	return ACCENT_EDGE_SIDE_CORNERS[side] ?? null
+}
+
+function isAccentEdgeSource(filename) {
+	return (
+		/\/packages\/worker\/(start|client|universal)\//.test(filename) &&
+		!/\.test\.tsx?$/.test(filename) &&
+		!ACCENT_EDGE_PRIMITIVE_FILE.test(filename)
+	)
+}
+
+function staticTexts(node) {
+	if (!node || typeof node !== 'object') return []
+	if (node.type === 'Literal') {
+		return node.value === null || node.value === undefined
+			? []
+			: [String(node.value)]
+	}
+	if (node.type === 'TemplateLiteral') {
+		return [
+			node.quasis
+				.map((quasi) => quasi.value.cooked ?? quasi.value.raw)
+				.join(' '),
+		]
+	}
+	if (node.type === 'ConditionalExpression') {
+		return [...staticTexts(node.consequent), ...staticTexts(node.alternate)]
+	}
+	if (node.type === 'LogicalExpression') {
+		return [...staticTexts(node.left), ...staticTexts(node.right)]
+	}
+	return []
+}
+
+function isThickWidthText(text) {
+	if (/\b(medium|thick)\b/.test(text)) return true
+	const match = /^\s*(\d*\.?\d+)(px)?\s*$/.exec(text)
+	return match ? Number(match[1]) >= 2 : false
+}
+
+function isThickSideBorder(property) {
+	return staticTexts(property.value).some((text) => {
+		if (/\bnone\b/.test(text)) return false
+		const width = /(\d*\.?\d+)px\b/.exec(text)
+		if (width) return Number(width[1]) >= 2
+		return /\b(medium|thick)\b/.test(text)
+	})
+}
+
+/** Whether each listed radius token is rounded (not a literal zero). */
+function roundedRadiusTokens(node) {
+	if (node.type === 'Literal') {
+		if (typeof node.value === 'number') return [node.value !== 0]
+		const [horizontal = ''] = String(node.value).split('/')
+		return horizontal
+			.trim()
+			.split(/\s+/)
+			.map((token) => !/^0(px|rem|em|%)?$/.test(token))
+	}
+	if (node.type === 'TemplateLiteral') {
+		const text = node.quasis
+			.map((quasi) => quasi.value.cooked ?? quasi.value.raw)
+			.join(' X ')
+		const [horizontal = ''] = text.split('/')
+		return horizontal
+			.trim()
+			.split(/\s+/)
+			.filter(Boolean)
+			.map((token) => !/^0(px|rem|em|%)?$/.test(token))
+	}
+	if (
+		node.type === 'ConditionalExpression' ||
+		node.type === 'LogicalExpression'
+	) {
+		const [a, b] =
+			node.type === 'ConditionalExpression'
+				? [node.consequent, node.alternate]
+				: [node.left, node.right]
+		const left = expandRadiusTokens(roundedRadiusTokens(a))
+		const right = expandRadiusTokens(roundedRadiusTokens(b))
+		return left.map((value, index) => value || right[index])
+	}
+	return [true]
+}
+
+/** Expands `border-radius` shorthand tokens to top-left, top-right, bottom-right, bottom-left. */
+function expandRadiusTokens(tokens) {
+	const [tl = false, tr = tl, br = tl, bl = tr] = tokens
+	return [tl, tr, br, bl]
+}
+
+function spreadCalleeName(argument) {
+	if (argument.type === 'Identifier') return argument.name
+	if (
+		argument.type === 'CallExpression' &&
+		argument.callee.type === 'Identifier'
+	) {
+		return argument.callee.name
+	}
+	return null
+}
+
+function unwrapObjectExpression(node) {
+	let current = node
+	while (
+		current &&
+		(current.type === 'TSAsExpression' ||
+			current.type === 'TSSatisfiesExpression' ||
+			current.type === 'TSTypeAssertion')
+	) {
+		current = current.expression
+	}
+	return current?.type === 'ObjectExpression' ? current : null
+}
+
+/** The object a spread `name` refers to, from the nearest enclosing scope. */
+function resolveLocalObject(declarations, name, node) {
+	const candidates = declarations.get(name)
+	if (!candidates) return null
+	for (let scope = node.parent; scope; scope = scope.parent) {
+		const match = candidates.find((candidate) => candidate.scope === scope)
+		if (match) return match.object
+	}
+	return null
+}
+
+function declarationScope(declarator) {
+	let scope = declarator.parent?.parent
+	if (scope?.type === 'ExportNamedDeclaration') scope = scope.parent
+	return scope
+}
+
+const noRoundedAccentEdgeRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'A thick single-side border on a rounded element goes through the accent-edge primitive, so the bold edge is square instead of curving at the corners.',
+		},
+		schema: [],
+		messages: {
+			useAccentEdge:
+				'{{property}} draws a thick single-side border on a rounded element, so the bold edge curves at the corners. Use getAccentEdgeCss({ side, tone }) or the accentEdge option of getCardCss / getInsetCardCss / getSurfaceCardCss from #universal/styles/style-primitives.ts.',
+		},
+	},
+	createOnce(context) {
+		let objects = []
+		const declarations = new Map()
+		return {
+			Program() {
+				objects = []
+				declarations.clear()
+			},
+			VariableDeclarator(node) {
+				if (node.id.type !== 'Identifier') return
+				const object = unwrapObjectExpression(node.init)
+				if (!object) return
+				const list = declarations.get(node.id.name) ?? []
+				list.push({ object, scope: declarationScope(node) })
+				declarations.set(node.id.name, list)
+			},
+			ObjectExpression(node) {
+				if (!isAccentEdgeSource(context.filename)) return
+				objects.push(node)
+			},
+			'Program:exit'() {
+				const cornerCache = new Map()
+				// Corners an object sets, in source order: true when rounded.
+				const cornersOf = (object, seen = new Set()) => {
+					if (cornerCache.has(object)) return cornerCache.get(object)
+					const corners = new Map()
+					if (seen.has(object)) return corners
+					seen.add(object)
+					for (const property of object.properties) {
+						if (property.type === 'SpreadElement') {
+							const name = spreadCalleeName(property.argument)
+							if (!name) continue
+							if (ROUNDED_SURFACE_NAMES.has(name)) {
+								for (const corner of ACCENT_EDGE_CORNER_RADII.borderradius) {
+									corners.set(corner, true)
+								}
+								continue
+							}
+							if (property.argument.type !== 'Identifier') continue
+							const local = resolveLocalObject(declarations, name, object)
+							if (!local) continue
+							for (const [corner, rounded] of cornersOf(local, seen)) {
+								corners.set(corner, rounded)
+							}
+							continue
+						}
+						const name = propertyName(property)
+						const targets =
+							name && ACCENT_EDGE_CORNER_RADII[normalizedCssName(name)]
+						if (!targets) continue
+						const tokens = roundedRadiusTokens(property.value)
+						if (targets.length === 4) {
+							expandRadiusTokens(tokens).forEach((rounded, index) => {
+								corners.set(targets[index], rounded)
+							})
+						} else {
+							corners.set(targets[0], tokens.some(Boolean))
+						}
+					}
+					cornerCache.set(object, corners)
+					return corners
+				}
+				for (const object of objects) {
+					const sideBorders = []
+					const widthProperties = []
+					const colorNames = new Set()
+					for (const property of object.properties) {
+						const name = propertyName(property)
+						if (!name) continue
+						if (ACCENT_EDGE_SIDE_PROPERTIES.has(name)) {
+							if (isThickSideBorder(property)) sideBorders.push(property)
+						} else if (ACCENT_EDGE_WIDTH_PATTERN.test(name)) {
+							if (staticTexts(property.value).some(isThickWidthText)) {
+								widthProperties.push(property)
+							}
+						} else if (/^border\w+Color$/.test(name)) {
+							colorNames.add(name)
+						}
+					}
+					for (const property of widthProperties) {
+						const colorName = propertyName(property).replace(/Width$/, 'Color')
+						if (colorNames.has(colorName)) sideBorders.push(property)
+					}
+					if (sideBorders.length === 0) continue
+					const corners = cornersOf(object)
+					for (const property of sideBorders) {
+						const name = propertyName(property)
+						const touched = sideBorderCorners(name) ?? []
+						if (!touched.some((corner) => corners.get(corner))) continue
+						context.report({
+							node: property,
+							messageId: 'useAccentEdge',
+							data: { property: name },
+						})
+					}
+				}
+			},
+		}
+	},
+}
+
 const preferSharedButtonRule = {
 	meta: {
 		type: 'problem',
@@ -1459,6 +1768,7 @@ const plugin = {
 		'no-raw-dialog': noRawDialogRule,
 		'no-raw-overlay': noRawOverlayRule,
 		'no-raw-table': noRawTableRule,
+		'no-rounded-accent-edge': noRoundedAccentEdgeRule,
 		'no-raw-form-control': noRawFormControlRule,
 		'no-string-url-parsing': noStringUrlParsingRule,
 		'no-swallowed-error': noSwallowedErrorRule,

@@ -20,6 +20,7 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { Checkbox, Radio } from '../components/choice-controls.tsx'
+import { getAccentEdgeCss } from '#universal/styles/style-primitives.ts'
 
 export function PackageAppOauthConsentPage({
 	data,
@@ -484,7 +485,7 @@ const deviceWarningCss = {
 	margin: 0,
 	padding: `${spacing.xs} ${spacing.sm}`,
 	borderRadius: radius.md,
-	borderLeft: `3px solid ${colors.warning}`,
+	...getAccentEdgeCss({ side: 'left', tone: 'warning' }),
 	backgroundColor: colors.surface,
 	color: colors.warningText,
 	fontSize: typography.fontSize.sm,
@@ -560,7 +561,7 @@ const needMissingCss = {
 	margin: 0,
 	padding: `${spacing.xs} ${spacing.sm}`,
 	borderRadius: radius.md,
-	borderLeft: `3px solid ${colors.warning}`,
+	...getAccentEdgeCss({ side: 'left', tone: 'warning' }),
 	backgroundColor: colors.surface,
 	color: colors.warningText,
 	fontSize: typography.fontSize.sm,

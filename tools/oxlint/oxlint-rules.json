@@ -54,6 +54,7 @@
 		"kody-custom/no-raw-dialog": "error",
 		"kody-custom/no-raw-overlay": "error",
 		"kody-custom/no-raw-table": "error",
+		"kody-custom/no-rounded-accent-edge": "error",
 		"kody-custom/no-raw-form-control": "error",
 		"kody-custom/no-string-url-parsing": "error",
 		"kody-custom/no-tautological-absence": "error",
