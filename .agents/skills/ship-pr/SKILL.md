@@ -1,34 +1,49 @@
 ---
 name: ship-pr
 description: >
-  Shepherd a PR through CI and review, merge or park it, verify deployment, and
-  send the ship summary. Use when a PR needs active follow-through.
+  Babysit a PR to done with the @kody/kody-factory ship-pr tick: tick the PR,
+  read the focused step, fix / reply / decide, and tick again until done (merge
+  or park, deploy, leftover friction, Discord summary). Use when a pull request
+  needs to be shepherded to done.
 ---
 
-Find the team factory package from the
-[factory runbook](../../../docs/contributing/friction-log.md). Substitute its
-org and package address, and repeat the tick until `exit.done`:
-
-```sh
-npx @kodycodes/cli execute --local --org '<factory-org>' \
-  --invoke 'kody:@<factory-org>/<factory-package>/ship-pr/tick' \
-  --params '{"prUrl":"https://github.com/OWNER/REPO/pull/N","risk":"medium","applySafeAutomations":true}'
+```bash
+npx @kodycodes/cli execute --local --org kody \
+  --code 'import run from "kody:@kody/kody-factory/ship-pr/tick"; export default (p) => run(p)' \
+  --params '{
+    "prUrl": "https://github.com/OWNER/REPO/pull/N",
+    "risk": "medium",
+    "applySafeAutomations": true
+  }'
 ```
 
-If no org credential is stored,
-[bootstrap from that org's MCP connection](../prefer-local-cli-execute/SKILL.md)
-or run `kody login --org <factory-org>`. The login sets the active org.
+If the CLI says `No login stored for org "kody"`, add a kody org login: on the
+kody org MCP connection call `cliCredentialBootstrap` and run the `cli_command`
+it returns (see
+[prefer-local-cli-execute](../prefer-local-cli-execute/SKILL.md)), or run
+`npx @kodycodes/cli login --org kody`. That login becomes the default org, so
+pass `--org <your-org>` for packages in your personal org.
 
-Run the returned follow-ups (`decide`, `reply-review`, `reply-comment`,
-`review-sort`, `merge`) from the same package so the tick sees their state. Use
-the legacy ship-pr package in
-[Repo health](../../../docs/contributing/repo-health.md) for `send-summary`, or
-for the whole loop if the factory fails. Do not mix decisions across packages;
-file factory failures as friction.
+Follow what it returns, re-ticking until `exit.done`. The PR also shows up as a
+card on the factory board, so anyone can see where it is.
 
-- Low and medium risk may merge after CI and valid review feedback. High risk
-  (auth, secrets, billing, migrations, destructive or hard-to-undo changes)
-  needs maintainer approval.
-- Before merging a new migration, run
+Run every follow-up tick suggests (`decide`, `reply-review`, `reply-comment`,
+`review-sort`, `merge`) from `kody:@kody/kody-factory/ship-pr/*` with
+`--org kody`. The factory has no `send-summary` yet; send the summary with
+`kody:@kentcdodds/ship-pr/send-summary` (Remove when: `@kody/kody-factory`
+publishes `./ship-pr/send-summary`, #5420). Decisions live in the package that
+recorded them, so a `kody:@kentcdodds/ship-pr/decide` call is invisible to the
+factory tick and leaves it stuck. If the factory tick errors, the old
+`kody:@kentcdodds/ship-pr/*` (run without `--org kody`, same params) still
+works: run the whole loop there, and file friction on `@kody/kody-factory`.
+
+- **Risk:** pick `low`, `medium`, or `high` yourself. High means auth, secrets,
+  billing, data migrations, destructive changes, or anything hard to undo.
+- **Merge:** auto-merge low and medium once CI is green and valid reviewer
+  feedback is handled. High waits for Kent unless he explicitly said to merge.
+- **Migrations:** right before merging a PR that adds files under
+  `packages/worker/migrations/`, run
   `git fetch origin main && node tools/check-migration-prefix-against-main.ts`.
-  If it fails, rename the migration and ledger entry, push, and wait for CI.
+  PR CI compares against the merge base, so a prefix another PR already took on
+  `main` merges green and then fails main Validate. If it fails, rename the
+  migration and its ledger entry, push, and wait for CI before merging.
