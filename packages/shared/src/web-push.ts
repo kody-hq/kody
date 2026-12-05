@@ -254,7 +254,7 @@ export async function sendWebPush(input: {
 		input.subscription.endpoint,
 		{
 			method: 'POST',
-			redirect: 'error',
+			redirect: 'manual',
 			signal: AbortSignal.timeout(webPushTimeoutMs),
 			headers: {
 				Authorization: await vapidAuthorization({

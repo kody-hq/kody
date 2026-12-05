@@ -1,3 +1,5 @@
+import { globSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { expect, test, vi } from 'vitest'
 import { applyProbeResult, initialComponentProbeState } from './incidents.ts'
 import {
@@ -17,6 +19,7 @@ test('requires a real, nonce-bound verifier response and never publishes raw err
 	let inject = true
 	const fetcher = (async (url, init) => {
 		expect(String(url)).toBe('https://api.example.com/v1/execute')
+		expect(init?.redirect).toBe('manual')
 		expect(new Headers(init?.headers).get('Authorization')).toBe(
 			`Bearer ${config.token}`,
 		)
@@ -68,6 +71,34 @@ test('requires a real, nonce-bound verifier response and never publishes raw err
 		expect(applied.transition).toBe(transition)
 		state = applied.state
 	}
+})
+
+test('status Worker requests do not use the unsupported error redirect mode', () => {
+	const statusDir = fileURLToPath(new URL('.', import.meta.url))
+	const files = [
+		...globSync('**/*.ts', { cwd: statusDir, exclude: ['**/*.test.ts'] }),
+		'../shared/src/web-push.ts',
+		'../worker/src/mcp/capabilities/admin/admin-status-incident.ts',
+	]
+	const invalidRedirect = /\bredirect\s*:\s*['"]error['"]/
+	expect(
+		files.filter((file) =>
+			invalidRedirect.test(
+				readFileSync(new URL(file, import.meta.url), 'utf8'),
+			),
+		),
+	).toEqual([])
+})
+
+test('rejects a redirect response without making another execute request', async () => {
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValue(Response.redirect('https://elsewhere.example.com', 307))
+	expect(await probePackageExecution(fetcher, config)).toMatchObject({
+		ok: false,
+		detail: 'Package execution check failed.',
+	})
+	expect(fetcher).toHaveBeenCalledTimes(1)
 })
 
 test.each([
