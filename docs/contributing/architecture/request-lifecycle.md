@@ -258,143 +258,90 @@ invalidate through their Query lifecycle even after unmount. Routes:
 
 ## Observability (Sentry and Workers tracing)
 
-The Worker default export is wrapped with `Sentry.withSentry` from
-`@sentry/cloudflare` (see `packages/worker/src/index.ts`) so incoming `fetch`
-requests are traced and uncaught errors can be reported when `SENTRY_DSN` is
-configured.
-
-The **MCP** (`MCP` / `MCP_OBJECT`) Durable Object is wrapped with
-`Sentry.instrumentDurableObjectWithSentry` (see
-`packages/worker/src/mcp/index.ts`) because it runs in a separate isolate from
-the top-level Worker.
-
-The MCP server flow adds one more Durable Object:
-
-- The MCP client hub Durable Object terminates outbound websocket connections to
-  user-configured MCP servers and proxies JSON-RPC/MCP requests over those
-  sockets.
-
-The runtime capability registry **merges** synthesized domains from enabled
-**MCP client servers**. See [MCP client servers](./mcp-client-servers.md).
-
-Shared options are built in `packages/worker/src/sentry-options.ts`: **release**
-comes from `APP_COMMIT_SHA` when set (deploy workflows pass it as a var), and
-**environment** defaults from `SENTRY_ENVIRONMENT` in
-`packages/worker/wrangler.jsonc` per deploy target. `beforeSend`,
-`beforeSendTransaction`, and `beforeBreadcrumb` deep-redact credentials, auth
-schemes, sensitive field names, and secret query params before ingest.
-
-`patches/@sentry+cloudflare+10.76.0.patch` forks the current scope, not just the
-isolation scope, when an instrumented handler starts an invocation. Without it
-each invocation's client lands on the isolate-wide default scope, so code
-outside that invocation (another Durable Object, or a Workers test) records
-spans on it, and the owning invocation's flush `waitUntil` then fails with
-"Cannot perform I/O on behalf of a different Durable Object". Drop the patch
-once `@sentry/cloudflare` forks the current scope itself;
-`packages/worker/src/sentry-durable-object-scope.workers.test.ts` fails if a
-bump brings the leak back.
-
-MCP tools emit structured `mcp-event` logs via
-`packages/worker/src/mcp/observability.ts`. On failures, the same module sends
-Sentry events at **error** severity (with MCP tags and context). Failures the
-caller can clear from the message alone — `McpCallerError`,
-`failurePhase: 'parse_input'`, or an explicit `callerError` payload flag,
-including sandbox user-code failures — stay on the structured `mcp-event` log
-line and never reach Sentry; genuine platform failures still do. New "not found
-/ bad argument" throw sites in `packages/worker/src/mcp/**` should use
-`McpCallerError`.
-
-`search` also publishes exclusive wall-clock tiles (`rateLimitMs`,
-`usernameLookupMs`, `identityResolutionMs`, `loadAndRankMs`, `formattingMs`)
-plus `exclusiveMs` / `unaccountedMs` so named phases reconcile against
-`timing.durationMs`. Overlapping detail (memory enrichment, candidate plugins,
-and the first-search stamp, onboarding notice, and Waiting nudges that run
-beside ranking) stays beside those tiles and is not summed. Each call writes one
-privacy-safe point to `MCP_SEARCH_EVENTS` (see
-[Usage metering — MCP search duration](./usage-metering.md#mcp-search-duration)).
-Operators asking "is search slow this hour?" query that dataset; UWD surface
-attribution does not measure search latency. `/admin/insights` has no
-search-latency chart. The same page does show the onboarding funnel
-(`ONBOARDING_FUNNEL_EVENTS`): unique users per stage for the last 7 and 28 days.
-See [Usage metering — Onboarding funnel](./usage-metering.md#onboarding-funnel).
-
-Authentication and authorization denials are deliberately **not**
-`McpCallerError`. `/mcp` rejects anonymous callers at the transport before any
-capability runs, so a denial reaching a handler means an internal caller built a
-context without a user — a defect worth an issue. Attack visibility for these
-lives in the audit log rather than the error stream; see
-[Security](../security.md).
+- **Sentry wrapping:** the Worker export uses `Sentry.withSentry`
+  (`@sentry/cloudflare`, `index.ts`) when `SENTRY_DSN` is set; the `MCP` /
+  `MCP_OBJECT` DO uses `Sentry.instrumentDurableObjectWithSentry`
+  (`mcp/index.ts`) because it is a separate isolate. The MCP client hub DO
+  terminates outbound sockets to user MCP servers, whose synthesized domains
+  merge into the capability registry
+  ([MCP client servers](./mcp-client-servers.md)).
+- **Options** (`sentry-options.ts`): release from `APP_COMMIT_SHA`, environment
+  from `SENTRY_ENVIRONMENT` per target; `beforeSend`, `beforeSendTransaction`
+  and `beforeBreadcrumb` deep-redact credentials, auth schemes, sensitive fields
+  and secret query params.
+- **Scope patch:** `patches/@sentry+cloudflare+10.76.0.patch` forks the current
+  scope per invocation. Without it clients land on the isolate default scope,
+  other code records spans on it, and the flush `waitUntil` fails with "Cannot
+  perform I/O on behalf of a different Durable Object". Drop it when upstream
+  forks the current scope; `sentry-durable-object-scope.workers.test.ts` fails
+  if a bump regresses.
+- **MCP events** (`mcp/observability.ts`): structured `mcp-event` logs; real
+  platform failures also go to Sentry at **error** with MCP tags. Caller-fixable
+  failures (`McpCallerError`, `failurePhase: 'parse_input'`, a `callerError`
+  flag, sandbox user-code failures) stay log-only. New "not found / bad
+  argument" throws in `mcp/**` use `McpCallerError`. Auth denials are **not**
+  `McpCallerError`: `/mcp` rejects anonymous callers first, so a handler-level
+  denial is a defect; attack visibility is the audit log
+  ([security](../security.md)).
+- **Search timing:** exclusive tiles (`rateLimitMs`, `usernameLookupMs`,
+  `identityResolutionMs`, `loadAndRankMs`, `formattingMs`) plus `exclusiveMs` /
+  `unaccountedMs` reconcile with `timing.durationMs`; overlapping detail (memory
+  enrichment, candidate plugins, first-search stamp, onboarding notice, Waiting
+  nudges) is not summed. Each call writes one point to `MCP_SEARCH_EVENTS`
+  ([MCP search duration](./usage-metering.md#mcp-search-duration)); query it for
+  latency (no insights chart). Insights does show the
+  [onboarding funnel](./usage-metering.md#onboarding-funnel).
 
 ### Workers native tracing (OpenTelemetry)
 
-`packages/worker/wrangler.jsonc` also enables
-[Workers automatic tracing](https://developers.cloudflare.com/workers/observability/traces/)
-(`observability.traces.enabled`, beta). The runtime emits OTel-standard spans
-for handler invocations, outbound fetches, and binding calls (D1, KV, R2,
-Durable Objects, queues) with no SDK in the bundle; traces appear in the Workers
-Observability dashboard next to Workers Logs, and `console.*` output inside a
-span is attributed to that span. Custom spans are available via
-`tracing.enterSpan()` from `cloudflare:workers` when application-level spans are
-worth adding. App-level context rides on two hooks: every metered usage event
-emits a `kody.usage.{eventType}` child span with `kody.user_id` and entity
-attributes (see [usage-metering.md](./usage-metering.md)), and Sentry error
-events carry the signed-in user id (id only, no PII) via `Sentry.setUser` in the
-app auth resolver and the MCP failure reporter.
+`observability.traces.enabled` (beta,
+[docs](https://developers.cloudflare.com/workers/observability/traces/)) emits
+OTel spans for handlers, fetches and bindings (D1, KV, R2, DOs, queues) with no
+SDK; `console.*` attaches to the active span; custom spans via
+`tracing.enterSpan()` from `cloudflare:workers`. App context: each usage event
+adds a `kody.usage.{eventType}` span ([usage metering](./usage-metering.md)),
+and Sentry events carry the user id only (`Sentry.setUser` in the auth resolver
+and MCP failure reporter).
 
-Production deploys additionally export these traces to Sentry through the
-account-level `sentry-otlp-traces` destination; preview and test deploys inherit
-the top-level block without a destination, so their spans stay in the Cloudflare
-dashboard. The destination itself (endpoint, auth header, fork provisioning) is
-documented in [setup-manifest.md](../setup-manifest.md), and the
-`SENTRY_TRACES_SAMPLE_RATE` handling (production pins it to `0` to avoid
-duplicate SDK traces) in
-[environment-variables.md](../environment-variables.md).
+Production exports to Sentry via account destination `sentry-otlp-traces`
+([setup manifest](../setup-manifest.md)); preview and test spans stay in
+Cloudflare. Production pins `SENTRY_TRACES_SAMPLE_RATE` to `0` to avoid
+duplicate SDK traces ([environment variables](../environment-variables.md)).
 
-Billing note: logs and spans are billed together by ingested GB (Workers Paid
-includes 50 GB ingested and 10 GB-month stored). Each span is one event of about
-1.7 KB and a `kody-production` request emits about 18, so production traces are
-head sampled at 2% via `observability.traces.head_sampling_rate`;
-`tools/ci/worker-observability.node.test.ts` pins every Worker's rates. Log
-`console.info` only for rare events: per-request success logs (for example one
-line per Cloudflare REST call) cost more than they help, so log those calls on
-failure with `console.warn`.
+**Cost:** logs and spans bill by ingested GB (Workers Paid includes 50 GB
+ingested, 10 GB-month stored). A span is ~1.7 KB and a `kody-production` request
+emits ~18, so production head-samples traces at 2%
+(`observability.traces.head_sampling_rate`;
+`tools/ci/worker-observability.node.test.ts` pins every Worker). Use
+`console.info` only for rare events; log per-request calls (such as Cloudflare
+REST) on failure with `console.warn`.
 
 ### Browser errors and session replay
 
-The client bundle initializes `@sentry/browser` from a `kody:sentry` meta tag
-that `packages/worker/start/routes/__root.tsx` renders when `SENTRY_DSN` is
-configured (the DSN is a publishable client key), except under
-`WRANGLER_IS_LOCAL_DEV` so Vite HMR noise does not report as production. Capture
-is errors plus **error-only Session Replay**: `replaysSessionSampleRate` is `0`
-and `replaysOnErrorSampleRate` is `1`, so nothing is recorded to Sentry unless
-an error occurs, and replays mask all text and block all media
-(`packages/worker/client/sentry-client.ts`) because Kody sessions contain
-personal content. Envelopes are sent through the same-origin
-`POST /sentry-tunnel` route
-(`packages/worker/src/app/handlers/sentry-tunnel.ts`), which only forwards
-envelopes whose DSN matches the Worker's own `SENTRY_DSN` — this keeps the
-first-party CSP at `connect-src 'self'`. Because that DSN is public, the route
-is also rate limited per IP before it buffers a body (see
-[security.md](../security.md)). The CSP allows `worker-src blob:` for the replay
-compression Web Worker.
+`@sentry/browser` initializes from the `kody:sentry` meta tag
+(`start/routes/__root.tsx`, publishable DSN), except under
+`WRANGLER_IS_LOCAL_DEV`. Errors plus **error-only Session Replay**
+(`replaysSessionSampleRate` `0`, `replaysOnErrorSampleRate` `1`), masking all
+text and blocking media (`client/sentry-client.ts`). Envelopes go through
+same-origin `POST /sentry-tunnel` (`app/handlers/sentry-tunnel.ts`), which
+forwards only DSNs matching the Worker's own, keeping `connect-src 'self'`, and
+is per-IP rate limited ([security](../security.md)). `worker-src blob:` allows
+the replay compression worker.
 
 ### Source maps
 
-`packages/worker/wrangler.jsonc` sets
-[`upload_source_maps`](https://developers.cloudflare.com/workers/wrangler/configuration/#source-maps),
-and production deploys pass
-`--outdir .wrangler/sentry-bundle --upload-source-maps` so the bundle + maps are
-generated consistently. Wrangler resolves that `--outdir` against the config
-file's directory, so platform and runtime maps land under
+[`upload_source_maps`](https://developers.cloudflare.com/workers/wrangler/configuration/#source-maps)
+is set and production deploys pass
+`--outdir .wrangler/sentry-bundle --upload-source-maps`. Wrangler resolves
+`--outdir` against the config directory, so sibling maps land in
 `packages/platform-worker/.wrangler/sentry-bundle` and
-`packages/runtime-worker/.wrangler/sentry-bundle`. Origin maps come from
-`vite build` (`dist/ssr` plus `dist/client`). `npm run deploy` from a laptop is
+`packages/runtime-worker/.wrangler/sentry-bundle`; origin maps come from
+`vite build` (`dist/ssr`, `dist/client`). Laptop `npm run deploy` is
 origin-only.
 
-To symbolicate stack traces in **Sentry** (not only in Cloudflare), configure
-[Cloudflare source maps in Sentry](https://docs.sentry.io/platforms/javascript/guides/cloudflare/sourcemaps/):
-add GitHub **repository variables** `SENTRY_ORG` and `SENTRY_PROJECT`, a
-`SENTRY_AUTH_TOKEN` **secret** with release upload scopes, then CI runs
-`npm run sentry:upload-sourcemaps` after deploy using the same **release** as
-`APP_COMMIT_SHA`. Sibling-only deploys upload the worker bundles that exist and
-skip client maps when origin Vite did not run.
+For Sentry symbolication
+([guide](https://docs.sentry.io/platforms/javascript/guides/cloudflare/sourcemaps/)):
+GitHub repo variables `SENTRY_ORG`, `SENTRY_PROJECT` and secret
+`SENTRY_AUTH_TOKEN` (release upload scopes); CI then runs
+`npm run sentry:upload-sourcemaps` after deploy with release `APP_COMMIT_SHA`.
+Sibling-only deploys upload existing worker bundles and skip client maps.
