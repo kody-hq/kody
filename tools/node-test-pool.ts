@@ -33,7 +33,12 @@ export function nodeForkTestFiles(
 	root: string,
 	exclude: ReadonlyArray<string>,
 ) {
-	return unitTestFiles(root, nodeTestGlobs, exclude).filter((file) =>
-		needsNodeFork(readFileSync(resolve(root, file), 'utf8')),
-	)
+	return unitTestFiles(root, nodeTestGlobs, exclude).filter((file) => {
+		try {
+			return needsNodeFork(readFileSync(resolve(root, file), 'utf8'))
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+			throw error
+		}
+	})
 }
