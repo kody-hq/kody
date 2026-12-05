@@ -611,7 +611,8 @@ export async function runCapabilityProxyCall(input: {
 			apiError.status < 500 ||
 			// Transient Artifacts git (and similar) already mapped to sanitized
 			// 503 internal_error — keep that envelope instead of capability_error.
-			(apiError.status === 503 && apiError.code === 'internal_error')
+			(apiError.status === 503 && apiError.code === 'internal_error') ||
+			apiError.code === 'authorization_unavailable'
 		) {
 			throwRedacted(apiError, redactor)
 		}
