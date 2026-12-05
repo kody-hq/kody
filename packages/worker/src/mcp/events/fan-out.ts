@@ -27,6 +27,7 @@ import {
 import {
 	decryptMcpEventSubscriptionSigningSecrets,
 	listDeliverableMcpEventSubscriptions,
+	listLiveMcpEventSubscriptionIds,
 	recordMcpEventDeliveryOutcome,
 	type StoredMcpEventSubscription,
 } from './subscriptions-repo.ts'
@@ -223,7 +224,16 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 	}
 	const body = serializeMcpEventOccurrence(occurrence)
 
-	for (const chunk of chunkArray(allowed, mcpEventDeliveryConcurrency)) {
+	for (const candidates of chunkArray(allowed, mcpEventDeliveryConcurrency)) {
+		const liveIds = await listLiveMcpEventSubscriptionIds({
+			db,
+			userId: subscriptionUserId,
+			ids: candidates.map((subscription) => subscription.id),
+		})
+		const chunk = candidates.filter((subscription) =>
+			liveIds.has(subscription.id),
+		)
+		result.denied += candidates.length - chunk.length
 		const settled = await Promise.allSettled(
 			chunk.map(async (subscription) => {
 				const secrets = await decryptMcpEventSubscriptionSigningSecrets({

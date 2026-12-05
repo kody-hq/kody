@@ -433,6 +433,23 @@ export async function listDeliverableMcpEventSubscriptions(input: {
 	}))
 }
 
+/** Which of `ids` still exist (revoke paths delete rows mid fan-out). */
+export async function listLiveMcpEventSubscriptionIds(input: {
+	db: D1Database
+	userId: OwnerId
+	ids: Array<string>
+}): Promise<Set<string>> {
+	if (input.ids.length === 0) return new Set()
+	const result = await input.db
+		.prepare(
+			`SELECT id FROM mcp_event_subscriptions
+			 WHERE user_id = ? AND id IN (${input.ids.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.userId, ...input.ids)
+		.all<{ id: string }>()
+	return new Set((result.results ?? []).map((row) => row.id))
+}
+
 /**
  * Current secret plus, inside the rotation window, the previous one (for
  * Standard Webhooks multi-signature).

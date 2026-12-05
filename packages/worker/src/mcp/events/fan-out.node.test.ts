@@ -440,3 +440,41 @@ test('fan-out denies subscriptions whose owned OAuth client was revoked', async 
 	})
 	expect(received).toHaveLength(1)
 })
+
+test('fan-out skips subscriptions deleted after earlier delivery chunks started', async () => {
+	const { sqlite, env } = createEnv()
+	const ids = await Promise.all(
+		Array.from({ length: 6 }, (_, index) =>
+			subscribe(env, {
+				callbackUrl: 'https://hooks.example.com/ok',
+				oauthClientId: `client-${index}`,
+			}),
+		),
+	)
+	const lastId = [...ids].sort().at(-1)
+	network.use(
+		http.post('https://hooks.example.com/ok', async ({ request }) => {
+			await record(request)
+			sqlite
+				.prepare(`DELETE FROM mcp_event_subscriptions WHERE id = ?`)
+				.run(lastId!)
+			return new HttpResponse(null, { status: 204 })
+		}),
+	)
+	await expect(
+		fanOutPackageEventToMcpSubscriptions({
+			env,
+			baseUrl,
+			message: message(),
+			now,
+		}),
+	).resolves.toEqual({
+		status: 'fanned_out',
+		delivered: 5,
+		failed: 0,
+		denied: 1,
+	})
+	expect(
+		received.map((webhook) => webhook.headers['x-mcp-subscription-id']),
+	).not.toContain(lastId)
+})
