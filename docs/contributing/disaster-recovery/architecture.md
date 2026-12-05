@@ -205,92 +205,63 @@ Contract: `packages/shared/src/backup-staging.ts`.
 
 ### Restore-safe row sizes
 
-D1's import path rejects individual SQL statements above its ~100 KB
-statement-length limit (`statement too long: SQLITE_TOOBIG`). The legacy REST
-exports wrote one INSERT per row; drills of the 2026-07-26 production export
-failed on oversized `package_invocations.response_json` rows. The
+D1 import rejects statements above ~100 KB
+(`statement too long: SQLITE_TOOBIG`); REST-era one-INSERT-per-row drills of the
+2026-07-26 export failed on oversized `package_invocations.response_json`. The
 [paced restore SQL generator](../../../packages/shared/src/backup-d1-paced-restore.ts)
-splits oversized text and BLOB values into smaller statements.
-
-- Write paths bound large text columns via
-  `packages/shared/src/backup-restore-safety.ts` (64 KiB per column):
-  package-invocation replay caches are dropped when oversized, and stored email
-  bodies are truncated (raw MIME in R2 stays canonical). Large payloads belong
-  in durable storage.
+splits oversized text and BLOB values. Write paths cap large text columns at 64
+KiB (`shared/src/backup-restore-safety.ts`): oversized invocation replay caches
+are dropped and stored email bodies truncated (raw MIME in R2 stays canonical).
+Large payloads belong in durable storage.
 
 ### Derived and accepted-loss stores
 
-Restore rebuilds the derived stores below; do not treat them as recovery media:
+Restore rebuilds these; never treat them as recovery media:
 
-- Vectorize (`CAPABILITY_VECTOR_INDEX`) — reindex with
-  `POST /__maintenance/reindex-capabilities` `{ "force": true }` (omit `phases`
-  so every kind rebuilds; follow `cursor` until `complete`). D1 restore includes
-  `vector_embed_fingerprints`; without `force`, matching hashes skip Vectorize
-  upserts.
-- OAuth KV / browser sessions / provider tokens — users reconnect
-- Queues, Workflow instances, Durable Object alarms — recreate from config + D1
-  (`JobManager` alarms rebuild from restored `JOBS_DB`)
-- Derived community icons and ordinary KV caches
-- **UserMeter** — daily entitlement counters self-prune and can be
-  re-established by traffic; authoritative storage-byte state is corrected by
-  the revision-guarded physical-storage reconciliation lane. Losing UserMeter
-  state can temporarily undercount usage, but it does not lose stored user
-  content; this is accepted rather than adding a nightly UserMeter dump lane.
-- **RunLog run history** — per-user runs and console lines have ~30-day
-  self-enforced retention and remain accepted observability loss. Account
-  export/deletion still cover them for user-facing portability and purge.
-  Nightly DR starts `exportRuns` at `job-run-observability:` and therefore
-  captures only job observability, package-run success counters, and activation
-  milestones.
-
-  **Known risk — keyed invocation idempotency ledger:** the same `RunLog` DO
-  also holds the keyed package-invocation idempotency ledger (claims + 90-day
-  terminal replay responses). There is no D1 `package_invocations` table; the DO
-  is the only store. Losing the DO therefore loses idempotency/replay state, not
-  just observability: webhook providers and other keyed callers that retry
-  deliveries would **re-execute** invocations whose keys were already terminal,
-  and in-flight replays would return fresh executions instead of stored
-  responses. This is accepted with eyes open: lost rows are gone — later traffic
-  re-establishes claims only for keys used after the loss, it does not restore
-  protection for keys used before it. The blast radius is duplicate side effects
-  (a loss of correctness state) bounded by the 90-day retention window; no
-  stored user content is lost. The DO ledger is not part of DR media, and D1
-  backups do not carry any invocation ledger.
-
-- **RunLog workflow projections** — correctness projections are also before the
-  selective export cursor and remain excluded. Incident handling must treat
-  in-flight workflow state as lost and restart or reconcile affected workflows.
-- **`AUDIT_DB`** — the separate D1 database containing hashed security audit
-  events with 180-day retention is included in the paced D1 walk
-  (`DR_D1_PACED_SOURCES`) and restored from it by graduated production restore
-  on schema-v3 days. Paced sealed nights are the backup lane for this evidence.
-  Scheduled job definitions live in `JOBS_DB` (`kody-jobs`) and are part of the
-  nightly paced D1 backup; APP_DB does not store them.
+- **Vectorize** (`CAPABILITY_VECTOR_INDEX`):
+  `POST /__maintenance/reindex-capabilities` `{ "force": true }` (no `phases`;
+  follow `cursor` until `complete`). Restored `vector_embed_fingerprints` would
+  otherwise skip upserts.
+- **OAuth KV, browser sessions, provider tokens:** users reconnect.
+- **Queues, Workflow instances, DO alarms:** recreated from config + D1
+  (`JobManager` alarms from restored `JOBS_DB`).
+- **Derived community icons, ordinary KV caches.**
+- **UserMeter:** daily counters self-prune and refill from traffic; storage
+  bytes are corrected by the revision-guarded reconciliation lane. Temporary
+  undercount, no content loss; accepted instead of a dump lane.
+- **RunLog run history:** ~30-day self-retention, accepted observability loss
+  (account export and deletion still cover it). DR's `exportRuns` from
+  `job-run-observability:` captures only observability, success counters and
+  activation milestones.
+- **Known risk: keyed invocation idempotency ledger.** The same `RunLog` DO is
+  the only store (no D1 `package_invocations`) of claims and 90-day terminal
+  replay responses. Losing it means retried keyed deliveries (webhooks and
+  others) **re-execute** already-terminal keys and in-flight replays run fresh.
+  Accepted: lost rows stay lost (only keys used afterward regain protection);
+  blast radius is duplicate side effects within 90 days, no content loss.
+- **RunLog workflow projections:** excluded; incidents treat in-flight workflow
+  state as lost and restart or reconcile.
+- **`AUDIT_DB`** (hashed security events, 180-day retention) is in the paced
+  walk and restored on schema-v3 days. Job definitions live in `JOBS_DB`, also
+  paced; APP_DB has none.
 
 ### Honest gaps
 
-- **Artifacts Git history** is not mirrored. Only published source snapshots in
-  `BUNDLE_ARTIFACTS_KV` are staged. Full repo history is not restorable from
-  backup media.
-- **Unpublished / in-progress repo-session work** is not exported.
-- **Mailbox restore is a separate post-D1 step.** Staging and sealing protect
-  the authoritative graph and verify every owner dump against the mailbox index.
-  Graduated D1/StorageRunner/R2/artifact restore does not import Mailbox rows;
-  with ingress disabled, run
-  [Automated Mailbox re-import](./restore.md#automated-mailbox-re-import) (or
+- **Artifacts Git history** is not mirrored; only published snapshots are
+  staged.
+- **Unpublished or in-progress repo-session work** is not exported.
+- **Mailbox restore is a separate post-D1 step:** graduated restore does not
+  import Mailbox. With ingress disabled run
+  [automated Mailbox re-import](./restore.md#automated-mailbox-re-import) (or
   the [manual fallback](./restore.md#manual-mailbox-re-import-fallback)) and
-  require `"done": true` plus `"verified": true` before re-enabling ingress.
-- **StorageRunner restore is replace-per-bucket** (`importStorage` mode
-  `replace`): each inventoried storage id is cleared and rewritten from the
-  sealed dump. Storage ids absent from the inventory are not deleted by restore.
-- R2 restore puts sealed objects back by key; it does not sweep orphans that
-  appeared after the sealed day.
-- **StorageRunner inventory** unions authoritative sources: `jobs` storage ids
-  from the jobs worker (`JOBS_DB` via the `JOBS` / `JobsStore` path), plus
-  `APP_DB` `user_storage_buckets` (including ad-hoc / execute buckets). Buckets
-  known only inside a user's `RunLog` (and never registered in
-  `user_storage_buckets` or an entity table) remain outside DR inventory by
-  design; the selective RunLog lane does not export run-associated storage ids.
+  require `"done": true` and `"verified": true` before re-enabling ingress.
+- **StorageRunner restore is replace-per-bucket** (`importStorage` `replace`)
+  for inventoried ids; absent ids are not deleted. R2 restore puts objects back
+  by key without sweeping later orphans.
+- **StorageRunner inventory** unions `jobs` storage ids from the jobs worker
+  (`JOBS_DB` via `JOBS` / `JobsStore`) and APP_DB `user_storage_buckets`
+  (including execute buckets). Buckets known only inside `RunLog` stay outside
+  DR by design.
 
 ## Explicit exclusions
 
@@ -303,9 +274,9 @@ Restore rebuilds the derived stores below; do not treat them as recovery media:
 - Backup of Vectorize, OAuth KV, queues, Workflow runtime, Durable Object alarms
   (JobManager rebuilds alarms from restored `JOBS_DB`; other DOs follow their
   own restore or accepted-loss paths)
-- Backup of `RunLog` run records and logs (observability; ~30 day DO
-  self-retention), invocation idempotency ledger, and workflow projections;
-  never-pruned job observability and activation state are backed up
+- Backup of `RunLog` run records and logs, invocation idempotency ledger, and
+  workflow projections (never-pruned job observability and activation state are
+  backed up)
 - Backup of UserMeter (reconciliation/restart is the accepted recovery path)
 - Restore of REST-era (schema v1/v2) days; the reader was removed on 2026-11-22
 - Plaintext `SECRET_STORE_KEY` or other credentials inside backup media
