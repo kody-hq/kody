@@ -1,51 +1,39 @@
 # Manual preview testing
 
-Prefer local [control-kody](./control-kody.md) verification (`dev` / `login` /
-`request` / `browse` / `execute`) for UI and API changes. Use a PR preview when
-local cannot exercise the change: Workers / service bindings, Durable Objects,
-real OAuth or inbound third-party webhooks, deploy / wrangler / config, the real
-remote Artifacts namespace, or when you need the isolated preview workers,
-mocks, and a **logged-in user with the data the change cares about**. Local
-`packageSave` / publish use the mock Artifacts API. Medium or high risk recaps
-(`extends` / `adds` in
+Prefer local [control-kody](./control-kody.md) proof (`dev` / `login` /
+`request` / `browse` / `execute`). Use a PR preview only when local cannot
+exercise the change: Workers or service bindings, Durable Objects, real OAuth or
+inbound webhooks, deploy / wrangler / config, the real Artifacts namespace
+(local `packageSave` / publish use the mock), or isolated preview workers and
+mocks with a **logged-in user holding the data the change cares about**. Medium
+or high risk recaps (`extends` / `adds` in
 [`.agents/skills/visual-recap/SKILL.md`](../../.agents/skills/visual-recap/SKILL.md))
-still need that proof — local first, preview when local is insufficient.
-
-This does not replace `npm run validate` or local control-kody proof. A green
-health/login smoke is not evidence that an untested flow works.
+need that proof. None of this replaces `npm run validate`; a green health/login
+smoke is not evidence for an untested flow.
 
 ## One command
 
-From the repo root, on a pushed PR branch, with `gh` authenticated:
+On a pushed PR branch with `gh` authenticated, from the repo root:
 
 ```bash
 npm run preview:manual-test
 ```
 
-Same thing: `node tools/preview-manual-test.ts`, or
-`npm run control-kody -- preview --pr <n>` (flags after `preview` go to this
-script; a `--` separator is optional).
-
-The script signs in as the preview seed user and keeps that session. The seed
-account starts **empty** except the user row — there are no secrets, packages,
-or jobs until you create them. Create that data and assert the change as the
-same user. For a saved package, use `package-create`:
+Equivalent: `node tools/preview-manual-test.ts` or
+`npm run control-kody -- preview --pr <n>` (flags after `preview` pass through;
+`--` optional). It signs in as the seed user, whose account starts **empty** (no
+secrets, packages or jobs). Create the data and assert as that user:
 
 ```bash
 npm run control-kody -- package-create --origin <preview> --package-name <leaf-or-@scope/leaf> [--head-ahead]
-```
-
-For arbitrary MCP `execute` or `search` as the same seed user (fixtures,
-`jobRunNow`, probing `kody:runtime`), use the CLI instead of a throwaway OAuth
-script:
-
-```bash
 npm run control-kody -- execute --origin <preview> --code-file fixture.ts [--params-file params.json]
 npm run control-kody -- search --origin <preview> --query "packageSave"
 ```
 
-Use retained HTTP protocols for session and export checks. Exercise website
-reads and mutations through the browser, which calls Start server functions:
+Use the CLI for MCP `execute` / `search` (fixtures, `jobRunNow`, probing
+`kody:runtime`), not a throwaway OAuth script. Website reads and mutations go
+through the browser (Start server functions); retained HTTP protocols cover
+session and export checks:
 
 ```bash
 npm run preview:manual-test -- \
@@ -53,27 +41,18 @@ npm run preview:manual-test -- \
   --check /onboarding/step-2
 ```
 
-`--request` is authenticated HTTP as the seed user. Spec:
-`METHOD /path [expected-status] [json-body] [--dump] [--contains <text>]`.
-Default success is any 2xx. Example negative check:
-`--request 'GET /admin 403'`. `--dump` and `--contains` behave like
-`control-kody request`: `--dump` writes the raw body to `.tmp/control-kody-body`
-(`-<n>` suffix per request when several dump) and `--contains` fails the check
-unless the body includes the text (everything up to the next flag, so
-`--request 'GET /pricing --dump --contains Worker compute'` works). They can
-also follow the spec as separate flags and apply to the previous `--request`.
-
-`GET /account/export.json` is a bounded metadata manifest (header
-`X-Kody-Export-Completeness: manifest-only`). It lists section counts and points
-at MCP export capabilities; it does not inline D1 rows, secret names, or other
-user payload. Do not use `--contains` on that route to assert saved secrets,
-memories, or similar — the check fails even when export works. At most assert
-manifest shape, for example
-`--request 'GET /account/export.json --contains accountExportSection'`. To
-verify exported content, use MCP `accountExportSection` via
-`control-kody execute` on the same preview origin. `execute` takes the module
-from `--code-file`. Example for `secret_entries` metadata (name only, never the
-value):
+- **`--request`** is authenticated HTTP as the seed user:
+  `METHOD /path [expected-status] [json-body] [--dump] [--contains <text>]`.
+  Default success is any 2xx; negative example `--request 'GET /admin 403'`.
+  `--dump` writes `.tmp/control-kody-body` (`-<n>` per request when several);
+  `--contains` takes everything up to the next flag
+  (`--request 'GET /pricing --dump --contains Worker compute'`) and may also
+  follow as separate flags for the previous `--request`.
+- **`GET /account/export.json`** is a manifest only
+  (`X-Kody-Export-Completeness: manifest-only`): no D1 rows or secret names, so
+  `--contains` on saved data fails even when export works. Assert shape at most
+  (`--request 'GET /account/export.json --contains accountExportSection'`) and
+  verify content with `accountExportSection`:
 
 ```bash
 mkdir -p .tmp
@@ -86,146 +65,89 @@ EOF
 npm run control-kody -- execute --origin <preview> --code-file .tmp/export-secret-entries.ts
 ```
 
-`--json` includes session metadata for the scripted run. For more authenticated
-HTTP, use `control-kody request` with the same `--origin` (and `--dump` /
-`--contains` for HTML). Do not `cat` the session cookie into `curl` or Python.
-
-`--no-wait` fails immediately if the preview is not up. `--url` skips GitHub
-discovery, including when `--pr` is also set. Without `--sha`, `--url` accepts
-any healthy `/health` and does not check freshness against a PR head. Pass
-`--sha` with the `/health` `commitSha` (often the merge commit) when you need
-that match. `--help` lists the rest.
-
-On medium or high risk, running only the default smoke (health + empty login) is
-not enough. Add `--request` / `--check` for the flows this PR changes, or run
-`control-kody request` against the same origin. Then do a UI pass.
+- `--json` adds session metadata. More HTTP: `control-kody request` with the
+  same `--origin`. Never `cat` the session cookie into `curl` or Python.
+- `--no-wait` fails if the preview is down. `--url` skips GitHub discovery (even
+  with `--pr`) and accepts any healthy `/health` unless `--sha` gives the
+  expected `commitSha`. `--help` lists the rest.
+- Medium or high risk: the default smoke is not enough. Add `--request` /
+  `--check` (or `control-kody request`) for the changed flows, then a UI pass.
 
 ## When a preview exists
 
-Ready-for-review PRs on this repository (not forks, not drafts) get a per-PR
-origin worker (`kody-pr-<n>`), sibling platform, runtime, and jobs workers
-(`kody-pr-<n>-platform`, `kody-pr-<n>-runtime`, `kody-pr-<n>-jobs`), isolated
-app/audit/jobs D1 resources, a Vectorize index, KV, mock workers, and a seeded
-login. The workflow comments the URL on the PR. Details of resource names and
-cleanup live in [`preview deploys`](./setup/preview-deploys.md).
+Ready-for-review PRs on this repo (not forks or drafts) get `kody-pr-<n>` plus
+`kody-pr-<n>-platform`, `-runtime`, `-jobs`, isolated app/audit/jobs D1,
+Vectorize, KV, mock workers and a seeded login; the workflow comments the URL.
+Resource names and cleanup: [preview deploys](./setup/preview-deploys.md).
 
-`/health` `commitSha` is GitHub's `github.sha` for that workflow run. On
-`pull_request` events that is the merge commit, not the branch tip, so it can
-differ from `HEAD` / `headRefOid`. Preview deploys do not create a per-PR GitHub
-Environment, so the script expects the PR head SHA (or `--sha`). It treats
-`/health` as ready when `commitSha` equals that expected SHA **or** is a merge
-commit that has the PR head as a parent. Pass `--sha` to override the expected
-commit.
+`/health` `commitSha` is the run's `github.sha`, which on `pull_request` is the
+merge commit, not `headRefOid`. With no per-PR GitHub Environment, the script is
+ready when `commitSha` equals the PR head (or `--sha`) **or** is a merge commit
+with the head as a parent.
 
 ## DR backup control plane
 
-The origin preview does not run the disaster-recovery backup control plane. That
-worker is `kody-production-d1-backups` (`packages/backup-control-plane/`, admin
-UI at `https://kody-dr.kentcdodds.com`). `POST /actions/seal-day` and the other
-control-plane routes are not served by `kody-pr-<n>`.
-
-`.github/workflows/preview.yml` never deploys this worker.
-`.github/workflows/deploy.yml` deploys it from `main` only, in
-`deploy-backup-control-plane`, when the 15-commit path filter matches
+Previews never run `kody-production-d1-backups`
+(`packages/backup-control-plane/`, UI `https://kody-dr.kentcdodds.com`);
+`POST /actions/seal-day` and other control-plane routes are not on
+`kody-pr-<n>`. `.github/workflows/preview.yml` never deploys it;
+`.github/workflows/deploy.yml` deploys it from `main` in
+`deploy-backup-control-plane` when the 15-commit path filter matches
 `packages/backup-control-plane/`, `packages/shared/src/backup-*`,
-`tools/ci/backup-resources`, or `deploy.yml` (a manual Deploy dispatch forces it
-too). Shared backup helpers that the origin worker imports can still run on a
-preview. Behavior that exists only on the control-plane worker cannot.
-
-For a change whose behavior lives only on that worker, an origin preview pass is
-not proof. Use the control-plane Node tests
-(`packages/backup-control-plane/**/*.node.test.ts`, included by
-`vitest.node.config.ts` via `npm run test:node`), `npm run backup:build`
-(Wrangler dry-run of that config), and, after merge, the
-`deploy-backup-control-plane` job on `main`. See
-[disaster recovery](./disaster-recovery.md).
+`tools/ci/backup-resources` or `deploy.yml` (manual Deploy dispatch forces it).
+Shared helpers imported by origin still run on previews. For control-plane-only
+behavior, proof is the Node tests
+(`packages/backup-control-plane/**/*.node.test.ts` via `npm run test:node`),
+`npm run backup:build` (Wrangler dry-run) and, after merge, the
+`deploy-backup-control-plane` job ([disaster recovery](./disaster-recovery.md)).
 
 ## Seed login
 
-Preview seeding uses a **non-admin** account (the local `jane` companion is not
-seeded remotely):
+| Account                 | Credentials                                                  | Notes                                                                                                                                                                                            |
+| ----------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Seed user (non-admin)   | `me@kentcdodds.com` / `ilikecode`, `user-me`                 | Local `jane` is not seeded remotely.                                                                                                                                                             |
+| Member (always seeded)  | `preview-member@example.com` / `ilikecode`, `preview-member` | Not in the seed's personal org: the outside account for consent, sharing and refusal checks.                                                                                                     |
+| Team org `preview-team` | label `preview-seed:team-org`                                | Seed is Owner, member is a Member on team `members`. A second org makes MCP OAuth ask, so pass `--org preview-team` (or `--org user-me`) to `control-kody execute`. Label removal keeps the org. |
 
-- Email: `me@kentcdodds.com`
-- Password: `ilikecode`
-- Username: `user-me`
-
-Every preview seed also adds a second verified, non-admin account, and the
-`preview-seed:team-org` PR label adds a team org, so cross-account and
-owner/member checks need no invite round trip:
-
-- Member: `preview-member@example.com` / `ilikecode`, username `preview-member`.
-  It is not in the seed user's personal org, so it is the outside account for
-  consent, sharing, and refusal checks.
-- Team org `preview-team` (`/@preview-team`, label `preview-seed:team-org`): the
-  seed user is Owner and the member account is a Member on the team `members`.
-  It is opt-in because a second org makes MCP OAuth ask for one, so pass
-  `--org preview-team` (or `--org user-me`) to `control-kody execute` while it
-  exists. Removing the label does not delete the org.
-
-The `preview-seed:first-party-packages` PR label installs real first-party
-packages (`cloudflare`, `github`, `stripe`, `notion`, `postmark`, `jira`,
-`telegram`) into the seed account so search ranking changes can be checked on
-the preview. The deploy clones each one from its public
-`kody.codes/@kody/<name>.git` route, renames it to `@user-me/<name>`, and saves
-it with `packageSave` after the preview is healthy. Each push updates them to
-the current source. Removing the label does not delete them. The list lives in
-`tools/preview-seed-first-party-packages.ts`, and every package on it must pass
-the current publish checks.
-
-Sign in as the member with
-`npm run control-kody -- login --origin <preview> --email preview-member@example.com --password ilikecode`
-(or `/login` in a browser).
-
-The script signs in through `POST /auth` (Turnstile is off on preview). Sign in
-in a browser at `/login` with Email + Password and the **Sign in** button.
-Prefer a deep link with `redirectTo` when UI login is still needed, for example
-`/login?redirectTo=%2F%40user-me%2Fyour-pkg`, so you land on the page under test
-instead of `/account`. Or skip typing entirely with
-`npm run control-kody -- browse --origin <preview> --path <path>` after the
-scripted session (reuses `.tmp/control-kody-cookie`). `/admin` is expected
-to 403. Preview credentials are public, so the seed is intentionally non-admin.
-States that only an admin can set (account suspension, outbound-email pause,
-account deletion kickoff, fleet feature flags) cannot be reproduced on preview.
-For those paths, sufficient evidence is the local admin seed (`kody@example.com`
-/ `ilikecode`) plus targeted Workers or unit tests — not a preview `/admin`
-session and not raw D1 writes.
-
-The one exception is the operator/CI-only
-[migration rehearsal](./preview-migration-rehearsal.md): its `seed` action
-creates a site admin on a `kody-branch-*` preview, with private credentials that
-leave CI only sealed to the operator's key. PR previews never get an admin.
-
-Do not seed preview D1 from the agent VM with `tools/ci/preview-resources.ts`
-unless you are an operator with Cloudflare credentials. Create user data through
-supported MCP capabilities with `control-kody execute` / `search`, or use the
-browser UI. For a saved package, use
-`npm run control-kody -- package-create --origin <preview> --package-name <leaf-or-@scope/leaf> [--head-ahead]`.
-Package creation uses `packageGetGitRemote({ create: true, name })` with the
-package name leaf or `@owner/leaf`. Website-only reads and mutations use Start
-server functions, not public JSON action URLs. `/session`, `/auth`, and
-`/account/export.json` remain HTTP protocols. Use `control-kody` login rather
-than implementing authentication yourself.
-
-`/mcp` stays OAuth-protected; an unauthenticated GET is 401 by design. Logged-in
-preview testing does not require agents to hand-roll an MCP OAuth dance — the
-CLI does it for them.
-
-`emailSend` on a PR preview still stores the mailbox row (so `emailMessageGet`
-and the browser email page can read the text and HTML bodies). Provider delivery
-fails with Cloudflare's `could not find domain config of sending domain` because
-the per-preview inbox host (`user-me@inbox.kody-pr-<n>.…workers.dev`) is not a
-configured sending domain. Treat `status: "failed"` plus that error as the
-expected preview send; the stored row is the body round-trip. Production and
-local mock/REST fallbacks are the paths that actually deliver.
-
-Two `packageSave` packages on the seed account are both self-authored and share
-implicit user-secret read. That is not a locked-secret denial test. To preview
-the denial path, publish a listing, install or `communityFork` it under a
-different `kody_id`, skip adoption (`community_forks.adopted_at` stays null),
-lock the user secret to the original package, then run the fork. Workers
-coverage in `package-secret-authority.workers.test.ts` is authoritative for the
-denial path; see
-[Package approval](../use/secrets-and-values.md#package-approval).
+- **`preview-seed:first-party-packages`** label installs `cloudflare`, `github`,
+  `stripe`, `notion`, `postmark`, `jira`, `telegram` for search ranking checks:
+  cloned from `kody.codes/@kody/<name>.git`, renamed `@user-me/<name>`, saved
+  with `packageSave` once healthy, updated each push, kept after label removal.
+  List: `tools/preview-seed-first-party-packages.ts` (each must pass current
+  publish checks).
+- **Sign in:** the script uses `POST /auth` (Turnstile off). Member:
+  `npm run control-kody -- login --origin <preview> --email preview-member@example.com --password ilikecode`.
+  Browser: `/login`, Email + Password, **Sign in**; prefer
+  `/login?redirectTo=%2F%40user-me%2Fyour-pkg`, or skip typing with
+  `npm run control-kody -- browse --origin <preview> --path <path>` (reuses
+  `.tmp/control-kody-cookie`).
+- **No admin on previews** (public credentials; `/admin` is 403). Admin-only
+  states (suspension, outbound-email pause, deletion kickoff, fleet flags) need
+  the local admin seed (`kody@example.com` / `ilikecode`) plus targeted Workers
+  or unit tests, never raw D1 writes. Only the operator/CI
+  [migration rehearsal](./preview-migration-rehearsal.md) `seed` action creates
+  an admin, on `kody-branch-*`, with credentials sealed to the operator's key.
+- **Creating data:** never seed preview D1 from the VM with
+  `tools/ci/preview-resources.ts` unless you are an operator with Cloudflare
+  credentials. Use MCP via `control-kody execute` / `search`, the browser, or
+  `package-create` (`packageGetGitRemote({ create: true, name })` with leaf or
+  `@owner/leaf`). Website actions are Start server functions, not public JSON
+  URLs; `/session`, `/auth` and `/account/export.json` stay HTTP. Use
+  `control-kody` login, not your own auth.
+- `/mcp` is OAuth-protected (unauthenticated GET 401 by design); the CLI does
+  the OAuth dance.
+- **`emailSend`** stores the mailbox row (readable via `emailMessageGet` and the
+  email page) but delivery fails with
+  `could not find domain config of sending domain` because
+  `user-me@inbox.kody-pr-<n>.…workers.dev` is not a sending domain. Expect
+  `status: "failed"` with that error; production and local mock/REST deliver.
+- **Locked-secret denial:** two `packageSave` packages on the seed are both
+  self-authored and share implicit secret read, so that is not a denial test.
+  Instead publish a listing, install or `communityFork` it under another
+  `kody_id`, skip adoption (`community_forks.adopted_at` null), lock the secret
+  to the original, run the fork. `package-secret-authority.workers.test.ts` is
+  authoritative
+  ([package approval](../use/secrets-and-values.md#package-approval)).
 
 ## Feature flags on the preview seed
 
