@@ -478,6 +478,7 @@ test('publishSession persists the workspace snapshot to BUNDLE_ARTIFACTS_KV for 
 	preparePublish('commit-published-new', files)
 	mockModule.workspaceGlob.mockClear()
 	mockModule.workspaceReadFileBytes.mockClear()
+	mockModule.workspaceReadFile.mockClear()
 	mockModule.writePublishedSourceSnapshot.mockClear()
 	mockModule.moveEntitySourcePublishedCommit.mockClear()
 	await publish(
@@ -512,6 +513,11 @@ test('publishSession persists the workspace snapshot to BUNDLE_ARTIFACTS_KV for 
 	expect(mockModule.workspaceReadFileBytes).toHaveBeenCalledTimes(
 		Object.keys(packageFiles).length,
 	)
+	expect(
+		mockModule.workspaceReadFile.mock.calls.filter(
+			([path]) => path === '/session/package.json',
+		),
+	).toHaveLength(1)
 	expect(consoleWarn).toHaveBeenCalledWith(
 		expect.stringContaining('publish_git_note'),
 		expect.anything(),

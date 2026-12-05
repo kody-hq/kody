@@ -4753,11 +4753,11 @@ class RepoSessionBase extends DurableObject<Env> {
 				confirmed: input.destructiveOverwriteConfirmed,
 			})
 		}
+		const manifestContent = workspaceSnapshot.tree.files[source.manifest_path]
+		if (typeof manifestContent !== 'string') {
+			throw new Error(`Manifest "${source.manifest_path}" was not found.`)
+		}
 		if (source.entity_kind === 'package') {
-			const afterContent = workspaceSnapshot.tree.files[source.manifest_path]
-			if (typeof afterContent !== 'string') {
-				throw new Error(`Manifest "${source.manifest_path}" was not found.`)
-			}
 			const beforeContent = await loadPriorPackageManifestContent({
 				env: this.env,
 				userId: input.userId,
@@ -4765,7 +4765,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			})
 			assertPackagePrivateVisibilityChangeAllowed({
 				beforeContent,
-				afterContent,
+				afterContent: manifestContent,
 				isNewPackage: false,
 				operation: 'repo publish',
 				confirmed: input.privateVisibilityChangeConfirmed,
@@ -4851,10 +4851,11 @@ class RepoSessionBase extends DurableObject<Env> {
 				pausedSessionMovedMessage(input.sessionId, input.expectedHeadCommit),
 			)
 		}
-		const sessionManifest = await this.readManifestFromWorkspace(
-			source.manifest_path,
-			input.expectedPackageScope,
-		)
+		const sessionManifest = parseAuthoredPackageJson({
+			content: manifestContent,
+			manifestPath: source.manifest_path,
+			expectedPackageScope: input.expectedPackageScope,
+		})
 		const oidc =
 			input.promotePublished === false
 				? null

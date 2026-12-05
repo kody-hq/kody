@@ -16,8 +16,18 @@ function unpinnedOidcWebhooks(manifest: AuthoredPackageJson | undefined) {
 	)
 }
 
-export function buildOidcWebhookPublishNotice(manifest: AuthoredPackageJson) {
-	const names = unpinnedOidcWebhooks(manifest).map(({ name }) => name)
+export function buildOidcWebhookPublishNotice(
+	manifest: AuthoredPackageJson,
+	previous?: AuthoredPackageJson,
+) {
+	const previousWebhooks = previous && unpinnedOidcWebhooksByName(previous)
+	const names = unpinnedOidcWebhooks(manifest)
+		.filter(
+			({ name, verification }) =>
+				!previousWebhooks ||
+				sameUnpinnedVerification(previousWebhooks.get(name), verification),
+		)
+		.map(({ name }) => name)
 	return names.length
 		? `Warning: Existing oidc-jwt webhooks ${names.map((name) => JSON.stringify(name)).join(', ')} have no sender pin and keep running. ${oidcWebhookSenderPinMessage}`
 		: null
@@ -35,23 +45,37 @@ export async function loadPublishedOidcWebhookNotice(
 	}
 }
 
-function findNewUnpinnedOidcWebhooks(
-	manifest: AuthoredPackageJson,
-	previous: AuthoredPackageJson | undefined,
-) {
-	const previousWebhooks = new Map(
-		unpinnedOidcWebhooks(previous).map(({ name, verification }) => [
+function unpinnedOidcWebhooksByName(manifest: AuthoredPackageJson | undefined) {
+	return new Map(
+		unpinnedOidcWebhooks(manifest).map(({ name, verification }) => [
 			name,
 			verification,
 		]),
 	)
+}
+
+type UnpinnedVerification = ReturnType<
+	typeof unpinnedOidcWebhooks
+>[number]['verification']
+
+function sameUnpinnedVerification(
+	old: UnpinnedVerification | undefined,
+	verification: UnpinnedVerification,
+) {
+	return (
+		old?.issuer === verification.issuer &&
+		old.jwksUrl === verification.jwksUrl &&
+		old.audience === verification.audience
+	)
+}
+
+function findNewUnpinnedOidcWebhooks(
+	manifest: AuthoredPackageJson,
+	previous: AuthoredPackageJson | undefined,
+) {
+	const previousWebhooks = unpinnedOidcWebhooksByName(previous)
 	return unpinnedOidcWebhooks(manifest).flatMap(({ name, verification }) => {
-		const old = previousWebhooks.get(name)
-		if (
-			old?.issuer === verification.issuer &&
-			old.jwksUrl === verification.jwksUrl &&
-			old.audience === verification.audience
-		) {
+		if (sameUnpinnedVerification(previousWebhooks.get(name), verification)) {
 			return []
 		}
 		const result =

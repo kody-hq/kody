@@ -31,7 +31,11 @@ import { runProtectedMainMigrationForPackage } from '#worker/app/package-merge-r
 import { resolveListingBehindPublishHint } from '#worker/community/resolve-listing-behind-publish-hint.ts'
 import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-mount-compat.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
-import { loadPublishedOidcWebhookNotice } from '#worker/package-registry/oidc-webhook-publish.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import {
+	buildOidcWebhookPublishNotice,
+	loadPublishedOidcWebhookNotice,
+} from '#worker/package-registry/oidc-webhook-publish.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -134,14 +138,18 @@ export async function loadAccountPackageApprovePublishData(input: {
 			error: `This package is protected. Push changes to a branch and open a merge request: ${mergeRequestsUrl}`,
 		}
 	}
-	const oidcNotice = publishedCommit
+	const oidcNotice = alreadyPublished
 		? loadPublishedOidcWebhookNotice({
 				env: input.env,
 				userId: ownerUserId,
 				sourceId: source.id,
 				source,
 			})
-		: null
+		: buildPendingOidcWebhookNotice({
+				manifestPath: source.manifest_path,
+				publishedContent: publishedFiles.files[source.manifest_path],
+				pendingContent: pendingFiles.files[source.manifest_path],
+			})
 	// The listing, publish notices, and diff use the same resolved commits.
 	const [listing, secretMountCompatNotice, allowedPackagesPublishNotice, diff] =
 		await Promise.all([
@@ -217,6 +225,34 @@ export async function loadAccountPackageApprovePublishData(input: {
 		allowedPackagesPublishNotice,
 		oidcWebhookPublishNotice: await oidcNotice,
 		diff,
+	}
+}
+
+function buildPendingOidcWebhookNotice(input: {
+	manifestPath: string
+	publishedContent: string | undefined
+	pendingContent: string | undefined
+}) {
+	if (input.publishedContent == null || input.pendingContent == null) {
+		return null
+	}
+	try {
+		const previous = parseAuthoredPackageJson({
+			content: input.publishedContent,
+			manifestPath: input.manifestPath,
+			mode: 'published',
+		})
+		const pending = parseAuthoredPackageJson({
+			content: input.pendingContent,
+			manifestPath: input.manifestPath,
+		})
+		return buildOidcWebhookPublishNotice(pending, previous)
+	} catch (error) {
+		reportHandledError(
+			'load-account-package-approve-publish-oidc-notice',
+			error,
+		)
+		return null
 	}
 }
 
