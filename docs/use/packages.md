@@ -52,6 +52,15 @@ Community asks you to confirm first: listing only shares the source, while
 internet-visible lets anyone on the internet use the app as the person it runs
 as, usually the owner. Public listings also expose a read-only
 [`.git` clone URL](./community-packages.md#clone-a-public-package-read-only-git).
+Packages with an app also have a **Package page** setting (off by default;
+agents use `packageUpdate` with `changes.redirect_page_to_app`): when on,
+browser visitors to `/@username/:name` get a temporary redirect to the hosted
+app (its verified custom hostname, else `name--username.kody.run`). People who
+can manage the package still see the page with a note that visitors are
+redirected, and `?stay` shows the page to anyone allowed to see it. Agents
+asking for markdown and API, MCP, and CLI reads are unaffected. For a private
+package whose app is internet-visible, signed-out visitors are redirected to the
+app without seeing the package; with the setting off they get the usual 404.
 Inbound HTTP uses [webhooks](./webhooks.md). To let someone use a package
 without getting a copy, [grant them access](../guides/package-sharing.md). To
 ship Agent Skills with a package, see

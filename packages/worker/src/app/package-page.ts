@@ -1,3 +1,4 @@
+import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadAccountPackageDetail } from '#app/account-packages-data.ts'
 import { loadCommunityDetailData } from '#app/community-data.ts'
@@ -66,7 +67,14 @@ type PackageTabOwner = { repoId?: string | null } & Pick<
 
 export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 	| { kind: 'redirect'; to: string; shared: boolean }
-	| { kind: 'not_found' }
+	| {
+			kind: 'not_found'
+			/**
+			 * Set for a signed-out visitor when the owner sends package page
+			 * visitors to an internet-visible app. Only the app URL leaks.
+			 */
+			appRedirectHref?: string
+	  }
 	| { kind: 'unauthorized' }
 	/**
 	 * Signed-in viewer reached a real saved package they cannot read. Distinct
@@ -85,6 +93,7 @@ export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 			 * package page is closed, but the app itself is not.
 			 */
 			packageAppHref?: string | null
+			redirectsToApp?: boolean
 			/** Public graded audit, only when the package is internet-visible. */
 			securityAudit?: PackageSecurityAuditView
 	  }
@@ -122,6 +131,8 @@ export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 			 * Distinct from `viewerIsOwner`, which is `package:read`.
 			 */
 			viewerMayRun?: boolean
+			/** The owner sends browser visitors of this page to the app. */
+			redirectsToApp?: boolean
 			loggedIn: boolean
 			/** Saved package or plain repo a Follow control acts on. */
 			followTarget: { kind: FollowTargetKind; id: string } | null
@@ -286,6 +297,7 @@ function toPlainRepoOwnerPackage(input: {
 		hidden: false,
 		isPrivate: input.repo.isPrivate,
 		isInternetVisible: false,
+		redirectPageToApp: false,
 		hasCommunityListing: false,
 		listingNeedsRepublish: false,
 		listingAhead: null,
@@ -452,6 +464,14 @@ async function loadPackagePageUncached(
 	}
 }
 
+function savedPackageRedirectsToApp(
+	savedPackage: Pick<SavedPackageRecord, 'hasApp' | 'redirectPageToApp'> | null,
+) {
+	return (
+		savedPackage?.hasApp === true && savedPackage.redirectPageToApp === true
+	)
+}
+
 async function resolvePackagePageForViewer(
 	input: PackagePageInput,
 	target: Awaited<ReturnType<typeof resolvePackagePageUrl>>,
@@ -549,7 +569,10 @@ async function resolvePackagePageForViewer(
 		const packageId = pkg.id
 		const ownerId = target.userId
 		const allows = (permission: OrgPermission) =>
-			savedPackageViewerAllows(viewerAccess, permission, { ownerId, packageId })
+			savedPackageViewerAllows(viewerAccess, permission, {
+				ownerId,
+				packageId,
+			})
 		const viewerCanManage = allows('package:write')
 		const viewerCanPublish = allows('package:publish')
 		const viewerCanDelete = allows('package:delete')
@@ -647,6 +670,7 @@ async function resolvePackagePageForViewer(
 				viewerCanManage && ownerPackage?.hasApp === true,
 			viewerCanAdoptCommunityFork,
 			viewerMayRun,
+			redirectsToApp: savedPackageRedirectsToApp(target.savedPackage),
 			loggedIn: true,
 			followTarget: { kind: 'package', id: packageId },
 			invocationUrlOrigin,
@@ -684,6 +708,7 @@ async function resolvePackagePageForViewer(
 			viewerCanSeeConnectedPeople: false,
 			viewerCanAdoptCommunityFork: false,
 			viewerMayRun,
+			redirectsToApp: savedPackageRedirectsToApp(target.savedPackage),
 			loggedIn: Boolean(viewer),
 			followTarget: target.savedPackage
 				? { kind: 'package', id: target.savedPackage.id }
@@ -732,7 +757,24 @@ async function resolvePackagePageForViewer(
 				packageName: target.savedPackage.name,
 				viewerUsername: viewer.username ?? 'unknown',
 				...(packageAppHref ? { packageAppHref } : {}),
+				...(savedPackageRedirectsToApp(target.savedPackage)
+					? { redirectsToApp: true }
+					: {}),
 				...(securityAudit ? { securityAudit } : {}),
+			}
+		}
+		if (savedPackageRedirectsToApp(target.savedPackage)) {
+			const links = await resolvePackageAppLinks({
+				env: input.env,
+				username: target.username,
+				kodyId: target.kodyId,
+				viewerMayRun: false,
+				hasPackage: true,
+				ownerUserId: target.userId,
+				hasApp: true,
+			})
+			if (links?.packageAppHref) {
+				return { kind: 'not_found', appRedirectHref: links.packageAppHref }
 			}
 		}
 		return { kind: 'not_found' }

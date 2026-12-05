@@ -217,6 +217,7 @@ function toListItem(
 		hidden: record.hidden,
 		isPrivate: record.isPrivate,
 		isInternetVisible: record.isInternetVisible,
+		redirectPageToApp: record.redirectPageToApp === true,
 		hasCommunityListing: false,
 		listingNeedsRepublish: false,
 		listingAhead,

@@ -15,6 +15,8 @@ export type CommunityDetailApiPayload = {
 	viewerIsAdmin: boolean
 	viewerIsOwner: boolean
 	viewerCanManage: boolean
+	/** The owner sends browser visitors of the package page to the app. */
+	redirectsToApp?: boolean
 	viewerCanManageAccess?: boolean
 	/** Manage on a package with an app: shows the Connected people tab. */
 	viewerCanSeeConnectedPeople?: boolean

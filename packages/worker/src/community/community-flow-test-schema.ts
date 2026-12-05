@@ -2,7 +2,7 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { ensureUserStorageBucketsTestSchema } from '#worker/storage-buckets/test-schema.ts'
 import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
 import {
-	ensureSavedPackageCodemodsOptedOutAtColumn,
+	ensureSavedPackageOwnerSettingColumns,
 	ensureSavedPackageInternetVisibleColumn,
 } from '#worker/package-registry/internet-visible-column-test-schema.ts'
 import {
@@ -281,7 +281,7 @@ export async function ensureCommunityFlowSchema(db: D1Database) {
 		if (!isDuplicateColumnError(error)) throw error
 	}
 	await ensureSavedPackageInternetVisibleColumn(db)
-	await ensureSavedPackageCodemodsOptedOutAtColumn(db)
+	await ensureSavedPackageOwnerSettingColumns(db)
 	try {
 		await db
 			.prepare(`ALTER TABLE saved_packages ADD COLUMN locked_at TEXT`)

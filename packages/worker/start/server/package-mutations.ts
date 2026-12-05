@@ -54,7 +54,10 @@ export const approvePackagePublish = createServerFn({ method: 'POST' })
 			import('@tanstack/react-start/server'),
 		])
 		return withWebsiteMutation({}, async (context) => {
-			const result = await approveAccountPackagePublish({ ...context, ...data })
+			const result = await approveAccountPackagePublish({
+				...context,
+				...data,
+			})
 			setResponseStatus(result.status)
 			return result.data
 		})
@@ -137,6 +140,33 @@ export const setPackageCodemodsOptOut = createServerFn({ method: 'POST' })
 		])
 		return withWebsiteMutation({}, async (context) => {
 			const result = await setAccountPackageCodemodsOptOut({
+				...context,
+				...data,
+			})
+			setResponseStatus(result.status)
+			return result.data
+		})
+	})
+
+export const setPackageRedirectToApp = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			packageId: z.string().trim().min(1),
+			redirectPageToApp: z.boolean(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ withWebsiteMutation },
+			{ setAccountPackageRedirectToApp },
+			{ setResponseStatus },
+		] = await Promise.all([
+			import('./mutation-context.ts'),
+			import('../../src/app/account-package-redirect-to-app.ts'),
+			import('@tanstack/react-start/server'),
+		])
+		return withWebsiteMutation({}, async (context) => {
+			const result = await setAccountPackageRedirectToApp({
 				...context,
 				...data,
 			})

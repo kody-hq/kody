@@ -264,6 +264,7 @@ export const getPackageCapability = defineDomainCapability(
 					? ('private' as const)
 					: ('public' as const),
 				internet_visible: saved.isInternetVisible,
+				redirect_page_to_app: saved.redirectPageToApp === true,
 				locked_at: saved.lockedAt ?? null,
 				source_id: saved.sourceId,
 				published_commit: publishedCommit,

@@ -13,6 +13,7 @@ test('packageSettingsAuditDetails keeps before and after only for visibility', (
 		is_private: 1,
 		is_internet_visible: 0,
 		hidden: 0,
+		redirect_page_to_app: 0,
 	}
 	expect(packageSettingsAuditDetails(before, { isPrivate: true })).toBeNull()
 	expect(
@@ -32,7 +33,10 @@ test('updateSavedPackage audits a real visibility change once, and metadata edit
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
-	const audit = createTestOrgAuditWriter({ appDb: db, actorUserId: 'person-1' })
+	const audit = createTestOrgAuditWriter({
+		appDb: db,
+		actorUserId: 'person-1',
+	})
 	const userId = ownerIdFromStored('acme-org')
 	const packageId = crypto.randomUUID()
 	await insertSavedPackage(
