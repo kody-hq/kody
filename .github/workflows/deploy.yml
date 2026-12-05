@@ -107,7 +107,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '2'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '3'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -1024,6 +1024,13 @@ jobs:
         run: |
           node ./wrangler-env.ts d1 migrations apply APP_DB --remote --config "$WRANGLER_CONFIG"
           node ./wrangler-env.ts d1 migrations apply AUDIT_DB --remote --config "$WRANGLER_CONFIG"
+
+      - name: Check required data backfills
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
+        run: node tools/ci/required-data-backfills.ts
 
       # Fresh production origin only: replay new_sqlite_classes with the full
       # entry so platform/runtime transferred_classes have a source script.
