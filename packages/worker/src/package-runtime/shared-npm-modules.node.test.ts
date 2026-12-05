@@ -47,8 +47,11 @@ function setupPlugin(input: {
 		  }) => { path: string; external: true } | undefined)
 		| null
 	plugin.setup({
-		onResolve(_options, callback) {
-			resolve = callback
+		onResolve(options, callback) {
+			// Bare specifiers resolve synchronously; relative ones parse files.
+			if (options.filter.test('xstate')) {
+				resolve = callback as unknown as NonNullable<typeof resolve>
+			}
 		},
 	})
 	return { recorder, resolve: resolve! }
