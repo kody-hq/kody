@@ -103,219 +103,158 @@ work without a request URL. Production never serves MCP on `workers.dev`
 
 ## Package-app realtime (WebSocket)
 
-A browser `new WebSocket('wss://{username}.kody.run/{leaf}/ws[/facet]')` reaches
-`kody-runtime` directly through the `*.kody.run` zone routes (inline dev/preview
-reaches it through the origin `RUNTIME_WORKER` forward).
-`servePackageAppRequest` recognizes the upgrade (`Upgrade` compared
-case-insensitively) before any package `app_fetch` runs and calls
-`packageRealtimeSessionRpc(...).connect`, which forwards to the
-`PackageRealtimeSession` Durable Object. The DO runs the package connect hook
-(one `app_realtime` run) and returns `101` with the client socket.
+`new WebSocket('wss://{username}.kody.run/{leaf}/ws[/facet]')` reaches
+`kody-runtime` via `*.kody.run` zone routes (inline dev and preview via the
+origin `RUNTIME_WORKER` forward). `servePackageAppRequest` detects the upgrade
+(`Upgrade` case-insensitive) before any `app_fetch` and calls
+`packageRealtimeSessionRpc(...).connect`; the `PackageRealtimeSession` DO runs
+the connect hook (one `app_realtime` run) and returns `101`.
 
-workerd sends any `fetch` that carries `Upgrade: websocket` as a WebSocket
-handshake and **drops the request body**, so the DO connect payload (binding,
-facet, browser request) travels in the `X-Kody-Realtime-Connect` header, never
-the body. Only a real cross-isolate stub call proves this; calling the DO
-instance's `fetch` in-process keeps the body and hides the bug
+workerd treats any `fetch` with `Upgrade: websocket` as a handshake and **drops
+the body**, so the connect payload (binding, facet, browser request) rides in
+`X-Kody-Realtime-Connect`. Only a real cross-isolate stub proves this;
+in-process DO `fetch` keeps the body and hides the bug
 (`realtime-session.workers.test.ts` uses the real stub).
 
-Post-deploy check for a package with realtime hooks (for example PR Desk):
+Post-deploy check for a realtime package (for example PR Desk):
 
 1. `GET https://kody.run/__runtime/health` reports the merge `commitSha`.
-2. Open `https://{username}.kody.run/{leaf}` signed in. DevTools → Network → WS
-   shows the `/ws` request with status `101 Switching Protocols`.
-3. From Kody MCP, `runList` for that package with `surface: 'app_realtime'`
-   since the reopen shows a connect run, and `sessionList({ package_id })` lists
-   the open session.
+2. Open `https://{username}.kody.run/{leaf}` signed in; DevTools → Network → WS
+   shows `/ws` with `101 Switching Protocols`.
+3. Via Kody MCP, `runList` with `surface: 'app_realtime'` shows a connect run
+   and `sessionList({ package_id })` lists the session.
 
-A non-101 `/ws` with no `app_realtime` row means the host or DO failed before
-the hook ran (look for Sentry `package_app.phase: realtime-connect`). An
-`app_fetch` `426` row on `/ws` means the upgrade was not recognized and fell
-through to package code.
+Non-101 `/ws` with no `app_realtime` row: host or DO failed before the hook
+(Sentry `package_app.phase: realtime-connect`). An `app_fetch` `426` on `/ws`:
+the upgrade fell through to package code.
 
 ## Workflow runtime
 
-All server-side Kody runtime contexts expose `workflows` from `kody:runtime`.
-The helper routes every call to the shared `DynamicCallableWorkflow` binding;
-there is no separate context-specific Workflow class.
+Every server-side runtime exposes `workflows` from `kody:runtime`, routed to the
+shared `DynamicCallableWorkflow` binding (no per-context class).
 
 - `workflows.create({ code, workflowName?, runAt, idempotencyKey, params })`
-  queues an inline ESM module and later executes it through the same module
-  loader used by `execute`. Omitted `workflowName` falls back to `inline-code`.
+  queues an inline ESM module, run later by the `execute` module loader;
+  `workflowName` defaults to `inline-code`.
 - `workflows.create({ exportName, packageId?, workflowName?, runAt, idempotencyKey, params })`
-  queues a saved-package export invocation. Package runtime contexts resolve
-  `packageId` from `packageContext`; ad hoc contexts must pass it explicitly.
-  Omitted `workflowName` falls back to the export path.
-- The hub verifies saved-package ownership before queuing export-backed
-  workflows and records recent workflow rows for `workflowRunList`.
+  queues a saved-package export; package contexts take `packageId` from
+  `packageContext`, ad hoc must pass it; name defaults to the export path.
+- The hub verifies package ownership first and records rows for
+  `workflowRunList`.
 
 ## App server flow
 
-`packages/worker/start/http-entry.ts` validates environment variables and
-configures session cookie signing (`COOKIE_SECRET`) before creating the app
-router.
-
-Authenticated requests share request-scoped identity resolution. The Start root
-route verifies identity and loads shell presentation through Query. Server
-functions enforce page and resource authorization before returning payloads.
-Anonymous callers receive registry flag defaults without touching D1.
-
-`packages/worker/start/server/protocol-handlers.ts` adapts retained HTTP
-protocol services for the native Start routes. Website reads and mutations use
-server functions, with no parallel action route table. Web documents render
-through `packages/worker/start/server.ts` and the native route tree. See
-[web app rendering and server state](../tanstack-start.md) for navigation and
-cache ownership.
+`start/http-entry.ts` validates env and configures cookie signing
+(`COOKIE_SECRET`) before building the router. Identity resolution is
+request-scoped; the Start root verifies identity and loads shell data through
+Query; server functions enforce page and resource authorization; anonymous
+callers get registry flag defaults without D1.
+`start/server/protocol-handlers.ts` adapts retained HTTP protocol services;
+website reads and writes are server functions (no parallel action table);
+documents render via `start/server.ts`
+([rendering and server state](../tanstack-start.md)).
 
 ## Anonymous marketing HTML cache
 
-The native HTTP entry sets
+Anonymous `/`, `/pricing`, `/blog`, `/community`, `/onboarding`, `/docs` and
+`/docs/:slug` get
 `Cache-Control: public, max-age=60, stale-while-revalidate=300` and
-`Vary: Cookie` for anonymous `/`, `/pricing`, `/blog`, `/community`,
-`/onboarding`, `/docs`, and `/docs/:slug`. Origin `fetch` stores those
-cookie-less `GET`/`HEAD` responses in the Cache API (`caches.default`), keyed on
-the canonical origin + pathname + search and a `__accept=html` marker. Requests
-whose `Accept` prefers `text/markdown` (`prefersMarkdown`) skip the store. A
-matching HTML request with no `kody_session` cookie and no `Authorization`
-header is served from that store (`X-Kody-Cache: HIT`) without running the app
-handler. A miss runs the handler and, when the response is `200` `text/html`
-with no `Set-Cookie` and already carries that Cache-Control, `ctx.waitUntil`
-buffers a clone and stores it only once the body has reached `</html>`
-(`isCompleteHtmlDocument`); a streamed document that stopped early (render
-failure, client abort) is never shared. The stored copy drops `Vary: Cookie`
-because Cloudflare's Cache API does not use `Vary` as a key (the lookup already
-excludes cookie-bearing requests). Hits restore the browser-facing `Vary` from
-the miss (`Cookie`, plus `Accept` on negotiated routes). Browser-facing
-`Cache-Control` is unchanged. `Cache-Control: no-cache` on the request skips the
-lookup so e2e can assert fresh HTML. Under `WRANGLER_IS_LOCAL_DEV=true`
-(`npm run dev`, the Playwright web server) the store is bypassed entirely:
-workerd honors `stale-while-revalidate` and persists `caches.default` under
-`.wrangler/state`, so a stored page would keep replaying for minutes after the
-edit that changed it. The `workers-unit` suite still exercises the store.
+`Vary: Cookie`.
 
-The public profile (`/@:username`) and package surfaces (`/@:username/:kodyId`,
+- Origin stores cookie-less `GET`/`HEAD` responses in `caches.default`, keyed by
+  canonical origin + pathname + search + `__accept=html`. `prefersMarkdown`
+  requests skip it. Requests without `kody_session` and `Authorization` are
+  served from it (`X-Kody-Cache: HIT`) without the handler.
+- Misses store via `ctx.waitUntil` only for `200` `text/html`, no `Set-Cookie`,
+  that Cache-Control, and a body that reached `</html>`
+  (`isCompleteHtmlDocument`), so truncated streams are never shared.
+- Stored copies drop `Vary: Cookie` (the Cache API ignores `Vary`; lookup
+  already excludes cookies); hits restore browser `Vary` (`Cookie`, plus
+  `Accept` on negotiated routes).
+- Request `Cache-Control: no-cache` skips lookup (e2e). `WRANGLER_IS_LOCAL_DEV`
+  bypasses the store, because workerd honors SWR and persists `caches.default`
+  under `.wrangler/state`, replaying stale pages for minutes; `workers-unit`
+  still tests it.
+
+Public profile and package surfaces (`/@:username`, `/@:username/:kodyId`,
 `/@:username/:kodyId/tree/:ref/*`, `/@:username/:kodyId/raw/:ref/*`,
-`/community/:id`, `/community/:id/files/*`, `/community/:id/raw/*`) are shared
-too, but with `public, max-age=60` and no stale-while-revalidate
-(`anonymousDocumentCache: 'visibility'`): an owner can unpublish or make a
-package private and nothing purges shared caches, so a stale public response is
-bounded to one minute. A profile's package list lags a publish or a visibility
-change by the same minute for signed-out visitors. They are shared only when the
-document is a `200` (a `401` or `404` to a stranger stays `no-store` so making a
-package public takes effect at once). The Cache API store is HTML-only.
-Landing-hero video metadata is KV-cached with SWR on the homepage load. The
-response stays `no-store` when the request carries a `kody_session` cookie,
-`loadSessionInfo` resolves a session, or the response sets a cookie. Auth,
-OAuth, account, and every other HTML path stay `no-store`.
+`/community/:id`, `/community/:id/files/*`, `/community/:id/raw/*`) use
+`public, max-age=60` without SWR (`anonymousDocumentCache: 'visibility'`):
+unpublish or private has no purge, so staleness is bounded to one minute. Only
+`200`s are shared (`401` / `404` stay `no-store`). The store is HTML-only;
+landing-hero video metadata is KV-cached with SWR. Responses stay `no-store`
+with a `kody_session` cookie, a resolved session or a response cookie; auth,
+OAuth, account and other HTML is `no-store`.
 
 ## Request context
 
 `handleRequest` wraps the router in `runWithRequestContext`
-(`packages/worker/src/request-context.ts`): an `AsyncLocalStorage` store, also
-keyed by `Request`, holding a per-request memo and the Server-Timing entries.
-`memoizePerRequest` dedupes lookups a page needs more than once — the package
-handler, the streaming `community-detail` frame, and the files loader all
-resolve the same `loadPackagePage`, and the tree page resolves the same
-Artifacts HEAD from two loaders. Callers that hold the `Request` pass it, since
-SSR frames render after the async scope has exited; repo-layer code without a
-request falls back to the store. Without any context the helpers just run the
-load, so unit tests and jobs are unaffected.
+(`request-context.ts`): `AsyncLocalStorage`, also keyed by `Request`, holding a
+per-request memo and Server-Timing entries.
 
-`memoizeReadPerRequest` is the same memo for the identity rows every layer of a
-page re-reads: the org by id or slug, a person's org binding, the personal-org
-check, one feature flag evaluation, the account organization list, an entity
-source by id, and a package-app slug lookup (hit or miss, so routing, visit
-authorization, and serving on a package-app host share one). The shell, the
-session check, page auth, and the handler share one read each. It only shares
-within `GET` and `HEAD` requests (page loads and `GET` server functions); a
-request that may write those rows reads them live.
+- `memoizePerRequest` dedupes repeated loads (package handler,
+  `community-detail` frame and files loader share `loadPackagePage`; tree page
+  loaders share one Artifacts HEAD). Pass the `Request` when you have it (SSR
+  frames render after the async scope exits). Without context helpers just load,
+  so tests and jobs are unaffected.
+- `memoizeReadPerRequest` shares identity reads (org by id or slug, org binding,
+  personal-org check, one flag evaluation, org list, entity source by id,
+  package-app slug lookup hit or miss) across shell, session check, page auth
+  and handler, only within `GET` / `HEAD`; writers read live.
 
 ## Page Server-Timing
 
-Loaders record request-scoped phases (`{ name, durationMs, desc? }`, same helper
-as execute) through `recordServerTiming` on the request context. Package-app
-serving attaches those entries as `Server-Timing`. Cloudflare may append
-`cfEdge` / `cfOrigin` / `cfWorker`. App phases include:
-
-- `session` — `loadSessionInfo`
-- `ssr` — route preload, stylesheet, and starting the HTML stream
-- `highlight` — token batch (`desc` is `hit`, `worker`, `miss`, or `fallback`)
-- `listings` — onboarding featured/chooser load
-- `package-page` — `loadPackagePage` (URL resolution, viewer, listing and owner
-  detail), recorded once per request thanks to the memo; nested inside it:
-  `resolve-url`, `auth`, `listing` (public listing + source row on a data-cache
-  miss), `artifacts-head` (cached default-branch HEAD), `owner-package`
-- `owner-readme` — README read from the owner's published source snapshot
-- `files-route` — tree URL canonicalization for `/tree/:ref` and `/files`
-- `files` — tree snapshot read (KV, then the listing pin snapshot)
-
-Loader phases recorded through `recordServerTiming` land on the request context.
-Package-app responses merge them into `Server-Timing`. Package-app hosts use the
-same bag: every phase from host routing to the app's `fetch`, plus `total`, is
-listed in
+Loaders record `{ name, durationMs, desc? }` via `recordServerTiming`;
+package-app serving emits them as `Server-Timing` (Cloudflare may add `cfEdge` /
+`cfOrigin` / `cfWorker`). Durations use `Date.now()`, which only advances across
+I/O. The weekly site-perf collector records (does not budget) them on marketing
+HTML and a hello-world app. Package-app phases through `total`:
 [package-app Server-Timing](./invocation-overhead-guardrails.md#package-app-server-timing).
-The weekly site-perf collector reads that header on marketing HTML and on a
-hello-world package app.
 
-Signed-in `/onboarding` derives the setup checklist from verification, inbound
-MCP OAuth grants (first and second host), a Step 2 access win (memory, execute,
-or saved package), and the saved-package meter. The payload also includes
-featured community listings so persist-prompt copy can name an already-installed
-example, plus a known memory subject or saved-package name when one exists so
-Step 3 can show that artifact. The optional first-win email loop is not a
-checklist item and does not run Mailbox probes on this page. See
-[onboarding process](./onboarding.md).
+- `session` (`loadSessionInfo`); `ssr` (preload, stylesheet, stream start);
+  `highlight` (`desc` `hit`, `worker`, `miss`, `fallback`); `listings`
+  (onboarding featured/chooser).
+- `package-page` (`loadPackagePage`, once per request) with nested
+  `resolve-url`, `auth`, `listing` (listing + source on data-cache miss),
+  `artifacts-head`, `owner-package`.
+- `owner-readme` (published snapshot README), `files-route` (`/tree/:ref`,
+  `/files` canonicalization), `files` (KV, then listing pin snapshot).
 
-Durations use `Date.now()`, which Workers only advance across I/O. The weekly
-site-perf collector records these phases; it does not budget them.
+Signed-in `/onboarding` derives its checklist from verification, inbound MCP
+grants (first and second host), a Step 2 win (memory, execute or saved package)
+and the saved-package meter, plus featured listings and a known memory subject
+or package name for Step 3 copy. The first-win email loop is not a checklist
+item and runs no Mailbox probes ([onboarding](./onboarding.md)).
 
 ## Syntax highlighting
 
-Browser pages that show code — markdown bodies on guides, blog posts, and
-community READMEs, onboarding MCP config snippets, and JSON dumps on account
-jobs/activity — highlight with
-[TanStack Highlight](https://tanstack.com/highlight) on the `kody-highlight`
-worker. Origin loaders POST snippets over the `HIGHLIGHT` service binding
-(`POST /highlight`) and attach serializable token trees to loader/API data. The
-browser only paints those tokens as JSX text and inline styles — never
-`innerHTML` — so untrusted README fences stay inside the markdown safety model.
-Light and dark tokens follow `prefers-color-scheme` via CSS variables in
-`packages/worker/public/styles.css`. TanStack Highlight grammars are not part of
-the browser bundle; missing tokens render as escaped plaintext in the same
-wrapper. Both origin and the highlight worker cache token batches keyed by
-highlighter version.
+Code on guides, blog, community READMEs, onboarding MCP snippets and account
+JSON dumps uses [TanStack Highlight](https://tanstack.com/highlight) on
+`kody-highlight`: loaders POST over `HIGHLIGHT` (`POST /highlight`) and attach
+serializable token trees. The browser paints tokens as JSX text and inline
+styles, never `innerHTML`, keeping README fences inside the markdown safety
+model. Themes follow `prefers-color-scheme` via CSS variables
+(`public/styles.css`). Grammars stay out of the bundle; missing tokens render as
+escaped plaintext. Origin and worker cache batches by highlighter version.
 
 ## Client-side navigation flow
 
-TanStack Router owns app navigation, route matching, preloading, history, and
-scroll restoration. Internal links use
-`packages/worker/start/components/site-link.tsx`. Route loaders ensure
-destination Query data before rendering. Query owns cached server state, with
-actor and organization scope included in resource keys. Mutations update or
-invalidate the affected resources through their Query lifecycle, including when
-the initiating component unmounts.
-
-See [web app rendering and server state](../tanstack-start.md) for cache policy,
-authorization, and mutation ownership, and
-[no-flash navigation](../no-flash-navigation.md) for stylesheet readiness and
-Back/Forward behavior. The native route tree lives in
-`packages/worker/start/routes/`.
+TanStack Router owns navigation, matching, preloading, history and scroll
+restoration; links use `start/components/site-link.tsx`; loaders ensure Query
+data before render. Query keys include actor and org scope; mutations update or
+invalidate through their Query lifecycle even after unmount. Routes:
+`start/routes/`. See [rendering and server state](../tanstack-start.md) and
+[no-flash navigation](../no-flash-navigation.md).
 
 ## CORS behavior
 
-`packages/worker/src/index.ts` wraps the handler with `withCors`
-(`getCorsHeaders`):
+`withCors` (`getCorsHeaders`, `index.ts`):
 
-- For `/mcp`, any `Origin` is reflected so browser-hosted remote MCP clients can
-  connect: allowed methods are `GET, HEAD, POST, DELETE, OPTIONS`, allowed
-  headers include the MCP protocol headers, and `WWW-Authenticate` /
-  `Mcp-Session-Id` are exposed so clients can read the OAuth challenge.
-- For every other path, CORS headers are only added when `Origin` exactly
-  matches the request origin; allowed methods are `GET, POST, OPTIONS` and
-  allowed headers include `content-type` and `authorization`.
-
-This keeps cross-origin behavior narrow while allowing same-origin browser and
-API requests, plus the deliberate `/mcp` exception.
+- `/mcp` reflects any `Origin` for browser MCP clients:
+  `GET, HEAD, POST, DELETE, OPTIONS`, MCP protocol headers, exposing
+  `WWW-Authenticate` and `Mcp-Session-Id`.
+- Elsewhere CORS headers appear only for an exact same-origin `Origin`:
+  `GET, POST, OPTIONS`, headers incl. `content-type` and `authorization`.
 
 ## Observability (Sentry and Workers tracing)
 
