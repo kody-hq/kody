@@ -97,6 +97,7 @@ export async function resolveDevAuth(input: {
 	/** Mock identity org slug (`--org`); defaults to mock-org. */
 	orgSlug?: string
 	resetStorage?: boolean
+	onStatus?: (message: string) => void
 	sessionId?: string
 	packageId?: string
 	depResolve?: DevAuth['depResolve']
@@ -115,6 +116,7 @@ export async function resolveDevAuth(input: {
 	const ensured = await ensureMockTarget({
 		sessionId: input.sessionId,
 		resetStorage: input.resetStorage,
+		onStatus: input.onStatus,
 		packageId: input.packageId,
 		orgSlug: input.orgSlug ?? input.org,
 	})

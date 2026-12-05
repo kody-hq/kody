@@ -11,6 +11,7 @@ import { runCli } from '../src/cli.js'
 import {
 	startLocalKody,
 	createLocalKodyUpstream,
+	localKodyStateDir,
 } from '../src/dev/local-kody.js'
 import {
 	writeDevRegistration,
@@ -27,7 +28,7 @@ const built = existsSync(
 )
 
 test(
-	'execute package exports and kody dev share KV and SQL through boot and attach',
+	'execute package exports and kody dev share KV and SQL through boot and attach, and --reset-storage wipes it',
 	{
 		skip:
 			!built &&
@@ -70,7 +71,7 @@ export default async function seed({ value }) {
 					name: '@seed/shared',
 					version: '0.0.0',
 					type: 'module',
-					exports: { './seed': './src/seed.ts' },
+					exports: { './seed': './src/seed.ts', './read': './src/read.ts' },
 					kody: {
 						description: 'Shared local storage fixture',
 						app: { entry: 'src/app.ts' },
@@ -79,6 +80,16 @@ export default async function seed({ value }) {
 				'README.md': '# Shared store fixture\n',
 				'AGENTS.md': '# Agents\n\nLocal fixture only.\n',
 				'src/seed.ts': seed,
+				'src/read.ts': `import { packageStorage } from 'kody:runtime'
+export default async function read() {
+	const storage = packageStorage()
+	let seeds = 'no table'
+	try {
+		seeds = String((await storage.sql('SELECT value FROM seeds')).rows.length)
+	} catch {}
+	return JSON.stringify({ kv: (await storage.get('seed')) ?? null, seeds })
+}
+`,
 				'src/app.ts': `import { packageStorage } from 'kody:runtime'
 export default {
 	async fetch() {
@@ -189,6 +200,46 @@ export default {
 			assert.ok(!status.includes(kody.apiToken))
 			assert.ok(!status.includes('localKody'))
 			assert.equal(existsSync(join(cache, 'mock-sessions')), false)
+			await removeDevRegistration(root, process.pid, 'mock')
+			await server.close()
+			server = undefined
+			await kody.close()
+			kody = undefined
+			const stateDir = localKodyStateDir(root)
+			assert.ok(existsSync(stateDir))
+			let resetOutput = ''
+			let resetErrors = ''
+			assert.equal(
+				await runCli(
+					[
+						'execute',
+						'--local',
+						'--target',
+						'mock',
+						'--invoke',
+						'./read',
+						'--reset-storage',
+					],
+					{
+						stdout: (text) => {
+							resetOutput += text
+						},
+						stderr: (text) => {
+							resetErrors += text
+						},
+					},
+				),
+				0,
+				`${resetErrors}\n${resetOutput}`,
+			)
+			assert.ok(
+				resetErrors.includes(
+					`Reset mock storage: deleted the mock session store (${join(cache, 'mock-sessions', 'default')}) and this package's local Kody state (${stateDir}), including package storage.`,
+				),
+				resetErrors,
+			)
+			assert.match(resetOutput, /"kv":null/)
+			assert.match(resetOutput, /"seeds":"no table"/)
 		} finally {
 			await removeDevRegistration(root, process.pid, 'mock')
 			await server?.close()
