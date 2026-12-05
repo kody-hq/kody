@@ -119,6 +119,29 @@ listing detail uses a link-break icon for the same action. Clearing an outdated
 banner is done by publishing with `repoPublishSession` and
 `absorbed_upstream_commit`; that does not copy files.
 
+An explicit absorb commit (`absorbed_upstream_commit`, or `originCommit` on
+`absorbCommunityForkUpstream`) for a listing fork must be the listing pin or an
+ancestor of it in the listing origin repo. Anything else, or a commit whose
+ancestry cannot be read, is rejected, so `origin_commit` always names a commit
+that a plain `git fetch` of the listing's public remote brings down with the
+pin. The owner can then run `git diff <origin_commit> <listing_pinned_commit>`
+to see what changed upstream since the last absorb.
+
+The public remote serves only the published snapshot commit, together with the
+history behind it. Codemod applies before the parent fix (`codemodParentFixAt`)
+published with no parent, which cut that history, so older pins and absorb
+markers were no longer fetchable. `adminPackageHistoryRepair` reconnects it: for
+each publicly listed package whose listing predates the pre-fix codemod write,
+it publishes one merge commit with the current published commit as first parent
+and each cut-off served commit as another parent. Files are unchanged and no
+commit is rewritten. Unpublishing a listing deletes it and makes the package
+private, so a listing older than the codemod proves the cut history was already
+public. Private, hidden, or later-relisted packages are not repaired, and
+history an owner replaced with a confirmed destructive overwrite stays cut
+because the walk stops at that parentless owner root. Locked packages get a
+`kody/codemod-history-repair` merge request instead. See
+[Package codemods](./package-codemods.md#mcp--fleet-admin-domain).
+
 `community_listings` enforces one listing per `(owner_user_id, package_id)`.
 Admin **delist** sets `status = 'delisted'`, blocks owner re-publish, and blocks
 owner unpublish. **Hard delete** (admin report action) removes the listing row,

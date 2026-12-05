@@ -40,6 +40,7 @@ import { adminPackageAppHostMigrationOwnerNoticeCapability } from './admin-packa
 import { adminPackageCodemodApplyCapability } from './admin-package-codemod-apply.ts'
 import { adminPackageCodemodDryRunCapability } from './admin-package-codemod-dry-run.ts'
 import { adminPackageCodemodKodyCommitReportCapability } from './admin-package-codemod-kody-commit-report.ts'
+import { adminPackageHistoryRepairCapability } from './admin-package-history-repair.ts'
 import { adminPackageCodemodOwnerNoticeCapability } from './admin-package-codemod-owner-notice.ts'
 import { adminPackageCodemodRevertCapability } from './admin-package-codemod-revert.ts'
 import { adminPackageCodemodScanCapability } from './admin-package-codemod-scan.ts'
@@ -252,6 +253,7 @@ export const adminDomain = defineDomain({
 		adminPackageCodemodApplyCapability,
 		adminPackageCodemodRevertCapability,
 		adminPackageCodemodKodyCommitReportCapability,
+		adminPackageHistoryRepairCapability,
 		adminPackageCodemodOwnerNoticeCapability,
 		adminPackageAppHostMigrationOwnerNoticeCapability,
 		adminPublishedImportableArtifactBackfillCapability,
