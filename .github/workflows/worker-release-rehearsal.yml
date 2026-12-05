@@ -71,11 +71,12 @@ jobs:
             if [[ "$REHEARSAL_LABEL" =~ ^release-rehearsal:(normal|broken-package|rollback):([1-9][0-9]*)$ ]]; then
               REHEARSAL_MODE="${BASH_REMATCH[1]}"
               VALIDATE_RUN_ID="${BASH_REMATCH[2]}"
-            elif [[ "$REHEARSAL_LABEL" =~ ^release-rehearsal:human-rollback:([1-9][0-9]*):([1-9][0-9]*):(rollback-candidate)$ ]]; then
+            elif [[ "$REHEARSAL_LABEL" =~ ^release-rehearsal:human-rollback:([1-9][0-9]*):yes$ ]]; then
               REHEARSAL_MODE=human-rollback
-              VALIDATE_RUN_ID="${BASH_REMATCH[1]}"
-              REHEARSAL_RESTORE_RUN_ID="${BASH_REMATCH[2]}"
-              REHEARSAL_CONFIRMATION="${BASH_REMATCH[3]}"
+              REHEARSAL_RESTORE_RUN_ID="${BASH_REMATCH[1]}"
+              REHEARSAL_CONFIRMATION=rollback-candidate
+              git fetch --no-tags origin "refs/heads/deploy-state/rehearsal-tuple-$REHEARSAL_RESTORE_RUN_ID"
+              VALIDATE_RUN_ID="$(git show -s --format=%B FETCH_HEAD | jq -er '.validateRunId | strings')"
             else
               echo "::error::Unrecognized rehearsal label or missing rollback approval."
               exit 1
@@ -128,6 +129,7 @@ jobs:
           RELEASE_TREE: ${{ steps.tree.outputs.hash }}
           DEPLOY_COMMIT_SHA: ${{ github.sha }}
           REHEARSAL_MODE: ${{ steps.tree.outputs.mode }}
+          REHEARSAL_VALIDATE_RUN_ID: ${{ steps.tree.outputs.run_id }}
           REHEARSAL_CONFIRMATION: ${{ steps.tree.outputs.confirmation }}
           REHEARSAL_RESTORE_RUN_ID: ${{ steps.tree.outputs.restore_run_id }}
         run:

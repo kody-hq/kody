@@ -6,7 +6,7 @@ const workflow = readFileSync(
 	'utf8',
 )
 
-test('pre-merge human rollback requires a Validate run, a baseline run, and typed approval', () => {
+test('pre-merge human rollback requires a baseline run and typed approval within the label limit', () => {
 	const rehearsal = readFileSync(
 		new URL(
 			'../../.github/workflows/worker-release-rehearsal.yml',
@@ -19,13 +19,11 @@ test('pre-merge human rollback requires a Validate run, a baseline run, and type
 	)?.[0]
 	expect(pattern).toBeDefined()
 	const label = new RegExp(pattern!)
-	expect(
-		label.test('release-rehearsal:human-rollback:123:456:rollback-candidate'),
-	).toBe(true)
-	expect(label.test('release-rehearsal:human-rollback:123:456')).toBe(false)
-	expect(
-		label.test('release-rehearsal:human-rollback:123:rollback-candidate'),
-	).toBe(false)
+	const approved = 'release-rehearsal:human-rollback:47468874687:yes'
+	expect(approved.length).toBeLessThanOrEqual(50)
+	expect(label.test(approved)).toBe(true)
+	expect(label.test('release-rehearsal:human-rollback:47468874687')).toBe(false)
+	expect(rehearsal).toContain("jq -er '.validateRunId | strings'")
 })
 
 test('manual recovery and rehearsal ignore the ref suffix on the Validate workflow path', () => {

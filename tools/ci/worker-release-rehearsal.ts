@@ -108,7 +108,7 @@ async function run(mode: string, root: string) {
 		)
 		git('fetch', '--no-tags', 'origin', tupleRef)
 		const expected = readLedgerTuple(
-			JSON.parse(git('show', '-s', '--format=%B', 'FETCH_HEAD')),
+			JSON.parse(git('show', '-s', '--format=%B', 'FETCH_HEAD')).starting,
 		)
 		const changed = releaseWorkers.filter(
 			(worker) => starting[worker] !== expected[worker],
@@ -191,7 +191,10 @@ async function run(mode: string, root: string) {
 			'-p',
 			commit,
 			'-m',
-			JSON.stringify(starting),
+			JSON.stringify({
+				starting,
+				validateRunId: process.env.REHEARSAL_VALIDATE_RUN_ID,
+			}),
 		)
 		git('push', 'origin', `${seedCommit}:${rehearsalRef('tuple', id)}`)
 		console.log(

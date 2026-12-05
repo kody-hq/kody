@@ -537,8 +537,9 @@ dispatch is available, select the non-main branch instead of using a label. To
 rehearse a human rollback, select `human-rollback` on that branch, provide the
 successful normal rehearsal run ID and type `rollback-candidate` to approve
 returning to that run's starting tuple. Before merge, use the label
-`release-rehearsal:human-rollback:<validate-run-id>:<normal-rehearsal-run-id>:rollback-candidate`
-instead. The final segment is the typed approval.
+`release-rehearsal:human-rollback:<normal-rehearsal-run-id>:yes` instead. The
+final segment is the typed approval. The normal run records its Validate run ID
+so the label fits GitHub's 50-character limit.
 
 The saved package must import a second saved package and return
 `kody-deploy-probe-import-ok`. Configure the corresponding production synthetic
