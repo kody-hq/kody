@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import { planPreviewOriginQueues } from './preview-queue-plan.ts'
 import {
 	assertPreviewResourceName,
 	isPreviewProvisioningName,
@@ -17,6 +18,15 @@ test('release stacks can be provisioned but are outside automatic preview cleanu
 	for (const stack of [candidateStack, rehearsalProbeStack, rehearsalStack]) {
 		expect(isPreviewProvisioningName(`${stack}-jobs-db`, stack)).toBe(true)
 		expect(() => assertPreviewResourceName(stack, 'worker')).toThrow()
+	}
+})
+
+test('each release stack can provision every isolated producer and dead-letter queue', () => {
+	for (const stack of [candidateStack, rehearsalProbeStack, rehearsalStack]) {
+		for (const queue of planPreviewOriginQueues(stack).queueNames) {
+			expect(queue.length).toBeLessThanOrEqual(63)
+			expect(isPreviewProvisioningName(queue, stack)).toBe(true)
+		}
 	}
 })
 

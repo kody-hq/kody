@@ -87,7 +87,7 @@ export const previewResourceNamePattern =
 export const releasePreviewNames = {
 	candidate: 'kody-release-candidate',
 	rehearsal: 'kody-release-rehearsal',
-	rehearsalGate: 'kody-release-rehearsal-gate',
+	rehearsalGate: 'kody-release-gate',
 } as const
 
 export function isPreviewProvisioningName(name: string, workerName: string) {
