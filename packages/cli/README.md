@@ -313,8 +313,12 @@ that package's local Kody state (`<kody cache>/dev-state/<hash>`: package
 storage, local D1 and Durable Objects, the local account and its API token) and
 prints one line naming both paths. Everything is recreated on the next start. It
 refuses with `dev_state_in_use` while a `kody dev` or one-shot execute still
-uses that state; stop it first. Share previews are out of scope;
-`execute --local` behavior is unchanged when `--target` is omitted (prod).
+uses that state; stop it first. A package export run without a running
+`kody dev --target mock` starts and stops a one-shot local Kody on every call,
+about 8 s on an 8-core Linux machine (see
+[package apps](https://kody.codes/docs/package-apps)). Share previews are out of
+scope; `execute --local` behavior is unchanged when `--target` is omitted
+(prod).
 
 ```bash
 cd ./my-package
