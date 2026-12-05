@@ -661,6 +661,12 @@ class StorageRunnerBase extends DurableObject<Env> {
 	}
 
 	async clearStorage(): Promise<StorageClearResult> {
+		this.#assertNotFrozenForTransfer()
+		return await this.clearStorageForTransfer()
+	}
+
+	/** Operator clear for a transfer; works while the storage is frozen. */
+	async clearStorageForTransfer(): Promise<StorageClearResult> {
 		await this.ctx.storage.deleteAll()
 		return { ok: true }
 	}
@@ -675,6 +681,14 @@ class StorageRunnerBase extends DurableObject<Env> {
 		startAfter?: string | null
 	}): Promise<StorageListResult> {
 		this.#assertNotFrozenForTransfer()
+		return this.#listEntries(input)
+	}
+
+	async #listEntries(input: {
+		prefix?: string | null
+		pageSize?: number
+		startAfter?: string | null
+	}): Promise<StorageListResult> {
 		const pageSize = normalizePageSize(input.pageSize)
 		const prefix = input.prefix?.trim() || undefined
 		const startAfter = input.startAfter?.trim() || undefined
@@ -719,7 +733,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 			typeof input.maxBytes !== 'number' ||
 			!Number.isFinite(input.maxBytes)
 		) {
-			return await this.listValues({
+			return await this.#listEntries({
 				pageSize: input.pageSize,
 				startAfter: input.startAfter,
 			})
@@ -933,6 +947,7 @@ export type StorageRunnerTransferStub = {
 	countSqlRows: () => Promise<Record<string, number>>
 	freezeForTransfer: (payload: { ttlMs: number }) => Promise<{ ok: true }>
 	unfreezeForTransfer: () => Promise<{ ok: true }>
+	clearStorageForTransfer: () => Promise<StorageClearResult>
 }
 
 /**
