@@ -15,12 +15,12 @@ code and typed defaults over instructions for repeatable behavior.
 
 ## The four layers
 
-| Guidance                                  | Put it here                                                                                                      | Example                                                   |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| One export's call shape or limits         | [Export JSDoc](./package-authoring.md#export-jsdoc), surfaced in search Purpose                                  | Use preview before commit                                 |
-| One package's intent or workflow          | [Package docs](./package-authoring.md#package-docs-readme.md-agents.md): README for people, AGENTS.md for agents | How to stage and smoke-test an upload                     |
-| Durable personal fact with no better home | [Memory](./memory.md); `metaMemoryVerify` then review before writing                                             | A project nickname or personal preference                 |
-| Rare policy for all sessions              | MCP instruction overlay                                                                                          | A general pointer to waiting state when blocked on access |
+| Guidance                                  | Put it here                                                                                                                         | Example                                                   |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| One export's call shape or limits         | [Export JSDoc](./package-authoring.md#export-jsdoc), surfaced in search Purpose                                                     | Use preview before commit                                 |
+| One package's intent or workflow          | [Package docs](https://kody.codes/docs/package-authoring#package-docs-readme.md-agents.md): README for people, AGENTS.md for agents | How to stage and smoke-test an upload                     |
+| Durable personal fact with no better home | [Memory](./memory.md); `metaMemoryVerify` then review before writing                                                                | A project nickname or personal preference                 |
+| Rare policy for all sessions              | MCP instruction overlay                                                                                                             | A general pointer to waiting state when blocked on access |
 
 Keep team knowledge in team docs or instructions. Ask before copying a personal
 memory into an org package. Put credentials in [Secrets](./secrets.md), not
