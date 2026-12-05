@@ -19,6 +19,7 @@ import {
 } from './credential-mappings.ts'
 import { mappedCredentialFitsNeed } from './credential-need-fit.ts'
 import { loadPublishedCredentialNeeds } from './credential-needs-closure.ts'
+import { findNeedNearMisses } from './need-near-misses.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
 	savedCredentialNeeds,
@@ -133,9 +134,10 @@ export async function describePackageCredentialNeeds(input: {
 		])
 		return needs.map((need) => {
 			const resolution = resolveNeedCandidates(need, usable)
+			const forCaller = resolveNeedForCaller(need, usable, rows)
 			return {
 				...need,
-				...resolveNeedForCaller(need, usable, rows),
+				...forCaller,
 				// Provider matches only. Same-kind credentials with no provider
 				// are counted, not listed, so a GitHub need does not list every
 				// unlabeled Key.
@@ -154,6 +156,24 @@ export async function describePackageCredentialNeeds(input: {
 							: {}),
 						hosts: option.hosts,
 					})),
+				// A default mapped to none on purpose wins over any fix here.
+				nearMisses:
+					forCaller.status === 'unbound' && forCaller.source === 'auto'
+						? findNeedNearMisses(
+								need,
+								need.supplier === 'publisher'
+									? usable.filter((credential) => credential.scope === 'org')
+									: usable,
+							).map(({ credential, reason, hint }) => ({
+								id: credential.id,
+								name: credential.name,
+								scope: credential.scope,
+								kind: credential.kind,
+								provider: credential.provider,
+								reason,
+								hint,
+							}))
+						: [],
 			}
 		})
 	} catch (error) {
