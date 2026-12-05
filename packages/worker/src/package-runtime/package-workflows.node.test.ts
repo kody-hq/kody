@@ -724,7 +724,7 @@ test.each([
 		false,
 		false,
 	],
-	['a thrown clone limit', publishComputeLimitMessage('clone'), true, false],
+	['a thrown clone limit', publishComputeLimitMessage('clone'), true, true],
 ] as const)(
 	'a durable publish stops after %s',
 	async (_, message, thrown, reported) => {
@@ -754,7 +754,8 @@ test.each([
 			if (!(failure instanceof NonRetryableError)) {
 				throw new Error('Expected a NonRetryableError.')
 			}
-			// A bare isolate reset names no package step, so it is Kody's to fix.
+			// A bare isolate reset names no package step, and the clone refuses
+			// oversized repos before inflating, so both are Kody's to fix.
 			expect(sentryEventFor(failure) !== null).toBe(reported)
 			expect(attempts.get('execute inline workflow code')).toBe(1)
 			expect(findRun(created.id)).toMatchObject({
