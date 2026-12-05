@@ -52,6 +52,7 @@ export function incidentMinutesForDay(
 }
 
 export function dayBarKind(day: ComponentDayStat): DayBarKind {
+	if (day.declaredOutageMinutes) return 'bad'
 	if (day.total === 0) return 'empty'
 	if (day.incidentMinutes === 0) return 'ok'
 	const failedRatio = day.failed / day.total
@@ -82,6 +83,9 @@ export function dayBarClassName(kind: DayBarKind): string {
 }
 
 export function dayBarTitle(day: ComponentDayStat): string {
+	if (day.declaredOutageMinutes) {
+		return `${day.day}: ${day.declaredOutageMinutes} min declared outage`
+	}
 	const kind = dayBarKind(day)
 	switch (kind) {
 		case 'empty':

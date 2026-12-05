@@ -27046,7 +27046,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminStatusIncident",
 					"domain": "admin",
-					"description": "Create, update, resolve or list manually authored status-page incidents. Create requires title, bodyMarkdown and impact; update and resolve require id. All writes require confirmPublic: true after reviewing the copy for private information. Admin-only and audited.",
+					"description": "Manage audited public status incidents. Create requires title, bodyMarkdown and impact; update and resolve require a manual incident id. Exclude requires a resolved probe incident id and a public reason; exact counts must still be retained. Attach moves a resolved manual incident id into one component history using UTC windows on days without probe samples. All writes require confirmPublic: true.",
 					"keywords": [
 						"admin",
 						"status page",
@@ -27073,7 +27073,9 @@ export const capabilityManifest = {
 									"create",
 									"update",
 									"resolve",
-									"list"
+									"list",
+									"exclude",
+									"attach"
 								]
 							},
 							"id": {
@@ -27121,6 +27123,49 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"maxLength": 600
+							},
+							"reason": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 600
+							},
+							"component": {
+								"type": "string",
+								"enum": [
+									"app",
+									"mcp",
+									"package_apps",
+									"package_execution",
+									"jobs",
+									"app_db",
+									"kv",
+									"assets"
+								]
+							},
+							"windows": {
+								"minItems": 1,
+								"maxItems": 10,
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"startedAt": {
+											"type": "string",
+											"format": "date-time",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+										},
+										"resolvedAt": {
+											"type": "string",
+											"format": "date-time",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+										}
+									},
+									"required": [
+										"startedAt",
+										"resolvedAt"
+									],
+									"additionalProperties": false
+								}
 							},
 							"confirmPublic": {
 								"type": "boolean"
@@ -27215,6 +27260,52 @@ export const capabilityManifest = {
 												],
 												"additionalProperties": false
 											}
+										},
+										"attachment": {
+											"type": "object",
+											"properties": {
+												"component": {
+													"type": "string",
+													"enum": [
+														"app",
+														"mcp",
+														"package_apps",
+														"package_execution",
+														"jobs",
+														"app_db",
+														"kv",
+														"assets"
+													]
+												},
+												"windows": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"properties": {
+															"startedAt": {
+																"type": "string",
+																"format": "date-time",
+																"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+															},
+															"resolvedAt": {
+																"type": "string",
+																"format": "date-time",
+																"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$"
+															}
+														},
+														"required": [
+															"startedAt",
+															"resolvedAt"
+														],
+														"additionalProperties": false
+													}
+												}
+											},
+											"required": [
+												"component",
+												"windows"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -27229,6 +27320,35 @@ export const capabilityManifest = {
 									],
 									"additionalProperties": false
 								}
+							},
+							"excludedAttempts": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"day": {
+											"type": "string",
+											"format": "date",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+										},
+										"total": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991
+										},
+										"failed": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991
+										}
+									},
+									"required": [
+										"day",
+										"total",
+										"failed"
+									],
+									"additionalProperties": false
+								}
 							}
 						},
 						"required": [
@@ -27236,8 +27356,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminStatusIncidentInput = {\n\taction: \"create\" | \"update\" | \"resolve\" | \"list\"\n\tid?: number\n\ttitle?: string\n\tbodyMarkdown?: string\n\timpact?: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents?: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tnote?: string\n\tconfirmPublic?: boolean\n}",
-					"outputTypeDefinition": "type AdminStatusIncidentOutput = {\n\tincidents: Array<{\n\tid: number\n\ttitle: string\n\tbodyMarkdown: string\n\timpact: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tstartedAt: string\n\tresolvedAt: string | null\n\tupdates: Array<{\n\tat: string\n\taction: \"create\" | \"update\" | \"resolve\"\n\tnote: string | null\n}>\n}>\n}"
+					"inputTypeDefinition": "type AdminStatusIncidentInput = {\n\taction: \"create\" | \"update\" | \"resolve\" | \"list\" | \"exclude\" | \"attach\"\n\tid?: number\n\ttitle?: string\n\tbodyMarkdown?: string\n\timpact?: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents?: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tnote?: string\n\treason?: string\n\tcomponent?: \"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\"\n\twindows?: Array<{\n\tstartedAt: string\n\tresolvedAt: string\n}>\n\tconfirmPublic?: boolean\n}",
+					"outputTypeDefinition": "type AdminStatusIncidentOutput = {\n\tincidents: Array<{\n\tid: number\n\ttitle: string\n\tbodyMarkdown: string\n\timpact: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tstartedAt: string\n\tresolvedAt: string | null\n\tupdates: Array<{\n\tat: string\n\taction: \"create\" | \"update\" | \"resolve\"\n\tnote: string | null\n}>\n\tattachment?: {\n\tcomponent: \"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\"\n\twindows: Array<{\n\tstartedAt: string\n\tresolvedAt: string\n}>\n}\n}>\n\texcludedAttempts?: Array<{\n\tday: string\n\ttotal: number\n\tfailed: number\n}>\n}"
 				},
 				{
 					"name": "adminFeatureFlagOverride",
