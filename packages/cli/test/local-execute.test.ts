@@ -1269,6 +1269,16 @@ test(
 	{ timeout: 180_000 },
 	async () => {
 		reset()
+		packageGraphStatus = {
+			status: 200,
+			body: {
+				imports: ['kody:@kody/github/request'],
+				warnings: [],
+				modules: [gatewayFetchShimModule],
+				packageBindings: { 'pkg-github': 'kpb1.entry-binding' },
+				packageIdsByImport: { 'kody:@kody/github/request': 'pkg-github' },
+			},
+		}
 		const dir = mkdtempSync(join(tmpdir(), 'kody-package-cli-credential-'))
 		writeFileSync(
 			join(dir, 'package.json'),
@@ -1309,6 +1319,16 @@ export default async function main() { return { name: (await credential('resend'
 			)
 			assert.equal(code, 0, stderr)
 			assert.equal(JSON.parse(stdout).structuredContent.result.name, 'prod')
+			const check = proxyRequests.find(
+				(request) =>
+					(request.body as { path?: string[] })?.path?.join('.') ===
+					'kody.credentialClientCheck',
+			)
+			assert.deepEqual(check?.body, {
+				path: ['kody', 'credentialClientCheck'],
+				args: [{ packageId: 'kpb1.entry-binding' }],
+				credentials: { resend: 'prod' },
+			})
 		} finally {
 			process.chdir(previousCwd)
 		}

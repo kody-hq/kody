@@ -133,8 +133,26 @@ export async function runLocalPackageModule(
 		if (!sessionSupportsCredentialCallMap(session.features)) {
 			throw new Error(missingCredentialCallMapFeatureMessage())
 		}
+	}
+
+	const packageGraph = await resolveLocalPackageGraph({
+		...client,
+		code: bundled.code,
+		...(input.depResolve ? { depResolve: input.depResolve } : {}),
+		...(input.packageRoot ? { packageRoot: input.packageRoot } : {}),
+		onStatus: input.onStatus,
+	})
+	if (credentials) {
+		const entryBinding = packageGraph.imports
+			.map((specifier) => packageGraph.packageIdsByImport?.[specifier])
+			.map((id) => (id ? packageGraph.packageBindings?.[id] : undefined))
+			.find((binding) => binding !== undefined)
 		input.onStatus?.('Checking --credential picks against CapabilityProxy…')
-		const checked = await checkCredentialCallMap({ ...client, credentials })
+		const checked = await checkCredentialCallMap({
+			...client,
+			credentials,
+			...(entryBinding ? { packageId: entryBinding } : {}),
+		})
 		credentials = checked.credentials ?? credentials
 		pinnedCredentials = checked.credentials
 		for (const warning of checked.warnings) input.onStatus?.(warning)
@@ -205,13 +223,6 @@ export async function runLocalPackageModule(
 			packageRoot: input.packageRoot,
 			passthroughHosts: input.passthroughHosts,
 			allowPrivateNetwork: input.allowPrivateNetwork,
-			onStatus: input.onStatus,
-		})
-		const packageGraph = await resolveLocalPackageGraph({
-			...client,
-			code: bundled.code,
-			...(input.depResolve ? { depResolve: input.depResolve } : {}),
-			...(input.packageRoot ? { packageRoot: input.packageRoot } : {}),
 			onStatus: input.onStatus,
 		})
 		const boundPackage = await resolveLocalPackageBinding({
