@@ -92,7 +92,7 @@ test('tells LGPL 3 apart from GPL 3', () => {
 		'Version 3, 29 June 2007\n\nCopyright (C) 2007 Free Software Foundation'
 	expect(
 		readPublishedPackageLicense({
-			LICENSE: `GNU LESSER GENERAL PUBLIC LICENSE\n${preamble}\nThis version of the GNU Lesser General Public License incorporates the terms of version 3 of the GNU General Public License.`,
+			LICENSE: `Copyright (c) 2026 ${'A Long Company Name, '.repeat(12)}\n\nGNU LESSER GENERAL PUBLIC LICENSE\n${preamble}\nThis version of the GNU Lesser General Public License incorporates\nthe terms and conditions of version 3 of the GNU General Public\nLicense, supplemented by the additional permissions listed below.`,
 		}),
 	).toBe('LGPL-3.0')
 	expect(
