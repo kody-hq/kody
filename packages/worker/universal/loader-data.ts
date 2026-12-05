@@ -310,6 +310,7 @@ export type PackageFilesLoaderData = {
 	viewerCanManageAccess?: boolean
 	/** Manage on a package with an app: shows the Connected people tab. */
 	viewerCanSeeConnectedPeople?: boolean
+	openMergeRequestCount?: number
 	isPrivate?: boolean
 	isListed?: boolean
 	/** False for plain repos that share package chrome. Defaults to true. */
@@ -353,6 +354,7 @@ type CommunityDetailShellLoaderData = {
 	viewerCanManageAccess?: boolean
 	/** Manage on a package with an app: shows the Connected people tab. */
 	viewerCanSeeConnectedPeople?: boolean
+	openMergeRequestCount?: number
 	viewerCanPublish?: boolean
 	viewerCanDelete?: boolean
 	viewerCanAdoptCommunityFork?: boolean
@@ -1949,6 +1951,7 @@ type PackageWebhookVerification =
 			issuer: string
 			jwksUrl: string
 			audience: string
+			sub?: string
 			email?: string
 	  }
 	| null
@@ -2608,6 +2611,7 @@ export type PackageMergeRequestReviewData = {
 export type PackageMergeRequestsLoaderData = {
 	package: { id: string; name: string }
 	requests: Array<PackageMergeRequestReviewData>
+	branchesWithoutRequests: Array<{ branch: string; commit: string }>
 }
 
 export type PackageMergeRequestDetailLoaderData = {
@@ -2685,6 +2689,7 @@ export type AccountPackageApprovePublishLoaderData = {
 	 * about.
 	 */
 	allowedPackagesPublishNotice: string | null
+	oidcWebhookPublishNotice?: string | null
 	diff: {
 		files: Array<AccountPackagePublishDiffFile>
 		omittedCount: number

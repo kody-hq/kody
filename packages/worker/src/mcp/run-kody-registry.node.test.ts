@@ -569,6 +569,33 @@ export default async function main() {
 	}
 })
 
+test('runModuleWithRegistry returns the host error behind a failure a capability threw unchanged', async () => {
+	silenceIncidentalRuntimeWarnings()
+	const { workflowEnv } = createWorkflowEnv(null)
+	const runFailingCapability = (rethrow: (error: Error) => string) =>
+		mockExecutor(async (providers) => {
+			try {
+				await requireFn(providers[0]!.fns, 'packageWorkflowCreate')({})
+			} catch (error) {
+				thrown = error as Error
+			}
+			return { result: undefined, error: rethrow(thrown!), logs: [] }
+		})
+	let thrown: Error | undefined
+	const code = 'export default async function main() {}'
+
+	runFailingCapability((error) => error.message)
+	const unchanged = await runModuleWithRegistry(workflowEnv, meCaller(), code)
+	expect(thrown).toBeInstanceOf(Error)
+	expect(unchanged.error).toBe(thrown!.message)
+	expect(unchanged.capabilityError).toBe(thrown)
+
+	runFailingCapability(() => 'The module threw its own error.')
+	const replaced = await runModuleWithRegistry(workflowEnv, meCaller(), code)
+	expect(replaced.error).toBe('The module threw its own error.')
+	expect(replaced.capabilityError).toBeUndefined()
+})
+
 test('buildKodyFns updates package jobs through production-shaped bindings', async () => {
 	silenceIncidentalRuntimeWarnings()
 	const user = {

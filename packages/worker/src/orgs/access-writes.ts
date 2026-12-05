@@ -51,7 +51,8 @@ import {
 	readFullCompedSeatCap,
 } from '#worker/orgs/billing.ts'
 import { isSeatRole } from '#worker/orgs/admin-role-rules.ts'
-import { getOrgHandleClaimError } from '#worker/orgs/org-handle-claim.ts'
+import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
+import { getOrgHandleClaim } from '#worker/orgs/org-handle-claim.ts'
 import type { OrgProfileVisibility } from '#worker/orgs/org-public-profile.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
@@ -1033,8 +1034,10 @@ export async function createOrg(input: {
 }) {
 	const slug = normalizeUsername(input.slug)
 	const profileVisibility = input.profileVisibility ?? 'public'
-	const slugError = await getOrgHandleClaimError(slug, input.db, input.env)
-	if (slugError) throw new OrgSlugValidationError(slugError)
+	const claim = await getOrgHandleClaim(slug, input.db, input.env, {
+		isSiteAdmin: () => isActiveSiteAdmin(input.db, input.createdByUserId),
+	})
+	if (claim.error) throw new OrgSlugValidationError(claim.error)
 	const orgId = mintPersonId()
 	const now = new Date().toISOString()
 	// New orgs start free. The two-free-org cap is checked inside the insert
@@ -1087,6 +1090,19 @@ export async function createOrg(input: {
 		action: 'org.created',
 		details: { slug, profile_visibility: profileVisibility },
 	})
+	if (claim.bypassedChecks.length > 0) {
+		await recordOrgAuditEvent(input.audit, {
+			orgId,
+			action: 'org.name_policy_bypassed',
+			targetUserId: input.createdByUserId,
+			details: {
+				slug,
+				surface: 'org_create',
+				site_admin_user_id: input.createdByUserId,
+				bypassed_checks: claim.bypassedChecks,
+			},
+		})
+	}
 	return { id: orgId, slug, profileVisibility }
 }
 

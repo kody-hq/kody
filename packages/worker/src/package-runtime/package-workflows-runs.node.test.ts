@@ -1,6 +1,14 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers'
+import { NonRetryableError } from 'cloudflare:workflows'
 import { expect, test, vi } from 'vitest'
+import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import {
+	AuthorizationUnavailableError,
+	isAuthorizationUnavailableError,
+} from '#worker/authorization/authorization-unavailable.ts'
+import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { filterSentryEvent } from '#worker/sentry-options.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
 import type * as PackageInvocationsService from '#worker/package-invocations/service.ts'
 import type * as RunKodyRegistry from '#mcp/run-kody-registry.ts'
@@ -1478,4 +1486,101 @@ test('durable publish failures keep platform attribution and report current publ
 		status: 'error',
 		error: { name: 'Error', message },
 	})
+})
+
+async function failDurablePublishWithCapabilityError(
+	key: string,
+	capabilityError: Error,
+) {
+	runRecordMocks.resetProjections()
+	const binding = createStatefulWorkflowBinding()
+	const db = createWorkflowRunsDatabase({
+		savedPackage: {
+			id: syntheticPublishContext.packageId,
+			user_id: 'user-1',
+			kody_id: syntheticPublishContext.kodyId,
+			source_id: syntheticPublishContext.sourceId,
+		},
+		publishedCommit: syntheticPublishCommit,
+	})
+	const env = createWorkflowEnv(binding, db)
+	env.JOBS = {
+		listJobsForUser: async () => [],
+	} as unknown as Env['JOBS']
+	const created = await createPublishRun(env, key, durablePublishWorkflowCode)
+	// The sandbox only carries the message; the run keeps the host error.
+	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
+		result: null,
+		error: capabilityError.message,
+		logs: [],
+		capabilityError,
+	})
+	const failure: unknown = await new DynamicCallableWorkflowBase(
+		{} as ExecutionContext,
+		env,
+	)
+		.run(queuedPayload(binding, created.id), createInlineStep())
+		.then(
+			() => {
+				throw new Error('Expected the publish run to fail.')
+			},
+			(error: unknown) => error,
+		)
+	return failure as Error
+}
+
+function sentryEventFor(error: Error) {
+	return filterSentryEvent(
+		{
+			exception: { values: [{ type: error.name, value: error.message }] },
+		} as Parameters<typeof filterSentryEvent>[0],
+		{ originalException: error },
+	)
+}
+
+const durablePublishStateSuffix =
+	'Package state: this commit is recorded, not serving yet. Job rebind: no existing package jobs.'
+
+test('a durable publish without package:write fails once as a caller error that keeps the grant advice', async () => {
+	const denial = new AuthorizationError({
+		code: 'missing_permission',
+		permission: 'package:write',
+		orgId: null,
+		resource: null,
+		message:
+			'Missing package:write. An org Owner can grant it org-wide on the Grants page or with accessGrant resource_type org.',
+	})
+	const failure = await failDurablePublishWithCapabilityError(
+		'user-1:publish-missing-grant',
+		denial,
+	)
+
+	expect(failure.message).toBe(
+		`Publish workflow: ${denial.message} ${durablePublishStateSuffix}`,
+	)
+	expect(failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(failure)).toBe(true)
+	expect(sentryEventFor(failure)).toBeNull()
+	expect(runRecordMocks.finishRunRecord.mock.calls.at(-1)?.[0]).toMatchObject({
+		status: 'error',
+		error: { message: failure.message },
+	})
+})
+
+test('a durable publish that could not read permissions stays a reported, retryable platform error', async () => {
+	const unavailable = new AuthorizationUnavailableError({
+		cause: new Error('permission store read failed'),
+	})
+	const failure = await failDurablePublishWithCapabilityError(
+		'user-1:publish-authorization-unavailable',
+		unavailable,
+	)
+
+	expect(failure.message).toBe(
+		`Publish workflow: ${unavailable.message} ${durablePublishStateSuffix}`,
+	)
+	expect(failure).not.toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(failure)).toBe(false)
+	expect(isAuthorizationUnavailableError(failure)).toBe(true)
+	expect(sentryEventFor(failure)).not.toBeNull()
 })

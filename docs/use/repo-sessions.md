@@ -67,7 +67,7 @@ and retry.
 | `repoCommit`         | Stage all changes and commit with a message                                                                |
 | `repoRestore`        | Restore paths to content at a commit (default: session base)                                               |
 | `repoRunChecks`      | MCP/tool-only pre-publish validate (manifest, typecheck, bundle, credentials, …)                           |
-| `repoPublishSession` | Publish after checks pass                                                                                  |
+| `repoPublishSession` | Publish after checks pass; closes the session                                                              |
 
 ### Unified-diff patch format
 
@@ -181,6 +181,12 @@ the storage inventory (durable source lives in Artifacts and the published
 snapshot). The catalog row stays `published` for 14 days so agents can list it;
 `repoDiscardSession` removes the row sooner. Active sessions still count until
 discard or idle sweep.
+
+A published session is closed. `repoGetSession` still reads it, but edits,
+`repoRunChecks`, `repoRebaseSession`, another `repoPublishSession`, and other
+session operations fail with a 400 that says to call `repoOpenSession`. Publish
+already validated that tree, so there is nothing left to check on that session.
+Open a new session for follow-up work.
 
 ### `write` edits vs patches
 

@@ -4,7 +4,7 @@ import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.t
 import { dispatchDurableRun } from '#mcp/capabilities/durable-escalation.ts'
 import { rebuildPublishedPackageArtifactsViaRepoSession } from '#mcp/capabilities/repo/package-artifact-rebuild.ts'
 import { settleFailedPublishRebuild } from '#mcp/capabilities/repo/settle-failed-publish-rebuild.ts'
-import { isUserCodeError } from '#worker/user-code-error.ts'
+import { isUserCodeError, UserCodeError } from '#worker/user-code-error.ts'
 import { isTransientDurableObjectResetError } from '#worker/durable-object-reset-retry.ts'
 import { clearExpiredPackageGitWriteMinters } from '#worker/package-runtime/package-app-authority.ts'
 import {
@@ -17,6 +17,7 @@ import {
 	markEntitySourcePendingExternalReconcile,
 	updateEntitySource,
 } from '#worker/repo/entity-sources.ts'
+import { isPublishUserComputeLimitFailure } from '#worker/repo/isolated-runner-limit-message.ts'
 import { isPublishConcurrencyCallerMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 import { isPlatformCheckFailure } from '#worker/repo/repo-checks-failed-error.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
@@ -161,6 +162,11 @@ export async function publishReconciledPush(input: {
 		// matched by message because its class does not survive RPC.
 		if (isPublishConcurrencyCallerMessage(message)) {
 			return { status: 'superseded' as const, message }
+		}
+		// The package's own work ran out of compute (clone, checks, persist,
+		// finalize): the owner's outcome, kept off Sentry.
+		if (isPublishUserComputeLimitFailure(error)) {
+			throw new UserCodeError(message, { cause: error })
 		}
 		throw error
 	})

@@ -772,6 +772,7 @@ async function runChecksOnFiles(input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
+	sourceId: string
 	files: Record<string, string>
 	manifestPath: string
 	sourceRoot: string
@@ -783,6 +784,7 @@ async function runChecksOnFiles(input: {
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
+		sourceId: input.sourceId,
 		requirePackageDocs: false,
 		// The engine already walked the import closure for host facts; the
 		// warn-only capability check would walk it twice more per item.
@@ -933,6 +935,7 @@ async function processTransformGates(input: {
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.savedPackage.userId,
+		sourceId: input.savedPackage.sourceId,
 		files: input.files,
 		manifestPath: input.manifestPath,
 		sourceRoot: input.sourceRoot,
@@ -941,6 +944,7 @@ async function processTransformGates(input: {
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.savedPackage.userId,
+		sourceId: input.savedPackage.sourceId,
 		files: transformed.files,
 		manifestPath: input.manifestPath,
 		sourceRoot: input.sourceRoot,

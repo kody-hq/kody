@@ -277,6 +277,8 @@ mobile apps that only expose MCP):
    publish: manifest, docs, dependencies, bundle, typecheck, lint, and
    credential-need validation — without requiring a local CLI.
 3. Publish with `repoPublishSession` only after `repoRunChecks` returns `ok`.
+   Publishing closes the session; open a new one with `repoOpenSession` for
+   follow-up edits.
 
 If the work needs binary assets, broad refactors, or a substantial local
 build/test loop, explain that it fits a coding-capable agent and confirm before

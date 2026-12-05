@@ -548,6 +548,7 @@ export type PackageWebhookOidcJwtVerificationEntry = {
 	issuer: string
 	jwksUrl: string
 	audience: string
+	sub?: string
 	email?: string
 }
 
@@ -619,6 +620,9 @@ export function listPackageWebhooks(
 								issuer: webhook.verification.issuer,
 								jwksUrl: webhook.verification.jwksUrl,
 								audience: webhook.verification.audience,
+								...(webhook.verification.sub !== undefined
+									? { sub: webhook.verification.sub }
+									: {}),
 								...(webhook.verification.email !== undefined
 									? { email: webhook.verification.email }
 									: {}),

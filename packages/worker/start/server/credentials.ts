@@ -197,6 +197,7 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 			request,
 			...params,
 			view: 'tab',
+			includeOpenMergeRequestCount: true,
 		})
 		if (page.kind === 'no_access') {
 			const { packageNoAccessResult } = await import('./package-no-access.ts')
@@ -239,6 +240,7 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 				viewerCanManage: page.viewerCanManage,
 				viewerCanManageAccess: page.viewerCanManageAccess,
 				viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
+				openMergeRequestCount: page.openMergeRequestCount,
 			},
 			view,
 			viewError: view

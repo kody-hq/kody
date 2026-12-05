@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
+	countOpenPackageMergeRequests,
 	getPackageMergeRequest,
 	insertPackageMergeRequest,
 	listPackageMergeRequests,
@@ -112,6 +113,18 @@ test('merge request repo scopes reads and allows only one open request per branc
 			status: 'open',
 		}),
 	).resolves.toMatchObject([{ id: 'request-2' }])
+	await expect(
+		countOpenPackageMergeRequests(db, {
+			packageId: 'package-1',
+			ownerUserId: 'owner-1',
+		}),
+	).resolves.toBe(1)
+	await expect(
+		countOpenPackageMergeRequests(db, {
+			packageId: 'package-1',
+			ownerUserId: 'other-owner',
+		}),
+	).resolves.toBe(0)
 	expect(
 		sqlite
 			.prepare(

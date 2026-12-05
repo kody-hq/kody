@@ -31,6 +31,7 @@ export type WebhookOidcJwtFailure =
 	| 'oidc_wrong_audience'
 	| 'oidc_expired'
 	| 'oidc_not_yet_valid'
+	| 'oidc_sub_mismatch'
 	| 'oidc_email_mismatch'
 	| 'oidc_email_unverified'
 
@@ -152,6 +153,10 @@ export async function verifyWebhookOidcJwt(input: {
 		claims.iat - webhookOidcClockSkewSeconds > nowSeconds
 	) {
 		return { ok: false, error: 'oidc_not_yet_valid' }
+	}
+	const expectedSub = input.verification.sub
+	if (expectedSub !== undefined && claims.sub !== expectedSub) {
+		return { ok: false, error: 'oidc_sub_mismatch' }
 	}
 	const expectedEmail = input.verification.email
 	if (expectedEmail !== undefined) {

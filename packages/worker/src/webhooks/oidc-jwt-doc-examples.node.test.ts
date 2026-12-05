@@ -2,10 +2,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
-import { packageWebhookOidcJwtVerificationSchema } from '#worker/package-registry/types.ts'
+import { packageWebhookOidcJwtPublishVerificationSchema } from '#worker/package-registry/types.ts'
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
-const googleIssuer = 'https://accounts.google.com'
 
 function markdownFiles(dir: string): Array<string> {
 	return readdirSync(dir, { recursive: true, encoding: 'utf8' })
@@ -38,18 +37,13 @@ function collect(value: unknown, found: (verification: unknown) => void) {
 	for (const child of Object.values(value)) collect(child, found)
 }
 
-test('oidc-jwt examples in docs and blog posts publish, and Google ones pin the sender email', () => {
+test('all oidc-jwt examples in docs and blog posts pin the sender and satisfy publish validation', () => {
 	const examples = oidcVerificationExamples()
 	expect(examples.length).toBeGreaterThanOrEqual(4)
 	for (const { file, verification } of examples) {
-		const parsed = packageWebhookOidcJwtVerificationSchema.parse(verification)
-		// Google signs tokens for every service account with any requested
-		// audience, so an example without `email` accepts other senders.
-		if (parsed.issuer === googleIssuer) {
-			expect(parsed.email, `${file} Google oidc-jwt example`).toMatch(
-				/@[a-z0-9-]+\.iam\.gserviceaccount\.com$/,
-			)
-		}
+		const result =
+			packageWebhookOidcJwtPublishVerificationSchema.safeParse(verification)
+		expect(result.success, `${file}: ${result.error?.message ?? ''}`).toBe(true)
 	}
 	expect(examples.map(({ file }) => file)).toContain(
 		'packages/worker/src/blog/posts/kody-weekly-2026-12-04.md',

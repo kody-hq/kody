@@ -31,7 +31,13 @@ export const loadPackageForks = createServerFn({ method: 'GET' })
 		// Private forks vary by viewer, so this page is never shared-cached.
 		setResponseHeader('Cache-Control', 'private, no-store')
 		setResponseHeader('Vary', 'Cookie')
-		const page = await loadPackagePage({ env, request, ...data, view: 'tab' })
+		const page = await loadPackagePage({
+			env,
+			request,
+			...data,
+			view: 'tab',
+			includeOpenMergeRequestCount: true,
+		})
 		if (page.kind === 'no_access') {
 			const { packageNoAccessResult } = await import('./package-no-access.ts')
 			return { ...packageNoAccessResult(page, href), payload: null }
@@ -76,6 +82,7 @@ export const loadPackageForks = createServerFn({ method: 'GET' })
 				viewerCanManage: page.viewerCanManage,
 				viewerCanManageAccess: page.viewerCanManageAccess,
 				viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
+				openMergeRequestCount: page.openMergeRequestCount,
 			},
 			forks,
 			total,

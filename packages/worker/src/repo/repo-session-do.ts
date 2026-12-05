@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
 import {
@@ -121,6 +122,7 @@ import { createRepoChecksError } from './repo-checks-failed-error.ts'
 import { confirmRemoteRefAtCommit } from './confirm-remote-ref.ts'
 import { readRemoteRefNotConfirmedError } from './remote-ref-not-confirmed-error.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { checkOidcWebhookPublish } from '#worker/package-registry/oidc-webhook-publish.ts'
 import { pausedSessionMovedMessage } from '#worker/credentials/credential-needs-approval.ts'
 import {
 	isolatedArtifactRebuildStagingKeyBelongsToUser,
@@ -221,6 +223,7 @@ import {
 	buildRepoSessionDirectoryTargetMessage,
 	buildRepoSessionEmptyBaseMovedMessage,
 	buildRepoSessionEmptyPublishMessage,
+	buildRepoSessionInactiveMessage,
 	buildRepoSessionNotFoundForUserMessage,
 	buildRepoSessionNotFoundMessage,
 	externalPathFromRawWorkspaceEisdirMessage,
@@ -334,7 +337,7 @@ const publishedSessionRetentionMs = 14 * 24 * 60 * 60 * 1000
  * stay for {@link publishedSessionRetentionMs} (or until discard).
  */
 export const publishedSessionScratchReleasedNotice =
-	'Session scratch no longer counts toward storage; the catalog row is retained for 14 days (repoDiscardSession removes it sooner).'
+	'This session is now closed: later edits and checks on it fail, so call repoOpenSession for a new session to keep working. Session scratch no longer counts toward storage; the catalog row is retained for 14 days (repoDiscardSession removes it sooner).'
 const sessionCommitAuthor = {
 	name: 'Kody Repo Session',
 	email: 'repo-session@local.invalid',
@@ -735,15 +738,17 @@ class RepoSessionBase extends DurableObject<Env> {
 			cachedState?.sessionRow ??
 			null
 		if (!sessionRow) {
-			throw new Error(buildRepoSessionNotFoundMessage(sessionId))
+			throw new McpCallerError(buildRepoSessionNotFoundMessage(sessionId))
 		}
 		if (sessionRow.user_id !== userId) {
-			throw new Error(buildRepoSessionNotFoundForUserMessage(sessionId))
+			throw new McpCallerError(
+				buildRepoSessionNotFoundForUserMessage(sessionId),
+			)
 		}
 		const allowedStatuses = options.allowedStatuses ?? ['active']
 		if (!allowedStatuses.includes(sessionRow.status)) {
-			throw new Error(
-				`Repo session "${sessionId}" is ${sessionRow.status}; open a new session before continuing.`,
+			throw new McpCallerError(
+				buildRepoSessionInactiveMessage(sessionId, sessionRow.status),
 			)
 		}
 		const source =
@@ -2093,11 +2098,13 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 		} else {
 			if (sessionRow.user_id !== input.userId) {
-				throw new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId))
+				throw new McpCallerError(
+					buildRepoSessionNotFoundForUserMessage(input.sessionId),
+				)
 			}
 			if (sessionRow.status !== 'active') {
-				throw new Error(
-					`Repo session "${input.sessionId}" is ${sessionRow.status}; open a new session before continuing.`,
+				throw new McpCallerError(
+					buildRepoSessionInactiveMessage(input.sessionId, sessionRow.status),
 				)
 			}
 			const source = await getEntitySourceById(
@@ -2496,7 +2503,9 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 		}
 		if (sessionRow.user_id !== input.userId) {
-			throw new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId))
+			throw new McpCallerError(
+				buildRepoSessionNotFoundForUserMessage(input.sessionId),
+			)
 		}
 		repoSessionState.parse(
 			repoSessionState.is(sessionRow.status) ? 'discarded' : sessionRow.status,
@@ -2525,7 +2534,9 @@ class RepoSessionBase extends DurableObject<Env> {
 			sessionId: input.sessionId,
 		})
 		if (sessionRow && sessionRow.user_id !== input.userId) {
-			throw new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId))
+			throw new McpCallerError(
+				buildRepoSessionNotFoundForUserMessage(input.sessionId),
+			)
 		}
 		await this.clearCachedSessionState(input.sessionId)
 		await this.resetWorkspace().catch(() => {
@@ -2562,7 +2573,9 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 		}
 		if (sessionRow.user_id !== input.userId) {
-			throw new Error(buildRepoSessionNotFoundForUserMessage(input.sessionId))
+			throw new McpCallerError(
+				buildRepoSessionNotFoundForUserMessage(input.sessionId),
+			)
 		}
 		const sessionBranch = sessionRow.session_branch
 		// Remote branch delete is best-effort. Cron selects the same expired
@@ -4752,11 +4765,11 @@ class RepoSessionBase extends DurableObject<Env> {
 				confirmed: input.destructiveOverwriteConfirmed,
 			})
 		}
+		const manifestContent = workspaceSnapshot.tree.files[source.manifest_path]
+		if (typeof manifestContent !== 'string') {
+			throw new Error(`Manifest "${source.manifest_path}" was not found.`)
+		}
 		if (source.entity_kind === 'package') {
-			const afterContent = workspaceSnapshot.tree.files[source.manifest_path]
-			if (typeof afterContent !== 'string') {
-				throw new Error(`Manifest "${source.manifest_path}" was not found.`)
-			}
 			const beforeContent = await loadPriorPackageManifestContent({
 				env: this.env,
 				userId: input.userId,
@@ -4764,7 +4777,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			})
 			assertPackagePrivateVisibilityChangeAllowed({
 				beforeContent,
-				afterContent,
+				afterContent: manifestContent,
 				isNewPackage: false,
 				operation: 'repo publish',
 				confirmed: input.privateVisibilityChangeConfirmed,
@@ -4850,10 +4863,24 @@ class RepoSessionBase extends DurableObject<Env> {
 				pausedSessionMovedMessage(input.sessionId, input.expectedHeadCommit),
 			)
 		}
-		const sessionManifest = await this.readManifestFromWorkspace(
-			source.manifest_path,
-			input.expectedPackageScope,
-		)
+		const sessionManifest = parseAuthoredPackageJson({
+			content: manifestContent,
+			manifestPath: source.manifest_path,
+			expectedPackageScope: input.expectedPackageScope,
+		})
+		const oidc =
+			input.promotePublished === false
+				? null
+				: await checkOidcWebhookPublish(sessionManifest, {
+						env: this.env,
+						userId: input.userId,
+						sourceId: source.id,
+					})
+		if (oidc?.failures.length) {
+			throw createRepoChecksError([
+				{ kind: 'manifest', ok: false, message: oidc.failures.join('\n') },
+			])
+		}
 		await assertProfileCanPublishImports({
 			env: this.env,
 			request: input.publisherRequest,
@@ -4899,7 +4926,12 @@ class RepoSessionBase extends DurableObject<Env> {
 					includePatternNotice: true,
 				})
 			const credentialNotice =
-				[patternNotice, secretMountCompat, allowedPackagesPublishNotice]
+				[
+					patternNotice,
+					secretMountCompat,
+					allowedPackagesPublishNotice,
+					oidc?.notice,
+				]
 					.filter((notice): notice is string => Boolean(notice))
 					.join('\n\n') || null
 			const withCredentialNotice = (message: string) =>
