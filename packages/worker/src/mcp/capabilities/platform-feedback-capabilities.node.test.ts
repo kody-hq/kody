@@ -384,6 +384,10 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 	expect(list.feedback[0]).not.toHaveProperty('summary')
 	expect(list.feedback[0]).not.toHaveProperty('details')
 	expect(list.feedback[0]).not.toHaveProperty('admin_note')
+	expect(list.feedback[0]).toMatchObject({
+		resolution_note: null,
+		resolution_pr_urls: [],
+	})
 
 	const get = await adminPlatformFeedbackGetCapability.handler(
 		{ id: 'feedback-1' },
@@ -394,6 +398,36 @@ test('admin platform feedback capabilities enforce role access, redact lists, pa
 	})
 	expect(get.feedback).not.toHaveProperty('summary')
 	expect(get.feedback).not.toHaveProperty('details')
+
+	const resolvedFeedback = {
+		...openFeedback,
+		status: 'resolved' as const,
+		resolutionNote: 'Fixed the setup flow.',
+		resolutionPrUrls: ['https://github.com/example/repo/pull/1'],
+	}
+	mockModule.listPlatformFeedbackForAdmin.mockResolvedValueOnce({
+		total: 1,
+		page: 1,
+		pageSize: 20,
+		items: [resolvedFeedback],
+	})
+	mockModule.getPlatformFeedbackForAdmin.mockResolvedValueOnce(resolvedFeedback)
+	const resolvedList = await adminPlatformFeedbackListCapability.handler(
+		{ status: 'resolved' },
+		adminContext,
+	)
+	const resolvedGet = await adminPlatformFeedbackGetCapability.handler(
+		{ id: resolvedFeedback.id },
+		adminContext,
+	)
+	expect(resolvedList.feedback[0]).toMatchObject({
+		resolution_note: resolvedGet.feedback.resolution_note,
+		resolution_pr_urls: resolvedGet.feedback.resolution_pr_urls,
+	})
+	expect(resolvedList.feedback[0]).toMatchObject({
+		resolution_note: 'Fixed the setup flow.',
+		resolution_pr_urls: ['https://github.com/example/repo/pull/1'],
+	})
 
 	const updated = await adminPlatformFeedbackUpdateCapability.handler(
 		{
