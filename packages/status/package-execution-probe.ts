@@ -24,15 +24,17 @@ export async function verifyPackageCanary(request: Request, secret?: string) {
 	if (request.method !== 'POST')
 		return new Response(null, { status: 405, headers: { Allow: 'POST' } })
 	const nonce = request.headers.get('X-Canary-Nonce') ?? ''
-	const credential = request.headers.get('X-Canary-Credential') ?? ''
-	if (!secret?.trim()) return new Response(null, { status: 503 })
+	const authorization = request.headers.get('Authorization') ?? ''
+	const credential = secret?.trim()
+	if (!credential) return new Response(null, { status: 503 })
 	if (
 		!noncePattern.test(nonce) ||
-		!(await timingSafeEqualString(credential, secret.trim()))
+		!authorization.startsWith('Bearer ') ||
+		!(await timingSafeEqualString(authorization.slice(7), credential))
 	) {
 		return new Response(null, { status: 401 })
 	}
-	return new Response(await canaryMarker(secret.trim(), nonce), {
+	return new Response(await canaryMarker(credential, nonce), {
 		headers: { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain' },
 	})
 }

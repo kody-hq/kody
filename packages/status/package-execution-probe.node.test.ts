@@ -29,7 +29,7 @@ test('requires a real, nonce-bound verifier response and never publishes raw err
 				method: 'POST',
 				headers: {
 					'X-Canary-Nonce': body.params.nonce,
-					'X-Canary-Credential': inject ? config.credential : '',
+					...(inject ? { Authorization: `Bearer ${config.credential}` } : {}),
 				},
 			}),
 			config.credential,
@@ -69,6 +69,29 @@ test('requires a real, nonce-bound verifier response and never publishes raw err
 		state = applied.state
 	}
 })
+
+test.each([
+	{},
+	{ Authorization: 'Bearer wrong' },
+	{ Authorization: config.credential },
+	{ 'X-Canary-Credential': config.credential },
+])(
+	'rejects credentials without a valid bearer header (%j)',
+	async (headers) => {
+		const request = new Request(
+			'https://status.example.com/__maintenance/package-canary-verify',
+			{
+				method: 'POST',
+				headers: new Headers(
+					Object.entries({ ...headers, 'X-Canary-Nonce': 'a'.repeat(32) }),
+				),
+			},
+		)
+		expect((await verifyPackageCanary(request, config.credential)).status).toBe(
+			401,
+		)
+	},
+)
 
 test('skips missing configuration without calling execute', async () => {
 	const fetcher = vi.fn<typeof fetch>()

@@ -6,9 +6,9 @@ this fixture and credential use only for the mapped canary key.
 
 1. Generate a random 32-byte value. Set it as `STATUS_PACKAGE_CANARY_CREDENTIAL`
    on the status worker and save it as a Kody Key with provider `status-canary`,
-   the status worker's hostname as its only approved host, and header placement
-   `X-Canary-Credential: {value}`. Map the key to the package's `status-canary`
-   need for the canary principal.
+   the status worker's hostname as its only approved host, and the default
+   scoped credential injection (`Authorization: Bearer {value}`). Map the key to
+   the package's `status-canary` need for the canary principal.
 2. Mint a renewable headless API token with the `org:execute` scope and the
    least-privilege profile that can run the fixture and use its key. Set
    `STATUS_PACKAGE_EXECUTE_CANARY_TOKEN` last, after the import and mapping are
