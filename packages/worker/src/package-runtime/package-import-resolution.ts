@@ -1,4 +1,5 @@
 import { getOrgById, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { getApiTokenRecord } from '#worker/api-tokens/service.ts'
 import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
 import {
 	findSavedPackageIdByOwnerRedirect,
@@ -7,10 +8,12 @@ import {
 } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
+	canSeeResource,
 	checkPermission,
 	computeEffectivePermissions,
 	getPermissionRequest,
 	getRequestPermissions,
+	isLivePersonRequest,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 
@@ -45,11 +48,21 @@ async function visibleImportOwnerSlug(input: {
 		!request?.actor ||
 		request.org.id !== input.orgId ||
 		request.attribution.kind !== 'user' ||
+		!isLivePersonRequest(request) ||
 		request.credential.profileId
 	) {
 		return null
 	}
 	const db = input.env.APP_DB
+	if (request.credential.kind === 'api-token') {
+		if (!request.credential.id) return null
+		const token = await getApiTokenRecord({
+			db,
+			userId: request.actor.userId,
+			tokenId: request.credential.id,
+		})
+		if (token?.org_binding !== 'user') return null
+	}
 	const owner = await findPublicOwnerIdentityByHandle({
 		db,
 		handle: input.scope,
@@ -71,14 +84,11 @@ async function visibleImportOwnerSlug(input: {
 		request: {
 			...request,
 			org: binding.org,
+			credential: { ...request.credential, orgId: binding.org.id },
 			membership: binding.role ? { role: binding.role } : null,
 		},
 	})
-	const resource = packageResource(row)
-	return checkPermission(access, 'package:read', resource).allowed ||
-		checkPermission(access, 'package:execute', resource).allowed
-		? binding.org.slug
-		: null
+	return canSeeResource(access, packageResource(row)) ? binding.org.slug : null
 }
 
 /**

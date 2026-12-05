@@ -1,6 +1,10 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
+import {
+	apiTokenLifetimeAliases,
+	mintApiToken,
+} from '#worker/api-tokens/service.ts'
 import { runWithRequestPermissions } from '#worker/authorization/authorize.ts'
 import { collectPackageStorageGrantIds } from '#mcp/run-kody-registry.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
@@ -145,6 +149,37 @@ test('only callers with access to a private package see its owning org, without 
 	const missing = await advice(callerId, '@owner/nonexistent')
 	expect(missing).toContain('--org <slug>')
 	expect(await advice(otherId)).toBe(missing)
+
+	const assertTokenAdvice = async (orgBinding: 'org' | 'user') => {
+		const token = await mintApiToken({
+			db,
+			userId: callerId,
+			name: `${orgBinding} token`,
+			orgBinding,
+			scopes: ['package:read'],
+			idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
+			maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
+			createdVia: 'api',
+		})
+		const request = sessionRequestContext(callerId)
+		return runWithRequestPermissions(
+			{
+				env,
+				request: {
+					...request,
+					credential: {
+						...request.credential,
+						kind: 'api-token',
+						id: token.id,
+						scopes: token.scopes,
+					},
+				},
+			},
+			() => missingSavedPackageAdvice({ env, orgId: callerId, packageName }),
+		)
+	}
+	expect(await assertTokenAdvice('user')).toBe(visible)
+	expect(await assertTokenAdvice('org')).toBe(missing)
 })
 
 test("an import resolved under another org's storage is wrong_org for the bound request", async () => {
