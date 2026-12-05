@@ -72,16 +72,19 @@ export function candidateArtifactsToken(deployToken: string) {
 	)
 }
 
-function node(args: Array<string>, env = process.env) {
+export function runCandidateCommand(
+	args: Array<string>,
+	{ env = process.env, captureOutput = false } = {},
+) {
 	try {
 		return execFileSync(process.execPath, args, {
 			env,
 			encoding: 'utf8',
-			stdio: ['ignore', 'pipe', 'pipe'],
+			stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', 'ignore'],
 		})
 	} catch {
 		throw new Error(
-			`Isolated candidate command failed: ${args.slice(0, 2).join(' ')}.`,
+			`Isolated candidate command failed: ${args.slice(0, args[1] === 'd1' ? 5 : 2).join(' ')}.`,
 		)
 	}
 }
@@ -166,14 +169,17 @@ export async function prepareCandidateStack(input: {
 	const platform = `packages/platform-worker/wrangler-${stack}.generated.json`
 	const bootstrap = `packages/platform-worker/wrangler-${stack}-bootstrap.generated.json`
 	const resources = outputs(
-		node([
-			'tools/ci/preview-resources.ts',
-			'ensure',
-			'--worker-name',
-			stack,
-			'--out-config',
-			origin,
-		]),
+		runCandidateCommand(
+			[
+				'tools/ci/preview-resources.ts',
+				'ensure',
+				'--worker-name',
+				stack,
+				'--out-config',
+				origin,
+			],
+			{ captureOutput: true },
+		),
 	)
 	const mode = resources.get('origin_deploy_mode')
 	if (input.requireExisting && mode !== 'steady')
@@ -191,7 +197,7 @@ export async function prepareCandidateStack(input: {
 		['runtime', runtime, 'platform'],
 		['platform', platform, 'runtime'],
 	] as const) {
-		node([
+		runCandidateCommand([
 			`tools/ci/${worker}-worker-config.ts`,
 			'generate',
 			'--env',
@@ -212,7 +218,7 @@ export async function prepareCandidateStack(input: {
 		])
 	}
 	for (const binding of ['APP_DB', 'AUDIT_DB'])
-		node([
+		runCandidateCommand([
 			'wrangler-env.ts',
 			'd1',
 			'migrations',
@@ -254,7 +260,7 @@ export async function prepareCandidateStack(input: {
 		}
 	}
 	function deploy(name: string, config: string) {
-		node([
+		runCandidateCommand([
 			'wrangler-env.ts',
 			'deploy',
 			'--name',
@@ -270,24 +276,27 @@ export async function prepareCandidateStack(input: {
 	if (!jobsDatabase || !repoBucket)
 		throw new Error('Missing isolated candidate data bindings.')
 	const jobs = outputs(
-		node([
-			'tools/ci/jobs-worker-resources.ts',
-			'ensure',
-			'--env',
-			'preview',
-			'--worker-name',
-			`${stack}-jobs`,
-			'--host-worker-name',
-			stack,
-			'--jobs-d1-name',
-			jobsDatabase,
-			'--out-config',
-			`packages/jobs-worker/wrangler-${stack}.generated.json`,
-		]),
+		runCandidateCommand(
+			[
+				'tools/ci/jobs-worker-resources.ts',
+				'ensure',
+				'--env',
+				'preview',
+				'--worker-name',
+				`${stack}-jobs`,
+				'--host-worker-name',
+				stack,
+				'--jobs-d1-name',
+				jobsDatabase,
+				'--out-config',
+				`packages/jobs-worker/wrangler-${stack}.generated.json`,
+			],
+			{ captureOutput: true },
+		),
 	)
 	const jobsConfig = jobs.get('jobs_wrangler_config')
 	if (!jobsConfig) throw new Error('Missing candidate jobs configuration.')
-	node([
+	runCandidateCommand([
 		'wrangler-env.ts',
 		'd1',
 		'migrations',
@@ -350,7 +359,7 @@ export async function prepareCandidateStack(input: {
 			CANDIDATE_ARTIFACTS_TOKEN: artifactsToken,
 		}
 		for (const worker of releaseWorkers)
-			node(
+			runCandidateCommand(
 				[
 					'tools/ci/sync-worker-secrets.ts',
 					'--env',
@@ -371,9 +380,9 @@ export async function prepareCandidateStack(input: {
 					'CLOUDFLARE_ARTIFACTS_API_TOKEN=CANDIDATE_ARTIFACTS_TOKEN',
 					'--include-empty',
 				],
-				env,
+				{ env },
 			)
-		node([
+		runCandidateCommand([
 			'tools/ci/api-worker-config.ts',
 			'--worker-name',
 			edgeName,

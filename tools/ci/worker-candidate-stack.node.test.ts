@@ -12,8 +12,24 @@ import {
 	candidateWorkerName,
 	rehearsalProbeStack,
 	rehearsalStack,
+	runCandidateCommand,
 } from './worker-candidate-stack.ts'
 import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
+
+test('candidate commands can complete without buffering migration output', () => {
+	expect(() =>
+		runCandidateCommand([
+			'-e',
+			'require("node:fs").writeSync(1, "x".repeat(2 ** 21))',
+		]),
+	).not.toThrow()
+	expect(
+		runCandidateCommand(['-p', '"binding=example"'], { captureOutput: true }),
+	).toBe('binding=example\n')
+	expect(() => runCandidateCommand(['-e', 'process.exit(1)'])).toThrow(
+		'Isolated candidate command failed',
+	)
+})
 
 test('candidate Artifacts prefers its dedicated credential and otherwise matches PR previews', () => {
 	try {
