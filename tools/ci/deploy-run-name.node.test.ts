@@ -30,3 +30,19 @@ test('production checks precede installs and worker mutations in the deploy job'
 	expect(jobs).toBeGreaterThan(dependencies)
 	expect(origin).toBeGreaterThan(jobs)
 })
+
+test('the Validate-triggered deploy verifies the tested tree artifact before worker mutations', () => {
+	const artifact = workflow.indexOf('name: Download tested Worker bundle')
+	const verify = workflow.indexOf('name: Verify tested Worker bundles')
+	expect(workflow).toContain(
+		'VALIDATE_RUN_ID: ${{ github.event.workflow_run.id }}',
+	)
+	expect(workflow).toContain(
+		'name: worker-release-${{ steps.tested_bundle.outputs.tree }}',
+	)
+	expect(artifact).toBeGreaterThan(0)
+	expect(verify).toBeGreaterThan(artifact)
+	expect(workflow.indexOf('name: ☁️ Deploy highlight worker')).toBeGreaterThan(
+		verify,
+	)
+})

@@ -119,7 +119,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '3'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '4'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -300,6 +300,38 @@ jobs:
       - name: 📥 Install Dependencies
         if: steps.sha_guard.outputs.should_deploy == 'true'
         run: npm ci
+
+      - name: Resolve tested Worker bundle
+        id: tested_bundle
+        if:
+          steps.sha_guard.outputs.should_deploy == 'true' && github.event_name
+          == 'workflow_run'
+        env:
+          VALIDATE_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          [[ "$VALIDATE_RUN_ID" =~ ^[0-9]+$ ]]
+          echo "run_id=$VALIDATE_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Download tested Worker bundle
+        if: steps.tested_bundle.outcome == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: worker-release-${{ steps.tested_bundle.outputs.tree }}
+          run-id: ${{ steps.tested_bundle.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: .tmp/release-download
+
+      - name: Verify tested Worker bundles
+        if: steps.tested_bundle.outcome == 'success' && success()
+        env:
+          RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/worker-release
+          tar -xzf .tmp/release-download/worker-release.tar.gz -C .tmp/worker-release
+          node tools/ci/worker-release-bundles.ts verify .tmp/worker-release "$RELEASE_TREE"
 
       # Provision these before origin, which binds them as services.
       - name: ☁️ Deploy highlight worker

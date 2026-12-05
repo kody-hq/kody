@@ -259,10 +259,26 @@ jobs:
         run: npm run api-docs:build
 
       - name: 📦 Worker startup bundles
+        id: worker_bundles
         if: ${{ !cancelled() }}
-        # Byte overage warns in the job summary and check annotations and
-        # never fails this step.
-        run: npm run worker-startup-bundles:check
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          export KODY_APP_COMMIT_SHA="$tree"
+          node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
+          node tools/ci/verify-redact-build.mjs .tmp/worker-release/origin
+          node tools/ci/worker-release-bundles.ts record .tmp/worker-release
+          tar -C .tmp/worker-release -czf .tmp/worker-release.tar.gz .
+
+      - name: Upload tested worker bundles
+        if: steps.worker_bundles.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-release-${{ steps.worker_bundles.outputs.tree }}
+          path: .tmp/worker-release.tar.gz
+          include-hidden-files: true
+          if-no-files-found: error
 
       - name: ⏱️ Worker startup time
         if: ${{ !cancelled() }}
@@ -300,6 +316,14 @@ jobs:
           # Advisory open-PR migration prefix scan. Missing auth skips it and
           # does not fail this step.
           GH_TOKEN: ${{ github.token }}
+
+      - name: Check migration expand and contract
+        if: ${{ !cancelled() }}
+        env:
+          MIGRATION_VALIDATION_BASE: >-
+            ${{ github.event.pull_request.base.sha ||
+            github.event.merge_group.base_sha || github.event.before || '' }}
+        run: node tools/ci/migration-contract.ts
 
       - name: 📚 Docs
         if: ${{ !cancelled() }}
@@ -1464,6 +1488,46 @@ jobs:
             echo "- PR: ${PR_URL}"
             echo "- passing Validate run with the same tree: ${STAMP_RUN_URL}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Identify the tested release artifact
+        id: reused_release
+        if: needs.tested_tree.outputs.skip == 'true'
+        env:
+          STAMP_RUN_URL: ${{ needs.tested_tree.outputs.stamp_run_url }}
+        run: |
+          set -euo pipefail
+          run_id="${STAMP_RUN_URL##*/}"
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the reused tree
+        if: needs.tested_tree.outputs.skip == 'true'
+        uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Resolve tree hash
+        id: reused_tree
+        if: needs.tested_tree.outputs.skip == 'true'
+        run: echo "hash=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Download exact bundles from the trusted Validate run
+        if: needs.tested_tree.outputs.skip == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.reused_release.outputs.run_id }}
+          name: worker-release-${{ steps.reused_tree.outputs.hash }}
+          path: .tmp/reused-worker-release
+
+      - name: Retain exact bundles on the main Validate run
+        if: needs.tested_tree.outputs.skip == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-release-${{ steps.reused_tree.outputs.hash }}
+          path: .tmp/reused-worker-release/worker-release.tar.gz
+          include-hidden-files: true
+          if-no-files-found: error
 
       - name: 📦 Checkout
         if: needs.tested_tree.outputs.skip != 'true'
