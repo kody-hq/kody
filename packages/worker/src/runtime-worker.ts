@@ -9,7 +9,6 @@ import {
 import { StorageRunner } from './storage-runner.ts'
 import { RunLog } from './run-records/run-log-do.ts'
 import { PackageRealtimeSession } from '#worker/package-runtime/realtime-session.ts'
-import { PackageAppRateLimitBucket } from '#worker/package-runtime/package-app-rate-limit.ts'
 import { DynamicCallableWorkflow } from '#worker/package-runtime/package-workflows.ts'
 import { PackageAppRuntimeBridge } from '#worker/package-runtime/package-app.ts'
 import { servePackageAppRequest } from '#worker/package-runtime/package-app-serve.ts'
@@ -60,7 +59,6 @@ export {
 	StorageRunner,
 	RunLog,
 	PackageRealtimeSession,
-	PackageAppRateLimitBucket,
 	DynamicCallableWorkflow,
 	PackageAppRuntimeBridge,
 	KodyFetchGateway,

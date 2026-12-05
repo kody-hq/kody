@@ -434,7 +434,7 @@
 					{
 						"class_name": "PackageAppRateLimitBucket",
 						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
-						"script_name": "kody-runtime",
+						"script_name": "kody-platform",
 					},
 				],
 			},
@@ -1142,7 +1142,7 @@
 					{
 						"class_name": "PackageAppRateLimitBucket",
 						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
-						"script_name": "kody-runtime",
+						"script_name": "kody-platform",
 					},
 				],
 			},

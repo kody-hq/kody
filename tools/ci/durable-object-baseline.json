@@ -311,7 +311,7 @@
 						{
 							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
 							"class_name": "PackageAppRateLimitBucket",
-							"script_name": "kody-runtime"
+							"script_name": "kody-platform"
 						},
 						{
 							"name": "EXECUTION_CONTEXT_SESSION",
@@ -391,7 +391,7 @@
 						{
 							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
 							"class_name": "PackageAppRateLimitBucket",
-							"script_name": "kody-runtime"
+							"script_name": "kody-platform"
 						},
 						{
 							"name": "EXECUTION_CONTEXT_SESSION",
@@ -498,15 +498,6 @@
 						"PackageRealtimeSession",
 						"PackageServiceInstance"
 					]
-				},
-				{
-					"tag": "app-rate-limits-v1",
-					"new_sqlite_classes": ["PackageAppRateLimitBucket"]
-				},
-				{
-					"tag": "app-rate-limits-v1",
-					"location": "env.preview.migrations",
-					"new_sqlite_classes": ["PackageAppRateLimitBucket"]
 				}
 			],
 			"protected_transfer_migrations": [
@@ -554,7 +545,8 @@
 						},
 						{
 							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
-							"class_name": "PackageAppRateLimitBucket"
+							"class_name": "PackageAppRateLimitBucket",
+							"script_name": "kody-platform"
 						},
 						{
 							"name": "USER_METER",
@@ -615,7 +607,8 @@
 						},
 						{
 							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
-							"class_name": "PackageAppRateLimitBucket"
+							"class_name": "PackageAppRateLimitBucket",
+							"script_name": "kody-platform"
 						},
 						{
 							"name": "USER_METER",
@@ -701,8 +694,17 @@
 					"new_sqlite_classes": ["FileRoom"]
 				},
 				{
+					"tag": "app-rate-limits-v1",
+					"new_sqlite_classes": ["PackageAppRateLimitBucket"]
+				},
+				{
 					"tag": "file-rooms-v1",
 					"new_sqlite_classes": ["FileRoom"],
+					"location": "env.preview.migrations"
+				},
+				{
+					"tag": "app-rate-limits-v1",
+					"new_sqlite_classes": ["PackageAppRateLimitBucket"],
 					"location": "env.preview.migrations"
 				}
 			],
@@ -806,8 +808,7 @@
 						},
 						{
 							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
-							"class_name": "PackageAppRateLimitBucket",
-							"script_name": "kody-runtime"
+							"class_name": "PackageAppRateLimitBucket"
 						},
 						{
 							"name": "EXECUTION_CONTEXT_SESSION",
@@ -875,8 +876,7 @@
 						},
 						{
 							"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
-							"class_name": "PackageAppRateLimitBucket",
-							"script_name": "kody-runtime"
+							"class_name": "PackageAppRateLimitBucket"
 						},
 						{
 							"name": "EXECUTION_CONTEXT_SESSION",

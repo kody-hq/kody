@@ -128,10 +128,6 @@
 			"tag": "v2",
 			"deleted_classes": ["PackageServiceInstance"],
 		},
-		{
-			"tag": "app-rate-limits-v1",
-			"new_sqlite_classes": ["PackageAppRateLimitBucket"],
-		},
 	],
 	"observability": {
 		"enabled": true,
@@ -190,11 +186,12 @@
 						"class_name": "PackageRealtimeSession",
 						"name": "PACKAGE_REALTIME_SESSION",
 					},
+					// Platform-worker classes reached cross-script (ADR 0034).
 					{
 						"class_name": "PackageAppRateLimitBucket",
 						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+						"script_name": "kody-platform",
 					},
-					// Platform-worker classes reached cross-script (ADR 0034).
 					{
 						"class_name": "UserMeter",
 						"name": "USER_METER",
@@ -481,10 +478,6 @@
 					"tag": "v2",
 					"deleted_classes": ["PackageServiceInstance"],
 				},
-				{
-					"tag": "app-rate-limits-v1",
-					"new_sqlite_classes": ["PackageAppRateLimitBucket"],
-				},
 			],
 			"worker_loaders": [
 				{
@@ -518,6 +511,7 @@
 					{
 						"class_name": "PackageAppRateLimitBucket",
 						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+						"script_name": "kody-platform",
 					},
 					{
 						"class_name": "UserMeter",
