@@ -1,6 +1,7 @@
 import { startStripeMock } from '../e2e/stripe-mock-server.ts'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:net'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,15 +30,40 @@ import {
 /** Same default as `playwright.config.ts` when `--port` is omitted. */
 export const defaultE2eWebServerPort = '3847'
 
+export function resolveE2eWebServerPort(args: ReadonlyArray<string>) {
+	// Vite keeps the last `--port`, in either form.
+	let portArg: string | undefined
+	for (const [index, arg] of args.entries()) {
+		if (arg === '--port') portArg = args[index + 1]
+		else if (arg.startsWith('--port=')) portArg = arg.slice('--port='.length)
+	}
+	return portArg && !portArg.startsWith('-') ? portArg : defaultE2eWebServerPort
+}
+
 export function resolveE2eWebServerHealthUrl(
 	args: ReadonlyArray<string>,
 	host = '127.0.0.1',
 ) {
-	const portIndex = args.indexOf('--port')
-	const portArg = portIndex === -1 ? undefined : args[portIndex + 1]
-	const port =
-		portArg && !portArg.startsWith('-') ? portArg : defaultE2eWebServerPort
-	return `http://${host}:${port}/health`
+	return `http://${host}:${resolveE2eWebServerPort(args)}/health`
+}
+
+/**
+ * Setup takes minutes before Vite binds its strict port. A server left on the
+ * port by an earlier run would answer Playwright's health check meanwhile, so
+ * the suite would test that stale server instead of this checkout.
+ */
+export async function findE2eWebServerPortInUseMessage(
+	port: number,
+	host = '127.0.0.1',
+) {
+	const error = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
+		const server = createServer()
+		server.once('error', resolve)
+		server.listen(port, host, () => server.close(() => resolve(null)))
+	})
+	if (!error) return null
+	if (error.code !== 'EADDRINUSE') throw error
+	return `Port ${port} is already in use, likely by an e2e web server from an earlier run. Stop it before running e2e, or set PLAYWRIGHT_BASE_URL to reuse a server on purpose.`
 }
 
 /**
@@ -184,6 +210,12 @@ async function startE2eWebServer() {
 	if (staleOrigin) {
 		throw new Error(staleOrigin)
 	}
+	const portInUse = await findE2eWebServerPortInUseMessage(
+		Number(resolveE2eWebServerPort(process.argv.slice(2))),
+	)
+	if (portInUse) {
+		throw new Error(portInUse)
+	}
 
 	// Pin before prepare/migrate so standalone `e2e:web-server` matches
 	// Playwright's webServer.env. migrate:e2e must use wrangler env=test D1
@@ -277,6 +309,8 @@ async function startE2eWebServer() {
 				'127.0.0.1',
 				// Fail on a busy port rather than testing another checkout's server.
 				'--strictPort',
+				'--port',
+				resolveE2eWebServerPort(extraArgs),
 				...extraArgs,
 			],
 			{

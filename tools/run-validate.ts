@@ -11,6 +11,7 @@ import {
 	type ValidateLeg,
 	validateConcurrency,
 	validateLegsByWeight,
+	prepareValidateCommand,
 	serialValidateCommand,
 } from './validate-gate.ts'
 
@@ -114,6 +115,12 @@ export async function runValidate(
 	}
 	// Fingerprint before suites so a mid-run edit cannot be certified (#3745).
 	const treeShaBefore = treeShaForWorktree(git)
+	const runSerial = options.runSerial ?? runShellCommand
+	const prepareStatus = await runSerial(prepareValidateCommand)
+	if (prepareStatus !== 0) {
+		log(`validate: ${prepareValidateCommand} failed`)
+		return prepareStatus
+	}
 	const grouped = validateLegsByWeight()
 	const runPool = options.runPool ?? runValidatePool
 	const [suite, build, check] = await Promise.all([
@@ -126,7 +133,6 @@ export async function runValidate(
 		log(`validate: failed legs: ${failed.join(', ')}`)
 		return 1
 	}
-	const runSerial = options.runSerial ?? runShellCommand
 	const status = await runSerial(serialValidateCommand)
 	if (status !== 0) return status
 	// Same tree already proven green: pre-push can skip knip + test:push (#3653).
