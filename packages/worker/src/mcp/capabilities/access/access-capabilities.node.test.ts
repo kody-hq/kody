@@ -208,7 +208,7 @@ test.each([
 		label: 'Admin without a grant',
 		role: 'admin',
 		holdings: [],
-		allowed: true,
+		allowed: false,
 	},
 	{
 		label: 'Member with a grant',
@@ -295,15 +295,9 @@ test.each([
 				/Missing package:/,
 			)
 		}
-		if (role === 'owner' || role === 'admin') {
-			await expect(grant(personId, 'package:write')).resolves.toMatchObject({
-				grant: { subject_id: personId, permissions: ['package:write'] },
-			})
-		} else {
-			await expect(grant(personId, 'package:write')).rejects.toThrow(
-				/Missing package:/,
-			)
-		}
+		await expect(grant(personId, 'package:write')).rejects.toThrow(
+			/Missing package:/,
+		)
 	},
 )
 
