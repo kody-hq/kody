@@ -59,6 +59,49 @@ test('falls back to a root LICENSE file when package.json declares nothing', () 
 	).toBe('Apache-2.0')
 })
 
+test('a license field wins over the legacy licenses array', () => {
+	expect(
+		readPublishedPackageLicense({
+			'package.json': JSON.stringify({
+				license: 'MIT',
+				licenses: [{ type: 'GPL-2.0' }],
+			}),
+		}),
+	).toBe('MIT')
+})
+
+test('SEE LICENSE IN reads only the named file', () => {
+	expect(
+		readPublishedPackageLicense({
+			'package.json': JSON.stringify({ license: 'SEE LICENSE IN ./TERMS.md' }),
+			'TERMS.md': mitText,
+			LICENSE: 'Apache License\nVersion 2.0, January 2004',
+		}),
+	).toBe('MIT')
+	expect(
+		readPublishedPackageLicense({
+			'package.json': JSON.stringify({ license: 'SEE LICENSE IN TERMS.md' }),
+			'TERMS.md': 'Proprietary. All rights reserved.',
+			LICENSE: mitText,
+		}),
+	).toBe('')
+})
+
+test('tells LGPL 3 apart from GPL 3', () => {
+	const preamble =
+		'Version 3, 29 June 2007\n\nCopyright (C) 2007 Free Software Foundation'
+	expect(
+		readPublishedPackageLicense({
+			LICENSE: `GNU LESSER GENERAL PUBLIC LICENSE\n${preamble}\nThis version of the GNU Lesser General Public License incorporates the terms of version 3 of the GNU General Public License.`,
+		}),
+	).toBe('LGPL-3.0')
+	expect(
+		readPublishedPackageLicense({
+			LICENSE: `GNU GENERAL PUBLIC LICENSE\n${preamble}`,
+		}),
+	).toBe('GPL-3.0')
+})
+
 test('returns an empty string when no license is declared or recognized', () => {
 	expect(
 		readPublishedPackageLicense({

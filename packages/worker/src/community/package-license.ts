@@ -47,6 +47,12 @@ const licenseTextMatchers: ReadonlyArray<{
 		matches: (text) => text.includes('mozilla public license version 2.0'),
 	},
 	{
+		spdx: 'LGPL-3.0',
+		matches: (text) =>
+			text.includes('gnu lesser general public license') &&
+			text.includes('version 3, 29 june 2007'),
+	},
+	{
 		spdx: 'GPL-3.0',
 		matches: (text) =>
 			text.includes('gnu general public license') &&
@@ -61,41 +67,55 @@ const licenseTextMatchers: ReadonlyArray<{
 	},
 ]
 
-function readManifestLicense(packageJsonContent: string | undefined): string {
-	if (!packageJsonContent) return ''
+function licenseTextSpdx(content: string): string {
+	const text = content.toLowerCase().replace(/\s+/g, ' ')
+	return (
+		licenseTextMatchers.find((matcher) => matcher.matches(text))?.spdx ?? ''
+	)
+}
+
+function declaredLicenseType(entry: unknown): string {
+	const value =
+		typeof entry === 'object' && entry !== null
+			? (entry as { type?: unknown }).type
+			: entry
+	return typeof value === 'string' ? value.trim() : ''
+}
+
+/** The manifest's license, '' for an unreadable named file, null when absent. */
+function readManifestLicense(files: Record<string, string>): string | null {
+	const packageJsonContent = files['package.json']
+	if (!packageJsonContent) return null
 	let manifest: unknown
 	try {
 		manifest = JSON.parse(packageJsonContent)
 	} catch {
-		return ''
+		return null
 	}
-	if (typeof manifest !== 'object' || manifest === null) return ''
+	if (typeof manifest !== 'object' || manifest === null) return null
 	const { license, licenses } = manifest as {
 		license?: unknown
 		licenses?: unknown
 	}
-	const declared = [
-		license,
-		...(Array.isArray(licenses) ? licenses : []),
-	].flatMap((entry) => {
-		const value =
-			typeof entry === 'object' && entry !== null
-				? (entry as { type?: unknown }).type
-				: entry
-		return typeof value === 'string' && value.trim() ? [value.trim()] : []
-	})
-	const [first] = declared
-	// "SEE LICENSE IN <file>" points at a file; read that file instead.
-	if (!first || /^see licen[cs]e in\b/i.test(first)) return ''
-	return declared.length > 1 ? `(${declared.join(' OR ')})` : first
+	const declared = declaredLicenseType(license)
+	if (declared) {
+		const seeFile = /^see licen[cs]e in\s+(.+)$/i.exec(declared)?.[1]?.trim()
+		if (!seeFile) return declared
+		const named = files[seeFile.replace(/^\.\//, '')]
+		return named ? licenseTextSpdx(named) : ''
+	}
+	const types = (Array.isArray(licenses) ? licenses : [])
+		.map(declaredLicenseType)
+		.filter(Boolean)
+	if (types.length === 0) return null
+	return types.length > 1 ? `(${types.join(' OR ')})` : types[0]!
 }
 
 function readLicenseFile(files: Record<string, string>): string {
 	for (const [path, content] of Object.entries(files)) {
 		if (!licenseFileNamePattern.test(path)) continue
-		const text = content.toLowerCase().replace(/\s+/g, ' ')
-		const match = licenseTextMatchers.find((matcher) => matcher.matches(text))
-		if (match) return match.spdx
+		const spdx = licenseTextSpdx(content)
+		if (spdx) return spdx
 	}
 	return ''
 }
@@ -103,5 +123,5 @@ function readLicenseFile(files: Record<string, string>): string {
 export function readPublishedPackageLicense(
 	files: Record<string, string>,
 ): string {
-	return readManifestLicense(files['package.json']) || readLicenseFile(files)
+	return readManifestLicense(files) ?? readLicenseFile(files)
 }
