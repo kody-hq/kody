@@ -582,8 +582,8 @@ any rotated refresh token through the same bot, using the existing production
 `DEPLOY_KODY_API_TOKEN`. The workflows share the production queue so two jobs
 cannot consume and overwrite the grant concurrently. Missing credentials fail
 with the secret name; no static MCP bearer is accepted. If rotation storage
-fails, restore bot access before retrying; if Kody no longer accepts the stored
-grant, run the consent helper again.
+fails, restore bot access before retrying. If Kody rejects the stored grant, run
+the consent helper again.
 
 On two consecutive live probe failures, Deploy sets
 `refs/heads/deploy-state/merge-freeze` and re-promotes the changed workers to
