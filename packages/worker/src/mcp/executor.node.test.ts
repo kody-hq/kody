@@ -1119,6 +1119,8 @@ test('a dynamic worker over its CPU limit is the owner outcome; other evaluate r
 		logs: [],
 		hostMediatedSideEffects: { dispatcherAttempts: 0, fetchAttempts: 0 },
 	})
+	expect(cpuLimit.error).toContain('https://kody.codes/docs/execution-contexts')
+	expect(cpuLimit.error).toContain('https://kody.codes/docs/local-execute')
 
 	await expect(
 		runExecutor({
@@ -1140,6 +1142,19 @@ test('a dynamic worker over its CPU limit is the owner outcome; other evaluate r
 			),
 		}),
 	).rejects.toThrow('Network connection lost.')
+})
+
+test('a dynamic worker over its memory limit returns actionable execute guidance', async () => {
+	const result = await runExecutor({
+		env: createExecutorTestEnv(
+			createEvaluateLoader(async () => {
+				throw new Error('Worker exceeded memory limit.')
+			}),
+		),
+	})
+	expect(result.error).toContain('Execution exceeded the per-run memory limit')
+	expect(result.error).toContain('Batch or paginate reads')
+	expect(result.error).toContain('https://kody.codes/docs/local-execute')
 })
 
 test('createExecuteExecutor rejects reserved provider names, keeps side-effect counts on DO reset, and disables dispatchers after completion', async () => {

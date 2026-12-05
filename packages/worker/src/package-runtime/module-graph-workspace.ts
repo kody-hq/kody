@@ -347,7 +347,7 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 				throw new SavedPackageNotFoundError(
 					parsed.packageName,
 					await missingSavedPackageAdvice({
-						db: input.env.APP_DB,
+						env: input.env,
 						orgId: input.userId,
 						packageName: parsed.packageName,
 					}),
