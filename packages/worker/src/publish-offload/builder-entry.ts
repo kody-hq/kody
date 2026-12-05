@@ -6,7 +6,11 @@
  * The CLI bundles this as `dist/publish-builder.js`. It needs no registry
  * bindings and can emit server Wasm modules for Kody to validate on upload.
  */
-import { buildPublishedPackageArtifactTargetBundle } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
+import {
+	buildPublishedPackageArtifactTargetBundle,
+	memoizePublishedPackageArtifactBuilders,
+} from '#worker/package-runtime/published-bundle-artifact-persist.ts'
+import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
 import { collectPublishedPackageArtifactTargets } from '#worker/package-runtime/package-artifact-targets.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
@@ -137,8 +141,9 @@ async function runPublishBuildTargets(
 		rootPackageId: input.rootPackageId,
 		prepareCache: new Map(),
 		linkKodyPackageImports: true,
+		sharedModules: new Map() as SharedNpmModuleCache,
 	}
-	const builders = {
+	const builders = memoizePublishedPackageArtifactBuilders({
 		buildAppBundle: async ({ entryPoint }: { entryPoint: string }) =>
 			await buildKodyAppBundle({ ...shared, entryPoint, cacheKey: null }),
 		buildAppClientBundle: async ({ entryPoint }: { entryPoint: string }) =>
@@ -155,7 +160,7 @@ async function runPublishBuildTargets(
 		}: {
 			entryPoint: string
 		}) => await buildKodyImportableModuleBundle({ ...shared, entryPoint }),
-	}
+	})
 	const built = []
 	for (const target of targets) {
 		const bundle = await buildPublishedPackageArtifactTargetBundle({

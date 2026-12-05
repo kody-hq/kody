@@ -1,0 +1,142 @@
+import { expect, test } from 'vitest'
+import {
+	collectSharedNpmModules,
+	createSharedNpmModulesPlugin,
+	createSharedNpmModulesRecorder,
+	packagesWithSeveralEntries,
+	placeSharedNpmModule,
+	type SharedNpmModuleCache,
+} from './shared-npm-modules.ts'
+
+const files = {
+	'node_modules/xstate/package.json': JSON.stringify({
+		name: 'xstate',
+		version: '5.0.0',
+		exports: {
+			'.': { import: './dist/xstate.esm.js' },
+			'./actors': { import: './actors/dist/xstate-actors.esm.js' },
+		},
+	}),
+	'node_modules/xstate/dist/xstate.esm.js':
+		'export function createMachine() {}\n',
+	'node_modules/xstate/actors/dist/xstate-actors.esm.js':
+		'export const fromPromise = 1\n',
+	'node_modules/cjs-only/package.json': JSON.stringify({
+		name: 'cjs-only',
+		main: 'index.js',
+	}),
+	'node_modules/cjs-only/index.js': 'module.exports = { value: 1 }\n',
+}
+
+function setupPlugin(input: {
+	fromShared?: boolean
+	excludedPackages?: ReadonlySet<string>
+}) {
+	const recorder = createSharedNpmModulesRecorder()
+	const plugin = createSharedNpmModulesPlugin({
+		files,
+		fromShared: input.fromShared ?? false,
+		excludedPackages: input.excludedPackages ?? new Set(),
+		recorder,
+	})
+	let resolve = null as
+		| ((args: {
+				path: string
+				resolveDir?: string
+				kind: string
+		  }) => { path: string; external: true } | undefined)
+		| null
+	plugin.setup({
+		onResolve(_options, callback) {
+			resolve = callback
+		},
+	})
+	return { recorder, resolve: resolve! }
+}
+
+test('ES module npm imports resolve to one shared module per entry file', () => {
+	const { recorder, resolve } = setupPlugin({})
+	expect(
+		resolve({ path: 'xstate', resolveDir: 'src', kind: 'import-statement' }),
+	).toEqual({
+		path: './.__kody_shared__/xstate+dist+xstate.esm.js/index.js',
+		external: true,
+	})
+	expect(
+		resolve({ path: 'xstate', resolveDir: '', kind: 'dynamic-import' }),
+	).toEqual({
+		path: './.__kody_shared__/xstate+dist+xstate.esm.js/index.js',
+		external: true,
+	})
+	expect([...recorder.keys]).toEqual([
+		['xstate+dist+xstate.esm.js', 'node_modules/xstate/dist/xstate.esm.js'],
+	])
+	expect(packagesWithSeveralEntries(recorder)).toEqual(new Set())
+	resolve({ path: 'xstate/actors', resolveDir: '', kind: 'import-statement' })
+	expect(packagesWithSeveralEntries(recorder)).toEqual(new Set(['xstate']))
+})
+
+test('shared modules import each other from their own directory', () => {
+	const { resolve } = setupPlugin({ fromShared: true })
+	expect(
+		resolve({
+			path: 'xstate',
+			resolveDir: 'node_modules/other/dist',
+			kind: 'import-statement',
+		}),
+	).toEqual({ path: '../xstate+dist+xstate.esm.js/index.js', external: true })
+})
+
+test('CommonJS, require, excluded, and unresolved imports stay inlined', () => {
+	const { recorder, resolve } = setupPlugin({
+		excludedPackages: new Set(['xstate']),
+	})
+	expect(
+		resolve({ path: 'cjs-only', resolveDir: '', kind: 'import-statement' }),
+	).toBeUndefined()
+	expect(
+		resolve({ path: 'xstate', resolveDir: '', kind: 'import-statement' }),
+	).toBeUndefined()
+	expect(
+		resolve({ path: 'missing', resolveDir: '', kind: 'import-statement' }),
+	).toBeUndefined()
+	expect(
+		setupPlugin({}).resolve({
+			path: 'xstate',
+			resolveDir: '',
+			kind: 'require-call',
+		}),
+	).toBeUndefined()
+	expect(recorder.keys.size).toBe(0)
+})
+
+test('shared modules are placed under their key and collected transitively', async () => {
+	const cache: SharedNpmModuleCache = new Map()
+	cache.set(
+		'a',
+		Promise.resolve({
+			modules: placeSharedNpmModule({
+				key: 'a',
+				mainModule: 'bundle.js',
+				modules: {
+					'bundle.js': 'import "../b/index.js"',
+					'abc.wasm': { wasm: new ArrayBuffer(1) },
+				},
+			}),
+			imports: ['b'],
+		}),
+	)
+	cache.set(
+		'b',
+		Promise.resolve({
+			modules: { '.__kody_shared__/b/index.js': 'import "../a/index.js"' },
+			imports: ['a'],
+		}),
+	)
+	const modules = await collectSharedNpmModules({ cache, keys: ['a'] })
+	expect(Object.keys(modules).sort()).toEqual([
+		'.__kody_shared__/a/abc.wasm',
+		'.__kody_shared__/a/index.js',
+		'.__kody_shared__/b/index.js',
+	])
+})

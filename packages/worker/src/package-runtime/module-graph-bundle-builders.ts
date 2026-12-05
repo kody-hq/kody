@@ -51,6 +51,16 @@ import {
 } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import { createWasmModulesPlugin } from './package-wasm-bundle-plugin.ts'
 import {
+	collectSharedNpmModules,
+	createSharedNpmModulesPlugin,
+	createSharedNpmModulesRecorder,
+	packagesWithSeveralEntries,
+	placeSharedNpmModule,
+	type SharedNpmModule,
+	type SharedNpmModuleCache,
+	type SharedNpmModulesRecorder,
+} from './shared-npm-modules.ts'
+import {
 	createAppEntrypointSource,
 	createExecuteEntrypointSource,
 	createImportableEntrypointSource,
@@ -201,7 +211,7 @@ function splitAttachedPublishedArtifactModules(
 	return { bundlerFiles, attachedModules }
 }
 
-async function createWorkerBundle(input: {
+type WorkerBundleInput = {
 	files: Record<string, string>
 	entryPoint: string
 	sourceFiles?: Record<string, string>
@@ -209,7 +219,82 @@ async function createWorkerBundle(input: {
 	attachedModulePaths?: ReadonlySet<string>
 	/** Ad hoc execute code gets no `.wasm` imports of its own (published packages only). */
 	rejectWasmImports?: boolean
-}) {
+	/** Publish builds: import ES module npm packages from shared modules. */
+	sharedModules?: SharedNpmModuleCache
+}
+
+async function createWorkerBundle(input: WorkerBundleInput) {
+	const cache = input.sharedModules
+	if (!cache) return await bundleWorkerFiles(input, null)
+	const { bundle, keys } = await bundleSharingNpmModules(input, cache, false)
+	const shared = await collectSharedNpmModules({ cache, keys: keys.keys() })
+	return {
+		...bundle,
+		modules: { ...(bundle.modules as WorkerLoaderModules), ...shared },
+	}
+}
+
+async function bundleSharingNpmModules(
+	input: WorkerBundleInput,
+	cache: SharedNpmModuleCache,
+	fromShared: boolean,
+) {
+	let excludedPackages = new Set<string>()
+	while (true) {
+		const recorder = createSharedNpmModulesRecorder()
+		const bundle = await bundleWorkerFiles(input, {
+			fromShared,
+			excludedPackages,
+			recorder,
+		})
+		const added = [...packagesWithSeveralEntries(recorder)].filter(
+			(name) => !excludedPackages.has(name),
+		)
+		if (added.length === 0) {
+			for (const [key, entryPath] of recorder.keys) {
+				if (cache.has(key)) continue
+				cache.set(key, buildSharedNpmModule(input, cache, key, entryPath))
+			}
+			return { bundle, keys: recorder.keys }
+		}
+		excludedPackages = new Set([...excludedPackages, ...added])
+	}
+}
+
+async function buildSharedNpmModule(
+	input: WorkerBundleInput,
+	cache: SharedNpmModuleCache,
+	key: string,
+	entryPath: string,
+): Promise<SharedNpmModule> {
+	const { bundle, keys } = await bundleSharingNpmModules(
+		{
+			files: input.files,
+			entryPoint: entryPath,
+			...(input.sourceFiles ? { sourceFiles: input.sourceFiles } : {}),
+			...(input.rejectWasmImports ? { rejectWasmImports: true } : {}),
+		},
+		cache,
+		true,
+	)
+	return {
+		modules: placeSharedNpmModule({
+			key,
+			mainModule: bundle.mainModule,
+			modules: bundle.modules as WorkerLoaderModules,
+		}),
+		imports: [...keys.keys()],
+	}
+}
+
+async function bundleWorkerFiles(
+	input: WorkerBundleInput,
+	sharing: {
+		fromShared: boolean
+		excludedPackages: ReadonlySet<string>
+		recorder: SharedNpmModulesRecorder
+	} | null,
+) {
 	const snapshotFiles = input.sourceFiles ?? input.files
 	const wasmModules = new Map<string, BundledWasmModule>()
 	assertNoPlatformSuppliedNodeModules({
@@ -242,6 +327,9 @@ async function createWorkerBundle(input: {
 			...(input.linkKodyPackageImports ? [kodyLinkedPackageImportsPlugin] : []),
 			...(input.attachedModulePaths?.size
 				? [createAttachedModulesExternalsPlugin(input.attachedModulePaths)]
+				: []),
+			...(sharing
+				? [createSharedNpmModulesPlugin({ files: input.files, ...sharing })]
 				: []),
 			createNodeModulesResolutionPlugin(input.files),
 			createUnresolvedRelativeImportsPlugin(),
@@ -342,6 +430,8 @@ export async function buildKodyModuleBundle(input: {
 	 * `dependencies` is empty; Kody resolves both when it commits the upload.
 	 */
 	linkKodyPackageImports?: boolean
+	/** Publish builds: one cache for every target, so each npm package is bundled once. */
+	sharedModules?: SharedNpmModuleCache
 	/**
 	 * Ad hoc execute: add each imported published artifact to the bundle as
 	 * its own modules, unchanged, and bundle only the rest of the graph.
@@ -393,6 +483,7 @@ export async function buildKodyModuleBundle(input: {
 			sourceFiles: input.sourceFiles,
 			linkKodyPackageImports: input.linkKodyPackageImports,
 			attachedModulePaths,
+			...(input.sharedModules ? { sharedModules: input.sharedModules } : {}),
 			rejectWasmImports: input.bundleContext === 'ad-hoc-execute',
 		})
 		const emittedModules: WorkerLoaderModules = {
@@ -491,6 +582,8 @@ export async function buildKodyImportableModuleBundle(input: {
 	 * `dependencies` is empty; Kody resolves both when it commits the upload.
 	 */
 	linkKodyPackageImports?: boolean
+	/** Publish builds: one cache for every target, so each npm package is bundled once. */
+	sharedModules?: SharedNpmModuleCache
 }) {
 	const prepared = await getOrPrepareKodyGraphFiles({
 		env: input.env,
@@ -519,6 +612,7 @@ export async function buildKodyImportableModuleBundle(input: {
 		entryPoint: bootstrapPath,
 		sourceFiles: input.sourceFiles,
 		linkKodyPackageImports: input.linkKodyPackageImports,
+		...(input.sharedModules ? { sharedModules: input.sharedModules } : {}),
 	})
 	const modules = {
 		...stripKodyRuntimeModules(bundle.modules as WorkerLoaderModules),
@@ -565,6 +659,8 @@ export async function buildKodyAppBundle(input: {
 	 * `dependencies` is empty; Kody resolves both when it commits the upload.
 	 */
 	linkKodyPackageImports?: boolean
+	/** Publish builds: one cache for every target, so each npm package is bundled once. */
+	sharedModules?: SharedNpmModuleCache
 }) {
 	const buildBundle = async () => {
 		const prepared = await getOrPrepareKodyGraphFiles({
@@ -594,6 +690,7 @@ export async function buildKodyAppBundle(input: {
 			entryPoint: bootstrapPath,
 			sourceFiles: input.sourceFiles,
 			linkKodyPackageImports: input.linkKodyPackageImports,
+			...(input.sharedModules ? { sharedModules: input.sharedModules } : {}),
 		})
 		const modules = {
 			...stripKodyRuntimeModules(bundle.modules as WorkerLoaderModules),

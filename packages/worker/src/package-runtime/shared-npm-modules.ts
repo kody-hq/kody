@@ -1,0 +1,181 @@
+import {
+	parseBarePackageSpecifier,
+	resolveNodeModulesImport,
+} from '@kody-internal/shared/node-modules-resolution.ts'
+import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
+import { normalizeWorkspaceModulePath } from './module-graph-path-basics.ts'
+
+/**
+ * npm packages a publish imports from several targets (xstate in most of a
+ * package's exports) are bundled once per publish as their own modules under
+ * `.__kody_shared__/<key>/`, and each target imports them instead of inlining
+ * a copy. The artifact store keeps one content-addressed blob per module
+ * group (see linked-artifact-store.ts), so a package is stored once too.
+ */
+export const sharedNpmModulePrefix = '.__kody_shared__'
+
+export type SharedNpmModule = {
+	/** This module group's files, keyed by their path in the bundle. */
+	modules: WorkerLoaderModules
+	/** Keys of the shared modules this one imports. */
+	imports: ReadonlyArray<string>
+}
+
+/** One publish's shared npm modules, by key. Share it across targets. */
+export type SharedNpmModuleCache = Map<string, Promise<SharedNpmModule>>
+
+export function sharedNpmModuleDirectory(key: string) {
+	return `${sharedNpmModulePrefix}/${key}`
+}
+
+export function sharedNpmModuleEntryPath(key: string) {
+	return `${sharedNpmModuleDirectory(key)}/index.js`
+}
+
+const commonJsMarkers =
+	/\bmodule\.exports\b|\bexports\.[A-Za-z_$][\w$]*\s*=|\brequire\s*\(|\bexports\s*\[/
+const esmExportMarker = /(^|[\s;}])export\s*[{*a-z]/m
+
+/**
+ * Only an ES module entry keeps the same exports as an external import.
+ * esbuild bridges a CommonJS entry's named imports only when it inlines it.
+ */
+function isSharableEntry(path: string, source: string | undefined) {
+	if (typeof source !== 'string') return false
+	if (!/\.(m?js)$/.test(path)) return false
+	return esmExportMarker.test(source) && !commonJsMarkers.test(source)
+}
+
+function sharedNpmModuleKey(resolvedPath: string) {
+	return normalizeWorkspaceModulePath(resolvedPath)
+		.replace(/^node_modules\//, '')
+		.replace(/\/node_modules\//g, '~')
+		.replace(/\//g, '+')
+		.replace(/[^\w.@+~-]/g, '_')
+}
+
+type ResolveArgs = { path: string; resolveDir?: string; kind: string }
+
+export type SharedNpmModulesRecorder = {
+	/** Shared module keys this build imports, with their entry file. */
+	keys: Map<string, string>
+	/** Entry files each package resolved to in this build. */
+	packageEntries: Map<string, Set<string>>
+}
+
+/**
+ * Externalizes bare imports of ES module npm packages to their shared module.
+ * `fromShared` builds a shared module itself, which sits two directories down.
+ */
+export function createSharedNpmModulesPlugin(input: {
+	files: Record<string, string>
+	fromShared: boolean
+	excludedPackages: ReadonlySet<string>
+	recorder: SharedNpmModulesRecorder
+}) {
+	const fs = {
+		readFile: (path: string) => input.files[path] ?? null,
+		fileExists: (path: string) => Object.hasOwn(input.files, path),
+	}
+	return {
+		name: 'kody-shared-npm-modules',
+		setup(build: {
+			onResolve(
+				options: { filter: RegExp },
+				callback: (
+					args: ResolveArgs,
+				) => { path: string; external: true } | undefined,
+			): void
+		}) {
+			build.onResolve({ filter: /^[^./]/ }, (args) => {
+				if (
+					args.kind !== 'import-statement' &&
+					args.kind !== 'dynamic-import'
+				) {
+					return
+				}
+				const parsed = parseBarePackageSpecifier(args.path)
+				if (!parsed || input.excludedPackages.has(parsed.packageName)) return
+				const resolution = resolveNodeModulesImport({
+					specifier: args.path,
+					importerDirectory: normalizeWorkspaceModulePath(
+						args.resolveDir ?? '',
+					),
+					kind: 'import',
+					fs,
+				})
+				if (resolution.kind !== 'resolved') return
+				if (!isSharableEntry(resolution.path, input.files[resolution.path])) {
+					return
+				}
+				const key = sharedNpmModuleKey(resolution.path)
+				input.recorder.keys.set(key, resolution.path)
+				const entries =
+					input.recorder.packageEntries.get(parsed.packageName) ?? new Set()
+				entries.add(resolution.path)
+				input.recorder.packageEntries.set(parsed.packageName, entries)
+				return {
+					path: input.fromShared
+						? `../${key}/index.js`
+						: `./${sharedNpmModuleEntryPath(key)}`,
+					external: true,
+				}
+			})
+		},
+	}
+}
+
+export function createSharedNpmModulesRecorder(): SharedNpmModulesRecorder {
+	return { keys: new Map(), packageEntries: new Map() }
+}
+
+/**
+ * Packages a build reached through more than one entry file. Two shared
+ * modules would each carry the package's internals (two copies of its state),
+ * so those packages stay inlined in that build.
+ */
+export function packagesWithSeveralEntries(recorder: SharedNpmModulesRecorder) {
+	const packages = new Set<string>()
+	for (const [name, entries] of recorder.packageEntries) {
+		if (entries.size > 1) packages.add(name)
+	}
+	return packages
+}
+
+/** Moves a shared module build's output under its directory. */
+export function placeSharedNpmModule(input: {
+	key: string
+	mainModule: string
+	modules: WorkerLoaderModules
+}): WorkerLoaderModules {
+	const directory = sharedNpmModuleDirectory(input.key)
+	const placed: WorkerLoaderModules = {}
+	for (const [path, module] of Object.entries(input.modules)) {
+		placed[
+			path === input.mainModule
+				? `${directory}/index.js`
+				: `${directory}/${path}`
+		] = module
+	}
+	return placed
+}
+
+/** Every shared module `keys` reaches, its own imports included. */
+export async function collectSharedNpmModules(input: {
+	cache: SharedNpmModuleCache
+	keys: Iterable<string>
+}): Promise<WorkerLoaderModules> {
+	const modules: WorkerLoaderModules = {}
+	const seen = new Set<string>()
+	const pending = [...input.keys]
+	while (pending.length > 0) {
+		const key = pending.pop()!
+		if (seen.has(key)) continue
+		seen.add(key)
+		const shared = await input.cache.get(key)
+		if (!shared) throw new Error(`Shared npm module "${key}" was not built.`)
+		Object.assign(modules, shared.modules)
+		pending.push(...shared.imports)
+	}
+	return modules
+}

@@ -519,6 +519,9 @@ export type PersistPublishedPackageArtifactTargetResult =
  * only after `serving_commit` advances. Per-target build failures are
  * isolated; a batch upsert failure marks built targets failed.
  */
+/** Prepared artifacts written per identity upsert (D1 batch). */
+export const publishedArtifactPersistFlushSize = 16
+
 export async function persistPublishedPackageArtifactTargets(
 	input: {
 		env: Env
@@ -533,10 +536,53 @@ export async function persistPublishedPackageArtifactTargets(
 	if (input.targets.length === 0) return []
 	const results: Array<PersistPublishedPackageArtifactTargetResult | null> =
 		input.targets.map(() => null)
-	const pending: Array<{
+	let pending: Array<{
 		index: number
 		prepared: PreparedPublishedBundleArtifactPersist
 	}> = []
+	// Write as targets are built so at most one flush of prepared artifacts
+	// (each with its modules) is held in memory, not the whole publish.
+	const flush = async () => {
+		const entries = pending
+		pending = []
+		if (entries.length === 0) return
+		try {
+			const rowIds = await upsertPreparedPublishedBundleArtifactRows(
+				entries.map(({ prepared }) => ({
+					env: prepared.env,
+					kvKey: prepared.kvKey,
+					rowInput: prepared.rowInput,
+				})),
+			)
+			for (const [persistOffset, entry] of entries.entries()) {
+				const target = input.targets[entry.index]
+				if (!target) continue
+				if (rowIds[persistOffset] == null) {
+					results[entry.index] = {
+						ok: false,
+						target,
+						error: new Error(
+							'Published bundle artifact identity write was refused (stale live commit).',
+						),
+					}
+					continue
+				}
+				await writePreparedPublishedBundleArtifact(entry.prepared)
+				results[entry.index] = {
+					ok: true,
+					target,
+					kvKey: entry.prepared.kvKey,
+				}
+			}
+		} catch (error) {
+			for (const entry of entries) {
+				const target = input.targets[entry.index]
+				if (!target) continue
+				if (results[entry.index]) continue
+				results[entry.index] = persistTargetFailure(target, error)
+			}
+		}
+	}
 	for (const [index, target] of input.targets.entries()) {
 		try {
 			const bundle = await buildPublishedPackageArtifactTargetBundle({
@@ -562,44 +608,9 @@ export async function persistPublishedPackageArtifactTargets(
 		} catch (error) {
 			results[index] = persistTargetFailure(target, error)
 		}
+		if (pending.length >= publishedArtifactPersistFlushSize) await flush()
 	}
-	if (pending.length > 0) {
-		try {
-			const written = pending.map(({ prepared }) => ({
-				env: prepared.env,
-				kvKey: prepared.kvKey,
-				rowInput: prepared.rowInput,
-			}))
-			const rowIds = await upsertPreparedPublishedBundleArtifactRows(written)
-			for (const [persistOffset, entry] of pending.entries()) {
-				const target = input.targets[entry.index]
-				if (!target) continue
-				if (rowIds[persistOffset] == null) {
-					results[entry.index] = {
-						ok: false,
-						target,
-						error: new Error(
-							'Published bundle artifact identity write was refused (stale live commit).',
-						),
-					}
-					continue
-				}
-				await writePreparedPublishedBundleArtifact(entry.prepared)
-				results[entry.index] = {
-					ok: true,
-					target,
-					kvKey: entry.prepared.kvKey,
-				}
-			}
-		} catch (error) {
-			for (const entry of pending) {
-				const target = input.targets[entry.index]
-				if (!target) continue
-				if (results[entry.index]) continue
-				results[entry.index] = persistTargetFailure(target, error)
-			}
-		}
-	}
+	await flush()
 	return results.map((result, index) => {
 		if (result) return result
 		const target = input.targets[index]
