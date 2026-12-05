@@ -68,13 +68,24 @@ export type DevServerStatus = {
 
 export type DevServerError = { seq: number; message: string; at: string }
 
+/** Overrides the package's local Kody state dir, so a second stack (`kody app check`) never shares it with `kody dev`. */
+export const localKodyStateDirEnvVar = 'KODY_DEV_STATE_DIR'
+
+/**
+ * A mock server is keyed by its local Kody state too: a stack on its own
+ * state dir (`kody app check`'s preview) never stands in for the package's
+ * `kody dev`, and execute only attaches to the server holding its state.
+ */
 export function devRegistryPath(
 	root: string,
 	target: KodyTarget,
 	cacheDir: string = userCacheDir(),
+	env: NodeJS.ProcessEnv = process.env,
 ): string {
+	const stateDir = env[localKodyStateDirEnvVar]
+	const scope = target === 'mock' && stateDir ? `\0${resolve(stateDir)}` : ''
 	const key = createHash('sha256')
-		.update(`${root}\0${target}`)
+		.update(`${root}\0${target}${scope}`)
 		.digest('hex')
 		.slice(0, 16)
 	return join(cacheDir, 'dev-servers', `${key}.json`)

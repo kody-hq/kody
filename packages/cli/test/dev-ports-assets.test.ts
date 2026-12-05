@@ -26,10 +26,7 @@ import {
 	listenDevServer,
 	parseDevPort,
 } from '../src/dev/dev-port.js'
-import {
-	devRegistryPath,
-	writeDevRegistration,
-} from '../src/dev/dev-registry.js'
+import { writeDevRegistration } from '../src/dev/dev-registry.js'
 import { PrebuildError, runPrebuild } from '../src/dev/prebuild.js'
 import { startPackageAppDev } from '../src/package-app-dev.js'
 import { loadPackageManifest } from '../src/package-manifest.js'
@@ -549,33 +546,6 @@ test('kody dev refuses to start a second server for the same package unless --po
 				return true
 			},
 		)
-	})
-})
-
-test('kody dev --port leaves the primary attach registry alone', async () => {
-	await withDevServer(async ({ server, root }) => {
-		// Own the registry under a different live pid so shutdown of the
-		// second server cannot delete it via removeDevRegistration's pid check.
-		await writeDevRegistration({
-			pid: process.ppid,
-			origin: server.localUrl,
-			port: server.port,
-			basePath: server.appBasePath,
-			target: 'mock',
-			root,
-		})
-		const registryPath = devRegistryPath(root, 'mock')
-		const before = await readFile(registryPath, 'utf8')
-		const code = await runDevServe({
-			target: 'mock',
-			auth: { token: 'mock', apiUrl: 'https://api.kody.codes' },
-			port: 0,
-			cwd: root,
-			io: { stdout: () => {}, stderr: () => {} },
-			serveOnce: true,
-		})
-		assert.equal(code, 0)
-		assert.equal(await readFile(registryPath, 'utf8'), before)
 	})
 })
 

@@ -157,6 +157,93 @@ test('kody dev --json emits NDJSON events and --ready-file is written before rea
 	}
 })
 
+test('kody dev --port registers for attach when no other server runs for the package', async () => {
+	const previousWorkerd = process.env.KODY_WORKERD_PATH
+	process.env.KODY_WORKERD_PATH = await ensureWorkerdBinary()
+	const root = await realpath(await mkdtemp(join(tmpdir(), 'kody-dev-port-')))
+	const cache = await mkdtemp(join(tmpdir(), 'kody-dev-port-cache-'))
+	const previousCache = process.env.KODY_CACHE_DIR
+	process.env.KODY_CACHE_DIR = cache
+	await cp(fixtureRoot, root, { recursive: true })
+	const auth = await resolveDevAuth({
+		target: 'mock',
+		token: 'mock',
+		apiUrl: 'https://api.kody.codes',
+		resetStorage: true,
+		packageId: 'local:sample-dev-package',
+	})
+	const ready: Array<{ port: unknown; registeredPort: unknown }> = []
+	try {
+		const code = await runDevServe({
+			target: 'mock',
+			auth,
+			cwd: root,
+			port: 0,
+			json: true,
+			serveOnce: true,
+			io: {
+				stdout: (text) => {
+					for (const line of text.split('\n').filter(Boolean)) {
+						const event = JSON.parse(line) as Record<string, unknown>
+						if (event.type !== 'ready') continue
+						const registration = JSON.parse(
+							readFileSync(devRegistryPath(root, 'mock', cache), 'utf8'),
+						) as { port: unknown }
+						ready.push({ port: event.port, registeredPort: registration.port })
+					}
+				},
+				stderr: () => {},
+			},
+		})
+		assert.equal(code, 0)
+		assert.equal(ready.length, 1)
+		assert.equal(ready[0]!.registeredPort, ready[0]!.port)
+	} finally {
+		await auth.closeMock?.()
+		if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
+		else process.env.KODY_CACHE_DIR = previousCache
+		if (previousWorkerd === undefined) delete process.env.KODY_WORKERD_PATH
+		else process.env.KODY_WORKERD_PATH = previousWorkerd
+		await rm(root, { recursive: true, force: true, maxRetries: 10 })
+		await rm(cache, { recursive: true, force: true, maxRetries: 10 })
+	}
+})
+
+test('a second mock kody dev --port is refused while one runs for the package', async () => {
+	await withDevServer(async ({ server, root }) => {
+		await writeDevRegistration({
+			pid: process.pid,
+			origin: server.localUrl,
+			port: server.port,
+			basePath: server.appBasePath,
+			target: 'mock',
+			root,
+		})
+		const auth = await resolveDevAuth({
+			target: 'mock',
+			token: 'mock',
+			apiUrl: 'https://api.kody.codes',
+			packageId: 'local:sample-dev-package',
+		})
+		try {
+			await assert.rejects(
+				runDevServe({
+					target: 'mock',
+					auth,
+					cwd: root,
+					port: 0,
+					serveOnce: true,
+					io: { stdout: () => {}, stderr: () => {} },
+				}),
+				(error: unknown) =>
+					(error as { code?: string }).code === 'dev_already_running',
+			)
+		} finally {
+			await auth.closeMock?.()
+		}
+	})
+})
+
 test('removeOwnedReadyFile only deletes the ready file when the pid still matches', async () => {
 	const dir = await mkdtemp(join(tmpdir(), 'kody-ready-file-'))
 	try {
@@ -287,6 +374,13 @@ test('dev registry keys by target and removeDevRegistration refuses successor/un
 			cache,
 		)
 		assert.notEqual(mockPath, prodPath)
+		const ownState = { KODY_DEV_STATE_DIR: '/state/app-check' }
+		assert.notEqual(
+			devRegistryPath('/pkg', 'mock', cache, ownState),
+			mockPath,
+			'a mock stack on its own state dir is not the package dev server',
+		)
+		assert.equal(devRegistryPath('/pkg', 'prod', cache, ownState), prodPath)
 		assert.equal(existsSync(mockPath), true)
 		assert.equal(existsSync(prodPath), true)
 
