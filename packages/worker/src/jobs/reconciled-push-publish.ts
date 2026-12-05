@@ -271,8 +271,7 @@ async function rebuildReconciledPushArtifacts<
 		})
 		return input.published
 	} catch (error) {
-		// A reset isolate retries with the next tick on the same commit.
-		if (isTransientDurableObjectResetError(error)) throw error
+		// Back on the last good commit, a later scan publishes HEAD again.
 		await settleFailedPublishRebuild({
 			env,
 			baseUrl: params.base_url,
@@ -282,7 +281,9 @@ async function rebuildReconciledPushArtifacts<
 			failedCommit: publishedCommit,
 			sentryScope: 'jobs.reconciled-push-publish.restore',
 		})
-		if (!isUserCodeError(error)) throw error
+		if (isTransientDurableObjectResetError(error) || !isUserCodeError(error)) {
+			throw error
+		}
 		return {
 			status: 'checks_failed',
 			failed_checks: [
