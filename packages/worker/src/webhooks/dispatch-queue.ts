@@ -358,12 +358,42 @@ async function runAttempt(
 		const pending = await parkPending(attempt, env)
 		if (pending) return pending
 	}
-	// Only a failed park or exhausted-row write retries past the budget; that
-	// attempt records the failure and parks, never runs.
 	if (attempt.attempts > webhookDispatchMaxRetries) {
-		return { kind: 'retry', reason: 'retry_budget_exhausted' }
+		return pastBudget(attempt, env)
 	}
 	return dispatchAttempt(attempt, env)
+}
+
+/**
+ * Only a failed park or exhausted-row write retries past the budget, so this
+ * attempt never runs the export. A finished row keeps its outcome; an
+ * unfinished one is recorded as exhausted before parking.
+ */
+async function pastBudget(
+	{ queueMessage, message }: DispatchAttempt,
+	env: Env,
+): Promise<DispatchDecision> {
+	let existing: Awaited<ReturnType<typeof getRunRecord>>
+	try {
+		existing = await withDeadline(runLogDeadline('read run record'), () =>
+			getRunRecord({
+				env,
+				userId: message.endpoint.userId,
+				runId: message.deliveryId,
+			}),
+		)
+	} catch (error) {
+		reportConsumerError('webhook-dispatch-run-record-read-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+		return { kind: 'park' }
+	}
+	const status = existing?.run.status
+	if (status === 'success') return { kind: 'ack' }
+	if (status != null && status !== 'running') return { kind: 'park' }
+	return { kind: 'retry', reason: 'retry_budget_exhausted' }
 }
 
 /**

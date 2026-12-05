@@ -511,6 +511,33 @@ test('an attempt past the retry budget records the failure and parks without run
 	expect(mocks.parkDeadLetterMessage).toHaveBeenCalledTimes(1)
 })
 
+test.each([
+	['success', 0],
+	['error', 1],
+] as const)(
+	'an attempt past the retry budget keeps a finished %s row and does not rerun',
+	async (status, parks) => {
+		mocks.dispatchWebhookInvocation.mockClear()
+		mocks.recordWebhookDelivery.mockClear()
+		mocks.parkDeadLetterMessage.mockClear().mockResolvedValue(undefined)
+		mocks.getRunRecord.mockResolvedValueOnce({
+			run: { status, metadata: {} },
+			logs: [],
+		})
+		const late = {
+			...createQueueMessage('late', createMessage()),
+			attempts: webhookDispatchMaxRetries + 1,
+		}
+
+		await handleWebhookDispatchQueue(createBatch([late]), emptyKvEnv)
+
+		expect(queueOutcome(late)).toEqual(acked)
+		expect(mocks.dispatchWebhookInvocation).not.toHaveBeenCalled()
+		expect(mocks.recordWebhookDelivery).not.toHaveBeenCalled()
+		expect(mocks.parkDeadLetterMessage).toHaveBeenCalledTimes(parks)
+	},
+)
+
 test('a DLQ replay runs the export even though its delivery row already failed', async () => {
 	mocks.dispatchWebhookInvocation.mockClear().mockResolvedValue(handledResponse)
 	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
