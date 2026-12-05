@@ -262,7 +262,7 @@ export const loadPackage = createServerFn({ method: 'GET' })
 				// Temporary and unshared so turning the setting off applies at once.
 				setResponseHeader('Cache-Control', 'private, no-store')
 				setResponseHeader('Vary', 'Cookie')
-				throw redirect({ href: appHref, statusCode: 302 })
+				throw redirect({ href: appHref, statusCode: 302, reloadDocument: true })
 			}
 		}
 		if (loaded.kind === 'no_access') {
