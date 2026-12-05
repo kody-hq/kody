@@ -4,6 +4,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
+	getOrgHandleClaim,
 	getOrgHandleClaimError,
 	orgHandleReservedError,
 	orgHandleTakenError,
@@ -75,4 +76,64 @@ test('getOrgHandleClaimError rejects handles claimed by an org slug or handle ro
 	expect(await getOrgHandleClaimError('handle-only', db)).toBe(
 		orgHandleTakenError,
 	)
+})
+
+test('getOrgHandleClaim lets a site admin skip name policy but not format or collisions', async () => {
+	const { db } = await createDb()
+	const siteAdmin = { isSiteAdmin: async () => true }
+	const nonAdmin = { isSiteAdmin: async () => false }
+	expect(await getOrgHandleClaim('kody-ops', db, undefined, nonAdmin)).toEqual({
+		error: orgHandleReservedError,
+		bypassedChecks: [],
+	})
+	expect(await getOrgHandleClaim('kody-ops', db, undefined, siteAdmin)).toEqual(
+		{
+			error: null,
+			bypassedChecks: ['built_in_reserved'],
+		},
+	)
+	expect(await getOrgHandleClaim('kody', db, undefined, siteAdmin)).toEqual({
+		error: null,
+		bypassedChecks: ['permanently_reserved', 'built_in_reserved'],
+	})
+	expect(
+		(await getOrgHandleClaim('-kody-', db, undefined, siteAdmin)).error,
+	).toMatch(/3 to 32 characters/)
+	await db
+		.prepare(
+			`INSERT INTO users (id, username, email, password_hash, stable_user_id)
+			 VALUES (1, 'admin', 'held@example.com', 'x', ?)`,
+		)
+		.bind(testStableUserIdFromEmail('held@example.com'))
+		.run()
+	expect(await getOrgHandleClaim('admin', db, undefined, siteAdmin)).toEqual({
+		error: orgHandleTakenError,
+		bypassedChecks: [],
+	})
+})
+
+test('getOrgHandleClaim skips operator-blocked names only for site admins', async () => {
+	const { db } = await createDb()
+	const env = {
+		BUNDLE_ARTIFACTS_KV: {
+			get: async () => ({
+				added: ['badword'],
+				removed: [],
+				updatedAt: '2026-01-01T00:00:00.000Z',
+				updatedBy: 'test',
+			}),
+		},
+	} as unknown as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>
+	expect(
+		(
+			await getOrgHandleClaim('badword', db, env, {
+				isSiteAdmin: async () => false,
+			})
+		).error,
+	).toBe(orgHandleReservedError)
+	expect(
+		await getOrgHandleClaim('badword', db, env, {
+			isSiteAdmin: async () => true,
+		}),
+	).toEqual({ error: null, bypassedChecks: ['operator_reserved'] })
 })
