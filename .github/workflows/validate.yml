@@ -303,6 +303,7 @@ jobs:
           path: .tmp/worker-release.tar.gz
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
 
       - name: ⏱️ Worker startup time
         if: ${{ !cancelled() }}
@@ -1552,6 +1553,7 @@ jobs:
           path: .tmp/reused-worker-release/worker-release.tar.gz
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
 
       - name: 📦 Checkout
         if: needs.tested_tree.outputs.skip != 'true'
