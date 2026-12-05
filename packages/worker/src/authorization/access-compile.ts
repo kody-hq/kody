@@ -672,6 +672,7 @@ function compileFromRoleAndGrants(input: {
 	epoch: number
 	role: OrgRole | null
 	grantRows: ReadonlyArray<GrantRow>
+	includeManagedResourceFloor?: boolean
 	/** The org's member-creation settings; they add to the Member preset. */
 	memberCreation?: OrgMemberCreation
 }): CompiledAccess {
@@ -688,7 +689,10 @@ function compileFromRoleAndGrants(input: {
 	const resourcePermissions = new Map<string, Set<OrgPermission>>()
 	applyGrantRows(input.grantRows, input.orgId, orgPerms, resourcePermissions)
 	const roleOnlyJobPermissions = new Set<OrgPermission>()
-	if (input.role === 'owner' || input.role === 'admin') {
+	if (
+		input.includeManagedResourceFloor &&
+		(input.role === 'owner' || input.role === 'admin')
+	) {
 		for (const permission of managedResourceFloor) {
 			if (permission.startsWith('job:') && !orgPerms.has(permission))
 				roleOnlyJobPermissions.add(permission)
@@ -932,6 +936,7 @@ export async function compileAccessForConfer(input: {
 	through: string | null
 	excludeBackfillSource?: string
 	resource?: GrantResourceScope
+	includeManagedResourceFloor?: boolean
 }) {
 	const { db, orgId, userId } = input
 	const state = (await readOrgEpochs(db, [orgId])).get(orgId)
@@ -970,6 +975,7 @@ export async function compileAccessForConfer(input: {
 			epoch: state.epoch,
 			role,
 			grantRows,
+			includeManagedResourceFloor: input.includeManagedResourceFloor,
 			memberCreation: state.memberCreation,
 		})
 	return {
@@ -1053,6 +1059,7 @@ async function compileUncached(
 			orgId: orgId as OwnerId,
 			epoch: epochs.get(orgId) ?? 0,
 			role: roles.get(orgId as OwnerId) ?? null,
+			includeManagedResourceFloor: true,
 			grantRows: [
 				...(liveGrantRows.get(orgId) ?? []),
 				...(allMembersRows.get(orgId) ?? []),

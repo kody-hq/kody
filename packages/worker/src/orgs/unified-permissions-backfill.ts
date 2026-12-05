@@ -380,6 +380,7 @@ async function processResourcePage(
 					now,
 					through: null,
 					resource: target,
+					includeManagedResourceFloor: true,
 				}).then(({ through }) =>
 					floorPermissions({
 						...target,
