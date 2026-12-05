@@ -9,8 +9,8 @@ import {
 
 test('large-org inventory and grant application stay within per-page bounds', async () => {
 	const fixtures = env as Env & {
-		TEST_MIGRATIONS: D1Migration[]
-		TEST_AUDIT_MIGRATIONS: D1Migration[]
+		TEST_MIGRATIONS: Array<D1Migration>
+		TEST_AUDIT_MIGRATIONS: Array<D1Migration>
 	}
 	const db = fixtures.APP_DB
 	await Promise.all([
@@ -79,7 +79,7 @@ test('large-org inventory and grant application stay within per-page bounds', as
 		createdAt: now,
 	}))
 	let triggerQueries = 0
-	const snapshotBatches: number[] = []
+	const snapshotBatches: Array<number> = []
 	let nextBatchStagesSnapshots = false
 	const testEnv = {
 		AUDIT_DB: fixtures.AUDIT_DB,
@@ -91,7 +91,7 @@ test('large-org inventory and grant application stay within per-page bounds', as
 				}
 				return db.prepare(sql)
 			},
-			batch(statements: D1PreparedStatement[]) {
+			batch(statements: Array<D1PreparedStatement>) {
 				if (nextBatchStagesSnapshots) {
 					snapshotBatches.push(statements.length)
 					nextBatchStagesSnapshots = false
