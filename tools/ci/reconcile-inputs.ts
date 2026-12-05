@@ -211,16 +211,14 @@ async function reconcileResources(
 		drift =
 			Number(outputs.get('resource_mutations')) > 0 ||
 			(prior?.hash === hash && prior.config !== config)
-		if (!full || (lane === 'origin' && reindex && !prior?.reindex))
+		if (
+			prior?.hash !== hash ||
+			prior.config !== config ||
+			(prior.reindex ?? false) !== reindex
+		)
 			stateCommit = writeProductionState(
 				state,
-				sealState(
-					key,
-					state.ref,
-					JSON.stringify(
-						full && prior ? { ...prior, reindex } : { hash, config, reindex },
-					),
-				),
+				sealState(key, state.ref, JSON.stringify({ hash, config, reindex })),
 			)
 	} else {
 		if (
