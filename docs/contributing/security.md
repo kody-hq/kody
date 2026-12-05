@@ -312,146 +312,109 @@ enforces:
 
 ### Member realtime re-authorization
 
-A member upgrade without a package-app visit session
-[gets `403`](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
-The Durable Object stores the person id, session `issuedAt` and cookie expiry,
-org handle and app slug, plus credential kind, token id, scopes, and profile
-chain for an `appOpenLink` visit. Member sockets close with `1008` in these
-cases:
+Member upgrades without a package-app visit session
+[get `403`](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
+The DO stores person id, session `issuedAt` and cookie expiry, org handle, app
+slug, and for `appOpenLink` visits credential kind, token id, scopes and profile
+chain. Member sockets close with `1008`:
 
 - `session-expired`: the access alarm
-  [closes an expired session](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
-  It targets the cookie's expiry, with a minimum scheduling delay of one second.
-  The
-  [app-message handlers](../../packages/worker/src/package-runtime/realtime-session.ts)
-  check expiry before sending a message or passing an inbound message to the
-  app.
+  [closes expired sessions](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
+  at cookie expiry (minimum delay one second);
+  [message handlers](../../packages/worker/src/package-runtime/realtime-session.ts)
+  check expiry before every send or inbound delivery.
 - `signed-out`:
   [app logout](../../packages/worker/src/app/package-app-oauth-host-auth.ts)
-  clears the cookie and makes a best-effort request to
-  [close the sockets opened by that visit session](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
-  If closing fails, the socket can remain open until the cookie expires.
+  clears the cookie and best-effort
+  [closes that visit's sockets](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts);
+  on failure a socket can live until cookie expiry.
 - `access-revoked`: the
-  [next recheck that detects lost access](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
-  closes the socket. The one-minute alarm uses
+  [next recheck that sees lost access](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
+  closes it. The one-minute alarm uses
   [`checkPackageAppVisitSession`](../../packages/worker/src/app/package-app-visit-authorization.ts),
-  which calls the same `authorizePackageAppVisitorForOrg` used for HTTP visits.
-  [If the check throws](../../packages/worker/src/package-runtime/realtime-session.ts),
-  the alarm logs the error and retries on a later alarm rather than closing the
-  socket based on that error.
+  the same `authorizePackageAppVisitorForOrg` as HTTP.
+  [A throwing check](../../packages/worker/src/package-runtime/realtime-session.ts)
+  logs and retries later instead of closing.
 
-Realtime serves apps a team org owns the same way. The upgrade goes through the
-HTTP serving path, so the visitor is resolved and authorized against the owning
-org exactly as for a page load, and a visitor HTTP would refuse gets no socket.
-Hooks run as the app's
-[runs-as person](../../packages/worker/src/package-runtime/package-app-authority.ts)
-in the owning org, checked live. When the app has nobody to run as (no chosen
-person and no known publisher, or that person left the org or is suspended),
-[the hook is refused](../../packages/worker/src/package-runtime/realtime-session.workers.test.ts)
-instead of running as anyone else. A team-org hook serves every socket, so the
-visit it carries
+Team-org apps: upgrades take the HTTP serving path, so a visitor HTTP would
+refuse gets no socket. Hooks run as the app's live-checked
+[runs-as person](../../packages/worker/src/package-runtime/package-app-authority.ts);
+with nobody to run as (no chosen person or publisher, or they left or are
+suspended)
+[the hook is refused](../../packages/worker/src/package-runtime/realtime-session.workers.test.ts).
+A team hook serves every socket, so its visit
 [names no visitor](../../packages/worker/src/package-runtime/realtime-session.node.test.ts):
-the runs-as person's identity, storage and consent are never handed to whoever
-sent the frame. Public sockets keep the approved-commit pin and the anonymous
-caps for team-org apps too.
+the runs-as identity, storage and consent never pass to frame senders. Public
+sockets keep the pin and caps.
 
 ### Redirects and origin configuration
 
-- **No redirect cycle:** the app origin only ever redirects _to_ a package-app
-  subdomain, the apex only redirects to a subdomain or the app origin, and a
-  subdomain only redirects within itself to drop a consumed token from the URL
-  (plus its bare `/`, which goes home to the app origin — a terminal hop, not
-  part of the handoff). A package-app request with no usable session terminates
-  in a `403` that links back to the app origin, so a browser that refuses the
-  cookie fails visibly instead of ping-ponging between hosts.
+- **No redirect cycle:** app origin only redirects _to_ a subdomain; apex only
+  to a subdomain or the app origin; a subdomain only to itself to drop a
+  consumed token (and bare `/` home, a terminal hop). No usable session ends in
+  a `403` linking to the app origin, so refused cookies fail visibly.
+- **Production fails closed** with `500` before running package code when
+  `PACKAGE_APP_BASE_URL` is missing, invalid, equal to `APP_BASE_URL` or on the
+  same registrable domain. No inline fallback.
+- **Non-production inline** (preview, tests, E2E, `npm run dev`) is
+  credential-stripped but same-origin: **not representative of production
+  isolation**. To test two origins locally set
+  `PACKAGE_APP_BASE_URL=http://packages.localhost:<port>` in
+  `packages/worker/.env`; `npm run dev` forwards it to the runtime Worker
+  (`tools/local-sibling-dev-config.ts`).
+- **Handoff:**
+  [authentication](./architecture/authentication.md#package-app-origin-handoff).
+- **"Is this URL ours":** `parsePackageSearchIdentity`
+  (`mcp/tools/package-search-identity.ts`) accepts
+  `https://{username}.<package-app host>/{leaf}`, `/@{username}/packages/{leaf}`
+  on app or apex, and `/account/packages/{packageId}` on the app origin (other
+  `/account/*` stay app-only). Untrusted markdown is the opposite:
+  `getSafeMarkdownLinkHref` refuses `/@...` and `/packages/...` on any host.
 
-Production fails closed with `500` before executing package code when
-`PACKAGE_APP_BASE_URL` is missing, invalid, equal to `APP_BASE_URL`, or on the
-same registrable domain. There is no production inline fallback.
-
-Preview, tests, E2E, and `npm run dev` may keep serving package apps inline when
-no package-app origin resolves. That path is still credential-stripped, but it
-is same-origin, so **do not treat a non-production inline run as representative
-of the production isolation boundary**. To exercise the two-origin flow locally,
-set `PACKAGE_APP_BASE_URL=http://packages.localhost:<port>` in
-`packages/worker/.env`; `npm run dev` forwards it to the runtime Worker, which
-owns package-app host routing (`tools/local-sibling-dev-config.ts`).
-
-The cross-site handoff (how the owner is recognized on the package-app subdomain
-without giving package code a first-party session) is documented in
-[`architecture/authentication.md`](./architecture/authentication.md#package-app-origin-handoff).
-
-Because hosted package apps are served from this deployment's own origins, code
-that decides whether a URL is "ours" must accept every production shape.
-`parsePackageSearchIdentity`
-(`packages/worker/src/mcp/tools/package-search-identity.ts`) accepts a
-`https://{username}.<package-app host>/{leaf}` URL, a
-`/@{username}/packages/{leaf}` URL on the app or package-app apex, and
-`/account/packages/{packageId}` on the app origin — so a URL copied out of a
-running package app resolves to that package — while other `/account/*` paths
-stay app-origin only. Untrusted markdown is the opposite case:
-`getSafeMarkdownLinkHref` refuses any `/@...` user-scope path and any
-`/packages/...` package-app mount path regardless of host, so a community README
-cannot link into either origin's package surface.
-
-**Out of scope (deliberate).** User-to-user isolation is complete: each owner's
-apps run on a distinct origin. Two packages owned by the **same** user still
-share that user's subdomain origin, so one of that owner's package apps can
-reach another's `__Host-kody_pkg_session`-authorized endpoints from the browser.
-That is a smaller blast radius than first-party access (all of it stays inside
-one owner's own data, since serving is `userId`-scoped and the session is bound
-to one account), but it is not zero.
+**Out of scope (deliberate).** Packages of the **same** owner share a subdomain,
+so one can reach another's `__Host-kody_pkg_session` endpoints from the browser.
+The blast radius stays inside that owner's data (serving is `userId`-scoped, the
+session bound to one account) but is not zero.
 
 **Operational follow-up (not code).** Submit `kody.run` to the
-[Public Suffix List](https://publicsuffix.org/submit/) for defense-in-depth
-(sibling subdomains treated as separate registrable domains by browsers). That
-requires a `_psl` TXT record on the zone and a PR to
-[publicsuffix/list](https://github.com/publicsuffix/list) by the domain owner,
-plus 2+ years remaining on the registration. Abuse/contact mail is
-`psl@kody.codes`, a reserved operator system inbox (same storage as `abuse@` and
-`security@`). Do not enable `allowPrivateDomains` on tldts:
-`readPackageAppZoneName` must keep resolving the public-suffix zone without the
-PRIVATE list. The `__Host-` cookie is the primary cookie-tossing control; PSL
-entry is an additional layer.
+[Public Suffix List](https://publicsuffix.org/submit/): needs a `_psl` TXT
+record, a PR to [publicsuffix/list](https://github.com/publicsuffix/list) by the
+domain owner and 2+ years of registration; contact `psl@kody.codes` (reserved
+operator inbox, like `abuse@` and `security@`). Do not enable
+`allowPrivateDomains` on tldts: `readPackageAppZoneName` must resolve the zone
+without the PRIVATE list. `__Host-` stays the primary control; PSL is extra.
 
 ## Non-canonical hosts
 
-All three product workers keep `workers_dev = true` so secret bulk-reapply does
-not drop zone routes. That leaves a second hostname (`*.workers.dev`) pointing
-at the same scripts as `kody.codes` and `kody.run`. WebAuthn `rpID` derives from
-the request host, and CSP/CORS reasoning assumes one origin, so production must
-not serve the app, `/mcp`, or OAuth on that trigger.
+All three product workers keep `workers_dev = true` (so secret bulk-reapply does
+not drop zone routes), which leaves `*.workers.dev` pointing at production
+scripts. WebAuthn `rpID` and CSP/CORS assume one origin, so production must not
+serve the app, `/mcp` or OAuth there.
 
-`refuseNonCanonicalProductionHost` (`packages/worker/src/app/canonical-host.ts`)
-runs at the start of origin, platform, and runtime `fetch`. In production
-(`!isNonProductionRuntime(env)`), a request whose host is not the `APP_BASE_URL`
-host, not a package-app apex or `{username}.<package-app host>` shape
-(`parsePackageAppRequestHost` / `getPackageAppBaseUrl`), and not an
-`APP_LEGACY_HOSTS` entry, receives `404` `{ error: 'not_found' }` with
-`Cache-Control: no-store`. Preview, local, and test runtimes skip the check
-because preview URLs are `*.workers.dev`.
+`refuseNonCanonicalProductionHost` (`app/canonical-host.ts`) runs first in
+origin, platform and runtime `fetch`. In production, a host that is not the
+`APP_BASE_URL` host, a package-app apex or `{username}.<package-app host>`
+(`parsePackageAppRequestHost` / `getPackageAppBaseUrl`), or an
+`APP_LEGACY_HOSTS` entry gets `404` `{ error: 'not_found' }` with
+`Cache-Control: no-store`. Preview, local and tests skip it (preview is
+`*.workers.dev`).
 
-Deploy health checks hit the origin at `APP_BASE_URL/health` when that var is
-set, and fall back to the workers.dev URL from `wrangler deploy` output.
-Platform and runtime health checks always use the workers.dev URL
-(`/__platform/health`, `/__runtime/health`). Those exact probe paths stay
-reachable on any host; every other workers.dev path that reaches a Worker in
-production is `404`. Public static files that Cloudflare serves before the
-Worker runs (`/favicon.svg`, `/fonts/…`, `/images/…`, hashed `/assets/…`
-bundles) answer on any host; they carry no user data and set no cookies.
+Exceptions: health probes (origin `APP_BASE_URL/health` when set, else the
+deploy's workers.dev URL; platform and runtime always workers.dev
+`/__platform/health`, `/__runtime/health`) answer on any host, as do static
+files Cloudflare serves before the Worker (`/favicon.svg`, `/fonts/…`,
+`/images/…`, hashed `/assets/…`), which carry no user data or cookies.
 
 ## Auth rate limiting
 
-Credential-accepting POST endpoints share one per-IP auth rate-limit bucket
-(`auth:ip:<ip>`, `packages/worker/src/app/rate-limit.ts`, default 10 requests
-per 60-second window). Deployed environments use the Cloudflare rate-limit
-binding (`AUTH_RATE_LIMITER` in `packages/worker/wrangler.jsonc`); local dev,
-tests, and self-hosted configs fall back to a D1 atomic limiter. Production
-fails closed: env validation (`packages/worker/src/app/env.ts`) rejects a
-production runtime without the binding, so the D1 fallback can never silently
-become the production limiter. The shared bucket means brute-force attempts
-cannot fan out across parallel paths. Covered HTTP paths (`rateLimitedAuthPaths`
-in `packages/worker/src/origin-handler.ts`):
+Credential POSTs share one per-IP bucket (`auth:ip:<ip>`, `app/rate-limit.ts`,
+default 10 per 60 s), so brute force cannot fan out. Deployed: binding
+`AUTH_RATE_LIMITER` (`wrangler.jsonc`); local, tests and self-hosted: a D1
+limiter (batched INSERT + COUNT in one transaction, no KV read-then-write race).
+`app/env.ts` rejects a production runtime without the binding. Excess gets `429`
+with `Retry-After`.
+
+`rateLimitedAuthPaths` (`origin-handler.ts`):
 
 - `POST /auth` (password login/signup)
 - `POST /auth/github`, `POST /auth/google`, `POST /auth/x`, `POST /auth/discord`
@@ -461,35 +424,24 @@ in `packages/worker/src/origin-handler.ts`):
 - `POST /webauthn/authentication` (passkey authentication)
 
 Password reset (`requestWebsitePasswordReset` / `confirmWebsitePasswordReset`)
-and two-factor login (`verifyWebsiteTwoFactor`) join the same `auth:ip` bucket
-from their Start functions. Two-factor management also uses a per-user
-`auth:2fa-manage` budget. Signed-in password change (`changePassword`) uses a
-per-user `password-change` budget only.
+and `verifyWebsiteTwoFactor` consume `auth:ip` from Start functions; two-factor
+management adds per-user `auth:2fa-manage`; signed-in `changePassword` uses only
+per-user `password-change`.
 
-Public signup requires Turnstile in production: both `TURNSTILE_SITE_KEY` and
-`TURNSTILE_SECRET_KEY` must be set or the worker refuses to boot. If either key
-is missing at request time, public forms refuse with a `503` (reported to
-Sentry) instead of failing open. Local development (`WRANGLER_IS_LOCAL_DEV`),
-previews, and tests may omit the keys and skip the challenge — including when
-local generated wrangler still copies `SENTRY_ENVIRONMENT=production`.
-
-Excess requests receive `429 Too Many Requests` with a `Retry-After` header. The
-D1 approach uses a batched INSERT + COUNT in a single transaction, avoiding the
-read-then-write race that KV-backed limiters suffer under concurrency.
+**Turnstile:** production refuses to boot without both `TURNSTILE_SITE_KEY` and
+`TURNSTILE_SECRET_KEY`; a key missing at request time makes public forms `503`
+(reported to Sentry), never fail open. Local dev (`WRANGLER_IS_LOCAL_DEV`, even
+with copied `SENTRY_ENVIRONMENT=production`), previews and tests may skip it.
 
 ## Sentry tunnel rate limiting
 
 `POST /sentry-tunnel` is unauthenticated and exempt from cross-origin
-protection, and its DSN check authorizes nothing: a Sentry DSN ships inside the
-client bundle. The forward target is always derived from the Worker's own
-`SENTRY_DSN`, so the exposure is ingestion quota and a polluted error stream
-rather than an open proxy. The handler therefore consumes a per-IP bucket
-(`sentry-tunnel:ip:<ip>`, 120 requests per 60-second window) before it buffers
-the body, using the `SENTRY_TUNNEL_RATE_LIMITER` binding when deployed and the
-same D1 limiter elsewhere. The ceiling clears steady error-replay traffic from
-one browser while capping a scripted flood. Requests without a `content-length`
-header are refused with `411 Length Required` so no unbounded body is read
-before the 10 MB cap can apply.
+protection; the DSN check authorizes nothing (DSNs ship in the bundle). The
+target always comes from the Worker's own `SENTRY_DSN`, so exposure is quota and
+noise, not an open proxy. Before buffering it consumes `sentry-tunnel:ip:<ip>`
+(120 per 60 s; `SENTRY_TUNNEL_RATE_LIMITER` deployed, D1 elsewhere), and refuses
+missing `content-length` with `411` so nothing unbounded is read before the 10
+MB cap.
 
 ## Password policy
 
