@@ -199,20 +199,13 @@ storage, OAuth grants, remote connectors).
 
 ## Secrets in capability handlers
 
-Capability arguments do not resolve legacy secret placeholders. If a capability
-needs a saved secret, look it up by name with `resolveSecret` (package access
-still applies) or tell callers to use execute-time `fetch(...)` placeholders so
-host approval remains the egress boundary. See
-[`secret-host-approval.md`](./secret-host-approval.md) and
-[0042](./decisions/0042-no-capability-input-secrets.md).
+Capability arguments never resolve secret placeholders
+([0042](./decisions/0042-no-capability-input-secrets.md)). Look a saved secret
+up by name with `resolveSecret` (package access applies) or have callers use
+execute-time `fetch(...)` placeholders so host approval stays the egress
+boundary ([secret host approval](./secret-host-approval.md)).
 
 ## Directory layout
-
-Organize capabilities by domain. Each domain folder should include a
-**`domain.ts`** that calls `defineDomain` and one or more capability modules.
-The domain module imports each capability from its defining file; consumers
-import the domain from `domain.ts` and individual capabilities from their own
-modules.
 
 ```text
 packages/worker/src/mcp/capabilities/
@@ -235,51 +228,35 @@ packages/worker/src/mcp/capabilities/
     value-delete.ts
 ```
 
-Use an existing domain when the capability clearly belongs there. Add a **new**
-domain when you introduce a new system boundary or ownership area (e.g.
-`calendar/`, `email/`, `storage/`):
+Each domain folder has a `domain.ts` calling `defineDomain` and importing each
+capability from its own file; consumers import from those files. Use an existing
+domain when it fits; add one for a new system boundary (`calendar/`, `email/`,
+`storage/`):
 
-1. Add a new key to `capabilityDomainNames` in `domain-metadata.ts` (this
-   extends the `BuiltinCapabilityDomain` union; `CapabilityDomain` itself is a
-   plain `string` so runtime MCP domains stay valid).
-2. Add `packages/worker/src/mcp/capabilities/<name>/domain.ts`, capability
-   files, and direct imports from those files in `domain.ts`.
-3. Add the new domain to `builtinDomainModuleLoaders` in `builtin-domains.ts`,
-   then run `npm run capabilities:manifest`.
+1. Add a key to `capabilityDomainNames` (`domain-metadata.ts`); this extends
+   `BuiltinCapabilityDomain`, while `CapabilityDomain` stays `string` for
+   runtime MCP domains.
+2. Add `<name>/domain.ts` and capability files.
+3. Add it to `builtinDomainModuleLoaders` and run
+   `npm run capabilities:manifest`.
 
-You do not edit `registry.ts` for routine additions—only `builtin-domains` and
-the domain modules.
+Routine additions never edit `registry.ts`.
 
 ## How to add one
 
-1. Create the capability file under the right domain folder.
-2. Export it with
-   `defineDomainCapability(capabilityDomainNames.<domain>, { ... })`.
-3. Add helpful `tags`/`keywords` when they improve search.
-4. Include the capability in that domain’s **`domain.ts`**:
-   `capabilities: [..., yourCapability]`.
-5. Import individual capabilities from their defining files wherever they are
-   used, then run `npm run capabilities:manifest`.
-6. Add or update focused `*.node.test.ts` or `*.workers.test.ts` coverage beside
-   the implementation for most MCP-visible behavior. Touch
-   `packages/worker/src/mcp/*.mcp-e2e.test.ts` only when the behavior truly
-   depends on the real MCP transport, OAuth handshake, or hosted package app
-   session wiring.
-7. After deployed changes materially alter capability names, descriptions,
-   keywords, or schemas, production deploy refreshes builtin capability vectors
-   via the guarded `POST /__maintenance/reindex-capabilities` endpoint with
-   `{ "phases": ["capabilities"] }`. User-owned memory, job, and saved-package
-   vectors upsert on write. Unchanged embed text and Vectorize metadata (same
-   model, dimensions, and fingerprint version) skip embed and Vectorize upsert.
-   For a full rebuild (embedding model, pooling, Vectorize index dimensions, or
-   disaster recovery), POST `{ "force": true }` without `phases` (or with every
-   kind). Pooling-only changes and Vectorize data loss both need `force` so
-   matching fingerprints do not skip upserts. Each POST is time-budgeted; if the
-   JSON response has `complete: false`, POST again with
-   `{ "cursor": <response.cursor> }` (and the same `phases` / `force` when you
-   set them) until `complete` is true.
-
-Example (assuming `example` exists in `capabilityDomainNames`):
+1. Create the file in the domain folder and export
+   `defineDomainCapability(capabilityDomainNames.<domain>, { ... })`, with
+   `tags` / `keywords` when they help search.
+2. Add it to `capabilities: [...]` in `domain.ts` and run
+   `npm run capabilities:manifest`.
+3. Test beside the implementation ([Testing](#testing)).
+4. Name, description, keyword or schema changes refresh builtin vectors on
+   production deploy via `POST /__maintenance/reindex-capabilities`
+   `{ "phases": ["capabilities"] }`; user memory, job and package vectors upsert
+   on write. Full rebuilds (model, pooling, dimensions, DR, Vectorize loss) use
+   `{ "force": true }`; repeat with `{ "cursor": <response.cursor> }` (same
+   `phases` / `force`) while `complete: false`
+   ([Vectorize contract](./architecture/data-storage/contracts.md)).
 
 ```ts
 import { z } from 'zod'
@@ -327,102 +304,52 @@ export const exampleDomain = defineDomain({
 
 ## Handler guidance
 
-Keep handlers focused on host-side work. The sandboxed model code should only
-orchestrate capability calls; it should not hold credentials or perform raw
-network access.
+Handlers do host-side work (D1, R2, third-party APIs with env secrets,
+Cloudflare APIs, containers or sandboxes) with `CapabilityContext` (`env`
+bindings and `callerContext`). Sandboxed code only orchestrates calls; it holds
+no credentials and does no raw network access.
 
-For secret-aware outbound requests, treat host approval as admin-only policy. Do
-not add MCP-side or execute-time mutation paths for a secret's allowed hosts.
-Only the authenticated account admin UI may widen that policy.
-
-`CapabilityContext` provides:
-
-- `env`: access to Cloudflare bindings such as D1, KV, R2, AI, and Worker
-  Loader-backed integrations
-- `callerContext`: request/user metadata from the MCP request handler
-
-Use handlers for things like:
-
-- D1 reads, writes, and migrations
-- R2 object operations
-- third-party API calls with secrets from env
-- Cloudflare product APIs
-- containers or sandbox orchestration
-
-If a capability surfaces secret metadata or secret-using network behavior, make
-the description explicit about the approval model:
-
-- secret save/update does not authorize outbound use
-- a blocked host must be approved through the account admin UI
-- the agent should stop and surface the approval link instead of retrying
+Secret host approval is admin-only policy: add no MCP or execute-time path that
+widens a secret's allowed hosts. Capabilities touching secret metadata or
+secret-using egress must say that saving does not authorize use, blocked hosts
+are approved in the account UI, and agents should surface the approval link
+instead of retrying.
 
 ## Testing
 
-Public MCP behavior should be verified through the compact tool surface:
-
-- use `search` with a **query** string to confirm the capability surfaces in
-  ranked results
-- use `execute` to confirm the capability runs correctly
-
-Prefer `*.node.test.ts` and `*.workers.test.ts` for capability behavior. Reserve
-`packages/worker/src/mcp/*.mcp-e2e.test.ts` for a very small number of real MCP
-contract smoke tests. See the
-[test flavor decision matrix](./test-runners.md#test-flavor-decision-matrix) for
-when each flavor is appropriate.
-
-Registry invariants (duplicate capability names, domain/capability mismatches,
-duplicate domain registration) are covered in
-`packages/worker/src/mcp/capabilities/build-capability-registry.node.test.ts`.
-
-Use filename suffixes to choose the Vitest project:
-
-- `*.node.test.ts`: runs in the Node unit project
-- `*.workers.test.ts`: runs in the Cloudflare Workers unit project
-- `*.mcp-e2e.test.ts`: runs in the dedicated MCP E2E project
+- Verify MCP behavior through `search` (a **query** surfaces it) and `execute`.
+- Prefer `*.node.test.ts` (Node project) and `*.workers.test.ts` (Workers
+  project); `*.mcp-e2e.test.ts` (MCP E2E project) only for a few real transport,
+  OAuth handshake or hosted package-app session smokes
+  ([test flavors](./test-runners.md#test-flavor-decision-matrix)).
+- Registry invariants (duplicate names, domain mismatches, duplicate domains):
+  `build-capability-registry.node.test.ts`.
 
 ## Naming
 
-- Use camelCase JavaScript-identifier capability names so they can be called as
-  `kody.packageGet(...)`. `defineCapability` rejects non-identifiers, reserved
-  words, and snake_case for builtin names. MCP-synthesized tools keep their
-  upstream names and are called as `kody.mcp["server"].tool_name(...)`.
-- Prefer `<domain><Noun><Verb>` or `<domain><Verb>` names for new capabilities.
-  Keep the domain prefix unless the capability is one of the intentionally tiny
-  public/meta primitives (`search`, `execute`) where the short name is already
-  part of the contract.
-- Keep names action-oriented, specific, and boring. Avoid temporary project
-  names, implementation details, brand names, or current product UI labels
-  unless those terms are the stable user-facing concept forever.
-- Use singular nouns for single-entity operations (`packageGet`) and plural
-  nouns only when the object being manipulated is itself plural.
-- Treat capability names as persisted contracts. Real users can reference them
-  from saved packages, jobs, and secret allowlists.
-- Avoid introducing new public MCP tool names for individual capabilities.
+- camelCase identifiers callable as `kody.packageGet(...)`; `defineCapability`
+  rejects non-identifiers, reserved words and snake_case for builtins. MCP tools
+  keep upstream names: `kody.mcp["server"].tool_name(...)`.
+- Prefer `<domain><Noun><Verb>` or `<domain><Verb>`; only tiny meta primitives
+  (`search`, `execute`) drop the prefix.
+- Action-oriented, specific, boring: no project names, implementation details,
+  brands or UI labels unless they are permanent concepts. Singular nouns for
+  single-entity operations (`packageGet`).
+- Names are persisted contracts (saved packages, jobs, secret allowlists).
 
 ## Compatibility and versioning policy
 
-Capability names, input field names, output field names, domain ids, and MCP
-synthesized names are compatibility contracts once real users can reference
-them. Treat every change as if it might affect saved user code. Do not add
-alias/deprecation machinery for a cleanup pass.
+Capability names, input and output fields, domain ids and MCP synthesized names
+are compatibility contracts once users can reference them. No alias or
+deprecation machinery for cleanup passes.
 
-- Inputs are additive-only. Add optional fields first; never make an existing
-  optional field required for an existing capability name.
-- Outputs are additive-only. Never remove or rename an output field, even if the
-  field looks awkward or inconsistently cased.
-- Capability renames need an explicit compatibility plan before implementation.
-  Do not straddle old and new names during a cleanup pass.
-- Raw JSON Schema inputs are an escape hatch. If a capability cannot use Zod,
-  the handler must validate the args explicitly before reading them.
-- MCP server capability entity ids use `mcp:<name>:<tool>` (for example
-  `mcp:home:set_pin`). The connected server itself is
-  `search({ entity: "mcp-server:<name>" })` (for example `mcp-server:home`).
-  Unscoped search ranks that server, not every discovered tool. In
-  execute/runtime code, MCP tools are not flat functions. Use
-  `kody.mcp["<name>"].<tool>(input)`, for example
-  `kody.mcp["home"].set_pin({ pin })`.
-- MCP server descriptions, keywords, schemas, and annotations cross a trust
-  boundary from the remote server into Kody search and execute. Keep them
-  concise, non-secret, and stable; Kody records MCP server provenance on
-  synthesized capability metadata so hosts and logs can distinguish built-ins
-  from server-provided actions.
+- Inputs and outputs are additive-only: never make an optional input required,
+  never remove or rename an output field.
+- Renames need an explicit compatibility plan first.
+- Raw JSON Schema inputs must be validated explicitly in the handler.
+- MCP tool entity ids are `mcp:<name>:<tool>` (`mcp:home:set_pin`); the server
+  is `search({ entity: "mcp-server:<name>" })`, and unscoped search ranks the
+  server, not every tool. Runtime calls are `kody.mcp["home"].set_pin({ pin })`.
+- MCP server descriptions, keywords, schemas and annotations cross a trust
+  boundary: keep them concise, non-secret and stable. Kody records server
+  provenance on synthesized metadata.
