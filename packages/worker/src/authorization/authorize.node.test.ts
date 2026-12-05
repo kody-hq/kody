@@ -316,14 +316,14 @@ test('a credential denial names the credential by family and name, not by id', (
 		denial(checkPermission(memberAccess, 'secret:use', credential('apiKey')))
 			.message,
 	).toBe(
-		'Missing secret:use on secret apiKey. An org Owner can grant it if they hold this permission.',
+		'Missing secret:use on secret apiKey. An org Owner can grant Use on this org credential. See https://github.com/kody-hq/kody/blob/main/docs/use/secrets-and-values.md.',
 	)
 	expect(
 		denial(
 			checkPermission(memberAccess, 'integration:use', credential('google')),
 		).message,
 	).toBe(
-		'Missing integration:use on integration google. An org Owner can grant it if they hold this permission.',
+		'Missing integration:use on integration google. An org Owner can grant Use on this org credential. See https://github.com/kody-hq/kody/blob/main/docs/use/secrets-and-values.md.',
 	)
 })
 

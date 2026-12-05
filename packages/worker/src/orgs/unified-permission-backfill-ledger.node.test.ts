@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	checkpointBackfill,
@@ -12,20 +12,9 @@ import {
 
 test('retries preserve an org cursor without letting a stale attempt advance it or block another org', async () => {
 	using sqlite = new DatabaseSync(':memory:')
-	sqlite.exec(`
-		CREATE TABLE orgs (id TEXT PRIMARY KEY, deleted_at TEXT, suspended_at TEXT, access_epoch INTEGER NOT NULL DEFAULT 0);
-		INSERT INTO orgs (id) VALUES ('a'), ('b');
-		CREATE TABLE unified_permission_coverage (org_id TEXT PRIMARY KEY, activated_at TEXT, verified_epoch INTEGER);
-	`)
-	sqlite.exec(
-		readFileSync(
-			new URL(
-				'../../migrations/0359-unified-permission-backfill-ledger.sql',
-				import.meta.url,
-			),
-			'utf8',
-		),
-	)
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	sqlite.exec(`INSERT INTO orgs (id, slug, created_at, updated_at) VALUES
+		('a', 'alpha', '2026-12-01', '2026-12-01'), ('b', 'beta', '2026-12-01', '2026-12-01')`)
 	const db = createD1FromSqlite(sqlite)
 	const start = (orgId: string, workflowId: string) =>
 		startOrResumeBackfill({ db, orgId, workflowId })
@@ -66,7 +55,9 @@ test('retries preserve an org cursor without letting a stale attempt advance it 
 		phase: 'complete',
 		cursorJson: null,
 	})
-	sqlite.exec("INSERT INTO unified_permission_coverage VALUES ('a', NULL, 0)")
+	sqlite.exec(
+		"INSERT INTO unified_permission_coverage (org_id, verified_at, verified_epoch) VALUES ('a', '2026-12-01', 0)",
+	)
 	expect(await start('a', 'fresh')).toBeNull()
 	sqlite.exec("UPDATE orgs SET access_epoch = 1 WHERE id = 'a'")
 	expect(await start('a', 'fresh')).toMatchObject({
@@ -80,20 +71,9 @@ test('retries preserve an org cursor without letting a stale attempt advance it 
 
 test('ambiguous credentials are marked without dropping other resources or the page checkpoint', async () => {
 	using sqlite = new DatabaseSync(':memory:')
-	sqlite.exec(`
-		CREATE TABLE orgs (id TEXT PRIMARY KEY, deleted_at TEXT, suspended_at TEXT, access_epoch INTEGER NOT NULL DEFAULT 0);
-		INSERT INTO orgs (id) VALUES ('a');
-		CREATE TABLE unified_permission_coverage (org_id TEXT PRIMARY KEY, activated_at TEXT, verified_epoch INTEGER);
-	`)
-	sqlite.exec(
-		readFileSync(
-			new URL(
-				'../../migrations/0359-unified-permission-backfill-ledger.sql',
-				import.meta.url,
-			),
-			'utf8',
-		),
-	)
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	sqlite.exec(`INSERT INTO orgs (id, slug, created_at, updated_at) VALUES
+		('a', 'alpha', '2026-12-01', '2026-12-01')`)
 	const db = createD1FromSqlite(sqlite)
 	const original = (await startOrResumeBackfill({
 		db,
