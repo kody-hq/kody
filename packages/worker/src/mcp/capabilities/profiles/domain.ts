@@ -11,7 +11,7 @@ import {
 export const profilesDomain = defineDomain({
 	name: capabilityDomainNames.profiles,
 	description:
-		'Profiles: scoped identities in an org for the agents and bots you run, with a snapshot of grants, an optional expiry that only shortens, sub-profiles up to 5 levels, and a final revoke that stops everything below. To let an agent act as a profile, mint a profile token through the api tool: tokenCreate with profile_id, or profileHandoff for a new sub-profile plus its token (profile tokens are not accepted by /mcp). Guide: guide:profiles.',
+		'Scoped agent identities with grant snapshots, expiry that only shortens, up to 5 sub-profile levels and cascading revoke. Use api tokenCreate with profile_id or profileHandoff for a new sub-profile and token. Profile tokens cannot access /mcp. Guide: guide:profiles.',
 	keywords: [
 		'profile',
 		'profiles',

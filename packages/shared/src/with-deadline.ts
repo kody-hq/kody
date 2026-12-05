@@ -56,8 +56,19 @@ export function isDeadlineExceededError(
 	return error instanceof DeadlineExceededError
 }
 
+/**
+ * `drainMs` keeps the deadline rejection back until the aborted call settles
+ * (or `drainMs` passes), so cleanup the abort starts (cancelling a context
+ * run, finishing its ledger row) lands before the caller moves on. Without it
+ * a queue consumer can return while the work it gave up on is still running.
+ */
 export function withDeadline<T>(
-	deadline: { label: string; timeoutMs: number; clock?: DeadlineClock },
+	deadline: {
+		label: string
+		timeoutMs: number
+		drainMs?: number
+		clock?: DeadlineClock
+	},
 	call: (signal: AbortSignal) => T,
 ): Promise<Awaited<T>> {
 	const { label, timeoutMs } = deadline
@@ -67,15 +78,37 @@ export function withDeadline<T>(
 		controller.abort(error)
 		return Promise.reject(error)
 	}
+	const clock = deadline.clock ?? systemDeadlineClock
+	const drainMs = deadline.drainMs ?? 0
 	let cancel = () => {}
-	const expired = new Promise<never>((_, reject) => {
-		cancel = (deadline.clock ?? systemDeadlineClock).setTimer(timeoutMs, () => {
-			const error = new DeadlineExceededError(label, timeoutMs)
-			controller.abort(error)
-			reject(error)
-		})
-	})
+	let endDrain = () => {}
 	// The executor runs `call` now, so a synchronous throw rejects `pending`.
 	const pending = new Promise<T>((resolve) => resolve(call(controller.signal)))
-	return Promise.race([pending, expired]).finally(cancel)
+	const expired = new Promise<never>((_, reject) => {
+		cancel = clock.setTimer(timeoutMs, () => {
+			const error = new DeadlineExceededError(label, timeoutMs)
+			controller.abort(error)
+			if (!(drainMs > 0)) return reject(error)
+			const stopDrain = clock.setTimer(drainMs, () => reject(error))
+			endDrain = () => {
+				stopDrain()
+				reject(error)
+			}
+		})
+	})
+	// Once the deadline fired, how the drained call settled does not matter:
+	// the caller gets the deadline failure.
+	const settled = pending.then(
+		(value) => {
+			if (!controller.signal.aborted) return value
+			endDrain()
+			return expired
+		},
+		(error: unknown) => {
+			if (!controller.signal.aborted) throw error
+			endDrain()
+			return expired
+		},
+	)
+	return Promise.race([settled, expired]).finally(() => cancel())
 }

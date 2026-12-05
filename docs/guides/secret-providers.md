@@ -9,17 +9,8 @@ category: platform
 
 # Custom secret providers
 
-A custom secret provider lets your agent use a password-manager item the same
-way it uses any Key: a vault-backed Key that package code reaches through
-`credential(key)`, resolved at the network boundary. Package code holds a
-client, never the value
-([credential client tests](../../packages/worker/src/credentials/credential-client.node.test.ts)).
-
-Provider packages declare an id such as `1password`. Provider logic lives in a
-saved package you bind; Kody core does not talk to the vault itself.
-
-> [!WATCH] https://www.youtube.com/watch?v=ZB9ex2SFVK4 Watch: Kody secret
-> providers: use password manager items without exposing them
+Bind an external vault, then map a vault-backed Key like other credentials. The
+vault value stays out of package code and chat.
 
 ## Bind a provider
 
@@ -116,5 +107,5 @@ capability detail for the exact call shape.
 
 ## Where to go next
 
-- [Credentials](./credentials.md) — `credential(key)`, needs, and mappings
-- [Secrets](./secrets.md) — the no-`secret_get` rule and host approval
+- [Credentials](./credentials.md) - `credential(key)`, needs, and mappings
+- [Secrets](./secrets.md) - the no-`secret_get` rule and host approval

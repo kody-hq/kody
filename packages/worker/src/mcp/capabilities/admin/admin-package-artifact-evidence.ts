@@ -207,7 +207,7 @@ export const adminPackageArtifactEvidenceCapability = defineDomainCapability(
 		name: 'adminPackageArtifactEvidence',
 		contextRuns: 'deny',
 		description:
-			"Read-only evidence of which stored bundle bytes runtime serves for any owner's package. For every target declared by the serving-commit manifest (callable and importable module per export, subscriptions, app, app client, jobs), plus any extra identity rows or jobs, reports the KV key the runtime reader selects, whether the payload exists, its embedded commit, identity validation (missing, malformed, mismatched), and SHA-256 module hashes, next to the newest-build identity row and that row's own payload hashes. Paginated (page.nextCursor); targets are never silently dropped. Never executes, compiles, or rebuilds package code and never returns source, module bytes, logs, tokens, or secrets. Admin-only and audit-logged.",
+			'Admin-only, audited read of runtime bundle evidence for any package. Compare selected KV key, payload commit, identity validation and SHA-256 hashes against the latest build for each serving-manifest target plus extra rows/jobs. Page via page.nextCursor; no targets silently dropped. Never executes/builds code or returns source, bytes, logs, tokens or secrets.',
 		keywords: [
 			'admin',
 			'package artifact evidence',

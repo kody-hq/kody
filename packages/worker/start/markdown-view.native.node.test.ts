@@ -8,6 +8,23 @@ async function renderMarkdown(markdown: string) {
 	return renderToString(jsx('div', { children: renderMarkdownNodes(markdown) }))
 }
 
+test('first-party standalone section anchors render without allowing arbitrary HTML', async () => {
+	const markdown =
+		'<a id="old-heading"></a>\n\n## New heading\n\n<a id="unsafe" href="https://example.com"></a>'
+	const html = await renderToString(
+		jsx('div', {
+			children: renderMarkdownNodes(markdown, {
+				linkPolicy: 'first-party',
+				headingIds: true,
+			}),
+		}),
+	)
+	expect(html).toContain('<span id="old-heading" aria-hidden="true"></span>')
+	expect(html).toContain('id="new-heading"')
+	expect(html).not.toContain('<a id="unsafe"')
+	expect(await renderMarkdown(markdown)).not.toContain('<span id="old-heading"')
+})
+
 test('markdown safety escapes raw HTML, never emits images, and drops unsafe links', async () => {
 	const html = await renderMarkdown(
 		[

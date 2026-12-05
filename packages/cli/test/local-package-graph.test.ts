@@ -398,6 +398,41 @@ test('fetchLocalPackageGraph lifts oversized size details buried under Invalid p
 	)
 })
 
+test('fetchLocalPackageGraph preserves actionable EC hop lease rejection errors on 401', async () => {
+	const code = `import x from 'kody:@a/pkg/one'\nexport default async () => x`
+	await assert.rejects(
+		() =>
+			fetchLocalPackageGraph({
+				apiUrl: 'http://127.0.0.1:9',
+				token: goodToken,
+				code,
+				fetchFn: async () =>
+					new Response(
+						JSON.stringify({
+							error: {
+								code: 'execution_context_lease_invalid',
+								message:
+									'This run lease has ended on the execution context session, so it can no longer call Kody (lease_ended).',
+							},
+						}),
+						{
+							status: 401,
+							headers: { 'content-type': 'application/json' },
+						},
+					),
+			}),
+		(error: unknown) => {
+			assert.ok(error instanceof LocalPackageGraphError)
+			assert.equal(error.status, 401)
+			assert.equal(error.code, 'execution_context_lease_invalid')
+			assert.match(error.message, /lease_ended/)
+			assert.doesNotMatch(error.message, /kody login/)
+			assert.doesNotMatch(error.message, /API token/)
+			return true
+		},
+	)
+})
+
 test('fetchLocalPackageGraph rejects incomplete module lists', async () => {
 	const code = `import x from 'kody:@a/pkg/one'\nexport default async () => x`
 	await assert.rejects(

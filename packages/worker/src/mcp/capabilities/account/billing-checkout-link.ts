@@ -23,7 +23,7 @@ export const billingCheckoutLinkCapability = defineDomainCapability(
 		// a plain reason in the result instead of a permission error.
 		orgPermission: 'none',
 		description:
-			'Get a checkout link a person opens to upgrade an organization to Pro (start checkout, subscribe, apply a coupon or sale discount). Returns a kody.codes URL, never a payment page: hand it to the person. When they open it, Kody checks they are signed in and can manage billing for the organization, applies any running sale price they qualify for, and sends them to Stripe to pay. You cannot pay for them, and nothing is charged until they finish. Returns ok: false with a plain reason when checkout does not apply (already on a paid plan, no billing access, unknown organization, invalid plan or interval). An organization on a Pro trial with no subscription has not paid, so it can check out. An organization that already has a paid plan cannot use a promo: give the person `billingManageLink` instead. A new organization from `orgCreate` needs a connection to that organization first. `offer` says whether a running sale price will apply; when it will not, the link still works at the regular price.',
+			'Hand the person a kody.codes link to start Pro checkout; never pay for them. Kody checks sign-in and billing access, applies any eligible sale, then redirects to Stripe. No charge until the person finishes. offer reports eligibility; otherwise regular price applies. Trials without subscriptions can check out. Paid orgs cannot use promos: use billingManageLink. Connect to a new orgCreate org first. Invalid org, access, plan or interval returns ok: false with a reason.',
 		keywords: [
 			'billing',
 			'checkout',

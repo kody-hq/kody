@@ -1,54 +1,35 @@
 ---
 name: visual-recap
 description:
-  Generate and maintain the system recap block in a PR description - a
-  GitHub-rendered visual summary of which system primitives a change touches,
-  how risky it is, and what changed. Prefer mermaid sequence diagrams for the
-  change; pick another graph type when it explains the diff better. Use when
-  planning a non-trivial change (plan mode), when creating or updating a pull
-  request (recap mode), or when the user asks for a visual recap, visual plan,
-  system review, or PR recap.
+  Show changed primitives, risk and flow in a GitHub PR recap. Use for
+  non-trivial plans, PR creation or updates, and visual recap requests.
 ---
 
 # System recap
 
-When a change is non-trivial (a plan, a PR create or update, or a request for a
-visual recap), put one marker-delimited block in the PR description. GitHub
-renders it. It does not replace reading the diff.
+Keep one [recap block](./references/block-format.md) in the PR description.
+Prefer Mermaid sequence diagrams; use another graph when clearer. Read the diff,
+not just the recap.
 
 ## When
 
-**Recap mode reads the diff, not memory.** Claims about what changed must be
-checkable against `git diff <base>...HEAD` (plus `--stat`). Session context may
-explain intent only.
+Plan: `**Mode:** plan`; say if no primitive changes (lowest risk). Recap
+replaces the plan using `git diff <base>...HEAD` and `--stat`. Session context
+explains intent, not changes.
 
-Run the classifier. Roll up to the highest of `adds`, then `extends`, then
-`composes`. You still choose `composes` vs `extends` from the diff. `adds` is a
-new map entry.
+Run the classifier; choose `composes` vs `extends` from the diff. Roll up
+`adds` > `extends` > `composes`. Cite a touched invariant at every risk.
 
-| Rollup     | Risk   | Also                                                                                                                                        |
-| ---------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `composes` | low    | Wiring and call sites only.                                                                                                                 |
-| `extends`  | medium | Local [control-kody](../control-kody/SKILL.md) verify as the seeded user; [preview](../preview-manual-test/SKILL.md) only when local cannot |
-| `adds`     | high   | Update `primitives.yaml`, `npm run primitives:check`, and the same local verify (preview when needed)                                       |
+| Rollup     | Risk   | Action                                                                                                            |
+| ---------- | ------ | ----------------------------------------------------------------------------------------------------------------- |
+| `composes` | low    | Wiring only                                                                                                       |
+| `extends`  | medium | Seeded [local proof](../control-kody/SKILL.md); [preview](../preview-manual-test/SKILL.md) only when local cannot |
+| `adds`     | high   | New map entry, `npm run primitives:check`, same proof                                                             |
 
-Update `primitives.yaml` when this PR adds, removes, or materially reshapes a
-primitive (new `id`, renamed meaning, or ownership roots that must change). Do
-not edit `summary` for ordinary feature work. Call out a touched invariant from
-that map at every risk.
-
-Keep each entry's `adrs` in sync: a new primitive lists the decision records
-that shape it (`adrs: []` if none), and a PR that adds or supersedes a record
-under `docs/contributing/decisions/` adds it to (or swaps it into) the matching
-entries. The classifier prints each touched primitive's `adrs`; read them before
-you change that primitive.
-
-Plan mode uses `**Mode:** plan` before a PR exists. Recap mode replaces that
-block from `git diff <base>...HEAD`. In plan mode, say explicitly when the plan
-requires **no** change to any primitive, which is the lowest-risk outcome.
-
-The block shape is one example:
-[references/block-format.md](./references/block-format.md).
+Update `primitives.yaml` for added, removed or materially reshaped primitives
+(ID, meaning or ownership roots), not ordinary summary edits. Read the touched
+`adrs` from the classifier. New entries list their decisions (`adrs: []` if
+none); sync added or superseded decisions under `docs/contributing/decisions/`.
 
 ## Command
 
@@ -57,20 +38,16 @@ node .agents/skills/visual-recap/scripts/classify-primitives.mjs --base <base> -
 node .agents/skills/visual-recap/scripts/upsert-recap-block.mjs <pr-number> <block-file>
 ```
 
-The upsert script checks mermaid, then replaces the marker block or appends it.
-It does not edit text outside the markers. Re-run both commands after a
-significant push.
+Rerun both after significant pushes. Upsert checks Mermaid and replaces or
+appends only the marker block.
 
 ## Failure
 
-- The mermaid check exits non-zero. Fix the diagram. Do not put `;` in sequence
-  notes or messages. `npm run docs:check` (mermaid member) uses the same parser.
-- The block file must start with `<!-- system-recap:start -->` and end with
+- Mermaid nonzero: fix the diagram; no `;` in sequence notes/messages.
+  `npm run docs:check` uses the same parser.
+- Start/end the file with `<!-- system-recap:start -->` and
   `<!-- system-recap:end -->`.
-- `gh pr edit` fails with
-  `Resource not accessible by integration (updatePullRequest)`. The script still
-  prints the merged body. Apply that body with Cursor ManagePullRequest. Do not
-  have Kody edit the PR.
-- A health check or login smoke is not medium or high verification. Prefer local
-  control-kody proof; use preview only when local cannot exercise the change. Do
-  not cat the session cookie into curl or Python.
+- `gh pr edit`: `Resource not accessible by integration (updatePullRequest)`.
+  Apply the printed merged body with Cursor ManagePullRequest, not Kody.
+- Health/login smoke is not medium/high proof. Do not cat session cookies into
+  curl or Python.

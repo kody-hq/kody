@@ -302,7 +302,7 @@ the mark, or
 [retire a category](../../packages/worker/src/session-analytics/session-analytics.node.test.ts)
 to replace its name and remove its daily counts, including counts from
 categories merged into it. See
-[admin session analytics events](../guides/admin-events.md#session.stuck_pattern.crossed-session.category.merged-admins)
+[admin session analytics events](../guides/admin-events.md#sessionstuck_patterncrossed-sessioncategorymerged-admins)
 for the separate notification payloads and delivery schedule.
 
 ## Platform feedback

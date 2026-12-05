@@ -1,3 +1,4 @@
+import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import type * as ServiceModule from '#worker/run-records/service.ts'
 import type * as DeliveryModule from './delivery.ts'
 import {
@@ -1158,4 +1159,67 @@ test('a processing failure is logged once and the export call gets the deadline 
 	).toHaveLength(1)
 	const [invocation] = mocks.dispatchWebhookInvocation.mock.calls[0] ?? []
 	expect(invocation?.signal).toBeInstanceOf(AbortSignal)
+})
+
+test('an invoke past its deadline cancels the run, records it, and parks without a rerun', async () => {
+	vi.useFakeTimers()
+	consoleError.mockImplementation(() => {})
+	let cancelled = false
+	mocks.dispatchWebhookInvocation.mockImplementation(
+		({ signal }: { signal: AbortSignal }) =>
+			new Promise((resolve) => {
+				signal.addEventListener('abort', () =>
+					setTimeout(() => {
+						cancelled = true
+						resolve({ status: 500, body: { ok: false } })
+					}, 5_000),
+				)
+			}),
+	)
+	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
+	const env = { ...emptyKvEnv, APP_DB: {} } as unknown as Env
+	const slow = createQueueMessage('slow', createMessage())
+
+	const handling = handleWebhookDispatchQueue(createBatch([slow]), env)
+	await vi.advanceTimersByTimeAsync(360_000)
+	expect(cancelled).toBe(false)
+	expect(mocks.recordWebhookDelivery).not.toHaveBeenCalled()
+	await vi.advanceTimersByTimeAsync(5_000)
+	await handling
+	vi.useRealTimers()
+
+	expect(cancelled).toBe(true)
+	expect(mocks.dispatchWebhookInvocation).toHaveBeenCalledTimes(1)
+	expect(mocks.recordWebhookDelivery).toHaveBeenCalledWith(
+		expect.objectContaining({
+			outcome: 'failed',
+			httpStatus: 504,
+			error: 'invocation_deadline_exceeded',
+			logs: [
+				expect.objectContaining({
+					message: expect.stringContaining(
+						'after the 6 minute webhook dispatch deadline',
+					),
+				}),
+			],
+		}),
+	)
+	expect(mocks.parkDeadLetterMessage).toHaveBeenCalledTimes(1)
+	expect(queueOutcome(slow)).toEqual(acked)
+	expect(consoleError.mock.calls.map(([event]) => event as string)).toEqual([
+		'webhook-dispatch-invoke-deadline-exceeded',
+	])
+})
+
+test('a shorter inner deadline inside the invoke keeps the normal retry', async () => {
+	consoleError.mockImplementation(() => {})
+	mocks.dispatchWebhookInvocation.mockRejectedValueOnce(
+		new DeadlineExceededError('package invocation: release claim', 150_000),
+	)
+	const failing = createQueueMessage('inner', createMessage())
+
+	await handleWebhookDispatchQueue(createBatch([failing]), emptyKvEnv)
+
+	expect(queueOutcome(failing)).toEqual(retried)
+	expect(mocks.parkDeadLetterMessage).not.toHaveBeenCalled()
 })

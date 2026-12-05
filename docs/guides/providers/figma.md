@@ -11,36 +11,14 @@ lastVerified: 2026-10
 
 # Connect Figma
 
-Figma has no built-in Kody OAuth app. Connect with bring-your-own OAuth
-(recommended) or a personal/plan access token, then call Figma through
-[`@kody/figma`](https://kody.codes/@kody/figma) over the Figma REST API.
-
-**Agents use Figma through Kody REST** (an OAuth integration or a PAT plus
-`@kody/figma`). This is **not** Figma's allowlisted remote MCP. Do not connect
-Figma's remote MCP for this path.
-
-## What you get
-
-Once connected, you can ask Kody things like:
-
-- "Summarize the Checkout file and list its top-level pages."
-- "List comments on this Figma design URL."
-- "Render the empty-state frame as a PNG."
-
-Exact capabilities depend on the OAuth scopes or token permissions you grant.
-
-> [!WATCH] https://youtu.be/b_jLu3FYkTI Watch: Give your agent Figma access with
-> Kody
+Use your own OAuth app for ongoing file and comment access, or a personal or
+plan access token for a Key-backed connection.
 
 ## Before you start
 
-- You need a Figma account and access to the
-  [developer apps console](https://www.figma.com/developers/apps) (Lane A) or
-  [personal/plan tokens](https://www.figma.com/developers/tokens) (Lane B).
-- All REST calls go to `api.figma.com`. Approve that host when you save the
-  integration or secret.
-- Fork [`@kody/figma`](https://kody.codes/@kody/figma) after credentials exist;
-  do not treat the live listing package storage as yours.
+Use the [OAuth app console](https://www.figma.com/developers/apps) or
+[token settings](https://www.figma.com/developers/tokens). Approve
+`api.figma.com`. Fork the helper so you own its package storage.
 
 ## Lane A: BYO OAuth (recommended)
 
@@ -64,25 +42,14 @@ Open the prefilled connect URL while signed in to Kody:
 https://kody.codes/connect/oauth?provider=figma&authorizeUrl=https%3A%2F%2Fwww.figma.com%2Foauth&tokenUrl=https%3A%2F%2Fapi.figma.com%2Fv1%2Foauth%2Ftoken&apiBaseUrl=https%3A%2F%2Fapi.figma.com&scopes=current_user%3Aread%20file_content%3Aread%20file_metadata%3Aread%20file_comments%3Aread%20file_comments%3Awrite%20file_versions%3Aread%20library_content%3Aread%20library_assets%3Aread%20folders%3Aread&flow=confidential&pkce=true&allowedHosts=api.figma.com&dashboardUrl=https%3A%2F%2Fwww.figma.com%2Fdevelopers%2Fapps
 ```
 
-For a team organization, add `&org=<team-slug>` so the app and connection are
-saved there; without it they go to the personal organization (see
-`guide:oauth`).
+For team setup add `&org=<team-slug>`
+([org selection](../oauth.md#choosing-the-organization-org)).
 
-Decoded: authorize URL `https://www.figma.com/oauth`, token URL
-`https://api.figma.com/v1/oauth/token`, `apiBaseUrl=https://api.figma.com`,
-scopes space-separated as listed above, `flow=confidential`, `pkce=true`, and
-`allowedHosts=api.figma.com`. Paste the client ID and client secret into the
-setup form (never into chat), then authorize. Approve host `api.figma.com` if
-the form still asks.
+Paste the client ID and client secret into the setup form (never into chat),
+then authorize. Approve host `api.figma.com` if the form still asks.
 
-Reconnect later with `https://kody.codes/connect/oauth?provider=figma`.
-
-To connect a second account, change `provider` (for example
-`provider=figma-work`) and pass `integrationName: 'figma-work'` on package
-calls.
-
-See the [OAuth guide](../oauth.md) for query parameters, confidential exchange
-plus PKCE, and reconnect behavior.
+Reconnect at `https://kody.codes/connect/oauth?provider=figma`. For a second
+OAuth account use a distinct `provider` and pass the same `integrationName`.
 
 ## Lane B: personal or plan access token
 
@@ -104,46 +71,11 @@ For a second account or token, use a distinct secret name such as
 
 ## Use the `@kody/figma` package and verify
 
-Credentials alone are not the finish. Fork
-[`@kody/figma`](https://kody.codes/@kody/figma), a public community package from
-the `@kody` org, so your automations call maintained helpers over Figma REST:
-
-1. Search for `@kody/figma` (or open the listing) and `communityFork` it into
-   your org (or click **Install**).
-2. Check the fork's README **Required setup**: Lane A expects an OAuth
-   integration named `figma`; Lane B expects secret `figmaPat`. Both need host
-   `api.figma.com`.
-3. Verify from `execute` (adjust the import to your fork):
-
-```ts
-import smokeTest from 'kody:@<your-username>/figma/smoke-test'
-
-export default async function main() {
-	return smokeTest()
-}
-```
-
-A successful live response looks like `{ ok: true, live: true, … }` without
-returning account PII. Without credentials, smoke-test still returns setup URLs
-so the package stays forkable before anyone connects.
-
-Optional OAuth-only probe with the raw runtime helper:
-
-```ts
-import { createAuthenticatedFetch } from 'kody:runtime'
-
-export default async function main() {
-	const figmaFetch = await createAuthenticatedFetch('figma')
-	const response = await figmaFetch('https://api.figma.com/v1/me')
-	if (!response.ok) {
-		throw new Error(
-			`Figma smoke test failed: ${response.status} ${await response.text()}`,
-		)
-	}
-	const me = (await response.json()) as { id?: string; handle?: string }
-	return { id: me.id, handle: me.handle }
-}
-```
+Fork [`@kody/figma`](https://kody.codes/@kody/figma). Its README expects OAuth
+`figma` or Key `figmaPat` and host `api.figma.com`. Invoke
+`kody:@<your-org>/figma/smoke-test` and expect `ok: true, live: true`. Without a
+credential it returns setup URLs. For a raw OAuth check, fetch
+`https://api.figma.com/v1/me`.
 
 ## Scopes
 
@@ -180,6 +112,4 @@ scope and the next setup URL.
 
 ## Related
 
-- [Integration bootstrap](../integration-bootstrap.md)
-- [OAuth](../oauth.md)
-- [`@kody/figma` listing](https://kody.codes/@kody/figma)
+[Integration bootstrap](../integration-bootstrap.md) and [OAuth](../oauth.md).
