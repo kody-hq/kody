@@ -112,8 +112,7 @@ jobs:
           CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          node --input-type=module -e "import { inspectCandidateTopology, rehearsalProbeStack } from './tools/ci/worker-candidate-stack.ts'; console.log(await inspectCandidateTopology(rehearsalProbeStack))"
+        run: node tools/ci/worker-release-rehearsal.ts inspect
 
       - name: Download tested Worker bundle
         if: steps.tree.outcome == 'success'

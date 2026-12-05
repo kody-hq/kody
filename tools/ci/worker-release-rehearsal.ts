@@ -7,6 +7,7 @@ import { runPackageProbes } from './deploy-package-probe.ts'
 import { readLedgerTuple } from './production-worker-ledger.ts'
 import {
 	candidateStack,
+	inspectCandidateTopology,
 	prepareCandidateStack,
 	rehearsalProbeStack,
 	rehearsalStack,
@@ -223,9 +224,13 @@ async function run(mode: string, root: string) {
 
 if (isExecutedDirectly(import.meta.url)) {
 	const [mode, root] = process.argv.slice(2)
-	if (!mode || !root)
-		throw new Error(
-			'Specify the candidate mode and verified release directory.',
-		)
-	await run(mode, root)
+	if (mode === 'inspect') {
+		console.log(await inspectCandidateTopology(rehearsalProbeStack))
+	} else {
+		if (!mode || !root)
+			throw new Error(
+				'Specify the candidate mode and verified release directory.',
+			)
+		await run(mode, root)
+	}
 }
