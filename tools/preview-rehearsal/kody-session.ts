@@ -14,7 +14,11 @@ export type RehearsalCredentials = {
 export type RehearsalSession = {
 	email: string
 	cookieHeader: string
-	execute: (code: string, params?: Record<string, unknown>) => Promise<unknown>
+	execute: (
+		code: string,
+		params?: Record<string, unknown>,
+		onErrorBody?: (body: unknown) => void,
+	) => Promise<unknown>
 	api: (
 		operationId: string,
 		params?: Record<string, unknown>,
@@ -97,10 +101,17 @@ export async function openRehearsalSession(
 	return {
 		email: credentials.email,
 		cookieHeader: connection.cookieHeader,
-		async execute(code, params) {
-			return readExecuteResult(
-				await callTool('execute', { code, ...(params ? { params } : {}) }),
-			)
+		async execute(code, params, onErrorBody) {
+			const result = await callTool('execute', {
+				code,
+				...(params ? { params } : {}),
+			})
+			try {
+				return readExecuteResult(result)
+			} catch (error) {
+				onErrorBody?.(result)
+				throw error
+			}
 		},
 		async api(operationId, params) {
 			const payload = readMcpToolPayload(

@@ -1,10 +1,36 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	derivePreviewReproCookieSecret,
 	parseReproTarget,
+	retryReproPackageSave,
 } from './unified-permissions-repro.ts'
 
 const sha = 'a'.repeat(40)
+
+test('package fixture retries with bounded backoff and reports the error body', async () => {
+	const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+	const wait = vi.fn(async (_ms: number) => {})
+	let attempts = 0
+	try {
+		await expect(
+			retryReproPackageSave(
+				4,
+				async (report) => {
+					if (++attempts === 4) return 'saved'
+					report({ error: 'internal_error' })
+					throw new Error('temporary')
+				},
+				wait,
+			),
+		).resolves.toBe('saved')
+		expect(wait.mock.calls).toEqual([[1000], [2000], [4000]])
+		expect(log).toHaveBeenCalledWith(
+			expect.stringContaining('response={"error":"internal_error"}'),
+		)
+	} finally {
+		log.mockRestore()
+	}
+})
 
 test('reproduction refuses PR and production Workers', () => {
 	for (const worker of ['kody-production', 'kody-pr-101']) {

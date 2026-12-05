@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
@@ -52,6 +53,31 @@ function reportPhase(phase: string, start: number, detail: string) {
 			.replaceAll('<', '&lt;')
 			.replaceAll('>', '&gt;')
 		appendFileSync(process.env.GITHUB_STEP_SUMMARY, `<pre>${escaped}</pre>\n`)
+	}
+}
+
+export async function retryReproPackageSave<T>(
+	index: number,
+	save: (onErrorBody: (body: unknown) => void) => Promise<T>,
+	wait: (ms: number) => Promise<void> = delay,
+) {
+	for (let attempt = 1; ; attempt += 1) {
+		const phase = `packageSave fixture ${index + 1}, attempt ${attempt}/4`
+		const start = performance.now()
+		let body: unknown
+		try {
+			return await save((value) => {
+				body = value
+			})
+		} catch (error) {
+			reportPhase(
+				phase,
+				start,
+				`error=${error instanceof Error ? error.message : String(error)}; response=${JSON.stringify(body) ?? 'unavailable'}`,
+			)
+			if (attempt === 4) throw error
+			await wait(1000 * 2 ** (attempt - 1))
+		}
 	}
 }
 
@@ -235,9 +261,10 @@ async function main() {
 	const session = await openRehearsalSession(app, credentials)
 	try {
 		await seedBatches('packages and enablements', size(400), 4, async (i) => {
-			const saved = await callCapability(session, 'packageSave', {
-				files: packageFiles(username, i),
-			})
+			const files = packageFiles(username, i)
+			const saved = await retryReproPackageSave(i, (onErrorBody) =>
+				callCapability(session, 'packageSave', { files }, onErrorBody),
+			)
 			await callCapability(session, 'enablementEnable', {
 				packageId: readStringAt(saved, ['package_id'], 'packageSave'),
 				triggerKind: 'cron',

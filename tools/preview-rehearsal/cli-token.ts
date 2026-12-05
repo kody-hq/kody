@@ -20,12 +20,17 @@ export async function callCapability<T = Record<string, unknown>>(
 	session: RehearsalSession,
 	capability: string,
 	input: Record<string, unknown> = {},
+	onErrorBody?: (body: unknown) => void,
 ) {
 	try {
-		return (await session.execute(capabilityModule, {
-			capability,
-			input,
-		})) as T
+		return (await session.execute(
+			capabilityModule,
+			{
+				capability,
+				input,
+			},
+			onErrorBody,
+		)) as T
 	} catch (error) {
 		throw new Error(
 			`${capability} as ${session.email} failed: ${error instanceof Error ? error.message : String(error)}`,
