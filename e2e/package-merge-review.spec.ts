@@ -58,6 +58,71 @@ export default async function main(input) {
 	})
 	expect(published.isError, JSON.stringify(published.content)).not.toBe(true)
 
+	const repoHref = `/@${user.username}/${kodyId}`
+	const listHref = `${repoHref}/merge-requests`
+	const nav = page.getByRole('navigation', { name: 'Repository', exact: true })
+	const mergeRequestsTab = nav.getByTestId('package-repo-nav-merge-requests')
+	const badge = mergeRequestsTab.getByTestId('package-open-merge-request-count')
+	await page.goto(repoHref)
+	await expect
+		.poll(async () =>
+			(await nav.getByRole('link').allTextContents()).slice(0, 5),
+		)
+		.toEqual([
+			'Repo',
+			'Files',
+			'Merge requests',
+			'Credentials',
+			'Default mappings',
+		])
+	await expect(mergeRequestsTab).toHaveAttribute('href', listHref)
+	await expect(mergeRequestsTab).toHaveAccessibleName('Merge requests')
+	await expect(badge).toHaveCount(0)
+	await expect(
+		page.getByRole('heading', { name: 'Pending changes' }),
+	).toHaveCount(0)
+	await expect(
+		page.getByRole('link', { name: 'View all merge requests' }),
+	).toHaveCount(0)
+	await mergeRequestsTab.click()
+	await expect(page).toHaveURL(listHref)
+	await expect(page.getByTestId('package-merge-requests-empty')).toBeVisible()
+	await page.mouse.move(0, 0)
+
+	const requestIds: Array<string> = []
+	try {
+		for (const count of [1, 2]) {
+			const requestId = crypto.randomUUID()
+			requestIds.push(requestId)
+			executeE2eD1Command(`
+				INSERT INTO package_merge_requests (
+					id, package_id, owner_user_id, branch, base_commit, head_commit,
+					title, description, requested_by_user_id, status, created_at
+				)
+				SELECT ${quoteSqlString(requestId)}, p.id, p.user_id, 'fixture-review-${count}',
+					'fixture-base', 'fixture-head', 'Open fixture request', '',
+					u.stable_user_id, 'open', CURRENT_TIMESTAMP
+				FROM saved_packages p JOIN users u ON u.personal_org_id = p.user_id
+				WHERE u.email = ${quoteSqlString(user.email)} AND p.kody_id = ${quoteSqlString(kodyId)}
+			`)
+			const response = await page.goto(repoHref)
+			expect(response?.status()).toBe(200)
+			expect(await response!.text()).toContain(
+				'data-testid="package-open-merge-request-count"',
+			)
+			await expect(badge).toHaveText(String(count))
+			const openLabel = `${count} open merge request${count === 1 ? '' : 's'}`
+			await expect(badge).toHaveAccessibleName(openLabel)
+			await expect(mergeRequestsTab).toHaveAccessibleName(
+				`Merge requests ${openLabel}`,
+			)
+		}
+	} finally {
+		executeE2eD1Command(
+			`DELETE FROM package_merge_requests WHERE id IN (${requestIds.map(quoteSqlString).join(',')})`,
+		)
+	}
+
 	const id = crypto.randomUUID()
 	executeE2eD1Command(`
 		INSERT INTO package_merge_requests (

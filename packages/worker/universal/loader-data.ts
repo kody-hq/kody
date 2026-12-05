@@ -310,6 +310,7 @@ export type PackageFilesLoaderData = {
 	viewerCanManageAccess?: boolean
 	/** Manage on a package with an app: shows the Connected people tab. */
 	viewerCanSeeConnectedPeople?: boolean
+	openMergeRequestCount?: number
 	isPrivate?: boolean
 	isListed?: boolean
 	/** False for plain repos that share package chrome. Defaults to true. */
@@ -353,6 +354,7 @@ type CommunityDetailShellLoaderData = {
 	viewerCanManageAccess?: boolean
 	/** Manage on a package with an app: shows the Connected people tab. */
 	viewerCanSeeConnectedPeople?: boolean
+	openMergeRequestCount?: number
 	viewerCanPublish?: boolean
 	viewerCanDelete?: boolean
 	viewerCanAdoptCommunityFork?: boolean

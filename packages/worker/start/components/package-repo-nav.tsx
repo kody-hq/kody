@@ -5,6 +5,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { PackageCommands } from '../commands/package-commands.tsx'
 import { packageCollaboratorsHref } from '#universal/package-collaborators.ts'
 import { SiteLink } from './site-link.tsx'
+import { Badge } from './badge.tsx'
 import { IdentityIconMark } from './identity-icon-mark.tsx'
 import { getPackageSettingsHref } from '#universal/package-files.ts'
 import {
@@ -40,6 +41,8 @@ function renderPackageRepoNav(input: {
 	viewerCanManage: boolean
 	/** Saved packages the viewer's org owns: credential and trigger tabs. */
 	showCredentialTabs: boolean
+	showMergeRequestsTab: boolean
+	openMergeRequestCount?: number
 	/** Saved packages the viewer may manage access to (`package:manage_access`). */
 	showCollaboratorsTab: boolean
 	/** Manage on a package with an app: who signed in with Kody. */
@@ -61,6 +64,7 @@ function renderPackageRepoNav(input: {
 		kodyId: input.kodyId,
 	})
 	const showFilesNav = input.showFilesNav !== false
+	const openMergeRequestCount = input.openMergeRequestCount ?? 0
 	return (
 		<nav
 			aria-label="Repository"
@@ -84,6 +88,25 @@ function renderPackageRepoNav(input: {
 					css={underlineLinkTabCss}
 				>
 					Files
+				</SiteLink>
+			) : null}
+			{input.showMergeRequestsTab ? (
+				<SiteLink
+					href={routes.communityPackageMergeRequests.href(input)}
+					data-testid="package-repo-nav-merge-requests"
+					css={[underlineLinkTabCss, { gap: spacing.xs }]}
+				>
+					Merge requests
+					{openMergeRequestCount > 0 ? (
+						<Badge
+							tone="accent"
+							role="img"
+							aria-label={`${openMergeRequestCount} open merge request${openMergeRequestCount === 1 ? '' : 's'}`}
+							data-testid="package-open-merge-request-count"
+						>
+							{openMergeRequestCount}
+						</Badge>
+					) : null}
 				</SiteLink>
 			) : null}
 			{input.showCredentialTabs
@@ -158,6 +181,7 @@ export function renderPackageRepoChrome(input: {
 	viewerCanManageAccess?: boolean
 	/** Shows the Connected people tab. Defaults to false. */
 	viewerCanSeeConnectedPeople?: boolean
+	openMergeRequestCount?: number
 	active: PackageRepoNavActive
 	filesHref: string
 	description?: string
@@ -257,6 +281,8 @@ export function renderPackageRepoChrome(input: {
 					installOrg: input.installOrg,
 					viewerCanManage: input.viewerCanManage,
 					showCredentialTabs: input.viewerIsOwner && hasPackage,
+					showMergeRequestsTab: hasPackage,
+					openMergeRequestCount: input.openMergeRequestCount,
 					showCollaboratorsTab:
 						input.viewerCanManageAccess === true && hasPackage,
 					showConnectedPeopleTab:

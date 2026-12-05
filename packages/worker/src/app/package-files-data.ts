@@ -716,6 +716,7 @@ export async function loadAccessiblePackageFilesData(input: {
 		kodyId: input.kodyId,
 		installOrg: input.installOrg,
 		includeManagementDetails: false,
+		includeOpenMergeRequestCount: input.includeRepoActions !== false,
 	}
 	const detailPage =
 		input.includeRepoActions === false
@@ -745,6 +746,7 @@ export async function loadAccessiblePackageFilesData(input: {
 			viewerCanManage: page.viewerCanManage,
 			viewerCanManageAccess: page.viewerCanManageAccess,
 			viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
+			openMergeRequestCount: page.openMergeRequestCount,
 			isPrivate: page.ownerPackage?.isPrivate ?? false,
 			username: page.username,
 			kodyId: page.kodyId,
@@ -802,6 +804,7 @@ export async function loadAccessiblePackageFilesData(input: {
 		viewerCanManage: page.viewerCanManage,
 		viewerCanManageAccess: page.viewerCanManageAccess,
 		viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
+		openMergeRequestCount: page.openMergeRequestCount,
 		description: page.ownerPackage.description,
 		repoActions: await loadRepoActions(),
 	}

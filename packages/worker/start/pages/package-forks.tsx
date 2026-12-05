@@ -53,6 +53,7 @@ export function PackageForksRoute({
 				viewerCanManage: shell.viewerCanManage,
 				viewerCanManageAccess: shell.viewerCanManageAccess,
 				viewerCanSeeConnectedPeople: shell.viewerCanSeeConnectedPeople,
+				openMergeRequestCount: shell.openMergeRequestCount,
 				active: 'forks',
 				filesHref: getPackageTreeHref({
 					username,

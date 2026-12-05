@@ -100,6 +100,7 @@ type PackageCredentialsPageShell = {
 	viewerCanManage: boolean
 	viewerCanManageAccess: boolean
 	viewerCanSeeConnectedPeople: boolean
+	openMergeRequestCount?: number
 }
 
 type PackageCredentialsPageData = {
