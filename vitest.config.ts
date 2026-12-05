@@ -14,7 +14,9 @@ export default defineConfig({
 		// Absolute, so a run started from a package directory still finds them.
 		projects: [
 			'./vitest.node.config.ts',
+			'./vitest.node-threads.config.ts',
 			'./vitest.workers.config.ts',
+			'./vitest.workers-runtime.config.ts',
 			'./vitest.mcp-e2e.config.ts',
 		].map((path) => fileURLToPath(new URL(path, import.meta.url))),
 	},

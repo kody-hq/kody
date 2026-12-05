@@ -268,12 +268,13 @@ start every leg together.
 
 ## Focused Vitest runs
 
-Run one file from the repo root. Pass `--project node-unit` for `*.node.test.ts`
-or `--project workers-unit` for `*.workers.test.ts`, plus a repo-relative path:
+Run one file from the repo root. Pass `--project 'node-unit*'` for
+`*.node.test.ts` or `--project 'workers-unit*'` for `*.workers.test.ts`, plus a
+repo-relative path:
 
 ```sh
-npx vitest run --project node-unit packages/worker/universal/compute-overage.node.test.ts
-npx vitest run --project workers-unit packages/worker/src/billing/credit-wallet.workers.test.ts
+npx vitest run --project 'node-unit*' packages/worker/universal/compute-overage.node.test.ts
+npx vitest run --project 'workers-unit*' packages/worker/src/billing/credit-wallet.workers.test.ts
 ```
 
 A command started in `packages/worker` exits with
@@ -291,7 +292,7 @@ the full error are in [Running one file](./test-runners.md#running-one-file).
 | Migrate local D1   | `npm run migrate:local`                                                                                                                                                     |
 | Seed test login    | `node tools/seed-test-data.ts --local` (see seeding note below)                                                                                                             |
 | Full validate gate | `npm run validate` (CI runs the same checks as parallel jobs)                                                                                                               |
-| One Vitest file    | Repo root: `npx vitest run --project node-unit` or `--project workers-unit` plus a repo-relative path ([Focused Vitest runs](#focused-vitest-runs))                         |
+| One Vitest file    | Repo root: `npx vitest run --project 'node-unit*'` or `--project 'workers-unit*'` plus a repo-relative path ([Focused Vitest runs](#focused-vitest-runs))                   |
 | Manual PR preview  | `npm run preview:manual-test` (see preview-manual-testing.md)                                                                                                               |
 | App verification   | `npm run control-kody -- doctor` then `login` / `request` (`--dump` / `--contains` for HTML) / `map --check` / `preview` / `health` (see [control-kody](./control-kody.md)) |
 

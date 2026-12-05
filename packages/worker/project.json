@@ -87,7 +87,7 @@
 		"test": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "vitest run --project node-unit --project workers-unit"
+				"command": "vitest run --project node-unit --project node-unit-threads --project workers-unit --project workers-unit-runtime"
 			}
 		},
 		"test-node": {
