@@ -5,6 +5,7 @@ import {
 	isMissingWorkerUploadError,
 	isPendingDurableObjectMigrationUploadError,
 	parseUploadedVersionId,
+	readLiveWorkerVersion,
 	runSplitWorkerDeploy,
 	shouldUseSplitDeploy,
 	splitDeployArgs,
@@ -28,6 +29,50 @@ const deployArgs = [
 ]
 const unknownError10013 =
 	'✘ [ERROR] A request to the Cloudflare API (/accounts/a/workers/scripts/kody-production/deployments) failed.\n  An unknown error has occurred. [code: 10013]'
+
+test('reads the 100% live version, not the newest staged secret version', async () => {
+	const input = {
+		command: 'wrangler',
+		args: deployArgs,
+		tag,
+		async readRun(_command: string, args: ReadonlyArray<string>) {
+			const payload =
+				args[0] === 'deployments'
+					? { versions: [{ version_id: versionId, percentage: 100 }] }
+					: args[1] === 'view'
+						? {
+								id: versionId,
+								annotations: { 'workers/message': 'release-hash' },
+							}
+						: [{ id: versionId }, { id: 'staged-secret-version' }]
+			return ok(JSON.stringify(payload, null, 2))
+		},
+	}
+	await expect(readLiveWorkerVersion(input)).resolves.toEqual({
+		versionId,
+		message: 'release-hash',
+		hasUndeployedVersion: true,
+	})
+	await expect(
+		readLiveWorkerVersion({
+			...input,
+			async readRun() {
+				return ok(
+					JSON.stringify(
+						{
+							versions: [
+								{ version_id: versionId, percentage: 90 },
+								{ version_id: 'another-version', percentage: 10 },
+							],
+						},
+						null,
+						2,
+					),
+				)
+			},
+		}),
+	).rejects.toThrow('Expected a single Worker version serving 100% of traffic')
+})
 
 function ok(output = ''): WranglerDeployRunResult {
 	return { status: 0, output, errorMessage: '' }

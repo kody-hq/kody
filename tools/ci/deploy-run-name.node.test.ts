@@ -47,9 +47,8 @@ test('the Validate-triggered deploy verifies the tested tree artifact before wor
 	)
 	expect(workflow).toContain('kody:@kody/github/request')
 	expect(workflow).toContain('run.head_sha === sha')
-	for (const worker of ['platform', 'runtime', 'origin']) {
-		expect(workflow).toContain(
-			`worker-release-bundles.ts deploy .tmp/worker-release ${worker} "$WRANGLER_CONFIG"`,
-		)
-	}
+	expect(workflow).toContain(
+		'worker-release-bundles.ts deploy .tmp/worker-release',
+	)
+	expect(workflow).not.toMatch(/^ {8}id: deploy_(platform|runtime)$/m)
 })

@@ -5,6 +5,7 @@ import { expect, test } from 'vitest'
 import {
 	readReleaseBundles,
 	recordReleaseBundles,
+	releaseVersionMatches,
 	stageReleaseConfig,
 } from './worker-release-bundles.ts'
 
@@ -45,6 +46,15 @@ test('rejects wrong trees, changed deployable files, and missing Worker entries'
 	} finally {
 		await rm(root, { recursive: true, force: true })
 	}
+})
+
+test('skips only the matching live release and never skips staged secret changes', () => {
+	const live = { message: 'expected', hasUndeployedVersion: false }
+	expect(releaseVersionMatches(live, 'expected')).toBe(true)
+	expect(releaseVersionMatches(live, 'different')).toBe(false)
+	expect(
+		releaseVersionMatches({ ...live, hasUndeployedVersion: true }, 'expected'),
+	).toBe(false)
 })
 
 test('stages bundled modules and assets with the target environment bindings', async () => {

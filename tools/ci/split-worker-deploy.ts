@@ -220,6 +220,51 @@ export type SplitWorkerDeployResult = WranglerDeployRunResult & {
 	versionId: string | null
 }
 
+export async function readLiveWorkerVersion(input: SplitWorkerDeployInput) {
+	const run = input.readRun ?? quietRun
+	const { targetArgs } = splitDeployArgs(input.args)
+	async function read(args: Array<string>) {
+		const result = await run(
+			input.command,
+			[...args, '--json', ...targetArgs],
+			input.env,
+		)
+		if (result.status !== 0)
+			throw new Error(
+				'Could not read Worker version state. Fresh scripts require approved bootstrap.',
+			)
+		return parseJsonFromWranglerStdout(result.output)
+	}
+	const status = (await read(['deployments', 'status'])) as {
+		versions?: Array<{ version_id?: string; percentage?: number }>
+	} | null
+	const [live] = status?.versions ?? []
+	if (
+		status?.versions?.length !== 1 ||
+		!live?.version_id ||
+		!deploymentServesVersionFully(status, live.version_id)
+	)
+		throw new Error('Expected a single Worker version serving 100% of traffic.')
+	const versionId = live.version_id
+	const [version, listed] = await Promise.all([
+		read(['versions', 'view', versionId]),
+		read(['versions', 'list']),
+	])
+	const metadata = version as {
+		id?: string
+		annotations?: Record<string, string>
+	} | null
+	if (metadata?.id !== versionId || !Array.isArray(listed) || !listed.length)
+		throw new Error(
+			'Cloudflare did not return the expected Worker version metadata.',
+		)
+	return {
+		versionId,
+		message: metadata.annotations?.['workers/message'],
+		hasUndeployedVersion: listed.at(-1)?.id !== versionId,
+	}
+}
+
 export async function uploadWorkerVersion(
 	input: SplitWorkerDeployInput,
 ): Promise<SplitWorkerDeployResult> {

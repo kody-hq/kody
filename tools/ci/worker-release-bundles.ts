@@ -1,12 +1,25 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { cp, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import {
+	appendFile,
+	cp,
+	mkdir,
+	readFile,
+	readdir,
+	stat,
+	writeFile,
+} from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
 import { retainClientAssets } from '../retain-client-assets.ts'
 import { parseJsonc } from './resource-utils.ts'
-import { runSplitWorkerDeploy } from './split-worker-deploy.ts'
+import {
+	promoteWorkerVersion,
+	readLiveWorkerVersion,
+	uploadWorkerVersion,
+} from './split-worker-deploy.ts'
 
 export const releaseWorkers = ['platform', 'runtime', 'origin'] as const
 export type ReleaseWorker = (typeof releaseWorkers)[number]
@@ -177,28 +190,7 @@ export async function stageReleaseConfig(input: {
 	return configPath
 }
 
-async function deployReleaseBundle(
-	root: string,
-	worker: ReleaseWorker,
-	generatedPath: string,
-) {
-	const {
-		RELEASE_TREE: buildTree,
-		DEPLOY_COMMIT_SHA: commit,
-		KODY_SPLIT_DEPLOY_TAG: tag,
-		APP_DEPLOY_INFO: deployInfo,
-	} = process.env
-	if (!buildTree || !commit || !tag)
-		throw new Error(
-			'Tested Worker deployment needs a tree, commit, and run tag.',
-		)
-	const config = await stageReleaseConfig({
-		root,
-		worker,
-		generatedPath,
-		buildTree,
-		envName: 'production',
-	})
+async function prepareReleaseFiles(root: string, worker: ReleaseWorker) {
 	if (worker === 'origin') {
 		retainClientAssets({
 			clientDirectory: path.join(root, 'origin/client'),
@@ -223,26 +215,130 @@ async function deployReleaseBundle(
 		await mkdir(bundle, { recursive: true })
 		await cp(path.join(root, worker), bundle, { recursive: true })
 	}
-	const result = await runSplitWorkerDeploy({
-		command: resolveLocalBinary('wrangler'),
-		args: [
-			'deploy',
-			'--config',
-			config,
-			'--name',
-			releaseWorkerNames[worker],
-			'--var',
-			`APP_COMMIT_SHA:${commit}`,
-			...(deployInfo ? ['--var', `APP_DEPLOY_INFO:${deployInfo}`] : []),
-		],
-		tag,
-		message: commit,
-	})
-	if (result.status !== 0) process.exitCode = result.status
+}
+
+export function releaseVersionMatches(
+	live: { message?: string; hasUndeployedVersion: boolean },
+	expected: string,
+) {
+	return !live.hasUndeployedVersion && live.message === expected
+}
+
+async function deployReleaseBundles(root: string) {
+	const {
+		RELEASE_TREE: buildTree,
+		DEPLOY_COMMIT_SHA: commit,
+		KODY_SPLIT_DEPLOY_TAG: tag,
+		APP_DEPLOY_INFO: deployInfo,
+		ORIGIN_CONFIG,
+		PLATFORM_CONFIG,
+		RUNTIME_CONFIG,
+		GITHUB_OUTPUT: output,
+		APP_BASE_URL,
+	} = process.env
+	if (
+		!buildTree ||
+		!commit ||
+		!tag ||
+		!ORIGIN_CONFIG ||
+		!PLATFORM_CONFIG ||
+		!RUNTIME_CONFIG ||
+		!output
+	)
+		throw new Error(
+			'Tested Worker deployment needs a tree, commit, run tag, and all three generated configurations.',
+		)
+	const configs = {
+		origin: ORIGIN_CONFIG,
+		platform: PLATFORM_CONFIG,
+		runtime: RUNTIME_CONFIG,
+	}
+	const manifest = await readReleaseBundles(root, buildTree)
+	const command = resolveLocalBinary('wrangler')
+	const targets = await Promise.all(
+		releaseWorkers.map(async (worker) => {
+			const config = await stageReleaseConfig({
+				root,
+				worker,
+				generatedPath: configs[worker],
+				buildTree,
+				envName: 'production',
+			})
+			const message =
+				'release-sha256:' +
+				createHash('sha256')
+					.update(manifest.workers[worker].sha256)
+					.update(await readFile(config))
+					.digest('hex')
+			const input = {
+				command,
+				tag,
+				message,
+				args: [
+					'deploy',
+					'--config',
+					config,
+					'--name',
+					releaseWorkerNames[worker],
+					'--var',
+					`APP_COMMIT_SHA:${commit}`,
+					...(worker === 'origin' && deployInfo
+						? ['--var', `APP_DEPLOY_INFO:${deployInfo}`]
+						: []),
+				],
+			}
+			return { worker, input, live: await readLiveWorkerVersion(input) }
+		}),
+	)
+	const uploads = await Promise.allSettled(
+		targets.map(async ({ worker, input, live }) => {
+			if (releaseVersionMatches(live, input.message)) {
+				console.log(
+					`Skipping ${worker}: its tested bundle and bindings already serve traffic.`,
+				)
+				return live.versionId
+			}
+			await prepareReleaseFiles(root, worker)
+			const uploaded = await uploadWorkerVersion(input)
+			if (uploaded.status !== 0 || !uploaded.versionId)
+				throw new Error(`Could not prepare candidate Worker: ${worker}`)
+			return uploaded.versionId
+		}),
+	)
+	const failures = uploads.filter((result) => result.status === 'rejected')
+	if (failures.length)
+		throw new AggregateError(
+			failures.map((result) => result.reason),
+			'Worker uploads failed. No Worker was promoted.',
+		)
+	let promoted = false
+	const outputs = [`url=${APP_BASE_URL || 'https://kody.codes'}`]
+	for (const [index, { worker, input, live }] of targets.entries()) {
+		const candidate = uploads[index]
+		if (!candidate || candidate.status !== 'fulfilled')
+			throw new Error(`Missing uploaded Worker version: ${worker}`)
+		if (live.versionId === candidate.value) continue
+		if (promoted) await wait(2_000)
+		const result = await promoteWorkerVersion({
+			...input,
+			versionId: candidate.value,
+		})
+		if (result.status !== 0)
+			throw new Error(`Could not promote Worker: ${worker}`)
+		promoted = true
+		outputs.push(`${worker}_changed=true`)
+		const name = releaseWorkerNames[worker]
+		const urls = result.output.match(/https:\/\/[a-z\d.-]+\.workers\.dev\b/gi)
+		const url = urls?.findLast((value) =>
+			new URL(value).hostname.split('.').includes(name),
+		)
+		if (url) outputs.push(`${worker}_url=${url}`)
+	}
+	await appendFile(output, outputs.join('\n') + '\n')
 }
 
 if (isExecutedDirectly(import.meta.url)) {
-	const [command, root, value, config] = process.argv.slice(2)
+	const [command, root, value] = process.argv.slice(2)
 	if (command === 'record' && root && !value) {
 		await recordReleaseBundles(
 			root,
@@ -250,19 +346,14 @@ if (isExecutedDirectly(import.meta.url)) {
 				encoding: 'utf8',
 			}).trim(),
 		)
-	} else if (command === 'verify' && root && value && !config) {
+	} else if (command === 'verify' && root && value) {
 		await readReleaseBundles(root, value)
 		console.log('Verified the tested Worker release bundles.')
-	} else if (
-		command === 'deploy' &&
-		root &&
-		config &&
-		releaseWorkers.some((worker) => worker === value)
-	) {
-		await deployReleaseBundle(root, value as ReleaseWorker, config)
+	} else if (command === 'deploy' && root && !value) {
+		await deployReleaseBundles(root)
 	} else {
 		throw new Error(
-			'Usage: worker-release-bundles.ts record <root> | verify <root> <tree> | deploy <root> <worker> <config>',
+			'Usage: worker-release-bundles.ts record <root> | verify <root> <tree> | deploy <root>',
 		)
 	}
 }

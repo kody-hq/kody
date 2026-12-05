@@ -714,11 +714,7 @@ jobs:
       # patches the main config's cross-script references in place.
       - name: 🧩 Generate runtime worker config
         id: runtime_config
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_runtime == 'true' ||
-            steps.sha_guard.outputs.deploy_platform == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
+        if: steps.product_workers.outputs.deploy == 'true'
         run: |
           set -euo pipefail
           node tools/ci/runtime-worker-config.ts generate \
@@ -734,10 +730,7 @@ jobs:
       # cross-script bindings target a live kody-platform script.
       - name: 🧩 Generate platform worker config
         id: platform_config
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_platform == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
+        if: steps.product_workers.outputs.deploy == 'true'
         run: |
           set -euo pipefail
           node tools/ci/platform-worker-config.ts generate \
@@ -972,66 +965,9 @@ jobs:
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
         run: node tools/ci/required-data-backfills.ts
 
-      # Deploys before runtime and origin so cross-script Durable Object
-      # bindings stay valid. See
-      # docs/contributing/architecture/platform-worker-migration-runbook.md.
-      - name: ☁️ Deploy platform worker to Cloudflare Workers
-        id: deploy_platform
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_platform == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
-          WRANGLER_CONFIG:
-            ${{ steps.platform_config.outputs.platform_wrangler_config }}
-          RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}
-          KODY_SPLIT_DEPLOY_TAG:
-            gh-${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          set -euo pipefail
-
-          node tools/ci/worker-release-bundles.ts deploy .tmp/worker-release platform "$WRANGLER_CONFIG" 2>&1 | tee deploy-platform.log
-
-          PLATFORM_URL="$(node -e 'const fs = require("node:fs"); const text = fs.readFileSync(process.argv[1], "utf8").replace(/\u001b\[[0-9;]*m/g, ""); const worker = process.argv[2]; const escaped = worker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); const workerUrlRegex = new RegExp(`https://(?:[a-zA-Z0-9-]+\\.)?${escaped}\\.[a-zA-Z0-9._-]+\\.workers\\.dev`, "g"); const matches = text.match(workerUrlRegex); process.stdout.write(matches?.at(-1) ?? "")' deploy-platform.log kody-platform)"
-          if [ -n "$PLATFORM_URL" ]; then
-            echo "url=$PLATFORM_URL" >> "$GITHUB_OUTPUT"
-          fi
-
-      # Deploys before origin so origin's cross-script Durable Object and
-      # service bindings target a live kody-runtime script. See
-      # docs/contributing/architecture/runtime-worker-migration-runbook.md.
-      - name: ☁️ Deploy runtime worker to Cloudflare Workers
-        id: deploy_runtime
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_runtime == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
-          WRANGLER_CONFIG:
-            ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
-          RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}
-          KODY_SPLIT_DEPLOY_TAG:
-            gh-${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          set -euo pipefail
-
-          node tools/ci/worker-release-bundles.ts deploy .tmp/worker-release runtime "$WRANGLER_CONFIG" 2>&1 | tee deploy-runtime.log
-
-          RUNTIME_URL="$(node -e 'const fs = require("node:fs"); const text = fs.readFileSync(process.argv[1], "utf8").replace(/\u001b\[[0-9;]*m/g, ""); const worker = process.argv[2]; const escaped = worker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); const workerUrlRegex = new RegExp(`https://(?:[a-zA-Z0-9-]+\\.)?${escaped}\\.[a-zA-Z0-9._-]+\\.workers\\.dev`, "g"); const matches = text.match(workerUrlRegex); process.stdout.write(matches?.at(-1) ?? "")' deploy-runtime.log kody-runtime)"
-          if [ -n "$RUNTIME_URL" ]; then
-            echo "url=$RUNTIME_URL" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: 🧾 Collect deploy info
         id: deploy_info
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_main == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
+        if: steps.product_workers.outputs.deploy == 'true'
         env:
           DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           DEPLOY_ENVIRONMENT: production
@@ -1043,10 +979,7 @@ jobs:
 
       - name: Find retained production client assets
         id: retained_assets
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_main == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
+        if: steps.product_workers.outputs.deploy == 'true'
         uses: actions/github-script@v8
         with:
           script: |
@@ -1084,39 +1017,29 @@ jobs:
           path: .tmp/previous-client-assets
           merge-multiple: true
 
-      - name: ☁️ Deploy to Cloudflare Workers
+      - name: ☁️ Release tested Worker bundles
         id: deploy
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_main == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
+        if: steps.product_workers.outputs.deploy == 'true'
         env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           APP_BASE_URL: ${{ vars.APP_BASE_URL }}
           DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           APP_DEPLOY_INFO: ${{ steps.deploy_info.outputs.app_deploy_info }}
-          WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
+          ORIGIN_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
+          PLATFORM_CONFIG:
+            ${{ steps.platform_config.outputs.platform_wrangler_config }}
+          RUNTIME_CONFIG:
+            ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
           RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}
           KODY_SPLIT_DEPLOY_TAG:
             gh-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          node tools/ci/worker-release-bundles.ts deploy .tmp/worker-release origin "$WRANGLER_CONFIG" 2>&1 | tee deploy.log
-
-          DEPLOY_URL="${APP_BASE_URL:-}"
-          if [ -z "$DEPLOY_URL" ]; then
-            DEPLOY_URL="$(node -e "const fs = require('node:fs'); const t = fs.readFileSync('deploy.log','utf8'); const m = t.match(/https:\\/\\/[a-zA-Z0-9._-]+\\.workers\\.dev/g); process.stdout.write(m?.at(-1) ?? '')")"
-          fi
-
-          if [ -n "$DEPLOY_URL" ]; then
-            echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
-          fi
+          node tools/ci/worker-release-bundles.ts deploy .tmp/worker-release 2>&1 | tee deploy.log
 
       - name: 🩺 Healthcheck (production)
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_main == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
+        if: steps.deploy.outputs.origin_changed == 'true'
         shell: bash
         env:
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
@@ -1159,13 +1082,10 @@ jobs:
           exit 1
 
       - name: 🩺 Healthcheck platform worker (production)
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_platform == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
+        if: steps.deploy.outputs.platform_changed == 'true'
         shell: bash
         env:
-          PLATFORM_URL: ${{ steps.deploy_platform.outputs.url }}
+          PLATFORM_URL: ${{ steps.deploy.outputs.platform_url }}
           EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
@@ -1205,13 +1125,10 @@ jobs:
           exit 1
 
       - name: 🩺 Healthcheck runtime worker (production)
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_runtime == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
+        if: steps.deploy.outputs.runtime_changed == 'true'
         shell: bash
         env:
-          RUNTIME_URL: ${{ steps.deploy_runtime.outputs.url }}
+          RUNTIME_URL: ${{ steps.deploy.outputs.runtime_url }}
           EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: |
           set -euo pipefail
@@ -1251,10 +1168,7 @@ jobs:
           exit 1
 
       - name: 🧪 Origin-only execute smoke check (production)
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_main == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
+        if: steps.deploy.outputs.origin_changed == 'true'
         shell: bash
         env:
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
@@ -1298,10 +1212,7 @@ jobs:
           exit 1
 
       - name: 🌍 Multi-region healthcheck (production)
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_main == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
+        if: steps.deploy.outputs.origin_changed == 'true'
         shell: bash
         env:
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
@@ -1324,9 +1235,7 @@ jobs:
             node tools/ci/regional-health-check.ts
 
       - name: Save deployed production client assets
-        if:
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.deploy.outcome == 'success')
+        if: steps.deploy.outputs.origin_changed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: production-client-assets
@@ -1335,7 +1244,10 @@ jobs:
           retention-days: 8
 
       - name: 📤 Upload Worker source maps to Sentry
-        if: steps.product_workers.outputs.deploy == 'true'
+        if: >-
+          steps.deploy.outputs.origin_changed == 'true' ||
+          steps.deploy.outputs.platform_changed == 'true' ||
+          steps.deploy.outputs.runtime_changed == 'true'
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
