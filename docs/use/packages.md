@@ -1057,8 +1057,11 @@ event your packages can subscribe to. Unlocked packages also advance
 `kody/codemod-<id>` branch with a merge request for you to merge or reject;
 rejecting or closing it declines that codemod, and later runs skip it. A package
 opted out of codemods is skipped. Ambiguous matches are never rewritten — they
-surface as findings for you instead. What this does and does not expose to
-deployment admins is covered in
+surface as findings for you instead. Codemods applied before mid-November 2026
+committed with no parent. On a public listed package Kody may add one repair
+merge commit that reconnects the earlier history (files unchanged, nothing
+rewritten); a locked package gets it as a merge request. What this does and does
+not expose to deployment admins is covered in
 [Privacy → Platform maintenance](./privacy.md#platform-maintenance-package-codemods).
 
 ## Hidden packages
@@ -1497,6 +1500,17 @@ tip. When `listing_ahead` is true, the owner profile, the listing page, package
 search, and `package:{package-name}` entity detail surface a **Fork outdated** /
 absorb next step. Full workflow:
 [Public packages → Forking a listing](./community-packages.md#forking-a-listing).
+
+`origin_commit` is always in the history the listing's Git remote serves, so you
+can see what changed upstream since your last absorb with plain git:
+
+```sh
+git fetch <listing git remote>
+git diff <origin_commit> <listing_pinned_commit>
+```
+
+Absorbing an explicit commit (`absorbed_upstream_commit`) is rejected unless it
+is the listing pin or one of its ancestors.
 
 ## Package size limits and `.kodyignore`
 

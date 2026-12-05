@@ -606,4 +606,5 @@ export async function syncArtifactSourceSnapshot(
 export {
 	fastForwardPackageCodemodBranch,
 	writePackageCodemodBranch,
+	writePackageHistoryRepairBranch,
 } from './published-source-sync.ts'
