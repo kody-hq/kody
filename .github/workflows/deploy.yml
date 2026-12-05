@@ -32,10 +32,8 @@ permissions:
 # Queue rather than cancel: the job runs D1 migrations before the worker
 # uploads and deploys platform before runtime, so cancelling mid-sequence
 # leaves new schema with old code or mismatched Durable Object bindings.
-# GitHub keeps at most one pending run per group and replaces it with a newer
-# one; that is intended, because Validate on `main` completes in push order and
-# the replacement targets a newer commit, so dropping the older one only skips
-# an intermediate deploy (sha-guard never moves production backwards).
+# Keep pending releases, reconciliation, and approved operations in the same
+# queue so they serialize without replacing one another.
 # A Validate on main dispatched by the main Validate watchdog (GITHUB_TOKEN,
 # so `github-actions[bot]`; `actor` keeps it across re-runs) counts like a
 # push run; it only fires when GitHub
@@ -54,6 +52,7 @@ concurrency:
     github.event.workflow_run.actor.login == 'github-actions[bot]')))) &&
     'deploy-production' || format('deploy-skipped-{0}', github.run_id) }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   deploy:
