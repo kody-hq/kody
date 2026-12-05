@@ -364,13 +364,84 @@ export const pageHeadCss = {
 	},
 }
 
+export type AccentEdgeSide = 'left' | 'right' | 'top' | 'bottom'
+/** Semantic tones for an accent edge, drawn from the theme color tokens. */
+export type AccentEdgeTone =
+	| 'neutral'
+	| 'muted'
+	| 'accent'
+	| 'warning'
+	| 'danger'
+export type AccentEdgeWidth = 'md' | 'lg'
+export type AccentEdge = {
+	side: AccentEdgeSide
+	tone: AccentEdgeTone
+	/** `md` (default) is 3px, `lg` is 4px. */
+	width?: AccentEdgeWidth
+}
+
+export const accentEdgeToneColors = {
+	neutral: colors.border,
+	muted: colors.textMuted,
+	accent: colors.primary,
+	warning: colors.warning,
+	danger: colors.danger,
+} as const satisfies Record<AccentEdgeTone, string>
+
+const accentEdgeWidths = {
+	md: '3px',
+	lg: '4px',
+} as const satisfies Record<AccentEdgeWidth, string>
+
+const accentEdgeSides = {
+	left: {
+		border: 'borderLeft',
+		corners: ['borderTopLeftRadius', 'borderBottomLeftRadius'],
+	},
+	right: {
+		border: 'borderRight',
+		corners: ['borderTopRightRadius', 'borderBottomRightRadius'],
+	},
+	top: {
+		border: 'borderTop',
+		corners: ['borderTopLeftRadius', 'borderTopRightRadius'],
+	},
+	bottom: {
+		border: 'borderBottom',
+		corners: ['borderBottomLeftRadius', 'borderBottomRightRadius'],
+	},
+} as const satisfies Record<
+	AccentEdgeSide,
+	{ border: string; corners: readonly [string, string] }
+>
+
+function accentEdgeCss(
+	side: AccentEdgeSide,
+	color: string,
+	width: AccentEdgeWidth = 'md',
+): CSSObject {
+	const { border, corners } = accentEdgeSides[side]
+	return {
+		[border]: `${accentEdgeWidths[width]} solid ${color}`,
+		[corners[0]]: 0,
+		[corners[1]]: 0,
+	}
+}
+
 /**
- * Accent-bar callout: a quiet labeled aside with a solid accent border on
- * its left side. The rule this encodes (see
- * docs/contributing/code-style.md — "Accent borders"): the side carrying a
- * solid accent border gets NO border radius; round only the corners facing
- * away from the bar. A rounded corner dissolving into a straight accent bar
- * reads as generated, not designed.
+ * A solid accent edge on one side of a rounded surface. The two corners on
+ * that side get radius 0, so the bold edge stays square and never curves;
+ * the other corners keep the surface radius. Spread it after the surface
+ * (or pass `accentEdge` to the card helpers). `kody-custom/no-rounded-accent-edge`
+ * rejects hand-rolled thick single-side borders on rounded elements.
+ */
+export function getAccentEdgeCss(edge: AccentEdge): CSSObject {
+	return accentEdgeCss(edge.side, accentEdgeToneColors[edge.tone], edge.width)
+}
+
+/**
+ * Accent-bar callout: a quiet labeled aside with a solid accent edge on its
+ * left side, square against the bar and rounded away from it.
  */
 export function getAccentCalloutCss(options?: { accentColor?: string }) {
 	const accent =
@@ -379,9 +450,8 @@ export function getAccentCalloutCss(options?: { accentColor?: string }) {
 		display: 'grid',
 		gap: '0.35rem',
 		padding: '0.9rem 1.1rem',
-		borderLeft: `3px solid ${accent}`,
-		/* Square against the accent bar, rounded away from it. */
-		borderRadius: `0 ${radius.md} ${radius.md} 0`,
+		borderRadius: radius.md,
+		...accentEdgeCss('left', accent),
 		backgroundColor: `oklch(from ${colors.primary} l c h / 0.08)`,
 		'&::selection, & *::selection': {
 			backgroundColor: `oklch(from ${colors.primary} l c h / 0.32)`,
@@ -637,6 +707,7 @@ export const proseCss = {
 
 type SurfaceCardCssOptions = {
 	interactive?: boolean
+	accentEdge?: AccentEdge
 }
 
 export function getSurfaceCardCss(
@@ -659,6 +730,7 @@ export function getSurfaceCardCss(
 					},
 				}
 			: {}),
+		...(options.accentEdge ? getAccentEdgeCss(options.accentEdge) : {}),
 	}
 }
 
@@ -786,6 +858,22 @@ export const insetCardCss = {
 	backgroundColor: colors.background,
 	display: 'grid',
 	gap: spacing.xs,
+}
+
+type CardCssOptions = { accentEdge?: AccentEdge | null }
+
+/** `cardCss`, optionally with a square accent edge on one side. */
+export function getCardCss(options: CardCssOptions = {}): CSSObject {
+	return options.accentEdge
+		? { ...cardCss, ...getAccentEdgeCss(options.accentEdge) }
+		: cardCss
+}
+
+/** `insetCardCss`, optionally with a square accent edge on one side. */
+export function getInsetCardCss(options: CardCssOptions = {}): CSSObject {
+	return options.accentEdge
+		? { ...insetCardCss, ...getAccentEdgeCss(options.accentEdge) }
+		: insetCardCss
 }
 
 export const cardTitleCss = {

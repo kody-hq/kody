@@ -1020,6 +1020,216 @@ const preferSpacingTokensRule = {
 	},
 }
 
+const ACCENT_EDGE_SIDE_PROPERTIES = new Set([
+	'borderLeft',
+	'borderRight',
+	'borderTop',
+	'borderBottom',
+	'borderInlineStart',
+	'borderInlineEnd',
+	'borderBlockStart',
+	'borderBlockEnd',
+	'border-left',
+	'border-right',
+	'border-top',
+	'border-bottom',
+	'border-inline-start',
+	'border-inline-end',
+	'border-block-start',
+	'border-block-end',
+])
+const ACCENT_EDGE_WIDTH_PATTERN =
+	/^border(Left|Right|Top|Bottom|InlineStart|InlineEnd|BlockStart|BlockEnd)Width$/
+const ACCENT_EDGE_RADIUS_PATTERN =
+	/^(borderRadius|border-radius|border(Top|Bottom|Start|End)(Left|Right|Start|End)Radius)$/
+// Shared surfaces that are rounded, so spreading one makes the element round.
+const ROUNDED_SURFACE_NAMES = new Set([
+	'cardCss',
+	'insetCardCss',
+	'surfaceCardCss',
+	'getSurfaceCardCss',
+	'getCardCss',
+	'getInsetCardCss',
+	'getAccentCalloutCss',
+])
+const ACCENT_EDGE_PRIMITIVE_FILE =
+	/\/packages\/worker\/universal\/styles\/style-primitives\.ts$/
+
+function isAccentEdgeSource(filename) {
+	return (
+		/\/packages\/worker\/(start|client|universal)\//.test(filename) &&
+		!/\.test\.tsx?$/.test(filename) &&
+		!ACCENT_EDGE_PRIMITIVE_FILE.test(filename)
+	)
+}
+
+function staticTexts(node) {
+	if (!node || typeof node !== 'object') return []
+	if (node.type === 'Literal') {
+		return node.value === null || node.value === undefined
+			? []
+			: [String(node.value)]
+	}
+	if (node.type === 'TemplateLiteral') {
+		return [
+			node.quasis
+				.map((quasi) => quasi.value.cooked ?? quasi.value.raw)
+				.join(' '),
+		]
+	}
+	if (node.type === 'ConditionalExpression') {
+		return [...staticTexts(node.consequent), ...staticTexts(node.alternate)]
+	}
+	if (node.type === 'LogicalExpression') {
+		return [...staticTexts(node.left), ...staticTexts(node.right)]
+	}
+	return []
+}
+
+function isThickWidthText(text) {
+	if (/\b(medium|thick)\b/.test(text)) return true
+	const match = /^\s*(\d*\.?\d+)(px)?\s*$/.exec(text)
+	return match ? Number(match[1]) >= 2 : false
+}
+
+function isThickSideBorder(property) {
+	return staticTexts(property.value).some((text) => {
+		if (/\bnone\b/.test(text)) return false
+		const width = /(\d*\.?\d+)px\b/.exec(text)
+		if (width) return Number(width[1]) >= 2
+		return /\b(medium|thick)\b/.test(text)
+	})
+}
+
+function isNonZeroRadius(property) {
+	const value = property.value
+	if (value.type === 'Literal') {
+		return !/^\s*0(px|rem|%)?\s*$/.test(String(value.value))
+	}
+	if (value.type === 'TemplateLiteral') {
+		const text = value.quasis.map((quasi) => quasi.value.raw).join('')
+		return value.expressions.length > 0 || !/^[\s0px]*$/.test(text)
+	}
+	return true
+}
+
+function spreadCalleeName(argument) {
+	if (argument.type === 'Identifier') return argument.name
+	if (
+		argument.type === 'CallExpression' &&
+		argument.callee.type === 'Identifier'
+	) {
+		return argument.callee.name
+	}
+	return null
+}
+
+function unwrapObjectExpression(node) {
+	let current = node
+	while (
+		current &&
+		(current.type === 'TSAsExpression' ||
+			current.type === 'TSSatisfiesExpression' ||
+			current.type === 'TSTypeAssertion')
+	) {
+		current = current.expression
+	}
+	return current?.type === 'ObjectExpression' ? current : null
+}
+
+const noRoundedAccentEdgeRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'A thick single-side border on a rounded element goes through the accent-edge primitive, so the bold edge is square instead of curving at the corners.',
+		},
+		schema: [],
+		messages: {
+			useAccentEdge:
+				'{{property}} draws a thick single-side border on a rounded element, so the bold edge curves at the corners. Use getAccentEdgeCss({ side, tone }) or the accentEdge option of getCardCss / getInsetCardCss / getSurfaceCardCss from #universal/styles/style-primitives.ts.',
+		},
+	},
+	createOnce(context) {
+		let objects = []
+		const localObjects = new Map()
+		return {
+			Program() {
+				objects = []
+				localObjects.clear()
+			},
+			VariableDeclarator(node) {
+				if (node.id.type !== 'Identifier') return
+				const object = unwrapObjectExpression(node.init)
+				if (object) localObjects.set(node.id.name, object)
+			},
+			ObjectExpression(node) {
+				if (!isAccentEdgeSource(context.filename)) return
+				objects.push(node)
+			},
+			'Program:exit'() {
+				const roundedCache = new Map()
+				const isRounded = (object, seen = new Set()) => {
+					if (roundedCache.has(object)) return roundedCache.get(object)
+					if (seen.has(object)) return false
+					seen.add(object)
+					let rounded = false
+					for (const property of object.properties) {
+						if (property.type === 'SpreadElement') {
+							const name = spreadCalleeName(property.argument)
+							if (!name) continue
+							if (ROUNDED_SURFACE_NAMES.has(name)) rounded = true
+							const local = localObjects.get(name)
+							if (local && isRounded(local, seen)) rounded = true
+							continue
+						}
+						const name = propertyName(property)
+						if (
+							name &&
+							ACCENT_EDGE_RADIUS_PATTERN.test(name) &&
+							isNonZeroRadius(property)
+						) {
+							rounded = true
+						}
+					}
+					roundedCache.set(object, rounded)
+					return rounded
+				}
+				for (const object of objects) {
+					const sideBorders = []
+					const widthProperties = []
+					const colorNames = new Set()
+					for (const property of object.properties) {
+						const name = propertyName(property)
+						if (!name) continue
+						if (ACCENT_EDGE_SIDE_PROPERTIES.has(name)) {
+							if (isThickSideBorder(property)) sideBorders.push(property)
+						} else if (ACCENT_EDGE_WIDTH_PATTERN.test(name)) {
+							if (staticTexts(property.value).some(isThickWidthText)) {
+								widthProperties.push(property)
+							}
+						} else if (/^border\w+Color$/.test(name)) {
+							colorNames.add(name)
+						}
+					}
+					for (const property of widthProperties) {
+						const colorName = propertyName(property).replace(/Width$/, 'Color')
+						if (colorNames.has(colorName)) sideBorders.push(property)
+					}
+					if (sideBorders.length === 0 || !isRounded(object)) continue
+					for (const property of sideBorders) {
+						context.report({
+							node: property,
+							messageId: 'useAccentEdge',
+							data: { property: propertyName(property) },
+						})
+					}
+				}
+			},
+		}
+	},
+}
+
 const preferSharedButtonRule = {
 	meta: {
 		type: 'problem',
@@ -1459,6 +1669,7 @@ const plugin = {
 		'no-raw-dialog': noRawDialogRule,
 		'no-raw-overlay': noRawOverlayRule,
 		'no-raw-table': noRawTableRule,
+		'no-rounded-accent-edge': noRoundedAccentEdgeRule,
 		'no-raw-form-control': noRawFormControlRule,
 		'no-string-url-parsing': noStringUrlParsingRule,
 		'no-swallowed-error': noSwallowedErrorRule,
