@@ -637,6 +637,16 @@ jobs:
           set -euo pipefail
           node tools/ci/production-resources.ts ensure --out-config packages/worker/wrangler-production.generated.json | tee -a "$GITHUB_OUTPUT"
 
+      - name: Require steady-state Worker topology
+        if: steps.product_workers.outputs.deploy == 'true'
+        env:
+          ORIGIN_DEPLOY_MODE: ${{ steps.resources.outputs.origin_deploy_mode }}
+        run: |
+          if [ "$ORIGIN_DEPLOY_MODE" != steady ]; then
+            echo "::error::Automatic deployment requires a steady-state Worker topology. Use the human-approved bootstrap or migration procedure."
+            exit 1
+          fi
+
       # Package runtime worker (ADR 0016). Shares the main worker's data
       # plane, so it derives resource ids from the generated main config and
       # patches the main config's cross-script references in place.
@@ -899,58 +909,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
         run: node tools/ci/required-data-backfills.ts
-
-      # Fresh production origin only: replay new_sqlite_classes with the full
-      # entry so platform/runtime transferred_classes have a source script.
-      # Steady-state production never takes this path.
-      - name: ☁️ Bootstrap fresh origin Worker (full entry)
-        if:
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.resources.outputs.origin_deploy_mode == 'fresh')
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ENV: production
-          DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
-          WRANGLER_CONFIG:
-            ${{ steps.resources.outputs.origin_bootstrap_wrangler_config }}
-        run: |
-          set -euo pipefail
-          if [ -z "${WRANGLER_CONFIG:-}" ]; then
-            echo "Fresh origin bootstrap is missing origin_bootstrap_wrangler_config." >&2
-            exit 1
-          fi
-
-          is_retryable_deploy_failure() {
-            node tools/ci/retry-classifiers.ts deploy deploy-origin-bootstrap.log
-          }
-
-          deploy_attempts=3
-          deploy_delay_seconds=10
-          for attempt in $(seq 1 "$deploy_attempts"); do
-            echo "Origin bootstrap deploy attempt $attempt/$deploy_attempts"
-            set +e
-            npm run deploy -- --name kody-production --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}" 2>&1 | tee deploy-origin-bootstrap.log
-            deploy_status="${PIPESTATUS[0]}"
-            set -e
-
-            if [ "$deploy_status" -eq 0 ]; then
-              break
-            fi
-
-            if [ "$attempt" -eq "$deploy_attempts" ]; then
-              echo "Origin bootstrap deploy failed after $deploy_attempts attempts." >&2
-              exit "$deploy_status"
-            fi
-
-            if ! is_retryable_deploy_failure; then
-              echo "Origin bootstrap deploy failed with a non-retryable error." >&2
-              exit "$deploy_status"
-            fi
-
-            echo "Retryable Cloudflare deploy failure detected; retrying in ${deploy_delay_seconds}s."
-            sleep "$deploy_delay_seconds"
-            deploy_delay_seconds=$((deploy_delay_seconds * 2))
-          done
 
       # Deploys before runtime and origin so cross-script Durable Object
       # bindings stay valid. See

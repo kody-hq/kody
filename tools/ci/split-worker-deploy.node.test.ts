@@ -8,6 +8,7 @@ import {
 	runSplitWorkerDeploy,
 	shouldUseSplitDeploy,
 	splitDeployArgs,
+	uploadWorkerVersion,
 } from './split-worker-deploy.ts'
 import type { WranglerDeployRunResult } from './retry-classifiers.ts'
 
@@ -39,7 +40,6 @@ function harness(responses: {
 	upload?: Array<WranglerDeployRunResult>
 	deploy?: Array<WranglerDeployRunResult>
 	triggers?: Array<WranglerDeployRunResult>
-	classic?: Array<WranglerDeployRunResult>
 	list?: Array<string>
 	status?: Array<string>
 }) {
@@ -53,7 +53,6 @@ function harness(responses: {
 		if (args[0] === 'versions' && args[1] === 'deploy')
 			return take(responses.deploy)
 		if (args[0] === 'triggers') return take(responses.triggers)
-		if (args[0] === 'deploy') return take(responses.classic)
 		throw new Error(`unexpected ${args.join(' ')}`)
 	}
 	const readRun = (_command: string, args: ReadonlyArray<string>) => {
@@ -261,27 +260,46 @@ test('a failed upload that still created the tagged version deploys that version
 	expect(h.calls.filter((args) => args[1] === 'upload')).toHaveLength(1)
 })
 
-test('pending Durable Object migrations fall back to the atomic wrangler deploy', async () => {
-	const h = harness({
-		upload: [
-			failed(
-				'This Worker has a pending Durable Object migration, which cannot be applied by `wrangler versions upload`.',
-			),
-		],
-		classic: [ok('Current Version ID: x')],
-	})
-	const result = await runSplitWorkerDeploy({
+test('inert upload does not promote the uploaded version or update triggers', async () => {
+	const h = harness({ upload: [ok(`Worker Version ID: ${versionId}`)] })
+	const result = await uploadWorkerVersion({
 		...baseInput,
 		run: h.run,
 		readRun: h.readRun,
 	})
 	expect(result.status).toBe(0)
-	expect(result.mode).toBe('classic-migration')
-	expect(h.calls.at(-1)).toEqual(deployArgs)
-	expect(isPendingDurableObjectMigrationUploadError('nope')).toBe(false)
-	expect(
-		isMissingWorkerUploadError(
-			'This Worker does not exist on your account. [code: 10007]',
-		),
-	).toBe(true)
+	expect(result.versionId).toBe(versionId)
+	expect(h.calls.map((args) => args.slice(0, 2))).toEqual([
+		['versions', 'list'],
+		['versions', 'upload'],
+	])
 })
+
+test.each([
+	'This Worker has a pending Durable Object migration, which cannot be applied by `wrangler versions upload`.',
+	'This Worker does not exist on your account. [code: 10007]',
+])(
+	'automatic deploy fails closed without a classic deploy: %s',
+	async (error) => {
+		const h = harness({
+			upload: [failed(error)],
+		})
+		const result = await runSplitWorkerDeploy({
+			...baseInput,
+			run: h.run,
+			readRun: h.readRun,
+		})
+		expect(result.status).toBe(1)
+		expect(result.versionId).toBeNull()
+		expect(h.calls.map((args) => args.slice(0, 2))).toEqual([
+			['versions', 'list'],
+			['versions', 'upload'],
+		])
+		expect(isPendingDurableObjectMigrationUploadError('nope')).toBe(false)
+		expect(
+			isMissingWorkerUploadError(
+				'This Worker does not exist on your account. [code: 10007]',
+			),
+		).toBe(true)
+	},
+)

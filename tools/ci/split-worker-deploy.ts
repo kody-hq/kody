@@ -218,10 +218,9 @@ export type SplitWorkerDeployInput = {
 
 export type SplitWorkerDeployResult = WranglerDeployRunResult & {
 	versionId: string | null
-	mode: 'split' | 'classic-migration'
 }
 
-export async function runSplitWorkerDeploy(
+export async function uploadWorkerVersion(
 	input: SplitWorkerDeployInput,
 ): Promise<SplitWorkerDeployResult> {
 	const run = input.run ?? spawnWranglerDeploy
@@ -252,19 +251,6 @@ export async function runSplitWorkerDeploy(
 		return findVersionIdByTag(parseJsonFromWranglerStdout(listed.output), tag)
 	}
 
-	async function versionIsLive(versionId: string) {
-		const status = await readRun(
-			input.command,
-			['deployments', 'status', '--json', ...targetArgs],
-			env,
-		)
-		if (status.status !== 0) return false
-		return deploymentServesVersionFully(
-			parseJsonFromWranglerStdout(status.output),
-			versionId,
-		)
-	}
-
 	function finish(
 		result: WranglerDeployRunResult,
 		versionId: string | null,
@@ -273,7 +259,6 @@ export async function runSplitWorkerDeploy(
 			...result,
 			output: [...outputs, result.output].join('\n'),
 			versionId,
-			mode: 'split',
 		}
 	}
 
@@ -317,27 +302,10 @@ export async function runSplitWorkerDeploy(
 			isPendingDurableObjectMigrationUploadError(combined) ||
 			isMissingWorkerUploadError(combined)
 		) {
-			// Pending DO migrations cannot ride a version upload, and a new
-			// Worker has nothing to add a version to. Classic `wrangler deploy`
-			// uses the atomic script PUT in both cases, which never leaves an
-			// undeployed version behind.
 			log(
-				'Pending Durable Object migration or new Worker: falling back to wrangler deploy (atomic upload, no separate deployment call).',
+				'Worker needs bootstrap or a Durable Object migration. Use the human-approved bootstrap or migration procedure.',
 			)
-			const classic = await runWranglerDeployWithRetry({
-				command: input.command,
-				args: input.args,
-				env,
-				run,
-				sleep: wait,
-				log,
-			})
-			return {
-				...classic,
-				output: [...outputs, classic.output].join('\n'),
-				versionId: null,
-				mode: 'classic-migration',
-			}
+			return finish(uploaded, null)
 		}
 		// The upload can land even when wrangler reports a failure (lost
 		// response). The tag makes that visible without guessing.
@@ -366,6 +334,45 @@ export async function runSplitWorkerDeploy(
 	}
 
 	log(`Uploaded Worker version ${versionId} (tag ${tag}).`)
+	return { status: 0, output: outputs.join('\n'), errorMessage: '', versionId }
+}
+
+export async function promoteWorkerVersion(
+	input: SplitWorkerDeployInput & { versionId: string },
+): Promise<SplitWorkerDeployResult> {
+	const run = input.run ?? spawnWranglerDeploy
+	const readRun = input.readRun ?? quietRun
+	const env = input.env ?? process.env
+	const log = input.log ?? ((line: string) => console.error(line))
+	const baseDelayMs = input.baseDelayMs ?? defaultBaseDelayMs
+	const wait =
+		input.sleep ??
+		((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+	const { targetArgs } = splitDeployArgs(input.args)
+	const { tag, versionId } = input
+	const message = input.message?.trim() || tag
+	const outputs: Array<string> = []
+
+	async function versionIsLive(versionId: string) {
+		const status = await readRun(
+			input.command,
+			['deployments', 'status', '--json', ...targetArgs],
+			env,
+		)
+		if (status.status !== 0) return false
+		return deploymentServesVersionFully(
+			parseJsonFromWranglerStdout(status.output),
+			versionId,
+		)
+	}
+
+	function finish(result: WranglerDeployRunResult): SplitWorkerDeployResult {
+		return {
+			...result,
+			output: [...outputs, result.output].join('\n'),
+			versionId,
+		}
+	}
 	for (let attempt = 1; attempt <= deployAttempts; attempt += 1) {
 		log(
 			`Deploying Worker version ${versionId} at 100% (attempt ${attempt}/${deployAttempts}).`,
@@ -400,7 +407,7 @@ export async function runSplitWorkerDeploy(
 			log(
 				`Worker version ${versionId} (tag ${tag}) was uploaded but is NOT deployed. Redeploy that version id instead of uploading a new one.`,
 			)
-			return finish(deployed, versionId)
+			return finish(deployed)
 		}
 		const delayMs = baseDelayMs * 2 ** (attempt - 1)
 		log(
@@ -421,11 +428,23 @@ export async function runSplitWorkerDeploy(
 		log(
 			`Worker version ${versionId} is deployed, but wrangler triggers deploy failed. Re-run wrangler triggers deploy; do not re-upload.`,
 		)
-		return finish(triggers, versionId)
+		return finish(triggers)
 	}
 	// Same line `wrangler deploy` prints, so rollback runbook greps still work.
 	console.log(`Current Version ID: ${versionId}`)
-	return finish(triggers, versionId)
+	return finish(triggers)
+}
+
+export async function runSplitWorkerDeploy(
+	input: SplitWorkerDeployInput,
+): Promise<SplitWorkerDeployResult> {
+	const uploaded = await uploadWorkerVersion(input)
+	if (uploaded.status !== 0 || !uploaded.versionId) return uploaded
+	const promoted = await promoteWorkerVersion({
+		...input,
+		versionId: uploaded.versionId,
+	})
+	return { ...promoted, output: [uploaded.output, promoted.output].join('\n') }
 }
 
 /**

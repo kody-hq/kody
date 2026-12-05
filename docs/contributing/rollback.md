@@ -538,9 +538,11 @@ How the workflow avoids and reports that state
 - `wrangler triggers deploy` then applies routes, custom domains, crons, queue
   consumers, and workflows, the same work `wrangler deploy` does after its
   deployment call.
-- A pending Durable Object migration cannot ride a version upload, so that case
-  falls back to `wrangler deploy`, whose script upload applies the migration and
-  deploys in one call.
+- A pending Durable Object migration cannot ride a version upload, and a fresh
+  script has no version to extend. Automatic deploy stops in either case. An
+  operator must review and approve a separate bootstrap or migration operation
+  before retrying the release. Do not retry with the split tag removed: classic
+  `wrangler deploy` applies the migration and starts serving in one operation.
 - Secrets synced earlier in the job carry over: `versions upload` inherits
   secrets from the latest version exactly like `wrangler deploy` does.
 - Before secret sync, and again when the job fails, a read-only check compares
