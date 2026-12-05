@@ -23,9 +23,7 @@ export type CandidateStack =
 	| typeof rehearsalStack
 	| typeof rehearsalProbeStack
 
-export function assertCandidateStack(
-	name: string,
-): asserts name is CandidateStack {
+function assertCandidateStack(name: string): asserts name is CandidateStack {
 	if (
 		name !== candidateStack &&
 		name !== rehearsalStack &&

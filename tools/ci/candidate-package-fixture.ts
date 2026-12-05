@@ -8,7 +8,7 @@ const org = 'deploy-probe'
 const importer = 'probe-importer'
 const dependency = 'probe-dependency'
 
-export function candidatePackageFiles(leaf: string, source: string) {
+function candidatePackageFiles(leaf: string, source: string) {
 	return [
 		{
 			path: 'package.json',
