@@ -20,7 +20,7 @@ function textField(value: unknown, limit: number) {
 		: ''
 }
 
-function sentryUrl(...values: unknown[]) {
+function sentryUrl(...values: Array<unknown>) {
 	for (const value of values) {
 		if (typeof value !== 'string' || value.length > 512) continue
 		try {

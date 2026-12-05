@@ -198,6 +198,7 @@
 				"packages/worker/start/server.ts",
 				"packages/worker/start/mockups/**/*.mockup.tsx",
 				"packages/cli/test/fixtures/**",
+				"packages/status/fixtures/**",
 				"packages/worker/start/pages/file-viewers/*-file-viewer.tsx",
 				"packages/worker/start/pages/collaborative-file-view.tsx",
 				"packages/worker/start/pages/file-permissions-panel.tsx",

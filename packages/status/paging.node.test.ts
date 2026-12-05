@@ -27,7 +27,7 @@ const base = 'https://status.example.com'
 const outboxDb = () => {
 	const db = new DatabaseSync(':memory:')
 	const sql = {
-		exec(query: string, ...values: SQLInputValue[]) {
+		exec(query: string, ...values: Array<SQLInputValue>) {
 			const rows = db.prepare(query).all(...values)
 			return { toArray: () => rows }
 		},
