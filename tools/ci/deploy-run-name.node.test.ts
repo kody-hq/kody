@@ -24,6 +24,15 @@ test('pre-merge human rollback requires a baseline run and typed approval within
 	expect(label.test(approved)).toBe(true)
 	expect(label.test('release-rehearsal:human-rollback:47468874687')).toBe(false)
 	expect(rehearsal).toContain("jq -er '.validateRunId | strings'")
+	expect(
+		rehearsal.indexOf("git switch --detach 'FETCH_HEAD^'"),
+	).toBeGreaterThan(0)
+	expect(rehearsal.indexOf("git switch --detach 'FETCH_HEAD^'")).toBeLessThan(
+		rehearsal.indexOf("git rev-parse 'HEAD^{tree}'"),
+	)
+	expect(rehearsal).toContain(
+		'DEPLOY_COMMIT_SHA: ${{ steps.tree.outputs.commit }}',
+	)
 })
 
 test('manual recovery and rehearsal ignore the ref suffix on the Validate workflow path', () => {

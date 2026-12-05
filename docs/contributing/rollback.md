@@ -547,7 +547,8 @@ successful normal rehearsal run ID and type `rollback-candidate` to approve
 returning to that run's starting tuple. Before merge, use the label
 `release-rehearsal:human-rollback:<normal-rehearsal-run-id>:yes` instead. The
 final segment is the typed approval. The normal run records its Validate run ID
-so the label fits GitHub's 50-character limit.
+so the label fits GitHub's 50-character limit. The label verifies the normal
+run's checked-out tree even if the PR has advanced.
 
 The saved package must import a second saved package and return
 `kody-deploy-probe-import-ok`. Configure the corresponding production synthetic

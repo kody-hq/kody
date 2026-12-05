@@ -50,11 +50,6 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v6.0.2
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 26
-          cache: npm
-      - run: npm ci
 
       - name: Check rehearsal inputs
         id: tree
@@ -77,6 +72,7 @@ jobs:
               REHEARSAL_CONFIRMATION=rollback-candidate
               git fetch --no-tags origin "refs/heads/deploy-state/rehearsal-tuple-$REHEARSAL_RESTORE_RUN_ID"
               VALIDATE_RUN_ID="$(git show -s --format=%B FETCH_HEAD | jq -er '.validateRunId | strings')"
+              git switch --detach 'FETCH_HEAD^'
             else
               echo "::error::Unrecognized rehearsal label or missing rollback approval."
               exit 1
@@ -100,6 +96,13 @@ jobs:
             echo "restore_run_id=$REHEARSAL_RESTORE_RUN_ID" >> "$GITHUB_OUTPUT"
           fi
           echo "hash=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
 
       - name: Download tested Worker bundle
         uses: actions/download-artifact@v4
@@ -127,7 +130,7 @@ jobs:
           CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN:
             ${{ secrets.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN }}
           RELEASE_TREE: ${{ steps.tree.outputs.hash }}
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ steps.tree.outputs.commit }}
           REHEARSAL_MODE: ${{ steps.tree.outputs.mode }}
           REHEARSAL_VALIDATE_RUN_ID: ${{ steps.tree.outputs.run_id }}
           REHEARSAL_CONFIRMATION: ${{ steps.tree.outputs.confirmation }}
