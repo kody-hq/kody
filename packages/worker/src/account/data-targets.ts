@@ -14,6 +14,7 @@ export type UserScopedDataTarget =
 	| {
 			kind: 'db_user_id'
 			table: string
+			column?: string
 			includeInExport?: boolean
 			surface?: string
 			reason?: string
@@ -1038,6 +1039,28 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	// CASCADE), but account deletion still issues an explicit DELETE so the
 	// cascade stays self-contained when FK enforcement is disabled.
 	{ kind: 'db_user_id', table: 'feature_flag_user_overrides' },
+	{
+		kind: 'db_user_id',
+		table: 'incident_email_audience_recipients',
+		includeInExport: false,
+		surface: 'incident_email_audience_recipients',
+		reason: 'Operator-only incident audience membership and send IDs.',
+	},
+	{
+		kind: 'db_user_id',
+		table: 'incident_email_audiences',
+		column: 'self_user_id',
+		includeInExport: false,
+		surface: 'incident_email_audiences',
+		reason: 'Operator-only incident verification audiences and send IDs.',
+	},
+	{
+		kind: 'db_user_id',
+		table: 'incident_email_deliveries',
+		includeInExport: false,
+		surface: 'incident_email_deliveries',
+		reason: 'Operator-only incident email delivery and retry state.',
+	},
 	// Two-factor verification rows are keyed by `target` = stringified db user
 	// id rather than a user_id column, so they need the dedicated kind.
 	{ kind: 'db_user_target', table: 'verifications' },
@@ -1049,13 +1072,16 @@ export function getAccountD1UserColumnCoverage() {
 	for (const target of accountUserDataTargets) {
 		switch (target.kind) {
 			case 'user_id':
-			case 'db_user_id':
 			case 'mcp_memory_suppression': {
 				const table =
 					target.kind === 'mcp_memory_suppression'
 						? 'mcp_memory_conversation_suppressions'
 						: target.table
 				covered.add(`${table}.user_id`)
+				break
+			}
+			case 'db_user_id': {
+				covered.add(`${target.table}.${target.column ?? 'user_id'}`)
 				break
 			}
 			case 'user_columns': {
@@ -1219,10 +1245,11 @@ export function buildUserScopedTargetMatch(input: {
 			}
 		}
 		case 'db_user_id': {
+			const column = target.column ?? 'user_id'
 			return {
 				table,
-				whereSql: 'user_id = ?',
-				qualifiedWhereSql: `${table}.user_id = ?`,
+				whereSql: `${column} = ?`,
+				qualifiedWhereSql: `${table}.${column} = ?`,
 				params: [input.dbUserId],
 				mutation: { kind: 'delete' },
 			}

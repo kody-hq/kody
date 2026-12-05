@@ -26,6 +26,9 @@ const maxBodyBytes =
 	4096
 
 type MutationNote = { note?: string }
+type ManualIncidentWithAttachment = ManualIncident & {
+	attachment?: Omit<AttachedStatusIncident, 'incident'>
+}
 export type ManualIncidentAction =
 	| { action: 'list' }
 	| ({ action: 'create' } & ManualIncidentContent & MutationNote)
@@ -43,11 +46,7 @@ export type ManualIncidentAction =
 export type ManualIncidentResult =
 	| {
 			ok: true
-			incidents: Array<
-				ManualIncident & {
-					attachment?: Omit<AttachedStatusIncident, 'incident'>
-				}
-			>
+			incidents: Array<ManualIncidentWithAttachment>
 			excludedAttempts?: Array<{ day: string; total: number; failed: number }>
 	  }
 	| {
@@ -237,6 +236,32 @@ export class ManualIncidents {
 				)
 				.toArray(),
 		].map((row) => this.snapshot(row))
+	}
+
+	get(id: number): ManualIncidentWithAttachment | null {
+		const row = this.storage.sql
+			.exec<{
+				id: number
+				content: string
+				component: PublicStatusComponentId | null
+				windows: string | null
+			}>(
+				`SELECT m.id, m.content, a.component, a.windows FROM manual_incidents m
+				LEFT JOIN manual_incident_attachments a ON a.incident_id = m.id
+				WHERE m.id = ?`,
+				id,
+			)
+			.toArray()[0]
+		if (!row) return null
+		const incident = this.snapshot(row)
+		if (row.component === null || row.windows === null) return incident
+		return {
+			...incident,
+			attachment: {
+				component: row.component,
+				windows: JSON.parse(row.windows) as Array<StatusIncidentWindow>,
+			},
+		}
 	}
 
 	listAttachments(): Array<AttachedStatusIncident> {

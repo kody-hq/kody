@@ -9,6 +9,7 @@ import {
 	findNotificationRecipientUserId,
 	isNotificationEnabled,
 } from '#worker/notifications/preferences.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { normalizeAddrSpec, normalizeHeaderMailbox } from './address.ts'
 import {
 	loadRecipientSuppression,
@@ -118,7 +119,7 @@ function resolveRecipients(to: string | Array<string>): Array<string> {
  * runaway caller cannot burn the apex domain's sending reputation. Mail
  * From `kody@<domain>` sets Reply-To to `support@<domain>` unless the
  * caller passes an explicit `replyTo`. Callers are responsible for the
- * authorization check — today only admin-gated, audit-logged capabilities
+ * authorization check: today only admin-gated, audit-logged capabilities
  * and internal platform alerts reach it.
  *
  * Every send is recorded in `system_email_sends` so delivery reports match
@@ -145,22 +146,40 @@ type SystemEmailInput = {
 	idempotencyKey?: string
 	now?: Date
 	waitUntil?: (promise: Promise<unknown>) => void
+	incidentDelivery?: boolean
+}
+
+export class IncidentEmailDeliveryError extends Error {
+	readonly status: 'failed' | 'unknown' | 'rate_limited'
+	constructor(status: 'failed' | 'unknown' | 'rate_limited') {
+		super('Incident email delivery did not complete.')
+		this.status = status
+	}
 }
 
 export async function sendSystemEmail(
 	input: Omit<SystemEmailInput, 'idempotencyKey'>,
 ): Promise<SystemOutboundResult> {
-	if (
-		!transactionalSystemEmailLocals.includes(
-			(input.localPart ??
-				'kody') as (typeof transactionalSystemEmailLocals)[number],
+	try {
+		if (
+			!transactionalSystemEmailLocals.includes(
+				(input.localPart ??
+					'kody') as (typeof transactionalSystemEmailLocals)[number],
+			)
+		) {
+			throw new McpCallerError(
+				`Unknown system sender "${input.localPart}". This sender is not available for transactional system email.`,
+			)
+		}
+		return await sendReservedEmail(input, false)
+	} catch (error) {
+		if (
+			input.incidentDelivery &&
+			!(error instanceof IncidentEmailDeliveryError)
 		)
-	) {
-		throw new McpCallerError(
-			`Unknown system sender "${input.localPart}". This sender is not available for transactional system email.`,
-		)
+			throw new IncidentEmailDeliveryError('failed')
+		throw error
 	}
-	return sendReservedEmail(input, false)
 }
 
 // Newsletter volume and complaints use a dedicated sender and quota, separate
@@ -329,6 +348,8 @@ async function sendReservedEmail(
 			})
 		}
 		if (error instanceof ProviderRejection) throw error.rejection
+		if (input.incidentDelivery && providerReached)
+			throw new IncidentEmailDeliveryError('unknown')
 		throw error
 	}
 }
@@ -389,6 +410,8 @@ async function deliverReservedEmail({
 			: systemEmailLimits.maxSendsPerDay,
 	})
 	if (consumed === null) {
+		if (input.incidentDelivery)
+			throw new IncidentEmailDeliveryError('rate_limited')
 		throw new McpCallerError(
 			newsletter
 				? `Daily newsletter send limit (${systemEmailLimits.maxNewsletterSendsPerDay}) reached for ${from}. Try again tomorrow.`
@@ -396,6 +419,17 @@ async function deliverReservedEmail({
 		)
 	}
 
+	const refundAfterFailure = () =>
+		refundSystemEmailDailySend({
+			db: input.env.APP_DB,
+			localPart,
+			now: sentAt,
+		}).catch(() => {
+			reportHandledError(
+				'system-email-quota-refund-failed',
+				'Quota refund did not complete.',
+			)
+		})
 	let result: Awaited<ReturnType<typeof sendCloudflareEmail>>
 	onProviderCall()
 	try {
@@ -404,7 +438,8 @@ async function deliverReservedEmail({
 				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
 				apiToken: input.env.CLOUDFLARE_API_TOKEN,
-				retryTransportErrors: !newsletter,
+				retryTransportErrors: !newsletter && !input.incidentDelivery,
+				privateDelivery: input.incidentDelivery,
 			},
 			{
 				to: to.length === 1 ? to[0]! : to,
@@ -418,19 +453,11 @@ async function deliverReservedEmail({
 			},
 		)
 	} catch (error) {
-		await refundSystemEmailDailySend({
-			db: input.env.APP_DB,
-			localPart,
-			now: sentAt,
-		})
+		await refundAfterFailure()
 		throw error
 	}
 	if (!result.ok) {
-		await refundSystemEmailDailySend({
-			db: input.env.APP_DB,
-			localPart,
-			now: sentAt,
-		})
+		await refundAfterFailure()
 		const rejection = cloudflareRequestRejectionMessage(result)
 		const error = rejection
 			? new McpCallerError(rejection)
@@ -457,8 +484,10 @@ async function deliverReservedEmail({
 		sender: from,
 		kind,
 		now: sentAt,
+		privateDelivery: input.incidentDelivery,
 	})
 	await onAccepted(providerMessageId)
+	if (input.incidentDelivery) return { from, to, providerMessageId }
 	const resolvedHtml = html ?? htmlFromText(text ?? '')
 	try {
 		await dispatchSystemEmailSentSubscriptionEvent({

@@ -106,6 +106,9 @@ test('account export documents and excludes operator-owned system email rows', a
 		'email_attachments',
 		'email_delivery_events',
 		'entitlement_daily_counters',
+		'incident_email_audiences',
+		'incident_email_audience_recipients',
+		'incident_email_deliveries',
 	]) {
 		expect(accountExport.d1).not.toHaveProperty(table)
 	}
@@ -120,6 +123,16 @@ test('account export documents and excludes operator-owned system email rows', a
 				name: 'system_email_messages',
 				reason: expect.stringContaining('operator-owned system email'),
 			}),
+			...[
+				'incident_email_audiences',
+				'incident_email_audience_recipients',
+				'incident_email_deliveries',
+			].map((name) =>
+				expect.objectContaining({
+					name,
+					reason: expect.stringContaining('Operator-only incident'),
+				}),
+			),
 		]),
 	)
 })
