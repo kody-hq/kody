@@ -79,21 +79,21 @@ test('package app rate limits isolate package ids and name buckets by a hash of 
 	expect(name).toMatch(new RegExp(`^${packageId}:60:[0-9a-f]{64}$`))
 })
 
-test('package app rate limit counts live in the bucket Durable Object and clear after the window', async () => {
+test('package app rate limit counts live in the bucket Durable Object with an alarm at the window end', async () => {
 	const packageId = `package-${crypto.randomUUID()}`
-	const now = Date.now()
+	const windowStart = (Math.floor(Date.now() / 60_000) + 1) * 60_000
 	const options = {
 		buckets,
 		packageId,
 		key: 'visitor',
 		limit: 5,
-		windowSeconds: 1,
-		nowMilliseconds: now,
+		windowSeconds: 60,
+		nowMilliseconds: windowStart + 1,
 	}
 	await checkPackageAppRateLimit(options)
 	await checkPackageAppRateLimit(options)
 	const stub = buckets.getByName(
-		await packageAppRateLimitBucketName(packageId, 'visitor', 1),
+		await packageAppRateLimitBucketName(packageId, 'visitor', 60),
 	)
 
 	const stored = await runInDurableObject(stub, async (_instance, state) => ({
@@ -101,11 +101,23 @@ test('package app rate limit counts live in the bucket Durable Object and clear 
 		alarm: await state.storage.getAlarm(),
 	}))
 	expect(stored.window?.count).toBe(2)
-	expect(stored.alarm).toBe((Math.floor(now / 1000) + 1) * 1000)
+	expect(stored.alarm).toBe(windowStart + 60_000)
+})
 
-	await new Promise((resolve) =>
-		setTimeout(resolve, Math.max(0, (stored.alarm ?? 0) - Date.now() + 5)),
+test('package app rate limit buckets delete their count once the window has ended', async () => {
+	const packageId = `package-${crypto.randomUUID()}`
+	await checkPackageAppRateLimit({
+		buckets,
+		packageId,
+		key: 'visitor',
+		limit: 5,
+		windowSeconds: 60,
+		nowMilliseconds: Date.now() - 120_000,
+	})
+	const stub = buckets.getByName(
+		await packageAppRateLimitBucketName(packageId, 'visitor', 60),
 	)
+
 	await runDurableObjectAlarm(stub)
 	await expect(
 		runInDurableObject(stub, (_instance, state) =>
