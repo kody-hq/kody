@@ -51,6 +51,7 @@ import {
 import { publishBuildContextRunDeadlineMs } from '#worker/publish-offload/policy.ts'
 import { isPublishConcurrencyCallerMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
+import { isRetryableD1StorageUnavailabilityError } from '#worker/d1-retry.ts'
 import { packageWorkflowInvocationSource } from './package-invocation-sources.ts'
 import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
@@ -591,6 +592,28 @@ function isNonRetryableError(error: unknown) {
  * use `instanceof`. Passing a custom `name` to `NonRetryableError` silently
  * makes the step retryable, so this always keeps the default name.
  */
+/**
+ * The sandbox reduces a failed publish capability to its message. Recover the
+ * host error so a caller mistake (a missing grant, a suspended account) stays
+ * an owner outcome, while a platform fault such as authorization_unavailable
+ * or a transient D1 failure stays a retryable, reported error.
+ */
+function durablePublishFailure(
+	message: string,
+	result: { error?: unknown; capabilityError?: Error },
+) {
+	const { capabilityError } = result
+	if (!capabilityError) return new Error(message, { cause: result.error })
+	if (isAccountSuspendedError(capabilityError)) return capabilityError
+	if (
+		isMcpCallerError(capabilityError) &&
+		!isRetryableD1StorageUnavailabilityError(capabilityError)
+	) {
+		return ownerOutcomeWorkflowStepError(message, capabilityError)
+	}
+	return new Error(message, { cause: capabilityError })
+}
+
 function terminalWorkflowStepError(message: string, cause?: unknown) {
 	const error = new NonRetryableError(message)
 	if (cause !== undefined) error.cause = cause
@@ -2941,7 +2964,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					)
 				}
 				// This is Kody's own publish wrapper, not user-authored code.
-				if (durablePublish) throw new Error(message, { cause: result.error })
+				if (durablePublish) throw durablePublishFailure(message, result)
 				throw new UserCodeError(message)
 			}
 			let value = toJsonSafeValue(result.result) as JsonValue
