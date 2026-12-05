@@ -10,6 +10,7 @@ import {
 } from '#mcp/secrets/service.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
+import { markFixtureOrgPreCutover } from '#worker/test-support/fixture-org-cutover.ts'
 import { executeJobOnce } from '#worker/jobs/service.ts'
 import type { JobRecord } from '#worker/jobs/types.ts'
 import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'
@@ -56,6 +57,7 @@ async function provisionTestUser(userId: string, username: string) {
 		.bind(username, `${username}@example.com`, userId, userId)
 		.run()
 	await ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username })
+	await markFixtureOrgPreCutover(env.APP_DB, userId)
 }
 
 afterEach(() => {

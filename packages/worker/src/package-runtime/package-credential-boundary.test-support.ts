@@ -12,6 +12,7 @@ import { saveSecret } from '#mcp/secrets/service.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
+import { markFixtureOrgPreCutover } from '#worker/test-support/fixture-org-cutover.ts'
 import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
 import {
 	buildKodyImportableModuleBundle,
@@ -295,6 +296,7 @@ export async function publishGrokBotWake(userId: string, wakeSource: string) {
 
 export async function provisionTestUser(userId: string, username: string) {
 	await ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username })
+	await markFixtureOrgPreCutover(env.APP_DB, userId)
 }
 
 export function createCallerContext(userId: string) {

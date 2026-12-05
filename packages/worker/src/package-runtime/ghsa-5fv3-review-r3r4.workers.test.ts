@@ -7,6 +7,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { setSecretAllowedHosts } from '#mcp/secrets/service.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
+import { markFixtureOrgPreCutover } from '#worker/test-support/fixture-org-cutover.ts'
 import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import {
@@ -49,6 +50,7 @@ async function provisionTestUser(userId: string, username: string) {
 		.bind(username, `${username}@example.com`, userId, userId)
 		.run()
 	await ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username })
+	await markFixtureOrgPreCutover(env.APP_DB, userId)
 }
 
 afterEach(() => {

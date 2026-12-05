@@ -17,6 +17,7 @@ import {
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { orgAuditWriterForPerson } from '#worker/orgs/org-audit.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { markFixtureOrgPreCutover } from '#worker/test-support/fixture-org-cutover.ts'
 import {
 	buildKodyImportableModuleBundle,
 	buildKodyModuleBundle,
@@ -98,6 +99,7 @@ async function createPerson(): Promise<Person> {
 		username,
 		createdAt: new Date().toISOString(),
 	})
+	await markFixtureOrgPreCutover(env.APP_DB, stableUserId)
 	const personId = personIdFromStored(stableUserId)
 	return { username, stableUserId, personId, ownerId: personalOrgId(personId) }
 }

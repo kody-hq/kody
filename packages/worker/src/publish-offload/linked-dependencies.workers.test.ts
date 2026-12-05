@@ -10,6 +10,7 @@ import { lockSecretToPackage } from '#mcp/secrets/service.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
+import { markFixtureOrgPreCutover } from '#worker/test-support/fixture-org-cutover.ts'
 import { saveCreatorSecret } from '#worker/package-runtime/package-credential-boundary.test-support.ts'
 import { mergePublishedArtifactDependencies } from '#worker/package-runtime/module-graph-import-rewriting.ts'
 import { resolveKodyDependenciesForEntryPoint } from '#worker/package-runtime/module-graph-workspace.ts'
@@ -370,6 +371,7 @@ async function setup() {
 		stableUserId: userId,
 		username: `lk-${userId.slice(-12)}`,
 	})
+	await markFixtureOrgPreCutover(env.APP_DB, userId)
 	const notes = await publishNotesDependency(userId)
 	const reader = await insertPackage({
 		userId,
@@ -591,6 +593,7 @@ test(
 			stableUserId: userId,
 			username: `os-${userId.slice(-12)}`,
 		})
+		await markFixtureOrgPreCutover(env.APP_DB, userId)
 		const files = {
 			'package.json': JSON.stringify({
 				name: '@kentcdodds/os',
