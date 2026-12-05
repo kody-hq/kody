@@ -187,7 +187,7 @@ export async function updateOrganizationProfile(
 }
 
 /**
- * Owners choose what every Member may create without a grant. Explicit
+ * Controls what every Member may create without a grant. Explicit
  * `package:create`, `secret:create`, and `integration:create` grants still
  * apply when a setting is off.
  */
@@ -233,8 +233,8 @@ export async function updateOrganizationMemberCreation(
 }
 
 /**
- * Owners turn the org's usage warnings on or off: the 80% and 100% usage
- * emails and the monthly heads-up on hosted execute responses.
+ * Toggle the org's 80% and 100% usage emails and the monthly heads-up on
+ * hosted execute responses.
  */
 export async function updateOrganizationUsageWarnings(
 	input: OrganizationWriteContext & { enabled: boolean },

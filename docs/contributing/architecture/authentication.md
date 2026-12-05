@@ -326,13 +326,14 @@ assistant features:
   authorize URL). Users can resend the verification email and continue once the
   link succeeds; continue returns to `redirectTo` when present, otherwise
   `/onboarding`.
-- **Onboarding** (`/onboarding`): verified users only. Unverified HTML requests
-  redirect to `/pending-verification`. Loader/API data still exposes
-  `emailVerified` and withholds MCP URL/setup until verified as defense in
-  depth. `needsOnboarding` means incomplete overall setup (`!emailVerified` or
-  no MCP grant). Account keeps an inline verification card for resend/status;
-  home and account banners do not show the connect-agent callout while
-  unverified.
+- **Onboarding** (`/onboarding`): the
+  [index loader](../../../packages/worker/src/app/handlers/onboarding.ts)
+  resumes a verified user's wizard based on their connected agents and access
+  progress. It sends signed-in, unverified users to `/pending-verification`. The
+  [onboarding data builder](../../../packages/worker/src/app/onboarding-data.ts)
+  exposes `emailVerified` and withholds the personalized MCP URL and setup
+  prompts until verification. Its `needsOnboarding` flag means the email is
+  unverified or no MCP client is connected.
 - **MCP OAuth authorize**: `/oauth/authorize` rejects approval before creating a
   grant/token when the account email is unverified
   (`403 email_verification_required`). The authorize HTML is server-rendered
@@ -557,8 +558,10 @@ Related handlers:
 - `GET /login` and `GET /signup`: `packages/worker/start/routes/login.tsx` and
   `packages/worker/start/routes/signup.tsx`
 - Native sign-out function: `packages/worker/start/server/security-mutations.ts`
-- `POST /session`: `packages/worker/src/app/handlers/session.ts` for session
-  status checks
+- [`POST /session`](../../../packages/worker/src/app/handlers/session.ts):
+  session status checks, including pending organization invite counts. The
+  [website session loader](../../../packages/worker/src/app/session-info.ts)
+  skips the invite-count read by default.
 - `GET /account`: `packages/worker/start/routes/_app.account.tsx` (redirects to
   login if missing session)
 
