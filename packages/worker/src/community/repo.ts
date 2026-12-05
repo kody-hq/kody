@@ -391,6 +391,8 @@ export async function updateCommunityListing(
 		status?: CommunityListingStatus
 		publishedAt?: string
 		requireStatus?: CommunityListingStatus
+		/** Only update while the listing is still pinned to this commit. */
+		requirePinnedCommit?: string
 	},
 ): Promise<boolean> {
 	const assignments: Array<string> = []
@@ -428,9 +430,13 @@ export async function updateCommunityListing(
 	}
 	addAssignment('updated_at', new Date().toISOString())
 
-	const statusClause = input.requireStatus != null ? ' AND status = ?' : ''
-	const statusBindings =
-		input.requireStatus != null ? [input.requireStatus] : []
+	const statusClause =
+		(input.requireStatus != null ? ' AND status = ?' : '') +
+		(input.requirePinnedCommit != null ? ' AND pinned_commit = ?' : '')
+	const statusBindings = [
+		...(input.requireStatus != null ? [input.requireStatus] : []),
+		...(input.requirePinnedCommit != null ? [input.requirePinnedCommit] : []),
+	]
 
 	const result = await db
 		.prepare(

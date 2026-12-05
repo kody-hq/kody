@@ -105,6 +105,11 @@ test('license backfill previews by default and reads each listing at its pinned 
 
 test('license backfill writes only the license when applied', async () => {
 	arrange()
+	// Listing b republished (new pin) after the scan read it.
+	mocks.updateCommunityListing.mockImplementation(
+		async (_db: unknown, input: { listingId: string }) =>
+			input.listingId !== 'b',
+	)
 	const result = await backfillCommunityListingLicenses({
 		env: { APP_DB: {} } as Env,
 		baseUrl: 'https://heykody.dev',
@@ -115,9 +120,22 @@ test('license backfill writes only the license when applied', async () => {
 	expect(
 		mocks.updateCommunityListing.mock.calls.map((call) => call[1]),
 	).toEqual([
-		{ listingId: 'a', ownerUserId: 'org-kody', license: 'MIT' },
-		{ listingId: 'b', ownerUserId: 'org-kody', license: 'MIT' },
+		{
+			listingId: 'a',
+			ownerUserId: 'org-kody',
+			license: 'MIT',
+			requireStatus: 'active',
+			requirePinnedCommit: 'commit-a',
+		},
+		{
+			listingId: 'b',
+			ownerUserId: 'org-kody',
+			license: 'MIT',
+			requireStatus: 'active',
+			requirePinnedCommit: 'commit-b',
+		},
 	])
+	expect(result.outcomes[1]).toMatchObject({ outcome: 'republished' })
 	expect(result.outcomes[3]).toMatchObject({
 		outcome: 'failed',
 		error: 'repo unavailable',

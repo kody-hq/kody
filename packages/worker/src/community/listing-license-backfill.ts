@@ -16,7 +16,7 @@ export type CommunityListingLicenseBackfillOutcome = {
 	pinnedCommit: string
 } & (
 	| { outcome: 'would_update' | 'updated'; license: string }
-	| { outcome: 'no_license' }
+	| { outcome: 'no_license' | 'republished' }
 	| { outcome: 'failed'; error: string }
 )
 
@@ -67,12 +67,19 @@ export async function backfillCommunityListingLicenses(input: {
 				outcomes.push({ ...base, outcome: 'would_update', license })
 				continue
 			}
-			await updateCommunityListing(input.env.APP_DB, {
+			// A republish since the scan already wrote its own license.
+			const updated = await updateCommunityListing(input.env.APP_DB, {
 				listingId: listing.id,
 				ownerUserId: listing.ownerUserId,
 				license,
+				requireStatus: 'active',
+				requirePinnedCommit: listing.pinnedCommit,
 			})
-			outcomes.push({ ...base, outcome: 'updated', license })
+			outcomes.push(
+				updated
+					? { ...base, outcome: 'updated', license }
+					: { ...base, outcome: 'republished' },
+			)
 		} catch (error) {
 			console.warn(
 				'community-listing-license-backfill-row-failed',

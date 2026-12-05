@@ -15,7 +15,13 @@ const outcomeSchema = z.object({
 	listing_id: z.string(),
 	name: z.string(),
 	pinned_commit: z.string(),
-	outcome: z.enum(['would_update', 'updated', 'no_license', 'failed']),
+	outcome: z.enum([
+		'would_update',
+		'updated',
+		'no_license',
+		'republished',
+		'failed',
+	]),
 	license: z.string().nullable(),
 	error: z.string().nullable(),
 })

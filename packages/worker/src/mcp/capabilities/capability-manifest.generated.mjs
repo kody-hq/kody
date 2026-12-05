@@ -34982,6 +34982,7 @@ export const capabilityManifest = {
 												"would_update",
 												"updated",
 												"no_license",
+												"republished",
 												"failed"
 											]
 										},
@@ -35018,7 +35019,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCommunityListingLicenseBackfillInput = {\n\t/** When true, write the detected licenses. Defaults to false (preview only). */\n\tapply?: boolean\n\t/** Resume after this listing id from a prior next_cursor. */\n\tcursor?: string\n\t/** Listings to inspect this call (default 25, max 50). */\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type AdminCommunityListingLicenseBackfillOutput = {\n\tapplied: boolean\n\tnext_cursor: string | null\n\toutcomes: Array<{\n\tlisting_id: string\n\tname: string\n\tpinned_commit: string\n\toutcome: \"would_update\" | \"updated\" | \"no_license\" | \"failed\"\n\tlicense: string | null\n\terror: string | null\n}>\n}"
+					"outputTypeDefinition": "type AdminCommunityListingLicenseBackfillOutput = {\n\tapplied: boolean\n\tnext_cursor: string | null\n\toutcomes: Array<{\n\tlisting_id: string\n\tname: string\n\tpinned_commit: string\n\toutcome: \"would_update\" | \"updated\" | \"no_license\" | \"republished\" | \"failed\"\n\tlicense: string | null\n\terror: string | null\n}>\n}"
 				},
 				{
 					"name": "adminOrphanPackageStorageCleanup",
