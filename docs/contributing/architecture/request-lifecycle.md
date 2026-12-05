@@ -1,171 +1,105 @@
 # Request lifecycle
 
-This document explains how an incoming request moves through the system.
+How an incoming request moves through the app-origin Worker.
 
 ## Entry points
 
-Production has two public HTTP entrypoints:
+- **App origin** (`kody.codes`, `packages/worker/src/index.ts`): Start, `/mcp`,
+  OAuth, inbound email, queue consumers. Package-app hosts and inline
+  `/@{username}/packages/…` forward over `RUNTIME_WORKER` to `kody-runtime`.
+- **Package-app origin** (`kody.run`, `packages/worker/src/runtime-worker.ts`):
+  zone routes on that script; origin never sees this host in production.
 
-- **App origin** (`kody.codes`), `packages/worker/src/index.ts`. Start, MCP HTTP
-  (`/mcp`), OAuth, inbound email, and queue consumers. Runtime-owned paths
-  (package-app origin hosts and inline `/@{username}/packages/…` on the app
-  origin) forward over the `RUNTIME_WORKER` service binding to `kody-runtime`.
-- **Package-app origin** (`kody.run`) — `packages/worker/src/runtime-worker.ts`.
-  Zone routes on that script; the origin handler does not see this host in
-  production.
-
-The routing order below is the **app-origin** handler.
-
-The default `fetch` handler delegates to `OAuthProvider` from
-`@cloudflare/workers-oauth-provider`, which means OAuth endpoints and token
-infrastructure are available alongside normal app routes.
-
-The provider requires `resourceMetadata.resource` (canonical `<origin>/mcp`).
-That pins grant and access-token audiences. Its RFC 9728 protected-resource
-metadata document is served at `/.well-known/oauth-protected-resource/mcp`, and
-the `/mcp` challenge names that URL. The root
-`/.well-known/oauth-protected-resource` path is not an alias: it is a separate
-document for the origin (`resource` is `<origin>`, same authorization server and
-scopes) so scanners that probe the root find metadata. Tokens are still issued
-only for `<origin>/mcp`. Preview, local, and production each construct a
-per-origin provider so the resource matches the host the client connected to
-(`getAppBaseUrl`). Production refuses non-canonical hosts (see
-[Non-canonical hosts](../security.md#non-canonical-hosts)), so MCP is not served
-on the production `workers.dev` trigger. `APP_BASE_URL` is only the fallback for
-background work with no request URL.
+The default `fetch` delegates to `OAuthProvider`
+(`@cloudflare/workers-oauth-provider`), so OAuth sits beside app routes.
+`resourceMetadata.resource` is `<origin>/mcp`, pinning grant and token
+audiences; RFC 9728 metadata is at `/.well-known/oauth-protected-resource/mcp`
+(named by the `/mcp` challenge). Root `/.well-known/oauth-protected-resource` is
+a separate origin document (`resource` `<origin>`, same server and scopes) for
+scanners; tokens are still only for `<origin>/mcp`. Each origin builds its own
+provider (`getAppBaseUrl`); `APP_BASE_URL` is only the fallback for background
+work without a request URL. Production never serves MCP on `workers.dev`
+([non-canonical hosts](../security.md#non-canonical-hosts)).
 
 ## Routing order
 
-Requests are handled in this order:
-
-0. Production canonical-host check
-   (`packages/worker/src/app/canonical-host.ts`): if the runtime is production
-   and the request host is not the `APP_BASE_URL` host, not a package-app
-   apex/subdomain (`parsePackageAppRequestHost`), and not an `APP_LEGACY_HOSTS`
-   entry, the Worker returns `404` `{ error: 'not_found' }` with
-   `Cache-Control: no-store`. `GET /health` is exempt so deploy health checks
-   and the status worker can probe the script on the `workers.dev` trigger.
-   Preview and local skip this check. Platform and runtime workers apply the
-   same rule with `/__platform/health` and `/__runtime/health` as their probe
-   exemptions.
-1. Package-app host isolation (see
-   [Hosted package app origin isolation](../security.md#hosted-package-app-origin-isolation)):
-   - On the **package-app apex**, no package code runs: `/` redirects to the app
-     origin; legacy `/@{username}/packages/*` redirects to the owning user's
-     subdomain; everything else is `404`.
-   - On a **per-user package-app subdomain** (`{username}.<package-app host>`),
-     only `/{leaf}/*` for that hostname's username is served (plus the
-     handoff-token exchange on those same paths). `/` redirects to the app
-     origin; every other path is `404`.
-   - On the **app origin**, `/@{username}/packages/*` never executes package
-     code. Anonymous visitors and signed-in outsiders stay on the app origin. A
-     signed-in person who may run the app is redirected to the owner's
-     package-app subdomain (or verified custom hostname) with a handoff token on
-     safe methods, or a `307` on other methods.
-   - Production package-app requests fail with `500` when `PACKAGE_APP_BASE_URL`
-     is missing or is not on a separate registrable domain from `APP_BASE_URL`;
-     package code never executes inline.
-   - In confirmed local, preview, and test runtimes, an unset package-app origin
-     is a no-op and package apps are served inline at step 10 below.
-2. Public OAuth metadata (before `OAuthProvider`):
-   - OpenID Connect discovery: `/.well-known/openid-configuration` (`GET` /
-     `HEAD` / `OPTIONS`) — includes `revocation_endpoint` at `/oauth/token`
-     (same URL RFC 8414 authorization-server metadata advertises) plus matching
+0. **Canonical host** (`app/canonical-host.ts`): production 404s unknown hosts
+   ([rules](../security.md#non-canonical-hosts)); `GET /health` is exempt
+   (platform and runtime exempt `/__platform/health`, `/__runtime/health`).
+1. **Package-app host isolation**
+   ([host routing](../security.md#package-app-host-routing)): apex and per-user
+   subdomains serve only their allowed paths (plus handoff exchange); app-origin
+   `/@{username}/packages/*` never runs package code and hands permitted people
+   off. Production `500`s when `PACKAGE_APP_BASE_URL` is missing or same-site;
+   confirmed local, preview and test runtimes with it unset serve apps inline at
+   step 9.
+2. **Public OAuth metadata** (before `OAuthProvider`, `GET` / `HEAD` /
+   `OPTIONS`):
+   - `/.well-known/openid-configuration`, with `revocation_endpoint` at
+     `/oauth/token` (as RFC 8414 metadata advertises) and matching
      `revocation_endpoint_auth_methods_supported`.
-   - JWKS: `/.well-known/jwks.json` (`GET` / `HEAD` / `OPTIONS`)
-   - Client ID Metadata Document: `/oauth/client-metadata.json` (`GET` / `HEAD`
-     / `OPTIONS`) — Kody-as-client CIMD. Served from the request origin so
-     `client_id` matches the fetch URL.
-   - Official CLI CIMD: `/oauth/cli-client-metadata.json` (`GET` / `HEAD` /
-     `OPTIONS`) — `@kodycodes/cli` presents this URL as `client_id`. Loopback
-     redirect is `http://127.0.0.1:43742/callback`.
-3. OAuth authorization endpoints:
-   - `/oauth/authorize`
-   - `/oauth/authorize-info`
-   - `/oauth/callback`
-4. Browser noise endpoint:
-   - `/.well-known/appspecific/com.chrome.devtools.json` (returns 204)
-5. OAuth protected resource metadata:
-   - `/.well-known/oauth-protected-resource/mcp` (inside `OAuthProvider`)
-   - `/.well-known/oauth-protected-resource` (origin document, `origin-handler`)
-6. MCP endpoint:
-   - `/mcp` (requires OAuth bearer token; `OAuthProvider` `apiRoute`). Missing
-     Bearer credentials are short-circuited with a JSON `401` (Gemini-friendly)
-     before the library's empty-bodied challenge. After authentication,
-     `packages/worker/src/mcp-auth.ts` routes by protocol era: 2025-era requests
-     go to the sessionful `MCP` Durable Object (`McpAgent`, MCP SDK v1) hosted
-     on `kody-platform` and reached through the `MCP_OBJECT` binding, and
-     `2026-07-28` envelope requests are served statelessly per request by
-     `packages/worker/src/mcp/stateless-lane.ts` (MCP SDK v2, no Durable
-     Object). Tokens that lack the resource's `requiredScopes` (OIDC baseline)
-     get the library `insufficientScope()` step-up `403`. Both lanes share one
-     tool registration; every authenticated request records a lane data point to
-     the `MCP_PROTOCOL_EVENTS` Analytics Engine dataset for dual-lane traffic
-     measurement (see
-     [decision 0005](../decisions/0005-mcp-dual-lane-stateless-migration.md)).
-     The origin script owns no Durable Object classes
-     ([ADR 0034](../decisions/0034-origin-owns-no-durable-objects.md)). MCP
-     `execute` looks up `KodyFetchGateway` on `ctx.exports` of the script that
-     **owns** `MCP` — that is `kody-platform`. Origin
-     `POST /__maintenance/execute-smoke` is **origin-only**: it uses origin
-     `ctx.exports` and returns `scope: "origin-only"`,
-     `proves: "origin-kody-fetch-gateway"`, and `notMcpExecute: true`. A passing
-     smoke does not prove MCP execute health. Authenticated execute evidence is
-     the traffic-backed heartbeat plus the hourly
-     `POST /__maintenance/mcp-execute-health` fallback (legacy `/mcp` execute
-     with a dedicated canary token). The public card is recent for one hour
-     after organic or synthetic success; organic traffic alone is enough. Public
-     health and status GETs do not run that probe. A status-page snapshot older
-     than the one-minute skip window may re-read origin `GET /health/components`
-     `executeEvidence` (never execute) so organic last-success is not one cron
-     tick behind the live heartbeat. Persist merges with any newer timestamp
-     written while that fetch was in flight.
-   - Catchable throws while serving `/mcp` (including through `OAuthProvider`'s
-     `apiHandler`) are mapped to an HTTP JSON-RPC `-32603` Internal error
-     response on the same connection so MCP clients see a failed request instead
-     of an OAuth `{ error: "server_error" }` body or a Cloudflare 1101 from a
-     rethrown exception. Real OAuth routes keep their RFC 6749 error shape.
-     Isolate kills are outside this catch.
-7. Public `@username` ingress handled in `packages/worker/src/index.ts` before
-   the OAuth provider / app router (needs `ExecutionContext` for background
-   work). Production forwards package-app paths to `kody-runtime` via
-   `RUNTIME_WORKER`; webhook ingress stays on origin. A D1 storage blip
-   (overload, lock, export, network drop) that escapes a `kody-runtime` request
-   is answered with a `503` and `Retry-After: 5` carrying the shared "briefly
-   unavailable" message, so the forward never surfaces it as a Cloudflare 1101.
-   Other runtime errors still throw:
-   - `POST /@{username}/webhooks/:packageKodyId/:webhookName/:urlSecret` —
-     inbound package webhooks (see [Inbound webhooks](./webhooks.md))
-   - Retired `/@{username}/connectors/...` paths return `404`. Use outbound MCP
-     servers (`kody.mcp[...]`) for home automation and similar tools.
-
-8. Static assets:
-   - Served from `ASSETS` for `GET` and `HEAD` when the path can be a file under
-     `packages/worker/public/` (for example `/favicon.ico`, `/images/…`,
-     `/fonts/…`, `/styles.css`, `/assets/…`)
-   - The origin skips that probe when the first segment is an app route root, an
-     `/@…` org or package path, or a pre-router mount (`/mcp`, `/api`, `/oauth`,
-     `/connectors`). Those prefixes have no static twin. `/og/…` still probes
-     because `public/og/` sits beside the `/og/:page.png` route
-   - Matching files are asset-first at the edge unless listed in
-     `assets.run_worker_first`
-9. Hosted package apps served inline on the app origin
-   (`/@{username}/packages/*`), only in confirmed non-production runtimes when
-   `PACKAGE_APP_BASE_URL` is unset.
-10. App server routes:
-
-- Everything else is handled by `packages/worker/start/http-entry.ts`
-- Public agent-discovery documents (Worker-first, origin-aware) include
-  `/robots.txt`, `/sitemap.xml`, `/auth.md`,
-  `/.well-known/mcp/server-card.json`, `/.well-known/api-catalog`,
-  `/.well-known/agent-skills/index.json`, skill markdown under
-  `/.well-known/agent-skills/:skillId/SKILL.md`, `/.well-known/security.txt`,
-  and OpenAI Apps domain verification at `/.well-known/openai-apps-challenge`
-  (unauthenticated `text/plain` token), and the desktop app's macOS universal
-  link allowlist at `/.well-known/apple-app-site-association`
-  (`desktop-app-links.ts`). The homepage adds RFC 8288 `Link` headers to those
-  documents and serves markdown when `Accept` prefers `text/markdown`. DNS-AID
-  (`_mcp._agents.<apex>` SVCB/HTTPS) is zone DNS, not a Worker route.
+   - `/.well-known/jwks.json`.
+   - `/oauth/client-metadata.json`: Kody-as-client CIMD from the request origin
+     so `client_id` matches the fetch URL.
+   - `/oauth/cli-client-metadata.json`: `@kodycodes/cli` `client_id`; loopback
+     redirect `http://127.0.0.1:43742/callback`.
+3. **OAuth authorization:** `/oauth/authorize`, `/oauth/authorize-info`,
+   `/oauth/callback`.
+4. **Browser noise:** `/.well-known/appspecific/com.chrome.devtools.json` (204).
+5. **Protected resource metadata:** `/.well-known/oauth-protected-resource/mcp`
+   (in `OAuthProvider`), `/.well-known/oauth-protected-resource`
+   (`origin-handler`).
+6. **`/mcp`** (`OAuthProvider` `apiRoute`):
+   - Missing Bearer gets a JSON `401` (Gemini-friendly) before the library's
+     empty challenge; tokens lacking `requiredScopes` (OIDC baseline) get
+     `insufficientScope()` `403`.
+   - `mcp-auth.ts` routes by protocol era: 2025-era to the sessionful `MCP`
+     Durable Object (`McpAgent`, SDK v1) on `kody-platform` via `MCP_OBJECT`;
+     `2026-07-28` envelopes statelessly via `mcp/stateless-lane.ts` (SDK v2).
+     One tool registration; every request records a lane point to
+     `MCP_PROTOCOL_EVENTS`
+     ([decision 0005](../decisions/0005-mcp-dual-lane-stateless-migration.md)).
+   - Origin owns no DO classes
+     ([ADR 0034](../decisions/0034-origin-owns-no-durable-objects.md)); MCP
+     `execute` uses `KodyFetchGateway` from `ctx.exports` of `kody-platform`.
+   - `POST /__maintenance/execute-smoke` is **origin-only**
+     (`scope: "origin-only"`, `proves: "origin-kody-fetch-gateway"`,
+     `notMcpExecute: true`) and does not prove MCP execute. Execute evidence is
+     the traffic heartbeat plus hourly `POST /__maintenance/mcp-execute-health`
+     (legacy `/mcp` execute, canary token); the public card stays recent one
+     hour after organic or synthetic success. Public health and status GETs
+     never probe; a status snapshot older than the one-minute skip window may
+     re-read `GET /health/components` `executeEvidence`, merging any newer
+     timestamp written meanwhile.
+   - Catchable throws (including via `apiHandler`) become JSON-RPC `-32603` on
+     the same connection, not OAuth `server_error` or Cloudflare 1101; real
+     OAuth routes keep RFC 6749 errors. Isolate kills are outside the catch.
+7. **Public `@username` ingress** (`index.ts`, before the provider, needs
+   `ExecutionContext`): package-app paths forward to `kody-runtime`; webhook
+   ingress stays on origin. An escaping D1 storage blip (overload, lock, export,
+   network drop) from `kody-runtime` becomes `503` with `Retry-After: 5` and the
+   shared "briefly unavailable" message, never 1101; other errors still throw.
+   - `POST /@{username}/webhooks/:packageKodyId/:webhookName/:urlSecret`
+     ([inbound webhooks](./webhooks.md)).
+   - Retired `/@{username}/connectors/...` returns `404`; use `kody.mcp[...]`.
+8. **Static assets** from `ASSETS` for `GET` / `HEAD` when the path can be a
+   file under `packages/worker/public/` (`/favicon.ico`, `/images/…`,
+   `/fonts/…`, `/styles.css`, `/assets/…`). Skipped for app route roots, `/@…`
+   paths and pre-router mounts (`/mcp`, `/api`, `/oauth`, `/connectors`);
+   `/og/…` still probes (`public/og/` beside `/og/:page.png`). Matches are
+   asset-first at the edge unless in `assets.run_worker_first`.
+9. **Inline package apps** at `/@{username}/packages/*`, only in confirmed
+   non-production runtimes without `PACKAGE_APP_BASE_URL`.
+10. **App server** (`packages/worker/start/http-entry.ts`) handles the rest,
+    including Worker-first, origin-aware discovery documents: `/robots.txt`,
+    `/sitemap.xml`, `/auth.md`, `/.well-known/mcp/server-card.json`,
+    `/.well-known/api-catalog`, `/.well-known/agent-skills/index.json`,
+    `/.well-known/agent-skills/:skillId/SKILL.md`, `/.well-known/security.txt`,
+    `/.well-known/openai-apps-challenge` (unauthenticated `text/plain`), and
+    `/.well-known/apple-app-site-association` (`desktop-app-links.ts`). The
+    homepage adds RFC 8288 `Link` headers to them and serves markdown when
+    `Accept` prefers `text/markdown`. DNS-AID (`_mcp._agents.<apex>` SVCB/HTTPS)
+    is zone DNS, not a route.
 
 ## Package-app realtime (WebSocket)
 
