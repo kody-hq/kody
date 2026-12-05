@@ -276,66 +276,42 @@ Same shape as the
 
 ## Soft error triage
 
-Execution `status` stays `running` / `success` / `error`. Retained **error**
-rows may also carry soft triage (`error_triage`: `ignored` | `resolved`, plus
-optional `triage_note`, `triaged_at`, `triaged_by`). Triage is non-destructive:
-error name/message/logs stay put; Activity's Open errors view and `runList`
-default to `error_triage=open` so handled noise drops out of the default view;
-Activity's Recent runs view lists the last 7 days with `error_triage=all`;
-`runSummary.errors` counts only open errors and exposes separate `ignored` /
-`resolved` totals. Terminal `finishRun` upserts preserve triage on error
-finishes and clear it if a row somehow finishes non-error. A later successful
-run for the same immutable `job_id` automatically soft-resolves prior open
-errors for that job with `triaged_by=system:auto-resolve`; ignored errors are
-not overwritten, and every resolved row keeps `status=error` plus its original
-error details. Auto-resolution is intentionally job-only: names on other
-surfaces are not uniformly immutable identities.
+Retained error rows may carry `error_triage` (`ignored` or `resolved`) with
+`triage_note`, `triaged_at`, `triaged_by`. Triage never changes status, error
+fields or logs. Open errors and `runList` default to `error_triage=open`; Recent
+runs shows 7 days with `all`; `runSummary.errors` counts open only plus separate
+ignored and resolved totals. Finish preserves triage on error and clears it
+otherwise.
 
-`runUpdateBulk` is the bounded operational relief valve. It selects up to 100
-error rows either by explicit run ids or exact-match filters (`surface`,
-`package_id`, `job_id`, `name`, `error_name`, `error_message`, and current
-triage). Filters must contain at least one identity/error field; filtered reopen
-requires an explicit ignored/resolved source state. `dry_run` previews ids, and
-`has_more` tells operators to repeat the same bounded call. Like single-run
-triage, it never deletes a row or changes execution status, errors, or logs.
+- A later success for the same immutable `job_id` auto-resolves that job's open
+  errors (`triaged_by=system:auto-resolve`), never ignored ones. Job-only,
+  because other surface names are not stable identities.
+- `runUpdateBulk` triages up to 100 error rows by ids or exact filters
+  (`surface`, `package_id`, `job_id`, `name`, `error_name`, `error_message`,
+  triage). Filters need an identity or error field; filtered reopen needs an
+  explicit source state. `dry_run` previews; repeat while `has_more`.
 
 ## Reading the data
 
-- UI: `/@<slug>/-/activity` (open failures first by default; Recent runs lists
-  the last 7 days of successes and errors; status / triage / surface filters,
-  who started each run, 7-day summary with ignored/resolved counts, log viewer,
-  cursor pagination). `/@<slug>/-/jobs` recent runs link into it.
-- MCP domain `runs`: `runList`, `runGet`, `runSummary`, `runUpdate`,
-  `runUpdateBulk`. `runList` / `runGet` include `started_by` when recorded;
-  `runList` can filter by `started_by` person id.
-- Account export: section `run_records` pages through the user’s `RunLog`.
-- Account deletion: `clearAll` on the user’s `RunLog` stub (deletes every DO
-  table — runs, ledger, and dedicated state — then reinitializes schema).
-
-Run records are **excluded from the `storage_bytes` entitlement**. They are
-observability history, not user content.
+- UI `/@<slug>/-/activity` (open failures first, Recent runs, filters, starter,
+  7-day summary, logs); `/@<slug>/-/jobs` links into it.
+- MCP `runs` domain: `runList` (filter by `started_by`), `runGet`, `runSummary`,
+  `runUpdate`, `runUpdateBulk`.
+- Export section `run_records`; deletion `clearAll` (every table, then schema).
+- Run records are excluded from `storage_bytes`: history, not content.
 
 ## RunLog authority
 
-The per-user `RunLog` DO is the **sole runtime authority** for:
+`RunLog` is the sole runtime authority for workflow lifecycle, idempotency, list
+and cancel, and concurrent-workflow entitlements (`workflow_projections`; no D1
+`workflow_runs`), per-job outcomes (`job_run_observability`), and activation
+(`package_run_successes`, `activation_milestones`). Runtime paths never read or
+seed these from D1.
 
-- workflow lifecycle, idempotency, list/cancel, and concurrent-workflow
-  entitlements (`workflow_projections`);
-- per-job terminal outcomes and counters (`job_run_observability`);
-- package activation counters and milestones (`package_run_successes`,
-  `activation_milestones`).
-
-Runtime paths read and write those tables only inside `RunLog`. Workflow
-lifecycle code does not use D1 workflow projections. Job finalization and
-activation increments do not seed dedicated RunLog rows from D1. D1 `jobs`
-retains schedule metadata and retention anchors, but job outcome aggregates come
-from `job_run_observability`.
-
-The pre-drop D1 Time Travel bookmark for database
-`8c1014d1-6b41-4695-a0a2-159071f0f919` is:
-`0000116d-000000d2-000050bd-c7ecd5892a189df7cda145af746bc9c9`. Restore from that
-bookmark (or a fresher snapshot taken immediately before apply) if the
-destructive migration must be rolled back — do not reintroduce dual-write paths.
+Rollback of the destructive projection drop: restore D1
+`8c1014d1-6b41-4695-a0a2-159071f0f919` from Time Travel bookmark
+`0000116d-000000d2-000050bd-c7ecd5892a189df7cda145af746bc9c9` (or a fresher
+pre-apply snapshot). Never reintroduce dual writes.
 
 ## Dedicated RunLog state (outside run-history caps)
 
@@ -352,221 +328,127 @@ table.
 | `activation_milestones` | One row each for `package_run_succeeded` and `package_activated` (`package_id` on the second). High-frequency HTTP surfaces (`webhook`, `app_fetch`) do not count; activation means two unattended capability successes for the same package. | Never pruned.                                                                                                                                                                            |
 
 `package_app_cpu_samples` holds sampled package-app CPU and wall time for
-Activity (see [Activity](../../use/activity.md#app-performance-sampled)). The
-host attaches `DynamicWorkerUsageTail` to package-app isolates (loader id suffix
-`-cpus1`); the app wrapper publishes a `kody:package-app-cpu-sample`
-diagnostics-channel marker on the first fetch of each isolate and on about 5% of
-later fetches, and the tail stores only marked invocations, keyed by the
-`x-kody-request-id` the response exposes. It is observability only: never
-written through `recordUsage`, never billed, never read by entitlements.
-Retention is **7 days** and the newest **5,000** rows, pruned on every insert.
-It is operational telemetry and is not part of account export; account deletion
-`clearAll` removes it with every other table.
+[Activity](../../use/activity.md#app-performance-sampled).
+`DynamicWorkerUsageTail` on package-app isolates (loader suffix `-cpus1`) stores
+only invocations the wrapper marks with `kody:package-app-cpu-sample` (first
+fetch per isolate and about 5% after), keyed by `x-kody-request-id`.
+Observability only: never `recordUsage`, billing or entitlements; 7 days and
+newest 5,000 rows; not exported.
 
-Account export pages all of the above through section `run_records` after runs
-and ledger rows (`exportRuns` phases: raw run-id cursor, then
-`invocation-ledger:`, `workflow-projections:`, `job-run-observability:`,
-`package-run-successes:`, `activation-milestones:`). Older run-id and ledger
-cursors remain valid.
+Export pages dedicated state after runs and ledger (`exportRuns` phases: run-id
+cursor, `invocation-ledger:`, `workflow-projections:`, `job-run-observability:`,
+`package-run-successes:`, `activation-milestones:`); older cursors stay valid.
 
 ### Admin insights RunLog reads
 
-The role-gated `/admin/insights` dashboard does **not** fan out per-user RunLog
-reads on the request path. The hourly `usage_aggregation` lane writes a
-content-free KV snapshot (`admin-insights-runlog:v1`) from bounded
-`getAdminInsightsSnapshot` point reads (concurrency capped by
-`adminInsightsRunLogConcurrency`). Each snapshot holds aggregate workflow
-statuses, job outcome counts, and activation milestone timestamps/ids only —
-never workflow or job names, errors, logs, or other user-authored content. The
-page reads that snapshot and exposes `runLogCompleteness` (`usersAttempted`,
-`usersLoaded`, `complete`, `snapshotUpdatedAt`) so a missing or partial snapshot
-degrades run-derived charts with an explicit warning instead of failing the
-whole dashboard. D1 supplies only job schedule totals (`totalJobs` and
-`enabledJobs`) on that path. Launch funnels (signup through first saved package)
-come from indexed `users` stamp columns, not RunLog.
+`/admin/insights` never fans out RunLog reads per request. The hourly
+`usage_aggregation` lane writes content-free KV `admin-insights-runlog:v1` from
+bounded `getAdminInsightsSnapshot` reads (`adminInsightsRunLogConcurrency`):
+workflow statuses, job outcome counts and milestone timestamps, never names,
+errors or logs. The page exposes `runLogCompleteness` (`usersAttempted`,
+`usersLoaded`, `complete`, `snapshotUpdatedAt`) and degrades with a warning. D1
+supplies only `totalJobs` and `enabledJobs`; launch funnels use `users` stamp
+columns.
 
 ### Admin RunLog SQL billing inspection
 
-`adminRunLogSqlBilling` is a role-gated, content-free operator read of one
-user's RunLog SQLite (`inspectRunLogSqlBilling` in the run-records service,
-`inspectSqlBilling` on the DO). It returns `getSqlBillingStats` per-statement
-counters since stats were initialized or last reset (including `clearAll()`),
-`PRAGMA index_list` / `table_info` for `run_logs`, `COUNT(*)` for `runs`,
-`run_logs`, `package_invocation_ledger`, and `workflow_projections`,
-`EXPLAIN QUERY PLAN` for `DELETE`/`SELECT` on `run_logs` by `run_id`, and
-`run_count` meta versus `COUNT(*) FROM runs`. Schema and plan probes use raw
-`sql.exec` so they skip the wrapped statement counters and platform rows-read.
-It never returns run rows, log bodies, errors, or other user-authored content.
-Look up the target by `stableUserId`, email, or username.
+`adminRunLogSqlBilling` (role-gated, content-free; target by `stableUserId`,
+email or username) returns one RunLog's `getSqlBillingStats` since last reset,
+`run_logs` index and table info, row counts for `runs`, `run_logs`,
+`package_invocation_ledger`, `workflow_projections`, `EXPLAIN QUERY PLAN` for
+`run_logs` by `run_id`, and `run_count` meta versus `COUNT(*)`. Probes use raw
+`sql.exec` so they skip the counters.
 
 ### Admin package placement failures
 
-`adminPackagePlacementFailures` is a role-gated fleet read of failed package
-runs in one window (`since` inclusive, `until` exclusive, at most 31 days). It
-exists to find owners whose runs broke while the fetch gateway filled secret
-placeholders only in request headers. It fans out `summarizePackageFailures` to
-the RunLog of every package owner (capped at 1,500, eight at a time) and
-returns, per package, the owner id and handle (`orgs.slug`), the package id and
-kody id, and two counts with first and last `started_at`:
+`adminPackagePlacementFailures` scans failed package runs in a window (`since`
+inclusive, `until` exclusive, at most 31 days) across up to 1,500 owners, eight
+at a time, to find breakage from header-only secret placeholder filling. Per
+package it returns owner id and `orgs.slug`, package and kody id, first and last
+`started_at`, and:
 
-- `placementRefusals`: failed runs whose `error_message` holds one of the fixed
-  header-only refusal texts in `headerOnlyPlacementRefusalMarkers`. Plain-HTTP
-  and disallowed-host refusals do not count; those rules still apply.
-- `failedRuns`: every failed run of a flagged package, whatever the error. Flag
-  packages with `packageIds` or `flaggedByCodemodRun` (a codemod run id and a
-  finding label such as `secret outside header`). This covers a placeholder that
-  went upstream unfilled, which fails with an upstream error no marker can tell
-  apart.
+- `placementRefusals`: errors matching `headerOnlyPlacementRefusalMarkers`
+  (plain-HTTP and host refusals excluded).
+- `failedRuns`: all failures of packages flagged by `packageIds` or
+  `flaggedByCodemodRun` (run id plus finding label such as
+  `secret outside header`), covering unfilled placeholders that fail upstream.
 
-The RunLog classifies messages itself and returns only package ids, counts, and
-timestamps. The read never returns run inputs, outputs, logs, error messages, or
-secrets, and it sends nothing. `complete` is false when an owner's RunLog read
-failed or the owner list hit its cap. Like other RunLog reads, the first RPC to
-an owner with no RunLog writes its empty schema.
+RunLog classifies in place and returns only ids, counts and times; nothing is
+sent. `complete` is false on a failed read or the owner cap. First RPC to an
+owner without a RunLog writes its empty schema (true of all RunLog reads).
 
 ### Admin package provenance
 
-`adminPackageProvenance` is a role-gated, read-only read of one package of any
-owner, for feedback triage questions such as "which commit is a package
-serving", "job pinned commit", "is commit ancestor", or "stuck publish other
-owner package". Target it with `packageId` or `packageName` (`@owner/name`);
-pass `ancestry: { ancestor, descendant }` (full SHAs) to also check whether one
-commit is an ancestor of the other. Every call is audit-logged
-(`category: 'admin'`, action `adminPackageProvenance`) with the acting admin
-identity, the target package id and owner id, and the time. Failures are logged
-too, with the requested target.
+`adminPackageProvenance` (role-gated, read-only, audit-logged including
+failures) answers "which commit is this package serving" for any owner. Target
+`packageId` or `packageName`; optional `ancestry: { ancestor, descendant }`
+(full SHAs). Returns:
 
-It returns:
-
-- `source`: `publishedCommit` (`entity_sources.published_commit`),
-  `servingCommit` (`serving_commit`, else `published_commit`; what runtime
-  serves), and `servingArtifactCommit` (`serving_commit` only; null when no
-  complete build is proven at the published commit).
-- `artifacts`: kind, name, entry point, and `builtFromCommit` for each saved
-  bundle artifact. Never the KV key or bundle bytes.
-- `jobs`: `recordedCommit` (`jobs.published_commit`, written when the job was
-  created or refreshed) and `runsCommit` (the serving commit a run resolves),
-  with schedule type, enabled state, and last and next run times.
-- `triggers` (cron, subscription, and webhook enablements) and `webhooks`
-  (endpoint id and name). They are not pinned to a commit: `pinnedCommit` is
-  always null and `runsCommit` is the serving commit. Never URL secrets, HMAC
-  secrets, their hashes, or credential mappings.
-- `publishRuns`: up to 20 recent `packagePublishExternalPush` workflow
-  projections from the owner's RunLog and uploaded `publish_builds`, each with
-  id, status, commit, timestamps, and `errorClass` (a leading error name or
-  snake_case code, else `error`; never the message). `publishRunsComplete` is
-  false when the owner's RunLog could not be read.
-- `ancestry`: `ancestor`, `not_ancestor`, `unknown_commit` (with
-  `unknownCommits`), or `repo_unavailable`. The platform fetches the package's
-  Artifacts repo with a short-lived read token that never leaves the function;
-  any fetch failure collapses to `repo_unavailable` without a message.
-
-The only write is the audit row. Like other RunLog reads, the first RPC to an
-owner with no RunLog writes its empty schema.
+- `source`: `publishedCommit`, `servingCommit` (`serving_commit` else published)
+  and `servingArtifactCommit` (null without a proven complete build).
+- `artifacts`: kind, name, entry and `builtFromCommit`; never KV keys or bytes.
+- `jobs`: `recordedCommit` (`jobs.published_commit`) versus `runsCommit`, with
+  schedule, enabled and run times.
+- `triggers` and `webhooks`: unpinned (`pinnedCommit` null); never secrets,
+  hashes or credential mappings.
+- `publishRuns`: up to 20 recent `packagePublishExternalPush` projections and
+  `publish_builds` with `errorClass` (never the message); `publishRunsComplete`
+  false when RunLog failed.
+- `ancestry`: `ancestor`, `not_ancestor`, `unknown_commit` (`unknownCommits`) or
+  `repo_unavailable` (any fetch failure; the read token never leaves the
+  function).
 
 ### Admin package artifact evidence
 
-`adminPackageArtifactEvidence` is the byte-level companion to
-`adminPackageProvenance`: it shows which stored bundle bytes runtime readers
-select, so an identity row that names a newer build can be told apart from the
-payload actually served. It is role-gated, read-only, and audit-logged (action
-`adminPackageArtifactEvidence`; the reason holds the package id, owner id, page
-offset, returned count, and total). Target it with `packageId` or `packageName`.
+`adminPackageArtifactEvidence` (same gating and audit, reason includes page
+offset and counts) shows which stored bundle bytes runtime actually selects.
+Targets are every artifact the serving commit's KV manifest declares
+(`collectPublishedPackageArtifactTargets`), then extra identity rows and
+undeclared job rows; missing rows or payloads are still reported. It never
+recovers a missing snapshot from Artifacts: `manifest.status` is
+`snapshot_missing` or `unavailable`, and targets fall back to rows and jobs.
 
-Targets are every artifact the serving-commit manifest declares
-(`collectPublishedPackageArtifactTargets`: app, app client, a callable `module`
-and an `importable-module` per export, subscription modules, and each job),
-followed by any extra identity rows and any package job rows with no declared
-target. A declared target with no identity row or no KV payload is still
-reported. Declared targets come from the serving commit's KV manifest snapshot
-only: the read never recovers a missing snapshot from Artifacts (that path
-writes KV). When the snapshot is missing, `manifest.status` is
-`snapshot_missing`; when it cannot be read or parsed, `unavailable`. Either way
-targets come from identity rows and jobs only.
+Per target:
 
-Each target reports:
+- `selector`: the `commit` passed to `loadPublishedBundleArtifactByIdentity`:
+  `serving_commit` for callable modules, subscriptions, app, client and jobs;
+  `serving_artifact_commit` for importable modules (null uses the newest row).
+- `identityRow`: newest `published_bundle_artifacts` row.
+- `selected`: payload chosen by the `hydratePublishedBundleArtifactRow` rule,
+  with `status` (`valid`, `missing`, `malformed` + `malformedReason`,
+  `identity_mismatch` + fields, `kv_unavailable`), embedded commit, main module,
+  SHA-256 per module (first 32; `moduleCount` is full), `bundleSha256` and size.
+- `servedFrom`: `template` (app with a usable `package-app-template`, checked
+  first by `readPackageAppWorkerTemplate` rules), `identity_row`, or `none`;
+  `runtimeLoads` is `servedFrom !== 'none'`. Plus `template` and `clientPointer`
+  evidence for app targets, `newestRow` with `selectedMatchesNewestRowBytes`
+  when commits differ, and job ids.
 
-- `selector`: the pointer the runtime reader passes as `commit` to
-  `loadPublishedBundleArtifactByIdentity`. `serving_commit`
-  (`servingCommitForSource`) for callable modules, subscriptions, app, app
-  client, and jobs; `serving_artifact_commit` (`servingArtifactCommitForSource`)
-  for importable modules, where null means the newest row is used as-is.
-- `identityRow`: the newest-build `published_bundle_artifacts` row
-  (`builtFromCommit`, `updatedAt`).
-- `selected`: the payload the reader selects, using the same rule as
-  `hydratePublishedBundleArtifactRow` (the commit-keyed key when the requested
-  commit differs from the row, else the row's key). It carries the KV key (only
-  when it is the derived commit-keyed form), `status` (`valid`, `missing`,
-  `malformed` with `malformedReason`, `identity_mismatch` with the mismatched
-  field names, or `kv_unavailable`), the embedded commit, the main module name,
-  SHA-256 per module (first 32 by path; `moduleCount` is always the full count),
-  `bundleSha256` over the main module name and the sorted path and hash pairs,
-  and the payload size. A KV read that throws is `kv_unavailable` for that
-  target; the rest of the page is still reported.
-- `servedFrom`: which stored bytes runtime serves. The package app reads its
-  publish-time worker template (`package-app-template` key at the serving
-  commit) before the identity-row path, so an app with a usable template is
-  `template` even with no identity row; this uses the runtime's own KV-only
-  `readPackageAppWorkerTemplate` acceptance rule. Otherwise `identity_row` when
-  an identity row exists and `selected` is valid, else `none`. `runtimeLoads` is
-  `servedFrom !== 'none'`.
-- `template` (app only): evidence for the template payload, same fields as
-  `selected`.
-- `clientPointer` (app client only): the template's client pointer (`kvKey`,
-  `status`, the client module file name, and whether it matches `selected`). A
-  valid pointer picks the client module URL; client bytes still come from the
-  identity-row path.
-- `newestRow`: the same evidence for the row's own payload, only when the row
-  names a different commit, plus `selectedMatchesNewestRowBytes`.
-- `jobs`: the package jobs for a job target (id, enabled, recorded commit).
-
-Module hashes cover each stored module's type and content; hashing happens in
-platform code and bytes never leave it. The read never loads, executes,
-compiles, or rebuilds package code, and never writes KV or D1 except the audit
-row. Pages hold up to 20 targets (`limit`, default 10); follow
-`page.nextCursor`. The cursor carries a `stateFingerprint` of the source
-pointers, the target list, every identity row's commit and `updatedAt`, and
-every package job's pin and enabled state; a cursor from a different state is
-refused, so a page walk never silently skips or repeats targets or mixes two
-publishes. Payload bytes are read per page and are not part of the fingerprint
-(commit-keyed payloads are written once per commit).
+Hashing happens in platform code; it never loads, runs or rebuilds package code
+or writes anything but the audit row. Pages hold up to 20 targets (default 10);
+`page.nextCursor` carries a `stateFingerprint` of pointers, targets, identity
+rows and job pins, and a cursor from another state is refused.
 
 ### Admin package job attribution repair
 
-`adminPackageJobAttributionRepair` sets one package job's recorded commit
-(`jobs.published_commit`) to the package's current serving commit, for job pins
-left on a failed publish's commit. It is admin-only and audit-logged (action
-`adminPackageJobAttributionRepair`; the reason holds package, owner, and job
-ids, mode, outcome, the expected commits, refusal reasons, and whether a write
-was compensated).
+`adminPackageJobAttributionRepair` (admin, audited) moves one job's
+`jobs.published_commit` to the serving commit when a failed publish left it
+behind. Input: `packageId` or `packageName`, `jobId`, `expectedRecordedCommit`,
+`expectedServingCommit`, `apply` (default dry run). Output: `outcome`
+(`would_update`, `updated`, `already_current`, `refused`), `refusalReasons`,
+`diff`, source pointers and job fields.
 
-Input: `packageId` or `packageName`, `jobId`, `expectedRecordedCommit` (the
-job's current pin), `expectedServingCommit` (the value it will record), and
-`apply` (default false, a dry run). The result has `outcome` (`would_update`,
-`updated`, `already_current`, or `refused`), `refusalReasons`, the exact `diff`
-(`jobs.published_commit` from and to), the source pointers, and the job's id,
-name, enabled state, and recorded commit.
-
-Safety contract:
-
-- Refuses (`refusalReasons`) when the source or job is missing, the job belongs
-  to another source, the serving commit is unknown or differs from
-  `expectedServingCommit`, a publish is in progress (`published_commit` differs
-  from a set `serving_commit`), or the pin differs from
-  `expectedRecordedCommit`. A pin already at the serving commit is
-  `already_current`, so a retried apply is a no-op.
-- The write (`repairPackageJobPublishedCommit` on the jobs store) updates only
-  `published_commit` and `updated_at`, compare-and-set on job id, owner, source
-  id, the expected old commit, and a live row. Enabled state, disabled reason,
-  schedule, timezone, params, caller context, claims, retries, and last and next
-  run fields are untouched. A missed compare-and-set is refused as
-  `write_conflict`.
-- Jobs live in the jobs D1 database, apart from `entity_sources`, so the source
-  guard is a re-read after the write. If the serving pointer moved, the pin is
-  compare-and-set back to the expected old commit (`compensated`) and the apply
-  is refused as `source_changed_during_apply`.
-- Never rebuilds, republishes, runs the job, changes enablement or the source
-  pointers, or writes any other row.
+- Refuses on missing source or job, another source's job, unknown or unexpected
+  serving commit, a publish in progress (`published_commit` differs from a set
+  `serving_commit`), or an unexpected pin. Already at serving is
+  `already_current`, so retries are no-ops.
+- `repairPackageJobPublishedCommit` updates only `published_commit` and
+  `updated_at`, compare-and-set on job, owner, source, old commit and a live
+  row; a miss is `write_conflict`.
+- `JOBS_DB` is separate from `entity_sources`, so the source is re-read after
+  the write; if serving moved, the pin is set back (`compensated`) and the
+  result is `source_changed_during_apply`.
+- Never rebuilds, republishes, runs jobs or touches enablement.
 
 ### Failed publish settlement
 
