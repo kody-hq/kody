@@ -71,6 +71,7 @@ import { createMeteredDurableObjectStub } from '#worker/usage/durable-object-usa
 import { deferWork } from '#worker/deferred-work.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
+import { explainStorageLimitError } from '#worker/storage-sql-limit-error.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -231,18 +232,22 @@ function execStorageSqlQuery(
 ): StorageSqlReadCollection {
 	const query = assertStorageSqlAllowed(input.query, input.writable)
 	const params = normalizeSqlParams(input.params)
-	const cursor = storage.sql.exec<Record<string, StorageSqlValue>>(
-		query,
-		...params,
-	)
 	const writable = Boolean(input.writable)
 	const drainOverflow = writable && isStorageSqlReturningMutation(query)
-	return collectStorageSqlCursor(cursor, {
-		drainOverflow,
-		writeFinished: writable && isStorageSqlWrite(query),
-		maxRows: maxStorageSqlQueryRows,
-		onResultRow,
-	})
+	try {
+		const cursor = storage.sql.exec<Record<string, StorageSqlValue>>(
+			query,
+			...params,
+		)
+		return collectStorageSqlCursor(cursor, {
+			drainOverflow,
+			writeFinished: writable && isStorageSqlWrite(query),
+			maxRows: maxStorageSqlQueryRows,
+			onResultRow,
+		})
+	} catch (error) {
+		throw explainStorageLimitError(error)
+	}
 }
 
 type StorageEntry = {
@@ -578,7 +583,11 @@ class StorageRunnerBase extends DurableObject<Env> {
 	}): Promise<StorageSetResult> {
 		const key = normalizeStorageKey(input.key)
 		assertCloneableStorageValue(input.value)
-		await this.ctx.storage.put(key, input.value)
+		try {
+			await this.ctx.storage.put(key, input.value)
+		} catch (error) {
+			throw explainStorageLimitError(error)
+		}
 		return { ok: true, key }
 	}
 
@@ -593,7 +602,11 @@ class StorageRunnerBase extends DurableObject<Env> {
 			this.ctx.storage,
 			input.maxDatabaseBytes,
 			() => {
-				this.ctx.storage.kv.put(key, input.value)
+				try {
+					this.ctx.storage.kv.put(key, input.value)
+				} catch (error) {
+					throw explainStorageLimitError(error)
+				}
 				return { ok: true as const, key }
 			},
 		)

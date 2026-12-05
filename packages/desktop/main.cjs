@@ -19,6 +19,10 @@ const {
 // fetch first loads; on linux x64 the global is sometimes not set yet.
 globalThis.performance ??= require('node:perf_hooks').performance
 const { DesktopPresence } = require('./presence.cjs')
+const {
+	attachDesktopClientHeaders,
+	desktopClientHeaders,
+} = require('./client-telemetry.cjs')
 const { isDebInstall, startUpdates, finishQuit } = require('./updates.cjs')
 const {
 	architectureMismatch,
@@ -1064,7 +1068,13 @@ else {
 				},
 				architectureChanged,
 			})
-			configurePermissions(session.fromPartition('persist:kody'))
+			const appSession = session.fromPartition('persist:kody')
+			attachDesktopClientHeaders(
+				appSession,
+				appOrigin,
+				desktopClientHeaders(app.getVersion(), app.getPath('userData')),
+			)
+			configurePermissions(appSession)
 			loadState()
 			presence.start()
 			updateMenu()

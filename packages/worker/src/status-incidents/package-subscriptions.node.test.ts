@@ -49,14 +49,14 @@ test('status incident dispatch fans metadata-only events through admin package f
 		component: 'app_db',
 		detail: 'timeout',
 		startedAt: '2026-08-17T01:11:00.000Z',
-		statusUrl: 'https://status.kody.codes',
+		statusUrl: 'https://status.kody.build',
 	})
 	const resolved = buildStatusIncidentResolvedEvent({
 		component: 'app_db',
 		detail: 'timeout',
 		startedAt: '2026-08-17T01:11:00.000Z',
 		resolvedAt: '2026-08-17T01:13:00.000Z',
-		statusUrl: 'https://status.kody.codes',
+		statusUrl: 'https://status.kody.build',
 	})
 
 	const dispatched: Array<{

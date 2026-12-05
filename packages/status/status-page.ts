@@ -424,7 +424,7 @@ function renderProviderIncidentsSection(
 </section>`
 }
 
-const statusPageUrl = 'https://status.kody.codes/'
+const statusPageUrl = 'https://status.kody.build/'
 
 /** Static HTML for origin-edge maintenance. No Durable Object or D1. */
 export function renderMaintenancePage(): string {
@@ -444,7 +444,7 @@ ${renderFaviconLinks('unknown')}
 	</header>
 	<div class="banner unknown">Service restore in progress</div>
 	<div class="card">
-		<p>Kody is in maintenance. We are restoring service; nothing you need to do. Check <a href="${statusPageUrl}">status.kody.codes</a> for updates.</p>
+		<p>Kody is in maintenance. We are restoring service; nothing you need to do. Check <a href="${statusPageUrl}">status.kody.build</a> for updates.</p>
 	</div>
 </main>
 </body>

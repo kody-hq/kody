@@ -229,6 +229,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	email_sender_rules: keep(emailStays),
 	email_verifications: keep(personOwned),
 	feature_flag_exposure_rollups: keep(usageHistory),
+	client_installs: keep(usageHistory),
 	feature_flag_user_overrides: keep(personOwned),
 	handles: keep(orgMembershipShape),
 	invites: keep(orgMembershipShape),

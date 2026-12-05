@@ -63,6 +63,13 @@ export default {
 		if (url.pathname.startsWith('/__maintenance/')) {
 			return handleMaintenance(request, env, url.pathname)
 		}
+		if (url.hostname === 'status.kody.codes') {
+			const canonical = new URL(env.STATUS_PAGE_URL)
+			url.protocol = canonical.protocol
+			url.hostname = canonical.hostname
+			url.port = canonical.port
+			return Response.redirect(url.href, 308)
+		}
 		if (request.method !== 'GET' && request.method !== 'HEAD') {
 			return new Response('Method not allowed', { status: 405 })
 		}
@@ -137,9 +144,14 @@ export default {
 				},
 			})
 		}
-		return new Response('Not found', { status: 404 })
+		const asset = await env.ASSETS.fetch(request)
+		return asset.status === 404
+			? new Response('Not found', { status: 404 })
+			: asset
 	},
 	async scheduled(_controller, env, ctx) {
 		ctx.waitUntil(getStore(env).runProbes())
 	},
-} satisfies ExportedHandler<StatusWorkerEnv>
+} satisfies ExportedHandler<
+	StatusWorkerEnv & { ASSETS: Pick<Fetcher, 'fetch'> }
+>

@@ -21,13 +21,12 @@ import {
 	formatCredentialClientError,
 	type CredentialCallMapInput,
 } from './credential-call-map.js'
-import { cliName } from './defaults.js'
 import {
 	formatUnreachableApiMessage,
 	requestSentStatus,
 	type RequestSentStatus,
 } from './network-error.js'
-import { readPackageVersion } from './package-info.js'
+import { cliApiHeaders } from './client-telemetry.js'
 
 /**
  * HTTP contract for Kody's CapabilityProxy (Open API `/v1`). Local execute
@@ -676,7 +675,7 @@ function gatewayFetchRequestHeaders(
 	const headers: Record<string, string> = {
 		accept: '*/*',
 		authorization: `Bearer ${input.token}`,
-		'user-agent': `${cliName}/${readPackageVersion()}`,
+		...cliApiHeaders(),
 		[gatewayFetchUrlHeaderName]: input.gateway.url,
 	}
 	if (input.gateway.method) {
@@ -841,12 +840,13 @@ async function send(
 	try {
 		return await fetchFn(url, {
 			...init,
+			redirect: 'error',
 			signal: input.signal,
 			headers: {
 				...(init.headers as Record<string, string> | undefined),
 				accept: 'application/json',
 				authorization: `Bearer ${input.token}`,
-				'user-agent': `${cliName}/${readPackageVersion()}`,
+				...cliApiHeaders(),
 			},
 		})
 	} catch (error) {

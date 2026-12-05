@@ -663,8 +663,11 @@ To seed local package state, run
 `kody execute --local --target mock --invoke <export>` from the package
 directory, with the seed module declared in `package.json#exports`.
 `--file <path>` also works when the file is a declared package export. Execute
-attaches to a running `kody dev --target mock` for that package, or starts
-one-shot local Kody using the same persistent dev-state store. The result ends
+attaches to a running `kody dev --target mock` for that package, whatever port
+it was started on, or starts one-shot local Kody using the same persistent
+dev-state store. That store is open in one process at a time: while a
+`kody dev --target mock` is still starting, or another one-shot execute holds
+it, execute fails with `dev_state_in_use` and names the process. The result ends
 with `Ran on this machine, via running kody dev (pid <pid>).` or
 `Ran on this machine, via a one-shot local Kody.`, and its `ranOn` is
 `{ kind: "local", id: "local", name: "this machine", via }`. These runs have no
@@ -855,7 +858,11 @@ While it runs, `kody dev`:
   the same URLs as a published app. `packageContext.clientModuleUrl` points at
   the local client bundle.
 - uses a stable port per package and moves to the next free port when that one
-  is taken. `--port <n>` is used exactly.
+  is taken. `--port <n>` is used exactly. Either way, `kody dev fetch`,
+  `kody app check` and `kody execute --local --target mock` attach to it. With
+  `--target mock`, one `kody dev` runs per package, because the package's local
+  state is open in one process at a time; a second `--port` server is refused
+  with `dev_already_running`.
 - listens on `127.0.0.1` only. Pass `--host 0.0.0.0` (or `::`, or one LAN IP) to
   open the app from a phone or e-reader on the same network; it prints the
   `network:` URLs to open and a stderr warning that anyone on the network can
@@ -901,10 +908,10 @@ id and last error. After local mock and prod both look right, publish, then use
 Run `kody app check` during development and fix what it shows. From the package
 directory (or `kody app check ./my-package`), it renders the `kody dev` preview
 for the package in Chromium at desktop and mobile sizes in light and dark, and
-runs axe-core and Lighthouse. When `kody dev` (without `--port`) is already
-running for the package with the same `--target` and `--org`, the check reuses
-that preview, including any mock data you seeded. Otherwise it starts its own
-preview with separate local state, which takes longer. It writes these files to
+runs axe-core and Lighthouse. When `kody dev` is already running for the package
+with the same `--target` and `--org`, the check reuses that preview, including
+any mock data you seeded. Otherwise it starts its own preview with separate
+local state, which takes longer. It writes these files to
 `<package>/.kody/app-check/` (or `--out <dir>`):
 
 - `app-check.md`: a short summary for an agent's context window. It starts with

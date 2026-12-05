@@ -6,7 +6,7 @@
 ## Context
 
 The public product origins are `kody.codes` (app), `kody.run` (hosted package
-apps), and `status.kody.codes`. Earlier brand hosts — `heykody.app`,
+apps), and `status.kody.build`. Earlier brand hosts — `heykody.app`,
 `heykody.dev`, and `kodyapps.dev` — were dual-served through `APP_LEGACY_HOSTS`
 / `PACKAGE_APP_LEGACY_HOSTS` and inbound email aliases so bookmarks, MCP
 clients, and published package URLs kept working. Those migration windows closed

@@ -1,3 +1,4 @@
+import { ifNoneMatchMatches } from '@kody-internal/shared/if-none-match.ts'
 import { toServingSourceView } from '#worker/repo/serving-commit.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import {
@@ -310,7 +311,9 @@ function createAssetResponse(input: {
 	})
 	if (input.etag) {
 		headers.set('ETag', input.etag)
-		if (input.request.headers.get('If-None-Match') === input.etag) {
+		if (
+			ifNoneMatchMatches(input.request.headers.get('If-None-Match'), input.etag)
+		) {
 			return new Response(null, { status: 304, headers })
 		}
 	}

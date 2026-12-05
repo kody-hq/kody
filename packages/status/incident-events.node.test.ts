@@ -10,7 +10,7 @@ test('status incident notify skips unset config, rejects insecure origins, and P
 		component: 'app_db',
 		detail: 'timeout',
 		startedAt: 1_755_400_000_000,
-		statusUrl: 'https://status.kody.codes',
+		statusUrl: 'https://status.kody.build',
 	} as const
 	const opened = buildStatusIncidentOpenedPayload(incident)
 	const resolved = buildStatusIncidentResolvedPayload({

@@ -14,6 +14,7 @@ import {
 	guestPhase,
 } from '#worker/guest/guest-accounts.ts'
 import { guestRestrictionError } from '#worker/guest/guest-policy.ts'
+import { ifNoneMatchMatches } from '@kody-internal/shared/if-none-match.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	capabilityProxyGatewayFetchPath,
@@ -35,6 +36,7 @@ import {
 	usageAttributionFieldsFromRequest,
 } from '#worker/usage/record-usage.ts'
 import { authenticateApiRequest } from './authenticate.ts'
+import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
 import {
 	handleExecutionContextKeyRoute,
@@ -188,22 +190,6 @@ async function sha256Hex(text: string) {
 	).join('')
 }
 
-/**
- * RFC 9110 If-None-Match: `*` or 1#entity-tag. Opaque tags are quoted and may
- * contain commas, so the list is not split on every comma. Weak and strong
- * tags compare by opaque value.
- */
-function etagMatches(ifNoneMatch: string | null, etag: string) {
-	if (!ifNoneMatch) return false
-	const trimmed = ifNoneMatch.trim()
-	if (trimmed === '*') return true
-	const target = etag.trim().replace(/^W\//, '')
-	for (const match of trimmed.matchAll(/(?:W\/)?"[^"]*"/g)) {
-		if (match[0].replace(/^W\//, '') === target) return true
-	}
-	return false
-}
-
 function json(body: unknown, init: ResponseInit = {}) {
 	return Response.json(body ?? null, {
 		...init,
@@ -342,6 +328,14 @@ async function handleOperation(input: {
 			),
 		)
 		const result = { ...redeemed.token, login_org: redeemed.loginOrg }
+		input.waitUntil(
+			recordClientVersion({
+				env: input.env,
+				headers: input.request.headers,
+				surface: 'api',
+				userId: () => redeemed.userId,
+			}),
+		)
 		if (shouldCheckNativeOutput(input.env)) {
 			assertNativeOutputMatchesSchema({
 				operationId: matchedOperation.operationId,
@@ -647,7 +641,9 @@ export async function handleOpenApiRequest(input: {
 			}
 			const { text, etag } = await openApiResponseBody(url.origin)
 			const headers = { 'Cache-Control': 'public, max-age=300', ETag: etag }
-			if (etagMatches(input.request.headers.get('If-None-Match'), etag)) {
+			if (
+				ifNoneMatchMatches(input.request.headers.get('If-None-Match'), etag)
+			) {
 				return new Response(null, { status: 304, headers })
 			}
 			return new Response(text, {

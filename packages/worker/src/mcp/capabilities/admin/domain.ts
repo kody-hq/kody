@@ -20,6 +20,7 @@ import { adminOrgCreditEligibilitySetCapability } from './admin-org-credit-eligi
 import { adminOrgLimitsGetCapability } from './admin-org-limits-get.ts'
 import { adminOrgGetCapability } from './admin-org-get.ts'
 import { adminOrgSeatQuantityReportCapability } from './admin-org-seat-quantity-report.ts'
+import { adminClientVersionReportCapability } from './admin-client-version-report.ts'
 import { adminRecapRollupReportCapability } from './admin-recap-rollup-report.ts'
 import { adminOrgResourceTransferCapability } from './admin-org-resource-transfer.ts'
 import { adminOrgRestoreCapability } from './admin-org-restore.ts'
@@ -40,6 +41,7 @@ import { adminPackageAppHostMigrationOwnerNoticeCapability } from './admin-packa
 import { adminPackageCodemodApplyCapability } from './admin-package-codemod-apply.ts'
 import { adminPackageCodemodDryRunCapability } from './admin-package-codemod-dry-run.ts'
 import { adminPackageCodemodKodyCommitReportCapability } from './admin-package-codemod-kody-commit-report.ts'
+import { adminPackageHistoryRepairCapability } from './admin-package-history-repair.ts'
 import { adminPackageCodemodOwnerNoticeCapability } from './admin-package-codemod-owner-notice.ts'
 import { adminPackageCodemodRevertCapability } from './admin-package-codemod-revert.ts'
 import { adminPackageCodemodScanCapability } from './admin-package-codemod-scan.ts'
@@ -256,6 +258,7 @@ export const adminDomain = defineDomain({
 		adminPackageCodemodApplyCapability,
 		adminPackageCodemodRevertCapability,
 		adminPackageCodemodKodyCommitReportCapability,
+		adminPackageHistoryRepairCapability,
 		adminPackageCodemodOwnerNoticeCapability,
 		adminPackageAppHostMigrationOwnerNoticeCapability,
 		adminPublishedImportableArtifactBackfillCapability,
@@ -297,6 +300,7 @@ export const adminDomain = defineDomain({
 		adminOrgLimitsGetCapability,
 		adminOrgGetCapability,
 		adminOrgSeatQuantityReportCapability,
+		adminClientVersionReportCapability,
 		adminRecapRollupReportCapability,
 		adminOrgLimitOverridesSetCapability,
 		adminOrgPlanSetCapability,

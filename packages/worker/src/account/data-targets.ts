@@ -333,6 +333,14 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		columns: ['referrer_org_id', 'referee_stable_user_id'],
 	},
 	{ kind: 'user_id', table: 'feature_flag_exposure_rollups' },
+	{
+		kind: 'user_id',
+		table: 'client_installs',
+		includeInExport: false,
+		surface: 'Client version telemetry',
+		reason:
+			'Operator-only aggregate analytics; install rows may represent shared devices.',
+	},
 	{ kind: 'user_id', table: 'agent_package_conversation_uses' },
 	// Per-package codemod outcomes belong to the package owner. Delete before
 	// anonymizing run attribution so orphaned items do not outlive the user.

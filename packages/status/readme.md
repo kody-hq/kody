@@ -1,7 +1,7 @@
 # kody status worker
 
 The public status page for kody, served at
-[status.kody.codes](https://status.kody.codes). It is deliberately a separate
+[status.kody.build](https://status.kody.build). It is deliberately a separate
 Cloudflare Worker with its own storage so it stays up when the main worker's
 deploys, code, or database are broken (see decision record 0004).
 
@@ -53,7 +53,7 @@ deploys, code, or database are broken (see decision record 0004).
   API: one email when an outage starts, at most one reminder per day while it
   lasts, one all-clear when everything has recovered, all under a daily cap
   (`STATUS_ALERT_DAILY_LIMIT`). Alert links use `STATUS_PAGE_URL`
-  (`https://status.kody.codes`).
+  (`https://status.kody.build`).
 
 When an incident opens or resolves, the worker also POSTs a small JSON payload
 to the main worker (`POST /__maintenance/status-incidents`) when the shared
@@ -101,7 +101,7 @@ not origin — so a down main worker cannot block it:
 
 ```bash
 curl -fsS -X POST \
-  "https://status.kody.codes/__maintenance/incidents/10/retrospective" \
+  "https://status.kody.build/__maintenance/incidents/10/retrospective" \
   -H "Authorization: Bearer $STATUS_INCIDENT_EVENT_SECRET" \
   -H "Content-Type: application/json" \
   --data @packages/status/retrospectives/jobs-2026-09-02.json
@@ -130,7 +130,7 @@ a bearer `DELETE` on the same host:
 
 ```bash
 curl -fsS -X DELETE \
-  "https://status.kody.codes/__maintenance/incidents/11" \
+  "https://status.kody.build/__maintenance/incidents/11" \
   -H "Authorization: Bearer $STATUS_INCIDENT_EVENT_SECRET"
 ```
 
@@ -252,6 +252,9 @@ secret is synced at deploy time from the Email Sending-only
 fails when that secret is unset. Without the Worker secret, alert emails are
 skipped and logged.
 
-Wrangler attaches `status.kody.codes` as a custom domain. The deploy healthcheck
+Wrangler attaches `status.kody.build` as a custom domain. The deploy healthcheck
 probes that host's `/health`. Other component probes do not depend on the status
-hostname.
+hostname. The legacy `status.kody.codes` custom domain returns a 308 to the new
+host, preserving the path and query. Authenticated `/__maintenance/*` requests
+are handled directly on either host so their bearer tokens are not lost on a
+cross-origin redirect.

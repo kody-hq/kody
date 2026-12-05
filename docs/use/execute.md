@@ -432,6 +432,13 @@ read include. `warning` is a string once the statement examines at least
 after 1,000,000,000 rows examined, with `storage.sql read stopped…`. Narrow with
 `LIMIT` or `WHERE`. The 1,000-row cap limits the response, not the scan.
 
+Hosted storage is SQLite in a Durable Object. One string, BLOB, row, or key and
+value can be at most 8 MiB, one SQL statement at most 100,000 bytes, and one
+statement can bind at most 100 parameters. A write past a limit stores nothing
+and throws an error that starts with `Storage limit exceeded:` and names the
+limit. See [Storage size limits](./packages.md#storage-size-limits) for every
+limit and the exact errors.
+
 Pass bindings as one array: `sql(query, [a, b])` binds `a` to the first slot and
 `b` to the second, and `sql(query, [])` binds nothing. A non-array second
 argument binds nothing, so `sql(query, a, b)` does not bind `a` or `b`.

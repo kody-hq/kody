@@ -132,7 +132,8 @@ body or path needs that part allowed there too.
 Agents cannot widen placement, but they can ask the owner to. A refused body or
 path request carries a ready approval link,
 `/@<org-slug>/-/connect/secrets?name=<key>&placement=body` (add `&hosts=<host>`
-to approve the host in the same click). The owner sees the credential, the
+to approve the host in the same click). A link for a package's own secret adds
+`&scope=package&packageId=<package-id>`. The owner sees the credential, the
 requested part, and the "host may store this" warning, then approves or
 declines. Agents can build the same link with `credentialPlacementApprovalLink`
 (MCP `api`, or

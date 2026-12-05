@@ -116,7 +116,7 @@ does **not** prove MCP `execute`. After a platform or runtime rollback, also
 pass the [MCP execute check](#mcp-execute-jobs-and-highlight). Jobs and
 highlight have no public hostname; CI healthchecks their workers.dev `/health`
 from the deploy log (`ok` plus `commit`, not `commitSha`).
-[status.kody.codes](https://status.kody.codes) probes origin, `kody.run` runtime
+[status.kody.build](https://status.kody.build) probes origin, `kody.run` runtime
 health, MCP OAuth challenge, and jobs over a service binding.
 
 ### MCP execute, jobs, and highlight

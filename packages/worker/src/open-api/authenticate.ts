@@ -43,6 +43,7 @@ import {
 	type ApiInvocationContext,
 } from './context.ts'
 import { ApiError } from './errors.ts'
+import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
 import {
 	ecpRunHeader,
@@ -610,7 +611,22 @@ async function authenticateWithExecutionContextLease(input: {
  * email, not suspended, not deleting, and the credential must postdate the
  * last password change. Throws `ApiError` (401/403).
  */
-export async function authenticateApiRequest(input: {
+export async function authenticateApiRequest(
+	input: Parameters<typeof authenticateApiRequestInternal>[0],
+): Promise<ApiInvocationContext> {
+	const ctx = await authenticateApiRequestInternal(input)
+	input.waitUntil(
+		recordClientVersion({
+			env: input.env,
+			headers: input.request.headers,
+			surface: 'api',
+			userId: () => ctx.callerContext.user.userId,
+		}),
+	)
+	return ctx
+}
+
+async function authenticateApiRequestInternal(input: {
 	request: Request
 	env: Env
 	appOrigin: string

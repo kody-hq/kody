@@ -1034,7 +1034,7 @@ function codemodBranchName(codemodId: string) {
 	return `kody/codemod-${codemodId}`
 }
 
-async function publishCodemodBranchCommit(input: {
+export async function publishCodemodBranchCommit(input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { capabilityProxyUrl } from './capability-proxy.js'
+import { cliApiHeaders } from './client-telemetry.js'
 import { userCacheDir } from './workerd-binary.js'
 
 /** A package-graph Wasm module before its bytes are loaded. */
@@ -57,7 +58,8 @@ export async function loadPackageGraphWasm(input: {
 		)
 		const response = await (input.fetchFn ?? fetch)(url, {
 			signal: input.signal,
-			headers: { [packageWasmGrantHeader]: ref.grant },
+			redirect: 'error',
+			headers: { ...cliApiHeaders(), [packageWasmGrantHeader]: ref.grant },
 		})
 		if (!response.ok) {
 			throw new Error(

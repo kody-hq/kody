@@ -66,6 +66,12 @@ export const approveCredentialPlacementRequest = createServerFn({
 			names: z.array(z.string().min(1)).min(1).max(20),
 			parts: z.array(z.enum(placementApprovalParts)).min(1),
 			credentialId: z.string().min(1).max(200).optional(),
+			target: z
+				.object({
+					scope: z.enum(['user', 'package']),
+					storagePackageId: z.string().min(1).max(200).optional(),
+				})
+				.optional(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -83,6 +89,7 @@ export const approveCredentialPlacementRequest = createServerFn({
 						names: data.names,
 						parts: data.parts,
 						credentialId: data.credentialId ?? null,
+						...(data.target ? { target: data.target } : {}),
 					}),
 				),
 		)

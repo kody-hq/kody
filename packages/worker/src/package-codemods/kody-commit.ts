@@ -1,5 +1,12 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 
+/**
+ * Codemod writes before this went through a destructive repo session publish
+ * that committed with no parent (fixed by "apply writes only changed text
+ * files and keeps the parent commit").
+ */
+export const codemodParentFixAt = '2026-11-16T16:10:56.000Z'
+
 /** A commit Kody wrote to a package's main, not its owner. */
 export type KodyAuthoredCommit = {
 	commit: string
@@ -43,8 +50,9 @@ export function describeKodyAuthoredCommit(commit: KodyAuthoredCommit) {
 
 /**
  * Codemod commits written before the parent fix are parentless roots, so a
- * plain merge refuses them.
- * Permanent: those roots stay in owners' histories; Kody never rewrites them.
+ * plain merge refuses them. Kody may add a repair commit that reconnects the
+ * cut history (adminPackageHistoryRepair), but never rewrites history: those
+ * roots stay in owners' histories.
  */
 export function describeMergeBeforePush(commit: string) {
 	return `Fetch and merge it before you push: fetch from the Kody remote that packageGetGitRemote setup_commands add as kody (git -c http.extraHeader='Authorization: Bearer <its token>' fetch kody), then git merge --allow-unrelated-histories ${commit}.`

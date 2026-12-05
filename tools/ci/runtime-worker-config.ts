@@ -434,7 +434,6 @@ export async function generate(options: CliOptions) {
 	// secret-bulks `--env production` as `<name>-production`, which would not
 	// match the main worker's cross-script bindings (`kody-runtime`).
 	runtimeEnv.name = options.runtimeWorkerName
-	runtimeEnv.version_metadata = { binding: 'CF_VERSION_METADATA' }
 	delete runtimeConfig.$schema
 	alignSplitVectorEntriesWithMain({ workerEnv: runtimeEnv, mainEnv })
 	copyResourceIdentifiers({
