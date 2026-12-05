@@ -1,7 +1,7 @@
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
-	legacyDocSlugAliases,
 	legacyGuideIdAliases,
+	resolveLegacyDocSlug,
 } from '#universal/docs-nav.ts'
 
 type GuideIdentity = {
@@ -54,10 +54,10 @@ function legacyDocSlugHit(
 	requestedId: string,
 ): ResolvedCatalogGuide | null {
 	const hyphenated = requestedId.replaceAll('_', '-')
+	const exact = resolveLegacyDocSlug(requestedId)
 	const alias =
-		legacyDocSlugAliases[requestedId] ??
-		(hyphenated === requestedId ? undefined : legacyDocSlugAliases[hyphenated])
-	if (!alias) return null
+		exact.slug !== requestedId ? exact : resolveLegacyDocSlug(hyphenated)
+	if (exact.slug === requestedId && alias.slug === hyphenated) return null
 	const guide = guides.find((candidate) => candidate.slug === alias.slug)
 	if (!guide) return null
 	return alias.fragment

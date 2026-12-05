@@ -61,7 +61,7 @@ export const getPackageCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:read',
 		description:
-			'Load one saved package metadata record for the signed-in user, including community-fork source listing provenance, the full export array, callable export contracts, and FYI metadata for associated package-scoped secrets (names and package_id, never values), its credential needs with how each resolves for you (`credentials.needs`), and the machine access it declares (`machine.needs`). `serving_commit` is the commit that is live; when a publish is held for capability approval the record describes the serving commit, and `held_commit` plus `approval_url` name the commit that waits (shown to people who can publish the package). For a single export contract, prefer search({ entity: "package:{kodyId}#{subpath}" }). Does not return README, AGENTS.md, or source files; use repoOpenSession + repoReadFile (or packageGetGitRemote) for those.',
+			'Read saved package metadata: fork provenance, exports/contracts, scoped secret metadata (never values), credentials.needs resolution and machine.needs. serving_commit is live; publish-authorized users see held_commit and approval_url for pending approval. For one export use search({ entity: "package:{kodyId}#{subpath}" }). For README, AGENTS.md or source use repoOpenSession + repoReadFile or packageGetGitRemote.',
 		keywords: ['package', 'get', 'read', 'metadata', 'exports', 'imports'],
 		readOnly: true,
 		idempotent: true,

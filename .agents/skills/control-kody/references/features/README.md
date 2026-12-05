@@ -1,21 +1,12 @@
 # Feature Map
 
-Verification notes for Kody surfaces. Routes come from
-`packages/worker/start/routeTree.gen.ts` (`FileRoutesByFullPath`); this
-directory only holds how to seed, reach, and assert each area. Load **one** file
-for the surface you are changing.
+Verification notes for Kody surfaces. Load one note for how to seed, reach, and
+assert the area you are changing. For generated routes and coverage checks, run:
 
-```bash
-npm run control-kody -- map
+```sh
 npm run control-kody -- map waiting
-npm run control-kody -- map --check
+npm run feature-map:check
 ```
-
-`map` prints the generated inventory (kind + path), grouped by feature prefixes
-in `tools/control-kody/feature-catalog.ts`. `map --check` fails when notes cite
-unknown routes, a required user-facing prefix has no notes (and no exemption),
-or a notes file is missing / orphaned. CI runs the same check via
-`npm run feature-map:check`.
 
 ## Surfaces
 
@@ -48,12 +39,8 @@ or a notes file is missing / orphaned. CI runs the same check via
 
 ## Seed users
 
-| Environment | Email               | Password    | Notes                                   |
-| ----------- | ------------------- | ----------- | --------------------------------------- |
-| Local       | `jane@example.com`  | `ilikecode` | Non-admin. Prefer this.                 |
-| Local       | `kody@example.com`  | `ilikecode` | Admin. Avoid unless needed.             |
-| Preview     | `me@kentcdodds.com` | `ilikecode` | Non-admin. Empty until you create data. |
-
-Runnable `request` / `browse` examples use `/@jane` (local). On preview, use
-`/@user-me` instead. Assert sections keep inventory placeholders
+Use `control-kody login` with the origin you are testing. See
+[seed setup](../../../../../docs/contributing/control-kody.md) for manual
+browser login. Admin-only checks need the local admin. Use the current seed's
+handle in route examples; keep inventory placeholders in Assert sections
 (`/@{$orgSlug}`, `/@{$username}`).

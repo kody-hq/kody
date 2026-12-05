@@ -12,21 +12,8 @@ lastVerified: 2026-11
 
 # Connect GitHub
 
-GitHub has two good lanes:
-
-- **Personal access token** — fastest for many automations; saved as a Kody Key
-  credential with provider `github`, which fills the `github` credential
-  `@kody/github` reads.
-- **Bring-your-own OAuth App** — when you want a durable OAuth connection with
-  your own client and rate limits.
-
-## What you get
-
-Once connected, you can ask Kody things like:
-
-- "List my open pull requests and summarize the review comments."
-- "Create an issue in my dotfiles repo about the flaky bootstrap script."
-- "What merged in acme/api this week?"
+Start with a fine-grained personal access token for repository and pull request
+access. Use your own OAuth app if you need account OAuth or notifications.
 
 ## Before you start
 
@@ -50,23 +37,10 @@ Open
 [github.com/settings/tokens/new](https://github.com/settings/tokens/new) also
 work and grant coarser access.
 
-On that page:
-
-1. Name the token.
-2. Set **Expiration** to the date GitHub offers that matches how long you want
-   the token. 90 days is the usual fine-grained choice. That date lives at
-   GitHub. Kody’s Expires field is separate and comes on the next step.
-3. Choose **Only select repositories** (or all repositories).
-4. Pick the repository permissions this task needs. Reporting starts with
-   **Contents: Read-only** and **Pull requests: Read-only**. A readiness check
-   also wants **Commit statuses: Read-only** and **Actions: Read-only**. There
-   is no Checks permission for fine-grained tokens, so they can't read
-   individual check runs; see [Pull request readiness](#pull-request-readiness).
-   Add write permissions when the automation mutates.
-5. Generate the token and copy it once.
-
-When the token is copied, open
-`search({ entity: "guide:provider_github#save-the-token" })`.
+Select repositories, set a GitHub expiry (typically 90 days for fine-grained),
+and copy the token once. Reporting needs **Contents** and **Pull requests**
+read; readiness also needs **Commit statuses** and **Actions** read. Add write
+only for mutations. Fine-grained tokens cannot list check runs.
 
 ## Save the token
 
@@ -120,89 +94,40 @@ run the call again after they approve it.
 
 ## Pull request readiness
 
-Open this section when writing a readiness package, after the call above
-succeeds.
+Fine-grained PATs get `403 Resource not accessible by personal access token`
+from the check-runs API. Read PR readiness with:
 
-The pull request page shows one combined list: check runs (posted by GitHub
-Actions and other apps), commit statuses, and the pull request itself.
-Fine-grained tokens can't read individual check runs. They have no Checks
-permission, and `GET /repos/{owner}/{repo}/commits/{ref}/check-runs` answers
-`403 Resource not accessible by personal access token`. Read each signal from a
-call a fine-grained token can make:
+| Signal                  | Call                                                                                                                 | Read permission        |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| Combined verdict        | GraphQL `statusCheckRollup.state` and `contexts { totalCount }`; individual `CheckRun` nodes are null                | Reporting scopes above |
+| Commit status names     | `GET /repos/{owner}/{repo}/commits/{ref}/status`                                                                     | Commit statuses        |
+| Actions jobs            | `GET /repos/{owner}/{repo}/actions/runs?head_sha={sha}`, then `GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs` | Actions                |
+| Reviews and `mergeable` | Pull request API                                                                                                     | Pull requests          |
 
-- **CI verdict**: GraphQL
-  `pullRequest.commits(last: 1).nodes.commit.statusCheckRollup.state`
-  ([StatusCheckRollup](https://docs.github.com/en/graphql/reference/objects#statuscheckrollup)).
-  It already combines every check run and commit status on the head commit:
-  `SUCCESS`, `PENDING` or `EXPECTED`, `FAILURE` or `ERROR`. The reporting
-  permissions above cover it. Ask for `contexts { totalCount }`, not
-  `... on CheckRun` fields: each check run node comes back `null` with a
-  `Resource not accessible by personal access token` error.
-- **Commit statuses**: `GET /repos/{owner}/{repo}/commits/{ref}/status`
-  ([combined status](https://docs.github.com/en/rest/commits/statuses#get-the-combined-status-for-a-specific-reference)).
-  Names each status in its `context` field. Fine-grained permission: **Commit
-  statuses: Read-only**.
-- **GitHub Actions job names**:
-  `GET /repos/{owner}/{repo}/actions/runs?head_sha={sha}`, then
-  `GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs` for each run
-  ([workflow runs](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository),
-  [workflow jobs](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run)).
-  Fine-grained permission: **Actions: Read-only**. This names GitHub Actions
-  jobs only. Checks posted by other apps (code review bots, deploy previews)
-  count in the rollup but stay unnamed.
-- **Reviews** and the pull request **`mergeable`** field, from the pull request
-  API. Fine-grained permission: **Pull requests: Read-only**.
+Other apps' checks count in the verdict but are unnamed. Rollup states include
+`SUCCESS`, `PENDING`, `EXPECTED`, `FAILURE`, and `ERROR`.
 
-The verdict query, run in `execute`:
+POST this query to `https://api.github.com/graphql` with the GitHub credential.
+Check HTTP status and GraphQL `errors`. A null rollup means no checks.
 
-```ts
-import { credential } from 'kody:runtime'
-
-export default async function main() {
-	const github = await credential('github')
-	const response = await github.fetch('https://api.github.com/graphql', {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json',
-		},
-		body: JSON.stringify({
-			query: `query ($owner: String!, $repo: String!, $number: Int!) {
-				repository(owner: $owner, name: $repo) {
-					pullRequest(number: $number) {
-						commits(last: 1) {
-							nodes {
-								commit {
-									oid
-									statusCheckRollup { state contexts { totalCount } }
-								}
+```graphql
+query ($owner: String!, $repo: String!, $number: Int!) {
+	repository(owner: $owner, name: $repo) {
+		pullRequest(number: $number) {
+			commits(last: 1) {
+				nodes {
+					commit {
+						oid
+						statusCheckRollup {
+							state
+							contexts {
+								totalCount
 							}
 						}
 					}
 				}
-			}`,
-			variables: { owner: 'acme', repo: 'api', number: 42 },
-		}),
-	})
-	type Rollup = { state: string; contexts: { totalCount: number } } | null
-	type Commit = { oid: string; statusCheckRollup: Rollup }
-	const body = (await response.json()) as {
-		data?: {
-			repository: {
-				pullRequest: { commits: { nodes: Array<{ commit: Commit }> } }
 			}
 		}
-		errors?: Array<{ message: string }>
-	}
-	if (!response.ok || body.errors?.length) {
-		throw new Error(
-			`GitHub GraphQL failed: ${response.status} ${JSON.stringify(body.errors)}`,
-		)
-	}
-	const commit = body.data!.repository.pullRequest.commits.nodes[0]!.commit
-	return {
-		headSha: commit.oid,
-		state: commit.statusCheckRollup?.state ?? 'NO_CHECKS',
-		totalCount: commit.statusCheckRollup?.contexts.totalCount ?? 0,
 	}
 }
 ```
@@ -247,40 +172,17 @@ Kody picks up the refresh token.
 https://kody.codes/connect/oauth?provider=github&authorizeUrl=https%3A%2F%2Fgithub.com%2Flogin%2Foauth%2Fauthorize&tokenUrl=https%3A%2F%2Fgithub.com%2Flogin%2Foauth%2Faccess_token&flow=confidential&scopes=read%3Auser%20notifications&allowedHosts=api.github.com
 ```
 
-For a team organization, add `&org=<team-slug>` so the app and connection are
-saved there; without it they go to the personal organization (see
-`guide:oauth`).
+For team setup add `&org=<team-slug>`
+([org selection](../oauth.md#choosing-the-organization-org)).
 
-Decoded: authorize URL `https://github.com/login/oauth/authorize`, token URL
-`https://github.com/login/oauth/access_token`, `flow=confidential`, scopes
-`read:user notifications` (space-separated; adjust per the Scopes section), and
-`allowedHosts=api.github.com`. Add `pkce=true` to layer S256 PKCE on top of the
-confidential exchange. Paste the client ID and secret into the setup form, then
-authorize.
+Add `pkce=true` to layer S256 PKCE on top of the confidential exchange. Paste
+the client ID and secret into the setup form, then authorize.
 
 ## Verify
 
-Saved secret: [Confirm the call](#confirm-the-call).
-
-OAuth integration:
-
-```ts
-import { createAuthenticatedFetch } from 'kody:runtime'
-
-export default async function main() {
-	const githubFetch = await createAuthenticatedFetch('github')
-	const response = await githubFetch('https://api.github.com/user', {
-		headers: { Accept: 'application/vnd.github+json' },
-	})
-	if (!response.ok) {
-		throw new Error(
-			`GitHub smoke test failed: ${response.status} ${await response.text()}`,
-		)
-	}
-	const user = (await response.json()) as { login: string }
-	return { login: user.login }
-}
-```
+Use [the same `GET https://api.github.com/user` request](#confirm-the-call) for
+a saved Key or OAuth connection. Map the intended ID if several credentials
+match.
 
 ## Scopes
 
@@ -288,7 +190,7 @@ OAuth App scopes are space-delimited and coarse:
 
 - Minimal read-mostly tier: `read:user`, `user:email`, `notifications`,
   `public_repo` (public repositories only), `read:org`.
-- Fuller tier: `repo` grants full read/write on private repositories — there is
+- Fuller tier: `repo` grants full read/write on private repositories - there is
   no read-only scope for private repos, so requesting private access means
   accepting write access too. Add `gist` for gists.
 
@@ -311,36 +213,9 @@ private repositories: their permissions are per-repository and per-capability.
 
 ## Use the `@kody/github` package and verify
 
-A saved token or integration is credentials only. Finish by forking the
-`@kody/github` helpers so day-to-day work goes through maintained code in
-**your** org instead of hand-rolled API calls. `@kody/github` is a public
-community package from the `@kody` org.
-
-1. Search for `@kody/github`. It wraps REST, GraphQL, pagination, and PR
-   helpers.
-2. `communityFork` it into your org (or click **Install** on the listing).
-3. Check the fork's README **Prerequisites / setup**. The package declares one
-   credential named `github` with no kind, so the saved token (provider
-   `github`) or a GitHub OAuth connection can fill it. Helpers take no auth
-   options: since `@kody/github` 1.0.0, passing `secretName`, `integrationName`,
-   or `account` throws. With one GitHub credential, Kody uses it. The execute
-   credentials map is only needed when you have more than one: pass your own
-   credential's name (the token Key you saved, or your GitHub OAuth connection)
-   as `credentials: { github: '<credential-name>' }` next to `code`, or
-   `--credential github=<credential-name>` with the CLI. A package that imports
-   the fork from a job or webhook needs a default mapping for its `github` need
-   on that package's **Credentials** tab.
-4. Verify the fork against your credentials from `execute`, adding the
-   credentials map from step 3 if you have more than one GitHub credential:
-
-```ts
-import getViewer from 'kody:@<your-username>/github/get-viewer'
-
-export default async function main() {
-	return getViewer()
-}
-```
-
-A successful response returns the GitHub login your token resolves to, and
-`auth` names the credential it used. That proves the fork, the credential, and
-`api.github.com` all line up.
+Install or fork `@kody/github` for REST, GraphQL, pagination, and PR helpers.
+Its untyped `github` need accepts a Key with provider `github` or GitHub OAuth.
+Set a [credential mapping](../credentials.md#picking-a-credential) on the entry
+package. Helpers do not take `secretName`, `integrationName`, or `account`.
+Invoke `kody:@<your-org>/github/get-viewer` and confirm the returned login and
+`auth` label.

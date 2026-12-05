@@ -24,7 +24,7 @@ export const communityForkCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:create',
 		description:
-			'Fork a public package into an inert package source in your scope. The fork cannot run until you review the code and publish through a repo session. Idempotent per listing and account: when this account already forked the listing (or a fork of it is still in progress), you get that fork back with `already_forked: true` instead of a duplicate. When the listing leaf is already taken by an unrelated package and you omit `kody_id`, Kody picks the next free leaf (for example `leaf-2`). Pass an explicit package name leaf (or `@owner/leaf`) to choose the name yourself, or to deliberately fork the listing again under a new name. For a private package you can read (owner or collaborator, including the Read preset), use packageFork instead.',
+			'Fork public source into an inert package you own. Review it and publish through a repo session before it can run. Existing or in-progress forks for this account/listing return already_forked: true. If kody_id is omitted and the leaf is taken, pick the next free leaf (e.g. leaf-2). Pass leaf or @owner/leaf to choose a name or fork again. Use packageFork for readable private packages.',
 		keywords: [
 			'community',
 			'fork',

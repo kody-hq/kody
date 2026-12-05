@@ -1,344 +1,246 @@
 # Inbound webhooks
 
-Package-centered HTTP ingress that dispatches third-party POST payloads to a
-bound saved-package export. End-user setup lives in
-[`docs/use/webhooks.md`](../../use/webhooks.md).
-
-## Why this exists
-
-Many webhook providers cannot set custom Authorization headers. Webhook
-endpoints are the external HTTP knock: credential-in-URL sibling of per-user
-[email](../../use/email-primitives.md) inboxes, declared alongside other package
-surfaces in `package.json#kody.webhooks` (same family as `kody.subscriptions`).
-First-party trusted clients use the same path (URL secret, no Bearer). See
-[0048](../decisions/0048-webhooks-replace-invocation-tokens.md).
+Package-centered HTTP ingress that dispatches third-party POSTs to a bound
+saved-package export. Many providers cannot set Authorization headers, so the
+credential is a secret in the URL (sibling of per-user
+[email](../../use/email-primitives.md) inboxes; first-party trusted clients use
+the same path without a Bearer;
+[0048](../decisions/0048-webhooks-replace-invocation-tokens.md)). End-user
+setup: [`docs/use/webhooks.md`](../../use/webhooks.md). **Declaring a webhook
+does not open ingress; a minted URL secret in D1 does.**
 
 ## Manifest contract
 
-Packages declare webhooks as an array under `kody.webhooks`. Each entry has a
-slug `name`, an `export` that must exist in `package.json#exports` (one name ↔
-one export; no `*`), optional `responseMode` (`ack` default / `sync`), optional
-`inputMode` (`request` default / `params`), optional `rateLimitPerMinute`
-(default 60, max 600), optional `verification` (HMAC algorithm / header /
-encoding with optional `secretName` only for provider-issued secrets in the
-secret store, omitted for package-owned HMAC minted onto the webhook URL record;
-`oidc-jwt` with issuer / JWKS URL / audience / optional email; or `url-secret`),
-optional `challenge` for platform-handled ownership quizzes on the same minted
-URL, and optional `replay` for timestamp windows and delivery-id dedupe. Parsing
-and export existence checks live in `parseAuthoredPackageJson` /
-`listPackageWebhooks` (`packages/worker/src/package-registry/`).
+`package.json#kody.webhooks` entries (parsed by `parseAuthoredPackageJson` /
+`listPackageWebhooks`, `packages/worker/src/package-registry/`):
 
-`challenge` is answered entirely by the ingress worker
-(`packages/worker/src/webhooks/challenge.ts`). The only supported type is
-`subscription-challenge` with knobs for method, where the token arrives, how the
-subscriber proves itself, and how success is echoed. Do not add vendor-named
-type ids ([0054](../decisions/0054-no-vendor-specific-platform-logic.md));
-configure providers with documented presets under the generic type. Challenge
-requests never call `invokePackageExport`, never write delivery/run history, and
-never perform outbound fetch or MCP. They may resolve a named secret for HMAC or
-verify-token compare. After the quiz succeeds, later provider POSTs still use
-the normal URL-secret + optional HMAC path.
+| Field                | Rule                                                                                                                                                                                                                    |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`, `export`     | Slug name; export must exist in `package.json#exports` (one to one, no `*`).                                                                                                                                            |
+| `responseMode`       | `ack` (default) or `sync`.                                                                                                                                                                                              |
+| `inputMode`          | `request` (default) or `params`.                                                                                                                                                                                        |
+| `rateLimitPerMinute` | Default 60, max 600 (gateway fan-in); still bounds a leaked URL.                                                                                                                                                        |
+| `verification`       | HMAC (algorithm, header, encoding, `secretName` only for provider-issued secrets; omit it for package-owned HMAC minted onto the URL record), `oidc-jwt` (issuer, JWKS URL, audience, optional email), or `url-secret`. |
+| `challenge`          | Platform-answered ownership quiz on the same URL.                                                                                                                                                                       |
+| `replay`             | Timestamp window and delivery-id dedupe (opt-in).                                                                                                                                                                       |
 
-HMAC `verification` signs the raw body by default (`signedPayload` omitted or
-`'body'`). Set `signedPayload` to `'timestamp.body'` when the provider HMAC
-covers `` `${timestamp}.${rawBody}` `` (Stripe). `url.form-sorted` signs the
-Worker's `request.url` string without reserializing it or reading forwarded
-headers. URL parsing drops explicit default ports; proxies that rewrite the URL
-before the Worker are unsupported. This mode parses only
-`application/x-www-form-urlencoded` (parameters allowed) from the raw body bytes
-and appends each decoded name and value without separators after a stable
-`URLSearchParams.sort()` (UTF-16 code-unit order). Equal names retain received
-value order by default. With `formFields: "dedupe"`, each name's distinct
-decoded values are appended in UTF-16 code-unit order. Other content types
-return 401 with the logged reason `unsupported_content_type`. JSON/`bodySHA256`
-verification is deferred.
+**Challenge** (`webhooks/challenge.ts`): the only type is
+`subscription-challenge`, with knobs for method, token location, proof and echo.
+No vendor-named types
+([0054](../decisions/0054-no-vendor-specific-platform-logic.md)); use presets.
+Challenges never invoke the export, write history, fetch outbound or call MCP;
+they may resolve a named secret for HMAC or token compare. Later POSTs use the
+normal path.
 
-Without separators, the signature does not authenticate field boundaries:
-someone with a captured delivery can shift characters between a field's name and
-value without changing the signed string. Handlers must validate expected field
-names and values. Ingress still requires the secret URL and a valid HMAC; the
-signing key is needed to create a new signature, not to reuse a captured one.
+**HMAC payloads:** raw body by default (`signedPayload` omitted or `'body'`);
+`'timestamp.body'` covers `` `${timestamp}.${rawBody}` `` (Stripe).
+`url.form-sorted` signs the Worker's `request.url` as is (no forwarded headers;
+default ports dropped; URL-rewriting proxies unsupported), then appends each
+decoded form name and value with no separators after a stable
+`URLSearchParams.sort()` (UTF-16 order), from raw
+`application/x-www-form-urlencoded` bytes only (other types 401,
+`unsupported_content_type`). Equal names keep received order;
+`formFields: "dedupe"` appends distinct values sorted. JSON/`bodySHA256` is
+deferred. **No separators means field boundaries are unauthenticated:** a
+captured delivery can shift characters between a name and value, so handlers
+must validate names and values (a new signature still needs the key).
 
-Replay protection is **opt-in**. Neither `body` nor `url.form-sorted` signs
-timestamp or delivery-ID headers. For `url.form-sorted`, delivery-ID
-deduplication stops provider retries and unchanged replays, not someone who has
-captured the request and knows the ingress URL. Handlers that need stronger
-guarantees should verify event state with the provider. See the
-[ingress key selection](../../../packages/worker/src/webhooks/http.ts#L924-L958),
+**Replay is opt-in.** Neither mode signs timestamp or delivery-id headers; for
+`url.form-sorted`, delivery-id dedupe stops retries and unchanged replays, not
+an attacker who knows the URL. Verify event state with the provider when it
+matters
+([key selection](../../../packages/worker/src/webhooks/http.ts#L924-L958),
 [`buildWebhookDeliveryIdempotencyKey`](../../../packages/worker/src/webhooks/crypto.ts#L238-L247),
-and the
-[form delivery-ID-only deduplication test](../../../packages/worker/src/webhooks/http.workers.test.ts#L1476-L1521).
+[delivery-id-only test](../../../packages/worker/src/webhooks/http.workers.test.ts#L1476-L1521)).
 
-`replay` fields:
+- `timestampHeader` (required with `timestampFormat`); `timestampFormat`
+  `unix-seconds` | `unix-millis` | `iso-8601` | `stripe-signature` (reads
+  `t=<unix>`; unknown formats fail publish); `toleranceSeconds` default 300.
+- `deliveryIdHeader`: key
+  `sha256(userId + packageId + webhookName + deliveryId)` with
+  `idempotencyParamsHash: 'ignore'` (retries change `receivedAt` and headers; a
+  different id never reuses another event's ack).
 
-- `timestampHeader` — header that carries the timestamp (required with
-  `timestampFormat`)
-- `timestampFormat` — `unix-seconds` | `unix-millis` | `iso-8601` |
-  `stripe-signature` (`stripe-signature` reads `t=<unix>` from a Stripe-style
-  header). Unknown formats fail publish-time validation.
-- `toleranceSeconds` — optional; defaults to 300 when `timestampHeader` is set
-- `deliveryIdHeader` — unique delivery id; dispatches use
-  `sha256(userId + packageId + webhookName + deliveryId)` as the
-  package-invocation idempotency key. The keyed ledger matches that key alone
-  (`idempotencyParamsHash: 'ignore'`): retries change `receivedAt` (and often
-  headers), and a later body for the same id is still that delivery. A different
-  delivery id hashes to a different key, so it cannot reuse another event's
-  acknowledgement.
-
-`inputMode: "params"` is the first-party trusted-client contract. The bound
-export's first argument is the parsed JSON object. When that object is the
-invoke envelope (`params` plus optional `idempotencyKey`, `source`, and
-`topic`), the platform unwraps `params`. `idempotencyKey` counts only as a
-non-empty string, and `source` / `topic` only as a string or null. An
-application payload that includes a nested `params` object next to other keys
-(`route`, `dryRun`, or a reserved key with a non-metadata value) stays intact.
-`Idempotency-Key` (or JSON `idempotencyKey` in params mode) maps to the same
-package-invocation ledger with payload hashing (`include`): same key + same
-first argument replays. On `sync`, mismatch and in-progress are **409**. `ack`
-returns **202** after enqueue; the queue consumer applies the same ledger
-asynchronously. Request-mode caller keys hash the JSON body so `receivedAt` does
-not break retries. Delivery-id keys stay `ignore`. HMAC stays optional; the URL
-secret is enough for a trusted client.
-
-`rateLimitPerMinute` overrides the default 60/min ceiling per minted endpoint.
-600/min is the documented maximum for gateway fan-in. The limiter still bounds a
-leaked URL.
-
-Declaring a webhook does **not** open ingress. A minted URL secret in D1 does.
+**`inputMode: "params"`** (first-party trusted clients): the export's first
+argument is the parsed JSON. An invoke envelope (`params` plus optional
+`idempotencyKey` as non-empty string, `source` / `topic` as string or null) is
+unwrapped; payloads with nested `params` beside other keys (`route`, `dryRun`,
+or a reserved key with a non-metadata value) stay intact. `Idempotency-Key` (or
+`idempotencyKey`) uses the ledger with payload hashing (`include`): same key +
+same argument replays; on `sync` mismatch and in-progress are **409**; `ack`
+returns **202** and the consumer applies the ledger. Request-mode caller keys
+hash the JSON body so `receivedAt` does not break retries. HMAC is optional for
+trusted clients.
 
 ## Ingress path
 
 Route: `GET|POST /@:username/webhooks/:packageKodyId/:webhookName/:urlSecret`
 
-1. Worker `fetch` in `packages/worker/src/index.ts` matches the path early. POST
-   is also a native Start route
-   (`packages/worker/start/routes/@{$username}_.webhooks_.$packageKodyId_.$webhookName_.$urlSecret.ts`
-   → `webhookIngressHttp`). `/@*/webhooks/*` is in `run_worker_first` for all
-   Wrangler environments. GET challenges are handled by the early Worker path
-   (not the Start POST handler).
-2. Resolve username → user; resolve `packageKodyId` to a saved package owned by
-   that user; load minted row keyed by `(user_id, package_id, webhook_name)`.
-3. Unminted, disabled, missing declaration (after republish rename/remove), or
-   URL-secret mismatch → **404** (indistinguishable). URL-secret mismatches do
-   **not** record delivery history (avoids log-flush DoS and rate-limit side
-   channels).
-4. Constant-time compare the URL secret against `url_secret_hash` (SHA-256) and,
-   during rotate overlap, the previous hash. The previous URL stays active for
-   24 hours or until the first POST on the new URL that is accepted for dispatch
-   (ack enqueue or sync invoke), whichever comes first. HMAC, rate limit,
-   payload, declaration rejects, and challenge quizzes do not retire the
-   previous URL. An expired previous hash is treated as unknown. Signing-secret
-   rotation (`verification.secretName` rename or a value change for that name)
-   keeps the previous signing material for the same 24h window
-   (`previous_hmac_secret_*`); a delivery that verifies under the current key
+1. Matched early in `packages/worker/src/index.ts` (also a native Start POST
+   route,
+   `start/routes/@{$username}_.webhooks_.$packageKodyId_.$webhookName_.$urlSecret.ts`
+   → `webhookIngressHttp`); `/@*/webhooks/*` is `run_worker_first` in every
+   environment. GET challenges use only the early path.
+2. Resolve username, then the user's saved package, then the minted row
+   `(user_id, package_id, webhook_name)`.
+3. Unminted, disabled, missing declaration, or URL-secret mismatch → **404**,
+   indistinguishable. Mismatches record **no** history (log-flush DoS and
+   rate-limit side channels).
+4. Constant-time compare against `url_secret_hash` (SHA-256) and, during rotate
+   overlap, the previous hash. The previous URL lives 24h or until the first
+   new-URL POST accepted for dispatch; HMAC, rate-limit, payload, declaration
+   rejects and challenges do not retire it. Expired previous hashes are unknown.
+   Signing-secret rotation (`secretName` rename or value change) keeps previous
+   material (`previous_hmac_secret_*`) for 24h; verifying under the current key
    retires it early.
-5. After a matching URL secret, enforce per-webhook rate limit (declared
-   `rateLimitPerMinute` when the name is still live, otherwise the default 60,
-   max 600) → **429** (no delivery history on the limited path). Missing
-   declaration after republish rename/remove still **404**s and records a
-   rejected delivery, but only after that limit.
-6. When `challenge` is declared and the request matches that quiz (GET for CRC /
-   hub types; Slack `url_verification` POST), answer via
-   `handleWebhookSubscriptionChallenge` and return — no package invoke, no
-   delivery row. Non-matching POSTs continue. GET without a matching challenge
-   declaration → **405**.
-7. Payload cap 1 MB → **413**. When verification is `{ type: 'url-secret' }` (or
-   omitted, which is permanently treated the same), the URL secret is the
-   credential and signature headers are ignored. A declared HMAC or `oidc-jwt`
-   type never falls back to the URL secret. For `oidc-jwt`,
-   `verifyWebhookOidcJwt` (`packages/worker/src/webhooks/oidc-jwt.ts`, separate
-   from Kody's own issuer in `src/oidc/`) reads `Authorization: Bearer`, checks
-   an RS256 / ES256 signature against the declared JWKS (isolate cache bounded
-   by entries, response size, and `Cache-Control`; one refresh per minute on an
-   unknown `kid`), then `iss`, `aud`, `exp` / `nbf` / `iat` with 60s skew, and
-   the optional `email` with `email_verified`. Any failure → **401** with an
-   `oidc_*` delivery-log error. `Authorization` stays out of the export headers.
-   For HMAC, try `verification.secretName` in the secret store first
-   (user/package scope via package storage context), then the previous signing
-   secret during its 24h grace window, then the package-owned HMAC on
-   `webhook_endpoints.hmac_secret_encrypted`. Missing secret or HMAC mismatch →
-   **401**, with a clear delivery-log error for missing secrets. When
-   `replay.timestampHeader` is declared, a missing, unparseable, or stale
-   timestamp is rejected with the same generic **401** before dispatch (and
-   before any run record that implies acceptance). When
-   `replay.deliveryIdHeader` is declared, a missing id is rejected the same way;
-   present ids become the invocation idempotency key.
-8. Dispatch via `invokePackageExport` with a synthetic internal token scoped to
-   the owning user / package / export, `source: 'webhook'`.
-9. `ack`: await enqueue to `kody-webhook-dispatch`, then return **202**. The
-   queue consumer owns the full invocation and its terminal writes, so work is
-   not tied to the post-response `waitUntil` window. A failed enqueue returns
-   **503** so the provider can retry. Queue messages omit reconstructed
-   `params.request.json` (the consumer parses `body`) and spill `body` to
-   `BUNDLE_ARTIFACTS_KV` under
-   `webhook-dispatch-payload:v1:{userId}:{deliveryId}` when the serialized
-   message would exceed a conservative 120 KB ceiling beneath Cloudflare Queues'
-   128 KB limit. `sync`: await (30s) and return export JSON, **502** on failure.
-10. Authenticated deliveries (and post-auth rejects such as HMAC / size /
-    missing declaration) record a `webhook` surface run record (no payload
-    body). See [Run records](./run-records.md). URL-secret mismatches, pre-auth
-    rate limits, and subscription challenges still write no delivery history.
-    Ack delivery `startedAt` is the queue-consumer dispatch start (not ingress
-    `receivedAt`); ingress time is retained under metadata `receivedAt` so
-    Activity duration measures export/dispatch work, not provider→queue lag.
-    Failed ack deliveries attach diagnostic logs and the underlying invocation
-    error code (`metadata.invocationErrorCode`). Pre-execution claim releases
-    finish the companion `export` run as an error with logs instead of deleting
-    it, so a failed delivery is never a silent `log_count: 0` with no export
-    row.
+5. Per-webhook rate limit (declared value if the name is live, else 60; max 600)
+   → **429**, no history. A missing declaration then **404**s and records a
+   rejected delivery.
+6. A declared `challenge` matching the request (GET for CRC / hub; Slack
+   `url_verification` POST) is answered by `handleWebhookSubscriptionChallenge`
+   with no invoke or row; other POSTs continue; GET without one → **405**.
+7. Payload over 1 MB → **413**. Verification:
+   - `url-secret` or omitted (permanently the same): the URL is the credential;
+     signature headers are ignored. Declared HMAC or `oidc-jwt` never falls
+     back.
+   - `oidc-jwt`: `verifyWebhookOidcJwt` (`webhooks/oidc-jwt.ts`, separate from
+     Kody's issuer in `src/oidc/`) reads `Authorization: Bearer`, checks RS256 /
+     ES256 against the JWKS (isolate cache bounded by entries, size and
+     `Cache-Control`; one refresh per minute on unknown `kid`), then `iss`,
+     `aud`, `exp` / `nbf` / `iat` (60s skew) and optional `email` with
+     `email_verified`. Failure → **401** with an `oidc_*` log error;
+     `Authorization` never reaches the export.
+   - HMAC: try `verification.secretName` (user/package scope), then the previous
+     secret in grace, then package-owned
+     `webhook_endpoints.hmac_secret_encrypted`. Missing secret or mismatch →
+     **401** (missing secrets get a clear log error).
+   - Declared `replay.timestampHeader`: missing, unparseable or stale → same
+     generic **401** before dispatch or any accepting run record. Declared
+     `deliveryIdHeader`: missing → same; present → idempotency key.
+8. `invokePackageExport` with a synthetic internal token scoped to the owner,
+   package and export, `source: 'webhook'`.
+9. `ack`: await enqueue to `kody-webhook-dispatch` → **202** (failed enqueue
+   **503** so the provider retries); the consumer owns the invocation and
+   terminal writes. Messages omit `params.request.json` and spill `body` to
+   `BUNDLE_ARTIFACTS_KV` `webhook-dispatch-payload:v1:{userId}:{deliveryId}`
+   above 120 KB (Queues limit 128 KB). `sync`: await 30s, return export JSON,
+   **502** on failure.
+10. Authenticated deliveries and post-auth rejects (HMAC, size, declaration)
+    record a `webhook` run record without the body
+    ([run records](./run-records.md)); URL mismatches, pre-auth limits and
+    challenges record nothing. Ack `startedAt` is consumer dispatch start, with
+    ingress time in metadata `receivedAt`. Failed acks attach logs and
+    `metadata.invocationErrorCode`; pre-execution claim releases finish the
+    companion `export` run as an error instead of deleting it (never a silent
+    `log_count: 0`).
 
-Ack messages carry the accepted delivery id, idempotency key, scoped endpoint
-identity, export name, and already-authenticated payload (inline `body`, or a
-user-scoped KV key when the body was spilled). Queue retries reuse that exact
-idempotency key and pass the delivery id as the package-invocation `claimOwner`.
-Same-owner retries may reclaim an `in_progress` ledger row after a short grace
-(60s from the claim's last `updated_at` — inside the ~5-minute ack retry budget,
-but not on the immediate next 30s retry), so a hung or canceled first attempt
-cannot burn the whole budget on `invocation_in_progress`. A failed terminal
-persist after a successful execute stages the response onto the still-
-`in_progress` row (`response_json` set): that is an execution fence — reclaim is
-blocked even past the grace / 15-minute stale window, and the next delivery
-promotes the ledger to `completed` without re-running side effects. A different
-delivery with the same caller `Idempotency-Key` still waits for a terminal
-response or the normal 15-minute stale window (when no staged outcome exists).
-Request-mode caller `Idempotency-Key` messages set `callerIdempotency` so the
-consumer hashes the JSON body (same as sync). Unique-key ack claims omit that
-flag and hash the `{ webhook, request }` envelope. Transient ledger
-lookup/terminal-persistence failures, still-in-progress replays, and other
-pre-execution infrastructure codes (`idempotency_conflict_unresolved`,
-`artifact_preparation_failed`, … — see
-`readPreExecutionPackageInvocationInfrastructureCode`), plus
-`authorization_unavailable`, are retried. Those retries are bounded to the
-consumer's budget (`max_retries`, currently 10, 30 seconds apart). On the last
-attempt they record a visible `webhook` Activity failure
-(`invocation_retry_exhausted`, with diagnostic logs) and the delivery parks in
-`kody-webhook-dispatch-dlq`. A terminal platform fault (any
-`readRetryablePackageInvocationInfrastructureCode` code, such as
-`durable_object_reset`) also parks after its Activity row. So does an invoke
-that outlives the 6 minute dispatch deadline (`invocation_deadline_exceeded`):
-the export's own 5 minute limit ends slow package code first, so an overrun is a
-platform fault and reports to Sentry. The consumer aborts the invoke, waits for
-the cancel to reach the run (a context run is dropped before the consumer moves
-on), frees the ledger key, and parks instead of retrying, so no second run
-starts beside the first. Parking keeps a spilled body for 14 days. Nothing
-parked reruns on its own: it runs again only when an admin calls
-`adminDeadLetterQueueReplay` (same delivery id) or the provider redelivers.
-Terminal package errors and real permission denials are recorded with logs,
-acknowledged, and their body is deleted.
+### Ack queue and retries
 
-For a platform fault the package-invocation ledger frees the key instead of
-saving a terminal failure. Freeing a key never starts a run; it only lets an
-explicit replay or provider redelivery of the same delivery id execute instead
-of replaying the saved failure. Failures saved before this change can be cleared
-per delivery with `adminWebhookDeliveryLedgerReset` (dry run by default; only
-`failed` records are deleted). A missing spilled body is a terminal failure
-(`ack_queue_payload_missing`). The consumer runs the export with
-`backgroundExecutorTimeoutMs` (5 minutes), so genuinely longer package work ends
-as an explicit timeout rather than an unknown interrupted outcome. Sync
-deliveries keep the 90s interactive budget behind the 30s
-`webhookSyncInvocationTimeoutMs` race. `webhook` run records use a 10-minute
-stale-`running` TTL so a full-length ack run is not reconciled early.
-
-The Queue consumer batch size is one. Processing is sequential and one export
-can consume the full sandbox budget, so larger batches could exceed the Queue
-consumer's 15-minute wall-clock limit before later messages are acknowledged.
+- Messages carry delivery id, idempotency key, scoped endpoint identity, export
+  name and the authenticated payload (inline `body` or user-scoped KV key).
+  Retries reuse the key with the delivery id as `claimOwner`.
+- Same-owner retries may reclaim an `in_progress` row 60s after its last
+  `updated_at` (inside the ~5-minute budget, not the immediate 30s retry). A
+  failed terminal persist after success stages `response_json` on the row: an
+  execution fence that blocks reclaim even past the 15-minute stale window, and
+  the next delivery promotes it to `completed` without rerunning. A different
+  delivery with the same caller `Idempotency-Key` waits for terminal or the
+  15-minute window. Caller-key messages set `callerIdempotency` (hash JSON
+  body); unique-key claims hash `{ webhook, request }`.
+- **Retried:** transient ledger lookup or persist failures, in-progress replays,
+  pre-execution infrastructure codes (`idempotency_conflict_unresolved`,
+  `artifact_preparation_failed`, ...; see
+  `readPreExecutionPackageInvocationInfrastructureCode`) and
+  `authorization_unavailable`, up to `max_retries` (10, 30s apart). The last
+  attempt records `invocation_retry_exhausted` with logs and parks in
+  `kody-webhook-dispatch-dlq`. Terminal platform faults
+  (`readRetryablePackageInvocationInfrastructureCode`, for example
+  `durable_object_reset`) park after their Activity row; parked spills live 14
+  days. **Nothing parked reruns on its own:** `adminDeadLetterQueueReplay` (same
+  delivery id) or provider redelivery.
+- **Dispatch deadline:** the export has 5 minutes; if the invoke still runs at 6
+  minutes, the consumer records `invocation_deadline_exceeded` and reports to
+  Sentry. It aborts and waits for cancellation (dropping a context run), frees
+  the ledger key, then parks without retrying or starting a second run.
+- Platform faults free the ledger key instead of saving a failure (no run
+  starts; it lets replay execute). Older saved failures:
+  `adminWebhookDeliveryLedgerReset` (dry run by default, deletes only `failed`).
+  Package errors and real denials are logged, acked, and their body deleted.
+  Missing spill → terminal `ack_queue_payload_missing`.
+- Budgets: consumer `backgroundExecutorTimeoutMs` 5 minutes (explicit timeout);
+  sync 90s interactive behind the 30s `webhookSyncInvocationTimeoutMs` race;
+  `webhook` run records use a 10-minute stale-`running` TTL. Batch size is one,
+  since one export can use the whole sandbox budget against the consumer's
+  15-minute wall limit.
 
 ## Isolation
 
-- Every D1 row carries `user_id`. Capabilities always bind
-  `requireMcpUser(...).userId`.
-- Ingress may look up by username + package name leaf + webhook name, then
-  immediately re-scopes by the owning user.
-- Account deletion/export include `webhook_endpoints` (minted URL state).
-  Delivery history lives in run records and is covered with the rest of `RunLog`
-  export/deletion. Export redacts `url_secret_hash`, `url_secret_encrypted`,
+- Every D1 row carries `user_id`; capabilities bind
+  `requireMcpUser(...).userId`. Ingress looks up by username + package leaf +
+  webhook name, then re-scopes by owner.
+- Account deletion and export include `webhook_endpoints`; history follows
+  `RunLog`. Export redacts `url_secret_hash`, `url_secret_encrypted`,
   `hmac_secret_encrypted`, `hmac_verification_secret_encrypted`,
-  `previous_url_secret_hash`, and `previous_hmac_secret_encrypted`.
-- Plaintext URL secrets and verification secrets are never logged. URL secrets
-  are hashed for ingress and stored encrypted for `webhookUrlApply` and the
-  owner reveal in package settings. MCP mint, rotate, list, apply, and synthetic
-  dispatch never return the credential URL. Verification secrets stay in the
-  secrets primitive; previous signing snapshots are platform ciphertext only.
+  `previous_url_secret_hash`, `previous_hmac_secret_encrypted`.
+- Plaintext URL and verification secrets are never logged. URL secrets are
+  hashed for ingress and encrypted for `webhookUrlApply` and owner reveal. MCP
+  mint, rotate, list, apply and synthetic dispatch never return the URL.
+  Verification secrets stay in the secrets primitive; previous signing snapshots
+  are platform ciphertext only.
 
-`webhookSyntheticDispatch` is the interactive-MCP smoke test for one minted
-webhook. It skips the public URL and HMAC path, invokes the bound export with a
-caller fixture, marks the Activity webhook run `synthetic: true`, and counts
-against automation usage like a normal delivery. Side effects are real.
-Owner-only; unavailable from package jobs, subscriptions, webhooks, or other
-package runtimes. End-user call shape:
-[`docs/use/webhooks.md`](../../use/webhooks.md#synthetic-smoke-test).
+`webhookSyntheticDispatch` is the interactive-MCP smoke test: skips URL and
+HMAC, invokes the export with a fixture, marks the run `synthetic: true`, counts
+as automation usage, real side effects. Owner-only; unavailable to package
+runtimes ([call shape](../../use/webhooks.md#synthetic-smoke-test)).
 
 ## Owner UI
 
-Webhooks belong to the package that declares them, so the owner surface is the
-**Webhooks** section of package settings (`/@:username/:kodyId/settings`,
-`packages/worker/start/pages/package-webhook-settings.tsx` with one
-`package-webhook-card.tsx` per declared webhook). Reads and mutations are Start
-server functions in `packages/worker/start/server/package-webhooks.ts`
-(`loadPackageWebhooks`, `mintPackageWebhook`, `rotatePackageWebhook`,
-`revealPackageWebhook`) that call
-`packages/worker/src/app/handlers/package-webhooks.ts`. The handler is
-owner-only: the signed-in user must be `:username` and own `:kodyId`, otherwise
-it answers 404 without naming the package or its webhooks. The load returns
-`listWebhooksForUser` filtered to the package and joined with `urlRecoverable`
-and `previousUrlActiveUntil`, never the URL. `mint`, `rotate`, and `reveal`
-return the refreshed list plus a `revealed` entry built by
-`revealWebhookUrlForWebsite` (decrypt `url_secret_encrypted`, rebuild the
-ingress path from the request origin). Every intent writes an `account` audit
-event (`webhook_url_mint`, `webhook_url_rotate`, `webhook_url_reveal`). `mint`
-refuses an already-minted webhook so a stray click cannot rotate a provider's
-URL; `reveal` refuses mints without `url_secret_encrypted` and points at Rotate.
-The client keeps revealed URLs in memory only and drops them on Hide or when the
-settings page changes package.
-
-`/@<slug>/-/webhooks` (`packages/worker/start/pages/account-webhooks.tsx`,
-`packages/worker/start/server/account-collections.ts`) is a thin cross-package
-index. Its native read lists every declared webhook (never a URL) and each row
-deep-links to `/@:username/:kodyId/settings#webhook-<name>`. The account index
-has no mutating intents.
-
-`revealWebhookUrlForWebsite` is website-only: no MCP capability, execute
-binding, or apply result may return the credential URL.
+- **Package settings Webhooks section** (`/@:username/:kodyId/settings`,
+  `start/pages/package-webhook-settings.tsx`, one `package-webhook-card.tsx` per
+  webhook). Server functions in `start/server/package-webhooks.ts`
+  (`loadPackageWebhooks`, `mintPackageWebhook`, `rotatePackageWebhook`,
+  `revealPackageWebhook`) call `src/app/handlers/package-webhooks.ts`, which is
+  owner-only (else 404 naming nothing).
+- Load returns `listWebhooksForUser` for the package with `urlRecoverable` and
+  `previousUrlActiveUntil`, never the URL. Mint, rotate and reveal return the
+  list plus `revealed` from `revealWebhookUrlForWebsite` (decrypt
+  `url_secret_encrypted`, rebuild from the request origin), audited as
+  `webhook_url_mint` / `webhook_url_rotate` / `webhook_url_reveal`. Mint refuses
+  already-minted webhooks (no accidental rotation); reveal refuses mints without
+  `url_secret_encrypted` and points at Rotate. Revealed URLs stay in client
+  memory until Hide or package change.
+- `/@<slug>/-/webhooks` (`account-webhooks.tsx`, `account-collections.ts`) is a
+  read-only cross-package index (no URLs) deep-linking to
+  `/@:username/:kodyId/settings#webhook-<name>`.
+- `revealWebhookUrlForWebsite` is website-only: no capability, execute binding
+  or apply result returns the URL.
 
 ## Storage
 
-Minted endpoint state lives in the D1 `webhook_endpoints` table defined by
-`packages/worker/migrations/0001-squashed-init.sql`, with `url_secret_encrypted`
-added in `0057-webhook-url-secret-encrypted.sql`, rotate-overlap columns in
-`0062-webhook-url-rotation-grace.sql`, and package-owned `hmac_secret_encrypted`
-in `0072-webhook-hmac-secret-encrypted.sql`. Rotate copies the outgoing hash to
-`previous_url_secret_hash` with `previous_url_secret_expires_at` 24 hours out.
-The previous ciphertext is not stored: reveal and apply always rebuild the
-current URL. Package-owned HMAC is preserved across URL rotate (independent of
-the path secret). `webhookUrlMint` / `webhookUrlRotate` return an opaque
-`handle` (`whh_<id>`) and `url_host`. `webhookUrlApply` resolves the handle
-inside Kody and registers the URL through an outbound HTTPS request
-(`type: "http"` with server-side `{{webhookUrl}}` substitution, and optional
-`{{webhookSecret}}` from package-owned HMAC on the endpoint — copied from
-`verification.secretName` at mint/rotate when present). HMAC injection is not a
-user-secrets host Allow (unlike destination Bearer `secretName`). Apply is
-interactive-only and reuses the account owner approval flow (same family as
-`/@<org-slug>/-/connect/secrets` host approval, secret package grants, and
-locked-package publish approval): deny with `approval_url` to
-`/connect/webhook-apply`, owner Allow writes a durable destination fingerprint
-grant, then retry. Silent model-chosen apply is rejected. GitHub repository
-hooks use the same `http` path against
-`https://api.github.com/repos/{owner}/{repo}/hooks` with `{{webhookSecret}}` in
-`config.secret` when HMAC is declared (prefer omitting `verification.secretName`
-so mint stores package-owned HMAC). The credential and signing secret are
-injected server-side and never returned to the model. Delivery history is in the
-per-user `RunLog` Durable Object (`webhook` surface), not in D1. See
-[Data storage](./data-storage.md) and [Run records](./run-records.md).
-
-Fleet scans use
-[delivery outcomes](../../../packages/worker/src/webhooks/delivery-outcomes.ts)
-to page through each owner's RunLog, newest first, skipping running and
-synthetic records. The reader marks the result truncated if a cursor remains
-after 20 pages. The rejection report surfaces truncation and uses the `all`
-owner scope, which includes owners with off or soft-deleted endpoint rows. Auth
-regression alerts ignore truncation and use the `live` owner scope, which
-requires an undeleted endpoint that is not off. The verification scan surfaces
-truncation and groups its selected endpoints by owner instead of using an owner
-scope. All three use the
-[shared concurrency helper](../../../packages/worker/src/concurrency.ts) with up
-to eight owners in flight per delivery scan.
+- D1 `webhook_endpoints` (`0001-squashed-init.sql`; `url_secret_encrypted` in
+  `0057`, rotate overlap in `0062`, package-owned `hmac_secret_encrypted` in
+  `0072`). Rotate copies the old hash to `previous_url_secret_hash` with
+  `previous_url_secret_expires_at` +24h; no previous ciphertext, so reveal and
+  apply always build the current URL. Package-owned HMAC survives URL rotation.
+- `webhookUrlMint` / `webhookUrlRotate` return an opaque `handle` (`whh_<id>`)
+  and `url_host`. `webhookUrlApply` resolves it inside Kody and registers via
+  outbound `type: "http"` with server-side `{{webhookUrl}}` and optional
+  `{{webhookSecret}}` (package-owned HMAC, copied from `secretName` at
+  mint/rotate when present; not a user-secret host Allow). Apply is
+  interactive-only via owner approval: deny with `approval_url` to
+  `/connect/webhook-apply`, Allow writes a destination fingerprint grant, retry.
+  Silent model-chosen apply is rejected. GitHub repo hooks use
+  `https://api.github.com/repos/{owner}/{repo}/hooks` with `{{webhookSecret}}`
+  in `config.secret` (prefer omitting `secretName`). Secrets are injected
+  server-side and never returned.
+- Delivery history is in per-user `RunLog` (`webhook` surface), not D1
+  ([data storage](./data-storage.md), [run records](./run-records.md)).
+- **Fleet scans** use
+  [delivery outcomes](../../../packages/worker/src/webhooks/delivery-outcomes.ts):
+  newest first, skipping running and synthetic, truncated after 20 pages. The
+  rejection report surfaces truncation with `all` owner scope (includes off or
+  soft-deleted endpoints); auth regression alerts ignore truncation with `live`
+  scope (undeleted, not off); the verification scan surfaces truncation and
+  groups selected endpoints by owner. All use the
+  [concurrency helper](../../../packages/worker/src/concurrency.ts) with up to
+  eight owners in flight.

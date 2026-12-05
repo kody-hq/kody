@@ -9,16 +9,16 @@ category: platform
 
 # If you can't open kody.codes or get mail from us
 
+If the site won't load, check your DNS filter. If verification mail never
+arrives, try another address or social login before contacting
+[support](https://kody.codes/support).
+
 ## Site won't load (NextDNS or similar DNS filters)
 
-NextDNS and some other DNS filters only block `.codes` if someone turned on TLD
-blocking or another security list matched the domain. It is not blocked for
-every NextDNS user by default.
-
-**Fix:** In [my.nextdns.io](https://my.nextdns.io) → your profile →
-**Allowlist**, add `kody.codes` (that covers subdomains too). If `.codes` was
-added under Security → Block Top-Level Domains, remove it. Check **Logs** to see
-which rule fired.
+In [my.nextdns.io](https://my.nextdns.io), add `kody.codes` under **Allowlist**.
+It covers subdomains. If you enabled `.codes` blocking under **Security → Block
+Top-Level Domains**, remove that rule. Check **Logs** to identify which rule
+blocked the request. NextDNS does not block `.codes` by default.
 
 ## Signup or verification email never arrives
 
@@ -30,7 +30,7 @@ the same verification message will not get through and can make delivery worse.
 
 1. Try another address (Gmail and most providers still accept us), or use social
    login on the signup page.
-2. Or contact [support](https://kody.codes/support) with the address you used —
+2. Or contact [support](https://kody.codes/support) with the address you used -
    an operator can verify your account manually or send a one-time verification
    link over a path that is not `kody.codes` mail.
 
