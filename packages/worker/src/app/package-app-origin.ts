@@ -2065,8 +2065,11 @@ async function handleOrgCustomHostnameRequest(input: {
 				slug: packagePath.kodyId,
 			}),
 	)
+	// A package that moved to another org through an owner redirect is not
+	// served here: this origin is shared by every app of the mapped org.
 	if (
 		!slugLookup ||
+		slugLookup.savedPackage.userId !== mapping.orgId ||
 		!slugLookup.savedPackage.hasApp ||
 		slugLookup.savedPackage.isInternetVisible
 	) {
