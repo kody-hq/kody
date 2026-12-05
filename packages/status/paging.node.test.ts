@@ -41,6 +41,7 @@ const outboxDb = () => {
 
 test('durably deduplicates, isolates channel failure and caps retries without replaying healthy channels', async () => {
 	const { sql, db } = outboxDb()
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 	const outbox = new OpsOutbox(sql)
 	outbox.initialize()
 	outbox.enqueue(page, now, 1)
@@ -77,6 +78,11 @@ test('durably deduplicates, isolates channel failure and caps retries without re
 			)
 			.all(),
 	).toEqual([{ channel: 'discord' }, { channel: 'push' }])
+	expect(warn).toHaveBeenCalledWith('status-ops-page-capped', {
+		source: 'status',
+		channel: 'email',
+	})
+	warn.mockRestore()
 })
 
 test('Discord and email send to providers directly, and mentions cannot page extra people', async () => {
