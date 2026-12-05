@@ -93,6 +93,7 @@ export async function findTestedTreeStamp(input: {
 	parents: Array<string>
 	before: string
 	description: string
+	tree: string
 	api: <T>(path: string) => Promise<T>
 }): Promise<LookupResult> {
 	const { repository, sha, api } = input
@@ -146,6 +147,19 @@ export async function findTestedTreeStamp(input: {
 			run.head_repository?.full_name === repository &&
 			(await gatePassed(api, `/repos/${repository}/actions/runs/${runId}`))
 		) {
+			const { artifacts } = await api<{
+				artifacts: Array<{ name: string; expired: boolean }>
+			}>(
+				`/repos/${repository}/actions/runs/${runId}/artifacts?name=worker-release-${input.tree}`,
+			)
+			if (
+				!artifacts.some(
+					(artifact) =>
+						artifact.name === `worker-release-${input.tree}` &&
+						artifact.expired === false,
+				)
+			)
+				continue
 			return {
 				skip: true,
 				prUrl: pr.html_url,
@@ -225,13 +239,15 @@ async function lookup() {
 	const sha = git('rev-parse', 'HEAD')
 	let result: LookupResult
 	try {
+		const key = readTreeKey()
 		result = await findTestedTreeStamp({
 			repository,
 			serverUrl: requireEnv('GITHUB_SERVER_URL'),
 			sha,
 			parents: git('rev-list', '--parents', '-n1', 'HEAD').split(' ').slice(1),
 			before: requireEnv('EVENT_BEFORE'),
-			description: treeStampDescription(readTreeKey()),
+			description: treeStampDescription(key),
+			tree: key.tree,
 			api: githubApi(requireEnv('GH_TOKEN')),
 		})
 	} catch (error) {
