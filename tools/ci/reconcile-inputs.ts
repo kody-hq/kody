@@ -69,10 +69,14 @@ export async function resourceInputHash(
 }
 
 export function productionStateKey() {
-	const key = process.env.DEPLOY_RECONCILE_KEY
-	if (!key || !/^[a-f0-9]{64}$/i.test(key))
-		throw new Error('DEPLOY_RECONCILE_KEY must be a 32-byte hex secret.')
-	return Buffer.from(key, 'hex')
+	const secret = process.env.DEPLOY_STATE_SECRET
+	if (!secret || Buffer.byteLength(secret) < 32)
+		throw new Error(
+			'Production reconciliation requires the production cookie secret.',
+		)
+	return createHmac('sha256', secret)
+		.update('kody:deploy-reconcile:v1')
+		.digest()
 }
 
 export function sealState(key: Buffer, scope: string, value: string) {

@@ -29,19 +29,30 @@ jobs:
   operate:
     if:
       github.ref == 'refs/heads/main' && inputs.operation == inputs.confirmation
-    environment: production-worker-operations
+    environment: production
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     env:
       PRODUCTION_WORKER_OPERATION: ${{ inputs.operation }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.PRODUCTION_WORKER_OPERATIONS_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
-      - name: Check protected operation configuration
+      - name: Authorize production operation
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          for actor in "$GITHUB_ACTOR" "$GITHUB_TRIGGERING_ACTOR"; do
+            encoded_actor="$(jq -rn --arg login "$actor" '$login | @uri')"
+            curl --silent --show-error --fail --max-time 20 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/collaborators/$encoded_actor/permission" |
+              jq -e '.role_name == "maintain" or .role_name == "admin"' >/dev/null ||
+              { echo "::error::Production operations require repository maintain or admin permission."; exit 1; }
+          done
           if [[ -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$CLOUDFLARE_API_TOKEN" ]]; then
-            echo "::error::Configure the production-worker-operations environment with required reviewers and its environment-only Cloudflare credential."
+            echo "::error::Production is missing its Cloudflare deploy credential or account."
             exit 1
           fi
 

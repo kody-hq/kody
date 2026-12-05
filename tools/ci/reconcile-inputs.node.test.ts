@@ -7,7 +7,7 @@ import {
 } from './reconcile-inputs.ts'
 
 test('resource inputs are lane-specific and change with the desired environment', async () => {
-	vi.stubEnv('DEPLOY_RECONCILE_KEY', 'ab'.repeat(32))
+	vi.stubEnv('DEPLOY_STATE_SECRET', 'ab'.repeat(32))
 	try {
 		const env = { APP_BASE_URL: 'https://example.test' }
 		const hash = await resourceInputHash('origin', env)

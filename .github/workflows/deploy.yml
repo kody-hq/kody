@@ -548,7 +548,7 @@ jobs:
         if: steps.sha_guard.outputs.deploy_jobs == 'true'
         id: jobs_resources
         env:
-          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
+          DEPLOY_STATE_SECRET: ${{ secrets.COOKIE_SECRET }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
@@ -582,7 +582,7 @@ jobs:
       - name: 🔐 Sync jobs worker secrets
         if: steps.sha_guard.outputs.deploy_jobs == 'true'
         env:
-          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
+          DEPLOY_STATE_SECRET: ${{ secrets.COOKIE_SECRET }}
           DEPLOY_SECRET_SYNC_TARGET: kody-jobs
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -713,7 +713,7 @@ jobs:
         if: steps.product_workers.outputs.deploy == 'true'
         id: resources
         env:
-          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
+          DEPLOY_STATE_SECRET: ${{ secrets.COOKIE_SECRET }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           APP_BASE_URL: ${{ vars.APP_BASE_URL }}
           # Legacy app hostnames kept attached (and optionally redirected)
@@ -814,7 +814,7 @@ jobs:
       - name: 🔐 Sync Cloudflare Secrets (bulk)
         if: steps.product_workers.outputs.deploy == 'true'
         env:
-          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
+          DEPLOY_STATE_SECRET: ${{ secrets.COOKIE_SECRET }}
           DEPLOY_SECRET_SYNC_TARGET: kody-production
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -899,7 +899,7 @@ jobs:
       - name: 🔐 Sync Cloudflare Secrets to runtime worker (bulk)
         if: steps.product_workers.outputs.deploy == 'true'
         env:
-          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
+          DEPLOY_STATE_SECRET: ${{ secrets.COOKIE_SECRET }}
           DEPLOY_SECRET_SYNC_TARGET: kody-runtime
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -926,7 +926,7 @@ jobs:
       - name: 🔐 Sync Cloudflare Secrets to platform worker (bulk)
         if: steps.product_workers.outputs.deploy == 'true'
         env:
-          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
+          DEPLOY_STATE_SECRET: ${{ secrets.COOKIE_SECRET }}
           DEPLOY_SECRET_SYNC_TARGET: kody-platform
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -1384,7 +1384,6 @@ jobs:
           # tools/ci/wrangler-log-scan-secrets.node.test.ts keeps this in sync.
           WRANGLER_LOG_SCAN_SECRETS: >-
             {"AI_GATEWAY_ID": ${{ toJSON(secrets.AI_GATEWAY_ID) }},
-            "DEPLOY_RECONCILE_KEY": ${{ toJSON(secrets.DEPLOY_RECONCILE_KEY) }},
             "CAPABILITY_REINDEX_SECRET": ${{
             toJSON(secrets.CAPABILITY_REINDEX_SECRET) }},
             "CLOUDFLARE_API_TOKEN": ${{ toJSON(secrets.CLOUDFLARE_API_TOKEN) }},
@@ -1503,7 +1502,7 @@ jobs:
 
       - name: Record completed full reindex
         env:
-          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
+          DEPLOY_STATE_SECRET: ${{ secrets.COOKIE_SECRET }}
           REINDEX_STATE: ${{ needs.deploy.outputs.reindex_state }}
         run: node tools/ci/reconcile-inputs.ts reindex-complete
 

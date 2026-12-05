@@ -28,7 +28,7 @@ test('selects the newest verified tuple that is not already serving', () => {
 	expect(selectRollbackTuple([latest], latest)).toBeUndefined()
 })
 
-test('production operations require a typed confirmation and an independent environment', () => {
+test('production operations require typed confirmation and repository maintain or admin permission', () => {
 	const workflow = readFileSync(
 		new URL(
 			'../../.github/workflows/production-worker-operations.yml',
@@ -37,9 +37,15 @@ test('production operations require a typed confirmation and an independent envi
 		'utf8',
 	)
 	expect(workflow).toContain('inputs.operation == inputs.confirmation')
-	expect(workflow).toContain('environment: production-worker-operations')
-	expect(workflow).toContain('secrets.PRODUCTION_WORKER_OPERATIONS_TOKEN')
-	expect(workflow).not.toContain('secrets.CLOUDFLARE_API_TOKEN')
+	expect(workflow).toContain('environment: production\n')
+	expect(workflow).toContain('secrets.CLOUDFLARE_API_TOKEN')
+	expect(workflow).toContain('/collaborators/$encoded_actor/permission')
+	expect(workflow).toContain(
+		'.role_name == "maintain" or .role_name == "admin"',
+	)
+	expect(workflow.indexOf('Authorize production operation')).toBeLessThan(
+		workflow.indexOf('actions/checkout'),
+	)
 	expect(workflow).toContain(
 		'node tools/ci/production-worker-ledger.ts rollback',
 	)

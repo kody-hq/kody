@@ -554,13 +554,13 @@ live version IDs, the checked-out commit, and the migration heads to
 `refs/heads/deploy-state/production`. Each state commit contains `release.json`;
 its first-parent history is the ledger.
 
-Production reconciliation requires `DEPLOY_RECONCILE_KEY` in the production
-environment. Generate a random 32-byte value, encoded as 64 hexadecimal
-characters. Allow the deploy workflow to write
-`refs/heads/deploy-state/reconcile-*`. These refs store authenticated encrypted
-state, including generated configuration and keyed fingerprints, never Worker
-secret values. Rotating the key requires retiring the old reconcile refs with an
-approved operator before the next deploy can seed new state.
+Production reconciliation derives a separate, purpose-specific encryption and
+fingerprint key from the existing production `COOKIE_SECRET`. Allow the deploy
+workflow to write `refs/heads/deploy-state/reconcile-*`. These refs store
+authenticated encrypted state, including generated configuration and keyed
+fingerprints, never Worker secret values. Rotating the cookie secret requires
+retiring the old reconcile refs with an approved operator before the next deploy
+can seed new state.
 
 The daily production reconciliation workflow bypasses the resource cache and
 checks managed secret bindings against the last sync. It fails on drift so the
@@ -570,25 +570,22 @@ missing managed bindings, not out-of-band value changes. Use GitHub's production
 secrets as the source of truth for rotations.
 
 To roll back, dispatch **Approved production Worker operation** on `main` with
-operation and confirmation both set to `rollback`. Review and approve the
-waiting job. It restores the newest recorded tuple other than the one already
+operation and confirmation both set to `rollback`. The workflow checks that the
+dispatching actor and any rerun initiator have repository maintain or admin
+permission. It restores the newest recorded tuple other than the one already
 live, in platform, runtime, origin order. It does not replay old triggers or
 roll back data. Check migration compatibility before approving.
 
 For a fresh topology, select `bootstrap`. For an approved Durable Object
 migration on a steady topology, select `migrate-platform` or `migrate-runtime`.
-Type the operation again and review the pending job. These operations can start
-serving before the usual release verdict. Review bindings, secrets, and
-migrations before approval, and run normal Deploy afterward to verify and record
-the tuple. Do not use bootstrap to recover an ambiguous partial transfer.
+Type the operation again to confirm. These operations can start serving before
+the usual release verdict. Review bindings, secrets, and migrations before
+approval, and run normal Deploy afterward to verify and record the tuple. Do not
+use bootstrap to recover an ambiguous partial transfer.
 
-Repository setup: create the `production-worker-operations` environment with
-required reviewers, prevent self-review, restrict it to `main`, and store
-`PRODUCTION_WORKER_OPERATIONS_TOKEN` **only** in that environment. Do not set
-that name as a repository or organization secret. Allow the Deploy workflow's
-token to fast-forward `deploy-state/production` without allowing force pushes.
-Use an environment-scoped Cloudflare credential authorized for the reviewed
-operations.
+The workflow uses the existing `production` environment and Cloudflare deploy
+credential. Allow the Deploy workflow's token to fast-forward
+`deploy-state/production` without allowing force pushes.
 
 ## CI-only production deploys
 
