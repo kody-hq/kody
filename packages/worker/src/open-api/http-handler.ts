@@ -9,6 +9,10 @@ import {
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
 import {
+	collectServerTiming,
+	runWithRequestContext,
+} from '#worker/request-context.ts'
+import {
 	guestClaimCapabilityName,
 	guestClaimFinishCapabilityName,
 	guestPhase,
@@ -476,7 +480,9 @@ async function handleOperation(input: {
 		json(result, {
 			headers: {
 				...deprecatedForwardHeaders(matchedOperation),
-				'Server-Timing': formatServerTimingHeader(serverTiming),
+				'Server-Timing': formatServerTimingHeader(
+					collectServerTiming(input.request, serverTiming),
+				),
 			},
 		})
 	const writes =
@@ -666,7 +672,9 @@ export async function handleOpenApiRequest(input: {
 		if (isLocalExecutePackageWasmRoute(url.pathname)) {
 			return await handleLocalExecutePackageWasmRoute({ ...input, url })
 		}
-		return await handleOperation({ ...input, url, serverTiming })
+		return await runWithRequestContext(input.request, () =>
+			handleOperation({ ...input, url, serverTiming }),
+		)
 	} catch (error) {
 		const apiError = toApiError(error)
 		reportApiServerError({

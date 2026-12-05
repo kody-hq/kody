@@ -5,11 +5,13 @@ import {
 import { afterEach, expect, test, vi } from 'vitest'
 import * as integrationAuthorization from '#mcp/capabilities/integrations/authorize-integration.ts'
 import * as integrationService from '#worker/integrations/service.ts'
+import { saveSecret } from '#mcp/secrets/service.ts'
 import { mintCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import {
 	mintApiToken,
 	apiTokenLifetimeAliases,
 } from '#worker/api-tokens/service.ts'
+import { setLocalReadEnabled } from '#worker/credentials/local-read-store.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import {
@@ -25,7 +27,7 @@ afterEach(() => {
 async function grantCredential(
 	api: Awaited<ReturnType<typeof createApi>>,
 	resourceId: string,
-	permission: 'secret:view' | 'integration:use',
+	permission: 'secret:view' | 'secret:use' | 'secret:read' | 'integration:use',
 ) {
 	const personId = personIdFromStored(api.userId)
 	await upsertGrant({
@@ -33,7 +35,7 @@ async function grantCredential(
 		orgId: ownerIdFromStored(api.userId),
 		resourceType: 'credential',
 		resourceId,
-		family: permission === 'secret:view' ? 'secret' : 'integration',
+		family: permission === 'integration:use' ? 'integration' : 'secret',
 		subject: { type: 'user', id: personId },
 		preset: null,
 		permissions: [permission],
@@ -41,6 +43,57 @@ async function grantCredential(
 		audit: createTestOrgAuditWriter({ appDb: api.db, db: api.env.AUDIT_DB }),
 	})
 }
+
+test('reports the durable credential Use and Reveal audit timings on their HTTP responses', async () => {
+	const api = await createApi()
+	delete (api.env as Partial<Env>).SENTRY_ENVIRONMENT
+	const orgId = ownerIdFromStored(api.userId)
+	const name = 'audit-fixture'
+	await saveSecret({
+		env: api.env,
+		userId: orgId,
+		scope: 'user',
+		name,
+		value: 'fixture-signing-key-for-tests-only',
+		audit: null,
+	})
+	const { id } = api.sqlite
+		.prepare('SELECT id FROM secret_entries WHERE name = ?')
+		.get(name) as { id: string }
+	await grantCredential(api, id, 'secret:use')
+	const token = await api.mint(['secret:use', 'secret:read'])
+	const use = await api.call('POST', '/v1/secrets/jwt', {
+		token,
+		body: {
+			private_key_secret_name: name,
+			algorithm: 'HS256',
+			key_encoding: 'utf8',
+			send_to_host: 'api.acme.example',
+			claims: { sub: 'fixture' },
+		},
+	})
+	expect(use.status, use.body.error?.message).toBe(200)
+	expect(use.headers.get('Server-Timing')).toMatch(
+		/credential-use-audit;dur=\d/,
+	)
+
+	await grantCredential(api, id, 'secret:read')
+	await setLocalReadEnabled({
+		db: api.db,
+		credentialId: id,
+		orgId,
+		enabled: true,
+		userId: api.userId,
+	})
+	const reveal = await api.call('POST', '/v1/secrets/local-read', {
+		token,
+		body: { names: [name], command: 'get' },
+	})
+	expect(reveal.status, reveal.body.error?.message).toBe(200)
+	expect(reveal.headers.get('Server-Timing')).toMatch(
+		/credential-reveal-audit;dur=\d/,
+	)
+})
 
 test('revalidates the OpenAPI document by content hash with If-None-Match', async () => {
 	const api = await createApi()
@@ -131,8 +184,10 @@ test('records legacy and current CLI metadata from authenticated Open API reques
 	).toBe(200)
 	expect(
 		api.sqlite
-			.prepare(`SELECT install_id, user_id, version, built_at
-		FROM client_installs ORDER BY install_id`)
+			.prepare(
+				`SELECT install_id, user_id, version, built_at
+		FROM client_installs ORDER BY install_id`,
+			)
 			.all(),
 	).toEqual([
 		{
