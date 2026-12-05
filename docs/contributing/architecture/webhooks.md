@@ -214,11 +214,17 @@ attempt they record a visible `webhook` Activity failure
 (`invocation_retry_exhausted`, with diagnostic logs) and the delivery parks in
 `kody-webhook-dispatch-dlq`. A terminal platform fault (any
 `readRetryablePackageInvocationInfrastructureCode` code, such as
-`durable_object_reset`) also parks after its Activity row. Parking keeps a
-spilled body for 14 days. Nothing parked reruns on its own: it runs again only
-when an admin calls `adminDeadLetterQueueReplay` (same delivery id) or the
-provider redelivers. Terminal package errors and real permission denials are
-recorded with logs, acknowledged, and their body is deleted.
+`durable_object_reset`) also parks after its Activity row. So does an invoke
+that outlives the 6 minute dispatch deadline (`invocation_deadline_exceeded`):
+the export's own 5 minute limit ends slow package code first, so an overrun is a
+platform fault and reports to Sentry. The consumer aborts the invoke, waits for
+the cancel to reach the run (a context run is dropped before the consumer moves
+on), frees the ledger key, and parks instead of retrying, so no second run
+starts beside the first. Parking keeps a spilled body for 14 days. Nothing
+parked reruns on its own: it runs again only when an admin calls
+`adminDeadLetterQueueReplay` (same delivery id) or the provider redelivers.
+Terminal package errors and real permission denials are recorded with logs,
+acknowledged, and their body is deleted.
 
 For a platform fault the package-invocation ledger frees the key instead of
 saving a terminal failure. Freeing a key never starts a run; it only lets an
