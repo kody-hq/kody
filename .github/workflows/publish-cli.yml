@@ -72,6 +72,7 @@ jobs:
       'npm-dist-tag-probe' && github.event.pull_request.head.repo.full_name ==
       github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/setup-node@v6
         with:
@@ -101,14 +102,34 @@ jobs:
           trap cleanup EXIT
 
           mutate_probe_tag() {
-            if ! npm dist-tag "$@" --loglevel verbose --logs-max 0 >"$probe_log" 2>&1; then
-              echo "::error::npm dist-tag $* failed."
+            local action="$1" target="$2" expected="$3" code
+            if ! npm dist-tag "$action" "$target" "$tag" --loglevel verbose --logs-max 0 >"$probe_log" 2>&1; then
+              code="$(sed -nE 's/^npm error code ([[:upper:][:digit:]_]+)$/\1/p' "$probe_log")"
+              echo "::error::npm dist-tag $action $target $tag failed (${code:-no npm error code})."
               return 1
             fi
             if ! grep -Fq 'oidc Successfully retrieved and set token' "$probe_log"; then
-              echo "::error::npm did not confirm an OIDC token exchange for dist-tag $*."
+              echo "::error::npm did not confirm an OIDC token exchange for dist-tag $action $target $tag."
               return 1
             fi
+            if ! grep -Fxq -- "$expected" "$probe_log"; then
+              echo "::error::npm did not confirm a write for dist-tag $action $target $tag."
+              return 1
+            fi
+          }
+
+          wait_for_tag_state() {
+            local package="$1" predicate="$2" failure="$3" attempt tags
+            for ((attempt = 1; attempt <= 24; attempt++)); do
+              tags="$(npm view "$package" dist-tags --json --prefer-online --fetch-retries=0 --fetch-timeout=5000)"
+              if jq -e --arg tag "$tag" --arg version "$current" "$predicate" <<<"$tags" >/dev/null; then
+                echo "$tags"
+                return 0
+              fi
+              if ((attempt < 24)); then sleep 5; fi
+            done
+            echo "::error::$failure"
+            return 1
           }
 
           for package in @kodycodes/dev-runtime @kodycodes/cli; do
@@ -123,21 +144,11 @@ jobs:
             fi
 
             cleanup_package="$package"
-            mutate_probe_tag add "$package@$current" "$tag"
-            tags="$(npm view "$package" dist-tags --json --prefer-online)"
-            echo "$tags"
-            if ! jq -e --arg tag "$tag" --arg version "$current" '.[$tag] == $version' <<<"$tags" >/dev/null; then
-              echo "::error::$tag did not appear at $current for $package."
-              exit 1
-            fi
+            mutate_probe_tag add "$package@$current" "+$tag: $package@$current"
+            wait_for_tag_state "$package" '.[$tag] == $version' "$tag did not appear at $current for $package after 24 checks."
 
-            mutate_probe_tag rm "$package" "$tag"
-            tags="$(npm view "$package" dist-tags --json --prefer-online)"
-            echo "$tags"
-            if ! jq -e --arg tag "$tag" 'has($tag) | not' <<<"$tags" >/dev/null; then
-              echo "::error::$tag still exists for $package after removal."
-              exit 1
-            fi
+            mutate_probe_tag rm "$package" "-$tag: $package@$current"
+            wait_for_tag_state "$package" 'has($tag) | not' "$tag still exists for $package after 24 checks following removal."
             cleanup_package=
             echo "Verified OIDC dist-tag add and rm for $package."
           done
