@@ -870,6 +870,8 @@ jobs:
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
           STATUS_INCIDENT_EVENT_SECRET:
             ${{ secrets.STATUS_INCIDENT_EVENT_SECRET }}
+          STATUS_MANUAL_INCIDENT_ORIGIN:
+            ${{ vars.STATUS_MANUAL_INCIDENT_ORIGIN }}
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
           OIDC_SIGNING_PRIVATE_KEY_PEM:
             ${{ secrets.OIDC_SIGNING_PRIVATE_KEY_PEM }}
@@ -899,6 +901,7 @@ jobs:
           --set-from-env-optional KIT_API_KEY --set-from-env-optional
           STRIPE_SECRET_KEY --set-from-env-optional STRIPE_WEBHOOK_SECRET
           --set-from-env-optional STATUS_INCIDENT_EVENT_SECRET
+          --set-from-env-optional STATUS_MANUAL_INCIDENT_ORIGIN
           --set-from-env-optional YOUTUBE_DATA_API_KEY --set-from-env
           OIDC_SIGNING_PRIVATE_KEY_PEM --set-from-env OIDC_SIGNING_KEY_ID
           --set-from-env-optional CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN
@@ -985,6 +988,8 @@ jobs:
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
           STATUS_INCIDENT_EVENT_SECRET:
             ${{ secrets.STATUS_INCIDENT_EVENT_SECRET }}
+          STATUS_MANUAL_INCIDENT_ORIGIN:
+            ${{ vars.STATUS_MANUAL_INCIDENT_ORIGIN }}
           OIDC_SIGNING_PRIVATE_KEY_PEM:
             ${{ secrets.OIDC_SIGNING_PRIVATE_KEY_PEM }}
           OIDC_SIGNING_KEY_ID: ${{ secrets.OIDC_SIGNING_KEY_ID }}
@@ -1011,7 +1016,8 @@ jobs:
           DISCORD_STANDARD_ROLE_ID --set-from-env-optional DISCORD_PRO_ROLE_ID
           --set-from-env-optional KIT_API_KEY --set-from-env-optional
           STRIPE_SECRET_KEY --set-from-env-optional STRIPE_WEBHOOK_SECRET
-          --set-from-env-optional STATUS_INCIDENT_EVENT_SECRET --set-from-env
+          --set-from-env-optional STATUS_INCIDENT_EVENT_SECRET
+          --set-from-env-optional STATUS_MANUAL_INCIDENT_ORIGIN --set-from-env
           OIDC_SIGNING_PRIVATE_KEY_PEM --set-from-env OIDC_SIGNING_KEY_ID
           --set-from-env-optional CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN
           --set-from-env-optional CLOUDFLARE_OBSERVABILITY_READ_TOKEN
@@ -1845,6 +1851,32 @@ jobs:
             value="${!name:-}"
             if [ -z "$value" ]; then
               echo "::warning::$name GitHub secret unset; skipping status worker sync."
+              continue
+            fi
+            printf '%s' "$value" | npx wrangler secret put "$name" \
+              --config packages/status/wrangler.jsonc
+          done
+
+      - name: 🔐 Sync status worker paging and package canary secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          STATUS_OPS_DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+          STATUS_SENTRY_WEBHOOK_SECRET:
+            ${{ secrets.STATUS_SENTRY_WEBHOOK_SECRET }}
+          STATUS_PACKAGE_EXECUTE_CANARY_TOKEN:
+            ${{ secrets.STATUS_PACKAGE_EXECUTE_CANARY_TOKEN }}
+          STATUS_PACKAGE_CANARY_CREDENTIAL:
+            ${{ secrets.STATUS_PACKAGE_CANARY_CREDENTIAL }}
+        run: |
+          set -euo pipefail
+          for name in STATUS_OPS_DISCORD_BOT_TOKEN VAPID_PRIVATE_KEY VAPID_SUBJECT \
+            STATUS_SENTRY_WEBHOOK_SECRET STATUS_PACKAGE_EXECUTE_CANARY_TOKEN STATUS_PACKAGE_CANARY_CREDENTIAL; do
+            value="${!name:-}"
+            if [ -z "$value" ]; then
+              echo "::warning::$name unset; skipping status worker sync."
               continue
             fi
             printf '%s' "$value" | npx wrangler secret put "$name" \

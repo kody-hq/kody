@@ -1,0 +1,79 @@
+import { expect, test, vi } from 'vitest'
+import { applyProbeResult, initialComponentProbeState } from './incidents.ts'
+import {
+	probePackageExecution,
+	verifyPackageCanary,
+} from './package-execution-probe.ts'
+
+const config = {
+	apiOrigin: 'https://api.example.com',
+	statusUrl: 'https://status.example.com',
+	token: 'synthetic-token',
+	credential: 'synthetic-credential',
+}
+
+test('requires a real, nonce-bound verifier response and never publishes raw errors', async () => {
+	let replay = ''
+	let inject = true
+	const fetcher = (async (url, init) => {
+		expect(String(url)).toBe('https://api.example.com/v1/execute')
+		expect(new Headers(init?.headers).get('Authorization')).toBe(
+			`Bearer ${config.token}`,
+		)
+		const body = JSON.parse(String(init?.body))
+		expect(body.code).toContain(
+			'import check from "kody:@kody/status-canary/check"',
+		)
+		const verified = await verifyPackageCanary(
+			new Request(body.params.verifierUrl, {
+				method: 'POST',
+				headers: {
+					'X-Canary-Nonce': body.params.nonce,
+					'X-Canary-Credential': inject ? config.credential : '',
+				},
+			}),
+			config.credential,
+		)
+		if (inject) {
+			expect(verified.status).toBe(200)
+			replay = await verified.text()
+		} else {
+			expect(verified.status).toBe(401)
+		}
+		return Response.json({
+			isError: false,
+			structuredContent: { result: replay },
+		})
+	}) as typeof fetch
+	expect(await probePackageExecution(fetcher, config)).toMatchObject({
+		ok: true,
+		detail: null,
+	})
+	inject = false
+	let state = initialComponentProbeState
+	for (const transition of [null, null, 'opened']) {
+		const result = await probePackageExecution(fetcher, config)
+		expect(result).toMatchObject({
+			ok: false,
+			detail: 'Package execution check failed.',
+		})
+		const applied = applyProbeResult(state, result.ok)
+		expect(applied.transition).toBe(transition)
+		state = applied.state
+	}
+	inject = true
+	for (const transition of [null, 'resolved']) {
+		const result = await probePackageExecution(fetcher, config)
+		const applied = applyProbeResult(state, result.ok)
+		expect(applied.transition).toBe(transition)
+		state = applied.state
+	}
+})
+
+test('skips missing configuration without calling execute', async () => {
+	const fetcher = vi.fn<typeof fetch>()
+	expect(
+		await probePackageExecution(fetcher, { ...config, token: '' }),
+	).toMatchObject({ ok: false, skip: true })
+	expect(fetcher).not.toHaveBeenCalled()
+})
