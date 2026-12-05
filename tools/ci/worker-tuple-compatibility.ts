@@ -6,7 +6,7 @@ export type FleetCompatibility = {
 	runtime: OriginRange
 }
 
-export const originCompatibilityPrefix = 'kody-fleet-v1:'
+const originCompatibilityPrefix = 'kody-fleet-v1:'
 
 export const fleetCompatibility: FleetCompatibility = {
 	origin: 1,
