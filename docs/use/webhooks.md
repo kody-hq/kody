@@ -896,7 +896,10 @@ publishes a JWKS; there is no per-vendor type.
 - `email` is optional. When set, the token's `email` claim must match it (case
   insensitive), and a token with `email_verified: false` is refused even if the
   email matches. Set it whenever the issuer signs tokens for more than one
-  sender, so only your sender's identity is accepted.
+  sender, so only your sender's identity is accepted. Google is such an issuer:
+  it signs tokens for every service account with any audience the caller asks
+  for, so a Google `oidc-jwt` webhook without `email` accepts tokens minted for
+  service accounts you do not own.
 - Kody accepts `RS256` and `ES256` only, and checks `exp`, `nbf`, and `iat` with
   60 seconds of clock skew. `exp` is required.
 - Keys come from `jwksUrl`, cached per `Cache-Control: max-age` (at least 1
@@ -925,7 +928,7 @@ general `oidc-jwt` type with Google's issuer and JWKS:
 		"issuer": "https://accounts.google.com",
 		"jwksUrl": "https://www.googleapis.com/oauth2/v3/certs",
 		"audience": "https://hooks.example.com/acme-pubsub-push",
-		"email": "pubsub-push@your-project.iam.gserviceaccount.com"
+		"email": "pubsub-push@acme-project.iam.gserviceaccount.com"
 	}
 }
 ```
