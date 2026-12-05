@@ -1016,7 +1016,7 @@ GROUP BY username, package, disposition
   page). Per-owner KV state (`ops-alert:package-owner-error-spike:v1:{ownerId}`)
   stays `alerted` until two consecutive healthy hours (rate under 5% or errors
   under 5) or 24h of inactivity. See
-  [Admin events](../../guides/admin-events.md#fleetpackageownererrorspike-admins).
+  [Admin events](../../guides/admin-events.md#fleetpackage_owner_error_spike-admins).
 - **D1 replica reads** (every 5 minutes, `d1_replica_read_alert`): counts
   replica reads, primary retries, 5xx answers, and document route 500s from
   `D1_REPLICA_READ_EVENTS` over the last 15 minutes. Fans
@@ -1042,7 +1042,7 @@ GROUP BY username, package, disposition
   `fleet.users_affected.elevated` / `.resolved` once per transition. KV state
   `ops-alert:fleet-users-affected:v1` plus history
   `ops-alert:fleet-users-affected:history:v1`. See
-  [Admin events](../../guides/admin-events.md#fleetusersaffectedelevated--fleetusersaffectedresolved-admins).
+  [Admin events](../../guides/admin-events.md#fleetusers_affectedelevated--fleetusers_affectedresolved-admins).
 
 ### Storage measurement
 

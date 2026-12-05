@@ -299,9 +299,9 @@ successful resend invalidates earlier reads. The first terminal failure fans
 `email_verification_stall_alert` lane fans `user.email_verification.stalled`.
 `/admin/users` and `adminUserList` accept `verification=stalled` for the same
 derived set. See
-[the admin events guide](../../guides/admin-events.md#useremailverificationfailed-admins)
+[the admin events guide](../../guides/admin-events.md#useremail_verificationfailed-admins)
 and
-[stalled verification](../../guides/admin-events.md#useremailverificationstalled-admins).
+[stalled verification](../../guides/admin-events.md#useremail_verificationstalled-admins).
 
 Operators can unblock a stranded signup without a raw D1 write:
 
@@ -477,7 +477,7 @@ after the restore window is `hardPurgeSoftDeletedUser`
 - Successful soft delete best-effort fans `user.deleted` to admin-owned
   packages. Successful password signup, social-login signup, and admin person
   account creation fan `user.created`. See
-  [the admin events guide](../../guides/admin-events.md#user-created-and-deleted-admins).
+  [the admin events guide](../../guides/admin-events.md#user-created-deleted-and-guest-claimed-admins).
 - The handler stamps `deleted_at`, soft-deletes sole-member orgs, and cancels
   Kody Stripe subscriptions. Restore within 30 UTC days is `restoreUserAccount`.
   The JSON body is

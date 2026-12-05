@@ -90,4 +90,4 @@ with `published_commit` seeded from HEAD, and deletes the `user_repos` row.
 Delivery is same-user only. Session forks, `sessions/<id>` pushes,
 `kody-published` codemod tips and `refs/notes/commits` never fan out. For
 packages, a push moves HEAD but not `published_commit`. Payloads:
-[`repo.pushed`](../guides/package-subscriptions.md#repo.pushed).
+[`repo.pushed`](../guides/package-subscriptions.md#repopushed).

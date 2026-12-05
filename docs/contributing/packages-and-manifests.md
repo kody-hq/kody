@@ -586,7 +586,7 @@ status (`bounced` / `failed` / `rejected` / `complained`), `class`
 (`sender_block` / `other` / `null`), an admin user URL, and `occurred_at`. It
 omits SMTP transcripts, tokens, and unrelated account content. There is no Queue
 for this topic. See
-[Admin events](../guides/admin-events.md#useremailverificationfailed-admins).
+[Admin events](../guides/admin-events.md#useremail_verificationfailed-admins).
 
 Stalled verification sends are a separate admin-only, best-effort path. The
 hourly `email_verification_stall_alert` lane fans
@@ -596,7 +596,7 @@ after 60 minutes with no Cloudflare lifecycle event. The payload is stable user
 id, username, email, `accepted_at`, stall threshold, an admin user URL, and
 `occurred_at`. It omits SMTP transcripts, tokens, and unrelated account content.
 There is no Queue for this topic. See
-[Admin events](../guides/admin-events.md#useremailverificationstalled-admins).
+[Admin events](../guides/admin-events.md#useremail_verificationstalled-admins).
 
 Outbound-mail abuse pauses are a separate admin-only, best-effort path. After
 the pause write commits, Kody fans `user.email_outbound.paused` only to packages
@@ -604,7 +604,7 @@ whose owners hold the admin role at dispatch time. The payload is stable user
 id, username, email, reason (`complained` / `bounced`), bounce threshold when
 the reason is `bounced`, an admin user URL, and `occurred_at`. There is no Queue
 for this topic. See
-[Admin events](../guides/admin-events.md#useremailoutboundpaused-admins).
+[Admin events](../guides/admin-events.md#useremail_outboundpaused-admins).
 
 Hourly MCP auth-denial and shared-domain email-delivery bursts are separate
 admin-only, best-effort paths. The `auth_denial_alert` and

@@ -117,7 +117,7 @@ kind, including the opt-in types (`url`, `login`, `signing`), is in
   adds an informational note for a key that is not a provider slug
   (`^[a-z0-9-]+$`) and never fails for it.
 - `kind` is optional
-  ([Credentials](../guides/credentials.md#declare-needs-in-kodycredentials)):
+  ([Credentials](https://kody.codes/docs/credentials#declare-needs-in-kody.credentials)):
   omit it for any fetch-capable credential for that provider (Key/secret such as
   a PAT, oauth, login); declare it only when a specific shape is needed
   (`secret`, `oauth`, `mcp`, or the opt-in types `url`, `login`, and `signing`).
@@ -131,8 +131,8 @@ kind, including the opt-in types (`url`, `login`, `signing`), is in
   `google-work`) for credentials the package fills by name, including names it
   builds at run time from an `account` or `secretName` parameter (publish checks
   that each name the source can build matches the key or the prefix); see
-  [credentials](../guides/credentials.md#declare-needs-in-kodycredentials). A
-  typical need looks like
+  [credentials](https://kody.codes/docs/credentials#declare-needs-in-kody.credentials).
+  A typical need looks like
   `"github": { "description": "Read PRs to summarize them" }`. When the
   `package-credential-suppliers` flag is on, a need can also declare
   `supplier: "publisher"` or `supplier: "executor"`, and executor needs may set

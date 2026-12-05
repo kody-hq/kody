@@ -17,27 +17,27 @@ setup, see [Subscriptions and events](./package-subscriptions.md).
 ## Find a topic
 
 - **System mail and feedback:**
-  [received](./admin-events.md#email.system-message.received-admins),
-  [sent](./admin-events.md#email.system-message.sent-admins),
-  [feedback](./admin-events.md#platform.feedback.submitted-admins).
+  [received](https://kody.codes/docs/admin-events#email.system-message.received-admins),
+  [sent](https://kody.codes/docs/admin-events#email.system-message.sent-admins),
+  [feedback](https://kody.codes/docs/admin-events#platform.feedback.submitted-admins).
 - **Newsletter and community:**
-  [consent](./admin-events.md#marketing.consent.changed-admins),
-  [activity](./admin-events.md#community.activity.recorded-admins),
-  [listing publishes](./admin-events.md#community.listing.published-admins).
+  [consent](https://kody.codes/docs/admin-events#marketing.consent.changed-admins),
+  [activity](https://kody.codes/docs/admin-events#community.activity.recorded-admins),
+  [listing publishes](https://kody.codes/docs/admin-events#community.listing.published-admins).
 - **Incidents and fleet health:**
-  [status](./admin-events.md#status.incident.opened-status.incident.resolved-admins),
-  [package-owner errors](./admin-events.md#fleet.package_owner_error_spike-admins),
-  [users affected](./admin-events.md#fleet.users_affected.elevated-fleet.users_affected.resolved-admins),
-  [entitlements](./admin-events.md#fleet.entitlement.crossed-admins),
-  [D1 replicas](./admin-events.md#d1.replica_reads.alert-admins),
-  [session analytics](./admin-events.md#session.stuck_pattern.crossed-session.category.merged-admins).
+  [status](https://kody.codes/docs/admin-events#status.incident.opened-status.incident.resolved-admins),
+  [package-owner errors](https://kody.codes/docs/admin-events#fleet.package_owner_error_spike-admins),
+  [users affected](https://kody.codes/docs/admin-events#fleet.users_affected.elevated-fleet.users_affected.resolved-admins),
+  [entitlements](https://kody.codes/docs/admin-events#fleet.entitlement.crossed-admins),
+  [D1 replicas](https://kody.codes/docs/admin-events#d1.replica_reads.alert-admins),
+  [session analytics](https://kody.codes/docs/admin-events#session.stuck_pattern.crossed-session.category.merged-admins).
 - **Accounts and delivery:**
-  [lifecycle](./admin-events.md#user-created-deleted-and-guest-claimed-admins),
-  [verification failures](./admin-events.md#user.email_verification.failed-admins),
-  [stalled verification](./admin-events.md#user.email_verification.stalled-admins),
-  [outbound pause](./admin-events.md#user.email_outbound.paused-admins),
-  [auth denials](./admin-events.md#auth.denial.burst-admins),
-  [email delivery](./admin-events.md#email.delivery.burst-admins).
+  [lifecycle](https://kody.codes/docs/admin-events#user-created-deleted-and-guest-claimed-admins),
+  [verification failures](https://kody.codes/docs/admin-events#user.email_verification.failed-admins),
+  [stalled verification](https://kody.codes/docs/admin-events#user.email_verification.stalled-admins),
+  [outbound pause](https://kody.codes/docs/admin-events#user.email_outbound.paused-admins),
+  [auth denials](https://kody.codes/docs/admin-events#auth.denial.burst-admins),
+  [email delivery](https://kody.codes/docs/admin-events#email.delivery.burst-admins).
 
 ## Delivery and permissions
 

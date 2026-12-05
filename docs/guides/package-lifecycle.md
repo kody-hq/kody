@@ -233,7 +233,7 @@ npx @kodycodes/cli@latest dev emit user.deleted --body ./fixtures/user-deleted.j
 Mock first (scratch `packageStorage`, fake credentials), then `--target prod`
 for real capability calls. `--target prod` does not attach hosted
 `packageStorage` or `packageSecrets` to the working tree
-([Won't do](./package-apps.md#won-t-do-storage-secrets-email-events-and-packages-on-target-prod));
+([Won't do](https://kody.codes/docs/package-apps#won-t-do-storage-secrets-email-events-and-packages-on-target-prod));
 publish for those. `execute --local` without `--target` talks to the hosted
 account. Share previews of unpublished packages are not supported.
 

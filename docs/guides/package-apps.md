@@ -407,12 +407,12 @@ the mock session store, or refuses with `dev_state_in_use`.
 **`--target prod`** and non-export mock execute code use a light working-tree
 bridge: local workerd, `kody.*` sent through the CapabilityProxy.
 
-| Command + target           | `packageStorage`                                                                        | `packageSecrets`                                   | Outbound network                                  |
-| -------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------- |
-| `kody dev` **mock**        | Real StorageRunner, shared with mock execute package exports                            | Placeholders only                                  | `.kody/mocks.ts` (fail closed), else public hosts |
-| `kody dev` **prod**        | Throws ([won't do](#won-t-do-storage-secrets-email-events-and-packages-on-target-prod)) | Throws                                             | Real network                                      |
-| `execute --local` **mock** | Package exports share the `kody dev` store; other code has no state                     | Placeholders for package exports; otherwise throws | `.kody/mocks.ts` (fail closed), else public hosts |
-| `execute --local` **prod** | Throws                                                                                  | Throws                                             | Real network                                      |
+| Command + target           | `packageStorage`                                                                                                            | `packageSecrets`                                   | Outbound network                                  |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------- |
+| `kody dev` **mock**        | Real StorageRunner, shared with mock execute package exports                                                                | Placeholders only                                  | `.kody/mocks.ts` (fail closed), else public hosts |
+| `kody dev` **prod**        | Throws ([won't do](https://kody.codes/docs/package-apps#won-t-do-storage-secrets-email-events-and-packages-on-target-prod)) | Throws                                             | Real network                                      |
+| `execute --local` **mock** | Package exports share the `kody dev` store; other code has no state                                                         | Placeholders for package exports; otherwise throws | `.kody/mocks.ts` (fail closed), else public hosts |
+| `execute --local` **prod** | Throws                                                                                                                      | Throws                                             | Real network                                      |
 
 **Seed state** with `kody execute --local --target mock --invoke <export>` (or
 `--file` for a declared export). Execute attaches to a running
@@ -432,7 +432,7 @@ without an entry here):
 
 - **Outbound fetch**: through the hosted fetch gateway to the CLI's
   `.kody/mocks.ts` gateway
-  ([mocks](./package-lifecycle.md#mock-outbound-fetch-with-.kody-mocks.ts)).
+  ([mocks](https://kody.codes/docs/package-lifecycle#mock-outbound-fetch-with-.kody-mocks.ts)).
   Without the file, public hosts are real.
 - **Credentialed third-party services**: mock in `.kody/mocks.ts`; the mock
   never sees a real credential.
@@ -1612,7 +1612,7 @@ Types:
 `declare module '*.wasm' { const module: WebAssembly.Module; export default module }`.
 
 - Repo files stay under 10 MiB; bigger or third-party binaries go in
-  [`kody.wasm`](./package-authoring.md#kody.wasm-external-webassembly).
+  [`kody.wasm`](https://kody.codes/docs/package-authoring#kody.wasm-external-webassembly).
 - Publish refuses non-Wasm bytes, shared memory, dynamic `import()` of `.wasm`,
   and modules over 16 MiB (32 MiB per package). No WASI or runtime
   `WebAssembly.compile`. Ad hoc `execute` cannot import `.wasm`; import a

@@ -590,18 +590,19 @@ type FollowPushedEvent = {
 
 **Deprecated; will be removed.** Switch to `follow.published` (one per active
 follow, upstream in `target.name`, no `fork`, `listing`, `previous` or `current`
-fields). Delivery needs an active follow on the upstream with `published` among
-its events; forking creates it. If paused, removed or `pushed` only, call
+fields). To receive `follow.published`, use an active follow with `published` in
+its events. If the follow is paused, missing, or only has `pushed`, use
 `followAdd` with `events` including `published` (and `pushed` to keep it).
 
 The alias fires to the forking account's subscribed packages when a forked
 public listing republishes and its pin moves, emitted alongside
-`follow.published`. Each fork still behind the new pin gets one (two forks, two
-events), even with a paused follow. Same-pin republishes and forks already at
-the pin are skipped. Forking follows the upstream in the fork's org (personal,
-or the active team org). To watch without forking, `followAdd` on
-`@handle/name`. Discovery and invoke failures never fail the publish; keys
-(listing id, pinned commit, fork id, subscriber) replay stored results.
+`follow.published` when both apply. Kody emits one alias event per fork still
+behind the new pin, even if the follow is paused or absent. Same-pin republishes
+and forks already at the pin are skipped. Forking follows the upstream in the
+fork's org (personal, or the active team org). To watch without forking,
+`followAdd` on `@handle/name`. Discovery and invoke failures never fail the
+publish; keys (listing id, pinned commit, fork id, subscriber) replay stored
+results.
 
 Handlers receive a metadata-only payload:
 

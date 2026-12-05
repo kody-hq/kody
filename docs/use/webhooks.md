@@ -401,7 +401,7 @@ stores package-owned HMAC for `{ {webhookSecret} }` on apply.
 | A sender that cannot sign            | `{ "type": "url-secret" }` (see [Senders that cannot sign](#senders-that-cannot-sign-url-secret))                                        | The URL itself                                 |
 
 X Account Activity's `verification` block is on the
-[CRC example](#x-activity-crc-example-for-kentcdodds-x), next to its challenge.
+[CRC example](#x-activity-crc-example-for-kentcdoddsx), next to its challenge.
 
 Not verifiable yet; declare `url-secret`:
 
