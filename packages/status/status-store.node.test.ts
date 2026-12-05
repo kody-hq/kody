@@ -176,6 +176,205 @@ function dailyFailed(db: DatabaseSync, component: string, day: string) {
 		.get(component, day)?.failed
 }
 
+test('exclude persists exact probe attribution without rewriting the incident, samples or daily rollups', async () => {
+	const { db, store } = createStore()
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response(null, { status: 503 })),
+	)
+	const probeId = insertIncident(
+		db,
+		'package_execution',
+		'2026-10-12T13:20:00.000Z',
+		'2026-10-12T13:23:00.000Z',
+	)
+	for (const time of ['13:19', '13:20', '13:21'])
+		insertFailedSample(db, 'package_execution', `2026-10-12T${time}:00.000Z`)
+	db.prepare(
+		`INSERT INTO samples (component, checked_at, ok) VALUES ('package_execution', ?, 1)`,
+	).run(Date.parse('2026-10-12T13:22:00.000Z'))
+	db.prepare(
+		`INSERT INTO daily_stats (component, day, total, failed) VALUES ('package_execution', '2026-10-12', 100, 2)`,
+	).run()
+	const input = {
+		action: 'exclude',
+		confirmPublic: true,
+		id: probeId,
+		actor: 'site-admin-id',
+		reason: 'probe false positive',
+	}
+	expect(parseManualIncidentAction({ ...input, reason: ' ' })).toBeNull()
+	expect(parseManualIncidentAction({ ...input, reason: '@private' })).toBeNull()
+	expect(parseManualIncidentAction({ ...input, actor: undefined })).toBeNull()
+	expect(
+		await store.changeManualIncident(parseManualIncidentAction(input)!),
+	).toEqual({
+		ok: true,
+		incidents: [],
+		excludedAttempts: [{ day: '2026-10-12', total: 3, failed: 2 }],
+	})
+	expect(
+		await store.changeManualIncident(parseManualIncidentAction(input)!),
+	).toEqual({ ok: false, error: 'conflict' })
+	expect(await store.deleteIncident(probeId)).toEqual({
+		ok: false,
+		error: 'excluded',
+	})
+	expect(db.prepare('SELECT id FROM incidents').all()).toEqual([
+		{ id: probeId },
+	])
+	expect(db.prepare('SELECT COUNT(*) AS count FROM samples').get()).toEqual({
+		count: 4,
+	})
+	expect(dailyFailed(db, 'package_execution', '2026-10-12')).toBe(2)
+	expect(
+		db
+			.prepare(
+				'SELECT actor, excluded_at, reason FROM probe_incident_exclusions',
+			)
+			.get(),
+	).toEqual({
+		actor: 'site-admin-id',
+		excluded_at: now,
+		reason: 'probe false positive',
+	})
+
+	db.prepare('DELETE FROM samples').run()
+	const snapshot = await store.getSnapshot()
+	expect(snapshot.recentIncidents).toMatchObject([
+		{ id: probeId, excludedReason: 'probe false positive' },
+	])
+	expect(
+		snapshot.components.find(
+			(component) => component.id === 'package_execution',
+		),
+	).toMatchObject({
+		uptimePct: 100,
+		days: [{ day: '2026-10-12', total: 98, failed: 0, incidentMinutes: 0 }],
+	})
+})
+
+test('exclude refuses expired samples and does not estimate the correction', async () => {
+	const { db, store } = createStore()
+	const id = insertIncident(
+		db,
+		'package_execution',
+		'2026-10-11T10:00:00.000Z',
+		'2026-10-11T10:03:00.000Z',
+	)
+	expect(
+		await store.changeManualIncident(
+			parseManualIncidentAction({
+				action: 'exclude',
+				confirmPublic: true,
+				id,
+				actor: 'site-admin-id',
+				reason: 'probe false positive',
+			})!,
+		),
+	).toEqual({ ok: false, error: 'samples-unavailable' })
+	expect(db.prepare('SELECT id FROM incidents').all()).toEqual([{ id }])
+	expect(
+		db.prepare('SELECT incident_id FROM probe_incident_exclusions').all(),
+	).toEqual([])
+})
+
+test('attach preserves the manual body and adds precisely the declared minutes to an unsampled day', async () => {
+	const { db, store } = createStore()
+	vi.setSystemTime(Date.parse('2026-12-05T16:00:00.000Z'))
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response(null, { status: 503 })),
+	)
+	const bodyMarkdown = 'Published **retro** with a missing execute permission.'
+	await store.changeManualIncident(
+		parseManualIncidentAction({
+			action: 'create',
+			confirmPublic: true,
+			title: 'Published retrospective',
+			bodyMarkdown,
+			impact: 'major_outage',
+		})!,
+	)
+	const attach = parseManualIncidentAction({
+		action: 'attach',
+		confirmPublic: true,
+		actor: 'site-admin-id',
+		id: 1,
+		component: 'package_execution',
+		windows: [
+			{
+				startedAt: '2026-12-04T19:15:00.000Z',
+				resolvedAt: '2026-12-04T21:12:00.000Z',
+			},
+			{
+				startedAt: '2026-12-04T21:48:00.000Z',
+				resolvedAt: '2026-12-04T21:57:00.000Z',
+			},
+		],
+	})!
+	expect(await store.changeManualIncident(attach)).toEqual({
+		ok: false,
+		error: 'conflict',
+	})
+	await store.changeManualIncident(
+		parseManualIncidentAction({
+			action: 'resolve',
+			confirmPublic: true,
+			id: 1,
+		})!,
+	)
+	db.prepare(
+		`INSERT INTO daily_stats (component, day, total, failed) VALUES ('package_execution', '2026-12-04', 50, 0)`,
+	).run()
+	expect(await store.changeManualIncident(attach)).toEqual({
+		ok: false,
+		error: 'conflict',
+	})
+	db.prepare('DELETE FROM daily_stats').run()
+	db.prepare(
+		`INSERT INTO daily_stats (component, day, total, failed) VALUES ('package_execution', '2026-12-05', 480, 0)`,
+	).run()
+	expect(await store.changeManualIncident(attach)).toMatchObject({
+		ok: true,
+		incidents: [{ id: 1, bodyMarkdown }],
+	})
+
+	const snapshot = await store.getSnapshot()
+	expect(snapshot.manualIncidents).toEqual([])
+	expect(snapshot.attachedIncidents).toMatchObject([
+		{ component: 'package_execution', incident: { id: 1, bodyMarkdown } },
+	])
+	expect(
+		snapshot.components.find(
+			(component) => component.id === 'package_execution',
+		),
+	).toMatchObject({
+		uptimePct: (480 / 606) * 100,
+		days: [
+			{
+				day: '2026-12-04',
+				total: 126,
+				failed: 126,
+				incidentMinutes: 126,
+				declaredOutageMinutes: 126,
+			},
+			{ day: '2026-12-05', total: 480, failed: 0, incidentMinutes: 0 },
+		],
+	})
+	expect(
+		db
+			.prepare('SELECT actor, incident_id FROM manual_incident_attachments')
+			.get(),
+	).toEqual({ actor: 'site-admin-id', incident_id: 1 })
+	expect(db.prepare('SELECT id FROM manual_incidents').all()).toEqual([
+		{ id: 1 },
+	])
+	expect(db.prepare('SELECT COUNT(*) AS count FROM samples').get()).toEqual({
+		count: 0,
+	})
+})
+
 test('deleteIncident removes a resolved incident and clears its day', async () => {
 	const { db, store } = createStore()
 	const deletedId = insertIncident(

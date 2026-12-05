@@ -7,6 +7,7 @@ import type { ExecuteHealthSnapshot } from './execute-health.ts'
 import type { IncidentRetrospective } from './retrospective.ts'
 import type { ProviderIncident } from './provider-incidents.ts'
 import type {
+	AttachedStatusIncident,
 	ManualIncident,
 	PublicStatusComponentId,
 } from '@kody-internal/shared/status-manual-incident.ts'
@@ -68,6 +69,7 @@ export type IncidentView = {
 	detail: string | null
 	/** Operator writeup. Null when probes opened/resolved the incident only. */
 	retrospective: IncidentRetrospective | null
+	excludedReason?: string
 }
 
 export type ComponentDayStat = {
@@ -77,6 +79,7 @@ export type ComponentDayStat = {
 	/** Minutes an opened incident overlapped this UTC day. Isolated probe
 	 * failures below the consecutive-failure threshold stay 0. */
 	incidentMinutes: number
+	declaredOutageMinutes?: number
 }
 
 export type ComponentSnapshot = {
@@ -96,6 +99,7 @@ export type StatusSnapshot = {
 	openIncidents: Array<IncidentView>
 	recentIncidents: Array<IncidentView>
 	manualIncidents?: Array<ManualIncident>
+	attachedIncidents?: Array<AttachedStatusIncident>
 	/**
 	 * Cloudflare Statuspage incidents that affect products kody runs on.
 	 * Null when the feed is unavailable or the cache is too stale — the page

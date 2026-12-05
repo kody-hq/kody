@@ -334,8 +334,8 @@ test('status page keeps resolved incidents glanceable and expands a retrospectiv
 	const withoutWriteup = renderStatusPage(
 		snapshot({ recentIncidents: [incident()] }),
 	)
-	expect(withoutWriteup).toContain('Jobs outage (resolved) — error')
-	expect(withoutWriteup).not.toContain('<details class="retrospective">')
+	expect(withoutWriteup).toContain('Jobs outage (resolved)</span>')
+	expect(withoutWriteup).not.toContain('<div class="retrospective">')
 
 	const withWriteup = renderStatusPage(
 		snapshot({
@@ -361,11 +361,81 @@ test('status page keeps resolved incidents glanceable and expands a retrospectiv
 	)
 	expect(
 		missing(withWriteup, [
-			'Jobs outage (resolved) — error',
-			'<details class="retrospective">',
+			'<details class="incident resolved" id="probe-incident-10">',
+			'Jobs outage (resolved)</span>',
+			'<p>error</p>',
+			'<div class="retrospective">',
 			'Two failed Jobs probes.',
 			'&lt;script&gt;alert(1)&lt;/script&gt;',
 		]),
 	).toEqual([])
 	expect(withWriteup).not.toContain('<script>alert(1)</script>')
+})
+
+test('attached history keeps the manual permalink and marks excluded probe incidents', () => {
+	const html = renderStatusPage(
+		snapshot({
+			generatedAt: '2026-12-05T16:00:00.000Z',
+			components: [
+				componentSnapshot({
+					id: 'package_execution',
+					name: 'Package execution',
+					days: [
+						{
+							day: '2026-12-04',
+							total: 126,
+							failed: 126,
+							incidentMinutes: 126,
+							declaredOutageMinutes: 126,
+						},
+						{ day: '2026-12-05', total: 480, failed: 0, incidentMinutes: 0 },
+					],
+				}),
+			],
+			attachedIncidents: [
+				{
+					component: 'package_execution',
+					incident: {
+						id: 1,
+						title: 'Published retrospective',
+						bodyMarkdown: 'A **published** body.',
+						impact: 'major_outage',
+						components: [],
+						startedAt: '2026-12-05T08:01:12.000Z',
+						resolvedAt: '2026-12-05T08:01:13.000Z',
+						updates: [],
+					},
+					windows: [
+						{
+							startedAt: '2026-12-04T19:15:00.000Z',
+							resolvedAt: '2026-12-04T21:12:00.000Z',
+						},
+						{
+							startedAt: '2026-12-04T21:48:00.000Z',
+							resolvedAt: '2026-12-04T21:57:00.000Z',
+						},
+					],
+				},
+			],
+			recentIncidents: [
+				incident({
+					id: 17,
+					component: 'package_execution',
+					componentName: 'Package execution',
+					excludedReason: 'probe false positive',
+				}),
+			],
+		}),
+	)
+	expect(html).toContain('126 min declared outage. Published retrospective')
+	expect(html).toContain('href="#manual-incident-1"')
+	expect(html.match(/id="manual-incident-1"/g)).toHaveLength(1)
+	expect(html).toMatch(
+		/Package execution incident history[^]*<details class="incident resolved" id="manual-incident-1">\s*<summary>[^]*Major outage · 2026-12-04/,
+	)
+	expect(html).toContain('A <strong>published</strong> body.')
+	expect(html).not.toContain('2026-12-05T08:01:12')
+	expect(html).toContain('Excluded from uptime: probe false positive')
+	expect(html).toContain('Package execution probe incident (resolved)')
+	expect(html).not.toMatch(/<details[^>]*\sopen(?:[\s=>])/)
 })

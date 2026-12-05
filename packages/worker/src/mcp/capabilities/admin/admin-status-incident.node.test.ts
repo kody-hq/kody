@@ -86,6 +86,61 @@ test('admin enrollment produces a short-lived proof that status can verify witho
 	).toBeNull()
 })
 
+test('corrected incidents require reviewed inputs and carry server-derived audit attribution', async () => {
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValue(Response.json({ incidents: [] }))
+	vi.stubGlobal('fetch', fetcher)
+	const adminCtx = {
+		...ctx,
+		env: {
+			...ctx.env,
+			APP_DB: {
+				prepare: () => ({
+					bind: () => ({
+						first: async () => ({ id: 1, email, username: 'admin' }),
+					}),
+				}),
+			},
+		} as unknown as Env,
+	}
+	await expect(
+		adminStatusIncidentCapability.handler(
+			{ action: 'exclude', id: 17, confirmPublic: true },
+			adminCtx,
+		),
+	).rejects.toThrow('public reason')
+	await expect(
+		adminStatusIncidentCapability.handler(
+			{ action: 'exclude', id: 17, reason: 'probe false positive' },
+			adminCtx,
+		),
+	).rejects.toThrow('confirmPublic')
+	await expect(
+		adminStatusIncidentCapability.handler(
+			{ action: 'attach', id: 1, confirmPublic: true },
+			adminCtx,
+		),
+	).rejects.toThrow('one component')
+	expect(fetcher).not.toHaveBeenCalled()
+	await adminStatusIncidentCapability.handler(
+		{
+			action: 'exclude',
+			id: 17,
+			reason: 'probe false positive',
+			confirmPublic: true,
+		},
+		adminCtx,
+	)
+	expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual({
+		action: 'exclude',
+		id: 17,
+		reason: 'probe false positive',
+		confirmPublic: true,
+		actor: personIdFromStored(testStableUserIdFromEmail(email)),
+	})
+})
+
 test('does not follow status redirects or accept them as a successful list', async () => {
 	const fetcher = vi
 		.fn<typeof fetch>()

@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
+import type { AttachedStatusIncident } from '@kody-internal/shared/status-manual-incident.ts'
 import {
 	incidentMinutesForDay,
 	uptimeWindowDays,
@@ -31,6 +32,7 @@ import {
 import {
 	ManualIncidents,
 	type ManualIncidentAction,
+	type ManualIncidentResult,
 } from './manual-incidents.ts'
 import {
 	composeGrokBotWakePrompt,
@@ -142,6 +144,14 @@ const dailyStatRetentionDays = 92
 const incidentRetentionMs = 90 * 24 * 60 * 60 * 1000
 const recentIncidentLimit = 20
 
+type ExcludedDay = { day: string; total: number; failed: number }
+type ProbeExclusion = {
+	incident_id: number
+	component: string
+	reason: string
+	counts: string
+}
+
 function toDay(epochMs: number): string {
 	return new Date(epochMs).toISOString().slice(0, 10)
 }
@@ -206,6 +216,11 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			)
 		`)
 		this.ensureIncidentRetrospectiveColumn()
+		this.ctx.storage.sql
+			.exec(`CREATE TABLE IF NOT EXISTS probe_incident_exclusions (
+			incident_id INTEGER PRIMARY KEY, component TEXT NOT NULL, reason TEXT NOT NULL,
+			excluded_at INTEGER NOT NULL, actor TEXT NOT NULL, counts TEXT NOT NULL
+		)`)
 		this.ctx.storage.sql.exec(`
 			CREATE TABLE IF NOT EXISTS notifications (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -581,8 +596,15 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		return this.opsSubscriptions.change(change, Date.now())
 	}
 
-	async changeManualIncident(action: ManualIncidentAction) {
+	async changeManualIncident(
+		action: ManualIncidentAction,
+	): Promise<ManualIncidentResult> {
 		const result = this.ctx.storage.transactionSync(() => {
+			if (action.action === 'exclude')
+				return this.excludeProbeIncident(action, Date.now())
+			if (action.action === 'attach' && this.attachmentHasProbeData(action)) {
+				return { ok: false, error: 'conflict' } as const
+			}
 			const result = this.manualIncidents.change(action, Date.now())
 			const incident = result.ok ? result.incidents[0] : null
 			if (
@@ -617,6 +639,85 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			this.ctx.waitUntil(this.deliverOpsPages())
 		}
 		return result
+	}
+
+	private attachmentHasProbeData(
+		action: Extract<ManualIncidentAction, { action: 'attach' }>,
+	) {
+		return action.windows.some(
+			({ startedAt, resolvedAt }) =>
+				this.ctx.storage.sql
+					.exec(
+						`SELECT 1 FROM daily_stats WHERE component = ? AND day BETWEEN ? AND ? AND total > 0 LIMIT 1`,
+						action.component,
+						toDay(Date.parse(startedAt)),
+						toDay(Date.parse(resolvedAt) - 1),
+					)
+					.toArray().length > 0,
+		)
+	}
+
+	private excludeProbeIncident(
+		action: Extract<ManualIncidentAction, { action: 'exclude' }>,
+		now: number,
+	): ManualIncidentResult {
+		const sql = this.ctx.storage.sql
+		const incident = sql
+			.exec<IncidentRow>(selectIncidentByIdSql, action.id)
+			.toArray()[0]
+		if (!incident) return { ok: false, error: 'not-found' } as const
+		if (
+			incident.resolved_at === null ||
+			sql
+				.exec(
+					`SELECT 1 FROM probe_incident_exclusions WHERE incident_id = ?`,
+					action.id,
+				)
+				.toArray().length > 0
+		)
+			return { ok: false, error: 'conflict' } as const
+		if (incident.started_at < now - sampleRetentionMs) {
+			return { ok: false, error: 'samples-unavailable' } as const
+		}
+		const counts = sql
+			.exec<ExcludedDay>(
+				`SELECT strftime('%Y-%m-%d', checked_at / 1000, 'unixepoch') AS day,
+			        COUNT(*) AS total, SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS failed
+			   FROM samples WHERE component = ? AND checked_at >= ? AND checked_at < ?
+			   GROUP BY day ORDER BY day`,
+				incident.component,
+				incident.started_at,
+				incident.resolved_at,
+			)
+			.toArray()
+		const dailyStats = sql
+			.exec<ExcludedDay>(
+				`SELECT day, total, failed FROM daily_stats WHERE component = ? AND day BETWEEN ? AND ?`,
+				incident.component,
+				toDay(incident.started_at),
+				toDay(incident.resolved_at),
+			)
+			.toArray()
+		const dailyByDate = new Map(dailyStats.map((day) => [day.day, day]))
+		if (
+			!counts.some((day) => day.failed > 0) ||
+			counts.some((day) => {
+				const rollup = dailyByDate.get(day.day)
+				return !rollup || day.total > rollup.total || day.failed > rollup.failed
+			})
+		)
+			return { ok: false, error: 'samples-unavailable' } as const
+		sql.exec(
+			`INSERT INTO probe_incident_exclusions (incident_id, component, reason, excluded_at, actor, counts)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			action.id,
+			incident.component,
+			action.reason,
+			now,
+			action.actor,
+			JSON.stringify(counts),
+		)
+		return { ok: true, incidents: [], excludedAttempts: counts }
 	}
 
 	private loadOpenIncident(component: StatusComponentId) {
@@ -1005,7 +1106,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		id: number,
 	): Promise<
 		| { ok: true; incident: IncidentView }
-		| { ok: false; error: 'not-found' | 'not-resolved' }
+		| { ok: false; error: 'not-found' | 'not-resolved' | 'excluded' }
 	> {
 		const row = this.ctx.storage.sql
 			.exec<IncidentRow>(selectIncidentByIdSql, id)
@@ -1013,6 +1114,15 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		const incident = row ? incidentRowToView(row) : null
 		if (!row || !incident) return { ok: false, error: 'not-found' }
 		if (row.resolved_at === null) return { ok: false, error: 'not-resolved' }
+		if (
+			this.ctx.storage.sql
+				.exec(
+					`SELECT 1 FROM probe_incident_exclusions WHERE incident_id = ?`,
+					id,
+				)
+				.toArray().length > 0
+		)
+			return { ok: false, error: 'excluded' }
 		const resolvedAt = row.resolved_at
 		const now = Date.now()
 		this.ctx.storage.transactionSync(() => {
@@ -1100,13 +1210,26 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		const windowStartMs = Date.parse(
 			`${toDay(now - (uptimeWindowDays - 1) * 24 * 60 * 60 * 1000)}T00:00:00.000Z`,
 		)
-		const incidentSpans = this.loadIncidentSpans(windowStartMs, now)
+		const incidentSpans = this.loadIncidentSpans(windowStartMs, now, true)
+		const attachedIncidents = this.manualIncidents.listAttachments()
+		const exclusions = this.ctx.storage.sql
+			.exec<ProbeExclusion>(
+				`SELECT incident_id, component, reason, counts FROM probe_incident_exclusions
+			 WHERE incident_id IN (SELECT id FROM incidents WHERE resolved_at >= ?)`,
+				windowStartMs,
+			)
+			.toArray()
+		const excludedReasons = new Map(
+			exclusions.map((entry) => [entry.incident_id, entry.reason]),
+		)
 		const components = statusComponents.map((component) =>
 			this.buildComponentSnapshot(
 				component.id,
 				component.name,
 				now,
 				incidentSpans.get(component.id) ?? [],
+				attachedIncidents.filter((entry) => entry.component === component.id),
+				exclusions.filter((entry) => entry.component === component.id),
 			),
 		)
 		const manualIncidents = this.manualIncidents.list()
@@ -1122,8 +1245,12 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			overallStatus,
 			components,
 			openIncidents: this.listIncidents('open'),
-			recentIncidents: this.listIncidents('resolved'),
+			recentIncidents: this.listIncidents('resolved').map((incident) => {
+				const excludedReason = excludedReasons.get(incident.id)
+				return excludedReason ? { ...incident, excludedReason } : incident
+			}),
 			manualIncidents,
+			attachedIncidents,
 			providerIncidents: this.readProviderIncidents(now),
 			productionCommit: this.getMeta(productionCommitMetaKey),
 			runtimeCommit: this.getMeta(runtimeCommitMetaKey),
@@ -1138,6 +1265,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 	private loadIncidentSpans(
 		windowStartMs: number,
 		now: number,
+		omitExcluded = false,
 	): Map<StatusComponentId, Array<IncidentSpan>> {
 		const rows = this.ctx.storage.sql
 			.exec<{
@@ -1146,7 +1274,8 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				resolved_at: number | null
 			}>(
 				`SELECT component, started_at, resolved_at FROM incidents
-				WHERE started_at < ? AND (resolved_at IS NULL OR resolved_at >= ?)`,
+				WHERE started_at < ? AND (resolved_at IS NULL OR resolved_at >= ?)
+					${omitExcluded ? 'AND id NOT IN (SELECT incident_id FROM probe_incident_exclusions)' : ''}`,
 				now,
 				windowStartMs,
 			)
@@ -1169,6 +1298,8 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		name: string,
 		now: number,
 		spans: ReadonlyArray<IncidentSpan>,
+		attachments: ReadonlyArray<AttachedStatusIncident>,
+		exclusions: ReadonlyArray<ProbeExclusion>,
 	): ComponentSnapshot {
 		const stateRows = this.ctx.storage.sql
 			.exec<{ status: string }>(
@@ -1198,15 +1329,35 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			)
 			.toArray()
 		const statsByDay = new Map(statRows.map((row) => [row.day, row]))
+		const excludedByDay = new Map<string, number>()
+		for (const exclusion of exclusions) {
+			for (const day of JSON.parse(exclusion.counts) as Array<ExcludedDay>) {
+				excludedByDay.set(
+					day.day,
+					(excludedByDay.get(day.day) ?? 0) + day.failed,
+				)
+			}
+		}
+		const declaredSpans = mergeIncidentWindows(
+			attachments.flatMap((entry) => entry.windows),
+		)
 		const days: Array<ComponentDayStat> = []
 		for (let offset = uptimeWindowDays - 1; offset >= 0; offset -= 1) {
 			const day = toDay(now - offset * 24 * 60 * 60 * 1000)
 			const stat = statsByDay.get(day)
+			const excluded = excludedByDay.get(day) ?? 0
+			const declaredOutageMinutes = incidentMinutesForDay(
+				day,
+				declaredSpans,
+				now,
+			)
 			days.push({
 				day,
-				total: stat?.total ?? 0,
-				failed: stat?.failed ?? 0,
-				incidentMinutes: incidentMinutesForDay(day, spans, now),
+				total: (stat?.total ?? 0) - excluded + declaredOutageMinutes,
+				failed: (stat?.failed ?? 0) - excluded + declaredOutageMinutes,
+				incidentMinutes:
+					incidentMinutesForDay(day, spans, now) + declaredOutageMinutes,
+				...(declaredOutageMinutes ? { declaredOutageMinutes } : {}),
 			})
 		}
 		const visibleDays = daysFromFirstSample(days)
@@ -1256,4 +1407,23 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		if (!row) return null
 		return incidentRowToView(row)
 	}
+}
+
+function mergeIncidentWindows(
+	windows: ReadonlyArray<{ startedAt: string; resolvedAt: string }>,
+) {
+	const ordered = windows
+		.map((window) => ({
+			startedAt: Date.parse(window.startedAt),
+			resolvedAt: Date.parse(window.resolvedAt),
+		}))
+		.sort((a, b) => a.startedAt - b.startedAt)
+	const merged: typeof ordered = []
+	for (const span of ordered) {
+		const last = merged.at(-1)
+		if (last && span.startedAt <= last.resolvedAt) {
+			last.resolvedAt = Math.max(last.resolvedAt, span.resolvedAt)
+		} else merged.push(span)
+	}
+	return merged
 }
