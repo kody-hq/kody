@@ -225,155 +225,103 @@ An earlier version added `"verification": { "type": "url-secret" }`, so it keeps
 
 ### `0013-declare-credential-needs`
 
-This codemod adds missing fetch-gateway credential slots to `kody.credentials`
-and reports cases that need owner review. It supports credential-need
-enforcement ([#3822](https://github.com/kody-hq/kody/issues/3822)). See
-[computed names](#computed-credential-names) or
-[manual findings and runs](#manual-findings-and-runs).
+Adds missing fetch-gateway slots to `kody.credentials` for credential-need
+enforcement ([#3822](https://github.com/kody-hq/kody/issues/3822)) and reports
+what needs owner review.
 
 #### Literal names
 
 The
-[declaration codemod](../../packages/worker/src/package-codemods/codemods/0013-declare-credential-needs.ts)
-adds a `kody.credentials` slot for each name the package fills through the fetch
-gateway by a literal name and does not declare yet: legacy secret and
-integration-token placeholders, `createAuthenticatedFetch('NAME')`, and the
-secret fields of `secretHeaders.basic` and `oauthClientCredentials`. Names are
-resolved through module and imported constants, as in `0010`. A name that
-`kody.secretMounts` also mounts still gets a slot, because the stored needs
-closure reads only `kody.credentials`.
+[codemod](../../packages/worker/src/package-codemods/codemods/0013-declare-credential-needs.ts)
+adds a slot for each undeclared literal name filled through the gateway: legacy
+secret and integration-token placeholders, `createAuthenticatedFetch('NAME')`,
+and secret fields of `secretHeaders.basic` and `oauthClientCredentials`,
+resolving constants as in `0010`. Names also in `kody.secretMounts` still get a
+slot, because the needs closure reads only `kody.credentials`.
 
 #### Computed credential names
 
-Codemod `0013` traces names built at run time, declares the literal names and
-prefixes it finds, and flags names it still considers unbounded.
-
-It traces names through the package's own source (variables, parameters and
-their call sites inside the package, returned values, and object fields). A
-variable or parameter is read in the function that declares it, and a helper's
-return is read through the call being traced, so a plain string another call
-passes to the same helper (`hasHeader(headers, 'content-type')`) is not a name.
-Object fields match by spelling across every object, so a literal a field holds
-(`{ account: 'default' }`) counts only when it is also a `<name>-<suffix>` head.
-The codemod declares each literal the name can be. Where the traced value is a
-literal, a hyphen, then anything (`` `${DEFAULT}-${purpose}` ``,
-`prefix + '-' + account`, a legacy placeholder naming `stripe-${env}`), it
-declares that literal as a `prefix: true` slot, or sets `prefix: true` on the
-slot already declared. It never writes a prefix that is not a literal in the
-source.
-
 The
 [name tracer](../../packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts)
-uses a recognized `name.startsWith(prefix + '-')` check as a hint that an
-external value follows the convention; it does not prove the check always runs
-before use. A wrapper with a prefix convention and an unchecked override can get
-its prefix slot and still be reported, as can a name with only a literal default
-(`name || 'slack'`).
+follows runtime names through the package's own variables, parameters and
+in-package call sites, returns and object fields. Variables are read in their
+declaring function and helper returns through the traced call, so unrelated
+strings passed to the same helper (`hasHeader(headers, 'content-type')`) are not
+names. Object fields match by spelling, so a field literal
+(`{ account: 'default' }`) counts only as a `<name>-<suffix>` head.
+
+- Each possible literal is declared; a literal-hyphen-anything value
+  (`` `${DEFAULT}-${purpose}` ``, `prefix + '-' + account`, `stripe-${env}`)
+  becomes or marks a `prefix: true` slot. Prefixes are only ever source
+  literals.
+- `name.startsWith(prefix + '-')` is a hint, not proof, so wrappers with an
+  unchecked override, or literal defaults like `name || 'slack'`, can get a slot
+  and still be reported.
 
 #### Manual findings and runs
 
-Each new slot has no `kind` and a fixed description the owner can reword.
-Placeholders resolve by name whatever their slot says, so this changes nothing
-at run time. Helpers that resolve outside the gateway (`packageSecrets`,
-`secretJwtSign`, `integrationTokenRefresh`) get no slot.
+New slots have no `kind` and a fixed rewordable description; placeholders
+resolve by name, so runtime is unchanged. Out-of-gateway helpers
+(`packageSecrets`, `secretJwtSign`, `integrationTokenRefresh`) and
+`credential('key')` / `credentials('key')` keys get no slot (the kind decides
+what `credential()` resolves, and a kindless slot takes only secret, oauth or
+login).
 
-`credential('key')` / `credentials('key')` keys (aliased imports and
-`kody.credential(...)` included) get no slot. A slot's kind decides what
-`credential()` can resolve (a slot with no kind takes only secret, oauth, or
-login credentials), and the source cannot say which kind a key takes.
+`needs_manual` with no slot: undeclared or computed `credential()` keys,
+unbounded computed names, vault refs, invalid slot keys, declared slots whose
+kind cannot fill the use, `credential` passed around rather than called
+(`typeof credential` is fine), and unparseable `package.json`. Nested packages
+read `manifest_path` and files under `source_root`.
+`applyMode: 'published-only'` updates drifted and locked packages without moving
+HEAD; publish skips the approval pause.
 
-The codemod adds no slot and reports `needs_manual` for an undeclared
-`credential()` key, a computed `credential()` key, a computed name its source
-does not bound, a vault ref, a name that is not a valid slot key, a declared
-slot whose kind cannot fill the use, and `credential` passed around instead of
-called (`typeof credential` in a type is not a use). A package whose
-`package.json` does not parse is reported too. For a nested package it reads the
-manifest at the entity source's `manifest_path` and only the files under its
-`source_root`. It uses `applyMode: 'published-only'`, so drifted and locked
-packages are updated without moving default-branch HEAD. Publishing stores the
-new needs closure with the approval pause skipped, as for every codemod.
-
-Run it with `filters.scope: 'credential-need-enforcement'`. A rescan with the
-same filter must come back clean before the enforcement flag is turned on.
+Run with `filters.scope: 'credential-need-enforcement'`; a rescan with that
+filter must be clean before enabling enforcement.
 
 ### `0014-seal-credential-stamps`
 
-Fleet seal for [issue #3836](https://github.com/kody-hq/kody/issues/3836).
-Declares missing `kody.credentials` slots for every stampable literal use
-(`credential("KEY")`, placeholders, `createAuthenticatedFetch`, JWT signing
-names, and literal `kody.mcp.SERVER` names) and fills an inferred description
-when the slot has none. Existing descriptions are never overwritten. Literal MCP
-servers get `kind: "mcp"`; OAuth / integration names get `kind: "oauth"`;
-signing names get `kind: "signing"`.
+Fleet seal for [#3836](https://github.com/kody-hq/kody/issues/3836): declares
+slots for every stampable literal use (`credential("KEY")`, placeholders,
+`createAuthenticatedFetch`, JWT signing names, `kody.mcp.SERVER`) with kinds
+`mcp`, `oauth` or `signing` as appropriate, and fills only missing descriptions.
+Unstampable packages (non-literal names, `|scope=`, `packageSecrets.get`,
+`credential.named`, server eval, dynamic `kody.mcp`) stay `needs_manual`;
+manifest-only `kody.secretMounts` does not block. Prefer `0015` /
+`adminCredentialStampMigrate` first. `applyMode: 'published-only'`.
 
-Packages with unstampable patterns (non-literal names, `|scope=`,
-`packageSecrets.get`, `credential.named`, server eval, dynamic `kody.mcp`) stay
-`needs_manual`. Manifest-only `kody.secretMounts` may stay for stale static
-dependents and does not block sealing. Prefer `0015-convert-credential-stamps` /
-`adminCredentialStampMigrate` for behavior-preserving conversion before leaving
-packages on the publish gate. It uses `applyMode: 'published-only'`.
-
-After apply (or for packages that were already seal-ready), run
-`adminCredentialStampBackfill` to restamp seal-ready packages that still lack a
-KV stamp at the current `published_commit`. A package with a stored stamp is
-limited at runtime to its declared credential slots, including a stamp the fleet
-still calls `would_restamp` (keys or dependency pins drifted). Packages this
-scan reports as `needs_manifest`, `unconvertible`, `deferred_scan_budget`, or
-`failed` have no stamp and keep the legacy credential path until a republish
-stores one. `missingStampPackages` counts only `would_restamp` rows. It does not
-include `unconvertiblePackages`, `needsManifestPackages`,
-`deferredScanBudgetPackages`, or `failedPackages`. The legacy path can be
-removed when one full dry-run (`nextCursor` null) reports every one of those
-counters, plus `missingStampPackages`, as zero. Only `stamped` and
-`skipped_unpublished` remain.
+Then run `adminCredentialStampBackfill` to stamp seal-ready packages lacking a
+KV stamp at `published_commit`. A stored stamp limits runtime to declared slots
+(even when `would_restamp`). `needs_manifest`, `unconvertible`,
+`deferred_scan_budget` and `failed` packages have no stamp and stay on the
+legacy path. `missingStampPackages` counts only `would_restamp`. **Remove the
+legacy path only when one full dry-run (`nextCursor` null) reports
+`missingStampPackages`, `unconvertiblePackages`, `needsManifestPackages`,
+`deferredScanBudgetPackages` and `failedPackages` all zero**, leaving only
+`stamped` and `skipped_unpublished`.
 
 ### `0015-convert-credential-stamps`
 
-Platform migration for
-[issue #3836](https://github.com/kody-hq/kody/issues/3836): convert other
-owners' published packages (including `@kody/*`) when the result is
-stamp-sealable without disruption. Operator surface:
-`adminCredentialStampMigrate` (audited admin mutation; dry-run default).
+Platform migration for [#3836](https://github.com/kody-hq/kody/issues/3836)
+converting other owners' packages (including `@kody/*`) when sealable without
+disruption, via audited `adminCredentialStampMigrate` (dry-run default). Safe
+transforms only: declare allowlisted bare npm deps already imported (today
+`remix@3.0.0`, side-effect imports included) and seal descriptions as in `0014`.
 
-Safe transforms only:
-
-- Declare allowlisted missing bare npm deps the tree already imports, including
-  side-effect imports (today: `remix@3.0.0`).
-- Seal inferred `kody.credentials` descriptions (same plan as `0014`).
-
-Does **not** strip `|scope=package` (or any `|scope=`): unsuffixed secret lookup
-prefers session before package, so removing the suffix would widen resolution.
-Those packages stay on the publish gate. Package-bound Keys can fill that same
-package's declared needs (exact name match or sole candidate), which lets owners
-convert off `|scope=package` placeholders onto needs without new secrets; this
-codemod still does not rewrite those placeholders itself.
-
-Skips without writing when:
-
-- The package is a Kent holdout (`@kentcdodds/raycast`,
-  `@kentcdodds/oauth-integration-health`).
-- Blocking stamp-gate failures remain (run-time names no slot covers,
-  `|scope=package` / `|scope=session`, `packageSecrets.get`, vault placeholders,
-  `server_eval`, `credential.named`, …). Manifest-only `kody.secretMounts` does
-  not block.
-
-Never emails or notifies owners, never creates credential values, and relies on
-the existing republish path so job/trigger enablements stay as they are. Uses
-`applyMode: 'published-only'`. After apply pages finish, run
-`adminCredentialStampBackfill` to write KV stamps. Leftover cleanup is tracked
-in the linked #3836 cleanup issue.
+- Never strips `|scope=`: unsuffixed lookup prefers session before package, so
+  removal would widen resolution. Package-bound Keys can fill that package's
+  needs (exact name or sole candidate), letting owners convert manually.
+- Skips Kent holdouts (`@kentcdodds/raycast`,
+  `@kentcdodds/oauth-integration-health`) and packages with blocking gate
+  failures.
+- Never notifies owners or creates values; republishes normally so enablements
+  stay. `applyMode: 'published-only'`; run `adminCredentialStampBackfill` after.
 
 ### `0016-short-package-app-subdomain-path`
 
-Rewrites `https://{user}.kody.run/packages/{leaf}` (single-label `kody.run`
-subdomain, optional rest of the path, query, and hash) to
-`https://{user}.kody.run/{leaf}`.
-
-- Does **not** rewrite app-origin `/@user/packages/...` paths, Open API
-  `/v1/packages/...` paths, apex `https://kody.run/packages/...`, or nested
-  labels (`https://a.b.kody.run/...`).
-- Emits `needsManual` for a bare `/packages/{leaf}` mention that may mean the
-  hosted subdomain path.
+`https://{user}.kody.run/packages/{leaf}` (single-label subdomain, any rest,
+query, hash) → `https://{user}.kody.run/{leaf}`. Leaves `/@user/packages/...`,
+`/v1/packages/...`, apex `https://kody.run/packages/...` and nested labels;
+`needsManual` for bare `/packages/{leaf}` mentions.
 
 ### `0017-detect-package-app-visitor-authority`
 
