@@ -43,6 +43,28 @@ test('only warns on spread headers it cannot verify and on a Headers instance', 
 	)
 })
 
+test('warns when a type assertion is followed by a different headers value', async () => {
+	await withTree(
+		{
+			'index.ts': [
+				'export function post(url: string, body: string, base: Record<string, string>) {',
+				"  const safe = { ...base, 'x-kody-secret-resolution': 'headers-only' } as const",
+				'  fetch(url, { body, headers: safe })',
+				"  const replaced = { ...base, 'x-kody-secret-resolution': 'headers-only' } as Record<string, string> && {}",
+				'  return fetch(url, { body, headers: replaced })',
+				'}',
+			].join('\n'),
+		},
+		async (root) => {
+			const hits = await findPackageFetchBodyWarnings({
+				entryPath: join(root, 'index.ts'),
+				packageRoot: root,
+			})
+			assert.deepEqual(hits, [{ path: 'index.ts', line: 5 }])
+		},
+	)
+})
+
 async function withTree(
 	files: Record<string, string>,
 	fn: (root: string) => Promise<void>,

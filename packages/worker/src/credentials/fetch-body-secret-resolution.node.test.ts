@@ -199,6 +199,30 @@ test('follows a const with spread headers but warns if init may override it', ()
 })
 
 test.each([
+	[' as const', []],
+	[' as const && {}', [3]],
+	[' as const\nas Record<string, string> && {}', [4]],
+	[' as Record<string, string> && {}', [3]],
+	[' satisfies Record<string, string> && {}', [3]],
+])(
+	'checks the complete const initializer with spread headers: %s',
+	(suffix, expected) => {
+		expect(
+			lines(`
+			const headers = { ...base, 'x-kody-secret-resolution': 'headers-only' }${suffix}
+			fetch(url, { body, headers })
+		`),
+		).toEqual(expected)
+		expect(
+			lines(`
+			const init = { body, headers: { ...base, 'x-kody-secret-resolution': 'headers-only' } }${suffix}
+			fetch(url, init)
+		`),
+		).toEqual(expected)
+	},
+)
+
+test.each([
 	"headers['x-kody-secret-resolution'] = 'on'",
 	'mutate(headers)',
 	'const alias = headers; delete alias["x-kody-secret-resolution"]',

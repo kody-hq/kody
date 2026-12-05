@@ -65,6 +65,7 @@ type FetchLikeCall = {
 type ConstObjectBinding = {
 	name: string
 	text: string
+	completeInitializer: boolean
 	exported: boolean
 	scopeStart: number
 	scopeEnd: number
@@ -260,11 +261,11 @@ function recordDeclaration(
 ) {
 	countBinding(scan, name)
 	if (keyword !== 'const') return
-	const text = readConstObjectInitializer(source, afterName)
-	if (text == null) return
+	const initializer = readConstObjectInitializer(source, afterName)
+	if (initializer == null) return
 	scan.constObjects.push({
 		name,
-		text,
+		...initializer,
 		exported,
 		scopeStart: scan.openBraces.at(-1) ?? -1,
 		scopeEnd: source.length,
@@ -286,7 +287,7 @@ function closeBrace(scan: ModuleScan, index: number) {
 function readConstObjectInitializer(
 	source: string,
 	afterName: number,
-): string | null {
+): Pick<ConstObjectBinding, 'text' | 'completeInitializer'> | null {
 	let index = skipWhitespaceAndComments(source, afterName)
 	if (source[index] === ':') {
 		const assign = findTypeAnnotationEnd(source, index + 1)
@@ -299,14 +300,30 @@ function readConstObjectInitializer(
 	const object = readBalanced(source, index, '{', '}')
 	if (object == null) return null
 	const next = skipWhitespaceAndComments(source, object.end)
-	if (next >= source.length) return object.text
-	const char = source[next]!
-	if (char === ';' || char === ',' || char === '}') return object.text
+	const text = object.text
 	if (/^(?:as|satisfies)[^A-Za-z0-9_$]/.test(source.slice(next, next + 10))) {
-		return object.text
+		const typeAt = skipWhitespaceAndComments(source, next + 2)
+		const completeInitializer =
+			source.startsWith('as', next) &&
+			/^const\b/.test(source.slice(typeAt, typeAt + 6)) &&
+			endsConstInitializer(source, typeAt + 5)
+		return { text, completeInitializer }
 	}
-	const endsLine = source.slice(object.end, next).includes('\n')
-	return endsLine && !/[.[(?+\-*/%&|^<>=!`]/.test(char) ? object.text : null
+	return endsConstInitializer(source, object.end)
+		? { text, completeInitializer: true }
+		: null
+}
+
+function endsConstInitializer(source: string, end: number): boolean {
+	const next = skipWhitespaceAndComments(source, end)
+	if (next === source.length) return true
+	const char = source[next]!
+	if (char === ';' || char === ',' || char === '}') return true
+	return (
+		source.slice(end, next).includes('\n') &&
+		!/[.[(?+\-*/%&|^<>=!`]/.test(char) &&
+		!/^(?:as|satisfies|in|instanceof)\b/.test(source.slice(next, next + 11))
+	)
 }
 
 /** Index of the `=` that ends a `: Type` annotation. */
@@ -365,7 +382,8 @@ function isInlineOrSingleReadConst(
 		return false
 	}
 	return scan.constObjects.some(
-		(binding) => binding.name === text && !binding.exported,
+		(binding) =>
+			binding.name === text && binding.completeInitializer && !binding.exported,
 	)
 }
 
