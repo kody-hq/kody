@@ -4,142 +4,108 @@
 
 ## Account deletion inventory
 
-Account deletion is implemented in `packages/worker/src/app/account-deletion.ts`
-and is intentionally inventory driven. Before inventory it durably sets
-`users.deleting_at`; browser, MCP, package-invocation, and job mutation
-boundaries then reject writes, while the deletion route can still authenticate
-the marked account for retry. Before any destructive step it settles billing:
-for every `active` or `trialing` subscription it first refunds the unused
-remainder of the current period, then cancels; `past_due`, `unpaid`, `paused`,
-and `incomplete` subscriptions are canceled without a refund. The refund lists
-the subscription's ten most recent paid invoices and walks them newest first to
-the first one that took money and has a positive line whose service `period`
-covers `now` (the newest paid invoice can be a
-$0 downgrade proration with
-nothing to give back). For every such line it computes
-`floor(lineAmount * (period.end - now) / (period.end - period.start))` in the
-smallest currency unit and issues one Stripe credit note with a
-`lines[n]` entry per line, `refund_amount` set to the previewed credit-note
-total, `reason=order_change`, the memo
-`Prorated refund for unused time after account deletion`,
-`metadata.kody_account_deletion=1`, and `metadata.kody_subscription_id`. The
-invoice line's `amount` is gross (before promotion-code discounts and exclusive
-tax), and Stripe prorates each line's discounts and tax into the credit note, so
-the previewed total — not the raw fraction — is what the customer gets back.
-The refund is capped at `amount_paid` minus every issued credit note already on
-the invoice (any issuer, paginated to the end), because an upgrade invoice nets
-a positive new-plan line against a negative old-plan credit; a preview above the
-cap is scaled down by `cap / previewedTotal` and previewed again, up to six
-times (see [`entitlements.md`](../entitlements.md#account-deletion-refunds)).
-Nothing is refunded when no paid invoice covers the period (an unconverted
-trial, or only past periods), every amount floors to zero, the cap is zero or
-less, the preview totals zero (a fully discounted line), or Stripe reports the
-invoice's charge already refunded in full. Two edge cases skip the refund
-without blocking the deletion, each audited as `account` /
-`account_deletion_refund_skipped` / `failure`: a scaled preview that still
-exceeds the cap after every pass (reason `unfittable:${currency}:${cap}`,
-logged as `account_deletion_refund_unfittable`), and an invoice whose credit
-note listing is too long to trust. That second skip records reason
-`credit_notes_incomplete:${invoiceId}`. It logs `account_deletion_refund_credit_notes_incomplete`.
-An under-counted listing would over-refund.
+`packages/worker/src/app/account-deletion.ts`, inventory driven. Order:
 
-Any other Stripe rejection — including a credit amount Stripe says exceeds what
-is creditable, which means Kody's math disagrees with the invoice — raises
-`AccountDeletionBillingError`, matching a failed cancel. The marker is released
-and the account is retained (like an inventory failure) so the customer is never
-billed for an account that no longer exists and never loses a refund silently.
-Retries are idempotent: already-canceled or missing subscriptions count as
-canceled, and an invoice that already carries an issued credit note with the
-`kody_account_deletion=1` metadata marker (the memo alone never counts) is
-reported but not refunded again. Each newly issued refund is audited as
-`account` / `account_deletion_refund` with reason `${currency}:${amountMinor}`
-(hashed email only). The deletion result carries `stripeRefunds`
-(`subscriptionId`, `amountMinor`, `currency`, `invoiceId`, `creditNoteId`) so
-the delete route can show the amount to the user. After cancelling, the
-customer's credit notes are listed and every issued Kody-marked note is added,
-so a retry still reports refunds an earlier attempt issued for subscriptions
-that are no longer billable. Stripe customer deletion stays a best-effort
-warning after cleanup. The operation then performs idempotent out-of-band and
-OAuth cleanup. Any critical cleanup failure preserves D1, the marker, and the
-user row for retry. Only after cleanup succeeds does one atomic D1 batch delete
-or clear all user rows and the `users` row. Each step records deleted counts,
-updated counts for cleared references, and warnings so the HTTP response states
-what was removed and what needs operator attention. Re-running the operation is
-safe: missing rows, missing KV keys, missing vectors, deleted Artifacts repos,
-and already-cleared Durable Objects are treated as successful no-ops or
-warning-only failures.
+1. **Mark:** durably set `users.deleting_at`. Browser, MCP, package-invocation
+   and job mutation boundaries reject writes; the deletion route still
+   authenticates the account for retry.
+2. **Settle billing** before anything destructive. `active` / `trialing`: refund
+   the unused period, then cancel. `past_due`, `unpaid`, `paused`, `incomplete`:
+   cancel, no refund.
+3. **Cleanup:** idempotent out-of-band and OAuth cleanup. A critical failure
+   keeps D1, the marker and the user row for retry.
+4. **Finalize:** one atomic D1 batch deletes or clears all user rows and the
+   `users` row. Each step records deleted counts, cleared-reference counts and
+   warnings for the HTTP response. Re-runs treat missing rows, KV keys, vectors,
+   Artifacts repos and cleared DOs as no-ops or warnings. Stripe customer
+   deletion is a best-effort warning after cleanup.
 
-All four dedicated `system_email_*` graph tables are intentionally excluded from
-account deletion. They are operator-owned mail for reserved platform addresses,
-not portable user content. The scheduled system-email lane applies its 90-day
-age policy, 5,000-message cap, and blob-before-row deletion against the
-dedicated authority.
+**Refund math** (see
+[`entitlements.md`](../entitlements.md#account-deletion-refunds)):
 
-Platform-feedback rows follow two account-deletion behaviors. Deleting the
-submitting account deletes its submissions. When a deleted account was an admin
-reviewer for another user's surviving submission, deletion clears the reviewer
-reference so the row does not retain attribution to a nonexistent account.
+- Walk the subscription's ten newest paid invoices newest first to the first
+  that took money and has a positive line whose `period` covers `now` (the
+  newest can be a $0 downgrade proration).
+- Per such line, credit
+  `floor(lineAmount * (period.end - now) / (period.end - period.start))` minor
+  units, in one Stripe credit note: a `lines[n]` entry per line, `refund_amount`
+  = previewed total, `reason=order_change`, memo
+  `Prorated refund for unused time after account deletion`,
+  `metadata.kody_account_deletion=1`, `metadata.kody_subscription_id`. Line
+  `amount` is gross; Stripe prorates discounts and tax, so the preview total is
+  what the customer gets.
+- **Cap:** `amount_paid` minus every issued credit note on the invoice (any
+  issuer, fully paginated), since upgrade invoices net new against old plan
+  lines. Over-cap previews scale by `cap / previewedTotal` and re-preview, up to
+  six times.
+- **No refund** when no paid invoice covers the period (unconverted trial, past
+  periods), amounts floor to zero, cap ≤ 0, preview is zero, or Stripe reports
+  the charge fully refunded.
+- **Skip without blocking**, audited `account` /
+  `account_deletion_refund_skipped` / `failure`: still over cap after all passes
+  (reason `unfittable:${currency}:${cap}`, log
+  `account_deletion_refund_unfittable`), or a credit-note listing too long to
+  trust (reason `credit_notes_incomplete:${invoiceId}`, log
+  `account_deletion_refund_credit_notes_incomplete`; undercounting would
+  over-refund).
+- **Any other Stripe rejection** (including "exceeds creditable", meaning Kody's
+  math disagrees) raises `AccountDeletionBillingError` like a failed cancel:
+  marker released, account retained, so nobody is billed for a deleted account
+  or silently loses a refund.
+- **Retries:** canceled or missing subscriptions count as canceled; an invoice
+  with an issued note carrying `kody_account_deletion=1` (memo alone never
+  counts) is reported, not refunded again. New refunds audit `account` /
+  `account_deletion_refund` with `${currency}:${amountMinor}` (hashed email
+  only). The result's `stripeRefunds` (`subscriptionId`, `amountMinor`,
+  `currency`, `invoiceId`, `creditNoteId`) also lists Kody-marked notes from
+  earlier attempts, read after cancelling.
 
-Deletion must cover these user-owned surfaces:
+**Not deleted with the account:** the four `system_email_*` tables
+(operator-owned mail; the system-email lane applies 90-day age, 5,000-message
+cap and blob-before-row deletion). Platform feedback: the submitter's rows are
+deleted; a deleted admin reviewer reference on someone else's row is cleared.
 
-- **D1:** every live table with `user_id` / `*_user_id` ownership columns, plus
-  transitive children (`secret_entries`) and listing children for
-  community-owned listings. The guardrail test in
-  `packages/worker/src/account/data-targets.node.test.ts` applies the live
-  migrations to SQLite and fails if a user-owned schema column lacks schema
-  coverage in the runtime target list or if that list references a stale column.
+Surfaces deletion must cover:
+
+- **D1:** every live table with `user_id` / `*_user_id`, transitive children
+  (`secret_entries`) and listing children of community listings.
+  `packages/worker/src/account/data-targets.node.test.ts` applies live
+  migrations to SQLite and fails on an uncovered user-owned column or a stale
+  target.
 - **Durable Objects:** `JobManager`, `StorageRunner`, `RepoSession`,
   `RepoSessionIndex`, `PackageRealtimeSession`, `McpClientHub`, `RunLog`,
-  `UserMeter`, `StripePlanRefresh`, `Mailbox`, and `FileStore` are purged
-  through account-deletion RPCs after their identifiers are collected (`RunLog`,
-  `UserMeter`, `StripePlanRefresh`, `Mailbox`, `RepoSessionIndex`, and
-  `FileStore` are one object per user and need no D1 id scan). Account deletion
-  first captures the authoritative USER raw-MIME and attachment references
-  through `Mailbox.listBlobReferences`, deletes those owner-safe R2 keys plus
-  defensive owner-prefix sweeps, and only then calls `Mailbox.purge()`. The
-  purge clears DO SQLite only (see
-  [Mailbox](services.md#durable-objects-mailbox)). `MCP` objects remain SDK
-  session-keyed, while `mcp_agent_sessions` indexes each Durable Object id by
-  authenticated stable user id so account deletion can purge stored props,
-  conversation state, raw-fetch state, and transport storage before revoking
-  OAuth grants.
-- **Vectorize:** memory, job, and saved-package vector ids are derived from D1
-  rows and removed with `deleteByIds`. Each surface in
-  `accountUserOwnedVectorizeSurfaces` declares its row source: memory and
-  saved-package ids come from `APP_DB` tables, while job ids come from the jobs
-  worker over the `JOBS` binding (`listJobIdsForUser`, live plus archived job
-  ids) because `APP_DB` has no `jobs` table (ADR 0016). Inventory fails rather
-  than skipping when `JOBS` is unbound. Matching `vector_embed_fingerprints`
-  rows are deleted by `vector_id` on those writes; account deletion clears
-  remaining rows for that `user_id`.
-- **R2:** raw USER email MIME and attachment blobs in `EMAIL_BLOBS` are
-  inventoried by `Mailbox.listBlobReferences`; the Mailbox store derives raw
-  keys from owner/message ids and emits only canonical external-attachment keys.
-  Deletion also performs per-user prefix cleanup (`email-raw:v1:{userId}/` and
-  `email-attachment:v1:{userId}/`) as defense in depth. A failed inventory or
-  object delete aborts Mailbox purge and D1 finalization, preserving the
-  deletion marker and Mailbox rows for retry. Rows owned by `system:email` keep
-  their blobs here (they are not user data); those blobs are removed when
-  system-email retention deletes messages through the D1 helper.
-  `Mailbox.purge()` never deletes R2 objects. File revision and collaboration
-  checkpoint bytes in `FILE_BLOBS` are inventoried by `FileStore.inventory`
-  (`collectAccountR2Inventory`) when `FILE_STORE` is bound. Account deletion
-  does not delete those keys from the inventory list: `FileStore.purge`
-  prefix-deletes `files:v1/{ownerId}/` then clears the catalog. RepoSession
-  workspace spill in `REPO_SESSION_BLOBS` is ephemeral scratch keyed by Durable
-  Object id (`repo-session:{durableObjectId}/`). Account deletion enumerates
-  session ids and each `purgeSession` prefix-purges that object's keys after
-  `deleteAll`.
-- **KV:** published bundle artifact keys, source/manifest snapshot keys,
-  community listing snapshots, package-skills index keys, package codemod revert
-  keys, and MCP OAuth refresh-family snapshot/replay keys
-  (`derived-cache:v1:mcp-oauth-refresh-{family,replay}:{userId}:`) in
-  `BUNDLE_ARTIFACTS_KV` are deleted before D1 projection rows are removed. OAuth
-  token/grant KV is owned by the OAuth provider and is handled through provider
-  grant revocation rather than app-level key scans.
-- **Cloudflare Artifacts:** source repos referenced by `entity_sources` and the
-  per-user `RepoSessionIndex` catalog are deleted through the REST client in
-  `packages/worker/src/repo/artifacts.ts`.
+  `UserMeter`, `StripePlanRefresh`, `Mailbox`, `FileStore` via deletion RPCs
+  (the per-user ones, `RunLog`, `UserMeter`, `StripePlanRefresh`, `Mailbox`,
+  `RepoSessionIndex`, `FileStore`, need no D1 id scan). `MCP` objects are SDK
+  session-keyed; `mcp_agent_sessions` maps DO ids to stable user id so props,
+  conversation, raw-fetch and transport state purge before OAuth grants are
+  revoked.
+- **Mailbox + `EMAIL_BLOBS`:** first `Mailbox.listBlobReferences` (raw keys from
+  owner/message ids, canonical external attachment keys), delete those keys plus
+  defensive prefixes `email-raw:v1:{userId}/` and
+  `email-attachment:v1:{userId}/`, then `Mailbox.purge()` (DO SQLite only, never
+  R2; see [Mailbox](services.md#durable-objects-mailbox)). A failed inventory or
+  delete aborts purge and finalization for retry. `system:email` blobs are not
+  user data and leave via system-email retention.
+- **`FILE_BLOBS`:** inventoried by `FileStore.inventory`
+  (`collectAccountR2Inventory`) when `FILE_STORE` is bound but not deleted by
+  key; `FileStore.purge` prefix-deletes `files:v1/{ownerId}/` then clears the
+  catalog.
+- **`REPO_SESSION_BLOBS`:** ephemeral scratch at
+  `repo-session:{durableObjectId}/`; each enumerated session's `purgeSession`
+  prefix-purges after `deleteAll`.
+- **Vectorize:** memory, job and saved-package ids from D1 via `deleteByIds` per
+  `accountUserOwnedVectorizeSurfaces`. Job ids come from the jobs worker over
+  `JOBS` (`listJobIdsForUser`, live and archived; APP_DB has no `jobs`, ADR
+  0016); inventory fails when `JOBS` is unbound. Matching
+  `vector_embed_fingerprints` go with each write; leftovers clear by `user_id`.
+- **KV (`BUNDLE_ARTIFACTS_KV`, before D1 projections):** published bundle
+  artifacts, source/manifest snapshots, community listing snapshots,
+  package-skills index, codemod revert keys, MCP OAuth refresh-family keys
+  (`derived-cache:v1:mcp-oauth-refresh-{family,replay}:{userId}:`). OAuth
+  token/grant KV belongs to the provider and leaves through grant revocation.
+- **Cloudflare Artifacts:** repos referenced by `entity_sources` and the
+  `RepoSessionIndex` catalog, via `packages/worker/src/repo/artifacts.ts`.
 
 ## Organizations a deleted person leaves behind
 
