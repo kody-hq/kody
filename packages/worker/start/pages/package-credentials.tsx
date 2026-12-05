@@ -18,8 +18,8 @@ import {
 	PackageRepoTabPanel,
 	renderPackageRepoChrome,
 } from '../components/package-repo-nav.tsx'
-import { cardCss, cardTitleCss } from '#universal/styles/style-primitives.ts'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { cardTitleCss, getCardCss } from '#universal/styles/style-primitives.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 import { detailArticleCss } from '../components/community-detail-sections.tsx'
 import {
 	packageCredentialsQueryFilter,
@@ -67,8 +67,9 @@ function renderViewError(input: { pageUrl: string; error: string }) {
 			role="alert"
 			data-testid="package-credentials-error"
 			css={{
-				...cardCss,
-				borderLeft: `4px solid ${colors.danger}`,
+				...getCardCss({
+					accentEdge: { side: 'left', tone: 'danger', width: 'lg' },
+				}),
 				justifyItems: 'start',
 				gap: spacing.sm,
 			}}

@@ -87,7 +87,7 @@
 		"test": {
 			"executor": "nx:run-commands",
 			"options": {
-				"command": "vitest run --project node-unit --project workers-unit"
+				"command": "node tools/run-unit-test-shards.ts"
 			}
 		},
 		"test-node": {

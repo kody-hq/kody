@@ -277,3 +277,35 @@ test('parseServerTimingDurations reads dur per name and keeps the first of a nam
 	)
 	assert.equal(parseServerTimingDurations(null).size, 0)
 })
+
+test('hop recordings attribute time outside the session and inside storage dispatch without double counting', async () => {
+	const { privateKeyJwk } = await generateContextKey()
+	const hopStats: RunHopStats = { count: 0, totalMs: 0, recording: [] }
+	const scoped = runScopedFetch({
+		apiUrl: 'https://api.example',
+		ecid: 'ec_test',
+		runId: 'run_detail',
+		privateKey: await importContextKey(privateKeyJwk),
+		hopStats,
+		fetchFn: async () =>
+			new Response('', {
+				headers: {
+					'Server-Timing':
+						'auth;dur=30, lease;dur=20, lease_session;dur=4, operation;dur=40, dispatch;dur=36, storage_authority;dur=5, storage_limit;dur=7, storage_usage;dur=8, storage_set_rpc;dur=11',
+				},
+			}),
+	})
+	await scoped('https://api.example/v1/capability-proxy/call', {
+		method: 'POST',
+		body: '{}',
+	})
+	const sample = hopStats.recording?.[0]
+	assert.equal(sample?.serverMs, 70)
+	assert.equal(sample?.leaseOutsideSessionMs, 16)
+	assert.equal(sample?.leaseSessionMs, 4)
+	assert.equal(sample?.dispatchMs, 36)
+	assert.equal(sample?.storageAuthorityMs, 5)
+	assert.equal(sample?.storageLimitMs, 7)
+	assert.equal(sample?.storageUsageMs, 8)
+	assert.equal(sample?.storageSetRpcMs, 11)
+})

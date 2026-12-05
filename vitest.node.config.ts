@@ -1,12 +1,13 @@
 import { resolve } from 'node:path'
 import { defineProject, mergeConfig } from 'vitest/config'
+import { nodeForkTestFiles, nodeTestGlobs } from './tools/node-test-pool.ts'
 import {
 	rootDir,
 	sharedProjectConfig,
 	sharedTestExclude,
 } from './vitest-shared.ts'
 
-export default mergeConfig(
+const config = mergeConfig(
 	sharedProjectConfig,
 	defineProject({
 		ssr: {
@@ -146,7 +147,6 @@ export default mergeConfig(
 		test: {
 			name: 'node-unit',
 			environment: 'node',
-			include: ['**/*.node.test.ts', '**/*.node.test.tsx'],
 			exclude: [...sharedTestExclude],
 			globalSetup: [resolve(rootDir, 'tools/vitest-global-setup-node.ts')],
 			// Merged with the shared setupFiles (console spies). Routes the
@@ -165,3 +165,22 @@ export default mergeConfig(
 		},
 	}),
 )
+
+const forkFiles = nodeForkTestFiles(rootDir, sharedTestExclude)
+
+export function nodeUnitProject(pool: 'forks' | 'threads') {
+	return mergeConfig(
+		config,
+		defineProject({
+			test: {
+				name: pool === 'forks' ? 'node-unit' : 'node-unit-threads',
+				pool,
+				isolate: true,
+				include: pool === 'forks' ? forkFiles : nodeTestGlobs,
+				exclude: pool === 'forks' ? [] : forkFiles,
+			},
+		}),
+	)
+}
+
+export default nodeUnitProject('forks')

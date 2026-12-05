@@ -905,6 +905,20 @@ test('invokePackageExport stores terminal failures for execution errors and miss
 		})
 	}
 
+	const storageMoving = new Error(
+		'storage_moving: this package storage is moving to another org; retry shortly.',
+	)
+	runMock.mockResolvedValue({ error: storageMoving, logs: [] })
+	expect(
+		await invoke(db, dispatchRequest('evt-storage-moving', fromGateway)),
+	).toMatchObject({
+		status: 503,
+		body: {
+			ok: false,
+			error: { code: 'storage_moving', message: storageMoving.message },
+		},
+	})
+
 	runMock.mockClear()
 	const missingExport = () =>
 		invoke(

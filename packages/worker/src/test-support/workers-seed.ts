@@ -140,6 +140,14 @@ export async function ensurePackageSubscriptionTestSchema(db: D1Database) {
 			created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 			PRIMARY KEY (user_id, old_slug)
 		)`,
+		`CREATE TABLE IF NOT EXISTS package_owner_redirects (
+			old_owner_id TEXT NOT NULL,
+			old_slug TEXT NOT NULL,
+			package_id TEXT NOT NULL,
+			transfer_id TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			PRIMARY KEY (old_owner_id, old_slug)
+		)`,
 		entitySourcesTableSql,
 		`CREATE TABLE IF NOT EXISTS package_capability_approvals (
 			id TEXT PRIMARY KEY NOT NULL,

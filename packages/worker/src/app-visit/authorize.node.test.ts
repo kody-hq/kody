@@ -201,6 +201,61 @@ test('a member visits an app in their org as themselves', async () => {
 	})
 })
 
+test('an app moved to another org is visited on its old host as its current org', async () => {
+	const t = await setup()
+	const betaId = ownerIdFromStored('org-beta')
+	t.sqlite
+		.prepare(
+			`INSERT INTO orgs (id, slug, display_name, created_at, updated_at)
+			 VALUES (?, 'beta', 'Beta', ?, ?)`,
+		)
+		.run(betaId, now, now)
+	t.sqlite
+		.prepare(
+			`INSERT INTO handles (handle, org_id, created_at) VALUES ('beta', ?, ?)`,
+		)
+		.run(betaId, now)
+	t.sqlite
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'owner', ?)`,
+		)
+		.run(betaId, ownerId, now)
+	// Its own slug: earlier visits cache acme's lookups per isolate.
+	await insertSavedPackage(t.env.APP_DB, {
+		id: 'pkg-moved',
+		user_id: betaId,
+		name: '@beta/moved',
+		description: 'moved',
+		tags_json: '[]',
+		search_text: null,
+		source_id: 'source-pkg-moved',
+		has_app: 1,
+		has_skills: 0,
+		hidden: 0,
+		is_private: 1,
+	})
+	t.sqlite
+		.prepare(
+			`INSERT INTO package_owner_redirects
+				(old_owner_id, old_slug, package_id, transfer_id, created_at)
+			 VALUES (?, 'moved', 'pkg-moved', 'transfer-1', ?)`,
+		)
+		.run(teamId, now)
+	expect(await t.visit(t.requestFor(ownerId), 'moved')).toMatchObject({
+		kind: 'ok',
+		owner: { userId: betaId, username: 'beta' },
+		app: { id: 'pkg-moved', userId: betaId },
+		movedFromHost: true,
+		visitor: { userId: ownerId, role: 'owner' },
+	})
+	// Acme's member has no role in beta, so the move does not carry their access.
+	expect(await t.visit(t.requestFor(memberId), 'moved')).toMatchObject({
+		kind: 'forbidden',
+		owner: { userId: betaId },
+	})
+})
+
 test('a person shared one app visits it from another org, and nothing else there', async () => {
 	const t = await setup()
 	const ok = await t.visit(t.requestFor(outsiderId))

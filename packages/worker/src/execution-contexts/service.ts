@@ -2311,6 +2311,11 @@ export async function daemonStatus(
 				return null
 			},
 		)
+		// Like the daemon log, these name host paths and updater output.
+		if (daemon && !access.isOperator) {
+			const { problems: _problems, updates: _updates, ...shared } = daemon
+			daemon = shared
+		}
 	}
 	return {
 		id: row.id,

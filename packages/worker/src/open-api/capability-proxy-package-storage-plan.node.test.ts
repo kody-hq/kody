@@ -8,6 +8,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import type * as EntitlementsService from '#worker/entitlements/service.ts'
 import type * as StorageBucketsService from '#worker/storage-buckets/service.ts'
+import type { ServerTimingEntry } from '#worker/server-timing.ts'
 import { createCapabilityProxyPackageHostTools } from './capability-proxy-package-grants.ts'
 
 // 22.9 MB already stored: over the Free 16 MiB limit, far under Pro.
@@ -114,7 +115,10 @@ function memberInTeamOrg() {
 	})
 }
 
-async function setFromLocalRun(teamPlan: 'free' | 'pro') {
+async function setFromLocalRun(
+	teamPlan: 'free' | 'pro',
+	serverTiming?: Array<ServerTimingEntry>,
+) {
 	const db = createDb(teamPlan)
 	const { env, writeLimits } = createEnv(db)
 	const callerContext = memberInTeamOrg()
@@ -130,6 +134,7 @@ async function setFromLocalRun(teamPlan: 'free' | 'pro') {
 	const tools = await createCapabilityProxyPackageHostTools({
 		env,
 		callerContext,
+		serverTiming,
 	})
 	const result = tools.packageStorageSet?.({
 		packageId: binding,
@@ -144,6 +149,18 @@ test('a member running a Pro org package locally gets the org storage limit', as
 	await expect(result).resolves.toEqual({ ok: true })
 	expect(writeLimits).toHaveLength(1)
 	expect(writeLimits[0]).toBeGreaterThan(usedBytes)
+})
+
+test('storage set reports authority, live limit, usage and write RPC phases', async () => {
+	const timing: Array<ServerTimingEntry> = []
+	const { result } = await setFromLocalRun('pro', timing)
+	await expect(result).resolves.toEqual({ ok: true })
+	expect(timing.map(({ name }) => name)).toEqual([
+		'storage_authority',
+		'storage_limit',
+		'storage_usage',
+		'storage_set_rpc',
+	])
 })
 
 test('a member running a Free org package locally stays on the Free limit', async () => {

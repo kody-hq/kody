@@ -46,7 +46,7 @@ INSERT INTO grant_permissions VALUES ('grant', 'secret:read'), ('grant', 'secret
 	)
 	const migration = readFileSync(
 		new URL(
-			'../../migrations/0364-restore-rollback-readable-credential-permissions.sql',
+			'../../migrations/0369-restore-rollback-readable-credential-permissions.sql',
 			import.meta.url,
 		),
 		'utf8',

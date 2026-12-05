@@ -7,7 +7,6 @@ import { expect, test } from 'vitest'
 import { finishRunRecord, summarizePackageFailures } from './service.ts'
 import type { RunRecordContext } from './types.ts'
 
-const windowStartMs = Date.parse('2026-10-11T02:51:00.000Z')
 const minuteMs = 60 * 1000
 const iso = (ms: number) => new Date(ms).toISOString()
 
@@ -45,6 +44,7 @@ async function recordFailure(input: {
 }
 
 test('summarizePackageFailures counts header-only refusals and flagged failures without returning messages', async () => {
+	const windowStartMs = Date.now() - 60 * minuteMs
 	const userId = ownerIdFromStored(`placement-failures-${crypto.randomUUID()}`)
 	await recordFailure({
 		userId,

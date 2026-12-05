@@ -53,6 +53,9 @@ import {
 	type PackageSecurityAuditDetailView,
 } from '#universal/package-security-audit-rubric.ts'
 import {
+	getAccentCalloutCss,
+	getCardCss,
+	getInsetCardCss,
 	layoutMaxWidths,
 	type ButtonSize,
 	type ButtonVariant,
@@ -492,6 +495,41 @@ const uiGallerySections: ReadonlyArray<{
 		),
 	},
 	{
+		id: 'accent-edge',
+		title: 'Accent edge',
+		render: () => (
+			<>
+				<GalleryRow label="sides">
+					{accentEdgeSides.map((side) => (
+						<div
+							key={side}
+							css={getInsetCardCss({ accentEdge: { side, tone: 'accent' } })}
+						>
+							{side}
+						</div>
+					))}
+				</GalleryRow>
+				<GalleryRow label="tones">
+					{accentEdgeTones.map((tone) => (
+						<div
+							key={tone}
+							css={getCardCss({
+								accentEdge: { side: 'left', tone, width: 'lg' },
+							})}
+						>
+							{tone}
+						</div>
+					))}
+				</GalleryRow>
+				<GalleryRow label="callout">
+					<div css={getAccentCalloutCss()}>
+						Kody saves every change below at once.
+					</div>
+				</GalleryRow>
+			</>
+		),
+	},
+	{
 		id: 'text-link',
 		title: 'TextLink',
 		render: () => (
@@ -550,6 +588,14 @@ const uiGallerySections: ReadonlyArray<{
 ]
 
 const badgeTones = ['neutral', 'accent', 'warning', 'danger'] as const
+const accentEdgeSides = ['left', 'right', 'top', 'bottom'] as const
+const accentEdgeTones = [
+	'neutral',
+	'muted',
+	'accent',
+	'warning',
+	'danger',
+] as const
 
 function MenuDemo() {
 	const [wrap, setWrap] = useState(true)

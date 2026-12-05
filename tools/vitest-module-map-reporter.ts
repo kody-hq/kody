@@ -12,6 +12,7 @@ import {
 	parseWorkerMainExports,
 	pruneUnusedWorkerMainModules,
 } from './test-module-map-worker-main.ts'
+import { unitTestSuite } from './unit-test-projects.ts'
 
 /** Repo-relative path for a Vitest module ID, or null for deps and virtual modules. */
 export function repoModulePath(root: string, moduleId: string) {
@@ -64,9 +65,10 @@ export default class TestModuleMapReporter implements Reporter {
 						cache: this.#importGraphCache,
 					})
 				: rawLoaded
-		const tests = this.#projects.get(project) ?? new Map()
+		const suite = unitTestSuite(project)
+		const tests = this.#projects.get(suite) ?? new Map()
 		tests.set(test, loaded)
-		this.#projects.set(project, tests)
+		this.#projects.set(suite, tests)
 	}
 
 	onTestRunEnd() {

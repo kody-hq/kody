@@ -52,6 +52,8 @@ export type OrgTransferSummary = {
 	clashes: Array<OrgTransferFinding>
 	blockers: Array<OrgTransferFinding>
 	warnings: Array<OrgTransferFinding>
+	/** Selected-package transfer findings (adminPackageTransfer only). */
+	scope?: Record<string, unknown>
 	/** Always present, including when the source owns no live memories. */
 	kept: {
 		memories: {

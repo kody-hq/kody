@@ -266,6 +266,84 @@ test('a failed update keeps the old version and backs off', async () => {
 	assert.equal(update.backoffMs(10), 24 * 3_600_000)
 })
 
+test('a deleted daemon node does not block the update: the smoke test runs the node that still exists', async () => {
+	const gone = '/opt/homebrew/Cellar/node/26.13.1_4/bin/node'
+	const opt = '/opt/homebrew/opt/node/bin/node'
+	const ran: Array<string> = []
+	const store = freshStore()
+	const result = await update.checkForUpdate({
+		selfVersion: '3.71.8',
+		enabled: true,
+		store,
+		fetchFn: registry({ version: '3.71.12' }),
+		deps: {
+			...deps,
+			node: () => ({ path: opt, version: '26.14.0' }),
+			smokeTest: (entry, node) => {
+				ran.push(node)
+				return smokeOk(entry)
+			},
+		},
+	})
+	assert.equal(result.kind, 'ready')
+	assert.deepEqual(ran, [opt])
+	assert.ok(!ran.includes(gone))
+
+	// No node at all: the error says what happened and how to fix it.
+	const none = await update.checkForUpdate({
+		selfVersion: '3.71.8',
+		enabled: true,
+		store: freshStore(),
+		fetchFn: registry({ version: '3.71.12' }),
+		deps: { ...deps, node: () => null },
+	})
+	assert.equal(none.kind, 'failed')
+	assert.match(
+		(none as { error: string }).error,
+		/no Node\.js to run kody 3\.71\.12 with: .* no longer exists \(a Node\.js upgrade removes the old version folder\).*then run: kody daemon install/,
+	)
+})
+
+test("a node outside the new version's engines range keeps the old version", async () => {
+	const store = freshStore()
+	const tarball = gzipSync(
+		Buffer.concat([
+			tarEntry(
+				'package/package.json',
+				JSON.stringify({
+					name: '@kodycodes/cli',
+					version: '3.72.0',
+					engines: { node: '>=22.19' },
+				}),
+			),
+			tarEntry('package/dist/bin.js', "console.log('3.72.0')\n"),
+			Buffer.alloc(1024),
+		]),
+	)
+	let smoked = false
+	const result = await update.checkForUpdate({
+		selfVersion: '3.71.8',
+		enabled: true,
+		store,
+		fetchFn: registry({ version: '3.72.0', tarball }),
+		deps: {
+			...deps,
+			node: () => ({ path: '/usr/local/bin/node', version: '20.11.0' }),
+			smokeTest: (entry) => {
+				smoked = true
+				return smokeOk(entry)
+			},
+		},
+	})
+	assert.equal(result.kind, 'failed')
+	assert.equal(
+		(result as { error: string }).error,
+		'kody 3.72.0 needs Node.js >=22.19, but /usr/local/bin/node is v20.11.0. Install a supported Node.js, then run: kody daemon install',
+	)
+	assert.equal(smoked, false)
+	assert.equal(update.readCurrent(store), null)
+})
+
 test('a tarball path outside the package is refused', () => {
 	const dest = mkdtempSync(join(tmpdir(), 'kody-extract-'))
 	assert.throws(
@@ -434,6 +512,52 @@ test('the supervisor relaunches onto newer versions and falls back when one cras
 		null,
 		'a version that crashed on start is not retried right away',
 	)
+})
+
+test('the supervisor relaunches with the node that still exists, and stays put when there is none', async () => {
+	const store = freshStore()
+	await update.checkForUpdate({
+		selfVersion: '3.11.0',
+		enabled: true,
+		store,
+		fetchFn: registry({ version: '3.16.1' }),
+		deps,
+	})
+	const first = update.readCurrent(store)!
+	const commands: Array<string> = []
+	const lines: Array<string> = []
+	const outcome = await update.superviseNewerVersion({
+		first,
+		selfVersion: '3.11.0',
+		args: [],
+		log: (line) => lines.push(line),
+		store,
+		node: () => '/opt/homebrew/opt/node/bin/node',
+		spawnFn: ((command: string) => {
+			commands.push(command)
+			const child = new FakeChild()
+			setTimeout(() => child.emit('exit', 0, null), 5)
+			return child
+		}) as never,
+	})
+	assert.deepEqual(outcome, { kind: 'exit', code: 0 })
+	assert.deepEqual(commands, ['/opt/homebrew/opt/node/bin/node'])
+	assert.match(
+		lines.join('\n'),
+		/with \/opt\/homebrew\/opt\/node\/bin\/node, since .* no longer exists/,
+	)
+
+	const none = await update.superviseNewerVersion({
+		first,
+		selfVersion: '3.11.0',
+		args: [],
+		log: (line) => lines.push(line),
+		store,
+		node: () => null,
+		spawnFn: (() => assert.fail('nothing to spawn')) as never,
+	})
+	assert.deepEqual(none, { kind: 'fallback' })
+	assert.match(lines.at(-1)!, /could not start kody 3\.16\.1: no Node\.js/)
 })
 
 test('one runner per context: a second daemon is refused and names the first', () => {

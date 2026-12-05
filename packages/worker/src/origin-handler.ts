@@ -81,9 +81,11 @@ import {
 	isPackageAppRequestPath,
 } from '#app/handlers/package-app.ts'
 import {
+	createVerifiedCustomHostnameResolver,
 	handlePackageAppOriginRequest,
-	resolveVerifiedCustomHostnameIfEnabled,
+	type ResolveVerifiedCustomHostname,
 } from '#app/package-app-origin.ts'
+import { withPackageHostHttps } from '#app/package-host-https.ts'
 import { refuseNonCanonicalProductionHost } from '#app/canonical-host.ts'
 import { deliverAnonymousDocument } from '#app/anonymous-html-edge-cache.ts'
 import { handleMeHandleRedirect } from '#app/me-handle-redirect.ts'
@@ -696,7 +698,7 @@ function isValidJsonRpcMessage(message: Record<string, unknown>) {
 /**
  * Read at most `maxBytes` from a request body within `deadlineMs`. Returns
  * `null` when the body exceeds the cap, the deadline expires, or the stream
- * cannot be read — callers then skip JSON-RPC id peeking.
+ * cannot be read. Callers then skip JSON-RPC id peeking.
  */
 async function readRequestTextUpTo(
 	request: {
@@ -848,7 +850,7 @@ function createMcpProviderExceptionResponse(
 				}),
 			)
 		case 'notifications':
-			// Notifications have a method but no id — JSON-RPC forbids a response body.
+			// Notifications have a method but no id. JSON-RPC forbids a response body.
 			return withMcpCors(
 				request,
 				new Response(null, {
@@ -923,9 +925,22 @@ function createProviderOwnedPathExceptionResponse(
 
 const workerHandler = {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		return runWithDynamicWorkerEvaluationBudget(
-			async () => await fetchWithDynamicWorkerBudget(request, env, ctx),
-		)
+		return runWithDynamicWorkerEvaluationBudget(() => {
+			const resolveCustomHostname = createVerifiedCustomHostnameResolver(
+				request,
+				env,
+			)
+			const serve = () =>
+				fetchWithDynamicWorkerBudget(request, env, ctx, resolveCustomHostname)
+			if (env.RUNTIME_WORKER) return serve()
+			return withPackageHostHttps({
+				request,
+				env,
+				isVerifiedCustomHostname: async () =>
+					Boolean(await resolveCustomHostname()),
+				serve,
+			})
+		})
 	},
 	async email(
 		message: ForwardableEmailMessage,
@@ -950,6 +965,7 @@ async function fetchWithDynamicWorkerBudget(
 	request: Request,
 	env: Env,
 	ctx: ExecutionContext,
+	resolveCustomHostname: ResolveVerifiedCustomHostname,
 ) {
 	const url = new URL(request.url)
 
@@ -975,10 +991,7 @@ async function fetchWithDynamicWorkerBudget(
 	if (nonCanonicalHost) {
 		// Workers tests and any custom hostname that reaches this script
 		// (instead of the runtime Worker) still need the verified mapping.
-		const customHostname = await resolveVerifiedCustomHostnameIfEnabled(
-			request,
-			env,
-		)
+		const customHostname = await resolveCustomHostname()
 		if (!customHostname) return nonCanonicalHost
 		// Custom hosts are not in the sync runtime-ownership predicate (D1).
 		// When the binding exists, forward wholesale so handoff HMAC and
@@ -1006,6 +1019,7 @@ async function fetchWithDynamicWorkerBudget(
 		request,
 		env,
 		ctx,
+		{ resolveCustomHostname },
 	)
 	if (packageAppOriginResponse) return packageAppOriginResponse
 
@@ -1030,7 +1044,7 @@ async function fetchWithDynamicWorkerBudget(
 
 	return deliverAnonymousDocument(
 		request,
-		await handleOriginAppFetch(request, env, ctx, url),
+		await handleOriginAppFetch(request, env, ctx, url, resolveCustomHostname),
 	)
 }
 
@@ -1039,6 +1053,7 @@ async function handleOriginAppFetch(
 	env: Env,
 	ctx: ExecutionContext,
 	url: URL,
+	resolveCustomHostname: ResolveVerifiedCustomHostname,
 ) {
 	// Host isolation for hosted package apps runs before every other route:
 	// nothing first-party may be reachable on the package-app origin, and the
@@ -1047,6 +1062,7 @@ async function handleOriginAppFetch(
 		request,
 		env,
 		ctx,
+		{ resolveCustomHostname },
 	)
 	if (packageAppOriginResponse) return packageAppOriginResponse
 

@@ -8,6 +8,14 @@ import { authorizationUnavailableErrorCode } from '#worker/authorization/authori
 
 export const durableObjectResetInvocationErrorCode = 'durable_object_reset'
 
+/** Package storage is frozen while an admin package transfer copies it. */
+export const storageMovingInvocationErrorCode = 'storage_moving'
+
+export function isStorageMovingError(error: unknown) {
+	const message = error instanceof Error ? error.message : String(error)
+	return message.includes(`${storageMovingInvocationErrorCode}:`)
+}
+
 const retryablePackageInvocationInfrastructureCodes = new Set([
 	'idempotency_lookup_failed',
 	'idempotency_persistence_failed',
@@ -17,13 +25,14 @@ const retryablePackageInvocationInfrastructureCodes = new Set([
 	'idempotency_response_unavailable',
 	'artifact_preparation_failed',
 	durableObjectResetInvocationErrorCode,
+	storageMovingInvocationErrorCode,
 	authorizationUnavailableErrorCode,
 ])
 
 /**
  * Codes Queue redelivery re-executes: raised before user code ran, or
- * `authorization_unavailable`, whose ledger record is released so the same
- * key runs again.
+ * `authorization_unavailable` / `storage_moving`, whose ledger record is
+ * released so the same key runs again.
  */
 const preExecutionPackageInvocationInfrastructureCodes = new Set([
 	'idempotency_lookup_failed',
@@ -31,6 +40,7 @@ const preExecutionPackageInvocationInfrastructureCodes = new Set([
 	'idempotency_conflict_unresolved',
 	'invocation_in_progress',
 	'artifact_preparation_failed',
+	storageMovingInvocationErrorCode,
 	authorizationUnavailableErrorCode,
 ])
 

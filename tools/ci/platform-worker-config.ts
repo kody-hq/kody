@@ -204,10 +204,10 @@ function copyResourceIdentifiers(input: {
 }
 
 /**
- * The runtime script does not exist yet when a fresh platform script first
- * deploys, so the bootstrap upload carries no binding that resolves to it.
- * Nothing calls the platform Worker in the window before its full redeploy
- * (origin deploys last), so the missing bindings are never dereferenced.
+ * The runtime script may not exist yet (fresh preview), or may bind a platform
+ * class this upload creates, so the bootstrap upload carries no binding that
+ * resolves to runtime. The full platform redeploy follows the runtime deploy
+ * within the same run, so the missing bindings are only absent briefly.
  */
 function removeRuntimeReferencesFromPlatformEnv(
 	platformEnv: JsonRecord,

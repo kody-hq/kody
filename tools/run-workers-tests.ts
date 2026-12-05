@@ -3,13 +3,13 @@ import { fileURLToPath } from 'node:url'
 import { parseCiShard } from './ci-shard.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
 import { testModuleMapVitestArgs } from './test-module-map.ts'
+import { unitTestProjectArgs } from './unit-test-projects.ts'
 
 export function workersUnitTestArgs(shardValue: string | undefined) {
 	const shard = parseCiShard(shardValue)
 	return [
 		'run',
-		'--project',
-		'workers-unit',
+		...unitTestProjectArgs('workers-unit'),
 		...(shard ? ['--shard', `${shard.current}/${shard.total}`] : []),
 	]
 }

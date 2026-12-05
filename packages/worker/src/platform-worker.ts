@@ -1,5 +1,6 @@
 import { FileRoom } from '#worker/files/room.ts'
 import { FileStore } from '#worker/files/store.ts'
+import { PackageAppRateLimitBucket } from '#worker/package-runtime/package-app-rate-limit.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
 	buildPlatformWorkerHealth,
@@ -39,6 +40,7 @@ import { getWorkerSentryOptions } from './sentry-options.ts'
 export {
 	FileStore,
 	FileRoom,
+	PackageAppRateLimitBucket,
 	MCP,
 	McpClientHub,
 	OAuthPurgeCoordinator,

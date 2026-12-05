@@ -155,6 +155,10 @@
 		},
 		{ "tag": "files-v1", "new_sqlite_classes": ["FileStore"] },
 		{ "tag": "file-rooms-v1", "new_sqlite_classes": ["FileRoom"] },
+		{
+			"tag": "app-rate-limits-v1",
+			"new_sqlite_classes": ["PackageAppRateLimitBucket"],
+		},
 	],
 	"observability": {
 		"enabled": true,
@@ -238,6 +242,10 @@
 						"name": "FILE_STORE",
 					},
 					{ "class_name": "FileRoom", "name": "FILE_ROOM" },
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+					},
 					{
 						"class_name": "StripePlanRefresh",
 						"name": "STRIPE_PLAN_REFRESH",
@@ -510,6 +518,10 @@
 				},
 				{ "tag": "files-v1", "new_sqlite_classes": ["FileStore"] },
 				{ "tag": "file-rooms-v1", "new_sqlite_classes": ["FileRoom"] },
+				{
+					"tag": "app-rate-limits-v1",
+					"new_sqlite_classes": ["PackageAppRateLimitBucket"],
+				},
 			],
 			"worker_loaders": [
 				{
@@ -564,6 +576,10 @@
 						"name": "FILE_STORE",
 					},
 					{ "class_name": "FileRoom", "name": "FILE_ROOM" },
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+					},
 					{
 						"class_name": "StripePlanRefresh",
 						"name": "STRIPE_PLAN_REFRESH",

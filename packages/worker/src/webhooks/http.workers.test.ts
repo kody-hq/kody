@@ -208,6 +208,18 @@ async function ensureSchema(db: D1Database) {
 	}
 	await db
 		.prepare(
+			`CREATE TABLE IF NOT EXISTS package_owner_redirects (
+				old_owner_id TEXT NOT NULL,
+				old_slug TEXT NOT NULL,
+				package_id TEXT NOT NULL,
+				transfer_id TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				PRIMARY KEY (old_owner_id, old_slug)
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
 			`CREATE TABLE IF NOT EXISTS webhook_endpoints (
 				id TEXT PRIMARY KEY,
 				user_id TEXT NOT NULL,
@@ -324,6 +336,7 @@ async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 		'orgs',
 		'package_slug_redirects',
 		'package_kody_id_redirects',
+		'package_owner_redirects',
 		'enablements',
 		'credential_mappings',
 		'community_forks',

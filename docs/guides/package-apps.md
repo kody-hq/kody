@@ -1429,7 +1429,13 @@ own package even when an import calls them, absent from `search`.
 `kody.appRateLimit({ key, limit, windowSeconds })` is an atomic fixed window per
 saved package (1 to 1,000,000 requests, 1 to 86,400 seconds, key up to 256
 characters, stored hashed). Returns `allowed`, `remaining`, `resetAt` (ISO-8601)
-and `retryAfterSeconds`.
+and `retryAfterSeconds`. Each (key, window length) pair is its own Durable
+Object counter placed near its first caller. The counter leases each runtime
+isolate a share of the remaining requests (one sixteenth, at least one), so most
+checks make no remote call. A window never exceeds its limit, but requests
+leased to an idle isolate can make a check deny slightly early, and `remaining`
+is an estimate while leases are outstanding. Low limits check the counter every
+time.
 
 ```ts
 const result = await kody.appRateLimit({

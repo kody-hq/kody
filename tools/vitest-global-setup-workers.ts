@@ -9,6 +9,7 @@ import { ensureWorkerBundlerModules } from './build-worker-bundler-modules.ts'
  * worker's JOBS and HIGHLIGHT service bindings inside the pool.
  */
 export default async function setup() {
+	if (process.env.KODY_UNIT_TEST_SHARD_SLOTS) return
 	await Promise.all([
 		ensureWorkerBundlerModules(),
 		ensureGuideCatalogModules(),

@@ -100,11 +100,28 @@ export async function resolveGitHttpTargetAccess(input: {
 	})
 	if (!identity) return null
 
-	const packagePage = await resolvePackagePageUrl({
+	let packagePage = await resolvePackagePageUrl({
 		db: input.env.APP_DB,
 		username: identity.handle,
 		kodyId: input.repoName,
 	})
+	// A package moved to another org keeps its old remote: follow one hop and
+	// check access against the package's current owner.
+	if (
+		packagePage?.kind === 'redirect' &&
+		packagePage.userId !== identity.ownerId
+	) {
+		const movedPackageId = packagePage.packageId
+		const moved = await resolvePackagePageUrl({
+			db: input.env.APP_DB,
+			username: packagePage.username,
+			kodyId: packagePage.kodyId,
+		})
+		packagePage =
+			moved?.kind === 'package' && moved.savedPackage?.id === movedPackageId
+				? moved
+				: null
+	}
 	if (packagePage?.kind === 'package' && packagePage.savedPackage) {
 		const access = await loadScopedPackageAccess({
 			env: input.env,

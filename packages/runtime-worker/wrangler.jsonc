@@ -195,6 +195,11 @@
 					},
 					// Platform-worker classes reached cross-script (ADR 0034).
 					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+						"script_name": "kody-platform",
+					},
+					{
 						"class_name": "UserMeter",
 						"name": "USER_METER",
 						"script_name": "kody-platform",
@@ -515,6 +520,11 @@
 					{
 						"class_name": "PackageRealtimeSession",
 						"name": "PACKAGE_REALTIME_SESSION",
+					},
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+						"script_name": "kody-platform",
 					},
 					{
 						"class_name": "UserMeter",

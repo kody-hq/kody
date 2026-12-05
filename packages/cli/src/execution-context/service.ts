@@ -15,6 +15,7 @@ import { dirname, join, sep } from 'node:path'
 import { killProcessTree, windowsCommandLine } from '../process-tree.js'
 import { contextDir } from './keystore.js'
 import { managedEnvComment, unitWithoutEnv } from './service-env.js'
+import { nodeUpgradeHint, stableNodePath } from './node-path.js'
 
 /**
  * `kody daemon install`: run one execution context's daemon as a per-user
@@ -165,14 +166,17 @@ export type DaemonProgram = {
 	version: string
 }
 
-/** The node binary and CLI entry this process runs, with symlinks resolved. */
+/**
+ * The CLI entry this process runs (symlinks resolved) and the path of its
+ * node that survives a Node.js upgrade.
+ */
 export function currentProgram(version: string): DaemonProgram {
 	const entry = process.argv[1] ?? ''
 	let resolved = entry
 	try {
 		resolved = realpathSync(entry)
 	} catch {}
-	return { node: process.execPath, entry: resolved, version }
+	return { node: stableNodePath(process.execPath), entry: resolved, version }
 }
 
 export type UnitInput = {
@@ -481,12 +485,36 @@ export function programInUnit(text: string, manager: ServiceManager) {
 	return { node: values[0] ?? null, entry: values[1] ?? null }
 }
 
+/** The service's program is gone (say, after a Node.js upgrade): the problem to report. */
+export function missingProgram(
+	unitText: string,
+	manager: ServiceManager,
+	exists: (path: string) => boolean = existsSync,
+): ServiceProblem | null {
+	const program = programInUnit(unitText, manager)
+	const missing = [program.node, program.entry].filter(
+		(path) => !path || !exists(path),
+	)
+	if (missing.length === 0) return null
+	return {
+		code: 'program-missing',
+		message: `The service starts a program that no longer exists (${missing.join(', ') || 'unreadable unit'}), for example because ${nodeUpgradeHint}. It cannot start again until the service file is rewritten.`,
+		fix: 'kody daemon install',
+	}
+}
+
+/** The node launchd loaded for the job (it keeps that until bootout), if shown. */
+function launchdLoadedNode(printed: string) {
+	const args = /\barguments = \{\s*\n\s*([^\n]+)/.exec(printed)?.[1]?.trim()
+	return args || /\bprogram = ([^\n]+)/.exec(printed)?.[1]?.trim() || null
+}
+
 export type CommandRunner = (
 	command: string,
 	args: Array<string>,
 ) => { ok: boolean; stdout: string; stderr: string }
 
-const runCommand: CommandRunner = (command, args) => {
+export const runCommand: CommandRunner = (command, args) => {
 	try {
 		const stdout = execFileSync(command, args, {
 			encoding: 'utf8',
@@ -550,7 +578,7 @@ export function writeJson(path: string, value: unknown) {
 	}
 }
 
-type ServiceProblem = {
+export type ServiceProblem = {
 	code:
 		| 'unsupported-platform'
 		| 'running-as-root'
@@ -567,6 +595,9 @@ type ServiceProblem = {
 		| 'not-running'
 		| 'restart-pending'
 		| 'key-needs-passphrase'
+		| 'unit-reload-pending'
+		| 'node-unsupported'
+		| 'auto-update-failed'
 	message: string
 	fix: string | null
 }
@@ -680,6 +711,7 @@ function managerState(input: {
 			).test(disabled.stdout),
 		running: /\bstate = running\b/.test(printed.stdout),
 		pid: Number.isInteger(pid) && pid > 0 ? pid : null,
+		loadedNode: printed.ok ? launchdLoadedNode(printed.stdout) : null,
 	}
 }
 
@@ -788,16 +820,8 @@ export function serviceStatus(input: {
 		return base
 	}
 	const program = programInUnit(unitText!, manager)
-	const missing = [program.node, program.entry].filter(
-		(path) => !path || !exists(path),
-	)
-	if (missing.length > 0) {
-		base.problems.push({
-			code: 'program-missing',
-			message: `The service starts a program that no longer exists (${missing.join(', ') || 'unreadable unit'}), for example after a Node.js upgrade.`,
-			fix: 'kody daemon install',
-		})
-	}
+	const missing = missingProgram(unitText!, manager, exists)
+	if (missing) base.problems.push(missing)
 	const ephemeral = program.entry
 		? ephemeralRuntimeReason(program.entry, input.tmpDir)
 		: null
@@ -822,6 +846,18 @@ export function serviceStatus(input: {
 		})
 	}
 	const state = managerState({ manager, ecid: input.ecid, run })
+	if (
+		'loadedNode' in state &&
+		state.loadedNode &&
+		program.node &&
+		state.loadedNode !== program.node
+	) {
+		base.problems.push({
+			code: 'unit-reload-pending',
+			message: `launchd still has the old service definition loaded (it starts ${state.loadedNode}), so a crash or restart starts that until the next login.`,
+			fix: 'kody daemon install',
+		})
+	}
 	if (manager === 'taskscheduler' && !state.reachable) {
 		base.problems.push({
 			code: 'user-manager-unavailable',
@@ -1028,7 +1064,12 @@ export function installService(input: {
 	const printed = run('launchctl', ['print', target])
 	const loaded = printed.ok
 	run('launchctl', ['enable', target])
-	if (loaded && !changed) {
+	// launchd keeps the definition it loaded, even after the file changes.
+	const loadedNode = loaded ? launchdLoadedNode(printed.stdout) : null
+	const stale =
+		loadedNode !== null &&
+		loadedNode !== programInUnit(input.unit, 'launchd').node
+	if (loaded && !changed && !stale) {
 		const running = /\bstate = running\b/.test(printed.stdout)
 		if (input.restart)
 			must('launchctl', ['kickstart', '-k', target], 'restart the service')
@@ -1052,7 +1093,12 @@ export function installService(input: {
 			`launchctl bootstrap failed (${booted.stderr.trim()}). Over SSH with nobody logged in at the Mac, the service starts at the next login.`,
 		)
 	}
-	return { changed, restarted: loaded, launched: true, warnings }
+	return {
+		changed: changed || stale,
+		restarted: loaded,
+		launched: true,
+		warnings,
+	}
 }
 
 export function restartService(input: {
