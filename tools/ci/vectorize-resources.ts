@@ -10,7 +10,7 @@ import {
  * on properties that have a metadata index, so a freshly created index without
  * these silently returns no matches.
  */
-export const vectorizeMetadataIndexProperties = [
+const vectorizeMetadataIndexProperties = [
 	'kind',
 	'userId',
 	'status',
