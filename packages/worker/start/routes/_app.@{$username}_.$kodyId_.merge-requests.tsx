@@ -24,14 +24,18 @@ export const Route = createFileRoute(
 
 function Page() {
 	const params = Route.useParams()
-	const { actorKey } = Route.useRouteContext()
-	const { data } = usePageQuery(packageMergeRequestQuery(actorKey, params))
+	const { actorKey, queryClient } = Route.useRouteContext()
+	const query = packageMergeRequestQuery(actorKey, params)
+	const { data } = usePageQuery(query)
 	if (data.kind !== 'list') return null
 	return (
 		<PackageMergeRequestListRoute
 			username={params.username}
 			kodyId={params.kodyId}
 			data={data.data}
+			onOpened={() =>
+				queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true })
+			}
 		/>
 	)
 }

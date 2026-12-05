@@ -123,19 +123,19 @@ request to the package export that owns it.
 1. Declare it under `package.json#kody.webhooks`: a `name`, the `export` it
    binds to, and `verification`. Use an HMAC type (header and encoding) when the
    sender signs with a shared secret, `oidc-jwt` (issuer, JWKS URL, audience,
-   and the sender's `email`, which Google Pub/Sub push needs so tokens for other
-   service accounts are refused) when it sends a signed OIDC bearer token, or
+   and a sender pin) when it sends a signed OIDC bearer token, or
    `{ "type": "url-secret" }` when it cannot sign; then the URL secret is the
-   only credential. A declared HMAC or `oidc-jwt` type never falls back to the
-   URL secret. The [signing presets](../use/webhooks.md#signing-presets) list
-   the block for Stripe, GitHub, Sentry, X, Bitbucket, Google Pub/Sub push, your
-   own callers, and the senders Kody cannot verify yet (Discord Ed25519, Slack,
-   Telegram). Omit `secretName` for GitHub-style hooks so mint stores
-   package-owned HMAC. Set `secretName` only for provider-issued secrets
-   (Sentry, Stripe) and store that value with `secretSet`. Providers that quiz
-   URL ownership (X CRC, WebSub, Meta, Slack) also declare `challenge`; the
-   platform answers that quiz on the minted URL. One webhook name binds one
-   export; there is no wildcard.
+   only credential. Prefer pinning `sub`, which OIDC Core requires in every ID
+   token. The `email` claim is optional in OIDC but also works as a sender pin.
+   A declared HMAC or `oidc-jwt` type never falls back to the URL secret. The
+   [signing presets](../use/webhooks.md#signing-presets) list the block for
+   Stripe, GitHub, Sentry, X, Bitbucket, Google Pub/Sub push, your own callers,
+   and the senders Kody cannot verify yet (Discord Ed25519, Slack, Telegram).
+   Omit `secretName` for GitHub-style hooks so mint stores package-owned HMAC.
+   Set `secretName` only for provider-issued secrets (Sentry, Stripe) and store
+   that value with `secretSet`. Providers that quiz URL ownership (X CRC,
+   WebSub, Meta, Slack) also declare `challenge`; the platform answers that quiz
+   on the minted URL. One webhook name binds one export; there is no wildcard.
 2. Mint a handle with `webhookUrlMint` (returns a `handle`, not the credential)
    and register it with `webhookUrlApply` (`type: "http"` with `{{webhookUrl}}`
    after the owner Approves the destination at `/connect/webhook-apply`; GitHub

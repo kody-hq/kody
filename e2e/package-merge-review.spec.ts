@@ -1,7 +1,11 @@
+import { spawnSync } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { expect, test } from './playwright-utils.ts'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 test('a published package shows its merge review in the initial document', async ({
 	page,
@@ -58,6 +62,87 @@ export default async function main(input) {
 	})
 	expect(published.isError, JSON.stringify(published.content)).not.toBe(true)
 
+	const repoHref = `/@${user.username}/${kodyId}`
+	const listHref = `${repoHref}/merge-requests`
+	const nav = page.getByRole('navigation', { name: 'Repository', exact: true })
+	const mergeRequestsTab = nav.getByTestId('package-repo-nav-merge-requests')
+	const badge = mergeRequestsTab.getByTestId('package-open-merge-request-count')
+	await page.goto(repoHref)
+	await expect
+		.poll(async () =>
+			(await nav.getByRole('link').allTextContents()).slice(0, 5),
+		)
+		.toEqual([
+			'Repo',
+			'Files',
+			'Merge requests',
+			'Credentials',
+			'Default mappings',
+		])
+	await expect(mergeRequestsTab).toHaveAttribute('href', listHref)
+	await expect(mergeRequestsTab).toHaveAccessibleName('Merge requests')
+	await expect(badge).toHaveCount(0)
+	await expect(
+		page.getByRole('heading', { name: 'Pending changes' }),
+	).toHaveCount(0)
+	await expect(
+		page.getByRole('link', { name: 'View all merge requests' }),
+	).toHaveCount(0)
+	await mergeRequestsTab.click()
+	await expect(page).toHaveURL(listHref)
+	await expect(page.getByTestId('package-merge-requests-empty')).toBeVisible({
+		timeout: 15_000,
+	})
+	const installOrgQuery = '?org=example-team'
+	await page.goto(repoHref + installOrgQuery)
+	await expect(mergeRequestsTab).toHaveAttribute(
+		'href',
+		listHref + installOrgQuery,
+	)
+	await mergeRequestsTab.click()
+	await expect(page).toHaveURL(listHref + installOrgQuery)
+	await expect(page.getByTestId('package-merge-requests-empty')).toBeVisible({
+		timeout: 15_000,
+	})
+	await expect(
+		page.getByRole('link', { name: 'Back to package' }),
+	).toHaveAttribute('href', repoHref + installOrgQuery)
+	await page.mouse.move(0, 0)
+
+	const requestIds: Array<string> = []
+	try {
+		for (const count of [1, 2]) {
+			const requestId = crypto.randomUUID()
+			requestIds.push(requestId)
+			executeE2eD1Command(`
+				INSERT INTO package_merge_requests (
+					id, package_id, owner_user_id, branch, base_commit, head_commit,
+					title, description, requested_by_user_id, status, created_at
+				)
+				SELECT ${quoteSqlString(requestId)}, p.id, p.user_id, 'fixture-review-${count}',
+					'fixture-base', 'fixture-head', 'Open fixture request', '',
+					u.stable_user_id, 'open', CURRENT_TIMESTAMP
+				FROM saved_packages p JOIN users u ON u.personal_org_id = p.user_id
+				WHERE u.email = ${quoteSqlString(user.email)} AND p.kody_id = ${quoteSqlString(kodyId)}
+			`)
+			const response = await page.goto(repoHref)
+			expect(response?.status()).toBe(200)
+			expect(await response!.text()).toContain(
+				'data-testid="package-open-merge-request-count"',
+			)
+			await expect(badge).toHaveText(String(count))
+			const openLabel = `${count} open merge request${count === 1 ? '' : 's'}`
+			await expect(badge).toHaveAccessibleName(openLabel)
+			await expect(mergeRequestsTab).toHaveAccessibleName(
+				`Merge requests ${openLabel}`,
+			)
+		}
+	} finally {
+		executeE2eD1Command(
+			`DELETE FROM package_merge_requests WHERE id IN (${requestIds.map(quoteSqlString).join(',')})`,
+		)
+	}
+
 	const id = crypto.randomUUID()
 	executeE2eD1Command(`
 		INSERT INTO package_merge_requests (
@@ -87,6 +172,129 @@ export default async function main(input) {
 			`DELETE FROM package_merge_requests WHERE id=${quoteSqlString(id)}`,
 		)
 	}
+
+	const remoteResult = await connection.client.callTool({
+		name: 'execute',
+		arguments: {
+			code: `import { kody } from 'kody:runtime'
+export default (input) => kody.packageGetGitRemote({ name: input.name, scope: 'write' })`,
+			params: { name: kodyId },
+		},
+	})
+	expect(remoteResult.isError).not.toBe(true)
+	const { result: remote } = remoteResult.structuredContent as {
+		result: {
+			package_id: string
+			remote: string
+			git_extra_header: string
+			git_author: { name: string; email: string }
+		}
+	}
+	const dir = await mkdtemp(join(tmpdir(), 'merge-review-'))
+	const branch = 'browser-review'
+	try {
+		const git = (...args: Array<string>) => {
+			const result = spawnSync(
+				'git',
+				['--config-env=http.extraHeader=KODY_TEST_GIT_HEADER', ...args],
+				{
+					cwd: dir,
+					stdio: 'ignore',
+					env: {
+						...process.env,
+						GIT_TERMINAL_PROMPT: '0',
+						KODY_TEST_GIT_HEADER: remote.git_extra_header,
+					},
+				},
+			)
+			expect(result.status, `git ${args[0]}`).toBe(0)
+		}
+		git('init')
+		git('fetch', remote.remote, 'HEAD')
+		git('switch', '-c', branch, 'FETCH_HEAD')
+		await writeFile(join(dir, 'README.md'), '# Proposed README\n')
+		git('add', 'README.md')
+		git(
+			'-c',
+			`user.name=${remote.git_author.name}`,
+			'-c',
+			`user.email=${remote.git_author.email}`,
+			'commit',
+			'-m',
+			'docs: propose readme update',
+		)
+		git('push', remote.remote, `HEAD:refs/heads/${branch}`)
+	} finally {
+		await rm(dir, { recursive: true, force: true })
+	}
+	const visibility = await connection.client.callTool({
+		name: 'execute',
+		arguments: {
+			code: `import { kody } from 'kody:runtime'
+export default (input) => kody.packageUpdate({ package_id: input.id, changes: { visibility: 'public' } })`,
+			params: { id: remote.package_id },
+		},
+	})
+	expect(visibility.isError).not.toBe(true)
+	const outsider = await seedE2eUser({
+		email: `merge-review-visitor-${stamp}@example.com`,
+		username: `mr-visitor-${stamp}`,
+		password: 'package-review-visitor-password',
+	})
+	await login({ ...outsider, mode: 'login' })
+	expect((await page.goto(repoHref))?.status()).toBe(200)
+	await expect(
+		nav.getByRole('link', { name: 'Repo', exact: true }),
+	).toBeVisible()
+	await expect(mergeRequestsTab).toHaveCount(0)
+	expect((await page.goto(listHref))?.status()).toBe(404)
+
+	const grantId = crypto.randomUUID()
+	executeE2eD1Command(`
+		INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			preset, created_by_user_id, created_at, updated_at
+		)
+		SELECT ${quoteSqlString(grantId)}, p.user_id, 'package', p.id, 'user', reader.stable_user_id,
+			'use', owner.stable_user_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+		FROM saved_packages p JOIN users owner ON owner.personal_org_id = p.user_id
+		JOIN users reader ON reader.email = ${quoteSqlString(outsider.email)}
+		WHERE p.id = ${quoteSqlString(remote.package_id)} AND owner.email = ${quoteSqlString(user.email)};
+		INSERT INTO grant_permissions (grant_id, permission) VALUES (${quoteSqlString(grantId)}, 'package:read');
+	`)
+	await page.goto(repoHref)
+	await expect(mergeRequestsTab).toBeVisible()
+	await mergeRequestsTab.click()
+	await expect(page.getByTestId('package-merge-requests-list')).toBeVisible()
+	await expect(page.getByTestId('package-branch-without-request')).toHaveCount(
+		0,
+	)
+
+	await login({ ...user, mode: 'login' })
+	await page.goto(listHref)
+	await waitForClientHydration(page)
+	await expect(
+		page.getByRole('heading', { name: 'Branches without a request' }),
+	).toBeVisible()
+	const branchForm = page
+		.getByTestId('package-branch-without-request')
+		.filter({ hasText: branch })
+	await branchForm.locator('summary').click()
+	await expect(branchForm.getByLabel('Title')).toHaveValue(
+		`Changes from ${branch}`,
+	)
+	await branchForm
+		.getByLabel('Description')
+		.fill('Submitted from the branch form.')
+	await branchForm.getByRole('button', { name: 'Open merge request' }).click()
+	await expect(
+		page.getByRole('heading', { name: `Changes from ${branch}` }),
+	).toBeVisible()
+	await page.getByRole('link', { name: 'Back to merge requests' }).click()
+	await expect(
+		page.getByRole('link', { name: `Changes from ${branch}` }),
+	).toBeVisible()
+	await expect(branchForm).toHaveCount(0)
 
 	const approval = await page.goto(
 		`/@${user.username}/${kodyId}/approve-publish`,

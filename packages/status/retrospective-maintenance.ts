@@ -24,7 +24,7 @@ const incidentMaintenanceNotConfiguredMessage =
 
 export type ResolvedIncidentWriteResult =
 	| { ok: true; incident: IncidentView }
-	| { ok: false; error: 'not-found' | 'not-resolved' }
+	| { ok: false; error: 'not-found' | 'not-resolved' | 'excluded' }
 
 function readBearerToken(request: Request) {
 	const auth = request.headers.get('Authorization')?.trim()
@@ -134,7 +134,11 @@ function resolvedIncidentWriteResponse(
 	if (!result.ok) {
 		const status = result.error === 'not-found' ? 404 : 409
 		const error =
-			result.error === 'not-found' ? 'incident not found' : notResolvedMessage
+			result.error === 'not-found'
+				? 'incident not found'
+				: result.error === 'excluded'
+					? 'an excluded incident cannot be deleted'
+					: notResolvedMessage
 		return Response.json(
 			{ ok: false, error },
 			{ status, headers: { 'Cache-Control': 'no-store' } },

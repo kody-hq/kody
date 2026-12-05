@@ -40,6 +40,30 @@ const loaderData: AccountPackageApprovePublishLoaderData = {
 	},
 }
 
+test('approve publish renders the existing oidc-jwt webhook warning as a publish notice', async () => {
+	const notice =
+		'Warning: Pin the claim that identifies the token sender. See https://kody.codes/docs/credentials#webhook-verification.'
+	const html = await renderToString(
+		jsx(AccountPackageApprovePublishRoute, {
+			payload: {
+				...loaderData,
+				package: {
+					...loaderData.package,
+					name: '@acme/push',
+					kodyId: 'push',
+					lockedAt: null,
+				},
+				oidcWebhookPublishNotice: notice,
+			},
+			username: 'acme',
+			kodyId: 'push',
+		}),
+		'/@acme/push/approve-publish',
+	)
+	expect(html).toContain('data-testid="oidc-webhook-publish-notice"')
+	expect(html).toContain(notice)
+})
+
 test('protected package approval URL directs owners to merge requests', async () => {
 	// Workers SSR has no `location` global. The previous setup-phase read of
 	// `location.pathname` threw and streamed a blank document for the

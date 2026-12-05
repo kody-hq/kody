@@ -284,21 +284,30 @@ export function AccountPackageApprovePublishRoute({
 							{payload.secretMountCompatNotice}
 						</p>
 					) : null}
-					{payload.allowedPackagesPublishNotice ? (
-						<p
-							data-testid="allowed-packages-publish-notice"
-							css={{
-								margin: 0,
-								color: colors.text,
-								padding: spacing.sm,
-								borderRadius: '0.55rem',
-								border: `1px solid ${colors.warning}`,
-								whiteSpace: 'pre-wrap',
-							}}
-						>
-							{payload.allowedPackagesPublishNotice}
-						</p>
-					) : null}
+					{[
+						[
+							'allowed-packages-publish-notice',
+							payload.allowedPackagesPublishNotice,
+						],
+						['oidc-webhook-publish-notice', payload.oidcWebhookPublishNotice],
+					].map(([id, notice]) =>
+						notice ? (
+							<p
+								key={id}
+								data-testid={id}
+								css={{
+									margin: 0,
+									color: colors.text,
+									padding: spacing.sm,
+									borderRadius: '0.55rem',
+									border: `1px solid ${colors.warning}`,
+									whiteSpace: 'pre-wrap',
+								}}
+							>
+								{notice}
+							</p>
+						) : null,
+					)}
 					<PublishChecksPanel
 						state={checks}
 						locked={Boolean(payload.package.lockedAt)}

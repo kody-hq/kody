@@ -88,6 +88,7 @@ import {
 } from './shared.ts'
 import { credentialPatternNoticeForFiles } from '#worker/repo/credential-pattern-check.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
+import { buildOidcWebhookPublishNotice } from '#worker/package-registry/oidc-webhook-publish.ts'
 import {
 	heldForApprovalStatusDescription,
 	heldForApprovalStatusShape,
@@ -187,6 +188,7 @@ export function buildPackageSaveNextSteps(input: {
 	pendingSecretApprovalsGuidance?: string | null
 	credentialPatternsNotice?: string | null
 	allowedPackagesPublishNotice?: string | null
+	oidcWebhookPublishNotice?: string | null
 }) {
 	const steps = [
 		'Coding agents with local filesystem/git access should use the git lane for further edits instead of re-sending full file sets:',
@@ -201,6 +203,7 @@ export function buildPackageSaveNextSteps(input: {
 	const notices = [
 		input.credentialPatternsNotice,
 		input.allowedPackagesPublishNotice,
+		input.oidcWebhookPublishNotice,
 	].filter((notice): notice is string => Boolean(notice?.trim()))
 	const next = steps.join(' ')
 	const mergeRequestStep = input.mergeRequestUrl
@@ -735,6 +738,7 @@ export const savePackageCapability = defineDomainCapability(
 					credentialPatternsNotice:
 						await credentialPatternNoticeForFiles(publishedFiles),
 					allowedPackagesPublishNotice,
+					oidcWebhookPublishNotice: buildOidcWebhookPublishNotice(manifest),
 				}),
 			}
 		},

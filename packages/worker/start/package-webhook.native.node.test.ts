@@ -112,6 +112,20 @@ test('a webhook card points legacy mints at Rotate instead of Reveal and links a
 	)
 })
 
+test('a webhook card shows the pinned OIDC subject', async () => {
+	const html = await renderCard({
+		...run,
+		verification: {
+			type: 'oidc-jwt',
+			issuer: 'https://idp.acme.dev',
+			jwksUrl: 'https://idp.acme.dev/jwks',
+			audience: 'https://hooks.acme.dev/push',
+			sub: 'Acme:Push',
+		},
+	})
+	expect(html).toContain('sub <code>Acme:Push</code>')
+})
+
 test('a webhook card shows previous URL overlap until the grace timestamp', async () => {
 	const until = '2026-09-13T15:04:05.000Z'
 	const overlapping = { ...run, previousUrlActiveUntil: until }

@@ -122,6 +122,7 @@ import { createRepoChecksError } from './repo-checks-failed-error.ts'
 import { confirmRemoteRefAtCommit } from './confirm-remote-ref.ts'
 import { readRemoteRefNotConfirmedError } from './remote-ref-not-confirmed-error.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { checkOidcWebhookPublish } from '#worker/package-registry/oidc-webhook-publish.ts'
 import { pausedSessionMovedMessage } from '#worker/credentials/credential-needs-approval.ts'
 import {
 	isolatedArtifactRebuildStagingKeyBelongsToUser,
@@ -4764,11 +4765,11 @@ class RepoSessionBase extends DurableObject<Env> {
 				confirmed: input.destructiveOverwriteConfirmed,
 			})
 		}
+		const manifestContent = workspaceSnapshot.tree.files[source.manifest_path]
+		if (typeof manifestContent !== 'string') {
+			throw new Error(`Manifest "${source.manifest_path}" was not found.`)
+		}
 		if (source.entity_kind === 'package') {
-			const afterContent = workspaceSnapshot.tree.files[source.manifest_path]
-			if (typeof afterContent !== 'string') {
-				throw new Error(`Manifest "${source.manifest_path}" was not found.`)
-			}
 			const beforeContent = await loadPriorPackageManifestContent({
 				env: this.env,
 				userId: input.userId,
@@ -4776,7 +4777,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			})
 			assertPackagePrivateVisibilityChangeAllowed({
 				beforeContent,
-				afterContent,
+				afterContent: manifestContent,
 				isNewPackage: false,
 				operation: 'repo publish',
 				confirmed: input.privateVisibilityChangeConfirmed,
@@ -4862,10 +4863,24 @@ class RepoSessionBase extends DurableObject<Env> {
 				pausedSessionMovedMessage(input.sessionId, input.expectedHeadCommit),
 			)
 		}
-		const sessionManifest = await this.readManifestFromWorkspace(
-			source.manifest_path,
-			input.expectedPackageScope,
-		)
+		const sessionManifest = parseAuthoredPackageJson({
+			content: manifestContent,
+			manifestPath: source.manifest_path,
+			expectedPackageScope: input.expectedPackageScope,
+		})
+		const oidc =
+			input.promotePublished === false
+				? null
+				: await checkOidcWebhookPublish(sessionManifest, {
+						env: this.env,
+						userId: input.userId,
+						sourceId: source.id,
+					})
+		if (oidc?.failures.length) {
+			throw createRepoChecksError([
+				{ kind: 'manifest', ok: false, message: oidc.failures.join('\n') },
+			])
+		}
 		await assertProfileCanPublishImports({
 			env: this.env,
 			request: input.publisherRequest,
@@ -4911,7 +4926,12 @@ class RepoSessionBase extends DurableObject<Env> {
 					includePatternNotice: true,
 				})
 			const credentialNotice =
-				[patternNotice, secretMountCompat, allowedPackagesPublishNotice]
+				[
+					patternNotice,
+					secretMountCompat,
+					allowedPackagesPublishNotice,
+					oidc?.notice,
+				]
 					.filter((notice): notice is string => Boolean(notice))
 					.join('\n\n') || null
 			const withCredentialNotice = (message: string) =>

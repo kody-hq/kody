@@ -40,19 +40,18 @@ deploys, code, or database are broken (see decision record 0004).
   fetch during a deploy is the App card, not a storage outage. Operator
   `GET /health/components` reports `audit_db` as well; it is not a public card
   and does not open incidents or send alert email.
-- A single `StatusStore` Durable Object (SQLite) stores per-minute samples (24
+- A single `StatusStore` Durable Object (SQLite) stores per-minute samples (25
   h), daily uptime rollups (90 days), incidents, and sent notifications.
 - A component opens an incident after three consecutive probe failures (about
   three minutes) and resolves it after two consecutive successes. The thresholds
   are independent (`failureThreshold` and `recoveryThreshold` in
   `incidents.ts`), and apply to every component.
 - Day bars and the uptime percentage follow those opened incidents. Isolated
-  probe failures below the threshold stay in the 24h sample log only — they do
+  probe failures below the threshold stay in the 25h sample log only. They do
   not increment daily failed counts or paint a day amber. A day turns amber when
   an incident covered it for under an hour and under 5% of that day's probes
   failed; red when the incident lasted an hour or more, or at least 5% of probes
-  failed. Cards start at the first day with samples instead of padding empty
-  leading days.
+  failed. Every card reserves 90 slots; untracked days remain vacant.
 - Incident transitions page operators via the Cloudflare Email REST API
   (`ALERT_EMAIL_TO`), the official Discord bot, and Web Push from this Worker.
   Probe incidents also get a daily email reminder while they remain open. Alert
@@ -118,6 +117,24 @@ the returned `id`; updates can change the published copy or append a timeline
 credentials; there is no separate approval URL. Create and resolve send real
 pages. The public `manualIncidents` array in `/status.json` is additive: the
 existing probe `openIncidents` and `recentIncidents` arrays are unchanged.
+
+The same site-admin capability also accepts audited historical corrections:
+
+- `exclude` takes a resolved **probe** incident `id` and a public `reason`.
+  Apply it while the incident's entire sample window is still retained. It
+  persists exact per-day counts from the span, removes its failed attempts from
+  both the uptime numerator inputs and denominator, and removes the span from
+  severity. The public incident remains visible with the exclusion reason. The
+  original samples and rollups are not edited.
+- `attach` takes a resolved **manual** incident `id`, one `component`, and
+  `windows` containing ISO UTC `startedAt` and `resolvedAt` timestamps. It moves
+  the published body under that component and keeps the original fragment link.
+  Use it for days without probe coverage: it counts only the declared outage
+  minutes, not the full day, and rejects dates with recorded probe samples to
+  avoid double-counting. No probe samples are created.
+
+Both require `confirmPublic: true`. They record the actor and time with the
+correction, and do not send an incident notification.
 
 When an incident opens or resolves, the worker also POSTs a small JSON payload
 to the main worker (`POST /__maintenance/status-incidents`) when the shared

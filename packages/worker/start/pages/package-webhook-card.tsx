@@ -90,6 +90,12 @@ function verificationValue(webhook: PackageWebhookListItem) {
 				</span>
 				<span css={{ color: colors.textMuted }}>
 					audience <code>{verification.audience}</code>
+					{verification.sub ? (
+						<>
+							{' '}
+							· sub <code>{verification.sub}</code>
+						</>
+					) : null}
 					{verification.email ? (
 						<>
 							{' '}
