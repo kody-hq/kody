@@ -10,3 +10,12 @@ test('candidate fixtures satisfy the saved-package publishing docs check', () =>
 		),
 	).toMatchObject({ ok: true })
 })
+
+test('candidate importer declares its saved-package dependency', () => {
+	const manifest = candidatePackageFiles('probe-importer', '').find(
+		({ path }) => path === 'package.json',
+	)!
+	expect(JSON.parse(manifest.content)).toMatchObject({
+		kody: { dependencies: { '@deploy-probe/probe-dependency': '*' } },
+	})
+})
