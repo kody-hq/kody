@@ -59,9 +59,12 @@ test('the exact candidate tree must pass its isolated probes before production c
 	const production = workflow.indexOf('name: ☁️ Deploy highlight worker')
 	expect(candidate).toBeGreaterThan(verify)
 	expect(production).toBeGreaterThan(candidate)
-	expect(workflow).toContain(
-		'"$CLOUDFLARE_ACCOUNT_ID" == "$PRODUCTION_ACCOUNT_ID"',
+	const gate = workflow.slice(candidate, production)
+	expect(gate).toContain('CLOUDFLARE_ENV: preview')
+	expect(gate).toContain(
+		'CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}',
 	)
+	expect(gate).not.toContain('DEPLOY_CANDIDATE_')
 	expect(workflow).toContain(
 		'CANDIDATE_PROBE_TREE: ${{ steps.candidate_probe.outputs.tree }}',
 	)

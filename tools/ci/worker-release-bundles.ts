@@ -18,7 +18,7 @@ import {
 	runPackageProbes,
 	validatePackageProbeConfig,
 } from './deploy-package-probe.ts'
-import { cloudflareApiRequest, parseJsonc } from './resource-utils.ts'
+import { parseJsonc } from './resource-utils.ts'
 import {
 	promoteWorkerVersion,
 	readLiveWorkerVersion,
@@ -43,7 +43,6 @@ export const releaseWorkerNames = {
 	runtime: 'kody-runtime',
 	origin: 'kody-production',
 }
-export const candidateOriginName = 'kody-branch-release-candidate'
 
 const generatedFiles = new Set([
 	'README.md',
@@ -61,7 +60,13 @@ async function walk(root: string, parent = ''): Promise<Array<string>> {
 		if (entry.isDirectory()) files.push(...(await walk(root, name)))
 		else if (!entry.isFile())
 			throw new Error(`Unexpected bundle entry type: ${name}`)
-		else if (!generatedFiles.has(name) && !name.endsWith('.map'))
+		else if (
+			!generatedFiles.has(name) &&
+			!name.endsWith('.map') &&
+			!/^((server\/)?release\.kody-branch-release-(candidate|rehearsal|rehearsal-gate)\.wrangler\.json)$/.test(
+				name,
+			)
+		)
 			files.push(name)
 	}
 	return files
@@ -177,10 +182,11 @@ export async function stageReleaseConfig(input: {
 	generatedPath: string
 	buildTree: string
 	envName: string
+	configName?: string
 }) {
 	const configPath = path.join(
 		path.dirname(path.join(input.root, entries[input.worker])),
-		'release.wrangler.json',
+		input.configName ?? 'release.wrangler.json',
 	)
 	const generated = parseJsonc<WranglerConfig>(
 		await readFile(input.generatedPath, 'utf8'),
@@ -364,113 +370,6 @@ async function deployReleaseBundles(root: string) {
 	)
 }
 
-async function deployCandidateBundles(root: string) {
-	const {
-		RELEASE_TREE: tree,
-		DEPLOY_COMMIT_SHA: commit,
-		ORIGIN_CONFIG,
-		PLATFORM_CONFIG,
-		RUNTIME_CONFIG,
-		GITHUB_OUTPUT: output,
-		CLOUDFLARE_ACCOUNT_ID: accountId,
-		CLOUDFLARE_API_TOKEN: apiToken,
-	} = process.env
-	if (
-		!tree ||
-		!commit ||
-		!ORIGIN_CONFIG ||
-		!PLATFORM_CONFIG ||
-		!RUNTIME_CONFIG ||
-		!output ||
-		!accountId ||
-		!apiToken
-	)
-		throw new Error('Missing isolated candidate setup.')
-	const probe = deployPackageProbeConfigFromEnv()
-	validatePackageProbeConfig(probe)
-	await readReleaseBundles(root, tree)
-	const configs = {
-		origin: ORIGIN_CONFIG,
-		platform: PLATFORM_CONFIG,
-		runtime: RUNTIME_CONFIG,
-	}
-	const command = resolveLocalBinary('wrangler')
-	const subdomainResponse = await cloudflareApiRequest<{ subdomain: string }>({
-		accountId,
-		apiToken,
-		pathname: '/workers/subdomain',
-	})
-	const subdomain = subdomainResponse.result?.subdomain
-	if (
-		!subdomain ||
-		probe.mcpOrigin !==
-			`https://${candidateOriginName}.${subdomain}.workers.dev` ||
-		probe.apiOrigin !==
-			`https://${candidateOriginName}-api.${subdomain}.workers.dev`
-	)
-		throw new Error(
-			'Candidate probes must target the dedicated preview account and stack.',
-		)
-	const settings = await cloudflareApiRequest<{
-		bindings: Array<WranglerConfig>
-	}>({
-		accountId,
-		apiToken,
-		pathname: `/workers/scripts/${candidateOriginName}-api/settings`,
-	})
-	if (
-		!settings.result?.bindings.some(
-			(binding) =>
-				binding.name === 'KODY_API' &&
-				binding.type === 'service' &&
-				binding.service === candidateOriginName &&
-				binding.entrypoint === 'KodyApi',
-		)
-	)
-		throw new Error(
-			'Candidate API edge does not bind to the isolated candidate origin.',
-		)
-	for (const worker of releaseWorkers) {
-		const name =
-			worker === 'origin'
-				? candidateOriginName
-				: `${candidateOriginName}-${worker}`
-		const config = await stageReleaseConfig({
-			root,
-			worker,
-			generatedPath: configs[worker],
-			buildTree: tree,
-			envName: 'preview',
-		})
-		const input = {
-			command,
-			tag: `candidate-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`,
-			args: [
-				'deploy',
-				'--config',
-				config,
-				'--name',
-				name,
-				'--var',
-				`APP_COMMIT_SHA:${commit}`,
-			],
-		}
-		const uploaded = await uploadWorkerVersion(input)
-		if (uploaded.status !== 0 || !uploaded.versionId)
-			throw new Error(
-				`Candidate ${worker} upload failed. Check the dedicated preview bootstrap.`,
-			)
-		const result = await promoteWorkerVersion({
-			...input,
-			versionId: uploaded.versionId,
-		})
-		if (result.status !== 0)
-			throw new Error(`Could not promote isolated ${worker}.`)
-	}
-	await runPackageProbes(probe)
-	await appendFile(output, `tree=${tree}\n`)
-}
-
 if (isExecutedDirectly(import.meta.url)) {
 	const [command, root, value] = process.argv.slice(2)
 	if (command === 'record' && root && !value) {
@@ -485,11 +384,9 @@ if (isExecutedDirectly(import.meta.url)) {
 		console.log('Verified the tested Worker release bundles.')
 	} else if (command === 'deploy' && root && !value) {
 		await deployReleaseBundles(root)
-	} else if (command === 'candidate' && root && !value) {
-		await deployCandidateBundles(root)
 	} else {
 		throw new Error(
-			'Usage: worker-release-bundles.ts record <root> | verify <root> <tree> | deploy <root> | candidate <root>',
+			'Usage: worker-release-bundles.ts record <root> | verify <root> <tree> | deploy <root>',
 		)
 	}
 }

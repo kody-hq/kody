@@ -1,0 +1,54 @@
+import { expect, test, vi } from 'vitest'
+import {
+	assertCandidateBindings,
+	candidateAccount,
+	candidateStack,
+	candidateWorkerName,
+	rehearsalProbeStack,
+	rehearsalStack,
+} from './worker-candidate-stack.ts'
+import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
+
+test('never resolves an isolated release target to a production script', () => {
+	const production = Object.values(releaseWorkerNames)
+	for (const stack of [candidateStack, rehearsalProbeStack, rehearsalStack]) {
+		for (const worker of releaseWorkers) {
+			expect(production).not.toContain(candidateWorkerName(stack, worker))
+		}
+	}
+	expect(() =>
+		assertCandidateBindings(
+			{ services: [{ service: releaseWorkerNames.origin }] },
+			rehearsalStack,
+		),
+	).toThrow('non-candidate script')
+	expect(() =>
+		assertCandidateBindings(
+			{ services: [{ service: rehearsalProbeStack }] },
+			rehearsalStack,
+		),
+	).toThrow('non-candidate script')
+	expect(() =>
+		assertCandidateBindings(
+			{ services: [{ service: rehearsalStack }] },
+			rehearsalStack,
+		),
+	).not.toThrow()
+})
+
+test('fails closed unless the configured account matches CI and the environment is preview', () => {
+	try {
+		vi.stubEnv('CLOUDFLARE_API_TOKEN', 'fixture')
+		vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'wrong-account')
+		vi.stubEnv('CI_CLOUDFLARE_ACCOUNT_ID', 'ci-account')
+		vi.stubEnv('CLOUDFLARE_ENV', 'preview')
+		expect(candidateAccount).toThrow('CI account in preview mode')
+		vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'ci-account')
+		vi.stubEnv('CLOUDFLARE_ENV', 'production')
+		expect(candidateAccount).toThrow('CI account in preview mode')
+		vi.stubEnv('CLOUDFLARE_ENV', 'preview')
+		expect(candidateAccount().accountId).toBe('ci-account')
+	} finally {
+		vi.unstubAllEnvs()
+	}
+})

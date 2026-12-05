@@ -510,17 +510,24 @@ npx wrangler versions list --name kody-highlight
 
 The production candidate gate deploys the verified release archive to
 `kody-branch-release-candidate` and its `-platform` and `-runtime` siblings in a
-separate Cloudflare account. Bootstrap that stack first with the preview deploy
-procedure, including its isolated backing services and `-api` edge, and seed a
-synthetic org. The candidate API edge must bind `KODY_API` to the candidate
-origin's `KodyApi` entrypoint. Do not point any candidate binding or credential
-at production.
+fixed preview stack in the CI Cloudflare account. It uses the existing preview
+generators to provision separate data and service bindings and to bind the
+candidate API edge to the candidate origin's `KodyApi` entrypoint. Each run
+seeds the synthetic org and packages, then mints an MCP OAuth credential and a
+short-lived API credential scoped to executing the saved packages.
 
-Set `DEPLOY_CANDIDATE_CLOUDFLARE_ACCOUNT_ID`, `DEPLOY_CANDIDATE_MCP_ORIGIN`, and
-`DEPLOY_CANDIDATE_API_ORIGIN` as variables. Set
-`DEPLOY_CANDIDATE_CLOUDFLARE_API_TOKEN`, `DEPLOY_CANDIDATE_MCP_TOKEN`,
-`DEPLOY_CANDIDATE_API_TOKEN`, and `DEPLOY_CANDIDATE_PACKAGE_IMPORT` as secrets.
-The MCP and API credentials must be separate; the API token needs `org:execute`.
+Before merging, add one label at a time to a same-repository PR:
+`release-rehearsal:normal:<validate-run-id>`,
+`release-rehearsal:broken-package:<validate-run-id>`, or
+`release-rehearsal:rollback:<validate-run-id>`. Use the run ID for a passing
+Validate run for that exact PR tree. These modes test the same artifact on a
+dedicated rehearsal gate stack and exercise promotion or failure against a
+separate rehearsal target. The rollback drill sets a rehearsal-only freeze ref.
+Where workflow dispatch is available, select the non-main branch instead of
+using a label. To rehearse a human rollback, select `human-rollback` on that
+branch, provide the successful normal rehearsal run ID and type
+`rollback-candidate` to approve returning to that run's starting tuple.
+
 The saved package must import a second saved package and return
 `kody-deploy-probe-import-ok`. Configure the corresponding production synthetic
 org with `DEPLOY_PROBE_MCP_TOKEN`, `DEPLOY_PROBE_API_TOKEN`, and

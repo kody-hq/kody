@@ -3,7 +3,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { readExecuteResult } from '../control-kody/mcp-tool-result.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 
-const expectedResult = 'kody-deploy-probe-import-ok'
+export const deploymentProbeResult = 'kody-deploy-probe-import-ok'
 const probeTimeoutMs = 15_000
 
 type ProbeConfig = {
@@ -110,7 +110,7 @@ export async function runPackageProbes(
 	const outcomes = await Promise.allSettled(
 		(['mcp', 'api'] as const).map(async (lane) => {
 			const result = await readers[lane](input, code, signal)
-			return result === expectedResult
+			return result === deploymentProbeResult
 		}),
 	)
 	const failed = (['MCP execute', 'public API execute'] as const).filter(

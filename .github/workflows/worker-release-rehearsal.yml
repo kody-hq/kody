@@ -1,0 +1,112 @@
+name: Isolated Worker release rehearsal
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Rehearsal operation
+        required: true
+        type: choice
+        options:
+          - normal
+          - broken-package
+          - rollback
+          - human-rollback
+      validate_run_id:
+        description:
+          Validate run containing the selected branch's tested Worker artifact
+        required: true
+        type: string
+      confirmation:
+        description: For human-rollback, type rollback-candidate to approve
+        type: string
+      restore_run_id:
+        description:
+          For human-rollback, the normal rehearsal run recording the tuple to
+          restore
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: worker-release-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  rehearse:
+    if: >-
+      github.repository == 'kody-hq/kody' && ((github.event_name ==
+      'workflow_dispatch' &&
+        github.ref_type == 'branch' && github.ref_name != 'main') ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref != 'main' &&
+        startsWith(github.event.label.name, 'release-rehearsal:')))
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+
+      - name: Check rehearsal inputs
+        id: tree
+        env:
+          VALIDATE_RUN_ID: ${{ inputs.validate_run_id }}
+          REHEARSAL_MODE: ${{ inputs.mode }}
+          REHEARSAL_CONFIRMATION: ${{ inputs.confirmation }}
+          REHEARSAL_RESTORE_RUN_ID: ${{ inputs.restore_run_id }}
+          REHEARSAL_LABEL: ${{ github.event.label.name }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$REHEARSAL_LABEL" =~ ^release-rehearsal:(normal|broken-package|rollback):([0-9]+)$ ]]
+            REHEARSAL_MODE="${BASH_REMATCH[1]}"
+            VALIDATE_RUN_ID="${BASH_REMATCH[2]}"
+          fi
+          [[ "$VALIDATE_RUN_ID" =~ ^[0-9]+$ ]]
+          if [[ "$REHEARSAL_MODE" == human-rollback ]]; then
+            [[ "$REHEARSAL_CONFIRMATION" == rollback-candidate && "$REHEARSAL_RESTORE_RUN_ID" =~ ^[0-9]+$ ]]
+          fi
+          echo "run_id=$VALIDATE_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "mode=$REHEARSAL_MODE" >> "$GITHUB_OUTPUT"
+          echo "hash=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Download tested Worker bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: worker-release-${{ steps.tree.outputs.hash }}
+          run-id: ${{ steps.tree.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: .tmp/release-download
+
+      - name: Verify tested Worker bundles
+        env:
+          RELEASE_TREE: ${{ steps.tree.outputs.hash }}
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/worker-release
+          tar -xzf .tmp/release-download/worker-release.tar.gz -C .tmp/worker-release
+          node tools/ci/worker-release-bundles.ts verify .tmp/worker-release "$RELEASE_TREE"
+
+      - name: Exercise the candidate-only release path
+        env:
+          CLOUDFLARE_ENV: preview
+          CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RELEASE_TREE: ${{ steps.tree.outputs.hash }}
+          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          REHEARSAL_MODE: ${{ steps.tree.outputs.mode }}
+          REHEARSAL_CONFIRMATION: ${{ inputs.confirmation }}
+          REHEARSAL_RESTORE_RUN_ID: ${{ inputs.restore_run_id }}
+        run:
+          node tools/ci/worker-release-rehearsal.ts "$REHEARSAL_MODE"
+          .tmp/worker-release
