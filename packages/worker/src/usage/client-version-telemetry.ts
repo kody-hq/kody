@@ -100,7 +100,7 @@ const deduplicationLimit = 10_000
 function upsertSql(installed: boolean) {
 	const conflict = installed
 		? '(client, install_id) WHERE install_id IS NOT NULL'
-		: '(client, user_id) WHERE install_id IS NULL'
+		: '(client, user_id, version) WHERE install_id IS NULL'
 	return `INSERT INTO client_installs
 		(client, install_id, version, built_at, platform, user_id, first_seen_at, last_seen_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -143,7 +143,7 @@ export function createClientVersionRecorder() {
 			if (!installId && !userId) return
 			const key = installId
 				? `${client}:install:${installId}:${userId ?? ''}`
-				: `${client}:user:${userId}`
+				: `${client}:user:${userId}:${version}`
 			if (cache.keys.has(key)) return
 			if (cache.keys.size >= deduplicationLimit) cache.keys.clear()
 			cache.keys.add(key)

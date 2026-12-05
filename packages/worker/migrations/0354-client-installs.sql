@@ -14,6 +14,6 @@ CREATE TABLE client_installs (
 CREATE UNIQUE INDEX client_installs_install
   ON client_installs(client, install_id) WHERE install_id IS NOT NULL;
 CREATE UNIQUE INDEX client_installs_user_only
-  ON client_installs(client, user_id) WHERE install_id IS NULL;
+  ON client_installs(client, user_id, version) WHERE install_id IS NULL;
 CREATE INDEX client_installs_last_seen ON client_installs(last_seen_at);
 CREATE INDEX client_installs_user ON client_installs(user_id);

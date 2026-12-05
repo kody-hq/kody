@@ -4,6 +4,10 @@ import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { pruneClientInstallsForRetention } from '#app/retention.ts'
 import {
+	buildClientVersionReport,
+	queryClientVersionBins,
+} from './admin-client-version-data.ts'
+import {
 	createClientVersionRecorder,
 	parseClientVersion,
 } from './client-version-telemetry.ts'
@@ -165,6 +169,42 @@ test('signed-out opt-out is skipped; signed-in opt-out and legacy are user-only'
 			built_at: builtAt,
 		},
 	])
+})
+
+test('opted-out users retain separately observed versions for the oldest-active-build report', async () => {
+	const { frame, sqlite } = fixture()
+	const record = createClientVersionRecorder()
+	const older = new Headers(headers)
+	older.delete('x-kody-client-install-id')
+	const newer = new Headers(older)
+	newer.set('x-kody-client-version', '3.68.10')
+	newer.set('x-kody-client-built-at', '2026-07-31T00:00:00.000Z')
+	const userId = () => 'opted-out'
+	await record({ ...frame, headers: older, userId })
+	await record({ ...frame, headers: newer, userId })
+	await record({ ...frame, now: nextDay, headers: newer, userId })
+	expect(
+		sqlite
+			.prepare(
+				'SELECT version, last_seen_at FROM client_installs ORDER BY last_seen_at',
+			)
+			.all(),
+	).toEqual([
+		{ version: '3.68.9', last_seen_at: now.toISOString() },
+		{ version: '3.68.10', last_seen_at: nextDay.toISOString() },
+	])
+	const report = buildClientVersionReport(
+		await queryClientVersionBins(frame.env.APP_DB, nextDay),
+		30,
+	)
+	expect(
+		report.series.find((series) => series.mode === 'users')?.clients[0],
+	).toEqual({
+		client: 'cli',
+		active: 1,
+		known: 1,
+		points: [{ days: 30, older: 1, percent: 100 }],
+	})
 })
 
 test('recorder does not throw on D1 or Analytics Engine failure', async () => {
