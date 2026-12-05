@@ -24,15 +24,15 @@ const loadOpenApiInvoke: () => Promise<typeof OpenApiInvoke> = isolateMemo(
 )
 
 export const apiToolDescription = [
-	'Call one Kody API operation directly: no sandbox, no execute quota. Same operations as the HTTP API at https://api.kody.codes/openapi.json.',
+	'Call one Kody HTTP API operation without a sandbox or execute quota. Catalog: https://api.kody.codes/openapi.json.',
 	'',
-	'- `operationId`: an Open API operation id from https://api.kody.codes/openapi.json (for example `packageList`, `secretSet`, `jobRunNow`, or token ops `tokenCreate` / `tokenList` / `tokenGet` / `tokenRotate` / `tokenRevoke`). Many match `search` capability names, but not every search capability is on the Open API — capability detail says when a capability is execute-only (for example `webhookSyntheticDispatch` and admin capabilities).',
-	'- `params`: the operation input as one flat object (the same fields `search` shows for the capability; HTTP path, query, and body fields together).',
+	'- `operationId`: an ID from the catalog, e.g. `packageList`, `secretSet` or `jobRunNow`. Search detail marks execute-only capabilities such as `webhookSyntheticDispatch`.',
+	'- `params`: one flat object with path, query and body fields together.',
 	'',
 	'Use `execute` instead when you need to compose several calls, transform results, fetch external URLs, or call an execute-only capability.',
 	'',
 	preferLocalCliExecuteGuidance,
-	"Agents already on this MCP session: call `cliCredentialBootstrap` with no params (returns a one-shot `kody_bc_…` code + `cli_command`, never a `kody_at_…`; the CLI then holds the same credential `kody login` gives), run that CLI command, then `npx @kodycodes/cli execute --local --code '…'` — no second interactive OAuth and no `tokenCreate`. Interactive humans: `kody login` then `--local`. Mint `tokenCreate` only for CI/headless without an MCP session (include a required lifetime; set `KODY_API_TOKEN` in the environment, never paste into chat). If `--local` cannot run, use Open API / MCP `api` or fix the environment. See https://kody.codes/docs/local-execute and https://kody.codes/docs/open-api.",
+	"On MCP, call `cliCredentialBootstrap` without params. Run the returned `cli_command` to redeem its one-use `kody_bc_…` (not a `kody_at_…`), then `npx @kodycodes/cli execute --local --code '…'`. No second OAuth or `tokenCreate`. Humans can run `kody login` then `--local`. Use `tokenCreate` only for CI/headless without MCP; set a lifetime and put the token in `KODY_API_TOKEN`, never chat. If local cannot run, fix the environment or use Open API / MCP `api`. See https://kody.codes/docs/local-execute and https://kody.codes/docs/open-api.",
 ].join('\n')
 
 export const apiToolAnnotations = {

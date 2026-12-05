@@ -13,36 +13,16 @@ Kody supports two related memory features:
 
 ## `conversationId`
 
-**`conversationId`** ties related tool calls together for progressive disclosure
-and other per-thread optimizations. If you already have one from an earlier tool
-response, pass it back unchanged. Otherwise omit the field so Kody can return a
-server-generated id. Do not make one up yourself.
-
-Memory auto-surface does not require this id and does not hide a memory after
-showing it. The compact one-liner can repeat on later retrievals so it stays in
-context if earlier tool results were dropped. A different conversation, or a
-completely separate agent for the same user, sees the same compact block.
+Pass the server-returned ID unchanged on related calls; omit it for a new
+conversation. It is not required for retrieval and does not suppress repeat
+memory snippets.
 
 ## `memoryContext`
 
-**`memoryContext`** is a short, task-focused hint the agent sends with normal
-tool calls. Kody uses it to retrieve a small number of relevant long-term
-memories for the current task.
-
-When the connected organization opts in, `execute` also uses this hint to
-categorize the session. See
-[what session analytics collects](./privacy.md#what-kody-records-for-session-analytics).
-
-Keep it brief and factual. Good fields include:
-
-- current task
-- current query
-- important entities
-- important constraints
-
-`search` also retrieves from the query string when `memoryContext` is omitted,
-including domain-scoped search. `execute` retrieves when `memoryContext` is
-present.
+Pass a short task, query, key entities, and constraints. `search` falls back to
+the query, including domain-scoped search; `execute` retrieves only with the
+hint. Opt-in orgs may also use it to
+[categorize the session](./privacy.md#what-kody-records-for-session-analytics).
 
 ## Automatic memory surfacing
 
@@ -57,42 +37,29 @@ independently. Ask before copying a personal memory into an org package.
 
 ### Search relevance floor
 
-`search` drops a memory whose query embedding similarity is below the relevance
-floor, and a memory missing from the vector results. Ranking order and the
-two-memory cap stay the same. Local dev and tests skip the floor (hash stand-in
-embeddings). Retune the threshold with `tools/evals/memory-surface-floor.json`,
-not a guess.
-
-That retrieval is:
-
-- **conservative** — the top one or two ranked active memories after
-  `dedupe_key` collapse; on `search`, only memories that clear the relevance
-  floor
-- **task-based** — driven by `memoryContext` and, for `search`, the query
-- **cheap to repeat** — subject and summary only; the same one-liners may appear
-  again so a compacted context keeps the rule
+`search` excludes missing or below-floor embedding matches. Local dev and tests
+use hash stand-ins and skip that floor. See
+`tools/evals/memory-surface-floor.json` for retuning.
 
 ## Verify-first rule for memory writes
 
-Before creating, updating, or deleting a memory, call **`metaMemoryVerify`**,
-review the related memories it returns, then upsert, delete, do both, or do
-nothing. Kody retrieves the related memories; the consuming agent decides what
-they mean. See [Shared memory](../guides/memory.md#writing-memory-verify-first).
+Follow [Shared memory](../guides/memory.md#writing-memory-verify-first) before
+any mutation.
 
 ## Memory capabilities
 
 Use these through **`execute`**:
 
-- **`metaMemoryVerify`** — required first step before mutating **personal**
+- **`metaMemoryVerify`** - required first step before mutating **personal**
   memory (always the signed-in person's personal org)
-- **`metaMemoryUpsert`** — create a new personal memory when `memory_id` is
+- **`metaMemoryUpsert`** - create a new personal memory when `memory_id` is
   omitted, or update when `memory_id` is provided
-- **`metaMemoryDelete`** — soft-delete by default; pass `force: true` for
+- **`metaMemoryDelete`** - soft-delete by default; pass `force: true` for
   permanent deletion
-- **`metaMemoryGet`** — load one personal memory by id
-- **`metaMemorySearch`** — browse/search personal memories directly
+- **`metaMemoryGet`** - load one personal memory by id
+- **`metaMemorySearch`** - browse/search personal memories directly
 
-Memory records can also include optional **`source_uris`** — opaque canonical
+Memory records can also include optional **`source_uris`** - opaque canonical
 document URLs such as GitHub files, R2 object URLs, or Notion pages.
 
 ## Account download and categories

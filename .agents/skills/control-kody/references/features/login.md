@@ -2,8 +2,7 @@
 
 ## Seed / reach
 
-Local: `jane@example.com` / `ilikecode`. Preview: `me@kentcdodds.com` /
-`ilikecode`.
+Use the [seed login](./README.md#seed-users) for the target origin.
 
 ```bash
 npm run control-kody -- login

@@ -294,7 +294,7 @@ export const adminPublishFinalizeResumeCapability = defineDomainCapability(
 		name: 'adminPublishFinalizeResume',
 		contextRuns: 'deny',
 		description:
-			'Finish an interrupted publish of the live published commit for specific saved packages: a publish that moved published_commit but died (Durable Object reset or CPU limit) before the credential stamp, package projection and job attribution, publish note, and bundle artifacts landed. Re-runs checks and those steps at the current published commit only (a sealed commit with attributed jobs and a publish note skips straight to the artifact rebuild); never moves the source or published_commit, and skips packages whose published commit is neither the Artifacts HEAD nor a matching kody/codemod branch recorded in the migration ledger. dryRun default is true (reports sealed, stale job count, whether the publish note exists, and unbuilt bundle artifact targets).',
+			'Resume interrupted credential stamping, projection, job attribution, publish note and artifacts at the live published_commit. Re-runs checks unless already sealed with attribution and note (then rebuilds only). Never moves source/tip. Skip commits not at Artifacts HEAD or on a matching ledger kody/codemod branch. dryRun defaults true; returns seal, stale jobs, note and missing artifact targets.',
 		keywords: [
 			'admin',
 			'package',

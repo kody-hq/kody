@@ -82,7 +82,7 @@ export const repoPublishSessionCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: { targetlessOwner: 'package:write' },
 		description:
-			'Publish an active repo session back to the source repo after checks pass on the current tree and the base commit is still current. A successful publish closes the session: later edits, repoRunChecks, and repoRebaseSession on it fail, so call repoOpenSession for follow-up work. Visibility is a repo setting (`packageUpdate` / `repoUpdate`), not package.json#private. When publishing a community fork after absorbing origin updates, pass absorbed_upstream_commit. Status held_for_approval means the commit was pushed and built but is not live: an internet-visible app asked for more capabilities than its approved version, so everyone stays on serving_commit until the owner approves held_commit at approval_url. Retrying is safe: a publish whose push did not land fails with publish_not_applied (nothing moved), and an interrupted publish resumes; check repoGetSession last_publish for status.',
+			'Publish a checked active repo session with a current base. Success closes it: use repoOpenSession for later edits/checks/rebase. Visibility uses packageUpdate/repoUpdate, not package.json#private. After absorbing fork updates, pass absorbed_upstream_commit. held_for_approval means built but not live: serving_commit remains until owner approves held_commit at approval_url. Retry is safe; publish_not_applied means no push landed. Interrupted publish resumes; see repoGetSession last_publish.',
 		keywords: ['repo', 'publish', 'session', 'checks', 'artifact'],
 		readOnly: false,
 		idempotent: false,

@@ -1,3 +1,5 @@
+import { safeEmailHttpsUrl } from '@kody-internal/shared/email/markdown.ts'
+import { renderTransactionalEmail } from '@kody-internal/shared/email/template.ts'
 import { formatProviderIncidentAnnotation } from './provider-incidents.ts'
 import {
 	statusComponentName,
@@ -60,20 +62,6 @@ export function decideStatusEmail(
 	return null
 }
 
-export type StatusEmailContent = {
-	subject: string
-	text: string
-	html: string
-}
-
-function escapeHtml(value: string): string {
-	return value
-		.replaceAll('&', '&amp;')
-		.replaceAll('<', '&lt;')
-		.replaceAll('>', '&gt;')
-		.replaceAll('"', '&quot;')
-}
-
 function describeIncidents(incidents: Array<OpenIncidentSummary>): string {
 	return incidents
 		.map((incident) => {
@@ -85,13 +73,12 @@ function describeIncidents(incidents: Array<OpenIncidentSummary>): string {
 		.join('\n')
 }
 
-export function composeStatusEmail(input: {
+export function describeStatusEmail(input: {
 	kind: StatusEmailKind
 	openIncidents: Array<OpenIncidentSummary>
-	statusPageUrl: string
 	now: number
 	providerIncidents?: Array<ProviderIncident> | null
-}): StatusEmailContent {
+}) {
 	const componentNames = input.openIncidents
 		.map((incident) => statusComponentName(incident.component))
 		.join(', ')
@@ -101,25 +88,22 @@ export function composeStatusEmail(input: {
 			? null
 			: formatProviderIncidentAnnotation(input.providerIncidents ?? [])
 	const providerBlock = providerAnnotation ? `\n\n${providerAnnotation}` : ''
-	const footerText = `Status page: ${input.statusPageUrl}`
-	const footerHtml = `<p><a href="${escapeHtml(input.statusPageUrl)}">Open the status page</a></p>`
-
 	switch (input.kind) {
-		case 'incident_opened': {
-			const subject = `[kody status] Incident: ${componentNames} down`
-			const text = `An incident is affecting kody.\n\n${incidentLines}${providerBlock}\n\nYou will get at most one reminder per day while this is unresolved, and an all-clear email once everything recovers.\n\n${footerText}`
-			return { subject, text, html: toHtml(text, footerHtml) }
-		}
-		case 'daily_reminder': {
-			const subject = `[kody status] Reminder: incident still unresolved (${componentNames})`
-			const text = `An incident affecting kody is still unresolved.\n\n${incidentLines}${providerBlock}\n\n${footerText}`
-			return { subject, text, html: toHtml(text, footerHtml) }
-		}
-		case 'all_clear': {
-			const subject = '[kody status] All systems operational again'
-			const text = `Every kody component has recovered. All systems are operational as of ${new Date(input.now).toISOString()}.\n\n${footerText}`
-			return { subject, text, html: toHtml(text, footerHtml) }
-		}
+		case 'incident_opened':
+			return {
+				subject: `Incident: ${componentNames} down`,
+				bodyMarkdown: `An incident is affecting kody.\n\n${incidentLines}${providerBlock}\n\nYou will get at most one reminder per day while this is unresolved, and an all-clear email once everything recovers.`,
+			}
+		case 'daily_reminder':
+			return {
+				subject: `Reminder: incident still unresolved (${componentNames})`,
+				bodyMarkdown: `An incident affecting kody is still unresolved.\n\n${incidentLines}${providerBlock}`,
+			}
+		case 'all_clear':
+			return {
+				subject: 'All systems operational again',
+				bodyMarkdown: `Every kody component has recovered. All systems are operational as of ${new Date(input.now).toISOString()}.`,
+			}
 		default: {
 			input.kind satisfies never
 			throw new Error(`Unknown status email kind: ${String(input.kind)}`)
@@ -127,14 +111,23 @@ export function composeStatusEmail(input: {
 	}
 }
 
-function toHtml(text: string, footerHtml: string): string {
-	const paragraphs = text
-		.split('\n\n')
-		.slice(0, -1)
-		.map(
-			(paragraph) =>
-				`<p>${escapeHtml(paragraph).replaceAll('\n', '<br />')}</p>`,
-		)
-		.join('')
-	return `<div>${paragraphs}${footerHtml}</div>`
+export function composeStatusEmail(input: {
+	subject: string
+	bodyMarkdown: string
+	statusPageUrl: string
+	appBaseUrl: string
+	linkLabel?: string
+}) {
+	const subject = input.subject.replace(/^\[kody status\]\s*/i, '')
+	const url = safeEmailHttpsUrl(input.statusPageUrl)
+	return renderTransactionalEmail({
+		appBaseUrl: input.appBaseUrl,
+		subject,
+		preheader: subject,
+		heading: subject,
+		markdownBody: input.bodyMarkdown,
+		action: url
+			? { url, label: input.linkLabel ?? 'Open the status page' }
+			: undefined,
+	})
 }

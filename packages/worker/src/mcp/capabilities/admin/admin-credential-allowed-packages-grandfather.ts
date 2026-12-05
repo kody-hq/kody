@@ -117,7 +117,7 @@ export const adminCredentialAllowedPackagesGrandfatherCapability =
 		name: 'adminCredentialAllowedPackagesGrandfather',
 		contextRuns: 'deny',
 		description:
-			'Issue #4129 grandfather backfill. Static join: literal user credential names each package\'s own published source reads (same scan as the allowed-packages publish warning), against the runner\'s user credentials whose non-empty allowed_packages list excludes the package (owner; community forks only once adopted). Cross-checks credential_allowed_packages_would_block markers. dryRun (default true) reports counts and pairs only. Apply adds each package to its credential list with a guarded write and a credential.allowed_packages_updated audit row (reason "grandfathered for #4129", source static/log). Never notifies owners. Internal admin output: share counts only. One page per execute; resume with nextCursor until null.',
+			'Backfill #4129: match literal reads in published source and would-block markers to user credentials whose nonempty allowed_packages excludes the package. Community forks qualify only after adoption. dryRun defaults true (report only). Apply uses a guarded allowlist write and audit reason "grandfathered for #4129"; no owner notices. Share counts only. Page one call at a time until nextCursor is null.',
 		keywords: [
 			'admin',
 			'credential',

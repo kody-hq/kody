@@ -27,7 +27,7 @@ export const packageRunResultCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:read',
 		description:
-			'Follow a durable packageCheck or packagePublishExternalPush run by its workflow id, and read its full result once it finishes. Poll until `status` is terminal (`complete`, `errored`, `terminated`, `cancelled`) or `available` is true; `progress` is the current phase, a one-line message, and done/total when the phase is chunked (artifact builds). `kind: "packageCheck"` carries `ok`, `package_name`, `checks`, and `notices` in `result`. `kind: "packagePublishExternalPush"` carries the publish answer in `result` (status, commits, manifest, static dependents, hints, phase timings), including a refusal, whose run ends `errored`. A run Kody itself failed stores no result: its reason is `last_error`, and `retryable` with `retry_hint` say whether and how to start it again. Results expire after one day. `status: null` means no check or publish run with this id exists for the account; other workflow runs are read with workflowRunList.',
+			'Poll a packageCheck or packagePublishExternalPush workflow ID until available or status is complete, errored, terminated or cancelled. progress shows phase and chunk counts; result carries the check or publish answer, including publish refusals (errored). Infrastructure failures store no result: use last_error, retryable and retry_hint. Results expire after one day. Null status means no matching run for this account. For other workflows use workflowRunList.',
 		keywords: ['package', 'check', 'publish', 'result', 'workflow', 'run'],
 		readOnly: true,
 		idempotent: true,

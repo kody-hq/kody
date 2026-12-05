@@ -2454,6 +2454,8 @@ export type AccountPackageListItem = {
 	 * after capability approval. Independent of forkable/`isPrivate`.
 	 */
 	isInternetVisible: boolean
+	/** Browser visitors to the package page are sent to the hosted app. */
+	redirectPageToApp: boolean
 	hasCommunityListing: boolean
 	/**
 	 * True when an active community listing pin lags `publishedCommit`.

@@ -16,7 +16,7 @@ npm run control-kody -- health --origin https://kody.codes
 
 - Core: `/`, `/pricing`, `/docs`, `/docs/$slug`, `/blog`, `/support`, `/about`,
   `/brand-guide`, `/contact`, `/privacy`, `/terms`, `/faq`, `/discord`
-- Feeds: `/llms.txt`, `/sitemap.xml`, `/robots.txt`, `/guides.json`
+- Feeds: `/llms.txt`, `/sitemap.xml`, `/robots.txt`
 - Unlisted desktop install shortcut: `/download` (302 to `kody-hq/kody-desktop`
   latest installer or releases page; noindex)
 - Compare / use-cases / features pages under `/compare`, `/use-cases`,

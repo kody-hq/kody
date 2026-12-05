@@ -26,9 +26,10 @@ parking consumer in `packages/worker/wrangler.jsonc`.
 The webhook consumer parks some deliveries itself, in the same rows its DLQ
 consumer writes: a platform fault that outlasts the queue's bounded retries
 (including `authorization_unavailable`), or a terminal platform fault such as
-`durable_object_reset`. Each parked delivery already has a failed `webhook`
-Activity row. The spilled body (`payloadKvKey`) is kept for 14 days after
-parking; a replay after that records `ack_queue_payload_missing`. Real
+`durable_object_reset`, or an invoke past its dispatch deadline
+(`invocation_deadline_exceeded`). Each parked delivery already has a failed
+`webhook` Activity row. The spilled body (`payloadKvKey`) is kept for 14 days
+after parking; a replay after that records `ack_queue_payload_missing`. Real
 permission denials and package errors are not parked.
 
 Nothing in a DLQ is replayed automatically, because when an event runs can

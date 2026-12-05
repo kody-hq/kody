@@ -376,6 +376,19 @@ test('a title match outranks another guide whose summary matches', async () => {
 	)
 })
 
+test('questions about teams and package permissions surface the organizations guide', async () => {
+	const { matches } = await searchUnified({
+		env: {} as Env,
+		query: 'How do organizations, teams, and package permissions work?',
+		limit: 8,
+		registry: await getStaticRegistry(),
+		optionalRows: emptyOptionalRows,
+	})
+	expect(matches.slice(0, 5)).toContainEqual(
+		expect.objectContaining({ type: 'guide', id: 'organizations' }),
+	)
+})
+
 test('heading, body, and "<topic> guide" time-limit queries surface guide:execution_contexts without regressing title guide queries', async () => {
 	const fullRegistry = await getStaticRegistry()
 

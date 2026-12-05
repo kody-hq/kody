@@ -14,8 +14,10 @@ import { handleSentryAlert, sentryAlertPath } from './sentry-alert.ts'
 import {
 	handleIncidentDeleteRequest,
 	handleIncidentRetrospectiveRequest,
+	handleIncidentWindowRequest,
 	parseIncidentPath,
 	parseIncidentRetrospectivePath,
+	parseIncidentWindowPath,
 	unknownStatusMaintenanceResponse,
 } from './retrospective-maintenance.ts'
 import {
@@ -66,6 +68,15 @@ async function handleMaintenance(
 			request,
 			secret: env.STATUS_INCIDENT_EVENT_SECRET,
 			change: (action) => getStore(env).changeManualIncident(action),
+		})
+	}
+	const reference = parseIncidentWindowPath(pathname)
+	if (reference) {
+		return handleIncidentWindowRequest({
+			request,
+			reference,
+			secret: env.STATUS_INCIDENT_EVENT_SECRET,
+			getIncidentWindow: (input) => getStore(env).getIncidentWindow(input),
 		})
 	}
 	const retrospectiveIncidentId = parseIncidentRetrospectivePath(pathname)

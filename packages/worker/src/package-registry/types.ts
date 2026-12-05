@@ -1358,6 +1358,7 @@ export type SavedPackageRow = {
 	is_private: 0 | 1
 	/** Anonymous public app serving. Independent of forkable (`is_private`). */
 	is_internet_visible: 0 | 1
+	redirect_page_to_app?: 0 | 1
 	locked_at: string | null
 	created_at: string
 	updated_at: string
@@ -1381,6 +1382,11 @@ export type SavedPackageRecord = {
 	 * capability approval. Independent of `isPrivate` (forkable/public source).
 	 */
 	isInternetVisible: boolean
+	/**
+	 * Owner opt-in: browser visitors to the package page are sent to the
+	 * hosted app. Only takes effect while the package has an app.
+	 */
+	redirectPageToApp?: boolean
 	lockedAt: string | null
 	codemodsOptedOutAt?: string | null
 	createdAt: string

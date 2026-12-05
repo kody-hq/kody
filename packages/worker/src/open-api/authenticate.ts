@@ -14,6 +14,7 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import { logAuditEvent } from '#worker/audit-log.ts'
 import {
 	parseApiToken,
 	readBearerApiToken,
@@ -227,6 +228,11 @@ async function authenticateWithApiToken(input: {
 			ownerIdFromStored(record.user_id),
 		)
 	if (!authContext.emailVerified) {
+		recordKnownTokenDenial(
+			input,
+			'api_token_principal_denied',
+			authContext.user.email,
+		)
 		throw new ApiError({
 			status: 403,
 			code: 'email_verification_required',
@@ -235,6 +241,11 @@ async function authenticateWithApiToken(input: {
 		})
 	}
 	if (authContext.suspended) {
+		recordKnownTokenDenial(
+			input,
+			'api_token_principal_denied',
+			authContext.user.email,
+		)
 		throw new ApiError({
 			status: 403,
 			code: 'account_suspended',
@@ -249,6 +260,11 @@ async function authenticateWithApiToken(input: {
 			storedPasswordChangedAt: authContext.passwordChangedAt,
 		})
 	) {
+		recordKnownTokenDenial(
+			input,
+			'api_token_principal_denied',
+			authContext.user.email,
+		)
 		throw unauthorized(
 			'API token predates a password change. Mint a new one.',
 			true,
@@ -274,6 +290,11 @@ async function authenticateWithApiToken(input: {
 		orgHint: input.orgHint,
 	})
 	if (!orgBinding) {
+		recordKnownTokenDenial(
+			input,
+			'api_token_principal_denied',
+			authContext.user.email,
+		)
 		throw unauthorized(
 			record.org_binding === 'user'
 				? 'API token cannot access that org. Pass ?org=<slug> for an org you belong to (or have a grant in), or omit it for your personal org.'
@@ -309,6 +330,23 @@ async function authenticateWithApiToken(input: {
 	})
 }
 
+function recordKnownTokenDenial(
+	input: { env: Env; waitUntil: (promise: Promise<unknown>) => void },
+	action: 'api_token_principal_denied' | 'cli_token_principal_denied',
+	email: string,
+) {
+	if (!input.env.AUDIT_DB) return
+	input.waitUntil(
+		logAuditEvent({
+			db: input.env.AUDIT_DB,
+			category: 'auth',
+			action,
+			result: 'failure',
+			email,
+		}),
+	)
+}
+
 async function authenticateWithMcpOauth(input: {
 	token: string
 	env: Env
@@ -339,6 +377,11 @@ async function authenticateWithMcpOauth(input: {
 	}
 	const { context: authContext, orgBinding } = authed
 	if (!authContext.emailVerified) {
+		recordKnownTokenDenial(
+			input,
+			'cli_token_principal_denied',
+			authContext.user.email,
+		)
 		throw new ApiError({
 			status: 403,
 			code: 'email_verification_required',
@@ -347,6 +390,11 @@ async function authenticateWithMcpOauth(input: {
 		})
 	}
 	if (authContext.suspended) {
+		recordKnownTokenDenial(
+			input,
+			'cli_token_principal_denied',
+			authContext.user.email,
+		)
 		throw new ApiError({
 			status: 403,
 			code: 'account_suspended',
@@ -361,6 +409,11 @@ async function authenticateWithMcpOauth(input: {
 			storedPasswordChangedAt: authContext.passwordChangedAt,
 		})
 	) {
+		recordKnownTokenDenial(
+			input,
+			'cli_token_principal_denied',
+			authContext.user.email,
+		)
 		throw unauthorized(
 			'Access token predates a password change. Run kody login again.',
 			true,
@@ -371,6 +424,11 @@ async function authenticateWithMcpOauth(input: {
 		tokenSummary.scope ??
 		(Array.isArray(tokenSummary.grant.scope) ? tokenSummary.grant.scope : [])
 	if (grantHasRetiredConnectionProfile(tokenSummary.grant.props)) {
+		recordKnownTokenDenial(
+			input,
+			'cli_token_principal_denied',
+			authContext.user.email,
+		)
 		throw unauthorized(
 			'Access token was bound to a connection profile, which no longer exists. Run kody login again.',
 			true,
@@ -378,6 +436,11 @@ async function authenticateWithMcpOauth(input: {
 		)
 	}
 	if (!orgBinding) {
+		recordKnownTokenDenial(
+			input,
+			'cli_token_principal_denied',
+			authContext.user.email,
+		)
 		throw unauthorized(
 			'Access token is not bound to an org you can access.',
 			true,

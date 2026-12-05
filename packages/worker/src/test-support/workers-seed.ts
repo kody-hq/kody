@@ -5,7 +5,7 @@ import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import type { GrantResourceType } from '#worker/orgs/access-writes.ts'
 import {
-	ensureSavedPackageCodemodsOptedOutAtColumn,
+	ensureSavedPackageOwnerSettingColumns,
 	ensureSavedPackageInternetVisibleColumn,
 } from '#worker/package-registry/internet-visible-column-test-schema.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
@@ -186,7 +186,7 @@ export async function ensurePackageSubscriptionTestSchema(db: D1Database) {
 		// Column already present on newer schemas.
 	}
 	await ensureSavedPackageInternetVisibleColumn(db)
-	await ensureSavedPackageCodemodsOptedOutAtColumn(db)
+	await ensureSavedPackageOwnerSettingColumns(db)
 	try {
 		await db
 			.prepare(`ALTER TABLE saved_packages ADD COLUMN locked_at TEXT`)

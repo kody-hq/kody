@@ -1,3 +1,7 @@
+import type {
+	StatusIncidentReference,
+	StatusIncidentWindow,
+} from '@kody-internal/shared/status-incident-window.ts'
 import { DurableObject } from 'cloudflare:workers'
 import { fleetCanaryImportPattern } from '@kody-internal/shared/fleet-canary.ts'
 import type { AttachedStatusIncident } from '@kody-internal/shared/status-manual-incident.ts'
@@ -23,7 +27,7 @@ import {
 	utcDaysInSpan,
 } from './incident-rollups.ts'
 import {
-	composeStatusEmail,
+	describeStatusEmail,
 	defaultDailyEmailLimit,
 	reminderIntervalMs,
 	type OpenIncidentSummary,
@@ -123,7 +127,6 @@ export type StatusWorkerEnv = OpsPagingEnv & {
 	JOBS?: Fetcher
 	/** Non-public fallback origin for jobs probes when JOBS is unset. */
 	JOBS_ORIGIN?: string
-	PRIMARY_ORIGIN: string
 	PACKAGE_APP_ORIGIN: string
 	PLATFORM_ORIGIN?: string
 	STATUS_DISCORD_OPS_WEBHOOK?: string
@@ -648,6 +651,9 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 					body: opened
 						? incident.bodyMarkdown.slice(0, 1000)
 						: `${incident.title} has been resolved.`,
+					...(opened && incident.bodyMarkdown.length > 1000
+						? { emailBodyMarkdown: incident.bodyMarkdown }
+						: {}),
 					url: url.href,
 					severity: !opened
 						? 'info'
@@ -981,10 +987,9 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			...openIncidents.map((incident) => incident.startedAt),
 		)
 		if (now - latest < reminderIntervalMs) return
-		const content = composeStatusEmail({
+		const content = describeStatusEmail({
 			kind: 'daily_reminder',
 			openIncidents,
-			statusPageUrl: this.env.STATUS_PAGE_URL,
 			now,
 			providerIncidents: this.readProviderIncidents(now),
 		})
@@ -993,7 +998,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				id: `reminder:${toDay(now)}`,
 				kind: 'incident_reminder',
 				title: content.subject,
-				body: content.text,
+				body: content.bodyMarkdown,
 				url: this.env.STATUS_PAGE_URL,
 				severity: 'warning',
 			},
@@ -1568,6 +1573,36 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 			.toArray()[0]
 		if (!row) return null
 		return incidentRowToView(row)
+	}
+
+	async getIncidentWindow(
+		reference: StatusIncidentReference,
+	): Promise<StatusIncidentWindow | null> {
+		if (reference.kind === 'manual') {
+			const incident = this.manualIncidents.get(reference.id)
+			if (!incident) return null
+			const { attachment, components, startedAt, resolvedAt } = incident
+			const windows = attachment ? mergeIncidentWindows(attachment.windows) : []
+			const first = windows[0]
+			const last = windows.at(-1)
+			return {
+				...reference,
+				startedAt: first ? new Date(first.startedAt).toISOString() : startedAt,
+				resolvedAt: last ? new Date(last.resolvedAt).toISOString() : resolvedAt,
+				components: attachment
+					? [...new Set([...components, attachment.component])]
+					: components,
+			}
+		}
+		const incident = this.loadIncidentById(reference.id)
+		return incident
+			? {
+					...reference,
+					startedAt: incident.startedAt,
+					resolvedAt: incident.resolvedAt,
+					components: [incident.component],
+				}
+			: null
 	}
 }
 

@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { isMcpCallerError } from '#mcp/caller-error.ts'
-import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createMswWorkerServer } from '#worker/test-support/msw-worker-server.ts'
 import { ensureEmailTestSchema } from './test-schema.ts'
 import { systemEmailDayKey, systemEmailLimits } from './system-email.ts'
@@ -18,6 +18,7 @@ vi.mock('./system-email-sent-package-subscriptions.ts', () => ({
 }))
 
 const {
+	IncidentEmailDeliveryError,
 	sendSystemEmail,
 	sendNewsletterEmail,
 	sendNewsletterConfirmationEmail,
@@ -335,6 +336,52 @@ test('Cloudflare auth, throttling, and outage responses stay server failures', a
 		expect(isMcpCallerError(error)).toBe(false)
 	}
 	expect(await readSendCounter('support', now)).toBe(0)
+})
+
+test('a definite incident rejection stays failed if the quota refund fails', async () => {
+	await ensureEmailTestSchema(env.APP_DB)
+	const now = new Date('2026-11-15T08:21:00.000Z')
+	const notify = vi.fn(() =>
+		HttpResponse.json(
+			{ success: false, errors: [{ message: 'Fixture provider rejection' }] },
+			{ status: 400 },
+		),
+	)
+	using _server = createMswWorkerServer(
+		[http.post(cloudflareEmailApi, notify)],
+		mswOptions,
+	)
+	const db = new Proxy(env.APP_DB, {
+		get(target, property, receiver) {
+			if (property === 'prepare') {
+				return (statement: string) => {
+					if (statement.includes('UPDATE system_email_daily_counters'))
+						throw new Error('Fixture quota refund error')
+					return target.prepare(statement)
+				}
+			}
+			const value = Reflect.get(target, property, receiver)
+			return typeof value === 'function' ? value.bind(target) : value
+		},
+	})
+	const error = await send({
+		env: { ...createSystemEnv(), APP_DB: db },
+		incidentDelivery: true,
+		now,
+	}).catch((caught: unknown) => caught)
+	expect(error).toBeInstanceOf(IncidentEmailDeliveryError)
+	expect(error).toMatchObject({
+		status: 'failed',
+		message: 'Incident email delivery did not complete.',
+	})
+	expect(notify).toHaveBeenCalledTimes(1)
+	expect(consoleInfo).toHaveBeenCalledWith(
+		JSON.stringify({
+			event: 'handled_error',
+			label: 'system-email-quota-refund-failed',
+			error: 'Quota refund did not complete.',
+		}),
+	)
 })
 
 test('custom headers Cloudflare refuses are caller errors before the provider or quota is touched', async () => {

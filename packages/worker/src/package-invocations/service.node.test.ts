@@ -1,3 +1,4 @@
+import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import * as credentialClientModule from '#worker/credentials/credential-client.ts'
@@ -967,6 +968,28 @@ test('a platform authorization fault frees its key so an explicit replay runs ag
 			},
 		})
 	}
+	expect(runMock).toHaveBeenCalledTimes(1)
+})
+
+test('a run its caller deadline cancelled frees its key so an explicit replay runs again', async () => {
+	const db = createDatabase()
+	seedPackageResolution()
+	const request = dispatchRequest('evt-deadline', { source: 'discord-gateway' })
+	const deadline = new AbortController()
+	runMock.mockImplementation(async () => {
+		deadline.abort(new DeadlineExceededError('test.invoke', 360_000))
+		return { error: new Error('Run was cancelled by its caller.'), logs: [] }
+	})
+	expect(
+		(await invoke(db, request, createToken(), deadline.signal)).status,
+	).toBe(500)
+
+	runMock.mockReset()
+	runMock.mockResolvedValue({ result: { ok: true }, logs: [] })
+	expect(await invoke(db, request)).toMatchObject({
+		status: 200,
+		body: { ok: true, idempotency: { replayed: false } },
+	})
 	expect(runMock).toHaveBeenCalledTimes(1)
 })
 
