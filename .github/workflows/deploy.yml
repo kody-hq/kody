@@ -396,6 +396,8 @@ jobs:
           CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_RUNTIME_API_TOKEN:
+            ${{ secrets.CLOUDFLARE_RUNTIME_API_TOKEN }}
           RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}
           DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
         run: node tools/ci/worker-release-rehearsal.ts gate .tmp/worker-release

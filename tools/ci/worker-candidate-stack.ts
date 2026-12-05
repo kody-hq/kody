@@ -66,6 +66,15 @@ export function candidateAccount() {
 	return { accountId, apiToken }
 }
 
+export function candidateArtifactsToken(deployToken: string) {
+	const token = process.env.CLOUDFLARE_RUNTIME_API_TOKEN?.trim()
+	if (!token || token === deployToken.trim())
+		throw new Error(
+			'Candidate Artifacts requires the existing scoped Cloudflare runtime credential, not the deploy credential.',
+		)
+	return token
+}
+
 function node(args: Array<string>, env = process.env) {
 	try {
 		return execFileSync(process.execPath, args, {
@@ -152,6 +161,7 @@ export async function prepareCandidateStack(input: {
 	const { stack, root, tree, commit } = input
 	assertCandidateStack(stack)
 	const account = candidateAccount()
+	const artifactsToken = candidateArtifactsToken(account.apiToken)
 	await readReleaseBundles(root, tree)
 	const origins = await candidateOrigins(stack)
 	const origin = `packages/worker/wrangler-${stack}.generated.json`
@@ -340,6 +350,7 @@ export async function prepareCandidateStack(input: {
 			CANDIDATE_COOKIE_SECRET: randomBytes(32).toString('hex'),
 			CANDIDATE_SECRET_STORE_KEY: randomBytes(32).toString('hex'),
 			CANDIDATE_APP_ORIGIN: origins.origin,
+			CANDIDATE_ARTIFACTS_TOKEN: artifactsToken,
 		}
 		for (const worker of releaseWorkers)
 			node(
@@ -360,7 +371,7 @@ export async function prepareCandidateStack(input: {
 					'--set-from-env',
 					'SECRET_STORE_KEY=CANDIDATE_SECRET_STORE_KEY',
 					'--set-from-env',
-					'CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_API_TOKEN',
+					'CLOUDFLARE_ARTIFACTS_API_TOKEN=CANDIDATE_ARTIFACTS_TOKEN',
 					'--include-empty',
 				],
 				env,

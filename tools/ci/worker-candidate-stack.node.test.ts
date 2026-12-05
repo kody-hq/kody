@@ -7,12 +7,26 @@ import {
 import {
 	assertCandidateBindings,
 	candidateAccount,
+	candidateArtifactsToken,
 	candidateStack,
 	candidateWorkerName,
 	rehearsalProbeStack,
 	rehearsalStack,
 } from './worker-candidate-stack.ts'
 import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
+
+test('candidate Artifacts fails closed without a separate runtime token', () => {
+	try {
+		vi.stubEnv('CLOUDFLARE_RUNTIME_API_TOKEN', '')
+		expect(() => candidateArtifactsToken('deploy')).toThrow()
+		vi.stubEnv('CLOUDFLARE_RUNTIME_API_TOKEN', 'deploy')
+		expect(() => candidateArtifactsToken('deploy')).toThrow()
+		vi.stubEnv('CLOUDFLARE_RUNTIME_API_TOKEN', 'runtime')
+		expect(candidateArtifactsToken('deploy')).toBe('runtime')
+	} finally {
+		vi.unstubAllEnvs()
+	}
+})
 
 test('release stacks can be provisioned but are outside automatic preview cleanup', () => {
 	for (const stack of [candidateStack, rehearsalProbeStack, rehearsalStack]) {

@@ -110,6 +110,8 @@ jobs:
           CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_RUNTIME_API_TOKEN:
+            ${{ secrets.CLOUDFLARE_RUNTIME_API_TOKEN }}
           RELEASE_TREE: ${{ steps.tree.outputs.hash }}
           DEPLOY_COMMIT_SHA: ${{ github.sha }}
           REHEARSAL_MODE: ${{ steps.tree.outputs.mode }}
