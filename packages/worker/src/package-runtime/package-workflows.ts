@@ -70,7 +70,8 @@ import {
 	normalizeRunStartedBy,
 } from '#worker/run-records/run-started-by.ts'
 import {
-	isPublishComputeLimitMessage,
+	isPublishUserComputeLimitFailure,
+	publishUserComputeLimitMessage,
 	publishOutsideCloudAdvice,
 } from '#worker/repo/isolated-runner-limit-message.ts'
 import {
@@ -2998,9 +2999,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				const errorMessage = getErrorMessage(error)
 				const resetMessage =
 					getDurableObjectIsolateResourceLimitResetMessage(error)
+				const causeMessage =
+					publishUserComputeLimitMessage(error) ?? resetMessage
 				const reason =
-					resetMessage && !errorMessage.includes(resetMessage)
-						? `${errorMessage} Caused by: ${resetMessage}`
+					causeMessage && !errorMessage.includes(causeMessage)
+						? `${errorMessage} Caused by: ${causeMessage}`
 						: errorMessage
 				const message = `Publish workflow: ${reason} ${state}`
 				if (isPublishConcurrencyCallerMessage(errorMessage)) {
@@ -3012,13 +3015,16 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 						sourceId: payload.packageContext?.sourceId,
 					})
 					error = ownerOutcomeWorkflowStepError(message, error)
-				} else if (isNonRetryableError(error) && isMcpCallerError(error)) {
+				} else if (
+					(isNonRetryableError(error) && isMcpCallerError(error)) ||
+					isPublishUserComputeLimitFailure(error)
+				) {
+					// The package's own work ran out of compute: retrying the same
+					// tree hits the limit again, and it is the owner's outcome.
 					error = ownerOutcomeWorkflowStepError(message, error)
 				} else {
 					error =
-						isNonRetryableError(error) ||
-						resetMessage ||
-						isPublishComputeLimitMessage(message)
+						isNonRetryableError(error) || resetMessage
 							? terminalWorkflowStepError(message)
 							: new Error(message, { cause: error })
 				}

@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import {
 	artifactBuildFailureMessage,
 	externalPublishResourceLimitMessage,
+	isPublishUserComputeLimitFailure,
 	publishComputeLimitMessage,
 	repoCheckStepResourceLimitAdvice,
 	uploadedBuildPersistLimitMessage,
@@ -150,4 +151,38 @@ test('the uploaded-build limit message identifies a single target that ran alone
 	expect(message).toContain('This target hit the limit on its own')
 	expect(message).toContain('`src/large.ts (module)` (586 KiB)')
 	expect(message).not.toContain('processed together')
+})
+
+test('every publish phase that runs out of compute on the package is one user failure, and platform failures are not', () => {
+	const persist = uploadedBuildPersistLimitMessage({
+		batch: [{ path: 'app', bytes: 1024 }],
+		distinctBuilds: 1,
+	})
+	for (const message of [
+		publishComputeLimitMessage('clone'),
+		publishComputeLimitMessage('staging'),
+		publishComputeLimitMessage('package-checks'),
+		publishComputeLimitMessage('bundle'),
+		publishComputeLimitMessage('finalize'),
+		externalPublishResourceLimitMessage('rebuild'),
+		persist,
+		artifactBuildFailureMessage('Worker exceeded its memory limit', 'rebuild'),
+	]) {
+		// What a RepoSession RPC hands back: a plain Error, class lost.
+		expect(isPublishUserComputeLimitFailure(new Error(message))).toBe(true)
+		expect(
+			isPublishUserComputeLimitFailure(
+				new Error('Publish invocation failed', { cause: new Error(message) }),
+			),
+		).toBe(true)
+	}
+	for (const error of [
+		new Error(
+			"Durable Object's isolate exceeded its memory limit and was reset.",
+		),
+		new Error('KV PUT failed: 500 Internal Server Error'),
+		new Error('Network connection lost.'),
+	]) {
+		expect(isPublishUserComputeLimitFailure(error)).toBe(false)
+	}
 })
