@@ -151,134 +151,99 @@ behavior, proof is the Node tests
 
 ## Feature flags on the preview seed
 
-The preview seed user is non-admin, and experimenter flags stay off until a PR
-opts in. Add a label whose name is `preview-flag:` plus a key from
-`tools/preview-seed-flag-allowlist.ts`, then let 🔎 Preview run (push, mark
-ready for review, add or remove a `preview-flag:` label, or re-run the
-workflow). The seed step fails closed for any other key, and `--enable-flag`
-with `--remote` refuses every wrangler env except `preview`.
+Experimenter flags stay off until a PR opts in with a `preview-flag:<key>` label
+whose key is in `tools/preview-seed-flag-allowlist.ts` (currently includes
+`execution-contexts` and `mcp-events-extension`), then 🔎 Preview runs (push,
+ready for review, label change, or re-run). Unknown keys fail the seed step;
+`--enable-flag` with `--remote` refuses every wrangler env except `preview`.
+Label changes on closed PRs do not deploy.
 
-`execution-contexts` and `mcp-events-extension` are on the allowlist. Label
-`preview-flag:execution-contexts` or `preview-flag:mcp-events-extension` makes
-the seed step run the matching `--enable-flag`. Every preview also seeds one
-`ec-e2e-<runner>@example.com` account per
-[execution context e2e](./execution-context-e2e.md) runner (`--extra-email`), so
-a reseed after a label is removed clears its flag on those accounts too. For
-execution contexts:
+- The label runs the matching `--enable-flag`, also for each
+  `ec-e2e-<runner>@example.com` account
+  ([execution context e2e](./execution-context-e2e.md), `--extra-email`).
+  Equivalent seed and check:
 
 ```bash
 node tools/seed-test-data.ts --remote --config "$WRANGLER_CONFIG" \
   --email me@kentcdodds.com --password ilikecode \
   --enable-flag execution-contexts
-```
-
-After that deploy, open the execution contexts page as the seed user and verify
-the flagged page:
-
-```bash
 npm run control-kody -- browse --origin <preview> --path /@user-me/-/execution-contexts
 ```
 
-The label also writes an org row for the seed user's personal org (`user-me`)
-and, with `preview-seed:team-org`, for `preview-team`. Org-scoped checks such as
-Files sharing links (`filePublicLinkSet`) read the org row, then the global
-flag, and ignore user overrides. While the global `files-workspace` flag is off,
-a preview needs `preview-flag:files-workspace` to turn Links on.
-
-Without the label, the next preview seed deletes those allowlisted overrides and
-the org rows it wrote, and the flagged page does not appear. An unknown
-`preview-flag:` label fails the seed step. Adding or removing the label on a
-closed pull request does not deploy.
+- It also writes org rows for `user-me` and, with `preview-seed:team-org`,
+  `preview-team`. Org-scoped checks (for example `filePublicLinkSet`) read the
+  org row, then the global flag, ignoring user overrides; with global
+  `files-workspace` off, Links need `preview-flag:files-workspace`.
+- Without the label, the next seed deletes those overrides and org rows.
 
 ## Paid plan on the preview seed
 
-The seed user's personal org is on `free` by default. Label the PR
-`preview-plan:<plan>` (`standard`, `pro`, or `max`) and let 🔎 Preview run to
-seed that plan instead. Removing the label resets the plan to `free` on the next
-seed, and an unknown plan or two plan labels fail the seed step. This sets
-`orgs.plan` only; it creates no Stripe customer, subscription, or credits, so
-checkout and billing webhooks still need local or E2E coverage. `--plan` with
-`--remote` refuses every wrangler env except `preview`.
+`preview-plan:<plan>` (`standard`, `pro`, `max`) seeds that plan instead of
+`free`; removal resets to `free`; unknown or multiple plan labels fail the seed.
+It sets `orgs.plan` only (no Stripe customer, subscription or credits), so
+checkout and billing webhooks need local or E2E coverage. `--plan` with
+`--remote` refuses every env except `preview`.
 
 ## Mock OAuth provider
 
-Each preview deploys `<preview>-mock-oauth` next to the mock Cloudflare API (the
-URL is in the preview comment). It is a stateless stand-in provider that
-approves every grant at once: `POST /device/code`, `POST /token` (device code,
-authorization code, refresh token), `GET /authorize`, and `GET /userinfo`
-(Bearer token from `/token`). A `client_id` containing `deny` gets
-`access_denied`. Point `integrationDeviceConnectStart` at it with any client id
-and secret, `deviceAuthorizationUrl: <mock>/device/code`, and
-`tokenUrl: <mock>/token`. Never send real provider credentials to it.
+Each preview deploys `<preview>-mock-oauth` (URL in the preview comment), a
+stateless provider that approves every grant: `POST /device/code`, `POST /token`
+(device code, authorization code, refresh token), `GET /authorize`,
+`GET /userinfo` (Bearer from `/token`). A `client_id` containing `deny` gets
+`access_denied`. Use it with `integrationDeviceConnectStart`, any client id and
+secret, `deviceAuthorizationUrl: <mock>/device/code`, `tokenUrl: <mock>/token`.
+Never send real provider credentials.
 
 ## Authorization checks
 
-Preview, not production, is the required check for owner and member permission
-fixes. Label the PR `preview-seed:team-org`, then on its preview sign in as the
-seed user (Owner of `preview-team`), create the resource in `preview-team`,
-grant the member account Use, and confirm the member is refused the write. Then
-grant Write and confirm the member succeeds. Record the commands and results on
-the PR. No production test accounts or post-deploy authorization check are
-needed. The one exception: fixes that touch migrations or existing grant data
-also get a read-only production data check after deploy.
+Preview is the required check for owner and member permission fixes (no
+production test accounts or post-deploy check): label `preview-seed:team-org`,
+sign in as the seed (Owner of `preview-team`), create the resource there, grant
+the member Use and confirm the write is refused, then grant Write and confirm it
+succeeds. Record commands and results on the PR. Fixes touching migrations or
+existing grant data also get a read-only production data check after deploy.
 
 ## Logged-in data and UI pass
 
-1. Run the script with `--request` (and `--check` for HTML) covering the change.
-2. If you need a longer session, keep using `control-kody request` (or more
-   `--request` flags) against the same origin. Do not `cat` the cookie into
-   `curl` or Python.
-3. Prefer MCP/API/`control-kody` `execute` for proof. Open a browser only when
-   UI is under test.
-4. When UI is under test, open already signed in with
+1. Run the script with `--request` (and `--check` for HTML) covering the change;
+   continue with `control-kody request` for longer sessions.
+2. Prefer `execute` / API proof; open a browser only when UI is under test, via
    `npm run control-kody -- browse --origin <preview> --path <path>` (optional
-   `--record` / `--screenshot <path>`). Do not attach `file://` `renderToString`
-   dumps as walkthrough evidence. Cursor `computerUse` cannot drive that
-   Playwright window — for computerUse, open `/login?redirectTo=<path>` with the
-   seed credentials and stay on the preview origin (do not follow package-app
-   handoff into production).
-5. Record what you saw in the PR.
+   `--record` / `--screenshot <path>`). No `file://` `renderToString` dumps as
+   evidence. Cursor `computerUse` cannot drive that window: open
+   `/login?redirectTo=<path>` with seed credentials and stay on the preview
+   origin (do not follow package-app handoff into production).
+3. Record what you saw in the PR.
 
-Do not point Playwright at the preview for the repo E2E suite. Local E2E
-(`npm run test:e2e:run`) boots its own worker against `.wrangler/state/e2e`.
-`control-kody browse` is the intentional headed exception for preview UI demos.
+Never point the repo E2E suite at a preview; `npm run test:e2e:run` boots its
+own worker on `.wrangler/state/e2e`. `control-kody browse` is the headed
+exception for preview demos.
 
 ## Query preview Worker logs
 
-Use `adminPreviewWorkerLogsQuery` to inspect recent Cloudflare Workers
-Observability events for a PR preview. Start with
-`{ scriptName: "kody-pr-42" }`.
-
-The default is the last 15 minutes and up to 100 events. Set `windowMinutes`
-(1–180), `limit` (1–200), `messageContains`, or `level` to narrow the results.
-The
-[query tests](../../packages/worker/src/mcp/capabilities/admin/admin-preview-worker-logs-query.node.test.ts)
-verify that the capability requires the admin role and accepts only script names
-matching `^kody-pr-\d+$`. The query requires `CLOUDFLARE_ACCOUNT_ID` and
-`CLOUDFLARE_OBSERVABILITY_READ_TOKEN` (Account > Workers Observability: Read).
+`adminPreviewWorkerLogsQuery` with `{ scriptName: "kody-pr-42" }`: last 15
+minutes, up to 100 events; narrow with `windowMinutes` (1–180), `limit` (1–200),
+`messageContains`, `level`. Admin only, script names `^kody-pr-\d+$`
+([tests](../../packages/worker/src/mcp/capabilities/admin/admin-preview-worker-logs-query.node.test.ts));
+needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_OBSERVABILITY_READ_TOKEN`
+(Account > Workers Observability: Read).
 
 ## If the script cannot find a preview
 
-- **Draft PR** — preview jobs skip drafts. Mark the PR ready for review, wait
-  for 🔎 Preview, then re-run.
-- **Fork PR** — the workflow skips forks.
-- **Workflow still running** — default mode waits (15 minutes). Watch the run
-  URL the script prints.
-- **Workflow failed** — open the run, fix the deploy, push, re-run the script.
-- **Stale URL after a push** — `/health` can still report the previous commit
-  until the new 🔎 Preview deploy finishes. The script waits until the workflow
-  run for this PR head is `completed`/`success` (unless you pass `--url`) and
-  `/health` matches the expected SHA (PR head, or a merge commit that has that
-  head as a parent, or `--sha`). With `--url` and no `--sha`, any healthy
-  `/health` is accepted. Do not treat a healthy worker as the new commit until
-  that happens.
+- **Draft PR:** previews skip drafts; mark ready, wait for 🔎 Preview, re-run.
+- **Fork PR:** skipped.
+- **Still running:** default mode waits 15 minutes; watch the printed run URL.
+- **Failed:** open the run, fix, push, re-run.
+- **Stale URL after a push:** the script waits for this head's run to be
+  `completed`/`success` (unless `--url`) and `/health` to match (head, a merge
+  commit with it as parent, or `--sha`). With `--url` and no `--sha`, any
+  healthy `/health` passes, so do not assume the new commit.
 
-Do not `gh workflow run preview.yml` with `target=pr` to "force" a PR preview.
-That dispatch checks out the workflow's ref (usually `main`), not the PR head.
-Pushing to the PR (or marking it ready) is the deploy trigger.
+Never `gh workflow run preview.yml` with `target=pr` to force a preview: it
+checks out the workflow ref (usually `main`). Push or mark ready instead.
 
 ## Resource reset
 
-Full preview resource delete/recreate remains the operator path in
-[`seeding`](./setup/seeding.md#reset-re-migrate-then-seed). The manual-test
-script does not create or destroy Cloudflare resources.
+Full delete/recreate is the operator path in
+[seeding](./setup/seeding.md#reset-re-migrate-then-seed); this script never
+creates or destroys Cloudflare resources.
