@@ -6,14 +6,13 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { mcpEventSecretRotationGraceMs } from './constants.ts'
 import {
 	buildMcpEventSubscriptionId,
-	countLiveMcpEventSubscriptionsForPrincipal,
-	deleteExpiredMcpEventSubscriptions,
 	deleteMcpEventSubscription,
 	deleteMcpEventSubscriptionsForOauthClient,
 	deleteMcpEventSubscriptionsForUser,
 	findRecentMcpEventCallbackVerification,
 	getMcpEventSubscription,
 	listDeliverableMcpEventSubscriptions,
+	loadMcpEventSubscriptionForSubscribe,
 	readMcpEventSubscriptionSigningSecrets,
 	recordMcpEventDeliveryOutcome,
 	upsertMcpEventSubscription,
@@ -57,12 +56,22 @@ async function save(
 ) {
 	const id = await buildMcpEventSubscriptionId(subscriptionKey)
 	const at = options.at ?? now
+	const secret = options.secret ?? secretA
+	const { existing } = await loadMcpEventSubscriptionForSubscribe({
+		db,
+		env,
+		key: subscriptionKey,
+		id,
+		secret,
+		now: at,
+	})
 	return await upsertMcpEventSubscription({
 		db,
 		env,
 		id,
 		key: subscriptionKey,
-		secret: options.secret ?? secretA,
+		secret,
+		existing,
 		refreshBefore: options.refreshBefore ?? new Date(at.getTime() + hourMs),
 		verifiedAt: options.verifiedAt ?? at.toISOString(),
 		now: at,
@@ -192,18 +201,18 @@ test('deliverable listing excludes expired, unverified, inactive, and other-topi
 	})
 	expect(deliverable.map((row) => row.id)).toEqual([live.id])
 
-	expect(
-		await countLiveMcpEventSubscriptionsForPrincipal({
-			db,
-			userId: ownerIdFromStored('user-1'),
-			oauthClientId: 'client-a',
-			now,
-		}),
-	).toBe(4)
-	await deleteExpiredMcpEventSubscriptions({
+	const loaded = await loadMcpEventSubscriptionForSubscribe({
 		db,
-		userId: ownerIdFromStored('user-1'),
+		env,
+		key: key(),
+		id: live.id,
+		secret: secretB,
 		now,
+	})
+	expect(loaded.livePrincipalSubscriptions).toBe(4)
+	expect(loaded.existing).toMatchObject({
+		record: { id: live.id },
+		secretMatches: false,
 	})
 	expect(
 		sqlite
