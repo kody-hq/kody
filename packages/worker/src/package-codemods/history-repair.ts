@@ -66,7 +66,7 @@ type Candidate = {
  */
 async function listHistoryRepairCandidates(
 	db: D1Database,
-	input: { cursor: string | null; packageIds: ReadonlyArray<string> | null },
+	input: { after: string; packageIds: ReadonlyArray<string> | null },
 ): Promise<Array<Candidate>> {
 	const packageFilter = input.packageIds?.length
 		? ` AND p.id IN (${input.packageIds.map(() => '?').join(', ')})`
@@ -74,10 +74,13 @@ async function listHistoryRepairCandidates(
 	const { results } = await db
 		.prepare(
 			`SELECT p.user_id, p.id AS package_id, p.kody_id, p.source_id, p.locked_at,
-				i.before_commit, i.after_commit
+				i.before_commit, i.after_commit, r.before_commit AS reverted_root
 			FROM package_codemod_run_items i
 			JOIN saved_packages p ON p.id = i.package_id AND p.user_id = i.user_id${andLiveDeletedAtSql('p')}
 			JOIN community_listings l ON l.package_id = p.id AND l.owner_user_id = p.user_id
+			LEFT JOIN package_codemod_run_items r ON i.status = 'reverted'
+				AND r.package_id = i.package_id AND r.id <> i.id
+				AND r.status = 'reverted' AND r.after_commit = i.after_commit
 			WHERE i.status IN ('applied', 'reverted')
 				AND i.before_commit IS NOT NULL AND i.after_commit IS NOT NULL
 				AND i.before_commit <> i.after_commit
@@ -85,10 +88,22 @@ async function listHistoryRepairCandidates(
 				AND l.status = 'active'
 				AND julianday(l.created_at) < julianday(i.created_at)
 				AND p.is_private = 0 AND p.hidden = 0
+				AND p.codemods_opted_out_at IS NULL
+				AND NOT EXISTS (
+					SELECT 1 FROM package_codemod_run_items d
+					JOIN package_codemod_runs dr ON dr.id = d.run_id
+					WHERE d.package_id = p.id AND d.status = 'declined'
+						AND dr.codemod_id = ?
+				)
 				AND p.id > ?${packageFilter}
 			ORDER BY p.id, i.created_at`,
 		)
-		.bind(codemodParentFixAt, input.cursor ?? '', ...(input.packageIds ?? []))
+		.bind(
+			codemodParentFixAt,
+			packageHistoryRepairId,
+			input.after,
+			...(input.packageIds ?? []),
+		)
 		.all<Record<string, unknown>>()
 	const candidates = new Map<string, Candidate>()
 	for (const row of results) {
@@ -109,6 +124,14 @@ async function listHistoryRepairCandidates(
 			String(row['after_commit']),
 			String(row['before_commit']),
 		)
+		// A revert overwrites the item's after_commit with the revert commit;
+		// the revert's own item keeps the cut root as its before_commit.
+		if (row['reverted_root'] != null) {
+			candidate.cuts.set(
+				String(row['reverted_root']),
+				String(row['before_commit']),
+			)
+		}
 	}
 	return [...candidates.values()]
 }
@@ -223,8 +246,31 @@ async function repairPackage(input: {
 	})
 }
 
+type HistoryRepairCursor = {
+	after: string
+	packageIds: ReadonlyArray<string> | null
+}
+
+function encodeHistoryRepairCursor(cursor: HistoryRepairCursor) {
+	return btoa(JSON.stringify(cursor))
+}
+
+function decodeHistoryRepairCursor(cursor: string): HistoryRepairCursor {
+	const parsed = JSON.parse(atob(cursor)) as Partial<HistoryRepairCursor>
+	if (typeof parsed.after !== 'string') {
+		throw new Error('Invalid history repair cursor.')
+	}
+	return {
+		after: parsed.after,
+		packageIds: Array.isArray(parsed.packageIds)
+			? parsed.packageIds.map(String)
+			: null,
+	}
+}
+
 /**
- * One page of the fleet history repair. Each page is a separate ledger run so
+ * One page of the fleet history repair. The cursor carries the package
+ * filter, so continuing a canary never widens it. Each page is a separate ledger run so
  * a repair commit is reported as Kody-authored like any codemod write.
  */
 export async function runPackageHistoryRepairStep(input: {
@@ -240,10 +286,10 @@ export async function runPackageHistoryRepairStep(input: {
 	items: Array<PackageHistoryRepairItem>
 	nextCursor: string | null
 }> {
-	const candidates = await listHistoryRepairCandidates(input.env.APP_DB, {
-		cursor: input.cursor,
-		packageIds: input.packageIds,
-	})
+	const scope = input.cursor
+		? decodeHistoryRepairCursor(input.cursor)
+		: { after: '', packageIds: input.packageIds }
+	const candidates = await listHistoryRepairCandidates(input.env.APP_DB, scope)
 	const page = candidates.slice(0, input.limit)
 	const runId = input.apply ? crypto.randomUUID() : null
 	if (runId) {
@@ -306,6 +352,11 @@ export async function runPackageHistoryRepairStep(input: {
 		runId,
 		items,
 		nextCursor:
-			candidates.length > page.length ? (page.at(-1)?.packageId ?? null) : null,
+			candidates.length > page.length && page.length > 0
+				? encodeHistoryRepairCursor({
+						after: page.at(-1)!.packageId,
+						packageIds: scope.packageIds,
+					})
+				: null,
 	}
 }

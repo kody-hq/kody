@@ -50,6 +50,7 @@ function setup() {
 		id: string,
 		options: {
 			isPrivate?: boolean
+			optedOut?: boolean
 			lockedAt?: string | null
 			listedAt?: string | null
 			codemodAt?: string
@@ -57,8 +58,8 @@ function setup() {
 	) {
 		sqlite
 			.prepare(
-				`INSERT INTO saved_packages (id, user_id, kody_id, name, description, source_id, is_private, locked_at, created_at, updated_at)
-				 VALUES (?, 'org-a', ?, ?, '', ?, ?, ?, ?, ?)`,
+				`INSERT INTO saved_packages (id, user_id, kody_id, name, description, source_id, is_private, locked_at, codemods_opted_out_at, created_at, updated_at)
+				 VALUES (?, 'org-a', ?, ?, '', ?, ?, ?, ?, ?, ?)`,
 			)
 			.run(
 				id,
@@ -67,6 +68,7 @@ function setup() {
 				`source-${id}`,
 				options.isPrivate ? 1 : 0,
 				options.lockedAt ?? null,
+				options.optedOut ? listedAt : null,
 				listedAt,
 				listedAt,
 			)
@@ -104,15 +106,22 @@ function setup() {
 	}
 	const db = createD1FromSqlite(sqlite)
 	const env = { APP_DB: db } as unknown as Env
-	const step = (apply: boolean) =>
+	const step = (
+		apply: boolean,
+		page: {
+			cursor?: string | null
+			limit?: number
+			packageIds?: Array<string> | null
+		} = {},
+	) =>
 		runPackageHistoryRepairStep({
 			env,
 			baseUrl: 'https://kody.test',
 			initiatedByUserId: 'admin',
 			apply,
-			cursor: null,
-			limit: 10,
-			packageIds: null,
+			cursor: page.cursor ?? null,
+			limit: page.limit ?? 10,
+			packageIds: page.packageIds ?? null,
 		})
 	return { sqlite, pkg, step }
 }
@@ -145,6 +154,7 @@ test('only public packages listed before the pre-fix codemod are repair candidat
 	pkg('relisted-later', { listedAt: '2026-10-20T00:00:00.000Z' })
 	pkg('never-listed', { listedAt: null })
 	pkg('after-fix', { codemodAt: afterFix })
+	pkg('opted-out', { optedOut: true })
 
 	const result = await step(false)
 
@@ -233,4 +243,78 @@ test('a package whose history has nothing left to reconnect is clean', async () 
 		expect.objectContaining({ packageId: 'done', status: 'clean' }),
 	])
 	expect(mocks.publishCodemodBranchCommit).not.toHaveBeenCalled()
+})
+
+test('a package whose owner rejected a repair merge request is not proposed again', async () => {
+	const { sqlite, pkg, step } = setup()
+	pkg('declined', { lockedAt: listedAt })
+	sqlite
+		.prepare(
+			`INSERT INTO package_codemod_runs (id, codemod_id, mode, initiated_by_user_id, status, created_at, updated_at)
+			 VALUES ('run-repair', 'history-repair', 'apply', 'admin', 'completed', ?, ?)`,
+		)
+		.run(afterFix, afterFix)
+	sqlite
+		.prepare(
+			`INSERT INTO package_codemod_run_items (id, run_id, user_id, package_id, kody_id, status, before_commit, proposed_commit, created_at, updated_at)
+			 VALUES ('item-declined-repair', 'run-repair', 'org-a', 'declined', 'declined', 'declined', 'pin-declined', 'repair-pin-declined', ?, ?)`,
+		)
+		.run(afterFix, afterFix)
+
+	const result = await step(true)
+
+	expect(result.items).toEqual([])
+	expect(mocks.openKodyPackageMergeRequest).not.toHaveBeenCalled()
+})
+
+test('a pre-fix codemod reverted after the fix still maps its cut root', async () => {
+	const { sqlite, pkg, step } = setup()
+	pkg('reverted')
+	sqlite
+		.prepare(
+			`UPDATE package_codemod_run_items SET status = 'reverted', after_commit = 'revert-reverted' WHERE id = 'item-reverted'`,
+		)
+		.run()
+	sqlite
+		.prepare(
+			`INSERT INTO package_codemod_runs (id, codemod_id, mode, initiated_by_user_id, status, created_at, updated_at)
+			 VALUES ('run-revert', '0018-declare-package-app-capabilities', 'revert', 'admin', 'completed', ?, ?)`,
+		)
+		.run(afterFix, afterFix)
+	sqlite
+		.prepare(
+			`INSERT INTO package_codemod_run_items (id, run_id, user_id, package_id, kody_id, status, before_commit, after_commit, created_at, updated_at)
+			 VALUES ('item-revert', 'run-revert', 'org-a', 'reverted', 'reverted', 'reverted', 'root-reverted', 'revert-reverted', ?, ?)`,
+		)
+		.run(afterFix, afterFix)
+
+	await step(false)
+
+	expect(mocks.writePackageHistoryRepairBranch).toHaveBeenCalledWith(
+		expect.objectContaining({
+			cuts: new Map([
+				['revert-reverted', 'served-reverted'],
+				['root-reverted', 'served-reverted'],
+			]),
+		}),
+	)
+})
+
+test('continuing a canary with the cursor keeps its package filter', async () => {
+	const { pkg, step } = setup()
+	pkg('canary-a')
+	pkg('canary-b')
+	pkg('outside')
+
+	const first = await step(false, {
+		limit: 1,
+		packageIds: ['canary-a', 'canary-b'],
+	})
+	expect(first.items.map((item) => item.packageId)).toEqual(['canary-a'])
+	expect(first.nextCursor).not.toBeNull()
+
+	const second = await step(false, { limit: 1, cursor: first.nextCursor })
+
+	expect(second.items.map((item) => item.packageId)).toEqual(['canary-b'])
+	expect(second.nextCursor).toBeNull()
 })

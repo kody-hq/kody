@@ -52,7 +52,7 @@ export const adminPackageHistoryRepairCapability = defineDomainCapability(
 		name: 'adminPackageHistoryRepair',
 		contextRuns: 'deny',
 		description:
-			'Reconnect public package history that a pre-fix codemod cut with a parentless commit, so fork owners can plain-git diff their origin_commit against the listing pin. Adds one merge commit per package (files unchanged, no history rewritten) through the normal publish path; only publicly listed packages whose listing predates the codemod, never history an owner replaced with a confirmed destructive overwrite, and locked packages get a merge request instead. Dry run by default; page with cursor.',
+			'Reconnect public package history that a pre-fix codemod cut with a parentless commit, so fork owners can plain-git diff their origin_commit against the listing pin. Adds one merge commit per package (files unchanged, no history rewritten) through the normal publish path; only publicly listed packages whose listing predates the codemod, never history an owner replaced with a confirmed destructive overwrite, skips packages opted out of Kody migrations or whose owner rejected a repair, and locked packages get a merge request instead. Dry run by default; page with cursor, which keeps the packageIds filter.',
 		keywords: [
 			'admin',
 			'codemod',
