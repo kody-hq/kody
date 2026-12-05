@@ -7,6 +7,7 @@ import {
 	placeSharedNpmModule,
 	sharedNpmModulesInliningPackages,
 	sharedSourceModuleMinBytes,
+	sourceFilesBothRequiredAndShared,
 	type SharedNpmModule,
 	type SharedNpmModuleCache,
 } from './shared-npm-modules.ts'
@@ -32,6 +33,9 @@ const files = {
 	'src/vendor/lib.js': `export const big = ${JSON.stringify(
 		'x'.repeat(sharedSourceModuleMinBytes),
 	)}\n`,
+	'src/a.js':
+		'import { big } from "./vendor/lib.js"\nimport { big as b } from "./vendor/lib"\n',
+	'src/bad.js': 'import { missing } from "./vendor/lib.js"\n',
 }
 
 function setupPlugin(input: {
@@ -57,6 +61,7 @@ function setupPlugin(input: {
 				path: string
 				resolveDir?: string
 				kind: string
+				importer?: string
 		  }) => Promise<{ path: string; external: true } | undefined>)
 		| null
 	plugin.setup({
@@ -140,6 +145,7 @@ test('a vendored leaf is shared under one key with or without its extension', as
 			path: './vendor/lib.js',
 			resolveDir: 'src',
 			kind: 'import-statement',
+			importer: 'src/a.js',
 		}),
 	).resolves.toEqual(shared)
 	await expect(
@@ -147,9 +153,31 @@ test('a vendored leaf is shared under one key with or without its extension', as
 			path: './vendor/lib',
 			resolveDir: 'src',
 			kind: 'import-statement',
+			importer: 'src/a.js',
 		}),
 	).resolves.toEqual(shared)
 	expect([...recorder.keys.values()]).toEqual(['src/vendor/lib.js'])
+	// A missing export stays inlined, so esbuild reports it.
+	await expect(
+		resolveRelative({
+			path: './vendor/lib.js',
+			resolveDir: 'src',
+			kind: 'import-statement',
+			importer: 'src/bad.js',
+		}),
+	).resolves.toBeUndefined()
+	await expect(
+		resolveRelative({
+			path: './vendor/lib',
+			resolveDir: 'src',
+			kind: 'require-call',
+			importer: 'src/a.js',
+		}),
+	).resolves.toBeUndefined()
+	expect([...recorder.requiredSourceFiles]).toEqual(['src/vendor/lib.js'])
+	expect(sourceFilesBothRequiredAndShared(recorder)).toEqual(
+		new Set(['~src+src+vendor+lib.js']),
+	)
 })
 
 test('shared modules that inline an npm package, directly or below, are reported', async () => {

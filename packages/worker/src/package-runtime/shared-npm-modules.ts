@@ -5,6 +5,7 @@ import {
 	resolveNodeModulesImport,
 } from '@kody-internal/shared/node-modules-resolution.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
+import { parseModuleSourceForImports } from '#worker/module-source.ts'
 import { collectBundlerResolvedSpecifiers } from './import-specifiers.ts'
 import {
 	joinPath,
@@ -64,17 +65,153 @@ function isSharableEntry(path: string, source: string | undefined) {
  */
 export const sharedSourceModuleMinBytes = 16 * 1024
 
-async function isSharableSourceFile(path: string, source: string | undefined) {
-	if (path.startsWith('node_modules/') || path.includes('/node_modules/')) {
-		return false
+type ParsedNode = { type?: string; [key: string]: unknown }
+
+function programBody(program: unknown): Array<ParsedNode> {
+	const node = program as {
+		body?: Array<ParsedNode>
+		program?: { body?: Array<ParsedNode> }
 	}
-	if (typeof source !== 'string') return false
-	if (source.length < sharedSourceModuleMinBytes) return false
-	if (!isSharableEntry(path, source)) return false
+	return node.program?.body ?? node.body ?? []
+}
+
+function nodeName(node: unknown): string | null {
+	const named = node as { type?: string; name?: unknown; value?: unknown }
+	if (named?.type === 'Identifier' && typeof named.name === 'string') {
+		return named.name
+	}
+	if (named?.type === 'StringLiteral' && typeof named.value === 'string') {
+		return named.value
+	}
+	return null
+}
+
+/** Names a leaf exports, or null when one is not a plain identifier. */
+function leafExportNames(program: unknown): Set<string> | null {
+	const names = new Set<string>()
+	for (const node of programBody(program)) {
+		if (node.type === 'ExportDefaultDeclaration') names.add('default')
+		if (node.type !== 'ExportNamedDeclaration') continue
+		const declaration = node.declaration as
+			| { type?: string; id?: unknown; declarations?: Array<{ id?: unknown }> }
+			| null
+			| undefined
+		if (declaration?.type === 'VariableDeclaration') {
+			for (const declarator of declaration.declarations ?? []) {
+				const name = nodeName(declarator.id)
+				if (name === null) return null
+				names.add(name)
+			}
+		} else if (declaration) {
+			const name = nodeName(declaration.id)
+			if (name === null) return null
+			names.add(name)
+		}
+		for (const specifier of (node.specifiers as Array<ParsedNode>) ?? []) {
+			const name = nodeName(specifier.exported)
+			if (name === null) return null
+			names.add(name)
+		}
+	}
+	return names
+}
+
+const leafExportsCache = new Map<
+	string,
+	{ source: string; exports: Set<string> | null }
+>()
+
+/**
+ * The names a sharable leaf exports, or null when the file is not one: an
+ * ES module of at least `sharedSourceModuleMinBytes` with no imports.
+ */
+async function sharableSourceExports(
+	path: string,
+	source: string | undefined,
+): Promise<Set<string> | null> {
+	if (path.startsWith('node_modules/') || path.includes('/node_modules/')) {
+		return null
+	}
+	if (typeof source !== 'string') return null
+	if (source.length < sharedSourceModuleMinBytes) return null
+	if (!isSharableEntry(path, source)) return null
+	const cached = leafExportsCache.get(path)
+	if (cached?.source === source) return cached.exports
 	const specifiers = await collectBundlerResolvedSpecifiers(source, {
 		filePath: path,
 	})
-	return specifiers !== null && specifiers.length === 0
+	const exports =
+		specifiers !== null && specifiers.length === 0
+			? leafExportNames(
+					await parseModuleSourceForImports(source, { filePath: path }),
+				)
+			: null
+	if (leafExportsCache.size >= 64) leafExportsCache.clear()
+	leafExportsCache.set(path, { source, exports })
+	return exports
+}
+
+/**
+ * Names `importerSource` statically imports from `specifier`, or null when
+ * it cannot tell. esbuild checks named imports only of modules it inlines.
+ */
+async function staticallyImportedNames(input: {
+	importerPath: string
+	importerSource: string
+	specifier: string
+}): Promise<Set<string> | null> {
+	const parsed = await parseModuleSourceForImports(input.importerSource, {
+		filePath: input.importerPath,
+	}).then(
+		(program) => ({ ok: true as const, program }),
+		// esbuild reports the parse error when it loads the importer.
+		(error: unknown) => ({ ok: false as const, error }),
+	)
+	if (!parsed.ok) return null
+	const program = parsed.program
+	const names = new Set<string>()
+	for (const node of programBody(program)) {
+		if (
+			node.type !== 'ImportDeclaration' &&
+			node.type !== 'ExportNamedDeclaration'
+		) {
+			continue
+		}
+		if (
+			(node.source as { value?: unknown } | null)?.value !== input.specifier
+		) {
+			continue
+		}
+		for (const specifier of (node.specifiers as Array<ParsedNode>) ?? []) {
+			if (specifier.importKind === 'type' || specifier.exportKind === 'type') {
+				continue
+			}
+			if (specifier.type === 'ImportDefaultSpecifier') names.add('default')
+			if (specifier.type === 'ImportSpecifier') {
+				const name = nodeName(specifier.imported)
+				if (name === null) return null
+				names.add(name)
+			}
+			if (specifier.type === 'ExportSpecifier') {
+				const name = nodeName(specifier.local)
+				if (name === null) return null
+				names.add(name)
+			}
+		}
+	}
+	return names
+}
+
+function findImporterPath(files: Record<string, string>, importer: string) {
+	const path = normalizeWorkspaceModulePath(importer)
+	for (const candidate of [
+		path,
+		`.__kody_root__/${path}`,
+		path.replace(/^\.__kody_root__\//, ''),
+	]) {
+		if (Object.hasOwn(files, candidate)) return candidate
+	}
+	return null
 }
 
 /** The file esbuild loads for a relative import, extension or index added. */
@@ -110,7 +247,12 @@ function sharedNpmModuleKey(resolvedPath: string) {
 		.replace(/[^\w.@+~-]/g, '_')
 }
 
-type ResolveArgs = { path: string; resolveDir?: string; kind: string }
+type ResolveArgs = {
+	path: string
+	resolveDir?: string
+	kind: string
+	importer?: string
+}
 
 export type SharedNpmModulesRecorder = {
 	/** Shared module keys this build imports, with their entry file. */
@@ -121,6 +263,8 @@ export type SharedNpmModulesRecorder = {
 	keyPackages: Map<string, string>
 	/** npm packages this build inlines (CommonJS, required, or excluded). */
 	inlinedPackages: Set<string>
+	/** Package source files this build requires, and so inlines. */
+	requiredSourceFiles: Set<string>
 }
 
 /**
@@ -151,25 +295,43 @@ export function createSharedNpmModulesPlugin(input: {
 			): void
 		}) {
 			build.onResolve({ filter: /^\.\.?\// }, async (args) => {
-				if (
-					args.kind !== 'import-statement' &&
-					args.kind !== 'dynamic-import'
-				) {
-					return
-				}
 				const resolved = resolveRelativeSourceFile(
 					input.files,
 					normalizeWorkspaceModulePath(
 						joinPath(args.resolveDir ?? '', args.path),
 					),
 				)
+				if (resolved === null) return
 				if (
-					resolved === null ||
-					!(await isSharableSourceFile(resolved, input.files[resolved]))
+					args.kind !== 'import-statement' &&
+					args.kind !== 'dynamic-import'
 				) {
+					input.recorder.requiredSourceFiles.add(resolved)
 					return
 				}
 				const key = sharedSourceModuleKey(resolved)
+				if (input.excludedPackages.has(key)) return
+				const exports = await sharableSourceExports(
+					resolved,
+					input.files[resolved],
+				)
+				if (exports === null) return
+				if (args.kind === 'import-statement') {
+					// A missing export stays a build error, as when inlined.
+					const importerPath = args.importer
+						? findImporterPath(input.files, args.importer)
+						: null
+					if (importerPath === null) return
+					const imported = await staticallyImportedNames({
+						importerPath,
+						importerSource: input.files[importerPath]!,
+						specifier: args.path,
+					})
+					if (imported === null) return
+					for (const name of imported) {
+						if (!exports.has(name)) return
+					}
+				}
 				input.recorder.keys.set(key, resolved)
 				return {
 					path: input.fromShared
@@ -223,6 +385,7 @@ export function createSharedNpmModulesRecorder(): SharedNpmModulesRecorder {
 		packageEntries: new Map(),
 		keyPackages: new Map(),
 		inlinedPackages: new Set(),
+		requiredSourceFiles: new Set(),
 	}
 }
 
@@ -305,4 +468,19 @@ export async function sharedNpmModulesInliningPackages(input: {
 	}
 	for (const key of input.keys) await visit(key)
 	return packages
+}
+
+/**
+ * Keys of shared source files this build also `require()`s. esbuild inlines
+ * a required file, so the import shares one copy and the require another;
+ * the build inlines both instead.
+ */
+export function sourceFilesBothRequiredAndShared(
+	recorder: SharedNpmModulesRecorder,
+) {
+	const keys = new Set<string>()
+	for (const [key, path] of recorder.keys) {
+		if (recorder.requiredSourceFiles.has(path)) keys.add(key)
+	}
+	return keys
 }

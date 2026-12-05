@@ -152,3 +152,30 @@ test(
 		).toEqual([])
 	},
 )
+
+test(
+	'a missing export of a vendored leaf still fails the build',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const padding = `/*${'v'.repeat(17 * 1024)}*/\n`
+		await expect(
+			buildKodyModuleBundle({
+				env,
+				baseUrl: 'https://kody.dev',
+				userId: 'user-shared-npm-modules',
+				sourceFiles: {
+					'package.json': JSON.stringify({
+						name: '@kentcdodds/shared-missing-export',
+						kody: { exports: { './a': './src/a.ts' } },
+					}),
+					'src/vendor/lib.js': `${padding}export const present = 1\n`,
+					'src/a.ts':
+						'import { missing } from "./vendor/lib"\nexport default () => missing\n',
+				},
+				entryPoint: 'src/a.ts',
+				sharedModules: new Map(),
+			}),
+		).rejects.toThrow(/missing/)
+	},
+)

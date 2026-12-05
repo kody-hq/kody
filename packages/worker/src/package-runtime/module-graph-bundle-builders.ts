@@ -53,6 +53,7 @@ import { createWasmModulesPlugin } from './package-wasm-bundle-plugin.ts'
 import {
 	collectSharedNpmModules,
 	sharedNpmModulesInliningPackages,
+	sourceFilesBothRequiredAndShared,
 	createSharedNpmModulesPlugin,
 	createSharedNpmModulesRecorder,
 	packagesWithSeveralEntries,
@@ -265,9 +266,10 @@ async function bundleSharingNpmModules(
 			excludedPackages,
 			recorder,
 		})
-		const added = [...packagesWithSeveralEntries(recorder)].filter(
-			(name) => !excludedPackages.has(name),
-		)
+		const added = [
+			...packagesWithSeveralEntries(recorder),
+			...sourceFilesBothRequiredAndShared(recorder),
+		].filter((name) => !excludedPackages.has(name))
 		if (added.length === 0) {
 			for (const [key, entryPath] of recorder.keys) {
 				if (cache.has(key)) continue
