@@ -451,340 +451,237 @@ reset and change; login never re-checks length. Details:
 
 ## OAuth / MCP hardening
 
-- PKCE is validated at the application layer: `getPkceValidationError`
-  (`packages/worker/src/oauth-handlers.ts`) rejects an authorize request whose
-  `code_challenge_method` is anything other than `S256` when a `code_challenge`
-  is present. Plain PKCE offers no protection against code interception.
-  `@cloudflare/workers-oauth-provider` is S256-only (no `allowPlainPKCE`). Keep
-  the app-layer check; plain PKCE cannot be re-enabled.
-- Dynamic client registration (`/oauth/register`) is intentionally **open**: the
-  MCP OAuth spec requires it, and clients (including native/public clients using
-  PKCE) rely on it. This is a deliberate acceptance, not a gap. Do not add
-  `disallowPublicClientRegistration` without a plan for how MCP clients
-  register.
-- `/mcp` requires a bearer token whose audience matches the origin
-  (`packages/worker/src/mcp-auth.ts`).
+- **PKCE:** `getPkceValidationError` (`oauth-handlers.ts`) rejects any
+  `code_challenge_method` other than `S256` when a `code_challenge` is present
+  (plain PKCE does not stop code interception). The provider is S256-only; keep
+  the app-layer check.
+- **Dynamic client registration** (`/oauth/register`) is deliberately **open**:
+  the MCP OAuth spec requires it and public PKCE clients rely on it. Do not add
+  `disallowPublicClientRegistration` without a registration plan for MCP
+  clients.
+- `/mcp` requires a bearer whose audience matches the origin (`mcp-auth.ts`).
 
 ## MCP denial visibility
 
-MCP authentication and authorization denials are recorded in `audit_events`
-(`category: 'auth'`, `result: 'failure'`) via `recordMcpAuthDenial`
-(`packages/worker/src/mcp/auth-audit.ts`), not in Sentry. Browser auth events
-(signup, login, 2FA, password reset, passkeys, verification, and account
-credential changes) persist to the same `audit_events` table through
-`logAuditEvent` with `db: auditDatabaseFromEnv(env)`. A single denial is a
-routine agent turn, so it is not an error; a burst from one principal is how
-permission probing or a compromised account would look, and the audit log is the
-surface built for that — hashed identifiers, 180-day retention, an admin-only
-query (`adminAuditLogQuery`), and the failure-per-day and failure-per-hour
-charts on `/admin/insights`. Two sites record:
+MCP auth denials go to `audit_events` (`category: 'auth'`, `result: 'failure'`)
+via `recordMcpAuthDenial` (`mcp/auth-audit.ts`), not Sentry; browser auth events
+(signup, login, 2FA, reset, passkeys, verification, credential changes) use
+`logAuditEvent` with `db: auditDatabaseFromEnv(env)`. One denial is routine;
+bursts from one principal signal probing or compromise. The audit log has hashed
+ids, 180-day retention, admin-only `adminAuditLogQuery` and per-day / per-hour
+failure charts on `/admin/insights`. Recording sites:
 
 - `handleMcpRequest` rejecting a resolved grant (`mcp_token_rejected`):
   unidentifiable grant, unverified email, suspended account.
-- `assertCallerCanAccessCapability` refusing a capability
-  (`mcp_capability_denied`): missing user, role, permission, or feature flag.
-  This is the single choke point every capability call passes through, so it
-  covers the whole authorization surface.
+- `assertCallerCanAccessCapability` (`mcp_capability_denied`): missing user,
+  role, permission or flag. Every capability call passes here.
 
-An hourly cron lane (`auth_denial_alert` in `packages/worker/src/scheduled/`,
-implemented by `checkAuthDenialBurstAndNotify` in
-`packages/worker/src/app/auth-denial-alerts.ts`) fans `auth.denial.burst` to
-admin-owned packages when MCP auth denials in the last 60 minutes cross a
-threshold (default 50). A KV cooldown prevents re-paging on the same sustained
-spike. Charts on `/admin/insights` remain the browse surface; the event is the
-input a notifier package can page from.
+Hourly lanes fan admin events (KV cooldowns stop re-paging one spike):
 
-A second hourly lane (`email_delivery_alert`, implemented by
-`checkEmailDeliveryBurstAndNotify` in
-`packages/worker/src/app/email-delivery-alerts.ts`) fans `email.delivery.burst`
-when platform-wide Cloudflare Email Sending outcomes of `complained` or
-`bounced` in the last 60 minutes cross a threshold (default 20). Those match the
-outbound-abuse reputation signals (`failed` / `rejected` are not counted).
-Cooldown is 6 hours via `BUNDLE_ARTIFACTS_KV`. This complements the per-user
-outbound pause in `outbound-abuse.ts` — that path stops one account; the cron
-pages when the shared sending domain is under platform-wide pressure. Review the
-Email delivery health chart on `/admin/insights`.
+| Lane                             | Implementation                                                                     | Fires                                                                                                                                                                                                                       |
+| -------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth_denial_alert`              | `checkAuthDenialBurstAndNotify` (`app/auth-denial-alerts.ts`)                      | `auth.denial.burst` when MCP denials in 60 min cross a threshold (default 50).                                                                                                                                              |
+| `email_delivery_alert`           | `checkEmailDeliveryBurstAndNotify` (`app/email-delivery-alerts.ts`)                | `email.delivery.burst` when platform-wide `complained` or `bounced` outcomes in 60 min cross 20 (`failed` / `rejected` excluded); 6h cooldown in `BUNDLE_ARTIFACTS_KV`. Complements the per-user pause below.               |
+| `email_verification_stall_alert` | `checkEmailVerificationStallsAndNotify` (`app/email-verification-stall-alerts.ts`) | `user.email_verification.stalled` when an unverified person's latest verify send is still `accepted` after 60 min with no lifecycle event; pages 50 rows with a KV watermark. Bounces use `user.email_verification.failed`. |
 
-A third hourly lane (`email_verification_stall_alert`, implemented by
-`checkEmailVerificationStallsAndNotify` in
-`packages/worker/src/app/email-verification-stall-alerts.ts`) fans
-`user.email_verification.stalled` when an unverified person account's latest
-signup/verify send is still `accepted` after 60 minutes with no Cloudflare
-lifecycle event. The scan pages 50 rows at a time and advances a
-`BUNDLE_ARTIFACTS_KV` watermark so later sends are not starved. Terminal bounces
-still use `user.email_verification.failed`; this lane covers silent drops that
-never produce a bounce.
-
-**Deliberately not recorded:** rejections that happen before a grant resolves —
-a missing, empty, or unparseable bearer token. Those are reachable by any
-anonymous request, so auditing them would let a stranger drive unbounded D1
-writes, and "someone sent a bad token" is not attributable to a principal. The
-consequence is that **brute-forcing or replaying tokens against `/mcp` does not
-appear in the audit log**; flood control for anonymous traffic belongs at the
-edge (Cloudflare rate limiting / WAF), not in application writes.
+**Deliberately not recorded:** rejections before a grant resolves (missing,
+empty or unparseable bearer). Any anonymous request reaches them, so auditing
+would allow unbounded D1 writes for an unattributable event. Consequence:
+**token brute force or replay against `/mcp` is absent from the audit log**;
+anonymous flood control belongs at the edge (Cloudflare rate limiting / WAF).
 
 ## Retired connector routes
 
-Former user-scoped connector ingress (`/@{username}/connectors/...` and
-`/connectors/...`) is removed. Those paths return `404` for every method,
-including WebSocket upgrades. Home automation and other outbound tools use
-normal user-added MCP servers (`kody.mcp["name"]`) instead.
+`/@{username}/connectors/...` and `/connectors/...` return `404` for every
+method, including WebSocket upgrades. Outbound tools use user-added MCP servers
+(`kody.mcp["name"]`).
 
 ## Maintenance route guard
 
-Any `/__maintenance/*` path that does not match a known handler returns `404`
-with a JSON body. This prevents unhandled maintenance paths from falling through
-to the SPA shell and silently returning `200 OK`. Known maintenance handlers are
-guarded by a bearer secret comparison.
+Unknown `/__maintenance/*` paths return JSON `404` instead of falling through to
+the SPA shell with `200`. Known handlers compare a bearer secret.
 
 ## Secrets and user code execution (in-scope model)
 
-- Saved secrets are encrypted at rest with AES-GCM under `SECRET_STORE_KEY` and
-  scoped by `userId` (`packages/worker/src/mcp/secrets/`). Ciphertexts are
-  `v2.<iv>.<ct>` and bound via AES-GCM additional authenticated data to their
-  purpose and owning identity (`user:<userId>` for user secrets, `app:<slug>`
-  for platform OAuth client secrets), so a ciphertext copied into another user's
-  row fails to decrypt. Integration-owned OAuth tokens and user-lane client
-  secrets live only as ciphertext on `user_integrations` / `user_oauth_apps`;
-  they are not stored in `secret_entries`. Guest claim codes use the same seal
-  (purpose `guest-claim-code`, context `guest:<personId>:claim-code`);
-  `guest_accounts.claim_code` stores only the SHA-256 lookup hash. Row swaps
-  already require write access to the database, so AAD binding is
-  defense-in-depth, not a standing hole.
-- `SECRET_STORE_KEY` is escrowed for disaster recovery as a passphrase-sealed
-  blob in the DR backup bucket (solo operator; see
-  [Disaster recovery](./disaster-recovery.md) and
-  [Secret rotation](./secret-rotation.md)). The plaintext key must not appear in
-  backup SQL, manifests, or repository files.
-- Outbound secret use goes through the fetch gateway
-  (`packages/worker/src/mcp/fetch-gateway.ts`), which is deny-by-default: a
-  credential placeholder is filled only for a host the credential allows (a
-  secret's hosts the user approved in the account UI, an integration's
-  `requiredHosts` and `apiBaseUrl` host, a vault item's websites) and only over
-  HTTPS. It may sit in a header, the URL path or query, a text body (JSON values
-  are JSON-escaped, form values form-encoded), or a literal `{{…}}` in a
-  `multipart/*` part. Streamed bodies are filled chunk by chunk. A
-  percent-encoded or base64-encoded placeholder form the gateway will not fill
-  is refused. Percent-encoded placeholders in the URL path or query, and in
-  form-urlencoded components the gateway already fills, stay supported. A
-  placeholder on plain HTTP, in the URL host or user info, or bound for a host
-  the credential does not allow is refused before anything resolves
-  (`packages/worker/src/mcp/secrets/secret-placement.ts` and the credential
-  door), so none is sent unfilled. The values are redacted from echoes in the
-  response (also URL-, form-, and JSON-encoded) and from fetch errors.
-  `x-kody-secret-resolution: headers-only` fills headers only, for a body that
-  quotes the syntax; `off` skips resolution entirely. The control header is
-  stripped before the request leaves, on both the gateway and local native fetch
-  paths. Policy writes (allowed hosts/capabilities/ packages) are only reachable
-  through the authenticated account UI.
-- The hosted fetch gateway checks the hostname before each fetch it issues
-  directly, including redirects it follows itself. See the
-  [initial request and redirect tests](../../packages/worker/src/mcp/fetch-gateway-redirect.node.test.ts).
-  This hostname check does not inspect DNS results or redirects followed inside
-  the underlying fetch.
-- User code runs in a Cloudflare Worker Loader isolate without the parent `env`;
-  capabilities are RPC'd back to handlers that enforce the caller's `userId`.
-- The DR control-plane Admin UI is protected by Cloudflare Access plus in-worker
-  `Cf-Access-Jwt-Assertion` verification; production restore is a graduated
-  prepare → typed confirmation → Workflow path, never a single click.
+- **At rest:** AES-GCM under `SECRET_STORE_KEY`, `userId`-scoped
+  (`mcp/secrets/`). Ciphertexts `v2.<iv>.<ct>` bind purpose and owner via AAD
+  (`user:<userId>`, `app:<slug>` for platform OAuth client secrets), so a copied
+  row fails to decrypt (defense-in-depth: swaps already need DB write).
+  Integration OAuth tokens and user-lane client secrets live only as ciphertext
+  on `user_integrations` / `user_oauth_apps`, not `secret_entries`. Guest claim
+  codes use the same seal (purpose `guest-claim-code`, context
+  `guest:<personId>:claim-code`); `guest_accounts.claim_code` holds only a
+  SHA-256 lookup hash.
+- **Escrow:** `SECRET_STORE_KEY` is a passphrase-sealed blob in the DR bucket
+  ([disaster recovery](./disaster-recovery.md),
+  [secret rotation](./secret-rotation.md)); plaintext never appears in backup
+  SQL, manifests or repo files.
+- **Fetch gateway** (`mcp/fetch-gateway.ts`) is deny-by-default: placeholders
+  fill only over HTTPS for hosts the credential allows (approved secret hosts,
+  integration `requiredHosts` and `apiBaseUrl`, vault item websites).
+  - Allowed spots: headers, URL path or query, text bodies (JSON-escaped,
+    form-encoded), literal `{{…}}` in `multipart/*` parts; streamed bodies fill
+    chunk by chunk. Percent-encoded placeholders in path, query and filled form
+    components work; other percent- or base64-encoded forms are refused.
+  - Plain HTTP, URL host or user info, or disallowed hosts are refused before
+    resolution (`mcp/secrets/secret-placement.ts`, credential door), so nothing
+    is sent unfilled.
+  - Values are redacted from response echoes (also URL-, form-, JSON-encoded)
+    and fetch errors.
+  - `x-kody-secret-resolution: headers-only` fills only headers; `off` skips
+    resolution. The header is stripped on gateway and local native paths.
+  - Policy writes (hosts, capabilities, packages) are only in the authenticated
+    account UI.
+  - The hostname check runs before every fetch the gateway issues, including
+    redirects it follows
+    ([tests](../../packages/worker/src/mcp/fetch-gateway-redirect.node.test.ts)),
+    not on DNS results or runtime-followed redirects.
+- **User code** runs in Worker Loader isolates without parent `env`;
+  capabilities RPC back to handlers enforcing the caller's `userId`.
+- **DR Admin UI:** Cloudflare Access plus in-worker `Cf-Access-Jwt-Assertion`
+  verification; production restore is prepare → typed confirmation → Workflow,
+  never one click.
 
 ## Inbound email spam controls
 
-Inbound mail is classified at receive time (`accepted` or `quarantined`) before
-package subscription dispatch. Trusted Cloudflare Authentication-Results are
-decided first (authserv-id `*.cloudflare.net` on Email Worker `message.headers`
-only; sender-forged AR/ARC and third-party ARC seals are ignored). DMARC fail,
-or both SPF and DKIM fail/softfail with no DMARC policy → suspect and
-quarantined with reason `Failed sender authentication.`; missing or untrusted
-header fails open. Per-user sender rules then apply against the RFC5322 From
-(exact address or domain with subdomain matching; address rules beat domain
-rules; SMTP `block` still matches the envelope): `block` rejects at SMTP before
-quota is charged, `quarantine` stores as flagged, `allow` overrides
-auto-quarantine for failed sender authentication. When no rule matches, suspect
-mail is quarantined and other mail is accepted. The same path covers operator
-system inboxes. Accepted user mail dispatches `email.message.received`;
-quarantined user mail dispatches `email.message.quarantined` instead.
-`emailReply` refuses a quarantined inbound message (`quarantined_inbound_reply`)
-before any send or daily send quota is used, so a reply cannot backscatter to a
-spoofed sender. Release it with `emailMessageClassify` (classification
-`accepted`) or Not spam on `/@<slug>/-/email`, then reply. Reply-all
-(`reply_all: true`) takes recipients only from the stored message, never Bcc,
-and only on a thread where an authenticated message from one of the owner's
-verified destinations had the inbox in To or Cc; otherwise it refuses with
-`reply_all_not_allowed`, so a stranger cannot Cc a Kody address to make it mail
-third parties. It is capped per thread (`replyAllThreadSendLimit` in
-`email/reply-all.ts`). Quarantined operator system-inbox mail is stored but
-suppresses `email.system-message.received`. Before user-inbox dispatch,
-`classifyInboundEmailSender` decides the sender. A verified, authenticated
-account email of a current org member is `member` (only packages they hold
-`package:execute` on are considered). Any other From that authenticates by DMARC
-pass or aligned SPF is `inbox-owner`. Packages run only when a per-sender
-enablement matches; the run acts as that enablement's enabler, with credentials
-checked and audited under them. DKIM-only, a missing Authentication-Results
-header, failed auth, a missing From, or a spoofed member address runs nothing
-and logs `inbound-email-sender-unverified`. Successful reserved-sender sends fan
-`email.system-message.sent` (admin-only) with the sent correspondence.
-Reclassification never retroactively fires subscription events. Users manage
-rules via `email_sender_rule_*` (200-rule cap), reclassify via
-`emailMessageClassify` or `/@<slug>/-/email`, and delete stored messages via
-`emailMessageDelete` or the delete action on `/@<slug>/-/email`; operators use
-`admin_system_email_sender_rule_*` for system inboxes. Upstream, Cloudflare
-Email Routing already rejects mail failing both SPF and DKIM and honors sender
-DMARC policy.
+Mail is classified `accepted` or `quarantined` before subscription dispatch.
+
+1. **Sender authentication:** only Cloudflare Authentication-Results count
+   (authserv-id `*.cloudflare.net` on Email Worker `message.headers`; forged
+   AR/ARC and third-party ARC seals ignored). DMARC fail, or SPF and DKIM both
+   fail/softfail without DMARC, is suspect: quarantined with
+   `Failed sender authentication.`. Missing or untrusted headers fail open.
+   Upstream, Email Routing already rejects mail failing both SPF and DKIM and
+   honors DMARC.
+2. **Per-user sender rules** on RFC5322 From (exact address, or domain with
+   subdomains; address beats domain; SMTP `block` also matches envelope):
+   `block` rejects at SMTP before quota, `quarantine` stores flagged, `allow`
+   overrides auth quarantine. No match: suspect quarantined, rest accepted. Same
+   path for operator system inboxes. Rules: `email_sender_rule_*` (200 cap);
+   operators `admin_system_email_sender_rule_*`.
+3. **Dispatch:** accepted user mail fans `email.message.received`, quarantined
+   `email.message.quarantined`; quarantined system-inbox mail is stored but
+   suppresses `email.system-message.received`. Reclassification never fires
+   events retroactively. Reserved-sender sends fan admin-only
+   `email.system-message.sent`.
+4. **Sender classification** (`classifyInboundEmailSender`): a verified,
+   authenticated account email of a current org member is `member` (only
+   packages they hold `package:execute` on); other DMARC-pass or aligned-SPF
+   From is `inbox-owner`. Packages run only on a matching per-sender enablement,
+   as its enabler (credentials checked and audited under them). DKIM-only,
+   missing AR, failed auth, missing From or spoofed member runs nothing and logs
+   `inbound-email-sender-unverified`.
+5. **Replies:** `emailReply` refuses quarantined mail
+   (`quarantined_inbound_reply`) before any send or quota, so no backscatter;
+   release via `emailMessageClassify` (`accepted`) or Not spam on
+   `/@<slug>/-/email`. Reply-all (`reply_all: true`) uses only stored recipients
+   (never Bcc), only on threads where an authenticated message from an owner's
+   verified destination had the inbox in To or Cc, else `reply_all_not_allowed`;
+   capped by `replyAllThreadSendLimit` (`email/reply-all.ts`).
+6. Users reclassify with `emailMessageClassify` or `/@<slug>/-/email` and delete
+   with `emailMessageDelete` or the delete action there.
 
 ## Abuse controls (suspension, email pause, compute quotas)
 
-One bad actor can poison shared platform identity — every user sends mail from
-one platform domain through one Cloudflare Email Sending account, and every
-sandbox fetch leaves through the same Worker egress. Three controls bound that
-blast radius:
+All users share one sending domain, one Email Sending account and one Worker
+egress, so one bad actor can poison shared identity.
 
-- **Platform suspension (`users.suspended_at`).** An admin-set kill switch,
-  distinct from a community ban (which only blocks community-surface actions).
-  Enforced fail-closed at every chokepoint: browser session resolution
-  (`readAuthenticatedAppUser` / `loadSessionInfo` treat a suspended session as
-  signed out), MCP bearer auth (`handleMcpRequest` returns a 403
-  `account_suspended` response, mirroring the email-verification gate),
-  package-app owner resolution, webhook ingress (403 `account_suspended`,
-  recorded as a rejected delivery), background work, and both email directions
-  (inbound storage rejects with a bounded `account-suspension` rejection event;
-  outbound send throws). Background lanes — jobs, package invocations and
-  subscriptions, workflows, and realtime hooks — share one choke point:
-  `resolveBackgroundMcpUser` throws `AccountSuspendedError`, which package
-  invocations surface as 403 `account_suspended` and workflow steps raise as a
-  non-retryable failure. That resolver caches identities per isolate for 60
-  seconds, so a new suspension can take up to that long to stop background work
-  already warm in an isolate. Set and cleared through the audited `suspend_user`
-  / `unsuspend_user` actions on `POST /admin/users.json`. Hard delete is a
-  separate audited action (`adminUserAccountDelete` plus the admin users
-  **Delete account** modal). It requires a one-page approval or a typed-handle
-  confirmation and frees the handle immediately.
-- **Automatic outbound-email pause (`orgs.email_outbound_paused_at`).** The
-  delivery queue evaluates provider delivery events
-  (`packages/worker/src/email/outbound-abuse.ts`): one spam complaint, or five
-  or more bounced sends within a UTC day, pauses that account's outbound email
-  and fans `user.email_outbound.paused` to admin-owned packages. The pause write
-  is idempotent (only transitions NULL), the send path rejects while paused, and
-  the audited `resume_email_outbound` admin action clears it after review. The
-  `/admin/insights` "Email delivery health" chart shows platform-wide outcome
-  trends so reputation trouble is visible before providers act on it. The hourly
-  `email_delivery_alert` cron fans `email.delivery.burst` on a platform-wide
-  spike (see above) without replacing this per-user pause.
-- **Compute quotas.** `execute_unique_workers_per_day` (new sandbox workers, the
-  billed unit) and `outbound_fetches_per_day` entitlements bound sandbox compute
-  and egress per org per UTC day, with public-ladder weekly hard caps on the
-  same meters (Monday–Sunday; whichever window hits first blocks). Warm repeats
-  are bounded separately by a per-org execute runaway brake (300 calls per
-  minute per paid seat, raised by admin overrides). See
-  [`architecture/entitlements.md`](./architecture/entitlements.md).
+- **Platform suspension (`users.suspended_at`)**, distinct from a community ban.
+  Fail-closed everywhere: browser sessions (`readAuthenticatedAppUser` /
+  `loadSessionInfo` treat it as signed out), MCP bearer (`handleMcpRequest` 403
+  `account_suspended`), package-app owner resolution, webhooks (403
+  `account_suspended`, rejected delivery), inbound mail (bounded
+  `account-suspension` rejection event) and outbound send (throws). Background
+  lanes (jobs, invocations, subscriptions, workflows, realtime hooks) share
+  `resolveBackgroundMcpUser`, which throws `AccountSuspendedError` (403
+  `account_suspended` for invocations, non-retryable for workflow steps); its
+  60-second per-isolate cache can delay a new suspension that long. Toggle via
+  audited `suspend_user` / `unsuspend_user` on `POST /admin/users.json`. Hard
+  delete is separate (`adminUserAccountDelete`, admin **Delete account** modal),
+  needs a one-page approval or typed-handle confirmation, and frees the handle
+  immediately.
+- **Outbound-email pause (`orgs.email_outbound_paused_at`).**
+  `email/outbound-abuse.ts` pauses on one spam complaint or ≥5 bounces in a UTC
+  day and fans `user.email_outbound.paused`. The write only transitions NULL,
+  sends reject while paused, and audited `resume_email_outbound` clears it. The
+  "Email delivery health" chart and `email_delivery_alert` cover platform-wide
+  trends.
+- **Compute quotas:** `execute_unique_workers_per_day` and
+  `outbound_fetches_per_day` per org per UTC day, with public-ladder weekly caps
+  (Monday–Sunday; first window hit blocks), plus an execute runaway brake (300
+  calls/min per paid seat, raised by overrides):
+  [entitlements](./architecture/entitlements.md).
 
 ## Accepted residual risks and out-of-scope items
 
-These were reviewed and intentionally left as-is for this project. Document any
-change to these decisions here so future agents do not relitigate them.
+Reviewed and intentionally kept. Record any change here so agents do not
+relitigate them.
 
-- **Stateless sessions revoke after a password change and expire at the absolute
-  lifetime.** `kody_session` is a signed cookie with no server store, so there
-  is no separate "log out everywhere" button. Password reset confirmation and
-  signed-in password change (`changePassword`) both revoke every MCP OAuth grant
-  for the user, stamp `users.password_changed_at`, then revoke again.
-  Password-reset confirmation also disables TOTP, deletes passkeys, and deletes
-  `oauth_connections`. Browser and package-app sessions carry `issuedAt`;
-  `resolveRequestAuth` rejects cookies issued at or before that timestamp
-  (missing `issuedAt` fails closed once a password change exists) and also
-  rejects cookies whose `issuedAt` plus the cookie TTL (7 days, or 30 with
-  remember-me) is in the past, clearing the cookie the same way as a
-  password-change revocation. A cookie that omits `issuedAt` is treated as
-  already expired. Package-app sessions expire server-side via `expiresAt` (12
-  hour fallback from `issuedAt` when the field is missing). `/mcp` applies the
-  password-change timestamp to the access token `createdAt` (Unix seconds) so
-  already-issued bearers fail closed as `invalid_token`; MCP bearer lifetime
-  stays the OAuth provider TTLs. A signed-in password change re-issues the
-  current browser cookie so that tab stays signed in; every other session still
-  dies. Reclaiming an unverified account on a provider-verified social match
-  uses the same `password_changed_at` lockout. Every password change also
-  deletes the user's `pending_email_changes`. Code that acts on the cookie's
-  identity (OAuth authorize, provider linking, email-change re-mint, social
-  start) reads it through `readLiveAuthSession`, never the signature-only
-  `readParsedAuthSession`, so a rejected cookie counts as signed out.
-- **OAuth authorize client reset is grant-scoped.** A signed-in user can reset a
-  mismatched DCR client for **their** grants only. `deleteClient` runs only when
-  `user_mcp_oauth_clients` shows they own that registration. Shared host clients
-  (Cursor, Claude, Gemini) stay registered for other users.
-- **Account secret reveal is owner-scoped, not password-reauthenticated.** See
-  the "Account secret reveal" section of
-  [`architecture/authentication.md`](./architecture/authentication.md).
-- **Signup does not confirm whether an email is registered, except through the
-  session cookie.** `POST /auth` with `mode: signup` for an address that already
-  has an account returns the same `200` body as a fresh signup
-  (`emailVerificationRequired: true`), creates nothing, sends nothing, and
-  audits `signup` / `email_exists`. Only the fresh signup carries a
-  `Set-Cookie: kody_session` header, so a scripted caller that inspects headers
-  can still distinguish the two; the shared per-IP auth rate limit bounds that
-  probing to 10 attempts a minute. Closing the header side channel means not
-  issuing a session at signup at all (session on verification instead), which is
-  a larger onboarding change than the copy-level fix. Usernames are public
-  identifiers, so a duplicate username still returns `409`.
-- **Turnstile tokens must come from the request's own hostname.**
-  `verifyPublicFormProtection` rejects a siteverify success whose `hostname`
-  differs from the request URL's hostname (logged as
-  `turnstile-hostname-mismatch`), so a token minted on a preview deployment or a
-  third-party page embedding the same sitekey is not accepted on production.
-- **Sandbox `fetch` refuses non-public hosts by literal, not by DNS.** Every
+- **Stateless sessions revoke on password change and expire at absolute
+  lifetime.** `kody_session` is a signed cookie with no store, so no "log out
+  everywhere".
+  - Reset confirmation and `changePassword` revoke every MCP grant, stamp
+    `users.password_changed_at`, revoke again, and delete
+    `pending_email_changes`; reset also clears TOTP, passkeys and
+    `oauth_connections`. Social reclaim uses the same lockout.
+  - `resolveRequestAuth` rejects cookies with `issuedAt` at or before the stamp
+    (missing `issuedAt` fails closed once a change exists, and counts as
+    expired) or past `issuedAt` + TTL (7 days, 30 with remember-me), clearing
+    the cookie. Package-app sessions expire via `expiresAt` (12h fallback).
+  - `/mcp` compares the stamp with access token `createdAt` (Unix seconds), so
+    old bearers fail as `invalid_token`; bearer lifetimes stay provider TTLs.
+  - `changePassword` re-issues the current tab's cookie; all other sessions die.
+  - Identity-acting code (OAuth authorize, provider linking, email-change
+    re-mint, social start) uses `readLiveAuthSession`, never signature-only
+    `readParsedAuthSession`.
+- **OAuth client reset is grant-scoped.** Users reset a mismatched DCR client
+  for their grants only; `deleteClient` runs only when `user_mcp_oauth_clients`
+  shows they own it. Shared host clients (Cursor, Claude, Gemini) stay.
+- **Account secret reveal is owner-scoped, not password-reauthenticated**
+  ([authentication](./architecture/authentication.md), "Account secret reveal").
+- **Signup reveals registration only via the cookie.** `POST /auth`
+  `mode: signup` for an existing email returns the same `200`
+  (`emailVerificationRequired: true`), creates and sends nothing, audits
+  `signup` / `email_exists`; only fresh signups set `kody_session`, bounded by
+  the 10/min auth limit. Closing it means issuing sessions at verification, a
+  larger onboarding change. Duplicate usernames (public) still `409`.
+- **Turnstile tokens must match the request hostname:**
+  `verifyPublicFormProtection` rejects mismatches
+  (`turnstile-hostname-mismatch`), so preview or embedding-page tokens fail on
+  production.
+- **Sandbox `fetch` refuses non-public hosts by literal, not DNS.** Every
   gateway hop (first request, login retry, followed redirect) refuses loopback
-  names and private, link-local, and reserved IP literals
-  (`isPublicFetchHostname` in `mcp/events/ssrf.ts`). Token endpoints get the
-  same check on save and before each request (`isPublicCredentialEndpoint`),
-  except loopback hosts, which stay allowed for local mocks. A public name that
-  resolves to a private address, and a redirect the Workers runtime follows
-  itself (`redirect: 'follow'` without a deferred body), rely on the platform
-  egress model (`global_fetch_strictly_public`). Secret-bearing requests are
-  also constrained by per-secret host allowlists.
-- **PBKDF2-SHA256 (100k iterations)** is used for password hashing rather than a
-  memory-hard KDF. Workers' WebCrypto has no argon2/scrypt, and Cloudflare's
-  production runtime rejects PBKDF2 above 100,000 iterations (deriveBits throws
-  `NotSupportedError`; local workerd does not enforce the cap), so 100k is the
-  strongest setting the platform allows — below OWASP's 600k PBKDF2-SHA256
-  guidance. Iteration counts above the runtime cap are rejected during
-  verification (they could never derive in production), and lower-iteration
-  hashes are transparently re-hashed after a successful login
-  (`packages/worker/src/password-upgrade.ts`), so the setting can be raised
-  without a migration if the platform cap ever lifts.
-- **No CSRF tokens.** State-changing requests are protected by `SameSite=Lax`
-  cookies plus JSON `Content-Type` on mutating endpoints. This is a deliberate
-  decision, restated as invariant 10 above: it holds only while both halves
-  hold, so revisit if any mutating endpoint starts accepting cross-site form
-  posts or `SameSite=None`.
-- **Production `workers.dev` health probes stay reachable.** Origin `/health`,
-  platform `/__platform/health`, and runtime `/__runtime/health` answer on the
-  workers.dev trigger so deploy and status probes can hit the script directly.
-  The rest of those hostnames return `404`.
-- **Role, membership, and billing actions need a live person.** Every member,
-  role, invite, or member/billing grant change declares `requiresLivePerson`, so
-  a job, webhook, subscription, or inbound email run (and package code it
-  starts) is denied even when its enabler is an Owner
-  ([#2393](https://github.com/kody-hq/kody/issues/2393)). See
-  [Capabilities that need a live person](./architecture/authorization.md#capabilities-that-need-a-live-person).
-- **A triggered run never exceeds the credential that turned it on.** An
-  enablement stores the enabling credential's token scopes and profile
-  (`enabler_scopes_json`, `enabler_profile_id`), and scheduled, webhook,
-  inbound-email, and subscription runs derive their request with them
-  (`automation()` in `request-context.ts`). A package app visit ticket carries
-  the visitor credential's scopes and profile the same way. Each snapshot is
-  stored independently. Only enablements that store neither
-  `enabler_scopes_json` nor `enabler_profile_id` leave scoped automation runs
-  unnarrowed. An enablement with scopes and no profile still narrows its run to
-  those scopes.
-- **Site-admin tools run from automation only for a site admin, and are
-  audited.** Background package runs resolve the owner's roles with a short
-  cache (`packages/worker/src/identity/background-mcp-user.ts`), so a triggered
-  run that calls a site-admin capability also re-reads the role for the person
-  it acts for from D1, and every such call writes an `admin` audit row naming
-  the trigger type and id. A package app's site-admin call is checked the same
-  way against its publisher's live role (ADR 0104). See
-  [Site-admin capabilities from triggered runs](./architecture/authorization.md#site-admin-capabilities-from-triggered-runs).
-- **Package inbound webhook replay protection is opt-in.** HMAC over the raw
-  body without a `replay` declaration does not bind a timestamp or delivery id,
-  so a captured signed payload can be replayed until the URL secret is rotated.
-  Authors opt in per webhook with `replay.timestampHeader` and/or
+  names and private, link-local and reserved literals (`isPublicFetchHostname`,
+  `mcp/events/ssrf.ts`); token endpoints are checked on save and per request
+  (`isPublicCredentialEndpoint`, loopback allowed for mocks). Private resolution
+  and runtime-followed redirects (`redirect: 'follow'` without a deferred body)
+  rely on `global_fetch_strictly_public`; secret requests are also
+  host-allowlisted.
+- **PBKDF2-SHA256 at 100k iterations**, not memory-hard: WebCrypto lacks
+  argon2/scrypt and production rejects >100,000 (`NotSupportedError`; local
+  workerd does not), below OWASP's 600k. Higher counts are rejected on verify;
+  lower ones rehash after login (`password-upgrade.ts`), so raising needs no
+  migration.
+- **No CSRF tokens** (invariant 10): holds only while `SameSite=Lax` and JSON
+  mutations both hold.
+- **Production `workers.dev` health probes stay reachable** (`/health`,
+  `/__platform/health`, `/__runtime/health`); everything else there is `404`.
+- **Role, membership and billing actions need a live person:** they declare
+  `requiresLivePerson`, so job, webhook, subscription and inbound-email runs
+  (and their package code) are denied even for an Owner enabler
+  ([#2393](https://github.com/kody-hq/kody/issues/2393),
+  [live person](./architecture/authorization.md#capabilities-that-need-a-live-person)).
+- **Triggered runs never exceed the enabling credential.** Enablements store
+  `enabler_scopes_json` and `enabler_profile_id` (independently); `automation()`
+  (`request-context.ts`) derives runs from them, and visit tickets carry the
+  visitor's scopes and profile. Only enablements with neither stay unnarrowed;
+  scopes without profile still narrow.
+- **Site-admin tools from automation run only for a live site admin, audited.**
+  Triggered runs re-read the acting person's role from D1 despite the
+  `identity/background-mcp-user.ts` cache and write an `admin` audit row naming
+  trigger type and id; package apps check the publisher's live role (ADR 0104)
+  ([details](./architecture/authorization.md#site-admin-capabilities-from-triggered-runs)).
+- **Webhook replay protection is opt-in.** HMAC without `replay` binds no
+  timestamp or delivery id, so captured payloads replay until the secret
+  rotates; opt in with `replay.timestampHeader` and/or
   `replay.deliveryIdHeader`.
