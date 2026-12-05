@@ -85,6 +85,7 @@ import type {
 	ResolveCredentialInput,
 } from './credential-resolver.ts'
 import { resolveCredential } from './resolve-credential.ts'
+import { findNeedNearMisses, type NeedNearMiss } from './need-near-misses.ts'
 import {
 	signingOperationTypes,
 	type SigningOperation,
@@ -447,6 +448,8 @@ function pickOne(input: {
 	key: string | null
 	candidates: Array<UsableCredential>
 	possibleMatches: Array<UsableCredential>
+	/** Credentials named like the need that did not match it, with fixes. */
+	nearMisses?: Array<NeedNearMiss>
 	describe: string
 	/** Set unless exactly one candidate matches: the error's creation link. */
 	createUrl?: string
@@ -454,12 +457,15 @@ function pickOne(input: {
 	const [only, second] = input.candidates
 	if (only && !second) return only
 	if (!only) {
+		const nearMisses = input.nearMisses ?? []
 		throw refusal(
 			'credential_unbound',
 			`No credential you can use matches ${input.describe}.${
-				input.possibleMatches.length > 0
-					? ' Some matching credentials have no provider; pick one by id, or set its provider with credentialUpdate so it resolves on its own.'
-					: ''
+				nearMisses.length > 0
+					? nearMisses.map((miss) => ` ${miss.hint}`).join('')
+					: input.possibleMatches.length > 0
+						? ' Some matching credentials have no provider; pick one by id, or set its provider with credentialUpdate so it resolves on its own.'
+						: ''
 			}`,
 			{
 				retryWith: input.possibleMatches.map((match) =>
@@ -782,13 +788,12 @@ async function resolveKey(
 				})),
 			)
 		}
+		const needUsable =
+			need?.supplier === 'publisher'
+				? usable.filter((credential) => credential.scope === 'org')
+				: usable
 		const resolution = need
-			? resolveNeedCandidates(
-					need,
-					need.supplier === 'publisher'
-						? usable.filter((credential) => credential.scope === 'org')
-						: usable,
-				)
+			? resolveNeedCandidates(need, needUsable)
 			: {
 					autoPick: null as UsableCredential | null,
 					candidates: usable.filter(
@@ -810,6 +815,7 @@ async function resolveKey(
 			key,
 			candidates: resolution.candidates,
 			possibleMatches: resolution.possibleMatches,
+			nearMisses: need ? findNeedNearMisses(need, needUsable) : [],
 			describe: target.describe,
 			createUrl,
 		})

@@ -342,6 +342,15 @@ supplier.
 slots that fail the current slot schema, each with its validation message.
 Nothing fills those slots; fix them and republish.
 
+When a need is `unbound`, its `packageGet` entry lists `nearMisses`: credentials
+you can use that are named exactly like the need but did not fill it, each with
+the reason (`no_provider`, `provider_mismatch`, or `kind_mismatch`) and the fix,
+such as setting the credential's provider with `credentialUpdate` or mapping it
+with `credentialMappingPropose`. Name alone fills a need only for a Key stored
+for that package; a Key that is merely locked to the package still needs the
+need's provider or a mapping. An unbound `credential("key")` error names the
+same near misses. Values are never included.
+
 Executor needs default to required. Set `required: false` to make a need
 optional. Required needs cannot be skipped in consent, and the app does not
 serve until the visitor has connected a usable credential. A direct run that
