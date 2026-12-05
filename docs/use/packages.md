@@ -58,59 +58,27 @@ The four state parts above; see [Package storage](#package-storage) and
 
 ## `package.json`
 
-Use `package.json` as the source of truth.
+`package.json` is the manifest and source of truth.
 
-Important fields:
-
-- `name` — npm-valid scoped package name (`@scope/<leaf>`). This is package
-  identity. Look up a package by that scoped name (or the name leaf). Use the
-  saved-package UUID `package_id` only when the name is not known, or for a
-  stable ref. Never pass both. The leaf after `/` is the URL slug. Create flows
-  pass the `@owner/leaf` name or the name leaf.
-- `private` — leftover npm-style field; ignored for catalog listing. **Source
-  sharing** on Settings is the repo setting (`packageUpdate`
-  `changes.visibility`), default private. **Visibility** on the same page is who
-  can use the hosted app, not this field.
-- `exports` — authoritative import/export map. Optional: omitting it means no
-  exports, the same as `"exports": {}` (e.g. a data-only package with an app)
-- `kody.description` — short public tagline for search, detail, community
-  listings, and share cards (~80–120 characters ideal; max 200). Prefer outcome
-  phrasing (“Send transactional email via Resend”) over feature lists; put API
-  surface, auth notes, and longer detail in README / Intent / `searchText` /
-  export docs
-- `kody.tags` — package tags
-- `kody.category` — optional community browse category (`integrations`,
-  `examples`, `productivity`, `apps`, or `utilities`). Community publish stores
-  this on the listing; when it is omitted, Kody infers a category from
-  well-known tags such as `github` or `zero-auth`, or files the listing under
-  Other
-- `kody.searchText` — optional longer search text beyond the short description
-- `kody.dependencies` — map of direct saved package names imported through
-  static `kody:@...` imports (`{ "@scope/package": "*" }`)
-- `kody.credentials` — optional credential slots the package needs (see
-  [Credential slots](#credential-slots-kodycredentials))
-- `kody.secretMounts` — optional secret mount declarations kept so stale static
-  dependents that bundled `packageSecrets.get` still resolve. See
-  [Secret mounts for bundled dependents](../guides/credentials.md#secret-mounts-for-bundled-dependents).
-  New code uses `kody.credentials`, not `packageSecrets.get`.
-- `kody.secretProvider` — optional `{ id }` declaring this package can serve
-  that external secret provider. Metadata alone does not bind the provider; see
-  [Custom secret providers](../guides/secret-providers.md)
-- `kody.app` — optional hosted package app config
-- `kody.subscriptions` — optional event-topic subscriptions with package-local
-  handlers
-- `kody.emits` — optional package-emitted event topic declarations
-- `kody.webhooks` — optional inbound webhook declarations bound to package
-  exports (mint a handle with `webhookUrlMint` and register it with
-  `webhookUrlApply`; see [Inbound webhooks](./webhooks.md))
-- `kody.jobs` — optional package-owned schedules
-
-`package.json` is the manifest.
-
-For predictable package resolution, saved packages must use a scoped
-`package.json.name`. The leaf segment is the URL slug. The scope is the account
-username. Usernames are permanent (chosen at signup); they also appear in
-`{username}.kody.run` package-app URLs and `{username}@` platform email.
+| Field                 | Meaning                                                                                                                                                                                                                                                  |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                | Required scoped identity `@scope/<leaf>`; scope is the permanent account username (also in `{username}.kody.run` and `{username}@` email), leaf is the URL slug. Look up by name or leaf; `package_id` only when unknown or for a stable ref, never both |
+| `private`             | Ignored npm leftover. **Source sharing** is `packageUpdate` `changes.visibility` (default private); **Visibility** is hosted-app use                                                                                                                     |
+| `exports`             | Import/export map; omitted means none (`{}`), for example a data-only app                                                                                                                                                                                |
+| `kody.description`    | Public tagline (80 to 120 characters ideal, max 200), outcome phrasing ("Send transactional email via Resend"); details go in README, Intent, `searchText`, export docs                                                                                  |
+| `kody.tags`           | Tags                                                                                                                                                                                                                                                     |
+| `kody.category`       | `integrations`, `examples`, `productivity`, `apps` or `utilities`; omitted infers from tags like `github` or `zero-auth`, else Other                                                                                                                     |
+| `kody.searchText`     | Longer search text                                                                                                                                                                                                                                       |
+| `kody.dependencies`   | Static `kody:@` imports (`{ "@scope/package": "*" }`)                                                                                                                                                                                                    |
+| `kody.credentials`    | [Credential slots](#credential-slots-kodycredentials)                                                                                                                                                                                                    |
+| `kody.secretMounts`   | Legacy, for stale dependents that bundled `packageSecrets.get` ([secret mounts](../guides/credentials.md#secret-mounts-for-bundled-dependents)); new code uses `kody.credentials`                                                                        |
+| `kody.secretProvider` | `{ id }` this package can serve; does not bind it ([Custom secret providers](../guides/secret-providers.md))                                                                                                                                             |
+| `kody.app`            | [Hosted app](#package-apps)                                                                                                                                                                                                                              |
+| `kody.subscriptions`  | [Event subscriptions](#package-subscriptions)                                                                                                                                                                                                            |
+| `kody.emits`          | Package-emitted topics                                                                                                                                                                                                                                   |
+| `kody.webhooks`       | [Inbound webhooks](./webhooks.md) bound to exports (`webhookUrlMint`, `webhookUrlApply`)                                                                                                                                                                 |
+| `kody.jobs`           | [Package-owned jobs](#package-owned-jobs)                                                                                                                                                                                                                |
+| `kody.machine`        | [Machine access](#machine-access-kodymachine)                                                                                                                                                                                                            |
 
 ### Credential slots (`kody.credentials`)
 
