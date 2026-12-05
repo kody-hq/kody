@@ -1,41 +1,32 @@
 # Credential mappings, approval, and creation links contract
 
-Contract between the non-UI half (data model, APIs, runtime errors) and the UI
-half (creation one-pager, credentials list, package Credentials / Default
-mappings / Triggers tabs, approval page). It builds on
-[ADR 0068](../decisions/0068-credentials-own-placement-scoped-clients.md),
-including the 2026-10-12 amendments and the
+API contract between the data and runtime half and the UI half (creation page,
+credentials list, package Credentials / Default mappings / Triggers tabs,
+approval page). Builds on
+[ADR 0068](../decisions/0068-credentials-own-placement-scoped-clients.md) and
+its
 [credential mappings amendment](../decisions/0068-credentials-own-placement-scoped-clients.md#amendment-2026-10-13-credential-mappings).
-
-"Credentials" is the umbrella term: Keys (secrets), OAuth integrations, MCP
-servers, and the opt-in `url`, `login`, and `signing` kinds are all credentials.
-
-Shapes here are the API contract. The TypeScript types and URL codecs live in
-[`credential-contracts.ts`](../../../packages/worker/universal/credential-contracts.ts)
-so the client and the server import the same definitions; its test holds sample
-payloads for UI fixtures.
+Types, URL codecs and sample payloads:
+[`credential-contracts.ts`](../../../packages/worker/universal/credential-contracts.ts).
+"Credentials" covers Keys (secrets), OAuth integrations, MCP servers, and the
+opt-in `url`, `login` and `signing` kinds.
 
 ## Rules every surface keeps
 
-- No surface returns, logs, or displays a credential value.
-- A mapping never grants anything. A run still needs the actor's Use on the
-  mapped credential (plus `package:execute`), checked at run time.
-- Every option list holds only credentials the viewer can Use.
-- Agents can only **propose** mappings. A proposal takes effect only when a
-  signed-in person clicks Approve on the approval page.
-- Legacy secret placeholders resolve the declared need's mapped credential ID
-  first and fall back to the name only when no mapping applies. Legacy
-  integration-token placeholders still resolve by name
-  ([ADR 0068 sunset amendment](../decisions/0068-credentials-own-placement-scoped-clients.md#amendment-2026-11-19-credential-reference-sunset)).
-- Hosted and `--local` runs resolve mappings the same way (the host resolves;
-  values never reach the local machine).
-- With supplier-aware credentials enabled, `publisher` needs accept org-level
-  mappings only. `executor` needs accept visitor grant mappings only in a
-  package-app consent flow. Executor needs never use org mappings or automatic
-  fallback for a visitor.
-- The manifest need fields are `supplier: "publisher" | "executor"` and
-  `required: boolean`. `required` is valid only for executor needs and defaults
-  to `true`. Legacy needs keep their existing behavior.
+- No surface returns, logs or displays a credential value.
+- A mapping grants nothing: a run still needs the actor's Use on the credential
+  plus `package:execute`, checked at run time.
+- Option lists hold only credentials the viewer can Use.
+- Agents only **propose**; a signed-in person must click Approve.
+- Legacy secret placeholders resolve the mapped credential ID first, then the
+  name; legacy integration-token placeholders resolve by name
+  ([sunset amendment](../decisions/0068-credentials-own-placement-scoped-clients.md#amendment-2026-11-19-credential-reference-sunset)).
+- Hosted and `--local` runs resolve identically on the host; values never reach
+  the local machine.
+- Supplier-aware needs (`supplier: "publisher" | "executor"`, `required` valid
+  only for executor, default `true`): publisher needs take org mappings only;
+  executor needs take visitor grant mappings only in package-app consent, never
+  org mappings or fallback for a visitor. Legacy needs are unchanged.
 
 ## Vocabulary
 
@@ -51,29 +42,17 @@ payloads for UI fixtures.
 
 ## Resolution order
 
-For `credential(key)` in a package run, the first step that yields a mapping
-wins:
+First step that yields a mapping wins for `credential(key)`:
 
-1. **Call map** entry (`credentials` on `execute` / `packageInvoke` / the CLI;
-   interactive runs only, see #3599).
-2. **Trigger mapping** of the enablement the run acts as (trigger runs only).
-3. **Default mapping**, `mine` layer, then `org` layer.
-4. **Auto-resolve**: exactly one candidate (ADR 0068 resolution rule 3).
+1. **Call map** (`credentials` on `execute` / `packageInvoke` / CLI; interactive
+   runs only, #3599).
+2. **Trigger mapping** of the run's enablement.
+3. **Default mapping**: `mine`, then `org`.
+4. **Auto-resolve**: exactly one candidate (ADR 0068 rule 3).
 
-Steps 2 and 3 read the run's entry package, even when a dependency makes the
-call: a caller that is itself an entry reads its own mappings, and otherwise the
-first entry whose pinned closure has the key (ADR 0068 amendment 2026-10-27). Ad
-hoc code with no package skips them.
-
-These steps apply to legacy needs and executor needs in direct or trigger runs.
-An executor need in a package-app visitor run instead reads only the mapping for
-that need on the visitor's live grant, then rechecks live Use access for each
-call. A publisher need in a visitor run is refused; publisher credentials are
-available to the app through `credential(key)` only. When supplier-aware
-credentials are disabled, the supplier and required fields do not change the
-existing resolution behavior.
-
-The supplier-specific outcomes are:
+Steps 2 and 3 read the run's entry package even when a dependency calls (the
+caller if it is an entry, else the first entry whose pinned closure has the key;
+amendment 2026-10-27). Ad hoc code skips them.
 
 | Supplier and run                                           | Resolution                                                                                                                                              |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -82,54 +61,37 @@ The supplier-specific outcomes are:
 | `executor`, direct or trigger run                          | Existing call, trigger, default, and auto-resolution order.                                                                                             |
 | `executor`, package-app visitor run                        | Only the credential IDs in the visitor's live grant mapping for that need. There is no publisher, personal-default, org-mapping, or automatic fallback. |
 
-With supplier-aware semantics enabled, mapping writes that violate the supplier
-are refused:
+With supplier-aware semantics off, supplier and required change nothing. With
+them on, violating writes are refused:
 
-- A publisher need written outside the `default` / `org` target returns
-  `not_allowed` with message
-  `Credential need "<key>" is supplied by the publisher. Only the org-level mapping can set it.`
-- An executor need written to the `default` / `org` target returns `not_allowed`
-  with message
-  `Credential need "<key>" is supplied by the executor. Org-level mappings cannot set it.`
-- An `execute` call map that names a publisher need returns `invalid_request`
-  with message
-  `Credential need "<key>" is supplied by the publisher. Only the org-level mapping can set it.`
+| Write                                      | Code              | Message                                                                                        |
+| ------------------------------------------ | ----------------- | ---------------------------------------------------------------------------------------------- |
+| publisher need outside `default` / `org`   | `not_allowed`     | `Credential need "<key>" is supplied by the publisher. Only the org-level mapping can set it.` |
+| executor need to `default` / `org`         | `not_allowed`     | `Credential need "<key>" is supplied by the executor. Org-level mappings cannot set it.`       |
+| `execute` call map naming a publisher need | `invalid_request` | `Credential need "<key>" is supplied by the publisher. Only the org-level mapping can set it.` |
 
-Package-app consent stores executor selections as
-`package_app_grant_credential_mappings` rows keyed by grant and need. Each row
-contains credential IDs only. Revoking a `need:<key>` scope removes that need's
-row; revoking the whole app removes all mapping rows for the app grant. Runtime
-resolution checks the live grant and the visitor's current Use access before
-returning a credential.
+**Visitor grants:** consent stores executor selections as
+`package_app_grant_credential_mappings` (grant and need, IDs only). Revoking
+`need:<key>` removes that row; revoking the app removes all. Runtime rechecks
+the live grant and the visitor's Use.
 
-Required executor needs are checked before direct execution and app serving.
-When no usable credential is connected, the direct-run response is HTTP 409 with
-code `credential_required` and message
-`Required credential need "<key>" is not connected. Connect need:<key> before running this package.`
-The app-serve gate sends the visitor through Sign in with Kody and consent for
-the required `need:<key>` scopes.
+- Required executor needs are checked before direct runs and app serving: HTTP
+  409 `credential_required`,
+  `Required credential need "<key>" is not connected. Connect need:<key> before running this package.`
+  App serving sends the visitor through Sign in with Kody consent for
+  `need:<key>`.
+- No live grant mapping in a visitor app: `credential_unbound`,
+  `Credential need "<key>" is not connected. Sign in with Kody and allow need:<key> to choose credentials.`
 
-Inside a visitor app, an executor need without a live grant mapping fails with
-`credential_unbound` and message
-`Credential need "<key>" is not connected. Sign in with Kody and allow need:<key> to choose credentials.`
-An attempt to read a publisher need through the visitor credential API fails
-with `credential_denied` and directs the app to use `credential("<key>")`.
+**Unusable refs:**
 
-Unusable refs:
-
-- In a trigger mapping, a ref the enabler has lost Use on (deleted, Use revoked,
-  personal grant removed), or that no longer fits the need's kind or provider,
-  pauses the enablement before the run (`credential_access` on the Waiting list)
-  instead of failing mid-run with `credential_not_found`. It never falls through
-  to another credential. The next event resumes once every named credential is
-  usable again (see
-  [Paused on a trigger mapping](#paused-on-a-trigger-mapping)).
-- In a default mapping, refs the actor cannot Use are skipped; a layer with no
-  usable ref counts as absent and resolution continues with the next step. This
-  keeps an org default to a shared bot credential from breaking members who lack
-  Use on it while still letting them auto-resolve their own.
-- `[]` at any step stops resolution: the need is unbound on purpose
-  (`credential_unbound`, with a creation link).
+- Trigger mapping: a ref the enabler lost Use on, or that no longer fits kind or
+  provider, pauses the enablement before the run (`credential_access` on
+  Waiting) and never falls through; the next event resumes once all are usable
+  ([paused](#paused-on-a-trigger-mapping)).
+- Default mapping: unusable refs are skipped and an empty layer counts as
+  absent, so an org default to a shared bot does not break members without Use.
+- `[]` at any step stops resolution (`credential_unbound` with a creation link).
 
 ## Shared types
 
