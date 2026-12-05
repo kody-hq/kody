@@ -283,7 +283,7 @@ export const appFetchCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'none',
 		description:
-			'Send an HTTP request to a hosted package app as the signed-in person, e.g. appFetch({ app: "@acme/board", path: "/api/cards" }). Follows redirects within the app (listed in redirects); redirect: "manual" returns the 3xx. Use appList to find an address, including apps shared from another org. Calls can have real side effects, even with synthetic: true. See /docs/agent-apps for access and consent.',
+			'Call a hosted package app as the signed-in person: appFetch({ app: "@example/board", path: "/api/cards" }). Find shared apps with appList. Calls can have real side effects even with synthetic: true. Set redirect: "manual" to return the 3xx instead of following it within the app. See /docs/agent-apps.',
 		keywords: [
 			'app',
 			'package app',

@@ -367,7 +367,7 @@ export const resourceLockCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'none',
 		description:
-			'Narrow a credential-like resource to a saved package; unlock or removal is website-only, and this capability can never widen usage. Every kind returns status (locked, already_granted, or approval_required) and an approval_url. approval_required means nothing changed: send the owner the approval_url and wait; never treat it as a grant. Kinds secret and secret_provider require secret:use and always need owner approval (secret page /@<slug>/-/secrets/approve); ad hoc execute does not need provider grants, but saved packages do. Kinds integration and mcp_server require integration:use: locking a connection any context can use to its first package applies immediately (status locked), and adding a package to an already locked connection needs owner approval. Unlock at /account/integrations/:name or /account/mcp-servers/:serverId. integrationSave cannot change usageMode, and secretSet cannot change allowed_packages.',
+			'Narrow a credential-like resource to a package. Never widens usage; unlock/removal is website-only. Status is locked, already_granted or approval_required. approval_required changes nothing: send approval_url to owner and wait. secret/secret_provider need secret:use and owner approval at /@<slug>/-/secrets/approve. Ad hoc execute needs no provider grant; packages do. integration/mcp_server need integration:use: the first lock on an unrestricted connection applies now; adding another package needs approval. Unlock at /account/integrations/:name or /account/mcp-servers/:serverId. integrationSave cannot change usageMode; secretSet cannot change allowed_packages.',
 		keywords: [
 			'secret',
 			'lock',
