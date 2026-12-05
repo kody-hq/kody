@@ -4,6 +4,17 @@ const form = document.querySelector('form[data-ops-notifications]')
 const proofField = document.querySelector('input[data-ops-proof]')
 const result = document.querySelector('[data-ops-result]')
 
+function matchesApplicationServerKey(subscription, publicKey) {
+	const key = subscription.options.applicationServerKey
+	return (
+		key &&
+		btoa(String.fromCharCode(...new Uint8Array(key)))
+			.replace(/\+/g, '-')
+			.replace(/\//g, '_')
+			.replace(/=+$/, '') === publicKey
+	)
+}
+
 if (
 	form instanceof HTMLFormElement &&
 	proofField instanceof HTMLInputElement &&
@@ -40,6 +51,14 @@ if (
 			await navigator.serviceWorker.register('/ops-sw.js')
 			const registration = await navigator.serviceWorker.ready
 			let subscription = await registration.pushManager.getSubscription()
+			if (
+				action === 'subscribe' &&
+				subscription &&
+				!matchesApplicationServerKey(subscription, publicKey)
+			) {
+				await subscription.unsubscribe()
+				subscription = null
+			}
 			if (action === 'subscribe' && !subscription) {
 				subscription = await registration.pushManager.subscribe({
 					userVisibleOnly: true,
