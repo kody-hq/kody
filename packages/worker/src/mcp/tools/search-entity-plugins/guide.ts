@@ -77,20 +77,13 @@ const guideSectionQueryFiller = new Set([
 ])
 
 /**
- * Plural-folded overlap, stripping guide-discovery noise words from the query
- * so "report friction guide" and "revoke api key" score full overlap against
- * the matching guide text.
+ * Plural-folded overlap, so "revoke api key" scores the "API keys" guide as a
+ * full match instead of tying with any guide that says "API key".
  */
 function guideLexicalScore(query: string, doc: string) {
-	const queryTokens = guideQueryTokens(query)
-	const effectiveQuery =
-		queryTokens.length > 0
-			? queryTokens.map(singularizeSearchToken).join(' ')
-			: extractSearchTokens(query).map(singularizeSearchToken).join(' ')
-	const foldedDoc = [...tokenizeSearchText(doc)]
-		.map(singularizeSearchToken)
-		.join(' ')
-	return lexicalScore(effectiveQuery, foldedDoc)
+	const fold = (text: string) =>
+		extractSearchTokens(text).map(singularizeSearchToken).join(' ')
+	return lexicalScore(fold(query), fold(doc))
 }
 
 /** How much a heading match counts against an identity match. */
@@ -332,16 +325,19 @@ function evaluateGuideHeadings(
 		).length
 		if (headingMatchedCount === 0) continue
 
-		const headingCoverage = headingMatchedCount / foldedQueryTokens.length
-		if (headingCoverage > bestHeadingScore) {
-			bestHeadingScore = headingCoverage
+		const headingScore = guideLexicalScore(query, heading)
+		if (headingScore > bestHeadingScore) {
+			bestHeadingScore = headingScore
 		}
 
 		const normalizedHeading = `${normalizeSearchText(heading)}\n${dropSearchStopwords(heading)}`
 		const headingMeaningfulTokens = extractMeaningfulSearchTokens(heading).map(
 			singularizeSearchToken,
 		)
-		const exactPhraseInHeading = normalizedHeading.includes(focusedQuery)
+		const exactPhraseInHeading =
+			tokens.length >= 2
+				? normalizedHeading.includes(focusedQuery)
+				: normalizeSearchText(heading) === focusedQuery
 		const queryCoversHeading =
 			headingMeaningfulTokens.length >= 2 &&
 			headingMeaningfulTokens.every((token) => foldedQuerySet.has(token))
@@ -400,9 +396,11 @@ function evaluateGuideSections(
 				section.headingTokens.has(token),
 			).length
 			if (headingMatchedCount > 0) {
-				const headingCoverage = headingMatchedCount / foldedQueryTokens.length
+				const headingScore = guideLexicalScore(query, section.heading)
 				const exactPhraseInHeading =
-					section.normalizedHeading.includes(focusedQuery)
+					tokens.length >= 2
+						? section.normalizedHeading.includes(focusedQuery)
+						: normalizeSearchText(section.heading) === focusedQuery
 				const queryCoversHeading =
 					section.headingMeaningfulTokens.length >= 2 &&
 					section.headingMeaningfulTokens.every((token) =>
@@ -428,8 +426,8 @@ function evaluateGuideSections(
 				) {
 					matched = true
 				}
-				if (headingCoverage > bestHeadingScore) {
-					bestHeadingScore = headingCoverage
+				if (headingScore > bestHeadingScore) {
+					bestHeadingScore = headingScore
 				}
 			}
 		}

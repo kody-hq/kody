@@ -300,12 +300,7 @@ function scorePackageWrapperWorkflowBoost(
 	return Math.min(0.42, boost) * confidenceWeight * taskWeight
 }
 
-const explicitGuideRequestTerms = new Set([
-	'guide',
-	'guides',
-	'docs',
-	'documentation',
-])
+const explicitGuideRequestTerms = new Set(['guide', 'guides'])
 
 function isExplicitGuideRequest(intent: SearchIntent): boolean {
 	return intent.meaningfulTokens.some((token) =>
@@ -437,8 +432,8 @@ function scoreTaskAffinity(
 			break
 		}
 		case 'learn':
-			if (candidate.type === 'guide') {
-				taskAffinity += isExplicitGuideRequest(intent) ? 0.28 : 0.2
+			if (candidate.type === 'guide' && isExplicitGuideRequest(intent)) {
+				taskAffinity += 0.24
 			}
 			if (candidate.type === 'capability') taskAffinity += 0.16
 			if (candidate.type === 'package') taskAffinity -= 0.02
