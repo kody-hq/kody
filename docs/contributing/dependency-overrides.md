@@ -292,6 +292,21 @@ That range also covers the earlier `7.29.1` floor:
 
 The upper bound `<8.0.0` keeps those tools on 7.x.
 
+### `cross-spawn` → `>=7.1.1 <8.0.0`
+
+Keeps the MCP toolchain's child-process helper on 7.x while addressing
+[GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m),
+[GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh), and
+[GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f). Remove
+this floor when the transitive dependency graph requires a fixed version.
+
+### `ws` (under `miniflare`) → `>=8.23.0 <9.0.0`
+
+Raises Miniflare's exact `8.21.0` pin to the fixed 8.x range for
+[GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr). This
+also addresses the derived Miniflare and Wrangler audit findings. Remove the
+override once the locked Miniflare release requires a fixed `ws`.
+
 ### `isomorphic-git` → `>=1.40.0 <1.40.8`
 
 A compatibility cap, not an advisory floor. `isomorphic-git@1.40.8` and later
