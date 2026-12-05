@@ -97,11 +97,16 @@ export type HopSample = {
 	serverMs?: number
 	leaseMs?: number
 	leaseSessionMs?: number
+	leaseOutsideSessionMs?: number
 	accessMs?: number
 	accountStateMs?: number
 	writeLeaseMs?: number
 	operationMs?: number
 	dispatchMs?: number
+	storageAuthorityMs?: number
+	storageLimitMs?: number
+	storageUsageMs?: number
+	storageSetRpcMs?: number
 }
 
 const maxHopSamples = 2000
@@ -172,10 +177,20 @@ function hopSample(
 		dispatchMs: 'dispatch',
 		operationMs: 'operation',
 		writeLeaseMs: 'write_lease',
+		storageAuthorityMs: 'storage_authority',
+		storageLimitMs: 'storage_limit',
+		storageUsageMs: 'storage_usage',
+		storageSetRpcMs: 'storage_set_rpc',
 	} as const
 	for (const [key, name] of Object.entries(named)) {
 		const value = timing.get(name)
 		if (value !== undefined) sample[key as keyof typeof named] = value
+	}
+	if (sample.leaseMs !== undefined && sample.leaseSessionMs !== undefined) {
+		sample.leaseOutsideSessionMs = Math.max(
+			0,
+			sample.leaseMs - sample.leaseSessionMs,
+		)
 	}
 	const account = timing.get('accountState')
 	const authAccount = timing.get('accountState_auth')

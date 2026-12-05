@@ -19,6 +19,10 @@ import { claimedPackageStamp } from '#worker/credentials/package-stamp.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import { verifyLocalExecutePackageBinding } from '#worker/package-runtime/local-execute-package-binding.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import {
+	pushServerTiming,
+	type ServerTimingEntry,
+} from '#worker/server-timing.ts'
 import { executionContextRunAccessReuseMs } from './execution-context-run-access.ts'
 
 /**
@@ -172,6 +176,7 @@ export async function createCapabilityProxyPackageHostTools(input: {
 	env: Env
 	callerContext: McpCallerContext
 	waitUntil?: (promise: Promise<unknown>) => void
+	serverTiming?: Array<ServerTimingEntry>
 }): Promise<AdditionalKodyTools> {
 	const orgUserId = ownerIdFromCaller(input.callerContext)
 	if (!orgUserId) return {}
@@ -204,6 +209,7 @@ export async function createCapabilityProxyPackageHostTools(input: {
 					// The verified binding is the calling package, so its bucket
 					// passes the owner-only check (same as a hosted bound call).
 					runPackageId: authorized.packageId,
+					serverTiming: input.serverTiming,
 				}),
 				grantedPackageIds: authorized.grantedPackageIds,
 			}
@@ -289,7 +295,11 @@ export async function createCapabilityProxyPackageHostTools(input: {
 		args: unknown,
 	) => {
 		const { binding, rest } = readPackageBindingFromArgs(args)
-		const entry = await storageToolsFor(binding)
+		const entry = await pushServerTiming(
+			input.serverTiming,
+			'storage_authority',
+			() => storageToolsFor(binding),
+		)
 		const authorizedPackageId = [...entry.grantedPackageIds][0]!
 		const tool = entry.tools[name]
 		if (!tool) {
