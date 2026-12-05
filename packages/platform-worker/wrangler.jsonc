@@ -8,6 +8,7 @@
 	// pre-bundled generated modules resolve identically to the
 	// origin Worker.
 	"name": "kody-platform",
+	"version_metadata": { "binding": "CF_VERSION_METADATA" },
 	// Birthday Week 2026-10-01: pending I/O (service bindings, DO RPC/fetch,
 	// waitUntil, timers, container.monitor()) keeps a DO from idle eviction
 	// for up to 15 minutes per operation with no connected client. Date
@@ -169,6 +170,7 @@
 	},
 	"env": {
 		"production": {
+			"version_metadata": { "binding": "CF_VERSION_METADATA" },
 			"observability": {
 				"enabled": true,
 				"logs": {
@@ -195,6 +197,12 @@
 					"binding": "DYNAMIC_CALLABLE_WORKFLOWS",
 					"name": "kody-runtime-dynamic-callable-workflows",
 					"class_name": "DynamicCallableWorkflow",
+					"script_name": "kody-runtime",
+				},
+				{
+					"binding": "UNIFIED_PERMISSION_BACKFILL",
+					"name": "kody-runtime-permission-backfill",
+					"class_name": "UnifiedPermissionBackfillWorkflow",
 					"script_name": "kody-runtime",
 				},
 			],
@@ -466,6 +474,7 @@
 			},
 		},
 		"preview": {
+			"version_metadata": { "binding": "CF_VERSION_METADATA" },
 			// Previews: traces off, 10% of logs (Workers Observability cost).
 			// `wrangler tail` still streams every log line live.
 			"observability": {
@@ -515,6 +524,12 @@
 					"binding": "DYNAMIC_CALLABLE_WORKFLOWS",
 					"name": "kody-runtime-preview-dynamic-callable-workflows",
 					"class_name": "DynamicCallableWorkflow",
+					"script_name": "kody-runtime",
+				},
+				{
+					"binding": "UNIFIED_PERMISSION_BACKFILL",
+					"name": "kody-runtime-preview-permission-backfill",
+					"class_name": "UnifiedPermissionBackfillWorkflow",
 					"script_name": "kody-runtime",
 				},
 			],

@@ -38,6 +38,10 @@ import {
 	webhookHmacSecretRotationGraceMs,
 	webhookRateLimitConfig,
 } from './types.ts'
+import {
+	createdPackageResources,
+	grantCreatorAccess,
+} from '#worker/orgs/creator-access.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import {
@@ -316,6 +320,7 @@ async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 		'users',
 		'handles',
 		'org_memberships',
+		'unified_permission_coverage',
 		'orgs',
 		'package_slug_redirects',
 		'package_kody_id_redirects',
@@ -348,6 +353,12 @@ async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 	)
 		.bind(userId)
 		.run()
+	await grantCreatorAccess({
+		env,
+		orgId: userId,
+		creatorUserId: userId,
+		resources: createdPackageResources('pkg-1'),
+	})
 	await clearRunRecords({ env, userId: ownerIdFromStored(userId) })
 	for (const webhookName of webhookNames) {
 		await mintWebhook({ userId, webhookName })
@@ -2213,6 +2224,12 @@ test('a GitHub ping to the URL webhookUrlApply registered for a team-org package
 			)`,
 		).bind(teamOrgId, now, now),
 	])
+	await grantCreatorAccess({
+		env,
+		orgId: teamOrgId,
+		creatorUserId: personId,
+		resources: createdPackageResources('pkg-team'),
+	})
 	await clearRunRecords({ env, userId: ownerIdFromStored(teamOrgId) })
 	mocks.loadPackageManifestBySourceId.mockResolvedValue({
 		manifest: {

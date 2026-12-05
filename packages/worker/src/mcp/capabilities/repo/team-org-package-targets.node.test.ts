@@ -83,6 +83,7 @@ async function insertPackage(
 	db: D1Database,
 	input: {
 		ownerId: string
+		creatorId: string
 		scope: string
 		leaf: string
 		withSource?: boolean
@@ -110,6 +111,17 @@ async function insertPackage(
 		null,
 		{ stamp: false },
 	)
+	await upsertGrant({
+		db,
+		orgId: input.ownerId,
+		resourceType: 'package',
+		resourceId: packageId,
+		subject: { type: 'user', id: input.creatorId },
+		preset: 'manage',
+		permissions: null,
+		createdByUserId: input.creatorId,
+		audit: createTestOrgAuditWriter({ actorUserId: input.creatorId }),
+	})
 	if (input.withSource !== false) {
 		await insertEntitySource(db, {
 			id: sourceId,
@@ -194,11 +206,13 @@ async function setup() {
 	const teamOrgId = ownerIdFromStored(teamOrg.id as string)
 	const personal = await insertPackage(db, {
 		ownerId: kentId,
+		creatorId: kentId,
 		scope: 'kentcdodds',
 		leaf: 'github',
 	})
 	const team = await insertPackage(db, {
 		ownerId: teamOrgId,
+		creatorId: kentId,
 		scope: 'rocket-co',
 		leaf: 'github',
 	})
@@ -360,9 +374,10 @@ test('a missing package points at packageList, which lists the bound org package
 })
 
 test('a package whose source record is missing reports a data-integrity failure, not an org binding', async () => {
-	const { db, boundToTeam, teamOrgId } = await setup()
+	const { db, boundToTeam, teamOrgId, kentId } = await setup()
 	await insertPackage(db, {
 		ownerId: teamOrgId,
+		creatorId: kentId,
 		scope: 'rocket-co',
 		leaf: 'orphaned',
 		withSource: false,
@@ -470,6 +485,7 @@ test('team-org repo sessions are readable only by members who may read the packa
 		await setup()
 	const other = await insertPackage(db, {
 		ownerId: teamOrgId,
+		creatorId: kentId,
 		scope: 'rocket-co',
 		leaf: 'billing',
 	})
@@ -482,6 +498,18 @@ test('team-org repo sessions are readable only by members who may read the packa
 		role: 'member',
 		invitedByUserId: kentId,
 		audit,
+	})
+	const memberRequest = () =>
+		context({
+			personId: memberId,
+			username: 'member',
+			email: memberEmail,
+			org: { id: teamOrgId, slug: 'rocket-co', role: 'member' },
+		})
+	await expect(
+		listPackagesCapability.handler({}, memberRequest()),
+	).resolves.toEqual({
+		packages: [],
 	})
 	await upsertGrant({
 		db,
@@ -496,6 +524,7 @@ test('team-org repo sessions are readable only by members who may read the packa
 	})
 	const executeOnly = await insertPackage(db, {
 		ownerId: teamOrgId,
+		creatorId: kentId,
 		scope: 'rocket-co',
 		leaf: 'runner',
 	})
@@ -510,12 +539,11 @@ test('team-org repo sessions are readable only by members who may read the packa
 		createdByUserId: kentId,
 		audit,
 	})
-	const member = context({
-		personId: memberId,
-		username: 'member',
-		email: memberEmail,
-		org: { id: teamOrgId, slug: 'rocket-co', role: 'member' },
-	})
+	const member = memberRequest()
+	const listed = await listPackagesCapability.handler({}, member)
+	expect(new Set(listed.packages.map((pkg) => pkg.package_id))).toEqual(
+		new Set([team.packageId, executeOnly.packageId]),
+	)
 	const githubSession = await repoOpenSessionCapability.handler(
 		{ source_id: team.sourceId },
 		boundToTeam,

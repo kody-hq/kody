@@ -1,4 +1,8 @@
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import {
+	listScopeIncludes,
+	loadResourceListScope,
+} from '#worker/authorization/authorize.ts'
 import type {
 	AccountIntegrationListItem,
 	AccountOauthAppListItem,
@@ -359,8 +363,17 @@ export async function loadAccountIntegrationsData(
 		request: user.request,
 		user: user.mcpUser,
 	})
+	const scope = await loadResourceListScope(
+		{ env, request: user.request },
+		'integration:view',
+		'credential',
+	)
 	const reads = {
-		joined: listJoinedIntegrations({ env, userId }),
+		joined: listJoinedIntegrations({ env, userId }).then((entries) =>
+			entries.filter((entry) =>
+				listScopeIncludes(scope, entry.connection.credentialId),
+			),
+		),
 		marks: listPlatformProviderMarks({ db: env.APP_DB }),
 	}
 	const approvalName = options?.approvalName?.trim() ?? ''
@@ -368,7 +381,9 @@ export async function loadAccountIntegrationsData(
 	const [joined, apps, savedPackages, marks, platformCatalog] =
 		await Promise.all([
 			reads.joined,
-			listOauthApps({ env, userId }),
+			listOauthApps({ env, userId }).then((apps) =>
+				apps.filter((app) => listScopeIncludes(scope, app.credentialId)),
+			),
 			options?.includeSavedPackages !== false
 				? loadIntegrationPackageOptions(env, user)
 				: approvalName && approvalPackageId
@@ -442,12 +457,17 @@ export async function loadAccountOauthAppBySlug(
 	user: AuthenticatedUser,
 	slug: string,
 ): Promise<AccountOauthAppRecord | null> {
+	const scope = await loadResourceListScope(
+		{ env, request: user.request },
+		'integration:view',
+		'credential',
+	)
 	const userId = ownerIdFromCaller({
 		request: user.request,
 		user: user.mcpUser,
 	})
 	const app = await getOauthApp({ env, userId, slug })
-	if (!app) return null
+	if (!app || !listScopeIncludes(scope, app.credentialId)) return null
 	const [joined, marks] = await Promise.all([
 		listJoinedIntegrations({ env, userId }),
 		listPlatformProviderMarks({ db: env.APP_DB }),
@@ -510,6 +530,12 @@ async function resolveAccountIntegrationByName(
 		name,
 	})
 	if (joined) {
+		const scope = await loadResourceListScope(
+			{ env, request: user.request },
+			'integration:view',
+			'credential',
+		)
+		if (!listScopeIncludes(scope, joined.connection.credentialId)) return null
 		const record = toAccountIntegrationRecord(joined)
 		if (
 			joined.lane === 'platform' &&
@@ -527,14 +553,18 @@ async function resolveAccountIntegrationByName(
 		})
 		if (platformApp) return toPlatformAppPrefillRecord(platformApp, name)
 	}
-
+	const scope = await loadResourceListScope(
+		{ env, request: user.request },
+		'integration:view',
+		'credential',
+	)
 	if (options?.appSlug) {
 		const app = await getOauthApp({
 			env,
 			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 			slug: options.appSlug,
 		})
-		if (app) {
+		if (app && listScopeIncludes(scope, app.credentialId)) {
 			return toAppOnlyIntegrationRecord(oauthAppToSetupPrefill(app), name)
 		}
 		const siblings = await listJoinedIntegrations({
@@ -551,13 +581,13 @@ async function resolveAccountIntegrationByName(
 				: toBringYourOwnSetupFromPlatformConnection(platformSibling, name)
 		}
 	}
-
 	// 2–3. Exact app slug, else field-wise provider-family prefill (shared
 	// client id across github/github-kent, shared google app, etc.).
 	const prefill = await findOauthAppForProviderSetup({
 		env,
 		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 		name,
+		canView: (app) => listScopeIncludes(scope, app.credentialId),
 	})
 	if (prefill) {
 		return toAppOnlyIntegrationRecord(prefill, name)
@@ -594,6 +624,12 @@ export async function loadExistingConnectionSummary(
 		name,
 	})
 	if (!joined) return null
+	const scope = await loadResourceListScope(
+		{ env, request: user.request },
+		'integration:view',
+		'credential',
+	)
+	if (!listScopeIncludes(scope, joined.connection.credentialId)) return null
 	const connected = Boolean(joined.connection.connectedAt)
 	if (joined.lane === 'platform') {
 		return {

@@ -7,7 +7,8 @@
  * nothing is ever granted from what a run did.
  */
 import {
-	readStoredOrgPermissions,
+	canonicalOrgPermission,
+	storedOrgPermission,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
 import {
@@ -407,7 +408,12 @@ export async function recordPackageAppProfileGrantNeeds(input: {
 		)
 		.bind(
 			input.commit,
-			JSON.stringify(input.grants),
+			JSON.stringify(
+				input.grants.map((grant) => ({
+					...grant,
+					permissions: grant.permissions.map(storedOrgPermission),
+				})),
+			),
 			input.siteRole,
 			input.packageId,
 			input.orgId,
@@ -522,7 +528,9 @@ export async function loadPackageAppProfileGrantNeeds(input: {
 	return Array.isArray(parsed)
 		? (parsed as Array<RequestedProfileGrant>).map((grant) => ({
 				...grant,
-				permissions: readStoredOrgPermissions(grant.permissions),
+				permissions: [
+					...new Set(grant.permissions.map(canonicalOrgPermission)),
+				],
 			}))
 		: null
 }
@@ -592,7 +600,7 @@ export async function replacePackageAppProfileGrants(input: {
 					.prepare(
 						`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
 					)
-					.bind(grantId, permission),
+					.bind(grantId, storedOrgPermission(permission)),
 			),
 		)
 	}

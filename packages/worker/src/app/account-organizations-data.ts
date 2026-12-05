@@ -113,6 +113,7 @@ async function readPendingInvitesForViewer(
 			now,
 		}),
 		listPendingInviteLinksForPerson(env.APP_DB, {
+			env,
 			userId: user.mcpUser.userId,
 			now,
 		}),

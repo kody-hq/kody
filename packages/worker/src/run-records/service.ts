@@ -952,6 +952,7 @@ export async function listRunRecords(input: {
 					input.filter?.executionContextId,
 				),
 				ranOn: normalizeOptionalString(input.filter?.ranOn),
+				...(input.filter?.excludeTargetless ? { excludeTargetless: true } : {}),
 				limit,
 				cursor: input.cursor ?? null,
 			}),
@@ -1696,6 +1697,7 @@ export async function summarizeRunRecords(input: {
 	env: Env
 	userId: OwnerId
 	since?: string | null
+	excludeTargetless?: boolean
 }): Promise<RunRecordSummary> {
 	const since =
 		normalizeOptionalString(input.since) ?? new Date(0).toISOString()
@@ -1712,10 +1714,12 @@ export async function summarizeRunRecords(input: {
 	}
 	return await withDeadline(
 		{ label: 'run_log.summarize', timeoutMs: outboundTimeoutMs.durableObject },
-		() =>
-			runLogRpc({ env: input.env, userId: input.userId }).summarize({
-				since,
-			}),
+		() => {
+			const rpc = runLogRpc({ env: input.env, userId: input.userId })
+			return input.excludeTargetless
+				? rpc.summarizeTargetedRuns({ since })
+				: rpc.summarize({ since })
+		},
 	)
 }
 
@@ -2303,6 +2307,7 @@ export async function loadWorkspaceRunCharts(input: {
 	env: Env
 	userId: OwnerId
 	now?: Date
+	excludeTargetless?: boolean
 }) {
 	const window = workspaceChartWindow(input.now)
 	if (!runLogBinding(input.env)) {
@@ -2317,7 +2322,10 @@ export async function loadWorkspaceRunCharts(input: {
 			runLogRpc({
 				env: input.env,
 				userId: input.userId,
-			}).dashboardBuckets(window),
+			}).dashboardBuckets({
+				...window,
+				excludeTargetless: input.excludeTargetless,
+			}),
 	)
 	return buildWorkspaceRunCharts(window, buckets, countsSince)
 }

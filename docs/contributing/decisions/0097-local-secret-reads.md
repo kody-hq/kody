@@ -18,14 +18,12 @@ Kent decided:
 
 1. **Per-secret switch, off by default.** Each account or org secret, and each
    secret provider (vault) binding as a whole, has a local reads switch. It
-   never expires. Only a person signed in on the website with write access to
+   never expires. Only a person signed in on the website with Reveal access to
    that secret turns it on or off. Agents, API tokens, and MCP never can.
    Package and session secrets cannot be read locally.
-2. **Who can read.** While the switch is on, anyone with Use on the secret can
-   read it with `kody secret get` or `kody run`. Interactive `kody login` tokens
-   read directly. Agent-minted tokens need the new `secret:read_local` scope,
-   which a token can only pass on when it already holds it. A profile also needs
-   "read locally" on that secret's grant. `secret:read` stays reserved.
+2. **Who can read.** While the switch is on, `kody secret get` and `kody run`
+   require Reveal (`secret:read`) on the exact secret. The person and any active
+   profile must hold Reveal, and the CLI token must carry that scope.
 3. **CLI only.** `POST /v1/secrets/local-read` answers only a `kody_at_` bearer
    over HTTP. The MCP `api` tool, CLI OAuth, and execution-context runs are
    refused, so a value never reaches an agent chat or a shared box. Reads are
@@ -48,5 +46,3 @@ Kent decided:
 
 - Turning local reads off stops new reads. Programs that already read a value
   keep it.
-- Existing `kody login` tokens keep working without a migration: a token made by
-  `kody login` counts as holding `secret:read_local`.

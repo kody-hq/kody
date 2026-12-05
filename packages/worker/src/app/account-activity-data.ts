@@ -341,6 +341,7 @@ export async function loadAccountActivityRun(input: {
 	env: Env
 	user: AuthenticatedUser
 	runId: string
+	excludeTargetless?: boolean
 	serverTiming?: Array<ServerTimingEntry>
 }) {
 	const userId = ownerIdFromCaller({
@@ -351,7 +352,8 @@ export async function loadAccountActivityRun(input: {
 		{ label: 'run_log.get_run', timeoutMs: outboundTimeoutMs.durableObject },
 		() => getRunRecord({ env: input.env, userId, runId: input.runId }),
 	)
-	return record
+	return record &&
+		(!input.excludeTargetless || record.run.jobId || record.run.packageId)
 		? toDetail(input.env, record.run, record.logs, input.serverTiming)
 		: null
 }
@@ -359,6 +361,7 @@ export async function loadAccountActivityRun(input: {
 export async function loadAccountActivityRows(input: {
 	env: Env
 	user: AuthenticatedUser
+	excludeTargetless?: boolean
 	statusFilter: AccountActivityStatusFilter
 	surfaceFilter: AccountActivitySurfaceFilter
 	triageFilter: AccountActivityTriageFilter
@@ -376,6 +379,7 @@ export async function loadAccountActivityRows(input: {
 		env: input.env,
 		userId,
 		filter: {
+			excludeTargetless: input.excludeTargetless,
 			status: statusFilterToRunStatus(statusFilter),
 			surface: surfaceFilterToRunSurface(surfaceFilter),
 			since: activitySummarySince(input.now ?? new Date()),
@@ -394,6 +398,7 @@ export async function loadAccountActivityRows(input: {
 export async function loadAccountActivitySummary(input: {
 	env: Env
 	user: AuthenticatedUser
+	excludeTargetless?: boolean
 	now?: Date
 }): Promise<AccountActivitySummary> {
 	const userId = ownerIdFromCaller({
@@ -404,6 +409,7 @@ export async function loadAccountActivitySummary(input: {
 		await summarizeRunRecords({
 			env: input.env,
 			userId,
+			excludeTargetless: input.excludeTargetless,
 			since: activitySummarySince(input.now ?? new Date()),
 		})
 	return { since, total, errors, ignored, resolved, running }

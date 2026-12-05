@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import {
 	dynamicCallableWorkflowName,
+	unifiedPermissionBackfillWorkflowName,
 	listPackageAppHostnames,
 	packageAppApexRoutePattern,
 	packageAppCustomHostnameCatchAllRoutePattern,
@@ -36,6 +37,20 @@ const committedPlatformName = 'kody-platform'
 const committedMainName = 'kody'
 
 type JsonRecord = Record<string, unknown>
+
+export function alignRuntimeWorkflowName(
+	entry: JsonRecord,
+	workerName: string,
+) {
+	if (entry.binding === 'UNIFIED_PERMISSION_BACKFILL')
+		entry.name = unifiedPermissionBackfillWorkflowName(workerName)
+	else if (entry.binding === 'DYNAMIC_CALLABLE_WORKFLOWS')
+		entry.name = dynamicCallableWorkflowName(workerName)
+	else
+		fail(
+			`Cannot name unknown runtime workflow binding: ${String(entry.binding)}`,
+		)
+}
 
 function fail(message: string): never {
 	console.error(message)
@@ -428,18 +443,9 @@ export async function generate(options: CliOptions) {
 	})
 	rewriteWorkerNameReferences(runtimeConfig, names)
 	if (Array.isArray(runtimeEnv.workflows)) {
-		// Renaming assumes the single dynamic-callable workflow; a second
-		// entry would silently receive the same name and bind the wrong
-		// workflow, so fail loudly instead.
-		if (runtimeEnv.workflows.length > 1) {
-			fail(
-				`runtime env.${options.envName}.workflows declares ${String(runtimeEnv.workflows.length)} entries; the generator only knows how to name the single dynamic-callable workflow. Extend the naming logic before adding workflows.`,
-			)
-		}
-		const workflowName = dynamicCallableWorkflowName(options.runtimeWorkerName)
 		for (const entry of runtimeEnv.workflows) {
 			if (entry && typeof entry === 'object') {
-				;(entry as JsonRecord).name = workflowName
+				alignRuntimeWorkflowName(entry as JsonRecord, options.runtimeWorkerName)
 			}
 		}
 	}
@@ -459,14 +465,13 @@ export async function generate(options: CliOptions) {
 		`main generated config "${options.mainConfigPath}"`,
 	)
 	if (Array.isArray(mainEnvAfterRewrite.workflows)) {
-		const workflowName = dynamicCallableWorkflowName(options.runtimeWorkerName)
 		for (const entry of mainEnvAfterRewrite.workflows) {
 			if (
 				entry &&
 				typeof entry === 'object' &&
 				(entry as JsonRecord).script_name === options.runtimeWorkerName
 			) {
-				;(entry as JsonRecord).name = workflowName
+				alignRuntimeWorkflowName(entry as JsonRecord, options.runtimeWorkerName)
 			}
 		}
 	}

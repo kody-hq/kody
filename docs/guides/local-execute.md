@@ -47,6 +47,8 @@ be combined with `--scopes`.
 **CI/headless:** Mint a scoped API token with [`tokenCreate`](./open-api.md) and
 an explicit lifetime. Set `KODY_API_TOKEN` in the environment, not in chat.
 Local execute needs `org:execute` and, for saved imports, `package:execute`.
+Include the resource scopes the run needs, such as `integration:view` to list
+integrations and `integration:use` to use them.
 
 Credential order is `--token`, `KODY_API_TOKEN`, then the saved CLI credential.
 Use `kody whoami` to check the resulting identity and workspace.

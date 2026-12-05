@@ -123,9 +123,9 @@ Only a SHA-256 hash is stored; the value is returned once on mint or rotate.
 - **`POST /v1/secrets/local-read`** backs `kody secret get` and `kody run`
   ([ADR 0097](../decisions/0097-local-secret-reads.md),
   [operation](../../../packages/worker/src/open-api/secret-local-read-operation.ts)):
-  `kody_at_` principal only; each secret needs Use and local reads on;
-  agent-minted tokens also need `secret:read_local` and Read locally for every
-  profile in the chain. The
+  `kody_at_` principal only; each secret needs local reads on. The CLI token
+  needs `secret:read`, and the person and every active profile layer need Reveal
+  on that credential. The
   [reader](../../../packages/worker/src/credentials/local-read.ts) returns all
   or none: 403 on refusal, 429 with `Retry-After` when limited, with a reason
   per secret.

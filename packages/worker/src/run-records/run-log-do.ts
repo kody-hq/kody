@@ -341,6 +341,7 @@ export type PackageInvocationClaimResult =
 	| { outcome: 'existing'; record: PackageInvocationLedgerRecord }
 
 type ListRunsInput = {
+	excludeTargetless?: boolean
 	surface?: RunSurface | null
 	status?: RunStatus | null
 	packageId?: string | null
@@ -4769,6 +4770,11 @@ class RunLogBase extends DurableObject<Env> {
 		const limit = normalizePageSize(input.limit, runRecordDefaultPageSize)
 		const clauses: Array<string> = ['1 = 1']
 		const params: Array<SqlStorageValue> = []
+		if (input.excludeTargetless) {
+			clauses.push(
+				"(NULLIF(r.job_id, '') IS NOT NULL OR NULLIF(r.package_id, '') IS NOT NULL)",
+			)
+		}
 		if (input.surface) {
 			clauses.push('r.surface = ?')
 			params.push(input.surface)
@@ -4997,7 +5003,11 @@ class RunLogBase extends DurableObject<Env> {
 			}))
 	}
 
-	async dashboardBuckets(input: { since: string; until: string }): Promise<{
+	async dashboardBuckets(input: {
+		since: string
+		until: string
+		excludeTargetless?: boolean
+	}): Promise<{
 		buckets: Array<WorkspaceRunBucket>
 		countsSince: string | null
 	}> {
@@ -5006,12 +5016,22 @@ class RunLogBase extends DurableObject<Env> {
 		// Warm migration floor only (null for fresh DOs). Not MIN(day): a legacy
 		// running finish must not pull the displayed boundary before no-backfill.
 		// Permanent: stored data or clients from before this change still exist.
-		const countsSince = this.runDayCountsCoverageSince()
+		const countsSince = input.excludeTargetless
+			? null
+			: this.runDayCountsCoverageSince()
 		const lowerDay =
 			countsSince != null && countsSince > sinceDay ? countsSince : sinceDay
 		const buckets = this.sql
 			.exec<WorkspaceRunBucket>(
-				`SELECT day, surface, status, count
+				input.excludeTargetless
+					? `SELECT substr(started_at, 1, 10) AS day, surface, status, COUNT(*) AS count
+			FROM runs
+			WHERE started_at >= ? AND started_at < date(?, '+1 day')
+			  AND (NULLIF(job_id, '') IS NOT NULL OR NULLIF(package_id, '') IS NOT NULL)
+			  AND surface <> 'export' AND NULLIF(parent_run_id, '') IS NULL
+			GROUP BY day, surface, status
+			ORDER BY day, surface, status`
+					: `SELECT day, surface, status, count
 			FROM run_day_counts
 			WHERE day >= ? AND day <= ?
 			ORDER BY day, surface, status`,
@@ -5033,8 +5053,20 @@ class RunLogBase extends DurableObject<Env> {
 	}
 
 	async summarize(input: { since: string }): Promise<RunRecordSummary> {
-		const since = input.since
-		const cacheKey = this.summarizeCacheKey(since)
+		return this.summarizeVisibleRuns(input.since, false)
+	}
+
+	async summarizeTargetedRuns(input: {
+		since: string
+	}): Promise<RunRecordSummary> {
+		return this.summarizeVisibleRuns(input.since, true)
+	}
+
+	private summarizeVisibleRuns(
+		since: string,
+		excludeTargetless: boolean,
+	): RunRecordSummary {
+		const cacheKey = `${excludeTargetless ? 'targeted:' : ''}${this.summarizeCacheKey(since)}`
 		if (this.summarizeMemo?.cacheKey === cacheKey) {
 			return { ...this.summarizeMemo.summary, since }
 		}
@@ -5059,6 +5091,7 @@ class RunLogBase extends DurableObject<Env> {
 				SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running
 			FROM runs
 			WHERE started_at >= ?
+			${excludeTargetless ? "AND (NULLIF(job_id, '') IS NOT NULL OR NULLIF(package_id, '') IS NOT NULL)" : ''}
 			GROUP BY surface
 			ORDER BY surface ASC`,
 				since,
@@ -5867,6 +5900,7 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		logs: Array<RunLogEntryInput>
 	}) => Promise<{ ok: true; wrote: boolean }>
 	listRuns: (input: ListRunsInput) => Promise<RunRecordPage>
+	summarizeTargetedRuns: (input: { since: string }) => Promise<RunRecordSummary>
 	updateRunErrorTriage: (
 		input: UpdateRunErrorTriageInput,
 	) => Promise<UpdateRunErrorTriageResult>
@@ -6027,7 +6061,11 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		since: string
 		until: string
 	}) => Promise<Array<RunLocationDayCount>>
-	dashboardBuckets: (input: { since: string; until: string }) => Promise<{
+	dashboardBuckets: (input: {
+		since: string
+		until: string
+		excludeTargetless?: boolean
+	}) => Promise<{
 		buckets: Array<WorkspaceRunBucket>
 		countsSince: string | null
 	}>

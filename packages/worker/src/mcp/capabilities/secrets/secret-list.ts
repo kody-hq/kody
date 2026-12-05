@@ -17,7 +17,7 @@ export const secretListCapability = defineDomainCapability(
 	{
 		name: 'secretList',
 		contextRuns: 'allow',
-		orgPermission: 'secret:use',
+		orgPermission: 'secret:view',
 		description:
 			'List secret metadata, never values. Use credential_id for accessGrant. Execute can list owned package-scoped metadata but needs package context to use it. Package code sees secrets allowlisted for it; self-authored/adopted packages also see empty allowlists, never nonempty lists that exclude them. Listing does not approve hosts for credential(key).fetch. Call kody.secretList({ scope }) inside execute. scope means storage (user/package/session), not owner scope as in credentialList or credential(key).scope. For user entry or rotation use `/@<org-slug>/-/credentials/new?kind=secret`.',
 		keywords: ['secret', 'list', 'discovery', 'metadata', 'credentials'],
@@ -46,7 +46,7 @@ export const secretListCapability = defineDomainCapability(
 					storageContext: ctx.callerContext.storageContext,
 				})
 			const packageId = authorityPackageId?.trim() || null
-			const listScope = await loadSecretListScope(ctx, 'secret:use')
+			const listScope = await loadSecretListScope(ctx, 'secret:view')
 			const listed = await listSecrets({
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),

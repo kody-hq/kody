@@ -376,7 +376,7 @@ export const loadOrgWideAccess = createServerFn({ method: 'GET' })
 				'You cannot manage access in this organization.',
 			)
 		}
-		return loadOrgWideAccessSubjects(input.env, access.org.id)
+		return loadOrgWideAccessSubjects(input.env, input.user, access.org.id)
 	})
 
 const orgSubjectInput = slugInput.extend({
@@ -494,7 +494,7 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 			input,
 			{ loadOrgOpenableAppsData },
 			{ loadOverviewRunHistory, overviewAppsLimit },
-			{ canReadOrgRunHistory },
+			{ readOrgRunHistoryScope },
 			{ canReadOrgBilling },
 			{ recordServerTiming },
 		] = await Promise.all([
@@ -506,18 +506,25 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 			import('../../src/request-context.ts'),
 		])
 		const orgId = input.user.request.org.id
-		const [apps, runHistory, canReadBilling] = await recordServerTiming(
+		const [apps, overviewRuns, canReadBilling] = await recordServerTiming(
 			'page',
 			() =>
 				Promise.all([
 					loadOrgOpenableAppsData({ ...input, limit: overviewAppsLimit }),
 					// Run history reads only after the org-wide job:read check passes.
-					canReadOrgRunHistory({
+					readOrgRunHistoryScope({
 						env: input.env,
 						request: input.user.request,
-					}).then((canReadRuns) =>
-						canReadRuns
-							? loadOverviewRunHistory({ env: input.env, userId: orgId })
+					}).then(async (scope) =>
+						scope
+							? {
+									history: await loadOverviewRunHistory({
+										env: input.env,
+										userId: orgId,
+										...scope,
+									}),
+									canReadRunLocations: !scope.excludeTargetless,
+								}
 							: null,
 					),
 					canReadOrgBilling({
@@ -533,7 +540,8 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 		)
 		return {
 			slug: input.slug,
-			runHistory,
+			runHistory: overviewRuns?.history ?? null,
+			canReadRunLocations: overviewRuns?.canReadRunLocations ?? false,
 			apps: apps.apps,
 			canReadBilling,
 		}
@@ -573,41 +581,38 @@ export const loadOrgOverviewUpcomingJobs = createServerFn({ method: 'GET' })
 export const loadOrgOverviewRecentRuns = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {
-		const [input, { canReadOrgRunHistory }, { loadOverviewRecentRuns }] =
+		const [input, { readOrgRunHistoryScope }, { loadOverviewRecentRuns }] =
 			await Promise.all([
 				overviewContext(data.slug),
 				import('#app/run-history-access.ts'),
 				import('../../src/app/workspace-overview-data.ts'),
 			])
-		if (
-			!(await canReadOrgRunHistory({
-				env: input.env,
-				request: input.user.request,
-			}))
-		)
-			throw notFound()
+		const scope = await readOrgRunHistoryScope({
+			env: input.env,
+			request: input.user.request,
+		})
+		if (!scope) throw notFound()
 		return loadOverviewRecentRuns({
 			env: input.env,
 			userId: input.user.request.org.id,
+			...scope,
 		})
 	})
 
 export const loadOrgOverviewRunLocations = createServerFn({ method: 'GET' })
 	.validator(slugInput)
 	.handler(async ({ data }) => {
-		const [input, { canReadOrgRunHistory }, { loadOverviewRunLocations }] =
+		const [input, { readOrgRunHistoryScope }, { loadOverviewRunLocations }] =
 			await Promise.all([
 				overviewContext(data.slug),
 				import('#app/run-history-access.ts'),
 				import('../../src/app/workspace-overview-data.ts'),
 			])
-		if (
-			!(await canReadOrgRunHistory({
-				env: input.env,
-				request: input.user.request,
-			}))
-		)
-			return null
+		const scope = await readOrgRunHistoryScope({
+			env: input.env,
+			request: input.user.request,
+		})
+		if (!scope || scope.excludeTargetless) return null
 		return loadOverviewRunLocations({
 			env: input.env,
 			userId: input.user.request.org.id,

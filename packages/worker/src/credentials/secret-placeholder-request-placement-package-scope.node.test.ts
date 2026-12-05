@@ -11,6 +11,7 @@ import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -96,6 +97,13 @@ async function setup() {
 			name,
 			scope,
 			storageContext,
+		})
+		insertFixtureGrant(sqlite, {
+			orgId: ownerId,
+			personId: ownerId,
+			resourceType: 'credential',
+			resourceId: credentialId!,
+			permissions: ['secret:write'],
 		})
 		await db
 			.prepare(`UPDATE secret_entries SET placement_json = ? WHERE id = ?`)

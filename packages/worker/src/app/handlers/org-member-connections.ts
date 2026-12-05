@@ -1,15 +1,9 @@
 /**
  * Website reads and revokes for members' own connections made through an org
- * OAuth app (ADR 0068 amendment 2026-10-29). Admins with
- * `integration:manage_access` see every member's connection (metadata only)
- * and can revoke any; every member sees and can disconnect their own.
+ * OAuth app. Each member can see and disconnect only their own connection.
  */
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
-import {
-	AuthorizationError,
-	authorizeOrgWide,
-} from '#worker/authorization/authorize.ts'
 import { resolvePinnedConnectTarget } from '#worker/integrations/pinned-connect.ts'
 import {
 	listPinnedConnectionsForOrg,
@@ -26,27 +20,11 @@ type WebsiteUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
-async function canManageMemberConnections(env: Env, user: WebsiteUser) {
-	try {
-		await authorizeOrgWide(
-			{ env, request: user.request },
-			'integration:manage_access',
-		)
-		return true
-	} catch (error) {
-		if (error instanceof AuthorizationError) return false
-		throw error
-	}
-}
-
-function toView(connection: PinnedConnection, ownOrgId: string) {
+function toView(connection: PinnedConnection) {
 	return {
 		credentialId: connection.credentialId,
-		memberUsername: connection.ownerUsername,
-		memberDisplayName: connection.ownerDisplayName,
 		accountLabel: connection.accountLabel,
 		connectedAt: connection.connectedAt ?? connection.createdAt,
-		yours: connection.ownerOrgId === ownOrgId,
 	}
 }
 
@@ -63,35 +41,28 @@ export async function loadOrgAppMemberConnections(input: {
 		return {
 			teamOrg: false,
 			canConnectOwn: false,
-			canManage: false,
 			own: null,
-			connections: [],
 		}
 	}
 	const ownOrgId = personalOrgIdForPerson(input.user.mcpUser)
-	const [target, canManage, all] = await Promise.all([
+	const [target, [own]] = await Promise.all([
 		resolvePinnedConnectTarget({
 			env: input.env,
 			request: input.user.request,
 			mcpUser: input.user.mcpUser,
 			appSlug: input.appSlug,
 		}),
-		canManageMemberConnections(input.env, input.user),
 		listPinnedConnectionsForOrg({
 			db: input.env.APP_DB,
 			pinnedOrgId: orgId,
 			appSlug: input.appSlug,
+			ownerOrgId: ownOrgId,
 		}),
 	])
-	const own = all.find((connection) => connection.ownerOrgId === ownOrgId)
 	return {
 		teamOrg: true,
 		canConnectOwn: target.ok,
-		canManage,
-		own: own ? toView(own, ownOrgId) : null,
-		connections: canManage
-			? all.map((connection) => toView(connection, ownOrgId))
-			: [],
+		own: own ? toView(own) : null,
 	}
 }
 
@@ -108,26 +79,15 @@ export async function revokeOrgAppMemberConnection(input: {
 		db: input.env.APP_DB,
 		pinnedOrgId: orgId,
 		credentialId: input.credentialId,
+		ownerOrgId: personalOrgIdForPerson(input.user.mcpUser),
 	})
 	if (!connection) {
 		return operationResult({ ok: false, error: 'Connection not found.' }, 404)
 	}
-	const yours =
-		connection.ownerOrgId === personalOrgIdForPerson(input.user.mcpUser)
-	if (!yours && !(await canManageMemberConnections(input.env, input.user))) {
-		return operationResult(
-			{
-				ok: false,
-				error:
-					"Revoking a member's connection needs the integration:manage_access permission in this org.",
-			},
-			403,
-		)
-	}
 	const result = await wipePinnedConnection({
 		env: input.env,
 		connection,
-		reason: yours ? 'owner_disconnected' : 'admin_revoked',
+		reason: 'owner_disconnected',
 		audit: orgAuditWriterFromRequest(input.env, input.user.request),
 	})
 	return operationResult({

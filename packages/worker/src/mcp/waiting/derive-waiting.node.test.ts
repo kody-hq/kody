@@ -277,6 +277,7 @@ const githubIntegration: JoinedIntegration = {
 		label: null,
 		clientId: 'github-client-id',
 		hasClientSecret: true,
+		credentialId: 'oauth-app-id',
 		tokenUrl: 'https://github.com/login/oauth/access_token',
 		authorizeUrl: 'https://github.com/login/oauth/authorize',
 		deviceAuthorizationUrl: null,

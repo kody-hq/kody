@@ -1,5 +1,6 @@
 /** soft-delete-read-filter: opt-out (creator retries inspect revoked grants to avoid restoring access) */
-import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
+import { permissionsForCreator } from '@kody-internal/shared/grant-presets.ts'
+import { storedOrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { CreatedResource } from '#worker/orgs/creator-access.ts'
 import { profileStatus } from './rules.ts'
 import { loadProfileChain } from './store.ts'
@@ -48,7 +49,7 @@ export async function grantProfileCreatorAccess(input: {
 		if (live) continue
 		const family = resource.family ?? resource.resourceType
 		if (family === 'credential') continue
-		const permissions = permissionsForGrantPreset(family, 'manage')
+		const permissions = permissionsForCreator(family, resource.reveal)
 		const grantId = `grant_${crypto.randomUUID()}`
 		try {
 			await input.db.batch([
@@ -74,7 +75,7 @@ export async function grantProfileCreatorAccess(input: {
 						.prepare(
 							`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
 						)
-						.bind(grantId, permission),
+						.bind(grantId, storedOrgPermission(permission)),
 				),
 			])
 			granted += 1

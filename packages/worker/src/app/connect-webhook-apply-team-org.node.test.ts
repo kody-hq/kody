@@ -4,6 +4,7 @@
  * membership: pending and granted rows are keyed by the owning org.
  */
 import { DatabaseSync } from 'node:sqlite'
+import { permissionsForCreator } from '@kody-internal/shared/grant-presets.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -21,6 +22,7 @@ import { deriveRequestContext } from '#worker/request-context/request-context.ts
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { requireWebhookApplyDestinationGrantOrPending } from '#worker/webhooks/apply-destination-approval.ts'
 import { formatWebhookUrlHandle } from '#worker/webhooks/handle.ts'
@@ -107,6 +109,13 @@ async function setup() {
 			)
 			.bind(packageId, orgId, `src-${key}`, now, now)
 			.run()
+		insertFixtureGrant(sqlite, {
+			orgId,
+			personId: people.owner,
+			resourceType: 'package',
+			resourceId: packageId,
+			permissions: permissionsForCreator('package'),
+		})
 		await db
 			.prepare(
 				`INSERT INTO webhook_endpoints (

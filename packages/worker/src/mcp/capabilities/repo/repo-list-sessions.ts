@@ -7,6 +7,7 @@ import {
 } from '#mcp/capabilities/meta/require-user.ts'
 import {
 	checkPermission,
+	checkTargetlessPermission,
 	computeEffectivePermissions,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
@@ -62,7 +63,7 @@ export const repoListSessionsCapability = defineDomainCapability(
 	{
 		name: 'repoListSessions',
 		contextRuns: 'allow',
-		orgPermission: 'package:read',
+		orgPermission: { targetlessOwner: 'package:read' },
 		description:
 			'List repo editing sessions in the org this connection is bound to, defaulting to active sessions so agents can discover sessions to resume, inspect, publish, or discard without already knowing session ids.',
 		keywords: [
@@ -123,19 +124,24 @@ export const repoListSessionsCapability = defineDomainCapability(
 				),
 			)
 			const sessions: RepoListSessionsOutput['sessions'] = []
+			const canReadPlain = checkTargetlessPermission(
+				access,
+				'package:read',
+			).allowed
 			for (const row of candidates) {
 				const source = sourceById.get(row.source_id)
 				if (
 					!source ||
-					(source.entity_kind === 'package' &&
-						!checkPermission(
-							access,
-							'package:read',
-							packageResource({
-								id: source.entity_id,
-								userId: source.user_id,
-							}),
-						).allowed)
+					(source.entity_kind === 'package'
+						? !checkPermission(
+								access,
+								'package:read',
+								packageResource({
+									id: source.entity_id,
+									userId: source.user_id,
+								}),
+							).allowed
+						: !canReadPlain)
 				) {
 					continue
 				}

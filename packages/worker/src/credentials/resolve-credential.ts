@@ -20,7 +20,7 @@
  *    enabler, so it needs the enabler's own Use, and a denial pauses that
  *    enablement;
  * 4. only then applies the credential, the one step that reads storage;
- * 5. schedules a `credential.resolve` org audit row for every outcome
+ * 5. records a durable `credential.resolve` org audit row before success
  *    (success, not found, denied, failed), for every kind of actor. A
  *    fetch-gateway fill passes the placements it filled or refused; each
  *    placement is its own row (lowercase header name, or `url` / `body`) and
@@ -42,6 +42,7 @@ import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { enablementIdOf } from '#worker/request-context/request-context.ts'
 import {
 	credentialResolutionOutcomeForError,
+	recordSuccessfulCredentialResolution,
 	scheduleCredentialResolutionAudit,
 	type CredentialAuditSubject,
 	type CredentialResolutionOutcome,
@@ -168,23 +169,20 @@ async function resolveWith<U extends CredentialUse>(
 		credentialFetchPlacementKey(placement)
 	}
 	const subject = resolver.auditSubject(credential)
-	const audit = (outcome: CredentialResolutionOutcome) => {
+	const audit = async (outcome: CredentialResolutionOutcome) => {
 		const subjects = [
 			...auditSubjectFor(subject, credential),
 			...(subject.companions ?? []),
 		]
-		for (const row of subjects) {
-			scheduleCredentialResolutionAudit({
-				env: input.env,
-				orgId: input.orgId,
-				actor: input.actor,
-				packageStamp: input.packageStamp,
-				subject: row,
-				outcome,
-				details: input.auditDetails,
-			})
+		const event = {
+			env: input.env,
+			orgId: input.orgId,
+			actor: input.actor,
+			packageStamp: input.packageStamp,
+			details: input.auditDetails,
 		}
 		if (outcome.result === 'success') {
+			await recordSuccessfulCredentialResolution(event, subjects)
 			rememberResolvedFetchAudit({
 				actor: input.actor,
 				orgId: input.orgId,
@@ -195,6 +193,9 @@ async function resolveWith<U extends CredentialUse>(
 					row.details?.placement ? [row.details.placement] : [],
 				),
 			})
+		} else {
+			for (const row of subjects)
+				scheduleCredentialResolutionAudit({ ...event, subject: row, outcome })
 		}
 	}
 	let result
@@ -221,7 +222,7 @@ async function resolveWith<U extends CredentialUse>(
 		await handle.authorize()
 		result = await handle.apply()
 	} catch (error) {
-		audit(credentialResolutionOutcomeForError(error))
+		await audit(credentialResolutionOutcomeForError(error))
 		const enablementId = enablementIdOf(input.actor)
 		if (enablementId && error instanceof AuthorizationError) {
 			await pauseEnablementOnDenial({
@@ -234,7 +235,7 @@ async function resolveWith<U extends CredentialUse>(
 		}
 		throw error
 	}
-	audit(
+	await audit(
 		resolver.isFound(result)
 			? { result: 'success' }
 			: { result: 'failure', reason: 'not_found' },
@@ -457,27 +458,14 @@ function fetchFillSitesOf(
  * Returns true when that resolution exists, so the caller can skip another
  * read. A different authority is a miss: the caller resolves as usual.
  */
-export function auditResolvedFetchPlacements(
+export async function auditResolvedFetchPlacements(
 	input: ResolveCredentialInput<CredentialTarget>,
-): boolean {
+): Promise<boolean> {
 	const key = fetchAuditCacheKey(input)
 	const actor = input.actor
 	if (!key || !actor) return false
 	const cached = resolvedFetchAudits.get(actor)?.get(key)
 	if (!cached) return false
-	for (const subject of auditSubjectFor(cached.subject, input.credential)) {
-		const placement = subject.details?.placement
-		if (!placement || cached.written.has(placement)) continue
-		cached.written.add(placement)
-		scheduleCredentialResolutionAudit({
-			env: input.env,
-			orgId: input.orgId,
-			actor,
-			packageStamp: input.packageStamp,
-			subject,
-			outcome: { result: 'success' },
-		})
-	}
 	const fillPlacement = readFetchFillPlacement(input)
 	if (fillPlacement !== undefined) {
 		const sites = fetchFillSitesOf(input.credential)
@@ -500,6 +488,19 @@ export function auditResolvedFetchPlacements(
 				links: readFetchFillPlacementRefusalLinks(input),
 			})
 		}
+	}
+	const subjects = auditSubjectFor(cached.subject, input.credential).filter(
+		(subject) =>
+			subject.details?.placement &&
+			!cached.written.has(subject.details.placement),
+	)
+	await recordSuccessfulCredentialResolution(
+		{ ...input, packageStamp: input.packageStamp },
+		subjects,
+	)
+	for (const subject of subjects) {
+		const placement = subject.details?.placement
+		if (placement) cached.written.add(placement)
 	}
 	return true
 }

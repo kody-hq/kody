@@ -139,7 +139,7 @@ export const credentialOrgGrantCapability = defineDomainCapability(
 		orgPermission: 'none',
 		requiresLivePerson: true,
 		description:
-			'Grant your personal secret, OAuth connection or MCP server to an org you belong to (ADR 0068). Only your runs there can use it, not Owners, Automation or other users. For secrets/OAuth use credential(key); if an org credential also matches, pick a mapping. Personal MCP servers do not yet support credential(key). Legacy names prefer the org credential. Requires a live person and credential Write (secret:write or integration:write for a token). Repeat grants are no-ops; audited in your personal org. Never takes or returns values. Grants do not move credentials: reconnect or recreate under the correct org if needed.',
+			'Grant your personal secret, OAuth connection or MCP server to an org you belong to (ADR 0068). Only your runs there can use it, not Owners, Automation or other users. For secrets/OAuth use credential(key); if an org credential also matches, pick a mapping. Personal MCP servers do not yet support credential(key). Before activation, legacy names prefer the org credential. Requires a live person and permanent credential Use and Write after profile and scope narrowing. Expiring API tokens cannot grant permanent access. Repeat grants are no-ops; audited in your personal org. Never takes or returns values. Grants do not move credentials: reconnect or recreate under the correct org if needed.',
 		keywords: [
 			'credential',
 			'personal',
@@ -167,13 +167,13 @@ export const credentialOrgGrantCapability = defineDomainCapability(
 		}),
 		async handler(parsed, ctx: CapabilityContext) {
 			const { request, personId } = requireOwner(ctx, 'change')
-			await authorizeGrantChange(ctx, request, parsed.credential_id)
 			const org = await resolveTargetOrg(ctx, request, parsed.org)
 			const granted = await grantPersonalCredentialToOrg({
 				db: ctx.env.APP_DB,
 				ownerPersonId: personId,
 				credentialId: parsed.credential_id,
 				orgId: org.id,
+				actor: { env: ctx.env, request },
 				audit: orgAuditWriterFromRequest(ctx.env, request),
 			})
 			return {
@@ -258,7 +258,12 @@ export const credentialOrgGrantListCapability = defineDomainCapability(
 			const { request, personId } = requireOwner(ctx, 'read')
 			const scopes = request.credential.scopes
 			const readable = (kind: CredentialKind) =>
-				!scopes || scopes.includes(`${credentialPermissionFamily(kind)}:read`)
+				!scopes ||
+				scopes.includes(
+					credentialPermissionFamily(kind) === 'secret'
+						? 'secret:read'
+						: 'integration:view',
+				)
 			const grants = await listPersonalCredentialOrgGrants({
 				db: ctx.env.APP_DB,
 				ownerPersonId: personId,

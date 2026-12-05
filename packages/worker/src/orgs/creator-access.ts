@@ -1,4 +1,5 @@
 import type { OrgResourceType } from '@kody-internal/shared/org-permissions.ts'
+import { permissionsForCreator } from '@kody-internal/shared/grant-presets.ts'
 import { type GrantResourceType, upsertGrant } from './access-writes.ts'
 import { grantProfileCreatorAccess } from '#worker/profiles/creator-grants.ts'
 import { orgAuditWriterForPerson, type OrgAuditWriter } from './org-audit.ts'
@@ -8,6 +9,7 @@ export type CreatedResource = {
 	resourceId: string
 	/** A credential's permission family (`secret` or `integration`). */
 	family?: OrgResourceType
+	reveal?: boolean
 }
 
 /** A package and its app share one id; both get a creator grant. */
@@ -24,9 +26,9 @@ export function createdPackageResources(
 export type UserGrantState = 'live' | 'revoked' | 'none'
 
 /**
- * Give a non-owner member `manage` on what they just created, so a member
+ * Give a member Manage on what they just created, so a member
  * with `package:create` (or `secret:create`, `integration:create`) can keep
- * using it. Owners already hold everything. An existing grant for the creator
+ * using it. An existing grant for the creator
  * is left alone. Idempotent: the backfill reuses it.
  */
 export async function grantCreatorAccess(input: {
@@ -40,7 +42,7 @@ export async function grantCreatorAccess(input: {
 	neverRegrant?: boolean
 	/**
 	 * The profile the creator acted as (ADR 0092). It gets its own `manage`
-	 * grant, even under an owner, since owner status does not reach a profile.
+	 * grant, alongside the person's own creator grant.
 	 */
 	creatorProfileId?: string | null
 }): Promise<{ granted: number }> {
@@ -75,7 +77,7 @@ async function grantPersonCreatorAccess(input: {
 		orgId: input.orgId,
 		userId: creatorUserId,
 	})
-	if (role == null || role === 'owner' || role === 'admin') {
+	if (role == null) {
 		return { granted: 0 }
 	}
 	const audit =
@@ -92,6 +94,9 @@ async function grantPersonCreatorAccess(input: {
 			continue
 		}
 		try {
+			const family = resource.family ?? resource.resourceType
+			if (family === 'credential')
+				throw new Error('Credential family is required.')
 			await upsertGrant({
 				db: input.env.APP_DB,
 				orgId: input.orgId,
@@ -101,6 +106,7 @@ async function grantPersonCreatorAccess(input: {
 				subject: { type: 'user', id: creatorUserId },
 				preset: 'manage',
 				permissions: null,
+				extraPermissions: permissionsForCreator(family, resource.reveal),
 				createdByUserId: creatorUserId,
 				origin: 'created',
 				audit,
@@ -137,7 +143,7 @@ export async function findUserGrantState(
 		.prepare(
 			`SELECT MAX(deleted_at IS NULL) AS live FROM grants
 			 WHERE org_id = ? AND resource_type = ? AND resource_id = ?
-			   AND subject_type = 'user' AND subject_id = ?`,
+			   AND subject_type = 'user' AND subject_id = ? AND backfill_source IS NULL`,
 		)
 		.bind(
 			input.orgId,

@@ -2,6 +2,7 @@ import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import type * as CryptoModule from '#mcp/secrets/crypto.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -14,6 +15,7 @@ import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import {
 	createAuditTestDb,
 	createTestOrgAuditWriter,
@@ -122,6 +124,7 @@ async function setup() {
 			username,
 			createdAt: now,
 		})
+		await seedActivatedPermissionCoverage(db, person.stableUserId)
 	}
 	// Bea owns Acme; Ann is a member.
 	const created = await createOrganization(
@@ -139,6 +142,7 @@ async function setup() {
 		.prepare(`SELECT id FROM orgs WHERE slug = 'acme-login'`)
 		.first<{ id: string }>()
 	const acmeId = ownerIdFromStored(acme!.id)
+	await seedActivatedPermissionCoverage(db, acmeId)
 	await db
 		.prepare(
 			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
@@ -181,6 +185,15 @@ async function setup() {
 				acmeId,
 			)
 			.first<{ id: string }>()
+		await grantCreatorAccess({
+			env,
+			orgId: acmeId,
+			creatorUserId: people.bea.stableUserId,
+			resources: [
+				{ resourceType: 'credential', resourceId: row!.id, family: 'secret' },
+			],
+			audit: createTestOrgAuditWriter(),
+		})
 		return row!.id
 	}
 	const requestAs = (person: keyof typeof people, role: OrgRole) =>
@@ -381,28 +394,30 @@ test('an off-host or plain HTTP request, or a bad exchange URL, never runs the e
 		exchange: { ...jsonExchange, url: 'https://evil.example.net/login' },
 	})
 	await expect(
-		t.signIn({ actor, credentialId: offHost }),
+		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: offHost }),
 	).rejects.toMatchObject({ code: 'host_not_allowed' })
 	const plain = await t.storeCredential({
 		name: 'http-exchange',
 		exchange: { ...jsonExchange, url: 'http://api.example.com/login' },
 	})
-	await expect(t.signIn({ actor, credentialId: plain })).rejects.toMatchObject({
+	await expect(
+		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: plain }),
+	).rejects.toMatchObject({
 		code: 'insecure_transport',
 	})
 	const broken = await t.storeCredential({
 		name: 'broken-exchange',
 		exchange: { url: 'https://api.example.com/login' },
 	})
-	await expect(t.signIn({ actor, credentialId: broken })).rejects.toMatchObject(
-		{
-			code: 'invalid_request',
-		},
-	)
+	await expect(
+		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: broken }),
+	).rejects.toMatchObject({
+		code: 'invalid_request',
+	})
 	const key = await t.storeCredential({ name: 'plain-key', kind: 'secret' })
-	await expect(t.signIn({ actor, credentialId: key })).rejects.toBeInstanceOf(
-		CredentialNotFoundError,
-	)
+	await expect(
+		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: key }),
+	).rejects.toBeInstanceOf(CredentialNotFoundError)
 	expect(exchanges).toHaveLength(0)
 	expect(valueReads.count).toBe(0)
 })
@@ -648,5 +663,5 @@ test('deleting a login credential deletes its stored session', async () => {
 	resetIsolateState()
 	await expect(
 		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: id }),
-	).rejects.toBeInstanceOf(CredentialNotFoundError)
+	).rejects.toBeInstanceOf(AuthorizationError)
 })

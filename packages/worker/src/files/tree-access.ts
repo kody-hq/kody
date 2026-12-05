@@ -43,7 +43,7 @@ export function fileTreeAccess(
 	// Org-wide grants never reach through a restricted ancestor: only its direct grants count.
 	const directOnly = { ...access, permissions: new Set<OrgPermission>() }
 	for (const file of chain)
-		if (file.accessMode === 'restricted' && !access.isOwner) {
+		if (file.accessMode === 'restricted') {
 			if (
 				permission !== 'file:read' &&
 				!access.resourcePermissions.get(`file:${file.id}`)?.has('file:read')

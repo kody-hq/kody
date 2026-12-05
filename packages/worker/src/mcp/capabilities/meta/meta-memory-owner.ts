@@ -11,8 +11,9 @@ import type {
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	authorize,
-	loadResourceListScope,
+	computeEffectivePermissions,
 	orgResource,
+	resourceListScope,
 	type ResourceListScope,
 } from '#worker/authorization/authorize.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
@@ -129,11 +130,26 @@ export async function authorizePersonalMemory(
 export async function personalMemoryReadScope(
 	ctx: CapabilityContext,
 ): Promise<{ auth: PersonalMemoryAuth; scope: ResourceListScope }> {
-	const auth = await authorizePersonalMemory(ctx, 'memory:read')
-	const scope = await loadResourceListScope(
-		{ env: ctx.env, request: auth.request },
-		'memory:read',
-		'memory',
-	)
-	return { auth, scope }
+	const auth = requirePersonalMemoryAuth(ctx)
+	const user = requireMcpUser(ctx.callerContext)
+	const personId = resolvePersonalMemoryPersonId(ctx)
+	const actorDiffersFromMcpUser =
+		(personId as string) !== (user.userId as string)
+	const email = actorDiffersFromMcpUser
+		? (await loadPersonEmail(ctx.env.APP_DB, auth.userId)) || ''
+		: auth.email || (await loadPersonEmail(ctx.env.APP_DB, auth.userId)) || ''
+	const resolved: PersonalMemoryAuth = { ...auth, email }
+	const effective = await computeEffectivePermissions({
+		env: ctx.env,
+		request: resolved.request,
+	})
+	if (
+		(effective.credentialScopes !== null &&
+			!effective.credentialScopes.has('memory:read')) ||
+		effective.profileChain?.inactive
+	) {
+		await authorize({ env: ctx.env, request: resolved.request }, 'memory:read')
+	}
+	const scope = resourceListScope(effective, 'memory:read', 'memory')
+	return { auth: resolved, scope }
 }

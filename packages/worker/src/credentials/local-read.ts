@@ -5,16 +5,14 @@
  * are recorded without the value.
  */
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { ApiTokenRecord } from '#worker/api-tokens/service.ts'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import {
 	AuthorizationError,
 	authorize,
-	authorizeCredentialScope,
 	computeEffectivePermissions,
-	profileChainAllows,
 } from '#worker/authorization/authorize.ts'
 import { findSecretForUse } from '#mcp/secrets/service.ts'
 import { getSecretProviderBinding } from '#mcp/secrets/secret-providers/repo.ts'
@@ -26,10 +24,8 @@ import { invokeSealedSecretProvider } from '#mcp/secrets/secret-providers/sealed
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { checkRateLimit } from '#worker/rate-limit.ts'
-import {
-	credentialResource,
-	missingCredentialResource,
-} from './credential-ids.ts'
+import { recordServerTiming } from '#worker/request-context.ts'
+import { credentialResource } from './credential-ids.ts'
 import { authorizePersonalCredentialUse } from './personal-credentials.ts'
 import {
 	listLocalReadSettings,
@@ -38,8 +34,6 @@ import {
 	type LocalReadRefusalReason,
 	type NewLocalReadEvent,
 } from './local-read-store.ts'
-
-export const localReadPermission: OrgPermission = 'secret:read_local'
 
 /** Starting limits; tune here. Per person per org, per minute. */
 export const localReadRateLimits = {
@@ -97,14 +91,14 @@ const refusalMessages: Record<
 	(name: string) => string
 > = {
 	not_found: (name) =>
-		`Kody could not find an account or org Key named "${name}" that you can use here. Only those can be read locally: package secrets, secret URLs, logins, signing keys, and connections cannot. Use one of those from a package or an execute with {{secret:${name}}} or credential('${name}') instead.`,
-	no_access: (name) => `You do not have access to use the secret "${name}".`,
+		`Kody could not find an account or org Key named "${name}" that you can reveal here. Only those can be read locally: package secrets, secret URLs, logins, signing keys, and connections cannot. Use one of those from a package or an execute with {{secret:${name}}} or credential('${name}') instead.`,
+	no_access: (name) => `You do not have Reveal access to the secret "${name}".`,
 	local_reads_off: (name) =>
-		`Local reads are off for the secret "${name}". A person with write access to it can turn them on from the link below.`,
+		`Local reads are off for the secret "${name}". A person with Reveal access to it can turn them on from the link below.`,
 	token_scope: (name) =>
-		`This CLI token cannot read secrets locally, so "${name}" was not read. Sign in with kody login, or ask the agent to mint its token with the secret:read_local scope.`,
+		`This CLI token cannot read secrets locally, so "${name}" was not read. Sign in with kody login, or ask the agent to mint its token with the secret:read scope.`,
 	profile_grant: (name) =>
-		`The profile this CLI acts as is not allowed to read "${name}" locally. Its owner can check "read locally" for that secret on the profile.`,
+		`The profile this CLI acts as is not allowed to reveal "${name}". A person with Reveal access can grant that permission to the profile.`,
 	unsupported_secret: (name) =>
 		`"${name}" is a package secret. Only its package's runs can use it, so it cannot be read locally and was not read. Use it from that package's code or an execute with {{secret:${name}}}, or save the value as an account secret on the Kody website and turn on local reads for that secret.`,
 	rate_limited: (name) =>
@@ -127,12 +121,26 @@ function approvalUrl(input: {
 	).toString()
 }
 
-/** Interactive `kody login` tokens read toggled secrets without the scope. */
-export function tokenAllowsLocalReads(token: ApiTokenRecord) {
-	return (
-		token.created_via === 'cli-login' ||
-		token.scopes.includes(localReadPermission)
-	)
+async function revealRefusal(
+	env: Env,
+	request: RequestContext,
+	credentialId: string,
+	name: string,
+): Promise<LocalReadRefusalReason | null> {
+	try {
+		await authorize(
+			{ env, request },
+			'secret:read',
+			credentialResource(request.org.id, { id: credentialId, name }),
+		)
+		return null
+	} catch (error) {
+		if (!(error instanceof AuthorizationError)) throw error
+		if (error.code === 'credential_scope') return 'token_scope'
+		if (error.code === 'profile_grant' || error.code === 'profile_inactive')
+			return 'profile_grant'
+		return 'no_access'
+	}
 }
 
 async function findCandidate(input: {
@@ -150,28 +158,18 @@ async function findCandidate(input: {
 					providerId: parsed.provider,
 				})
 			: null
-		try {
-			await authorize(
-				{ env, request },
-				'secret:use',
-				binding
-					? credentialResource(orgId, {
-							id: binding.credentialId,
-							name: binding.providerId,
-						})
-					: missingCredentialResource(orgId, parsed.name),
-			)
-		} catch (error) {
-			if (!(error instanceof AuthorizationError)) throw error
-			return refusedCandidate(parsed, binding ? 'no_access' : 'not_found')
-		}
 		if (!binding || !parsed.ref) return refusedCandidate(parsed, 'not_found')
 		return {
 			parsed,
 			credentialId: binding.credentialId,
 			ownerOrgId: orgId,
 			ownerSlug: request.org.slug,
-			refusal: null,
+			refusal: await revealRefusal(
+				env,
+				request,
+				binding.credentialId,
+				binding.providerId,
+			),
 			readValue: async () => {
 				const resolved = await resolveProviderSecret({
 					env,
@@ -197,22 +195,12 @@ async function findCandidate(input: {
 		if (orgLookup.found.scope !== 'user') {
 			return refusedCandidate(parsed, 'unsupported_secret', credentialId)
 		}
-		try {
-			await authorize(
-				{ env, request },
-				'secret:use',
-				credentialResource(orgId, { id: credentialId, name: parsed.name }),
-			)
-		} catch (error) {
-			if (!(error instanceof AuthorizationError)) throw error
-			return refusedCandidate(parsed, 'no_access', credentialId)
-		}
 		return {
 			parsed,
 			credentialId,
 			ownerOrgId: orgId,
 			ownerSlug: request.org.slug,
-			refusal: null,
+			refusal: await revealRefusal(env, request, credentialId, parsed.name),
 			readValue: async () => (await orgLookup.readValue()).value ?? '',
 		}
 	}
@@ -231,7 +219,6 @@ async function findCandidate(input: {
 					return refusedCandidate(parsed, 'unsupported_secret', credentialId)
 				}
 				try {
-					authorizeCredentialScope(request, 'secret:use')
 					await authorizePersonalCredentialUse({
 						db: env.APP_DB,
 						actorPersonId: person,
@@ -242,14 +229,32 @@ async function findCandidate(input: {
 					if (!(error instanceof AuthorizationError)) throw error
 					return refusedCandidate(parsed, 'no_access', credentialId)
 				}
+				const binding = await loadOrgBindingForOrg(
+					env.APP_DB,
+					person,
+					personalOrgId,
+				)
+				if (!binding) return refusedCandidate(parsed, 'no_access', credentialId)
+				const personalRequest: RequestContext = {
+					...request,
+					org: binding.org,
+					membership: binding.role ? { role: binding.role } : null,
+					credential: {
+						...request.credential,
+						profileOrgId: request.credential.profileOrgId ?? orgId,
+					},
+				}
 				return {
 					parsed,
 					credentialId,
 					ownerOrgId: personalOrgId,
-					ownerSlug:
-						(await loadOrgBindingForOrg(env.APP_DB, person, personalOrgId))?.org
-							.slug ?? null,
-					refusal: null,
+					ownerSlug: binding.org.slug,
+					refusal: await revealRefusal(
+						env,
+						personalRequest,
+						credentialId,
+						parsed.name,
+					),
 					readValue: async () => (await personal.readValue()).value ?? '',
 				}
 			}
@@ -274,10 +279,9 @@ function refusedCandidate(
 }
 
 /**
- * Returns all requested values or none. The reader checks Use, the local
- * reads switch, the token's eligibility, and any profile chain's Read locally
- * grants before reading values. A provider error discards any values already
- * read in the batch.
+ * Returns all requested values or none. The reader checks Reveal and the
+ * credential's local reads switch before reading values. A provider error
+ * discards any values already read in the batch.
  */
 export async function readSecretsLocally(input: {
 	env: Env
@@ -310,24 +314,10 @@ export async function readSecretsLocally(input: {
 		env.APP_DB,
 		candidates.flatMap((c) => (c.credentialId ? [c.credentialId] : [])),
 	)
-	const tokenAllows = tokenAllowsLocalReads(token)
 	for (const candidate of candidates) {
 		if (candidate.refusal || !candidate.credentialId) continue
 		if (!settings.get(candidate.credentialId)?.enabled) {
 			candidate.refusal = 'local_reads_off'
-		} else if (!tokenAllows) {
-			candidate.refusal = 'token_scope'
-		} else if (
-			!profileChainAllows(
-				access,
-				localReadPermission,
-				credentialResource(orgId, {
-					id: candidate.credentialId,
-					name: candidate.parsed.name,
-				}),
-			)
-		) {
-			candidate.refusal = 'profile_grant'
 		}
 	}
 	const rateKey = `local-read:${orgId}:${personId ?? token.id}`
@@ -361,6 +351,7 @@ export async function readSecretsLocally(input: {
 					value: await (candidate.readValue as () => Promise<string>)(),
 				})
 			} catch (error) {
+				if (error instanceof AuthorizationUnavailableError) throw error
 				reportHandledError('read-secrets-locally-provider', error)
 				candidate.refusal = 'provider_failed'
 				values.length = 0
@@ -393,7 +384,14 @@ export async function readSecretsLocally(input: {
 				]
 			: [],
 	)
-	await recordLocalReadEvents(env.APP_DB, events)
+	try {
+		await recordServerTiming('credential-reveal-audit', () =>
+			recordLocalReadEvents(env.APP_DB, events),
+		)
+	} catch (error) {
+		if (refused) throw error
+		throw new AuthorizationUnavailableError()
+	}
 	if (!refused) return { ok: true, values }
 	return {
 		ok: false,

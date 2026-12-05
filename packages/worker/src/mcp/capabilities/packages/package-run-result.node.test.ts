@@ -1,5 +1,5 @@
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type * as AccessCompileModule from '#worker/authorization/access-compile.ts'
-import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -39,6 +39,7 @@ const { workflowListCapability } =
 	await import('#mcp/capabilities/jobs/workflow-list.ts')
 
 const ownerUserId = ownerIdFromStored('user-1')
+const packageId = 'package-1'
 const workflowId = 'dynwf-check-1'
 const progress = {
 	phase: 'artifact_build',
@@ -47,7 +48,7 @@ const progress = {
 	total: 3,
 }
 
-/** An API token of an Owner, narrowed to package scopes: no `job:read`. */
+/** An API token narrowed to package scopes: no `job:read`. */
 function packageScopedToken() {
 	return createMcpCallerContext({
 		source: { kind: 'api-token', tokenId: 'token-1' },
@@ -62,6 +63,7 @@ function packageScopedToken() {
 }
 
 function setup(input: {
+	packageId?: string | null
 	run: Record<string, unknown> | null
 	stored?: Record<string, unknown>
 }) {
@@ -69,12 +71,20 @@ function setup(input: {
 	mockModule.compileAccessForRequest.mockResolvedValue({
 		orgId: ownerUserId,
 		epoch: 0,
-		isOwner: true,
-		orgPermissions: new Set(orgPermissions),
-		resourcePermissions: new Map(),
+		isOwner: false,
+		orgPermissions: new Set(),
+		resourcePermissions: new Map<string, Set<OrgPermission>>([
+			[`package:${packageId}`, new Set(['package:read'])],
+			['job:job-1', new Set(['job:read'])],
+		]),
 	})
 	mockModule.resolvePackageOwnerContext.mockResolvedValue({ ownerUserId })
-	mockModule.getPackageRunForUser.mockResolvedValue(input.run)
+	mockModule.getPackageRunForUser.mockImplementation(
+		async ({ canRead }: { canRead: (packageId: string | null) => boolean }) =>
+			canRead(input.packageId === undefined ? packageId : input.packageId)
+				? input.run
+				: null,
+	)
 	const get = vi.fn(async (key: string) =>
 		input.stored && key === packageRunResultKey(ownerUserId, workflowId)
 			? { json: async () => input.stored }
@@ -89,9 +99,13 @@ test('a token with package scopes only follows a run with packageRunResult, whic
 	})
 	const ctx = { env, callerContext: packageScopedToken() }
 
-	await expect(
-		workflowListCapability.handler({ workflow_id: workflowId }, ctx),
-	).rejects.toBeInstanceOf(AuthorizationError)
+	const list = workflowListCapability.handler({ workflow_id: workflowId }, ctx)
+	await expect(list).rejects.toBeInstanceOf(AuthorizationError)
+	await expect(list).rejects.toMatchObject({
+		code: 'credential_scope',
+		permission: 'job:read',
+		resource: null,
+	})
 	expect(mockModule.listWorkflowRunPageForUser).not.toHaveBeenCalled()
 
 	await expect(
@@ -186,3 +200,33 @@ test('a run Kody failed answers with its reason and how to retry', async () => {
 		retry_hint: 'Safe to retry: run the same publish again.',
 	})
 })
+
+test.each(['other-package', null])(
+	'a package grant cannot follow a run outside its package (target %s)',
+	async (target) => {
+		const env = setup({
+			packageId: target,
+			run: { status: 'errored', progress, lastError: 'internal details' },
+			stored: {
+				kind: 'packagePublishExternalPush',
+				result: { name: 'private package' },
+			},
+		})
+		await expect(
+			packageRunResultCapability.handler(
+				{ workflow_id: workflowId },
+				{ env, callerContext: packageScopedToken() },
+			),
+		).resolves.toEqual({
+			available: false,
+			kind: null,
+			result: null,
+			status: null,
+			progress: null,
+			last_error: null,
+			retryable: false,
+			retry_hint: null,
+		})
+		expect(env.REPO_SESSION_BLOBS.get).not.toHaveBeenCalled()
+	},
+)

@@ -328,7 +328,7 @@ own range. The floor is `0.7.5` for:
 The `<0.8.0` cap keeps the minor line satori was built against. Remove the
 override once a `satori` release depends on a patched `fflate`.
 
-### `cross-spawn` → `>=7.1.0 <8`
+### `cross-spawn` → `>=7.1.1 <8.0.0`
 
 Keeps the MCP client and SDK's transitive `cross-spawn` copies on patched 7.x
 releases. Their ranges still allow `7.0.6`.

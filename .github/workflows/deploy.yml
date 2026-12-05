@@ -22,15 +22,20 @@ on:
         options:
           - production
         default: production
+      supersede_orphans:
+        description:
+          Stage replacement versions instead of stopping on orphaned uploads
+        type: boolean
+        default: false
 
 permissions:
   actions: read
   contents: read
   deployments: write
-  pull-requests: read
+  pull-requests: write
 
-# Queue rather than cancel: the job runs D1 migrations before the worker
-# uploads and deploys platform before runtime, so cancelling mid-sequence
+# Queue rather than cancel: the job applies expand migrations before
+# promoting platform, runtime, and origin, so cancelling mid-sequence
 # leaves new schema with old code or mismatched Durable Object bindings.
 # GitHub keeps at most one pending run per group and replaces it with a newer
 # one; that is intended, because Validate on `main` completes in push order and
@@ -107,7 +112,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '2'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '4'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -700,19 +705,67 @@ jobs:
           if-no-files-found: ignore
           retention-days: 5
 
+  fleet-rehearsal:
+    needs: sha-guard
+    if: >-
+      needs.sha-guard.outputs.should_deploy == 'true' &&
+      (needs.sha-guard.outputs.deploy_main == 'true' ||
+        needs.sha-guard.outputs.deploy_platform == 'true' ||
+        needs.sha-guard.outputs.deploy_runtime == 'true')
+    permissions:
+      contents: read
+      deployments: write
+      pull-requests: write
+    uses: ./.github/workflows/preview.yml
+    with:
+      fleet_rehearsal_sha: ${{ needs.sha-guard.outputs.deploy_sha }}
+    secrets: inherit
+
+  alert-fleet-before-promotion:
+    name: 🚨 Alert when fleet deployment is blocked before promotion
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 2
+    needs:
+      - fleet-rehearsal
+      - require-worker-tokens
+      - deploy-status-worker
+      - deploy-jobs-worker
+      - deploy-highlight-worker
+      - deploy-push-queue-worker
+    if: ${{ failure() || cancelled() }}
+    environment: production
+    steps:
+      - name: Notify status Worker independently of the app
+        env:
+          STATUS_INCIDENT_EVENT_SECRET:
+            ${{ secrets.STATUS_INCIDENT_EVENT_SECRET }}
+          DEPLOY_OUTCOME: ${{ cancelled() && 'cancelled' || 'failure' }}
+        run: |
+          set -euo pipefail
+          test -n "$STATUS_INCIDENT_EVENT_SECRET" || { echo "Deploy alert bearer is not configured." >&2; exit 1; }
+          payload="$(jq -nc --arg run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg outcome "$DEPLOY_OUTCOME" '{run: $run, attempt: $attempt, outcome: $outcome}')"
+          printf 'Authorization: Bearer %s\n' "$STATUS_INCIDENT_EVENT_SECRET" | \
+            curl --silent --show-error --fail --max-time 25 --retry 2 --retry-all-errors --retry-max-time 50 \
+              -H @- -H 'Content-Type: application/json' --data "$payload" https://status.kody.codes/__maintenance/deploy-alert
+
   deploy:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🚀 Deploy to production
     timeout-minutes: 60
     needs:
       - sha-guard
+      - fleet-rehearsal
       - require-worker-tokens
       - deploy-jobs-worker
       - deploy-highlight-worker
       - deploy-push-queue-worker
+      - deploy-status-worker
     if: >-
       always() && !cancelled() && needs.sha-guard.result == 'success' &&
+      needs.fleet-rehearsal.result == 'success' &&
       needs.require-worker-tokens.result == 'success' &&
+      (needs.deploy-status-worker.result == 'success' ||
+        needs.deploy-status-worker.result == 'skipped') &&
       needs.sha-guard.outputs.should_deploy == 'true' &&
       (needs.deploy-jobs-worker.result == 'success' ||
         needs.deploy-jobs-worker.result == 'skipped') &&
@@ -783,10 +836,6 @@ jobs:
       # patches the main config's cross-script references in place.
       - name: 🧩 Generate runtime worker config
         id: runtime_config
-        if: >-
-          needs.sha-guard.outputs.deploy_runtime == 'true' ||
-          needs.sha-guard.outputs.deploy_platform == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
         run: |
           set -euo pipefail
           node tools/ci/runtime-worker-config.ts generate \
@@ -802,9 +851,6 @@ jobs:
       # cross-script bindings target a live kody-platform script.
       - name: 🧩 Generate platform worker config
         id: platform_config
-        if: >-
-          needs.sha-guard.outputs.deploy_platform == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
         run: |
           set -euo pipefail
           node tools/ci/platform-worker-config.ts generate \
@@ -815,35 +861,50 @@ jobs:
             --main-worker-name kody-production \
             --out-config packages/platform-worker/wrangler-production.generated.json | tee -a "$GITHUB_OUTPUT"
 
-      # Read-only: compare each Worker's newest version with its active
-      # deployment. A mismatch (an uploaded-but-undeployed version) is what
-      # makes classic secret bulk fail with Cloudflare 10215; report which
-      # version and which run uploaded it before secret sync runs.
+      - name: Require an established rollback target
+        if: steps.resources.outputs.origin_deploy_mode == 'fresh'
+        run: |
+          echo "Fleet promotion requires a live rollback target. Bootstrap the infrastructure separately before scheduling production traffic." >&2
+          exit 1
+
+      - name: Declare the release compatibility ranges
+        id: fleet_compatibility
+        env:
+          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+        run:
+          echo "message=$(node tools/ci/deploy-worker-fleet.ts
+          --upload-message)" >> "$GITHUB_OUTPUT"
+
+      # Compare each Worker's newest version with its active deployment
+      # before any fleet secret sync. Supersession stages new secret versions.
       - name: 🔎 Check for undeployed Worker versions (preflight)
         if: steps.resources.outputs.origin_deploy_mode != 'fresh'
-        continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SUPERSEDE_ORPHANS: ${{ inputs.supersede_orphans }}
           ORIGIN_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
           PLATFORM_CONFIG:
             ${{ steps.platform_config.outputs.platform_wrangler_config }}
           RUNTIME_CONFIG:
             ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
         run: |
-          if [ ! -f tools/ci/worker-orphan-check.ts ]; then exit 0; fi
-          PHASE=preflight
+          CHECK_ARGS=(--phase preflight --strict)
+          if [ "$SUPERSEDE_ORPHANS" = "true" ]; then CHECK_ARGS+=(--supersede); fi
           if [ -n "${PLATFORM_CONFIG:-}" ]; then
-            node tools/ci/worker-orphan-check.ts --phase "$PHASE" --name kody-platform --config "$PLATFORM_CONFIG"
+            node tools/ci/worker-orphan-check.ts "${CHECK_ARGS[@]}" --name kody-platform --config "$PLATFORM_CONFIG"
           fi
           if [ -n "${RUNTIME_CONFIG:-}" ]; then
-            node tools/ci/worker-orphan-check.ts --phase "$PHASE" --name kody-runtime --config "$RUNTIME_CONFIG"
+            node tools/ci/worker-orphan-check.ts "${CHECK_ARGS[@]}" --name kody-runtime --config "$RUNTIME_CONFIG"
           fi
           if [ -n "${ORIGIN_CONFIG:-}" ]; then
-            node tools/ci/worker-orphan-check.ts --phase "$PHASE" --name kody-production --config "$ORIGIN_CONFIG" --env production
+            node tools/ci/worker-orphan-check.ts "${CHECK_ARGS[@]}" --name kody-production --config "$ORIGIN_CONFIG" --env production
           fi
 
       - name: 🔐 Sync Cloudflare Secrets (bulk)
         env:
+          FLEET_SECRET_MODE:
+            ${{ steps.resources.outputs.origin_deploy_mode != 'fresh' &&
+            '--versioned' || '' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_APP_API_TOKEN: ${{ secrets.CLOUDFLARE_APP_API_TOKEN }}
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
@@ -882,7 +943,8 @@ jobs:
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
         run: >
-          node tools/ci/sync-worker-secrets.ts --env production --config
+          node tools/ci/sync-worker-secrets.ts
+          ${FLEET_SECRET_MODE:+$FLEET_SECRET_MODE} --env production --config
           "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
           --set-from-env-optional SECRET_STORE_KEY --set-from-env-optional
           AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env
@@ -924,10 +986,10 @@ jobs:
       # COOKIE_SECRET to kody-runtime-production while deploy uploads
       # kody-runtime. Preview uses the same empty-env pin.
       - name: 🔐 Sync Cloudflare Secrets to runtime worker (bulk)
-        if: >-
-          needs.sha-guard.outputs.deploy_runtime == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
         env:
+          FLEET_SECRET_MODE:
+            ${{ steps.resources.outputs.origin_deploy_mode != 'fresh' &&
+            '--versioned' || '' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_RUNTIME_API_TOKEN:
             ${{ secrets.CLOUDFLARE_RUNTIME_API_TOKEN }}
@@ -939,7 +1001,8 @@ jobs:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           PACKAGE_APP_TICKET_KEYS: ${{ secrets.PACKAGE_APP_TICKET_KEYS }}
         run: >
-          node tools/ci/sync-worker-secrets.ts --env "" --name kody-runtime
+          node tools/ci/sync-worker-secrets.ts
+          ${FLEET_SECRET_MODE:+$FLEET_SECRET_MODE} --env "" --name kody-runtime
           --config "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
           --set-from-env-optional SECRET_STORE_KEY --set-from-env-optional
           AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env
@@ -950,9 +1013,6 @@ jobs:
       # Objects execute capabilities that need OAuth, Stripe, and the rest.
       # --env "" with --name: same wrangler suffix pitfall as runtime.
       - name: 🔐 Sync Cloudflare Secrets to platform worker (bulk)
-        if: >-
-          needs.sha-guard.outputs.deploy_platform == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
         env:
           # A fresh account has no Worker version for versions secret bulk to patch.
           PLATFORM_SECRET_MODE:
@@ -1017,85 +1077,18 @@ jobs:
           --set-from-env-optional CLOUDFLARE_OBSERVABILITY_READ_TOKEN
           --set-from-env-optional ECP_FRAME_SIGNING_KEYS
 
-      - name: 🗄️ Apply D1 Migrations
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
-        run: |
-          node ./wrangler-env.ts d1 migrations apply APP_DB --remote --config "$WRANGLER_CONFIG"
-          node ./wrangler-env.ts d1 migrations apply AUDIT_DB --remote --config "$WRANGLER_CONFIG"
-
-      # Fresh production origin only: replay new_sqlite_classes with the full
-      # entry so platform/runtime transferred_classes have a source script.
-      # Steady-state production never takes this path.
-      - name: ☁️ Bootstrap fresh origin Worker (full entry)
-        if: steps.resources.outputs.origin_deploy_mode == 'fresh'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ENV: production
-          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
-          WRANGLER_CONFIG:
-            ${{ steps.resources.outputs.origin_bootstrap_wrangler_config }}
-        run: |
-          set -euo pipefail
-          if [ -z "${WRANGLER_CONFIG:-}" ]; then
-            echo "Fresh origin bootstrap is missing origin_bootstrap_wrangler_config." >&2
-            exit 1
-          fi
-
-          is_retryable_deploy_failure() {
-            node tools/ci/retry-classifiers.ts deploy deploy-origin-bootstrap.log
-          }
-
-          deploy_attempts=3
-          deploy_delay_seconds=10
-          for attempt in $(seq 1 "$deploy_attempts"); do
-            echo "Origin bootstrap deploy attempt $attempt/$deploy_attempts"
-            set +e
-            npm run deploy -- --name kody-production --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}" 2>&1 | tee deploy-origin-bootstrap.log
-            deploy_status="${PIPESTATUS[0]}"
-            set -e
-
-            if [ "$deploy_status" -eq 0 ]; then
-              break
-            fi
-
-            if [ "$attempt" -eq "$deploy_attempts" ]; then
-              echo "Origin bootstrap deploy failed after $deploy_attempts attempts." >&2
-              exit "$deploy_status"
-            fi
-
-            if ! is_retryable_deploy_failure; then
-              echo "Origin bootstrap deploy failed with a non-retryable error." >&2
-              exit "$deploy_status"
-            fi
-
-            echo "Retryable Cloudflare deploy failure detected; retrying in ${deploy_delay_seconds}s."
-            sleep "$deploy_delay_seconds"
-            deploy_delay_seconds=$((deploy_delay_seconds * 2))
-          done
-
-      # Deploys before runtime and origin so cross-script Durable Object
-      # bindings stay valid. See
-      # docs/contributing/architecture/platform-worker-migration-runbook.md.
-      - name: ☁️ Deploy platform worker to Cloudflare Workers
+      - name: ☁️ Stage platform worker
         id: deploy_platform
-        if: >-
-          needs.sha-guard.outputs.deploy_platform == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
         env:
+          KODY_SPLIT_DEPLOY_UPLOAD_ONLY: '1'
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
           WRANGLER_CONFIG:
             ${{ steps.platform_config.outputs.platform_wrangler_config }}
-          # Split deploy (tools/ci/split-worker-deploy.ts): versions upload
-          # tagged with this run, then versions deploy of that same id. A
-          # retry redeploys the uploaded version instead of uploading again.
-          # Fresh accounts keep the classic first deploy.
           KODY_SPLIT_DEPLOY_TAG:
-            ${{ steps.resources.outputs.origin_deploy_mode != 'fresh' &&
-            format('gh-{0}-{1}', github.run_id, github.run_attempt) || '' }}
-          KODY_SPLIT_DEPLOY_MESSAGE: ${{ needs.sha-guard.outputs.deploy_sha }}
+            gh-${{ github.run_id }}-${{ github.run_attempt }}
+          KODY_SPLIT_DEPLOY_MESSAGE:
+            ${{ steps.fleet_compatibility.outputs.message }}
         run: |
           set -euo pipefail
 
@@ -1134,32 +1127,23 @@ jobs:
             deploy_delay_seconds=$((deploy_delay_seconds * 2))
           done
 
-          PLATFORM_URL="$(node -e 'const fs = require("node:fs"); const text = fs.readFileSync(process.argv[1], "utf8").replace(/\u001b\[[0-9;]*m/g, ""); const worker = process.argv[2]; const escaped = worker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); const workerUrlRegex = new RegExp(`https://(?:[a-zA-Z0-9-]+\\.)?${escaped}\\.[a-zA-Z0-9._-]+\\.workers\\.dev`, "g"); const matches = text.match(workerUrlRegex); process.stdout.write(matches?.at(-1) ?? "")' deploy-platform.log kody-platform)"
-          if [ -n "$PLATFORM_URL" ]; then
-            echo "url=$PLATFORM_URL" >> "$GITHUB_OUTPUT"
-          fi
+          echo "version=$(awk '/^Staged Worker Version ID:/ { print $5 }' deploy-platform.log)" >> "$GITHUB_OUTPUT"
 
       # Deploys before origin so origin's cross-script Durable Object and
       # service bindings target a live kody-runtime script. See
       # docs/contributing/architecture/runtime-worker-migration-runbook.md.
-      - name: ☁️ Deploy runtime worker to Cloudflare Workers
+      - name: ☁️ Stage runtime worker
         id: deploy_runtime
-        if: >-
-          needs.sha-guard.outputs.deploy_runtime == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
         env:
+          KODY_SPLIT_DEPLOY_UPLOAD_ONLY: '1'
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
           WRANGLER_CONFIG:
             ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
-          # Split deploy (tools/ci/split-worker-deploy.ts): versions upload
-          # tagged with this run, then versions deploy of that same id. A
-          # retry redeploys the uploaded version instead of uploading again.
-          # Fresh accounts keep the classic first deploy.
           KODY_SPLIT_DEPLOY_TAG:
-            ${{ steps.resources.outputs.origin_deploy_mode != 'fresh' &&
-            format('gh-{0}-{1}', github.run_id, github.run_attempt) || '' }}
-          KODY_SPLIT_DEPLOY_MESSAGE: ${{ needs.sha-guard.outputs.deploy_sha }}
+            gh-${{ github.run_id }}-${{ github.run_attempt }}
+          KODY_SPLIT_DEPLOY_MESSAGE:
+            ${{ steps.fleet_compatibility.outputs.message }}
         run: |
           set -euo pipefail
 
@@ -1198,16 +1182,10 @@ jobs:
             deploy_delay_seconds=$((deploy_delay_seconds * 2))
           done
 
-          RUNTIME_URL="$(node -e 'const fs = require("node:fs"); const text = fs.readFileSync(process.argv[1], "utf8").replace(/\u001b\[[0-9;]*m/g, ""); const worker = process.argv[2]; const escaped = worker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); const workerUrlRegex = new RegExp(`https://(?:[a-zA-Z0-9-]+\\.)?${escaped}\\.[a-zA-Z0-9._-]+\\.workers\\.dev`, "g"); const matches = text.match(workerUrlRegex); process.stdout.write(matches?.at(-1) ?? "")' deploy-runtime.log kody-runtime)"
-          if [ -n "$RUNTIME_URL" ]; then
-            echo "url=$RUNTIME_URL" >> "$GITHUB_OUTPUT"
-          fi
+          echo "version=$(awk '/^Staged Worker Version ID:/ { print $5 }' deploy-runtime.log)" >> "$GITHUB_OUTPUT"
 
       - name: 🧾 Collect deploy info
         id: deploy_info
-        if: >-
-          needs.sha-guard.outputs.deploy_main == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
         env:
           DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
           DEPLOY_ENVIRONMENT: production
@@ -1219,9 +1197,6 @@ jobs:
 
       - name: Find retained production client assets
         id: retained_assets
-        if: >-
-          needs.sha-guard.outputs.deploy_main == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
         uses: actions/github-script@v8
         with:
           script: |
@@ -1257,12 +1232,10 @@ jobs:
           path: .tmp/previous-client-assets
           merge-multiple: true
 
-      - name: ☁️ Deploy to Cloudflare Workers
+      - name: ☁️ Stage origin worker
         id: deploy
-        if: >-
-          needs.sha-guard.outputs.deploy_main == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
         env:
+          KODY_SPLIT_DEPLOY_UPLOAD_ONLY: '1'
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ENV: production
           APP_BASE_URL: ${{ vars.APP_BASE_URL }}
@@ -1270,14 +1243,10 @@ jobs:
           APP_DEPLOY_INFO: ${{ steps.deploy_info.outputs.app_deploy_info }}
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
           KODY_RETAIN_CLIENT_ASSETS: '1'
-          # Split deploy (tools/ci/split-worker-deploy.ts): versions upload
-          # tagged with this run, then versions deploy of that same id. A
-          # retry redeploys the uploaded version instead of uploading again.
-          # Fresh accounts keep the classic first deploy.
           KODY_SPLIT_DEPLOY_TAG:
-            ${{ steps.resources.outputs.origin_deploy_mode != 'fresh' &&
-            format('gh-{0}-{1}', github.run_id, github.run_attempt) || '' }}
-          KODY_SPLIT_DEPLOY_MESSAGE: ${{ needs.sha-guard.outputs.deploy_sha }}
+            gh-${{ github.run_id }}-${{ github.run_attempt }}
+          KODY_SPLIT_DEPLOY_MESSAGE:
+            ${{ steps.fleet_compatibility.outputs.message }}
         run: |
           set -euo pipefail
           # Explicit --name: Vite emits a flattened wrangler.json whose
@@ -1328,8 +1297,44 @@ jobs:
             echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
           fi
 
+          echo "version=$(awk '/^Staged Worker Version ID:/ { print $5 }' deploy.log)" >> "$GITHUB_OUTPUT"
+
+      - name: Promote and verify the fleet
+        id: promote_fleet
+        env:
+          DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          FLEET_REHEARSED_SHA:
+            ${{ needs.fleet-rehearsal.outputs.rehearsed_sha }}
+          FLEET_DEPLOY_TAG:
+            ${{ format('gh-{0}-{1}', github.run_id, github.run_attempt) }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          APP_BASE_URL: ${{ vars.APP_BASE_URL }}
+          ORIGIN_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
+          STAGED_PLATFORM: ${{ steps.deploy_platform.outputs.version }}
+          STAGED_RUNTIME: ${{ steps.deploy_runtime.outputs.version }}
+          STAGED_ORIGIN: ${{ steps.deploy.outputs.version }}
+          KODY_ROLLBACK_CANARY_PACKAGE: ${{ vars.KODY_ROLLBACK_CANARY_PACKAGE }}
+          KODY_FLEET_EXECUTE_TOKEN: ${{ secrets.KODY_FLEET_EXECUTE_TOKEN }}
+          KODY_FLEET_CLI_TOKEN: ${{ secrets.KODY_FLEET_CLI_TOKEN }}
+        run: node tools/ci/deploy-worker-fleet.ts
+
+      - name: Update triggers for verified Workers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          PLATFORM_CONFIG:
+            ${{ steps.platform_config.outputs.platform_wrangler_config }}
+          RUNTIME_CONFIG:
+            ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
+        run: |
+          set -euo pipefail
+          node ./wrangler-env.ts triggers deploy --name kody-platform --env production --config "$PLATFORM_CONFIG"
+          node ./wrangler-env.ts triggers deploy --name kody-runtime --env production --config "$RUNTIME_CONFIG"
+          npx wrangler triggers deploy --name kody-production --config dist/server/wrangler.json
+
       - name: Save deployed production client assets
-        if: steps.deploy.outcome == 'success'
+        if: steps.promote_fleet.outcome == 'success'
         uses: actions/upload-artifact@v6
         with:
           name: production-client-assets
@@ -1397,96 +1402,6 @@ jobs:
           if [ -f health.json ]; then
             echo "Last response body:" >&2
             cat health.json >&2
-          fi
-          exit 1
-
-      - name: 🩺 Healthcheck platform worker (production)
-        if: >-
-          needs.sha-guard.outputs.deploy_platform == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
-        shell: bash
-        env:
-          PLATFORM_URL: ${{ steps.deploy_platform.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
-        run: |
-          set -euo pipefail
-
-          if [ -z "${PLATFORM_URL:-}" ]; then
-            echo "Missing platform worker deploy URL output; cannot run healthcheck." >&2
-            exit 1
-          fi
-
-          if [ -z "${EXPECTED_COMMIT_SHA:-}" ]; then
-            echo "Missing expected commit SHA; cannot verify platform deployment version." >&2
-            exit 1
-          fi
-
-          HEALTHCHECK_URL="${PLATFORM_URL%/}/__platform/health"
-          echo "Healthcheck URL: $HEALTHCHECK_URL"
-
-          attempts=20
-          delay_seconds=3
-
-          for i in $(seq 1 "$attempts"); do
-            echo "Attempt $i/$attempts"
-            if curl --fail --silent --show-error --location --max-time 10 \
-              --header "Accept: application/json" \
-              "$HEALTHCHECK_URL" > platform-health.json && \
-              node -e "const fs = require('node:fs'); const json = JSON.parse(fs.readFileSync('platform-health.json','utf8')); const expected = process.env.EXPECTED_COMMIT_SHA; if (json?.status !== 'ok') { console.error('platform-healthcheck-unexpected-response', json); process.exit(1); } if (json?.commitSha !== expected) { console.error('platform-healthcheck-unexpected-commit-sha', { expected, actual: json?.commitSha }); process.exit(1); } if (json?.cookieSecretConfigured !== true) { console.error('platform-healthcheck-missing-cookie-secret', json); process.exit(1); } console.log('platform-healthcheck-ok', json);"; then
-              exit 0
-            fi
-            sleep "$delay_seconds"
-          done
-
-          echo "Platform worker healthcheck failed after ${attempts} attempts: $HEALTHCHECK_URL" >&2
-          if [ -f platform-health.json ]; then
-            echo "Last response body:" >&2
-            cat platform-health.json >&2
-          fi
-          exit 1
-
-      - name: 🩺 Healthcheck runtime worker (production)
-        if: >-
-          needs.sha-guard.outputs.deploy_runtime == 'true' ||
-          steps.resources.outputs.origin_deploy_mode == 'fresh'
-        shell: bash
-        env:
-          RUNTIME_URL: ${{ steps.deploy_runtime.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
-        run: |
-          set -euo pipefail
-
-          if [ -z "${RUNTIME_URL:-}" ]; then
-            echo "Missing runtime worker deploy URL output; cannot run healthcheck." >&2
-            exit 1
-          fi
-
-          if [ -z "${EXPECTED_COMMIT_SHA:-}" ]; then
-            echo "Missing expected commit SHA; cannot verify runtime deployment version." >&2
-            exit 1
-          fi
-
-          HEALTHCHECK_URL="${RUNTIME_URL%/}/__runtime/health"
-          echo "Healthcheck URL: $HEALTHCHECK_URL"
-
-          attempts=20
-          delay_seconds=3
-
-          for i in $(seq 1 "$attempts"); do
-            echo "Attempt $i/$attempts"
-            if curl --fail --silent --show-error --location --max-time 10 \
-              --header "Accept: application/json" \
-              "$HEALTHCHECK_URL" > runtime-health.json && \
-              node -e "const fs = require('node:fs'); const json = JSON.parse(fs.readFileSync('runtime-health.json','utf8')); const expected = process.env.EXPECTED_COMMIT_SHA; if (json?.status !== 'ok') { console.error('runtime-healthcheck-unexpected-response', json); process.exit(1); } if (json?.commitSha !== expected) { console.error('runtime-healthcheck-unexpected-commit-sha', { expected, actual: json?.commitSha }); process.exit(1); } if (json?.cookieSecretConfigured !== true) { console.error('runtime-healthcheck-missing-cookie-secret', json); process.exit(1); } console.log('runtime-healthcheck-ok', json);"; then
-              exit 0
-            fi
-            sleep "$delay_seconds"
-          done
-
-          echo "Runtime worker healthcheck failed after ${attempts} attempts: $HEALTHCHECK_URL" >&2
-          if [ -f runtime-health.json ]; then
-            echo "Last response body:" >&2
-            cat runtime-health.json >&2
           fi
           exit 1
 
@@ -1581,6 +1496,34 @@ jobs:
           # ship gate.
           node tools/ci/reindex-capabilities.ts --url "$DEPLOY_URL" --phases capabilities
 
+      - name: 🚨 Send deploy failure and fleet health to status Worker
+        if: ${{ failure() || cancelled() }}
+        env:
+          STATUS_INCIDENT_EVENT_SECRET:
+            ${{ secrets.STATUS_INCIDENT_EVENT_SECRET }}
+          DEPLOY_OUTCOME: ${{ cancelled() && 'cancelled' || 'failure' }}
+        run: |
+          set -euo pipefail
+          test -n "$STATUS_INCIDENT_EVENT_SECRET" || { echo "Deploy alert bearer is not configured." >&2; exit 1; }
+          payload="$(jq -nc --arg run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg outcome "$DEPLOY_OUTCOME" '{run: $run, attempt: $attempt, outcome: $outcome}')"
+          printf 'Authorization: Bearer %s\n' "$STATUS_INCIDENT_EVENT_SECRET" | \
+            curl --silent --show-error --fail --max-time 25 --retry 2 --retry-all-errors --retry-max-time 50 \
+              -H @- -H 'Content-Type: application/json' --data "$payload" https://status.kody.codes/__maintenance/deploy-alert
+
+      - name: 🚨 Production deploy rollback instructions
+        if: ${{ always() && (failure() || cancelled()) }}
+        shell: bash
+        run: |
+          echo '::error title=Production deploy incomplete::If any callee was promoted and rollback is safe, roll back first. Run npm run rollback:workers from a Wrangler-authenticated checkout with KODY_ROLLBACK_CANARY_PACKAGE configured; review the plan and type ROLL BACK in the terminal.'
+          {
+            echo '### Production deploy incomplete'
+            echo 'If the live tuple is wrong and rollback is safe, freeze the deploy queue and run:'
+            echo '```sh'
+            echo 'npm run rollback:workers'
+            echo '```'
+            echo 'Use a Wrangler-authenticated checkout with KODY_ROLLBACK_CANARY_PACKAGE configured. Verify the plan and type ROLL BACK. Start within 10 minutes; complete within 20.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: 🔎 Check for undeployed Worker versions (on failure)
         if: failure()
         continue-on-error: true
@@ -1639,6 +1582,9 @@ jobs:
             "ECP_FRAME_SIGNING_KEYS": ${{ toJSON(secrets.ECP_FRAME_SIGNING_KEYS)
             }}, "GITHUB_TOKEN": ${{ toJSON(secrets.GITHUB_TOKEN) }},
             "KIT_API_KEY": ${{ toJSON(secrets.KIT_API_KEY) }},
+            "KODY_FLEET_CLI_TOKEN": ${{ toJSON(secrets.KODY_FLEET_CLI_TOKEN) }},
+            "KODY_FLEET_EXECUTE_TOKEN": ${{
+            toJSON(secrets.KODY_FLEET_EXECUTE_TOKEN) }},
             "OAUTH_DISCORD_CLIENT_ID": ${{
             toJSON(secrets.OAUTH_DISCORD_CLIENT_ID) }},
             "OAUTH_DISCORD_CLIENT_SECRET": ${{
@@ -1728,24 +1674,11 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 📟 Deploy status worker
     timeout-minutes: 8
-    # Deploys after the main worker so the status prober never probes a
-    # production worker that predates the endpoints it expects (for example
-    # /health/components), which would open spurious incidents.
     needs:
       - sha-guard
       - require-worker-tokens
-      - deploy
-    # always() is required: `deploy` itself uses always() so it can run
-    # after skipped jobs/highlight siblings. Without always() here, GitHub
-    # skips this job whenever those siblings were skipped — even when the
-    # path filter set deploy_status_worker=true (see #2143: guard matched
-    # packages/status/ but this job never started).
-    # require-worker-tokens already gated STATUS (and APP/RUNTIME) before any
-    # sibling mutation; re-check here only if that job somehow did not run.
     if: >-
-      always() && !cancelled() && needs.sha-guard.result == 'success' &&
-      needs.require-worker-tokens.result == 'success' && needs.deploy.result ==
-      'success' && needs.sha-guard.outputs.should_deploy == 'true' &&
+      needs.sha-guard.outputs.should_deploy == 'true' &&
       needs.sha-guard.outputs.deploy_status_worker == 'true'
     environment:
       name: production
@@ -1771,16 +1704,21 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
+          FLEET_CANARY_PACKAGE: ${{ vars.KODY_ROLLBACK_CANARY_PACKAGE }}
+          PLATFORM_ORIGIN: ${{ vars.KODY_PLATFORM_ORIGIN }}
         run: |
           set -euo pipefail
 
+          : "${PLATFORM_ORIGIN:?Set KODY_PLATFORM_ORIGIN to the production platform workers.dev origin}"
           deploy_attempts=3
           deploy_delay_seconds=10
           for attempt in $(seq 1 "$deploy_attempts"); do
             echo "Status worker deploy attempt $attempt/$deploy_attempts"
             set +e
             npm run status:deploy -- \
-              --var "BUILD_COMMIT:${DEPLOY_COMMIT_SHA}" 2>&1 | tee status-deploy.log
+              --var "BUILD_COMMIT:${DEPLOY_COMMIT_SHA}" \
+              --var "PLATFORM_ORIGIN:${PLATFORM_ORIGIN}" \
+              --var "FLEET_CANARY_PACKAGE:${FLEET_CANARY_PACKAGE}" 2>&1 | tee status-deploy.log
             deploy_status="${PIPESTATUS[0]}"
             set -e
             if [ "$deploy_status" -eq 0 ]; then
@@ -1829,6 +1767,36 @@ jobs:
           fi
           printf '%s' "$STATUS_INCIDENT_EVENT_SECRET" | npx wrangler secret put \
             STATUS_INCIDENT_EVENT_SECRET --config packages/status/wrangler.jsonc
+
+      - name: 🔐 Sync Discord ops-alerts webhook
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          STATUS_DISCORD_OPS_WEBHOOK: ${{ secrets.STATUS_DISCORD_OPS_WEBHOOK }}
+        run: |
+          set -euo pipefail
+          if [ -z "$STATUS_DISCORD_OPS_WEBHOOK" ]; then
+            echo "::warning::STATUS_DISCORD_OPS_WEBHOOK is not configured."
+            exit 0
+          fi
+          printf '%s' "$STATUS_DISCORD_OPS_WEBHOOK" | npx wrangler secret put \
+            STATUS_DISCORD_OPS_WEBHOOK --config packages/status/wrangler.jsonc
+
+      - name: 🔐 Sync scoped status fleet canary tokens
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          KODY_FLEET_EXECUTE_TOKEN: ${{ secrets.KODY_FLEET_EXECUTE_TOKEN }}
+          KODY_FLEET_CLI_TOKEN: ${{ secrets.KODY_FLEET_CLI_TOKEN }}
+        run: |
+          set -euo pipefail
+          for name in KODY_FLEET_EXECUTE_TOKEN KODY_FLEET_CLI_TOKEN; do
+            if [ -z "${!name}" ]; then
+              echo "::warning::$name is not configured."
+            else
+              printf '%s' "${!name}" | npx wrangler secret put "$name" --config packages/status/wrangler.jsonc
+            fi
+          done
 
       - name: 🔐 Sync status worker Grok Bot wake secrets
         env:

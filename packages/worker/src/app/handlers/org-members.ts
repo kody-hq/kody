@@ -1,4 +1,11 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { proveMembershipEffects } from '#worker/orgs/access-delegation.ts'
+import {
+	hasMemberAccessReview,
+	reviewMemberAccess,
+	type MemberAccessReview,
+} from '#worker/orgs/offboarding.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
@@ -23,6 +30,7 @@ import {
 	isSeatRole,
 	removalDenial,
 	roleChangeDenial,
+	roleLosesAccess,
 } from '#worker/orgs/admin-role-rules.ts'
 import { buildUserAvatarUrl } from '#worker/community/public-urls.ts'
 import { normalizeEmailAddress } from '#worker/email/address.ts'
@@ -51,6 +59,7 @@ import { onMemberSoftRemoved } from '#worker/orgs/member-offboarding.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import {
 	countLiveOwners,
+	countMemberCredentialsByPerson,
 	getLiveOrgMembership,
 	listOrgMembers,
 	listPendingOrgInvites,
@@ -158,13 +167,35 @@ export async function loadOrgMemberInviteLinks(db: D1Database, orgId: string) {
 	return links.flatMap((link) => toInviteLinkView(link, teamNames))
 }
 
+async function canAssignInviteTeam(
+	input: { env: Env; user: Parameters<typeof orgHasPermission>[1] },
+	teamId: string,
+) {
+	try {
+		await proveMembershipEffects({
+			actor: { env: input.env, request: input.user.request },
+			teamIds: [teamId],
+			operation: ['member:write'],
+		})
+		return true
+	} catch (error) {
+		if (error instanceof McpCallerError) return false
+		throw error
+	}
+}
+
 export async function loadAssignableInviteTeams(input: {
 	env: Env
 	user: Parameters<typeof orgHasPermission>[1]
 	orgId: string
 }) {
 	const teams = await listTeams(input.env.APP_DB, input.orgId)
-	return teams.map(({ id, slug, name }) => ({ id, slug, name }))
+	const choices = await Promise.all(
+		teams.map(async ({ id, slug, name }) =>
+			(await canAssignInviteTeam(input, id)) ? { id, slug, name } : null,
+		),
+	)
+	return choices.filter((team) => team !== null)
 }
 
 export async function loadOrgMembersData(input: {
@@ -190,10 +221,61 @@ export async function loadOrgMembersData(input: {
 		includeInvites ? listTeams(input.env.APP_DB, input.org.id) : [],
 	])
 	const teamNamesById = new Map(teams.map((team) => [team.id, team.name]))
+	const role = input.user.request.membership?.role
+	const credentialCounts =
+		role === 'owner' || role === 'admin'
+			? await countMemberCredentialsByPerson(
+					input.env.APP_DB,
+					input.org.id,
+					members.map(({ userId }) => userId),
+				)
+			: null
+	const roles: ReadonlyArray<OrgRole> = ['owner', 'admin', 'member', 'billing']
+	const optionsFor = (currentRole?: OrgRole) =>
+		Promise.all(
+			roles
+				.filter((role) => role !== currentRole)
+				.map(async (role) => {
+					try {
+						await proveMembershipEffects({
+							actor: { env: input.env, request: input.user.request },
+							role,
+							currentRole,
+							operation: ['member:write'],
+						})
+						return role
+					} catch (error) {
+						if (error instanceof McpCallerError) return null
+						throw error
+					}
+				}),
+		).then((options) =>
+			options.filter((role): role is OrgRole => role !== null),
+		)
+	const [inviteRoles, roleOptions, inviteTeamIds] = canManage
+		? await Promise.all([
+				optionsFor(),
+				Promise.all(
+					[...new Set(members.map((member) => member.role))].map(
+						async (role) => [role, await optionsFor(role)] as const,
+					),
+				).then(Object.fromEntries),
+				Promise.all(
+					teams.map(async (team) =>
+						(await canAssignInviteTeam(input, team.id)) ? team.id : null,
+					),
+				).then((ids) => ids.filter((id) => id !== null)),
+			])
+		: ([[], {}, []] as const)
 	return {
 		ok: true,
 		org: input.org,
-		members: members.map(toMemberView),
+		members: members.map((member) => ({
+			...toMemberView(member),
+			...(credentialCounts
+				? { credentialCount: credentialCounts.get(member.userId) ?? 0 }
+				: {}),
+		})),
 		invites: invites.map(toInviteView),
 		inviteLinks: inviteLinks.flatMap((link) =>
 			toInviteLinkView(link, teamNamesById),
@@ -204,6 +286,9 @@ export async function loadOrgMembersData(input: {
 			name: team.name,
 		})),
 		canManage,
+		inviteRoles: [...inviteRoles],
+		roleOptions,
+		inviteTeamIds: [...inviteTeamIds],
 	}
 }
 
@@ -275,6 +360,11 @@ export async function setOrganizationMemberRole({
 		return operationResult({ ok: false, error: roleDenial }, 403)
 	}
 	const demotingOwner = membership.role === 'owner' && role !== 'owner'
+	const review = roleLosesAccess(membership.role, role)
+		? await reviewMemberAccess(env.APP_DB, access.org.id, userId)
+		: undefined
+	const accessReview =
+		review && hasMemberAccessReview(review) ? review : undefined
 	if (demotingOwner) {
 		const owners = await countLiveOwners(env.APP_DB, access.org.id)
 		if (owners <= 1) {
@@ -298,6 +388,14 @@ export async function setOrganizationMemberRole({
 			userId,
 			audit: orgAuditWriterFromRequest(env, user.request),
 			role,
+			expectedRole: membership.role,
+			accessReview,
+			...(await proveMembershipEffects({
+				actor: { env, request: user.request },
+				role,
+				currentRole: membership.role,
+				operation: ['member:write'],
+			})),
 			protectLastOwner: demotingOwner,
 		})
 	} catch (error) {
@@ -313,7 +411,10 @@ export async function setOrganizationMemberRole({
 			orgId: access.org.id,
 		})
 	}
-	return operationResult({ ok: true as const })
+	return operationResult({
+		ok: true as const,
+		...(accessReview ? { accessReview } : {}),
+	})
 }
 export async function removeOrganizationMember({
 	request,
@@ -375,8 +476,9 @@ export async function removeOrganizationMember({
 			)
 		}
 	}
+	let accessReview: MemberAccessReview | undefined
 	try {
-		await onMemberSoftRemoved({
+		accessReview = await onMemberSoftRemoved({
 			env,
 			orgId: access.org.id,
 			userId,
@@ -396,7 +498,10 @@ export async function removeOrganizationMember({
 			orgId: access.org.id,
 		})
 	}
-	return operationResult({ ok: true as const })
+	return operationResult({
+		ok: true as const,
+		...(accessReview ? { accessReview } : {}),
+	})
 }
 export async function inviteOrganizationMember({
 	request,
@@ -412,6 +517,7 @@ export async function inviteOrganizationMember({
 	email?: unknown
 	username?: unknown
 	role?: unknown
+	teamIds?: ReadonlyArray<string>
 	orgSlug?: string
 }) {
 	const access = await resolveOrgManagementAccess({
@@ -466,29 +572,50 @@ export async function inviteOrganizationMember({
 	}
 	const token = generateInviteToken()
 	const tokenHash = await sha256Hex(token)
-	const created = await createInvite({
-		db: env.APP_DB,
-		orgId: access.org.id,
-		kind: 'membership',
-		role,
-		inviteeEmail,
-		inviteeUsername,
-		invitedByUserId: user.mcpUser.userId,
-		tokenHash,
-		audit: orgAuditWriterFromRequest(env, user.request),
-	})
-	return operationResult({
-		ok: true as const,
-		invite: {
-			id: created.id,
-			expiresAt: created.expiresAt,
-			token,
-			prompt: inviteAcceptPrompt({
-				orgSlug: access.org.slug,
-				token,
+	try {
+		const created = await createInvite({
+			db: env.APP_DB,
+			orgId: access.org.id,
+			kind: 'membership',
+			role,
+			teamIds: fields.teamIds,
+			inviteeEmail,
+			inviteeUsername,
+			invitedByUserId: user.mcpUser.userId,
+			tokenHash,
+			effects: await proveMembershipEffects({
+				actor: { env, request: user.request },
+				role,
+				teamIds: fields.teamIds,
+				operation: ['member:write'],
 			}),
-		},
-	})
+			audit: orgAuditWriterFromRequest(env, user.request),
+		})
+		return operationResult({
+			ok: true as const,
+			invite: {
+				id: created.id,
+				expiresAt: created.expiresAt,
+				token,
+				prompt: inviteAcceptPrompt({
+					orgSlug: access.org.slug,
+					token,
+				}),
+			},
+		})
+	} catch (error) {
+		reportHandledError('create-organization-member-invite', error)
+		return operationResult(
+			{
+				ok: false,
+				error:
+					error instanceof Error
+						? error.message
+						: 'Unable to create that invite.',
+			},
+			403,
+		)
+	}
 }
 export async function createOrganizationInviteLink({
 	request,
@@ -570,6 +697,7 @@ export async function createOrganizationInviteLink({
 			orgId: access.org.id,
 			target: { kind: 'membership', role },
 			createdByUserId: user.mcpUser.userId,
+			actor: { env, request: user.request },
 			tokenHash,
 			allowedEmailDomains,
 			teamIds,

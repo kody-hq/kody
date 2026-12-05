@@ -6,6 +6,8 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import type { EffectivePermissions } from '#worker/authorization/authorize.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 
 const mockModule = vi.hoisted(() => ({
 	resolveOwnedUserRepo: vi.fn(),
@@ -38,16 +40,6 @@ vi.mock('#worker/authorization/authorize.ts', async () => {
 		...actual,
 		computeEffectivePermissions: (...args: Array<unknown>) =>
 			mockModule.computeEffectivePermissions(...args),
-		// authorizeOrgWide closes over the real computeEffectivePermissions;
-		// rebind it so tests control EffectivePermissions.
-		authorizeOrgWide: async (
-			_ctx: { env: Env; request: unknown },
-			permission: OrgPermission,
-		) => {
-			const access = await mockModule.computeEffectivePermissions()
-			const decision = actual.checkOrgWide(access, permission)
-			if (!decision.allowed) throw decision.error
-		},
 	}
 })
 
@@ -152,16 +144,47 @@ async function getRemote(
 		access,
 		scopes = null,
 	}: {
-		access: ReturnType<typeof orgWideAccess>
+		access: EffectivePermissions
 		scopes?: Array<OrgPermission> | null
 	},
 ) {
 	mockModule.computeEffectivePermissions.mockResolvedValue(access)
 	return repoGetGitRemoteCapability.handler(args, {
-		env: { APP_DB: {} } as unknown as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: 'user-1',
+				personId: 'user-1',
+				resourceType: 'package',
+				resourceId: 'package-1',
+				permissions: ['package:read'],
+			}),
+		} as Env,
 		callerContext: callerContextWithScopes(scopes),
 	})
 }
+
+test('repoGetGitRemote issues read and write remotes to an Owner without grants, capped by token scope', async () => {
+	resetMocks()
+	const { createToken } = mockRepoRemote()
+	const access = { ...orgWideAccess([]), isOwner: true }
+	await expect(getRemote({ name: 'notes' }, { access })).resolves.toMatchObject(
+		{ scope: 'write' },
+	)
+	const readOnly = {
+		...access,
+		credentialScopes: new Set<OrgPermission>(['package:read']),
+	}
+	await expect(
+		getRemote(
+			{ name: 'notes' },
+			{ access: readOnly, scopes: ['package:read'] },
+		),
+	).resolves.toMatchObject({ scope: 'read' })
+	expect(createToken.mock.calls.map(([scope]) => scope)).toEqual([
+		'write',
+		'read',
+	])
+})
 
 test('repoGetGitRemote defaults to write for org-wide package:write', async () => {
 	resetMocks()

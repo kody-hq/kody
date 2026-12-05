@@ -4,8 +4,15 @@ import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
-import { authorizeSurface } from '#worker/authorization/authorize.ts'
+import {
+	requireMcpRequest,
+	requireMcpUser,
+} from '#mcp/capabilities/meta/require-user.ts'
+import { authorize, authorizeSurface } from '#worker/authorization/authorize.ts'
+import {
+	credentialResource,
+	missingCredentialResource,
+} from '#worker/credentials/credential-ids.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import {
@@ -22,12 +29,16 @@ import {
 	buildSecretProviderPackageApprovalUrl,
 	buildSecretProviderUsageUrl,
 } from '#mcp/secrets/secret-providers/approval-url.ts'
-import { inspectSecretProviderPackageGrant } from '#mcp/secrets/secret-providers/service.ts'
+import {
+	getSecretProviderBinding,
+	inspectSecretProviderPackageGrant,
+	normalizeProviderId,
+} from '#mcp/secrets/secret-providers/service.ts'
 import {
 	authorizeIntegration,
 	authorizeMcpServer,
 } from '#mcp/capabilities/integrations/authorize-integration.ts'
-import { authorizeSecret, authorizeSecretOrgWide } from './authorize-secret.ts'
+import { authorizeSecret } from './authorize-secret.ts'
 import { canonicalIntegrationName } from '../integrations/integration-shared.ts'
 import {
 	buildIntegrationPackageApprovalUrl,
@@ -228,12 +239,27 @@ async function handleSecretProvider(
 	args: Extract<ResourceLockInput, { kind: 'secret_provider' }>,
 	ctx: CapabilityContext,
 ) {
-	await authorizeSecretOrgWide(ctx, 'secret:use')
+	const request = requireMcpRequest(ctx.callerContext)
+	const providerId = normalizeProviderId(args.provider)
+	const binding = await getSecretProviderBinding(ctx.env.APP_DB, {
+		userId: request.org.id,
+		providerId,
+	})
+	await authorize(
+		{ env: ctx.env, request },
+		'secret:use',
+		binding
+			? credentialResource(request.org.id, {
+					id: binding.credentialId,
+					name: providerId,
+				})
+			: missingCredentialResource(request.org.id, providerId),
+	)
 	try {
 		const state = await inspectSecretProviderPackageGrant({
 			env: ctx.env,
 			userId: ownerIdFromCaller(ctx.callerContext),
-			providerId: args.provider,
+			providerId,
 			ref: args.ref,
 			packageId: args.package_id,
 		})

@@ -10,7 +10,7 @@ import {
 } from '#app/org-management-access.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { accessGrantCapability } from '#mcp/capabilities/access/access-grants.ts'
-import { createMcpCallerContext } from '#mcp/context.ts'
+import { proveGrantOperation } from '#mcp/capabilities/access/shared.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import type {
 	OrgSubjectAccessGrant,
@@ -19,27 +19,57 @@ import type {
 	OrgSubjectAccessWriteResult,
 } from '#universal/loader-data.ts'
 import type { OrgSubjectAccessItem } from '#universal/org-people-mutations.ts'
+import { credentialPermissionLevels } from '#universal/credential-permission-levels.ts'
+import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
+	loadEffectiveFromCompile,
 	packageResource,
 	type EffectivePermissions,
 } from '#worker/authorization/authorize.ts'
+import {
+	compileAccessForRequest,
+	withoutUnifiedPermissionLegacyFloor,
+} from '#worker/authorization/access-compile.ts'
 import { buildUserAvatarUrl } from '#worker/community/public-urls.ts'
+import {
+	canAdministerOrgCredentialGrants,
+	isOrgCredentialAccessPermission,
+} from '#worker/authorization/assert-can-confer.ts'
 import {
 	credentialPermissionFamily,
 	credentialResource,
+	getOrgCredential,
+	listOrgCredentialGrantInventory,
 	listOrgCredentialsByIds,
+	type OrgCredential,
 } from '#worker/credentials/credential-ids.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
-import { listGrants } from '#worker/orgs/access-writes.ts'
+import { listGrants, upsertGrant } from '#worker/orgs/access-writes.ts'
+import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import { listOrgGrantsForView } from '#worker/orgs/org-grants-view.ts'
 import { listTeams } from '#worker/orgs/org-teams-list.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import { isOrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { countOrgMembers, grantRevokeAllowed } from './org-grants.ts'
 
 const maxPackageOptions = 200
 const maxCredentialOptions = 200
+
+async function loadCredentialGrantAccess(input: {
+	env: Env
+	user: AuthenticatedAppUser
+}) {
+	const {
+		env,
+		user: { request },
+	} = input
+	const access = await withoutUnifiedPermissionLegacyFloor(() =>
+		compileAccessForRequest({ db: env.APP_DB, request }),
+	)
+	return loadEffectiveFromCompile({ env, request }, access)
+}
 
 type AccessSubject = {
 	userId: string
@@ -199,6 +229,7 @@ export async function loadOrgSubjectAccessData(input: {
 					: false,
 		})
 	}
+	if (canManage) await addCredentialEditPermissions(input, grants)
 	return {
 		ok: true,
 		org: input.org,
@@ -258,14 +289,13 @@ async function loadPersonAccess(input: {
 					: false,
 		})
 	}
+	if (canManage) await addCredentialEditPermissions(input, grants)
 	const options =
-		canManage &&
-		subject.role !== 'owner' &&
-		subject.role !== 'admin' &&
-		input.includeOptions !== false
+		canManage && input.includeOptions !== false
 			? await loadGrantOptions(
 					input,
 					grants.filter((grant) => grant.via === 'direct'),
+					subject.role === 'owner',
 				)
 			: null
 	return {
@@ -287,7 +317,197 @@ async function loadPersonAccess(input: {
 		},
 		grants,
 		options,
+		credentialPreflight: await loadAtRiskCredentials(input),
 	}
+}
+
+async function loadAtRiskCredentials(input: {
+	env: Env
+	user: AuthenticatedAppUser
+	org: ManagedOrg
+	userId: string
+}) {
+	const access = await loadCredentialGrantAccess(input)
+	if (
+		input.user.request.org.id !== input.org.id ||
+		!canAdministerOrgCredentialGrants(access, input.user.request)
+	)
+		return null
+	const { results } = await input.env.APP_DB.prepare(`
+		SELECT e.id AS enablementId, e.trigger_name AS automationName,
+			json_extract(j.value, '$.credentialId') AS credentialId
+		FROM unified_permission_credential_preflight p
+		JOIN enablements e ON e.org_id = p.org_id AND e.id = p.enablement_id
+		JOIN orgs o ON o.id = p.org_id AND o.access_epoch = p.access_epoch AND o.deleted_at IS NULL
+		LEFT JOIN unified_permission_coverage c ON c.org_id = p.org_id
+		JOIN json_each(p.at_risk_json) j
+		WHERE p.org_id = ? AND e.enabler_user_id = ? AND e.state <> 'off'
+			AND p.inventory_verified = 1 AND c.activated_at IS NULL
+		ORDER BY e.id, credentialId LIMIT 200
+	`)
+		.bind(input.org.id, input.userId)
+		.all<{
+			enablementId: string
+			automationName: string
+			credentialId: string
+		}>()
+	const credentials = await listOrgCredentialsByIds(
+		input.env.APP_DB,
+		input.org.id,
+		results.map((row) => row.credentialId),
+	)
+	return {
+		canGrant: access.isOwner,
+		dependencies: results.flatMap((row) => {
+			const credential = credentials.get(row.credentialId)
+			return credential?.live
+				? [{ ...row, credentialName: credential.name }]
+				: []
+		}),
+	}
+}
+
+export async function grantAtRiskCredentialUse(input: {
+	request: Request
+	env: Env
+	user: AuthenticatedAppUser
+	orgSlug: string
+	userId: string
+	enablementId: string
+	credentialId: string
+}) {
+	const access = await resolveOrgManagementAccess({
+		...input,
+		permission: 'member:write',
+	})
+	if (!access.ok)
+		return operationResult({ ok: false, error: access.error }, access.status)
+	const {
+		env,
+		user: { request },
+	} = input
+	const args = { ...input, org: access.org }
+	const permissionAccess = await loadCredentialGrantAccess(args)
+	if (
+		!permissionAccess.isOwner ||
+		!canAdministerOrgCredentialGrants(permissionAccess, request)
+	)
+		return operationResult(
+			{
+				ok: false,
+				error: 'Only an organization Owner can grant Use from preflight.',
+			},
+			403,
+		)
+	const atRisk = await loadAtRiskCredentials(args)
+	if (
+		!atRisk?.dependencies.some(
+			(row) =>
+				row.enablementId === input.enablementId &&
+				row.credentialId === input.credentialId,
+		)
+	)
+		return operationResult(
+			{
+				ok: false,
+				error:
+					'This dependency is no longer in the verified preflight. Refresh the report.',
+			},
+			409,
+		)
+	const db = env.APP_DB
+	const credential = await getOrgCredential(
+		db,
+		access.org.id,
+		input.credentialId,
+	)
+	if (!credential?.live)
+		return operationResult(
+			{ ok: false, error: 'Organization credential not found.' },
+			404,
+		)
+	const { authority } = await proveGrantOperation(
+		{ env, request },
+		'credential',
+		credential.id,
+		'grant',
+	)
+	const family = credentialPermissionFamily(credential.kind)
+	const existing = (
+		await listGrants({
+			db,
+			orgId: access.org.id,
+			resourceType: 'credential',
+			resourceId: credential.id,
+			subjectType: 'user',
+			subjectId: input.userId,
+		})
+	).find((grant) => !grant.backfillSource)
+	if (existing?.expiresAt)
+		return operationResult(
+			{
+				ok: false,
+				error: 'Use the grant editor to change this expiring grant.',
+			},
+			409,
+		)
+	await upsertGrant({
+		db,
+		authority: {
+			...authority,
+			predicates: [
+				{
+					sql: `EXISTS (
+						SELECT 1 FROM unified_permission_credential_preflight p
+						JOIN orgs o ON o.id = p.org_id AND o.access_epoch = p.access_epoch
+						JOIN enablements e ON e.org_id = p.org_id AND e.id = p.enablement_id
+						LEFT JOIN unified_permission_coverage c ON c.org_id = p.org_id
+						JOIN json_each(p.at_risk_json) dependency
+						WHERE p.org_id = ? AND p.enablement_id = ? AND e.enabler_user_id = ?
+							AND e.state <> 'off' AND p.inventory_verified = 1 AND c.activated_at IS NULL
+							AND json_extract(dependency.value, '$.credentialId') = ?
+					)`,
+					binds: [
+						access.org.id,
+						input.enablementId,
+						input.userId,
+						credential.id,
+					],
+				},
+				{
+					sql: `NOT EXISTS (
+						SELECT 1 FROM grants WHERE org_id = ? AND resource_type = 'credential'
+							AND resource_id = ? AND subject_type = 'user' AND subject_id = ?
+							AND deleted_at IS NULL AND backfill_source IS NULL
+							AND (id IS NOT ? OR updated_at IS NOT ?)
+					)`,
+					binds: [
+						access.org.id,
+						credential.id,
+						input.userId,
+						existing?.id ?? null,
+						existing?.updatedAt ?? null,
+					],
+				},
+			],
+		},
+		orgId: access.org.id,
+		resourceType: 'credential',
+		resourceId: credential.id,
+		family,
+		subject: { type: 'user', id: input.userId },
+		preset: null,
+		permissions: [
+			...new Set([
+				...(existing?.permissions.filter(isOrgPermission) ?? []),
+				family === 'secret' ? 'secret:use' : 'integration:use',
+			] as const),
+		],
+		preserveUnchangedPermissions: true,
+		createdByUserId: input.user.mcpUser.userId,
+		audit: orgAuditWriterFromRequest(env, request),
+	})
+	return operationResult({ ok: true as const })
 }
 
 export async function loadOrgSubjectGrantOptions(input: {
@@ -302,13 +522,44 @@ export async function loadOrgSubjectGrantOptions(input: {
 	const target = await resolveGrantTarget(db, input.org, input.subject)
 	if (!target.ok) return null
 	const direct = await listGrants({ db, orgId: input.org.id, ...target })
-	return loadGrantOptions(input, direct)
+	return loadGrantOptions(input, direct, target.owner)
+}
+
+async function addCredentialEditPermissions(
+	input: { env: Env; user: AuthenticatedAppUser; org: ManagedOrg },
+	grants: Array<OrgSubjectAccessGrant>,
+) {
+	const db = input.env.APP_DB
+	const editable = grants.filter(
+		(grant) =>
+			grant.via === 'direct' &&
+			grant.canRevoke &&
+			grant.resourceType === 'credential' &&
+			grant.preset === null,
+	)
+	if (editable.length > 0) {
+		const access = await loadCredentialGrantAccess(input)
+		const credentials = await listOrgCredentialsByIds(db, input.org.id, [
+			...new Set(editable.map((grant) => grant.resourceId)),
+		])
+		for (const grant of editable) {
+			const credential = credentials.get(grant.resourceId)
+			if (!credential?.live) continue
+			grant.credentialEditPermissions = getCredentialGrantPermissions(
+				access,
+				input.org.id,
+				credential,
+				canAdministerOrgCredentialGrants(access, input.user.request),
+			)
+		}
+	}
 }
 
 /** Packages and credentials in this organization the viewer may share. */
 async function loadGrantOptions(
 	input: { env: Env; user: AuthenticatedAppUser; org: ManagedOrg },
 	grants: ReadonlyArray<{ resourceType: string; resourceId: string }>,
+	onlyCredentials = false,
 ): Promise<{
 	packages: Array<OrgSubjectAccessOption>
 	credentials: Array<OrgSubjectAccessOption>
@@ -322,20 +573,22 @@ async function loadGrantOptions(
 		request: input.user.request,
 	})
 	const [packageRows, credentials] = await Promise.all([
-		db
-			.prepare(
-				`SELECT id, name, kody_id, has_app FROM saved_packages
+		onlyCredentials
+			? { results: [] }
+			: db
+					.prepare(
+						`SELECT id, name, kody_id, has_app FROM saved_packages
 			 WHERE user_id = ? AND deleted_at IS NULL
 			 ORDER BY name ASC LIMIT ?`,
-			)
-			.bind(input.org.id, maxPackageOptions)
-			.all<{
-				id: string
-				name: string | null
-				kody_id: string | null
-				has_app: number | null
-			}>(),
-		loadCredentialOptions(input, access, direct),
+					)
+					.bind(input.org.id, maxPackageOptions)
+					.all<{
+						id: string
+						name: string | null
+						kody_id: string | null
+						has_app: number | null
+					}>(),
+		loadCredentialOptions(input, direct),
 	])
 	const packages: Array<OrgSubjectAccessOption> = []
 	for (const row of packageRows.results ?? []) {
@@ -374,9 +627,38 @@ async function loadGrantOptions(
 
 async function loadCredentialOptions(
 	input: { env: Env; user: AuthenticatedAppUser; org: ManagedOrg },
-	access: EffectivePermissions,
 	direct: ReadonlySet<string>,
 ): Promise<Array<OrgSubjectAccessOption>> {
+	const access = await loadCredentialGrantAccess(input)
+	if (
+		!input.org.personal &&
+		canAdministerOrgCredentialGrants(access, input.user.request)
+	) {
+		const inventory = await listOrgCredentialGrantInventory(
+			input.env.APP_DB,
+			input.org.id,
+			maxCredentialOptions,
+		)
+		return inventory.flatMap((credential) =>
+			direct.has(`credential:${credential.id}`)
+				? []
+				: [
+						{
+							resourceType: 'credential',
+							resourceId: credential.id,
+							label: credential.name,
+							detail: credentialKindLabel(credential.kind),
+							appGrantable: false,
+							credentialPermissions: getCredentialGrantPermissions(
+								access,
+								input.org.id,
+								credential,
+								true,
+							),
+						},
+					],
+		)
+	}
 	const listed = (
 		await listCredentialsForViewer({
 			env: input.env,
@@ -397,15 +679,12 @@ async function loadCredentialOptions(
 	for (const item of listed) {
 		const credential = rows.get(item.id)
 		if (!credential?.live) continue
-		const family = credentialPermissionFamily(credential.kind)
-		const allowed = checkPermission(
+		const credentialPermissions = getCredentialGrantPermissions(
 			access,
-			family === 'secret'
-				? 'secret:manage_access'
-				: 'integration:manage_access',
-			credentialResource(input.org.id, credential),
-		).allowed
-		if (!allowed) continue
+			input.org.id,
+			credential,
+		)
+		if (credentialPermissions.length === 0) continue
 		options.push({
 			resourceType: 'credential',
 			resourceId: item.id,
@@ -419,10 +698,36 @@ async function loadCredentialOptions(
 				.filter(Boolean)
 				.join(' · '),
 			appGrantable: false,
+			credentialPermissions,
 		})
 		if (options.length >= maxCredentialOptions) break
 	}
 	return options
+}
+
+function getCredentialGrantPermissions(
+	access: EffectivePermissions,
+	orgId: ManagedOrg['id'],
+	credential: OrgCredential,
+	administer = false,
+) {
+	const family = credentialPermissionFamily(credential.kind)
+	const resource = credentialResource(orgId, credential)
+	const manages = checkPermission(
+		access,
+		`${family}:manage_access`,
+		resource,
+	).allowed
+	if (!administer && !manages) {
+		return []
+	}
+	return credentialPermissionLevels(family)
+		.map(({ permission }) => permission)
+		.filter(
+			(permission) =>
+				(administer && isOrgCredentialAccessPermission(family, permission)) ||
+				(manages && checkPermission(access, permission, resource).allowed),
+		)
 }
 
 function credentialKindLabel(kind: string) {
@@ -430,8 +735,10 @@ function credentialKindLabel(kind: string) {
 		case 'secret':
 			return 'Secret'
 		case 'oauth':
+		case 'integration':
 			return 'Integration'
 		case 'mcp':
+		case 'mcp-server':
 			return 'MCP server'
 		case 'url':
 			return 'URL'
@@ -439,6 +746,8 @@ function credentialKindLabel(kind: string) {
 			return 'Login'
 		case 'signing':
 			return 'Signing key'
+		case 'vault':
+			return 'Vault'
 		default:
 			return 'Credential'
 	}
@@ -497,18 +806,28 @@ export async function grantOrganizationSubjectAccess({
 	if (!target.ok) {
 		return operationResult({ ok: false, error: target.error }, 400)
 	}
-	const ctx = {
-		env,
-		callerContext: createMcpCallerContext({
-			baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
-			source: { kind: 'session' },
-			executionOrigin: 'interactive',
-			user: user.mcpUser,
-			orgBinding: {
-				org: user.request.org,
-				role: user.request.membership?.role ?? null,
+	if (
+		target.owner &&
+		items.some((item) => item.resourceType !== 'credential')
+	) {
+		return operationResult(
+			{
+				ok: false,
+				error: 'Only credential grants can be assigned to an Owner here.',
 			},
-		}),
+			400,
+		)
+	}
+	const ctx: CapabilityContext = {
+		env,
+		callerContext: {
+			baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
+			executionOrigin: 'interactive',
+			repoContext: null,
+			storageContext: null,
+			user: user.mcpUser,
+			request: user.request,
+		},
 	}
 	const results: Array<OrgSubjectAccessWriteResult> = []
 	for (const item of items) {
@@ -520,6 +839,7 @@ export async function grantOrganizationSubjectAccess({
 					subject_type: target.subjectType,
 					subject_id: target.subjectId,
 					preset: item.preset,
+					permissions: item.permissions,
 				},
 				ctx,
 			)
@@ -541,7 +861,12 @@ async function resolveGrantTarget(
 	org: ManagedOrg,
 	ref: OrgAccessSubjectRef,
 ): Promise<
-	| { ok: true; subjectType: 'user' | 'team' | 'org'; subjectId: string }
+	| {
+			ok: true
+			subjectType: 'user' | 'team' | 'org'
+			subjectId: string
+			owner?: boolean
+	  }
 	| { ok: false; error: string }
 > {
 	if (ref.kind === 'team') {
@@ -568,11 +893,10 @@ async function resolveGrantTarget(
 				'Choose a member or someone who already has access in this organization. Invite new people first.',
 		}
 	}
-	if (subject.role === 'owner' || subject.role === 'admin') {
-		return {
-			ok: false,
-			error: 'Owners and Admins already have full access to this organization.',
-		}
+	return {
+		ok: true,
+		subjectType: 'user',
+		subjectId: subject.userId,
+		owner: subject.role === 'owner',
 	}
-	return { ok: true, subjectType: 'user', subjectId: subject.userId }
 }

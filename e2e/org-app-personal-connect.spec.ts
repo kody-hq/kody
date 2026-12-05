@@ -45,7 +45,7 @@ async function routeMockAuthorize(
 	return authorizations
 }
 
-test('a member connects their own account through the org app, and an owner revokes it', async ({
+test('a member connects and disconnects their own account without exposing it to the org owner', async ({
 	page,
 	browser,
 	baseURL,
@@ -130,7 +130,15 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 		const appSlug = optionHref.searchParams.get('app')!
 		expect(appSlug).toBeTruthy()
 		const detail = `/@${orgSlug}/-/integrations/apps/${appSlug}`
+		await memberPage.goto(detail)
 		const memberSection = memberPage.getByTestId('org-app-member-connections')
+		await expect(
+			memberSection.getByRole('link', { name: 'Connect your own account' }),
+		).toBeVisible()
+		await expect(memberPage.getByTestId('delete-integration')).toHaveCount(0)
+		await expect(
+			memberPage.getByText('Client ID', { exact: true }),
+		).toHaveCount(0)
 		// The documented short form omits `provider`.
 		await memberPage.goto(
 			`/connect/oauth?${new URLSearchParams({ org: orgSlug, app: appSlug, mode: 'personal' })}`,
@@ -169,30 +177,24 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 		).toHaveCount(0)
 		await captureBothThemes(memberPage, '3-member-app-detail')
 
-		// The owner sees metadata only and revokes it.
 		await page.goto(detail)
 		await waitForClientHydration(page)
 		const ownerSection = page.getByTestId('org-app-member-connections')
-		const list = ownerSection.getByRole('list', {
-			name: "Members' own connections",
-		})
-		await expect(list).toContainText(`@${member.username}`)
-		await expect(list).not.toContainText('rehearsal-secret')
+		await expect(ownerSection).toBeVisible()
+		await expect(ownerSection).not.toContainText(`@${member.username}`)
+		await expect(ownerSection).not.toContainText('rehearsal-secret')
+		await expect(
+			ownerSection.getByTestId('revoke-member-connection'),
+		).toHaveCount(0)
 		await captureBothThemes(page, '4-owner-member-connections')
-		const revoke = list.getByTestId('revoke-member-connection')
+		const revoke = memberSection.getByTestId('revoke-member-connection')
 		await revoke.click()
-		await expect(revoke).toHaveText('Confirm revoke')
+		await expect(revoke).toHaveText('Confirm disconnect')
 		await revoke.click()
 		await expect(
-			ownerSection.getByText(
-				'No other member has connected their own account yet.',
-				{
-					exact: true,
-				},
-			),
+			memberSection.getByRole('link', { name: 'Connect your own account' }),
 		).toBeVisible()
 
-		// Reload the member's existing signed-in page after the owner revokes access.
 		await memberPage.reload()
 		await waitForClientHydration(memberPage)
 		await expect(

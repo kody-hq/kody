@@ -222,3 +222,62 @@ test('resolveGitHttpTargetAccess still resolves cross-org package write when mem
 		resourceOwnerId,
 	)
 })
+
+test('plain repo Git HTTPS intersects Owner authority with the token profile', async () => {
+	resetMocks()
+	seedCrossOrgPackage()
+	resolvePackagePageUrl.mockResolvedValue(null)
+	getUserRepoByName.mockResolvedValue({ id: 'plain-1', name: 'notes' })
+	getEntitySourceByEntity.mockResolvedValue({ id: sourceId, repo_id: repoId })
+	const ownerAccess = {
+		orgId: resourceOwnerId,
+		isOwner: true,
+		permissions: new Set(),
+		resourcePermissions: new Map(),
+		credentialScopes: new Set(['package:read', 'package:write']),
+	}
+	computeEffectivePermissions.mockImplementation(async ({ request }) =>
+		request.credential.profileId
+			? {
+					...ownerAccess,
+					profileChain: {
+						inactive: null,
+						layers: [
+							{
+								id: 'read-profile',
+								name: 'Read',
+								self: true,
+								orgPermissions: new Set(['package:read']),
+								resourcePermissions: new Map(),
+							},
+						],
+					},
+				}
+			: ownerAccess,
+	)
+	const input = {
+		env: { APP_DB: {} } as Env,
+		viewer: { userId: viewerUserId, username: 'viewer' },
+		ownerHandle: 'kody',
+		repoName: 'notes',
+		scopes: ['package:read', 'package:write'] as const,
+		needWrite: true,
+	}
+	await expect(resolveGitHttpTargetAccess(input)).resolves.toMatchObject({
+		resourceKind: 'repo',
+		canRead: true,
+		canWrite: true,
+	})
+	await expect(
+		resolveGitHttpTargetAccess({
+			...input,
+			profile: { id: 'read-profile', orgId: resourceOwnerId },
+		}),
+	).resolves.toMatchObject({ canRead: true, canWrite: false })
+	await expect(
+		resolveGitHttpTargetAccess({
+			...input,
+			profile: { id: 'read-profile', orgId: 'another-org' },
+		}),
+	).resolves.toBeNull()
+})

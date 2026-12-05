@@ -286,11 +286,13 @@ test('a rejected billing access check does not fail Overview', async () => {
 
 test('an Owner gets org run history on the dashboard', async () => {
 	const env = await createEnv()
+	await grantOrgJobRead(env)
 	const result = await getOverview(env, 'acme')
 	expect(result.runHistory).not.toBeNull()
 	expect(mocks.loadOverviewRunHistory).toHaveBeenCalledWith({
 		env,
 		userId: 'org-acme',
+		excludeTargetless: false,
 	})
 })
 
@@ -317,6 +319,7 @@ test('a Member with an org job:read grant gets run history', async () => {
 	expect(mocks.loadOverviewRunHistory).toHaveBeenCalledWith({
 		env,
 		userId: 'org-acme',
+		excludeTargetless: false,
 	})
 })
 

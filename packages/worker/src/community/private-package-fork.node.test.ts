@@ -10,6 +10,10 @@ import { accessGrantCapability } from '#mcp/capabilities/access/access-grants.ts
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import {
+	createdPackageResources,
+	grantCreatorAccess,
+} from '#worker/orgs/creator-access.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import { resolveGitHttpTargetAccess } from '#worker/repo/git-http-target.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -92,6 +96,12 @@ async function seed() {
 			'2026-01-01T00:00:00.000Z',
 		)
 		.run()
+	await grantCreatorAccess({
+		env,
+		orgId: people.owner,
+		creatorUserId: people.owner,
+		resources: createdPackageResources(packageId),
+	})
 	await accessGrantCapability.handler(
 		{
 			resource_type: 'package',

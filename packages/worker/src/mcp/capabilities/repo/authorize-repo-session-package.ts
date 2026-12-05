@@ -4,6 +4,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	authorizePackageRead,
 	authorizePackageWrite,
+	authorizeTargetlessPermission,
 } from '#worker/authorization/authorize.ts'
 import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
 import { getRepoSessionById } from '#worker/repo/repo-sessions.ts'
@@ -24,7 +25,12 @@ async function loadRepoSessionSource(
 		userId: input.userId,
 		sessionId: input.sessionId,
 	})
-	if (!session) {
+	if (
+		!session ||
+		(input.allowMissingSession &&
+			session.expires_at !== null &&
+			Date.parse(session.expires_at) <= Date.now())
+	) {
 		if (input.allowMissingSession) return null
 		throw new McpCallerError('Repo session was not found.')
 	}
@@ -33,14 +39,14 @@ async function loadRepoSessionSource(
 		userId: input.userId,
 	})
 	if (!source) {
+		if (input.allowMissingSession) return null
 		throw new McpCallerError('Repo source was not found for this user.')
 	}
 	return source
 }
 
 /**
- * package:write on the package behind a repo session. Plain repos and jobs
- * are not packages, so a profile does not narrow them.
+ * Authorize writes on the source behind a repo session.
  */
 export async function authorizeRepoSessionPackageWrite(
 	input: RepoSessionAuthorizationInput & {
@@ -51,24 +57,31 @@ export async function authorizeRepoSessionPackageWrite(
 		 */
 		allowMissingSession?: boolean
 	},
-): Promise<void> {
+): Promise<boolean> {
 	const source = await loadRepoSessionSource(input)
-	if (source?.entity_kind !== 'package') return
+	if (!source) return false
+	if (source.entity_kind !== 'package') {
+		await authorizeTargetlessPermission(input, 'package:write')
+		return true
+	}
 	await authorizePackageWrite(
 		{ env: input.env, request: input.request },
 		{ id: source.entity_id, userId: source.user_id },
 	)
+	return true
 }
 
 /**
- * package:read on the package behind a repo session. Sessions belong to the
- * org, so a member reads one only when they may read its package.
+ * Authorize reads on the source behind a repo session.
  */
 export async function authorizeRepoSessionPackageRead(
 	input: RepoSessionAuthorizationInput,
 ): Promise<EntitySourceRow | null> {
 	const source = await loadRepoSessionSource(input)
-	if (source?.entity_kind !== 'package') return null
+	if (source?.entity_kind !== 'package') {
+		await authorizeTargetlessPermission(input, 'package:read')
+		return null
+	}
 	await authorizePackageRead(
 		{ env: input.env, request: input.request },
 		{ id: source.entity_id, userId: source.user_id },

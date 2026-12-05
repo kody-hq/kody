@@ -4,6 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { UpgradeRequiredError } from '#mcp/upgrade-required-error.ts'
 import { toApiError } from '#worker/open-api/errors.ts'
 
@@ -67,7 +68,16 @@ function setup(staged: Record<string, { etag: string }> = {}) {
 		handle,
 	})
 	const head = vi.fn(async (key: string) => staged[key] ?? null)
-	const env = { APP_DB: {}, REPO_SESSION_BLOBS: { head } } as unknown as Env
+	const env = {
+		APP_DB: createFixtureGrantDb({
+			orgId: 'user-1',
+			personId: 'user-1',
+			resourceType: 'package',
+			resourceId: 'existing-package',
+			permissions: ['package:read'],
+		}),
+		REPO_SESSION_BLOBS: { head },
+	} as unknown as Env
 	return { env, head }
 }
 

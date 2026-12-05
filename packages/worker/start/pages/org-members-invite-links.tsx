@@ -93,7 +93,10 @@ export function OrgMembersInviteLinks({
 	})
 	const teams = teamOptions.data ?? []
 	const [creatingLink, setCreatingLink] = useState(false)
-	const [role, setRole] = useState<'member' | 'billing'>('member')
+	const [selectedRole, setRole] = useState<'member' | 'billing'>('member')
+	const role = roles.includes(selectedRole)
+		? selectedRole
+		: (roles[0] ?? 'member')
 	const [label, setLabel] = useState('')
 	const [selectedTeamIds, setSelectedTeamIds] = useState<Array<string>>([])
 	const [domains, setDomains] = useState('')
@@ -373,7 +376,11 @@ export function OrgMembersInviteLinks({
 										}
 									>
 										{(['member', 'billing'] as const).map((value) => (
-											<option key={value} value={value}>
+											<option
+												key={value}
+												value={value}
+												disabled={!roles.includes(value)}
+											>
 												{orgRoleLabel(value)}
 											</option>
 										))}
@@ -466,7 +473,7 @@ export function OrgMembersInviteLinks({
 							<div css={accountActionsCss}>
 								<Button
 									type="submit"
-									disabled={pending}
+									disabled={pending || !roles.includes(role)}
 									variant="primary"
 									data-testid="org-invite-link-copy"
 								>

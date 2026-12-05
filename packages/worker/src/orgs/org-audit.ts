@@ -59,36 +59,37 @@ export function auditDatabaseFromEnvOrThrow(env: Env): D1Database {
 	return resolveAuditDb({ env, orgId: '', action: '', result: 'success' })
 }
 
-export async function logOrgAuditEvent(input: LogOrgAuditEventInput) {
+export function orgAuditEventStatement(input: LogOrgAuditEventInput) {
 	const db = resolveAuditDb(input)
 	const createdAt = input.createdAt ?? new Date().toISOString()
-	await runD1WithRetry(() =>
-		db
-			.prepare(
-				`INSERT INTO org_audit_events (
+	return db
+		.prepare(
+			`INSERT INTO org_audit_events (
 					id, org_id, actor_user_id, actor_username, credential_kind,
 					credential_id, action, resource_type, resource_id, target_user_id,
 					result, details_json, ip_hash, created_at
 				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				input.id ?? crypto.randomUUID(),
-				input.orgId,
-				input.actorUserId ?? null,
-				input.actorUsername ?? null,
-				input.credentialKind ?? null,
-				input.credentialId ?? null,
-				input.action,
-				input.resourceType ?? null,
-				input.resourceId ?? null,
-				input.targetUserId ?? null,
-				input.result,
-				serializeDetails(input),
-				input.ipHash ?? null,
-				createdAt,
-			)
-			.run(),
-	)
+		)
+		.bind(
+			input.id ?? crypto.randomUUID(),
+			input.orgId,
+			input.actorUserId ?? null,
+			input.actorUsername ?? null,
+			input.credentialKind ?? null,
+			input.credentialId ?? null,
+			input.action,
+			input.resourceType ?? null,
+			input.resourceId ?? null,
+			input.targetUserId ?? null,
+			input.result,
+			serializeDetails(input),
+			input.ipHash ?? null,
+			createdAt,
+		)
+}
+
+export async function logOrgAuditEvent(input: LogOrgAuditEventInput) {
+	await runD1WithRetry(() => orgAuditEventStatement(input).run())
 }
 
 async function redactOrgAuditEventsActorIds(

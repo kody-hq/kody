@@ -13,12 +13,12 @@ import {
 	parseApiToken,
 } from '@kody-internal/shared/api-token-format.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import { storedOrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	apiTokenScopeIncludes,
 	normalizeApiTokenScopes,
-	readStoredApiTokenScopes,
 	type ApiTokenScope,
 } from './scopes.ts'
 
@@ -249,7 +249,7 @@ function mapRow(row: Record<string, unknown>): ApiTokenRecord {
 	return {
 		...rest,
 		org_binding: readOrgBinding(row.org_binding),
-		scopes: readStoredApiTokenScopes(scopes_json),
+		scopes: normalizeApiTokenScopes(JSON.parse(scopes_json) as Array<unknown>),
 	}
 }
 
@@ -650,7 +650,7 @@ export async function mintApiToken(input: {
 			record.org_binding,
 			record.name,
 			record.token_hash,
-			JSON.stringify(record.scopes),
+			JSON.stringify(record.scopes.map(storedOrgPermission)),
 			record.idle_ttl_seconds,
 			record.expires_at,
 			record.max_expires_at,

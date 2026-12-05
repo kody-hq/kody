@@ -25,8 +25,100 @@ import {
 import { jobAuditActions, recordJobAudit } from '#worker/jobs/job-audit.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
-import { wipePinnedConnectionsForMember } from '#worker/integrations/pinned-connections.ts'
+import { countMemberCredentialsByPerson } from '#worker/orgs/org-members-list.ts'
+import { detachPinnedConnectionsForMember } from '#worker/integrations/pinned-connections.ts'
 import { syncJobManagerAlarm } from '#worker/jobs/manager-client.ts'
+import {
+	canonicalOrgPermission,
+	isOrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
+
+export async function reviewMemberAccess(
+	db: D1Database,
+	orgId: string,
+	userId: string,
+) {
+	const now = new Date().toISOString()
+	const [grants, invites, links] = await Promise.all([
+		db
+			.prepare(
+				`SELECT g.id, g.resource_type, g.resource_id, g.subject_type, g.subject_id,
+				g.created_by_user_id, g.expires_at, g.backfill_source,
+				COALESCE(json_group_array(gp.permission) FILTER (WHERE gp.permission IS NOT NULL), '[]') AS permissions
+			 FROM grants g LEFT JOIN grant_permissions gp ON gp.grant_id = g.id
+			 WHERE g.org_id = ? AND g.deleted_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > ?)
+			   AND ((g.created_by_user_id = ? AND g.backfill_source IS NULL)
+			        OR (g.backfill_source IS NOT NULL AND g.subject_type = 'user' AND g.subject_id = ?))
+			 GROUP BY g.id ORDER BY g.created_at, g.id`,
+			)
+			.bind(orgId, now, userId, userId)
+			.all<{
+				id: string
+				resource_type: string
+				resource_id: string
+				subject_type: string
+				subject_id: string
+				created_by_user_id: string
+				expires_at: string | null
+				backfill_source: string | null
+				permissions: string
+			}>(),
+		db
+			.prepare(
+				`SELECT id, kind, expires_at FROM invites
+			 WHERE org_id = ? AND invited_by_user_id = ? AND status = 'pending' AND expires_at > ?
+			 ORDER BY created_at, id`,
+			)
+			.bind(orgId, userId, now)
+			.all<{ id: string; kind: string; expires_at: string }>(),
+		db
+			.prepare(
+				`SELECT id, kind, expires_at FROM org_invite_links
+			 WHERE org_id = ? AND created_by_user_id = ? AND status = 'active' AND expires_at > ?
+			   AND (max_uses IS NULL OR use_count < max_uses)
+			 ORDER BY created_at, id`,
+			)
+			.bind(orgId, userId, now)
+			.all<{ id: string; kind: string; expires_at: string }>(),
+	])
+	const records = grants.results.map((row) => ({
+		id: row.id,
+		resourceType: row.resource_type,
+		resourceId: row.resource_id,
+		subjectType: row.subject_type,
+		subjectId: row.subject_id,
+		issuedByUserId: row.created_by_user_id,
+		expiresAt: row.expires_at,
+		backfillSource: row.backfill_source,
+		permissions: [
+			...new Set(
+				(JSON.parse(row.permissions) as Array<unknown>)
+					.map(canonicalOrgPermission)
+					.filter(isOrgPermission),
+			),
+		],
+	}))
+	return {
+		issuedGrants: records.filter((grant) => !grant.backfillSource),
+		heldBackfillGrants: records.filter((grant) => grant.backfillSource),
+		pendingInvites: invites.results.map((row) => ({
+			id: row.id,
+			kind: row.kind,
+			expiresAt: row.expires_at,
+		})),
+		activeInviteLinks: links.results.map((row) => ({
+			id: row.id,
+			kind: row.kind,
+			expiresAt: row.expires_at,
+		})),
+	}
+}
+
+export type MemberAccessReview = Awaited<ReturnType<typeof reviewMemberAccess>>
+
+export function hasMemberAccessReview(review: MemberAccessReview) {
+	return Object.values(review).some((items) => items.length > 0)
+}
 
 export type OffboardingJobDisposition = 'cancel' | 'delete' | 'keep_running'
 
@@ -44,15 +136,14 @@ export type OffboardingResult = {
 	revokedOAuthGrants: number
 	revokedApiTokens: number
 	revokedCliBootstrapCodes: number
-	disconnectedIntegrations: Array<string>
-	disconnectedMcpServers: Array<string>
+	disconnectedCredentialCount: number
 	jobDispositions: Array<OffboardingJobChoice>
 }
 
 export type OffboardingPreview = {
 	jobs: Array<{ id: string; name: string }>
-	ownLoginIntegrations: Array<string>
-	ownLoginMcpServers: Array<string>
+	credentialCount: number
+	accessReview: MemberAccessReview
 }
 
 function jobCreatedByUserId(row: {
@@ -118,28 +209,20 @@ export async function previewMemberOffboarding(input: {
 		memberUserId: input.memberUserId,
 	})
 
-	const integrations = await input.appDb
-		.prepare(
-			`SELECT name FROM user_integrations
-			 WHERE user_id = ? AND connected_by_user_id = ?${andLiveDeletedAtSql()}
-			 ORDER BY name ASC`,
-		)
-		.bind(input.orgId, input.memberUserId)
-		.all<{ name: string }>()
-
-	const mcpServers = await input.appDb
-		.prepare(
-			`SELECT name FROM mcp_server_settings
-			 WHERE user_id = ? AND connected_by_user_id = ?${andLiveDeletedAtSql()}
-			 ORDER BY name ASC`,
-		)
-		.bind(input.orgId, input.memberUserId)
-		.all<{ name: string }>()
+	const credentialCounts = await countMemberCredentialsByPerson(
+		input.appDb,
+		input.orgId,
+		[input.memberUserId],
+	)
 
 	return {
 		jobs,
-		ownLoginIntegrations: (integrations.results ?? []).map((row) => row.name),
-		ownLoginMcpServers: (mcpServers.results ?? []).map((row) => row.name),
+		accessReview: await reviewMemberAccess(
+			input.appDb,
+			input.orgId,
+			input.memberUserId,
+		),
+		credentialCount: credentialCounts.get(input.memberUserId) ?? 0,
 	}
 }
 
@@ -280,24 +363,10 @@ async function disconnectOwnLoginIntegrations(input: {
 	orgId: OwnerId
 	memberUserId: string
 	nowIso: string
-}): Promise<{
-	disconnectedIntegrations: Array<string>
-	disconnectedMcpServers: Array<string>
-}> {
-	const integrationRows = await input.appDb
+}): Promise<number> {
+	const integrationResult = await input.appDb
 		.prepare(
-			`SELECT name FROM user_integrations
-			 WHERE user_id = ? AND connected_by_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.orgId, input.memberUserId)
-		.all<{ name: string }>()
-	const disconnectedIntegrations = (integrationRows.results ?? []).map(
-		(row) => row.name,
-	)
-	if (disconnectedIntegrations.length > 0) {
-		await input.appDb
-			.prepare(
-				`UPDATE user_integrations
+			`UPDATE user_integrations
 				 SET access_token_encrypted = NULL,
 				     refresh_token_encrypted = NULL,
 				     connected_at = NULL,
@@ -306,33 +375,20 @@ async function disconnectOwnLoginIntegrations(input: {
 				 WHERE user_id = ?
 				   AND connected_by_user_id = ?
 				   AND deleted_at IS NULL`,
-			)
-			.bind(input.nowIso, input.orgId, input.memberUserId)
-			.run()
-	}
-
-	const mcpRows = await input.appDb
-		.prepare(
-			`SELECT id, name FROM mcp_server_settings
-			 WHERE user_id = ? AND connected_by_user_id = ?${andLiveDeletedAtSql()}`,
 		)
-		.bind(input.orgId, input.memberUserId)
-		.all<{ id: string; name: string }>()
-	const disconnectedMcpServers = (mcpRows.results ?? []).map((row) => row.name)
-	if (disconnectedMcpServers.length > 0) {
-		await input.appDb
-			.prepare(
-				`UPDATE mcp_server_settings
+		.bind(input.nowIso, input.orgId, input.memberUserId)
+		.run()
+	const mcpResult = await input.appDb
+		.prepare(
+			`UPDATE mcp_server_settings
 				 SET enabled = 0, updated_at = ?
 				 WHERE user_id = ?
 				   AND connected_by_user_id = ?
 				   AND deleted_at IS NULL`,
-			)
-			.bind(input.nowIso, input.orgId, input.memberUserId)
-			.run()
-	}
-
-	return { disconnectedIntegrations, disconnectedMcpServers }
+		)
+		.bind(input.nowIso, input.orgId, input.memberUserId)
+		.run()
+	return integrationResult.meta.changes + mcpResult.meta.changes
 }
 
 async function revokeOrgBoundCredentials(input: {
@@ -513,13 +569,13 @@ export async function offboardOrgMember(input: {
 	// Connections pinned to this org's OAuth apps end with the binding. A
 	// failure here must not skip the token revocations below; it is rethrown
 	// once they ran so the removal can be retried.
-	const pinnedWipe = await wipePinnedConnectionsForMember({
+	const pinnedDetach = await detachPinnedConnectionsForMember({
 		env: input.env,
 		orgId: input.orgId,
 		personId: input.memberUserId,
 		audit: optionalOrgAuditWriter(input.env, null),
 	}).then(
-		() => null,
+		(count) => ({ count }),
 		(error: unknown) => ({ error }),
 	)
 	await deletePersonalCredentialOrgGrantsForMember({
@@ -551,7 +607,7 @@ export async function offboardOrgMember(input: {
 		oauthHelpers: input.oauthHelpers ?? null,
 	})
 
-	const disconnected = await disconnectOwnLoginIntegrations({
+	const disconnectedCredentialCount = await disconnectOwnLoginIntegrations({
 		appDb: input.appDb,
 		orgId: input.orgId,
 		memberUserId: input.memberUserId,
@@ -566,12 +622,13 @@ export async function offboardOrgMember(input: {
 		nowIso,
 		memberLeftVoluntarily: input.memberLeftVoluntarily,
 	})
-	if (pinnedWipe) throw pinnedWipe.error
+	if ('error' in pinnedDetach) throw pinnedDetach.error
 
 	return {
 		...graph,
 		...credentials,
-		...disconnected,
+		disconnectedCredentialCount:
+			disconnectedCredentialCount + pinnedDetach.count,
 		jobDispositions,
 	}
 }

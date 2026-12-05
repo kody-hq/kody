@@ -216,7 +216,7 @@ async function listOrgsWithNonOwnerMembers(
 }
 
 /** The earliest create row per resource; later rows never change the creator. */
-async function listCreations(auditDb: D1Database, orgId: string) {
+export async function listCreations(auditDb: D1Database, orgId: string) {
 	const { results } = await auditDb
 		.prepare(
 			`SELECT actor_user_id, action, resource_id, details_json

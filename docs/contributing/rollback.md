@@ -3,16 +3,40 @@
 Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
 [disaster recovery](./disaster-recovery.md) instead.
 
+**If a deploy fails after either callee goes live, roll back first when safe.**
+Aim to start within **10 minutes** and finish within **20 minutes**. If the old
+code cannot read current data, Cloudflare rejects rollback, or a compatible
+tuple cannot be established, escalate and follow the unsafe-rollback path.
+
+For the unified-permissions re-land, rolling back to a Worker that predates the
+shared-vault model is emergency-only. It temporarily restores implicit
+Owner/Admin credential access. Prefer a compatible target that still requires
+explicit credential grants.
+
 - Five interdependent scripts: `kody-production`, `kody-platform`,
   `kody-runtime`, `kody-jobs`, `kody-highlight`. Origin owns **zero** Durable
   Object classes
   ([ADR 0034](./decisions/0034-origin-owns-no-durable-objects.md)) and binds
   platform and runtime classes cross-script. D1 migrations are forward-only.
   "Revert the commit and let deploy.yml run" is not the fast path.
-- `deploy.yml` order: jobs and highlight (parallel), then `APP_DB` / `AUDIT_DB`
-  migrations, platform, runtime, origin, health checks, origin-only execute
-  smoke. Group `deploy-production` queues (`cancel-in-progress: false`); GitHub
-  keeps one pending run and replaces it with newer ones.
+- `deploy.yml` deploys jobs and highlight separately. It rehearses the exact
+  product commit in an isolated preview with a saved `kody:` import and a scoped
+  CLI canary. It stages the product trio without shifting traffic, verifies the
+  staged commit and callee compatibility, and applies only rollback-compatible
+  `APP_DB` / `AUDIT_DB` migrations. It promotes platform, runtime, and origin in
+  that order, checks active versions and health, and repeats both canaries
+  before recording the tuple. If a step fails after promotion starts, it
+  attempts to restore the prior tuple in reverse order without overwriting
+  unrelated deployments. Schema and triggers are not reverted automatically.
+  Group `deploy-production` queues (`cancel-in-progress: false`); GitHub keeps
+  one pending run and replaces it with newer ones.
+- Before coordinated Deploy, configure `KODY_PLATFORM_ORIGIN`, a read-only
+  `KODY_ROLLBACK_CANARY_PACKAGE`, and the scoped `KODY_FLEET_EXECUTE_TOKEN` and
+  `KODY_FLEET_CLI_TOKEN`. Configure `STATUS_INCIDENT_EVENT_SECRET`,
+  `STATUS_DISCORD_OPS_WEBHOOK`, and the status email sender. The status Worker
+  probes health each minute and runs hourly API canaries. Its Discord and email
+  alerts are deduplicated per event and channel and do not depend on the deploy
+  runner finishing.
 - **Never cancel a Deploy run**, queued or running: a mid-sequence cancel leaves
   new schema with old code or mismatched DO bindings. Wait, then roll back from
   the resulting live versions, after you
@@ -25,7 +49,7 @@ on health). Path A is version rollback; Path B is a forward fix.
 
 | Symptom                                                         | First action                                                                                                                                                                                                      |
 | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Origin `/health` failing; platform and runtime health ok        | Origin. UI-only deploys skip platform, runtime and jobs, so Path A on `kody-production` after the safety checks.                                                                                                  |
+| Origin `/health` failing; platform and runtime health ok        | Inspect the verified tuple. Path A on `kody-production` alone only if the remaining versions are known compatible.                                                                                                |
 | One of platform / runtime / jobs / highlight failing; others ok | Path A on that `--name` only for a [known-compatible tuple](#callee-only-rollback) (origin health does not prove `RUNTIME_WORKER`, `JOBS`, `HIGHLIGHT` or cross-script DO contracts); else roll the product trio. |
 | All product workers failing or mixed SHAs                       | Coordinated Path A in [rollback order](#rollback-order) after the safety checks; any failed check means Path B.                                                                                                   |
 | `POST /__maintenance/execute-smoke` failing; `/health` ok       | Origin `KodyFetchGateway` only (`scope: "origin-only"`; not MCP `execute`, which is on `kody-platform`). Path A origin if it started with this deploy and is safe; else Path B.                                   |
@@ -113,6 +137,21 @@ single-version:
 `wrangler versions upload --tag gh-<run_id>-<attempt> --message <sha>`,
 `wrangler versions deploy <version-id>@100%`, then `wrangler triggers deploy`
 ([split deploy](#ci-only-production-deploys)).
+
+### Human-approved fleet rollback
+
+From an authenticated checkout, run `npm run rollback:workers` with
+`KODY_ROLLBACK_CANARY_PACKAGE` set to the read-only saved import. The tool reads
+the last verified tuple, prints the current and target versions, and requires
+typing `ROLL BACK`. Confirm only after freezing the deploy queue and checking
+D1, Durable Object, and secret compatibility. It restores changed Workers in
+origin, runtime, platform order and checks active versions, `/health`, and the
+saved import through hosted execute.
+
+It writes the previous versions to a private file before changing any Worker.
+The printed `npm run rollback:workers -- --undo <file>` command also requires
+confirmation. If no verified tuple is available, use the manual path below; an
+uploaded or orphan version is not evidence of a successful deployment.
 
 ### Freeze the deploy queue
 
@@ -392,6 +431,11 @@ later deploy.
   `versions upload`). Earlier-synced secrets carry over.
 - Before secret sync and on failure, a read-only check reports newest-vs-active
   mismatches in the job summary with an error annotation.
+- Once the live tuple is safe and a validated replacement is ready, dispatch
+  **Deploy** from `main` with `supersede_orphans=true` to stage replacements
+  without promoting or deleting orphans. This path refuses to fall back to an
+  immediate Wrangler deploy if a Worker is missing or has a pending Durable
+  Object migration. Do not substitute supersession for rollback.
 - Failures upload `~/.config/.wrangler/logs` as `wrangler-logs-*` after
   `tools/ci/collect-wrangler-logs.ts` drops files with secrets or
   credential-shaped strings.

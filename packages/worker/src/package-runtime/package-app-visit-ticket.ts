@@ -33,9 +33,9 @@ import {
 } from '@kody-internal/shared/base64.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import {
+	canonicalOrgPermission,
 	isOrgPermission,
-	readStoredOrgPermissions,
-	rollbackReadableOrgPermission,
+	storedOrgPermission,
 	withoutRetiredOrgPermissions,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
@@ -302,7 +302,7 @@ function isStoredVisitTicket(value: unknown): value is StoredVisitTicket {
 			record.cs === null ||
 			(Array.isArray(record.cs) &&
 				withoutRetiredOrgPermissions(record.cs)
-					.map(rollbackReadableOrgPermission)
+					.map(canonicalOrgPermission)
 					.every(isOrgPermission))) &&
 		(record.cp === undefined || record.cp === null || isText(record.cp)) &&
 		(record.cpi === undefined || record.cpi === null || isText(record.cpi)) &&
@@ -328,7 +328,15 @@ function claimsFromStored(stored: StoredVisitTicket): PackageAppVisitClaims {
 			...(stored.cs || stored.cpi
 				? {
 						credential: {
-							scopes: stored.cs ? readStoredOrgPermissions(stored.cs) : null,
+							scopes: stored.cs
+								? [
+										...new Set(
+											withoutRetiredOrgPermissions(stored.cs)
+												.map(canonicalOrgPermission)
+												.filter(isOrgPermission),
+										),
+									]
+								: null,
 							...(stored.cpi
 								? {
 										profileId: stored.cpi,
@@ -359,7 +367,7 @@ function claimsFromStored(stored: StoredVisitTicket): PackageAppVisitClaims {
 		credentialClientBinding: stored.binding,
 		grantId: stored.grantId,
 		scopes: stored.scopes,
-		credentialScopes: stored.cs ? readStoredOrgPermissions(stored.cs) : null,
+		credentialScopes: (stored.cs as Array<OrgPermission> | undefined) ?? null,
 		credentialProfileId: stored.cpi ?? null,
 		...(stored.cpi && stored.cpc?.at(-1) === stored.cpi
 			? { credentialProfileChain: stored.cpc }
@@ -550,7 +558,9 @@ export async function mintPackageAppVisitTicket(input: {
 			binding: input.credentialClientBinding,
 			grantId: input.grantId ?? null,
 			scopes: [...(input.scopes ?? [])],
-			cs: input.credential?.scopes ? [...input.credential.scopes] : null,
+			cs: input.credential?.scopes
+				? input.credential.scopes.map(storedOrgPermission)
+				: null,
 			...(input.credential?.profileId
 				? {
 						cpi: input.credential.profileId,

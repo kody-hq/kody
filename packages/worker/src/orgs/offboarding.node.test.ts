@@ -3,6 +3,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
+import {
+	getGrantById,
+	insertBackfillGrant,
+	upsertGrant,
+} from './access-writes.ts'
 import { ensureOrgsTestSchema } from './orgs-test-schema.ts'
 
 const updateJob = vi.fn(async () => true)
@@ -98,8 +104,20 @@ async function createDb() {
 	return db
 }
 
-test('preview lists member jobs and own-login integrations', async () => {
+test('preview lists member jobs and returns only the linked credential count', async () => {
 	const db = await createDb()
+	await db
+		.prepare(
+			`INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at)
+		 VALUES ('private-shared-key', 'member-1', 'org-1', '2026-01-01'),
+		        ('outside-key', 'member-1', 'other-org', '2026-01-01')`,
+		)
+		.run()
+	await db
+		.prepare(
+			`UPDATE user_integrations SET connected_at = NULL WHERE user_id = 'org-1'`,
+		)
+		.run()
 	const preview = await previewMemberOffboarding({
 		appDb: db,
 		env: { APP_DB: db } as Env,
@@ -107,7 +125,57 @@ test('preview lists member jobs and own-login integrations', async () => {
 		memberUserId: 'member-1',
 	})
 	expect(preview.jobs).toEqual([{ id: 'job-1', name: 'Nightly' }])
-	expect(preview.ownLoginIntegrations).toEqual(['github'])
+	expect(preview.credentialCount).toBe(2)
+	expect(JSON.stringify(preview)).not.toContain('github')
+	expect(JSON.stringify(preview)).not.toContain('private-shared-key')
+})
+
+test('offboarding reports issued and held backfill grants without cascading issued grants', async () => {
+	const db = await createDb()
+	const orgId = ownerIdFromStored('org-1')
+	const memberUserId = 'member-1'
+	const base = {
+		db,
+		orgId,
+		resourceType: 'package' as const,
+		resourceId: 'pkg',
+		permissions: ['package:read'] as const,
+		audit: createTestOrgAuditWriter(),
+	}
+	const issued = await upsertGrant({
+		...base,
+		preset: null,
+		subject: { type: 'user', id: 'owner-1' },
+		createdByUserId: memberUserId,
+	})
+	const held = await insertBackfillGrant({
+		...base,
+		subject: { type: 'user', id: memberUserId },
+		createdByUserId: 'owner-1',
+		backfillSource: 'unified-resource-permissions',
+		expectedRole: 'member',
+	})
+	const preview = await previewMemberOffboarding({
+		appDb: db,
+		env: { APP_DB: db } as Env,
+		orgId,
+		memberUserId,
+	})
+	expect(preview.accessReview.issuedGrants).toMatchObject([{ id: issued.id }])
+	expect(preview.accessReview.heldBackfillGrants).toMatchObject([
+		{ id: held.id },
+	])
+	await offboardOrgMember({
+		appDb: db,
+		env: { APP_DB: db } as Env,
+		orgId,
+		memberUserId,
+		memberLeftVoluntarily: false,
+	})
+	expect(await getGrantById({ db, orgId, grantId: issued.id })).toMatchObject({
+		id: issued.id,
+	})
+	expect(await getGrantById({ db, orgId, grantId: held.id })).toBeNull()
 })
 
 test('offboarding soft-deletes membership, disconnects integrations, applies job cancel', async () => {
@@ -122,7 +190,7 @@ test('offboarding soft-deletes membership, disconnects integrations, applies job
 		now: new Date('2026-10-01T12:00:00.000Z'),
 	})
 	expect(result.membershipSoftDeleted).toBe(true)
-	expect(result.disconnectedIntegrations).toEqual(['github'])
+	expect(result.disconnectedCredentialCount).toBe(1)
 	expect(result.jobDispositions).toEqual([
 		{ jobId: 'job-1', disposition: 'cancel' },
 	])

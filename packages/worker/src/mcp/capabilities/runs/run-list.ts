@@ -1,7 +1,8 @@
 import {
-	authorizeOrgWide,
+	authorizeRunHistory,
+	computeEffectivePermissions,
 	listScopeIncludes,
-	loadResourceListScope,
+	resourceListScope,
 } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -179,10 +180,13 @@ export const runListCapability = defineDomainCapability(
 				env: ctx.env,
 				request: requireMcpRequest(ctx.callerContext),
 			}
-			const scope = await loadResourceListScope(auth, 'job:read', 'job')
+			const effective = await computeEffectivePermissions(auth)
+			const scope = resourceListScope(effective, 'job:read', 'job')
+			let excludeTargetless = false
 			// A job grant covers that job's runs, never the org's run history.
 			if (!args.job_id || !listScopeIncludes(scope, args.job_id)) {
-				await authorizeOrgWide(auth, 'job:read')
+				excludeTargetless = !authorizeRunHistory(effective, 'job:read')
+					.includeTargetless
 			}
 			const page = await listRunRecords({
 				env: ctx.env,
@@ -197,12 +201,15 @@ export const runListCapability = defineDomainCapability(
 					errorTriage: args.error_triage ?? 'open',
 					startedByUserId: args.started_by ?? null,
 					executionContextId: args.execution_context_id ?? null,
+					excludeTargetless,
 				},
 				limit: args.limit ?? null,
 				cursor: args.cursor ?? null,
 			})
 			return {
-				runs: page.runs.map(formatRunRecord),
+				runs: page.runs
+					.filter((run) => !excludeTargetless || run.jobId || run.packageId)
+					.map(formatRunRecord),
 				next_cursor: page.nextCursor,
 			}
 		},

@@ -142,4 +142,18 @@ test('personal org hard purge is org-graph only so user purge retains inventory'
 			(target) => target.kind === 'org_id' && target.table === 'handles',
 		),
 	).toBe(true)
+	for (const mode of ['personal', 'team'] as const) {
+		for (const table of [
+			'unified_permission_backfill_inventory',
+			'unified_permission_backfill_ledger',
+			'unified_permission_coverage',
+			'unified_permission_credential_preflight',
+			'unified_permission_schedule_writes',
+		]) {
+			expect(hardPurgeOrgDataTargets(mode)).toContainEqual({
+				kind: 'org_id',
+				table,
+			})
+		}
+	}
 })

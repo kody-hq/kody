@@ -10,12 +10,8 @@ const resourceActions = {
 	package: ['read', 'execute', 'write', 'delete', 'publish', 'manage_access'],
 	app: ['read', 'execute', 'write', 'delete', 'manage_access'],
 	job: ['read', 'execute', 'write', 'manage_access'],
-	// `secret:read` (reveal a value) is reserved: no surface checks it yet.
-	// `secret:read_local` lets a CLI token or profile read a secret's value
-	// on the person's own machine, only while that secret allows local reads
-	// (ADR 0096).
-	secret: ['use', 'read', 'read_local', 'write', 'delete', 'manage_access'],
-	integration: ['use', 'read', 'write', 'delete', 'manage_access'],
+	secret: ['use', 'view', 'read', 'write', 'delete', 'manage_access'],
+	integration: ['use', 'view', 'write', 'delete', 'manage_access'],
 	memory: ['read', 'write', 'delete', 'manage_access'],
 	email: ['read', 'send', 'write', 'delete', 'manage_access'],
 	// A registered machine that runs execute. Org roles and org-wide grants
@@ -131,10 +127,27 @@ export const orgPermissions: ReadonlyArray<OrgPermission> = [
 	...orgLevelPermissionList,
 ]
 
+export const orgRolePermissions: ReadonlyArray<OrgPermission> = [
+	...orgLevelPermissionList,
+	...creatableResourceTypes.map((type) => `${type}:create` as const),
+]
+
 const orgPermissionSet: ReadonlySet<string> = new Set(orgPermissions)
 
 export function isOrgPermission(value: unknown): value is OrgPermission {
 	return typeof value === 'string' && orgPermissionSet.has(value)
+}
+
+export function canonicalOrgPermission<T>(value: T) {
+	if (value === 'secret:read_local') return 'secret:read'
+	if (value === 'integration:read') return 'integration:view'
+	return value
+}
+
+export function storedOrgPermission<T>(value: T) {
+	if (value === 'secret:read') return 'secret:read_local'
+	if (value === 'integration:view') return 'integration:read'
+	return value
 }
 
 /**
@@ -152,22 +165,6 @@ export const retiredOrgPermissionNames = [
 const retiredOrgPermissions: ReadonlySet<string> = new Set(
 	retiredOrgPermissionNames,
 )
-
-export function rollbackReadableOrgPermission<T>(value: T) {
-	if (value === 'integration:view') return 'integration:read'
-	if (value === 'secret:read') return 'secret:read_local'
-	return value
-}
-
-export function readStoredOrgPermissions(
-	values: ReadonlyArray<unknown>,
-): Array<OrgPermission> {
-	return [
-		...new Set(
-			values.map(rollbackReadableOrgPermission).filter(isOrgPermission),
-		),
-	]
-}
 
 export function withoutRetiredOrgPermissions<T>(
 	values: ReadonlyArray<T>,

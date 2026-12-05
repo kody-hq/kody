@@ -1,7 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
-import { saveSecret, setSecretAllowedHosts } from '#mcp/secrets/service.ts'
+import { setSecretAllowedHosts } from '#mcp/secrets/service.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -19,6 +19,7 @@ import {
 	DUMMY_SECRET,
 	NEW_TOKEN,
 	type Seen,
+	saveCreatorSecret,
 } from './package-credential-boundary.test-support.ts'
 
 async function ensureSecretAuthorityTestSchema() {
@@ -215,14 +216,12 @@ async function setupVault() {
 		packageId: vault.packageId,
 		storageId: vault.packageId,
 	}
-	await saveSecret({
-		env,
+	await saveCreatorSecret({
 		userId: ownerIdFromStored(userId),
 		scope: 'package',
 		name: 'wakeToken',
 		value: DUMMY_SECRET,
 		storageContext,
-		audit: null,
 	})
 	await setSecretAllowedHosts({
 		env,

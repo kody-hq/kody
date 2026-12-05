@@ -60,12 +60,20 @@ default, and get full access to what they add. An Owner turns this off with
 page instead). Changing or deleting an existing credential still needs Write on
 it. See [Organizations](../guides/organizations.md#member-permissions).
 
+In an activated org, Owner and Admin roles do not grant credential See, Use, or
+Reveal. The Access page shows Owners and Admins the name and type of org-owned
+credentials for granting access. The inventory reveals no values and gives no
+Use access. Local reads require Reveal.
+
 ### Personal credentials in a team org
 
 See [personal credentials](../guides/credentials.md#personal-credentials) for
 `credentialOrgGrant`, `credentialOrgRevoke`, and `credentialOrgGrantList`.
 Personal connections made through a team's OAuth app are pinned to that org; see
 [org OAuth](https://kody.codes/docs/oauth#connect-your-own-account-through-an-org-s-app).
+Only you can see or disconnect your pinned connection. Owners and Admins see
+only a count on the Members page. Leaving the org detaches the connection and
+revokes its work tokens without deleting the private vault row.
 
 A connection lets your agent and installed code act as you. Scope it and revoke
 unused access. See the [Terms](/terms).

@@ -1,6 +1,9 @@
 import type * as AccessCompileModule from './access-compile.ts'
 import type * as UnmappableCredentialsModule from '#worker/credentials/package-unmappable-credentials.ts'
-import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
+import {
+	orgPermissions,
+	orgRolePermissions,
+} from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
 	personalOrgId,
@@ -15,6 +18,7 @@ import {
 } from '#worker/request-context/request-context.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import {
+	allowsTargetlessOwner,
 	assertLivePerson,
 	nonInteractiveTriggerOf,
 	authorize,
@@ -92,6 +96,62 @@ function packageResource(overrides: Partial<OrgResource> = {}): OrgResource {
 	}
 }
 
+test.each([
+	'job:write',
+	'job:read',
+	'job:execute',
+	'email:read',
+	'package:read',
+	'package:write',
+] as const)(
+	'targetless Owner access to %s intersects token scopes and every profile layer',
+	(permission) => {
+		const layer = {
+			id: 'profile',
+			name: 'Scoped profile',
+			self: true,
+			orgPermissions: new Set([permission]),
+			resourcePermissions: new Map(),
+		}
+		const exactLayer = {
+			...layer,
+			orgPermissions: new Set<never>(),
+			resourcePermissions: new Map([['package:pkg-1', new Set([permission])]]),
+		}
+		expect(allowsTargetlessOwner(access(), permission)).toBe(true)
+		expect(allowsTargetlessOwner(access({ isOwner: false }), permission)).toBe(
+			false,
+		)
+		expect(
+			allowsTargetlessOwner(
+				access({
+					credentialScopes: new Set(),
+					profileChain: { layers: [layer], inactive: null },
+				}),
+				permission,
+			),
+		).toBe(false)
+		expect(
+			allowsTargetlessOwner(
+				access({
+					credentialScopes: new Set([permission]),
+					profileChain: { layers: [layer, exactLayer], inactive: null },
+				}),
+				permission,
+			),
+		).toBe(false)
+		expect(
+			allowsTargetlessOwner(
+				access({
+					credentialScopes: new Set([permission]),
+					profileChain: { layers: [layer], inactive: null },
+				}),
+				permission,
+			),
+		).toBe(true)
+	},
+)
+
 function denial(decision: ReturnType<typeof checkPermission>) {
 	if (decision.allowed) throw new Error('Expected a denial.')
 	return decision.error
@@ -105,7 +165,7 @@ function stubCompile(request: RequestContext) {
 		epoch: 0,
 		isOwner,
 		orgPermissions: isOwner
-			? new Set(orgPermissions)
+			? new Set(request.actor ? orgRolePermissions : orgPermissions)
 			: role === 'member'
 				? new Set(['org:read', 'member:read', 'team:read', 'search:read'])
 				: role === 'billing'
@@ -135,15 +195,48 @@ test('every person owns their implicit org and holds every org permission in it'
 			id: 'pkg-1',
 			orgId: request.org.id,
 		}),
+	).rejects.toThrow(/Missing package:write/)
+	await expect(
+		authorize({ env, request }, 'org:delete'),
 	).resolves.toBeUndefined()
 })
+
+test.each([
+	['credential', 'secret:read'],
+	['credential', 'secret:use'],
+	['credential', 'secret:write'],
+	['credential', 'secret:manage_access'],
+	['package', 'package:write'],
+	['file', 'file:read'],
+	['memory', 'memory:read'],
+] as const)(
+	'an Owner needs an actual grant on %s for %s',
+	(type, permission) => {
+		const resource = { type, id: 'target', orgId: ownerIdFromStored('org-1') }
+		const owner = access({ permissions: new Set(orgRolePermissions) })
+		expect(checkPermission(owner, permission, resource).allowed).toBe(false)
+		expect(checkOrgWide(owner, permission).allowed).toBe(false)
+		expect(
+			checkPermission(
+				{
+					...owner,
+					resourcePermissions: new Map([
+						[`${type}:target`, new Set([permission])],
+					]),
+				},
+				permission,
+				resource,
+			).allowed,
+		).toBe(true)
+	},
+)
 
 test('a permission read failure is authorization_unavailable, not a denial', async () => {
 	const request = sessionRequestContext('user-unreadable')
 	mocks.compileAccessForRequest.mockRejectedValueOnce(
 		new Error('D1_ERROR: storage unavailable'),
 	)
-	const error = await authorize({ env, request }, 'package:execute').catch(
+	const error = await authorize({ env, request }, 'org:read').catch(
 		(caught: unknown) => caught,
 	)
 	expect(error).toBeInstanceOf(AuthorizationUnavailableError)
@@ -151,9 +244,7 @@ test('a permission read failure is authorization_unavailable, not a denial', asy
 	expect(isAuthorizationUnavailableError(error)).toBe(true)
 
 	stubCompile(request)
-	await expect(
-		authorize({ env, request }, 'package:execute'),
-	).resolves.toBeUndefined()
+	await expect(authorize({ env, request }, 'org:read')).resolves.toBeUndefined()
 })
 
 test('Automation acts for its org with no actor', async () => {
@@ -224,13 +315,15 @@ test('a credential denial names the credential by family and name, not by id', (
 	expect(
 		denial(checkPermission(memberAccess, 'secret:use', credential('apiKey')))
 			.message,
-	).toBe('Missing secret:use on secret apiKey. An org Owner can grant it.')
+	).toBe(
+		'Missing secret:use on secret apiKey. An org Owner can grant Use on this org credential. See https://github.com/kody-hq/kody/blob/main/docs/use/secrets-and-values.md.',
+	)
 	expect(
 		denial(
 			checkPermission(memberAccess, 'integration:use', credential('google')),
 		).message,
 	).toBe(
-		'Missing integration:use on integration google. An org Owner can grant it.',
+		'Missing integration:use on integration google. An org Owner can grant Use on this org credential. See https://github.com/kody-hq/kody/blob/main/docs/use/secrets-and-values.md.',
 	)
 })
 
@@ -535,7 +628,7 @@ test('delegation, shares, and platform packages are stored packages, so another 
 				userId: ownerIdFromStored('user-1'),
 			}),
 		),
-	).resolves.toBeUndefined()
+	).rejects.toMatchObject({ code: 'missing_permission' })
 })
 
 test('deep call sites read the permissions bound for the request', async () => {

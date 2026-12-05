@@ -1,7 +1,6 @@
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	authorize,
-	authorizeOrgWide,
 	loadResourceListScope,
 } from '#worker/authorization/authorize.ts'
 import {
@@ -17,9 +16,7 @@ type IntegrationPermission = Extract<OrgPermission, `integration:${string}`>
 
 /**
  * An OAuth integration is checked as the `credential` resource of the
- * connection `name` names (the key `resolveCredential` checks). A missing
- * connection is checked against a target no grant names, so only org-wide
- * holders pass.
+ * connection `name` names (the key `resolveCredential` checks).
  */
 export async function authorizeIntegration(
 	ctx: CapabilityContext,
@@ -86,16 +83,5 @@ export async function loadIntegrationListScope(
 		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
 		permission,
 		'credential',
-	)
-}
-
-/** OAuth app registrations are org-wide configuration, not one connection. */
-export async function authorizeIntegrationOrgWide(
-	ctx: CapabilityContext,
-	permission: IntegrationPermission,
-) {
-	await authorizeOrgWide(
-		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-		permission,
 	)
 }

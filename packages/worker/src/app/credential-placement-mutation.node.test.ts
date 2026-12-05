@@ -11,11 +11,13 @@ import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { setCredentialPlacement } from '#app/credential-placement-mutation.ts'
 import {
 	approveCredentialPlacement,
@@ -64,6 +66,7 @@ async function setup() {
 			username: username!,
 			createdAt: now,
 		})
+		await seedActivatedPermissionCoverage(db, stableUserId!)
 	}
 	await db
 		.prepare(
@@ -102,7 +105,6 @@ async function setup() {
 			},
 		}),
 	})
-	const owner = ctx(ownerId, 'owneruser', 'owner')
 	const member = ctx(memberId, 'memberuser', 'member')
 	const ownerReadOnlyToken = ctx(ownerId, 'owneruser', 'owner', [
 		'secret:read',
@@ -140,13 +142,17 @@ async function setup() {
 			details: JSON.parse(row.details_json) as Record<string, unknown>,
 		}))
 	}
-	const set = (input: Record<string, unknown>, as = owner) =>
-		secretSetCapability.handler({ scope: 'user', ...input } as never, as)
+	const set = (
+		input: Record<string, unknown>,
+		as = ctx(ownerId, 'owneruser', 'owner'),
+	) => secretSetCapability.handler({ scope: 'user', ...input } as never, as)
 	return {
 		sqlite,
 		db,
 		ownerId,
-		owner,
+		get owner() {
+			return ctx(ownerId, 'owneruser', 'owner')
+		},
 		member,
 		ownerReadOnlyToken,
 		entry,
@@ -442,7 +448,7 @@ test('the link capability refuses an unknown Key', async () => {
 			{ name: 'nope', parts: ['body'] },
 			t.owner,
 		),
-	).rejects.toThrow(/No saved user Key named "nope"/)
+	).rejects.toThrow('Missing secret:use on secret nope.')
 })
 
 const websiteUser = (as: {
@@ -474,6 +480,14 @@ async function insertVaultBinding(t: Awaited<ReturnType<typeof setup>>) {
 		)
 		.bind(t.ownerId)
 		.first<{ id: string }>()
+	await grantCreatorAccess({
+		env: t.owner.env,
+		orgId: t.ownerId,
+		creatorUserId: t.ownerId,
+		resources: [
+			{ resourceType: 'credential', resourceId: row!.id, family: 'secret' },
+		],
+	})
 	return row!.id
 }
 

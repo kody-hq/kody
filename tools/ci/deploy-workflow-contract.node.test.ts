@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import {
 	assertCheckoutSatisfiesDeployWorkflowContract,
@@ -6,6 +7,34 @@ import {
 	parseExpectedContractFromEnv,
 	parseExpectedContractFromWorkflowSource,
 } from './deploy-workflow-contract.ts'
+
+test('Deploy gates all three upload-only stages on the same-commit fleet rehearsal', () => {
+	const deploy = readFileSync('.github/workflows/deploy.yml', 'utf8')
+	const preview = readFileSync('.github/workflows/preview.yml', 'utf8')
+	expect(deploy).toContain('uses: ./.github/workflows/preview.yml')
+	expect(deploy).toContain(
+		'fleet_rehearsal_sha: ${{ needs.sha-guard.outputs.deploy_sha }}',
+	)
+	expect(deploy).toContain("needs.fleet-rehearsal.result == 'success'")
+	expect(deploy.match(/KODY_SPLIT_DEPLOY_UPLOAD_ONLY: '1'/g)).toHaveLength(3)
+	expect(deploy).toContain('run: node tools/ci/deploy-worker-fleet.ts')
+	expect(preview).toContain(
+		'rehearsed_sha: ${{ steps.fleet_canaries.outputs.rehearsed_sha }}',
+	)
+	expect(preview).toMatch(
+		/node tools\/ci\/rehearse-worker-fleet\.ts[^\n]*\n\s+echo "rehearsed_sha=/,
+	)
+})
+
+test('Deploy notifies the independent status Worker on failure or cancellation', () => {
+	const deploy = readFileSync('.github/workflows/deploy.yml', 'utf8')
+	expect(
+		deploy.match(/if: \$\{\{ failure\(\) \|\| cancelled\(\) \}\}/g),
+	).toHaveLength(2)
+	expect(
+		deploy.match(/https:\/\/status\.kody\.codes\/__maintenance\/deploy-alert/g),
+	).toHaveLength(2)
+})
 
 test('parseExpectedContractFromWorkflowSource reads quoted and bare integers', () => {
 	expect(

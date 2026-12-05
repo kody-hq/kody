@@ -32,7 +32,7 @@ export const orgWideReadAccessOptions: ReadonlyArray<{
 		description: 'Source, skills, and checks for every package and repo.',
 	},
 	{
-		permission: 'integration:read',
+		permission: 'integration:view',
 		label: 'Credentials',
 		description:
 			'Which integrations and MCP servers exist and where they connect. Never a token or secret value.',

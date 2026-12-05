@@ -1,6 +1,9 @@
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { cloudflareApiRequest } from './resource-utils.ts'
+import {
+	cloudflareApiRequest,
+	unifiedPermissionBackfillWorkflowName,
+} from './resource-utils.ts'
 import { defaultDevEntryPath } from '../check-origin-production-exports.ts'
 
 export const productionOriginScriptName = 'kody-production'
@@ -516,7 +519,7 @@ export function stripOriginCrossScriptClassBindings(
 					// Preview's first origin deploy uses a distinct workflow
 					// name for the same reason: workflows cannot transfer, and
 					// kody-runtime later claims kody-runtime-dynamic-callable-workflows.
-					workflow.name = productionOriginBootstrapWorkflowName
+					workflow.name = originBootstrapWorkflowName(workflow)
 				}
 			}
 		}
@@ -580,12 +583,20 @@ export function stripOriginBindingsForLocallyOwnedClasses(
 				if (!workflow) continue
 				if (workflow.script_name !== productionRuntimeScriptName) continue
 				delete workflow.script_name
-				workflow.name = productionOriginBootstrapWorkflowName
+				workflow.name = originBootstrapWorkflowName(workflow)
 			}
 		}
 	}
 
 	return config
+}
+
+function originBootstrapWorkflowName(workflow: Record<string, unknown>) {
+	return workflow.binding === 'UNIFIED_PERMISSION_BACKFILL'
+		? unifiedPermissionBackfillWorkflowName(
+				`${productionOriginScriptName}-bootstrap`,
+			)
+		: productionOriginBootstrapWorkflowName
 }
 
 /**

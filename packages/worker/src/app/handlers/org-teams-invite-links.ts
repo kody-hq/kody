@@ -98,6 +98,7 @@ export async function createTeamInviteLink({
 			orgId: org.id,
 			target: { kind: 'team', teamId },
 			createdByUserId: user.mcpUser.userId,
+			actor: { env, request: user.request },
 			tokenHash,
 			allowedEmailDomains,
 			maxUses,

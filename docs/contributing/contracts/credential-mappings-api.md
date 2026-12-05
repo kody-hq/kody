@@ -183,7 +183,7 @@ carries `id`, `kind`, `name`, `scope`, `provider`, `description`, `hosts`,
   grants to this org.
 - Org binding: a same-origin fetch from an `/@slug/-/…` page binds that org
   (Secrets section gate applies); otherwise the signup org.
-- Keys need `secret:use`; OAuth and MCP rows need `integration:read` (org-wide
+- Keys need `secret:view`; OAuth and MCP rows need `integration:view` (org-wide
   or on that credential).
 
 ## Package credentials API

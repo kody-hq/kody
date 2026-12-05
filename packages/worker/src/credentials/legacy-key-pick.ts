@@ -13,6 +13,7 @@ import {
 } from './credential-need-fit.ts'
 import type { SavedCredentialNeed } from './credential-needs.ts'
 import { CredentialRequestRefusedError } from './credential-request.ts'
+import { orgRequiresCredentialDeclarations } from './credential-stamp-presence.ts'
 
 export async function pickLegacyMappedKey(input: {
 	env: Env
@@ -32,6 +33,14 @@ export async function pickLegacyMappedKey(input: {
 	) {
 		return null
 	}
+	if (
+		await orgRequiresCredentialDeclarations({
+			env,
+			request,
+			orgId: request.org.id,
+		})
+	)
+		return null
 	const callPicks = Object.hasOwn(
 		input.legacyCredentialPicks ?? {},
 		reference.name,

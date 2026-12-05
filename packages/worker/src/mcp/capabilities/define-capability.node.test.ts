@@ -8,6 +8,7 @@ import { kodyIdDeprecationField } from '#worker/package-registry/kody-id-depreca
 import { packageKodyIdOptionalInput } from '#worker/package-registry/package-name.ts'
 import { defineCapability } from './define-capability.ts'
 import { defineDomain } from './define-domain.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 
 function createCapabilityContext() {
 	return {
@@ -204,9 +205,23 @@ test('the dispatch gate checks the declared org permission before the handler ru
 		AuthorizationError,
 	)
 	expect(handler).not.toHaveBeenCalled()
-	await expect(gated.handler({}, createCapabilityContext())).resolves.toEqual(
-		{},
-	)
+	await expect(
+		gated.handler(
+			{},
+			{
+				...createCapabilityContext(),
+				env: {
+					APP_DB: createFixtureGrantDb({
+						orgId: 'user-1',
+						personId: 'user-1',
+						resourceType: 'package',
+						resourceId: 'pkg-1',
+						permissions: ['package:read'],
+					}),
+				} as Env,
+			},
+		),
+	).resolves.toEqual({})
 	expect(handler).toHaveBeenCalledTimes(1)
 })
 

@@ -10,6 +10,7 @@ import { StorageRunner } from './storage-runner.ts'
 import { RunLog } from './run-records/run-log-do.ts'
 import { PackageRealtimeSession } from '#worker/package-runtime/realtime-session.ts'
 import { DynamicCallableWorkflow } from '#worker/package-runtime/package-workflows.ts'
+export { UnifiedPermissionBackfillWorkflow } from './orgs/unified-permission-backfill-workflow.ts'
 import { PackageAppRuntimeBridge } from '#worker/package-runtime/package-app.ts'
 import { servePackageAppRequest } from '#worker/package-runtime/package-app-serve.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
@@ -145,10 +146,14 @@ async function fetchRuntimeWorkerRequest(
 		})
 	) {
 		return Response.json(
-			buildRuntimeWorkerHealth({
-				commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
-				cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
-			}),
+			{
+				...buildRuntimeWorkerHealth({
+					commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
+					cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
+				}),
+				versionId: env.CF_VERSION_METADATA?.id ?? null,
+			},
+			{ headers: { 'Cache-Control': 'no-store' } },
 		)
 	}
 

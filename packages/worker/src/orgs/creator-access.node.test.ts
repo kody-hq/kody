@@ -21,6 +21,7 @@ function seed() {
 		.run(orgId, now, now)
 	for (const [userId, role] of [
 		['person-owner', 'owner'],
+		['person-admin', 'admin'],
 		['person-member', 'member'],
 	]) {
 		sqlite
@@ -73,9 +74,26 @@ test('a member who creates a package gets manage on it and its app, once', async
 	])
 })
 
-test('owners, non-members, and unknown creators get no creator grant', async () => {
+test.each(['person-owner', 'person-admin'])(
+	'%s gets a creator grant',
+	async (creatorUserId) => {
+		const { sqlite, env } = seed()
+		expect(
+			await grantCreatorAccess({
+				env,
+				orgId,
+				creatorUserId,
+				resources: createdPackageResources('pkg-1'),
+				audit: createTestOrgAuditWriter(),
+			}),
+		).toEqual({ granted: 2 })
+		expect(liveGrants(sqlite)).toHaveLength(2)
+	},
+)
+
+test('non-members and unknown creators get no creator grant', async () => {
 	const { sqlite, env } = seed()
-	for (const creatorUserId of ['person-owner', 'person-outsider', null]) {
+	for (const creatorUserId of ['person-outsider', null]) {
 		expect(
 			await grantCreatorAccess({
 				env,
@@ -108,6 +126,7 @@ test('a credential creator grant carries the credential family', async () => {
 		expect.objectContaining({ resource_type: 'credential', origin: 'created' }),
 	])
 	expect(permissions).toContain('secret:use')
+	expect(permissions).toContain('secret:read_local')
 	expect(permissions).not.toContain('integration:use')
 })
 
@@ -159,7 +178,7 @@ test('a profile that creates a package gets manage too, alongside its person', a
 	])
 })
 
-test('an owner acting as a profile still grants the profile, never itself', async () => {
+test('an owner acting as a profile grants both the profile and person', async () => {
 	const { sqlite, env } = seed()
 	seedProfile(sqlite, { id: 'prf-owner-bot', actingUserId: 'person-owner' })
 	expect(
@@ -171,9 +190,10 @@ test('an owner acting as a profile still grants the profile, never itself', asyn
 			resources: createdPackageResources('pkg-1'),
 			audit: createTestOrgAuditWriter(),
 		}),
-	).toEqual({ granted: 2 })
+	).toEqual({ granted: 4 })
 	const rows = liveGrants(sqlite) as Array<Record<string, string>>
-	expect(rows.every((row) => row.subject_type === 'profile')).toBe(true)
+	expect(rows.filter((row) => row.subject_type === 'profile')).toHaveLength(2)
+	expect(rows.filter((row) => row.subject_type === 'user')).toHaveLength(2)
 })
 
 test('a revoked or foreign profile gets no creator grant', async () => {

@@ -915,7 +915,7 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 		sqlite.prepare(`SELECT id, access_epoch FROM orgs ORDER BY id`).all(),
 	).toEqual([
 		{ id: dst, access_epoch: 1 },
-		{ id: src, access_epoch: 1 },
+		{ id: src, access_epoch: 4 },
 	])
 	const audit = sqlite
 		.prepare(

@@ -6,6 +6,7 @@ import { expect, test, vi } from 'vitest'
 import type * as accessControl from '#mcp/capabilities/access-control.ts'
 import type * as capabilityRegistry from '#mcp/capabilities/registry.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import type * as secretsService from '#mcp/secrets/service.ts'
 import type * as memoryToolContext from '#mcp/tools/memory-tool-context.ts'
 import type * as entitlementsService from '#worker/entitlements/service.ts'
@@ -193,7 +194,22 @@ function createContext(
 ): CapabilityContext {
 	return {
 		env: {
-			APP_DB: {},
+			APP_DB: createFixtureGrantDb([
+				{
+					orgId: user?.userId ?? 'user-1',
+					personId: user?.userId ?? 'user-1',
+					resourceType: 'org',
+					resourceId: user?.userId ?? 'user-1',
+					permissions: ['search:read'],
+				},
+				{
+					orgId: 'user-1',
+					personId: 'user-1',
+					resourceType: 'package',
+					resourceId: packageId,
+					permissions: ['package:read'],
+				},
+			]),
 			WRANGLER_IS_LOCAL_DEV: 'true',
 		} as unknown as Env,
 		callerContext: createMcpCallerContext({

@@ -1,4 +1,10 @@
+import { proveMembershipEffects } from '#worker/orgs/access-delegation.ts'
+import {
+	hasMemberAccessReview,
+	reviewMemberAccess,
+} from '#worker/orgs/offboarding.ts'
 import { z } from 'zod'
+import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { orgProfileVisibilitySchema } from '#worker/orgs/org-profile-visibility-schema.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -8,6 +14,7 @@ import {
 	isSeatRole,
 	removalDenial,
 	roleChangeDenial,
+	roleLosesAccess,
 } from '#worker/orgs/admin-role-rules.ts'
 import { createOrg, updateOrgMemberRole } from '#worker/orgs/access-writes.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
@@ -16,7 +23,10 @@ import {
 	readTombstonedOrgMembership,
 } from '#worker/orgs/member-offboarding.ts'
 import { assertCanAcceptFreeOrgOwnership } from '#worker/orgs/billing.ts'
-import { listOrgMembers } from '#worker/orgs/org-members-list.ts'
+import {
+	countMemberCredentialsByPerson,
+	listOrgMembers,
+} from '#worker/orgs/org-members-list.ts'
 import { syncSeatsAfterMembershipChange } from '#worker/orgs/seat-sync-after-membership.ts'
 import { buildUserAvatarUrl } from '#worker/community/public-urls.ts'
 import {
@@ -38,7 +48,7 @@ async function liveMembership(db: D1Database, orgId: string, userId: string) {
 			 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
 		)
 		.bind(orgId, userId)
-		.first<{ role: string }>()
+		.first<{ role: OrgRole }>()
 }
 
 async function liveOwnerCount(db: D1Database, orgId: string) {
@@ -138,6 +148,7 @@ export const orgMemberListCapability = defineDomainCapability(
 					display_name: z.string().nullable(),
 					avatar_url: z.string().nullable(),
 					role: orgRoleSchema,
+					credential_count: z.number().int().nonnegative().optional(),
 				}),
 			),
 		}),
@@ -145,6 +156,15 @@ export const orgMemberListCapability = defineDomainCapability(
 			try {
 				const { db, request } = await requireOrgPermission(ctx, 'member:read')
 				const members = await listOrgMembers(db, request.org.id)
+				const role = request.membership?.role
+				const credentialCounts =
+					role === 'owner' || role === 'admin'
+						? await countMemberCredentialsByPerson(
+								db,
+								request.org.id,
+								members.map(({ userId }) => userId),
+							)
+						: null
 				return {
 					members: members.map((member) => ({
 						user_id: member.userId,
@@ -157,6 +177,9 @@ export const orgMemberListCapability = defineDomainCapability(
 								})
 							: null,
 						role: member.role,
+						...(credentialCounts
+							? { credential_count: credentialCounts.get(member.userId) ?? 0 }
+							: {}),
 					})),
 				}
 			} catch (error) {
@@ -165,6 +188,29 @@ export const orgMemberListCapability = defineDomainCapability(
 		},
 	},
 )
+
+const accessReviewGrantSchema = z.object({
+	id: z.string(),
+	resourceType: z.string(),
+	resourceId: z.string(),
+	subjectType: z.string(),
+	subjectId: z.string(),
+	issuedByUserId: z.string(),
+	expiresAt: z.string().nullable(),
+	backfillSource: z.string().nullable(),
+	permissions: z.array(z.string()),
+})
+const accessReviewInviteSchema = z.object({
+	id: z.string(),
+	kind: z.string(),
+	expiresAt: z.string(),
+})
+const accessReviewSchema = z.object({
+	issuedGrants: z.array(accessReviewGrantSchema),
+	heldBackfillGrants: z.array(accessReviewGrantSchema),
+	pendingInvites: z.array(accessReviewInviteSchema),
+	activeInviteLinks: z.array(accessReviewInviteSchema),
+})
 
 export const orgMemberUpdateCapability = defineDomainCapability(
 	capabilityDomainNames.access,
@@ -187,6 +233,7 @@ export const orgMemberUpdateCapability = defineDomainCapability(
 		outputSchema: z.object({
 			user_id: z.string(),
 			role: orgRoleSchema,
+			access_review: accessReviewSchema.optional(),
 		}),
 		async handler(args, ctx) {
 			try {
@@ -222,11 +269,24 @@ export const orgMemberUpdateCapability = defineDomainCapability(
 						userId,
 					})
 				}
+				const review = roleLosesAccess(membership.role, args.role)
+					? await reviewMemberAccess(db, request.org.id, userId)
+					: undefined
+				const accessReview =
+					review && hasMemberAccessReview(review) ? review : undefined
 				await updateOrgMemberRole({
 					db,
 					orgId: request.org.id,
 					userId,
 					role: args.role,
+					expectedRole: membership.role,
+					accessReview,
+					...(await proveMembershipEffects({
+						actor: { env: ctx.env, request },
+						role: args.role,
+						currentRole: membership.role,
+						operation: ['member:write'],
+					})),
 					protectLastOwner: demotingOwner,
 					audit: orgAuditWriterFromRequest(ctx.env, request),
 				})
@@ -237,7 +297,11 @@ export const orgMemberUpdateCapability = defineDomainCapability(
 						orgId: request.org.id,
 					})
 				}
-				return { user_id: userId, role: args.role }
+				return {
+					user_id: userId,
+					role: args.role,
+					...(accessReview ? { access_review: accessReview } : {}),
+				}
 			} catch (error) {
 				rethrowAccessError(error)
 			}
@@ -265,6 +329,7 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 		outputSchema: z.object({
 			user_id: z.string(),
 			removed: z.literal(true),
+			access_review: accessReviewSchema.optional(),
 		}),
 		async handler(args, ctx) {
 			try {
@@ -290,7 +355,7 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 						targetRole: tombstone.role,
 					})
 					if (tombstoneDenial) throw new McpCallerError(tombstoneDenial)
-					await onMemberSoftRemoved({
+					const accessReview = await onMemberSoftRemoved({
 						env: ctx.env,
 						orgId: request.org.id,
 						userId,
@@ -305,7 +370,11 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 							orgId: request.org.id,
 						})
 					}
-					return { user_id: userId, removed: true as const }
+					return {
+						user_id: userId,
+						removed: true as const,
+						...(accessReview ? { access_review: accessReview } : {}),
+					}
 				}
 				const removeDenial = removalDenial({
 					actor: await computeEffectivePermissions({ env: ctx.env, request }),
@@ -319,7 +388,7 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 						throw new McpCallerError('The last Owner cannot be removed.')
 					}
 				}
-				await onMemberSoftRemoved({
+				const accessReview = await onMemberSoftRemoved({
 					env: ctx.env,
 					orgId: request.org.id,
 					userId,
@@ -333,7 +402,11 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 						orgId: request.org.id,
 					})
 				}
-				return { user_id: userId, removed: true as const }
+				return {
+					user_id: userId,
+					removed: true as const,
+					...(accessReview ? { access_review: accessReview } : {}),
+				}
 			} catch (error) {
 				rethrowAccessError(error)
 			}

@@ -1,6 +1,7 @@
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import type * as CryptoModule from '#mcp/secrets/crypto.ts'
 import { DatabaseSync } from 'node:sqlite'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	ownerIdFromStored,
 	personalOrgId,
@@ -15,6 +16,7 @@ import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import {
 	createAuditTestDb,
 	createTestOrgAuditWriter,
@@ -94,6 +96,7 @@ async function setup() {
 			username,
 			createdAt: now,
 		})
+		await seedActivatedPermissionCoverage(db, person.stableUserId)
 	}
 	// Bea owns Acme; Ann and Cy are members.
 	const created = await createOrganization(
@@ -111,6 +114,7 @@ async function setup() {
 		.prepare(`SELECT id FROM orgs WHERE slug = 'acme-hooks'`)
 		.first<{ id: string }>()
 	const acmeId = ownerIdFromStored(acme!.id)
+	await seedActivatedPermissionCoverage(db, acmeId)
 	for (const person of [people.ann, people.cy]) {
 		await db
 			.prepare(
@@ -150,6 +154,16 @@ async function setup() {
 				input.ownerId,
 			)
 			.first<{ id: string }>()
+		await grantCreatorAccess({
+			env,
+			orgId: input.ownerId,
+			creatorUserId:
+				input.ownerId === acmeId ? people.bea.stableUserId : input.ownerId,
+			resources: [
+				{ resourceType: 'credential', resourceId: row!.id, family: 'secret' },
+			],
+			audit: createTestOrgAuditWriter(),
+		})
 		return row!.id
 	}
 	const requestAs = (
@@ -269,7 +283,7 @@ test('the value must be HTTPS on one of the credential hosts, and no hosts sends
 		value: 'http://hooks.example.com/services/x',
 	})
 	await expect(
-		t.resolveUrl({ actor, credentialId: plain }),
+		t.resolveUrl({ actor: t.requestAs('bea', 'owner'), credentialId: plain }),
 	).rejects.toMatchObject({ code: 'insecure_transport' })
 	const wildcard = await t.storeCredential({
 		ownerId: t.acmeId,
@@ -278,7 +292,10 @@ test('the value must be HTTPS on one of the credential hosts, and no hosts sends
 		hosts: ['*.hooks.example.com'],
 	})
 	await expect(
-		t.resolveUrl({ actor, credentialId: wildcard }),
+		t.resolveUrl({
+			actor: t.requestAs('bea', 'owner'),
+			credentialId: wildcard,
+		}),
 	).resolves.toMatchObject({
 		url: new URL('https://eu.hooks.example.com/services/x'),
 	})
@@ -290,7 +307,7 @@ test('the value must be HTTPS on one of the credential hosts, and no hosts sends
 		hosts: [],
 	})
 	await expect(
-		t.resolveUrl({ actor, credentialId: noHosts }),
+		t.resolveUrl({ actor: t.requestAs('bea', 'owner'), credentialId: noHosts }),
 	).rejects.toMatchObject({ code: 'host_not_allowed' })
 	expect(valueReads.count).toBe(reads)
 })
@@ -335,16 +352,16 @@ test('a secret is not a url credential, and placeholders never fill a url creden
 	).rejects.toBeInstanceOf(CredentialNotFoundError)
 	await expect(
 		t.resolveUrl({ actor, credentialId: 'missing-id' }),
-	).rejects.toBeInstanceOf(CredentialNotFoundError)
+	).rejects.toBeInstanceOf(AuthorizationError)
 	await t.storeCredential({
 		ownerId: t.acmeId,
 		name: 'deploy-hook',
 		value: hookUrl,
 	})
-	const placeholder = await resolveCredential({
+	const placeholder = resolveCredential({
 		env: t.env,
 		orgId: t.acmeId,
-		actor,
+		actor: t.requestAs('bea', 'owner'),
 		baseUrl: 'https://example.com',
 		credential: {
 			use: 'secret',
@@ -352,7 +369,7 @@ test('a secret is not a url credential, and placeholders never fill a url creden
 			storageContext: { sessionId: null, appId: null, packageId: null },
 		},
 	})
-	expect(placeholder.found).toBe(false)
+	await expect(placeholder).rejects.toBeInstanceOf(AuthorizationError)
 	expect(valueReads.count).toBe(0)
 	// Existence and grant checks still see it, so a delete by name is held to
 	// the same package grant as any credential.
@@ -415,7 +432,7 @@ test("a personal url credential works only in its owner's runs, through a live o
 	// Not the org Owner, not another member: both see it exactly as a
 	// credential id that does not exist.
 	for (const [person, role, error] of [
-		['bea', 'owner', CredentialNotFoundError],
+		['bea', 'owner', AuthorizationError],
 		['cy', 'member', AuthorizationError],
 	] as const) {
 		for (const credentialId of [id, 'missing-id']) {

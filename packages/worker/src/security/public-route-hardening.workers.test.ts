@@ -21,6 +21,7 @@ test('maintenance endpoints are protected and unknown routes stay unavailable', 
 		]
 	> = [
 		['reindex-capabilities', env.CAPABILITY_REINDEX_SECRET],
+		['unified-permissions', env.COOKIE_SECRET],
 		['execute-smoke', env.CAPABILITY_REINDEX_SECRET],
 		['reindex-memories', env.CAPABILITY_REINDEX_SECRET],
 		['reindex-jobs', env.JOB_REINDEX_SECRET],

@@ -1,6 +1,7 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
+import { storedOrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -17,7 +18,6 @@ import { localExecuteOrgPermissions } from './legacy-scope-rewrite.ts'
 import {
 	apiTokenScopeIncludes,
 	normalizeApiTokenScopes,
-	readStoredApiTokenScopes,
 	type ApiTokenScope,
 } from './scopes.ts'
 import {
@@ -62,7 +62,7 @@ export const cliCredentialBootstrapPolicy = {
 	defaultName: 'kody-cli-bootstrap',
 	/**
 	 * Same scopes as a `kody login` device token: the full org-permission
-	 * vocabulary, capped by the org role at request time and by a parent
+	 * vocabulary, capped by live access at request time and by a parent
 	 * token's scopes at mint. Callers narrow it only with explicit `scopes`.
 	 */
 	defaultScopes: normalizeApiTokenScopes([
@@ -425,7 +425,7 @@ export async function mintCliCredentialBootstrap(input: {
 			orgBinding,
 			codeHash,
 			name,
-			JSON.stringify(scopes),
+			JSON.stringify(scopes.map(storedOrgPermission)),
 			lifetime.idleTtlSeconds,
 			lifetime.maxLifetimeSeconds,
 			expiresAt,
@@ -591,7 +591,9 @@ export async function redeemCliCredentialBootstrap(input: {
 
 		let scopes: Array<ApiTokenScope>
 		try {
-			scopes = readStoredApiTokenScopes(row.scopes_json)
+			scopes = normalizeApiTokenScopes(
+				JSON.parse(row.scopes_json) as Array<unknown>,
+			)
 		} catch {
 			throw new McpCallerError('Stored bootstrap scopes are invalid.')
 		}

@@ -7,7 +7,11 @@ import {
 } from '#mcp/capabilities/meta/require-user.ts'
 import { resolveOwnedPackageSource } from '#mcp/capabilities/packages/resolve-package-source.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { authorize, packageResource } from '#worker/authorization/authorize.ts'
+import {
+	authorize,
+	authorizeTargetlessPermission,
+	packageResource,
+} from '#worker/authorization/authorize.ts'
 import { resolvePackageOwnerContext } from '#worker/package-registry/package-owner.ts'
 import {
 	packageIdLookupDescription,
@@ -69,7 +73,7 @@ export const repoShowPublishNoteCapability = defineDomainCapability(
 	{
 		name: 'repoShowPublishNote',
 		contextRuns: 'allow',
-		orgPermission: 'package:read',
+		orgPermission: { targetlessOwner: 'package:read' },
 		description:
 			'Read the Kody publish harness git note attached to a published Artifacts commit. Use this to inspect publish provenance, session/conversation ids, and check summaries without opening D1.',
 		keywords: [
@@ -117,6 +121,11 @@ export const repoShowPublishNoteCapability = defineDomainCapability(
 					{ env: ctx.env, request: ctx.callerContext.request },
 					'package:read',
 					packageResource({ id: source.entity_id, userId: source.user_id }),
+				)
+			} else {
+				await authorizeTargetlessPermission(
+					{ env: ctx.env, request: ctx.callerContext.request },
+					'package:read',
 				)
 			}
 			const commit = args.commit ?? source.published_commit
