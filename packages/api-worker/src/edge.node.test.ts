@@ -285,6 +285,40 @@ test('names an origin memory or CPU limit and echoes the ray id as the request i
 	expect(body.error.message).toMatch(/ran out of server memory or CPU time/)
 	expect(body.error.message).toContain('a retry can pass')
 	expect(body.error.message).not.toMatch(/temporarily unavailable/)
+	expect(body.error.message).not.toContain('kody execute --local')
+})
+
+test('an execute resource limit without run progress suggests smaller runs or a different runner', async () => {
+	consoleError.mockImplementation(() => {})
+	const env: ApiWorkerEnv = {
+		KODY_API: {
+			async fetch() {
+				throw new Error('Worker exceeded CPU time limit.')
+			},
+		} as unknown as Fetcher,
+	}
+	const response = await handleApiEdgeRequest(
+		new Request('https://api.kody.test/v1/execute', {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${token}`,
+				'Content-Type': 'application/json',
+			},
+			body: JSON.stringify({ code: 'export default () => 1' }),
+		}),
+		env,
+	)
+	expect(response.status).toBe(503)
+	expect(response.headers.get('Retry-After')).toBeNull()
+	const body = (await response.json()) as { error: { message: string } }
+	expect(body.error.message).toContain('Batch or paginate reads')
+	expect(body.error.message).toContain('split the work across separate runs')
+	expect(body.error.message).toContain(
+		'https://kody.codes/docs/execution-contexts',
+	)
+	expect(body.error.message).toContain('kody execute --local')
+	expect(body.error.message).toContain('https://kody.codes/docs/local-execute')
+	expect(body.error.message).not.toContain('a retry can pass')
 })
 
 /** An R2 bucket that drains what it is given and records it. */
@@ -487,6 +521,8 @@ test('names the execute run that had started when origin died, instead of inviti
 	expect(keyed.message).toContain(`Execute had already started run ${runId}`)
 	expect(keyed.message).toContain(`GET /v1/runs/${runId}`)
 	expect(keyed.message).toContain('idempotencyKey "daily-run-1"')
+	expect(keyed.message).toContain('For future runs: Batch or paginate reads')
+	expect(keyed.message).toContain('https://kody.codes/docs/local-execute')
 	expect(keyed.message).not.toContain('a retry can pass')
 	expect(keyed.message).not.toContain('\u2014')
 
