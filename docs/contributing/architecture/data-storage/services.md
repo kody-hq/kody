@@ -4,239 +4,129 @@
 
 ## D1 (`APP_DB`)
 
-Relational app data lives in D1.
+Relational app data. Schema: `packages/worker/migrations/`. Access goes through
+`remix/data-table` metadata in `src/db.ts` (D1 adapter
+`src/d1-data-table-adapter.ts`), with `remix/data-schema` for row and payload
+validation.
 
-TEXT `user_id` (and `owner_user_id`) columns hold an `OwnerId`: the org that
-owns the row, either a team org or a personal org. Legacy personal orgs reuse
-the person's `stable_user_id` as their id; newer personal orgs get a distinct id
-recorded on `users.personal_org_id`. The column names stay as they are. Columns
-that record who acted hold a `PersonId`. Both types come from
-`@kody-internal/shared/owner-person-ids.ts`; see
-[decision 0060](../../decisions/0060-owner-and-person-ids.md).
+**Ids:** TEXT `user_id` and `owner_user_id` columns hold an `OwnerId` (the
+owning team or personal org); actor columns hold a `PersonId`
+(`@kody-internal/shared/owner-person-ids.ts`,
+[decision 0060](../../decisions/0060-owner-and-person-ids.md)). Legacy personal
+orgs reuse `stable_user_id`; newer ones use `users.personal_org_id`.
 
-The schema is defined by migrations in `packages/worker/migrations/`:
+### People and orgs
 
-- `users`: login identity and password hash, plus the persisted stable MCP
-  `userId` (`stable_user_id`, with a NOT NULL unique index in
-  `0001-squashed-init.sql`). Signup mints it as 32 random bytes in hex
-  (`mintPersonId`); it is opaque, never derived from the email, and never
-  reminted. Accounts created before random minting carry SHA-256 of their signup
-  email, so a stored id can reveal or confirm an email address: never expose
-  stable ids publicly, and never recompute one from an email. Emails are claims
-  on that identity (`user_email_claims`): changing email keeps the previous
-  verified address claimed so it cannot open a second account until the owner
-  re-verifies and releases it. A released address can sign up as a new account
-  with its own new random id. Email change requires a verified current address
-  (`users.email_verified_at` is non-null). A former-email claim collision at
-  signup is a controlled 409 (`former_email_claimed`) that does not leak the
-  account's current email. Only `users.email` and active `user_email_claims`
-  rows reserve an address; a legacy email-hash id reserves nothing. Optional
-  community profile fields are `display_name`, `bio`, and `profile_visibility`
-  (default `public`). `experiments_opt_in` is the account preference for the
-  feature-flag `experiments_opt_in` audience, edited at `/account/experiments`.
-  Every `users` row is a person account. First-touch marketing columns (`utm_*`,
-  `first_touch_landing_path`, `first_touch_referrer`) store signup attribution
-  when present. Activation and return columns (`first_mcp_connected_at`,
-  `first_execute_at`, `first_search_at`, `first_saved_package_at`,
-  `first_secret_at`, `first_integration_at`, `first_job_at`, `mcp_client_name`,
-  `last_active_at`) support product metrics; email verification delivery columns
-  track the latest transactional verify-mail outcome. `notification_preferences`
-  holds each person's per-kind, per-channel notification choices, and
-  `browser_push_subscriptions` their web push browsers. Billing, Stripe, gift,
-  and referral-overlay columns live on the person's personal `orgs` row (see
-  `orgs` below and [Entitlements](../entitlements.md)). Pre-signup attribution
-  lives in two one-week first-party cookies: the first-touch-wins
-  `kody_first_touch` (UTMs, landing path, referrer; the browser writes it,
-  signup reads it server-side and clears it) and the last-wins `kody_ref`
-  referral cookie. `referrals` stores the attribution row from signup or early
-  personal billing (`referrer_org_id`: the personal or team org the link
-  credits; `referee_stable_user_id`) and the invoice-gated reward ledger
-  (`status`, `reward_invoice_id`, held invoice fields while email is
-  unverified). See [Entitlements](../entitlements.md#referral-pro-credit). The
-  `d1_storage_reconciliation` lane sweeps live owners (personal orgs by
-  `users.stable_user_id` and team orgs by `orgs.id`) in one keyset from the
-  platform-owned `d1_storage_reconcile_cursor` singleton. UserMeter
-  `storage_bytes_state` (schema v4) drives storage-byte enforcement; see
-  [Entitlements](../entitlements.md#usermeter). Inbound email routing does not
-  reverse-resolve stable ids — it uses the indexed username lookup
-  (`findPublicUserIdentityByUsername`) on the RFC 5233 base local
-  (`resolveInboundMailboxRoute`). Plus-tags on user inbox hosts are aliases for
-  that username, including tags that spell a reserved system local. Contextless
-  paths resolve stable ids with one indexed point read on `users.stable_user_id`
-  (for example `findUserAccountByStableUserId`). Person accounts that stay
-  unverified for seven days (`email_verified_at` is null, no `oauth_connections`
-  row) are deleted by the hourly `unverified_account_purge` lane through the
-  inventory-driven account-deletion path, which releases the username,
-  `{username}.kody.run` subdomain, `{username}@` mail local, and
-  `stable_user_id`. Each candidate is claimed with an atomic `UPDATE` that
-  restamps `deleting_at` only while that eligibility still holds. Once claimed,
-  email verification and social-login reclaim refuse the fenced row, so the
-  account cannot become eligible again. A claim-created fence is released only
-  on pre-cleanup failures (active writers or inventory); a partial-cleanup
-  failure leaves the fence for retry. Never-attempted rows are processed before
-  retries, and in-backoff fences are skipped.
-- `orgs` (`0086-teams-orgs-tables.sql`, `0087-teams-soft-delete-columns.sql`,
-  `0088-teams-actor-columns.sql`, `0089-teams-orgs-backfill.sql`): one row per
-  org. Personal orgs reuse `users.stable_user_id` as `orgs.id`. Billing,
-  profile, gift, and budget columns live on the org row. Soft-delete and actor
-  columns exist on the row. See
-  [decision 0063](../../decisions/0063-teams-expand-orgs.md).
-  `profile_visibility` (`public` default | `private`) decides whether a team
-  org's `/@slug` page and avatar are visible outside the org (set at create and
-  in org Settings / `orgUpdate`); personal orgs follow
-  `users.profile_visibility` instead
-  ([decision 0088](../../decisions/0088-public-team-org-pages.md)).
-  `usage_warnings_enabled` (0234, default 1) gates the 80% / 100% usage emails
-  and the execute usage heads-up for personal and team orgs (`orgUpdate`
-  `usage_warnings`).
-- `handles` (0086): the username namespace. Handles are permanent (no username
-  or org slug renames); rows left by pre-rule renames stay reserved.
-- `org_memberships` (0086): `(org_id, user_id)` with role `owner`, `admin`,
-  `member`, or `billing` (`admin` since 0261). Signup writes the person as Owner
-  of their personal org.
-- `platform_feedback`: attributed, user-approved Kody feedback and admin triage
-  state. Submitter identity remains on the row; optional reviewer attribution is
-  cleared if that admin account is deleted. Open and triaged rows remain until
-  they are resolved, dismissed, or the submitting account is deleted. Resolved
-  and dismissed rows are pruned 365 days after `updated_at`; submitter deletion
-  removes any remaining rows.
-- Package access uses org grants and Owner memberships. There is no
-  `package_scope_grants`, `package_share_grants`, or `username_redirects` table.
-  Reserved old handles live in `handles`.
-- `password_resets`: hashed reset tokens with expiry and foreign key to users
-- `guest_accounts`: Try it out person plus personal org. `claim_code` is a
-  SHA-256 lookup hash; `claim_code_encrypted` is the sealed plaintext (purpose
-  `guest-claim-code`). Lookup hashes the presented code; display opens the seal.
-  A successful claim clears the ciphertext.
-- Workflow, activation, and package-success state lives in dedicated RunLog
-  tables; D1 has no corresponding projection tables (see
-  [Run records](../run-records.md)).
-- There is no `jobs` table in `APP_DB` — it lives in the jobs worker's `JOBS_DB`
-  (see [D1 (`JOBS_DB`)](#d1-jobs_db)). `JOBS_DB` has no `archived_job_artifacts`
-  table.
-- There is no `repo_sessions` table in `APP_DB`. The catalog lives in the
-  per-user `RepoSessionIndex` Durable Object. D1 keeps only the thin
-  `repo_session_due_owners` hint and the platform-owned
-  `repo_session_storage_bucket_cursor`.
-- `entity_sources`: durable mapping from user-facing entities (`package` or
-  `repo`) to Artifacts repos and their latest published commit (packages only;
-  plain repos are live-at-HEAD without a publish pointer)
-- `user_repos`: plain-repo discovery metadata (`name`, optional `description`);
-  one row per user-owned plain repo, keyed by `entity_sources.entity_id` when
-  `entity_kind = 'repo'`
-- `saved_packages`: package metadata/search projection derived from published
-  `package.json` source, plus a user-scoped `hidden` flag (0/1) that excludes
-  the package from default ranked search while leaving list/get/execute paths
-  intact, `is_private` (0/1) for repo visibility (default private; not
-  `package.json#private`) used by public-profile catalog filters, `locked_at`
-  (nullable ISO timestamp) that blocks agent and reconcile promotion of
-  `published_commit` until the owner approves a specific commit in the account
-  UI, and `has_skills` (0/1) set at publish when the package ships one or more
-  `skills/<name>/SKILL.md` trees (Skills-over-MCP index lookup)
-- `mcp_event_subscriptions` (`0083-mcp-event-subscriptions.sql`): user-owned MCP
-  Events webhook subscriptions (event name, callback URL, encrypted `whsec_`
-  secrets). Deleted and exported with the account; secret columns are redacted
-  from export. See [MCP Events](../../../guides/mcp-events.md),
-  [0059](../../decisions/0059-mcp-events-extension-behind-flag.md), and
-  [0087](../../decisions/0087-mcp-events-no-client-declaration.md).
-- `community_listings`, `community_forks`, `community_ratings`,
-  `community_reports`, `community_bans`: public package listings and moderation
-  (see [Public packages](../../community-packages.md)). `community_forks` rows
-  for a saved package are removed on package delete (`packageDelete` / account
-  package delete) and by D1 `AFTER DELETE` triggers on `saved_packages` and
-  `entity_sources` (`0061-community-forks-package-delete-cascade.sql`). Inert
-  forks keep an `entity_sources` row and no `saved_packages` row, so a foreign
-  key from `forked_package_id` cannot be declared.
-- Package-keyed rows that mean nothing once the package is gone (`enablements`,
-  `webhook_endpoints`, `webhook_apply_destination_grants`,
-  `webhook_apply_destination_pending`, `package_git_write_minters`,
+- `users` (one row per person):
+  - `stable_user_id` is 32 random hex bytes (`mintPersonId`), opaque and never
+    reminted. Old accounts hold SHA-256 of their signup email, so never expose
+    stable ids and never recompute one from an email. Contextless paths use one
+    indexed point read (`findUserAccountByStableUserId`).
+  - Emails are claims (`user_email_claims`): a changed-from verified address
+    stays claimed until released; a collision at signup is a 409
+    `former_email_claimed` that never leaks the current email. Email change
+    requires `email_verified_at`. Only `users.email` and active claims reserve
+    an address.
+  - Profile (`display_name`, `bio`, `profile_visibility` default `public`),
+    `experiments_opt_in`, first-touch attribution (`utm_*`,
+    `first_touch_landing_path`, `first_touch_referrer`), activation timestamps
+    (`first_mcp_connected_at` and siblings, `mcp_client_name`,
+    `last_active_at`), verify-mail delivery columns, `notification_preferences`,
+    and `browser_push_subscriptions`. Billing columns live on the personal
+    `orgs` row.
+  - Attribution cookies (one week): first-touch-wins `kody_first_touch` and
+    last-wins `kody_ref`. `referrals` holds attribution and the invoice-gated
+    reward ledger ([referral credit](../entitlements.md#referral-pro-credit)).
+  - Inbound mail routes by username (`resolveInboundMailboxRoute` on the RFC
+    5233 base local); plus-tags alias that username.
+  - `unverified_account_purge` (hourly) deletes accounts unverified for seven
+    days with no `oauth_connections` row, releasing username, subdomain, mail
+    local and stable id. Each candidate is claimed by an atomic `UPDATE` of
+    `deleting_at`; verification and social reclaim refuse the fenced row. Only
+    pre-cleanup failures release the fence; never-attempted rows go first.
+  - `d1_storage_reconciliation` sweeps personal and team owners by keyset from
+    `d1_storage_reconcile_cursor`; UserMeter `storage_bytes_state` enforces.
+- `orgs` (0086 to 0089): billing, profile, gift, budget, soft-delete and actor
+  columns ([decision 0063](../../decisions/0063-teams-expand-orgs.md)). Team
+  `profile_visibility` controls `/@slug` visibility; personal orgs follow
+  `users` ([decision 0088](../../decisions/0088-public-team-org-pages.md)).
+  `usage_warnings_enabled` (default 1) gates 80% and 100% usage mail.
+- `handles`: the permanent username and slug namespace; old handles stay
+  reserved (no `username_redirects`).
+- `org_memberships`: role `owner`, `admin`, `member` or `billing`; signup makes
+  the person Owner of their personal org. Package access uses org grants (no
+  `package_scope_grants` or `package_share_grants`).
+- `guest_accounts`: `claim_code` is a SHA-256 lookup hash;
+  `claim_code_encrypted` (purpose `guest-claim-code`) is cleared on claim.
+- `password_resets`: hashed tokens with expiry.
+- `platform_feedback`: attributed feedback and triage; resolved and dismissed
+  rows prune 365 days after `updated_at`; reviewer attribution clears if that
+  admin is deleted.
+
+### Packages and repos
+
+- `entity_sources`: package or repo to Artifacts repo and latest published
+  commit (packages only). `user_repos`: plain-repo metadata.
+- `saved_packages`: projection of published `package.json`, plus `hidden`
+  (excluded from ranked search only), `is_private` (default private; not
+  `package.json#private`), `locked_at` (blocks promotion until the owner
+  approves a commit) and `has_skills`.
+- Community: `community_listings`, `_forks`, `_ratings`, `_reports`, `_bans`
+  ([public packages](../../community-packages.md)). Fork rows are removed on
+  package delete and by `AFTER DELETE` triggers (0061). Inert forks keep an
+  `entity_sources` row without `saved_packages`, so no foreign key is possible.
+  `community_activity_events` stores published and updated events; forks are
+  derived at read time.
+- Package-keyed dependents (`enablements`, `webhook_endpoints`,
+  `webhook_apply_destination_grants`, `_pending`, `package_git_write_minters`,
   `credential_mapping_proposals`, `package_app_capability_allowances`,
   `saved_package_search_index_debt`) are deleted by the
-  `package_dependents_delete_on_saved_package_delete` `AFTER DELETE` trigger on
-  `saved_packages` (`0356-package-delete-dependent-rows.sql`), so every hard
-  delete (`packageDelete`, account delete, soft-delete purge) removes them in
-  the same statement. Soft-deleted packages keep them until the purge.
-- `community_activity_events`: stored `listing_published` / `listing_updated`
-  profile activity events (`actor_user_id` + `listing_id`); public forks are
-  derived at read time from `community_forks`
-- `secret_buckets`: encrypted-secret ownership buckets scoped to `user`,
-  `package`, or `session`. Package buckets bind directly to `saved_packages.id`;
-  package runtimes may use their own package secrets. `secretList` can list
-  caller-owned package-bucket metadata (with `package_id`) from execute without
-  a package runtime binding; resolve, fetch placeholders, and mounts still
-  require package context. Search ranks user-scoped secret references only. User
-  secrets are auto-granted for read/use to self-authored packages (no
-  `community_forks` row for that `saved_packages.id` + `userId`) and adopted
-  forks (`community_forks.adopted_at`, set only by the signed-in owner on the
-  package settings page). Packages from another org (including `@kody`) run only
-  after `communityFork` copies them into the caller's org. Unadopted community
-  forks (`community_forks.forked_package_id`, indexed in the squashed baseline)
-  still require an explicit `allowed_packages` grant on every package read path.
-  Updating or deleting a user secret from package code (`secretSet` /
-  `secretDelete`) always requires that grant, regardless of fork or adoption
-  state. Official OAuth token rotation persists host-side and does not use that
-  write grant. Host allowlists (`secret_entries.allowed_hosts`) stay a separate
-  gate and are never implied by authorship or adoption.
-- `user_oauth_apps` (`0001-squashed-init.sql`): per-user OAuth app rows keyed by
-  `(user_id, slug)`. Holds shared client id, client-secret ciphertext, provider
-  endpoints, and flow options. See [OAuth integrations](../integrations.md).
-- `platform_oauth_apps` (`0004-platform-oauth-apps.sql`): operator-provisioned
-  built-in OAuth apps. Global operator config with **no `user_id`** (like
-  feature flags, not user data). Keyed by `slug`; holds the inline non-secret
-  `client_id`, provider endpoints, flow options, the allowed/default scope menu,
-  `required_hosts_json`, `enabled` (hard kill), and `visibility`
-  (`0075-platform-oauth-app-visibility.sql`; `draft` | `published`, default
-  `draft`). Only enabled + published apps are discoverable and accept new
-  connects; draft apps keep serving existing connections.
-  `client_secret_encrypted` is the one credential ciphertext stored outside
-  `secret_entries` (AES-GCM with a dedicated purpose, so no credential reference
-  can name it); `getPlatformOauthAppClientSecret` in
-  `packages/worker/src/integrations/platform-apps.ts` is its only decrypt
-  accessor. `logo_key` / `logo_content_type`
-  (`0005-platform-oauth-app-logos.sql`) point at an operator-owned provider logo
-  asset in the `COMMUNITY_ASSETS` R2 bucket (content-hashed
-  `platform-oauth-app-logos/{slug}/` keys; uploads are fitted to 256px WebP
-  before storage). See
-  [OAuth integrations](../integrations.md#platform-built-in-oauth-apps).
-- `platform_provider_marks` (`0035-platform-provider-marks.sql`): operator-owned
-  brand marks for saved integrations, keyed by `slug`, with no `user_id`.
-  `aliases_json` holds extra provider keys and authorize hosts. `logo_key` /
-  `logo_content_type` point at a fitted WebP in `COMMUNITY_ASSETS` under
-  `platform-provider-marks/{slug}/`. Display uses these after an explicit upload
-  and before auto-favicon. See
-  [OAuth integrations](../integrations.md#provider-logos).
-- `user_integrations` (squashed baseline, rebuilt by
-  `0004-platform-oauth-apps.sql`): per-user OAuth connections keyed by
-  `(user_id, name)`. Exactly one of nullable `app_slug` (composite FK
-  `(user_id, app_slug) → user_oauth_apps(user_id, slug)`) or nullable
-  `platform_app_slug` (FK to `platform_oauth_apps(slug)`) is set, enforced by a
-  `CHECK` constraint; both FKs use `ON DELETE RESTRICT`. Holds `scopes_json`,
-  `required_hosts_json`, `usage_mode` / `allowed_packages_json`, and access /
-  refresh token ciphertext. The non-secret `client_id` is stored inline on the
-  owning app row. `0202-integration-app-owner.sql` rebuilds the table to add
-  nullable `app_owner_id`, the org whose app the connection uses. The app FK is
-  `(app_owner_id, app_slug) → user_oauth_apps(user_id, slug)`. User-lane rows
-  set `app_owner_id = user_id`. A row whose `app_owner_id` differs from
-  `user_id` is a member's personal connection pinned to that org (ADR 0068
-  amendment 2026-10-29): tokens live with the member's personal org, the client
-  secret with the org's app. Deleting the org's app or the member leaving wipes
-  those rows; org transfer rewrites `app_owner_id` with the apps. Team-org soft
-  delete wipes and revokes them (`wipePinnedConnectionsForOrg`, reason
-  `org_deleted`) before tombstoning the apps; restore does not bring them back.
-  Hard purge runs the same wipe, then the `user_integrations_pinned_to_org_apps`
-  target in `account/data-targets.ts` (inside `appliesToOrgHardPurge`) deletes
-  any row the wipe cannot see, before `user_oauth_apps`, so the
-  `ON DELETE RESTRICT` app FK never blocks the purge.
+  `package_dependents_delete_on_saved_package_delete` trigger (0356) in the same
+  statement as any hard delete; soft-deleted packages keep them until purge.
+- `mcp_event_subscriptions` (0083): MCP Events webhooks with encrypted `whsec_`
+  secrets, redacted from export ([MCP Events](../../../guides/mcp-events.md),
+  [0059](../../decisions/0059-mcp-events-extension-behind-flag.md),
+  [0087](../../decisions/0087-mcp-events-no-client-declaration.md)).
+- Not in `APP_DB`: run and activation state (RunLog,
+  [run records](../run-records.md)), `jobs` ([`JOBS_DB`](#d1-jobs_db)), and
+  `repo_sessions` (the per-user `RepoSessionIndex` DO; D1 keeps only
+  `repo_session_due_owners` and `repo_session_storage_bucket_cursor`).
 
-App access pattern:
+### Secrets and integrations
 
-- `packages/worker/src/db.ts` defines shared `remix/data-table` table metadata
-  and creates a D1-backed database runtime via
-  `packages/worker/src/d1-data-table-adapter.ts`
-- Database row validation and API payload parsing use `remix/data-schema`
-- app handlers and the mock Resend worker perform CRUD/query operations through
-  `remix/data-table` (including `findOne`, `create`, `update`, `deleteMany`, and
-  `count`)
+- `secret_buckets`: scoped to `user`, `package` or `session`; package buckets
+  bind to `saved_packages.id`. `secretList` can list caller-owned package bucket
+  metadata from execute; resolve, placeholders and mounts need package context.
+  - User secrets are auto-granted for read and use to self-authored packages and
+    owner-adopted forks (`community_forks.adopted_at`). Other orgs' packages run
+    only after `communityFork`; unadopted forks need an explicit
+    `allowed_packages` grant on every read path.
+  - `secretSet` / `secretDelete` from package code always need that grant.
+    Official OAuth rotation persists host-side without it.
+  - `secret_entries.allowed_hosts` is a separate gate never implied by
+    authorship or adoption.
+- `user_oauth_apps`: per-org OAuth apps by `(user_id, slug)` with secret
+  ciphertext ([integrations](../integrations.md)).
+- `platform_oauth_apps`: operator apps with no `user_id`, keyed by `slug`;
+  `enabled` is a hard kill and `visibility` (`draft` default, `published`) gates
+  discovery and new connects (drafts keep serving existing ones).
+  `client_secret_encrypted` is the only credential ciphertext outside
+  `secret_entries`; `getPlatformOauthAppClientSecret` is its only decrypt path.
+  Logos live in `COMMUNITY_ASSETS` under `platform-oauth-app-logos/{slug}/`
+  ([built-in apps](../integrations.md#platform-built-in-oauth-apps)).
+- `platform_provider_marks`: operator brand marks by `slug` with `aliases_json`;
+  shown after explicit upload and before favicon
+  ([provider logos](../integrations.md#provider-logos)).
+- `user_integrations`: connections by `(user_id, name)` with exactly one of
+  `app_slug` or `platform_app_slug` (`CHECK`; both FKs `ON DELETE RESTRICT`),
+  scopes, hosts, usage mode and token ciphertext. `app_owner_id` (0202) names
+  the org whose app it uses; when it differs from `user_id`, it is a member's
+  connection pinned to that org (ADR 0068 amendment): tokens stay personal, the
+  client secret stays with the org. App delete or leaving wipes them; transfer
+  rewrites `app_owner_id`; soft delete wipes and revokes
+  (`wipePinnedConnectionsForOrg`, `org_deleted`) and restore does not return
+  them; hard purge also runs target `user_integrations_pinned_to_org_apps`
+  before `user_oauth_apps` so the RESTRICT FK never blocks.
 
 ## D1 (`JOBS_DB`)
 
