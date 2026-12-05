@@ -14,7 +14,7 @@ import {
 } from '#worker/credentials/credential-ids.ts'
 import { loadCredentialMappings } from '#worker/credentials/credential-mappings.ts'
 import { loadPackageNeeds } from '#worker/credentials/credential-need-fit.ts'
-import { packageCarriesCredentialStamp } from '#worker/credentials/credential-stamp-presence.ts'
+import { packageHasVerifiableCredentialStamp } from '#worker/credentials/credential-stamp-presence.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { loadEnablementRunIdentity } from '#worker/enablements/run-gate.ts'
 import type { EnablementRecord } from '#worker/enablements/types.ts'
@@ -38,7 +38,7 @@ export async function preflightEnablementCredentials(
 	const db = env.APP_DB
 	const { orgId, id, enablerUserId, packageId } = enablement
 	const identity = await loadEnablementRunIdentity(db, enablement)
-	let verified = true
+	let verified = identity !== null
 	let observedGranted = 0
 	let configuredUnobserved = 0
 	let memberDependency = false
@@ -49,10 +49,8 @@ export async function preflightEnablementCredentials(
 		(identity.run.role === 'owner' || identity.run.role === 'admin')
 	) {
 		const { role } = identity.run
-		verified = await packageCarriesCredentialStamp({
+		verified = await packageHasVerifiableCredentialStamp({
 			env,
-			request: null,
-			orgId,
 			packageId,
 		})
 		const endMs = Date.now()
