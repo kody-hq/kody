@@ -506,14 +506,14 @@ test('clone stops past the clone limit and names the largest tracked files', asy
 	)
 })
 
-test('a pinned fetch past the clone limit is the same caller error as the clone', async () => {
+test('a pinned fetch of the tip past the clone limit is the same caller error as the clone', async () => {
 	const { externalPublishCloneMaxResponseBytes } =
 		await import('./external-publish-clone.ts')
 	gitMocks.clone.mockClear()
 	gitMocks.getRemoteInfo2.mockResolvedValueOnce({
 		protocolVersion: 1,
 		capabilities: { shallow: true, 'side-band-64k': true, 'ofs-delta': true },
-		refs: [{ ref: 'refs/heads/main', oid: 'a'.repeat(40) }],
+		refs: [{ ref: 'refs/heads/main', oid: 'b'.repeat(40) }],
 	})
 	const packet = new Uint8Array(65520)
 	packet.set(new TextEncoder().encode('fff0'), 0)
@@ -555,4 +555,46 @@ test('a pinned fetch past the clone limit is the same caller error as the clone'
 		method: 'POST',
 	})
 	expect(request.headers.authorization).toMatch(/^Basic /)
+})
+
+test('an older pinned commit past the clone limit falls back to the branch clone', async () => {
+	const { externalPublishCloneMaxResponseBytes } =
+		await import('./external-publish-clone.ts')
+	gitMocks.clone.mockClear()
+	gitMocks.getRemoteInfo2.mockResolvedValueOnce({
+		protocolVersion: 1,
+		capabilities: { shallow: true, 'side-band-64k': true },
+		refs: [{ ref: 'refs/heads/main', oid: 'a'.repeat(40) }],
+	})
+	const packet = new Uint8Array(65520)
+	packet.set(new TextEncoder().encode('fff0'), 0)
+	packet[4] = 1
+	let sent = 0
+	gitMocks.httpRequest.mockImplementationOnce(async () => ({
+		statusCode: 200,
+		body: new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode('0008NAK\n'))
+			},
+			pull(controller) {
+				if (sent > externalPublishCloneMaxResponseBytes) {
+					controller.close()
+					return
+				}
+				sent += packet.byteLength
+				controller.enqueue(packet)
+			},
+		}),
+	}))
+	gitMocks.clone.mockImplementationOnce(async () => {
+		throw new Error('branch clone reached')
+	})
+	const failure = await cloneExternalPublishWorkspace({
+		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+		token: 'art_token',
+		branch: 'main',
+		checkoutCommit: 'b'.repeat(40),
+	}).catch((error: unknown) => error)
+	expect(gitMocks.clone).toHaveBeenCalledTimes(1)
+	expect(getErrorMessage(failure)).toContain('branch clone reached')
 })

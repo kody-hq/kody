@@ -441,7 +441,16 @@ async function fetchPinnedCommitIntoWorkspace(input: {
 		throw new PinnedFetchUnsupportedError('response carried no pack')
 	}
 	const reader = createPinnedPackReader()
-	for await (const chunk of input.readBody(response.body)) reader.push(chunk)
+	try {
+		for await (const chunk of input.readBody(response.body)) reader.push(chunk)
+	} catch (error) {
+		// The branch clone caps only the tip download and deepens without a
+		// cap, so an older commit over the limit can still publish that way.
+		if (error instanceof McpCallerError && input.commit !== tip) {
+			throw new PinnedFetchUnsupportedError('older commit over clone limit')
+		}
+		throw error
+	}
 	const { pack, shallows } = reader.finish()
 
 	await git.init({ fs: input.fs, dir: input.dir, defaultBranch: input.branch })
@@ -544,8 +553,10 @@ export async function cloneExternalPublishWorkspace(input: {
 		workspace = pinned.workspace
 		headCommit = pinned.tip
 	} catch (error) {
-		if (cloneRefusal) throw cloneRefusal
-		if (!(error instanceof PinnedFetchUnsupportedError)) {
+		if (error instanceof PinnedFetchUnsupportedError) {
+			cloneRefusal = null
+		} else {
+			if (cloneRefusal) throw cloneRefusal
 			throw wrapArtifactsGitHttpError({
 				operation: 'git clone',
 				remote: input.remote,
