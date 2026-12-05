@@ -588,6 +588,30 @@ test('workflow projection upsert keeps terminal status sticky against newer acti
 	})
 })
 
+test('a dead run keeps its first recorded failure against a later terminal write', async () => {
+	const userId = uniqueUserId('wf-first-failure')
+	const id = 'wf-first-failure'
+	await upsertWorkflow(userId, id, {
+		status: 'errored',
+		updatedAt: '2026-07-31T20:00:00.000Z',
+		completedAt: '2026-07-31T20:00:00.000Z',
+		lastError: 'Publish refused: checks failed.',
+		retryHint: null,
+	})
+	await upsertWorkflow(userId, id, {
+		status: 'errored',
+		updatedAt: '2026-07-31T20:00:01.000Z',
+		completedAt: '2026-07-31T20:00:01.000Z',
+		lastError: "Kody's workflow engine stopped the run: Publish refused.",
+		retryHint: 'Safe to retry: start the workflow run again.',
+	})
+	expect(await getWorkflowProjection({ env, userId, id })).toMatchObject({
+		status: 'errored',
+		lastError: 'Publish refused: checks failed.',
+		retryHint: null,
+	})
+})
+
 test('job run observability upserts terminal outcomes and supports batch reads', async () => {
 	const userId = uniqueUserId('jobs')
 	const upsert = (outcome: {

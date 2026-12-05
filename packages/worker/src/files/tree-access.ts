@@ -23,7 +23,7 @@ export function fileTreeAccess(
 	permission: OrgPermission,
 	id: string,
 ): FileTreeDecision {
-	const chain: FileMetadata[] = [],
+	const chain: Array<FileMetadata> = [],
 		seen = new Set<string>()
 	let cursor: string | undefined = id
 	while (cursor) {
@@ -54,7 +54,7 @@ export function fileTreeAccess(
 			const decision = checkPermission(directOnly, permission, resource(file))
 			if (!decision.allowed) return decision
 		}
-	const denials: AuthorizationError[] = []
+	const denials: Array<AuthorizationError> = []
 	for (const file of chain) {
 		const decision = checkPermission(access, permission, resource(file))
 		if (decision.allowed) return decision

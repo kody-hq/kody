@@ -70,24 +70,25 @@ export type MatchedPageNavigation = PageNavigation & {
 	profileSlug?: string
 }
 declare module '@tanstack/router-core' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface StaticDataRouteOption {
 		navigation?: RouteNavigation
 		workspaceSwitch?: WorkspaceSwitchTarget & {
-			suffix?: readonly (string | { param: string; optional?: true })[]
+			suffix?: ReadonlyArray<string | { param: string; optional?: true }>
 		}
 	}
 }
 export function pageNavigationForMatches(
-	matches: readonly {
+	matches: ReadonlyArray<{
 		staticData: {
 			navigation?: RouteNavigation
 			workspaceSwitch?: WorkspaceSwitchTarget & {
-				suffix?: readonly (string | { param: string; optional?: true })[]
+				suffix?: ReadonlyArray<string | { param: string; optional?: true }>
 			}
 		}
 		params: unknown
 		search?: unknown
-	}[],
+	}>,
 ): MatchedPageNavigation | undefined {
 	for (const match of [...matches].reverse()) {
 		if (!match.staticData.navigation) continue

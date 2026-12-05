@@ -70,7 +70,7 @@ export function parseCommandQuery(value: string) {
 	}
 }
 export function rankCommands(
-	commands: readonly Command[],
+	commands: ReadonlyArray<Command>,
 	query: string,
 	history: CommandHistory,
 	now = Date.now(),

@@ -303,7 +303,7 @@ test('responsive sidebar hydrates at a narrow width with the app renderer', asyn
 		},
 		define: { 'process.env.NODE_ENV': '"development"' },
 	})
-	const errors: string[] = []
+	const errors: Array<string> = []
 	page.on('pageerror', (error) => errors.push(error.message))
 	await page.route('https://sidebar-hydration.test/**', (route) =>
 		route.fulfill(
@@ -355,7 +355,7 @@ test('saved sidebar preferences are present in server markup and survive hydrati
 			url: 'https://saved-sidebars.test/',
 		},
 	])
-	const errors: string[] = []
+	const errors: Array<string> = []
 	page.on('pageerror', (error) => errors.push(error.message))
 	await page.route('https://saved-sidebars.test/**', (route) =>
 		route.fulfill(

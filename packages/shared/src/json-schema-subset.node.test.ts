@@ -60,7 +60,7 @@ test('listJsonSchemaSubsetValueErrors validates values, const, and union types',
 	}
 
 	const cases: Array<
-		[schema: JsonSchemaSubset, value: unknown, errors: string[]]
+		[schema: JsonSchemaSubset, value: unknown, errors: Array<string>]
 	> = [
 		[
 			schema,

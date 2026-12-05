@@ -4,6 +4,7 @@
  * them upstream, and hard purge removes any left behind so the org's apps
  * (ON DELETE RESTRICT parents) can be deleted.
  */
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -32,7 +33,7 @@ import { pinnedConnectionAuditActions } from '#worker/integrations/pinned-connec
 import { upsertOauthApp } from '#worker/integrations/repo.ts'
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: () => {},
 }))
 

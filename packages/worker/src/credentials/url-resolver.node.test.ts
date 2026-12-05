@@ -1,3 +1,5 @@
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
+import type * as CryptoModule from '#mcp/secrets/crypto.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
@@ -43,14 +45,14 @@ const valueReads = vi.hoisted(() => ({ count: 0 }))
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: (promise: Promise<unknown>) => {
 		scheduledAudits.push(promise)
 	},
 }))
 
 vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('#mcp/secrets/crypto.ts')>()
+	const actual = await importOriginal<typeof CryptoModule>()
 	return {
 		...actual,
 		decryptSecretValue: async (

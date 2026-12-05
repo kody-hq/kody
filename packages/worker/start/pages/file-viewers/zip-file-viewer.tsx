@@ -23,7 +23,7 @@ export default function ZipFileViewer({
 	src: string
 	download: string
 }) {
-	const [entries, setEntries] = useState<Entry[] | null>(null)
+	const [entries, setEntries] = useState<Array<Entry> | null>(null)
 	const [error, setError] = useState('')
 	const [folder, setFolder] = useState('')
 	useExternalInstanceSync(() => {

@@ -53,9 +53,10 @@ import {
 	type PackageSecurityAuditDetailView,
 } from '#universal/package-security-audit-rubric.ts'
 import {
-	visuallyHiddenCss,
+	layoutMaxWidths,
 	type ButtonSize,
 	type ButtonVariant,
+	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
 
 const galleryAudit: PackageSecurityAuditDetailView = {
@@ -90,8 +91,13 @@ const galleryAudit: PackageSecurityAuditDetailView = {
 	},
 }
 
-const variants: ButtonVariant[] = ['primary', 'secondary', 'ghost', 'danger']
-const sizes: ButtonSize[] = ['xs', 'sm', 'md', 'lg']
+const variants: Array<ButtonVariant> = [
+	'primary',
+	'secondary',
+	'ghost',
+	'danger',
+]
+const sizes: Array<ButtonSize> = ['xs', 'sm', 'md', 'lg']
 
 /**
  * One section per shared component. `npm run ui:verify` screenshots, scans,
@@ -826,7 +832,7 @@ function GalleryRow(props: { label: string; children: ReactNode }) {
 const pageCss = {
 	display: 'grid',
 	gap: spacing.xl,
-	maxWidth: '72rem',
+	maxWidth: layoutMaxWidths.extended,
 	margin: '0 auto',
 	padding: `${spacing.xl} 0`,
 }

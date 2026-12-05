@@ -1781,11 +1781,15 @@ publish checks run.
    only `package:read`, until its `status` is terminal. It carries `progress`
    (`phase`, `message`, and `done` / `total` while artifacts build),
    `last_error`, and, once the run finishes, the full answer in `result`
-   (manifest, static dependents, hints, or the refusal), kept for one day.
-   `workflowRunList({ workflow_id })` shows the same run to a caller with
-   `job:read`. Do not retry the same publish while the run is active.
-   `kody package publish` does all of this for you: it prints progress, prints
-   the stored result, and Ctrl-C cancels the run.
+   (manifest, static dependents, hints, or the refusal), kept for one day. A run
+   that ends `errored`, `terminated`, or `cancelled` always has a `last_error`.
+   When Kody itself failed (a lost connection to package source storage, a
+   restarted server, a stopped workflow), `retryable` is `true` and `retry_hint`
+   says how to retry; a refusal or a code error is not retryable.
+   `workflowRunList({ workflow_id })` shows the same run, with the same fields,
+   to a caller with `job:read`. Do not retry the same publish while the run is
+   active. `kody package publish` does all of this for you: it prints progress,
+   prints the stored result, and Ctrl-C cancels the run.
 
    A durable publish run that ends `complete` (its run in `runList` / `runGet`
    has status `success`) means the publish finished as `published` or

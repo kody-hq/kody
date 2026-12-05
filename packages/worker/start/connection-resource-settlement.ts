@@ -7,7 +7,7 @@ export async function settleConnectionResources(
 	client: QueryClient,
 	actorKey: string | null,
 	orgSlug: string | null,
-	resources: readonly string[],
+	resources: ReadonlyArray<string>,
 ) {
 	const filters = resources.map((resource) =>
 		orgPageFilters(actorKey, resource, { orgSlug }),

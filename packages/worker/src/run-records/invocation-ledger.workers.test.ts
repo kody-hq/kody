@@ -16,6 +16,7 @@ import {
 	getPackageInvocationRecord,
 	getRunRecord,
 	releasePackageInvocationRecord,
+	resetFailedPackageInvocationRecords,
 	stagePackageInvocationResultRecord,
 	touchPackageInvocationRecord,
 } from './service.ts'
@@ -551,6 +552,41 @@ test('release frees the in-progress claim and finishes the running row as error 
 		id: second.invocationId,
 		status: 'in_progress',
 	})
+})
+
+test('reset lists ledger rows by key prefix and deletes only the failed ones, and only on apply', async () => {
+	const userId = uniqueUserId('reset')
+	const failed = await claim(userId, 'delivery-a:enablement:e1')
+	await finish(userId, failed, failedOutcome('denied'))
+	const completed = await claim(userId, 'delivery-b:enablement:e1')
+	await finish(userId, completed)
+	const other = await claim(userId, 'delivery-ab:enablement:e1')
+	await finish(userId, other, failedOutcome('denied'))
+	const reset = (apply: boolean) =>
+		resetFailedPackageInvocationRecords({
+			env,
+			userId,
+			tokenId: 'token-1',
+			packageId: 'pkg-1',
+			idempotencyKeyPrefixes: ['delivery-a', 'delivery-b'],
+			apply,
+		})
+
+	const dryRun = await reset(false)
+	expect(
+		dryRun.records.map((record) => [record.idempotencyKey, record.status]),
+	).toEqual([
+		['delivery-a:enablement:e1', 'failed'],
+		['delivery-b:enablement:e1', 'completed'],
+	])
+	expect(dryRun.deletedIds).toEqual([])
+	expect(await getLedger(userId, 'delivery-a:enablement:e1')).not.toBeNull()
+
+	const applied = await reset(true)
+	expect(applied.deletedIds).toEqual([failed.invocationId])
+	expect(await getLedger(userId, 'delivery-a:enablement:e1')).toBeNull()
+	expect(await getLedger(userId, 'delivery-b:enablement:e1')).not.toBeNull()
+	expect(await getLedger(userId, 'delivery-ab:enablement:e1')).not.toBeNull()
 })
 
 test('DO-local retention prunes terminal ledger rows after 90 days and keeps in-progress rows', async () => {

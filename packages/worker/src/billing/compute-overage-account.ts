@@ -53,7 +53,7 @@ export async function readAccountComputeOverage(input: {
 	return toAccountComputeOverage({ ...input, usage })
 }
 
-/** Included compute meters for a month's usage under an entitlement. */
+/** Account usage meters, wallet status, and overage cost for one month's usage. */
 export function toAccountComputeOverage(input: {
 	usage: MonthlyComputeUsage
 	plan: PlanName

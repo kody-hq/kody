@@ -53,12 +53,23 @@ export class PackageRunCancelledError extends Error {
 export class PackageRunFailedError extends Error {
 	readonly workflowId: string
 	readonly runStatus: string
+	readonly reason: string
+	/** How to retry when retrying is the fix; null when it is not. */
+	readonly retryHint: string | null
 
-	constructor(input: { workflowId: string; status: string; reason: string }) {
-		super(input.reason)
+	constructor(input: {
+		workflowId: string
+		status: string
+		reason: string
+		retryHint?: string | null
+	}) {
+		const retryHint = input.retryHint ?? null
+		super(retryHint ? `${input.reason} ${retryHint}` : input.reason)
 		this.name = 'PackageRunFailedError'
 		this.workflowId = input.workflowId
 		this.runStatus = input.status
+		this.reason = input.reason
+		this.retryHint = retryHint
 	}
 }
 
@@ -158,15 +169,22 @@ export async function followPackageRun(
 			})
 		}
 		if (terminalRunStatuses.has(status)) {
+			const lastError =
+				typeof run?.last_error === 'string' && run.last_error.trim()
+					? run.last_error
+					: null
 			throw new PackageRunFailedError({
 				workflowId,
 				status,
 				reason:
 					status === 'complete'
 						? `Run ${workflowId} completed, but its result is no longer stored.`
-						: typeof run?.last_error === 'string' && run.last_error
-							? run.last_error
-							: `Run ${workflowId} ended ${status}.`,
+						: (lastError ??
+							`Run ${workflowId} ended ${status} before Kody recorded why. Retry; if it fails the same way, report run ${workflowId}.`),
+				retryHint:
+					typeof run?.retry_hint === 'string' && run.retry_hint
+						? run.retry_hint
+						: null,
 			})
 		}
 		await sleep(pollMs ?? 1_500, signal)

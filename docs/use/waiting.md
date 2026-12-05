@@ -8,7 +8,11 @@ the header to the left of the avatar; the avatar goes to your public profile
 Items are derived from live account state. They disappear when the gate clears.
 There is no read/unread mark, archive, or notification table.
 
-The empty state is **Nothing is waiting on you.**
+Start with [what shows up](#what-shows-up), or see
+[how Waiting differs from Activity and Email](#not-activity-not-email) and
+[how to ask your agent](#ask-your-agent). The page loads reminders and
+invitations first, then adds status and setup cards. Its empty state is
+**Nothing is waiting on you.**
 
 ## What shows up
 

@@ -15,7 +15,7 @@ export const searchCommands = createServerFn({ method: 'GET' })
 	)
 	.handler(async ({ data }): Promise<Array<Omit<Command, 'run'>>> => {
 		const base = `/@${data.orgSlug}/-/`
-		let commands: Command[] = []
+		let commands: Array<Command> = []
 		if (data.kind === 'repository') {
 			const { loadOrgRepositories } = await import('./org-management.ts')
 			const result = await loadOrgRepositories({
@@ -70,7 +70,7 @@ export const searchCommands = createServerFn({ method: 'GET' })
 										operation: 'run',
 									},
 								},
-							] as Command[])),
+							] as Array<Command>)),
 					{
 						id: `toggle-job:${data.orgSlug}:${item.id}`,
 						title: `${label} ${item.name}`,

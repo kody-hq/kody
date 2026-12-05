@@ -184,10 +184,7 @@ export type AccountEmailMessageDetail = AccountEmailMessageListItem & {
 	narrow_catch_alls: Array<AccountEmailNarrowCatchAll>
 }
 
-/**
- * Loader payload for `/account/email`. Types live here until the integrator
- * adds `accountEmail` to `AppLoaderData`.
- */
+/** Inbox list and selected-message payload for the workspace Email page. */
 export type AccountEmailLoaderData = {
 	ok: true
 	emailVerified: boolean

@@ -63,6 +63,11 @@ credential ID (`door_credential_id` in the capability); the
 [binding service](../../packages/worker/src/mcp/secrets/secret-providers/service.ts)
 also accepts a legacy door secret name.
 
+The Credentials page uses a
+[separate binding list](../../packages/worker/src/credentials/credential-provider-bindings.ts)
+for the current org. It displays the live door credential's name when available
+and the stored door secret name otherwise.
+
 ## Vault-backed Keys
 
 A vault-backed Key maps one field in a provider binding to an ordinary Key need.

@@ -14,7 +14,10 @@ import {
 	transitions,
 	typography,
 } from '#universal/styles/tokens.ts'
-import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
+import {
+	layoutMaxWidths,
+	visuallyHiddenCss,
+} from '#universal/styles/style-primitives.ts'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
 import { CommunityListingsContent } from '../components/community-listings-content.tsx'
 import { CommunityInstallOrgSelect } from '../components/community-install-org-select.tsx'
@@ -174,9 +177,9 @@ const installOrgRowCss = {
 } satisfies CSSObject
 
 /* The route owns its gutters — the app shell leaves redesigned marketing
-   paths unpadded. 72rem browse measure. */
+   paths unpadded. */
 const communityPageCss = {
-	maxWidth: '72rem',
+	maxWidth: layoutMaxWidths.extended,
 	marginInline: 'auto',
 	width: '100%',
 	boxSizing: 'border-box' as const,

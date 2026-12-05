@@ -4,6 +4,8 @@
  * dispatchers like subscription-dispatch can classify responses without
  * creating an import cycle through admin-package-subscriptions → service.
  */
+import { authorizationUnavailableErrorCode } from '#worker/authorization/authorization-unavailable.ts'
+
 export const durableObjectResetInvocationErrorCode = 'durable_object_reset'
 
 const retryablePackageInvocationInfrastructureCodes = new Set([
@@ -15,16 +17,38 @@ const retryablePackageInvocationInfrastructureCodes = new Set([
 	'idempotency_response_unavailable',
 	'artifact_preparation_failed',
 	durableObjectResetInvocationErrorCode,
+	authorizationUnavailableErrorCode,
 ])
 
-/** Codes raised before user code ran, so Queue redelivery re-executes. */
+/**
+ * Codes Queue redelivery re-executes: raised before user code ran, or
+ * `authorization_unavailable`, whose ledger record is released so the same
+ * key runs again.
+ */
 const preExecutionPackageInvocationInfrastructureCodes = new Set([
 	'idempotency_lookup_failed',
 	'idempotency_persistence_failed',
 	'idempotency_conflict_unresolved',
 	'invocation_in_progress',
 	'artifact_preparation_failed',
+	authorizationUnavailableErrorCode,
 ])
+
+/**
+ * A platform fault, not a package or permission failure: the invocation
+ * ledger releases the key instead of saving a terminal failure, and webhook
+ * dispatch parks the delivery. `idempotency_response_unavailable` is not one:
+ * the key already has a saved result, so a replay cannot change the answer.
+ */
+export function isRetryablePackageInvocationInfrastructureCode(
+	code: string | null | undefined,
+) {
+	return (
+		code != null &&
+		code !== 'idempotency_response_unavailable' &&
+		retryablePackageInvocationInfrastructureCodes.has(code)
+	)
+}
 
 function readPackageInvocationInfrastructureCode(input: {
 	response: {

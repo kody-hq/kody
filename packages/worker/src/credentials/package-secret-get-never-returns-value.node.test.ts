@@ -7,6 +7,7 @@
  * Real boundary: migrated APP_DB, real saved secrets and package grants, real
  * manifest parsing, and the unmocked local-execute capability proxy.
  */
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
@@ -41,7 +42,7 @@ vi.mock(
 )
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: () => {},
 }))
 

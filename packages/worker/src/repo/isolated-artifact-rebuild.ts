@@ -211,21 +211,6 @@ function isDurableObjectResourceLimitResetError(error: unknown) {
 	)
 }
 
-function describeTarget(target: PublishedPackageArtifactBuildTarget) {
-	return [
-		`kind "${target.kind}"`,
-		`artifact "${target.artifactName ?? '<default>'}"`,
-		`entry "${target.entryPoint}"`,
-		`bundle "${target.bundleKind}"`,
-	].join(', ')
-}
-
-function describeTargets(
-	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
-) {
-	return targets.map((target) => `{ ${describeTarget(target)} }`).join(', ')
-}
-
 /**
  * Returns a runner when the env carries the bindings the offload needs;
  * callers fall back to per-target session rebuild otherwise (unit tests and
@@ -266,16 +251,16 @@ export function createIsolatedArtifactRebuildRunner(
 			return await call(stub)
 		} catch (error) {
 			if (isDurableObjectResourceLimitResetError(error)) {
+				// Several builds shared the isolate: the caller retries them in
+				// smaller batches, so only a lone build reports the limit.
 				const message =
 					limitMessage ??
-					`Artifact rebuild for ${describeTargets(request.targets)} ` +
-						"exceeded the isolated rebuild runner's memory or CPU limits " +
-						`even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
+					"The build exceeded the isolated rebuild runner's memory or CPU " +
+						`limits even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
 				return {
 					ok: false,
 					message,
-					...(limitMessage &&
-					groupArtifactTargetsByBuild(request.targets).size > 1
+					...(groupArtifactTargetsByBuild(request.targets).size > 1
 						? { retrySmallerBatch: true as const }
 						: {}),
 					results: request.targets.map((target) => ({
@@ -504,6 +489,79 @@ export async function runIsolatedArtifactRebuildWaves(input: {
 			if (input.recordChunk(targets, result)) failed = true
 		}
 	}
+}
+
+/**
+ * Runs one chunk, and when its isolate hit the memory or CPU limit with
+ * several builds in it, runs it again as two smaller chunks (recursively),
+ * so only a build that is over the limits on its own is reported as one.
+ */
+export async function runChunkSplittingOnIsolateLimit(
+	targets: Array<PublishedPackageArtifactBuildTarget>,
+	run: (
+		targets: Array<PublishedPackageArtifactBuildTarget>,
+	) => Promise<IsolatedArtifactRebuildOutcome>,
+	beforeRetry: () => Promise<void>,
+): Promise<IsolatedArtifactRebuildOutcome> {
+	const outcome = await run(targets)
+	const distinctBuilds = groupArtifactTargetsByBuild(targets).size
+	if (!outcome.retrySmallerBatch || distinctBuilds < 2) return outcome
+	const results: IsolatedArtifactRebuildOutcome['results'] = []
+	for (const smallerChunk of chunkArtifactTargetsPerIsolate(
+		targets,
+		Math.ceil(distinctBuilds / 2),
+	)) {
+		await beforeRetry()
+		const result = await runChunkSplittingOnIsolateLimit(
+			smallerChunk,
+			run,
+			beforeRetry,
+		)
+		results.push(...result.results)
+		if (!result.ok) return { ok: false, message: result.message, results }
+	}
+	return { ok: true, message: 'Artifact targets built.', results }
+}
+
+/**
+ * Refreshes the staging TTL at most once a second: split chunks and later
+ * waves share one key, and KV allows one write per key per second.
+ */
+export function createStagingRefresher(
+	runner: Pick<IsolatedArtifactRebuildRunner, 'touch'>,
+	stagingKey: string,
+) {
+	let refreshedAt = Date.now()
+	let refresh: Promise<void> | undefined
+	return async () => {
+		if (!refresh && Date.now() - refreshedAt >= 1_000) {
+			refresh = runner
+				.touch(stagingKey)
+				.then(() => {
+					refreshedAt = Date.now()
+				})
+				.finally(() => {
+					refresh = undefined
+				})
+		}
+		await refresh
+	}
+}
+
+/** Failed targets that share a cause, so the cause is stated once. */
+export function groupTargetFailuresByMessage(
+	failures: ReadonlyArray<{
+		target: PublishedPackageArtifactBuildTarget
+		message: string
+	}>,
+) {
+	const groups = new Map<string, Array<PublishedPackageArtifactBuildTarget>>()
+	for (const { target, message } of failures) {
+		const group = groups.get(message)
+		if (group) group.push(target)
+		else groups.set(message, [target])
+	}
+	return [...groups].map(([message, targets]) => ({ message, targets }))
 }
 
 export { stagingTtlSeconds as isolatedArtifactRebuildStagingTtlSeconds }

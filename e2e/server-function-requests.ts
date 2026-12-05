@@ -4,7 +4,7 @@ import type { Page, Request } from './playwright-utils.ts'
 export function requestHasDataFields(
 	request: Pick<Request, 'url' | 'method'>,
 	fields: Record<string, string | null | undefined>,
-	excludedFields: string[] = [],
+	excludedFields: Array<string> = [],
 ) {
 	const url = new URL(request.url())
 	if (request.method() !== 'GET' || !url.pathname.startsWith('/_serverFn/'))
@@ -19,7 +19,7 @@ export function requestHasDataFields(
 export function requestHasMutationDataFields(
 	request: Pick<Request, 'url' | 'method' | 'postData'>,
 	fields: Record<string, string | null | undefined>,
-	excludedFields: string[] = [],
+	excludedFields: Array<string> = [],
 ) {
 	if (
 		request.method() !== 'POST' ||
@@ -32,7 +32,7 @@ export function requestHasMutationDataFields(
 function serializedDataMatches(
 	serialized: string,
 	fields: Record<string, string | null | undefined>,
-	excludedFields: string[],
+	excludedFields: Array<string>,
 ) {
 	try {
 		const root = JSON.parse(serialized).t?.p

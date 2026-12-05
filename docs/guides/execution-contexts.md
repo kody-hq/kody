@@ -677,8 +677,11 @@ Turn it off the same way. It is only for your account.
 
 ## Related
 
-The context operator can turn on **Hop recording** in the Daemon card. It turns
-off after 24 hours. See
+The context operator can turn **Hop recording** on or off in the Daemon card.
+Sharing Manage access does not grant that switch
+([daemon config authorization test](../../packages/worker/src/execution-contexts/mutation-scopes.node.test.ts)).
+Recording expires 24 hours after activation; turning it on while active keeps
+the existing expiry. See
 [recording and reading hop timings](../contributing/execution-context-performance.md#read-the-run-record).
 
 - [Execute field reference](../use/execute.md) for `context`, `chain`,

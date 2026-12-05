@@ -5,6 +5,7 @@
  * - `POST /gateway-fetch` — streaming gateway-fetch hop (raw body in/out)
  */
 
+import type { ReadableStream } from 'node:stream/web'
 import {
 	createServer,
 	type IncomingMessage,
@@ -308,9 +309,7 @@ export async function writeWebResponse(
 		response.end()
 		return
 	}
-	const nodeStream = Readable.fromWeb(
-		web.body as import('node:stream/web').ReadableStream,
-	)
+	const nodeStream = Readable.fromWeb(web.body as ReadableStream)
 	await new Promise<void>((resolve, reject) => {
 		nodeStream.on('error', reject)
 		response.on('error', reject)

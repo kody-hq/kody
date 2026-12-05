@@ -3,6 +3,7 @@
  * one `credential.resolve` row, and the call row never holds arguments or
  * return values.
  */
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
@@ -56,7 +57,7 @@ const hub = vi.hoisted(() => ({
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: (promise: Promise<unknown>) => {
 		scheduledAudits.push(promise)
 	},

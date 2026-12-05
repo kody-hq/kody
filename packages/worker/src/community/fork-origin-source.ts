@@ -28,9 +28,9 @@ export type ForkOriginSourceFiles = {
 export function forkOriginCommitCandidates(input: {
 	preferredCommit: string | null | undefined
 	fallbackCommits?: Array<string | null | undefined>
-}): string[] {
+}): Array<string> {
 	const seen = new Set<string>()
-	const out: string[] = []
+	const out: Array<string> = []
 	for (const raw of [input.preferredCommit, ...(input.fallbackCommits ?? [])]) {
 		const commit = typeof raw === 'string' ? raw.trim() : ''
 		if (!commit || seen.has(commit)) continue

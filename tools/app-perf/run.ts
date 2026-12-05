@@ -670,7 +670,7 @@ async function reload(options: Options, argv: Array<string>) {
 					const readyMs = performance.now()
 					const [navigation] = performance.getEntriesByType(
 						'navigation',
-					) as PerformanceNavigationTiming[]
+					) as Array<PerformanceNavigationTiming>
 					if (!navigation) throw new Error('No document navigation recorded')
 					return {
 						readyMs: Math.round(readyMs),

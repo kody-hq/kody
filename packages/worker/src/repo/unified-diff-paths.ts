@@ -15,9 +15,9 @@ export type UnifiedDiffSection = {
 /** Split a diff into source sections so Git headers stay paired with their own patch. */
 export function splitUnifiedDiffSections(
 	patchText: string,
-): UnifiedDiffSection[] {
+): Array<UnifiedDiffSection> {
 	const lines = patchText.split(/\r?\n/)
-	const starts: number[] = []
+	const starts: Array<number> = []
 	let gitSection = false
 	let hasHunk = false
 	let hasDashes = false
@@ -48,7 +48,9 @@ export function splitUnifiedDiffSections(
 }
 
 /** Parse valid Git headers, retaining one section boundary per header. */
-export function parseGitDiffHeaders(patchText: string): GitDiffHeaderPaths[] {
+export function parseGitDiffHeaders(
+	patchText: string,
+): Array<GitDiffHeaderPaths> {
 	return splitUnifiedDiffSections(patchText)
 		.map((section) => section.header)
 		.filter((header): header is GitDiffHeaderPaths => header != null)
@@ -123,7 +125,7 @@ function readGitPathToken(
 		if (char === '\\' && index + 1 < input.length) {
 			const escaped = input[index + 1]!
 			if (escaped >= '0' && escaped <= '7') {
-				const bytes: number[] = []
+				const bytes: Array<number> = []
 				while (input[index] === '\\' && /[0-7]/.test(input[index + 1] ?? '')) {
 					const end = Math.min(index + 4, input.length)
 					let cursor = index + 1

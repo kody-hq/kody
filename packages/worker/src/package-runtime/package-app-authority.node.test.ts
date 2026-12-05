@@ -1,3 +1,4 @@
+import type * as PackageAppProfileModule from './package-app-profile.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -43,7 +44,7 @@ vi.mock(
 )
 
 vi.mock('./package-app-profile.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('./package-app-profile.ts')>()),
+	...(await importOriginal<typeof PackageAppProfileModule>()),
 	loadPackageAppProfile: async () => ({
 		status: 'ready',
 		profileId: 'prf_app',

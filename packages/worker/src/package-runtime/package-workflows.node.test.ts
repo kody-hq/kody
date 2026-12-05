@@ -1,3 +1,5 @@
+import type * as ReconciledPushPublishModule from '#worker/jobs/reconciled-push-publish.ts'
+import type * as OpsAlertModule from '#worker/ops-alert.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { WorkflowStep } from 'cloudflare:workers'
 import { NonRetryableError } from 'cloudflare:workflows'
@@ -72,9 +74,7 @@ vi.mock('#worker/publish-offload/durable-publish-route.ts', () => ({
 }))
 
 vi.mock('#worker/jobs/reconciled-push-publish.ts', async (original) => ({
-	...(await original<
-		typeof import('#worker/jobs/reconciled-push-publish.ts')
-	>()),
+	...(await original<typeof ReconciledPushPublishModule>()),
 	publishReconciledPush: (...args: Array<unknown>) =>
 		publishRunMocks.publishReconciledPush(...args),
 	backOffReconciledPush: (...args: Array<unknown>) =>
@@ -92,7 +92,7 @@ const opsAlertMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/ops-alert.ts', async (original) => ({
-	...(await original<typeof import('#worker/ops-alert.ts')>()),
+	...(await original<typeof OpsAlertModule>()),
 	dispatchOpsAlert: (input: unknown) => opsAlertMocks.dispatchOpsAlert(input),
 }))
 

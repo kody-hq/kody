@@ -423,6 +423,12 @@ and add new sender rules through Approve, not `canAddInstance`. A webhook's
 `hasApprovedOffEnablement` indicates that an off row has an approval on record;
 it does not report whether the current settings still match.
 
+The credentials tab includes the credential inventory; the triggers tab loads
+the webhook reapproval indicator. An unscoped view includes both. The website
+overview omits per-need picker choices until a picker is opened. It then calls
+`buildPackageMappingPickerChoices` for that need, including the signing-eligible
+subset for any webhook triggers that use it.
+
 For webhook signing, the view checks org default mappings and mappings on the
 matching webhook instance against the
 [package's mapped-secret lookup](../../../packages/worker/src/credentials/webhook-secret-lookup.ts).

@@ -141,7 +141,7 @@ export function loadHomePageOnboardingData(input: {
 	}
 }
 
-/** The agent state does not depend on the featured chooser cards. */
+/** Read the person's connected agents and second-agent gift state. */
 export function loadOnboardingAgentState(
 	env: OnboardingEnv,
 	personId: OwnerId,

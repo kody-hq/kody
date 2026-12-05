@@ -13,7 +13,7 @@ import {
 	type AgentEditRange,
 } from './file-agent-edit-ranges.ts'
 
-function indexes(doc: Y.Doc, ranges: AgentEditRange[]) {
+function indexes(doc: Y.Doc, ranges: Array<AgentEditRange>) {
 	return ranges.map(({ start, end }) =>
 		[start, end].map(
 			(position) =>

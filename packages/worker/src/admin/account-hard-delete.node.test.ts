@@ -1,3 +1,4 @@
+import type * as ScheduleUserLifecycleEventModule from '#worker/identity/schedule-user-lifecycle-event.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -31,9 +32,7 @@ const lifecycleMocks = vi.hoisted(() => ({
 vi.mock(
 	'#worker/identity/schedule-user-lifecycle-event.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/identity/schedule-user-lifecycle-event.ts')
-		>()),
+		...(await importOriginal<typeof ScheduleUserLifecycleEventModule>()),
 		scheduleUserDeletedEvent: (...args: Array<unknown>) =>
 			lifecycleMocks.scheduleUserDeletedEvent(...args),
 	}),

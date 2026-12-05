@@ -77,11 +77,15 @@ collaborators start with `search:read` plus applicable grants. A
 `package:execute` grant also adds `org:execute` for ad-hoc code. Automation
 compiles for its enabler; a request with no person has no compiled access.
 
-For grant-based compiles, `access_cache` rows are keyed by org access epoch and
-expire at the earliest applicable grant expiry. The per-request memo also checks
-that expiry. `compileAccessForRequests` groups requests by actor and batches
-reads across orgs, returning results in input order. Profile grants narrow
-access in the separate profile-chain step, not in the person's compile.
+The compiler normalizes stored `integration:view` to `integration:read` and
+`secret:read` to `secret:read_local` through the
+[stored-permission reader](../../../packages/shared/src/org-permissions.ts). For
+grant-based compiles, `access_cache` rows are keyed by org access epoch and
+expire at the earliest applicable grant expiry. A row with a different compile
+format is rebuilt. The per-request memo also checks grant expiry.
+`compileAccessForRequests` groups requests by actor and batches reads across
+orgs, returning results in input order. Profile grants narrow access in the
+separate profile-chain step, not in the person's compile.
 
 **Member permissions.** A team org's `members_can_create_packages` (default off)
 and `members_can_create_credentials` (default on) columns on `orgs` add
@@ -306,8 +310,12 @@ passes:
   resolves the name on each check. A pause on a vault with no binding is
   recorded as `secret-provider` and resolves the provider id to its live binding
   on each check, never to a stored secret of the same name.
-- The next event checks again and resumes a paused enablement once access is
-  back. There is never a fallback to another person, credential, or Owner.
+- The [run gate](../../../packages/worker/src/enablements/run-gate.ts) rechecks
+  paused enablements on the next matching event and resumes them when access
+  returns. A `profile_inactive` pause requires turning the enablement on with an
+  active credential. A permission-read error aborts planning rather than
+  becoming a pause reason. The gate checks the stored enabler without falling
+  back to another person.
 - No `on` enablement means nothing runs: a scheduled tick is skipped, a webhook
   with only `off` enablements answers 404 before rate limiting, and one with no
   enablement or a paused enablement answers 409 `enablement_not_on` with its
@@ -419,6 +427,19 @@ checks it in the same dispatch path as `authorizeSurface`:
   capabilities where only some inputs qualify. `accessGrant` and `accessRevoke`
   use it for org grants that carry `member:*` or `billing:*` permissions, or
   that replace or revoke a grant that does.
+
+If loading effective permissions (compiled grants, profile chain, or credential
+locks) throws an error other than `McpCallerError`,
+[`authorize`](../../../packages/worker/src/authorization/authorize.ts) throws
+`AuthorizationUnavailableError` instead of deciding access. Failed loads are not
+memoized, so another check on the same request can retry the load. Open API
+[maps the error](../../../packages/worker/src/open-api/errors.ts) to 503
+`authorization_unavailable` with `Retry-After`. A package run whose Kody call
+got that answer fails with the same code, which webhook dispatch and runs retry
+within their bounded budgets. A real denial (`missing_permission` and the other
+`AuthorizationError` codes for authenticated callers) stays a 403 and is not an
+[infrastructure retry](../../../packages/worker/src/package-invocations/infrastructure-codes.node.test.ts).
+Open API maps `unauthenticated` to 401.
 
 `isLivePersonRequest` (`packages/worker/src/authorization/authorize.ts`) is the
 one definition of a live person: an actor plus a credential kind of `session`,

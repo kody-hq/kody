@@ -2,7 +2,10 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { resolveOrgBindingForUserOwnedToken } from '#worker/open-api/authenticate.ts'
-import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import {
+	mintPersonalOrgIdForSignup,
+	provisionPersonalOrg,
+} from '#worker/orgs/provision.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -84,6 +87,7 @@ test('user-owned token org resolution: member, ex-member denied, grant-only', as
 	const asMember = await resolveOrgBindingForUserOwnedToken({
 		db,
 		userId: ada,
+		personalOrgId: ada,
 		orgHint: 'gus',
 	})
 	expect(asMember?.org.id).toBe(gus)
@@ -92,6 +96,7 @@ test('user-owned token org resolution: member, ex-member denied, grant-only', as
 	const personal = await resolveOrgBindingForUserOwnedToken({
 		db,
 		userId: ada,
+		personalOrgId: ada,
 		orgHint: null,
 	})
 	expect(personal?.org.id).toBe(ada)
@@ -108,6 +113,7 @@ test('user-owned token org resolution: member, ex-member denied, grant-only', as
 		await resolveOrgBindingForUserOwnedToken({
 			db,
 			userId: ada,
+			personalOrgId: ada,
 			orgHint: 'gus',
 		}),
 	).toBeNull()
@@ -126,10 +132,34 @@ test('user-owned token org resolution: member, ex-member denied, grant-only', as
 	const grantOnly = await resolveOrgBindingForUserOwnedToken({
 		db,
 		userId: ada,
+		personalOrgId: ada,
 		orgHint: 'gus',
 	})
 	expect(grantOnly?.org.id).toBe(gus)
 	expect(grantOnly?.role).toBeNull()
+})
+
+test('user-owned token with no ?org binds the minted personal org of a new signup', async () => {
+	const { db } = createDb()
+	const ada = testStableUserIdFromEmail('ada@example.com')
+	const personalOrg = mintPersonalOrgIdForSignup()
+	expect(personalOrg).not.toBe(ada)
+	await provisionPersonalOrg(db, {
+		stableUserId: ada,
+		orgId: personalOrg,
+		username: 'ada',
+		createdAt: start.toISOString(),
+	})
+
+	const personal = await resolveOrgBindingForUserOwnedToken({
+		db,
+		userId: ada,
+		personalOrgId: personalOrg,
+		orgHint: null,
+	})
+	expect(personal?.org.id).toBe(personalOrg)
+	expect(personal?.org.slug).toBe('ada')
+	expect(personal?.role).toBe('owner')
 })
 
 test('new CLI bootstrap redeem mints user-owned tokens; org-bound codes stay org', async () => {

@@ -2,6 +2,8 @@
  * Personal-org credential detail soft-fails: list stays up when selected-only
  * work (usage, grants, local reads) rejects. Metadata only; no secret values.
  */
+import type * as CredentialDetailModule from '#worker/credentials/credential-detail.ts'
+import type * as CredentialLocalReadsModule from '#app/credential-local-reads.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -26,10 +28,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/credentials/credential-detail.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<
-			typeof import('#worker/credentials/credential-detail.ts')
-		>()
+	const actual = await importOriginal<typeof CredentialDetailModule>()
 	return {
 		...actual,
 		loadCredentialDetail: async (
@@ -42,8 +41,7 @@ vi.mock('#worker/credentials/credential-detail.ts', async (importOriginal) => {
 })
 
 vi.mock('#app/credential-local-reads.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#app/credential-local-reads.ts')>()
+	const actual = await importOriginal<typeof CredentialLocalReadsModule>()
 	return {
 		...actual,
 		loadCredentialLocalReadsView: async (

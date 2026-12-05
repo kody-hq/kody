@@ -1,8 +1,8 @@
 /**
  * Reading secret values on a person's own machine with the Kody CLI
- * (ADR 0096). Only `kody secret get` and `kody run` call this, over HTTP
- * with a `kody_at_` token, so a value never lands in an agent chat. Every
- * read, allowed or refused, is recorded without the value.
+ * (ADR 0097). The HTTP operation behind `kody secret get` and `kody run`
+ * requires a `kody_at_` token. Reads and refusals for identified credentials
+ * are recorded without the value.
  */
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -277,9 +277,9 @@ function refusedCandidate(
 }
 
 /**
- * Reads `names` for the token's person, all or nothing: one refusal reads
- * none of them. Each name is checked for Reveal and the credential's local
- * reads switch before any value is decrypted or fetched.
+ * Returns all requested values or none. The reader checks Reveal and the
+ * credential's local reads switch before reading values. A provider error
+ * discards any values already read in the batch.
  */
 export async function readSecretsLocally(input: {
 	env: Env

@@ -2,6 +2,10 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { dispatchDurableRun } from '#mcp/capabilities/durable-escalation.ts'
+import { rebuildPublishedPackageArtifactsViaRepoSession } from '#mcp/capabilities/repo/package-artifact-rebuild.ts'
+import { settleFailedPublishRebuild } from '#mcp/capabilities/repo/settle-failed-publish-rebuild.ts'
+import { isUserCodeError } from '#worker/user-code-error.ts'
+import { isTransientDurableObjectResetError } from '#worker/durable-object-reset-retry.ts'
 import { clearExpiredPackageGitWriteMinters } from '#worker/package-runtime/package-app-authority.ts'
 import {
 	reconcileSourceId,
@@ -118,6 +122,9 @@ export async function dispatchReconciledPushPublish(input: {
  * this run published, and the scan closes it once HEAD is published and the
  * horizon has passed.
  */
+/** Room for one failure cause plus its full next-step guidance. */
+const failedCheckMessageMaxLength = 2_400
+
 export async function publishReconciledPush(input: {
 	env: Env
 	userId: OwnerId
@@ -126,7 +133,7 @@ export async function publishReconciledPush(input: {
 }) {
 	const { env, params } = input
 	const sessionId = `external-reconcile-${params.source_id}`
-	const result = await withDeadline(
+	const published = await withDeadline(
 		{
 			label: 'repo_session.publish_from_external_ref',
 			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
@@ -141,6 +148,11 @@ export async function publishReconciledPush(input: {
 				allowForce: false,
 				baseUrl: params.base_url,
 				requestedByUserId: params.pusher,
+				// Artifacts rebuild below in bounded isolated waves, not inside
+				// this publish's isolate (one go for every target ran out of
+				// memory on large packages).
+				rebuildPackageArtifacts: false,
+				deferBundleCheckToRebuild: true,
 			}),
 	).catch((error: unknown) => {
 		const message = getErrorMessage(error)
@@ -152,6 +164,16 @@ export async function publishReconciledPush(input: {
 		}
 		throw error
 	})
+	const result =
+		published.status === 'published' || published.status === 'already_published'
+			? await rebuildReconciledPushArtifacts({
+					env,
+					userId: input.userId,
+					params,
+					sessionId,
+					published,
+				})
+			: published
 	const settled =
 		result.status === 'published' || result.status === 'already_published'
 	const now = (input.now ?? new Date()).toISOString()
@@ -205,7 +227,7 @@ export async function publishReconciledPush(input: {
 					).map((check) => ({
 						kind: check.kind,
 						ok: check.ok,
-						message: check.message.slice(0, 600),
+						message: check.message.slice(0, failedCheckMessageMaxLength),
 						...(check.failureOrigin
 							? { failureOrigin: check.failureOrigin }
 							: {}),
@@ -215,6 +237,62 @@ export async function publishReconciledPush(input: {
 		...('message' in result && typeof result.message === 'string'
 			? { message: result.message.slice(0, 1200) }
 			: {}),
+	}
+}
+
+/**
+ * Rebuilds the artifacts of the commit the publish left serving. A failed
+ * rebuild puts the source back on its last good commit; a user-code failure
+ * is reported as a failed bundle check so that HEAD backs off.
+ */
+async function rebuildReconciledPushArtifacts<
+	Result extends {
+		status: 'published' | 'already_published'
+		published_commit?: string | null
+		force_artifact_rebuild?: boolean
+	},
+>(input: {
+	env: Env
+	userId: OwnerId
+	params: ReconciledPushPublishParams
+	sessionId: string
+	published: Result
+}): Promise<
+	Result | { status: 'checks_failed'; failed_checks: Array<RepoCheckResult> }
+> {
+	const { env, params } = input
+	const publishedCommit = input.published.published_commit ?? params.commit
+	try {
+		await rebuildPublishedPackageArtifactsViaRepoSession({
+			env,
+			rpcSessionId: input.sessionId,
+			sourceId: params.source_id,
+			userId: input.userId,
+			publishedCommit,
+			baseUrl: params.base_url,
+			...(input.published.force_artifact_rebuild ? { force: true } : {}),
+		})
+		return input.published
+	} catch (error) {
+		// Back on the last good commit, a later scan publishes HEAD again.
+		await settleFailedPublishRebuild({
+			env,
+			baseUrl: params.base_url,
+			ownerUserId: input.userId,
+			packageId: params.package_id,
+			sourceId: params.source_id,
+			failedCommit: publishedCommit,
+			sentryScope: 'jobs.reconciled-push-publish.restore',
+		})
+		if (isTransientDurableObjectResetError(error) || !isUserCodeError(error)) {
+			throw error
+		}
+		return {
+			status: 'checks_failed',
+			failed_checks: [
+				{ kind: 'bundle', ok: false, message: getErrorMessage(error) },
+			],
+		}
 	}
 }
 

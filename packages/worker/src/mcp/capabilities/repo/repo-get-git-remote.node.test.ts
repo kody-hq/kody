@@ -1,3 +1,4 @@
+import type * as AuthorizeModule from '#worker/authorization/authorize.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -32,9 +33,9 @@ vi.mock('#worker/repo/artifacts.ts', async () => {
 })
 
 vi.mock('#worker/authorization/authorize.ts', async () => {
-	const actual = await vi.importActual<
-		typeof import('#worker/authorization/authorize.ts')
-	>('#worker/authorization/authorize.ts')
+	const actual = await vi.importActual<typeof AuthorizeModule>(
+		'#worker/authorization/authorize.ts',
+	)
 	return {
 		...actual,
 		computeEffectivePermissions: (...args: Array<unknown>) =>

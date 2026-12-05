@@ -24,7 +24,7 @@ export function mountAgentEditOverlay(
 	surface: HTMLElement,
 	viewport: HTMLElement,
 	layer: HTMLElement,
-	resolve: (range: AgentEditRange) => DOMRect[],
+	resolve: (range: AgentEditRange) => Array<DOMRect>,
 ) {
 	const highlights = new Map<AgentEdit, number>()
 	const selection = document.createElement('div')
@@ -33,7 +33,7 @@ export function mountAgentEditOverlay(
 	let frame = 0
 	let expiry: ReturnType<typeof setTimeout> | undefined
 
-	function visibleRects(ranges: AgentEditRange[]) {
+	function visibleRects(ranges: Array<AgentEditRange>) {
 		const bounds = viewport.getBoundingClientRect()
 		const rects = new Map<
 			string,

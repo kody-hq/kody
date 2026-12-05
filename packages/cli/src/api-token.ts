@@ -11,10 +11,10 @@ import {
 	defaultMcpUrl,
 	localExecuteScopes,
 } from './defaults.js'
+import type { CliTokenLifetimeAlias } from './auth-bootstrap.js'
 import type { SecretBackend, StoreResolution } from './store.js'
 
-/** Mirrors `cliTokenLifetimeAliases` in auth-bootstrap (keep in sync; avoid import cycle). */
-export type CliTokenLifetimeAlias = 'short' | 'long'
+export type { CliTokenLifetimeAlias }
 
 /** ADR 0056 `short` absolute max (24h), used only to infer hint lifetime. */
 const shortAbsoluteLifetimeMs = 24 * 60 * 60 * 1000

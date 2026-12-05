@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import type * as AuthorizeModule from '#worker/authorization/authorize.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -24,8 +25,7 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/authorization/authorize.ts')>()
+	const actual = await importOriginal<typeof AuthorizeModule>()
 	return {
 		...actual,
 		authorize: mockModule.authorize,
@@ -700,6 +700,7 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 					updatedAt: '2026-05-03T12:00:01.000Z',
 					completedAt: '2026-05-03T12:00:01.000Z',
 					lastError: null,
+					retryHint: null,
 					enqueuedCommit: null,
 					sourceRevision: null,
 				},
@@ -720,8 +721,30 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 					updatedAt: '2026-05-03T11:59:00.000Z',
 					completedAt: null,
 					lastError: null,
+					retryHint: null,
 					enqueuedCommit: 'commit-a',
 					sourceRevision: 'pinned',
+				},
+				{
+					id: 'dynwf-errored',
+					userId: ownerIdFromStored('user-123'),
+					sourceType: 'inline',
+					packageId: null,
+					kodyId: null,
+					sourceId: null,
+					workflowName: 'packageCheck',
+					exportName: null,
+					idempotencyKey: 'check-1',
+					runAt: '2026-05-03T12:00:00.000Z',
+					planDate: null,
+					status: 'errored',
+					createdAt: '2026-05-03T11:59:00.000Z',
+					updatedAt: '2026-05-03T12:00:01.000Z',
+					completedAt: '2026-05-03T12:00:01.000Z',
+					lastError: 'Durable Object reset because its code was updated.',
+					retryHint: 'Safe to retry: run the check again.',
+					enqueuedCommit: null,
+					sourceRevision: null,
 				},
 			],
 		}
@@ -775,6 +798,16 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 		expect(ungranted.workflows.map((workflow) => workflow.id)).toEqual([
 			'dynwf-123',
 		])
+		expect(workflowListResult.workflows[0]).toMatchObject({
+			retryable: false,
+			retry_hint: null,
+		})
+		expect(workflowListResult.workflows[2]).toMatchObject({
+			status: 'errored',
+			last_error: 'Durable Object reset because its code was updated.',
+			retryable: true,
+			retry_hint: 'Safe to retry: run the check again.',
+		})
 
 		mockModule.listWorkflowRunPageForUser.mockClear()
 		mockModule.listWorkflowRunPageForUser.mockResolvedValue({
@@ -797,6 +830,7 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 					updatedAt: '2026-05-03T12:00:01.000Z',
 					completedAt: '2026-05-03T12:00:01.000Z',
 					lastError: null,
+					retryHint: null,
 					enqueuedCommit: null,
 					sourceRevision: null,
 				},

@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import {
 	ArtifactsGitUnavailableError,
+	classifyArtifactsGitExhaustedFailure,
 	getArtifactsGitHttpStatus,
 	isArtifactsGitPackfileCorruptionSentryMessage,
 	isArtifactsGitTransientErrorMessage,
@@ -232,6 +233,32 @@ test('Artifacts git remap helper requires Artifacts markers and skips source-rec
 			}),
 		),
 	).toBe(false)
+})
+
+test('Artifacts git network loss is transient, retried, and classified as network', async () => {
+	const lost = new Error('Network connection lost.')
+	expect(isTransientArtifactsGitError(lost)).toBe(true)
+	// Bare, it could be D1; only the Artifacts wrapper makes it an Artifacts failure.
+	expect(isArtifactsGitTransientRemapError(lost)).toBe(false)
+	const wrapped = wrapArtifactsGitHttpError({
+		operation: 'git fetch',
+		remote: 'https://example.test/repo.git',
+		error: lost,
+	})
+	expect(isArtifactsGitTransientRemapError(wrapped)).toBe(true)
+	expect(classifyArtifactsGitExhaustedFailure(wrapped).statusClass).toBe(
+		'network',
+	)
+
+	let attempts = 0
+	await expect(
+		runArtifactsGitWithRetry(async () => {
+			attempts += 1
+			if (attempts === 1) throw new Error('Network connection lost.')
+			return 'fetched'
+		}, [0]),
+	).resolves.toBe('fetched')
+	expect(attempts).toBe(2)
 })
 
 test('ArtifactsGitUnavailableError classifies exhausted failures with a report id', () => {

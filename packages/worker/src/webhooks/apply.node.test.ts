@@ -1,3 +1,5 @@
+import type * as PackageAccessModule from '#worker/integrations/package-access.ts'
+import type * as TokenRefreshModule from '#worker/integrations/token-refresh.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi, type Mock } from 'vitest'
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
@@ -54,17 +56,13 @@ vi.mock('#worker/integrations/credentials.ts', () => ({
 }))
 
 vi.mock('#worker/integrations/package-access.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#worker/integrations/package-access.ts')
-	>()),
+	...(await importOriginal<typeof PackageAccessModule>()),
 	assertCanUseIntegration: (...args: Array<unknown>) =>
 		integrationMocks.assertCanUseIntegration(...args),
 }))
 
 vi.mock('#worker/integrations/token-refresh.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#worker/integrations/token-refresh.ts')
-	>()),
+	...(await importOriginal<typeof TokenRefreshModule>()),
 	refreshIntegrationTokens: (...args: Array<unknown>) =>
 		integrationMocks.refreshIntegrationTokens(...args),
 }))

@@ -2369,7 +2369,7 @@ export function hopRecordingView(row: ExecutionContextRow, now = Date.now()) {
 		: { enabled: false, expiresAt: null, remainingMs: 0 }
 }
 
-/** Remote config: concurrency, hop recording, and live auto-update. */
+/** Remote config: grant concurrency, operator hop recording, and live auto-update. */
 export async function daemonConfig(
 	caller: ExecutionContextCaller,
 	ref: string,

@@ -636,8 +636,6 @@ export function refreshGitCredentialHelperPinIfNeeded(input?: {
 	return true
 }
 
-type SetupGitCredentialSource = 'flag' | 'stored'
-
 /**
  * Name the kind of credential without echoing it. Only the prefix is read.
  */
@@ -650,24 +648,20 @@ export function describeKodyCredentialKind(token: string): string {
 	return 'a value that is not a Kody API token (expected kody_at_)'
 }
 
-/** Actionable copy for a 401 from GET /v1/tokens/current during setup-git. */
+/**
+ * Actionable copy for a 401 from GET /v1/tokens/current during setup-git:
+ * names the rejected credential and where it is saved, and keeps the
+ * server's reason so a rejection that a new login cannot fix is visible.
+ */
 function describeSetupGitUnauthorized(input: {
 	apiUrl: string
+	mcpUrl: string
 	token: string
-	source: SetupGitCredentialSource
+	serverMessage: string
 }): string {
 	const kind = describeKodyCredentialKind(input.token)
-	const from =
-		input.source === 'flag'
-			? 'passed with --token'
-			: 'stored on this computer by an earlier login or setup'
-	const fix =
-		input.source === 'flag'
-			? input.token.trim().startsWith('kody_bc_')
-				? 'Redeem the code with the `kody auth bootstrap` command that came with it, then run `kody auth setup-git` without --token.'
-				: 'Run `kody auth setup-git` without --token after `kody login`, or pass a current kody_at_ token.'
-			: 'Run `kody login`, then `kody auth setup-git` again. It mints a fresh token when the stored one no longer works.'
-	return `Could not read token metadata from ${input.apiUrl}: it rejected ${kind} ${from} (401 unauthorized: revoked, expired, or not a token). ${fix}`
+	const reason = input.serverMessage.trim() || 'unauthorized'
+	return `${input.apiUrl} rejected the saved CLI credential for ${new URL(input.mcpUrl).origin} (${kind}) with 401: ${reason} \`kody login\` replaces that saved credential; then rerun \`kody auth setup-git\`. If a fresh login is rejected the same way, the server refused the new token too: report the message above (\`kody whoami\` shows the credential in use).`
 }
 
 export type AuthSetupGitResult = {
@@ -739,7 +733,12 @@ export async function authSetupGit(input: {
 	} catch (error) {
 		if (error instanceof OpenApiError && error.status === 401) {
 			throw new Error(
-				describeSetupGitUnauthorized({ apiUrl, token, source: 'stored' }),
+				describeSetupGitUnauthorized({
+					apiUrl,
+					mcpUrl,
+					token,
+					serverMessage: error.message,
+				}),
 			)
 		}
 		throw error

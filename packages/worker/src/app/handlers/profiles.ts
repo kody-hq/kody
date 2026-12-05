@@ -1,7 +1,7 @@
 /**
  * Website adapter for the Agent profiles page (ADR 0092). Mutations use the
- * profile and access capabilities or token operations; the loader also reads
- * data for the page's grant picker and display.
+ * profile and access capabilities or token operations. The profile list, token
+ * list, and grant choices load separately.
  */
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {

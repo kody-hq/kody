@@ -1,3 +1,5 @@
+import type * as ArtifactsModule from '#worker/repo/artifacts.ts'
+import type * as ArtifactFileModule from '#worker/repo/artifact-file.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -35,12 +37,12 @@ const artifactMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/repo/artifacts.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#worker/repo/artifacts.ts')>()),
+	...(await importOriginal<typeof ArtifactsModule>()),
 	resolveArtifactSourceHead: artifactMocks.resolveArtifactSourceHead,
 }))
 
 vi.mock('#worker/repo/artifact-file.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#worker/repo/artifact-file.ts')>()),
+	...(await importOriginal<typeof ArtifactFileModule>()),
 	readArtifactTreeAtCommit: artifactMocks.readArtifactTreeAtCommit,
 }))
 

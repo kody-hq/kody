@@ -26,7 +26,7 @@ export async function invalidateCredentialResources(
 ) {
 	if (orgSlug === null) return
 	const filters = {
-		predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+		predicate: ({ queryKey }: { queryKey: ReadonlyArray<unknown> }) =>
 			queryKey[0] === 'page' &&
 			queryKey[1] === actorKey &&
 			credentialResources.has(String(queryKey[2])) &&

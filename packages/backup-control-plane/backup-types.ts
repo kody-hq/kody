@@ -1,6 +1,6 @@
 import type { BackupExportPhase } from './backup-export-state.ts'
 
-export interface BackupEnvironment {
+export type BackupEnvironment = {
 	BACKUP_BUCKET: R2Bucket
 	RESTORE_WORKFLOW: Workflow
 	SEAL_WORKFLOW: Workflow
@@ -34,25 +34,25 @@ export interface BackupEnvironment {
 	DR_OPS_SECRET?: string
 }
 
-export interface ExportReady {
+export type ExportReady = {
 	kind: Extract<BackupExportPhase, 'complete'>
 	bookmark: string
 	signedUrl: string
 }
 
-interface ExportPending {
+type ExportPending = {
 	kind: Extract<BackupExportPhase, 'pending'>
 	bookmark: string
 }
 
 /** Polling result expired from D1's short retention window. */
-interface ExportLost {
+type ExportLost = {
 	kind: Extract<BackupExportPhase, 'lost'>
 }
 
 export type ExportState = ExportReady | ExportPending | ExportLost
 
-export interface LogRecord {
+export type LogRecord = {
 	event:
 		| 'backup-disabled'
 		| 'backup-failure'

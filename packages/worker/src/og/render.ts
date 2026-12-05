@@ -134,7 +134,7 @@ export function truncateOgText(text: string, maxLength: number): string {
 	if (joined.length <= maxLength) {
 		return joined
 	}
-	const truncated: string[] = []
+	const truncated: Array<string> = []
 	let remaining = maxLength
 	for (const [index, line] of lines.entries()) {
 		if (remaining <= 1) break

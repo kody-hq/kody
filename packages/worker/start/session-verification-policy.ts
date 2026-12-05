@@ -1,5 +1,6 @@
 export type SessionVerificationPolicy = 'required' | 'public' | 'page-data'
 declare module '@tanstack/router-core' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface StaticDataRouteOption {
 		sessionVerification?: SessionVerificationPolicy
 	}

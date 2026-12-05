@@ -138,6 +138,12 @@ contexts are one ecosystem. An unlabeled client does not add an ecosystem.
 per account). `orgs.second_agent_standard_gift_expires_at` is set only when the
 base effective plan is still `free`.
 
+The
+[inbound connection reader](../../../packages/worker/src/connected-mcp-agents.ts)
+pages a person's OAuth grants across orgs. Gift reconciliation classifies
+distinct clients into ecosystems; the Waiting prompt only checks for a grant
+with a grant ID and a nonblank client ID, without looking up client metadata.
+
 An account with a paid Kody Stripe subscription (Pro or retired Standard) gets
 the same 2 weeks as money: `orgs.second_agent_gift_invoice_credit_requested_at`
 queues it, and the `second_agent_gift_reconciliation` lane creates one Stripe
@@ -190,7 +196,7 @@ same-request share link to create a pending `referrals` row with
 `referrer_org_id`. First-touch UTMs use a separate cookie.
 
 The
-[billing summary loader](../../../packages/worker/src/app/account-billing-data.ts)
+[billing referral loader](../../../packages/worker/src/app/account-billing-data.ts#L381)
 uses the billed org for the share link and referral status, and supplies
 **Referred by** state for personal billing. An existing account without
 attribution can enter a username, org slug, `@handle`, or share link within 72
@@ -636,6 +642,13 @@ Usage above an include debits a funded purchasable-Pro wallet, stops new compute
 on an empty one, and is neither charged nor stopped on plans without a wallet;
 see [Prepaid credits](#prepaid-credits). Execute and outbound fetches are daily
 and weekly caps; on purchasable Pro they are the include that credits extend.
+[`readAccountComputeOverage`](../../../packages/worker/src/billing/compute-overage-account.ts)
+reads usage for the current UTC month and delegates to
+`toAccountComputeOverage`. The converter also accepts usage already loaded by
+the caller. It returns the customer-facing meters, the credit status, and the
+calculated overage cost. For an empty wallet, meter limits reflect any monthly
+overrides to the past-include stop limits.
+
 Durable Object duration is observed (Cloudflare-measured GB-s plus the
 StorageRunner RPC wall-clock proxy) and is not charged. See
 [Usage metering](./usage-metering.md).
@@ -685,11 +698,13 @@ every daily counter, weekly window, and storage-bytes read the snapshot needs,
 instead of one RPC per resource:
 
 - [Account usage UI](../../../packages/worker/src/app/account-usage-data.ts) —
-  plan, entitlement consumption, and Credits for the selected org. The Overview
-  billing card reads a smaller subset without fetching the entitlement usage
-  snapshot. See
+  starts with the plan, compute usage, and Credits for the selected org. The
+  Plan limits panel reads the entitlement snapshot; package attribution is a
+  separate read. The Overview billing card reads included compute, the credits
+  alarm, and attribution sources without fetching the entitlement snapshot. See
   [workspace data loads](../app-performance.md#workspace-data-loads).
-- Account email usage panel — `packages/worker/src/app/account-email-data.ts`
+- [Account email usage panel](../../../packages/worker/src/app/account-email-data.ts)
+  — loads separately from the mailbox list and selected message.
 - `usageGet` MCP capability — plan, limits, and usage of the connection's bound
   org (`ownerIdFromCaller`), the same org execute and package-cap checks enforce
   against. A team-bound connection reports the team plan, not the caller's
@@ -1512,12 +1527,16 @@ and the handler
 [checks `billing:write` for the requested organization](../../../packages/worker/src/app/handlers/org-billing.ts).
 It creates a Stripe Checkout Session with `mode=subscription`, quantity = live
 seats (owners, admins, and members, at least 1), a signed `client_reference_id`,
-and `metadata.kody_org_id`. `/account/billing` redirects to the signup
-organization's billing page. Sessions enable Stripe automatic tax
-(`automatic_tax[enabled]`; Stripe Tax is active on the account and computes 0
-until a registration exists) and tax-ID collection for business customers; when
-an existing `customer` is passed, `customer_update` address/name are `auto` so
-Checkout can store what tax needs.
+and `metadata.kody_org_id`. Kody checks earlier checkout sessions before
+returning a new one; see
+[Checkout session lifecycle](#checkout-session-lifecycle). `/account/billing`
+redirects to the signup organization's billing page. Sessions enable Stripe
+automatic tax (`automatic_tax[enabled]`; Stripe Tax is active on the account and
+computes 0 until a registration exists) and tax-ID collection for business
+customers; when an existing `customer` is passed, `customer_update` address/name
+are `auto` so Checkout can store what tax needs.
+
+### Promotion codes
 
 The
 [Stripe session builder](../../../packages/worker/src/billing/stripe-client.ts)
@@ -1558,6 +1577,22 @@ use one SQL statement, so once one checkout reserves a claim, a competing
 checkout that conflicts with it is rejected before creating a Stripe Checkout
 Session
 ([checkout tests](../../../packages/worker/src/app/handlers/org-billing.node.test.ts)).
+
+### Checkout session lifecycle
+
+The
+[session helpers](../../../packages/worker/src/billing/org-checkout-session.ts)
+read the org's current Checkout Session pointer and candidate sessions from
+promo claims. The
+[checkout handler](../../../packages/worker/src/app/handlers/org-billing.ts)
+expires open candidates and stops on a completed or paid session, except for the
+current pointer when its subscription is canceled or incomplete-expired.
+Confirmed expiration releases the session's promo reservation.
+
+The handler publishes the new session by comparing the org's pointer against the
+one it read. With a promo claim, it batches publication and claim attachment. If
+publication loses the race, the handler attempts to expire the new session and
+returns a retry response instead of its Checkout URL.
 
 `GET /@<slug>/-/billing/success`
 [checks the session's `client_reference_id` against the signed reference for the requested organization](../../../packages/worker/src/billing/subscription-sync.ts)

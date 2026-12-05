@@ -1,3 +1,4 @@
+import type * as CredentialNeedFitModule from '#worker/credentials/credential-need-fit.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -49,9 +50,7 @@ vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
 vi.mock(
 	'#worker/credentials/credential-need-fit.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/credential-need-fit.ts')
-		>()),
+		...(await importOriginal<typeof CredentialNeedFitModule>()),
 		loadPackageNeeds: async () => [
 			{
 				key: 'sentryWebhookSecret',

@@ -3,7 +3,12 @@ import {
 	readCredentialPlacementRefusalFromInvocationBody,
 } from '#worker/credentials/placement-refusal.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
-import { readPreExecutionPackageInvocationInfrastructureCode } from '#worker/package-invocations/infrastructure-codes.ts'
+import {
+	isRetryablePackageInvocationInfrastructureCode,
+	readPreExecutionPackageInvocationInfrastructureCode,
+} from '#worker/package-invocations/infrastructure-codes.ts'
+import { describeDeadLetterBody } from '#worker/dead-letter/metadata.ts'
+import { parkDeadLetterMessage } from '#worker/dead-letter/store.ts'
 import { getRunRecord } from '#worker/run-records/service.ts'
 import { reportConsumerError } from '#worker/outbound/consumer-errors.ts'
 import {
@@ -28,9 +33,16 @@ import {
 import {
 	deleteWebhookDispatchPayload,
 	hydrateWebhookDispatchQueueMessage,
+	clearWebhookDispatchParkPending,
+	markWebhookDispatchParkPending,
+	readWebhookDispatchParkPending,
+	retainParkedWebhookDispatchPayload,
 } from './dispatch-payload-store.ts'
 import { ownerCapDeferralDelaySeconds } from '#worker/owner-cap-deferral.ts'
-import { webhookDispatchQueueName } from './dispatch-queue-names.ts'
+import {
+	webhookDispatchDeadLetterQueueName,
+	webhookDispatchQueueName,
+} from './dispatch-queue-names.ts'
 import {
 	parseWebhookDispatchQueueMessage,
 	type WebhookDispatchQueueMessage,
@@ -101,7 +113,7 @@ export async function processWebhookDispatch(
 	message: WebhookDispatchQueueMessage,
 	env: Env,
 	options?: { attempts?: number },
-): Promise<'terminal' | 'retry'> {
+): Promise<'terminal' | 'retry' | 'park'> {
 	const dispatchStartedAt = new Date().toISOString()
 	const attempts = options?.attempts ?? 0
 	const resolved = resolveWebhookDispatchInvocation(message)
@@ -189,7 +201,7 @@ export async function processWebhookDispatch(
 					request: response.request,
 				}),
 			)
-			return 'terminal'
+			return 'park'
 		}
 		await withDeadline(runLogDeadline('mark retry'), () =>
 			markAckWebhookDelivery({
@@ -244,7 +256,10 @@ export async function processWebhookDispatch(
 			request: response.request,
 		}),
 	)
-	return 'terminal'
+	return !ok &&
+		isRetryablePackageInvocationInfrastructureCode(invocationError.code)
+		? 'park'
+		: 'terminal'
 }
 
 const runLogDeadline = (label: string) => ({
@@ -271,6 +286,7 @@ type DispatchAttempt = {
 type DispatchDecision =
 	| Extract<QueueDisposition, { kind: 'ack' }>
 	| { kind: 'retry'; reason: string }
+	| { kind: 'park' }
 
 const retryDispatch: QueueDisposition = {
 	kind: 'retry',
@@ -321,6 +337,7 @@ async function decideWebhookDispatch(
 		decision = await processingFailure(attempt, env, error)
 	}
 	if (decision.kind === 'ack') return decision
+	if (decision.kind === 'park') return parkDelivery(attempt, env)
 	if (attempt.attempts < webhookDispatchMaxRetries) return retryDispatch
 	return recordExhausted(attempt, env, decision.reason)
 }
@@ -337,7 +354,74 @@ async function runAttempt(
 		}),
 	)
 	if (!started) return deferForOwnerCap(attempt, env)
+	if (attempt.queueMessage.attempts > 1) {
+		const pending = await parkPending(attempt, env)
+		if (pending) return pending
+	}
+	if (attempt.attempts > webhookDispatchMaxRetries) {
+		return pastBudget(attempt, env)
+	}
 	return dispatchAttempt(attempt, env)
+}
+
+/**
+ * Only a failed park or exhausted-row write retries past the budget, so this
+ * attempt never runs the export. A finished row keeps its outcome; an
+ * unfinished one is recorded as exhausted before parking.
+ */
+async function pastBudget(
+	{ queueMessage, message }: DispatchAttempt,
+	env: Env,
+): Promise<DispatchDecision> {
+	let existing: Awaited<ReturnType<typeof getRunRecord>>
+	try {
+		existing = await withDeadline(runLogDeadline('read run record'), () =>
+			getRunRecord({
+				env,
+				userId: message.endpoint.userId,
+				runId: message.deliveryId,
+			}),
+		)
+	} catch (error) {
+		reportConsumerError('webhook-dispatch-run-record-read-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+		return { kind: 'park' }
+	}
+	const status = existing?.run.status
+	if (status === 'success') return { kind: 'ack' }
+	if (status != null && status !== 'running') return { kind: 'park' }
+	return { kind: 'retry', reason: 'retry_budget_exhausted' }
+}
+
+/**
+ * A park that failed left a marker and retried the message, so this attempt
+ * only parks: the ledger freed the key, and running the export again would be
+ * an automatic rerun. A first attempt (including a DLQ replay) never checks.
+ */
+async function parkPending(
+	{ queueMessage, message }: DispatchAttempt,
+	env: Env,
+): Promise<DispatchDecision | null> {
+	try {
+		const pending = await withDeadline(kvDeadline('read park marker'), () =>
+			readWebhookDispatchParkPending({
+				kv: env.BUNDLE_ARTIFACTS_KV,
+				userId: message.endpoint.userId,
+				deliveryId: message.deliveryId,
+			}),
+		)
+		return pending ? { kind: 'park' } : null
+	} catch (error) {
+		reportConsumerError('webhook-dispatch-park-marker-read-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+		return { kind: 'retry', reason: 'park_marker_read_failed' }
+	}
 }
 
 async function deferForOwnerCap(
@@ -407,6 +491,7 @@ async function dispatchAttempt(
 	if (!hydrated) return payloadMissing(attempt, env)
 	const outcome = await processWebhookDispatch(hydrated, env, { attempts })
 	if (outcome === 'retry') return { kind: 'retry', reason: 'invocation_retry' }
+	if (outcome === 'park') return { kind: 'park' }
 	const payloadKvKey = message.payloadKvKey
 	if (!payloadKvKey) return { kind: 'ack' }
 	return {
@@ -532,15 +617,15 @@ async function processingFailure(
 
 /**
  * Every retry on the last attempt ends here: the delivery gets a terminal
- * Activity row and the message is acked, so nothing reaches the dead-letter
- * queue without a visible failure. Retries only when the row cannot be
- * written.
+ * Activity row and is parked, so nothing reaches the dead-letter queue
+ * without a visible failure. Retries only when the row cannot be written.
  */
 async function recordExhausted(
-	{ queueMessage, message, attempts, attemptStartedAt }: DispatchAttempt,
+	attempt: DispatchAttempt,
 	env: Env,
 	reason: string,
 ): Promise<QueueDisposition> {
+	const { queueMessage, message, attempts, attemptStartedAt } = attempt
 	try {
 		await withDeadline(runLogDeadline('record exhausted'), () =>
 			recordWebhookDelivery({
@@ -560,7 +645,6 @@ async function recordExhausted(
 				requirePersistence: true,
 			}),
 		)
-		return { kind: 'ack' }
 	} catch (error) {
 		reportConsumerError('webhook-dispatch-exhausted-record-failed', {
 			queueMessageId: queueMessage.id,
@@ -569,6 +653,77 @@ async function recordExhausted(
 		})
 		return retryDispatch
 	}
+	return parkDelivery(attempt, env)
+}
+
+/**
+ * A delivery that ended in a platform fault parks in the webhook DLQ (the
+ * same row its consumer writes) instead of being acked away, and keeps its
+ * spilled body, so adminDeadLetterQueueReplay runs it again under its
+ * delivery id. The invocation ledger freed the key, so the replay executes.
+ */
+async function parkDelivery(
+	{ queueMessage, message, attempts }: DispatchAttempt,
+	env: Env,
+): Promise<QueueDisposition> {
+	const kv = env.BUNDLE_ARTIFACTS_KV
+	const userId = message.endpoint.userId
+	const deliveryId = message.deliveryId
+	try {
+		const payloadKvKey = message.payloadKvKey
+		if (payloadKvKey) {
+			await withDeadline(kvDeadline('retain parked payload'), () =>
+				retainParkedWebhookDispatchPayload({
+					kv: env.BUNDLE_ARTIFACTS_KV,
+					key: payloadKvKey,
+				}),
+			)
+		}
+		const { bodyJson, metadata } = describeDeadLetterBody(queueMessage.body)
+		await withDeadline(
+			{ label: 'webhook dispatch: park', timeoutMs: outboundTimeoutMs.d1 },
+			() =>
+				parkDeadLetterMessage(env.APP_DB, {
+					deadLetterQueue: webhookDispatchDeadLetterQueueName,
+					messageId: queueMessage.id,
+					sourceQueue: webhookDispatchQueueName,
+					bodyJson,
+					metadata,
+					attempts,
+					enqueuedAtMs: queueMessage.timestamp.getTime(),
+					parkedAtMs: Date.now(),
+				}),
+		)
+	} catch (error) {
+		reportConsumerError('webhook-dispatch-park-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+		// The marker makes the retried message park instead of rerunning.
+		// Without it a retry may rerun, but only inside the queue budget: an
+		// exhausted message still lands in the DLQ, so it is never lost.
+		await withDeadline(kvDeadline('mark park pending'), () =>
+			markWebhookDispatchParkPending({ kv, userId, deliveryId }),
+		).catch((markError: unknown) =>
+			reportConsumerError('webhook-dispatch-park-marker-write-failed', {
+				queueMessageId: queueMessage.id,
+				endpointId: message.endpoint.id,
+				error: markError,
+			}),
+		)
+		return retryDispatch
+	}
+	await withDeadline(kvDeadline('clear park marker'), () =>
+		clearWebhookDispatchParkPending({ kv, userId, deliveryId }),
+	).catch((error: unknown) =>
+		reportConsumerError('webhook-dispatch-park-marker-clear-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		}),
+	)
+	return { kind: 'ack' }
 }
 
 export { webhookDispatchQueueName }

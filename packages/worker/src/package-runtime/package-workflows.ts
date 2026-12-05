@@ -126,6 +126,13 @@ import {
 	type WorkflowRunStatus,
 	terminalInlineWorkflowErrorPrefix,
 } from './workflow-statuses.ts'
+import {
+	workflowRunFailureFromEngine,
+	failedAfterSideEffectErrorCode,
+	workflowRunFailureFromError,
+	workflowStatusWriteFromEngine,
+	type WorkflowRunStatusWrite,
+} from './workflow-run-failure.ts'
 import { applyDynamicWorkflowSentryScope } from './package-workflows-sentry.ts'
 import {
 	compactDurablePublishResult,
@@ -281,6 +288,7 @@ export type WorkflowRunInspection = {
 	updatedAt: string
 	completedAt: string | null
 	lastError: string | null
+	retryHint: string | null
 	enqueuedCommit: string | null
 	sourceRevision: WorkflowSourceRevisionPolicy | null
 	progress: WorkflowProjectionProgress | null
@@ -371,8 +379,6 @@ function workflowInvokeStepName(payload: DynamicCallableWorkflowPayload) {
 		? 'invoke saved package workflow export'
 		: 'execute inline workflow code'
 }
-
-export const failedAfterSideEffectErrorCode = 'failed_after_side_effect'
 
 function isPublishWorkflow(payload: DynamicCallableWorkflowPayload) {
 	return payload.workflowName === 'packagePublishExternalPush'
@@ -910,11 +916,13 @@ function validateDynamicCallableWorkflowPayload(
 
 async function readWorkflowInstanceSummary(
 	instance: WorkflowInstance,
-): Promise<{ id: string; status?: string }> {
+): Promise<{ id: string; status?: string; error: string | null }> {
 	const status = await instance.status()
 	return {
 		id: instance.id,
 		status: typeof status?.status === 'string' ? status.status : undefined,
+		error:
+			typeof status?.error?.message === 'string' ? status.error.message : null,
 	}
 }
 
@@ -1033,6 +1041,7 @@ function mapWorkflowProjectionToInspection(
 		updatedAt: projection.updatedAt,
 		completedAt: projection.completedAt,
 		lastError: projection.lastError,
+		retryHint: projection.retryHint ?? null,
 		enqueuedCommit: projection.enqueuedCommit ?? null,
 		sourceRevision: projection.sourceRevision ?? null,
 		progress: projection.progress ?? null,
@@ -1090,6 +1099,7 @@ export async function getPackageRunForUser(input: {
 	status: WorkflowRunStatus
 	progress: WorkflowProjectionProgress | null
 	lastError: string | null
+	retryHint: string | null
 } | null> {
 	const env = input.env as Env
 	const projection = await getWorkflowProjection({
@@ -1117,19 +1127,36 @@ export async function getPackageRunForUser(input: {
 	const status =
 		run.status ?? (projection.status === 'creating' ? 'queued' : null)
 	return status
-		? { status, progress: run.progress, lastError: run.lastError }
+		? {
+				status,
+				progress: run.progress,
+				lastError: run.lastError,
+				retryHint: run.retryHint,
+			}
 		: null
 }
 
-function buildWorkflowProjectionUpsert(input: {
+type WorkflowProjectionWrite = WorkflowRunStatusWrite & {
 	id: string
 	payload: WorkflowPayloadFields
-	status: string | null
 	now?: string
-	lastError?: string | null
 	completedAt?: string | null
 	createdAt?: string | null
-}): WorkflowProjectionUpsertInput {
+}
+
+/**
+ * The one shape every workflow projection status write goes through. An
+ * errored, terminated, or cancelled run always stores a non-empty reason.
+ */
+function buildWorkflowProjectionUpsert(
+	input: WorkflowProjectionWrite,
+): WorkflowProjectionUpsertInput {
+	const lastError = input.failure ? input.failure.message.trim() : null
+	if (input.failure && !lastError) {
+		throw new Error(
+			`Workflow run "${input.id}" cannot end ${input.status} without an error message.`,
+		)
+	}
 	const now = input.now ?? new Date().toISOString()
 	const provenance = workflowPayloadProvenance(input.payload)
 	return {
@@ -1149,7 +1176,8 @@ function buildWorkflowProjectionUpsert(input: {
 		createdAt: input.createdAt ?? now,
 		updatedAt: now,
 		completedAt: input.completedAt ?? null,
-		lastError: input.lastError ?? null,
+		lastError,
+		retryHint: input.failure?.retryHint ?? null,
 		enqueuedCommit: input.payload.enqueuedCommit ?? null,
 		...(input.payload.sourceType === 'package'
 			? { sourceRevision: payloadSourceRevision(input.payload) }
@@ -1261,17 +1289,12 @@ function isTerminalWorkflowStatus(status: string | null | undefined): boolean {
 	return status != null && terminalWorkflowStatuses.has(status)
 }
 
-async function projectWorkflowRun(input: {
-	env: Pick<Env, 'RUN_LOG'>
-	userId: OwnerId
-	id: string
-	payload: WorkflowPayloadFields
-	status: string | null
-	now?: string
-	lastError?: string | null
-	completedAt?: string | null
-	createdAt?: string | null
-}) {
+async function projectWorkflowRun(
+	input: WorkflowProjectionWrite & {
+		env: Pick<Env, 'RUN_LOG'>
+		userId: OwnerId
+	},
+) {
 	const env = input.env as Env
 	const existing = await getWorkflowProjection({
 		env,
@@ -1287,13 +1310,9 @@ async function projectWorkflowRun(input: {
 	) {
 		return
 	}
+	const { env: _env, userId: _userId, ...write } = input
 	const projection = buildWorkflowProjectionUpsert({
-		id: input.id,
-		payload: input.payload,
-		status: input.status,
-		now: input.now,
-		lastError: input.lastError,
-		completedAt: input.completedAt,
+		...write,
 		createdAt: input.createdAt ?? existing?.createdAt ?? null,
 	})
 	await upsertWorkflowProjection({
@@ -1303,23 +1322,10 @@ async function projectWorkflowRun(input: {
 	})
 }
 
-async function updateWorkflowRunStatus(input: {
-	env: Pick<Env, 'RUN_LOG'>
-	id: string
-	payload: WorkflowPayloadFields
-	status: string
-	lastError?: string | null
-	completedAt?: string | null
-}) {
-	await projectWorkflowRun({
-		env: input.env,
-		userId: input.payload.userId,
-		id: input.id,
-		payload: input.payload,
-		status: input.status,
-		lastError: input.lastError,
-		completedAt: input.completedAt,
-	})
+async function updateWorkflowRunStatus(
+	input: WorkflowProjectionWrite & { env: Pick<Env, 'RUN_LOG'> },
+) {
+	await projectWorkflowRun({ ...input, userId: input.payload.userId })
 }
 
 function assertWorkflowCreateBodyShape(body: PackageWorkflowCreateInput): {
@@ -1554,7 +1560,11 @@ export async function createDynamicCallableWorkflow(input: {
 			userId: input.userId,
 			id,
 			payload,
-			status: existing.status ?? null,
+			...workflowStatusWriteFromEngine({
+				status: existing.status,
+				engineError: existing.error,
+				workflowName: payload.workflowName,
+			}),
 		})
 		if (idempotencyKeyInput) {
 			const projectedRun = await findWorkflowRunByIdempotencyKey({
@@ -1626,7 +1636,11 @@ export async function createDynamicCallableWorkflow(input: {
 					userId: input.userId,
 					id,
 					payload,
-					status: concurrent.status ?? null,
+					...workflowStatusWriteFromEngine({
+						status: concurrent.status,
+						engineError: concurrent.error,
+						workflowName: payload.workflowName,
+					}),
 				})
 				if (idempotencyKeyInput) {
 					const projectedRun = await findWorkflowRunByIdempotencyKey({
@@ -1663,7 +1677,11 @@ export async function createDynamicCallableWorkflow(input: {
 			userId: input.userId,
 			id,
 			payload,
-			status: summary.status,
+			...workflowStatusWriteFromEngine({
+				status: summary.status,
+				engineError: summary.error,
+				workflowName: payload.workflowName,
+			}),
 			createdAt: reservation.projection.createdAt,
 		})
 	}
@@ -1726,7 +1744,7 @@ export async function cancelWorkflowRunForUser(input: {
 			// Per Cloudflare WorkflowInstance.terminate (worker-configuration.d.ts):
 			// "Terminate the instance. If it is errored, terminated or complete, an
 			// error will be thrown." — that contract makes catch-and-reread correct.
-			let statusResult: { status?: string } | null = null
+			let statusResult: InstanceStatus | null = null
 			try {
 				statusResult = await instance.status()
 			} catch {
@@ -1742,7 +1760,11 @@ export async function cancelWorkflowRunForUser(input: {
 					userId: input.userId,
 					id: row.id,
 					payload,
-					status: engineStatus,
+					...workflowStatusWriteFromEngine({
+						status: engineStatus,
+						engineError: statusResult?.error?.message ?? null,
+						workflowName: payload.workflowName,
+					}),
 					now,
 					completedAt: row.completedAt ?? now,
 					createdAt: row.createdAt,
@@ -1829,6 +1851,11 @@ export async function cancelWorkflowRunForUser(input: {
 		id: row.id,
 		payload,
 		status: 'cancelled',
+		failure: workflowRunFailureFromEngine({
+			status: 'cancelled',
+			engineError: 'The run was cancelled by request before it finished.',
+			workflowName: payload.workflowName,
+		}),
 		now,
 		completedAt: beforeCancelRun.completedAt ?? now,
 		createdAt: beforeCancelRun.createdAt,
@@ -2142,10 +2169,22 @@ async function refreshListedWorkflowRunStatuses(input: {
 			const summary = await readWorkflowInstanceSummary(instance)
 			if (!summary.status || !knownWorkflowStatuses.has(summary.status)) return
 			if (summary.status === row.status) return
+			// The engine ended a run that never wrote its own end (it threw
+			// before its error handling, or its Worker died): keep the engine's
+			// reason.
+			const write = workflowStatusWriteFromEngine({
+				status: summary.status,
+				engineError: summary.error,
+				workflowName: row.workflowName,
+			})
 			row.status = summary.status as WorkflowRunStatus
 			row.updatedAt = now.toISOString()
 			if (terminalWorkflowStatuses.has(row.status) && !row.completedAt) {
 				row.completedAt = row.updatedAt
+			}
+			if (write.failure) {
+				row.lastError = write.failure.message
+				row.retryHint = write.failure.retryHint
 			}
 			const payload = payloadFromWorkflowInspection(row)
 			await projectWorkflowRun({
@@ -2153,7 +2192,7 @@ async function refreshListedWorkflowRunStatuses(input: {
 				userId: input.userId,
 				id: row.id,
 				payload,
-				status: row.status,
+				...write,
 				now: row.updatedAt,
 				completedAt: row.completedAt,
 				createdAt: row.createdAt,
@@ -2277,7 +2316,10 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				id: event.instanceId,
 				payload,
 				status: 'errored',
-				lastError: getErrorMessage(error),
+				failure: workflowRunFailureFromError({
+					error,
+					workflowName: payload.workflowName,
+				}),
 				completedAt: new Date().toISOString(),
 			})
 			await closeStoppedWorkflowAttemptRuns({

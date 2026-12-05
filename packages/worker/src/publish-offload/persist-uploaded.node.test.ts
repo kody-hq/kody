@@ -1,3 +1,4 @@
+import type * as VerifyModule from './verify.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	publishOffloadLimits,
@@ -49,7 +50,7 @@ vi.mock('./store.ts', () => ({
 		`publish-builds/${buildId}/blobs/${sha}`,
 }))
 vi.mock('./verify.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('./verify.ts')>()),
+	...(await importOriginal<typeof VerifyModule>()),
 	assertSupportedBuilderVersion: () => {},
 	verifySourceManifest: async () => {},
 	selectUploadedTargets: (input: { expected: Array<unknown> }) =>

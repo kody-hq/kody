@@ -1,4 +1,10 @@
-import { dayBarClassName, dayBarKind, dayBarTitle } from './day-bars.ts'
+import {
+	dayBarClassName,
+	dayBarKind,
+	dayBarTitle,
+	uptimeWindowDates,
+	uptimeWindowDays,
+} from './day-bars.ts'
 import { renderFaviconLinks } from './favicon.ts'
 import type { ManualIncident } from '@kody-internal/shared/status-manual-incident.ts'
 import { renderIncidentMarkdown } from './incident-markdown.ts'
@@ -98,15 +104,14 @@ h1 { font-size: 1.5rem; margin: 0; }
 /* 90 day bars: allow shrink below 2px so the row fits phone content widths
  * (iPhone ~321px after padding; min-width:2px + gaps overflowed). */
 .bars {
-	display: flex;
+	display: grid;
+	grid-template-columns: repeat(${uptimeWindowDays}, minmax(0, 1fr));
 	gap: 2px;
 	height: 2rem;
-	align-items: stretch;
 	min-width: 0;
 	overflow: hidden;
 }
 .bar {
-	flex: 1 1 0;
 	border-radius: 1px;
 	background: var(--ok);
 	min-width: 0;
@@ -123,6 +128,25 @@ h1 { font-size: 1.5rem; margin: 0; }
 	min-width: 0;
 }
 .bars-legend span { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+	.component-header:has(+ .component-description) {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0;
+	}
+}
+@media (max-width: 380px) {
+	.bars-legend {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		row-gap: 0;
+	}
+	.bars-legend span:nth-child(2) {
+		grid-area: 2 / 1 / 3 / 3;
+		text-align: center;
+	}
+	.bars-legend span:last-child { text-align: right; }
+}
 .incident { border-left: 3px solid var(--down); padding-left: 0.75rem; margin: 0.75rem 0; }
 .incident.resolved { border-left-color: var(--ok); }
 .incident-title { font-weight: 600; }
@@ -283,9 +307,17 @@ function bannerFor(snapshot: StatusSnapshot): { label: string; kind: string } {
 	}
 }
 
-function renderDayBars(component: ComponentSnapshot): string {
-	const bars = component.days
-		.map((day) => {
+function renderDayBars(
+	component: ComponentSnapshot,
+	windowDates: ReadonlyArray<string>,
+): string {
+	const daysByDate = new Map(component.days.map((day) => [day.day, day]))
+	const bars = windowDates
+		.map((date) => {
+			const day = daysByDate.get(date)
+			if (!day) {
+				return `<div class="bar-vacant" title="${escapeHtml(date)}: no data"></div>`
+			}
 			const kind = dayBarKind(day)
 			return `<div class="${dayBarClassName(kind)}" title="${escapeHtml(dayBarTitle(day))}"></div>`
 		})
@@ -318,7 +350,10 @@ function renderExecuteHealth(executeHealth: ExecuteHealthSnapshot): string {
 </div>`
 }
 
-function renderComponent(component: ComponentSnapshot): string {
+function renderComponent(
+	component: ComponentSnapshot,
+	windowDates: ReadonlyArray<string>,
+): string {
 	const statusLabel =
 		component.status === 'operational'
 			? 'Operational'
@@ -333,15 +368,15 @@ function renderComponent(component: ComponentSnapshot): string {
 		component.status === 'operational' && component.latencyMs !== null
 			? ` · ${component.latencyMs}ms`
 			: ''
-	const firstDay = component.days.at(0)?.day ?? ''
-	const lastDay = component.days.at(-1)?.day ?? ''
+	const firstDay = windowDates.at(0) ?? ''
+	const lastDay = windowDates.at(-1) ?? ''
 	return `<div class="card component">
 	<div class="component-header">
 		<span class="component-name"><span class="dot ${component.status}"></span>${escapeHtml(component.name)}</span>
 		<span class="component-meta">${escapeHtml(statusLabel)}${latency}</span>
 	</div>
-	${component.description ? `<p class="component-meta">${escapeHtml(component.description)}</p>` : ''}
-	${renderDayBars(component)}
+	${component.description ? `<p class="component-meta component-description">${escapeHtml(component.description)}</p>` : ''}
+	${renderDayBars(component, windowDates)}
 	<div class="bars-legend"><span>${escapeHtml(firstDay)}</span><span>${escapeHtml(uptime)}</span><span>${escapeHtml(lastDay)}</span></div>
 </div>`
 }
@@ -502,7 +537,10 @@ ${renderFaviconLinks('unknown')}
 
 export function renderStatusPage(snapshot: StatusSnapshot): string {
 	const banner = bannerFor(snapshot)
-	const components = snapshot.components.map(renderComponent).join('\n')
+	const windowDates = uptimeWindowDates(Date.parse(snapshot.generatedAt))
+	const components = snapshot.components
+		.map((component) => renderComponent(component, windowDates))
+		.join('\n')
 	const manual = snapshot.manualIncidents ?? []
 	const open = [
 		...manual

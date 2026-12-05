@@ -9,6 +9,7 @@ import { afterAll, afterEach } from 'vitest'
  */
 
 declare module 'vitest' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface TaskMeta {
 		kodyEvaluatedModules?: Array<string>
 		kodyUsedMainExports?: Array<string>

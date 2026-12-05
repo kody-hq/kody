@@ -202,7 +202,7 @@ export function AccountJobsPage({
 										await runMutation.mutateAsync({ id: job.id, orgSlug })
 									},
 								},
-							] as Command[])),
+							] as Array<Command>)),
 					{
 						id: `toggle-job:${orgSlug}:${job.id}`,
 						title: `${job.killSwitchEnabled ? 'Resume' : 'Pause'} ${job.name}`,

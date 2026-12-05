@@ -15,6 +15,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { AuthorizationUnavailableError } from './authorization-unavailable.ts'
 import {
 	compiledAccessExpired,
 	compileAccessForRequest,
@@ -420,7 +421,10 @@ function loadEffectivePermissions(input: {
 		if (effectivePermissionsByRequest.get(input.request) === promise) {
 			effectivePermissionsByRequest.delete(input.request)
 		}
-		throw error
+		// Preserve caller errors; report other failures to load effective
+		// permissions as unavailable, not as a denial.
+		if (error instanceof McpCallerError) throw error
+		throw new AuthorizationUnavailableError({ cause: error })
 	})
 	effectivePermissionsByRequest.set(input.request, promise)
 	return promise

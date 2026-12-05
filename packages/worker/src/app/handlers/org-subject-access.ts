@@ -149,8 +149,9 @@ async function loadAccessTeam(db: D1Database, orgId: string, teamId: string) {
  * One subject's access in this organization: for a person, grants made to
  * them directly, through a team, or to everyone in the organization; for a
  * team, its own grants plus what everyone in the organization has; for the
- * whole organization, its own grants. Also what the viewer may add. Null
- * when the subject is not one here.
+ * whole organization, its own grants. Includes grant options when the viewer
+ * may manage access and `includeOptions` is not false. Null for an unknown
+ * subject.
  */
 export async function loadOrgSubjectAccessData(input: {
 	env: Env

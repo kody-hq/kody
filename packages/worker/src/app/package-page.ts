@@ -100,14 +100,14 @@ export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 			 */
 			hasPackage: boolean
 			/**
-			 * Plain repos only: root `package.json` at the indexed/published
-			 * commit. Computed for org members so the detail chrome can offer
-			 * promote guidance; guests skip the Artifacts read.
+			 * Plain repos only: promote guidance for org members outside the Files
+			 * view, based on root `package.json` at HEAD or the indexed/published
+			 * commit if HEAD cannot be resolved.
 			 */
 			packageShaped?: boolean
 			/** The viewer may open the private view (details, source files). */
 			viewerIsOwner: boolean
-			/** The viewer may change the package (settings, publish). */
+			/** The viewer may change package settings. */
 			viewerCanManage: boolean
 			viewerCanPublish: boolean
 			viewerCanDelete: boolean
@@ -115,7 +115,7 @@ export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 			viewerCanManageAccess: boolean
 			/** Sees the Connected people tab (Manage on a package with an app). */
 			viewerCanSeeConnectedPeople: boolean
-			/** May adopt a community fork (org owner only; widens secret access). */
+			/** May adopt a community fork (Owner or Admin of the owning org). */
 			viewerCanAdoptCommunityFork: boolean
 			/**
 			 * The viewer may run this package's hosted app (`app:execute`).
@@ -215,10 +215,8 @@ async function loadPackagePageWithD1Retry(
 }
 
 /**
- * One SSR request resolves the same package several times: the page handler,
- * the `community-detail` frame rendered while the response streams, and the
- * files loader that gates on the same access decision. Memoize per request so
- * the URL resolution, auth, and detail loads run once.
+ * Resolve package access and memoize per request and view. Tab and Files views
+ * load only the owner fields they need instead of the full package detail.
  */
 export function loadPackagePage(
 	input: PackagePageInput & { view: 'tab' | 'files' },

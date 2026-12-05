@@ -11,15 +11,16 @@ import {
 	type ValidateLeg,
 	validateConcurrency,
 	validateLegsByWeight,
+	prepareValidateCommand,
 	serialValidateCommand,
 } from './validate-gate.ts'
 
 export type ValidatePoolResult = {
 	ok: boolean
-	failed: string[]
+	failed: Array<string>
 }
 
-export function failedValidateLegNames(events: unknown): string[] {
+export function failedValidateLegNames(events: unknown): Array<string> {
 	if (!Array.isArray(events)) {
 		throw new Error('validate pool failed without a close-event list')
 	}
@@ -44,7 +45,7 @@ export function failedValidateLegNames(events: unknown): string[] {
 }
 
 export async function runValidatePool(input: {
-	legs: readonly ValidateLeg[]
+	legs: ReadonlyArray<ValidateLeg>
 	maxProcesses: number | undefined
 }): Promise<ValidatePoolResult> {
 	if (input.legs.length === 0) return { ok: true, failed: [] }
@@ -80,7 +81,7 @@ export async function runValidate(
 		totalMemoryBytes?: number
 		log?: (line: string) => void
 		runPool?: (input: {
-			legs: readonly ValidateLeg[]
+			legs: ReadonlyArray<ValidateLeg>
 			maxProcesses: number | undefined
 		}) => Promise<ValidatePoolResult>
 		runSerial?: (command: string) => Promise<number>
@@ -114,6 +115,12 @@ export async function runValidate(
 	}
 	// Fingerprint before suites so a mid-run edit cannot be certified (#3745).
 	const treeShaBefore = treeShaForWorktree(git)
+	const runSerial = options.runSerial ?? runShellCommand
+	const prepareStatus = await runSerial(prepareValidateCommand)
+	if (prepareStatus !== 0) {
+		log(`validate: ${prepareValidateCommand} failed`)
+		return prepareStatus
+	}
 	const grouped = validateLegsByWeight()
 	const runPool = options.runPool ?? runValidatePool
 	const [suite, build, check] = await Promise.all([
@@ -126,7 +133,6 @@ export async function runValidate(
 		log(`validate: failed legs: ${failed.join(', ')}`)
 		return 1
 	}
-	const runSerial = options.runSerial ?? runShellCommand
 	const status = await runSerial(serialValidateCommand)
 	if (status !== 0) return status
 	// Same tree already proven green: pre-push can skip knip + test:push (#3653).

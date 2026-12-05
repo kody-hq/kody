@@ -1,3 +1,4 @@
+import type * as PublishedBundleArtifactsModule from '#worker/package-runtime/published-bundle-artifacts.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -133,9 +134,9 @@ vi.mock('#worker/community/repo.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', async () => {
-	const actual = await vi.importActual<
-		typeof import('#worker/package-runtime/published-bundle-artifacts.ts')
-	>('#worker/package-runtime/published-bundle-artifacts.ts')
+	const actual = await vi.importActual<typeof PublishedBundleArtifactsModule>(
+		'#worker/package-runtime/published-bundle-artifacts.ts',
+	)
 	return {
 		...actual,
 		isPublishedPackageArtifactBuiltForCommit: (...args: Array<unknown>) =>

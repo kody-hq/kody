@@ -1,3 +1,4 @@
+import type * as SkillReadEventsModule from '#worker/package-registry/skill-read-events.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -19,9 +20,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/package-registry/skill-read-events.ts', async (original) => ({
-	...(await original<
-		typeof import('#worker/package-registry/skill-read-events.ts')
-	>()),
+	...(await original<typeof SkillReadEventsModule>()),
 	recordSkillRead: mocks.recordRead,
 }))
 vi.mock('#worker/package-registry/repo.ts', () => ({

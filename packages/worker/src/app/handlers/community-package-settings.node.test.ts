@@ -1,3 +1,4 @@
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import { loadPackage } from '../../../start/server/public-data.ts'
 const state = vi.hoisted(() => ({ payload: {} as Record<string, unknown> }))
@@ -8,7 +9,7 @@ vi.mock('@tanstack/react-start', async () => ({
 	createServerOnlyFn: <T>(fn: T) => fn,
 }))
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	env: { COOKIE_SECRET: 'test' },
 }))
 vi.mock('@tanstack/react-start/server', () => ({

@@ -1,3 +1,5 @@
+import type * as SourceModule from '#worker/package-registry/source.ts'
+import type * as PublishedSourceModule from '#worker/repo/published-source.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, test, vi } from 'vitest'
 import {
@@ -59,8 +61,7 @@ const mockPackagesBySourceId = new Map<
 >()
 
 vi.mock('#worker/package-registry/source.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/package-registry/source.ts')>()
+	const actual = await importOriginal<typeof SourceModule>()
 	return {
 		...actual,
 		loadPackageManifestBySourceId: async (input: { sourceId: string }) => {
@@ -82,8 +83,7 @@ vi.mock('#worker/package-registry/source.ts', async (importOriginal) => {
 })
 
 vi.mock('#worker/repo/published-source.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/repo/published-source.ts')>()
+	const actual = await importOriginal<typeof PublishedSourceModule>()
 	return {
 		...actual,
 		loadPublishedEntityManifest: async (input: { sourceId: string }) => {

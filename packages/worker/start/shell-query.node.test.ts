@@ -7,7 +7,7 @@ import {
 	shellSearch,
 	invalidateShellQueries,
 } from './shell-query.ts'
-const clients: QueryClient[] = []
+const clients: Array<QueryClient> = []
 afterEach(() => {
 	clients.splice(0).forEach((client) => client.clear())
 	read.mockClear()

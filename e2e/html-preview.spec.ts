@@ -18,7 +18,7 @@ document.querySelector('#results').textContent=JSON.stringify(results);
 fetch('https://preview.test/fetch').catch(()=>{});
 const img=new Image(); img.src='https://preview.test/image';
 </script><a href="https://preview.test/navigation">Navigate</a></body>`
-	const requests: string[] = []
+	const requests: Array<string> = []
 	await page.route('https://preview.test/**', async (route) => {
 		const path = new URL(route.request().url()).pathname
 		requests.push(path)

@@ -1,3 +1,4 @@
+import type * as AuthorizeModule from '#worker/authorization/authorize.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -42,9 +43,9 @@ vi.mock('#worker/repo/user-repos.ts', () => ({
 }))
 
 vi.mock('#worker/authorization/authorize.ts', async () => {
-	const actual = await vi.importActual<
-		typeof import('#worker/authorization/authorize.ts')
-	>('#worker/authorization/authorize.ts')
+	const actual = await vi.importActual<typeof AuthorizeModule>(
+		'#worker/authorization/authorize.ts',
+	)
 	return {
 		...actual,
 		computeEffectivePermissions: (...args: Array<unknown>) =>

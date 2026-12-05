@@ -293,9 +293,11 @@ credentials however they like, so Kody surfaces and guards it:
 ## What a collaborator can do
 
 On a saved package page, Kody
-[checks permissions in the package's owning org](../../packages/worker/src/app/package-page.ts):
-`package:read` for the owner view, `package:write` for settings, and separate
-`package:publish` and `package:delete` checks for publishing and deletion.
+[checks permissions in the package's owning org](../../packages/worker/src/app/package-page.ts).
+`package:read` opens the owner view; the page checks `package:write`,
+`package:publish`, and `package:delete` separately for the corresponding
+controls. A public Community listing can be opened without access to the owner
+view.
 
 Someone who holds a grant but is not a member is an **outside collaborator**.
 They must connect with **your** org selected at consent. Then they can:
@@ -304,8 +306,10 @@ They must connect with **your** org selected at consent. Then they can:
 - Run ad hoc code that imports those packages
 - Search the shared catalog
 
-They cannot see anything else in your org, reveal secret values, or change a
-package unless the grant says so.
+A grant does not make an outside collaborator a member. For example, a
+[signed-in visitor without read access](../../packages/worker/src/app/package-page.node.test.ts)
+can see an access-denied message at a private package URL, but not the owner
+view.
 
 ### Who pays when a Use collaborator runs your package
 

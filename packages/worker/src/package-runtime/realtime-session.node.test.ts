@@ -1,3 +1,4 @@
+import type * as PackageAppAuthorityModule from './package-app-authority.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type * as FacetNames from '#mcp/app-runner-facet-names.ts'
@@ -20,7 +21,7 @@ vi.mock('#worker/orgs/is-personal-org.ts', () => ({
 }))
 
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('./package-app-authority.ts')>()),
+	...(await importOriginal<typeof PackageAppAuthorityModule>()),
 	loadPackageAppRunsAs: (...args: Array<unknown>) =>
 		mockModule.loadPackageAppRunsAs(...args),
 }))

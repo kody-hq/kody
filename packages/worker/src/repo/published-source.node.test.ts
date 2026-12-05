@@ -1,3 +1,4 @@
+import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -34,9 +35,9 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', async () => {
-	const actual = await vi.importActual<
-		typeof import('#worker/package-runtime/published-runtime-artifacts.ts')
-	>('#worker/package-runtime/published-runtime-artifacts.ts')
+	const actual = await vi.importActual<typeof PublishedRuntimeArtifactsModule>(
+		'#worker/package-runtime/published-runtime-artifacts.ts',
+	)
 	return {
 		...actual,
 		loadPublishedSourceManifestSnapshot: (...args: Array<unknown>) =>

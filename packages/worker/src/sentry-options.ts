@@ -165,7 +165,7 @@ function needsRedactionCloneShell(value: object) {
  * receive the field even when the child was redacted in place (`next === child`).
  */
 function assignRedacted(
-	target: Record<string, unknown> | unknown[],
+	target: Record<string, unknown> | Array<unknown>,
 	key: PropertyKey,
 	next: unknown,
 	previous: unknown,
@@ -277,7 +277,7 @@ function redactSentryValue(
 	if (depth >= maxRedactionDepth) return redactedValue
 	if (Array.isArray(value)) {
 		if (needsRedactionCloneShell(value)) {
-			const copy: unknown[] = []
+			const copy: Array<unknown> = []
 			seen.generic.set(value, copy)
 			seen.generic.set(copy, copy)
 			for (let index = 0; index < value.length; index++) {
@@ -469,8 +469,7 @@ export const executorSandboxTimeoutMessageExplanation =
  * Other platform timeouts use different wording (Kit, webhook, snapshot, …).
  *
  * Backstop for unmarked timeout rethrows. Prefer `UserCodeError` at the
- * boundary; keep this in sync with `createExecutorSandboxTimeoutMessage` in
- * `mcp/executor.ts`.
+ * boundary.
  */
 export const executorSandboxTimeoutMessage = `${executorSandboxTimeoutMessagePrefix}${executorSandboxTimeoutMessageExplanation}`
 

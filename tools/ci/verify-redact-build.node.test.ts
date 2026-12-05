@@ -3,12 +3,15 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
-const directories: string[] = []
+const directories: Array<string> = []
 afterEach(() => {
 	for (const directory of directories.splice(0))
 		rmSync(directory, { recursive: true, force: true })
 })
-function build(clientSources: string[], serverSources: string[] = []) {
+function build(
+	clientSources: Array<string>,
+	serverSources: Array<string> = [],
+) {
 	const root = mkdtempSync(join(tmpdir(), 'kody-build-boundary-'))
 	directories.push(root)
 	for (const [environment, sources] of [

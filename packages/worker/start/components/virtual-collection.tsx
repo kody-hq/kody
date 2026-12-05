@@ -13,7 +13,7 @@ export function VirtualCollection({
 	activeKey,
 	itemWidth = 130,
 }: {
-	keys: string[]
+	keys: Array<string>
 	activeKey?: string
 	itemWidth?: number
 	renderItem: (index: number) => ReactNode

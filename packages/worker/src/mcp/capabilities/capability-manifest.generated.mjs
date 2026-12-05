@@ -35040,6 +35040,133 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminDeadLetterQueuePurgeOutput = {\n\tqueue: string\n\tpurged_count: number\n\tmessage_ids: Array<string>\n\t/** Parked messages still in the queue. Call purge again while > 0. */\n\tremaining_count: number\n\toutcome: \"purged\"\n}"
 				},
 				{
+					"name": "adminWebhookDeliveryLedgerReset",
+					"domain": "admin",
+					"description": "List, then optionally delete, the saved failed package-invocation results for provider delivery ids on one webhook endpoint. A provider redelivery reuses the delivery id, so Kody replays a saved failure instead of running the export again; deleting it lets the redelivery run. Only failed records are deleted; others are reported. Defaults to a dry run. Admin-only and audit-logged.",
+					"keywords": [
+						"admin",
+						"webhook",
+						"redelivery",
+						"replay",
+						"idempotency",
+						"ledger"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"owner_id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{64}$",
+								"description": "Org id that owns the webhook endpoint."
+							},
+							"endpoint_id": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"delivery_ids": {
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 200
+								},
+								"description": "Provider delivery ids (the header named by the webhook replay.deliveryIdHeader)."
+							},
+							"apply": {
+								"default": false,
+								"description": "false lists the saved records; true deletes the failed ones.",
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"owner_id",
+							"endpoint_id",
+							"delivery_ids"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"endpoint_id": {
+								"type": "string"
+							},
+							"applied": {
+								"type": "boolean"
+							},
+							"records": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"delivery_id": {
+											"type": "string"
+										},
+										"invocation_id": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string"
+										},
+										"export_name": {
+											"type": "string"
+										},
+										"created_at": {
+											"type": "string"
+										},
+										"deleted": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"delivery_id",
+										"invocation_id",
+										"status",
+										"export_name",
+										"created_at",
+										"deleted"
+									],
+									"additionalProperties": false
+								}
+							},
+							"unmatched_delivery_ids": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"deleted_count": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						},
+						"required": [
+							"endpoint_id",
+							"applied",
+							"records",
+							"unmatched_delivery_ids",
+							"deleted_count"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminWebhookDeliveryLedgerResetInput = {\n\t/** Org id that owns the webhook endpoint. */\n\towner_id: string\n\tendpoint_id: string\n\t/** Provider delivery ids (the header named by the webhook replay.deliveryIdHeader). */\n\tdelivery_ids: Array<string>\n\t/** false lists the saved records; true deletes the failed ones. */\n\tapply?: boolean\n}",
+					"outputTypeDefinition": "type AdminWebhookDeliveryLedgerResetOutput = {\n\tendpoint_id: string\n\tapplied: boolean\n\trecords: Array<{\n\tdelivery_id: string\n\tinvocation_id: string\n\tstatus: string\n\texport_name: string\n\tcreated_at: string\n\tdeleted: boolean\n}>\n\tunmatched_delivery_ids: Array<string>\n\tdeleted_count: number\n}"
+				},
+				{
 					"name": "adminCommunityActivityList",
 					"domain": "admin",
 					"description": "List admin-only metadata about who forked or rated public packages in the Community catalog and when. Fork rows include both agent forks and one-click installs because the existing data model records both identically. Returns no package source, rating notes, secrets, or unrelated user content.",
@@ -53045,6 +53172,18 @@ export const capabilityManifest = {
 											]
 										},
 										"last_error": {
+											"description": "Why the run did not succeed. Always set when status is errored, terminated, or cancelled, except for runs that ended before Kody recorded reasons.",
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"retryable": {
+											"type": "boolean",
+											"description": "True when the run failed in a way that starting it again fixes (a Kody infrastructure failure); retry_hint says how."
+										},
+										"retry_hint": {
+											"description": "How to retry when retryable is true; null otherwise.",
 											"type": [
 												"string",
 												"null"
@@ -53119,6 +53258,8 @@ export const capabilityManifest = {
 										"updated_at",
 										"completed_at",
 										"last_error",
+										"retryable",
+										"retry_hint",
 										"enqueued_commit",
 										"source_revision",
 										"progress"
@@ -53141,7 +53282,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WorkflowRunListInput = {\n\t/** Optional exact workflow run id (dynwf-… or pkgwf-…) from workflows.create or a dispatched durable handoff. Returns that run alone when present. */\n\tworkflow_id?: string\n\t/** Optional workflow-level status filter such as queued, running, complete, or errored. */\n\tstatus?: \"queued\" | \"running\" | \"paused\" | \"waiting\" | \"waitingForPause\" | \"unknown\" | \"complete\" | \"errored\" | \"terminated\" | \"cancelled\"\n\t/** Optional saved package id: lists runs of its exports and inline runs launched for it (such as packagePublishExternalPush). */\n\tpackage_id?: string\n\t/** Optional ISO 8601 lower bound on created_at (inclusive), for example 2026-07-01T00:00:00.000Z. */\n\tsince?: string\n\t/** Maximum number of recent workflow runs to return per page. Defaults to 25. */\n\tlimit?: number\n\t/** Opaque pagination cursor from a previous next_cursor value. Keep the same filters across pages. */\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type WorkflowRunListOutput = {\n\tworkflows: Array<{\n\tid: string\n\t/** How the run executes: package runs a saved package export; inline runs module code passed at create time (including durable handoffs such as packagePublishExternalPush). */\n\tsource_type: \"package\" | \"inline\"\n\t/** Saved package the run belongs to: the exported package for package runs, or the package an inline run was launched for (for example a durable publish). Null for inline runs with no package. */\n\tpackage_id: string | null\n\tkody_id: string | null\n\t/** Package source the run belongs to, alongside package_id. Null when package_id is null. */\n\tsource_id: string | null\n\tworkflow_name: string\n\texport_name: string | null\n\t/** Opaque dedupe key. Its format is internal, varies by operation and version, and is replaced when a failed run releases it; do not parse it. Use package_id, source_id and enqueued_commit for provenance. */\n\tidempotency_key: string\n\trun_at: string\n\tplan_date: string | null\n\tstatus: \"queued\" | \"running\" | \"paused\" | \"waiting\" | \"waitingForPause\" | \"unknown\" | \"complete\" | \"errored\" | \"terminated\" | \"cancelled\" | null\n\tcreated_at: string\n\tupdated_at: string\n\tcompleted_at: string | null\n\tlast_error: string | null\n\t/** Package workflows: the published commit resolved when the workflow was queued. Each attempt records the commit it actually ran as published_commit on its run (runList / runGet). Package-launched inline runs (such as packagePublishExternalPush): the commit the operation targets. Null when unknown. */\n\tenqueued_commit: string | null\n\t/** Package workflows: latest runs the published revision at each attempt start; pinned refuses to run if the package moved since enqueue. Null for inline workflows and package workflows queued before this was recorded. */\n\tsource_revision: \"latest\" | \"pinned\" | null\n\t/** Where a running packageCheck run is: its current phase, a one-line message, and done/total when the phase is chunked (artifact builds). Null for runs that report no progress. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnext_cursor: string | null\n}"
+					"outputTypeDefinition": "type WorkflowRunListOutput = {\n\tworkflows: Array<{\n\tid: string\n\t/** How the run executes: package runs a saved package export; inline runs module code passed at create time (including durable handoffs such as packagePublishExternalPush). */\n\tsource_type: \"package\" | \"inline\"\n\t/** Saved package the run belongs to: the exported package for package runs, or the package an inline run was launched for (for example a durable publish). Null for inline runs with no package. */\n\tpackage_id: string | null\n\tkody_id: string | null\n\t/** Package source the run belongs to, alongside package_id. Null when package_id is null. */\n\tsource_id: string | null\n\tworkflow_name: string\n\texport_name: string | null\n\t/** Opaque dedupe key. Its format is internal, varies by operation and version, and is replaced when a failed run releases it; do not parse it. Use package_id, source_id and enqueued_commit for provenance. */\n\tidempotency_key: string\n\trun_at: string\n\tplan_date: string | null\n\tstatus: \"queued\" | \"running\" | \"paused\" | \"waiting\" | \"waitingForPause\" | \"unknown\" | \"complete\" | \"errored\" | \"terminated\" | \"cancelled\" | null\n\tcreated_at: string\n\tupdated_at: string\n\tcompleted_at: string | null\n\t/** Why the run did not succeed. Always set when status is errored, terminated, or cancelled, except for runs that ended before Kody recorded reasons. */\n\tlast_error: string | null\n\t/** True when the run failed in a way that starting it again fixes (a Kody infrastructure failure); retry_hint says how. */\n\tretryable: boolean\n\t/** How to retry when retryable is true; null otherwise. */\n\tretry_hint: string | null\n\t/** Package workflows: the published commit resolved when the workflow was queued. Each attempt records the commit it actually ran as published_commit on its run (runList / runGet). Package-launched inline runs (such as packagePublishExternalPush): the commit the operation targets. Null when unknown. */\n\tenqueued_commit: string | null\n\t/** Package workflows: latest runs the published revision at each attempt start; pinned refuses to run if the package moved since enqueue. Null for inline workflows and package workflows queued before this was recorded. */\n\tsource_revision: \"latest\" | \"pinned\" | null\n\t/** Where a running packageCheck run is: its current phase, a one-line message, and done/total when the phase is chunked (artifact builds). Null for runs that report no progress. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnext_cursor: string | null\n}"
 				},
 				{
 					"name": "workflowRunCancel",
@@ -54191,7 +54332,7 @@ export const capabilityManifest = {
 				{
 					"name": "execute",
 					"domain": "meta",
-					"description": "Run `execute({ code, params })`: one ephemeral ESM module whose default export receives `params`. Example: `export default async function main(params) { return await kody.emailSend(params) }`. Same user and module graph reuse one isolate for the UTC day when varying args stay in `params`. Use this inside package and execute runtimes when reusable code needs the same module execution surface as the public MCP execute tool.",
+					"description": "Run `execute({ code, params })`: one ephemeral ESM module whose default export receives `params`. Example: `export default async function main(params) { return await kody.emailSend(params) }`. Same user and module graph reuse one isolate for the UTC day when varying args stay in `params`. Hosted execute defaults to a 90s run budget (MCP calls return `inProgress` after 45s so you can poll `runGet`; see `guide:execution_contexts#time-limits-on-a-machine` and `docs/use/execute.md#time-limits` for other run limits and workflows). Use this inside package and execute runtimes when reusable code needs the same module execution surface as the public MCP execute tool.",
 					"keywords": [
 						"execute",
 						"kody",
@@ -60515,7 +60656,7 @@ export const capabilityManifest = {
 														"expired",
 														"executor_supplied"
 													],
-													"description": "executor_supplied: a `supplier: \"executor\"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key bound to this package is named exactly like the need key); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it)."
+													"description": "executor_supplied: a `supplier: \"executor\"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key stored for this package, package scope, is named exactly like the need key; a Key only locked to the package does not count); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose; nearMisses names same-named credentials that did not match and how to fix each. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it)."
 												},
 												"autoPick": {
 													"description": "The credential name used when no call map entry is given. For a mapping of several credentials, the first one.",
@@ -60573,6 +60714,67 @@ export const capabilityManifest = {
 													"minimum": 0,
 													"maximum": 9007199254740991,
 													"description": "Matching-kind credentials you can Use that have no provider set. A call map may still pick one by name; set its provider to list and auto-resolve it."
+												},
+												"nearMisses": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string"
+															},
+															"name": {
+																"type": "string"
+															},
+															"scope": {
+																"type": "string",
+																"enum": [
+																	"org",
+																	"personal"
+																]
+															},
+															"kind": {
+																"type": "string",
+																"enum": [
+																	"secret",
+																	"oauth",
+																	"mcp",
+																	"url",
+																	"login",
+																	"signing"
+																]
+															},
+															"provider": {
+																"type": [
+																	"string",
+																	"null"
+																]
+															},
+															"reason": {
+																"type": "string",
+																"enum": [
+																	"no_provider",
+																	"provider_mismatch",
+																	"kind_mismatch"
+																]
+															},
+															"hint": {
+																"type": "string",
+																"description": "Why it did not match and the exact fix."
+															}
+														},
+														"required": [
+															"id",
+															"name",
+															"scope",
+															"kind",
+															"provider",
+															"reason",
+															"hint"
+														],
+														"additionalProperties": false
+													},
+													"description": "Unbound needs only (source auto): credentials you can Use named exactly like the need key that still did not fill it, each with the reason and the fix (set its provider with credentialUpdate, map it with credentialMappingPropose, or store a credential of the right kind). A name alone never fills a need unless the Key is stored for this package. Never carries values."
 												}
 											},
 											"required": [
@@ -60584,7 +60786,8 @@ export const capabilityManifest = {
 												"autoPick",
 												"source",
 												"yourOptions",
-												"possibleMatchCount"
+												"possibleMatchCount",
+												"nearMisses"
 											],
 											"additionalProperties": false
 										}
@@ -60716,7 +60919,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageGetInput = {\n\tpackage_id: string\n}",
-					"outputTypeDefinition": "type PackageGetOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Catalog entry id this package was forked from, or null for a self-authored package. */\n\tsource_listing_id: string | null\n\t/** Whether the source catalog entry currently resolves to an active public package, or null for a self-authored package. */\n\tlisting_current: boolean | null\n\t/** Original public package name leaf recorded when this package was forked, or null for a self-authored package. */\n\tlisting_kody_id: string | null\n\t/** Current source listing package name when the listing is active, or null when this package is self-authored or the listing is gone. */\n\tlisting_name: string | null\n\t/** Listing pinned commit this fork last absorbed. Starts as the fork-time snapshot and moves when a later publish passes absorbed_upstream_commit. */\n\torigin_commit: string | null\n\t/** Current pinned commit of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_pinned_commit: string | null\n\t/** Last community publish time of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_published_at: string | null\n\t/** True only when this community fork is outdated: the listing pin is not an ancestor of the fork tip. Null for a self-authored package. Otherwise false. */\n\tlisting_ahead: boolean | null\n\t/** Where the published version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n\t/** Informational record of the stored artifacts of the published commit: where each was built (Kody cloud, the publisher's CLI, or one of their execution contexts) and a SHA-256 of its modules. Null fields mean the artifact was stored before this was recorded. Kody does not check that an uploaded build was compiled from the pushed source, and nothing uses this record to allow or refuse a publish or a listing. */\n\tprovenance?: {\n\tcommit: string\n\tartifacts: Array<{\n\tkind: string\n\tname: string | null\n\tentry_point: string\n\tbuilt_in: \"cloud\" | \"cli\" | \"context\" | null\n\tcontext_name: string | null\n\tbundle_sha256: string | null\n}>\n}\n\t/** Latest commit whose publish completed and was not held for approval. Never the held commit: while a publish is held this is the serving commit. Null when nothing has been published yet. */\n\tpublished_commit: string | null\n\t/** Set when Kody, not the owner, wrote the published commit (a platform codemod). A clone made before then does not have it, so fetch and merge it before the next push or the push is not a fast-forward. */\n\tkody_commit?: {\n\tcommit: string\n\tcodemod_id: string\n\twritten_at: string\n\tmessage: string\n} | null\n\t/** The commit that is live: what apps, exports, jobs, and subscriptions run right now. It trails published_commit only while a new publish is still building. Null when nothing serves yet. */\n\tserving_commit: string | null\n\t/** A commit that is built but held for capability approval. It serves nobody until the owner approves it at approval_url. Null when nothing is held, and for callers who cannot edit this package. */\n\theld_commit: string | null\n\t/** Owner page that approves held_commit. Null when held_commit is null. */\n\tapproval_url: string | null\n\t/** Present when the package has an app that has no one to run as: its server-side Kody calls that act as the publisher fail until it is published again by the person the app should act as. */\n\tapp_runs_as_warning?: string\n\texports: Array<{\n\t/** Package export subpath from package.json exports. */\n\tsubpath: string\n\t/** Ready-to-use kody: import specifier for this export. */\n\timport_specifier: string\n\t/** Package-relative runtime source path for this export. */\n\truntime_target: string | null\n\t/** Package-relative types source path for this export, when declared. */\n\ttypes_path: string | null\n\t/** Export description parsed from JSDoc when available. */\n\tdescription: string | null\n\t/** Primary export type signature parsed from source when available. Null when the export has more than one callable function; use `functions` in that case. */\n\ttype_definition: string | null\n\t/** Callable functions extracted from this export. Namespace modules that export several helpers list each one here. */\n\tfunctions: Array<{\n\t/** Exported function name. Default exports use the name \"default\". */\n\tname: string\n\t/** Function JSDoc description when available. */\n\tdescription: string | null\n\t/** Function type signature parsed from source when available. */\n\ttype_definition: string | null\n}>\n\t/** Type, interface, enum, and `typeof` const definitions referenced by this export's callable functions. */\n\treferenced_types: Array<{\n\tname: string\n\tkind: \"type\" | \"interface\" | \"enum\" | \"const\"\n\t/** Source text of the referenced type, interface, or enum. For a `const` reached through `typeof`, the resolved schema input fields when the initializer is a schema builder, otherwise its declaration. */\n\tdefinition: string\n}>\n}>\n\t/** FYI metadata for package-scoped secrets owned by this package, including package_id. Never plaintext values. These are not execute-usable via search; using them still requires package context. */\n\tpackage_secrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}>\n\t/** Credential needs (ADR 0068): the published `kody.credentials` closure, including needs inherited from statically imported packages (`from`), each with how it resolves for you. Options list only credentials you can Use; never values. */\n\tcredentials: {\n\tneeds: Array<{\n\tkey: string\n\t/** When set, only credentials of this kind match. When omitted, any fetch-capable credential (secret, oauth, login) for the provider matches. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n\tprovider: string\n\tdescription: string\n\tmultiple: boolean\n\t/** Who supplies the credential when the package-credential-suppliers flag is on: publisher (the org mapping, usable by app visitors through the app) or executor (each person who uses the package picks their own). Omitted for needs with no supplier, which keep the default package behavior. */\n\tsupplier?: \"publisher\" | \"executor\"\n\t/** Executor needs only: true when a visitor must connect a credential before the app serves (the default); false for an optional need. */\n\trequired?: boolean\n\t/** Older alias for supplier: \"publisher\". Still accepted in manifests. */\n\townerCredentialForVisitors?: true\n\t/** The imported package that declares this need, when inherited. */\n\tfrom?: string\n\t/** executor_supplied: a `supplier: \"executor\"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key bound to this package is named exactly like the need key); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it). */\n\tstatus: \"ready\" | \"ambiguous\" | \"unbound\" | \"expired\" | \"executor_supplied\"\n\t/** The credential name used when no call map entry is given. For a mapping of several credentials, the first one. */\n\tautoPick: string | null\n\t/** Where status and autoPick come from: visitor (an executor need; each visitor picks), mine (your own default mapping), org (the org default mapping), or auto (matched by kind and provider). A trigger run may use its own trigger mapping instead. */\n\tsource: \"mine\" | \"org\" | \"auto\" | \"visitor\"\n\t/** Credentials you can Use whose kind and provider match the need. For an executor need these are the credentials you would pick when you use the package yourself. */\n\tyourOptions: Array<{\n\tname: string\n\tscope: \"org\" | \"personal\"\n\torg?: string\n\thosts: Array<string>\n}>\n\t/** Matching-kind credentials you can Use that have no provider set. A call map may still pick one by name; set its provider to list and auto-resolve it. */\n\tpossibleMatchCount: number\n}>\n\t/** Published `kody.credentials` slots that fail the current slot schema, with the validation message. They are left out of `needs`, so nothing fills them. Fix each slot in package.json and republish. */\n\tinvalidSlots: Array<{\n\tkey: string\n\tmessage: string\n}>\n\t/** Whether the package-credential-suppliers early-access flag is on for the org that owns this package. When false, `supplier` and `required` in its manifest are ignored and executor needs behave like ordinary needs. */\n\tsuppliersEnabled: boolean\n}\n\t/** Machine access the package declares in `kody.machine`: named commands, local network destinations and host folders its code uses on an execution context. Only its own declarations; a package it imports does not pass access on. Declaring grants nothing: the machine defines each entry and its operator approves the package. */\n\tmachine: {\n\tneeds: Array<{\n\t/** The name the machine gives the entry. */\n\tname: string\n\tkind: \"command\" | \"lan\" | \"fs\"\n\tdescription: string\n\thosts?: Array<string>\n\tports?: Array<number>\n\tmode?: \"ro\" | \"rw\"\n}>\n}\n}"
+					"outputTypeDefinition": "type PackageGetOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Catalog entry id this package was forked from, or null for a self-authored package. */\n\tsource_listing_id: string | null\n\t/** Whether the source catalog entry currently resolves to an active public package, or null for a self-authored package. */\n\tlisting_current: boolean | null\n\t/** Original public package name leaf recorded when this package was forked, or null for a self-authored package. */\n\tlisting_kody_id: string | null\n\t/** Current source listing package name when the listing is active, or null when this package is self-authored or the listing is gone. */\n\tlisting_name: string | null\n\t/** Listing pinned commit this fork last absorbed. Starts as the fork-time snapshot and moves when a later publish passes absorbed_upstream_commit. */\n\torigin_commit: string | null\n\t/** Current pinned commit of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_pinned_commit: string | null\n\t/** Last community publish time of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_published_at: string | null\n\t/** True only when this community fork is outdated: the listing pin is not an ancestor of the fork tip. Null for a self-authored package. Otherwise false. */\n\tlisting_ahead: boolean | null\n\t/** Where the published version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n\t/** Informational record of the stored artifacts of the published commit: where each was built (Kody cloud, the publisher's CLI, or one of their execution contexts) and a SHA-256 of its modules. Null fields mean the artifact was stored before this was recorded. Kody does not check that an uploaded build was compiled from the pushed source, and nothing uses this record to allow or refuse a publish or a listing. */\n\tprovenance?: {\n\tcommit: string\n\tartifacts: Array<{\n\tkind: string\n\tname: string | null\n\tentry_point: string\n\tbuilt_in: \"cloud\" | \"cli\" | \"context\" | null\n\tcontext_name: string | null\n\tbundle_sha256: string | null\n}>\n}\n\t/** Latest commit whose publish completed and was not held for approval. Never the held commit: while a publish is held this is the serving commit. Null when nothing has been published yet. */\n\tpublished_commit: string | null\n\t/** Set when Kody, not the owner, wrote the published commit (a platform codemod). A clone made before then does not have it, so fetch and merge it before the next push or the push is not a fast-forward. */\n\tkody_commit?: {\n\tcommit: string\n\tcodemod_id: string\n\twritten_at: string\n\tmessage: string\n} | null\n\t/** The commit that is live: what apps, exports, jobs, and subscriptions run right now. It trails published_commit only while a new publish is still building. Null when nothing serves yet. */\n\tserving_commit: string | null\n\t/** A commit that is built but held for capability approval. It serves nobody until the owner approves it at approval_url. Null when nothing is held, and for callers who cannot edit this package. */\n\theld_commit: string | null\n\t/** Owner page that approves held_commit. Null when held_commit is null. */\n\tapproval_url: string | null\n\t/** Present when the package has an app that has no one to run as: its server-side Kody calls that act as the publisher fail until it is published again by the person the app should act as. */\n\tapp_runs_as_warning?: string\n\texports: Array<{\n\t/** Package export subpath from package.json exports. */\n\tsubpath: string\n\t/** Ready-to-use kody: import specifier for this export. */\n\timport_specifier: string\n\t/** Package-relative runtime source path for this export. */\n\truntime_target: string | null\n\t/** Package-relative types source path for this export, when declared. */\n\ttypes_path: string | null\n\t/** Export description parsed from JSDoc when available. */\n\tdescription: string | null\n\t/** Primary export type signature parsed from source when available. Null when the export has more than one callable function; use `functions` in that case. */\n\ttype_definition: string | null\n\t/** Callable functions extracted from this export. Namespace modules that export several helpers list each one here. */\n\tfunctions: Array<{\n\t/** Exported function name. Default exports use the name \"default\". */\n\tname: string\n\t/** Function JSDoc description when available. */\n\tdescription: string | null\n\t/** Function type signature parsed from source when available. */\n\ttype_definition: string | null\n}>\n\t/** Type, interface, enum, and `typeof` const definitions referenced by this export's callable functions. */\n\treferenced_types: Array<{\n\tname: string\n\tkind: \"type\" | \"interface\" | \"enum\" | \"const\"\n\t/** Source text of the referenced type, interface, or enum. For a `const` reached through `typeof`, the resolved schema input fields when the initializer is a schema builder, otherwise its declaration. */\n\tdefinition: string\n}>\n}>\n\t/** FYI metadata for package-scoped secrets owned by this package, including package_id. Never plaintext values. These are not execute-usable via search; using them still requires package context. */\n\tpackage_secrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}>\n\t/** Credential needs (ADR 0068): the published `kody.credentials` closure, including needs inherited from statically imported packages (`from`), each with how it resolves for you. Options list only credentials you can Use; never values. */\n\tcredentials: {\n\tneeds: Array<{\n\tkey: string\n\t/** When set, only credentials of this kind match. When omitted, any fetch-capable credential (secret, oauth, login) for the provider matches. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n\tprovider: string\n\tdescription: string\n\tmultiple: boolean\n\t/** Who supplies the credential when the package-credential-suppliers flag is on: publisher (the org mapping, usable by app visitors through the app) or executor (each person who uses the package picks their own). Omitted for needs with no supplier, which keep the default package behavior. */\n\tsupplier?: \"publisher\" | \"executor\"\n\t/** Executor needs only: true when a visitor must connect a credential before the app serves (the default); false for an optional need. */\n\trequired?: boolean\n\t/** Older alias for supplier: \"publisher\". Still accepted in manifests. */\n\townerCredentialForVisitors?: true\n\t/** The imported package that declares this need, when inherited. */\n\tfrom?: string\n\t/** executor_supplied: a `supplier: \"executor\"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key stored for this package, package scope, is named exactly like the need key; a Key only locked to the package does not count); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose; nearMisses names same-named credentials that did not match and how to fix each. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it). */\n\tstatus: \"ready\" | \"ambiguous\" | \"unbound\" | \"expired\" | \"executor_supplied\"\n\t/** The credential name used when no call map entry is given. For a mapping of several credentials, the first one. */\n\tautoPick: string | null\n\t/** Where status and autoPick come from: visitor (an executor need; each visitor picks), mine (your own default mapping), org (the org default mapping), or auto (matched by kind and provider). A trigger run may use its own trigger mapping instead. */\n\tsource: \"mine\" | \"org\" | \"auto\" | \"visitor\"\n\t/** Credentials you can Use whose kind and provider match the need. For an executor need these are the credentials you would pick when you use the package yourself. */\n\tyourOptions: Array<{\n\tname: string\n\tscope: \"org\" | \"personal\"\n\torg?: string\n\thosts: Array<string>\n}>\n\t/** Matching-kind credentials you can Use that have no provider set. A call map may still pick one by name; set its provider to list and auto-resolve it. */\n\tpossibleMatchCount: number\n\t/** Unbound needs only (source auto): credentials you can Use named exactly like the need key that still did not fill it, each with the reason and the fix (set its provider with credentialUpdate, map it with credentialMappingPropose, or store a credential of the right kind). A name alone never fills a need unless the Key is stored for this package. Never carries values. */\n\tnearMisses: Array<{\n\tid: string\n\tname: string\n\tscope: \"org\" | \"personal\"\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n\tprovider: string | null\n\treason: \"no_provider\" | \"provider_mismatch\" | \"kind_mismatch\"\n\t/** Why it did not match and the exact fix. */\n\thint: string\n}>\n}>\n\t/** Published `kody.credentials` slots that fail the current slot schema, with the validation message. They are left out of `needs`, so nothing fills them. Fix each slot in package.json and republish. */\n\tinvalidSlots: Array<{\n\tkey: string\n\tmessage: string\n}>\n\t/** Whether the package-credential-suppliers early-access flag is on for the org that owns this package. When false, `supplier` and `required` in its manifest are ignored and executor needs behave like ordinary needs. */\n\tsuppliersEnabled: boolean\n}\n\t/** Machine access the package declares in `kody.machine`: named commands, local network destinations and host folders its code uses on an execution context. Only its own declarations; a package it imports does not pass access on. Declaring grants nothing: the machine defines each entry and its operator approves the package. */\n\tmachine: {\n\tneeds: Array<{\n\t/** The name the machine gives the entry. */\n\tname: string\n\tkind: \"command\" | \"lan\" | \"fs\"\n\tdescription: string\n\thosts?: Array<string>\n\tports?: Array<number>\n\tmode?: \"ro\" | \"rw\"\n}>\n}\n}"
 				},
 				{
 					"name": "packageGetGitRemote",
@@ -64816,7 +65019,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageRunResult",
 					"domain": "packages",
-					"description": "Follow a durable packageCheck or packagePublishExternalPush run by its workflow id, and read its full result once it finishes. Poll until `status` is terminal (`complete`, `errored`, `terminated`, `cancelled`) or `available` is true; `progress` is the current phase, a one-line message, and done/total when the phase is chunked (artifact builds). `kind: \"packageCheck\"` carries `ok`, `package_name`, `checks`, and `notices` in `result`. `kind: \"packagePublishExternalPush\"` carries the publish answer in `result` (status, commits, manifest, static dependents, hints, phase timings), including a refusal, whose run ends `errored`. A run Kody itself failed stores no result: its reason is `last_error`. Results expire after one day. `status: null` means no check or publish run with this id exists for the account; other workflow runs are read with workflowRunList.",
+					"description": "Follow a durable packageCheck or packagePublishExternalPush run by its workflow id, and read its full result once it finishes. Poll until `status` is terminal (`complete`, `errored`, `terminated`, `cancelled`) or `available` is true; `progress` is the current phase, a one-line message, and done/total when the phase is chunked (artifact builds). `kind: \"packageCheck\"` carries `ok`, `package_name`, `checks`, and `notices` in `result`. `kind: \"packagePublishExternalPush\"` carries the publish answer in `result` (status, commits, manifest, static dependents, hints, phase timings), including a refusal, whose run ends `errored`. A run Kody itself failed stores no result: its reason is `last_error`, and `retryable` with `retry_hint` say whether and how to start it again. Results expire after one day. `status: null` means no check or publish run with this id exists for the account; other workflow runs are read with workflowRunList.",
 					"keywords": [
 						"package",
 						"check",
@@ -64922,7 +65125,18 @@ export const capabilityManifest = {
 								"description": "Where a running run is; null before its first report."
 							},
 							"last_error": {
-								"description": "Why the run errored; null otherwise.",
+								"description": "Why the run errored, was terminated, or was cancelled; null otherwise.",
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"retryable": {
+								"type": "boolean",
+								"description": "True when the run failed in a way that starting it again fixes (a Kody infrastructure failure)."
+							},
+							"retry_hint": {
+								"description": "How to retry when retryable is true; null otherwise.",
 								"type": [
 									"string",
 									"null"
@@ -64935,12 +65149,14 @@ export const capabilityManifest = {
 							"result",
 							"status",
 							"progress",
-							"last_error"
+							"last_error",
+							"retryable",
+							"retry_hint"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageRunResultInput = {\n\t/** `workflow_id` from the dispatched packageCheck or publish. */\n\tworkflow_id: string\n}",
-					"outputTypeDefinition": "type PackageRunResultOutput = {\n\tavailable: boolean\n\t/** Which operation the run executed; null when unavailable. */\n\tkind: \"packageCheck\" | \"packagePublishExternalPush\" | null\n\t/** The stored result; null when unavailable. */\n\tresult: Record<string, unknown> | null\n\t/** Workflow status of the run, such as queued, running, complete, or errored. Null when the account has no check or publish run with this id. */\n\tstatus: string | null\n\t/** Where a running run is; null before its first report. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n\t/** Why the run errored; null otherwise. */\n\tlast_error: string | null\n}"
+					"outputTypeDefinition": "type PackageRunResultOutput = {\n\tavailable: boolean\n\t/** Which operation the run executed; null when unavailable. */\n\tkind: \"packageCheck\" | \"packagePublishExternalPush\" | null\n\t/** The stored result; null when unavailable. */\n\tresult: Record<string, unknown> | null\n\t/** Workflow status of the run, such as queued, running, complete, or errored. Null when the account has no check or publish run with this id. */\n\tstatus: string | null\n\t/** Where a running run is; null before its first report. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n\t/** Why the run errored, was terminated, or was cancelled; null otherwise. */\n\tlast_error: string | null\n\t/** True when the run failed in a way that starting it again fixes (a Kody infrastructure failure). */\n\tretryable: boolean\n\t/** How to retry when retryable is true; null otherwise. */\n\tretry_hint: string | null\n}"
 				},
 				{
 					"name": "packageDelete",

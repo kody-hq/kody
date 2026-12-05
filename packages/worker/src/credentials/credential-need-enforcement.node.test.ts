@@ -1,3 +1,4 @@
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -44,7 +45,7 @@ import * as stampPresence from './credential-stamp-presence.ts'
 import { resolveCredential } from './resolve-credential.ts'
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: () => {},
 }))
 

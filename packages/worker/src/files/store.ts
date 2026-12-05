@@ -772,8 +772,8 @@ export class FileStore extends DurableObject<Env> {
 		name?: string
 		parentId?: string | null
 		accessMode?: 'inherit' | 'restricted'
-		allowedIds: string[]
-		writableParents: string[]
+		allowedIds: Array<string>
+		writableParents: Array<string>
 		canCreate: boolean
 	}) {
 		return this.serial(async () => {

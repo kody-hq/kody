@@ -141,13 +141,15 @@ accepted as Bearer
 reject non-`kody_at_` bearers with `401 Invalid API token`. Older CLIs keep
 using MCP and the local-execute OAuth routes.
 
-`POST /v1/secrets/local-read` returns secret values for `kody secret get` and
-`kody run` only ([ADR 0097](../decisions/0097-local-secret-reads.md)). It takes
-a `kody_at_` bearer over HTTP and refuses the MCP `api` tool, CLI OAuth, and
-execution-context runs. Local reads must be on for the credential. Each CLI
-token must carry `secret:read`, and the person and every active profile layer
-must hold Reveal on that credential. Refusals are 403 with a plain-language
-reason per secret.
+`POST /v1/secrets/local-read` is the HTTP operation behind `kody secret get` and
+`kody run` ([ADR 0097](../decisions/0097-local-secret-reads.md)). The
+[operation](../../../packages/worker/src/open-api/secret-local-read-operation.ts)
+requires a `kody_at_` token principal. Each secret needs its local reads switch
+on. The CLI token must carry `secret:read`, and the person and every active
+profile layer must hold Reveal on that credential. The
+[reader](../../../packages/worker/src/credentials/local-read.ts) returns either
+all requested values or none. The operation returns 403 for refusals, or 429
+with `Retry-After` when rate limited, with a reason per secret.
 
 - Scopes are org permissions (`resource-type:action`: `org:read`, `org:execute`,
   `package:read`, `search:read`, …). Vocabulary:
@@ -329,9 +331,11 @@ module and does not silently hop to `kody.execute`. See
   `kody.credentialClientCheck({ packageId?, strict? })` checks the map before
   code runs. The session's `features` lists `credential-call-map` when origin
   serves both. Handles bind to the CapabilityProxy token, not a run, and a
-  claimed `packageId` must pass `package:execute`. A client `fetch` carries only
-  the handle in `x-kody-credential-client`, so it always takes the gateway-fetch
-  hop, where origin places the credential. See
+  claimed `packageId` must pass `package:execute`; when it is a package-graph
+  binding, the check counts the needs of every entry package signed into it (the
+  CLI sends one, so an imported package's need is not "unknown"). A client
+  `fetch` carries only the handle in `x-kody-credential-client`, so it always
+  takes the gateway-fetch hop, where origin places the credential. See
   [CLI local credential runtime](../contracts/cli-local-credential-runtime.md).
 - Stamped `packageStorage` / `packageSecrets`: local shim factories hop as
   `kody.packageStorage*` / `kody.packageSecret*` (secret authority via

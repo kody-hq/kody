@@ -59,7 +59,7 @@ export async function deliverOpsChannel(input: {
 						fetcher: (url, init) =>
 							fetcher(url, {
 								...init,
-								redirect: 'error',
+								redirect: 'manual',
 								signal: AbortSignal.timeout(5_000),
 							}),
 					},
@@ -86,7 +86,7 @@ export async function deliverOpsChannel(input: {
 					`https://discord.com/api/v10/channels/${channel}/messages`,
 					{
 						method: 'POST',
-						redirect: 'error',
+						redirect: 'manual',
 						signal: AbortSignal.timeout(5_000),
 						headers: {
 							Authorization: `Bot ${token}`,

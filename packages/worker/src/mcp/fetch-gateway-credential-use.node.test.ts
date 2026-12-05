@@ -4,6 +4,7 @@
  * integration:use must not expand org placeholders; Owners and granted
  * actors may. A saved package never stands in for the person.
  */
+import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -43,9 +44,7 @@ import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 vi.mock(
 	'#worker/credentials/fill-placement-opt-ins.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
-		>()),
+		...(await importOriginal<typeof FillPlacementOptInsModule>()),
 		readFillPlacementOptIn: async () => ({
 			query: true,
 			path: true,

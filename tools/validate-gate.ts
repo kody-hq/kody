@@ -32,6 +32,12 @@ const saturatedSuiteMemoryBytes = 48 * 1024 * 1024 * 1024
 
 export const serialValidateCommand = 'npm run worker-startup-time:check'
 
+/**
+ * Runs before the pools: the cli leg's tests launch Chromium too, and
+ * would race the e2e leg's first-run browser download on a fresh machine.
+ */
+export const prepareValidateCommand = 'npm run test:e2e:ensure'
+
 const parallelValidateLegs = [
 	{ name: 'format', command: 'npm run format:check', weight: 'check' },
 	{ name: 'lint', command: 'npm run lint', weight: 'check' },
@@ -163,7 +169,7 @@ const parallelValidateLegs = [
 		weight: 'check',
 	},
 	{ name: 'audit', command: 'npm run audit:prod', weight: 'check' },
-] as const satisfies readonly ValidateLeg[]
+] as const satisfies ReadonlyArray<ValidateLeg>
 
 const legNames = new Set<string>()
 for (const leg of parallelValidateLegs) {
@@ -201,7 +207,7 @@ export function validateConcurrency(input: {
 }
 
 export function validateLegsByWeight(
-	legs: readonly ValidateLeg[] = parallelValidateLegs,
+	legs: ReadonlyArray<ValidateLeg> = parallelValidateLegs,
 ) {
 	return {
 		suite: legs.filter((leg) => leg.weight === 'suite'),

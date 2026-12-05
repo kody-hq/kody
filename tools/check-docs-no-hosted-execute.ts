@@ -110,7 +110,7 @@ function blankAllowedPhrases(line: string): string {
 export function findDisallowedHostedExecuteMentions(input: {
 	relativePath: string
 	content: string
-}): HostedExecuteMention[] {
+}): Array<HostedExecuteMention> {
 	const relativePath = input.relativePath.replaceAll('\\', '/')
 	if (!isScannedRelativePath(relativePath)) {
 		return []

@@ -2,7 +2,11 @@
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { PageSection } from '../components/page-section.tsx'
-import type { EmailPageData } from './email-resources.ts'
+import {
+	type EmailPageData,
+	emailKeys,
+	emailSearch,
+} from './email-resources.ts'
 import {
 	emailDestinationsQuery,
 	emailUsageQuery,
@@ -69,7 +73,6 @@ import {
 	AccountPageHeader,
 } from './account-management-components.tsx'
 import { emailResumeMutationOptions } from './email-resume-mutation.ts'
-import { emailKeys, emailSearch } from './email-resources.ts'
 import {
 	EmailTriageBadges,
 	emailViewOptions,

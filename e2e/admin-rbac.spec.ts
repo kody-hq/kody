@@ -139,7 +139,7 @@ test('starter package choices load only when the admin opens the picker', async 
 	`)
 	try {
 		await login({ email: admin.email, password: admin.password, mode: 'login' })
-		const choicesRequests: string[] = []
+		const choicesRequests: Array<string> = []
 		page.on('request', (call) => {
 			const [, id] = new URL(call.url()).pathname.split('/_serverFn/')
 			if (

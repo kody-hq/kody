@@ -1,3 +1,5 @@
+import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { expect, test, vi } from 'vitest'
@@ -62,9 +64,7 @@ import {
 vi.mock(
 	'#worker/credentials/fill-placement-opt-ins.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
-		>()),
+		...(await importOriginal<typeof FillPlacementOptInsModule>()),
 		readFillPlacementOptIn: async () => ({
 			query: true,
 			path: true,
@@ -76,7 +76,7 @@ vi.mock(
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: (promise: Promise<unknown>) => {
 		scheduledAudits.push(promise)
 	},
@@ -1422,4 +1422,23 @@ test('ownerCredentialForVisitors on a need grants no owner authority; the caller
 		body: { code: 'credential_denied' },
 		message: expect.stringContaining('no acting person'),
 	})
+})
+
+test('an unbound need error names a same-named Key that did not match, with the fix', async () => {
+	const t = await setup()
+	const packageId = await t.savePackage({
+		ownerId: t.acmeId,
+		name: '@acme/memo',
+	})
+	const bea = t.contextFor({ request: t.requestAs('bea', 'owner'), packageId })
+	mockNeeds([{ key: 'memo-bearer', provider: 'memo-bearer' }])
+	const id = await t.storeKey({ name: 'memo-bearer', provider: null })
+	const unbound = await rejection(
+		openCredentialClient(bea, { key: 'memo-bearer' }),
+	)
+	expect(unbound.body).toMatchObject({ code: 'credential_unbound' })
+	expect(unbound.message).toContain(
+		`Credential "memo-bearer" (id ${id}) is named like this need but has no provider, and only a Key stored for this package (package scope) matches a need by name. To fill it, set its provider with credentialUpdate { credential_id: "${id}", provider: "memo-bearer" }`,
+	)
+	expect(unbound.message).not.toContain(resendKey)
 })

@@ -1,6 +1,7 @@
 import type { AnyRouter } from '@tanstack/react-router'
 
 declare module '@tanstack/router-core' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface StaticDataRouteOption {
 		/**
 		 * Links here load a browser document: protocol handshakes and

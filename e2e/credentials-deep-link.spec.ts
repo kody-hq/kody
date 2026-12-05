@@ -1,27 +1,20 @@
+import type { Page } from '@playwright/test'
 import { saveKeyThroughUi } from './account-fixtures.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
-const scrollY = (page: import('@playwright/test').Page) =>
-	page.evaluate(() => Math.round(window.scrollY))
+const scrollY = (page: Page) => page.evaluate(() => Math.round(window.scrollY))
 
 /** Closing a record or swapping the in-place editor can nudge scroll anchoring. */
 const SCROLL_ANCHOR_NUDGE_PX = 40
 
-async function expectScrollNear(
-	page: import('@playwright/test').Page,
-	expected: number,
-) {
+async function expectScrollNear(page: Page, expected: number) {
 	expect(Math.abs((await scrollY(page)) - expected)).toBeLessThan(
 		SCROLL_ANCHOR_NUDGE_PX,
 	)
 }
 
-async function seedCredentials(
-	page: import('@playwright/test').Page,
-	email: string,
-	runId: number,
-) {
+async function seedCredentials(page: Page, email: string, runId: number) {
 	await saveKeyThroughUi(page, {
 		name: 'zz_TARGET_KEY',
 		value: `sk-target-${runId}`,

@@ -75,7 +75,7 @@ export async function createTeamInviteLink({
 	linkId?: string
 	maxUses?: string | number | null
 	expiresInDays?: string | number | null
-	allowedEmailDomains?: string | string[]
+	allowedEmailDomains?: string | Array<string>
 }) {
 	const access = await resolveTeamLinkAccess(request, env, user, orgSlug)
 	if (!access.ok) return access.response
@@ -142,7 +142,7 @@ export async function revokeTeamInviteLink({
 	linkId?: string
 	maxUses?: string | number | null
 	expiresInDays?: string | number | null
-	allowedEmailDomains?: string | string[]
+	allowedEmailDomains?: string | Array<string>
 }) {
 	const access = await resolveTeamLinkAccess(request, env, user, orgSlug)
 	if (!access.ok) return access.response

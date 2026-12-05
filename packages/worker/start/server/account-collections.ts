@@ -1,3 +1,4 @@
+import type { AccountActivityRunDetail } from '../../src/app/account-activity-data.ts'
 import { buildCredentialCreateHref } from '#universal/credential-contracts.ts'
 import type { OrgBillingCheckoutLoaderData } from '#universal/loader-data.ts'
 import { PermissionDeniedError } from '#universal/permission-denied.ts'
@@ -470,11 +471,7 @@ export const loadActivitySupplement = createServerFn({ method: 'GET' })
 		return loadAccountActivitySupplement(scope)
 	})
 
-function serializeActivityRun(
-	run:
-		| import('../../src/app/account-activity-data.ts').AccountActivityRunDetail
-		| null,
-) {
+function serializeActivityRun(run: AccountActivityRunDetail | null) {
 	return run
 		? {
 				...run,

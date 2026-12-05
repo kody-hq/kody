@@ -1,3 +1,5 @@
+import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type * as OrgAuditModule from '#worker/orgs/org-audit.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -70,9 +72,7 @@ vi.mock('#worker/repo/entity-sources.ts', () => ({
 vi.mock(
 	'#worker/package-runtime/published-runtime-artifacts.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/package-runtime/published-runtime-artifacts.ts')
-		>()),
+		...(await importOriginal<typeof PublishedRuntimeArtifactsModule>()),
 		readPublishedSourceSnapshot: (...args: Array<unknown>) =>
 			mockModule.readPublishedSourceSnapshot(...args),
 	}),
@@ -80,7 +80,7 @@ vi.mock(
 
 const auditWriter = { write: vi.fn() }
 vi.mock('#worker/orgs/org-audit.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#worker/orgs/org-audit.ts')>()),
+	...(await importOriginal<typeof OrgAuditModule>()),
 	optionalOrgAuditWriter: () => auditWriter,
 }))
 

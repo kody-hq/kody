@@ -49,11 +49,11 @@ export default function JsonFileViewer({
 	const revealed = useRef<string | undefined>(undefined)
 
 	const [mode, setMode] = useState<'raw' | 'tree'>('tree')
-	const [lines, setLines] = useState<JsonLine[] | null>(null),
+	const [lines, setLines] = useState<Array<JsonLine> | null>(null),
 		[root, setRoot] = useState<JsonNode>()
 	const [error, setError] = useState(''),
 		[invalid, setInvalid] = useState('')
-	const [children, setChildren] = useState(new Map<string, JsonNode[]>())
+	const [children, setChildren] = useState(new Map<string, Array<JsonNode>>())
 	const [expanded, setExpanded] = useState(new Set<string>(['']))
 	const [pending, setPending] = useState(new Set<string>())
 	const worker = useRef<Worker>(null),
@@ -138,7 +138,7 @@ export default function JsonFileViewer({
 		}
 	}, [src, content])
 	const rows = useMemo(() => {
-		const result: Row[] = []
+		const result: Array<Row> = []
 		function visit(node: JsonNode, depth: number, parent?: string) {
 			result.push({ node, depth, parent })
 			if (!expanded.has(node.id)) return
@@ -220,7 +220,7 @@ export default function JsonFileViewer({
 		setMode('tree')
 		const segments = pointer.split('/').slice(1)
 		let parent = root
-		const ancestors: string[] = []
+		const ancestors: Array<string> = []
 		for (const segment of segments) {
 			ancestors.push(parent.id)
 			const loaded = children.get(parent.id) ?? []

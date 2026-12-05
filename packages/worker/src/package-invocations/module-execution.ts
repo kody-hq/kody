@@ -24,6 +24,10 @@ import { getInternalEmailMessageById } from '#worker/email/mailbox-internal-read
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { isAccountSuspendedError } from '#worker/account/account-suspension.ts'
 import {
+	authorizationUnavailableErrorCode,
+	isAuthorizationUnavailableError,
+} from '#worker/authorization/authorization-unavailable.ts'
+import {
 	CredentialClientError,
 	loadRunCredentialNeeds,
 	openCredentialClient,
@@ -649,6 +653,19 @@ export async function runSavedPackageModuleOnce(
 						'Package artifact preparation failed before execution. Please retry.',
 					idempotencyKey: input.idempotencyKey ?? undefined,
 				}),
+				error,
+			}
+		}
+		if (isAuthorizationUnavailableError(error)) {
+			return {
+				kind: 'failed',
+				response: buildJsonErrorResponse({
+					status: 503,
+					code: authorizationUnavailableErrorCode,
+					message: getErrorMessage(error),
+					idempotencyKey: input.idempotencyKey ?? undefined,
+				}),
+				logs: [],
 				error,
 			}
 		}

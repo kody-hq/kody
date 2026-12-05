@@ -85,3 +85,15 @@ test('admin enrollment produces a short-lived proof that status can verify witho
 		await validateStatusPushProof(enrollment.proof, 'different-secret'),
 	).toBeNull()
 })
+
+test('does not follow status redirects or accept them as a successful list', async () => {
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValue(Response.redirect('https://elsewhere.example.com', 307))
+	vi.stubGlobal('fetch', fetcher)
+	await expect(
+		adminStatusIncidentCapability.handler({ action: 'list' }, ctx),
+	).rejects.toThrow('Status worker did not accept the operation.')
+	expect(fetcher).toHaveBeenCalledTimes(1)
+	expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe('manual')
+})

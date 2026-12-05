@@ -1,3 +1,4 @@
+import type * as RepoModule from '#worker/orgs/repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AuthRedirect from '#app/auth-redirect.ts'
@@ -165,7 +166,7 @@ vi.mock('#app/package-viewer-access.ts', () => ({
 }))
 
 vi.mock('#worker/orgs/repo.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('#worker/orgs/repo.ts')>()
+	const actual = await importOriginal<typeof RepoModule>()
 	return {
 		...actual,
 		loadOrgBindingForOrg: (
@@ -183,8 +184,7 @@ vi.mock('#app/auth-redirect.ts', () => ({
 }))
 
 vi.mock('#worker/app-base-url.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/app-base-url.ts')>()
+	const actual = await importOriginal<typeof AppBaseUrl>()
 	return {
 		...actual,
 		getAppBaseUrl: (...args: Parameters<typeof AppBaseUrl.getAppBaseUrl>) =>

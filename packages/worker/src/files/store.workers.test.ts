@@ -12,7 +12,7 @@ import type { FileStore } from './store.ts'
 beforeAll(async () => {
 	await applyD1Migrations(
 		env.APP_DB,
-		(env as Env & { TEST_MIGRATIONS: D1Migration[] }).TEST_MIGRATIONS,
+		(env as Env & { TEST_MIGRATIONS: Array<D1Migration> }).TEST_MIGRATIONS,
 	)
 })
 
@@ -304,7 +304,7 @@ test('binary revisions preserve raw bytes and charge their decoded size', async 
 test('directories nest without a depth restriction and cannot lose their children on deletion', async () => {
 	const { store, input, ownerId } = workspace()
 	let parentId: string | undefined
-	const ids: string[] = []
+	const ids: Array<string> = []
 	for (let depth = 0; depth < 12; depth++) {
 		const fileId = crypto.randomUUID()
 		ids.push(fileId)

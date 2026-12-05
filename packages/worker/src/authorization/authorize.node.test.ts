@@ -1,3 +1,4 @@
+import type * as AccessCompileModule from './access-compile.ts'
 import type * as UnmappableCredentialsModule from '#worker/credentials/package-unmappable-credentials.ts'
 import {
 	orgPermissions,
@@ -36,6 +37,10 @@ import {
 	type EffectivePermissions,
 	type OrgResource,
 } from './authorize.ts'
+import {
+	AuthorizationUnavailableError,
+	isAuthorizationUnavailableError,
+} from './authorization-unavailable.ts'
 
 const mocks = vi.hoisted(() => ({
 	compileAccessForRequest: vi.fn(),
@@ -58,7 +63,7 @@ vi.mock(
 )
 
 vi.mock('./access-compile.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./access-compile.ts')>()
+	const actual = await importOriginal<typeof AccessCompileModule>()
 	return {
 		...actual,
 		compileAccessForRequest: (...args: Array<unknown>) =>
@@ -225,6 +230,24 @@ test.each([
 		).toBe(true)
 	},
 )
+
+test('a permission read failure is authorization_unavailable, not a denial', async () => {
+	const request = sessionRequestContext('user-unreadable')
+	mocks.compileAccessForRequest.mockRejectedValueOnce(
+		new Error('D1_ERROR: storage unavailable'),
+	)
+	const error = await authorize({ env, request }, 'package:execute').catch(
+		(caught: unknown) => caught,
+	)
+	expect(error).toBeInstanceOf(AuthorizationUnavailableError)
+	expect(error).not.toBeInstanceOf(AuthorizationError)
+	expect(isAuthorizationUnavailableError(error)).toBe(true)
+
+	stubCompile(request)
+	await expect(
+		authorize({ env, request }, 'package:execute'),
+	).resolves.toBeUndefined()
+})
 
 test('Automation acts for its org with no actor', async () => {
 	const request = deriveRequestContext({

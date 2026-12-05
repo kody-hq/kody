@@ -32,8 +32,8 @@ import {
 } from '#universal/file-collaboration.ts'
 beforeAll(async () => {
 	const testEnv = env as Env & {
-		TEST_MIGRATIONS: D1Migration[]
-		TEST_AUDIT_MIGRATIONS: D1Migration[]
+		TEST_MIGRATIONS: Array<D1Migration>
+		TEST_AUDIT_MIGRATIONS: Array<D1Migration>
 	}
 	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
 	await applyD1Migrations(env.AUDIT_DB, testEnv.TEST_AUDIT_MIGRATIONS)
@@ -797,7 +797,7 @@ test('agent presence appears in the live room and clears on request', async () =
 })
 
 type RoomInternals = {
-	resolveAccess: (...args: unknown[]) => Promise<unknown>
+	resolveAccess: (...args: Array<unknown>) => Promise<unknown>
 	broadcastPresence: () => Promise<void>
 }
 async function openSockets(

@@ -1,3 +1,5 @@
+import type * as AuthorizeModule from '#worker/authorization/authorize.ts'
+import type * as PinnedConnectModule from '#worker/integrations/pinned-connect.ts'
 import { connectOauthInput } from '../../../start/connect-input.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -52,16 +54,12 @@ vi.mock('#app/connect-oauth-chooser.ts', () => ({
 }))
 
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#worker/authorization/authorize.ts')
-	>()),
+	...(await importOriginal<typeof AuthorizeModule>()),
 	loadResourceListScope: async () => ({ kind: 'all' }),
 }))
 
 vi.mock('#worker/integrations/pinned-connect.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#worker/integrations/pinned-connect.ts')
-	>()),
+	...(await importOriginal<typeof PinnedConnectModule>()),
 	pinnedReconnectHref: async () => null,
 }))
 

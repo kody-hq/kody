@@ -8,7 +8,11 @@ import {
 	sendFleetDiscord,
 	type DeployAlert,
 } from './fleet-alert.ts'
-import { incidentMinutesForDay, type IncidentSpan } from './day-bars.ts'
+import {
+	incidentMinutesForDay,
+	uptimeWindowDays,
+	type IncidentSpan,
+} from './day-bars.ts'
 import {
 	dailyFailedAfterIncidentDelete,
 	dailyFailedIncrement,
@@ -150,7 +154,6 @@ export type StatusWorkerEnv = OpsPagingEnv & {
 const sampleRetentionMs = 25 * 60 * 60 * 1000
 const dailyStatRetentionDays = 92
 const incidentRetentionMs = 90 * 24 * 60 * 60 * 1000
-const uptimeWindowDays = 90
 const recentIncidentLimit = 20
 
 function toDay(epochMs: number): string {

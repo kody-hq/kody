@@ -110,7 +110,7 @@ export function readWorkspacePage(content: string) {
 	}
 }
 
-export function writeWorkspacePage(blocks: PageBlock[]) {
+export function writeWorkspacePage(blocks: Array<PageBlock>) {
 	return JSON.stringify({ version: 1, blocks })
 }
 
@@ -386,7 +386,7 @@ export function workspaceLinkUrl(value: string) {
 }
 
 /** Heading blocks with non-empty text, whitespace collapsed. */
-export function workspaceHeadings(blocks: PageBlock[]) {
+export function workspaceHeadings(blocks: Array<PageBlock>) {
 	return blocks.flatMap((block) =>
 		block.kind === 'heading' && block.text.trim()
 			? [{ id: block.id, text: block.text.trim().replace(/\s+/g, ' ') }]
@@ -395,7 +395,7 @@ export function workspaceHeadings(blocks: PageBlock[]) {
 }
 
 /** 1-based numbers for consecutive numbered blocks; 0 elsewhere. */
-export function workspaceListNumbers(blocks: PageBlock[]) {
+export function workspaceListNumbers(blocks: Array<PageBlock>) {
 	let number = 0
 	return blocks.map(
 		(block) => (number = block.kind === 'numbered' ? number + 1 : 0),
@@ -438,7 +438,7 @@ export function workspacePageMarkdown(
 		}
 		if (block.kind === 'table') {
 			const [header, ...rows] = block.rows
-			const renderRow = (row: string[]) =>
+			const renderRow = (row: Array<string>) =>
 				'| ' +
 				row
 					.map((cell) => markdownText(cell).replaceAll('\n', '<br>'))

@@ -10,6 +10,9 @@ until the forker publishes through a repo session. See
 [Public packages (usage)](../use/community-packages.md) for agent-facing
 workflows.
 
+For implementation details, see [Storage](#storage) or
+[Public response shapes and install prompts](#public-response-shapes).
+
 ## Architecture overview
 
 ```
@@ -96,6 +99,11 @@ Signed-in owners can use `packageGetGitRemote` to set up Git access. See
 Profile activity reads stored `community_activity_events` plus public forks from
 `community_forks`. Forks appear only while the forker's saved package copy has
 `is_private = 0`. Ratings are never projected into profile activity.
+
+The [profile service](../../packages/worker/src/community/profile-service.ts)
+can resolve a username to a profile before loading its details. Package and
+repository lists can defer job and webhook counts; the separate count reader
+returns those counts by package ID.
 
 `fork_count` (catalog cards, listing detail, OG image, MCP) counts **public**
 forks only: the fork's saved package is live, `is_private = 0`, `hidden = 0`,
@@ -186,11 +194,15 @@ report row.
 
 ### Public response shapes
 
-[`community-public.ts`](../../packages/worker/src/app/community-public.ts) maps
-profiles, packages, activity, and listings to the website's public response
-types. The mappers select fields explicitly rather than serializing the stored
-records; for example, the profile mapper returns the username instead of the
-stable user ID.
+The website uses explicit public response types for profiles, packages,
+activity, and listings.
+
+- [Response mappers](../../packages/worker/src/app/community-public.ts) select
+  fields from the stored records. For example, the profile mapper returns the
+  username instead of the stable user ID.
+- [Install prompts](../../packages/worker/universal/community-install-prompts.ts)
+  are shared with the client: a successful publish gets setup instructions, and
+  an unpublished fork that needs adaptation gets a review-and-publish prompt.
 
 ### KV snapshots
 

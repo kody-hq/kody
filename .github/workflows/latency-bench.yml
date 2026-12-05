@@ -64,7 +64,7 @@ jobs:
 
       - name: 📎 Upload report
         if: env.LATENCY_BENCH_ORIGIN != '' && env.LATENCY_BENCH_TOKEN != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: latency-bench-report
           path: latency-bench.json

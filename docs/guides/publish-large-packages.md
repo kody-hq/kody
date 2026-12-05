@@ -119,10 +119,13 @@ What Kody checks before it serves an uploaded build:
   for the import and package-binding checks.
 - Kody loads and links each distinct imported export once **per batch**. Targets
   in that batch can reuse the work; a later batch can load the same dependency
-  again. Different exports from the same package are separate artifacts. If each
-  bundles the same library, Kody still processes each copy; it does not extract
-  shared code from finished bundles. Artifact size includes the transitive
-  modules it carries.
+  again. Different exports from the same package are separate artifacts.
+  Artifact size includes the transitive modules it carries.
+- npm packages with an ES module entry (such as `xstate`) are bundled once per
+  publish as shared modules under `.__kody_shared__/`, and each target imports
+  them instead of carrying its own copy. Kody stores each shared module once per
+  commit, keyed by its content hash. CommonJS packages, and a package one target
+  reaches through more than one entry file, stay inlined in that target.
 - Kody checks the manifest once, then stores the targets in batches, each in its
   own isolate. Larger uploads start in smaller batches. If linked `kody:@`
   modules push a batch over the budget or an isolate hits its compute limit,

@@ -1,3 +1,4 @@
+import type * as ArtifactsModule from '#worker/repo/artifacts.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -133,8 +134,7 @@ vi.mock('#worker/repo/artifact-repo-cleanup.ts', () =>
 	pickMocks('cleanupArtifactReposForPackage', 'deleteUserScopedArtifactRepo'),
 )
 vi.mock('#worker/repo/artifacts.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/repo/artifacts.ts')>()
+	const actual = await importOriginal<typeof ArtifactsModule>()
 	return {
 		...actual,
 		resolveArtifactSourceHead: mockModule.resolveArtifactSourceHead,

@@ -3,7 +3,8 @@
  *
  * Use `compileAccessForRequest` for one request or
  * `compileAccessForRequests` to batch reads across orgs. Grant-based compiles
- * use the derived access_cache keyed by access_epoch.
+ * normalize stored permission names and use the derived access_cache keyed by
+ * access_epoch.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -132,10 +133,10 @@ type AccessCacheRow = {
 }
 
 /**
- * Bumped when a compile starts deriving permissions an older cache row lacks,
- * so those rows recompile instead of serving stale access.
+ * Cache rows with a different format recompile even at the current access
+ * epoch.
  */
-const compiledCacheFormat = 4
+const compiledCacheFormat = 6
 
 function parseCompiledJson(
 	json: string,

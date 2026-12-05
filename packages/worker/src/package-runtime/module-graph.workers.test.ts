@@ -252,8 +252,9 @@ async function publishImportablePackage(input: {
 test(
 	'saved package bundles and executes npm dependencies declared in package.json',
 	// Contended `npm run validate` on Cloud Agent VMs can spend ~20s here
-	// (Friction #2760). Isolated run is ~14s for the whole file.
-	{ timeout: 40_000 },
+	// (Friction #2760), and a busy CI Workers shard has passed 40s.
+	// Isolated run is ~14s for the whole file.
+	{ timeout: 90_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
 		const bundle = await buildKodyModuleBundle({

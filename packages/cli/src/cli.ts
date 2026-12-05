@@ -2466,7 +2466,9 @@ async function dispatch(
 						status: 'failed',
 						workflow_id: error.workflowId,
 						run_status: error.runStatus,
-						message: error.message,
+						message: error.reason,
+						retryable: error.retryHint !== null,
+						retry_hint: error.retryHint,
 					}
 				} finally {
 					interrupt.dispose()

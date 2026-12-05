@@ -129,17 +129,21 @@ Code never decides where a value goes. Each Key also stores a **fill placement**
 the credential detail page. An approved request profile that puts a Key in the
 body or path needs that part allowed there too.
 
-Agents cannot widen placement, but they can ask the owner to. A refused body or
-path request carries a ready approval link,
-`/@<org-slug>/-/connect/secrets?name=<key>&placement=body` (add `&hosts=<host>`
-to approve the host in the same click). A link for a package's own secret adds
-`&scope=package&packageId=<package-id>`. The owner sees the credential, the
-requested part, and the "host may store this" warning, then approves or
-declines. Agents can build the same link with `credentialPlacementApprovalLink`
+A placement refusal can include a link such as
+`/@<org-slug>/-/connect/secrets?name=<key>&placement=body`. The page shows the
+credential, requested parts, and the "host may store this" warning. The
+[approval handler](../../packages/worker/src/app/credential-placement-approval.ts)
+requires Write on the credential. A link with
+`scope=package&packageId=<package-id>`
+[targets that package's own Key, not a same-named org Key](../../packages/worker/src/credentials/secret-placeholder-request-placement-package-scope.node.test.ts).
+
+For an org Key, agents can ask for approval using the
+[read-only `credentialPlacementApprovalLink` capability](../../packages/worker/src/mcp/capabilities/secrets/credential-placement-approval-link.ts)
 (MCP `api`, or
-`kody api credentialPlacementApprovalLink --params '{"name":"plaidSecret","parts":["body"],"hosts":["production.plaid.com"]}'`),
-which never changes placement itself. Other refusals link to the credential's
-fill placement setting (`/@<org>/-/credentials/<credential>#fill-placement`).
+`kody api credentialPlacementApprovalLink --params '{"name":"plaidSecret","parts":["body"],"hosts":["production.plaid.com"]}'`).
+Include `hosts` to ask for host approval on the same page. Other refusals link
+to the credential's fill placement setting
+(`/@<org>/-/credentials/<credential>#fill-placement`).
 
 ### Approve an exact request
 
@@ -341,6 +345,15 @@ supplier.
 `packageGet` also lists `credentials.invalidSlots`: published `kody.credentials`
 slots that fail the current slot schema, each with its validation message.
 Nothing fills those slots; fix them and republish.
+
+When a need is `unbound`, its `packageGet` entry lists `nearMisses`: credentials
+you can use that are named exactly like the need but did not fill it, each with
+the reason (`no_provider`, `provider_mismatch`, or `kind_mismatch`) and the fix,
+such as setting the credential's provider with `credentialUpdate` or mapping it
+with `credentialMappingPropose`. Name alone fills a need only for a Key stored
+for that package; a Key that is merely locked to the package still needs the
+need's provider or a mapping. An unbound `credential("key")` error names the
+same near misses. Values are never included.
 
 Executor needs default to required. Set `required: false` to make a need
 optional. Required needs cannot be skipped in consent, and the app does not
@@ -970,6 +983,22 @@ segment of the minted URL as its credential:
 
 ```json
 "verification": { "type": "url-secret" }
+```
+
+A sender that signs each delivery with an OIDC bearer JWT, such as Google
+Pub/Sub push, needs no stored credential: Kody checks the token against the
+issuer's public keys. Set `email` to the sender's identity, because an issuer
+like Google signs tokens for every service account with any audience the caller
+asks for:
+
+```json
+"verification": {
+	"type": "oidc-jwt",
+	"issuer": "https://accounts.google.com",
+	"jwksUrl": "https://www.googleapis.com/oauth2/v3/certs",
+	"audience": "https://hooks.example.com/acme-pubsub-push",
+	"email": "pubsub-push@acme-project.iam.gserviceaccount.com"
+}
 ```
 
 Treat a minted webhook URL like any other credential. Details:

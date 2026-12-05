@@ -2,6 +2,10 @@
  * Real-boundary coverage for the credential door: migrated APP_DB and
  * AUDIT_DB, real secrets, real org memberships and grants.
  */
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
+import type * as CryptoModule from '#mcp/secrets/crypto.ts'
+import type * as TokenRefreshModule from '#worker/integrations/token-refresh.ts'
+import type * as CredentialsModule from '#worker/integrations/credentials.ts'
 import { DatabaseSync } from 'node:sqlite'
 import * as Sentry from '@sentry/cloudflare'
 import {
@@ -63,7 +67,7 @@ vi.mock(
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: (promise: Promise<unknown>) => {
 		scheduledAudits.push(promise)
 	},
@@ -81,7 +85,7 @@ vi.mock('#mcp/secrets/secret-providers/declared-provider.ts', () => ({
 const valueReads = vi.hoisted(() => [] as Array<string>)
 
 vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('#mcp/secrets/crypto.ts')>()
+	const actual = await importOriginal<typeof CryptoModule>()
 	return {
 		...actual,
 		decryptSecretValue: async (
@@ -94,10 +98,7 @@ vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
 })
 
 vi.mock('#worker/integrations/token-refresh.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<
-			typeof import('#worker/integrations/token-refresh.ts')
-		>()
+	const actual = await importOriginal<typeof TokenRefreshModule>()
 	return {
 		...actual,
 		refreshIntegrationTokens: async (
@@ -118,8 +119,7 @@ vi.mock('#worker/integrations/token-refresh.ts', async (importOriginal) => {
 })
 
 vi.mock('#worker/integrations/credentials.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/integrations/credentials.ts')>()
+	const actual = await importOriginal<typeof CredentialsModule>()
 	return {
 		...actual,
 		resolveIntegrationAccessToken: async (

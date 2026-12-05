@@ -1,7 +1,7 @@
 /**
  * Custom secret provider (vault) bindings for the Credentials page. The
- * credentials list contract leaves them out of `credentialKinds`, so the page
- * lists them in their own section. Nothing here selects a value.
+ * page lists live org bindings separately from `credentialKinds`. The door
+ * label uses the active credential's name, with the stored name as fallback.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {

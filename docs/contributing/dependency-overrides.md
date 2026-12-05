@@ -292,21 +292,6 @@ That range also covers the earlier `7.29.1` floor:
 
 The upper bound `<8.0.0` keeps those tools on 7.x.
 
-### `cross-spawn` → `>=7.1.1 <8.0.0`
-
-Keeps the MCP toolchain's child-process helper on 7.x while addressing
-[GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m),
-[GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh), and
-[GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f). Remove
-this floor when the transitive dependency graph requires a fixed version.
-
-### `ws` (under `miniflare`) → `>=8.23.0 <9.0.0`
-
-Raises Miniflare's exact `8.21.0` pin to the fixed 8.x range for
-[GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr). This
-also addresses the derived Miniflare and Wrangler audit findings. Remove the
-override once the locked Miniflare release requires a fixed `ws`.
-
 ### `isomorphic-git` → `>=1.40.0 <1.40.8`
 
 A compatibility cap, not an advisory floor. `isomorphic-git@1.40.8` and later
@@ -354,6 +339,29 @@ own range. The floor is `0.7.5` for:
 
 The `<0.8.0` cap keeps the minor line satori was built against. Remove the
 override once a `satori` release depends on a patched `fflate`.
+
+### `cross-spawn` → `>=7.1.1 <8.0.0`
+
+Keeps the MCP client and SDK's transitive `cross-spawn` copies on patched 7.x
+releases. Their ranges still allow `7.0.6`.
+
+- [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) —
+  Windows batch-file command injection (`<7.1.0` on 7.x)
+- [GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh) —
+  Windows argument injection (`<7.1.0` on 7.x)
+- [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f) —
+  Windows command injection with non-plain program names or paths (`<7.1.1` on
+  7.x); the lockfile resolves `7.1.2`.
+
+### `ws` → `>=8.23.0 <9`
+
+Keeps Miniflare's WebSocket implementation within patched 8.x releases.
+Miniflare pins `ws` exactly, and older releases pinned vulnerable versions
+(`ws@8.21.0`), so a lockfile refresh alone cannot fix it.
+
+- [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) —
+  memory exhaustion through unbounded automatic pong responses
+  (`>=8.0.0, <8.23.0`)
 
 ## Development overrides
 

@@ -24,6 +24,7 @@ function createMessage(
 		headers,
 		raw: new Response(raw).body!,
 		rawSize: new TextEncoder().encode(raw).byteLength,
+		canBeForwarded: true,
 		setReject() {},
 		async forward() {
 			return { messageId: 'forwarded' }

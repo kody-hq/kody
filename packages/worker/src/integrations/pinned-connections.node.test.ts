@@ -3,6 +3,7 @@
  * OAuth app lives in their personal org, is pinned to that org, and ends
  * when an admin revokes it, the member leaves, or the app is deleted.
  */
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -59,7 +60,7 @@ import { getOauthAppBySlug, upsertOauthApp } from './repo.ts'
 import { deleteOauthAppWithConnections } from './service.ts'
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: () => {},
 }))
 
@@ -455,7 +456,7 @@ test('OAuth app grant holders list members’ connections without tokens and rev
 		upstream: 'revoked',
 	})
 	expect(fetchMock).toHaveBeenCalledTimes(1)
-	expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe(
+	expect(String((fetchMock.mock.calls[0] as Array<unknown>)[0])).toBe(
 		'https://api.github.com/applications/fixture-client-id/token',
 	)
 	expect(
