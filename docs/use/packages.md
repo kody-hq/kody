@@ -30,12 +30,12 @@ when those three look interchangeable.
 
 A package (exports, apps, subscriptions, jobs, webhooks) is the saved-entity
 unit across search, execute, repo editing and hosting: a repo with the package
-extension. State is **source** (`package.json` is the source of truth;
-Artifacts plus D1 `entity_sources`), **config** (`package.json#kody` and
-package-scoped secrets mounted via `kody.secretMounts`), **storage**
-(`packageStorage()`, for durable data and non-secret knobs) and **jobs**
-(`kody.jobs`; D1 rows plus a job-scoped scratch bucket). Credentials go in
-package secrets; realtime app facets are internals, not persistence.
+extension. State is **source** (`package.json` is the source of truth; Artifacts
+plus D1 `entity_sources`), **config** (`package.json#kody` and package-scoped
+secrets mounted via `kody.secretMounts`), **storage** (`packageStorage()`, for
+durable data and non-secret knobs) and **jobs** (`kody.jobs`; D1 rows plus a
+job-scoped scratch bucket). Credentials go in package secrets; realtime app
+facets are internals, not persistence.
 
 **Package page.** Everyone with access sees **Repo** and **Files**
 (`/@username/:name/tree/:ref`, public or private). Owners also see
@@ -429,10 +429,10 @@ invocation calls the default export; a named-only export publishes, but direct
 invocation fails naming the entry file.
 
 - **Imports.** `kody:@scope/my-package/export-name` resolves **only in your
-  org**; another org's package (including `@kody` community packages) is
-  refused by publish checks and execute even with a grant. `communityFork` it
-  first. Static imports are the default: typed, publish-verified, visible in
-  the graph, zero per-call cost. See [Package reuse](#package-reuse).
+  org**; another org's package (including `@kody` community packages) is refused
+  by publish checks and execute even with a grant. `communityFork` it first.
+  Static imports are the default: typed, publish-verified, visible in the graph,
+  zero per-call cost. See [Package reuse](#package-reuse).
 - **Snapshots.** Saved packages bundle a snapshot of each imported published
   bundle; dependents keep it until they republish. Execute bundles per call and
   always sees current versions.
@@ -441,17 +441,17 @@ invocation fails naming the entry file.
   the latest published commit at publish). Mismatches fail checks; type-only
   imports and `.d.ts` files do not count.
 - **Dynamic.** `import(packageSpecifier)` only from `execute` for caller-owned
-  or forked modules; the credential stamp gate refuses non-literal `import()`
-  in saved server code (exports, jobs, handlers, app server and their imports).
+  or forked modules; the credential stamp gate refuses non-literal `import()` in
+  saved server code (exports, jobs, handlers, app server and their imports).
 - **`kody:runtime`** is host-owned and request-scoped; artifacts never persist
   it.
 - **Typecheck** is opt-in via a root `tsconfig.json`: publish (and
   `kody dev check`) then fails on errors in every `.ts` / `.tsx` reachable from
   exports (including `types` targets), jobs and handlers, with that config
-  (TypeScript defaults to `strict`). No `node_modules`, so bare imports
-  (npm, `remix/*`, `kody:@…`, `node:*`) are `any`; bundling still resolves
-  them. Without it, publish only checks that job and handler entries default
-  export a function, and says source is not typechecked. Runs and rebuilds never
+  (TypeScript defaults to `strict`). No `node_modules`, so bare imports (npm,
+  `remix/*`, `kody:@…`, `node:*`) are `any`; bundling still resolves them.
+  Without it, publish only checks that job and handler entries default export a
+  function, and says source is not typechecked. Runs and rebuilds never
   typecheck.
 - **Docs.** JSDoc every public export
   ([Export JSDoc](../guides/package-authoring.md#export-jsdoc)); Purpose falls
@@ -484,9 +484,8 @@ const account = await profile({})
 `kody:@kody/google` needs a `communityFork`. To run someone else's live package,
 they [grant you access](../guides/package-sharing.md) and you connect to their
 org. `packageSubscriptionDispatch` is a smoke test, not composition. External
-HTTP callers of an export use [inbound webhooks](./webhooks.md) (one per
-export, `webhookUrlMint`, `webhookUrlApply`, `inputMode: "params"`,
-`Idempotency-Key`).
+HTTP callers of an export use [inbound webhooks](./webhooks.md) (one per export,
+`webhookUrlMint`, `webhookUrlApply`, `inputMode: "params"`, `Idempotency-Key`).
 
 ## Package storage
 
@@ -501,9 +500,9 @@ job and app of that org. Inspect with `storageQuery` / `storageExport` and
 
 - Package exports, apps, jobs, subscriptions and workflows use it for their own
   data (run-scoped state under run-scoped keys).
-- Ad hoc `execute` has no scratch SQLite; statically import the owning
-  package's export, which reads and writes its own bucket in the caller's
-  account. The same applies to another package's data.
+- Ad hoc `execute` has no scratch SQLite; statically import the owning package's
+  export, which reads and writes its own bucket in the caller's account. The
+  same applies to another package's data.
 - Grants are per bundle: importing a package gives the whole bundle access to
   its bucket, so review unadopted community forks before importing.
 
@@ -565,11 +564,11 @@ bracket key other than `["readOnlyPackageStorage"]`, or storage use in an
 unparseable file) keeps read and write. Jobs, webhooks, exports and execute keep
 full access through `packageStorage()`.
 
-**Reads.** `sql(...)` returns at most 1000 rows with `truncated: true`; page with
-`LIMIT`/`OFFSET` or a keyset. Truncated `RETURNING` writes still complete. Scans
-of 1,000,000+ rows are metered and flagged on `warning`; a read stops after
-1,000,000,000 rows examined ([Execute → Storage](./execute.md#storage)). Each
-`get`, `set`, `delete` is independent (no multi-key transaction or
+**Reads.** `sql(...)` returns at most 1000 rows with `truncated: true`; page
+with `LIMIT`/`OFFSET` or a keyset. Truncated `RETURNING` writes still complete.
+Scans of 1,000,000+ rows are metered and flagged on `warning`; a read stops
+after 1,000,000,000 rows examined ([Execute → Storage](./execute.md#storage)).
+Each `get`, `set`, `delete` is independent (no multi-key transaction or
 compare-and-swap;
 [concurrency patterns](../guides/kody-factory.md#concurrency-and-multi-key-updates)).
 
@@ -594,8 +593,8 @@ plus Kody's). A write past a limit stores nothing.
 
 Keep values well under 8 MiB (split JSON across rows or keys; bind parameters
 instead of inlining). Plan limits count every bucket, job and open repo session.
-HTTP calls (`storageQuery` over `/v1`, `kody execute --local`) cap bodies at
-5 MiB (`Request body exceeds 5242880 bytes.`). The local mock (`--target mock`,
+HTTP calls (`storageQuery` over `/v1`, `kody execute --local`) cap bodies at 5
+MiB (`Request body exceeds 5242880 bytes.`). The local mock (`--target mock`,
 `kody dev`) uses Node SQLite without DO value, statement or parameter limits, so
 test large writes hosted.
 
@@ -725,103 +724,58 @@ See [Workflows](./workflows.md).
 
 ## Save and edit packages
 
-When creating a package or publishing a new version, include non-empty root
-`README.md` and `AGENTS.md`. `README.md` is human-focused (what it does,
-prerequisites, setup, done-when) and includes a concise `## Intent` section.
-`AGENTS.md` is agent-focused (imports, smoke tests, edge cases). Publish checks
-fail if either file is missing or empty. Already-published packages keep running
-as published; the next author-driven publish requires both files. This is a
-file-layout contract, not a manifest field. Ask the user if intent is unclear,
-and update Intent only when you are confident the goal changed or the user
-expands the scope.
+Every create or new version needs non-empty root `README.md` (human: what,
+prerequisites, setup, done-when, plus a concise `## Intent`) and `AGENTS.md`
+(agent: imports, smoke tests, edge cases); publish checks fail otherwise.
+Published packages keep running until the next author publish. Update Intent
+only when the goal clearly changed; ask if unclear. Details:
+[Package authoring](../guides/package-authoring.md).
 
-Use:
+| Need                  | Use                                                                                                                                    |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Git client            | `packageGetGitRemote` (`create: true` with `@scope/leaf` or the leaf registers a stub), clone, push, then `packagePublishExternalPush` |
+| No git client         | `packageSave` with a complete UTF-8 file set, or the repo session API (`repoOpenSession` … `repoPublishSession`)                       |
+| One export's contract | `search({ entity: "package:{id}#{subpath}" })`                                                                                         |
+| Metadata              | `packageGet`, `packageList` (no files; read files via a repo session or clone)                                                         |
+| Settings, lock, hide  | `packageUpdate` (unlocking is website-only)                                                                                            |
+| Delete                | `packageDelete` with `confirm_name`                                                                                                    |
 
-- `packageGetGitRemote` and `packagePublishExternalPush` when you have a normal
-  git client: mint a remote (pass `create: true` with the new `@scope/leaf`
-  name, or the name leaf, to register a stub package first), clone, edit, push,
-  and then ask Kody to reconcile the pushed Artifacts HEAD. Existing packages
-  use the scoped name, or `package_id` when the name is not known.
-- `packageSave` to create or replace a saved package from a complete UTF-8 text
-  file set when no local git client is available
-- `search({ entity: "package:{id}#{subpath}" })` for one export's import
-  specifier, types, and execute snippet; `packageGet` and `packageList` for
-  saved package metadata (full export array, secret FYI). They do not return
-  files. For `README.md`, `AGENTS.md`, and source, open a repo session
-  (`repoOpenSession` + `repoReadFile`) or clone with `packageGetGitRemote`
-- `packageDelete` to permanently remove a saved package the owner typed the name
-  of (`confirm_name` must match the package name)
-- `packageUpdate` to change mutable package settings such as hidden search
-  discovery state or to lock publishes (`changes.locked: true`). Unlocking is
-  website-only.
-- `repoOpenSession`, `repoReadFile`, `repoEditFiles`, `repoApplyPatch`,
-  `repoCommit`, `repoRunChecks`, and `repoPublishSession` to inspect, edit,
-  validate, and publish repo-backed package source through the file-level
-  session API
+Existing packages take the scoped name, or `package_id` when unknown.
 
 ### Platform maintenance migrations (codemods)
 
-When the platform's package API changes, Kody may migrate your published package
-source with a **package codemod**: a versioned, deterministic, code-reviewed
-transform that ships in the open-source repository. An applied codemod runs the
-normal checks, records a `codemod(<id>): ...` commit in your package's git
-history, keeps a revert snapshot, and dispatches a `package.codemod.applied`
-event your packages can subscribe to. Unlocked packages also advance
-`published_commit`. On a protected (locked) package the migration lands on a
-`kody/codemod-<id>` branch with a merge request for you to merge or reject;
-rejecting or closing it declines that codemod, and later runs skip it. A package
-opted out of codemods is skipped. Ambiguous matches are never rewritten — they
-surface as findings for you instead. Codemods applied before mid-November 2026
-committed with no parent. On a public listed package Kody may add one repair
-merge commit that reconnects the earlier history (files unchanged, nothing
-rewritten); a locked package gets it as a merge request. What this does and does
-not expose to deployment admins is covered in
+A **package codemod** is a versioned, deterministic, reviewed transform in the
+open-source repo. Applying one runs normal checks, commits `codemod(<id>): ...`,
+keeps a revert snapshot and dispatches `package.codemod.applied`; unlocked
+packages also advance `published_commit`. Locked packages get a
+`kody/codemod-<id>` branch and merge request (reject or close declines it for
+later runs). Opted-out packages are skipped; ambiguous matches become findings,
+never rewrites. Codemods before mid-November 2026 committed without a parent;
+public listed packages may get one history repair merge (files unchanged; a
+merge request if locked). Admin exposure:
 [Privacy → Platform maintenance](./privacy.md#platform-maintenance-package-codemods).
 
 ## Hidden packages
 
-Use **`packageUpdate`** with the scoped name (or **`package_id`** when the name
-is not known) and **`changes: { hidden: true }`** to hide a package from
-ordinary ranked search. Set **`hidden: false`** inside `changes` to show it
-again. The result includes the persisted package summary so callers can verify
-the new state.
-
-`packageUpdate` only accepts mutable settings. Canonical metadata including
-name, description, tags, app presence, and source projection remains derived
-from `package.json` and changes through save or publish.
-
-Hiding is a discovery preference, not deletion. The package stays saved,
-executable, and editable. Hiding is separate from **visibility**
-(`packageUpdate` `changes.visibility`, which lists or unlists the catalog) and
-from entitlement or access grants.
+`packageUpdate` `changes: { hidden: true }` (or `false`) hides a package from
+ranked search and returns the persisted summary. It stays saved, executable and
+editable; it is separate from `changes.visibility` (catalog listing) and access
+grants. `packageList` / `packageGet` return `hidden`; search includes hidden
+packages only with `includeHiddenPackages: true`; known-id `entity` lookups
+still resolve. `packageUpdate` accepts only mutable settings: name, description,
+tags, app presence and source projection come from `package.json` via save or
+publish.
 
 ## Delete a package
 
-Deleting a package removes it from the account. It is permanent.
-
-Use:
-
-- The **Delete package** control under `/@username/{package-name}/settings`. A
-  modal asks you to type the package name to confirm.
-- **`packageDelete`** with the scoped name (or **`package_id`** when the name is
-  not known). Show the owner the package name and what will be destroyed, wait
-  for them to type that name, then pass **`confirm_name`** matching the package
-  name exactly (`package.json` `name`, for example `@you/my-package`). The
-  capability refuses the delete and names the expected value when `confirm_name`
-  is missing or wrong.
-
-Delete removes the package from discovery, stops its jobs, clears package
-storage and package-scoped secrets, and unlists a public catalog entry if one
-exists. Artifact repos are cleaned up best-effort. Existing forks keep their
-copies.
-
-Hiding and making a package private are not deletion. Use those when the package
-should stay saved.
-
-**`packageList`** and **`packageGet`** return a **`hidden`** boolean on each
-package summary. Ranked **search** excludes hidden packages unless the caller
-passes **`includeHiddenPackages: true`**. Known-id **`entity`** lookups still
-resolve hidden packages.
+Permanent. Use **Delete package** on `/@username/{package-name}/settings` (type
+the name), or `packageDelete` after showing the owner what is destroyed and
+having them type the name: `confirm_name` must equal `package.json` `name` (for
+example `@you/my-package`); a missing or wrong value is refused, naming the
+expected value. Delete removes discovery, stops jobs, clears storage and
+package-scoped secrets, and unlists a public entry; Artifacts repos are cleaned
+up best-effort and forks keep their copies. To keep it saved, hide it or make it
+private instead.
 
 ## Publish lock
 
@@ -863,8 +817,8 @@ the CLI follows the run.
   `0012`) finalizes even when locked (`allowLockedPublish`); a sibling pending
   HEAD is still promotable (`allowForce`, the owner click confirms).
 - **Narrow grants.** When a token is coarser than the job, the lock is the real
-  grant ([Gmail drafts without send](../guides/locked-gmail-drafts.md)). It
-  does not narrow OAuth tokens or MCP connectors; for those,
+  grant ([Gmail drafts without send](../guides/locked-gmail-drafts.md)). It does
+  not narrow OAuth tokens or MCP connectors; for those,
   [lock the MCP server to a package](../guides/locked-mcp-server.md).
 
 ## Approval when credential needs change
@@ -873,8 +827,9 @@ the CLI follows the run.
 needs change: a key added to the needs closure (including statically imported
 dependencies), or a changed `kind`, `provider` or `multiple`. Dropping needs,
 editing descriptions and first publishes never pause; private packages never
-pause (going internet-visible has [its own approval](#approval-when-a-package-goes-internet-visible)).
-Platform codemods do not pause.
+pause (going internet-visible has
+[its own approval](#approval-when-a-package-goes-internet-visible)). Platform
+codemods do not pause.
 
 - The published commit keeps serving; the paused one never auto-publishes.
   `repoPublishSession` / `packageSave` leave HEAD on the published commit and
@@ -912,12 +867,12 @@ it on (both logged separately). An already-approved set turns on immediately.
 
 ### Security audit and self-publish
 
-While going internet-visible is pending without a [security audit](#security-audit)
-for the published version, `packageUpdate` returns `security_audit` (settings
-toggle: `securityAudit`) next to `approval_url`, naming
-`packageSecurityAuditRecord`, its Open API route, and the `package_id`,
-`published_commit` and `fingerprint` to record. Agents audit, record, then hand
-over the link.
+While going internet-visible is pending without a
+[security audit](#security-audit) for the published version, `packageUpdate`
+returns `security_audit` (settings toggle: `securityAudit`) next to
+`approval_url`, naming `packageSecurityAuditRecord`, its Open API route, and the
+`package_id`, `published_commit` and `fingerprint` to record. Agents audit,
+record, then hand over the link.
 
 **Self-publish**
 ([checks](../../packages/worker/src/package-capabilities/self-publish.node.test.ts))
@@ -943,8 +898,8 @@ forward; more (or a failed check) holds it
 ([how serving advances](../contributing/internet-visible-packages.md#republishing-an-approved-app)).
 Non-internet-visible apps switch as soon as the build finishes.
 
-- **Status** `held_for_approval` (not `published`, `already_published` or
-  `ok`) from
+- **Status** `held_for_approval` (not `published`, `already_published` or `ok`)
+  from
   [`repoPublishSession`](../../packages/worker/src/mcp/capabilities/repo/repo-publish-session.node.test.ts),
   [`packageSave`](../../packages/worker/src/mcp/capabilities/packages/save-package-entitlements.node.test.ts),
   and the durable run of
@@ -1002,8 +957,8 @@ it running if the tab closes
 
 Denying a paused publish supersedes its request; other denials are recorded on
 the bundle. A 10-minute claim blocks competing decisions on the item org-wide
-until it expires. Finalized decisions and their audit entries are written in
-one batch ([claims](../../packages/worker/src/approval-bundles/repo.ts)).
+until it expires. Finalized decisions and their audit entries are written in one
+batch ([claims](../../packages/worker/src/approval-bundles/repo.ts)).
 
 ## Security audit
 
@@ -1054,8 +1009,8 @@ await kody.packageSecurityAuditRecord({
   `unknown`); omitted values store `unknown`. `minified` requires
   `reviewability` to be `not_checked` or `fail`.
 - The server adds rubric version, verified commit and fingerprint, listing
-  package version, time, recorder and reviewer (`agent` for MCP or OAuth,
-  `user` for web, else `unknown` with the source).
+  package version, time, recorder and reviewer (`agent` for MCP or OAuth, `user`
+  for web, else `unknown` with the source).
 - Rejected: stale commit or fingerprint, missing criteria. Token-shaped strings
   are redacted. The response has grades, verdict, rubric version, metadata,
   `approval_url` and a `next_step`. Every record is audit-logged.
@@ -1077,11 +1032,11 @@ Audits never approve anything; only self-publish skips the owner's click.
 ## Community fork provenance
 
 `packageList` and `packageGet` return `source_listing_id`, `listing_current`,
-`listing_name`, `origin_commit`, `listing_pinned_commit`,
-`listing_published_at` and `listing_ahead` (all `null` for self-authored).
-`listing_ahead` means the pin is not an ancestor of the fork tip; profile,
-listing, search and entity detail then show **Fork outdated** with an absorb
-step ([Forking a listing](./community-packages.md#forking-a-listing)).
+`listing_name`, `origin_commit`, `listing_pinned_commit`, `listing_published_at`
+and `listing_ahead` (all `null` for self-authored). `listing_ahead` means the
+pin is not an ancestor of the fork tip; profile, listing, search and entity
+detail then show **Fork outdated** with an absorb step
+([Forking a listing](./community-packages.md#forking-a-listing)).
 `origin_commit` is always in the listing remote's history:
 
 ```sh
