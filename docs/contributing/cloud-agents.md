@@ -435,9 +435,11 @@ version because `kody dev` installs that exact runtime version. It publishes
 both to `next` in parallel, waits for both tarballs to resolve, then moves
 `latest` for the runtime first and the CLI second. npm updates those tags
 separately. If a job fails, rerun it at the same commit: versions already
-published from that commit and tags already moved are skipped. If npm assigns
-`latest` on the first-ever publish of a new package, the workflow cannot prevent
-that registry behavior; the two release packages already exist.
+published from that commit and tags already moved are skipped. A newer commit
+that plans a version already published by an ancestor bumps from the highest
+published version of either package instead of reusing the old artifacts. If npm
+assigns `latest` on the first-ever publish of a new package, the workflow cannot
+prevent that registry behavior; the two release packages already exist.
 
 Both packages need npm trusted publishing with **Allow npm dist-tag** enabled
 for this workflow. The workflow does not read an npm token. To print the planned

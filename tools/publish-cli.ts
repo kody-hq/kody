@@ -8,6 +8,7 @@ import {
 	cliBaselineVersion,
 	cliPackageName,
 	cliPathAffectsPublishedPackage,
+	pickCliReleaseVersion,
 	pickReleaseBase,
 	planCliRelease,
 	type ReleaseCommit,
@@ -17,6 +18,7 @@ const repoRoot = resolve(import.meta.dirname, '..')
 const packageJsonPath = resolve(repoRoot, 'packages/cli/package.json')
 /** Installed by `kody dev` at the CLI's own version, so both publish together. */
 const devRuntimePackageName = '@kodycodes/dev-runtime'
+const releasePackages = [devRuntimePackageName, cliPackageName]
 const devRuntimePackageJsonPath = resolve(
 	repoRoot,
 	'packages/dev-runtime/package.json',
@@ -63,7 +65,7 @@ function commitTouches(sha: string, path: string): boolean {
 
 type NpmVersion = { version: string; gitHead: string | null }
 
-function readNpmVersion(name: string, version: string): NpmVersion | null {
+function readNpmVersions(name: string, version: string): Array<NpmVersion> {
 	const spec = `${name}@${version}`
 	const result = spawnSync(
 		'npm',
@@ -79,23 +81,39 @@ function readNpmVersion(name: string, version: string): NpmVersion | null {
 		{ cwd: repoRoot, encoding: 'utf8' },
 	)
 	if (result.error) throw result.error
+	type Metadata = {
+		version?: string
+		gitHead?: string
+		error?: { code: string }
+	}
 	const raw = result.stdout.trim()
-	const metadata = raw
-		? (JSON.parse(raw) as {
-				version?: string
-				gitHead?: string
-				error?: { code: string }
-			})
-		: {}
+	const metadata = raw ? (JSON.parse(raw) as Metadata | Array<Metadata>) : []
 	if (result.status !== 0) {
-		if (metadata.error?.code === 'E404') return null
+		const code = Array.isArray(metadata) ? undefined : metadata.error?.code
+		if (code === 'E404') return []
 		throw new Error(
-			`Could not read ${spec} from npm (${metadata.error?.code ?? result.signal ?? result.status}).`,
+			`Could not read ${spec} from npm (${code ?? result.signal ?? result.status}).`,
 		)
 	}
-	return metadata.version
-		? { version: metadata.version, gitHead: metadata.gitHead ?? null }
-		: null
+	return (Array.isArray(metadata) ? metadata : [metadata]).flatMap((entry) =>
+		entry.version
+			? [{ version: entry.version, gitHead: entry.gitHead ?? null }]
+			: [],
+	)
+}
+
+function readNpmVersion(name: string, version: string): NpmVersion | null {
+	return readNpmVersions(name, version)[0] ?? null
+}
+
+function isGitAncestor(commit: string, head: string): boolean {
+	if (!/^[a-f0-9]{40}$/.test(commit)) return false
+	return (
+		spawnSync('git', ['merge-base', '--is-ancestor', commit, head], {
+			cwd: repoRoot,
+			stdio: 'ignore',
+		}).status === 0
+	)
 }
 
 function commitTouchesPublishedCli(
@@ -257,8 +275,7 @@ export async function releaseCliPair({
 	waitFor?: typeof waitForNpmPackage
 	log?: (message: string) => void
 }) {
-	const packages = [devRuntimePackageName, cliPackageName]
-	const unpublished = packages.filter((name) => {
+	const unpublished = releasePackages.filter((name) => {
 		const published = readVersion(name, version)
 		if (!published) return true
 		if (published.gitHead !== gitHead) {
@@ -296,7 +313,7 @@ export async function releaseCliPair({
 		),
 	)
 	await completePhase(
-		packages.map(async (name) => {
+		releasePackages.map(async (name) => {
 			log(
 				`${dryRun ? '[dry-run] Wait' : 'Waiting'} for ${name}@${version} metadata and tarball on npm.`,
 			)
@@ -305,13 +322,49 @@ export async function releaseCliPair({
 	)
 
 	log('Phase 2: Promote the runtime, then the CLI, to latest.')
-	for (const name of packages) {
+	for (const name of releasePackages) {
 		if (readVersion(name, 'latest')?.version === version) {
 			log(`Skipping promotion: ${name}@latest is already ${version}.`)
 			continue
 		}
 		await run(['dist-tag', 'add', `${name}@${version}`, 'latest'])
 	}
+}
+
+async function planReleaseVersion(
+	base: { ref: string; version: string },
+	head: string,
+) {
+	// npm is ahead of the Git tag and already points at this commit.
+	if (base.ref === head) return base.version
+	const inputs = {
+		generatedClientChanged: generatedClientChanged(base.ref),
+		commits: commitsSince(base.ref, await collectCliBundleInputs()),
+	}
+	const candidate = planCliRelease({
+		...inputs,
+		currentVersion: base.version,
+	})?.version
+	if (!candidate) return
+
+	const choice = pickCliReleaseVersion({
+		candidate,
+		gitHead: head,
+		isAncestor: (commit) => isGitAncestor(commit, head),
+		published: releasePackages.flatMap((name) =>
+			readNpmVersions(name, `>=${candidate}`).map((entry) => ({
+				name,
+				...entry,
+			})),
+		),
+	})
+	if ('version' in choice) return choice.version
+
+	console.log(
+		`Release ${candidate} is occupied by a superseded commit; planning from ${choice.rebaseFrom}.`,
+	)
+	return planCliRelease({ ...inputs, currentVersion: choice.rebaseFrom })
+		?.version
 }
 
 async function main() {
@@ -323,15 +376,7 @@ async function main() {
 		tag: latestCliTag(dryRun),
 		published: readNpmVersion(cliPackageName, 'latest'),
 	})
-	// npm is ahead of the Git tag and already points at this commit.
-	const version =
-		base.ref === head
-			? base.version
-			: planCliRelease({
-					currentVersion: base.version,
-					generatedClientChanged: generatedClientChanged(base.ref),
-					commits: commitsSince(base.ref, await collectCliBundleInputs()),
-				})?.version
+	const version = await planReleaseVersion(base, head)
 
 	if (!version) {
 		console.log(`No publishable ${cliPackageName} change since ${base.ref}.`)

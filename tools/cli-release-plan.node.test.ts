@@ -6,6 +6,7 @@ import {
 	cliBaselineVersion,
 	cliPackageName,
 	cliPathAffectsPublishedPackage,
+	pickCliReleaseVersion,
 	pickReleaseBase,
 	planCliRelease,
 	type ReleaseCommit,
@@ -197,6 +198,73 @@ function commit(
 		...partial,
 	}
 }
+
+test('a newer commit keeps its bump but plans past the highest published version of either package', () => {
+	const inputs = {
+		generatedClientChanged: false,
+		commits: [commit({ subject: 'feat(cli): improve help', touchesCli: true })],
+	}
+	const candidate = '3.71.0'
+	expect(planCliRelease({ ...inputs, currentVersion: '3.70.2' })).toEqual({
+		version: candidate,
+	})
+	const olderHead = 'superseded-commit'
+	const choice = pickCliReleaseVersion({
+		candidate,
+		gitHead,
+		isAncestor: (head) => head === olderHead,
+		published: [
+			{ name: runtime, version: '3.71.0', gitHead: olderHead },
+			{ name: cliPackageName, version: '3.72.1', gitHead: olderHead },
+		],
+	})
+	expect(choice).toEqual({ rebaseFrom: '3.72.1' })
+	if ('rebaseFrom' in choice) {
+		expect(
+			planCliRelease({ ...inputs, currentVersion: choice.rebaseFrom }),
+		).toEqual({
+			version: '3.73.0',
+		})
+	}
+})
+
+test('a rerun resumes a version staged after replanning around an ancestor', () => {
+	expect(
+		pickCliReleaseVersion({
+			candidate: version,
+			gitHead,
+			isAncestor: (head) => head === 'superseded-commit',
+			published: [
+				{ name: runtime, version, gitHead: 'superseded-commit' },
+				{ name: cliPackageName, version: '3.71.4', gitHead },
+			],
+		}),
+	).toEqual({ version: '3.71.4' })
+})
+
+test('resumes the planned version when already staged from the same commit', () => {
+	expect(
+		pickCliReleaseVersion({
+			candidate: version,
+			gitHead,
+			isAncestor: () => false,
+			published: [{ name: runtime, version, gitHead }],
+		}),
+	).toEqual({ version })
+})
+
+test('does not skip a collision from a commit that is not an ancestor', () => {
+	expect(() =>
+		pickCliReleaseVersion({
+			candidate: version,
+			gitHead,
+			isAncestor: () => false,
+			published: [{ name: runtime, version, gitHead: 'unrelated-commit' }],
+		}),
+	).toThrow(
+		`${runtime}@${version} is already published from gitHead unrelated-commit`,
+	)
+})
 
 test('fix and feat on the CLI bump patch and minor from 1.26.3', () => {
 	expect(
