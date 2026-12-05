@@ -93,7 +93,7 @@ export async function listIncidentCandidates(
 	const { results } = await db
 		.prepare(`SELECT r.user_id
 		${recipientRows} AND ${selectable}
-		ORDER BY r.user_id LIMIT ?`)
+		ORDER BY (d.status IS NULL) DESC, d.updated_at ASC, r.user_id ASC LIMIT ?`)
 		.bind(audience.incident_key, audience.id, limit)
 		.all<{ user_id: number }>()
 	return results
@@ -103,6 +103,7 @@ export async function claimIncidentDelivery(
 	db: D1Database,
 	audience: IncidentAudience,
 	userId: number,
+	email: string,
 ) {
 	const now = new Date().toISOString()
 	return db
@@ -111,13 +112,13 @@ export async function claimIncidentDelivery(
 		FROM incident_email_audiences a
 		JOIN incident_email_audience_recipients r ON r.audience_id = a.id
 		JOIN users u ON u.id = r.user_id
-		WHERE a.id = ? AND r.user_id = ? AND a.expires_at > ?
+		WHERE a.id = ? AND r.user_id = ? AND a.expires_at > ? AND u.email = ?
 			AND ${liveDeletedAtSql('u')} AND ${incidentEmailEligibleUser} AND ${incidentEmailUnsuppressed}
 		ON CONFLICT (incident_key, user_id) DO UPDATE SET
 			status = 'pending', updated_at = excluded.updated_at
 		WHERE incident_email_deliveries.status = 'failed'
 		RETURNING user_id`)
-		.bind(now, audience.id, userId, now)
+		.bind(now, audience.id, userId, now, email)
 		.first<{ user_id: number }>()
 }
 

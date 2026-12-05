@@ -159,17 +159,17 @@ export class IncidentEmailDeliveryError extends Error {
 export async function sendSystemEmail(
 	input: Omit<SystemEmailInput, 'idempotencyKey'>,
 ): Promise<SystemOutboundResult> {
-	if (
-		!transactionalSystemEmailLocals.includes(
-			(input.localPart ??
-				'kody') as (typeof transactionalSystemEmailLocals)[number],
-		)
-	) {
-		throw new McpCallerError(
-			`Unknown system sender "${input.localPart}". This sender is not available for transactional system email.`,
-		)
-	}
 	try {
+		if (
+			!transactionalSystemEmailLocals.includes(
+				(input.localPart ??
+					'kody') as (typeof transactionalSystemEmailLocals)[number],
+			)
+		) {
+			throw new McpCallerError(
+				`Unknown system sender "${input.localPart}". This sender is not available for transactional system email.`,
+			)
+		}
 		return await sendReservedEmail(input, false)
 	} catch (error) {
 		if (

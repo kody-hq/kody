@@ -186,17 +186,22 @@ export const adminIncidentEmailSendCapability = defineDomainCapability(
 							args.batchLimit ?? 25,
 						)
 						for (const { user_id: userId } of candidates) {
-							if (!(await claimIncidentDelivery(db, audience, userId))) continue
 							const recipient = await readIncidentRecipient(db, userId)
-							const kind = recipient
-								? (
-										await deliverIncidentEmail(
-											ctx.env,
-											recipient.email,
-											preview,
-										)
-									).kind
-								: 'failed'
+							if (
+								!recipient ||
+								!(await claimIncidentDelivery(
+									db,
+									audience,
+									userId,
+									recipient.email,
+								))
+							)
+								continue
+							const { kind } = await deliverIncidentEmail(
+								ctx.env,
+								recipient.email,
+								preview,
+							)
 							rateLimited = kind === 'rate_limited'
 							const status = kind === 'rate_limited' ? 'failed' : kind
 							await finishIncidentDelivery(

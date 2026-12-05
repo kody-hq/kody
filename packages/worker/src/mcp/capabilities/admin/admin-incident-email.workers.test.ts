@@ -396,3 +396,145 @@ test('rate limiting is definite and can be retried after quota is available', as
 		.run()
 	expect(await send.handler(input, context())).toMatchObject({ sentCount: 1 })
 })
+
+test('small batches prioritize unattempted recipients and exclude newly suppressed recipients', async () => {
+	const emails = [
+		'early-rejected@example.com',
+		'early-suppressed@example.com',
+		'later-unattempted@example.com',
+	]
+	for (const email of emails)
+		await seedAccount({ db, username: email.split('@')[0]!, email })
+	const notify = vi
+		.fn(async () =>
+			HttpResponse.json({
+				success: true,
+				result: { message_id: 'fixture-batch' },
+			}),
+		)
+		.mockImplementationOnce(async () =>
+			HttpResponse.json(
+				{ success: false, errors: [{ message: 'Fixture rejection' }] },
+				{ status: 400 },
+			),
+		)
+	using _server = createMswWorkerServer(
+		[
+			http.post(analytics, () =>
+				HttpResponse.json({
+					data: emails.map((email) => ({
+						actor: testStableUserIdFromEmail(email),
+						owner: '',
+						sampled: 1,
+					})),
+				}),
+			),
+			http.post(provider, notify),
+		],
+		serverOptions,
+	)
+	const audience = await resolve.handler(
+		{ ...componentWindow, incidentKey: 'small-batch' },
+		context(),
+	)
+	expect(audience.totalRecipients).toBe(3)
+	const input = {
+		...copy,
+		audienceId: audience.audienceId,
+		confirm: true,
+		batchLimit: 1,
+	}
+	expect(await send.handler(input, context())).toMatchObject({
+		failedCount: 1,
+		remainingCount: 3,
+	})
+	await db
+		.prepare(`INSERT INTO email_recipient_suppressions
+		(recipient, hard_bounce_count, suppressed_at, last_status, last_hard_bounce_at, created_at, updated_at)
+		VALUES (?, 3, ?, 'bounced', ?, ?, ?)`)
+		.bind(emails[1], windowStart, windowStart, windowStart, windowStart)
+		.run()
+	expect(
+		await send.handler({ ...input, confirm: false }, context()),
+	).toMatchObject({ remainingCount: 2 })
+	expect(await send.handler(input, context())).toMatchObject({
+		sentCount: 1,
+		remainingCount: 1,
+	})
+	const deliveries = await db
+		.prepare(`SELECT u.email, d.status FROM incident_email_deliveries d
+		JOIN users u ON u.id = d.user_id WHERE d.incident_key = ? ORDER BY d.user_id`)
+		.bind(audience.incidentKey)
+		.all()
+	expect(deliveries.results).toEqual([
+		{ email: emails[0], status: 'failed' },
+		{ email: emails[2], status: 'sent' },
+	])
+	expect(await send.handler(input, context())).toMatchObject({
+		sentCount: 1,
+		remainingCount: 0,
+	})
+	expect(notify).toHaveBeenCalledTimes(3)
+})
+
+test('lookup and pre-provider failures do not strand a pending delivery', async () => {
+	const notify = vi.fn(async () =>
+		HttpResponse.json({
+			success: true,
+			result: { message_id: 'fixture-recovered' },
+		}),
+	)
+	using _server = createMswWorkerServer(
+		[http.post(provider, notify)],
+		serverOptions,
+	)
+	const audience = await resolve.handler(
+		{ ...componentWindow, incidentKey: 'lookup-failure', selfOnly: true },
+		context(),
+	)
+	const withQueryFailure = (query: string) =>
+		context(true, {
+			APP_DB: new Proxy(db, {
+				get(target, property, receiver) {
+					if (property === 'prepare') {
+						return (statement: string) => {
+							if (statement.includes(query))
+								throw new Error('Fixture D1 failure')
+							return target.prepare(statement)
+						}
+					}
+					const value = Reflect.get(target, property, receiver)
+					return typeof value === 'function' ? value.bind(target) : value
+				},
+			}),
+		})
+	const readDelivery = () =>
+		db
+			.prepare(
+				'SELECT status FROM incident_email_deliveries WHERE incident_key = ?',
+			)
+			.bind(audience.incidentKey)
+			.first()
+	const input = { ...copy, audienceId: audience.audienceId, confirm: true }
+	await expect(
+		send.handler(input, withQueryFailure('SELECT u.email FROM users u')),
+	).rejects.toThrow('Incident email request could not complete')
+	expect(await readDelivery()).toBeNull()
+	expect(
+		await send.handler(
+			input,
+			withQueryFailure('INSERT INTO system_email_daily_counters'),
+		),
+	).toMatchObject({
+		failedCount: 1,
+		remainingCount: 1,
+		inFlightOrUnknownCount: 0,
+	})
+	expect(await readDelivery()).toEqual({ status: 'failed' })
+	expect(notify).not.toHaveBeenCalled()
+	expect(await send.handler(input, context())).toMatchObject({
+		sentCount: 1,
+		remainingCount: 0,
+	})
+	expect(notify).toHaveBeenCalledTimes(1)
+})
