@@ -1,8 +1,8 @@
 /**
- * Non-blocking warning when a package fetch sends a body the gateway will
- * still scan for `{{secret:name}}`. Paired with
- * `packages/worker/src/credentials/fetch-body-secret-resolution.ts` — keep the two copies
- * identical. Publish and `kody dev check` both call this; neither fails.
+ * Non-blocking warning when a package fetch sends a body the gateway
+ * might still scan for `{{secret:name}}`. Keep this in sync with
+ * `packages/worker/src/credentials/fetch-body-secret-resolution.ts`.
+ * Publish and `kody dev check` both call this; neither fails.
  *
  * Clear cases only. The init and headers values are read as object literals,
  * written inline or held in a `const` the module binds once and the call can
@@ -10,14 +10,14 @@
  * object sets `x-kody-secret-resolution` to anything other than `on` (trim +
  * lowercase, matching the gateway). A body that is a literal, or
  * `JSON.stringify` / `new URLSearchParams` of literal data, is author-written
- * and is not warned. Headers built by a helper, header spreads, and names
- * bound more than once still warn: the scanner cannot see `headers-only` on
- * those bags. Comments, strings, regex literals, and template text are not
+ * and is not warned. A spread in the headers needs an explicit mode after
+ * the last spread. Headers built by a helper and names bound more than once
+ * still warn. Comments, strings, regex literals, and template text are not
  * code, so a fetch written inside them (a browser script string) is skipped.
  */
 
 const fetchBodySecretResolutionWarningLead =
-	'WARNING: a fetch sends a body without x-kody-secret-resolution. The gateway fills {{secret:name}} anywhere in that body, so text this package did not write can fail with Secret "name" was not found, or a saved secret can be sent to a host the credential allows. Set x-kody-secret-resolution: headers-only on that fetch (headers still resolve). This does not block publish.'
+	'WARNING: Kody could not verify that x-kody-secret-resolution opts this fetch out of body resolution. By default, the gateway fills {{secret:name}} anywhere in the body, so text this package did not write can fail with Secret "name" was not found, or a saved secret can be sent to a host the credential allows. Set x-kody-secret-resolution: headers-only where the check can read it, such as after the last spread in a headers object literal (headers still resolve). This does not block publish.'
 
 const secretResolutionHeaderName = 'x-kody-secret-resolution'
 const maxWarningSites = 8
@@ -65,6 +65,8 @@ type FetchLikeCall = {
 type ConstObjectBinding = {
 	name: string
 	text: string
+	completeInitializer: boolean
+	exported: boolean
 	scopeStart: number
 	scopeEnd: number
 }
@@ -74,6 +76,8 @@ type ModuleScan = {
 	constObjects: Array<ConstObjectBinding>
 	/** How many `const` / `let` / `var` / `function` / `class` bind each name. */
 	declarationCounts: Map<string, number>
+	identifierCounts: Map<string, number>
+	hasUnknownReferences: boolean
 	openBraces: Array<number>
 }
 
@@ -90,6 +94,8 @@ function emptyModuleScan(): ModuleScan {
 		calls: [],
 		constObjects: [],
 		declarationCounts: new Map(),
+		identifierCounts: new Map(),
+		hasUnknownReferences: false,
 		openBraces: [],
 	}
 }
@@ -113,6 +119,7 @@ function scanCode(
 ): number {
 	let index = start
 	let lastWord = ''
+	let exportedConst = false
 	let braceDepth = 0
 	let ternaryDepth = 0
 	const openParens: Array<number> = []
@@ -151,9 +158,20 @@ function scanCode(
 			while (index < source.length && isIdentPart(source[index]!)) index += 1
 			const word = source.slice(wordStart, index)
 			if (declarationKeywords.has(lastWord)) {
-				recordDeclaration(source, index, word, lastWord, scan)
+				recordDeclaration(source, index, word, lastWord, exportedConst, scan)
 			}
 			const openParen = skipWhitespaceAndComments(source, index)
+			const propertyName =
+				lastWord === '.' ||
+				((lastWord === '{' || lastWord === ',') && source[openParen] === ':')
+			if (!propertyName) {
+				scan.identifierCounts.set(
+					word,
+					(scan.identifierCounts.get(word) ?? 0) + 1,
+				)
+				if (word === 'eval') scan.hasUnknownReferences = true
+			}
+			if (word === 'const') exportedConst = lastWord === 'export'
 			if (source.startsWith('=>', openParen)) countBinding(scan, word)
 			const isFetch =
 				word === 'fetch' && lastWord !== 'function' && lastWord !== 'async'
@@ -188,7 +206,7 @@ function scanCode(
 		if (char === '{') {
 			braceDepth += 1
 			scan.openBraces.push(index)
-			lastWord = ''
+			lastWord = char
 			index += 1
 			continue
 		}
@@ -196,11 +214,17 @@ function scanCode(
 			if (stop === 'brace' && braceDepth === 0) return index + 1
 			braceDepth -= 1
 			closeBrace(scan, index)
-			lastWord = ''
+			lastWord = char
 			index += 1
 			continue
 		}
-		lastWord = ''
+		if (char === '\\') scan.hasUnknownReferences = true
+		if (source.startsWith('...', index)) {
+			lastWord = '...'
+			index += 3
+			continue
+		}
+		lastWord = char
 		index += 1
 	}
 	return index
@@ -232,15 +256,17 @@ function recordDeclaration(
 	afterName: number,
 	name: string,
 	keyword: string,
+	exported: boolean,
 	scan: ModuleScan,
 ) {
 	countBinding(scan, name)
 	if (keyword !== 'const') return
-	const text = readConstObjectInitializer(source, afterName)
-	if (text == null) return
+	const initializer = readConstObjectInitializer(source, afterName)
+	if (initializer == null) return
 	scan.constObjects.push({
 		name,
-		text,
+		...initializer,
+		exported,
 		scopeStart: scan.openBraces.at(-1) ?? -1,
 		scopeEnd: source.length,
 	})
@@ -261,7 +287,7 @@ function closeBrace(scan: ModuleScan, index: number) {
 function readConstObjectInitializer(
 	source: string,
 	afterName: number,
-): string | null {
+): Pick<ConstObjectBinding, 'text' | 'completeInitializer'> | null {
 	let index = skipWhitespaceAndComments(source, afterName)
 	if (source[index] === ':') {
 		const assign = findTypeAnnotationEnd(source, index + 1)
@@ -274,14 +300,30 @@ function readConstObjectInitializer(
 	const object = readBalanced(source, index, '{', '}')
 	if (object == null) return null
 	const next = skipWhitespaceAndComments(source, object.end)
-	if (next >= source.length) return object.text
-	const char = source[next]!
-	if (char === ';' || char === ',' || char === '}') return object.text
+	const text = object.text
 	if (/^(?:as|satisfies)[^A-Za-z0-9_$]/.test(source.slice(next, next + 10))) {
-		return object.text
+		const typeAt = skipWhitespaceAndComments(source, next + 2)
+		const completeInitializer =
+			source.startsWith('as', next) &&
+			/^const\b/.test(source.slice(typeAt, typeAt + 6)) &&
+			endsConstInitializer(source, typeAt + 5)
+		return { text, completeInitializer }
 	}
-	const endsLine = source.slice(object.end, next).includes('\n')
-	return endsLine && !/[.[(?+\-*/%&|^<>=!`]/.test(char) ? object.text : null
+	return endsConstInitializer(source, object.end)
+		? { text, completeInitializer: true }
+		: null
+}
+
+function endsConstInitializer(source: string, end: number): boolean {
+	const next = skipWhitespaceAndComments(source, end)
+	if (next === source.length) return true
+	const char = source[next]!
+	if (char === ';' || char === ',' || char === '}') return true
+	return (
+		source.slice(end, next).includes('\n') &&
+		!/[.[(?+\-*/%&|^<>=!`]/.test(char) &&
+		!/^(?:as|satisfies|in|instanceof)\b/.test(source.slice(next, next + 11))
+	)
 }
 
 /** Index of the `=` that ends a `: Type` annotation. */
@@ -330,6 +372,21 @@ function resolveObjectLiteral(
 	return binding.text
 }
 
+function isInlineOrSingleReadConst(
+	expression: string,
+	scan: ModuleScan,
+): boolean {
+	const text = expression.trim()
+	if (text.startsWith('{')) return true
+	if (scan.hasUnknownReferences || scan.identifierCounts.get(text) !== 2) {
+		return false
+	}
+	return scan.constObjects.some(
+		(binding) =>
+			binding.name === text && binding.completeInitializer && !binding.exported,
+	)
+}
+
 function callSendsUnresolvedDynamicBody(
 	call: FetchLikeCall,
 	scan: ModuleScan,
@@ -349,36 +406,68 @@ function callSendsUnresolvedDynamicBody(
 	if (headers.spread || headers.method) return true
 	const headersObject = resolveObjectLiteral(headers.value, scan, call.index)
 	if (headersObject == null) return true
-	return headersLeaveBodyResolutionOn(headersObject)
+	return headersLeaveBodyResolutionOn(
+		headersObject,
+		() =>
+			isInlineOrSingleReadConst(initArg, scan) &&
+			isInlineOrSingleReadConst(headers.value, scan) &&
+			isWholeObjectLiteral(init) &&
+			lastProperty(properties, 'headers', { stopAtUnknown: true }) === headers,
+	)
 }
 
-/**
- * True when this headers object literal still fills the body. A spread warns:
- * we cannot prove headers-only. A bag that sets the resolution mode to
- * something other than `on` opts out.
- */
-function headersLeaveBodyResolutionOn(headersObject: string): boolean {
+function isWholeObjectLiteral(source: string): boolean {
+	const object = readBalanced(source, 0, '{', '}')
+	return (
+		object != null &&
+		skipWhitespaceAndComments(source, object.end) === source.length
+	)
+}
+
+function headersLeaveBodyResolutionOn(
+	headersObject: string,
+	headersAreNotOverridden: () => boolean,
+): boolean {
 	const properties = readObjectProperties(headersObject)
 	if (properties == null) return true
-	if (properties.some((property) => property.spread)) return true
+	const hasSpread = properties.some((property) => property.spread)
 	const resolution = lastProperty(properties, secretResolutionHeaderName, {
 		caseInsensitive: true,
+		stopAtUnknown: hasSpread,
 	})
 	if (resolution == null || resolution.method) return true
-	const mode = staticStringValue(resolution.value)
-	if (mode == null) return false
-	return mode.trim().toLowerCase() === 'on'
+	if (hasSpread) {
+		const value = resolution.value.trim()
+		const literal = /^('[^'\\]*'|"[^"\\]*"|`[^`\\]*`)/.exec(value)?.[0]
+		if (
+			literal == null ||
+			skipWhitespaceAndComments(value, literal.length) !== value.length
+		) {
+			return true
+		}
+		const mode = staticStringValue(literal)?.trim().toLowerCase()
+		return (
+			!mode ||
+			mode === 'on' ||
+			!isWholeObjectLiteral(headersObject) ||
+			!headersAreNotOverridden()
+		)
+	}
+	return staticStringValue(resolution.value)?.trim().toLowerCase() === 'on'
 }
 
 function lastProperty(
 	properties: ReadonlyArray<ObjectProperty>,
 	key: string,
-	options?: { caseInsensitive?: boolean },
+	options?: { caseInsensitive?: boolean; stopAtUnknown?: boolean },
 ): ObjectProperty | undefined {
 	const needle = options?.caseInsensitive ? key.toLowerCase() : key
 	for (let index = properties.length - 1; index >= 0; index -= 1) {
 		const property = properties[index]!
 		const name = property.key
+		if (options?.stopAtUnknown && (name == null || property.escapedKey)) {
+			return undefined
+		}
 		if (name == null) continue
 		const match = options?.caseInsensitive ? name.toLowerCase() : name
 		if (match === needle) return property
@@ -391,6 +480,7 @@ type ObjectProperty = {
 	value: string
 	spread: boolean
 	method: boolean
+	escapedKey?: boolean
 }
 
 function readObjectProperties(source: string): Array<ObjectProperty> | null {
@@ -429,6 +519,7 @@ function readObjectProperties(source: string): Array<ObjectProperty> | null {
 				value: '',
 				spread: false,
 				method: true,
+				escapedKey: key.raw.includes('\\'),
 			})
 			index = method
 			continue
@@ -439,6 +530,7 @@ function readObjectProperties(source: string): Array<ObjectProperty> | null {
 				value: key.raw,
 				spread: false,
 				method: false,
+				escapedKey: key.raw.includes('\\'),
 			})
 			continue
 		}
@@ -449,6 +541,7 @@ function readObjectProperties(source: string): Array<ObjectProperty> | null {
 			value: value.text,
 			spread: false,
 			method: false,
+			escapedKey: key.raw.includes('\\'),
 		})
 		index = value.end
 	}
