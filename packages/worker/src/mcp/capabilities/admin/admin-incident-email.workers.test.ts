@@ -35,7 +35,7 @@ const sandbox = {
 	STATUS_MANUAL_INCIDENT_ORIGIN: 'https://status.example.com',
 	STATUS_INCIDENT_EVENT_SECRET: 'test-status-token',
 	USAGE_EVENTS: { writeDataPoint() {} },
-}
+} as unknown as Env
 const analytics =
 	'https://cloudflare.example.com/client/v4/accounts/test-account/analytics_engine/sql'
 const provider =
