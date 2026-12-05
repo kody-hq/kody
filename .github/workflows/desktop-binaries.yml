@@ -150,7 +150,7 @@ jobs:
         if: runner.os == 'Linux'
         run: ./packages/desktop/scripts/linux-smoke.sh
       - name: Upload binaries and checksums
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: kody-${{ matrix.platform }}-${{ matrix.arch }}-${{ github.sha }}
           if-no-files-found: error

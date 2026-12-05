@@ -340,6 +340,29 @@ own range. The floor is `0.7.5` for:
 The `<0.8.0` cap keeps the minor line satori was built against. Remove the
 override once a `satori` release depends on a patched `fflate`.
 
+### `cross-spawn` → `>=7.1.0 <8`
+
+Keeps the MCP client and SDK's transitive `cross-spawn` copies on patched 7.x
+releases. Their ranges still allow `7.0.6`.
+
+- [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) —
+  Windows batch-file command injection (`<7.1.0` on 7.x)
+- [GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh) —
+  Windows argument injection (`<7.1.0` on 7.x)
+- [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f) —
+  Windows command injection with non-plain program names or paths (`<7.1.1` on
+  7.x); the lockfile resolves `7.1.2`.
+
+### `ws` → `>=8.23.0 <9`
+
+Keeps Miniflare's WebSocket implementation within patched 8.x releases. Wrangler
+`4.147.0` in `@kodycodes/dev-runtime` uses a Miniflare release that pins
+`ws@8.21.0`, so a lockfile refresh alone cannot fix it.
+
+- [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) —
+  memory exhaustion through unbounded automatic pong responses
+  (`>=8.0.0, <8.23.0`)
+
 ## Development overrides
 
 These packages are only reached through dev tooling, so `audit:prod` does not
