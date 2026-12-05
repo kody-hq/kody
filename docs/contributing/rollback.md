@@ -446,6 +446,11 @@ execute the GitHub request package with that credential in the kody org. If the
 run or tree-keyed artifact is missing or expired, deploy stops rather than
 rebuilding. Re-run Validate first.
 
+The origin uses the tested tree as its browser build ID. Keep the
+`APP_COMMIT_SHA` fallback for launch paths that do not use the tested release
+bundle, including direct bootstrap and local development. Remove it only after
+all origin launch paths supply `APP_BUILD_SHA`.
+
 To put a known-good commit live through Path B, make that commit `main` HEAD
 (revert or fix-forward), wait for Validate, then either let the `workflow_run`
 deploy proceed or dispatch Deploy on that HEAD.
