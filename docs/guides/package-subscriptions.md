@@ -227,17 +227,11 @@ Platform-owned topics define their own filter behavior.
 
 ## `email.message.received`
 
-Accepted stored inbound email dispatches `email.message.received` after Kody
-stores the message and attachment metadata. Quarantined mail uses
-`email.message.quarantined` instead.
-
-Dispatch is asynchronous: once the message is stored, Kody enqueues its delivery
-effects on the `kody-package-events-dispatch` Queue, and the consumer invokes
-subscribers within seconds, outside the Email Routing invocation. The sender's
-SMTP acknowledgement never waits on handlers. Each delivery is independent, so
-handlers for separate messages run concurrently and may start in any order; use
-`message.received_at` when order matters. A delivery whose dispatch hits an
-infrastructure failure is retried by the inbound reconciliation sweep.
+Accepted inbound mail dispatches after storage (quarantined mail uses
+`email.message.quarantined`). Delivery is asynchronous via
+`kody-package-events-dispatch`, within seconds; SMTP never waits on handlers.
+Messages run concurrently in any order (sort by `message.received_at`);
+infrastructure failures are retried by the inbound reconciliation sweep.
 
 Handlers receive a metadata-first payload:
 
@@ -274,44 +268,32 @@ type EmailMessageReceivedEvent = {
 }
 ```
 
-Do not expect parsed bodies or attachment bytes in the event. Fetch full message
-bodies, parsed headers beyond the event metadata, or attachment bytes only when
-the handler needs them with `emailMessageGet`, `emailAttachmentGet`, or the
-package runtime `email` helper.
+No bodies or attachment bytes; fetch them only when needed with
+`emailMessageGet`, `emailAttachmentGet`, or the runtime `email` helper.
 
 ## `email.message.quarantined`
 
-Quarantined stored inbound email dispatches `email.message.quarantined` instead
-of `email.message.received`. The payload matches `email.message.received` with
-`event: 'email.message.quarantined'`. Reclassifying a message later does not
-retroactively dispatch either topic. `email.reply` refuses that message
-(`quarantined_inbound_reply`) until it is released with `emailMessageClassify`
-(`classification: "accepted"`) or Not spam on `/@<slug>/-/email`.
+Same payload as `email.message.received` with
+`event: 'email.message.quarantined'`. Reclassifying never dispatches
+retroactively. `email.reply` refuses it (`quarantined_inbound_reply`) until
+`emailMessageClassify` (`classification: "accepted"`) or Not spam on
+`/@<slug>/-/email` releases it.
 
 ## `email.message.delivery.updated`
 
-Outbound Email Sending lifecycle changes dispatch
-`email.message.delivery.updated`. The payload contains metadata for the owned
-Kody message plus the provider event id, delivery status, terminal flag,
-recipient, SMTP delivery fields, optional bounce/failure/rejection/complaint
-details, and provider event timestamp.
-
-Use this topic for delivery notifications and bounce or complaint workflows. Do
-not resend on `deferred`: Cloudflare still has provider retries pending.
-Provider event ids are stored idempotently, so duplicate Queue delivery does not
-dispatch duplicate package invocations. Out-of-order events remain available in
-delivery history but do not dispatch after a newer status.
+Outbound sending lifecycle changes. Payload: owned message metadata, provider
+event id, delivery status, terminal flag, recipient, SMTP fields, optional
+bounce, failure, rejection or complaint details, and provider timestamp. Do not
+resend on `deferred` (provider retries pending). Provider ids dedupe Queue
+redelivery; out-of-order events stay in history but do not dispatch after a
+newer status.
 
 ## `run.error.recorded`
 
-When a user-scoped Activity / run record finishes with `status: 'error'`, Kody
-dispatches `run.error.recorded` to packages saved by that same user that declare
-the topic. A child run (one with a parent run, such as the run an execution
-context did for a job) does not dispatch: its parent's record fails with the
-same outcome, so each failed run dispatches once. Delivery is best-effort after
-a successful run-record Durable Object write — there is no Queue / DLQ for this
-topic. Failures during subscriber discovery or package-invocation infrastructure
-are logged and do not fail the observed run.
+A user-scoped run finishing with `status: 'error'` dispatches to that user's
+subscribed packages. Child runs (with a parent) do not; the parent dispatches
+once. Best-effort after the run-record write (no Queue or DLQ); discovery or
+invocation failures are logged and never fail the observed run.
 
 Handlers receive a metadata-first payload:
 
@@ -342,37 +324,20 @@ type RunErrorRecordedEvent = {
 }
 ```
 
-`activity_url` is built from the trusted deployment origin and links to
-`/@<slug>/-/activity/<runId>`. The event deliberately omits log lines and the
-full run `metadata` blob — fetch detail with `runGet` when needed. Error name
-and message use the same truncation budget as the stored run record.
-
-Recursion guard: runs whose surface is `subscription` never emit this event.
-Subscription-handler failures themselves create run records; emitting again
-would recurse. Successful runs and `execute` successes (which are not persisted)
-never emit. Failed `execute` calls do persist and do emit.
-
-Use this topic for notifier packages that email, write to Sheets, spawn an
-agent, or otherwise react when something in the user's account fails.
+`activity_url` (trusted origin) links `/@<slug>/-/activity/<runId>`. Logs and
+full `metadata` are omitted (use `runGet`); error fields use the run-record
+truncation. Runs on the `subscription` surface never emit (recursion guard).
+Successful runs never emit; failed `execute` calls do. Use for notifiers that
+email, write to Sheets or spawn an agent.
 
 ## `integration.auth.failed`
 
-When host-side OAuth token refresh fails with reconnectable caller state —
-missing refresh token on a sign-in that expires, provider HTTP 4xx /
-`invalid_grant` (except 429), missing secrets, host-approval gaps, or invalid
-connection config — Kody dispatches `integration.auth.failed` to packages saved
-by that same user that declare the topic. Every classified reconnectable attempt
-emits. The platform does not coalesce repeats; notifier packages decide how
-often to ping, typically by pairing this topic with `integration.auth.succeeded`
-and storing last-known health in package storage. Provider HTTP 5xx, provider
-HTTP 429 (rate limit; not a dead grant), and missing connections do not emit.
-Neither does a non-expiring grant (no refresh token and no access-token expiry
-at connect): refresh returns `refreshed: false` and emits neither auth topic.
-
-Delivery is best-effort after the refresh caller error is classified — there is
-no Queue / DLQ for this topic. Failures during subscriber discovery or
-package-invocation infrastructure are logged and do not change the refresh error
-the caller sees.
+Emitted on every classified reconnectable refresh failure: missing refresh
+token on an expiring sign-in, provider 4xx or `invalid_grant` (not 429),
+missing secrets, host-approval gaps, invalid config. No coalescing: pair with
+`integration.auth.succeeded` and store health in package storage. Not emitted
+for 5xx, 429, missing connections, or non-expiring grants (`refreshed: false`).
+Best-effort, no Queue or DLQ; failures never change the caller's refresh error.
 
 Handlers receive a metadata-first payload:
 
@@ -408,17 +373,11 @@ type IntegrationAuthFailedEvent = {
 }
 ```
 
-`reconnect_url` is built from the trusted deployment origin and links to
-`/connect/oauth?provider=<name>`. When `account_label` looks like an email it
-also adds `loginHint` so Google/OIDC can preselect that account. `account_url`
-is the connection detail page (`/@<slug>/-/integrations/<name>`). The event
-deliberately omits token values, secret values, client secrets, and secret
-names. A short-lived access token that refreshes cleanly never emits. Successful
-Google refreshes persist `userinfo.email` onto an empty `account_label` so later
-reconnect pings can name the account.
-
-Use this topic for notifier packages that post to Discord, email, or otherwise
-ask the owner to reconnect a dead grant.
+`reconnect_url` (trusted origin) links `/connect/oauth?provider=<name>`, with
+`loginHint` when `account_label` looks like an email. `account_url` is
+`/@<slug>/-/integrations/<name>`. No token values, secrets or secret names.
+Successful Google refreshes fill an empty `account_label` from
+`userinfo.email`. Use for reconnect notifiers.
 
 ## `integration.auth.succeeded`
 
