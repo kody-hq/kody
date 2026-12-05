@@ -1384,17 +1384,9 @@ jobs:
             "CLOUDFLARE_STATUS_API_TOKEN": ${{
             toJSON(secrets.CLOUDFLARE_STATUS_API_TOKEN) }},
             "DEPLOY_KODY_API_TOKEN": ${{ toJSON(secrets.DEPLOY_KODY_API_TOKEN)
-            }}, "DEPLOY_CANDIDATE_CLOUDFLARE_API_TOKEN": ${{
-            toJSON(secrets.DEPLOY_CANDIDATE_CLOUDFLARE_API_TOKEN) }},
-            "DEPLOY_CANDIDATE_MCP_TOKEN": ${{
-            toJSON(secrets.DEPLOY_CANDIDATE_MCP_TOKEN) }},
-            "DEPLOY_CANDIDATE_API_TOKEN": ${{
-            toJSON(secrets.DEPLOY_CANDIDATE_API_TOKEN) }},
-            "DEPLOY_CANDIDATE_PACKAGE_IMPORT": ${{
-            toJSON(secrets.DEPLOY_CANDIDATE_PACKAGE_IMPORT) }},
-            "DEPLOY_PROBE_MCP_TOKEN": ${{ toJSON(secrets.DEPLOY_PROBE_MCP_TOKEN)
-            }}, "DEPLOY_PROBE_API_TOKEN": ${{
-            toJSON(secrets.DEPLOY_PROBE_API_TOKEN) }},
+            }}, "DEPLOY_PROBE_MCP_TOKEN": ${{
+            toJSON(secrets.DEPLOY_PROBE_MCP_TOKEN) }}, "DEPLOY_PROBE_API_TOKEN":
+            ${{ toJSON(secrets.DEPLOY_PROBE_API_TOKEN) }},
             "DEPLOY_PROBE_PACKAGE_IMPORT": ${{
             toJSON(secrets.DEPLOY_PROBE_PACKAGE_IMPORT) }}, "COOKIE_SECRET": ${{
             toJSON(secrets.COOKIE_SECRET) }}, "DISCORD_BOT_TOKEN": ${{

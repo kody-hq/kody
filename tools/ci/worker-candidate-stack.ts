@@ -105,6 +105,9 @@ export function assertCandidateBindings(
 				}
 			).bindings ?? []
 		).flatMap((binding) => (binding.script_name ? [binding.script_name] : [])),
+		...((config.workflows ?? []) as Array<{ script_name?: string }>).flatMap(
+			(binding) => (binding.script_name ? [binding.script_name] : []),
+		),
 	]
 	const allowed = new Set([
 		stack,

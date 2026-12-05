@@ -35,14 +35,11 @@ function assertTuple(actual: VersionTuple, expected: VersionTuple) {
 		throw new Error('Unexpected isolated rehearsal tuple.')
 }
 
-async function deployGate(
-	input: Parameters<typeof prepareCandidateStack>[0],
-	broken = false,
-) {
+async function deployGate(input: Parameters<typeof prepareCandidateStack>[0]) {
 	const stack = await prepareCandidateStack(input)
 	for (const worker of releaseWorkers)
 		await stack.promote(worker, await stack.upload(worker))
-	return seedCandidateProbe({ ...stack, broken })
+	return stack
 }
 
 async function run(mode: string, root: string) {
@@ -69,7 +66,10 @@ async function run(mode: string, root: string) {
 		if (ref !== 'refs/heads/main')
 			throw new Error('Production gate requires main.')
 		await runPackageProbes(
-			await deployGate({ stack: candidateStack, root, tree, commit }),
+			await seedCandidateProbe({
+				...(await deployGate({ stack: candidateStack, root, tree, commit })),
+				broken: false,
+			}),
 		)
 		await appendFile(output, `tree=${tree}\n`)
 		return
@@ -129,10 +129,17 @@ async function run(mode: string, root: string) {
 		)
 		return
 	}
-	const gate = await deployGate(
-		{ stack: rehearsalProbeStack, root, tree, commit },
-		mode === 'broken-package',
-	)
+	const gateTarget = await deployGate({
+		stack: rehearsalProbeStack,
+		root,
+		tree,
+		commit,
+	})
+	let gate = await seedCandidateProbe({ ...gateTarget, broken: false })
+	if (mode === 'broken-package') {
+		await runPackageProbes(gate)
+		gate = await seedCandidateProbe({ ...gateTarget, broken: true })
+	}
 	const live = await seedCandidateProbe({ ...target, broken: false })
 	let promoted = 0
 	let failedBefore = false

@@ -17,6 +17,7 @@ export function candidatePackageFiles(leaf: string, source: string) {
 				version: '1.0.0',
 				description: 'Synthetic deployment probe',
 				private: true,
+				kody: { description: 'Synthetic deployment probe' },
 				exports: { '.': './index.ts' },
 			}),
 		},
@@ -74,7 +75,7 @@ export async function seedCandidateProbe(input: {
 				],
 				[
 					importer,
-					`import dependency from 'kody:@${org}/${dependency}'; export default () => ${input.broken ? "dependency().replace(/.*/, 'broken candidate import')" : 'dependency()'}`,
+					`import dependency from 'kody:@${org}/${input.broken ? `${dependency}-missing` : dependency}'; export default () => dependency()`,
 				],
 			] as const) {
 				const existing = packages.find(

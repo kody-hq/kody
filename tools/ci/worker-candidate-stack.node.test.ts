@@ -11,7 +11,11 @@ import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
 
 test('never resolves an isolated release target to a production script', () => {
 	const production = Object.values(releaseWorkerNames)
-	for (const stack of [candidateStack, rehearsalProbeStack, rehearsalStack]) {
+	for (const stack of [
+		candidateStack,
+		rehearsalProbeStack,
+		rehearsalStack,
+	] as const) {
 		for (const worker of releaseWorkers) {
 			expect(production).not.toContain(candidateWorkerName(stack, worker))
 		}
@@ -51,4 +55,13 @@ test('fails closed unless the configured account matches CI and the environment 
 	} finally {
 		vi.unstubAllEnvs()
 	}
+})
+
+test('rejects a Workflow binding to a production script', () => {
+	expect(() =>
+		assertCandidateBindings(
+			{ workflows: [{ script_name: releaseWorkerNames.runtime }] },
+			rehearsalStack,
+		),
+	).toThrow('non-candidate script')
 })
