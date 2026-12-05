@@ -1,25 +1,15 @@
 # Execution contexts
 
-The
-[daemon config service](../../../packages/worker/src/execution-contexts/service.ts)
-gives the operator a 24-hour hop recording window. Turning it on again during
-that window keeps the current expiry. It returns the active status, expiry, and
-remaining time. The daemon sends sample chunks separately after the terminal
-result. The session checks the current setting and expiry before storing and
-linking the private artifact in `REPO_SESSION_BLOBS`. The run result never waits
-for this. See [hop performance](../execution-context-performance.md) for
-retention and read access.
-
 An execution context is a machine running `kody daemon` that registered with
-Kody. Execute runs can go there instead of Kody cloud. Everything is behind the
-`execution-contexts` feature flag (off by default, audience
-`experiments_opt_in`). With the flag off, management routes answer
-`403 { error: "feature_disabled" }`, and passing `context`, `fallback` or
-`requires` fails with `feature_disabled`, and runs without them run on Kody
-cloud.
-
-For measuring changes and attributing slow runs, see
-[Execution-context performance](../execution-context-performance.md).
+Kody so execute runs can go there instead of Kody cloud. Flag
+`execution-contexts` (off, audience `experiments_opt_in`): when off, management
+routes answer `403 { error: "feature_disabled" }` and `context`, `fallback` or
+`requires` fail with `feature_disabled`. Protocol:
+[ECP v1](./execution-context-protocol.md). Performance and hop recordings:
+[execution-context performance](../execution-context-performance.md) (the
+[daemon config service](../../../packages/worker/src/execution-contexts/service.ts)
+grants a 24 h recording window; re-enabling keeps the expiry; samples upload
+after the result into `REPO_SESSION_BLOBS` and never delay it).
 
 ## Pieces
 
@@ -37,9 +27,8 @@ For measuring changes and attributing slow runs, see
 | Website capability hops, page data, machine-access grants                                 | `packages/worker/src/app/handlers/execution-contexts.ts`                                                    |
 | Host commands (ADR 0093): process manager, authorize hop, opt-in route                    | `packages/cli/src/execution-context/host-commands.ts`, `packages/worker/src/execution-contexts/commands.ts` |
 
-The website loads machine access separately from the context list and chain. See
-[listing machines](../../use/execution-contexts.md#listing-machines) for paging
-and the chain-wide summary.
+Machine access loads separately from the list and chain
+([listing machines](../../use/execution-contexts.md#listing-machines)).
 
 ## Lifecycle
 
@@ -69,136 +58,90 @@ sequenceDiagram
 
 ## Background service
 
-`kody daemon install` (or `kody connect`, which registers then installs) runs
-the daemon as a per-user service so it survives reboots and crashes. Code:
-`packages/cli/src/execution-context/service.ts` (unit/plist generation, status
-diagnostics) and `service-commands.ts` (install, status, logs, restart,
-uninstall, `kody update`), `auto-update.ts`, and `runner-lock.ts`.
+`kody daemon install` (or `kody connect`: register, then install) runs a
+per-user service. Code in `packages/cli/src/execution-context/`: `service.ts`,
+`service-commands.ts` (install, status, logs, restart, uninstall,
+`kody update`), `auto-update.ts`, `runner-lock.ts`.
 
-- Linux: a `systemd --user` unit `kody-daemon-<ecid>.service` with
-  `Restart=always`, `RestartPreventExitStatus=0`, a start limit, and
-  `WantedBy=default.target`. Install checks linger and prints
-  `sudo loginctl enable-linger <user>` instead of running it.
-- macOS: a LaunchAgent `codes.kody.daemon.<ecid>` loaded with
-  `launchctl bootstrap gui/<uid>`, `RunAtLoad`, `KeepAlive` on unsuccessful
-  exit, `ThrottleInterval`.
-- Windows: a Task Scheduler task `\Kody\kody-daemon-<ecid>` registered with
-  `schtasks /Create /XML` (UTF-16): logon trigger for the current user,
-  `InteractiveToken`, `LeastPrivilege`, no time limit, no admin. Its action runs
-  `daemon-task.ps1` (the "unit", in the context dir) hidden; the script is the
-  supervisor, relaunching the daemon after a crash and stopping on the
-  stay-stopped exit code. The daemon tees its own `daemon.log`. Stop/uninstall
-  `schtasks /End`s the task and `taskkill /T /F`s the daemon tree (no process
-  groups on Windows). No Windows Service.
-- Windows runtime: workerd `windows-64` (also used on Windows arm64 under
-  emulation), cached as `workerd.exe` under `%LOCALAPPDATA%\kody\cache`.
-  Host-folder paths are native (`fs-access.ts`: drive letters, UNC, `\\?\`
-  stripped, case-insensitive containment, junctions resolved by `realpath`);
-  `host-fs-shim.ts` forwards Windows-shaped paths and keeps `/bundle`, `/tmp`,
-  `/dev` virtual. Orphan reaping reads command lines with
-  `Get-CimInstance Win32_Process` (`process-tree.ts`). Signals: `raiseSignal`
-  dispatches in-process on Windows, since signalling yourself is a hard
-  TerminateProcess that skips cleanup.
-- Units hold only paths, the context id, `PATH`, and `KODY_DAEMON_SERVICE`. No
-  API token or passphrase. Install refuses root and refuses an npx, pnpm dlx,
-  bunx or temp-dir CLI (the path would vanish); it points at
-  `npm install -g @kodycodes/cli`.
-- Key unwrap without a prompt: a background service has no TTY, so a
-  passphrase-wrapped key cannot be used. Install offers to rewrap it with a file
-  key (`wrapping-key`, mode 600, next to `key.enc`). The machine key stays
-  Ed25519 and signs every request.
-- Revoke or delete stops it for good: a `revoked` frame or a 401/403 `revoked` /
-  `unknown_context` refusal makes `runDaemon` return instead of reconnecting.
-  The daemon writes `stopped.json`, disables its own service, and exits 0, which
-  neither manager restarts. Foreground and service share this path.
-- `daemon.json` records pid, CLI version, and manager; `kody daemon status`
-  reads it to flag a service still on an older CLI. SIGTERM drains in-flight
-  runs before exit, so `kody daemon restart` and `kody update` finish runs
-  first. Re-running install repairs the unit.
-- Auto-update (`auto-update.ts`): on start and every ~4h (±30 min) the daemon
-  reads npm's `latest` for `@kodycodes/cli`, downloads the tarball, checks its
-  sha512 integrity, extracts it into the managed store
-  (`$XDG_DATA_HOME/kody/cli` on Linux, `<config>/cli` elsewhere), reuses the
-  running install's dependencies when their ranges still match (else
-  `npm install` into the staging dir), proves `kody version` prints the new
-  version, then points `current.json` at it. Never older; failures back off (1h
-  doubling to 24h) in `update-state.json`. Once runs and background host
-  commands finish (`drainHold`, max 24h) the daemon drains and relaunches:
-  services and supervised children exit 75 (the manager restarts them; the
-  unit's CLI hands off at start), a terminal or desktop daemon supervises the
-  new version as a child (`KODY_DAEMON_SUPERVISED=1`). A new version that exits
-  within 60s falls back to the old one; three such starts mark it bad. Off:
-  `autoUpdate` in the local policy or `KODY_DAEMON_AUTO_UPDATE=0`. The
-  capability `autoUpdate: on|off` shows on the context page.
-- One runner per context (`runner-lock.ts`): `daemon.lock` (O_EXCL, pid,
-  launcher, version) is taken after the start-time hand-off. A second terminal
-  or desktop daemon exits naming the holder; a service polls until it frees. A
-  server-side `1012 replaced` close makes `runDaemon` return `replaced`: the
-  daemon logs the other local `kody daemon` processes (by command line) and
-  exits instead of reconnecting.
-- Desktop setup is staged (sign in → personal register → optional team attach →
-  runner). **Manage setup** / team-first setup in a team org
-  (`putDesktopExecutionFirst` with `targetOrgSlug`) attaches the personal
-  registration to that org and puts it first in the org chain; it does not
-  register the machine again. The context page **Daemon** card and desktop
-  **This machine** call `runExecutionContextDaemonAction` (pause, resume,
-  restart, update, logs).
+| OS      | Service                                                                                                                                                                                                                                               |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux   | `systemd --user` unit `kody-daemon-<ecid>.service`, `Restart=always`, `RestartPreventExitStatus=0`, start limit, `WantedBy=default.target`. Install prints `sudo loginctl enable-linger <user>`, never runs it.                                       |
+| macOS   | LaunchAgent `codes.kody.daemon.<ecid>` via `launchctl bootstrap gui/<uid>`, `RunAtLoad`, `KeepAlive` on failure, `ThrottleInterval`.                                                                                                                  |
+| Windows | Task `\Kody\kody-daemon-<ecid>` (`schtasks /Create /XML`, UTF-16, logon trigger, `InteractiveToken`, `LeastPrivilege`, no admin) running hidden `daemon-task.ps1` as supervisor; stop uses `schtasks /End` plus `taskkill /T /F`. No Windows Service. |
+
+- Windows runtime: workerd `windows-64` (also on arm64 under emulation) cached
+  as `workerd.exe` in `%LOCALAPPDATA%\kody\cache`. `fs-access.ts` handles drive
+  letters, UNC, `\\?\`, case-insensitive containment and junctions;
+  `host-fs-shim.ts` keeps `/bundle`, `/tmp`, `/dev` virtual; orphan reaping uses
+  `Get-CimInstance Win32_Process`; `raiseSignal` dispatches in-process because
+  self-signalling is a hard TerminateProcess.
+- Units hold only paths, context id, `PATH` and `KODY_DAEMON_SERVICE`, never a
+  token or passphrase. Install refuses root and npx, pnpm dlx, bunx or temp-dir
+  CLIs and points at `npm install -g @kodycodes/cli`.
+- A service has no TTY, so install offers to rewrap a passphrase key with a file
+  key (`wrapping-key`, mode 600, beside `key.enc`); the Ed25519 key still signs.
+- Revoke or delete stops for good: a `revoked` frame or 401/403 `revoked` /
+  `unknown_context` makes `runDaemon` return, write `stopped.json`, disable the
+  service and exit 0 (not restarted).
+- `daemon.json` (pid, version, manager) lets `kody daemon status` flag an old
+  CLI. SIGTERM drains in-flight runs, so restart and update finish runs first.
+  Re-running install repairs the unit.
+- **Auto-update:** on start and every ~4 h (±30 min) read npm `latest` for
+  `@kodycodes/cli`, verify sha512, extract into the managed store
+  (`$XDG_DATA_HOME/kody/cli` on Linux, `<config>/cli` elsewhere), reuse or
+  `npm install` deps, prove `kody version`, point `current.json`. Never
+  downgrades; failures back off 1 h doubling to 24 h (`update-state.json`).
+  After runs and background commands finish (`drainHold`, max 24 h) it
+  relaunches: services exit 75, terminal or desktop daemons supervise the new
+  version (`KODY_DAEMON_SUPERVISED=1`). A version exiting within 60 s falls
+  back; three such starts mark it bad. Disable with local policy `autoUpdate` or
+  `KODY_DAEMON_AUTO_UPDATE=0`; the context page shows `autoUpdate: on|off`.
+- **One runner per context:** `daemon.lock` (O_EXCL) after hand-off; a second
+  terminal or desktop daemon exits naming the holder, a service polls. A server
+  `1012 replaced` close makes the daemon log other local daemons and exit.
+- Desktop setup: sign in, personal register, optional team attach, runner.
+  Team-first setup (`putDesktopExecutionFirst` with `targetOrgSlug`) attaches
+  the personal registration and puts it first in the org chain without
+  re-registering. Daemon card and **This machine** call
+  `runExecutionContextDaemonAction` (pause, resume, restart, update, logs).
 
 ## Revoke, then delete
 
 - `executionContextRevoke` (`DELETE /v1/execution-contexts/{id}`,
-  `kody context revoke <name>`) kills the key, disconnects the daemon, cancels
-  in-flight runs and releases the name. The row stays and still lists as revoked
-  for 30 days.
+  `kody context revoke <name>`) kills the key, disconnects, cancels in-flight
+  runs and releases the name; the row lists as revoked for 30 days.
 - `executionContextDelete` (`POST /v1/execution-contexts/{id}/delete`,
-  `kody context delete <name>`, the Delete button on a revoked context's detail
-  pane) permanently removes a revoked context. It needs
-  `execution_context:delete` plus Manage on the context, only runs in the owner
-  org, and refuses a context that is not revoked with `context_not_revoked`.
-- `deleteContext` in `service.ts` drops the context from every chain (cloud
-  stays last, an emptied chain falls back to cloud), soft-deletes its
-  `execution_context` grants and its machine capabilities' grants, bumps each
-  affected org's access epoch, then deletes its machine capabilities, opt-ins,
-  org attachments, chain entries and row. There are no foreign keys on these
-  tables, so add any new dependent table to that batch.
-- Run records keep their own copy of the context id and name in
-  `metadata.executionContext`, so `ranOn` still renders the deleted machine. The
-  context's session Durable Object history is unreachable once the row is gone;
-  its storage is left to expire with the object.
+  `kody context delete <name>`, Delete on a revoked context) needs
+  `execution_context:delete` plus Manage, owner org only; unrevoked is
+  `context_not_revoked`.
+- `deleteContext` drops it from every chain (cloud stays last; empty falls back
+  to cloud), soft-deletes `execution_context` and machine-capability grants,
+  bumps affected org access epochs, then deletes machine capabilities, opt-ins,
+  attachments, chain entries and the row. **No foreign keys: add new dependent
+  tables to that batch.**
+- Run records keep `metadata.executionContext` so `ranOn` still renders; the
+  session DO history becomes unreachable and expires with the object.
 
 ## Host commands
 
-[ADR 0093](../decisions/0093-execution-context-host-commands.md) lets context
-runs run shell commands on the machine through `kody.command.*`. Two switches
-must both be on, and either one turns it off:
+[ADR 0093](../decisions/0093-execution-context-host-commands.md):
+`kody.command.*` runs shell commands on the machine. Both switches must be on:
 
-- **Local opt-in**: `commands.enabled` in the machine's
-  `execution-context-policy.json` (`fs-access.ts`), set by
-  `kody context commands on|off` or the desktop's **Machine › Allow commands**.
-  Missing means off.
-- **Server state**: `grant.commands.enabled` in `grant_json`. Only the signed
-  machine route `POST /v1/execution-contexts/commands` (`key-routes.ts`, ECP
-  HTTP signature plus a consumed nonce) sets it to `true`.
-  `executionContextUpdate` accepts `false` and refuses `true` with
-  `commands_opt_in_local`. Either write bumps `grant_version` and pushes a
-  `grant.update`, so a daemon applies it at once.
+- **Local opt-in** `commands.enabled` in `execution-context-policy.json`
+  (`kody context commands on|off`, desktop **Machine › Allow commands**; missing
+  is off).
+- **Server state** `grant.commands.enabled` in `grant_json`. Only the signed
+  `POST /v1/execution-contexts/commands` (ECP signature plus consumed nonce)
+  sets `true`; `executionContextUpdate` accepts `false` and refuses `true` with
+  `commands_opt_in_local`. Writes bump `grant_version` and push `grant.update`.
 
-Then the caller needs `execution_context:command`, and only the operator has it:
-`loadContextAccess` sets `canRunCommands` for the operator alone. Commands run
-as the machine's OS user, which holds the machine's Kody login and context key,
-so anyone else with commands could act as the machine and see other people's
-runs. `executionContextShareSet` refuses `commands: true` with
-`commands_operator_only`; command grants written earlier stay in `grants` and
-confer nothing. The daemon also never hands `hostCommands` to a shared run
-(`sharedRun` on `run.request`). A profile withholds it by leaving the permission
-out.
-
-Commands inherit the daemon's environment minus every `KODY_*` variable (the CLI
-token, `KODY_CONTEXT_KEY_PASSPHRASE`), and a `cwd` inside the credential
-denylist (below) is refused. Both are defense in depth: a command runs as the
-same OS user and can still read those files.
-
-Call path:
+**Operator only:** commands run as the machine's OS user, which holds its Kody
+login and key, so `loadContextAccess` gives `canRunCommands` (and
+`execution_context:command`) to the operator alone. `executionContextShareSet`
+refuses `commands: true` with `commands_operator_only` (old command grants
+confer nothing), the daemon never gives `hostCommands` to a `sharedRun`, and
+profiles can withhold it. Commands drop every `KODY_*` env var and refuse a
+`cwd` in the credential denylist (defense in depth only).
 
 ```mermaid
 sequenceDiagram
@@ -215,44 +158,30 @@ sequenceDiagram
   DO->>DO: audit command_finished (exit, signal, duration, reason)
 ```
 
-- `HostCommands` lives for the daemon, not the run, so background jobs outlive
-  the 90 second run window. Jobs belong to the requester; others get
-  `command_not_found`. Turning either switch off, revoke, and daemon shutdown
-  kill every job's process group.
-- Audit rows hold the command (first 1000 characters, trimmed further so the row
-  stays valid JSON), cwd, env keys, run id, and background flag. Authorization
-  requests and audit rows never carry env values; command output can, if the
-  command prints them.
-- When a run loads saved packages, origin records them on the run's lease as the
-  package graph is served (`recordRunPackages`, `run-packages.ts`): `entries`
-  (imported directly by the run's code) and `all` (entries plus what they
-  import). `command_started` carries `entryPackageIds` (first 8) and
-  `packageCount`. Code on the machine cannot be trusted to say which package it
-  is, so this set, not the call, is what attribution uses. Ad hoc code has
-  neither field.
-- Saved package code gets the same `kody.command`: the package-bound `kody`
-  wrapper (`__kodyCreatePackageBoundKody` in `local-execute-runtime-support.ts`)
-  passes `command` through like `mcp`, so the opt-in, grant, and authorize hop
-  checks above apply unchanged.
-- Kody cloud and `--local` runs get a `kody.command` whose methods throw
-  `execution_context_command_requires_context` (`runtime-source-modules.ts`);
-  the authorize hop refuses any other principal with the same code.
-- Windows: PowerShell (`pwsh`, else `powershell.exe`) or `cmd.exe` with
-  `shell: 'cmd'`, UTF-8 output, hidden windows; `.cmd`/`.bat` files resolve
-  through `PATH`/`PATHEXT` and run through `cmd.exe` with escaped args
-  (`windows-command.ts`); every kill is `taskkill /T /F`.
+- `HostCommands` lives with the daemon, so background jobs outlive the 90 s run
+  window. Jobs belong to the requester (others get `command_not_found`); either
+  switch off, revoke or shutdown kills every process group.
+- Audit rows hold the command (first 1000 chars, trimmed to valid JSON), cwd,
+  env keys, run id and background flag, never env values (output may contain
+  them).
+- Package attribution comes from origin, not machine code: `recordRunPackages`
+  (`run-packages.ts`) records `entries` and `all` on the lease, and
+  `command_started` carries `entryPackageIds` (first 8) and `packageCount`.
+- Saved package code gets the same `kody.command` via
+  `__kodyCreatePackageBoundKody`, with the same checks.
+- Cloud and `--local` runs throw `execution_context_command_requires_context`;
+  the authorize hop refuses other principals with that code.
+- Windows: `pwsh`, `powershell.exe` or `cmd.exe` (`shell: 'cmd'`), UTF-8, hidden
+  windows; `.cmd` / `.bat` resolve via `PATHEXT` with escaped args
+  (`windows-command.ts`); kills use `taskkill /T /F`.
 
-Tests: `packages/cli/test/host-commands.test.ts` (process manager, real
-commands), `packages/cli/test/execution-context.test.ts` (real daemon and
-workerd against a fake ECP server), and
-`packages/worker/src/execution-contexts/commands.node.test.ts` (authorization,
-denials, sharing, audit). PR Validate runs the CLI ones on Linux, macOS, and
-Windows x64 (`host-commands` jobs in `validate.yml`). On main pushes, Validate
-skips the macOS jobs and `macos-main.yml` runs them outside the deploy gate, so
-a macOS runner shortage cannot hold production. A failure there opens the "main:
-macOS host commands failing" issue. Windows on Arm runs only on main pushes, in
-`windows-arm-main.yml`, also outside the deploy gate; a failure there becomes a
-factory card.
+Tests: `packages/cli/test/host-commands.test.ts`,
+`packages/cli/test/execution-context.test.ts` (real daemon and workerd against a
+fake ECP server), `execution-contexts/commands.node.test.ts`. PR Validate runs
+the CLI tests on Linux, macOS and Windows x64 (`host-commands` jobs). On main,
+macOS runs in `macos-main.yml` and Windows on Arm in `windows-arm-main.yml`,
+both outside the deploy gate; failures open "main: macOS host commands failing"
+or a factory card.
 
 ### Machine access data model
 
