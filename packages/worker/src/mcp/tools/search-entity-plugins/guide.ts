@@ -142,6 +142,7 @@ type IndexedGuideSection = {
 	headingMeaningfulTokens: ReadonlyArray<string>
 	headingTokens: ReadonlySet<string>
 	sectionTokens: ReadonlySet<string>
+	sentences: ReadonlyArray<string>
 }
 
 const headingLinePattern = /^#{2,6}\s+(.+?)\s*$/
@@ -149,6 +150,52 @@ const fencedBlockPattern = /^(`{3,}|~{3,})/
 
 function stripHtmlComments(markdown: string): string {
 	return markdown.replace(/<!--[\s\S]*?-->/g, '')
+}
+
+function cleanMarkdownForExcerpt(text: string): string {
+	return text
+		.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+		.replace(/`([^`]+)`/g, '$1')
+		.replace(/\*\*([^*]+)\*\*/g, '$1')
+		.replace(/\*([^*]+)\*/g, '$1')
+		.replace(/^\s*[-*+]\s+/gm, '')
+		.replace(/\s+/g, ' ')
+		.trim()
+}
+
+function extractSectionSentences(
+	sectionLines: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+	const cleaned = cleanMarkdownForExcerpt(sectionLines.join(' '))
+	if (!cleaned) return []
+	return cleaned
+		.split(/(?<=[.!?])\s+/)
+		.map((sentence) => sentence.trim())
+		.filter((sentence) => sentence.length > 0)
+}
+
+function buildGuideSectionRerankSummary(
+	section: IndexedGuideSection,
+	queryTokens: ReadonlyArray<string>,
+): string | null {
+	let bestSentence = section.sentences[0] ?? ''
+	if (section.sentences.length > 1 && queryTokens.length > 0) {
+		let bestHits = -1
+		for (const sentence of section.sentences) {
+			const sentenceTokens = foldedGuideTokenSet(sentence)
+			const hits = queryTokens.filter((token) =>
+				sentenceTokens.has(token),
+			).length
+			if (hits > bestHits) {
+				bestHits = hits
+				bestSentence = sentence
+			}
+		}
+	}
+	if (section.heading && bestSentence) {
+		return `${section.heading}: ${bestSentence}`
+	}
+	return section.heading || bestSentence || null
 }
 
 function indexGuideSections(body: string): ReadonlyArray<IndexedGuideSection> {
@@ -205,12 +252,14 @@ function indexGuideSections(body: string): ReadonlyArray<IndexedGuideSection> {
 		const sectionTokens = foldedGuideTokenSet(
 			`${heading}\n${sectionLines.join('\n')}`,
 		)
+		const sentences = extractSectionSentences(sectionLines)
 		return {
 			heading,
 			normalizedHeading,
 			headingMeaningfulTokens,
 			headingTokens,
 			sectionTokens,
+			sentences,
 		}
 	})
 }
@@ -304,10 +353,16 @@ function evaluateGuideHeadings(
 	matched: boolean
 	needsSectionCheck: boolean
 	headingScore: number
+	bestHeading: string | null
 } {
 	const tokens = guideQueryTokens(query)
 	if (tokens.length === 0 || headings.length === 0) {
-		return { matched: false, needsSectionCheck: false, headingScore: 0 }
+		return {
+			matched: false,
+			needsSectionCheck: false,
+			headingScore: 0,
+			bestHeading: null,
+		}
 	}
 	const foldedQueryTokens = tokens.map(singularizeSearchToken)
 	const foldedQuerySet = new Set(foldedQueryTokens)
@@ -317,6 +372,7 @@ function evaluateGuideHeadings(
 	let matched = false
 	let needsSectionCheck = false
 	let bestHeadingScore = 0
+	let bestHeading: string | null = null
 
 	for (const heading of headings) {
 		const headingTokens = foldedGuideTokenSet(heading)
@@ -328,6 +384,7 @@ function evaluateGuideHeadings(
 		const headingScore = guideLexicalScore(query, heading)
 		if (headingScore > bestHeadingScore) {
 			bestHeadingScore = headingScore
+			bestHeading = heading
 		}
 
 		const normalizedHeading = `${normalizeSearchText(heading)}\n${dropSearchStopwords(heading)}`
@@ -364,6 +421,7 @@ function evaluateGuideHeadings(
 		matched,
 		needsSectionCheck,
 		headingScore: bestHeadingScore,
+		bestHeading,
 	}
 }
 
@@ -374,10 +432,16 @@ function evaluateGuideSections(
 	matched: boolean
 	headingScore: number
 	sectionScore: number
+	bestSectionSummary: string | null
 } {
 	const tokens = guideQueryTokens(query)
 	if (tokens.length === 0 || sections.length === 0) {
-		return { matched: false, headingScore: 0, sectionScore: 0 }
+		return {
+			matched: false,
+			headingScore: 0,
+			sectionScore: 0,
+			bestSectionSummary: null,
+		}
 	}
 	const foldedQueryTokens = tokens.map(singularizeSearchToken)
 	const foldedQuerySet = new Set(foldedQueryTokens)
@@ -389,14 +453,18 @@ function evaluateGuideSections(
 	let matched = false
 	let bestHeadingScore = 0
 	let bestSectionScore = 0
+	let bestMatchedRank = -1
+	let bestMatchedSection: IndexedGuideSection | null = null
 
 	for (const section of sections) {
+		let sectionHeadingScore = 0
+		let sectionMatched = false
 		if (section.heading) {
 			const headingMatchedCount = foldedQueryTokens.filter((token) =>
 				section.headingTokens.has(token),
 			).length
 			if (headingMatchedCount > 0) {
-				const headingScore = guideLexicalScore(query, section.heading)
+				sectionHeadingScore = guideLexicalScore(query, section.heading)
 				const exactPhraseInHeading =
 					tokens.length >= 2
 						? section.normalizedHeading.includes(focusedQuery)
@@ -425,36 +493,57 @@ function evaluateGuideSections(
 						sectionCoversAllQueryTokens)
 				) {
 					matched = true
+					sectionMatched = true
 				}
-				if (headingScore > bestHeadingScore) {
-					bestHeadingScore = headingScore
+				if (sectionHeadingScore > bestHeadingScore) {
+					bestHeadingScore = sectionHeadingScore
 				}
 			}
 		}
 
+		let sectionBodyScore = 0
 		if (contentTokens.length > 0) {
 			const sectionMatchedCount = contentTokens.filter((token) =>
 				section.sectionTokens.has(token),
 			).length
-			const sectionCoverage = sectionMatchedCount / contentTokens.length
-			if (sectionCoverage > bestSectionScore) {
-				bestSectionScore = sectionCoverage
+			sectionBodyScore = sectionMatchedCount / contentTokens.length
+			if (sectionBodyScore > bestSectionScore) {
+				bestSectionScore = sectionBodyScore
 			}
 			if (
 				(hasLearnIntent &&
 					sectionMatchedCount >= 3 &&
-					sectionCoverage >= 0.7) ||
-				(!hasLearnIntent && sectionMatchedCount >= 4 && sectionCoverage >= 0.75)
+					sectionBodyScore >= 0.7) ||
+				(!hasLearnIntent &&
+					sectionMatchedCount >= 4 &&
+					sectionBodyScore >= 0.75)
 			) {
 				matched = true
+				sectionMatched = true
+			}
+		}
+
+		if (sectionMatched) {
+			const sectionRank = Math.max(
+				sectionHeadingScore * guideHeadingWeight,
+				sectionBodyScore * guideSectionWeight,
+			)
+			if (sectionRank > bestMatchedRank) {
+				bestMatchedRank = sectionRank
+				bestMatchedSection = section
 			}
 		}
 	}
 
+	const summaryTokens =
+		contentTokens.length > 0 ? contentTokens : foldedQueryTokens
 	return {
 		matched,
 		headingScore: bestHeadingScore,
 		sectionScore: bestSectionScore,
+		bestSectionSummary: bestMatchedSection
+			? buildGuideSectionRerankSummary(bestMatchedSection, summaryTokens)
+			: null,
 	}
 }
 
@@ -501,6 +590,9 @@ export const guideSearchEntityPlugin = {
 						matched: headingEval.matched,
 						headingScore: headingEval.headingScore,
 						sectionScore: 0,
+						bestSectionSummary: headingEval.bestHeading
+							? `${headingEval.bestHeading}: ${guide.summary}`
+							: null,
 					}
 			if (
 				!strongIdentityMatch &&
@@ -509,6 +601,11 @@ export const guideSearchEntityPlugin = {
 			) {
 				continue
 			}
+			const rerankSummary =
+				sectionEval.bestSectionSummary ??
+				(headingEval.matched && headingEval.bestHeading
+					? `${headingEval.bestHeading}: ${guide.summary}`
+					: undefined)
 			// Score across identity, headings, summary, and section body in
 			// decreasing specificity so title matches still outrank heading,
 			// summary, or body matches on equal token overlap.
@@ -544,6 +641,7 @@ export const guideSearchEntityPlugin = {
 					...(guide.provider ? [guide.provider] : []),
 				],
 				identityFields: [guide.id, guide.slug],
+				...(rerankSummary ? { rerankSummary } : {}),
 				scoreComponents,
 			})
 		}
