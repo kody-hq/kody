@@ -412,8 +412,18 @@ export async function inspectOriginProductionScriptState(input: {
 	apiBaseUrl?: string
 	fetcher?: typeof fetch
 	scriptNames?: OriginFleetScriptNames
+	onTopology?: (topology: {
+		scripts: Record<keyof OriginFleetScriptNames, boolean>
+		missingPlatform: ReadonlyArray<string> | null
+		missingRuntime: ReadonlyArray<string> | null
+		originOwned: ReadonlyArray<string> | null
+	}) => void
 }): Promise<OriginProductionScriptState> {
-	const { scriptNames = productionFleetScriptNames, ...client } = input
+	const {
+		scriptNames = productionFleetScriptNames,
+		onTopology,
+		...client
+	} = input
 	try {
 		const [originScriptExists, platformScriptExists, runtimeScriptExists] =
 			await Promise.all([
@@ -437,6 +447,28 @@ export async function inspectOriginProductionScriptState(input: {
 			console.error(
 				`Durable Object namespace listing failed; classifying from script existence only. ${error instanceof Error ? error.message : String(error)}`,
 			)
+		}
+		if (onTopology) {
+			const platform =
+				namespaces && classesOnScript(namespaces, scriptNames.platform)
+			const runtime =
+				namespaces && classesOnScript(namespaces, scriptNames.runtime)
+			onTopology({
+				scripts: {
+					origin: originScriptExists,
+					platform: platformScriptExists,
+					runtime: runtimeScriptExists,
+				},
+				missingPlatform:
+					platform &&
+					platformOwnedClassNames.filter((name) => !platform.has(name)),
+				missingRuntime:
+					runtime &&
+					runtimeOwnedClassNames.filter((name) => !runtime.has(name)),
+				originOwned:
+					namespaces &&
+					transferredClassesOnScript(namespaces, scriptNames.origin),
+			})
 		}
 		return classifyOriginProductionScriptState({
 			originScriptExists,

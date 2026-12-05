@@ -55,12 +55,18 @@ const multipartScript = () =>
 	})
 const namespacesResponse = (result: Array<{ script: string; class: string }>) =>
 	Response.json({ success: true, result, result_info: { total_pages: 1 } })
-const inspect = (fetcher: typeof fetch) =>
+const inspect = (
+	fetcher: typeof fetch,
+	onTopology?: Parameters<
+		typeof inspectOriginProductionScriptState
+	>[0]['onTopology'],
+) =>
 	inspectOriginProductionScriptState({
 		accountId: 'acct',
 		apiToken: 'token',
 		apiBaseUrl: 'https://cf.test',
 		fetcher,
+		...(onTopology ? { onTopology } : {}),
 	})
 const scriptNameOf = (binding: unknown) =>
 	(binding as { script_name?: string }).script_name
@@ -348,6 +354,32 @@ test('inspectOriginProductionScriptState probes scripts and ownership, failing c
 	expect(consoleError).toHaveBeenCalledWith(
 		expect.stringMatching(/^Retrying Cloudflare API GET \/workers\/scripts\//),
 	)
+})
+
+test('topology diagnostics report missing expected classes without unrelated namespaces', async () => {
+	const reported: Array<unknown> = []
+	const state = await inspect(
+		async (input) =>
+			String(input).includes('/workers/durable_objects/namespaces')
+				? namespacesResponse([
+						{
+							script: productionOriginScriptName,
+							class: platformOwnedClassNames[0],
+						},
+						{ script: 'another-stack', class: 'Unrelated' },
+					])
+				: multipartScript(),
+		(topology) => reported.push(topology),
+	)
+	expect(state.mode).toBe('fresh')
+	expect(reported).toEqual([
+		{
+			scripts: { origin: true, platform: true, runtime: true },
+			missingPlatform: platformOwnedClassNames,
+			missingRuntime: runtimeOwnedClassNames,
+			originOwned: [platformOwnedClassNames[0]],
+		},
+	])
 })
 
 test('bootstrap config keeps the full entry and locally owns transferred classes', async () => {

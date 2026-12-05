@@ -2,6 +2,10 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { resolveLocalBinary } from '../node-runtime.ts'
+import {
+	inspectOriginProductionScriptState,
+	previewFleetScriptNames,
+} from './origin-production-deploy-state.ts'
 import { cloudflareApiRequest } from './resource-utils.ts'
 import {
 	promoteWorkerVersion,
@@ -70,6 +74,21 @@ export function candidateArtifactsToken(deployToken: string) {
 	return (
 		process.env.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN?.trim() || deployToken
 	)
+}
+
+export async function inspectCandidateTopology(stack: CandidateStack) {
+	assertCandidateStack(stack)
+	const state = await inspectOriginProductionScriptState({
+		...candidateAccount(),
+		scriptNames: previewFleetScriptNames(stack),
+		onTopology(topology) {
+			console.log(`Isolated ${stack} topology: ${JSON.stringify(topology)}`)
+		},
+	})
+	const reason = state.reason.startsWith('Cloudflare script probe failed')
+		? 'Cloudflare script probe failed.'
+		: state.reason
+	return `${state.mode}: ${reason}`
 }
 
 export function runCandidateCommand(
@@ -184,14 +203,14 @@ export async function prepareCandidateStack(input: {
 	const mode = resources.get('origin_deploy_mode')
 	if (input.requireExisting && mode !== 'steady')
 		throw new Error(
-			'Run a normal rehearsal to establish a live baseline first.',
+			`Run a normal rehearsal to establish a live baseline first. ${await inspectCandidateTopology(stack)}`,
 		)
 	if (
 		resources.get('origin_entry') !== 'slim' ||
 		(mode !== 'fresh' && mode !== 'steady')
 	)
 		throw new Error(
-			'Candidate stack must be fresh or use the split Worker topology.',
+			`Candidate stack must be fresh or use the split Worker topology. Preview plan: ${mode ?? 'unknown'}; live inspection: ${await inspectCandidateTopology(stack)}`,
 		)
 	for (const [worker, config, sibling] of [
 		['runtime', runtime, 'platform'],
