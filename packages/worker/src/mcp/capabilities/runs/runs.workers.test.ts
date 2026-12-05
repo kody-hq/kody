@@ -6,6 +6,7 @@ import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import {
 	ensureRbacTestSchema,
 	insertWorkerFixtureGrant,
@@ -118,6 +119,7 @@ async function createTenant(
 
 test('runGet preserves Owner access only to targetless runs without a grant', async () => {
 	const owner = await createTenant('targetless', [], false)
+	await seedActivatedPermissionCoverage(env.APP_DB, owner.userId)
 	const targetless = await owner.finishRun({
 		id: 'targetless',
 		offsetMs: 0,
