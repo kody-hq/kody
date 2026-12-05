@@ -679,155 +679,109 @@ GROUP BY username, package, disposition
 
 ## Reading the data
 
-- Analytics Engine: query the `kody_usage_events` dataset (SQL API) filtered by
-  the `index1` org billing id; blob/double positions are listed above. Remember
-  that Analytics Engine samples: count with `sum(_sample_interval)` and sum
-  values with `sum(doubleN * _sample_interval)`. Coalesced points store their
-  unit count (RPCs or rows read) in `double3`, so those metrics' `event_count`
-  is `sum(if(double3 > 0, double3, 1.0) * _sample_interval)` and `total_bytes`
+- **Analytics Engine:** query `kody_usage_events` by `index1`; count with
+  `sum(_sample_interval)`, sum with `sum(doubleN * _sample_interval)`. Coalesced
+  metrics' `event_count` is
+  `sum(if(double3 > 0, double3, 1.0) * _sample_interval)` and `total_bytes`
   stays 0.
-- D1: `SELECT * FROM usage_rollups WHERE user_id = ?1 AND month = ?2` gives
-  every metric for a user's month in one small scan (`event_count`,
-  `error_count`, `caught_count`, durations, bytes). Pre-migration rows and
-  non-`package_static_call` metrics read `caught_count` as 0.
-- Admin usage drill-down (admin users / orgs pages and MCP `adminUserUsage` /
-  `adminOrgUsage`): `packages/worker/src/admin/user-usage-data.ts` (and
-  `org-usage-data.ts`) caches its per-owner rollup read model for ~5 minutes in
-  `BUNDLE_ARTIFACTS_KV` via the `@epic-web/cachified` adapter in
-  `packages/worker/src/kv-cachified.ts` (key prefix `derived-cache:v1:`), keyed
-  by owner id + current month, falling through to direct D1 queries when KV is
-  unavailable. Each metric row includes `caughtCount` next to `errorCount` so
-  handled static-call throws stay visible without inflating the fleet alert
-  rate. Usage is loaded for one selected account at a time, so admin reads stay
-  O(1) per view as the user base grows. Per-package caught detail remains in
-  Analytics Engine (`blob3` entity id + `blob4 = 'caught'`).
-- **Fleet visibility** (`/admin/insights`, loader in
-  `packages/worker/src/admin/fleet-usage-insights.ts`): bounded SQL over
-  `usage_rollups` for the current UTC month — top-10 combined runtime duration
-  (execute + job_run + workflow_run), top-10 event counts (excluding
-  observe-only `dynamic_worker_invoke` and Durable Object meters), per-metric
-  duration leaders, and an entitlement-pressure panel that reuses
-  `readAdminEntitlementConsumption` for the top ~15 users by those same customer
-  event counts, passing each row's `orgs.entitlement_ladder` so legacy
-  Standard/Pro is scored against `legacyPlanLimits`. Queries are
-  `LIMIT`-bounded; entitlement reads run with modest concurrency.
-- **Launch signals** (`/admin/insights`, loader in
-  `packages/worker/src/admin/launch-signals.ts`): COUNT / GROUP BY over indexed
-  `users` columns and `platform_feedback.status`. Rough MRR maps
-  `orgs.stripe_price_id` through the known Standard/Pro catalog (public
-  $12 /
-  $120 and $49 / $480, plus retired list prices) and never calls Stripe
-  or pages the user table. `plan`, `stripe_plan`, and overlay-aware
-  `effectivePlan` stay separate so gift/referral Pro overlays do not look like
-  paid MRR. Cost-vs-pay ranks the current month's top unique-worker-day
-  consumers (bounded scan) and a Risk panel: catalog-paid accounts over list
-  MRR, unpaid accounts at ≥$1 / 500 unique days (50% of the $2 / 1,000
-  unique-day included-bucket alert), and Standard/Pro rows whose
-  `stripe_price_id` is missing or not in the catalog. Free pennies, max, and
-  `kentcdodds` are not tagged. Admin-role accounts stay out of the unpaid
-  near-allotment warn bucket; catalog-paid admins over list MRR still appear as
-  paid underwater. The 5-minute insights KV cache (`admin-insights:v11`) covers
-  the assembled page; RunLog-derived charts come from the hourly RunLog KV
-  snapshot.
-- **Proactive alerts** (`usage_entitlement_alert` scheduled lane in
-  `packages/worker/src/app/usage-entitlement-alerts.ts`): hourly sweep of the
-  same ~15-user bound, scored against each account's **effective** plan
-  (including temporary Pro gift / referral overlays). Inbound
-  `email_receives_per_day` is the exception: inbound mail enforces that cap
-  against the base (manual + Stripe) plan, so the sweep scores it the same way.
-  Emits `fleet.entitlement.crossed` to admin-owned packages once when a swept
-  account first crosses 80% or 100% of a plan-limit resource, when a non-admin
-  account's combined execute, job_run, and workflow_run duration for the month
-  first exceeds `fleetRuntimeDurationAlertThresholdMs` (24h), when a non-admin
-  account's unique Dynamic Worker cost for the month first reaches the
-  plan-aware threshold (Free $2 / 1,000 unique days, Standard
-  $12, Pro $49), or
-  when a non-admin account hits 100% of `execute_unique_workers_per_day` on
-  three of the last seven UTC days. Staying over the same threshold does not
-  emit again. Admin-role dogfooding stays on `/admin/insights` rankings and can
-  still appear as an entitlement crossing, but does not page the
-  runtime-duration, unique-worker-cost, or repeated- execute signals. KV prefix
-  `fleet-entitlement-crossing:v1` claims each crossing. Execute-cap trains also
-  write `fleet-entitlement-hit:v1` day keys so a later drop below 100% the same
-  day does not erase the count. Admin links in the payload are built with
-  `joinAppUrl` so a trailing slash on `APP_BASE_URL` cannot produce
-  `https://host//admin/…`. See
-  [Admin events](../../guides/admin-events.md#fleetentitlementcrossed-admins).
-- **Fleet package error rate** (same `usage_aggregation` hour): a second
-  Analytics Engine SQL, not grouped by user, totals `package_export`,
-  `package_static_call`, `job_run`, and `workflow_run` for the last completed
-  hour vs the hour before and the last 24 hours vs the 24 hours before. Error
-  counts use `blob4 = 'error'` only — `caught` static-call outcomes are excluded
-  from the rate and from concentration shares. The snapshot lives at the
-  platform KV key `fleet-package-error-rate:v1` and feeds `/admin/insights`.
-  When the combined rate rises past a volume floor, a third query ranks owners
-  of recent-window errors. Shares use the anonymous window error total so a
-  truncated owner sample cannot look like one account. One account at ≥80% of
-  those errors, or three accounts together at ≥80%, is concentrated; otherwise
-  the spike stays fleet-wide. A follow-up query then loads package ids only for
-  the named owners. Concentrated snapshots name usernames and package name
-  leaves only. The snapshot is admin-insights only; paging uses
-  `fleet.users_affected.elevated` below.
-- **Package-owner error spike** (same `usage_aggregation` hour): a separate
-  Analytics Engine pass attributes `package_export` / `package_static_call`
-  errors to the package publisher (`saved_packages.user_id`) and `job_run` /
-  `workflow_run` errors to the billing owner (`blob1`). When an owner crosses
-  ≥20 errors and ≥25% error rate in the last completed hour, Kody emails the org
-  owners once and fans `fleet.package_owner_error_spike` for admin audit (not a
-  page). Per-owner KV state (`ops-alert:package-owner-error-spike:v1:{ownerId}`)
-  stays `alerted` until two consecutive healthy hours (rate under 5% or errors
-  under 5) or 24h of inactivity. See
-  [Admin events](../../guides/admin-events.md#fleetpackageownererrorspike-admins).
-- **D1 replica reads** (every 5 minutes, `d1_replica_read_alert`): counts
-  replica reads, primary retries, 5xx answers, and document route 500s from
-  `D1_REPLICA_READ_EVENTS` over the last 15 minutes. Fans
-  `d1.replica_reads.alert` (with a ready factory card) when retries exceed 1% of
-  at least 200 reads, reach 50, or 3 document routes fail; one incident key per
-  sustained spike and a 60-minute cooldown in `ops-alert:d1-replica-reads:v1`.
-  See [Admin events](../../guides/admin-events.md#d1replica_readsalert-admins).
-- **APP_DB storage**: Read total D1 file size and the largest tables on demand
-  with `adminAppDbStorageReport`. See
-  [Storage measurement](#storage-measurement) for how the report measures size
-  and when it alerts.
-- **Vectorize accounts** (hourly, `vectorize_account_alert`): counts live person
-  accounts (`adminUserList.total`, one Vectorize namespace each) and files an
-  `ops.alert` card (`vectorize_accounts`) at 2,500 (P2 warning) and 5,000 (P1,
-  start the split), at most weekly per level. A failed upsert with a
-  namespace-limit error files `vectorize_namespace_limit`. See
-  [decision 0047](../decisions/0047-vectorize-per-user-namespaces-until-5k-users.md#switch-on-runbook).
-- **Fleet users affected** (every 15 minutes, `fleet_users_affected_alert`):
-  distinct actors with ≥1 errored package-runtime event vs active actors in the
-  window, compared to a trailing 7-day median of 15-minute samples. Elevates
-  after two consecutive windows above `max(5, 2× baseline)` with a meaningful
-  fraction lift; resolves after two clear windows. Fans
-  `fleet.users_affected.elevated` / `.resolved` once per transition. KV state
-  `ops-alert:fleet-users-affected:v1` plus history
-  `ops-alert:fleet-users-affected:history:v1`. See
-  [Admin events](../../guides/admin-events.md#fleetusersaffectedelevated--fleetusersaffectedresolved-admins).
+- **D1:** `SELECT * FROM usage_rollups WHERE user_id = ?1 AND month = ?2`
+  returns every metric for a month (`event_count`, `error_count`,
+  `caught_count`, durations, bytes); `caught_count` is 0 outside
+  `package_static_call`.
+- **Admin drill-down** (admin user and org pages, `adminUserUsage` /
+  `adminOrgUsage`): `admin/user-usage-data.ts` and `org-usage-data.ts` cache the
+  per-owner read model ~5 minutes in `BUNDLE_ARTIFACTS_KV` (`kv-cachified.ts`,
+  prefix `derived-cache:v1:`, owner + month), falling back to D1. Rows show
+  `caughtCount` beside `errorCount`. One account per view, so reads stay O(1);
+  per-package caught detail stays in AE (`blob3` + `blob4 = 'caught'`).
+- **Fleet visibility** (`/admin/insights`, `admin/fleet-usage-insights.ts`):
+  `LIMIT`-bounded current-month SQL over `usage_rollups`: top-10 runtime
+  duration (execute + job_run + workflow_run), top-10 event counts (excluding
+  `dynamic_worker_invoke` and DO meters), per-metric duration leaders, and an
+  entitlement-pressure panel (`readAdminEntitlementConsumption` for the top ~15
+  by those counts, with `orgs.entitlement_ladder` so legacy Standard/Pro uses
+  `legacyPlanLimits`).
+- **Launch signals** (`admin/launch-signals.ts`): counts over indexed `users`
+  columns and `platform_feedback.status`. Rough MRR maps `orgs.stripe_price_id`
+  through the Standard/Pro catalog (public $12 / $120 and $49 / $480, plus
+  retired prices), never calling Stripe or paging users; `plan`, `stripe_plan`
+  and overlay-aware `effectivePlan` stay separate so gift and referral Pro are
+  not MRR. Risk panel: catalog-paid accounts over list MRR, unpaid accounts at
+  ≥$1 / 500 unique days (50% of the $2 / 1,000 alert), and Standard/Pro with
+  missing or unknown `stripe_price_id`. Free pennies, max and `kentcdodds` are
+  untagged; admins skip the unpaid warn bucket but still show as paid
+  underwater. Page cache `admin-insights:v11` (5 min); RunLog charts use the
+  hourly RunLog KV snapshot.
+- **Proactive alerts** (`usage_entitlement_alert`,
+  `app/usage-entitlement-alerts.ts`): hourly over the same ~15 accounts, scored
+  against the **effective** plan (with gift and referral overlays), except
+  `email_receives_per_day`, scored against the base plan like inbound
+  enforcement. Emits `fleet.entitlement.crossed` once per first crossing of: 80%
+  or 100% of a plan limit; for non-admins, monthly execute + job_run +
+  workflow_run duration over `fleetRuntimeDurationAlertThresholdMs` (24h),
+  unique-worker cost reaching Free $2 / 1,000 days, Standard $12, Pro $49, or
+  100% of `execute_unique_workers_per_day` on three of the last seven UTC days.
+  Admin dogfooding can still appear as an entitlement crossing. Claims use
+  `fleet-entitlement-crossing:v1`; execute-cap days also write
+  `fleet-entitlement-hit:v1` so a later dip does not erase the count. Links use
+  `joinAppUrl` (no `//admin`)
+  ([admin events](../../guides/admin-events.md#fleetentitlementcrossed-admins)).
+- **Fleet package error rate** (same lane): ungrouped AE totals for
+  `package_export`, `package_static_call`, `job_run`, `workflow_run`, last hour
+  vs prior and 24h vs prior 24h, counting only `blob4 = 'error'` (never
+  `caught`). Snapshot `fleet-package-error-rate:v1` feeds insights only. Past a
+  volume floor, owners of recent errors are ranked against the anonymous window
+  total (so truncated samples cannot look like one account): one account ≥80%,
+  or three together ≥80%, is concentrated, else fleet-wide; then package ids
+  load for named owners (usernames and leaves only). Paging uses
+  `fleet.users_affected.elevated`.
+- **Package-owner error spike** (same lane): export and static-call errors go to
+  the publisher (`saved_packages.user_id`), job and workflow errors to the
+  billing owner (`blob1`). At ≥20 errors and ≥25% in the last hour, org owners
+  get one email and `fleet.package_owner_error_spike` fans for audit (not a
+  page). `ops-alert:package-owner-error-spike:v1:{ownerId}` stays `alerted`
+  until two healthy hours (under 5% or under 5 errors) or 24h inactive
+  ([admin events](../../guides/admin-events.md#fleetpackageownererrorspike-admins)).
+- **D1 replica reads** (5 min, `d1_replica_read_alert`): last 15 minutes of
+  `D1_REPLICA_READ_EVENTS`. `d1.replica_reads.alert` (with factory card) fires
+  when retries exceed 1% of ≥200 reads, reach 50, or 3 document routes fail; one
+  key per spike, 60-minute cooldown in `ops-alert:d1-replica-reads:v1`
+  ([admin events](../../guides/admin-events.md#d1replica_readsalert-admins)).
+- **APP_DB storage:** `adminAppDbStorageReport` on demand
+  ([storage measurement](#storage-measurement)).
+- **Vectorize accounts** (hourly, `vectorize_account_alert`): live person
+  accounts (`adminUserList.total`, one namespace each) file `ops.alert`
+  `vectorize_accounts` at 2,500 (P2) and 5,000 (P1, start the split), at most
+  weekly per level; namespace-limit upsert failures file
+  `vectorize_namespace_limit`
+  ([decision 0047](../decisions/0047-vectorize-per-user-namespaces-until-5k-users.md#switch-on-runbook)).
+- **Fleet users affected** (15 min, `fleet_users_affected_alert`): distinct
+  actors with errored package-runtime events vs active actors, against a
+  trailing 7-day median. Elevates after two windows above `max(5, 2× baseline)`
+  with a meaningful fraction lift; resolves after two clear windows; fans
+  `fleet.users_affected.elevated` / `.resolved` once per transition. State
+  `ops-alert:fleet-users-affected:v1`, history
+  `ops-alert:fleet-users-affected:history:v1`
+  ([admin events](../../guides/admin-events.md#fleetusersaffectedelevated--fleetusersaffectedresolved-admins)).
 
 ### Storage measurement
 
 [`readAppDbStorageReport`](../../../packages/worker/src/app-db-storage.ts) reads
-the total from D1's `meta.size_after`. Table sizes come from `dbstat`; if D1
-refuses it, the report estimates sizes from sampled row lengths.
-
-The `app_db_storage_alert` lane runs hourly at minute 30 and files an
-`ops.alert` factory card at 2 GB and 4 GB, with a cooldown per threshold. Only
-the total drives alerts, so the lane reads the size alone (`SELECT 1`) and reads
-the largest tables only when it files a card. Without `dbstat` the estimate
-scans every table, about a million rows, which overloaded D1 for live requests
-when it ran every hour. The 4 GB threshold leaves 500 MB before the
-[disaster recovery size limit](../disaster-recovery/architecture.md).
+the total from `meta.size_after`; table sizes from `dbstat`, or sampled row
+lengths when D1 refuses it. `app_db_storage_alert` (hourly, minute 30) files
+`ops.alert` cards at 2 GB and 4 GB with per-threshold cooldown. It reads only
+the total (`SELECT 1`) and lists tables only when filing, because the
+no-`dbstat` estimate scans ~1M rows and overloaded D1 when run hourly. 4 GB
+leaves 500 MB before the [DR size limit](../disaster-recovery/architecture.md).
 
 ## Usage campaign
 
-The hourly `usage_entitlement_alert` lane also runs the usage-state campaign
-(`sendUserUsageCampaignEmails`). One campaign phase per user. Phase is a status
-enum (`usageCampaignState`): any listed value may replace any other. The
-evaluator picks the next tag from activation stamps and live reads (paged
-distinct inbound `clientId`s, enabled jobs / last job run, execute-rollup depth,
-Stripe paid, stock entitlement pressure), not a transition graph. It is not a
-fixed week-1/3 calendar drip.
+The hourly `usage_entitlement_alert` lane also runs
+`sendUserUsageCampaignEmails`: one phase per user from a status enum
+(`usageCampaignState`, any value may replace any other), chosen from activation
+stamps and live reads (paged distinct inbound `clientId`s, enabled jobs and last
+run, execute-rollup depth, Stripe paid, entitlement pressure). Not a calendar
+drip.
 
 | State                  | Mail                                                                                                                                                     |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -839,60 +793,51 @@ fixed week-1/3 calendar drip.
 | `LimitAware`           | Campaign silence; entitlement-warning mail owns the nudge                                                                                                |
 | `Paid`                 | Campaign silence except the same one-shot advocate mail (1 forever). Billing transactional still owns paid-plan mail                                     |
 
-`last_active_at` does not bump on `job_run`. Enabled jobs and `last_run_at` are
-read separately so a quiet interactive user with a live schedule stays
-Activated. Cooling requires stale `last_active_at` plus no job activity. When
-both of those stamps are missing, the newest of `first_saved_package_at` /
-`first_mcp_connected_at` is the fallback — a missing `last_active_at` is not
-treated as 21 days stale. A failed jobs list does not count as "no jobs":
-Activated and Cooling rows stay put, and Cooling is not mailed. First
-observation still uses the stamp-based quiet check so a quiet packaged user
-seeds `Cooling` instead of a later event transition that would backfill the
-poke. Once a user has been `Activated` or `Cooling`, they do not fall back to
-`PackagedSingleClient` mail when strong-use or client count dips — recent
-activity returns them to Activated silence. `ever_activated` survives LimitAware
-and Paid so those silent states cannot erase that history. A LimitAware snapshot
-that already shows two clients, a live job, or strong use sets the flag even
-when the resolved state is still LimitAware, so leaving the cap after a later
-dip does not become PackagedSingleClient mail. LimitAware from VerifiedNoMcp
-without those signals still leaves the flag off. Cooling is one lifetime poke:
-`cooling_terminal` is sticky, so a later re-entry does not retry send 1 or stall
-the sweep.
+**State rules**
 
-The advocate mail is not a drip and does not reopen Activated or Paid campaign
-caps (those stay 0). Eligibility is current `Activated` or `Paid`, tenure of
-seven days from `first_activated_at` (or `entered_at` when that stamp is not set
-yet), a live referral `shareUrl` (`/?ref=<username>` from `referralSharePath`),
-and no prior `advocate_referral_testimonial` ledger row. Seed origin does not
-block it after tenure; first observation still only persists. Tips opt-out
-suppresses it. The CTA is the account's referral invite link; the secondary
-action is `mailto:me@kentcdodds.com` (the existing testimonial channel — the
-homepage carousel has no intake form).
+- `last_active_at` does not bump on `job_run`; enabled jobs and `last_run_at`
+  are read separately so quiet users with live schedules stay Activated. Cooling
+  needs stale `last_active_at` and no job activity. With both missing, the
+  newest of `first_saved_package_at` / `first_mcp_connected_at` is the fallback
+  (missing is not 21 days stale). A failed jobs list is not "no jobs": Activated
+  and Cooling stay put and Cooling is not mailed.
+- First observation uses the stamp-based quiet check, so quiet packaged users
+  seed `Cooling` rather than backfilling a poke later.
+- After `Activated` or `Cooling`, dips never return to `PackagedSingleClient`
+  mail. `ever_activated` survives LimitAware and Paid; a LimitAware snapshot
+  with two clients, a live job or strong use sets it too. LimitAware from
+  VerifiedNoMcp without those signals does not.
+- `cooling_terminal` is sticky: one lifetime poke, re-entry neither retries nor
+  stalls the sweep.
+- A failed grant listing or execute-rollup read is not 0: packaged users without
+  Activated history hold `PackagedSingleClient` and persist without sending, so
+  a later good read stays a seed, not an event backfill. Client counts come from
+  `loadInboundMcpConnectionState`.
 
-First sweep of an existing user seeds the current state without mailing
-(backfill is out of scope). `GET /verify-email` sends the founder welcome
-immediately and opens a VerifiedNoMcp event-origin campaign row with
-`send_count` 0. Connect-agent mail waits for the hourly sweep's 24-hour
-first-send dwell so it does not land seconds after the welcome. Tips opt-out
-skips the mail but does not prevent or remove campaign rows. The campaign upsert
-keeps `MAX(send_count)` and the later `last_sent_at` when the state is
-unchanged, and never downgrades `event` to `seed`, so a later sweep persist
-cannot clobber that verify-time row. A real state change still resets
-`send_count`. Later sends wait 24 hours after a transition and 5 days between
-sends in the same state. The send ledger claim is `INSERT OR IGNORE` on
-`(user_id, state, send_index)` and is released if the Cloudflare send fails or
-unsubscribe-token minting fails (no footerless campaign mail). A lost claim race
-does not persist a stale `send_count`. Kit is not part of this machine.
+**Advocate mail** is not a drip and does not reopen Activated or Paid caps (they
+stay 0). Eligible: currently `Activated` or `Paid`, seven days from
+`first_activated_at` (or `entered_at`), a live referral `shareUrl`
+(`/?ref=<username>`, `referralSharePath`), and no prior
+`advocate_referral_testimonial` ledger row. Seed origin does not block it after
+tenure; first observation only persists; tips opt-out suppresses it. CTA is the
+referral link; secondary action `mailto:me@kentcdodds.com` (the homepage
+carousel has no intake form).
 
-Campaign mail is gated by each tips kind's Email preference in
-`notification_preferences` (see [Notifications](./notifications.md)). Each
-campaign send includes an “Unsubscribe from tips” footer and RFC
-`List-Unsubscribe` / `List-Unsubscribe-Post` one-click headers. The signed
-`/unsubscribe/tips` route turns every tips kind's Email off; other mail follows
-its own notification kind. Distinct inbound client counts come from
-`loadInboundMcpConnectionState`. A failed grant listing does not treat the count
-as 0: packaged users without Activated history hold `PackagedSingleClient` and
-persist without sending, so a later successful listing stays a seed instead of
-an event backfill. A failed execute-rollup read does not treat depth as 0: the
-same packaged row persists without sending, so a later successful read can still
-become Activated silence instead of second-agent mail.
+**Sending**
+
+- First sweep of an existing user seeds state without mail (no backfill).
+- `GET /verify-email` sends the founder welcome immediately and opens a
+  VerifiedNoMcp `event` row with `send_count` 0; connect-agent mail waits for
+  the sweep's 24-hour first-send dwell.
+- Upsert keeps `MAX(send_count)` and the later `last_sent_at` for an unchanged
+  state and never downgrades `event` to `seed`; a real state change resets
+  `send_count`. Later sends wait 24h after a transition and 5 days between
+  sends.
+- Ledger claim is `INSERT OR IGNORE` on `(user_id, state, send_index)`, released
+  when the Cloudflare send or unsubscribe-token minting fails (no footerless
+  mail); a lost race persists no stale `send_count`. Kit is not involved.
+- Gated by each tips kind's Email preference in `notification_preferences`
+  ([notifications](./notifications.md)). Sends carry an "Unsubscribe from tips"
+  footer and RFC `List-Unsubscribe` / `List-Unsubscribe-Post` headers; signed
+  `/unsubscribe/tips` turns every tips kind off. Opt-out skips mail but keeps
+  campaign rows.
