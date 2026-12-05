@@ -472,94 +472,53 @@ exhaustive.
 
 ## Package exports
 
-`package.json.exports` is the package's callable and importable surface.
+`package.json.exports` is the callable and importable surface. Exports are
+normal modules (default, named, or both; helpers and values too). Direct
+invocation calls the default export; a named-only export publishes, but direct
+invocation fails naming the entry file.
 
-- Cross-package imports use the full package name such as
-  `kody:@scope/my-package/export-name`. Static import is **the default for
-  package reuse** — from execute and from other packages — whenever the target
-  package's name is known when the code is written. Static imports are typed,
-  publish-verified, dependency-graph-visible, and add zero per-call platform
-  cost.
-- **Imports resolve only in your org.** A package from another org (including
-  the public community packages from the `@kody` org) cannot be imported from ad
-  hoc `execute` or from a saved package, even with a grant. Publish checks
-  reject a static import or `kody.dependencies` entry for another org's package,
-  and execute fails the same way. Fork the package into your org
-  (`communityFork`) and import that copy.
-- Static `kody:@...` imports in saved package code are bundled into published
-  runtime artifacts as snapshots of the imported package's published bundle.
-  Republishing the imported package does not change already-published
-  dependents; they keep using the bundled snapshot until they are republished.
-  Ad hoc execute code bundles per call, so static imports from execute always
-  see the current published version.
-- Prefer a static import when the name is known at write time. Use
-  `import(specifier)` only when the package name is data, and not in saved
-  package server code. See [Package reuse](#package-reuse).
-- Every direct static `kody:@...` import must be declared in
-  `package.json#kody.dependencies` using the imported package name, for example
-  `"dependencies": { "@scope/my-package": "*" }` inside the `kody` object. `*`
-  means the dependency's latest published commit, captured when this package
-  publishes. Package checks fail when static imports and declarations differ.
-  Type-only imports do not count, and declaration files such as `.d.ts` are
-  treated as type-only.
-- When the target package is not known until runtime, use
-  `import(packageSpecifier)` for a caller-owned or forked module from `execute`.
-  The credential stamp publish gate refuses a non-literal `import()` in saved
-  package server code (exports, jobs, subscription handlers, the app server
-  entry, and modules they import).
-- `kody:runtime` is always host-owned and request-scoped. Static imports such as
-  `import { kody } from "kody:runtime"` stay valid, but saved package artifacts
-  do not persist Kody's runtime implementation; execution always uses the
-  deployed host runtime.
-- Exports are normal modules. They may expose a default export, named exports,
-  or both.
-- Direct package invocation calls the resolved module's default export when that
-  export is a function. Importing a package from `execute` or another package
-  can use any named exports that the module provides. A named-only export still
-  publishes; invoking it directly fails with an error that names the entry file.
-- Packages may also export non-callable helper modules and values for reuse.
-- Publish typecheck is opt-in through a root `tsconfig.json`. With one, publish
-  fails on TypeScript errors in every `.ts` / `.tsx` file reachable from exports
-  (including their `types` targets), jobs, and subscription handlers, using that
-  config's compiler options (TypeScript defaults to `strict`). The check has no
-  `node_modules`, so bare imports (npm packages, `remix/*`, `kody:@…`, `node:*`)
-  are typed as `any`; bundling still verifies that they resolve. Without a
-  `tsconfig.json`, publish only checks that job and subscription entrypoints
-  default export a function, and the typecheck message says that source files
-  and exports are not typechecked. Publish (and `kody dev check`, which runs the
-  same checks) is the only typecheck. Running a published export, job, or
-  subscription never typechecks, so a package that published keeps running even
-  when its artifact is rebuilt later.
-- Add JSDoc to every public export. Search Purpose comes from that JSDoc;
-  missing comments fall back to `Package export.` See
-  [Export JSDoc](../guides/package-authoring.md#export-jsdoc) in the package
-  authoring guide for the done criteria (`@param`, `@returns`, and an `@example`
-  that imports `kody:@scope/id/export` and calls it). When helpful, point the
-  export at a `types` file and put the JSDoc there. Package search detail and
-  `packageGet` surface package descriptions, export descriptions, function
-  signatures, JSDoc, type definitions, and FYI metadata for associated
-  package-scoped secrets (names and `package_id`, never values). Search
-  `package:{id}#{subpath}` is the agent-facing door for one export contract.
-  `packageGet` returns the full export array and secret FYI. `packageGet` does
-  not return `README.md`, `AGENTS.md`, or source files. Open one file with
-  `package:{id}#{path}` (`#L165`, `#L165-L180`, or a Markdown heading slug). For
-  the tree or edits, open a repo session (`repoOpenSession` + `repoReadFile`,
-  same fragments on `path`) or clone with `packageGetGitRemote`.
+- **Imports.** `kody:@scope/my-package/export-name` resolves **only in your
+  org**; another org's package (including `@kody` community packages) is
+  refused by publish checks and execute even with a grant. `communityFork` it
+  first. Static imports are the default: typed, publish-verified, visible in
+  the graph, zero per-call cost. See [Package reuse](#package-reuse).
+- **Snapshots.** Saved packages bundle a snapshot of each imported published
+  bundle; dependents keep it until they republish. Execute bundles per call and
+  always sees current versions.
+- **Declarations.** Every direct static `kody:@` import needs
+  `"dependencies": { "@scope/my-package": "*" }` in `package.json#kody` (`*` is
+  the latest published commit at publish). Mismatches fail checks; type-only
+  imports and `.d.ts` files do not count.
+- **Dynamic.** `import(packageSpecifier)` only from `execute` for caller-owned
+  or forked modules; the credential stamp gate refuses non-literal `import()`
+  in saved server code (exports, jobs, handlers, app server and their imports).
+- **`kody:runtime`** is host-owned and request-scoped; artifacts never persist
+  it.
+- **Typecheck** is opt-in via a root `tsconfig.json`: publish (and
+  `kody dev check`) then fails on errors in every `.ts` / `.tsx` reachable from
+  exports (including `types` targets), jobs and handlers, with that config
+  (TypeScript defaults to `strict`). No `node_modules`, so bare imports
+  (npm, `remix/*`, `kody:@…`, `node:*`) are `any`; bundling still resolves
+  them. Without it, publish only checks that job and handler entries default
+  export a function, and says source is not typechecked. Runs and rebuilds never
+  typecheck.
+- **Docs.** JSDoc every public export
+  ([Export JSDoc](../guides/package-authoring.md#export-jsdoc)); Purpose falls
+  back to `Package export.`. Search `package:{id}#{subpath}` returns one export
+  contract; `packageGet` returns all exports, signatures, JSDoc, types and
+  package-scoped secret FYI (names and `package_id`, never values), not
+  `README.md`, `AGENTS.md` or source. Read a file with `package:{id}#{path}`
+  (`#L165`, `#L165-L180`, or a heading slug), a repo session, or
+  `packageGetGitRemote`.
 
 ### Package reuse
 
-Package reuse follows two rules:
-
-1. **Name known when the code is written → static import.** Use
-   `import fn from 'kody:@scope/my-package/export-name'` from execute and from
-   other packages. This is the default.
-2. **Name is data → `import(specifier)`** of a caller-owned (or forked) module.
-   Exactly-once work uses [workflows](./workflows.md), not a second invoke
-   primitive. This rule is for `execute`: publish refuses a non-literal
-   `import()` in saved package server code, and static imports between two
-   packages cannot form a `kody.dependencies` cycle. See
-   [Saved package composition](../guides/package-lifecycle.md#saved-package-composition)
-   for the error text and the supported patterns.
+1. **Name known when writing → static import**, from execute and packages.
+2. **Name is data → `import(specifier)`** of a caller-owned or forked module,
+   from `execute` only. Exactly-once work uses [workflows](./workflows.md).
+   Static imports cannot form a `kody.dependencies` cycle
+   ([Saved package composition](../guides/package-lifecycle.md#saved-package-composition)
+   has the errors and patterns).
 
 ```ts
 import handleEvent from 'kody:@kentcdodds/event-subscriber/handle-event'
@@ -569,23 +528,14 @@ const result = await handleEvent({ event })
 const account = await profile({})
 ```
 
-Declare every static `kody:@` import in `package.json#kody.dependencies`.
-Imports resolve only in your org; `communityFork` another org's package first.
 `packageStorage()` on a static import reaches the declaring package's bucket.
-
-Interactive MCP `packageSubscriptionDispatch` is the post-publish subscription
-smoke test, not a composition primitive. External trusted clients that must call
-a named export over HTTP use inbound webhooks: declare one webhook per export,
-mint a handle with `webhookUrlMint`, register it with `webhookUrlApply` when a
-provider needs the URL, and POST JSON (`inputMode: "params"` and
-`Idempotency-Key` for first-party clients). See
-[Inbound webhooks](./webhooks.md).
-
-Scoped resolution is exact: `kody:@kentcdodds/google` selects that package only
-when it belongs to the caller's org. A package from another org, such as
-`kody:@kody/google`, is not runnable until you `communityFork` it into your org.
-To run someone else's live package, they
-[grant you access](../guides/package-sharing.md) and you connect to their org.
+`kody:@kentcdodds/google` resolves only if it is in the caller's org;
+`kody:@kody/google` needs a `communityFork`. To run someone else's live package,
+they [grant you access](../guides/package-sharing.md) and you connect to their
+org. `packageSubscriptionDispatch` is a smoke test, not composition. External
+HTTP callers of an export use [inbound webhooks](./webhooks.md) (one per
+export, `webhookUrlMint`, `webhookUrlApply`, `inputMode: "params"`,
+`Idempotency-Key`).
 
 ## Package storage
 
@@ -977,79 +927,47 @@ resolve hidden packages.
 
 ## Publish lock
 
-A package with a **`locked_at`** timestamp on its
-`/@username/{package-name}/settings` page (and on `packageList` / `packageGet`)
-keeps serving its current published tree. Agents and the five-minute reconcile
-job cannot advance `published_commit`. Use **`packageUpdate`** with
-**`changes: { locked: true }`** to lock a package. Agents cannot unlock. If an
-agent needs the package unlocked, it should send the owner to
-`/@{username}/{package-name}/settings` so they can click the lock icon.
-`packageUpdate` rejects **`changes.locked: false`** and returns that URL.
+A package with **`locked_at`** (Settings, `packageList`, `packageGet`) keeps
+serving its published tree; agents and the five-minute reconcile cannot advance
+`published_commit`. Lock with `packageUpdate` `changes: { locked: true }`.
+Agents cannot unlock: `changes.locked: false` is rejected with the
+`/@{username}/{package-name}/settings` URL, where the owner clicks the lock.
 
-When an agent pushes or saves a locked package, the commit still lands on
-Artifacts HEAD. Publish tools then return **`locked`** with an
-**`approval_url`** that names that commit:
-`/@{username}/{package-name}/approve-publish?commit=<sha>`. `<sha>` is the full
-40-character SHA-1 object id. A shorter prefix is rejected with "Use the full
-commit SHA (40 characters)". Opening that URL shows a file-by-file diff of the
-current published tree versus that commit. Clicking **Promote this commit** runs
-the real publish (checks, bundle artifacts, projections) for that SHA. Promoting
-one commit does not unlock the package.
+**Locked publishes.** Pushes and saves still land on HEAD; publish tools return
+`locked` with
+`approval_url: /@{username}/{package-name}/approve-publish?commit=<sha>` (full
+40-character SHA-1; prefixes fail with "Use the full commit SHA (40
+characters)"). The page diffs published versus that commit; **Promote this
+commit** runs the real publish. Promoting does not unlock.
 
-Unlocked packages use the same review page. When default-branch HEAD is newer
-than the last publish, owners see **Publish changes** on the Repo tab and a
-**Publishing** panel on Settings. Both open
-`/@{username}/{package-name}/approve-publish?commit=<sha>`, where `<sha>` is the
-full 40-character SHA-1 of the resolved default-branch HEAD, to publish with
-**Publish HEAD**. Visitors may still see a non-interactive status when HEAD is
-ahead. The five-minute reconcile job still auto-publishes unlocked packages;
-this page is the explicit website path. Reconcile starts a durable publish run
-for the pushed HEAD and moves on, so a publish that takes minutes still lands.
-The run builds on Kody cloud and counts toward the account's concurrent workflow
-limit like any publish; when no slot is free, reconcile tries again on a later
-tick. A HEAD whose run fails its checks or dies is skipped for six hours; push a
-fix, or publish it yourself with `kody package publish` or
-`packagePublishExternalPush`. Both start a durable run at once. Unless the call
-brings a build (the CLI's `--build local` and `--build context` prepare one
-first), the run picks where it builds (an execution context or Kody cloud) after
-that. `packagePublishExternalPush` returns the workflow id; the CLI follows the
-run to its result.
+**Unlocked packages** use the same page: when HEAD is ahead, owners see
+**Publish changes** (Repo tab) and **Publishing** (Settings), leading to
+**Publish HEAD**; visitors see read-only status. Reconcile still auto-publishes:
+it starts a durable cloud run for HEAD (counts toward concurrent workflows;
+retries on a later tick when full). A HEAD whose run fails or dies is skipped
+for six hours; push a fix or run `kody package publish` /
+`packagePublishExternalPush` (durable run at once; build location chosen after
+unless `--build local` / `--build context`). The tool returns the workflow id;
+the CLI follows the run.
 
-Package source lookup for Git remotes and external publish uses the org bound to
-the connection. If a leaf or package id is missing there, the
-[lookup hint](../../packages/worker/src/package-registry/other-org-package-hint.ts)
-can name a readable match in another org when the caller's credential can select
-that org. Bind to that org before retrying. A fully scoped name does not trigger
-the other-org hint.
-
-Reconcile attributes the publish to the recorded Git pusher or uses the
-`packageGetGitRemote` write-token holders to resolve attribution. See
-[Who the app runs as](../guides/package-apps.md#who-the-app-runs-as) for how
-that affects app authority.
-
-Once a package is listed, publishing or promoting advances the public community
-listing with the runtime — see
-[Listing vs publish and promote](./community-packages.md#listing-vs-publish-and-promote).
-`packagePublishExternalPush` may still include a `listing` hint if auto-sync has
-not caught up yet.
-
-Fleet package-codemod apply for `head-and-published` codemods does the same HEAD
-write on locked packages: the transform commits and pushes so you can review it
-the next time you publish. It does not skip locked packages, and it does not
-move `published_commit`. Codemods with `applyMode: 'published-only'` (today:
-`0012`) finalize `published_commit` even when locked (`allowLockedPublish`). If
-that leaves pending HEAD as a sibling of the new published tip, **Publish HEAD**
-/ approve-publish still promotes that commit (`allowForce` with the owner click
-as overwrite confirmation).
-
-When a provider token is coarser than the job — Gmail has `gmail.send` but no
-drafts-only scope — the lock is the real grant. Worked example:
-[Gmail drafts without send](../guides/locked-gmail-drafts.md).
-
-Publish lock does not shrink an OAuth token or an MCP connector. To keep a
-connected MCP server off execute and other packages, lock the **server** to this
-package instead:
-[Lock an MCP server to a package](../guides/locked-mcp-server.md).
+- **Lookup.** Git remotes and external publish resolve in the connection's org;
+  a missing leaf or id may get an
+  [other-org hint](../../packages/worker/src/package-registry/other-org-package-hint.ts)
+  (not for fully scoped names). Bind to that org and retry.
+- **Attribution.** Reconcile uses the recorded Git pusher or
+  `packageGetGitRemote` token holders
+  ([Who the app runs as](../guides/package-apps.md#who-the-app-runs-as)).
+- **Listings** advance with publish or promote
+  ([Listing vs publish and promote](./community-packages.md#listing-vs-publish-and-promote));
+  `packagePublishExternalPush` may include a `listing` hint.
+- **Codemods.** `head-and-published` codemods still commit to locked HEAD
+  without moving `published_commit`. `applyMode: 'published-only'` (today
+  `0012`) finalizes even when locked (`allowLockedPublish`); a sibling pending
+  HEAD is still promotable (`allowForce`, the owner click confirms).
+- **Narrow grants.** When a token is coarser than the job, the lock is the real
+  grant ([Gmail drafts without send](../guides/locked-gmail-drafts.md)). It
+  does not narrow OAuth tokens or MCP connectors; for those,
+  [lock the MCP server to a package](../guides/locked-mcp-server.md).
 
 ## Approval when credential needs change
 
