@@ -182,11 +182,13 @@ export default (input) => kody.packageGetGitRemote({ name: input.name, scope: 'w
 		},
 	})
 	expect(remoteResult.isError).not.toBe(true)
-	const remote = remoteResult.structuredContent?.result as {
-		package_id: string
-		remote: string
-		git_extra_header: string
-		git_author: { name: string; email: string }
+	const { result: remote } = remoteResult.structuredContent as {
+		result: {
+			package_id: string
+			remote: string
+			git_extra_header: string
+			git_author: { name: string; email: string }
+		}
 	}
 	const dir = await mkdtemp(join(tmpdir(), 'merge-review-'))
 	const branch = 'browser-review'
