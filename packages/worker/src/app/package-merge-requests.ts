@@ -1,3 +1,8 @@
+/**
+ * Package merge request operations for the website and MCP. Start with the
+ * public open, list, review, and merge functions; the migration and history
+ * helpers serve platform-managed changes.
+ */
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
@@ -496,19 +501,27 @@ async function sourceGit(input: { env: Env; package: SavedPackageRecord }) {
 async function liveRequest(input: {
 	env: Env
 	request: PackageMergeRequest
+	packageGit?: {
+		savedPackage: SavedPackageRecord
+		git: Awaited<ReturnType<typeof sourceGit>>
+	}
 }): Promise<PackageMergeRequest> {
 	if (input.request.status !== 'open') return input.request
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.request.ownerUserId as OwnerId,
-		packageId: input.request.packageId,
-	})
+	const savedPackage =
+		input.packageGit?.savedPackage ??
+		(await getSavedPackageById(input.env.APP_DB, {
+			userId: input.request.ownerUserId as OwnerId,
+			packageId: input.request.packageId,
+		}))
 	if (!savedPackage) {
 		throw new PackageMergeRequestError('Package not found.', 'not_found')
 	}
-	const git = await sourceGit({
-		env: input.env,
-		package: savedPackage,
-	})
+	const git =
+		input.packageGit?.git ??
+		(await sourceGit({
+			env: input.env,
+			package: savedPackage,
+		}))
 	const refs = await listArtifactServerRefs({
 		remote: git.info.remote,
 		token: git.token,
@@ -957,8 +970,12 @@ export async function getPackageMergeRequestForPackage(input: {
 	if (!request) {
 		throw new PackageMergeRequestError('Merge request not found.', 'not_found')
 	}
-	const live = await liveRequest({ env: input.env, request })
 	const git = await sourceGit({ env: input.env, package: access.savedPackage })
+	const live = await liveRequest({
+		env: input.env,
+		request,
+		packageGit: { savedPackage: access.savedPackage, git },
+	})
 	return {
 		...live,
 		current_base_commit: git.head.commit,

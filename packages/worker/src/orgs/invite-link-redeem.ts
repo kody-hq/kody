@@ -8,7 +8,10 @@ import {
 	resolveGrantPermissions,
 	type GrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
-import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import {
+	readStoredOrgPermissions,
+	type OrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import {
@@ -224,7 +227,9 @@ async function directUserGrant(
 		.all<{ permission: OrgPermission }>()
 	return {
 		id: grant.id,
-		permissions: (permissions.results ?? []).map((row) => row.permission),
+		permissions: readStoredOrgPermissions(
+			(permissions.results ?? []).map((row) => row.permission),
+		),
 	}
 }
 

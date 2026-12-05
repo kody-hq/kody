@@ -17,8 +17,14 @@ export const accountConnectionResources = [
 ] as const
 export const jobResources = [
 	'loadJobsPage',
+	'loadJobDetail',
+	'loadJobParams',
+	'loadJobRecentRuns',
 	'loadActivityPage',
+	'loadActivityRun',
+	'loadActivitySummary',
 	'loadWorkflowsPage',
+	'loadWorkflowDetail',
 	'loadUsagePage',
 ] as const
 
@@ -27,7 +33,7 @@ export const jobResources = [
 export async function settleAccountMutation(
 	client: QueryClient,
 	actorKey: string | null,
-	resources: readonly PageResource[],
+	resources: ReadonlyArray<PageResource>,
 	options: { orgSlug?: string | null; shell?: boolean } = {},
 ) {
 	const matches = (query: Query) =>

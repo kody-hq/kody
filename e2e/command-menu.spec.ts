@@ -1,4 +1,9 @@
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	createRequestGate,
+	expect,
+	test,
+	waitForClientHydration,
+} from './playwright-utils.ts'
 import { saveKeyThroughUi } from './account-fixtures.ts'
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
@@ -79,12 +84,39 @@ test('resource search finds a saved credential without exposing its value', asyn
 	})
 	await login({ email: user.email, password: user.password, mode: 'login' })
 	const value = `sk-command-private-${Date.now()}`
-	await saveKeyThroughUi(page, {
-		name: `COMMAND_SEARCH_KEY_${'X'.repeat(40)}`,
-		value,
-		description: 'Command search fixture',
-		allowedHosts: ['api.example.com'],
+	const refresh = createRequestGate()
+	const isCredentialRead = (url: URL) => {
+		const prefix = '/_serverFn/'
+		return (
+			url.pathname.startsWith(prefix) &&
+			Buffer.from(url.pathname.slice(prefix.length), 'base64url')
+				.toString()
+				.includes('loadCredentialsPage')
+		)
+	}
+	await page.route(isCredentialRead, async (route) => {
+		await refresh.promise
+		await route.continue()
 	})
+	try {
+		await saveKeyThroughUi(page, {
+			name: `COMMAND_SEARCH_KEY_${'X'.repeat(40)}`,
+			value,
+			description: 'Command search fixture',
+			allowedHosts: ['api.example.com'],
+		})
+		await expect(
+			page.getByRole('link', { name: 'View credential' }),
+		).toBeVisible()
+		const refreshed = page.waitForResponse((response) =>
+			isCredentialRead(new URL(response.url())),
+		)
+		refresh.resolve()
+		expect((await refreshed).ok()).toBe(true)
+	} finally {
+		refresh.resolve()
+		await page.unroute(isCredentialRead)
+	}
 	await page.goto('/account')
 	await waitForClientHydration(page)
 	await page.keyboard.press(`${mod}+k`)

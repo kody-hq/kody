@@ -80,8 +80,15 @@ export function isStaleRouteChunkLoadError(error: unknown) {
  * `default` covers non-split / omitted `exportName` (KODY-A1); the rest cover
  * split route chunks (KODY-BJ / issue 7811018247 reading `'component'`).
  */
-const tanstackSplitExportName =
-	'(?:default|component|pendingComponent|errorComponent|notFoundComponent|loader)'
+export const tanstackSplitExportNames = [
+	'default',
+	'component',
+	'pendingComponent',
+	'errorComponent',
+	'notFoundComponent',
+	'loader',
+] as const
+const tanstackSplitExportName = `(?:${tanstackSplitExportNames.join('|')})`
 
 /**
  * TanStack `lazyRouteComponent` / `lazyFn` do `res[exportName ?? 'default']`

@@ -50,15 +50,22 @@ synchronous, for callers that already hold the compiled permissions.
    `profile_grant`, and Owner status does not bypass it. Unprofiled requests
    load no chain. `package:write`, `package:delete`, and `package:publish`
    handlers call `authorizePackageWrite` once the saved package row is known.
-   Handlers that read or execute one saved package call `authorize` with
-   `package:read` or `package:execute` on `packageResource`, and lists filter
-   rows with `checkPermission`. Creating a saved package goes through
-   `authorizePackageCreate`: `packageSave` and `packageGetGitRemote` when the
-   package does not exist yet, `communityFork`, and `repoPromoteToPackage`. It
-   requires org-level `package:create` (grantable on the org, unlike
-   `package:write`). `packageGetGitRemote` create mode mints a write remote for
-   the package it just created on that check alone; it grants nothing on other
-   packages. Plain repo create stays an org-level `package:create` check.
+   Handlers that read one saved package (its source files, manifest, export
+   contracts, or detail record) call `authorizePackageRead` once the row is
+   known and before loading any of them: `packageGet`, repo session reads, and
+   search `package:` entity detail. Search entity detail reports a denied
+   package with the same `Saved package not found for this user.` error as a
+   missing one, and an exact package identity query hides a package the caller
+   cannot see, so search does not confirm a package exists. `packageGet` keeps
+   its 403. Handlers that execute one call `authorize` with `package:execute` on
+   `packageResource`, and lists filter rows with `checkPermission`. Creating a
+   saved package goes through `authorizePackageCreate`: `packageSave` and
+   `packageGetGitRemote` when the package does not exist yet, `communityFork`,
+   and `repoPromoteToPackage`. It requires org-level `package:create` (grantable
+   on the org, unlike `package:write`). `packageGetGitRemote` create mode mints
+   a write remote for the package it just created on that check alone; it grants
+   nothing on other packages. Plain repo create stays an org-level
+   `package:create` check.
 
 ### Access compilation
 
@@ -70,11 +77,15 @@ collaborators start with `search:read` plus applicable grants. A
 `package:execute` grant also adds `org:execute` for ad-hoc code. Automation
 compiles for its enabler; a request with no person has no compiled access.
 
-For grant-based compiles, `access_cache` rows are keyed by org access epoch and
-expire at the earliest applicable grant expiry. The per-request memo also checks
-that expiry. `compileAccessForRequests` groups requests by actor and batches
-reads across orgs, returning results in input order. Profile grants narrow
-access in the separate profile-chain step, not in the person's compile.
+The compiler normalizes stored `integration:view` to `integration:read` and
+`secret:read` to `secret:read_local` through the
+[stored-permission reader](../../../packages/shared/src/org-permissions.ts). For
+grant-based compiles, `access_cache` rows are keyed by org access epoch and
+expire at the earliest applicable grant expiry. A row with a different compile
+format is rebuilt. The per-request memo also checks grant expiry.
+`compileAccessForRequests` groups requests by actor and batches reads across
+orgs, returning results in input order. Profile grants narrow access in the
+separate profile-chain step, not in the person's compile.
 
 **Member permissions.** A team org's `members_can_create_packages` (default off)
 and `members_can_create_credentials` (default on) columns on `orgs` add
@@ -171,10 +182,10 @@ denials that can fire.
 
 **Credential resolution** goes through one door,
 `resolveCredential({ orgId, actor, packageStamp, credential })`
-(`credentials/resolve-credential.ts`): fetch `{{secret:…}}` /
-`{{integration-token:…}}` / vault placeholders, `secretJwtSign`,
-`packageSecrets`, webhook verification, challenge, and apply secrets,
-`integrationTokenRefresh`, and connected MCP server calls. Each call:
+(`credentials/resolve-credential.ts`): `credential(key)` clients, legacy secret,
+integration-token, and vault placeholders, `secretJwtSign`, `packageSecrets`,
+webhook verification, challenge, and apply secrets, `integrationTokenRefresh`,
+and connected MCP server calls. Each call:
 
 1. re-checks that the acting person still has access to `orgId` (live
    membership, team, or outside-collaborator grant; org active), once per
@@ -299,8 +310,12 @@ passes:
   resolves the name on each check. A pause on a vault with no binding is
   recorded as `secret-provider` and resolves the provider id to its live binding
   on each check, never to a stored secret of the same name.
-- The next event checks again and resumes a paused enablement once access is
-  back. There is never a fallback to another person, credential, or Owner.
+- The [run gate](../../../packages/worker/src/enablements/run-gate.ts) rechecks
+  paused enablements on the next matching event and resumes them when access
+  returns. A `profile_inactive` pause requires turning the enablement on with an
+  active credential. A permission-read error aborts planning rather than
+  becoming a pause reason. The gate checks the stored enabler without falling
+  back to another person.
 - No `on` enablement means nothing runs: a scheduled tick is skipped, a webhook
   with only `off` enablements answers 404 before rate limiting, and one with no
   enablement or a paused enablement answers 409 `enablement_not_on` with its
@@ -317,8 +332,13 @@ Subscriptions also apply an audience rule (`subscriptionEnablerScope`):
   can see the resource the event is about (`enablerCanSee`). Run errors with no
   package or job reach Owners only.
 
-People turn jobs and subscriptions on for themselves with `enablementEnable`;
-webhooks turn on only through Approve, including after being turned off.
+People turn jobs and subscriptions on for themselves with `enablementEnable`. A
+webhook or inbound-email sender rule turns on first only through Approve. After
+its enabler turns it off, that enabler can turn it back on with
+`enablementEnable` only when nothing changed since the recorded approval (same
+URL or sender, credential picks, destination, package capabilities and needs,
+and scopes at least as broad); anything else needs Approve again
+([approved re-enable tests](../../../packages/worker/src/enablements/approved-reenable.node.test.ts)).
 `enablementDisable` turns an enablement off (the enabler or an Owner);
 `enablementList` lists them. An off webhook answers 404 before rate limiting.
 Publishing never turns anything on, and neither does minting a webhook URL: the
@@ -342,7 +362,11 @@ const visible = packages.filter((pkg) =>
 - `checkPermission(access, permission, resource)` is one decision.
 - `canSeeResource` is list and search visibility: the request holds some
   permission on the resource. An execute-only grant still shows the package so
-  it can be invoked; reading its source or skills needs `package:read`.
+  it can be invoked; reading its source, skills, or entity detail needs
+  `package:read` (`authorizePackageRead`, tested in
+  [search-detail-package-access.node.test.ts](../../../packages/worker/src/mcp/tools/search-detail-package-access.node.test.ts)
+  and
+  [package-search-identity-grants.node.test.ts](../../../packages/worker/src/mcp/tools/package-search-identity-grants.node.test.ts)).
 - `runWithRequestPermissions` binds the compiled permissions for deep call sites
   that carry no caller context. Package import resolution reads them with
   `getRequestPermissions` and checks `package:execute` on each imported package.
@@ -403,6 +427,19 @@ checks it in the same dispatch path as `authorizeSurface`:
   capabilities where only some inputs qualify. `accessGrant` and `accessRevoke`
   use it for org grants that carry `member:*` or `billing:*` permissions, or
   that replace or revoke a grant that does.
+
+If loading effective permissions (compiled grants, profile chain, or credential
+locks) throws an error other than `McpCallerError`,
+[`authorize`](../../../packages/worker/src/authorization/authorize.ts) throws
+`AuthorizationUnavailableError` instead of deciding access. Failed loads are not
+memoized, so another check on the same request can retry the load. Open API
+[maps the error](../../../packages/worker/src/open-api/errors.ts) to 503
+`authorization_unavailable` with `Retry-After`. A package run whose Kody call
+got that answer fails with the same code, which webhook dispatch and runs retry
+within their bounded budgets. A real denial (`missing_permission` and the other
+`AuthorizationError` codes for authenticated callers) stays a 403 and is not an
+[infrastructure retry](../../../packages/worker/src/package-invocations/infrastructure-codes.node.test.ts).
+Open API maps `unauthenticated` to 401.
 
 `isLivePersonRequest` (`packages/worker/src/authorization/authorize.ts`) is the
 one definition of a live person: an actor plus a credential kind of `session`,
@@ -927,6 +964,14 @@ maintenance mutation that previews or deletes leftover `community_forks` rows
 whose entity source and saved package are both gone. It can name those fork,
 package, and source ids because operators need them to confirm the row. Healthy
 inert forks (source present, no `saved_packages` row) are not orphans.
+
+**Admins can read identifier-free aggregate counts across orgs.** Read-only
+admin reports may count rows across every org when the output carries only
+totals and per-bucket counts, never ids, names, emails, or a value tied to one
+person or org. `adminRecapRollupReport` is one: it counts
+`recap_monthly_rollups` rows, people, orgs, and months per source, plus NULL
+counts per field, to verify the recap backfill. A report that needs any
+identifier belongs under one of the other boundaries above.
 
 New fork and rating writes enqueue an opaque activity id for durable
 `community.activity.recorded` package-subscription delivery. The Queue consumer

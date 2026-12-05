@@ -10,6 +10,8 @@ import {
 	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
 import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
+import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import { ExecuteRateLimitedError } from '#mcp/execute-admission.ts'
 import { findWalletGuardLimitError } from '#worker/wallet-guard/enforce.ts'
 import {
@@ -127,6 +129,7 @@ const platformApiErrorCodes = [
 	'entitlement_limit',
 	'capability_error',
 	'quarantined_inbound_reply',
+	'authorization_unavailable',
 	'package_import_unresolved',
 	'package_import_unpublished',
 	'unsupported_dynamic_package_import',
@@ -255,6 +258,15 @@ export function toApiError(
 				claim_capability: error.payload.claim_capability,
 				claim_finish_capability: error.payload.claim_finish_capability,
 			},
+			cause: error,
+		})
+	}
+	if (error instanceof AuthorizationUnavailableError) {
+		return new ApiError({
+			status: 503,
+			code: error.code,
+			message: error.message,
+			headers: { 'Retry-After': String(error.retryAfterSeconds) },
 			cause: error,
 		})
 	}
@@ -514,11 +526,16 @@ export function toApiError(
 	// with Retry-After rather than becoming a 400 invalid_request. Match only
 	// non-caller entries: a McpCallerError message can echo caller input (for
 	// example a job id of "SQLITE_BUSY") and must not turn a 404 into a 503.
-	const transientD1Entry = getErrorCauseChain(error).find(
-		(entry) =>
-			!(entry instanceof McpCallerError) &&
-			isRetryableD1LockMessage(getErrorMessage(entry)),
-	)
+	// An Artifacts git request that lost its connection carries the same bare
+	// "Network connection lost." a D1 binding does (KODY-DW); it is mapped as
+	// an Artifacts failure below.
+	const transientD1Entry = isArtifactsGitTransientRemapError(error)
+		? undefined
+		: getErrorCauseChain(error).find(
+				(entry) =>
+					!(entry instanceof McpCallerError) &&
+					isRetryableD1LockMessage(getErrorMessage(entry)),
+			)
 	if (transientD1Entry !== undefined) {
 		captureInfraHiccup({
 			kind: 'd1_transient',
@@ -536,9 +553,15 @@ export function toApiError(
 	}
 	if (isMcpCallerError(error) || isJobIntervalFloorError(error)) {
 		const message = getErrorMessage(error)
-		return /\bnot found\b/i.test(message)
-			? notFound(message)
-			: invalidRequest(message)
+		if (/\bnot found\b/i.test(message)) return notFound(message)
+		// A trigger refusal keeps its reason, so a client can tell "needs
+		// approval" from a bad request without parsing the message.
+		return invalidRequest(
+			message,
+			error instanceof TriggerEnablementError
+				? { code: error.code }
+				: undefined,
+		)
 	}
 	if (error instanceof EncodedPlaceholderError) {
 		return invalidRequest(error.message)

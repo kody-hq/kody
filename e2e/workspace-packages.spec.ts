@@ -55,7 +55,7 @@ test.beforeAll(async () => {
 					builder.onResolve(
 						{
 							filter:
-								/^(?:@tanstack\/react-router|#start\/server\/org-management)$|use-matched-page-scope\.ts$|site-link\.tsx$/,
+								/^(?:@tanstack\/react-router|#start\/server\/org-management)$|page-query\.ts$|use-matched-page-scope\.ts$|site-link\.tsx$/,
 						},
 						(args) => ({ path: args.path, namespace: 'stub' }),
 					)
@@ -64,12 +64,16 @@ test.beforeAll(async () => {
 						loader: 'tsx',
 						contents:
 							args.path === '@tanstack/react-router'
-								? `export function isNotFound(){return false} export function useRouter(){return {navigate:async({href})=>history.pushState({},'',href)}}`
-								: args.path.includes('site-link')
-									? `export function SiteLink({href,children,reloadDocument,...props}){return <a href={href} {...props}>{children}</a>}`
-									: args.path.includes('org-management')
-										? `export async function loadOrgRepositories(){throw Error('Not used by rendering fixture')}`
-										: `export function useMatchedPageScope(){return {actorKey:'jane'}}`,
+								? `export function isNotFound(){return false} export function isRedirect(){return false} export function useRouter(){return {navigate:async({href})=>history.pushState({},'',href)}}`
+								: // The fixture passes `query` in, so the page-query layer (and
+									// its server-aware imports) never runs here.
+									args.path.endsWith('page-query.ts')
+									? `export function createPageQuery(){return ()=>({})}`
+									: args.path.includes('site-link')
+										? `export function SiteLink({href,children,reloadDocument,...props}){return <a href={href} {...props}>{children}</a>}`
+										: args.path.includes('org-management')
+											? `export async function loadOrgRepositories(){throw Error('Not used by rendering fixture')}`
+											: `export function useMatchedPageScope(){return {actorKey:'jane'}}`,
 					}))
 				},
 			},

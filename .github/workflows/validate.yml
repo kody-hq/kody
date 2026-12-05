@@ -416,7 +416,7 @@ jobs:
       # (tools/test-module-map.ts).
       - name: 🗺️ Upload test module map
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: test-module-map-node-unit-${{ matrix.shard }}
           path: ${{ github.workspace }}/.tmp/test-module-map/node-unit.json
@@ -504,7 +504,7 @@ jobs:
 
       - name: 🗺️ Upload test module map
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: test-module-map-workers-unit-${{ matrix.shard }}
           path: ${{ github.workspace }}/.tmp/test-module-map/workers-unit.json
@@ -600,7 +600,7 @@ jobs:
 
       - name: 🗺️ Upload test module map
         if: success() && env.RETRY == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: test-module-map-workers-unit-${{ matrix.shard }}
           path: ${{ github.workspace }}/.tmp/test-module-map/workers-unit.json
@@ -731,6 +731,8 @@ jobs:
       # crash signature — genuine test failures never retry.
       # E2E_SHARD is an Nx env input; cached shards restore blob-report.
       - name: 🎭 Playwright E2E
+        env:
+          VITE_KODY_PERF_PROBE: '1'
         run: |
           # No pipefail: the runner's implicit `bash -e` would abort on the
           # failing pipeline before the flake check; PIPESTATUS captures the
@@ -762,7 +764,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-blob-report-${{ matrix.shard }}
           path: blob-report
@@ -774,7 +776,7 @@ jobs:
       # in the job log are diagnosable (see e2e/web-server-liveness.ts).
       - name: 📤 Upload Wrangler e2e logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: e2e-wrangler-logs-${{ matrix.shard }}
           path: logs.local/
@@ -855,7 +857,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 3
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ui-verify
           path: .tmp/ui-verify
@@ -932,7 +934,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-report-merged
           path: playwright-report
@@ -1050,6 +1052,8 @@ jobs:
         uses: ./.github/actions/setup-validate
         with:
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
+          # test/app-check-run.test.ts runs axe in Chromium.
+          playwright: 'true'
 
       - name: 🔌 OpenAPI client check
         run: npm run cli:openapi:check
@@ -1108,7 +1112,7 @@ jobs:
         run: npm test -w @kodycodes/dev-runtime
 
       # The CLI suite skips this test when the runtime is not built.
-      - name: 🧪 kody dev with mapped local deps
+      - name: 🧪 kody dev on local Kody (mapped deps, client)
         working-directory: packages/cli
         env:
           KODY_REQUIRE_DEV_RUNTIME: '1'
@@ -1118,6 +1122,7 @@ jobs:
         run:
           npx tsx --test --test-force-exit
           test/dev-local-kody-mapped-deps.test.ts
+          test/dev-local-kody-client.test.ts
 
   cli_windows:
     # Windows paths, shells, keyring, and installers (kody daemon, host
@@ -1423,7 +1428,7 @@ jobs:
       - name: 📤 Upload timing artifact
         # Bench / no_cache dispatches only — keep normal push/PR runs quiet.
         if: always() && !cancelled() && env.VALIDATE_NO_CACHE == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: >-
             validate-timings-${{ env.VALIDATE_RUNNER }}-nocache-${{

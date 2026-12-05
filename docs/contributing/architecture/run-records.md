@@ -1,5 +1,10 @@
 # Run records
 
+An execution-context run can receive a hop recording pointer after its terminal
+record is written. The samples are not run metadata. They live in a private R2
+artifact scoped to the run record owner and are read through `runGet` with the
+same authorization as the run itself.
+
 Kody records what each runtime surface ran and how it ended so users (and their
 agents) can debug failures without scanning platform logs. This document
 describes the contract, the per-user Durable Object store, persistence policy,
@@ -418,7 +423,9 @@ After a successful terminal `finishRun` with `status: 'error'`,
 user’s packages that declare the topic (see
 `packages/worker/src/run-records/package-subscriptions.ts` and
 [Package subscriptions](../../guides/package-subscriptions.md)). Emission skips
-`surface === 'subscription'` so a failing notifier cannot recurse. Discovery and
+`surface === 'subscription'` so a failing notifier cannot recurse, and skips
+child runs (`parentRunId`, such as an execution-context run): the parent's
+record carries the same outcome, so each failed run notifies once. Discovery and
 invocation infrastructure failures are warned, never thrown into the observed
 run path. There is no Queue for this topic.
 

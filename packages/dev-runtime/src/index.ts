@@ -35,6 +35,7 @@ import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import { startMockArtifactsGitServer } from '../../../tools/mock-artifacts-git-server.ts'
 import {
+	buildSeedFeatureFlagOrgOverrideSql,
 	buildSeedUserSql,
 	seedStableUserIdFromEmail,
 } from '../../../tools/seed-sql.ts'
@@ -217,41 +218,96 @@ function publishClaim(target: string, replace: boolean) {
 	}
 }
 
-function claimOwnerIsLive(file: string) {
-	const owner = Number.parseInt(readFileSync(file, 'utf8'), 10)
-	return owner === process.pid || (owner > 0 && isLiveProcess(owner))
+function claimOwner(file: string) {
+	return Number.parseInt(readFileSync(file, 'utf8'), 10)
+}
+
+/**
+ * Take `file` for this process, or return the pid that holds it. A claim
+ * whose owner `isHeld` rejects is taken over under a `.lock` directory,
+ * rechecking the owner inside it.
+ */
+function claimFile(
+	file: string,
+	isHeld: (owner: number) => boolean,
+): { claimed: true } | { claimed: false; owner: number } {
+	try {
+		publishClaim(file, false)
+		return { claimed: true }
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+	}
+	let owner = claimOwner(file)
+	if (isHeld(owner)) return { claimed: false, owner }
+	const lock = `${file}.lock`
+	try {
+		mkdirSync(lock)
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+			return { claimed: false, owner }
+		}
+		throw error
+	}
+	try {
+		owner = claimOwner(file)
+		if (isHeld(owner)) return { claimed: false, owner }
+		publishClaim(file, true)
+		return { claimed: true }
+	} finally {
+		rmdirSync(lock)
+	}
 }
 
 /**
  * Claim `port` for this process across every local runtime. A free port is
  * released until Wrangler binds it, so a runtime starting in another process
  * (parallel test files, two `kody dev`s) could otherwise bind it first and
- * answer this origin's `/health`. A claim of an exited process is taken over
- * under a `.lock` directory, rechecking the owner inside it.
+ * answer this origin's `/health`.
  */
 function claimPort(port: number) {
 	mkdirSync(portClaimDir, { recursive: true })
-	const file = join(portClaimDir, String(port))
-	try {
-		publishClaim(file, false)
-		return true
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+	return claimFile(
+		join(portClaimDir, String(port)),
+		(owner) => owner === process.pid || (owner > 0 && isLiveProcess(owner)),
+	).claimed
+}
+
+const openStateDirs = new Set<string>()
+
+export class DevStateInUseError extends Error {
+	readonly code = 'dev_state_in_use'
+	readonly stateDir: string
+	readonly ownerPid: number
+	constructor(stateDir: string, ownerPid: number) {
+		super(
+			`Local Kody state at ${stateDir} is already in use by process ${ownerPid}.`,
+		)
+		this.name = 'DevStateInUseError'
+		this.stateDir = stateDir
+		this.ownerPid = ownerPid
 	}
-	if (claimOwnerIsLive(file)) return false
-	const lock = `${file}.lock`
-	try {
-		mkdirSync(lock)
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
-		throw error
-	}
-	try {
-		if (claimOwnerIsLive(file)) return false
-		publishClaim(file, true)
-		return true
-	} finally {
-		rmdirSync(lock)
+}
+
+/**
+ * One runtime per state dir: its D1/Durable Object files and saved ports
+ * belong to whichever runtime opened it first, until that one closes or dies.
+ */
+function openStateDir(stateDir: string) {
+	const file = join(stateDir, 'runtime.pid')
+	const result = claimFile(file, (owner) =>
+		owner === process.pid
+			? openStateDirs.has(stateDir)
+			: owner > 0 && isLiveProcess(owner),
+	)
+	if (!result.claimed) throw new DevStateInUseError(stateDir, result.owner)
+	openStateDirs.add(stateDir)
+	return () => {
+		openStateDirs.delete(stateDir)
+		try {
+			if (claimOwner(file) === process.pid) unlinkSync(file)
+		} catch {
+			// Already gone.
+		}
 	}
 }
 
@@ -517,6 +573,19 @@ function stopChild(child: ChildProcess) {
 	})
 }
 
+/** `fetch failed` alone hides why; undici puts the reason on `cause`. */
+function describeFetchError(error: unknown) {
+	if (!(error instanceof Error)) return String(error)
+	const cause = error.cause
+	const detail =
+		cause instanceof Error
+			? [(cause as { code?: unknown }).code, cause.message]
+					.filter((part) => typeof part === 'string' && part !== '')
+					.join(' ')
+			: ''
+	return detail ? `${error.message}: ${detail}` : error.message
+}
+
 async function waitForOk(
 	url: string,
 	timeoutMs: number,
@@ -540,7 +609,7 @@ async function waitForOk(
 			if (response.ok) return
 			lastError = `HTTP ${response.status}`
 		} catch (error) {
-			lastError = error instanceof Error ? error.message : String(error)
+			lastError = describeFetchError(error)
 		}
 		await new Promise((done) => setTimeout(done, 250))
 	}
@@ -598,13 +667,7 @@ async function login(origin: string, state: LocalState) {
 	return cookies.join('; ')
 }
 
-export async function startDevRuntime(
-	input: StartDevRuntimeInput,
-): Promise<DevRuntime> {
-	const distDir = input.distDir ?? defaultDistDir()
-	const stateDir = resolve(input.stateDir)
-	const persistDir = join(stateDir, 'wrangler')
-	mkdirSync(persistDir, { recursive: true })
+async function openSavedPorts(stateDir: string, input: StartDevRuntimeInput) {
 	const state = readOrCreateState(stateDir, input.username)
 	if (!state.ports || (input.port && input.port !== state.ports.origin)) {
 		state.ports = {
@@ -614,21 +677,45 @@ export async function startDevRuntime(
 		}
 		writeLocalState(stateDir, state)
 	}
+	const ports = state.ports
 	// Saved ports keep their numbers (the origin is persisted); claiming them
 	// stops another runtime's getFreePort from handing them out while we run.
-	for (const saved of Object.values(state.ports)) claimPort(saved)
+	for (const saved of Object.values(ports)) claimPort(saved)
+	const git = await startMockArtifactsGitServer({
+		root: join(stateDir, 'artifacts-git'),
+		port: ports.git,
+	}).catch((error: unknown) => {
+		if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error
+		throw new Error(
+			`Port ${ports.git}, saved for local Kody state at ${stateDir}, is in use by another process. Stop that process (find it with \`lsof -nP -iTCP:${ports.git} -sTCP:LISTEN\`), or delete ${stateDir} to start over on new ports.`,
+		)
+	})
+	return { state: { ...state, ports }, git }
+}
+
+export async function startDevRuntime(
+	input: StartDevRuntimeInput,
+): Promise<DevRuntime> {
+	const distDir = input.distDir ?? defaultDistDir()
+	const stateDir = resolve(input.stateDir)
+	const persistDir = join(stateDir, 'wrangler')
+	mkdirSync(persistDir, { recursive: true })
+	const closeStateDir = openStateDir(stateDir)
+	const { state, git } = await openSavedPorts(stateDir, input).catch(
+		(error: unknown) => {
+			closeStateDir()
+			throw error
+		},
+	)
 	const port = state.ports.origin
 	const mockPort = state.ports.mockCloudflare
 	const origin = `http://localhost:${port}`
 	const mockCloudflareOrigin = `http://127.0.0.1:${mockPort}`
 	const children: Array<ChildProcess> = []
-	const git = await startMockArtifactsGitServer({
-		root: join(stateDir, 'artifacts-git'),
-		port: state.ports.git,
-	})
 	const close = async () => {
 		await Promise.all(children.map(stopChild))
 		await git.close()
+		closeStateDir()
 	}
 	try {
 		const configs = writeStateConfigs({
@@ -688,6 +775,16 @@ export async function startDevRuntime(
 			state.apiToken = token.token
 			writeLocalState(stateDir, state)
 		}
+		// Local dev sandbox enables package Wasm so packages with server .wasm
+		// imports work in `kody dev` without widening the production rollout.
+		executeLocalD1Sql({
+			persistDir,
+			databaseId: 'local-app_db',
+			sql: `${buildSeedFeatureFlagOrgOverrideSql({
+				ownerEmail: state.email,
+				flagKey: 'package-wasm-modules',
+			})}\n`,
+		})
 		input.onStatus?.('Starting local Kody workers...')
 		const mock = spawnWrangler({
 			args: [

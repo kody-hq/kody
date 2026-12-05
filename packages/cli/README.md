@@ -299,10 +299,26 @@ On `--target prod` the working-tree package itself gets no hosted
 deps keep theirs). That is intentionally unsupported; see
 [Won't do](https://kody.codes/docs/package-apps#won-t-do-storage-secrets-email-events-and-packages-on-target-prod).
 
+`--target mock` runs `@kodycodes/dev-runtime` at the CLI's own version. A CLI
+built from a repo checkout (`0.0.0-semantically-released`) has no published
+runtime: run `npm run build -w @kodycodes/dev-runtime` so the CLI finds
+`packages/dev-runtime/dist`, or set `KODY_DEV_RUNTIME_DIR` to a directory that
+holds `dist/index.js` (for example a published runtime in the Kody cache).
+
 The mock is built into the CLI (no kody-celld). It refuses unimplemented routes
-with `not_implemented_in_mock` rather than faking success. `--reset-storage`
-wipes the mock session's scratch store. Share previews are out of scope;
-`execute --local` behavior is unchanged when `--target` is omitted (prod).
+with `not_implemented_in_mock` rather than faking success. `--reset-storage` (on
+`dev`, `execute`, and `search`) deletes the mock session store
+(`<kody cache>/mock-sessions/<id>`). Run in a package directory, it also deletes
+that package's local Kody state (`<kody cache>/dev-state/<hash>`: package
+storage, local D1 and Durable Objects, the local account and its API token) and
+prints one line naming both paths. Everything is recreated on the next start. It
+refuses with `dev_state_in_use` while a `kody dev` or one-shot execute still
+uses that state; stop it first. A package export run without a running
+`kody dev --target mock` starts and stops a one-shot local Kody on every call,
+about 8 s on an 8-core Linux machine (see
+[package apps](https://kody.codes/docs/package-apps)). Share previews are out of
+scope; `execute --local` behavior is unchanged when `--target` is omitted
+(prod).
 
 ```bash
 cd ./my-package
@@ -326,7 +342,7 @@ kody search --target mock local
 
 ### Checking app quality (`kody app check`)
 
-Run `kody app check` during development and fix what it shows. It starts the
+Run `kody app check` during development and fix what it shows. It renders the
 `kody dev` preview for the package in the current directory (or the directory
 you pass), then writes `app-check.md` (a short summary), `app-check.json` (full
 results), and desktop and mobile screenshots in light and dark to
@@ -341,12 +357,16 @@ kody app check --json             # one JSON line: result, summary, report paths
 The report covers accessibility violations (axe-core), Lighthouse scores, and
 console errors from the browser and the dev server. Pass or fail is in the
 report; the command exits non-zero only when the preview or the browser cannot
-start. When `kody dev` (without `--port`) is already running for the package,
-the check renders that preview, including any mock data you seeded; otherwise it
-starts its own with separate local state. The first run installs Playwright,
-axe-core, Lighthouse, and the Playwright Chromium browser into the Kody cache
-(`KODY_CACHE_DIR`) and reuses them after that, so nothing extra ships with the
-CLI. See
+start, or when the package does not build: then it prints the build error
+instead of auditing the build-error page. When `kody dev` (without `--port`) is
+already running for the package with the same `--target` and `--org`, the check
+renders that preview, including any mock data you seeded; otherwise it starts
+its own with separate local state. An audit that could not run is reported as
+not run with its error, never as a clean result. The first run installs
+Playwright, axe-core, and Lighthouse into the Kody cache (`KODY_CACHE_DIR`) and
+the Playwright Chromium browser into Playwright's browsers folder
+(`PLAYWRIGHT_BROWSERS_PATH` when set), and reuses them after that, so nothing
+extra ships with the CLI. See
 [Check app quality](https://kody.codes/docs/package-apps#check-app-quality-with-kody-app-check).
 
 ### Testing from other devices (`--host`)
@@ -550,9 +570,9 @@ npx @kodycodes/cli execute --local --invoke kody:@scope/pkg/export --params '{"n
   each runtime call. CapabilityProxy requests go through Node's own
   `node:http(s)` client with one keep-alive connection and a 7-minute idle limit
   for headers and body chunks (`KODY_CAPABILITY_PROXY_TIMEOUT_MS` overrides it,
-  in milliseconds). Origin's 5-minute deadline for a `fetch` with `{{secret:…}}`
-  placeholders ends that call first, with its own error. The client idle timeout
-  is 7 minutes, so Node's default 300-second fetch limit does not apply. With
+  in milliseconds). Origin's 5-minute deadline for a credentialed `fetch` ends
+  that call first, with its own error. The client idle timeout is 7 minutes, so
+  Node's default 300-second fetch limit does not apply. With
   `NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, these requests honor `HTTP_PROXY`
   / `HTTPS_PROXY` / `NO_PROXY` like Node's own fetch (Node 22.21 / 24.5 or
   later; older Node fails with a clear error instead of silently bypassing the
@@ -674,6 +694,11 @@ re-checked on every run.
 Every remote `execute` prints where it ran and the Worker compute units it
 charged (`Ran on my-laptop (your machine), 0 worker units.`); `--json` has them
 in `structuredContent.ranOn.workerUnits`. Execution-context runs are always 0.
+`execute --local` and `--target mock` runs print `Ran on this machine.` (with
+`via` naming the local Kody when one served the run) and report
+`structuredContent.ranOn` as
+`{ kind: "local", id: "local", name: "this machine" }`. They carry no `usage`,
+since local runs never count against hosted usage.
 
 Every context run reports where its time went in
 `structuredContent.ranOn.timing` on `execute`: `queueMs`, `setupMs` (including

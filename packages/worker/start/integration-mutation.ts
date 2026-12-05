@@ -8,7 +8,7 @@ export type IntegrationWrite = {
 	actorKey: string | null
 	orgSlug: string | null
 	decision?: Promise<boolean>
-	removeNames?: string[]
+	removeNames?: Array<string>
 	removeApp?: string
 }
 export function integrationMutationOptions(client: QueryClient) {
@@ -25,6 +25,7 @@ export function integrationMutationOptions(client: QueryClient) {
 		) =>
 			settleConnectionResources(client, actorKey, orgSlug, [
 				'loadIntegrationsPage',
+				'loadIntegrationPlatformCatalog',
 			]),
 	}
 }
@@ -33,7 +34,7 @@ export function integrationMutationOptions(client: QueryClient) {
  * a visible removal, and undo/failure never restores a stale snapshot. */
 export function projectIntegrationWrites(
 	payload: AccountIntegrationsLoaderData,
-	writes: IntegrationWrite[],
+	writes: Array<IntegrationWrite>,
 ): AccountIntegrationsLoaderData {
 	const names = new Set(writes.flatMap((write) => write.removeNames ?? []))
 	const apps = new Set(

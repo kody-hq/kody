@@ -1,3 +1,4 @@
+import { memoizeReadPerRequest } from '#worker/request-context.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { PackageSourceNotPublishedError } from '#worker/repo/source-not-published-error.ts'
@@ -201,28 +202,34 @@ export async function loadPublishedEntityManifest(input: {
 		throw new Error(`Published source "${input.sourceId}" was not found.`)
 	}
 	assertPublishedCommit(source)
+	const content = await memoizeReadPerRequest({
+		key: `published-entity-manifest:${JSON.stringify([input.userId, source.id, source.published_commit])}`,
+		load: () => loadPublishedEntityManifestContent(input.env, source),
+	})
+	return {
+		source,
+		content,
+		manifest: parsePublishedManifest({ source, content }),
+	}
+}
+
+async function loadPublishedEntityManifestContent(
+	env: Env,
+	source: NonNullable<PublishedEntityManifest['source']>,
+) {
 	const storedManifest = await loadPublishedSourceManifestSnapshot({
-		env: input.env,
-		userId: input.userId,
+		env,
+		userId: source.user_id,
 		source,
 	})
-	if (storedManifest) {
-		return {
-			source,
-			content: storedManifest.manifestContent,
-			manifest: parsePublishedManifest({
-				source,
-				content: storedManifest.manifestContent,
-			}),
-		}
-	}
+	if (storedManifest) return storedManifest.manifestContent
 	const recovered = await loadManifestSnapshotFromArtifacts({
-		env: input.env,
+		env,
 		source,
 	})
 	await persistPublishedSourceManifestSnapshot({
-		env: input.env,
-		userId: input.userId,
+		env,
+		userId: source.user_id,
 		source,
 		snapshot: {
 			manifestContent: recovered.content,
@@ -231,8 +238,8 @@ export async function loadPublishedEntityManifest(input: {
 	// Also persist the full tree when recovering from artifacts so the next
 	// source load does not pay another git fetch.
 	await persistPublishedSourceSnapshot({
-		env: input.env,
-		userId: input.userId,
+		env,
+		userId: source.user_id,
 		source,
 		snapshot: {
 			files: recovered.files,
@@ -241,12 +248,5 @@ export async function loadPublishedEntityManifest(input: {
 	}).catch((error: unknown) =>
 		reportHandledError('recover-published-source-snapshot-write', error),
 	)
-	return {
-		source,
-		content: recovered.content,
-		manifest: parsePublishedManifest({
-			source,
-			content: recovered.content,
-		}),
-	}
+	return recovered.content
 }

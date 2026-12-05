@@ -24,12 +24,7 @@ function validate(data: {
 	return data
 }
 
-async function review(
-	data: ReturnType<typeof validate>,
-): Promise<
-	| { kind: 'list'; data: PackageMergeRequestsLoaderData }
-	| { kind: 'detail'; data: PackageMergeRequestDetailLoaderData }
-> {
+async function mergeRequestPage(data: ReturnType<typeof validate>) {
 	const [
 		{ env },
 		{ getEnv },
@@ -37,9 +32,6 @@ async function review(
 		{ setAuthSessionSecret },
 		{ requireAuthenticatedPageUser },
 		{ loadPackagePage },
-		{ getPackageMergeRequestForPackage, listPackageMergeRequestsForPackage },
-		{ getEntitySourceById },
-		{ loadPackageMergeRequestReviewDiff },
 	] = await Promise.all([
 		import('cloudflare:workers'),
 		import('../../src/app/env.ts'),
@@ -47,9 +39,6 @@ async function review(
 		import('../../src/app/auth-session.ts'),
 		import('../../src/app/page-auth.ts'),
 		import('../../src/app/package-page.ts'),
-		import('../../src/app/package-merge-requests.ts'),
-		import('../../src/repo/entity-sources.ts'),
-		import('../../src/app/package-merge-request-review-diff.ts'),
 	])
 	const bindings = getEnv(env)
 	setAuthSessionSecret(bindings.COOKIE_SECRET)
@@ -70,6 +59,7 @@ async function review(
 		})
 	}
 	const page = await loadPackagePage({
+		view: 'tab',
 		env: bindings,
 		request,
 		username: data.username,
@@ -84,7 +74,24 @@ async function review(
 	}
 	if (page.kind !== 'page' || !page.ownerPackage) throw notFound()
 
-	const packageId = page.ownerPackage.id
+	return { bindings, user, page, ownerPackage: page.ownerPackage }
+}
+
+async function review(
+	data: ReturnType<typeof validate>,
+): Promise<
+	| { kind: 'list'; data: PackageMergeRequestsLoaderData }
+	| { kind: 'detail'; data: PackageMergeRequestDetailLoaderData }
+> {
+	const [
+		{ bindings, user, page, ownerPackage },
+		{ getPackageMergeRequestForPackage, listPackageMergeRequestsForPackage },
+	] = await Promise.all([
+		mergeRequestPage(data),
+		import('../../src/app/package-merge-requests.ts'),
+	])
+
+	const packageId = ownerPackage.id
 	const actorUserId = user.mcpUser.userId
 	if (!data.requestId) {
 		const requests = await listPackageMergeRequestsForPackage({
@@ -113,7 +120,7 @@ async function review(
 		return {
 			kind: 'list',
 			data: {
-				package: { id: packageId, name: page.ownerPackage.name },
+				package: { id: packageId, name: ownerPackage.name },
 				requests: mapped,
 			},
 		}
@@ -126,33 +133,14 @@ async function review(
 		actorUserId,
 		requestId: data.requestId,
 	})
-	const source = await getEntitySourceById(
-		bindings.APP_DB,
-		page.ownerPackage.sourceId,
-	)
-	const publishedCommit = source?.published_commit ?? null
-	const { diff, diffAvailable, diffUnavailableNote } =
-		await loadPackageMergeRequestReviewDiff({
-			env: bindings,
-			repoId: source?.repo_id ?? null,
-			status: mergeRequest.status,
-			baseCommit: mergeRequest.baseCommit,
-			headCommit: mergeRequest.headCommit,
-			mergedCommit: mergeRequest.mergedCommit,
-			publishedCommit,
-			currentBaseCommit: mergeRequest.current_base_commit,
-			branch: mergeRequest.branch,
-			requestId: mergeRequest.id,
-			title: mergeRequest.title,
-		})
 	return {
 		kind: 'detail',
 		data: {
 			package: {
 				id: packageId,
-				name: page.ownerPackage.name,
-				lockedAt: page.ownerPackage.lockedAt,
-				publishedCommit,
+				name: ownerPackage.name,
+				lockedAt: ownerPackage.lockedAt,
+				publishedCommit: ownerPackage.publishedCommit,
 			},
 			request: {
 				...mergeRequest,
@@ -165,9 +153,6 @@ async function review(
 				kody_migration: mergeRequest.kody_migration,
 			},
 			currentBaseCommit: mergeRequest.current_base_commit,
-			diff,
-			diffAvailable,
-			...(diffUnavailableNote ? { diffUnavailableNote } : {}),
 			viewerCanPublish: page.viewerCanPublish,
 			viewerCanReject:
 				page.viewerCanPublish || actorUserId === mergeRequest.requestedByUserId,
@@ -194,3 +179,42 @@ async function requesterLabel(input: { db: D1Database; userId: string }) {
 export const loadPackageMergeRequestReview = createServerFn({ method: 'GET' })
 	.validator(validate)
 	.handler(async ({ data }) => review(data))
+
+export const loadPackageMergeRequestDiff = createServerFn({ method: 'GET' })
+	.validator(
+		(data: { username: string; kodyId: string; requestId: string }) => {
+			if (!validate(data).requestId) throw notFound()
+			return data
+		},
+	)
+	.handler(async ({ data }) => {
+		const [
+			{ bindings, user, page, ownerPackage },
+			{ getPackageMergeRequestForPackage },
+			{ loadPackageMergeRequestReviewDiff },
+		] = await Promise.all([
+			mergeRequestPage(data),
+			import('../../src/app/package-merge-requests.ts'),
+			import('../../src/app/package-merge-request-review-diff.ts'),
+		])
+		const mergeRequest = await getPackageMergeRequestForPackage({
+			env: bindings,
+			ownerUserId: page.ownerUserId,
+			packageId: ownerPackage.id,
+			actorUserId: user.mcpUser.userId,
+			requestId: data.requestId,
+		})
+		return loadPackageMergeRequestReviewDiff({
+			env: bindings,
+			repoId: ownerPackage.repoId ?? null,
+			status: mergeRequest.status,
+			baseCommit: mergeRequest.baseCommit,
+			headCommit: mergeRequest.headCommit,
+			mergedCommit: mergeRequest.mergedCommit,
+			publishedCommit: ownerPackage.publishedCommit,
+			currentBaseCommit: mergeRequest.current_base_commit,
+			branch: mergeRequest.branch,
+			requestId: mergeRequest.id,
+			title: mergeRequest.title,
+		})
+	})

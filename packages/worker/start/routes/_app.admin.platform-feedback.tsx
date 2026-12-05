@@ -17,6 +17,7 @@ const pageQuery = createPageQuery(
 
 export const Route = createFileRoute('/_app/admin/platform-feedback')({
 	staticData: {
+		sessionVerification: 'page-data',
 		filterSearchKeys: ['page', 'pageSize', 'status', 'category'],
 		navigation: { rail: 'admin', item: 'platform-feedback' },
 	},

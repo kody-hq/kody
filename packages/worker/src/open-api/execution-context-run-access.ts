@@ -8,15 +8,18 @@ import { buildMcpUserContextFromGrantProps } from '#worker/mcp-auth-user-context
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { loadProfileChain } from '#worker/profiles/store.ts'
+import {
+	pushServerTiming,
+	type ServerTimingEntry,
+} from '#worker/server-timing.ts'
 
 /**
  * How long one run reuses the D1 half of its execution-context lease check
  * (requester account and its deletion state, org membership, context access,
- * profile chain). A burst
- * of CapabilityProxy calls from one run then costs one set of reads instead of
- * one per call. Suspension, membership removal, context access changes, and
- * profile revocation can take up to this long to reach a run that already
- * passed. Run end, lease expiry, context revocation, and the request
+ * profile chain). A burst of CapabilityProxy calls from one run then costs one
+ * set of reads instead of one per call. Suspension, account deletion,
+ * membership removal, context access changes, and profile revocation can take
+ * up to this long to reach a run that already passed. Run end, lease expiry, context revocation, and the request
  * signature are still checked by the session Durable Object on every call.
  */
 export const executionContextRunAccessReuseMs = 5_000
@@ -66,6 +69,7 @@ export function sameRunAccess(a: RunAccessLease, b: RunAccessLease) {
 async function readRunAccess(
 	env: Env,
 	lease: RunAccessLease,
+	timing?: Array<ServerTimingEntry>,
 ): Promise<ExecutionContextRunAccess> {
 	const [authContext, context] = await Promise.all([
 		buildMcpUserContextFromGrantProps(env, {
@@ -89,9 +93,11 @@ async function readRunAccess(
 					profileId: lease.profileId,
 				})
 			: Promise.resolve(null),
-		assertAccountWritableDb(
-			env.APP_DB,
-			personalOrgIdForPerson(authContext.user),
+		pushServerTiming(timing, 'accountState_auth', () =>
+			assertAccountWritableDb(
+				env.APP_DB,
+				personalOrgIdForPerson(authContext.user),
+			),
 		),
 	])
 	if (!orgBinding) return { ok: false, reason: 'org' }
@@ -107,11 +113,12 @@ async function readRunAccess(
 export async function loadExecutionContextRunAccess(
 	env: Env,
 	lease: RunAccessLease,
+	timing?: Array<ServerTimingEntry>,
 ): Promise<ExecutionContextRunAccess> {
 	const cacheKey = runAccessCacheKey(lease)
 	const access = await runAccessCache.getOrCreate({
 		cacheKey,
-		create: () => readRunAccess(env, lease),
+		create: () => readRunAccess(env, lease, timing),
 	})
 	if (!access.ok) {
 		runAccessCache.delete(cacheKey)

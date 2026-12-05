@@ -561,7 +561,7 @@ test('listFeatureFlagsForAdmin includes registry flags and stale DB-only keys', 
 			},
 		],
 		repoOverrides: [
-			{ flag_key: 'repo-push-queue', source_id: 'repo-a' },
+			{ flag_key: 'demo-indicator', source_id: 'repo-a' },
 			{ flag_key: 'retired-repo-flag', source_id: 'repo-b' },
 		],
 		overrides: [
@@ -654,7 +654,7 @@ test('listFeatureFlagsForAdmin includes registry flags and stale DB-only keys', 
 		orgOverrides: [],
 		overrides: [],
 	})
-	expect(byKey('repo-push-queue')?.stale).toBe(false)
+	expect(byKey('demo-indicator')?.stale).toBe(false)
 	expect(byKey('orphan-override')).toEqual({
 		key: 'orphan-override',
 		...staleShape,

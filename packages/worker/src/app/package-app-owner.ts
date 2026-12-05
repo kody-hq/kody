@@ -95,6 +95,7 @@ const packageAppOrgOwnerCache = new PromiseLruCache<PackageAppOrgOwner | null>({
 export async function resolvePackageAppOrgOwnerByHandle(input: {
 	env: Env
 	handle: string
+	load?: () => Promise<PackageAppOrgOwner | null>
 }): Promise<PackageAppOrgOwner | null> {
 	const cacheKey = input.handle.trim().toLowerCase()
 	// One package-app request resolves its handle from several steps (profile
@@ -106,25 +107,29 @@ export async function resolvePackageAppOrgOwnerByHandle(input: {
 			packageAppOrgOwnerCache.getOrCreate({
 				cacheKey,
 				create: async () => {
-					const identity = await findPublicOwnerIdentityByHandle({
-						db: input.env.APP_DB,
-						handle: input.handle,
-					})
-					const org = identity
-						? await getOrgById(input.env.APP_DB, identity.ownerId)
-						: null
-					if (!identity || !org) {
-						packageAppOrgOwnerCache.delete(cacheKey)
-						return null
-					}
-					return {
-						userId: identity.ownerId,
-						username: identity.handle,
-						displayName: org.display_name?.trim() || org.slug,
-					}
+					const org = await (input.load?.() ?? loadPackageAppOrgOwner(input))
+					if (!org) packageAppOrgOwnerCache.delete(cacheKey)
+					return org
 				},
 			}),
 	})
+}
+
+async function loadPackageAppOrgOwner(input: { env: Env; handle: string }) {
+	const identity = await findPublicOwnerIdentityByHandle({
+		db: input.env.APP_DB,
+		handle: input.handle,
+	})
+	const org = identity
+		? await getOrgById(input.env.APP_DB, identity.ownerId)
+		: null
+	return identity && org
+		? {
+				userId: identity.ownerId,
+				username: identity.handle,
+				displayName: org.display_name?.trim() || org.slug,
+			}
+		: null
 }
 
 export function invalidatePackageAppOwnerCache(input: {

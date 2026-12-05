@@ -1,3 +1,5 @@
+import type * as SoftDeleteModule from '#worker/orgs/soft-delete.ts'
+import type * as OrgAvatarModule from '#worker/orgs/org-avatar.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -45,8 +47,7 @@ vi.mock('#app/page-auth.ts', () => ({
 		mocks.requireAuthenticatedPageUser(...args),
 }))
 vi.mock('#worker/orgs/soft-delete.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/orgs/soft-delete.ts')>()
+	const actual = await importOriginal<typeof SoftDeleteModule>()
 	return {
 		...actual,
 		softDeleteOrg: (...args: Array<unknown>) => mocks.softDeleteOrg(...args),
@@ -57,8 +58,7 @@ vi.mock('#worker/community/avatar.ts', () => ({
 		mocks.processUserAvatar(...args),
 }))
 vi.mock('#worker/orgs/org-avatar.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/orgs/org-avatar.ts')>()
+	const actual = await importOriginal<typeof OrgAvatarModule>()
 	return {
 		...actual,
 		saveOrgAvatar: (...args: Array<unknown>) => mocks.saveOrgAvatar(...args),
@@ -66,6 +66,7 @@ vi.mock('#worker/orgs/org-avatar.ts', async (importOriginal) => {
 })
 
 const {
+	loadCustomDomainsView,
 	loadOrgSettingsData,
 	saveOrganizationPhoto,
 	deleteOrganization,
@@ -486,7 +487,6 @@ test('owner sees personal identity lock on their signup org and edits a team org
 		canManage: false,
 		canManageDomains: true,
 		canDelete: false,
-		customDomains: { canAdd: false, hostnames: [] },
 	})
 
 	const teamGet = new Request('https://kody.test/@zeta-co/-/settings.json')
@@ -502,7 +502,6 @@ test('owner sees personal identity lock on their signup org and edits a team org
 		org: { slug: 'zeta-co', personal: false },
 		canManage: true,
 		canDelete: true,
-		customDomains: { canAdd: false, hostnames: [] },
 	})
 })
 
@@ -600,7 +599,14 @@ test('paid personal orgs manage custom domains in settings; free personal orgs a
 		org: { slug: 'ada', personal: true },
 		canManage: false,
 		canManageDomains: true,
-		customDomains: { canAdd: true, hostnames: [] },
+	})
+
+	const org = sqlite
+		.prepare(`SELECT id FROM orgs WHERE slug = 'ada'`)
+		.get() as { id: string }
+	await expect(loadCustomDomainsView(env, org.id)).resolves.toMatchObject({
+		canAdd: true,
+		hostnames: [],
 	})
 
 	// Past the plan gate, the add reaches the Cloudflare setup check (no
@@ -625,7 +631,7 @@ test('paid personal orgs manage custom domains in settings; free personal orgs a
 	})
 })
 
-test('members without org:write get no custom domain settings', async () => {
+test('members without org:write cannot manage custom domains', async () => {
 	const env = createEnv()
 	const get = new Request('https://kody.test/@zeta-co/-/settings.json')
 	await signIn('bob', get)
@@ -635,7 +641,6 @@ test('members without org:write get no custom domain settings', async () => {
 		ok: true,
 		canManage: false,
 		canManageDomains: false,
-		customDomains: null,
 	})
 })
 

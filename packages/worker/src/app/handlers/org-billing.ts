@@ -42,9 +42,10 @@ import {
 	orgBillingPageUrl,
 } from '#worker/billing/checkout-link.ts'
 import {
-	attachPromoReservationSession,
 	existingSubscriptionPromoRejection,
+	expiredPromoRejection,
 	parsePromoCodeInput,
+	prepareAttachPromoReservationSession,
 	promoClaimMetadata,
 	promoClaimedRejection,
 	promoRejectedByStripe,
@@ -53,10 +54,24 @@ import {
 	resolveCheckoutPromotionCode,
 } from '#worker/billing/checkout-promo.ts'
 import {
+	compareAndSetOrgCheckoutSession,
+	expireOrgCheckoutSession,
+	readOrgCheckoutState,
+} from '#worker/billing/org-checkout-session.ts'
+import {
+	giftTrialCheckoutMetadataKey,
+	giftTrialSingleInvoicePromoMetadataKey,
+	resolveGiftTrialCheckout,
+} from '#worker/billing/gift-trial-checkout.ts'
+import {
 	BillingLinkError,
 	linkStripeCustomerFromCheckoutSessionAttribution,
 } from '#worker/billing/subscription-sync.ts'
-import { resolveBlackFridayCheckoutPromo } from '../../../start/campaigns/black-friday-2026/server.ts'
+import {
+	isBlackFridayYearlyCode,
+	isExpiredBlackFridayCode,
+	resolveBlackFridayCheckoutPromo,
+} from '../../../start/campaigns/black-friday-2026/server.ts'
 import { enqueuePlatformFeedbackDispatch } from '#worker/platform-feedback/dispatch-queue-producer.ts'
 import { isPlatformFeedbackDomainError } from '#worker/platform-feedback/errors.ts'
 import { submitPlatformFeedback } from '#worker/platform-feedback/service.ts'
@@ -175,6 +190,7 @@ export async function loadOrgBillingPageData(input: {
 			userId: input.user.userId,
 			org: input.org,
 			seats: Math.max(1, await countLiveSeats(input.env.APP_DB, input.org.id)),
+			includeReferrals: false,
 			errorCode: input.errorCode,
 			noticeCode: input.noticeCode,
 		})
@@ -263,7 +279,7 @@ export async function completeOrgBillingCheckout({
 	try {
 		// Link the Stripe customer onto the request-bound org. The member
 		// is the authorizing actor only (audit email below).
-		await linkStripeCustomerFromCheckoutSessionAttribution({
+		const linked = await linkStripeCustomerFromCheckoutSessionAttribution({
 			env,
 			sessionId,
 			orgId: org.id,
@@ -293,7 +309,18 @@ export async function completeOrgBillingCheckout({
 			personalOrgIdForPerson(user.mcpUser),
 		)
 		const needsOnboarding = !user.emailVerified || !hasMcpClient
-		return { ok: true as const, needsOnboarding }
+		return {
+			ok: true as const,
+			needsOnboarding,
+			...(linked?.giftTrialFirstChargeAt
+				? {
+						giftTrialFirstChargeAt: linked.giftTrialFirstChargeAt,
+					}
+				: {}),
+			...(linked?.giftTrialSingleInvoicePromo
+				? { giftTrialSingleInvoicePromo: true as const }
+				: {}),
+		}
 	} catch (error) {
 		reportHandledError('complete-org-billing-checkout-link', error)
 		const code = error instanceof BillingLinkError ? error.code : 'link_failed'
@@ -448,14 +475,15 @@ export async function startWebsiteCheckout(input: {
 	}
 
 	const { org } = access
-	const customerId =
-		(await readOrgStripeCustomerId(env.APP_DB, org.id)) || undefined
+	const { customerId, currentId, sessionIds, giftTrialExpiresAt } =
+		await readOrgCheckoutState(env.APP_DB, org.id)
 	const seatQuantity = Math.max(1, await countLiveSeats(env.APP_DB, org.id))
 	const billingUrl = orgBillingUrl(request, org.slug).toString()
 	const requestIp = getRequestIp(request) ?? undefined
 	const requestPath = new URL(request.url).pathname
 
 	try {
+		const terminalSubscriptionIds = new Set<string>()
 		if (customerId) {
 			// An existing subscriber must change plans on their current
 			// subscription. A second Checkout Session would create a second
@@ -465,10 +493,19 @@ export async function startWebsiteCheckout(input: {
 			// the Pro price so a retired price is never offered.
 			// Only Kody subscriptions. Never portal-update a shared-account
 			// product (for example GratiText Premium) onto a Kody price.
+			const subscriptions = await listSubscriptions(env, customerId)
 			const planRetaining = selectKodyPlanRetainingSubscriptions(
 				env,
-				await listSubscriptions(env, customerId),
+				subscriptions,
 			)
+			for (const subscription of subscriptions) {
+				if (
+					subscription.status === 'canceled' ||
+					subscription.status === 'incomplete_expired'
+				) {
+					terminalSubscriptionIds.add(subscription.id)
+				}
+			}
 			if (planRetaining.length > 0 && input.newSubscriptionOnly) {
 				return operationResult(
 					{
@@ -557,22 +594,68 @@ export async function startWebsiteCheckout(input: {
 			}
 		}
 
-		let promoClaim: { promotionCodeId: string; claimKey: string } | undefined
-		// A code the person did not type must never fail their checkout.
-		// Remove when: the Black Friday 2026 campaign folder is deleted (any
-		// time after 2026-12-04); see its README.
-		let promoIsOptional = false
+		let promoClaim:
+			| { promotionCodeId: string; claimKey: string; singleInvoice: boolean }
+			| undefined
 		if (promo.code) {
+			const now = new Date()
+			if (isExpiredBlackFridayCode(promo.code, now)) {
+				return operationResult({ ok: false, error: expiredPromoRejection }, 400)
+			}
 			const resolved = await resolveCheckoutPromotionCode(env, {
 				code: promo.code,
 				interval,
-				now: new Date(),
+				now,
 			})
 			if (!resolved.ok) {
 				return operationResult({ ok: false, error: resolved.error }, 400)
 			}
-			promoClaim = { promotionCodeId: resolved.id, claimKey: resolved.claimKey }
-		} else {
+			promoClaim = {
+				promotionCodeId: resolved.id,
+				claimKey: resolved.claimKey,
+				singleInvoice:
+					resolved.singleInvoice ?? isBlackFridayYearlyCode(promo.code),
+			}
+		}
+		const retryCheckout = (status: 409 | 502) =>
+			operationResult(
+				{ ok: false, error: 'Unable to start checkout. Try again shortly.' },
+				status,
+			)
+		try {
+			for (const sessionId of sessionIds) {
+				if (
+					(await expireOrgCheckoutSession({
+						env,
+						sessionId,
+						...(sessionId === currentId ? { terminalSubscriptionIds } : {}),
+					})) === 'complete'
+				) {
+					return operationResult(
+						{
+							ok: false,
+							error: checkoutLinkReasons.alreadySubscribed(
+								org.slug,
+								billingUrl,
+							),
+						},
+						409,
+					)
+				}
+			}
+		} catch (error) {
+			console.error('billing_checkout_expiration_failed', {
+				orgId: org.id,
+				error: error instanceof Error ? error.message : String(error),
+			})
+			return retryCheckout(502)
+		}
+
+		// A code the person did not type must never fail their checkout.
+		// Remove when: the Black Friday 2026 campaign folder is deleted (any
+		// time after 2026-12-04); see its README.
+		let promoIsOptional = false
+		if (!promo.code) {
 			promoClaim =
 				(await resolveBlackFridayCheckoutPromo({
 					env,
@@ -603,8 +686,11 @@ export async function startWebsiteCheckout(input: {
 		// Org is the billing subject; the signed-in member only authorizes.
 		const clientReferenceId = await createBillingLinkReference(env, org.id)
 		const successUrl = `${orgBillingUrl(request, org.slug, 'success').toString()}?session_id={CHECKOUT_SESSION_ID}`
-		const createSession = (claim: typeof promoClaim) =>
-			createCheckoutSession(env, {
+		const giftTrial = resolveGiftTrialCheckout(giftTrialExpiresAt, new Date())
+		const createSession = (claim: typeof promoClaim) => {
+			const singleInvoicePromo = giftTrial !== null && claim?.singleInvoice
+			const trialEndUnix = singleInvoicePromo ? null : giftTrial?.trialEndUnix
+			return createCheckoutSession(env, {
 				priceId,
 				clientReferenceId,
 				successUrl,
@@ -612,11 +698,18 @@ export async function startWebsiteCheckout(input: {
 				quantity: seatQuantity,
 				...(customerId ? { customerId } : { customerEmail: user.email }),
 				...(claim ? { promotionCodeId: claim.promotionCodeId } : {}),
+				...(trialEndUnix ? { trialEndUnix } : {}),
 				// Org identity on Stripe objects (ADR 0065). HMAC client_reference_id
 				// is also org-backed and verified on link.
 				metadata: {
 					...buildOrgBillingMetadata(org.id),
 					kody_plan: plan,
+					...(trialEndUnix && giftTrial
+						? { [giftTrialCheckoutMetadataKey]: giftTrial.trialEndsAt }
+						: {}),
+					...(singleInvoicePromo
+						? { [giftTrialSingleInvoicePromoMetadataKey]: 'true' }
+						: {}),
 					...(claim
 						? promoClaimMetadata({
 								userId: user.mcpUser.userId,
@@ -625,6 +718,7 @@ export async function startWebsiteCheckout(input: {
 						: {}),
 				},
 			})
+		}
 		let session: { id: string; url: string }
 		try {
 			session = await createSession(promoClaim)
@@ -659,13 +753,38 @@ export async function startWebsiteCheckout(input: {
 				throw error
 			}
 		}
-		if (promoClaim) {
-			await attachPromoReservationSession({
-				db: env.APP_DB,
-				userId: user.mcpUser.userId,
-				claimKey: promoClaim.claimKey,
-				checkoutSessionId: session.id,
-			})
+		const userId = user.mcpUser.userId
+		const published = await compareAndSetOrgCheckoutSession({
+			db: env.APP_DB,
+			orgId: org.id,
+			previousId: currentId,
+			sessionId: session.id,
+			promoClaim: promoClaim && { userId, claimKey: promoClaim.claimKey },
+		})
+		if (!published) {
+			if (promoClaim) {
+				await prepareAttachPromoReservationSession({
+					db: env.APP_DB,
+					userId,
+					claimKey: promoClaim.claimKey,
+					checkoutSessionId: session.id,
+				}).run()
+			}
+			try {
+				if (
+					(await expireOrgCheckoutSession({ env, sessionId: session.id })) !==
+					'expired'
+				) {
+					throw new Error('An unpublished checkout session completed.')
+				}
+			} catch (error) {
+				console.error('billing_checkout_expiration_failed', {
+					orgId: org.id,
+					error: error instanceof Error ? error.message : String(error),
+				})
+				return retryCheckout(502)
+			}
+			return retryCheckout(409)
 		}
 		recordCheckoutFunnelEvent(env, {
 			stage: 'checkout_started',

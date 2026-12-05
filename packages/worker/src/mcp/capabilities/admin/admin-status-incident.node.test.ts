@@ -1,0 +1,99 @@
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { validateStatusPushProof } from '@kody-internal/shared/status-push-proof.ts'
+import { afterEach, expect, test, vi } from 'vitest'
+import { callerCanAccessCapability } from '#mcp/capabilities/access-control.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { adminStatusIncidentCapability } from './admin-status-incident.ts'
+import { adminStatusPushEnrollmentCapability } from './admin-status-push-enrollment.ts'
+
+const email = 'admin@example.com'
+const caller = (roles: Array<'admin'>) =>
+	createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl: 'https://example.com',
+		user: {
+			userId: personIdFromStored(testStableUserIdFromEmail(email)),
+			email,
+			roles,
+			displayName: 'Admin',
+		},
+	})
+const secret = 'test-status-bearer'
+const ctx = {
+	env: {
+		STATUS_INCIDENT_EVENT_SECRET: secret,
+		STATUS_MANUAL_INCIDENT_ORIGIN: 'https://status.example.com',
+	} as unknown as Env,
+	callerContext: caller(['admin']),
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+test('status mutations and push enrollment require site-admin access and deny context runs', () => {
+	for (const capability of [
+		adminStatusIncidentCapability,
+		adminStatusPushEnrollmentCapability,
+	]) {
+		expect(callerCanAccessCapability(caller([]), capability)).toBe(false)
+		expect(callerCanAccessCapability(caller(['admin']), capability)).toBe(true)
+		expect(capability.contextRuns).toBe('deny')
+	}
+})
+
+test('publishes only reviewed public copy and uses status maintenance, not a package', async () => {
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockImplementation(async () => Response.json({ incidents: [] }))
+	vi.stubGlobal('fetch', fetcher)
+	const args = {
+		action: 'create',
+		title: 'Requests delayed',
+		bodyMarkdown: 'Investigating.',
+		impact: 'degraded',
+	}
+	await expect(
+		adminStatusIncidentCapability.handler(args, ctx),
+	).rejects.toThrow('confirmPublic')
+	await expect(
+		adminStatusIncidentCapability.handler(
+			{ ...args, confirmPublic: true, note: '@private' },
+			ctx,
+		),
+	).rejects.toThrow('private identifier')
+	expect(fetcher).not.toHaveBeenCalled()
+	await expect(
+		adminStatusIncidentCapability.handler(
+			{ ...args, confirmPublic: true },
+			ctx,
+		),
+	).resolves.toEqual({ incidents: [] })
+	expect(fetcher.mock.calls[0]?.[0]).toEqual(
+		new URL('https://status.example.com/__maintenance/manual-incidents'),
+	)
+	expect(
+		new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('Authorization'),
+	).toBe(`Bearer ${secret}`)
+})
+
+test('admin enrollment produces a short-lived proof that status can verify without the API', async () => {
+	const enrollment = await adminStatusPushEnrollmentCapability.handler({}, ctx)
+	expect(await validateStatusPushProof(enrollment.proof, secret)).toMatchObject(
+		{ expiresAt: Date.parse(enrollment.expiresAt) },
+	)
+	expect(
+		await validateStatusPushProof(enrollment.proof, 'different-secret'),
+	).toBeNull()
+})
+
+test('does not follow status redirects or accept them as a successful list', async () => {
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValue(Response.redirect('https://elsewhere.example.com', 307))
+	vi.stubGlobal('fetch', fetcher)
+	await expect(
+		adminStatusIncidentCapability.handler({ action: 'list' }, ctx),
+	).rejects.toThrow('Status worker did not accept the operation.')
+	expect(fetcher).toHaveBeenCalledTimes(1)
+	expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe('manual')
+})

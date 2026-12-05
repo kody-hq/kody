@@ -41,8 +41,10 @@ import {
 	supervisedEnvVar,
 } from './auto-update.js'
 import {
+	formatHopRecording,
 	isRemoteDaemonCommand,
 	runRemoteDaemonCommand,
+	type HopRecordingState,
 } from './daemon-remote.js'
 import {
 	DaemonControlError,
@@ -498,6 +500,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 				status: string
 				usable: boolean
 				unusableReason?: string
+				hopRecording?: HopRecordingState
 			}
 		>
 		const local = new Set(storedContextIds(input.apiUrl))
@@ -529,6 +532,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 						.map((c) =>
 							[
 								`${c.name} (${c.id}) ${c.status}${c.usable ? '' : `, not usable: ${c.unusableReason}`}${c.grantSummary ? `; server grant: ${c.grantSummary.fs} host folder${c.grantSummary.fs === 1 ? '' : 's'}, LAN ${lanState(c.grantSummary.egress.mode)}` : ''}${local.has(c.id) ? ' (this machine)' : ''}`,
+								`  ${formatHopRecording(c.hopRecording)}`,
 								...notesFor(c).map((note) => `  ${note}`),
 							].join('\n'),
 						)
@@ -1582,9 +1586,9 @@ async function runCapabilityCommand(
 			name: target,
 			policyPath: file,
 		})
-		const kody = removed
-			? await reportCapabilitiesToKody(input, policy)
-			: { reported: [], lines: [] }
+		// Report even when nothing was removed: a retry after a failed report
+		// must still drop the grant on Kody.
+		const kody = await reportCapabilitiesToKody(input, policy)
 		out(
 			input,
 			{
@@ -1596,12 +1600,12 @@ async function runCapabilityCommand(
 			[
 				removed
 					? `Removed ${kind} "${target}". Anyone granted it in Kody loses it.`
-					: `No ${kind} named "${target}" is defined.`,
+					: `No ${kind} named "${target}" is defined, so there is nothing to remove.`,
 				...kody.lines,
 				describe(policy.capabilities),
 			].join('\n'),
 		)
-		return removed ? 0 : 1
+		return 0
 	}
 	let parsed: unknown
 	try {

@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseDocumentHeadings } from '#worker/guides/document-sections.ts'
 import { sortGuidesByAuthoredOrder } from '#worker/guides/guide-order.ts'
 import {
 	parseGuideMarkdown,
@@ -256,7 +257,12 @@ function buildFullCatalog(
 function toMetadata(
 	guides: ReadonlyArray<Guide>,
 ): ReadonlyArray<GuideMetadata> {
-	return guides.map(({ body, ...metadata }) => metadata)
+	return guides.map(({ body, ...metadata }) => ({
+		...metadata,
+		headings: parseDocumentHeadings(body)
+			.filter((heading) => heading.level >= 2)
+			.map((heading) => heading.title),
+	}))
 }
 
 /**
@@ -281,6 +287,10 @@ async function buildStampContent(filePaths: ReadonlyArray<string>) {
 		path.join(repoRoot, 'packages/worker/src/guides/rewrite-relative-links.ts'),
 		'utf8',
 	)
+	const documentSectionsSource = await readFile(
+		path.join(repoRoot, 'packages/worker/src/guides/document-sections.ts'),
+		'utf8',
+	)
 	const guideOrderSource = await readFile(
 		path.join(repoRoot, 'packages/worker/src/guides/guide-order.ts'),
 		'utf8',
@@ -301,6 +311,7 @@ async function buildStampContent(filePaths: ReadonlyArray<string>) {
 		.update(generatorSource)
 		.update(parseFrontmatterSource)
 		.update(rewriteLinksSource)
+		.update(documentSectionsSource)
 		.update(guideOrderSource)
 		.update(docsNavSource)
 		.update(JSON.stringify(guideFileContents))

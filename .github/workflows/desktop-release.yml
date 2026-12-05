@@ -64,7 +64,7 @@ jobs:
               *) cat release-lookup-error.txt; exit 1 ;;
             esac
           fi
-          gh api --paginate --slurp repos/kody-hq/kody-desktop/releases > releases.json
+          node packages/desktop/scripts/release-list.cjs kody-hq/kody-desktop > releases.json
           node packages/desktop/scripts/release-version.cjs --releases releases.json < latest.json
       # Skips the release when what it would ship (desktop shell, bundled CLI,
       # the workspace modules they import, and their lockfile packages) matches
@@ -330,7 +330,7 @@ jobs:
         if: runner.os == 'Linux'
         run: ./packages/desktop/scripts/linux-smoke.sh
       - name: Upload release assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: release-${{ matrix.platform }}-${{ matrix.arch }}
           if-no-files-found: error
@@ -366,7 +366,7 @@ jobs:
       - uses: actions/checkout@v6.0.2
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v6
         with:
           pattern: release-*
           merge-multiple: true

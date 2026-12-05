@@ -24,7 +24,8 @@ import { getInviteById } from '#worker/orgs/access-writes.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { listGrantableProfiles } from '#worker/profiles/package-grants.ts'
 import {
-	listPackageCollaborators,
+	listPackageCollaboratorRows,
+	listPackageCollaboratorOptions,
 	listPendingPackageInvites,
 } from '#worker/orgs/package-collaborators.ts'
 import { loadOrgBindingForSlug, type OrgBinding } from '#worker/orgs/repo.ts'
@@ -131,17 +132,9 @@ async function buildCollaboratorsView(
 ): Promise<PackageCollaboratorsView> {
 	const db = scope.ctx.env.APP_DB
 	const target = { db, orgId: scope.org.id, packageId: scope.savedPackage.id }
-	const viewerId = scope.ctx.callerContext.request?.actor?.userId ?? null
-	const [listed, invites, profileOptions] = await Promise.all([
-		listPackageCollaborators(target),
+	const [collaborators, invites] = await Promise.all([
+		listPackageCollaboratorRows(target),
 		scope.personal ? listPendingPackageInvites(target) : Promise.resolve([]),
-		viewerId
-			? listGrantableProfiles({
-					db,
-					orgId: scope.org.id,
-					actingUserId: viewerId,
-				})
-			: Promise.resolve(null),
 	])
 	const request = scope.ctx.callerContext.request
 	const access = request
@@ -152,7 +145,7 @@ async function buildCollaboratorsView(
 		orgId: scope.org.id,
 		packageId: scope.savedPackage.id,
 		packageName: scope.savedPackage.name,
-		collaborators: listed.collaborators,
+		collaborators,
 		viewerIsOwner: access ? hasOwnerAuthority(access) : false,
 		request,
 	})
@@ -163,10 +156,6 @@ async function buildCollaboratorsView(
 		collaborators: described.collaborators,
 		unmappableCredentials: described.unmappableCredentials,
 		invites,
-		options: {
-			...listed.options,
-			...(profileOptions ? { profiles: profileOptions } : {}),
-		},
 	}
 }
 
@@ -204,6 +193,32 @@ export async function readPackageCollaborators(input: CollaboratorsInput) {
 	if (loaded.error) return loaded.error
 	return operationResult(await buildCollaboratorsView(loaded.scope))
 }
+export async function readPackageCollaboratorOptions(
+	input: CollaboratorsInput,
+) {
+	const loaded = await authorizedScope(input)
+	if (loaded.error) return loaded.error
+	const options = await listPackageCollaboratorOptions({
+		db: input.env.APP_DB,
+		orgId: loaded.scope.org.id,
+		packageId: loaded.scope.savedPackage.id,
+	})
+	return operationResult({ ok: true as const, options })
+}
+
+export async function readPackageCollaboratorProfiles(
+	input: CollaboratorsInput,
+) {
+	const loaded = await authorizedScope(input)
+	if (loaded.error) return loaded.error
+	const profiles = await listGrantableProfiles({
+		db: input.env.APP_DB,
+		orgId: loaded.scope.org.id,
+		actingUserId: input.user.mcpUser.userId,
+	})
+	return operationResult({ ok: true as const, profiles })
+}
+
 export function grantPackageCollaborator(
 	input: CollaboratorsInput & {
 		subjectType: PackageCollaboratorSubjectType

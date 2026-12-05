@@ -657,6 +657,7 @@ type WranglerRetryInput = {
 	deadlineMs?: number
 	now?: () => number
 	run?: typeof runWrangler
+	stopAfterFailure?: () => boolean | Promise<boolean>
 }
 
 export async function runWranglerWithRetry(
@@ -669,16 +670,22 @@ export async function runWranglerWithRetry(
 	const run = options?.run ?? runWrangler
 	const timeoutMs =
 		options?.timeoutMs === null ? undefined : (options?.timeoutMs ?? 30_000)
-	let lastResult = run(args, {
-		input: options?.input,
-		quiet: options?.quiet,
-		timeoutMs,
-		expectedFailure: options?.expectedFailure,
-	})
-	for (let attempt = 1; attempt < maxAttempts; attempt += 1) {
-		if (lastResult.status === 0) return lastResult
+	for (let attempt = 1; ; attempt += 1) {
+		const result = run(args, {
+			input: options?.input,
+			quiet: options?.quiet,
+			timeoutMs,
+			expectedFailure: options?.expectedFailure,
+		})
+		if (
+			result.status === 0 ||
+			(await options?.stopAfterFailure?.()) ||
+			attempt >= maxAttempts
+		) {
+			return result
+		}
 		const output =
-			`${lastResult.stdout}${lastResult.stderr} ${lastResult.errorMessage}`.trim()
+			`${result.stdout}${result.stderr} ${result.errorMessage}`.trim()
 		const timeLeft =
 			options?.deadlineMs === undefined
 				? Number.POSITIVE_INFINITY
@@ -687,7 +694,7 @@ export async function runWranglerWithRetry(
 			!isRetryableCloudflareFailure(output) ||
 			timeLeft < cloudflareApiRetryBaseDelayMs
 		) {
-			return lastResult
+			return result
 		}
 		console.error(
 			`Retrying wrangler ${args.map(renderArg).join(' ')} (attempt ${attempt + 1}/${maxAttempts})`,
@@ -695,14 +702,7 @@ export async function runWranglerWithRetry(
 		await wait(
 			Math.min(cloudflareApiRetryBaseDelayMs * 2 ** (attempt - 1), timeLeft),
 		)
-		lastResult = run(args, {
-			input: options?.input,
-			quiet: options?.quiet,
-			timeoutMs,
-			expectedFailure: options?.expectedFailure,
-		})
 	}
-	return lastResult
 }
 
 export function truncateWithSuffix(
@@ -966,7 +966,7 @@ export async function deleteWorkerScript({
  * The Cloudflare API behind `wrangler r2 bucket list` returns a single
  * unpaginated page, so once an account holds more buckets than one page the
  * listing silently omits some of them. Never use the list as an existence
- * oracle; rely on the create/delete outcome for the specific bucket instead.
+ * oracle; use a request for the specific bucket instead.
  */
 export function isR2BucketAlreadyExistsOutput(output: string) {
 	return (
@@ -982,7 +982,10 @@ export async function ensureR2Bucket({
 	maxAttempts,
 	deadlineMs,
 	now,
-	run,
+	run = runWrangler,
+	accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim(),
+	apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim(),
+	fetcher,
 }: {
 	name: string
 	dryRun: boolean
@@ -991,12 +994,49 @@ export async function ensureR2Bucket({
 	deadlineMs?: number
 	now?: () => number
 	run?: typeof runWrangler
+	accountId?: string
+	apiToken?: string
+	fetcher?: typeof fetch
 }): Promise<{ name: string; created: boolean }> {
 	if (dryRun) {
 		console.error(`[dry-run] ensure R2 bucket: ${name}`)
 		return { name, created: false }
 	}
 
+	const bucketExists = async () => {
+		if (accountId && apiToken) {
+			try {
+				await cloudflareApiRequest<{ name: string }>({
+					accountId,
+					apiToken,
+					pathname: `/r2/buckets/${encodeURIComponent(name)}`,
+					fetcher,
+					maxAttempts: 1,
+				})
+				return true
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error)
+				if (!message.startsWith('Cloudflare API request failed (404):')) {
+					console.error(`Could not check R2 bucket ${name}: ${message}`)
+				}
+				return false
+			}
+		}
+		return (
+			run(['r2', 'bucket', 'info', name], {
+				quiet: true,
+				timeoutMs: 30_000,
+				expectedFailure: (output) =>
+					output.includes('[code: 10006]') || isWranglerNotFoundOutput(output),
+			}).status === 0
+		)
+	}
+	if (await bucketExists()) {
+		console.error(`R2 bucket exists: ${name}`)
+		return { name, created: false }
+	}
+
+	let existsAfterFailure = false
 	const createResult = await runWranglerWithRetry(
 		['r2', 'bucket', 'create', name],
 		{
@@ -1006,6 +1046,7 @@ export async function ensureR2Bucket({
 			deadlineMs,
 			now,
 			run,
+			stopAfterFailure: async () => (existsAfterFailure = await bucketExists()),
 		},
 	)
 	if (createResult.status === 0) {
@@ -1015,7 +1056,7 @@ export async function ensureR2Bucket({
 
 	const output =
 		`${createResult.stdout}${createResult.stderr} ${createResult.errorMessage ?? ''}`.trim()
-	if (isR2BucketAlreadyExistsOutput(output)) {
+	if (existsAfterFailure || isR2BucketAlreadyExistsOutput(output)) {
 		console.error(`R2 bucket exists: ${name}`)
 		return { name, created: false }
 	}
@@ -1046,6 +1087,14 @@ export const packageRunStagingLifecyclePolicy: R2LifecyclePolicyDocument = {
 				condition: { type: 'Age', maxAge: 86_400 },
 			},
 			abortMultipartUploadsTransition: {
+				condition: { type: 'Age', maxAge: 86_400 },
+			},
+		},
+		{
+			id: 'expire-execution-context-hops',
+			enabled: true,
+			conditions: { prefix: 'execution-context-hops/' },
+			deleteObjectsTransition: {
 				condition: { type: 'Age', maxAge: 86_400 },
 			},
 		},

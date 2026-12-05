@@ -86,12 +86,12 @@ included, and naming a context other than `cloud` is refused.
 
 ## What runs where
 
-| Step                                                               | Where                                           |
-| ------------------------------------------------------------------ | ----------------------------------------------- |
-| Typecheck, and bundling every export, job, handler, and app target | Your machine or context (same code as Kody)     |
-| File manifest check, cheap publish checks, credential stamp        | Kody                                            |
-| Verify the upload and link the published exports it imports        | Kody                                            |
-| Writing the registry and switching the serving version             | Kody, only after every check and write succeeds |
+| Step                                                        | Where                                           |
+| ----------------------------------------------------------- | ----------------------------------------------- |
+| Typecheck and bundle export, job, handler, and app targets  | Your machine or context (same bundler as Kody)  |
+| File manifest check, cheap publish checks, credential stamp | Kody                                            |
+| Verify the upload and link the published exports it imports | Kody                                            |
+| Writing the registry and switching the serving version      | Kody, only after every check and write succeeds |
 
 Kody never publishes a commit it cannot see. `--build local` refuses uncommitted
 changes, pushes HEAD to its upstream branch on the package's Kody remote if it
@@ -112,29 +112,34 @@ What Kody checks before it serves an uploaded build:
   declares the right targets; it does not prove the uploaded bundles were
   compiled from that source. Package info and the publish result show where each
   version was built.
-- A build never contains another Kody package. Each `kody:@` import stays a
-  linked placeholder, and Kody fills it in when it commits the upload: the
-  dependency's own published artifact, resolved for you the same way a cloud
-  build resolves it, behind the same metered proxy. The dependency's package id,
-  storage, secrets, and capabilities come from Kody, so you can import packages
-  you can use but not write.
-- Kody loads and links each distinct imported export once per publish. Targets
-  that import the same export reuse that work and share identical stored module
-  groups. Different exports from the same package are separate artifacts. If
-  each bundles the same library, Kody still processes each copy; it does not
-  extract shared code from finished bundles. Artifact size includes the
-  transitive modules it carries.
-- Kody checks the manifest once, then stores the targets in batches of up to 8
-  distinct builds, each batch in its own isolate, so finalization cost per
-  isolate does not grow with the number of exports. The commit serves only after
-  every batch is stored. A retry of the same publish skips targets already
-  stored for that commit. If one batch still hits a limit, the error names that
-  batch's targets and their uploaded sizes. Making those exports smaller, or
-  importing fewer large `kody:@` exports from them, reduces that work; moving
-  the build again cannot.
-- Uploaded modules may bind only your own package. A build that inlines another
-  package's code, binds another package's id, or ships its own module at a
-  linked placeholder path is refused.
+- The builder leaves `kody:@` imports as linked placeholders. Kody resolves them
+  to the dependencies' own published artifacts under the same access rules as a
+  cloud build. See
+  [uploaded target verification](../../packages/worker/src/publish-offload/verify.ts)
+  for the import and package-binding checks.
+- Kody loads and links each distinct imported export once **per batch**. Targets
+  in that batch can reuse the work; a later batch can load the same dependency
+  again. Different exports from the same package are separate artifacts.
+  Artifact size includes the transitive modules it carries.
+- npm packages with an ES module entry (such as `xstate`) are bundled once per
+  publish as shared modules under `.__kody_shared__/`, and each target imports
+  them instead of carrying its own copy. Kody stores each shared module once per
+  commit, keyed by its content hash. CommonJS packages, and a package one target
+  reaches through more than one entry file, stay inlined in that target.
+- Kody checks the manifest once, then stores the targets in batches, each in its
+  own isolate. Larger uploads start in smaller batches. If linked `kody:@`
+  modules push a batch over the budget or an isolate hits its compute limit,
+  Kody splits the batch and retries. The commit serves only after every batch is
+  stored. A retry of the same publish skips targets already stored for that
+  commit.
+- [Upload verification](../../packages/worker/src/publish-offload/verify.ts)
+  rejects package-bound runtime calls for another package id and modules
+  supplied at reserved linked-placeholder paths. It does not establish the
+  provenance of ordinary JavaScript bundled into an upload.
+- Server Wasm imports work in local and context builds when enabled for the
+  publishing org. Kody checks the uploaded binaries again, including their
+  content-addressed paths, size limits, and lack of shared memory. See
+  [WebAssembly in package apps](./package-apps.md#webassembly).
 - A build rewrites every `kody:runtime` and `kody:@` import to a module Kody
   supplies when it loads the bundle. An uploaded bundle that still has a raw
   `kody:` import could not load, so Kody refuses it and names the module and the
@@ -164,9 +169,24 @@ Running the off-cloud build command again creates a new build.
 
 ## Limits
 
+`kody dev --target mock` syncs the working tree over loopback Git, not
+`POST /v1/packages`. The 5 MiB JSON request limit still applies to direct calls
+to that API, but not to local dev. This does not change hosted publish limits.
+
+For hosted publish, the persisted credential stamp uses the same chunk planner
+and throwaway runners as the credential check for large source trees. The
+[scan input](../../packages/worker/src/credentials/credential-stamp.ts) excludes
+files served only as static assets and keeps files reached by the server or
+browser runtime graph. The stamp is bound to the published commit. A single
+large module is scanned in one runner and can still hit an isolate limit.
+
 Building off the worker avoids Kody's bundling limits, not the finalization or
-storage limits: source stays capped at 32 MiB and each built target at about 20
-MiB. Local and context build time is not metered by Kody.
+storage limits: source stays capped at 32 MiB and each uploaded target at about
+20 MiB. A single build is tried in its own isolate even when it exceeds the
+batching budget. Finalization can still fail if that build and its linked
+modules exceed the isolate's CPU or memory limit. The error identifies what Kody
+tried to store and lists uploaded sizes before linking. Local and context build
+time is not metered by Kody.
 
 ## Execution contexts
 

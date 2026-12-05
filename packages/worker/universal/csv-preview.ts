@@ -1,6 +1,6 @@
-export function parseCsvPreview(content: string): string[][] | null {
-	const rows: string[][] = []
-	let row: string[] = []
+export function parseCsvPreview(content: string): Array<Array<string>> | null {
+	const rows: Array<Array<string>> = []
+	let row: Array<string> = []
 	// A quoted field can contain commas, line breaks, and doubled quotes.
 	const source = content.replace(/^\uFEFF/, '')
 	const field = /("(?:[^"]|"")*"|[^,\r\n"]*)(,|\r\n|\n|\r|$)/gy

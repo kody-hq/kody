@@ -14,7 +14,7 @@ import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Select } from '../components/input.tsx'
 
 export function AuthorizeOrgField(props: {
-	orgs: readonly OAuthAuthorizeConsentOrg[]
+	orgs: ReadonlyArray<OAuthAuthorizeConsentOrg>
 	selectedOrgSlug: string | null
 	signedIn: boolean
 	onChange: (slug: string | null) => void

@@ -12,7 +12,8 @@ vi.mock('#app/authenticated-user.ts', () => ({
 		mocks.readAuthenticatedAppUser(...args),
 }))
 
-const { loadOrgRepositoriesData } = await import('../org-repositories-data.ts')
+const { loadOrgAppListData, loadOrgRepositoriesData, loadOrgRepositoryCounts } =
+	await import('../org-repositories-data.ts')
 const { resolvePackageAppLinks } = await import('../package-repo-actions.ts')
 const { loadOrgBindingForSlug } = await import('#worker/orgs/repo.ts')
 
@@ -236,6 +237,41 @@ test('team repositories list what each member role can see', async () => {
 	})
 })
 
+test('repository badges include only requested packages visible to the member', async () => {
+	const countJobsBySourceId = vi.fn(async () => [
+		{ sourceId: 'src-1', count: 2 },
+		{ sourceId: 'src-2', count: 7 },
+	])
+	const env = {
+		...createEnv(),
+		JOBS: { countJobsBySourceId } as unknown as Env['JOBS'],
+	}
+	const binding = await loadOrgBindingForSlug(
+		env.APP_DB,
+		memberId as never,
+		'acme',
+	)
+	if (!binding?.role) throw new Error('expected a member binding')
+	const input = {
+		env,
+		binding,
+		user: { mcpUser: { userId: memberId, username: 'member' } as never },
+	}
+	await loadOrgRepositoriesData({
+		...input,
+		query: '',
+		includeSignifierCounts: false,
+	})
+	expect(countJobsBySourceId).not.toHaveBeenCalled()
+	await expect(
+		loadOrgRepositoryCounts({
+			...input,
+			packageSlugs: ['shared', 'secret', 'no-such-package'],
+		}),
+	).resolves.toEqual([{ kodyId: 'shared', jobCount: 2, webhookCount: 0 }])
+	expect(countJobsBySourceId).toHaveBeenCalledTimes(1)
+})
+
 test('app inventory includes an app-only grant without exposing the package link', async () => {
 	const env = createEnv()
 	await env.APP_DB.prepare(
@@ -282,12 +318,10 @@ test('app inventory includes an app-only grant without exposing the package link
 	expect(repositories.packages.some((pkg) => pkg.kodyId === 'secret')).toBe(
 		false,
 	)
-	const apps = await loadOrgRepositoriesData({
+	const apps = await loadOrgAppListData({
 		env,
 		user,
 		binding,
-		query: '',
-		includeAppGrants: true,
 	})
 	const ownerBinding = await loadOrgBindingForSlug(
 		env.APP_DB,
@@ -295,17 +329,17 @@ test('app inventory includes an app-only grant without exposing the package link
 		'acme',
 	)
 	if (!ownerBinding) throw new Error('Missing owner membership')
-	const ownerApps = await loadOrgRepositoriesData({
+	const ownerApps = await loadOrgAppListData({
 		env,
 		user: { mcpUser: { userId: ownerId, username: 'owner' } } as never,
 		binding: ownerBinding,
-		query: '',
-		includeAppGrants: true,
 	})
 	expect(
-		ownerApps.packages.find((pkg) => pkg.kodyId === 'secret')?.iconUrl,
+		ownerApps.apps.find((pkg) => pkg.kodyId === 'secret')?.iconUrl,
 	).toBeTruthy()
-	const secretApp = apps.packages.find((pkg) => pkg.kodyId === 'secret')
+	const secretApp = apps.apps.find((pkg) => pkg.kodyId === 'secret')
+	expect(apps.executableApps.has('secret')).toBe(true)
+	expect(apps.apps.every((app) => app.hasApp)).toBe(true)
 	expect(secretApp).toMatchObject({
 		hasApp: true,
 		canOpenDetail: false,
@@ -323,7 +357,7 @@ test('app inventory includes an app-only grant without exposing the package link
 			env: envWithAppOrigin,
 			username: 'acme',
 			kodyId: 'secret',
-			viewer: { userId: memberId as never, username: 'member' },
+			viewerMayRun: apps.executableApps.has('secret'),
 			ownerUserId: teamId,
 			hasPackage: true,
 			hasApp: true,
@@ -337,14 +371,12 @@ test('app inventory includes an app-only grant without exposing the package link
 	)
 		.bind('pkg-secret')
 		.run()
-	const publicApps = await loadOrgRepositoriesData({
+	const publicApps = await loadOrgAppListData({
 		env,
 		user,
 		binding,
-		query: '',
-		includeAppGrants: true,
 	})
 	expect(
-		publicApps.packages.find((pkg) => pkg.kodyId === 'secret')?.iconUrl,
+		publicApps.apps.find((pkg) => pkg.kodyId === 'secret')?.iconUrl,
 	).toBeTruthy()
 })

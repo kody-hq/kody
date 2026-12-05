@@ -158,15 +158,18 @@ export class FileStore extends DurableObject<Env> {
 	}
 	async storageUsage(ownerId: OwnerId) {
 		await this.scope(ownerId)
-		const { includedBytes } = await readFileStorageQuota(
-			this.env.APP_DB,
-			Number(this.env.FILES_INCLUDED_BYTES ?? 0),
-			ownerId,
-		)
+		const [{ includedBytes }, activeProvider] = await Promise.all([
+			readFileStorageQuota(
+				this.env.APP_DB,
+				Number(this.env.FILES_INCLUDED_BYTES ?? 0),
+				ownerId,
+			),
+			this.ctx.storage.get('active-provider'),
+		])
 		return {
 			includedBytes,
 			usedBytes: this.catalog().usedBytes(),
-			external: Boolean(await this.ctx.storage.get('active-provider')),
+			external: Boolean(activeProvider),
 		}
 	}
 	async storageStatus(ownerId: OwnerId) {
@@ -724,8 +727,8 @@ export class FileStore extends DurableObject<Env> {
 		name?: string
 		parentId?: string | null
 		accessMode?: 'inherit' | 'restricted'
-		allowedIds: string[]
-		writableParents: string[]
+		allowedIds: Array<string>
+		writableParents: Array<string>
 		canCreate: boolean
 	}) {
 		return this.serial(async () => {

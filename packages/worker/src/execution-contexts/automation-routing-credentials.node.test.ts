@@ -3,6 +3,7 @@
  * enablement it runs for on the server-side lease, so the run's credential
  * callbacks read that trigger's mappings, as the same run would on cloud.
  */
+import type * as FlagModule from './flag.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -20,7 +21,7 @@ import {
 import type { ExecutionContextLease } from './session-do.ts'
 
 vi.mock('./flag.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('./flag.ts')>()),
+	...(await importOriginal<typeof FlagModule>()),
 	isExecutionContextsEnabledFor: async () => true,
 }))
 
@@ -90,6 +91,7 @@ function route(
 	env: Env,
 	request: ReturnType<typeof deriveRequestContext>,
 	setting: AutomationRouting['setting'],
+	surface: { surfaceTimeoutMs?: number; needsResult?: boolean } = {},
 ) {
 	return routeAutomationRun({
 		env,
@@ -97,7 +99,14 @@ function route(
 			baseUrl: 'https://kody.test',
 			request,
 		} as unknown as McpCallerContext,
-		routing: { setting, contextCode: 'export default async () => 1' },
+		routing: {
+			setting,
+			contextCode: 'export default async () => 1',
+			...(surface.needsResult ? { needsResult: true } : {}),
+			...(surface.surfaceTimeoutMs
+				? { surfaceTimeoutMs: surface.surfaceTimeoutMs }
+				: {}),
+		},
 		runRecord: { id: 'run_1', context: { metadata: {} } } as never,
 		params: {},
 		waitMs: 0,
@@ -142,4 +151,28 @@ test('a run with no enablement leases none', async () => {
 	)
 	expect(leases).toHaveLength(1)
 	expect(leases[0]).not.toHaveProperty('enablementId')
+})
+
+test('a context run gets the budget its surface gets on Kody cloud', async () => {
+	const cases = [
+		// Jobs, async webhooks, subscriptions: the background budget.
+		{ surface: {}, timeoutMs: 300_000 },
+		// A sync webhook's routing carries the interactive budget.
+		{ surface: { surfaceTimeoutMs: 90_000 }, timeoutMs: 90_000 },
+		// A workflow step always gets the background budget.
+		{
+			surface: { needsResult: true, surfaceTimeoutMs: 90_000 },
+			timeoutMs: 300_000,
+		},
+	]
+	for (const { surface, timeoutMs } of cases) {
+		const { env, leases } = setup()
+		const request = deriveRequestContext({
+			user: { userId: operatorId },
+			source: triggerSources[1],
+			orgBinding,
+		})
+		await route(env, request, null, surface)
+		expect(leases[0]?.timeoutMs, JSON.stringify(surface)).toBe(timeoutMs)
+	}
 })

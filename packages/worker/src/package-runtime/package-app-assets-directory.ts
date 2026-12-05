@@ -1,4 +1,5 @@
 import { normalizePackageWorkspacePath } from '#worker/package-registry/manifest.ts'
+import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import {
 	packageAppClientModuleNamePattern,
 	packageAppVersionAssetName,
@@ -102,7 +103,7 @@ export function listPackageAppAssetFiles(input: {
 }
 
 /**
- * Map a request path under `/_assets/` back to a workspace file inside the
+ * Map a request path under `/_assets/` back to a repo-relative file inside the
  * assets directory. Rejects traversal, empty segments, and backslashes so a
  * request can never escape the declared directory, and dot-files and
  * dot-folders (`.env`, `.dev.vars`, `.git/`) so a secret file committed under
@@ -111,6 +112,7 @@ export function listPackageAppAssetFiles(input: {
 export function resolvePackageAppAssetSourcePath(input: {
 	assetsDirectory: string
 	relativePath: string
+	sourceRoot?: string
 }) {
 	const relativePath = input.relativePath
 	if (
@@ -130,7 +132,15 @@ export function resolvePackageAppAssetSourcePath(input: {
 	) {
 		return null
 	}
-	return `${input.assetsDirectory}/${segments.join('/')}`
+	const root = normalizeRepoWorkspacePath(input.sourceRoot ?? '').replace(
+		/\/+$/,
+		'',
+	)
+	const directory =
+		root && root !== '.'
+			? `${root}/${input.assetsDirectory}`
+			: input.assetsDirectory
+	return `${directory}/${segments.join('/')}`
 }
 
 const assetContentTypesByExtension: Record<string, string> = {

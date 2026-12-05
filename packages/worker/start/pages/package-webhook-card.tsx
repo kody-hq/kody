@@ -114,8 +114,8 @@ function verificationValue(webhook: PackageWebhookListItem) {
 					'package-owned HMAC'
 				)}
 				{verification.prefix ? ` · prefix ${verification.prefix}` : ''}
-				{verification.signedPayload === 'timestamp.body'
-					? ' · signs timestamp.body'
+				{verification.signedPayload && verification.signedPayload !== 'body'
+					? ` · signs ${verification.signedPayload}`
 					: ''}
 			</span>
 		</span>

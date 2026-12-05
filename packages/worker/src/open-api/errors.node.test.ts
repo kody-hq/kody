@@ -1,6 +1,7 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { expect, test } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import { ExecuteRateLimitedError } from '#mcp/execute-admission.ts'
 import { AccountDeletionWritersActiveError } from '#worker/account/deletion-state.ts'
 import {
@@ -9,6 +10,7 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { wrapArtifactsGitHttpError } from '#worker/repo/artifacts-git-retry.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import { QuarantinedInboundReplyError } from '#worker/email/quarantined-inbound-reply.ts'
 import {
 	publishComputeLimitMessage,
@@ -271,6 +273,18 @@ test('toApiError adds required_scope and mint_scopes to credential-scope denials
 	})
 })
 
+test('toApiError maps authorization_unavailable to a retryable 503, apart from a denial', () => {
+	const apiError = toApiError(
+		new AuthorizationUnavailableError({ cause: new Error('D1 down') }),
+	)
+	expect(apiError).toMatchObject({
+		status: 503,
+		code: 'authorization_unavailable',
+		headers: { 'Retry-After': '30' },
+	})
+	expect(apiError.message).toContain('(authorization_unavailable)')
+})
+
 test('toApiError leaves role denials without mint scopes', () => {
 	const apiError = toApiError(
 		new AuthorizationError({
@@ -375,7 +389,7 @@ test('toApiError maps a bare deploy reset to a retryable server-restart 503', ()
 
 test('toApiError keeps the uploaded-build limit message when its cause is a raw reset', () => {
 	const message = uploadedBuildPersistLimitMessage({
-		batchSize: 8,
+		distinctBuilds: 1,
 		batch: [{ path: 'src/index.ts (module)', bytes: 1_024 }],
 	})
 	const apiError = toApiError(
@@ -529,6 +543,24 @@ test('the execute runaway brake answers 429 with Retry-After, not a server error
 			code: 'rate_limited',
 			message: brake.message,
 			details: { code: 'execute_rate_limited', retryAfterSeconds: 13 },
+		},
+	})
+})
+
+test('toApiError keeps a trigger refusal reason in details', () => {
+	const error = toApiError(
+		new TriggerEnablementError(
+			'email_approval_required',
+			'Subscription "email.message.received" runs only for a sender you approve.',
+		),
+	)
+	expect(error.status).toBe(400)
+	expect(error.toBody()).toEqual({
+		error: {
+			code: 'invalid_request',
+			message:
+				'Subscription "email.message.received" runs only for a sender you approve.',
+			details: { code: 'email_approval_required' },
 		},
 	})
 })

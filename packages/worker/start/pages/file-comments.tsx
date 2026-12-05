@@ -10,7 +10,7 @@ import {
 	formatForDisplay,
 } from '@tanstack/react-hotkeys'
 import { colors, spacing } from '#universal/styles/tokens.ts'
-import { Combobox } from '../components/combobox.tsx'
+import { SelectCombobox } from '../components/select-combobox.tsx'
 import {
 	type CollaborationActor,
 	videoTime,
@@ -174,7 +174,7 @@ function CommentComposer({
 	focus = false,
 }: {
 	actor: CollaborationActor
-	actors: CollaborationActor[]
+	actors: Array<CollaborationActor>
 	draftKey: string
 	label: string
 	submitLabel: string
@@ -528,13 +528,13 @@ export function FileComments({
 	commandError,
 	status,
 }: {
-	threads: FileThread[]
-	comments: FileComment[]
+	threads: Array<FileThread>
+	comments: Array<FileComment>
 	actor: CollaborationActor
-	actors: CollaborationActor[]
+	actors: Array<CollaborationActor>
 	canComment: boolean
 	manage: boolean
-	notifications: FileNotification[]
+	notifications: Array<FileNotification>
 	activeId: string | null
 	composing: boolean
 	anchor: CommentAnchor
@@ -595,7 +595,7 @@ export function FileComments({
 			.filter((notification) => !notification.read)
 			.map((notification) => notification.threadId),
 	)
-	const byThread = new Map<string, FileComment[]>()
+	const byThread = new Map<string, Array<FileComment>>()
 	for (const comment of comments) {
 		const group = byThread.get(comment.threadId) ?? []
 		group.push(comment)
@@ -850,12 +850,12 @@ export function FileComments({
 					)}
 				</strong>
 				{!selected && !composing ? (
-					<Combobox
+					<SelectCombobox
 						id={filterId}
 						compact
 						label="Filter discussions"
 						hideLabel
-						selectOnly
+
 						value={filter}
 						onChange={setFilter}
 						options={[
@@ -1285,9 +1285,9 @@ function ThreadComments({
 	resolving,
 	resolved,
 }: {
-	comments: FileComment[]
+	comments: Array<FileComment>
 	actor: CollaborationActor
-	actors: CollaborationActor[]
+	actors: Array<CollaborationActor>
 	canComment: boolean
 	manage: boolean
 	run: (command: CommentCommand) => Promise<boolean>
@@ -1311,12 +1311,12 @@ function ThreadComments({
 			setBusy(false)
 		}
 	}
-	function actions(target: Element): ContextAction[] | undefined {
+	function actions(target: Element): Array<ContextAction> | undefined {
 		const id =
 			target.closest<HTMLElement>('[data-comment-id]')?.dataset.commentId
 		const comment = comments.find((comment) => comment.id === id)
 		if (!comment || comment.deletedAt || busy || resolving) return
-		const result: ContextAction[] = [
+		const result: Array<ContextAction> = [
 			{
 				id: 'copy',
 				label: 'Copy text',

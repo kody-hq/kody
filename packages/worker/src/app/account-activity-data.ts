@@ -301,6 +301,139 @@ export function activitySummarySince(now: Date) {
 	return new Date(now.getTime() - accountActivitySummaryWindowMs).toISOString()
 }
 
+export async function loadAccountActivitySupplement(input: {
+	env: Env
+	user: AuthenticatedUser
+	now?: Date
+	cursor?: string | null
+}) {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const cursor = input.cursor ?? null
+	const [toggleChanges, packageAppPerformance] = await Promise.all([
+		loadToggleChanges({
+			env: input.env,
+			user: input.user,
+			orgId: userId,
+			since: activitySummarySince(input.now ?? new Date()),
+			cursor,
+		}),
+		loadPackageAppPerformance({ env: input.env, userId, cursor }),
+	])
+	return { toggleChanges, packageAppPerformance }
+}
+
+export async function loadActivityExecutionContexts(input: {
+	env: Env
+	user: AuthenticatedUser
+}) {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const rows = await listLiveOrgExecutionContexts(input.env.APP_DB, userId)
+	return rows.map(({ id, name }) => ({ id, name }))
+}
+
+export async function loadAccountActivityRun(input: {
+	env: Env
+	user: AuthenticatedUser
+	runId: string
+	serverTiming?: Array<ServerTimingEntry>
+}) {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const record = await withDeadline(
+		{ label: 'run_log.get_run', timeoutMs: outboundTimeoutMs.durableObject },
+		() => getRunRecord({ env: input.env, userId, runId: input.runId }),
+	)
+	return record
+		? toDetail(input.env, record.run, record.logs, input.serverTiming)
+		: null
+}
+
+export async function loadAccountActivityRows(input: {
+	env: Env
+	user: AuthenticatedUser
+	statusFilter: AccountActivityStatusFilter
+	surfaceFilter: AccountActivitySurfaceFilter
+	triageFilter: AccountActivityTriageFilter
+	ranOnFilter?: string
+	cursor: string | null
+	now?: Date
+}) {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const { statusFilter, surfaceFilter, triageFilter, cursor } = input
+	const ranOnFilter = input.ranOnFilter ?? 'all'
+	const page = await listRunRecords({
+		env: input.env,
+		userId,
+		filter: {
+			status: statusFilterToRunStatus(statusFilter),
+			surface: surfaceFilterToRunSurface(surfaceFilter),
+			since: activitySummarySince(input.now ?? new Date()),
+			errorTriage: triageFilter,
+			...(ranOnFilter === 'all' ? {} : { ranOn: ranOnFilter }),
+		},
+		limit: defaultPageSize,
+		cursor,
+	})
+	return {
+		runs: page.runs.map(toActivityRunListItem),
+		nextCursor: page.nextCursor,
+	}
+}
+
+export async function loadAccountActivitySummary(input: {
+	env: Env
+	user: AuthenticatedUser
+	now?: Date
+}): Promise<AccountActivitySummary> {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const { since, total, errors, ignored, resolved, running } =
+		await summarizeRunRecords({
+			env: input.env,
+			userId,
+			since: activitySummarySince(input.now ?? new Date()),
+		})
+	return { since, total, errors, ignored, resolved, running }
+}
+
+async function activityFilterContexts(
+	input: { env: Env; user: AuthenticatedUser; ranOnFilter?: string },
+	includeChoices = false,
+) {
+	if (
+		!includeChoices &&
+		['all', 'cloud', 'local'].includes(input.ranOnFilter ?? 'all')
+	)
+		return []
+	return loadActivityExecutionContexts(input).catch((error: unknown) => {
+		reportHandledError('activity-ran-on-contexts', error)
+		return []
+	})
+}
+
+export async function loadAccountActivityListPage(
+	input: Parameters<typeof loadAccountActivityRows>[0],
+) {
+	const [rows, ranOnContexts] = await Promise.all([
+		loadAccountActivityRows(input),
+		activityFilterContexts(input),
+	])
+	return { ...rows, ranOnContexts, retentionDays: runRecordRetentionDays }
+}
+
 export async function loadAccountActivityData(input: {
 	env: Env
 	user: AuthenticatedUser
@@ -309,16 +442,14 @@ export async function loadAccountActivityData(input: {
 	statusFilter: AccountActivityStatusFilter
 	surfaceFilter: AccountActivitySurfaceFilter
 	triageFilter: AccountActivityTriageFilter
+	includeSupplement?: boolean
+	includeRanOnChoices?: boolean
 	/** `all`, `cloud`, `local`, or an execution context id. */
 	ranOnFilter?: string
 	cursor: string | null
 	now?: Date
 	serverTiming?: Array<ServerTimingEntry>
 }): Promise<AccountActivityLoaderData> {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
 	const now = input.now ?? new Date()
 	const {
 		selectedRunId,
@@ -326,67 +457,21 @@ export async function loadAccountActivityData(input: {
 		statusFilter,
 		surfaceFilter,
 		triageFilter,
-		cursor,
 	} = input
 	const ranOnFilter = input.ranOnFilter ?? 'all'
-	const since = activitySummarySince(now)
 
-	const [
-		summary,
-		page,
-		selectedRecord,
-		toggleChanges,
-		packageAppPerformance,
-		ranOnContexts,
-	] = await Promise.all([
-		summarizeRunRecords({
-			env: input.env,
-			userId,
-			since,
-		}),
-		listRunRecords({
-			env: input.env,
-			userId,
-			filter: {
-				status: statusFilterToRunStatus(statusFilter),
-				surface: surfaceFilterToRunSurface(surfaceFilter),
-				since,
-				errorTriage: triageFilter,
-				...(ranOnFilter === 'all' ? {} : { ranOn: ranOnFilter }),
-			},
-			limit: defaultPageSize,
-			cursor,
-		}),
-		selectedRunId
-			? withDeadline(
-					{
-						label: 'run_log.get_run',
-						timeoutMs: outboundTimeoutMs.durableObject,
-					},
-					() =>
-						getRunRecord({
-							env: input.env,
-							userId,
-							runId: selectedRunId,
-						}),
-				)
-			: Promise.resolve(null),
-		loadToggleChanges({
-			env: input.env,
-			user: input.user,
-			orgId: userId,
-			since,
-			cursor,
-		}),
-		loadPackageAppPerformance({ env: input.env, userId, cursor }),
-		listLiveOrgExecutionContexts(input.env.APP_DB, userId).then(
-			(rows) => rows.map((row) => ({ id: row.id, name: row.name })),
-			(error: unknown) => {
-				reportHandledError('activity-ran-on-contexts', error)
-				return []
-			},
-		),
-	])
+	const [summary, page, selectedRun, supplement, ranOnContexts] =
+		await Promise.all([
+			loadAccountActivitySummary({ ...input, now }),
+			loadAccountActivityRows({ ...input, now }),
+			selectedRunId
+				? loadAccountActivityRun({ ...input, runId: selectedRunId })
+				: null,
+			input.includeSupplement === false
+				? { toggleChanges: null, packageAppPerformance: null }
+				: loadAccountActivitySupplement({ ...input, now }),
+			activityFilterContexts(input, input.includeRanOnChoices !== false),
+		])
 
 	return {
 		ok: true,
@@ -396,27 +481,11 @@ export async function loadAccountActivityData(input: {
 		triageFilter,
 		ranOnFilter,
 		ranOnContexts,
-		summary: {
-			since: summary.since,
-			total: summary.total,
-			errors: summary.errors,
-			ignored: summary.ignored,
-			resolved: summary.resolved,
-			running: summary.running,
-		},
-		runs: page.runs.map(toActivityRunListItem),
-		nextCursor: page.nextCursor,
-		selectedRun: selectedRecord
-			? await toDetail(
-					input.env,
-					selectedRecord.run,
-					selectedRecord.logs,
-					input.serverTiming,
-				)
-			: null,
+		summary,
+		...page,
+		selectedRun,
 		selectedRunId,
 		retentionDays: runRecordRetentionDays,
-		toggleChanges,
-		packageAppPerformance,
+		...supplement,
 	}
 }

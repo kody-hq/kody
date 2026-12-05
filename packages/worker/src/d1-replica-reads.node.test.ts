@@ -532,8 +532,20 @@ test('each request that read a replica writes one countable point', async () => 
 	})
 
 	expect(writeDataPoint.mock.calls).toEqual([
-		[{ blobs: ['none', 'ok', 'ok', 'DFW'], doubles: [1] }],
-		[{ blobs: ['write', '5xx', 'ok', 'DFW'], doubles: [1] }],
+		[{ blobs: ['none', 'ok', 'ok', 'DFW', '', ''], doubles: [1] }],
+		[
+			{
+				blobs: [
+					'write',
+					'5xx',
+					'ok',
+					'DFW',
+					'GET /verify-email',
+					'UPDATE revoke',
+				],
+				doubles: [1],
+			},
+		],
 	])
 })
 
@@ -565,7 +577,31 @@ test('a document error counts only when the primary rerun still fails', async ()
 	expect((await render(false)).status).toBe(200)
 	expect((await render(true)).status).toBe(500)
 	expect(writeDataPoint.mock.calls).toEqual([
-		[{ blobs: ['read_failed', 'ok', 'ok', ''], doubles: [1] }],
-		[{ blobs: ['read_failed', '5xx', 'error', ''], doubles: [1] }],
+		[
+			{
+				blobs: [
+					'read_failed',
+					'ok',
+					'ok',
+					'',
+					'GET /@:owner',
+					'replica is down',
+				],
+				doubles: [1],
+			},
+		],
+		[
+			{
+				blobs: [
+					'read_failed',
+					'5xx',
+					'error',
+					'',
+					'GET /@:owner',
+					'replica is down',
+				],
+				doubles: [1],
+			},
+		],
 	])
 })

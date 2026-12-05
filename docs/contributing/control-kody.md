@@ -86,8 +86,11 @@ need a session. Mutating methods log in first when no cookie exists.
 login/refresh, even when a cookie file exists for the origin.
 
 `preview` forwards its flags to `preview:manual-test`. `--pr`, `--request`, and
-`--check` work without a `--` separator. A `--request` spec accepts the same
-trailing `--dump` / `--contains <text>` flags as `request`, for example
+`--check` work without a `--` separator. `--check` reuses the seed user's
+session, so signed-in redirects such as `/login` and `/signup` answer 302; check
+public pages with `--public-check <path>`, an anonymous GET that expects 200. A
+`--request` spec accepts the same trailing `--dump` / `--contains <text>` flags
+as `request`, for example
 `preview --pr 42 --request 'GET /pricing --dump --contains Worker compute'`.
 
 Repeat `--form name=value` to send `application/x-www-form-urlencoded`. Add
@@ -152,6 +155,11 @@ Override with `--email` / `--password`. Site-admin capabilities (for example
 as the admin seed (`node tools/seed-test-data.ts --local` makes
 `kody@example.com` an admin by default):
 `npm run control-kody -- execute --email kody@example.com --code-file f.ts`.
+Capabilities behind a feature flag the seed user lacks report the same error,
+for example `fileCreate` and the other Files capabilities behind
+`files-workspace`. `FILES_COLLABORATION_ENABLED` overrides that flag, so unset
+it first: `false` keeps Files off even after a reseed. Reseed with the flag on:
+`node tools/seed-test-data.ts --local --enable-flag files-workspace`.
 `--cookie-file` defaults to `.tmp/control-kody-cookie` and stores the origin and
 email that created the session, so a leftover local cookie is not sent to a
 preview and `--email` does not reuse another user's cookie for the same origin.

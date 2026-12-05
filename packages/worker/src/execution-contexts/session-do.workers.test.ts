@@ -1,3 +1,4 @@
+import { contextRunCancelledSummary } from '#mcp/execution-timeout-next-step.ts'
 import {
 	applyD1Migrations,
 	env,
@@ -20,11 +21,16 @@ import {
 	signDetached,
 	signFrame,
 	type EcpFramePayload,
+	ecpHopRecordingChunkSize,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import testKeys from '@kody-internal/shared/execution-context-protocol/vectors/test-keys.json'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { beginRunRecord, getRunRecord } from '#worker/run-records/service.ts'
+import {
+	beginRunRecord,
+	clearRunRecords,
+	getRunRecord,
+} from '#worker/run-records/service.ts'
 import {
 	type RunRecordHandle,
 	runRecordStaleRunningTtlMsShortLived,
@@ -32,6 +38,7 @@ import {
 import { runLogDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { executionContextsFlagKey } from './flag.ts'
 import { insertExecutionContext, setOptIn } from './store.ts'
+import { hopRecordingKey } from './hop-recording.ts'
 import {
 	ExecutionContextSessionV1,
 	type ExecutionContextLease,
@@ -168,7 +175,7 @@ function lease(ecid: string, runId: string): ExecutionContextLease {
  * context row, live org memberships for the requester and operator, the
  * requester's opt-in under all-members access, and the feature flag.
  */
-async function seedRunnableContext(ecid: string) {
+async function seedRunnableContext(ecid: string, contextName?: string) {
 	const { orgId, operatorUserId, name, publicKeyJwk, grant, grantVersion } =
 		snapshot(ecid)
 	const requester = lease(ecid, 'seed').requester.userId
@@ -179,7 +186,7 @@ async function seedRunnableContext(ecid: string) {
 			id: ecid,
 			org_id: orgId,
 			operator_user_id: operatorUserId,
-			name,
+			name: contextName ?? name,
 			public_key_jwk: JSON.stringify(publicKeyJwk),
 			thumbprint: `thumb-${ecid}`,
 			created_at: now,
@@ -614,8 +621,13 @@ test('a run queued behind an unanswered offer is rechecked soon and redispatched
 	).toEqual({ outcome: 'timeout', code: 'timeout' })
 	await next('run.request')
 	const before = Date.now()
+	// A shared-org background run: the surface's 5-minute cloud budget, not
+	// the default grant's 90s.
 	await stub.enqueue({
-		request: runRequest('run_waiting'),
+		request: {
+			...runRequest('run_waiting'),
+			limits: { timeoutMs: 300_000, maxResultBytes: 102_400, memoryMb: 512 },
+		},
 		lease: lease(ecid, 'run_waiting'),
 		runRecord: null,
 		requires: [],
@@ -646,6 +658,19 @@ test('a run queued behind an unanswered offer is rechecked soon and redispatched
 	// no startAck: the daemon starts on run.commit and a drop records the loss.
 	expect((await next('run.commit')).body).toEqual({ runId: 'run_waiting' })
 	expect(await stub.listQueued()).toEqual([])
+	await runInDurableObject(stub, (_instance, state) => {
+		const row = state.storage.sql
+			.exec<{
+				deadline: number
+				lease_json: string
+			}>(`SELECT deadline, lease_json FROM runs WHERE run_id = 'run_waiting'`)
+			.one()
+		expect(JSON.parse(row.lease_json)).toMatchObject({
+			sharedRun: true,
+			timeoutMs: 300_000,
+		})
+		expect(row.deadline - before).toBeGreaterThan(290_000)
+	})
 	ws.close()
 	await runInDurableObject(stub, async (instance, state) => {
 		state.storage.sql.exec(
@@ -814,6 +839,107 @@ test('a malformed ECP_FRAME_SIGNING_KEYS closes the socket loudly, then heals on
 	expect(welcome.t).toBe('welcome')
 })
 
+for (const busy of [false, true]) {
+	test(`a parent attached to a run queued ${busy ? 'after a busy offer' : 'while offline'} is held, then ends as the child did`, async () => {
+		const ecid = busy ? 'ec_queue_parent_busy' : 'ec_queue_parent'
+		const runId = 'run_queued_parent'
+		let stub = env.EXECUTION_CONTEXT_SESSION.get(
+			env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
+		)
+		if (busy) {
+			const connected = await connect(ecid)
+			stub = connected.stub
+			const offered = stub.dispatch({
+				request: runRequest(runId),
+				lease: lease(ecid, runId),
+				runRecord: null,
+				position: 1,
+			})
+			const request = await connected.next('run.request')
+			await connected.send(
+				'run.reject',
+				{ runId, code: 'busy' },
+				{ re: request.seq },
+			)
+			expect(await offered).toEqual({ outcome: 'busy' })
+			connected.ws.close()
+			await expect.poll(async () => (await stub.getStatus()).online).toBe(false)
+		} else {
+			await stub.issueConnectTicket({
+				snapshot: snapshot(ecid),
+				nonce: crypto.randomUUID(),
+			})
+		}
+		const owner = ownerIdFromStored('user_requester')
+		// Already past the 3-minute TTL, like a run queued behind a busy context.
+		const startedAt = new Date(
+			Date.now() - runRecordStaleRunningTtlMsShortLived - 1_000,
+		).toISOString()
+		const parent: RunRecordHandle = {
+			id: crypto.randomUUID(),
+			userId: owner,
+			startedAt,
+			persistence: 'eager',
+			context: { surface: 'subscription', name: 'on-event' },
+		}
+		const child: RunRecordHandle = {
+			...parent,
+			id: crypto.randomUUID(),
+			context: { ...parent.context, parentRunId: parent.id },
+		}
+		const expiresAt = Date.now() + 60 * 60_000
+		await stub.enqueue({
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: child,
+			requires: [],
+			position: 1,
+			expiresAt,
+		})
+		expect(
+			await stub.attachParentRunRecord({ runId, parentRunRecord: parent }),
+		).toEqual({ attached: true })
+		const held = new Date(
+			expiresAt +
+				ecpDeadlineCancelGraceMs +
+				runRecordStaleRunningTtlMsShortLived,
+		).toISOString()
+		for (const id of [child.id, parent.id]) {
+			expect(
+				(await getRunRecord({ env, userId: owner, runId: id }))?.run,
+			).toMatchObject({ status: 'running', finishedAt: null })
+			expect(
+				await runInDurableObject(
+					env.RUN_LOG.get(
+						env.RUN_LOG.idFromName(runLogDurableObjectName(owner)),
+					),
+					async (_instance, state) =>
+						state.storage.sql
+							.exec<{
+								stale_after: string | null
+							}>(`SELECT stale_after FROM runs WHERE id = ?`, id)
+							.one().stale_after,
+				),
+			).toBe(held)
+		}
+
+		await runInDurableObject(stub, async (instance, state) => {
+			state.storage.sql.exec(`UPDATE queued SET expires_at = ?`, Date.now() - 1)
+			await instance.alarm()
+		})
+		const childRun = (
+			await getRunRecord({ env, userId: owner, runId: child.id })
+		)?.run
+		expect(childRun).toMatchObject({
+			status: 'error',
+			errorMessage: expect.stringContaining('execution_context_queue_expired'),
+		})
+		expect(
+			(await getRunRecord({ env, userId: owner, runId: parent.id }))?.run,
+		).toMatchObject({ status: 'error', errorMessage: childRun?.errorMessage })
+	})
+}
+
 test('revoking a context fails its queued runs at once', async () => {
 	const ecid = 'ec_queue_revoked'
 	const stub = env.EXECUTION_CONTEXT_SESSION.get(
@@ -834,6 +960,262 @@ test('revoking a context fails its queued runs at once', async () => {
 	expect(await stub.listQueued()).toHaveLength(1)
 	await stub.revoke({ reason: 'test' })
 	expect(await stub.listQueued()).toEqual([])
+})
+
+test.each([
+	'on',
+	'off',
+	'expired',
+	'r2 failure',
+	'attached parent',
+	'cancelled',
+] as const)(
+	'hop recording %s does not change the terminal run outcome',
+	async (mode) => {
+		const ecid = `ec_record_hops_${mode.replaceAll(' ', '_')}`
+		await seedRunnableContext(ecid, ecid)
+		const { stub, next, send, ws } = await connect(
+			ecid,
+			mode === 'cancelled'
+				? { capabilities: { features: ['cancel-timing'] } }
+				: {},
+		)
+		const owner = ownerIdFromStored('org_test')
+		const handle = beginRunRecord({
+			env,
+			userId: owner,
+			context: {
+				surface: 'execute',
+				name: null,
+				metadata: { executionContext: { id: ecid } },
+			},
+		})
+		if (!handle) throw new Error('Expected a run record handle.')
+		const { id: runId } = handle
+		const expiresAt = Date.now() + 86_400_000
+		const configure = (expiry: number | null) =>
+			env.APP_DB.prepare(
+				`UPDATE execution_contexts SET hop_recording_expires_at = ? WHERE id = ?`,
+			)
+				.bind(expiry, ecid)
+				.run()
+		await configure(mode === 'off' ? null : expiresAt)
+		const dispatched = stub.dispatch({
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: handle,
+			hopRecordingExpiresAt: mode === 'off' ? undefined : expiresAt,
+			position: 1,
+		})
+		const request = await next('run.request')
+		expect(request.body.hopRecordingExpiresAt).toBe(
+			mode === 'off' ? undefined : expiresAt,
+		)
+		await send('run.accept', { runId }, { re: request.seq })
+		expect((await dispatched).outcome).toBe('committed')
+		await next('run.commit')
+		const parent =
+			mode === 'attached parent'
+				? beginRunRecord({
+						env,
+						userId: ownerIdFromStored('org_parent'),
+						context: {
+							surface: 'execute',
+							name: null,
+						},
+					})
+				: null
+		if (mode === 'attached parent') {
+			if (!parent) throw new Error('Expected a parent run record handle.')
+			expect(
+				await stub.attachParentRunRecord({ runId, parentRunRecord: parent }),
+			).toEqual({ attached: true })
+		}
+		let sampleExpiry = expiresAt
+		if (mode === 'expired') {
+			sampleExpiry = Date.now()
+			await configure(sampleExpiry)
+			await runInDurableObject(stub, (_instance, state) => {
+				state.storage.sql.exec(
+					`UPDATE runs SET started_at = ? WHERE run_id = ?`,
+					sampleExpiry - 1,
+					runId,
+				)
+			})
+		}
+		const bucket = env.REPO_SESSION_BLOBS
+		let writes = 0
+		if (mode === 'r2 failure') {
+			await runInDurableObject(stub, (instance) => {
+				const session = instance as unknown as { env: Env }
+				session.env = Object.create(session.env, {
+					REPO_SESSION_BLOBS: {
+						value: {
+							put: async () => {
+								writes++
+								throw new Error('R2 unavailable')
+							},
+						},
+					},
+				})
+			})
+		}
+		const cancel =
+			mode === 'cancelled'
+				? await (async () => {
+						expect(
+							await stub.cancel({ runId, reason: 'caller_cancelled' }),
+						).toEqual({ cancelled: true })
+						return await next('run.cancel')
+					})()
+				: null
+		await send('run.result', {
+			runId,
+			isError: false,
+			content: [],
+			structuredContent: { result: 42 },
+		})
+		await next('run.result.ack')
+		if (parent) {
+			await expect
+				.poll(() =>
+					runInDurableObject(stub, (_instance, state) =>
+						state.storage.sql
+							.exec(
+								`SELECT run_id FROM parent_run_records WHERE run_id = ?`,
+								runId,
+							)
+							.toArray(),
+					),
+				)
+				.toEqual([])
+		}
+		const samples = Array.from({ length: cancel ? 1 : 2_050 }, (_, atMs) => ({
+			op: 'kody.storageSet',
+			atMs,
+			ms: 10,
+			writeLeaseMs: 8,
+			payload: 'discarded',
+		}))
+		for (
+			let offset = 0;
+			offset < samples.length;
+			offset += ecpHopRecordingChunkSize
+		) {
+			const chunk = samples.slice(offset, offset + ecpHopRecordingChunkSize)
+			await send('run.hops', {
+				runId,
+				expiresAt: sampleExpiry,
+				offset,
+				samples: chunk,
+				done: offset + chunk.length === samples.length,
+			})
+		}
+		const getRecord = () => getRunRecord({ env, userId: owner, runId })
+		if (cancel) {
+			await send('run.accept', { runId })
+			await next('run.abort')
+			expect(await getRecord()).toMatchObject({ run: { status: 'running' } })
+			await send(
+				'run.cancel.ack',
+				{ runId, timing: { daemonMs: 25 } },
+				{ re: cancel.seq },
+			)
+		}
+		await expect
+			.poll(getRecord)
+			.toMatchObject({ run: { status: cancel ? 'error' : 'success' } })
+		const key = hopRecordingKey(ecid, owner, runId)
+		if (mode === 'r2 failure') {
+			await expect.poll(() => writes).toBe(1)
+		}
+		if (mode === 'on' || parent || cancel) {
+			await expect.poll(getRecord).toMatchObject({
+				run: { metadata: { executionContext: { hopRecording: { key } } } },
+			})
+			const artifact = await bucket.get(key)
+			expect(await artifact?.json()).toEqual(
+				samples.map(({ payload: _, ...sample }) => sample),
+			)
+			if (parent) {
+				const parentKey = hopRecordingKey(ecid, parent.userId, parent.id)
+				await expect
+					.poll(() =>
+						getRunRecord({ env, userId: parent.userId, runId: parent.id }),
+					)
+					.toMatchObject({
+						run: {
+							status: 'success',
+							metadata: {
+								executionContext: { hopRecording: { key: parentKey } },
+							},
+						},
+					})
+				expect(await (await bucket.get(parentKey))?.json()).toEqual(
+					samples.map(({ payload: _, ...sample }) => sample),
+				)
+				await clearRunRecords({ env, userId: parent.userId })
+				await expect.poll(() => bucket.head(parentKey)).toBeNull()
+				expect(await bucket.head(key)).not.toBeNull()
+			}
+			await clearRunRecords({ env, userId: owner })
+			await expect.poll(() => bucket.head(key)).toBeNull()
+		} else {
+			expect(await bucket.head(key)).toBeNull()
+			expect(
+				(await getRecord())?.run.metadata.executionContext,
+			).not.toHaveProperty('hopRecording')
+		}
+		const closed = new Promise<void>((resolve) =>
+			ws.addEventListener('close', () => resolve(), { once: true }),
+		)
+		ws.close()
+		await closed
+	},
+)
+
+test('hop timing does not consume the run outcome budget', async () => {
+	const ecid = 'ec_result_budget'
+	const { stub, next, send } = await connect(ecid)
+	const outcome = {
+		isError: false,
+		content: [{ type: 'text', text: '42' }],
+		structuredContent: { result: 42, logs: [''] },
+	}
+	const logBytes = 1024 * 1024 - JSON.stringify(outcome).length - 32
+	outcome.structuredContent.logs[0] = 'x'.repeat(logBytes)
+	const timing = {
+		daemonMs: 100,
+		hopCount: 5,
+		hopMs: 80,
+		hopOps: [{ op: 'kody.metaGetCurrentUser', count: 5, totalMs: 80 }],
+	}
+	for (const withTiming of [false, true]) {
+		const runId = withTiming ? 'run_timed' : 'run_untimed'
+		const dispatching = stub.dispatch({
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: null,
+			position: 1,
+		})
+		const request = await next('run.request')
+		await send('run.accept', { runId }, { re: request.seq })
+		expect(await dispatching).toEqual({ outcome: 'committed' })
+		await next('run.commit')
+		await send('run.result', {
+			runId,
+			...outcome,
+			...(withTiming ? { timing } : {}),
+		})
+		await next('run.result.ack')
+		expect(await stub.awaitResult({ runId, waitMs: 1000 })).toMatchObject({
+			state: 'succeeded',
+			result: {
+				...outcome,
+				...(withTiming ? { timing } : {}),
+			},
+		})
+	}
 })
 
 test('history keeps a failure reason and error summary for failed, cancelled and lost runs', async () => {
@@ -891,7 +1273,7 @@ test('history keeps a failure reason and error summary for failed, cancelled and
 		outcome: 'cancelled',
 		cancelReason: 'caller_cancelled',
 		failureReason: 'caller_cancelled',
-		errorSummary: 'The run was cancelled (caller_cancelled).',
+		errorSummary: 'The run on build-box was cancelled (caller_cancelled).',
 	})
 	expect(rows.get('run_lost')).toMatchObject({
 		outcome: 'lost',
@@ -943,6 +1325,12 @@ test('a run that never started here is not returned as a started run', async () 
 })
 
 test('a deadline stop is a cancel with cancelReason deadline and completes the main run record', async () => {
+	const deadlineSummary = contextRunCancelledSummary({
+		reason: 'deadline',
+		context: 'build-box',
+		timeoutMs: 300_000,
+	})
+	expect(deadlineSummary).toContain('used its full 300s')
 	const ecid = 'ec_deadline'
 	const { stub, next, send } = await connect(ecid)
 	const userId = 'user_requester'
@@ -954,6 +1342,7 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 			context: {
 				surface: 'execute',
 				name: null,
+				metadata: { executionContext: { id: ecid } },
 				idempotencyKey: `key-${crypto.randomUUID()}`,
 				startedBy: {
 					userId,
@@ -966,10 +1355,14 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 				pending.push(promise)
 			},
 		})
-	const commit = async (runId: string, handle: RunRecordHandle | null) => {
+	const commit = async (
+		runId: string,
+		handle: RunRecordHandle | null,
+		leaseOverrides: Partial<ExecutionContextLease> = {},
+	) => {
 		const dispatching = stub.dispatch({
 			request: runRequest(runId),
-			lease: lease(ecid, runId),
+			lease: { ...lease(ecid, runId), timeoutMs: 300_000, ...leaseOverrides },
 			runRecord: handle,
 			position: 1,
 		})
@@ -978,6 +1371,37 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 		expect((await dispatching).outcome).toBe('committed')
 		await next('run.commit')
 	}
+
+	const grantOverride = handleFor()
+	await commit('run_grant_override_deadline', grantOverride, {
+		timeoutMs: 90_000,
+		surfaceTimeoutMs: 300_000,
+		workflowStep: true,
+	})
+	await send('run.result', {
+		runId: 'run_grant_override_deadline',
+		isError: true,
+		content: [
+			{ type: 'text', text: 'Local execute was cancelled before it finished.' },
+		],
+		structuredContent: {
+			error: 'Local execute was cancelled before it finished.',
+		},
+		cancelReason: 'deadline',
+	})
+	await next('run.result.ack')
+	await drainWaitUntil(pending)
+	const overrideHistory = (await stub.listHistory({})).rows.find(
+		(row) => row.runId === 'run_grant_override_deadline',
+	)
+	expect(overrideHistory?.outcome).toBe('cancelled')
+	expect(overrideHistory?.errorSummary).toContain('grant.limits.timeoutMs')
+	expect(overrideHistory?.errorSummary).toContain(
+		'Kody cloud gives this surface 300s',
+	)
+	expect(overrideHistory?.errorSummary).not.toContain(
+		'the same as on Kody cloud',
+	)
 
 	const local = handleFor()
 	await commit('run_local_deadline', local)
@@ -991,6 +1415,12 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 			error: 'Local execute was cancelled before it finished.',
 		},
 		cancelReason: 'deadline',
+		timing: {
+			daemonMs: 30,
+			hopCount: 1,
+			hopMs: 10,
+			hopOps: [{ op: 'kody.metaGetCurrentUser', count: 1, totalMs: 10 }],
+		},
 	})
 	await next('run.result.ack')
 
@@ -1017,12 +1447,19 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 			outcome: 'cancelled',
 			cancelReason: 'deadline',
 			failureReason: 'deadline',
-			errorSummary: 'The run was cancelled (deadline).',
+			errorSummary:
+				runId === 'run_local_deadline'
+					? expect.stringContaining('Its 1 kody.* call took only 10ms')
+					: deadlineSummary,
 		})
 	}
 	expect(
 		await stub.awaitResult({ runId: 'run_local_deadline', waitMs: 0 }),
-	).toEqual({ state: 'cancelled', reason: 'deadline' })
+	).toMatchObject({
+		state: 'cancelled',
+		reason: 'deadline',
+		timing: { hopCount: 1 },
+	})
 
 	for (const handle of [local, server]) {
 		if (!handle) throw new Error('run record handle')
@@ -1036,9 +1473,18 @@ test('a deadline stop is a cancel with cancelReason deadline and completes the m
 			status: 'error',
 			idempotencyKey: handle.context.idempotencyKey,
 			startedBy: { userId, username: 'requester', client: 'cli' },
-			errorMessage: 'The run was cancelled (deadline).',
+			errorMessage:
+				handle === local
+					? expect.stringContaining('Its 1 kody.* call took only 10ms')
+					: deadlineSummary,
 		})
 		expect(record?.run.finishedAt).toEqual(expect.any(String))
+		if (handle === local)
+			expect(record?.run.metadata).toMatchObject({
+				executionContext: {
+					timing: { hopOps: [{ op: 'kody.metaGetCurrentUser', count: 1 }] },
+				},
+			})
 	}
 })
 
@@ -1097,6 +1543,100 @@ test('a committed run holds its run record running until the context deadline', 
 		).toISOString(),
 	)
 })
+
+for (const failed of [false, true]) {
+	test(`a parent attached while its context run runs ends as the child ${failed ? 'failed' : 'succeeded'}`, async () => {
+		const ecid = failed ? 'ec_attach_running_failed' : 'ec_attach_running_ok'
+		const { stub, next, send } = await connect(ecid)
+		const owner = ownerIdFromStored('user_requester')
+		// Already past the 3-minute TTL, like a long deferred run.
+		const startedAt = new Date(
+			Date.now() - runRecordStaleRunningTtlMsShortLived - 1_000,
+		).toISOString()
+		const parent: RunRecordHandle = {
+			id: crypto.randomUUID(),
+			userId: owner,
+			startedAt,
+			persistence: 'eager',
+			context: { surface: 'subscription', name: 'on-event' },
+		}
+		const child: RunRecordHandle = {
+			id: crypto.randomUUID(),
+			userId: owner,
+			startedAt,
+			persistence: 'eager',
+			context: {
+				surface: 'subscription',
+				name: 'on-event',
+				parentRunId: parent.id,
+			},
+		}
+		const runId = failed ? 'run_attach_failed' : 'run_attach_ok'
+		const request = { ...runRequest(runId), deadline: Date.now() + 15 * 60_000 }
+		const dispatching = stub.dispatch({
+			request,
+			lease: { ...lease(ecid, runId), deadline: request.deadline },
+			runRecord: child,
+			position: 1,
+		})
+		const offered = await next('run.request')
+		await send('run.accept', { runId }, { re: offered.seq })
+		expect((await dispatching).outcome).toBe('committed')
+		await next('run.commit')
+
+		expect(
+			await stub.attachParentRunRecord({ runId, parentRunRecord: parent }),
+		).toEqual({ attached: true })
+		expect(
+			(await getRunRecord({ env, userId: owner, runId: parent.id }))?.run,
+		).toMatchObject({ status: 'running', finishedAt: null })
+		const staleAfter = await runInDurableObject(
+			env.RUN_LOG.get(env.RUN_LOG.idFromName(runLogDurableObjectName(owner))),
+			async (_instance, state) =>
+				state.storage.sql
+					.exec<{
+						stale_after: string | null
+					}>(`SELECT stale_after FROM runs WHERE id = ?`, parent.id)
+					.one().stale_after,
+		)
+		expect(staleAfter).toBe(
+			new Date(
+				request.deadline +
+					ecpDeadlineCancelGraceMs +
+					runRecordStaleRunningTtlMsShortLived,
+			).toISOString(),
+		)
+
+		await send(
+			'run.result',
+			failed
+				? {
+						runId,
+						isError: true,
+						content: [{ type: 'text', text: 'Error: boom' }],
+						structuredContent: { error: 'boom' },
+					}
+				: {
+						runId,
+						isError: false,
+						content: [{ type: 'text', text: '42' }],
+						structuredContent: { result: 42, logs: [] },
+					},
+		)
+		await next('run.result.ack')
+		const expected = failed
+			? { status: 'error', errorMessage: 'boom' }
+			: { status: 'success', errorMessage: null, metadata: { result: 42 } }
+		for (const id of [child.id, parent.id]) {
+			await expect
+				.poll(
+					async () =>
+						(await getRunRecord({ env, userId: owner, runId: id }))?.run,
+				)
+				.toMatchObject(expected)
+		}
+	})
+}
 
 test('a live session reports when it last heard from the daemon', async () => {
 	const before = Date.now()
@@ -1396,27 +1936,34 @@ test.each(['aborted', 'rejected'])(
 
 test('a person cancels their own running run with user_cancelled, and only theirs', async () => {
 	const ecid = 'ec_user_cancel'
-	const { stub, next, send } = await connect(ecid)
+	const { stub, next, send } = await connect(ecid, {
+		capabilities: { features: ['cancel-timing'] },
+	})
 	const userId = 'user_requester'
 	const pending: Array<Promise<unknown>> = []
-	const handle = beginRunRecord({
-		env,
-		userId: ownerIdFromStored(userId),
-		context: {
-			surface: 'execute',
-			name: null,
-			idempotencyKey: `key-${crypto.randomUUID()}`,
-			startedBy: {
-				userId,
-				username: 'requester',
-				client: 'cli',
-				label: 'example-token',
+	const startRecord = () =>
+		beginRunRecord({
+			env,
+			userId: ownerIdFromStored(userId),
+			context: {
+				surface: 'execute',
+				name: null,
+				metadata: { executionContext: { id: ecid } },
+				idempotencyKey: `key-${crypto.randomUUID()}`,
+				startedBy: {
+					userId,
+					username: 'requester',
+					client: 'cli',
+					label: 'example-token',
+				},
 			},
-		},
-		waitUntil: (promise) => {
-			pending.push(promise)
-		},
-	})
+			waitUntil: (promise) => {
+				pending.push(promise)
+			},
+		})
+	const handle = startRecord()
+	const parent = startRecord()
+	if (!parent) throw new Error('parent run record handle')
 	const dispatching = stub.dispatch({
 		request: runRequest('run_user_cancel'),
 		lease: lease(ecid, 'run_user_cancel'),
@@ -1449,10 +1996,25 @@ test('a person cancels their own running run with user_cancelled, and only their
 			requesterUserId: userId,
 		}),
 	).toEqual({ status: 'cancelled', queued: false, requesterUserId: userId })
-	expect((await next('run.cancel')).body).toMatchObject({
+	const cancel = await next('run.cancel')
+	expect(cancel.body).toMatchObject({
 		runId: 'run_user_cancel',
 		reason: 'user_cancelled',
 	})
+	expect(
+		await stub.attachParentRunRecord({
+			runId: 'run_user_cancel',
+			parentRunRecord: parent,
+		}),
+	).toEqual({ attached: true })
+	await send(
+		'run.cancel.ack',
+		{
+			runId: 'run_user_cancel',
+			timing: { daemonMs: 20, hopCount: 1 },
+		},
+		{ re: cancel.seq },
+	)
 	expect(
 		await stub.cancelRunFor({ runId: 'run_user_cancel', orgId: 'org_test' }),
 	).toEqual({ status: 'finished', state: 'cancelled' })
@@ -1465,18 +2027,40 @@ test('a person cancels their own running run with user_cancelled, and only their
 		outcome: 'cancelled',
 		cancelReason: 'user_cancelled',
 		failureReason: 'user_cancelled',
-		errorSummary: 'The run was cancelled (user_cancelled).',
+		errorSummary: 'The run on build-box was cancelled (user_cancelled).',
 	})
 	if (!handle) throw new Error('run record handle')
-	const record = await getRunRecord({
-		env,
-		userId: ownerIdFromStored(userId),
-		runId: handle.id,
-	})
-	expect(record?.run).toMatchObject({
-		status: 'error',
-		errorMessage: 'The run was cancelled (user_cancelled).',
-	})
+	await expect
+		.poll(
+			async () =>
+				(
+					await getRunRecord({
+						env,
+						userId: ownerIdFromStored(userId),
+						runId: handle.id,
+					})
+				)?.run,
+		)
+		.toMatchObject({
+			status: 'error',
+			errorMessage: 'The run on build-box was cancelled (user_cancelled).',
+			metadata: { executionContext: { timing: { hopCount: 1 } } },
+		})
+	await expect
+		.poll(
+			async () =>
+				(
+					await getRunRecord({
+						env,
+						userId: ownerIdFromStored(userId),
+						runId: parent.id,
+					})
+				)?.run,
+		)
+		.toMatchObject({
+			status: 'error',
+			metadata: { executionContext: { timing: { hopCount: 1 } } },
+		})
 })
 
 test('cancelling a queued run drops it before it runs', async () => {

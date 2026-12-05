@@ -21,17 +21,28 @@ import {
 	readPublishedSourceSnapshot,
 	type PublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
 import {
+	publishedArtifactPreloadChunkSize,
+	type PublishedPackageArtifactBuildTarget,
+} from '#worker/package-runtime/package-artifact-targets.ts'
+import {
+	batchUploadedBuildTargets,
+	chunkArtifactTargetsPerIsolate,
 	createIsolatedArtifactRebuildRunner,
-	uploadedBuildPersistChunkSize,
+	createStagingRefresher,
+	groupArtifactTargetsByBuild,
+	groupTargetFailuresByMessage,
 	isolatedArtifactRebuildChunkConcurrency,
+	runChunkSplittingOnIsolateLimit,
 	runIsolatedArtifactRebuildWaves,
 } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { finishPublishBuild } from '#worker/publish-offload/store.ts'
-import { uploadedBuildPersistLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
+import {
+	hasPublishOutsideCloudAdvice,
+	uploadedBuildPersistLimitMessage,
+} from '#worker/repo/isolated-runner-limit-message.ts'
 import {
 	isDurableObjectIsolateResourceLimitResetError,
 	isTransientDurableObjectResetError,
@@ -149,22 +160,40 @@ function buildRebuildFailureMessage(input: {
 			: input.succeeded
 					.map((target) => `{ ${describePackageArtifactTarget(target)} }`)
 					.join(', ')
-	const failedSummary =
-		input.failed.length === 0
-			? input.error
-				? formatErrorCauseChain(input.error)
-				: 'unknown'
-			: input.failed
-					.map(
-						({ target, error }) =>
-							`{ ${describePackageArtifactTarget(target)} }: ${formatErrorCauseChain(error)}`,
-					)
-					.join('; ')
+	const causes = input.failed.length
+		? groupTargetFailuresByMessage(
+				input.failed.map(({ target, error }) => ({
+					target,
+					message: formatErrorCauseChain(error),
+				})),
+			)
+		: [
+				{
+					message: input.error ? formatErrorCauseChain(input.error) : 'unknown',
+					targets: [],
+				},
+			]
+	const failedSummary = causes
+		.map(({ message, targets }) =>
+			targets.length
+				? `${targets.map((target) => `{ ${describePackageArtifactTarget(target)} }`).join(', ')}: ${message}`
+				: message,
+		)
+		.join('; ')
+	// A package over the build limits gets the same limit on a re-run; its
+	// cause already says how to build it instead.
+	const nextStep = causes.every(({ message }) =>
+		hasPublishOutsideCloudAdvice(message),
+	)
+		? ''
+		: ' Re-run the publish capability to repair artifacts.'
+	// Failures and next steps lead: callers cap the message, and a large package
+	// can list many succeeded targets.
 	// Partial artifact writes were already possible with sequential rebuilds
 	// (earlier targets stay written when a later one fails). Bounded concurrency
 	// only widens that to the in-flight peer in the current chunk; later chunks
 	// are not scheduled after a failure.
-	return `Package source publish succeeded, but bundle artifact rebuild failed for source "${input.sourceId}" at commit "${input.publishedCommit}". Succeeded: ${succeededSummary}. Failed: ${failedSummary}. Re-run the publish capability to repair artifacts.`
+	return `Package source publish succeeded, but bundle artifact rebuild failed for source "${input.sourceId}" at commit "${input.publishedCommit}". Failed: ${failedSummary}.${nextStep} Succeeded: ${succeededSummary}.`
 }
 
 /**
@@ -199,6 +228,10 @@ function throwRebuildFailure(input: {
 	throw new Error(message, { cause: platformCause ?? causes[0] })
 }
 
+/**
+ * A build over the documented package build limits is the caller's to fix
+ * (its message says how), like a user-code failure, so it stays off Sentry.
+ */
 function rebuildFailureFromTargetResult(input: {
 	target: PublishedPackageArtifactBuildTarget
 	message: string
@@ -206,9 +239,10 @@ function rebuildFailureFromTargetResult(input: {
 }) {
 	return {
 		target: input.target,
-		error: input.callerFailure
-			? new UserCodeError(input.message)
-			: new Error(input.message),
+		error:
+			input.callerFailure || hasPublishOutsideCloudAdvice(input.message)
+				? new UserCodeError(input.message)
+				: new Error(input.message),
 	}
 }
 
@@ -250,53 +284,58 @@ async function filterTargetsNeedingRebuild(input: {
 		publishedSnapshot !== undefined ? { publishedSnapshot } : {}
 	const snapshotCache: PublishedPackageArtifactReuseSnapshotCache = new Map()
 	const importNodesCache: ModuleImportNodesCache = new Map()
-	const loadedByIdentity = hasPublishedRuntimeArtifacts(input.env)
-		? await loadPublishedBundleArtifactsForPackageTargets({
+	for (const chunk of chunkArray(
+		input.targets,
+		publishedArtifactPreloadChunkSize,
+	)) {
+		const loadedByIdentity = hasPublishedRuntimeArtifacts(input.env)
+			? await loadPublishedBundleArtifactsForPackageTargets({
+					env: input.env,
+					userId: input.userId,
+					sourceId: input.sourceId,
+					targets: chunk,
+				})
+			: null
+		for (const target of chunk) {
+			const preloaded = loadedByIdentity
+				? publishedBundleArtifactForPackageTarget({
+						sourceId: input.sourceId,
+						target,
+						loadedByIdentity,
+					})
+				: undefined
+			const built = await isPublishedPackageArtifactBuiltForCommit({
 				env: input.env,
 				userId: input.userId,
 				sourceId: input.sourceId,
-				targets: input.targets,
+				publishedCommit: input.publishedCommit,
+				target,
+				...sharedSnapshot,
+				...(preloaded !== undefined ? { preloaded } : {}),
 			})
-		: null
-	for (const target of input.targets) {
-		const preloaded = loadedByIdentity
-			? publishedBundleArtifactForPackageTarget({
-					sourceId: input.sourceId,
-					target,
-					loadedByIdentity,
-				})
-			: undefined
-		const built = await isPublishedPackageArtifactBuiltForCommit({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			target,
-			...sharedSnapshot,
-			...(preloaded !== undefined ? { preloaded } : {}),
-		})
-		if (built) {
-			alreadyBuilt.push(target)
-			continue
+			if (built) {
+				alreadyBuilt.push(target)
+				continue
+			}
+			const didReuse = await reusePublishedPackageArtifactIfUnchanged({
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.sourceId,
+				publishedCommit: input.publishedCommit,
+				target,
+				snapshotCache,
+				importNodesCache,
+				...sharedSnapshot,
+				...(preloaded !== undefined ? { preloaded } : {}),
+			})
+			if (didReuse) {
+				// Reuse copies prior-commit bytes under this tip — that is artifact
+				// work for artifacts_rebuilt, not a no-op skip.
+				reused.push(target)
+				continue
+			}
+			remaining.push(target)
 		}
-		const didReuse = await reusePublishedPackageArtifactIfUnchanged({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			target,
-			snapshotCache,
-			importNodesCache,
-			...sharedSnapshot,
-			...(preloaded !== undefined ? { preloaded } : {}),
-		})
-		if (didReuse) {
-			// Reuse copies prior-commit bytes under this tip — that is artifact
-			// work for artifacts_rebuilt, not a no-op skip.
-			reused.push(target)
-			continue
-		}
-		remaining.push(target)
 	}
 	return { remaining, alreadyBuilt, reused }
 }
@@ -350,27 +389,30 @@ export async function countUnbuiltPublishedPackageArtifactTargets(input: {
 				userId: input.userId,
 			}),
 	)
-	const loadedByIdentity = await loadPublishedBundleArtifactsForPackageTargets({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.sourceId,
-		targets,
-	})
 	let unbuilt = 0
-	for (const target of targets) {
-		const built = await isPublishedPackageArtifactBuiltForCommit({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			target,
-			preloaded: publishedBundleArtifactForPackageTarget({
+	for (const chunk of chunkArray(targets, publishedArtifactPreloadChunkSize)) {
+		const loadedByIdentity =
+			await loadPublishedBundleArtifactsForPackageTargets({
+				env: input.env,
+				userId: input.userId,
 				sourceId: input.sourceId,
+				targets: chunk,
+			})
+		for (const target of chunk) {
+			const built = await isPublishedPackageArtifactBuiltForCommit({
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.sourceId,
+				publishedCommit: input.publishedCommit,
 				target,
-				loadedByIdentity,
-			}),
-		})
-		if (!built) unbuilt += 1
+				preloaded: publishedBundleArtifactForPackageTarget({
+					sourceId: input.sourceId,
+					target,
+					loadedByIdentity,
+				}),
+			})
+			if (!built) unbuilt += 1
+		}
 	}
 	return { targetCount: targets.length, unbuiltCount: unbuilt }
 }
@@ -597,20 +639,26 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 		error: unknown
 	}> = []
 
+	const refreshStaging = createStagingRefresher(isolatedRunner, stagingKey)
 	try {
 		await runIsolatedArtifactRebuildWaves({
-			targets: remaining,
-			runChunk: (targets) =>
-				isolatedRunner.run({
-					stagingKey,
-					sourceId: input.sourceId,
-					userId: input.userId,
-					publishedCommit: input.publishedCommit,
-					targets,
-					baseUrl: input.baseUrl,
-					force: input.force,
-				}),
-			beforeNextWave: () => isolatedRunner.touch(stagingKey),
+			chunks: chunkArtifactTargetsPerIsolate(remaining),
+			runChunk: (chunk) =>
+				runChunkSplittingOnIsolateLimit(
+					chunk,
+					(targets) =>
+						isolatedRunner.run({
+							stagingKey,
+							sourceId: input.sourceId,
+							userId: input.userId,
+							publishedCommit: input.publishedCommit,
+							targets,
+							baseUrl: input.baseUrl,
+							force: input.force,
+						}),
+					refreshStaging,
+				),
+			beforeNextWave: refreshStaging,
 			recordChunk: (targets, result) => {
 				const failedBefore = failed.length
 				if (result.status === 'rejected') {
@@ -678,8 +726,8 @@ function uploadedBuildTargetKey(target: PublishedPackageArtifactBuildTarget) {
 /**
  * Publish offload commit: verify the sealed upload once on the publish
  * session, store its targets in bounded batches, each in its own throwaway
- * isolate (`uploadedBuildPersistChunkSize` distinct builds), then mark the
- * build committed and advance `serving_commit`. Stored targets are skipped
+ * isolate, then mark the build committed and advance `serving_commit`.
+ * Stored targets are skipped
  * on a retry, so a failed batch resumes instead of starting over.
  */
 async function persistUploadedBuildInBatches(input: {
@@ -713,6 +761,7 @@ async function persistUploadedBuildInBatches(input: {
 			}),
 	)
 	if (!staged.ok) throw new UserCodeError(staged.message)
+	const refreshStaging = createStagingRefresher(runner, staged.stagingKey)
 	const uploadedBytes = new Map(
 		staged.targets.map(({ target, uploadedBytes }) => [
 			uploadedBuildTargetKey(target),
@@ -723,11 +772,10 @@ async function persistUploadedBuildInBatches(input: {
 		target: PublishedPackageArtifactBuildTarget
 		error: unknown
 	}> = []
-	try {
-		await runIsolatedArtifactRebuildWaves({
-			targets: staged.targets.map(({ target }) => target),
-			chunkSize: uploadedBuildPersistChunkSize,
-			runChunk: (targets) =>
+	const persistBatch = (batch: Array<PublishedPackageArtifactBuildTarget>) =>
+		runChunkSplittingOnIsolateLimit(
+			batch,
+			(targets) =>
 				runner.persistUploaded(
 					{
 						stagingKey: staged.stagingKey,
@@ -739,14 +787,20 @@ async function persistUploadedBuildInBatches(input: {
 						targets,
 					},
 					uploadedBuildPersistLimitMessage({
-						batchSize: uploadedBuildPersistChunkSize,
+						distinctBuilds: groupArtifactTargetsByBuild(targets).size,
 						batch: targets.map((target) => ({
 							path: `${target.entryPoint} (${target.bundleKind})`,
 							bytes: uploadedBytes.get(uploadedBuildTargetKey(target)) ?? 0,
 						})),
 					}),
 				),
-			beforeNextWave: () => runner.touch(staged.stagingKey),
+			refreshStaging,
+		)
+	try {
+		await runIsolatedArtifactRebuildWaves({
+			chunks: batchUploadedBuildTargets(staged.targets),
+			runChunk: persistBatch,
+			beforeNextWave: refreshStaging,
 			recordChunk: (targets, result) => {
 				if (result.status === 'rejected') {
 					for (const target of targets) {

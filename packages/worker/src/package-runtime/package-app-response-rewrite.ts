@@ -6,6 +6,8 @@ import {
 import {
 	type PackageAppAudience,
 	appendPackageAppVary,
+	isPublicImmutablePackageAppAsset,
+	markPublicImmutablePackageAppAsset,
 	privateCacheControl,
 } from './package-app-cache-headers.ts'
 import {
@@ -14,6 +16,7 @@ import {
 } from './package-app-cookie-httponly.ts'
 import { isPackageAppOwnCookieName } from './package-app-cookie-prefix.ts'
 import {
+	packageAppDispatchTimingHeader,
 	packageAppRequestIdHeader,
 	packageAppRuntimeErrorHeader,
 	packageAppRuntimeRunIdHeader,
@@ -108,7 +111,11 @@ export function applyPackageAppResponseRewrite(
 		runtimeRunId: response.headers.get(packageAppRuntimeRunIdHeader),
 	}
 	const webSocket = response.webSocket ?? null
+	const publicImmutableAsset = isPublicImmutablePackageAppAsset(response)
 	const finish = (result: Response) => {
+		if (publicImmutableAsset && rewrite.cacheAudience !== 'signed-in') {
+			markPublicImmutablePackageAppAsset(result)
+		}
 		for (const onReport of rewrite.onReport ?? []) onReport(report)
 		return { response: result, report }
 	}
@@ -120,6 +127,10 @@ export function applyPackageAppResponseRewrite(
 	}
 	let changed = false
 	const headers = new Headers(response.headers)
+	if (headers.has(packageAppDispatchTimingHeader)) {
+		headers.delete(packageAppDispatchTimingHeader)
+		changed = true
+	}
 
 	const packageCookies =
 		typeof response.headers.getSetCookie === 'function'
@@ -202,8 +213,10 @@ export function applyPackageAppResponseRewrite(
 					privateCacheControl(headers.get('Cache-Control')),
 				)
 			}
-			appendPackageAppVary(headers, 'Cookie')
-			changed = true
+			if (rewrite.cacheAudience === 'signed-in' || !publicImmutableAsset) {
+				appendPackageAppVary(headers, 'Cookie')
+				changed = true
+			}
 		}
 		if (rewrite.serverTiming && rewrite.serverTiming.length > 0) {
 			applyServerTimingHeader(headers, rewrite.serverTiming)

@@ -13,6 +13,7 @@ const pageQuery = createPageQuery('loadSecretsPage', loadSecretsPage, {
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/secrets')({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: ['q'],
 		workspaceSwitch: { section: 'secrets' },
 		navigation: { rail: 'workspace', item: 'credentials' },

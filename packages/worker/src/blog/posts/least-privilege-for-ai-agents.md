@@ -39,16 +39,10 @@ probably too broad.
 
 ## Layer 2: keep the value away from the model
 
-A tightly scoped token pasted into a chat transcript is still a leak. In
-[Kody](https://kody.codes), the layer under whatever assistant your team already
-uses, a credential's value never enters the agent's context or package code.
-Code refers to it by name, like `{{secret:slackBot}}`, and Kody fills the value
-in at the network boundary. Agents get a creation link and you paste the value
-into a Kody page, not the chat.
-
-That's the foundation the rest of the layers build on. If you want the longer
-explanation of why, it's in
-[Your engineers are handing private keys to AI agents](/blog/engineers-are-handing-private-keys-to-ai-agents).
+A tightly scoped token pasted into a chat transcript is still a leak. Set up the
+token through a [credential creation link](/docs/credentials) rather than
+pasting it into the chat. For the mechanism behind this layer, see
+[how the scoped client works](/blog/engineers-are-handing-private-keys-to-ai-agents#how-the-key-stays-out-of-the-model).
 
 ## Layer 3: approve exactly one host
 

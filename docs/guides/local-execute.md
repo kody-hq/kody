@@ -157,9 +157,9 @@ to just under the Open API JSON body limit (~5 MiB); larger callers pass
 exceeds that ceiling, the API (and CLI) name the actual UTF-8 byte length and
 the maximum — not a bare `Invalid parameters.` Package-graph always returns the
 gateway-fetch shim, so ad-hoc scripts with no `kody:@` imports still expand
-`{{secret:…}}` placeholders on origin (or fail closed naming the secret) instead
-of sending them raw. `import { credential } from 'kody:runtime'` for ad hoc and
-unpublished package source needs a CLI whose host `kody:runtime` exports
+legacy placeholder references on origin (or fail closed naming the secret)
+instead of sending them raw. `import { credential } from 'kody:runtime'` for ad
+hoc and unpublished package source needs a CLI whose host `kody:runtime` exports
 `credential` / `credentials` per the
 [CLI local credential runtime](../contributing/contracts/cli-local-credential-runtime.md)
 contract (CapabilityProxy opens a handle; gateway placement only — same as

@@ -19,7 +19,7 @@ import {
 	packageSourceFiles,
 } from '#worker/credentials/credential-needs-closure.ts'
 import {
-	ownCredentialNeeds,
+	ownManifestCredentialNeeds,
 	type CredentialNeed,
 } from '#worker/credentials/credential-needs.ts'
 import { getPackageAppAnonymousRealtimeMode } from '#worker/package-registry/manifest.ts'
@@ -34,6 +34,7 @@ import {
 	resolveAppEntryKodyDependenciesWithFiles,
 	resolveNonAppPackageStaticKodyDependencies,
 } from '#worker/package-runtime/app-entry-import-graph.ts'
+import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { servingArtifactCommitForSource } from '#worker/repo/serving-commit.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
@@ -94,8 +95,7 @@ export function mergeOwnNeedsOntoClosure(input: {
 	return [...byKey.values()]
 }
 
-/** A declared `kody.credentials` need no reachable credential fills yet. */
-export type UnboundCredentialNeed = {
+type DeclaredCredentialNeed = {
 	needKey: string
 	description: string
 	provider?: string
@@ -114,12 +114,13 @@ export type DeclaredManifestField = {
 }
 
 /**
- * What the published tree declares beyond its reachable entries. Display only:
- * never part of the fingerprint, so approvals stay stable, but the approval
- * page lists them because declaring them still needs the owner's approval.
+ * Declarations for approval review, separate from the fingerprinted entries.
+ * Credential needs include bound and unbound needs so review can compare them.
  */
 export type PackageCapabilityDeclarations = {
-	unboundNeeds: Array<UnboundCredentialNeed>
+	unboundNeeds: Array<DeclaredCredentialNeed>
+	/** Older approval snapshots only contain the unbound display rows. */
+	credentialNeeds?: Array<DeclaredCredentialNeed>
 	manifestFields: Array<DeclaredManifestField>
 }
 
@@ -163,15 +164,17 @@ export async function computePackageCapabilitySet(input: {
 	sourceFiles?: Record<string, string>
 	/** Parsed root manifest when already loaded (for example during publish). */
 	rootManifest?: AuthoredPackageJson
+	importNodesCache?: ModuleImportNodesCache
 }): Promise<PackageCapabilityComputeResult> {
 	const baseUrl = getAppBaseUrl({
 		env: input.env,
 		requestUrl: input.requestUrl,
 	})
 	const entries: Array<CapabilitySetEntry> = []
-	const declarations: PackageCapabilityDeclarations = {
-		unboundNeeds: [],
-		manifestFields: [],
+	const declarations = {
+		credentialNeeds: [] as Array<DeclaredCredentialNeed>,
+		unboundNeeds: [] as Array<DeclaredCredentialNeed>,
+		manifestFields: [] as Array<DeclaredManifestField>,
 	}
 	const viaRoot = [input.packageKodyId]
 	const reachableByPackage = new Map<string, Promise<Array<UsableCredential>>>()
@@ -199,6 +202,8 @@ export async function computePackageCapabilitySet(input: {
 			})
 		).manifest
 	const hasApp = Boolean(rootManifest.kody.app?.entry?.trim())
+	const importNodesCache =
+		input.importNodesCache ?? (hasApp ? new Map() : undefined)
 	const rootSourceFiles =
 		input.sourceFiles ??
 		(await loadRootPublishedSourceFiles({
@@ -211,6 +216,7 @@ export async function computePackageCapabilitySet(input: {
 			? await collectAppEntryReachableFiles({
 					files: rootSourceFiles,
 					manifest: rootManifest,
+					importNodesCache,
 				})
 			: null
 
@@ -224,10 +230,11 @@ export async function computePackageCapabilitySet(input: {
 							userId: input.ownerUserId,
 							manifest: rootManifest,
 							files: appReachable.reachableFiles,
+							importNodesCache,
 							visiting: new Set([input.sourceId]),
 						})
 					).needs
-				: ownCredentialNeeds(rootManifest.kody.credentials)
+				: ownManifestCredentialNeeds(rootManifest)
 			: await loadPublishedCredentialNeeds({
 					env: input.env,
 					userId: input.ownerUserId,
@@ -272,6 +279,7 @@ export async function computePackageCapabilitySet(input: {
 			baseUrl,
 			rootManifest,
 			rootSourceFiles,
+			importNodesCache,
 		})
 
 	for (const dependency of dependencySnapshot.dependencies) {
@@ -352,10 +360,17 @@ export async function computePackageCapabilitySet(input: {
 		entries.flatMap((entry) => (entry.needKey ? [entry.needKey] : [])),
 	)
 	const seenNeedKeys = new Set<string>()
+	const credentialNeeds = declarations.credentialNeeds.filter((need) => {
+		if (seenNeedKeys.has(need.needKey)) return false
+		seenNeedKeys.add(need.needKey)
+		return true
+	})
+	seenNeedKeys.clear()
 	return {
 		capabilitySet: await buildCapabilitySet(entries),
 		dependencySnapshot,
 		declarations: {
+			credentialNeeds,
 			// The root closure lists inherited needs first, so its row (with
 			// `from`) wins over the dependency's own row for the same key.
 			unboundNeeds: declarations.unboundNeeds.filter((need) => {
@@ -475,6 +490,7 @@ async function resolveDependencySnapshot(input: {
 	baseUrl: string
 	rootManifest: AuthoredPackageJson
 	rootSourceFiles: Record<string, string> | null
+	importNodesCache?: ModuleImportNodesCache
 }): Promise<{
 	dependencySnapshot: PackageDependencySnapshot
 	dependencyReachableFilesBySourceId: Map<string, Record<string, string>>
@@ -496,6 +512,7 @@ async function resolveDependencySnapshot(input: {
 					rootPackageId: input.packageId,
 					manifest: input.rootManifest,
 					files: input.rootSourceFiles,
+					importNodesCache: input.importNodesCache,
 				})
 			: null
 	const dependencyReachableFilesBySourceId =
@@ -714,7 +731,9 @@ async function appendPackageCapabilityEntries(input: {
 	baseUrl: string
 	via: Array<string>
 	entries: Array<CapabilitySetEntry>
-	declarations: PackageCapabilityDeclarations
+	declarations: PackageCapabilityDeclarations & {
+		credentialNeeds: Array<DeclaredCredentialNeed>
+	}
 	loadReachableCredentials: (
 		packageId: string,
 	) => Promise<Array<UsableCredential>>
@@ -753,12 +772,14 @@ async function appendPackageCapabilityEntries(input: {
 	for (const [needKey, invalid] of Object.entries(
 		loaded.manifest.kody.invalidCredentialSlots ?? {},
 	)) {
-		input.declarations.unboundNeeds.push({
+		const need = {
 			needKey,
 			description: '',
 			invalid,
 			via: input.via,
-		})
+		}
+		input.declarations.credentialNeeds.push(need)
+		input.declarations.unboundNeeds.push(need)
 	}
 	if (storageAccess) {
 		input.entries.push({
@@ -833,7 +854,7 @@ async function appendPackageCapabilityEntries(input: {
 
 	const needs = mergeOwnNeedsOntoClosure({
 		closure: input.needs,
-		own: ownCredentialNeeds(loaded.manifest.kody.credentials),
+		own: ownManifestCredentialNeeds(loaded.manifest),
 	})
 	if (needs.length === 0) return
 	const [reachableCredentials, mappings] = await Promise.all([
@@ -852,6 +873,15 @@ async function appendPackageCapabilityEntries(input: {
 	// fingerprint and the approval page.
 	const seenVisitorEntries = new Set<string>()
 	for (const need of needs) {
+		const declaration = {
+			needKey: need.key,
+			description: need.description,
+			provider: need.provider,
+			...(need.package ? { secretProviderPackage: need.package } : {}),
+			...(need.from ? { from: need.from } : {}),
+			via: input.via,
+		}
+		input.declarations.credentialNeeds.push(declaration)
 		const forVisitors = need.ownerCredentialForVisitors === true
 		// A stored mapping (any layer) can point the need at a credential the
 		// provider match would not pick, so list those too.
@@ -867,14 +897,7 @@ async function appendPackageCapabilityEntries(input: {
 			? [resolution.autoPick]
 			: resolution.candidates
 		if (mapped.length === 0 && fromResolution.length === 0) {
-			input.declarations.unboundNeeds.push({
-				needKey: need.key,
-				description: need.description,
-				provider: need.provider,
-				...(need.package ? { secretProviderPackage: need.package } : {}),
-				...(need.from ? { from: need.from } : {}),
-				via: input.via,
-			})
+			input.declarations.unboundNeeds.push(declaration)
 			continue
 		}
 		for (const candidate of [...mapped, ...fromResolution]) {

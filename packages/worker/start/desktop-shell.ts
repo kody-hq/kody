@@ -114,6 +114,7 @@ export type DesktopShell = {
 	}
 }
 declare global {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface Window {
 		kodyDesktop?: DesktopShell
 	}

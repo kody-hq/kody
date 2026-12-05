@@ -19,7 +19,11 @@ type ParserPlugin = import('@babel/parser').ParserPlugin
 export const loadModuleSourceParser: () => Promise<ModuleSourceParser> =
 	isolateMemo(() =>
 		import('./node_modules/.kody-generated/module-source-parser.mjs').then(
-			(module) => createModuleSourceParser(module.parse),
+			(module) =>
+				createModuleSourceParser(
+					module.parse,
+					module.parseCompactJavaScriptModule,
+				),
 		),
 	)
 
@@ -69,6 +73,23 @@ export async function parseModuleSource(
 	return (await loadModuleSourceParser()).parseModuleSource(source, options)
 }
 
+export function isPlainJavaScriptModule(filePath?: string | null) {
+	return moduleSourceParserPlugins(filePath) === plainJavaScriptPlugins
+}
+
+export const plainJavaScriptTypeSyntaxAdvice =
+	'For TypeScript syntax, rename the file to .ts or .tsx, or remove the TypeScript syntax.'
+
+export async function parseModuleSourceForImports(
+	source: string,
+	options?: { filePath?: string | null },
+) {
+	const parser = await loadModuleSourceParser()
+	return isPlainJavaScriptModule(options?.filePath)
+		? parser.parseCompactJavaScriptModule(source)
+		: parser.parseModuleSource(source, options)
+}
+
 export type ModuleSourceParseError = {
 	/** 1-based line. */
 	line: number | null
@@ -93,25 +114,33 @@ export function describeModuleSourceParseError(
 	}
 }
 
-const fallbackParserPlugins: Array<ParserPlugin[]> = [
+const fallbackParserPlugins: Array<Array<ParserPlugin>> = [
 	['typescript', 'decorators-legacy'],
 	['typescript', 'jsx', 'decorators-legacy'],
 ]
 
 /**
- * Like `parseModuleSource`, but retries without JSX so `.ts` code that uses
- * `<T>value` type assertions (a JSX parse error) still yields an AST, and with
- * decorators so decorated classes are scanned instead of skipped.
+ * Scan plain JavaScript with the compact parser. For other extensions, retry
+ * with Babel grammars that support JSX, angle-bracket type assertions, or
+ * decorators.
  */
-export async function parseModuleSourceAllowingTypeAssertions(source: string) {
-	return (
-		await loadModuleSourceParser()
-	).parseModuleSourceAllowingTypeAssertions(source)
+export async function parseModuleSourceAllowingTypeAssertions(
+	source: string,
+	filePath?: string,
+) {
+	const parser = await loadModuleSourceParser()
+	// Typed source keeps Babel's grammar; replacing it requires a TS grammar parity matrix.
+	return isPlainJavaScriptModule(filePath)
+		? parser.parseCompactJavaScriptModule(source)
+		: parser.parseModuleSourceAllowingTypeAssertions(source)
 }
 
 export type ModuleSourceParser = ReturnType<typeof createModuleSourceParser>
 
-function createModuleSourceParser(parse: BabelParse) {
+function createModuleSourceParser(
+	parse: BabelParse,
+	parseCompactJavaScriptModule: typeof import('./compact-javascript-module.ts').parseCompactJavaScriptModule,
+) {
 	function parseModuleSource(
 		source: string,
 		options?: { filePath?: string | null },
@@ -140,7 +169,11 @@ function createModuleSourceParser(parse: BabelParse) {
 			throw error
 		}
 	}
-	return { parseModuleSource, parseModuleSourceAllowingTypeAssertions }
+	return {
+		parseModuleSource,
+		parseModuleSourceAllowingTypeAssertions,
+		parseCompactJavaScriptModule,
+	}
 }
 
 function getProgramBody(parsed: ModuleAstNode) {

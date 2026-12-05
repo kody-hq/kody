@@ -153,6 +153,22 @@ const retiredOrgPermissions: ReadonlySet<string> = new Set(
 	retiredOrgPermissionNames,
 )
 
+export function rollbackReadableOrgPermission<T>(value: T) {
+	if (value === 'integration:view') return 'integration:read'
+	if (value === 'secret:read') return 'secret:read_local'
+	return value
+}
+
+export function readStoredOrgPermissions(
+	values: ReadonlyArray<unknown>,
+): Array<OrgPermission> {
+	return [
+		...new Set(
+			values.map(rollbackReadableOrgPermission).filter(isOrgPermission),
+		),
+	]
+}
+
 export function withoutRetiredOrgPermissions<T>(
 	values: ReadonlyArray<T>,
 ): Array<T> {

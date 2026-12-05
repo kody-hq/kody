@@ -19,11 +19,16 @@ import {
 	type StripeEnv,
 } from '#worker/billing/stripe-client.ts'
 import {
-	resolveUserPlanFromRow,
+	hasPaidOrGrantedPlanFromRow,
 	userEntitlementColumnsSql,
 	type UserEntitlementRow,
 } from '#worker/entitlements/service.ts'
-import { loadOrgBindingsForSlugs } from '#worker/orgs/repo.ts'
+import {
+	loadOrgBindingForSlug,
+	loadOrgBindingsForSlugs,
+	type OrgBinding,
+} from '#worker/orgs/repo.ts'
+import { compileAccessForRequests } from '#worker/authorization/access-compile.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import {
 	blackFridayCampaignId,
@@ -35,6 +40,19 @@ import {
 const promotionCodes: Record<BillingInterval, string> = {
 	month: 'BLACKFRIDAY-MONTHLY',
 	year: 'BLACKFRIDAY-YEARLY',
+}
+
+export function isBlackFridayYearlyCode(code: string) {
+	return code.trim().toUpperCase() === promotionCodes.year
+}
+
+export function isExpiredBlackFridayCode(code: string, now: Date) {
+	const normalized = code.trim().toUpperCase()
+	return (
+		(normalized === promotionCodes.month ||
+			normalized === promotionCodes.year) &&
+		!isBlackFridayActive(now.getTime())
+	)
 }
 
 /** Both codes carry `kody_campaign=blackfriday-2026`: one claim per person. */
@@ -51,9 +69,10 @@ export type BlackFridayBanner =
 /**
  * The one eligibility rule, shared by the banner and by checkout. Returns the
  * ids among `orgIds` that can take the offer: the sale is running, the person
- * has no claim or live reservation for this campaign, and the org is on Free
- * with no plan-retaining Stripe subscription (`orgs.stripe_plan` is the
- * stored result of the same subscription filter checkout runs live).
+ * has no claim or live reservation for this campaign, and the org has not
+ * paid: Free or a Pro trial, with no plan-retaining Stripe subscription
+ * (`orgs.stripe_plan` is the stored result of the same subscription filter
+ * checkout runs live).
  */
 async function blackFridayOfferOrgIds(input: {
 	db: D1Database
@@ -82,9 +101,7 @@ async function blackFridayOfferOrgIds(input: {
 	])
 	if (claimed) return eligible
 	for (const row of rows.results ?? []) {
-		if (row.stripe_plan) continue
-		if (resolveUserPlanFromRow(row, input.now).plan !== 'free') continue
-		eligible.add(row.id)
+		if (!hasPaidOrGrantedPlanFromRow(row)) eligible.add(row.id)
 	}
 	return eligible
 }
@@ -106,44 +123,52 @@ export async function loadBlackFridayBanner(input: {
 	if (!user || !organizations) return { audience: 'signed-out' }
 	try {
 		const userId = user.mcpUser.userId
-		const bindings = [
-			...(
-				await loadOrgBindingsForSlugs(
-					input.env.APP_DB,
-					userId,
-					organizations.map((org) => org.slug),
-				)
-			).entries(),
-		].filter(([, binding]) => binding.role != null)
+		const slugs = organizations.map(({ slug }) => slug)
+		const [onlySlug] = slugs
+		const db = input.env.APP_DB
+		const bySlug =
+			slugs.length === 1 && onlySlug
+				? await loadOrgBindingForSlug(db, userId, onlySlug).then((binding) =>
+						binding
+							? new Map([[onlySlug, binding]])
+							: new Map<string, OrgBinding>(),
+					)
+				: await loadOrgBindingsForSlugs(db, userId, slugs)
+		const bindings = [...bySlug].filter(([, binding]) => binding.role != null)
 		const eligible = await blackFridayOfferOrgIds({
 			db: input.env.APP_DB,
 			userId,
 			orgIds: bindings.map(([, binding]) => binding.org.id),
 			now: input.now,
 		})
+		const candidates = bindings
+			.slice(0, maxOrgsChecked)
+			.filter(([, binding]) => eligible.has(binding.org.id))
+			.map(([slug, orgBinding]) => ({
+				slug,
+				request: deriveRequestContext({
+					user: user.mcpUser,
+					source: { kind: 'session' },
+					orgBinding,
+				}),
+			}))
+		if (candidates.length > 1) {
+			await compileAccessForRequests({
+				db,
+				requests: candidates.map(({ request }) => request),
+			})
+		}
 		const orgSlugs = (
 			await Promise.all(
-				bindings
-					.filter(([, binding]) => eligible.has(binding.org.id))
-					.map(async ([slug, orgBinding]) => {
-						try {
-							await authorize(
-								{
-									env: input.env,
-									request: deriveRequestContext({
-										user: user.mcpUser,
-										source: { kind: 'session' },
-										orgBinding,
-									}),
-								},
-								'billing:write',
-							)
-							return slug
-						} catch (error) {
-							if (error instanceof AuthorizationError) return null
-							throw error
-						}
-					}),
+				candidates.map(async ({ slug, request }) => {
+					try {
+						await authorize({ env: input.env, request }, 'billing:write')
+						return slug
+					} catch (error) {
+						if (error instanceof AuthorizationError) return null
+						throw error
+					}
+				}),
 			)
 		).filter((slug) => slug !== null)
 		return orgSlugs.length > 0 ? { audience: 'free', orgSlugs } : null
@@ -190,7 +215,7 @@ export async function loadBlackFridayCheckoutOffer(input: {
 		applies: false,
 		reason: claimed
 			? promoClaimedRejection(claimKey)
-			: 'The sale price is for organizations on the Free plan with no subscription.',
+			: 'The sale price is for organizations on Free or a Pro trial, with no subscription.',
 	}
 }
 
@@ -237,7 +262,11 @@ export async function resolveBlackFridayCheckoutPromo(input: {
 	orgId: string
 	interval: BillingInterval
 	now: Date
-}): Promise<{ promotionCodeId: string; claimKey: string } | null> {
+}): Promise<{
+	promotionCodeId: string
+	claimKey: string
+	singleInvoice: boolean
+} | null> {
 	const eligible = await blackFridayOfferOrgIds({
 		db: input.env.APP_DB,
 		userId: input.userId,
@@ -252,7 +281,13 @@ export async function resolveBlackFridayCheckoutPromo(input: {
 			now: input.now,
 		})
 		if (resolved.ok && resolved.claimKey === claimKey) {
-			return { promotionCodeId: resolved.id, claimKey }
+			return {
+				promotionCodeId: resolved.id,
+				claimKey,
+				singleInvoice:
+					resolved.singleInvoice ??
+					isBlackFridayYearlyCode(promotionCodes[input.interval]),
+			}
 		}
 		console.info('billing_checkout_campaign_promo_unavailable', {
 			campaign: blackFridayCampaignId,

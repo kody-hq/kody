@@ -1,5 +1,7 @@
 import { env, exports } from 'cloudflare:workers'
-import { beforeEach, expect, test } from 'vitest'
+import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
@@ -36,6 +38,20 @@ import {
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import {
+	buildPackageAppWorkerTemplateKvKey,
+	buildPublishedSourceManifestSnapshotKvKey,
+	writePublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
+import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
+import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
+import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
+import {
+	approvedCommitCache,
+	invalidateApprovedCommit,
+} from '#worker/package-capabilities/approved-commit-cache.ts'
 
 // Different ports on purpose: swapping origins by mutating a `URL` keeps the
 // original port, and identical ports would hide that.
@@ -782,6 +798,28 @@ test('shared app confirmation gates handoff and blocks a previously established 
 	).toBe(true)
 	const hostedUrl = exchange.headers.get('Location') ?? ''
 	const session = exchange.headers.getSetCookie()[0]?.split(';')[0] ?? ''
+	const lastOpened = () =>
+		env.APP_DB.prepare(
+			`SELECT package_id AS packageId, org_id AS orgId, person_id AS personId
+			 FROM package_app_last_opened`,
+		).all()
+	// The handoff only mints the session; the served page is the open.
+	await expect(lastOpened()).resolves.toMatchObject({ results: [] })
+	// Fixture packages have no source, so a page past consent reaches the
+	// runtime and fails there (500) instead of asking again.
+	consoleError.mockImplementation(() => {})
+	const served = await workerFetch(hostedUrl, {
+		headers: { Cookie: session, Accept: 'text/html' },
+	})
+	expect(served.status).toBe(500)
+	await vi.waitFor(async () => {
+		await expect(lastOpened()).resolves.toMatchObject({
+			results: [
+				{ packageId: privateApp.id, orgId: accessFixture.orgId, personId },
+			],
+		})
+	})
+	await env.APP_DB.prepare('DELETE FROM package_app_last_opened').run()
 
 	// An in-flight handoff must not mint another session after approval is removed.
 	const pendingHandoff = (await navigate()).headers.get('Location') ?? ''
@@ -807,6 +845,12 @@ test('shared app confirmation gates handoff and blocks a previously established 
 	await expect(blockedRequest.json()).resolves.toMatchObject({
 		error: 'app_run_confirmation_required',
 	})
+	// A page that stops at the confirmation is not an open.
+	const blockedPage = await workerFetch(hostedUrl, {
+		headers: { Cookie: session, Accept: 'text/html' },
+	})
+	expect(blockedPage.status).toBe(302)
+	await expect(lastOpened()).resolves.toMatchObject({ results: [] })
 })
 
 test('denied handoff for a real private package still redirects to the package page (no-access HTML is covered by package-page + e2e)', async () => {
@@ -1264,3 +1308,844 @@ test('a package-app request reads its handle once, whether or not the handle exi
 		mutableEnv.APP_DB = realDb
 	}
 })
+
+test('approved internet-visible immutable assets stay public only for signed-out visitors', async () => {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgSlug, publicApp } = accessFixture
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(
+		env.APP_DB,
+		TEST_MIGRATIONS.filter(({ name }) =>
+			name.endsWith('-package-app-served-commits.sql'),
+		),
+	)
+	const source = await getEntitySourceById(env.APP_DB, `src-${publicApp.id}`)
+	if (!source) throw new Error('Missing fixture source')
+	const content = JSON.stringify({
+		name: `@${orgSlug}/${publicApp.slug}`,
+		kody: {
+			description: 'Immutable asset test fixture',
+			app: {
+				entry: './app.ts',
+				assets: { directory: 'public', immutable: ['chunks'] },
+			},
+		},
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: {
+			'package.json': content,
+			'public/chunks/fixture.123.js': 'export default "immutable"',
+			'public/ordinary.css': 'body {}',
+		},
+	})
+	const heldCommit = 'commit-cost-public-held'
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...source, published_commit: heldCommit },
+		files: {
+			'package.json': content,
+			'public/chunks/fixture.123.js': 'export default "held"',
+			'public/chunks/fixture.124.js': 'export default "held only"',
+		},
+	})
+	await env.APP_DB.prepare(
+		'UPDATE entity_sources SET published_commit = ?, held_commit = ? WHERE id = ?',
+	)
+		.bind(heldCommit, heldCommit, source.id)
+		.run()
+	const previousCommit = 'commit-cost-public-previous'
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...source, published_commit: previousCommit },
+		files: {
+			'package.json': content,
+			'public/chunks/fixture.122.js': 'export default "previous"',
+		},
+	})
+	await env.APP_DB.prepare(
+		`INSERT INTO package_capability_approvals (
+			id, package_id, owner_user_id, published_commit, fingerprint,
+			capability_set_json, approved_by_user_id, approved_at, created_at, served_at
+		) VALUES ('approval-cost-public-previous', ?, ?, ?, 'previous', '[]',
+			?, '2026-10-01', '2026-10-01', '2026-10-01')`,
+	)
+		.bind(publicApp.id, source.user_id, previousCommit, source.user_id)
+		.run()
+	await env.APP_DB.prepare(
+		`INSERT INTO package_app_served_commits
+			(package_id, owner_user_id, published_commit, internet_visible, served_at)
+		VALUES (?, ?, ?, 1, '2026-10-01')`,
+	)
+		.bind(publicApp.id, source.user_id, previousCommit)
+		.run()
+	const base = `${accessFixtureOrigin}/${publicApp.slug}/_assets`
+	const url = `${base}/chunks/fixture.123.js`
+	const anonymous = await workerFetch(url)
+	expect(anonymous.status).toBe(200)
+	expect(anonymous.headers.get('Cache-Control')).toBe(
+		'public, max-age=31536000, immutable',
+	)
+	expect(anonymous.headers.get('Vary')).toBeNull()
+	await expect(anonymous.text()).resolves.toBe('export default "immutable"')
+	const signedIn = await workerFetch(url, {
+		headers: {
+			Cookie: await packageAppSessionCookieFor('member', publicApp.slug),
+		},
+	})
+	expect(signedIn.status).toBe(200)
+	expect(signedIn.headers.get('Cache-Control')).toBe(
+		'private, max-age=31536000, immutable',
+	)
+	expect(signedIn.headers.get('Vary')).toContain('Cookie')
+	const ownerHeaders = {
+		Cookie: await packageAppSessionCookieFor('owner', publicApp.slug),
+	}
+	const owner = await workerFetch(url, { headers: ownerHeaders })
+	expect(owner.status).toBe(200)
+	expect(owner.headers.get('Cache-Control')).toBe(
+		'private, max-age=31536000, immutable',
+	)
+	expect(owner.headers.get('Vary')).toContain('Cookie')
+	await expect(owner.text()).resolves.toBe('export default "immutable"')
+	const heldOnly = await workerFetch(`${base}/chunks/fixture.124.js`, {
+		headers: ownerHeaders,
+	})
+	expect(heldOnly.status).toBe(404)
+	expect(heldOnly.headers.get('Cache-Control')).toBe('no-store')
+	const ordinary = await workerFetch(`${base}/ordinary.css`)
+	expect(ordinary.status).toBe(200)
+	expect(ordinary.headers.get('Cache-Control')).toBe('private, max-age=300')
+	expect(ordinary.headers.get('Vary')).toContain('Cookie')
+	const previous = await workerFetch(`${base}/chunks/fixture.122.js`)
+	expect(previous.status).toBe(200)
+	expect(previous.headers.get('Cache-Control')).toBe(
+		'public, max-age=31536000, immutable',
+	)
+	await expect(previous.text()).resolves.toBe('export default "previous"')
+	const missing = await workerFetch(`${base}/chunks/fixture.missing.js`)
+	expect(missing.status).toBe(404)
+	expect(missing.headers.get('Cache-Control')).toBe('no-store')
+})
+
+test('a package-app request looks its package slug up once, hit or miss', async () => {
+	silenceExpectedConsoleErrors([
+		'Package app handler failed:',
+		'package-app-http-error',
+	])
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgId, privateApp } = accessFixture
+	await env.APP_DB.prepare(
+		`INSERT OR REPLACE INTO package_slug_redirects (
+			user_id, old_slug, package_id, created_at
+		) VALUES (?, 'old-demo', ?, '2026-10-14T00:00:00.000Z')`,
+	)
+		.bind(orgId, privateApp.id)
+		.run()
+	const mutableEnv = env as unknown as Record<string, unknown>
+	const realDb = env.APP_DB
+	const reads: Array<{ query: 'live' | 'redirect'; slug: unknown }> = []
+	const readsFor = (slug: string) => ({
+		live: reads.filter((read) => read.query === 'live' && read.slug === slug)
+			.length,
+		redirect: reads.filter(
+			(read) => read.query === 'redirect' && read.slug === slug,
+		).length,
+	})
+	let admissionReads = 0
+	const realPrepare = realDb.prepare.bind(realDb)
+	mutableEnv.APP_DB = {
+		prepare(query: string) {
+			const statement = realPrepare(query)
+			if (query.startsWith('WITH owner AS')) {
+				admissionReads++
+				return statement
+			}
+			const kind = /FROM package_slug_redirects/.test(query)
+				? 'redirect'
+				: /FROM saved_packages[\s\S]*substr\(/.test(query)
+					? 'live'
+					: null
+			if (!kind) return statement
+			const bind = statement.bind.bind(statement)
+			return Object.assign(statement, {
+				bind: (...values: Array<unknown>) => {
+					reads.push({ query: kind, slug: values[1] })
+					return bind(...values)
+				},
+			})
+		},
+		batch: realDb.batch.bind(realDb),
+		exec: realDb.exec.bind(realDb),
+		withSession: realDb.withSession.bind(realDb),
+		dump: realDb.dump.bind(realDb),
+	}
+	const fetchAsMember = async (slug: string) =>
+		await workerFetch(`${accessFixtureOrigin}/${slug}/n`, {
+			headers: {
+				Cookie: await packageAppSessionCookieFor('member', slug),
+				Accept: 'application/json',
+			},
+		})
+	try {
+		const unknown = await workerFetch(`${accessFixtureOrigin}/no-such-app/n`)
+		expect(unknown.status).toBe(403)
+		expect(unknown.headers.get('X-Kody-Handoff')).toBe('required')
+		expect(admissionReads).toBe(1)
+		expect(readsFor('no-such-app')).toEqual({ live: 0, redirect: 0 })
+
+		reads.length = 0
+		const unknownForMember = await fetchAsMember('no-such-app')
+		expect(unknownForMember.status).toBe(404)
+		expect(await unknownForMember.text()).toContain(
+			'Saved package app not found.',
+		)
+		expect(readsFor('no-such-app')).toEqual({ live: 1, redirect: 1 })
+
+		reads.length = 0
+		const renamed = await fetchAsMember('old-demo')
+		expect(renamed.status).toBe(308)
+		expect(renamed.headers.get('Location')).toBe(`/${privateApp.slug}/n`)
+		expect(readsFor('old-demo')).toEqual({ live: 1, redirect: 1 })
+
+		reads.length = 0
+		const hit = await fetchAsMember(privateApp.slug)
+		// The fixture has no published source, so serve answers 500.
+		expect(hit.status).toBe(500)
+		expect(readsFor(privateApp.slug).redirect).toBe(0)
+		// At most one: the isolate's freshness cache may already hold the hit.
+		expect(readsFor(privateApp.slug).live).toBeLessThanOrEqual(1)
+	} finally {
+		mutableEnv.APP_DB = realDb
+	}
+})
+
+test('anonymous serving overlaps breaker and template reads with the manifest but denies before loading', async () => {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgId, orgSlug, publicApp } = accessFixture
+	const sourceId = `src-${publicApp.id}`
+	const publishedCommit = 'commit-overlapping-reads'
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			'UPDATE entity_sources SET published_commit = ?, serving_commit = ? WHERE id = ?',
+		).bind(publishedCommit, publishedCommit, sourceId),
+		env.APP_DB.prepare(
+			"UPDATE package_capability_approvals SET published_commit = ? WHERE id = 'approval-cost-public'",
+		).bind(publishedCommit),
+	])
+	const source = await getEntitySourceById(env.APP_DB, sourceId)
+	if (!source) throw new Error('Missing fixture source')
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...source, published_commit: publishedCommit },
+		files: {
+			'package.json': JSON.stringify({
+				name: `@${orgSlug}/${publicApp.slug}`,
+				kody: {
+					description: 'Overlapping reads fixture',
+					app: { entry: './app.ts' },
+				},
+			}),
+		},
+	})
+	resetIsolateState()
+	approvedCommitCache.delete(publicApp.id)
+	invalidateInvokeContractFreshness({
+		userId: orgId,
+		packageIdOrKodyIds: [publicApp.id],
+		packageAppSlugs: [publicApp.slug],
+		sourceId,
+	})
+	const realKv = env.BUNDLE_ARTIFACTS_KV
+	const realLoader = env.APP_LOADER
+	const identity = { sourceId, publishedCommit }
+	const manifestKey = buildPublishedSourceManifestSnapshotKvKey(identity)
+	const templateKey = buildPackageAppWorkerTemplateKvKey(identity)
+	const breakerKey = `package-app-usage-breaker:v1:${orgId}:-`
+	const reads: Array<string> = []
+	let readsBeforeManifestResolved: Array<string> | undefined
+	const loader = { get: vi.fn(), load: vi.fn() }
+	const now = Date.now()
+	const mutableEnv = env as unknown as {
+		BUNDLE_ARTIFACTS_KV: unknown
+		APP_LOADER: unknown
+	}
+	mutableEnv.APP_LOADER = loader
+	mutableEnv.BUNDLE_ARTIFACTS_KV = {
+		async get(key: string, type: 'json') {
+			reads.push(key)
+			if (key === manifestKey) {
+				const manifest = await realKv.get(key, type)
+				readsBeforeManifestResolved = reads.slice()
+				return manifest
+			}
+			if (key === templateKey) throw new Error('Unused template read failed')
+			if (key === breakerKey) {
+				return {
+					v: 1,
+					openedAt: now,
+					retryAt: now + 60_000,
+					denial: {
+						kind: 'compute',
+						details: {
+							resource: 'unique_worker_days',
+							plan: 'pro',
+							limit: 350,
+							current: 351,
+							creditsStatus: 'add_credits',
+						},
+					},
+				}
+			}
+			return await realKv.get(key, type)
+		},
+	}
+	try {
+		const response = await workerFetch(
+			`https://${publicApp.slug}--${orgSlug}.packages.isolated.test/`,
+			{ headers: { Accept: 'application/json' } },
+		)
+		await response.body?.cancel()
+		expect(readsBeforeManifestResolved).toEqual(
+			expect.arrayContaining([breakerKey, templateKey, manifestKey]),
+		)
+		expect(response.status).toBe(429)
+		expect(response.headers.get('Server-Timing')).toMatch(/\busageGate;dur=/)
+		expect(response.headers.get('Server-Timing')).not.toMatch(
+			/\bappLoader;dur=/,
+		)
+		expect(reads.filter((key) => key === breakerKey)).toHaveLength(1)
+		expect(loader.get).not.toHaveBeenCalled()
+		expect(loader.load).not.toHaveBeenCalled()
+	} finally {
+		mutableEnv.BUNDLE_ARTIFACTS_KV = realKv
+		mutableEnv.APP_LOADER = realLoader
+		resetIsolateState()
+		approvedCommitCache.delete(publicApp.id)
+		await env.APP_DB.prepare(
+			"UPDATE package_capability_approvals SET published_commit = ? WHERE id = 'approval-cost-public'",
+		)
+			.bind(publicApp.approvedCommit)
+			.run()
+	}
+})
+
+test.each(['wildcard', 'custom'] as const)(
+	'cold anonymous %s admission takes one primary D1 call and observes publication and approval changes',
+	async (host) => {
+		configureOrigins({
+			packageAppBaseUrl: packageAppOrigin,
+			runtime: 'production',
+		})
+		await seedPackageAppAccessFixture()
+		const { orgId, orgSlug, publicApp } = accessFixture
+		await env.APP_DB.batch([
+			env.APP_DB.prepare(
+				'UPDATE entity_sources SET published_commit = ?, serving_commit = ?, held_commit = NULL WHERE id = ?',
+			).bind(
+				publicApp.approvedCommit,
+				publicApp.approvedCommit,
+				`src-${publicApp.id}`,
+			),
+			env.APP_DB.prepare(
+				"DELETE FROM package_capability_approvals WHERE package_id = ? AND id <> 'approval-cost-public'",
+			).bind(publicApp.id),
+		])
+		const source = await getEntitySourceById(env.APP_DB, `src-${publicApp.id}`)
+		if (!source) throw new Error('Missing fixture source')
+		const customHostname = 'admission.customer-test.example'
+		if (host === 'custom') {
+			await env.APP_DB.prepare(
+				`INSERT INTO package_app_custom_hostnames (
+					id, hostname, binding_kind, package_id, hostname_status, ssl_status,
+					created_at, updated_at
+				) VALUES ('admission-host', ?, 'app', ?, 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+			)
+				.bind(customHostname, publicApp.id)
+				.run()
+		}
+		const rollbackCommit = 'commit-cost-public-rollback'
+		const unapprovedCommit = 'commit-cost-public-unapproved'
+		const asset = '/_assets/__version.json'
+		for (const commit of [publicApp.approvedCommit, rollbackCommit]) {
+			await writePublishedSourceSnapshot({
+				env,
+				source: { ...source, published_commit: commit },
+				files: {
+					'package.json': JSON.stringify({
+						name: `@${orgSlug}/${publicApp.slug}`,
+						kody: {
+							description: 'Anonymous admission fixture',
+							app: { entry: './app.ts' },
+						},
+					}),
+				},
+			})
+		}
+		const origin =
+			host === 'custom'
+				? `https://${customHostname}`
+				: `https://${publicApp.slug}--${orgSlug}.packages.isolated.test`
+		const realDb = env.APP_DB
+		const counting = createCountingD1(realDb)
+		const mutableEnv = env as unknown as { APP_DB: D1Database }
+		const invalidate = () => {
+			invalidateInvokeContractFreshness({
+				userId: orgId,
+				packageIdOrKodyIds: [publicApp.id],
+				packageAppSlugs: [publicApp.slug],
+				sourceId: source.id,
+			})
+			approvedCommitCache.delete(publicApp.id)
+		}
+		const setCommits = async (commit: string | null) => {
+			await realDb
+				.prepare(
+					'UPDATE entity_sources SET published_commit = ?, serving_commit = ? WHERE id = ?',
+				)
+				.bind(commit, commit, source.id)
+				.run()
+			invalidate()
+		}
+		const assertServes = async (commit: string) => {
+			const response = await workerFetch(origin + asset)
+			expect(response.status).toBe(200)
+			await expect(response.json()).resolves.toMatchObject({
+				publishedCommit: commit,
+			})
+			return response
+		}
+		const assertDenied = async () => {
+			const response = await workerFetch(origin + asset)
+			expect(response.status).toBe(403)
+			expect(response.headers.get('X-Kody-Handoff')).toBe('required')
+		}
+		invalidate()
+		mutableEnv.APP_DB = counting.db
+		try {
+			const cold = await assertServes(publicApp.approvedCommit)
+			expect(cold.headers.get('Server-Timing')).toMatch(/\badmission;dur=/)
+			const hostnameReads = counting.statements.filter((sql) =>
+				sql.includes('FROM package_app_custom_hostnames'),
+			)
+			expect(hostnameReads).toHaveLength(host === 'custom' ? 1 : 0)
+			expect(counting.roundTrips - hostnameReads.length).toBe(1)
+			expect(counting.statements).toContainEqual(
+				expect.stringMatching(/^WITH owner AS /),
+			)
+
+			counting.reset()
+			await assertServes(publicApp.approvedCommit)
+			expect(counting.roundTrips).toBe(0)
+
+			await setCommits(null)
+			await assertDenied()
+			await setCommits(publicApp.approvedCommit)
+			await realDb
+				.prepare(
+					'UPDATE saved_packages SET is_internet_visible = 0 WHERE id = ?',
+				)
+				.bind(publicApp.id)
+				.run()
+			invalidate()
+			await assertDenied()
+			await realDb
+				.prepare(
+					'UPDATE saved_packages SET is_internet_visible = 1 WHERE id = ?',
+				)
+				.bind(publicApp.id)
+				.run()
+			invalidate()
+			await assertServes(publicApp.approvedCommit)
+
+			await realDb
+				.prepare(
+					`INSERT INTO package_capability_approvals (
+					id, package_id, owner_user_id, published_commit, fingerprint,
+					capability_set_json, approved_by_user_id, approved_at, created_at, served_at
+				) VALUES ('approval-rollback', ?, ?, ?, 'rollback', '[]', ?, '2026-09-01', '2026-09-01', '2026-09-01')`,
+				)
+				.bind(publicApp.id, orgId, rollbackCommit, orgId)
+				.run()
+			await setCommits(unapprovedCommit)
+			await assertServes(rollbackCommit)
+			await setCommits(publicApp.approvedCommit)
+			await assertServes(publicApp.approvedCommit)
+			await setCommits(rollbackCommit)
+			await assertServes(rollbackCommit)
+			await realDb
+				.prepare(
+					'DELETE FROM package_capability_approvals WHERE package_id = ?',
+				)
+				.bind(publicApp.id)
+				.run()
+			approvedCommitCache.delete(publicApp.id)
+			await assertDenied()
+		} finally {
+			mutableEnv.APP_DB = realDb
+			invalidate()
+		}
+	},
+)
+
+async function seedAdmissionRefreshFixture() {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgId, orgSlug, publicApp } = accessFixture
+	const db = env.APP_DB
+	const sourceId = `src-${publicApp.id}`
+	await db.batch([
+		db
+			.prepare(
+				'UPDATE entity_sources SET published_commit = ?, serving_commit = ?, held_commit = NULL WHERE id = ?',
+			)
+			.bind(publicApp.approvedCommit, publicApp.approvedCommit, sourceId),
+		db
+			.prepare(
+				"DELETE FROM package_capability_approvals WHERE package_id = ? AND id <> 'approval-cost-public'",
+			)
+			.bind(publicApp.id),
+	])
+	const invalidate = () => {
+		invalidateInvokeContractFreshness({
+			userId: orgId,
+			packageIdOrKodyIds: [publicApp.id],
+			packageAppSlugs: [publicApp.slug],
+			sourceId,
+		})
+		invalidateApprovedCommit(publicApp.id)
+	}
+	invalidate()
+	return {
+		db,
+		orgId,
+		orgSlug,
+		publicApp,
+		sourceId,
+		invalidate,
+		asset: '/_assets/__version.json',
+		wildcard: `https://${publicApp.slug}--${orgSlug}.packages.isolated.test`,
+	}
+}
+
+function interceptAdmission(
+	db: D1Database,
+	afterRead: () => Promise<void> | void,
+) {
+	const wrapped = createCountingD1(db)
+	return {
+		batch: wrapped.db.batch,
+		exec: wrapped.db.exec,
+		withSession: wrapped.db.withSession,
+		dump: wrapped.db.dump,
+		prepare(query: string) {
+			const statement = wrapped.db.prepare(query)
+			if (!query.startsWith('WITH owner AS')) return statement
+			return {
+				...statement,
+				bind(...values: Array<unknown>) {
+					const bound = statement.bind(...values)
+					return {
+						...bound,
+						async first() {
+							const row = await bound.first()
+							await afterRead()
+							return row
+						},
+					}
+				},
+			} as D1PreparedStatement
+		},
+	}
+}
+
+test('an admission snapshot read before approval invalidation cannot restore the revoked approval', async () => {
+	const { db, publicApp, invalidate, asset, wildcard } =
+		await seedAdmissionRefreshFixture()
+	const mutableEnv = env as unknown as { APP_DB: D1Database }
+	const prepare = db.prepare.bind(db)
+	let invalidated = false
+	mutableEnv.APP_DB = interceptAdmission(db, async () => {
+		if (!invalidated) {
+			invalidated = true
+			await prepare(
+				'DELETE FROM package_capability_approvals WHERE package_id = ?',
+			)
+				.bind(publicApp.id)
+				.run()
+			invalidateApprovedCommit(publicApp.id)
+		}
+	})
+	try {
+		expect((await workerFetch(wildcard + asset)).status).toBe(403)
+		expect(invalidated).toBe(true)
+		expect((await workerFetch(wildcard + asset)).status).toBe(403)
+	} finally {
+		mutableEnv.APP_DB = db
+		invalidate()
+	}
+})
+
+test('anonymous admission gives up without a cached denial during continual invalidation', async () => {
+	const { db, publicApp, invalidate, asset, wildcard } =
+		await seedAdmissionRefreshFixture()
+	const mutableEnv = env as unknown as { APP_DB: D1Database }
+	let reads = 0
+	mutableEnv.APP_DB = interceptAdmission(db, () => {
+		reads++
+		invalidateApprovedCommit('unrelated-package')
+	})
+	try {
+		const response = await workerFetch(wildcard + asset)
+		expect(response.status).toBe(403)
+		expect(reads).toBe(2)
+		expect(approvedCommitCache.get(publicApp.id)).toBeNull()
+	} finally {
+		mutableEnv.APP_DB = db
+		invalidate()
+	}
+})
+
+async function publishAdmissionRefreshFixture(
+	fixture: Awaited<ReturnType<typeof seedAdmissionRefreshFixture>>,
+) {
+	const { db, publicApp, orgSlug, orgId, sourceId } = fixture
+	const source = await getEntitySourceById(db, sourceId)
+	if (!source) throw new Error('Missing fixture source')
+	const newCommit = 'commit-cost-public-refresh'
+	for (const commit of [publicApp.approvedCommit, newCommit]) {
+		await writePublishedSourceSnapshot({
+			env,
+			source: { ...source, published_commit: commit },
+			files: {
+				'package.json': JSON.stringify({
+					name: `@${orgSlug}/${publicApp.slug}`,
+					kody: {
+						description: 'Admission refresh fixture',
+						app: { entry: './app.ts' },
+					},
+				}),
+			},
+		})
+	}
+	await db.batch([
+		db
+			.prepare(
+				'UPDATE entity_sources SET published_commit = ?, serving_commit = ? WHERE id = ?',
+			)
+			.bind(newCommit, newCommit, sourceId),
+		db
+			.prepare(
+				`INSERT INTO package_capability_approvals (
+				id, package_id, owner_user_id, published_commit, fingerprint,
+				capability_set_json, approved_by_user_id, approved_at, created_at, served_at
+			) VALUES ('approval-cost-refresh', ?, ?, ?, 'refresh', '[]', ?, '2026-10-01', '2026-10-01', '2026-10-01')`,
+			)
+			.bind(publicApp.id, orgId, newCommit, orgId),
+	])
+	return newCommit
+}
+
+test('an older admission read cannot overwrite an approval cached after it began', async () => {
+	const fixture = await seedAdmissionRefreshFixture()
+	const { db, orgId, publicApp, invalidate, asset, wildcard } = fixture
+	const lookup = await resolveSavedPackageForPackageAppSlug({
+		db,
+		userId: orgId,
+		slug: publicApp.slug,
+	})
+	const mutableEnv = env as unknown as { APP_DB: D1Database }
+	let newerApproval: string | undefined
+	let reads = 0
+	mutableEnv.APP_DB = interceptAdmission(db, async () => {
+		reads++
+		if (reads !== 1) return
+		newerApproval = await publishAdmissionRefreshFixture(fixture)
+		await expect(
+			resolveInternetVisibleApprovedCommit({
+				env: { ...env, APP_DB: db },
+				lookup,
+			}),
+		).resolves.toBe(newerApproval)
+	})
+	try {
+		const response = await workerFetch(wildcard + asset)
+		expect(response.status).toBe(200)
+		expect(reads).toBe(2)
+		await expect(response.json()).resolves.toMatchObject({
+			publishedCommit: newerApproval,
+		})
+		await expect(approvedCommitCache.get(publicApp.id)).resolves.toBe(
+			newerApproval,
+		)
+		const next = await workerFetch(wildcard + asset)
+		expect(next.status).toBe(200)
+		await expect(next.json()).resolves.toMatchObject({
+			publishedCommit: newerApproval,
+		})
+		expect(reads).toBe(2)
+	} finally {
+		mutableEnv.APP_DB = db
+		invalidate()
+	}
+})
+
+test('a cold custom host refreshes an older cached approval for subsequent requests', async () => {
+	const fixture = await seedAdmissionRefreshFixture()
+	const { db, publicApp, invalidate, asset } = fixture
+	const hostname = 'admission-refresh.customer-test.example'
+	try {
+		const newCommit = await publishAdmissionRefreshFixture(fixture)
+		approvedCommitCache.set(
+			publicApp.id,
+			Promise.resolve(publicApp.approvedCommit),
+		)
+		await db
+			.prepare(
+				`INSERT INTO package_app_custom_hostnames (
+					id, hostname, binding_kind, package_id, hostname_status, ssl_status,
+					created_at, updated_at
+				) VALUES ('admission-refresh-host', ?, 'app', ?, 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+			)
+			.bind(hostname, publicApp.id)
+			.run()
+
+		const first = await workerFetch(`https://${hostname}${asset}`)
+		expect(first.status).toBe(200)
+		expect(first.headers.get('Server-Timing')).toMatch(/\badmission;dur=/)
+		await expect(first.json()).resolves.toMatchObject({
+			publishedCommit: newCommit,
+		})
+		const second = await workerFetch(`https://${hostname}${asset}`)
+		expect(second.status).toBe(200)
+		expect(second.headers.get('Server-Timing')).not.toMatch(/\badmission;dur=/)
+		await expect(second.json()).resolves.toMatchObject({
+			publishedCommit: newCommit,
+		})
+	} finally {
+		invalidate()
+	}
+})
+
+test.each(['republished', 'revoked'] as const)(
+	'a cold manifest source rechecks a warm approval after it was %s',
+	async (change) => {
+		const fixture = await seedAdmissionRefreshFixture()
+		const { db, orgId, publicApp, sourceId, invalidate, wildcard, asset } =
+			fixture
+		try {
+			const commit = await publishAdmissionRefreshFixture(fixture)
+			const warm = await workerFetch(wildcard + asset)
+			expect(warm.status).toBe(200)
+			await warm.body?.cancel()
+			invalidateInvokeContractFreshness({
+				userId: orgId,
+				packageIdOrKodyIds: [publicApp.id],
+				packageAppSlugs: [publicApp.slug],
+				sourceId,
+			})
+			await resolveSavedPackageForPackageAppSlug({
+				db,
+				userId: orgId,
+				slug: publicApp.slug,
+			})
+			await expect(approvedCommitCache.get(publicApp.id)).resolves.toBe(commit)
+			if (change === 'revoked') {
+				await db
+					.prepare(
+						'DELETE FROM package_capability_approvals WHERE package_id = ?',
+					)
+					.bind(publicApp.id)
+					.run()
+			} else {
+				approvedCommitCache.set(
+					publicApp.id,
+					Promise.resolve(publicApp.approvedCommit),
+				)
+			}
+
+			const response = await workerFetch(wildcard + asset)
+			expect(response.headers.get('Server-Timing')).toMatch(/\badmission;dur=/)
+			if (change === 'revoked') {
+				expect(response.status).toBe(403)
+				expect(response.headers.get('X-Kody-Handoff')).toBe('required')
+				expect((await workerFetch(wildcard + asset)).status).toBe(403)
+			} else {
+				expect(response.status).toBe(200)
+				await expect(response.json()).resolves.toMatchObject({
+					publishedCommit: commit,
+				})
+			}
+		} finally {
+			invalidate()
+		}
+	},
+)
+
+test.each(['warm', 'cold'] as const)(
+	'a slug reassigned to another package does not poison the old package’s %s approval',
+	async (cache) => {
+		const fixture = await seedAdmissionRefreshFixture()
+		const { db, orgId, orgSlug, publicApp, invalidate, asset, wildcard } =
+			fixture
+		const { unapprovedPublicApp } = accessFixture
+		try {
+			await resolveSavedPackageForPackageAppSlug({
+				db,
+				userId: orgId,
+				slug: publicApp.slug,
+			})
+			if (cache === 'warm') {
+				approvedCommitCache.set(
+					publicApp.id,
+					Promise.resolve(publicApp.approvedCommit),
+				)
+			}
+			await db.batch([
+				db
+					.prepare(
+						'UPDATE saved_packages SET name = ?, kody_id = ? WHERE id = ?',
+					)
+					.bind(`@${orgSlug}/moved-site`, 'moved-site', publicApp.id),
+				db
+					.prepare(
+						'UPDATE saved_packages SET name = ?, kody_id = ? WHERE id = ?',
+					)
+					.bind(
+						`@${orgSlug}/${publicApp.slug}`,
+						publicApp.slug,
+						unapprovedPublicApp.id,
+					),
+			])
+
+			expect((await workerFetch(wildcard + asset)).status).toBe(403)
+			if (cache === 'warm') {
+				await expect(approvedCommitCache.get(publicApp.id)).resolves.toBe(
+					publicApp.approvedCommit,
+				)
+			} else {
+				expect(approvedCommitCache.get(publicApp.id)).toBeNull()
+			}
+		} finally {
+			invalidate()
+		}
+	},
+)

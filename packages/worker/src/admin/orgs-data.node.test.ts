@@ -304,3 +304,20 @@ test('deleted users are visible only in the deleted filter and remain unmutable'
 		await updateAdminUserPlan(db, { stableUserId: deletedUserId, plan: 'pro' }),
 	).toBeNull()
 })
+
+test('Admin memberships appear in organization detail and user memberships', async () => {
+	const { sqlite, db } = createOrgDataDb()
+	sqlite
+		.prepare(
+			`UPDATE org_memberships SET role = 'admin' WHERE org_id = ? AND user_id = ?`,
+		)
+		.run(teamId, memberId)
+	const detail = await loadAdminOrgDetail(db, { orgId: teamId })
+	expect(
+		detail?.members.find((member) => member.stableUserId === memberId),
+	).toMatchObject({ role: 'admin' })
+	const memberships = await listAdminUserOrgMemberships(db, memberId)
+	expect(
+		memberships.find((membership) => membership.orgId === teamId),
+	).toMatchObject({ role: 'admin' })
+})

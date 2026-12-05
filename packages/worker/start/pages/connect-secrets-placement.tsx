@@ -6,13 +6,12 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { approveSecretAccess } from '#start/server/account-mutations'
 import { approveCredentialPlacementRequest } from '#start/server/credential-placement'
-import { connectSecretsInput } from '../connect-input.ts'
+import { connectSecretsHrefInput } from '../connect-input.ts'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
 import { buildHumanApprovalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
-import { routes } from '#universal/routes.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { formatFillPlacementSummary } from '#universal/credential-fill-placement.ts'
 import {
@@ -39,6 +38,10 @@ import {
 	pageTitleCss,
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
+import {
+	ConnectSecretsOrg,
+	connectSecretsCredentialsHref,
+} from './connect-secrets-org.tsx'
 
 const pageCss: CSSObject = {
 	...stackedPageCss,
@@ -135,13 +138,10 @@ export function ConnectSecretsPlacementApproval({
 	const [message, setMessage] = useState<string | null>(null)
 	const [completed, setCompleted] = useState<Step | null>(null)
 	const view = data.placementApproval ?? null
-	const url = new URL(href, 'https://kody.local')
-	const orgSlug = url.searchParams.get('org') ?? undefined
+	const pageInput = connectSecretsHrefInput(href)
+	const orgSlug = pageInput.orgSlug
 	const refresh = async () => {
-		const queryKey = connectSecretsQuery(
-			actorKey,
-			connectSecretsInput(url.search),
-		).queryKey
+		const queryKey = connectSecretsQuery(actorKey, pageInput).queryKey
 		await queryClient.cancelQueries({ queryKey, exact: true })
 		await Promise.all([
 			queryClient.invalidateQueries({ queryKey, exact: true }),
@@ -172,6 +172,10 @@ export function ConnectSecretsPlacementApproval({
 		: []
 	const credentials = view?.credentials ?? []
 	const missingNames = view?.missingNames ?? []
+	const elsewhereNames = new Set(
+		data.approvalOtherOrgs?.flatMap((org) => org.names) ?? [],
+	)
+	const unsavedNames = missingNames.filter((name) => !elsewhereNames.has(name))
 	const nothingPending =
 		credentials.length > 0 &&
 		pendingParts.length === 0 &&
@@ -216,13 +220,21 @@ export function ConnectSecretsPlacementApproval({
 						orgSlug,
 						names,
 						parts: view.parts,
-						credentialId: connectSecretsInput(url.search).placementCredentialId,
+						credentialId: pageInput.placementCredentialId,
+						...(pageInput.approval.scope === 'package'
+							? {
+									target: {
+										scope: 'package',
+										storagePackageId: pageInput.approval.storagePackageId,
+									},
+								}
+							: {}),
 					},
 				})
 			}
 			if (pendingHosts.length > 0) {
 				await approveHosts.mutateAsync({
-					data: { orgSlug, refresh: connectSecretsInput(url.search) },
+					data: { orgSlug, refresh: pageInput },
 				})
 			}
 			await refresh()
@@ -267,7 +279,9 @@ export function ConnectSecretsPlacementApproval({
 				<p css={pageDescriptionCss}>{description}</p>
 			</header>
 
-			{error || message ? (
+			{completed ? null : <ConnectSecretsOrg data={data} href={href} />}
+
+			{message || (error && !data.approvalOtherOrgs?.length) ? (
 				<section
 					css={{ ...cardCss, border: `1px solid ${colors.danger}` }}
 					data-testid="connect-secrets-placement-error"
@@ -395,18 +409,18 @@ export function ConnectSecretsPlacementApproval({
 							</div>
 						) : null}
 
-						{missingNames.length > 0 ? (
+						{unsavedNames.length > 0 ? (
 							<div
 								css={getAccentCalloutCss({ accentColor: colors.danger })}
 								data-testid="connect-secrets-placement-missing"
 							>
 								<span css={{ color: colors.danger, fontWeight: 600 }}>
-									{missingNames.length === 1
+									{unsavedNames.length === 1
 										? 'No saved credential with this name'
 										: 'No saved credentials with these names'}
 								</span>
 								<ul css={listCss}>
-									{missingNames.map((name) => (
+									{unsavedNames.map((name) => (
 										<li key={name}>
 											<code>{name}</code>
 										</li>
@@ -470,7 +484,7 @@ export function ConnectSecretsPlacementApproval({
 						</div>
 					) : (
 						<Button
-							href={routes.accountCredentials.href()}
+							href={connectSecretsCredentialsHref(data)}
 							variant="secondary"
 							size="md"
 						>

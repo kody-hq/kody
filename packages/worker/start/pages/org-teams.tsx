@@ -1,4 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { SelectCombobox } from '../components/select-combobox.tsx'
+import { createPageQuery } from '../page-query.ts'
+import { loadOrgTeamMemberOptions } from '#start/server/org-management'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { OrgTeamInviteLinks } from './org-teams-invite-links.tsx'
@@ -22,7 +26,7 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
-import type { QueryKey } from '@tanstack/react-query'
+import { useQuery, type QueryKey } from '@tanstack/react-query'
 import { useState } from 'react'
 import { renderIcon } from '../components/icon.tsx'
 import { UserAvatar } from '../components/user-avatar.tsx'
@@ -35,7 +39,7 @@ import {
 	accountActionsCss,
 } from './account-management-components.tsx'
 import { useOrgPeopleMutation } from './org-people-mutation.ts'
-import { Input, Select } from '../components/input.tsx'
+import { Input } from '../components/input.tsx'
 
 function memberLabel(member: {
 	displayName: string | null
@@ -47,6 +51,11 @@ function memberLabel(member: {
 		(member.username ? `@${member.username}` : member.userId)
 	)
 }
+const memberOptionsQuery = createPageQuery(
+	'loadOrgTeamMemberOptions',
+	loadOrgTeamMemberOptions,
+)
+
 export function OrgTeamsPage(props: {
 	data: OrgTeamsLoaderData
 	queryKey: QueryKey
@@ -81,6 +90,12 @@ function OrgTeamsContent({
 	const [createSlug, setCreateSlug] = useState(''),
 		[createName, setCreateName] = useState(''),
 		[createDescription, setCreateDescription] = useState('')
+	const { actorKey } = useMatchedPageScope()
+	const [openMemberPicker, setOpenMemberPicker] = useState<string | null>(null)
+	const memberOptions = useQuery({
+		...memberOptionsQuery(actorKey, { slug: data.org.slug }),
+		enabled: data.canManage && openMemberPicker !== null,
+	})
 	const [addByTeam, setAddByTeam] = useState<Record<string, string>>({})
 	const [confirmed, setConfirmed] = useState<string | null>(null)
 	const args = { orgSlug: data.org.slug }
@@ -224,31 +239,47 @@ function OrgTeamsContent({
 									)}
 									{data.canManage ? (
 										<div css={addRowCss}>
-											<Select
-												aria-label={`Add member to ${team.name}`}
+											<SelectCombobox
+												id={`team-member-${team.id}`}
+												label={`Add member to ${team.name}`}
+												hideLabel
+												placeholder="Add a member…"
+
 												value={addByTeam[team.id] ?? ''}
-												css={selectCss}
-												onChange={(event) =>
-													setAddByTeam({
-														...addByTeam,
-														[team.id]: event.currentTarget.value,
-													})
+												onOpenChange={(open) =>
+													setOpenMemberPicker((current) =>
+														open
+															? team.id
+															: current === team.id
+																? null
+																: current,
+													)
 												}
-											>
-												<option value="">Add a member…</option>
-												{data.orgMembers
+												onChange={(value) =>
+													setAddByTeam((current) => ({
+														...current,
+														[team.id]: value,
+													}))
+												}
+												optionsStatus={
+													memberOptions.isError
+														? 'Members could not load.'
+														: memberOptions.isFetching && !memberOptions.data
+															? 'Loading members…'
+															: undefined
+												}
+												options={(memberOptions.data ?? [])
 													.filter(
 														(member) =>
 															!team.members.some(
 																(item) => item.userId === member.userId,
 															),
 													)
-													.map((member) => (
-														<option key={member.userId} value={member.userId}>
-															{memberLabel(member)}
-														</option>
-													))}
-											</Select>
+													.map((member) => ({
+														id: member.userId,
+														label: memberLabel(member),
+													}))}
+											/>
 											<Button
 												type="button"
 												disabled={!addByTeam[team.id] || pending}
@@ -277,9 +308,7 @@ function OrgTeamsContent({
 									{data.canCreateInviteLinks ? (
 										<OrgTeamInviteLinks
 											team={team}
-											links={data.inviteLinks}
 											orgSlug={data.org.slug}
-											queryKey={queryKey}
 											onMessage={(text, tone) => setMessage({ text, tone })}
 										/>
 									) : null}
@@ -431,13 +460,6 @@ const addRowCss: CSSObject = {
 	flexWrap: 'wrap' as const,
 	gap: spacing.sm,
 	alignItems: 'center',
-}
-
-const selectCss: CSSObject = {
-	width: 'auto',
-	minWidth: '12rem',
-	flex: '1 1 auto',
-	padding: `${spacing.sm} ${spacing.sm}`,
 }
 
 const formCss: CSSObject = {

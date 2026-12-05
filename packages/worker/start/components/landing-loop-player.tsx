@@ -1,6 +1,5 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from './button.tsx'
-import { useQueryClient } from '@tanstack/react-query'
 import {
 	useCallback,
 	useRef,
@@ -20,7 +19,8 @@ import {
 } from '#universal/walkthrough-hosts.ts'
 import type { TranscriptLine } from '#client/routes/interactive-guide-transcript.ts'
 import { renderIcon } from './icon.tsx'
-import { fetchLandingLoopHighlights } from '../landing-loop-highlights.ts'
+import { useQueryClient } from '@tanstack/react-query'
+import { landingLoopHighlightsQuery } from '../landing-loop-highlights.ts'
 import {
 	createLandingLoopPlayer,
 	flattenTranscriptActs,
@@ -42,7 +42,7 @@ type LoopLineRenderer = (line: TranscriptLine, actId: string) => ReactNode
 export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 	const queryClient = useQueryClient()
 	const [content, setContent] = useState<{
-		beats: LandingLoopBeat[]
+		beats: Array<LandingLoopBeat>
 		renderLine: LoopLineRenderer
 		reducedMotion: boolean
 	} | null>(null)
@@ -87,7 +87,12 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 		void Promise.all([
 			import('#client/routes/how-kody-works-transcript.ts'),
 			import('../pages/interactive-guide-walkthrough.tsx'),
-			fetchLandingLoopHighlights(queryClient),
+			queryClient
+				.ensureQueryData({
+					...landingLoopHighlightsQuery(),
+					revalidateIfStale: true,
+				})
+				.catch(() => ({})),
 		])
 			.then(([transcript, walkthrough, highlights]) => {
 				if (controller.signal.aborted) return

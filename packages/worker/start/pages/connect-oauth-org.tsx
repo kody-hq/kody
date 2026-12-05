@@ -48,9 +48,15 @@ export function connectOauthTargetOrg(input: {
 	)
 }
 
-type ConnectOauthViewer = { displayName: string; avatarUrl: string | null }
+export type ConnectOauthViewer = {
+	displayName: string
+	avatarUrl: string | null
+}
 
-function orgOptionLabel(org: OrganizationSummary, viewer: ConnectOauthViewer) {
+export function orgOptionLabel(
+	org: OrganizationSummary,
+	viewer: ConnectOauthViewer,
+) {
 	const identity = orgIdentity(org, viewer)
 	return org.personal
 		? `${identity.name} (personal)`

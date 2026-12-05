@@ -23,8 +23,10 @@ payloads for UI fixtures.
 - Every option list holds only credentials the viewer can Use.
 - Agents can only **propose** mappings. A proposal takes effect only when a
   signed-in person clicks Approve on the approval page.
-- Key placeholders (`{{secret:NAME}}`, `{{integration-token:NAME}}`) resolve by
-  name and do not use mappings.
+- Legacy secret placeholders resolve the declared need's mapped credential ID
+  first and fall back to the name only when no mapping applies. Legacy
+  integration-token placeholders still resolve by name
+  ([ADR 0068 sunset amendment](../decisions/0068-credentials-own-placement-scoped-clients.md#amendment-2026-11-19-credential-reference-sunset)).
 - Hosted and `--local` runs resolve mappings the same way (the host resolves;
   values never reach the local machine).
 - With supplier-aware credentials enabled, `publisher` needs accept org-level
@@ -349,8 +351,11 @@ export type PackageTriggerInstanceView = {
 		id: string
 		state: 'on' | 'paused' | 'off'
 		enabledByYou: boolean
+		emailSender?: (CredentialProposalSender & { narrowable: boolean }) | null
 	}
 	canEdit: boolean
+	endpointId?: string | null
+	instanceLabel?: string | null
 	mappings: Array<{
 		needKey: string
 		override: StoredCredentialMapping | null
@@ -360,9 +365,9 @@ export type PackageTriggerInstanceView = {
 
 export type PackageTriggerView = {
 	trigger: CredentialTriggerRef
-	/** Webhook endpoint id, job id, or package id; null for an unminted webhook. */
+	/** First minted webhook endpoint id, job id, or package id; null for an unminted webhook. */
 	instanceId: string | null
-	/** The viewer's primary enablement, or the webhook's single enabler. */
+	/** Selected enablement for the trigger card; use instances for per-copy data. */
 	enablement: {
 		id: string
 		state: 'on' | 'paused' | 'off'
@@ -375,14 +380,14 @@ export type PackageTriggerView = {
 		override: StoredCredentialMapping | null
 		effective: EffectiveCredentialMapping
 	}>
-	/** Every live enablement the viewer holds (or one read-only webhook entry). */
+	/** The viewer's rows, including any off rows returned by the query, or one read-only webhook row. */
 	instances: Array<PackageTriggerInstanceView>
 	/**
-	 * The viewer may turn on another copy with its own credential mapping
-	 * (cron and non-email subscriptions). Webhooks stay one URL / one live
-	 * enablement.
+	 * The UI can offer another copy of a cron or non-email subscription,
+	 * or mint another webhook URL when the card is editable and already has one.
 	 */
 	canAddInstance: boolean
+	hasApprovedOffEnablement?: boolean
 }
 
 export type PackageCredentialsView = {
@@ -396,13 +401,40 @@ export type PackageCredentialsView = {
 	incomplete: Array<{
 		needKey: string
 		where:
-			{ type: 'default' } | { type: 'trigger'; trigger: CredentialTriggerRef }
+			| { type: 'default' }
+			| {
+					type: 'trigger'
+					trigger: CredentialTriggerRef
+					enablementId?: string
+			  }
 		status: 'unbound' | 'ambiguous' | 'unusable'
 		/** Unbound only: credentials of the right kind with no provider that a pick could link. */
 		possibleMatches?: Array<CredentialRef>
 	}>
 }
 ```
+
+The
+[view builder](../../../packages/worker/src/credentials/package-credential-mappings.ts)
+groups minted webhook URLs under their declared trigger name. Read the
+`endpointId`, `instanceLabel`, and credential mappings from the instance row
+when displaying a particular URL. Inbound email rows use `emailSender` instead
+and add new sender rules through Approve, not `canAddInstance`. A webhook's
+`hasApprovedOffEnablement` indicates that an off row has an approval on record;
+it does not report whether the current settings still match.
+
+The credentials tab includes the credential inventory; the triggers tab loads
+the webhook reapproval indicator. An unscoped view includes both. The website
+overview omits per-need picker choices until a picker is opened. It then calls
+`buildPackageMappingPickerChoices` for that need, including the signing-eligible
+subset for any webhook triggers that use it.
+
+For webhook signing, the view checks org default mappings and mappings on the
+matching webhook instance against the
+[package's mapped-secret lookup](../../../packages/worker/src/credentials/webhook-secret-lookup.ts).
+An ineligible credential ID appears as unusable. The
+[webhook secret resolver](../../../packages/worker/src/credentials/secret-resolvers.ts)
+supports stored secrets and, for mappings by ID, stored signing credentials.
 
 `POST { changes?: Array<CredentialMappingChange>, enablements?: Array<{ trigger, state: 'on'|'off', enablementId?, createInstance? }> }`
 applies edits made directly on the website (a person editing a tab) and/or turns
@@ -499,11 +531,15 @@ counts as one param.
 
 `sender_kind` and `sender_value` name who an inbound-email subscription runs
 for. Kinds are `member`, `address`, `domain`, and `any_authenticated`. `member`
-needs a person id, `address` a normalized email address, and `domain` a bare
-domain. `any_authenticated` ignores `sender_value`. Approving
+needs a person id (`user_id` from `orgMemberList`; turning a package on from a
+message on the org Email page fills it in), `address` a normalized email
+address, and `domain` a bare domain. The page shows a member sender as "one org
+member" and keeps the person id in a collapsed Details disclosure.
+`any_authenticated` ignores `sender_value`. Approving
 `enable=subscription:email.message.received` or `email.message.quarantined`
 stores that sender on the new enablement. `enablementEnable` refuses those
-topics and points at this page.
+topics and points at this page, unless it is turning the caller's own off sender
+rule back on unchanged since its approval.
 
 At most 64 mapping params (a param's repeated values count once). Param names
 that decode to the same target and need (`default[github]` and
@@ -724,7 +760,10 @@ A delivery that runs nothing answers 409:
 
 ### Paused on a trigger mapping
 
-Before each run, the run gate checks the credentials the instance's trigger
+The [run gate](../../../packages/worker/src/enablements/run-gate.ts) rebuilds
+the request using the live enabler and org binding plus the enablement's stored
+scopes and profile. It pauses for `org_access` when it cannot load that
+identity. Before each run, it checks the credentials the instance's trigger
 mapping names for needs the package declares (not the defaults, and not `[]`).
 If a named credential is deleted, the enabler lacks Use on it, or it does not
 fit its need's current kind or provider, the enablement pauses instead of
@@ -781,7 +820,7 @@ export type CredentialClientErrorBody = {
   "Paused on a trigger mapping").
 - `credential_not_found` for `credential.named(name)` links with `name`
   prefilled and no kind.
-- A missing `{{secret:NAME}}` placeholder in a run keeps its `secret_required`
+- A missing legacy secret placeholder in a run keeps its `secret_required`
   details; its `nextStep` points at the creation link
   (`/@<org>/-/credentials/new?kind=secret&kindMode=required&name=NAME` when the
   run org is known; otherwise the legacy `/connect/credential?...` redirect).

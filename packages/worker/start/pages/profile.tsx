@@ -27,12 +27,14 @@ export function ProfileRoute({
 	currentHref,
 	basePath,
 	orgHomeHref,
+	repositoryCountsOrg,
 }: {
 	data: ProfileLoaderData
 	currentHref: string
 	basePath?: string
 	/** Set for members viewing their team org's public page. */
 	orgHomeHref?: string | null
+	repositoryCountsOrg?: string
 }) {
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const pendingProfile = usePendingProfile(actorKey)
@@ -128,6 +130,11 @@ export function ProfileRoute({
 					dir={filters.dir}
 					isSelf={readyShell?.isSelf === true}
 					queryAppliedByLoader={queryAppliedByLoader}
+					repositoryCounts={
+						repositoryCountsOrg
+							? { orgSlug: repositoryCountsOrg, actorKey }
+							: undefined
+					}
 				/>
 			) : null}
 		</>

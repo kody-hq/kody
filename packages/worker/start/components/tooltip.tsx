@@ -84,7 +84,12 @@ const tooltipCss = {
 	'*:focus-visible > &': shownCss,
 	'[data-tooltip-dismissed] > &': { opacity: 0, visibility: 'hidden' as const },
 	// Anchor to the trigger without outranking a trigger's own `position`.
-	'*:where(:has(> &))': { position: 'relative' as const },
+	// A universal `*:has()` subject breaks Chrome scroll anchoring page-wide.
+	// One key per tag: Emotion splits commas inside `:where()` and prefixes
+	// keys that start with `:`.
+	'a:where(:has(> &))': { position: 'relative' as const },
+	'button:where(:has(> &))': { position: 'relative' as const },
+	'span:where(:has(> &))': { position: 'relative' as const },
 }
 
 const sideCss = {
@@ -111,22 +116,29 @@ const alignCss = {
 function attachTooltipDismiss(node: HTMLSpanElement | null) {
 	const trigger = node?.parentElement
 	if (!trigger) return
-	// On the document: a hovered trigger without focus never gets the key.
+	// On the document in the capture phase: a hovered trigger without focus
+	// never gets the key, and the Escape that hides a focused tooltip must be
+	// consumed before surrounding Escape shortcuts (close, go back) see it.
 	function onKeyDown(event: KeyboardEvent) {
-		if (event.key !== 'Escape') return
-		if (trigger!.matches(':hover, :focus-visible')) {
-			trigger!.dataset.tooltipDismissed = ''
-		}
+		if (event.key !== 'Escape' || 'tooltipDismissed' in trigger!.dataset) return
+		// A trigger inside a focused link or button shows on that focus too.
+		const focused = trigger!.closest<HTMLElement>(':focus-visible')
+		if (!focused && !trigger!.matches(':hover')) return
+		const visible = getComputedStyle(node!).visibility === 'visible'
+		trigger!.dataset.tooltipDismissed = ''
+		if (focused && focused !== trigger)
+			focused.addEventListener('blur', reset, { once: true })
+		if (focused && visible) event.preventDefault()
 	}
 	function reset() {
 		delete trigger!.dataset.tooltipDismissed
 	}
-	document.addEventListener('keydown', onKeyDown)
+	document.addEventListener('keydown', onKeyDown, true)
 	trigger.addEventListener('blur', reset)
 	trigger.addEventListener('pointerenter', reset)
 	trigger.addEventListener('pointerleave', reset)
 	return () => {
-		document.removeEventListener('keydown', onKeyDown)
+		document.removeEventListener('keydown', onKeyDown, true)
 		trigger.removeEventListener('blur', reset)
 		trigger.removeEventListener('pointerenter', reset)
 		trigger.removeEventListener('pointerleave', reset)

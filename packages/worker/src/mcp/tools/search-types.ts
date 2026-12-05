@@ -62,6 +62,8 @@ export type SearchCandidate = {
 	/** Saved-package identity used to recognize wrappers for synthesized providers. */
 	packageIdentityFields?: Array<string>
 	synthesizedProviderKey?: string
+	/** Optional query-focused summary (for example, a matched guide section heading and excerpt) for stage-2 Jev reranking. */
+	rerankSummary?: string
 	scoreComponents: SearchScoreComponents
 }
 

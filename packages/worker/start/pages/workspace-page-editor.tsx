@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import type { CSSObject } from '@emotion/react'
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
 import {
@@ -53,9 +54,15 @@ import type {
 } from '#universal/file-collaboration.ts'
 import {
 	absolutePositionToRelativePosition,
+	relativePositionToAbsolutePosition,
 	ySyncPluginKey,
 } from '@tiptap/y-tiptap'
 import type { FileRoomClient } from './file-room-client.ts'
+import {
+	agentEditLayerStyle,
+	editRangeRects,
+	mountAgentEditOverlay,
+} from './file-agent-edit-overlay.ts'
 import { actorColor } from '#universal/collaboration-color.ts'
 import { replaceCollaborativeContent } from '#universal/collaborative-document.ts'
 import {
@@ -190,7 +197,7 @@ function LinkCard({ title, source }: { title: string; source: string }) {
 	)
 }
 
-const noThreads: FileThread[] = []
+const noThreads: Array<FileThread> = []
 export function WorkspacePageEditor({
 	content,
 	onChange,
@@ -205,14 +212,14 @@ export function WorkspacePageEditor({
 	draftAnchor,
 }: {
 	content: string
-	threads?: FileThread[]
+	threads?: Array<FileThread>
 	onSelectThread?: (thread: FileThread) => void
 	onComment?: (anchor: CommentAnchor) => void
 	activeThreadId?: string | null
 	draftAnchor?: CommentAnchor
 	collaboration?: FileRoomClient
 	onChange?: (value: string) => void
-	files: FileMetadata[]
+	files: Array<FileMetadata>
 	renderFile: (id: string) => ReactNode
 	loadLinkTitle?: (url: string) => Promise<string | null>
 }) {
@@ -227,6 +234,7 @@ export function WorkspacePageEditor({
 	const [picker, setPicker] = useState<PickerState | null>(null)
 	const [message, setMessage] = useState('')
 	const canvas = useRef<HTMLDivElement>(null)
+	const editLayer = useRef<HTMLDivElement>(null)
 
 	const discussions = useRef({
 		threads,
@@ -358,6 +366,47 @@ export function WorkspacePageEditor({
 		enabled: !!onComment && !!collaboration,
 	})
 	useResourceLifetime(() => {
+		const layer = editLayer.current
+		if (!editor || !collaboration || !layer) return () => {}
+		const view = editor.view
+		return mountAgentEditOverlay(
+			collaboration,
+			view.dom,
+			view.dom,
+			layer,
+			({ start, end }) => {
+				const binding = ySyncPluginKey.getState(view.state)?.binding
+				if (!binding) return []
+				const from = relativePositionToAbsolutePosition(
+					binding.doc,
+					binding.type,
+					start,
+					binding.mapping,
+				)
+				const to = relativePositionToAbsolutePosition(
+					binding.doc,
+					binding.type,
+					end,
+					binding.mapping,
+				)
+				if (
+					from === null ||
+					to === null ||
+					from < 0 ||
+					to < from ||
+					to > view.state.doc.content.size
+				)
+					return []
+				if (from === to) {
+					const { left, top, bottom } = view.coordsAtPos(from)
+					return [new DOMRect(left, top, 0, bottom - top)]
+				}
+				return editRangeRects(view.domAtPos(from, 1), view.domAtPos(to, -1))
+			},
+		)
+	}, [editor, collaboration])
+
+	useResourceLifetime(() => {
 		if (!editor || !onComment || !collaboration) return () => {}
 		const update = () => {
 			const range = window.getSelection()
@@ -435,7 +484,7 @@ export function WorkspacePageEditor({
 			}
 		})
 	}, [focus, editor])
-	function change(next: PageBlock[]) {
+	function change(next: Array<PageBlock>) {
 		if (!editor || !onChange) return
 		if (collaboration) {
 			replaceCollaborativeContent(
@@ -532,7 +581,7 @@ export function WorkspacePageEditor({
 		}
 		setPicker(null)
 	}
-	function actions(target: Element): ContextAction[] | undefined {
+	function actions(target: Element): Array<ContextAction> | undefined {
 		const id = target.closest<HTMLElement>('[data-page-block-id]')?.dataset
 			.pageBlockId
 		const index = blocks.findIndex((block) => block.id === id)
@@ -540,7 +589,7 @@ export function WorkspacePageEditor({
 		if (!block) return
 		// File previews retain file actions, while their gutter manages the embed block.
 		if (block.kind === 'file' && !target.closest('[data-block-gutter]')) return
-		const result: ContextAction[] = [
+		const result: Array<ContextAction> = [
 			{
 				id: 'copy-link',
 				label: 'Copy block link',
@@ -673,6 +722,9 @@ export function WorkspacePageEditor({
 					/>
 				)}
 				<div ref={canvas} css={documentCss}>
+					{collaboration && (
+						<div ref={editLayer} aria-hidden="true" css={agentEditLayerStyle} />
+					)}
 					<ShortcutContext id="editor" />
 					{editor ? (
 						<EditorContent editor={editor} />
@@ -789,7 +841,7 @@ const WorkspaceEditorContext = createContext<{
 	editable: boolean
 	openPicker: (picker: PickerState) => void
 	headings: ReturnType<typeof workspaceHeadings>
-	listNumbers: number[]
+	listNumbers: Array<number>
 	loadLinkTitle?: (url: string) => Promise<string | null>
 }>({
 	renderFile: () => null,
@@ -1272,8 +1324,9 @@ const documentExtensions = [
 	WorkspaceTables,
 	StableBlockIds,
 ]
-const documentCss: import('@emotion/react').CSSObject = {
+const documentCss: CSSObject = {
 	...workspaceProse.body,
+	position: 'relative',
 	'& .tiptap': { outline: 'none' },
 	'& .collaboration-carets__caret': {
 		borderLeft: '2px solid',

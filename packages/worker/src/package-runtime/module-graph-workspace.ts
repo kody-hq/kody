@@ -18,6 +18,7 @@ import {
 import {
 	parseKodyPackageSpecifier,
 	packageSpecifierPrefix,
+	missingSavedPackageAdvice,
 	resolveSavedPackageImport,
 	SavedPackageNotFoundError,
 } from './package-import-resolution.ts'
@@ -57,7 +58,11 @@ export function resolvePackageExportSourcePath(input: {
 	)
 }
 
-export function readRootPackage(sourceFiles: Record<string, string>) {
+export function readRootPackage(
+	sourceFiles: Record<string, string>,
+	rootManifest?: AuthoredPackageJson,
+) {
+	if (rootManifest) return { manifest: rootManifest, prefix: rootSourcePrefix }
 	const packageJson = sourceFiles[packageManifestPath]
 	if (!packageJson) return null
 	try {
@@ -282,11 +287,12 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 	userId: string
 	sourceFiles: Record<string, string>
 	entryPoint: string
+	rootManifest?: AuthoredPackageJson
 	loadedPackages?: Map<string, LoadedDependencyPackage>
 	/** Shared across targets so each module is parsed once per publish step. */
 	importNodesCache?: ModuleImportNodesCache
 }) {
-	const rootPackage = readRootPackage(input.sourceFiles)
+	const rootPackage = readRootPackage(input.sourceFiles, input.rootManifest)
 	const entryPoint =
 		resolveWorkspaceSourceFilePath({
 			files: input.sourceFiles,
@@ -338,7 +344,14 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 						buildPlainRepoPromotionErrorMessage(parsed.packageName),
 					)
 				}
-				throw new SavedPackageNotFoundError(parsed.packageName)
+				throw new SavedPackageNotFoundError(
+					parsed.packageName,
+					await missingSavedPackageAdvice({
+						db: input.env.APP_DB,
+						orgId: input.userId,
+						packageName: parsed.packageName,
+					}),
+				)
 			}
 			const { row } = resolution
 			const loaded =

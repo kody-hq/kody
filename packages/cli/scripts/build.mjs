@@ -12,30 +12,10 @@
 // CommonJS dependencies call `require()` for Node builtins; an ESM bundle has
 // no `require`, so each output file gets one from `createRequire`.
 import { rmSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { build } from 'esbuild'
+import { buildCli } from './build-cli.mjs'
 import { buildPublishBuilder } from './build-publish-builder.mjs'
-
-const pkg = createRequire(import.meta.url)('../package.json')
 
 rmSync('dist', { recursive: true, force: true })
 
-await build({
-	entryPoints: ['src/bin.ts', 'src/cli.ts', 'src/skill-refresh.ts'],
-	outdir: 'dist',
-	bundle: true,
-	splitting: true,
-	format: 'esm',
-	platform: 'node',
-	target: 'node22',
-	mainFields: ['module', 'main'],
-	external: [...Object.keys(pkg.dependencies), 'msw', 'kody:*'],
-	banner: {
-		js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
-	},
-	sourcemap: true,
-	sourcesContent: false,
-	logLevel: 'warning',
-})
-
+await buildCli()
 await buildPublishBuilder({ outDir: 'dist' })

@@ -144,11 +144,10 @@ username. Usernames are permanent (chosen at signup); they also appear in
 ### Credential slots (`kody.credentials`)
 
 `kody.credentials` names each credential the package needs. Publish validates
-the block. A slot does not pick the credential: `{{secret:NAME}}` reads the
-secret stored as `NAME` and `{{integration-token:NAME}}` the integration named
-`NAME`, with the same package access rules as a package without slots. Name each
-slot after the secret or integration the code references. Placeholders fill Key
-credentials; opt-in types (`url`, `login`, `signing`) are in
+the block. A slot does not pick the credential: the owner maps each need to a
+credential ID, and code reads it with `credential(key)`. Name each slot after
+the service (`github`, `resend`), not after a stored credential name. Every
+kind, including the opt-in types (`url`, `login`, `signing`), is in
 [Credentials](../guides/credentials.md#the-kinds).
 
 ```json
@@ -158,13 +157,13 @@ credentials; opt-in types (`url`, `login`, `signing`) are in
 	"kody": {
 		"description": "Email a weekly digest of Google Calendar events.",
 		"credentials": {
-			"GOOGLE": {
+			"google": {
 				"kind": "oauth",
 				"provider": "google",
 				"multiple": true,
 				"description": "Google accounts whose calendars go in the digest."
 			},
-			"RESEND_API_KEY": {
+			"resend": {
 				"kind": "secret",
 				"provider": "resend",
 				"description": "Resend API key that sends the digest email."
@@ -204,12 +203,13 @@ credentials; opt-in types (`url`, `login`, `signing`) are in
   a saved credential: `package` is required and names the saved provider package
   (for example
   `"vault": { "kind": "secret-provider", "package": "@you/onepassword-provider", "description": "..." }`).
-  It lets a stamped package use `{{secret/<provider>:<ref>}}` placeholders for
-  the provider id that package declares, while the org binds that package; each
-  ref still needs a per-package grant. It takes no `provider`, `multiple`,
-  `supplier`, `required`, `ownerCredentialForVisitors`, or `placement`, and
-  mappings and call maps skip it. See
-  [Use a provider in a saved package](../guides/secret-providers.md#use-a-provider-in-a-saved-package).
+  It lets a stamped package use legacy provider placeholders for the provider id
+  that package declares, while the org binds that package; each ref still needs
+  a per-package grant. It takes no `provider`, `multiple`, `supplier`,
+  `required`, `ownerCredentialForVisitors`, or `placement`, and mappings and
+  call maps skip it. See
+  [Legacy provider placeholders](../guides/secret-providers.md#legacy-provider-placeholders).
+  New packages use a vault-backed Key through an ordinary need.
 - Publish rejects any other key or a missing required field and names the slot.
   If a later rule rejects a slot in a version that is already published, the
   package still loads with its other slots.
@@ -237,35 +237,32 @@ credentials; opt-in types (`url`, `login`, `signing`) are in
   for your instance of a trigger. It writes nothing and returns an approval
   link. The mappings apply when you open the link and click Approve, which
   applies them all at once and turns on any trigger they map.
-- Optional `placement` on a slot declares which request parts placeholders for
-  that package-scope secret may fill (headers, query, path, and/or body). It is
-  reviewable at publish and applied when the secret is inserted (Connect or
-  `secretSet` when no row exists yet), instead of the headers-only default.
-  Disconnect clears the value but keeps the row and placement; reconnect fills
-  the same record so preserved placement wins over the manifest default. Delete
-  removes the credential; a later Connect is a new insert. Package runtimes
-  cannot set placement themselves; the owner can edit it on the credential
-  detail page. Without a declaration, new package-scope secrets default to
-  headers-only. See
-  [Credentials](../guides/credentials.md#keys-and-placeholders). The fetch
-  gateway refuses a fill outside the credential's placement; query, path, and
-  body also need the owner's opt-in on the credential page. Placeholders work
-  over HTTPS to a host the secret or integration allows. See
-  [Placeholders in `fetch`](./secrets-and-values.md#placeholders-in-fetch).
+- Optional `placement` on a slot declares which request parts that package-scope
+  secret may fill (headers, query, path, and/or body). It is reviewable at
+  publish and applied when the secret is inserted (Connect or `secretSet` when
+  no row exists yet), instead of the headers-only default. Disconnect clears the
+  value but keeps the row and placement; reconnect fills the same record so
+  preserved placement wins over the manifest default. Delete removes the
+  credential; a later Connect is a new insert. Package runtimes cannot set
+  placement themselves; the owner can edit it on the credential detail page.
+  Without a declaration, new package-scope secrets default to headers-only. See
+  [Requests with credentials](../guides/credentials.md#requests-with-credentials).
+  The fetch gateway refuses a fill outside the credential's placement; query,
+  path, and body also need the owner's opt-in on the credential page.
 
 #### Declare what a stamped package may use
 
 A package whose publish stored a credential stamp may use only the credentials
 its `kody.credentials` closure declares. That includes a run by the package's
-author. It covers `{{secret:NAME}}`, `{{integration-token:NAME}}`, vault refs
-(declare the provider with a `kind: "secret-provider"` slot), `credential(key)`
-/ `credentials(key)`, and `secretJwtSign`. An undeclared use fails with
+author. It covers `credential(key)` / `credentials(key)`, `secretJwtSign`, and
+legacy placeholder and vault references (declare a vault provider with a
+`kind: "secret-provider"` slot). An undeclared use fails with
 `credential_need_undeclared`, naming the package and the key to add. A slot with
 no `kind` covers any of them. A slot declared `kind: "signing"` also fills
-`secretJwtSign` and `{{secret:NAME}}`. Literal `kody.mcp.SERVER` calls and
-`integrationTokenRefresh` may use only a declared server or integration name.
-Slots its imports declare count too. `credential.named()` is refused. This does
-not depend on the `credential-need-enforcement` flag.
+`secretJwtSign` and legacy secret references. Literal `kody.mcp.SERVER` calls
+and `integrationTokenRefresh` may use only a declared server or integration
+name. Slots its imports declare count too. `credential.named()` is refused. This
+does not depend on the `credential-need-enforcement` flag.
 
 Publish (and `kody dev check`) can stamp `credential` / `credentials` only where
 code calls them with a literal key. Passing the function itself around at run
@@ -291,16 +288,16 @@ Community fork and is not internet-visible. When the
 only the credentials it declares. The flag is off by default. Design record:
 [ADR 0068](../contributing/decisions/0068-credentials-own-placement-scoped-clients.md).
 
-#### Opt-in: credential clients
+#### Credential clients
 
-A package (or ad hoc execute) can ask for a client instead of writing a
-placeholder. The client never holds the value: the credential decides where its
-value goes, and it is sent only to the credential's hosts over HTTPS.
+A package (or ad hoc execute) asks for a client for each declared need. The
+client never holds the value: the credential decides where its value goes, and
+it is sent only to the credential's hosts over HTTPS.
 
 ```ts
 import { credential } from 'kody:runtime'
 
-const resend = await credential('RESEND_API_KEY')
+const resend = await credential('resend')
 await resend.fetch('/emails', { method: 'POST', body: JSON.stringify(email) })
 ```
 
@@ -315,13 +312,12 @@ await resend.fetch('/emails', { method: 'POST', body: JSON.stringify(email) })
 - The client has `name`, `scope`, `kind`, and `hosts`, plus `fetch` (secret,
   oauth, url, and login credentials), `sign` (signing), or `callTool` (an org
   MCP server). A relative URL resolves against the first host. A header the
-  credential places replaces one the code set, and a placeholder in that header
-  is never filled. `fetch` follows redirects itself and keeps the credential off
-  any other host; an OAuth client refreshes once on a 401. A `url` credential's
-  client returns a redirect response as it is instead of following it, and its
-  request path and query can't carry placeholders. A 401 or 403 carries
-  `x-kody-credential-hint` naming only the credential's shape (for example
-  `header Authorization Bearer`).
+  credential places replaces one the code set. `fetch` follows redirects itself
+  and keeps the credential off any other host; an OAuth client refreshes once on
+  a 401. A `url` credential's client returns a redirect response as it is
+  instead of following it, and its request path and query can't carry legacy
+  placeholders. A 401 or 403 carries `x-kody-credential-hint` naming only the
+  credential's shape (for example `header Authorization Bearer`).
 - `credential.named(name, { scope })` picks by exact name. It works only in ad
   hoc execute and in unstamped packages of your personal org that are not listed
   in Community. A stamped package refuses it.
@@ -380,14 +376,14 @@ list in their output, and `packagePublishExternalPush` includes the result in
 in
 [package codemods](../contributing/package-codemod-catalog.md#0010-detect-legacy-credential-patterns).
 When the list is shown, it may end with optional credential types that fit
-placeholders the list did not already cover with a declared slot: a Key with an
-inject for header or query placeholders; an OAuth connection's `credential(key)`
-for an integration token sent as `Authorization: Bearer`; a `url` credential for
-path or whole-URL placeholders; a `login` credential for a password, refresh
-token, or client secret field on a login or token exchange; and a `signing`
-credential for `secretJwtSign` or signature keys. They are suggestions only,
-without credential names; nothing is suggested for a placement no type fits,
-including basic auth that names two secrets.
+legacy placeholders the list did not already cover with a declared slot: a Key
+with an inject for header or query placeholders; an OAuth connection's
+`credential(key)` for an integration token sent as `Authorization: Bearer`; a
+`url` credential for path or whole-URL placeholders; a `login` credential for a
+password, refresh token, or client secret field on a login or token exchange;
+and a `signing` credential for `secretJwtSign` or signature keys. They are
+suggestions only, without credential names; nothing is suggested for a placement
+no type fits, including basic auth that names two secrets.
 
 ### Machine access (`kody.machine`)
 
@@ -609,9 +605,9 @@ context:
   (`import fn from 'kody:@scope/package/export'`) so its stamped
   `packageStorage()` does the reading and writing.
 
-`packageStorage()` returns `get`/`set`/`list`/`sql`/`delete`/`clear`/`id`,
-always bound to the declaring package's own bucket no matter where the code
-runs:
+`packageStorage()` returns
+`get`/`set`/`list`/`sql`/`sqlBatch`/`delete`/`clear`/`id`, always bound to the
+declaring package's own bucket no matter where the code runs:
 
 - In the package's own export/invocation runtime it is the only way to reach the
   package bucket.
@@ -634,14 +630,45 @@ export default async function listItems() {
 }
 ```
 
+### Atomic SQL batches
+
+Use `sqlBatch` on a writable package storage handle to run several statements in
+one transaction and one storage call:
+
+```ts
+const [inserted, totals] = await packageStorage().sqlBatch([
+	{
+		query: 'insert into items (name) values (?) returning name',
+		params: ['new item'],
+	},
+	{ query: 'select count(*) as total from items' },
+])
+```
+
+Pass 1–50 entries, each with exactly one SQL statement and at most 100 bound
+parameters. The results have the same shape as `sql()` and are returned in
+statement order. If a statement fails or the batch exceeds a storage or result
+limit, the whole batch rolls back. The batch's combined results may not exceed 1
+MiB; statement errors identify the zero-based index. A batch of only reads on a
+writable handle can still run when the account exceeds its storage-byte
+entitlement; see the
+[SQL batch tests](../../packages/worker/src/storage-runner.workers.test.ts).
+
+Writable `sql()` can accept semicolon-separated statements, but only the last
+statement can have bindings or return rows. Use `sqlBatch()` for all-or-nothing
+writes with bindings and results per statement. Interactive read-then-write
+transactions across separate calls are not supported: you cannot begin, read,
+decide in JavaScript, write, and commit across separate storage calls.
+
 ### Read-only package storage
 
 A package app that only reads its data should use `readOnlyPackageStorage()`
 from `kody:runtime`. It reaches the same bucket as `packageStorage()` but has
 only `get`, `list`, `sql`, `id`, and `readOnly: true`. `sql(...)` runs one read
 statement (`SELECT`, `WITH ... SELECT`, `EXPLAIN`, or a schema `PRAGMA`). `set`,
-`delete`, and `clear` do not exist on the handle, and every write is rejected
-with: "This package storage handle is read-only, so writes are not allowed."
+`delete`, `clear`, and `sqlBatch` do not exist on the handle, and every write is
+rejected with: "This package storage handle is read-only, so writes are not
+allowed."
 
 ```ts
 import { readOnlyPackageStorage } from 'kody:runtime'
@@ -680,6 +707,40 @@ Each `get`, `set`, and `delete` call is an independent request, with no
 multi-key transaction or compare-and-swap. For indexes that concurrent writers
 share, see
 [Concurrency and multi-key updates](../guides/kody-factory.md#concurrency-and-multi-key-updates).
+
+### Storage size limits
+
+A package bucket is one SQLite-backed Durable Object, so it inherits the
+[Durable Object SQL limits](https://developers.cloudflare.com/durable-objects/platform/limits/)
+on top of Kody's own limits. A write past a limit fails as a whole and stores
+nothing.
+
+| Limit                                        | Value                     | Error the caller sees                                                                                                                                                                                                                                                              |
+| -------------------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One string, BLOB, or row (`sql`, `sqlBatch`) | 8 MiB                     | `Storage limit exceeded: one string, BLOB, or row (or one key and value together) can be at most 8 MiB. … string or blob too big: SQLITE_TOOBIG`                                                                                                                                   |
+| One key and value together (`set`)           | 8 MiB                     | Same as the row limit                                                                                                                                                                                                                                                              |
+| One SQL statement's text                     | 100,000 bytes             | `Storage limit exceeded: one SQL statement can be at most 100,000 bytes. … statement too long: SQLITE_TOOBIG`                                                                                                                                                                      |
+| Bound parameters per statement               | 100                       | `sql`: `Storage limit exceeded: one SQL statement can bind at most 100 parameters. … too many SQL variables at offset <n>: SQLITE_ERROR`. `sqlBatch` rejects the entry before it runs with `packageStorage().sqlBatch statement index <n>: Expected at most 100 bound parameters.` |
+| `sqlBatch` entries                           | 1–50                      | `packageStorage().sqlBatch allows at most 50 statements.`                                                                                                                                                                                                                          |
+| `sqlBatch` combined results                  | 1 MiB                     | `Batch results exceed 1048576 bytes.`                                                                                                                                                                                                                                              |
+| Rows returned by one `sql` call              | 1,000                     | No error: `truncated: true`                                                                                                                                                                                                                                                        |
+| Rows examined by one read                    | 1,000,000,000             | `storage.sql read stopped…`                                                                                                                                                                                                                                                        |
+| All storage in the account (`storage_bytes`) | Your plan's storage limit | `Kody plan limit reached for @<org>: your "<plan>" plan allows at most <limit> storage bytes and you currently have <current>. …`                                                                                                                                                  |
+| One bucket                                   | 10 GB                     | SQLite reports the bucket as full (`SQLITE_FULL`)                                                                                                                                                                                                                                  |
+
+In `sqlBatch`, a statement-level error starts with
+`packageStorage().sqlBatch statement index <n>: ` and the whole batch rolls
+back. Keep each value well under 8 MiB: split large JSON across rows or keys and
+page through it, and pass values as bound parameters instead of inlining them in
+the SQL text. A plan-limit error counts every bucket, job, and open repo session
+in the account; deleting data you no longer need frees room.
+
+Calls that go through the HTTP API (`storageQuery` over `/v1`, or
+`kody execute --local`) also cap one request body at 5 MiB with
+`Request body exceeds 5242880 bytes.` The local mock under
+`kody execute --target mock` and `kody dev` uses Node's SQLite, which does not
+enforce the Durable Object value, statement, or parameter limits; check large
+writes against hosted storage.
 
 `packageStorage()` identity comes from the bundler, not from source code: the
 publish pipeline stamps each module with the saved package it originated from,
@@ -774,7 +835,8 @@ A package app is a hosted Worker entry:
   browser on publish and serves it as a fingerprinted, immutable module under
   `<appBasePath>/_assets/`, with the URL on `packageContext.clientModuleUrl`
 - an optional static directory is declared by `kody.app.assets` and served as-is
-  under `packageContext.assetBasePath` (see
+  under `packageContext.assetBasePath`. The object form can opt content-hashed
+  subdirectories into immutable caching (see
   [Browser client and static assets](../guides/package-apps.md#browser-client-and-static-assets))
 - durable package data uses `packageStorage()` — the same shared package bucket
   as exports and jobs
@@ -991,10 +1053,15 @@ transform that ships in the open-source repository. An applied codemod runs the
 normal checks, records a `codemod(<id>): ...` commit in your package's git
 history, keeps a revert snapshot, and dispatches a `package.codemod.applied`
 event your packages can subscribe to. Unlocked packages also advance
-`published_commit`. Locked packages still receive the commit on HEAD so you can
-review and promote it later; they do not skip the transform. Ambiguous matches
-are never rewritten — they surface as findings for you instead. What this does
-and does not expose to deployment admins is covered in
+`published_commit`. On a protected (locked) package the migration lands on a
+`kody/codemod-<id>` branch with a merge request for you to merge or reject;
+rejecting or closing it declines that codemod, and later runs skip it. A package
+opted out of codemods is skipped. Ambiguous matches are never rewritten — they
+surface as findings for you instead. Codemods applied before mid-November 2026
+committed with no parent. On a public listed package Kody may add one repair
+merge commit that reconnects the earlier history (files unchanged, nothing
+rewritten); a locked package gets it as a merge request. What this does and does
+not expose to deployment admins is covered in
 [Privacy → Platform maintenance](./privacy.md#platform-maintenance-package-codemods).
 
 ## Hidden packages
@@ -1434,6 +1501,17 @@ search, and `package:{package-name}` entity detail surface a **Fork outdated** /
 absorb next step. Full workflow:
 [Public packages → Forking a listing](./community-packages.md#forking-a-listing).
 
+`origin_commit` is always in the history the listing's Git remote serves, so you
+can see what changed upstream since your last absorb with plain git:
+
+```sh
+git fetch <listing git remote>
+git diff <origin_commit> <listing_pinned_commit>
+```
+
+Absorbing an explicit commit (`absorbed_upstream_commit`) is rejected unless it
+is the listing pin or one of its ancestors.
+
 ## Package size limits and `.kodyignore`
 
 `kody dev check` checks your working tree the way a `git push` publish checks
@@ -1703,11 +1781,15 @@ publish checks run.
    only `package:read`, until its `status` is terminal. It carries `progress`
    (`phase`, `message`, and `done` / `total` while artifacts build),
    `last_error`, and, once the run finishes, the full answer in `result`
-   (manifest, static dependents, hints, or the refusal), kept for one day.
-   `workflowRunList({ workflow_id })` shows the same run to a caller with
-   `job:read`. Do not retry the same publish while the run is active.
-   `kody package publish` does all of this for you: it prints progress, prints
-   the stored result, and Ctrl-C cancels the run.
+   (manifest, static dependents, hints, or the refusal), kept for one day. A run
+   that ends `errored`, `terminated`, or `cancelled` always has a `last_error`.
+   When Kody itself failed (a lost connection to package source storage, a
+   restarted server, a stopped workflow), `retryable` is `true` and `retry_hint`
+   says how to retry; a refusal or a code error is not retryable.
+   `workflowRunList({ workflow_id })` shows the same run, with the same fields,
+   to a caller with `job:read`. Do not retry the same publish while the run is
+   active. `kody package publish` does all of this for you: it prints progress,
+   prints the stored result, and Ctrl-C cancels the run.
 
    A durable publish run that ends `complete` (its run in `runList` / `runGet`
    has status `success`) means the publish finished as `published` or

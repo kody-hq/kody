@@ -45,8 +45,6 @@ async function render(input: {
 		enabled: true,
 		orgSlug: 'acme',
 		personalOrg: false,
-		teams: [],
-		attachableOrgs: [],
 		contexts: Array.from({ length: input.count }, (_, index) => context(index)),
 		cursor: input.cursor,
 		nextCursor: input.nextCursor,

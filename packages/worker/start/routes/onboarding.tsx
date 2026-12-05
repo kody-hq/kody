@@ -29,7 +29,9 @@ function OnboardingLayout() {
 	const { data, refetch } = usePageQuery({
 		...onboardingQuery(actorKey, undefined),
 		refetchInterval: (query) =>
-			onboardingNeedsRefresh(query.state.data?.payload) ? 4000 : false,
+			onboardingNeedsRefresh(query.state.data?.payload, selection)
+				? 4000
+				: false,
 	})
 	const refresh = useCallback(() => {
 		if (data.payload.loggedIn) void refetch({ cancelRefetch: false })

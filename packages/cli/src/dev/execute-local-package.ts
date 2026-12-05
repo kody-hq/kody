@@ -3,10 +3,11 @@ import { resolve } from 'node:path'
 import { loadPackageManifest } from '../package-manifest.js'
 import { resolveExecuteInvokeCode } from '../invoke-passthrough.js'
 import { runRemoteExecuteWithToken } from '../remote-execute.js'
+import { withLocalRanOn } from '../local-ran-on.js'
 import type { CredentialCallMapInput } from '../credential-call-map.js'
 import { resolveLocalKodySession } from './local-kody-session.js'
-import { localKodyStateDir } from './local-kody.js'
-import { StructuredCliError } from '../structured-error.js'
+import { defaultMockSessionId } from '../mock/mock-storage.js'
+import { resetMockStorage } from '../mock/reset-mock-storage.js'
 
 export async function findLocalPackageExport(input: {
 	cwd?: string
@@ -57,12 +58,10 @@ export async function executeLocalPackageExport(input: {
 	resetStorage?: boolean
 }) {
 	if (input.resetStorage) {
-		const stateDir = localKodyStateDir(input.export.manifest.root)
-		throw new StructuredCliError({
-			code: 'local_package_storage_reset_requires_stop',
-			message: `--reset-storage cannot reset the shared local package store. It lives in the package dev-state directory: ${stateDir}`,
-			fix: `Stop kody dev, then delete that directory: ${stateDir}`,
-			target: 'mock',
+		await resetMockStorage({
+			sessionId: defaultMockSessionId(),
+			cwd: input.export.manifest.root,
+			onStatus: input.onStatus,
 		})
 	}
 	const session = await resolveLocalKodySession({
@@ -88,14 +87,17 @@ export async function executeLocalPackageExport(input: {
 		const code = resolveExecuteInvokeCode(
 			`kody:${input.export.manifest.name}${suffix}`,
 		)
-		return await runRemoteExecuteWithToken({
-			code,
-			params: input.params,
-			conversationId: input.conversationId,
-			credentials: input.credentials,
-			apiUrl: session.api.origin,
-			token: session.api.apiToken,
-		})
+		return withLocalRanOn(
+			await runRemoteExecuteWithToken({
+				code,
+				params: input.params,
+				conversationId: input.conversationId,
+				credentials: input.credentials,
+				apiUrl: session.api.origin,
+				token: session.api.apiToken,
+			}),
+			session.ranOn,
+		)
 	} finally {
 		await session.close()
 	}

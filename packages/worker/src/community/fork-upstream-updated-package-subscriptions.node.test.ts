@@ -1,3 +1,4 @@
+import type * as ServiceModule from '#worker/package-invocations/service.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import type { CommunityForkRecord } from './types.ts'
@@ -9,10 +10,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/package-invocations/service.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<
-			typeof import('#worker/package-invocations/service.ts')
-		>()
+	const actual = await importOriginal<typeof ServiceModule>()
 	return {
 		...actual,
 		invokePackageSubscription: mocks.invokePackageSubscription,

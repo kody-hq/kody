@@ -24,6 +24,10 @@ import { getInternalEmailMessageById } from '#worker/email/mailbox-internal-read
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { isAccountSuspendedError } from '#worker/account/account-suspension.ts'
 import {
+	authorizationUnavailableErrorCode,
+	isAuthorizationUnavailableError,
+} from '#worker/authorization/authorization-unavailable.ts'
+import {
 	CredentialClientError,
 	loadRunCredentialNeeds,
 	openCredentialClient,
@@ -66,6 +70,10 @@ import {
 	isMissingPackageModuleError,
 	isTransientModuleArtifactError,
 } from './module-artifacts.ts'
+import {
+	backgroundExecutorTimeoutMs,
+	defaultExecutorTimeoutMs,
+} from '#mcp/executor-budgets.ts'
 import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { buildSubscriptionInvocationRunMetadata } from './subscription-envelope.ts'
 import {
@@ -447,6 +455,13 @@ export async function runSavedPackageModuleOnce(
 								return routing
 									? {
 											...routing,
+											// The same budget this surface gets on cloud: a sync
+											// webhook passes none, so it stays interactive.
+											surfaceTimeoutMs:
+												input.executorTimeoutMs ??
+												(executionTarget?.kind === 'webhook'
+													? defaultExecutorTimeoutMs
+													: backgroundExecutorTimeoutMs),
 											parentRunRecord: parentHandle?.context ?? null,
 											parentRunId: parentHandle?.id ?? null,
 										}
@@ -638,6 +653,19 @@ export async function runSavedPackageModuleOnce(
 						'Package artifact preparation failed before execution. Please retry.',
 					idempotencyKey: input.idempotencyKey ?? undefined,
 				}),
+				error,
+			}
+		}
+		if (isAuthorizationUnavailableError(error)) {
+			return {
+				kind: 'failed',
+				response: buildJsonErrorResponse({
+					status: 503,
+					code: authorizationUnavailableErrorCode,
+					message: getErrorMessage(error),
+					idempotencyKey: input.idempotencyKey ?? undefined,
+				}),
+				logs: [],
 				error,
 			}
 		}

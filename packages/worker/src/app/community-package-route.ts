@@ -1,3 +1,4 @@
+import type { PackagePageAccess } from './package-page.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadPackagePage } from '#app/package-page.ts'
 import {
@@ -38,10 +39,7 @@ export async function resolveCanonicalListingPath(input: {
 }
 
 export type CommunityFilesRouteTarget =
-	| Extract<
-			import('./package-page.ts').PackagePageAccess,
-			{ kind: 'no_access' }
-	  >
+	| Extract<PackagePageAccess, { kind: 'no_access' }>
 	| {
 			kind: 'listing'
 			listingId: string
@@ -150,12 +148,15 @@ async function resolveOwnerPackageFilesTarget(input: {
 	selectedPath: string
 	ref: string | undefined
 	pathname: string
+	installOrg?: string | null
 }): Promise<CommunityFilesRouteTarget | null> {
 	const page = await loadPackagePage({
 		env: input.env,
 		request: input.request,
 		username: input.username,
 		kodyId: input.kodyId,
+		installOrg: input.installOrg,
+		includeManagementDetails: false,
 	})
 	if (page.kind === 'not_found') return null
 	// Files stay closed for no-access the same as unauthorized; the package
@@ -248,6 +249,7 @@ export async function resolveCommunityFilesRoute(input: {
 	pathname: string
 	queryRef?: string
 	request?: Request
+	installOrg?: string | null
 }): Promise<CommunityFilesRouteTarget | null> {
 	const parsed = input.resource
 	const detailMatch = parsed?.kind === 'listing-files' ? parsed : null
@@ -307,6 +309,7 @@ export async function resolveCommunityFilesRoute(input: {
 			selectedPath,
 			ref: input.queryRef ?? '',
 			pathname: input.pathname,
+			installOrg: input.installOrg,
 		})
 	}
 
@@ -356,6 +359,7 @@ export async function resolveCommunityFilesRoute(input: {
 		selectedPath,
 		ref: treeMatch.ref,
 		pathname: input.pathname,
+		installOrg: input.installOrg,
 	})
 }
 

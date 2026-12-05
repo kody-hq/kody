@@ -8,19 +8,21 @@ Use workflows instead of plain `execute` for durable batch sweeps, migrations,
 polling loops, retryable steps, or work that may run longer than execute's
 timeout (~90s). Workflow-invoked package exports and inline workflow code get a
 longer sandbox budget (5 minutes, the same background budget jobs get, under the
-6-minute Cloudflare Workflow step timeout) and run without the
-package-invocation idempotency ledger, so a step retry re-executes instead of
-replaying a cached timeout. Each outbound `fetch` has a 5-minute total deadline
-(the same on every surface), from request start to the end of the response body,
-so a single slow upstream, such as a streamed AI-provider response that runs
-past a minute, can finish inside a workflow. A response body that sends no bytes
-for 60s is aborted; one that keeps streaming runs until the deadline or the
-sandbox budget, whichever comes first. The initial `execute` call should submit
-one `workflows.create`; inspect that workflow later with
-`workflowRunList({ workflow_id })`, or cancel it with `workflowRunCancel`.
-Check-heavy admin steps such as fleet apply, dry-run, and revert take one page
-per workflow sandbox; when `nextCursor` is set, create another workflow with
-that `runId` and cursor instead of looping in the same run.
+6-minute Cloudflare Workflow step timeout; on an execution context, an explicit
+`grant.limits.timeoutMs` override replaces that budget until cleared with
+`timeoutMs: null`) and run without the package-invocation idempotency ledger, so
+a step retry re-executes instead of replaying a cached timeout. Each outbound
+`fetch` has a 5-minute total deadline (the same on every surface), from request
+start to the end of the response body, so a single slow upstream, such as a
+streamed AI-provider response that runs past a minute, can finish inside a
+workflow. A response body that sends no bytes for 60s is aborted; one that keeps
+streaming runs until the deadline or the sandbox budget, whichever comes first.
+The initial `execute` call should submit one `workflows.create`; inspect that
+workflow later with `workflowRunList({ workflow_id })`, or cancel it with
+`workflowRunCancel`. Check-heavy admin steps such as fleet apply, dry-run, and
+revert take one page per workflow sandbox; when `nextCursor` is set, create
+another workflow with that `runId` and cursor instead of looping in the same
+run.
 
 ```ts
 import { workflows } from 'kody:runtime'
@@ -203,32 +205,36 @@ Workflows queued before Kody recorded enqueue revisions have no
 
 ## External writes and step retries
 
-A workflow step that fails is normally retried from the start. Once a step has
-made an external write, Kody does not retry it, because a retry would send the
-write again (a second post, a second charge). Packages do not need their own
-"did I already post this?" guards for writes that go through Kody.
+A workflow step that fails is normally retried from the start. If Kody has
+recorded an external write for the step, it skips that retry unless the step
+opts in with `safeToRepeat`. See the
+[workflow retry tests](../../packages/worker/src/package-runtime/package-workflows.node.test.ts).
+This is not an exactly-once guarantee: use an idempotency key when the external
+service supports one.
 
 **What is covered.** Every outbound request a workflow step sends through Kody:
-`fetch` from cloud package code, credentialed fetch (`{{secret:...}}`
-placeholders), and credential clients. On an execution context, the same
-credentialed fetch and credential client calls are covered, because they go
-through Kody. A plain `fetch` that a context runner sends straight from its own
-machine is not. Kody's own storage and database calls are not counted: a retry
-runs them again, so keep them idempotent (upsert by a stable key).
+`fetch` from cloud package code, credential clients, and legacy credentialed
+fetch. On an execution context, the same credentialed fetch and credential
+client calls are covered, because they go through Kody. A plain `fetch` that a
+context runner sends straight from its own machine is not. Kody's own storage
+and database calls are not counted: a retry runs them again, so keep them
+idempotent (upsert by a stable key).
 
 **What is an external write.** A request with any method other than `GET`,
 `HEAD`, or `OPTIONS` that the service answered with a status other than 429 or
 5xx. Token requests count too. A request that never got an answer, or got 429 or
-5xx, is not counted, so the step keeps its normal retry; the service may still
-have committed that write, so a retry can send it again.
+5xx, is not counted. The service may still have committed that write, so a retry
+can send it again. A failed
+[run-log read](../../packages/worker/src/run-records/service.ts) also leaves the
+normal retry policy in place.
 
 **A step that fails after a write fails once.** The run record shows the error
 prefixed `failed_after_side_effect:`, and its metadata has
 `failed_after_side_effect: true`, `side_effect_count`, and `side_effect_writes`
 (method, origin, status, and time of each write; no path or query, since those
 can carry a token). The workflow shows as errored, the usual run error
-notifications go out, and Kody files an ops alert. The step is not run again. A
-step that fails before any external write keeps the normal retries.
+notifications go out, and Kody attempts to file an ops alert. A step without
+recorded writes keeps the normal retries.
 
 **Opt in for steps that are safe to repeat.** Pass `safeToRepeat: true` when the
 workflow's step can run again from the start, writes included (for example, it
@@ -254,7 +260,9 @@ export default async function main() {
 `dynwf-…` for inline runs and `pkgwf-…` for package runs; get them from
 `workflows.create` output or `workflowRunList`. The call terminates the
 underlying Cloudflare Workflow instance and marks the run `cancelled` in
-`workflowRunList`.
+`workflowRunList`. A step that was still running when you cancelled never
+records its own result, so its `runList` record closes as an ignored
+`workflow_attempt_stopped` error instead of staying `running`.
 
 You can only cancel your own runs. Unknown ids or another user's id return a
 "not found" error.

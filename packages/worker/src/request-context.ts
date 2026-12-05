@@ -21,6 +21,7 @@ import type { RoundTripTotals } from '#worker/binding-round-trip-timing.ts'
  */
 export type RequestContext = {
 	request: Request
+	receivedAt: number
 	serverTiming: Array<ServerTimingEntry>
 	memo: Map<string, Promise<unknown>>
 	/** Filled by `d1-round-trip-timing.ts` as the request reads D1. */
@@ -37,7 +38,12 @@ const requestContexts = new WeakMap<Request, RequestContext>()
 function ensureRequestContext(request: Request): RequestContext {
 	let context = requestContexts.get(request)
 	if (!context) {
-		context = { request, serverTiming: [], memo: new Map() }
+		context = {
+			request,
+			receivedAt: Date.now(),
+			serverTiming: [],
+			memo: new Map(),
+		}
 		requestContexts.set(request, context)
 	}
 	return context

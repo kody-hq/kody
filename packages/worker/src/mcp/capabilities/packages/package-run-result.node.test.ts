@@ -1,3 +1,4 @@
+import type * as AccessCompileModule from '#worker/authorization/access-compile.ts'
 import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -16,9 +17,7 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/authorization/access-compile.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#worker/authorization/access-compile.ts')
-	>()),
+	...(await importOriginal<typeof AccessCompileModule>()),
 	compileAccessForRequest: (...args: Array<unknown>) =>
 		mockModule.compileAccessForRequest(...args),
 }))
@@ -104,6 +103,8 @@ test('a token with package scopes only follows a run with packageRunResult, whic
 		status: 'running',
 		progress,
 		last_error: null,
+		retryable: false,
+		retry_hint: null,
 	})
 	expect(mockModule.getPackageRunForUser).toHaveBeenCalledWith(
 		expect.objectContaining({ userId: ownerUserId, id: workflowId }),
@@ -134,6 +135,8 @@ test('a finished run answers with its status and stored result together', async 
 		status: 'errored',
 		progress: null,
 		last_error: 'packagePublishExternalPush returned checks_failed',
+		retryable: false,
+		retry_hint: null,
 	})
 })
 
@@ -151,5 +154,35 @@ test('a run id that is not a check or publish run answers nothing', async () => 
 		status: null,
 		progress: null,
 		last_error: null,
+		retryable: false,
+		retry_hint: null,
+	})
+})
+
+test('a run Kody failed answers with its reason and how to retry', async () => {
+	const env = setup({
+		run: {
+			status: 'errored',
+			progress: null,
+			lastError:
+				"Kody's workflow engine stopped the run: Dynamic callable workflow payload has no request lineage.",
+			retryHint: 'Safe to retry: run the same publish again.',
+		},
+	})
+	await expect(
+		packageRunResultCapability.handler(
+			{ workflow_id: workflowId },
+			{ env, callerContext: packageScopedToken() },
+		),
+	).resolves.toEqual({
+		available: false,
+		kind: null,
+		result: null,
+		status: 'errored',
+		progress: null,
+		last_error:
+			"Kody's workflow engine stopped the run: Dynamic callable workflow payload has no request lineage.",
+		retryable: true,
+		retry_hint: 'Safe to retry: run the same publish again.',
 	})
 })

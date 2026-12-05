@@ -22,7 +22,7 @@ workers. Origin owns **zero** Durable Object classes
 | `kody-highlight`             | no public hostname                     | TanStack Highlight tokenizer (`POST /highlight`)                                                                                                                                                          | —                                                                            |
 | `kody-api`                   | `api.kody.codes`                       | Open API edge: CORS, rate limits, header strip, body cap                                                                                                                                                  | `KODY_API` → origin `KodyApi`                                                |
 | `kody-api-docs`              | `api-docs.kody.codes`                  | Scalar OpenAPI docs UI; proxies live `/openapi.json`                                                                                                                                                      | HTTPS fetch → `api.kody.codes`                                               |
-| `kody-status`                | `status.kody.codes`                    | `StatusStore`                                                                                                                                                                                             | HTTP probes + `JOBS` service                                                 |
+| `kody-status`                | `status.kody.build`                    | `StatusStore`                                                                                                                                                                                             | HTTP probes + `JOBS` service                                                 |
 | `kody-nx-cache`              | `nx-cache.kody.codes`                  | R2 `kody-nx-cache`                                                                                                                                                                                        | —                                                                            |
 | `kody-production-d1-backups` | operator-only                          | D1 backup / DR workflows                                                                                                                                                                                  | R2 `kody-production-backups`                                                 |
 
@@ -42,7 +42,7 @@ owns the `MCP` Durable Object (`kody-platform`). Origin
 `proves: "origin-kody-fetch-gateway"`, and `notMcpExecute: true`. A passing
 smoke does not prove MCP execute health. Authenticated MCP execute evidence is a
 timestamp-only fleet heartbeat from successful execute completion, shown on
-`status.kody.codes` with source and last-verified time. The public card is
+`status.kody.build` with source and last-verified time. The public card is
 recent when that evidence is younger than one hour. Organic traffic alone keeps
 the card green. When no organic success landed in the previous minute, the
 status worker runs at most one authenticated
@@ -154,9 +154,9 @@ wrote during that fetch) so the next cron can skip the synthetic.
 
 The `createAuthenticatedFetch` helper (and its sandboxed prelude equivalent)
 attaches a materialized OAuth bearer token to outbound requests. At that point,
-the outbound token is not a `{{secret:…}}` placeholder, so the fetch gateway's
-host-allowlist check cannot inspect it. To prevent token exfiltration to
-arbitrary hosts:
+the outbound token is not a credential reference the gateway fills, so the fetch
+gateway's host-allowlist check cannot inspect it. To prevent token exfiltration
+to arbitrary hosts:
 
 - Before attaching the `Authorization` header, the helper resolves the
   integration's allowed host set from `requiredHosts` plus the host of
@@ -205,13 +205,23 @@ metadata. See [OAuth integrations](./integrations.md).
   Runtime injection is wired through
   `packages/worker/src/mcp/run-kody-registry.ts` for bundled code and
   `packages/worker/src/package-runtime/package-app.ts` for package apps.
-- Workflow step external writes: the fetch gateway counts each non-idempotent
-  outbound write on the run named by `workflowStepRunId` (the workflow step
-  attempt's run for cloud runs, the execution-context run for capability proxy
-  calls). `recordExternalWrite` on the run log Durable Object adds it to that
-  run's metadata and to its running parents, so the workflow step run sees
-  writes from a context run under it. A step that fails after a write fails once
-  (`failed_after_side_effect`) unless the workflow set `safeToRepeat`. New
-  outbound write paths from workflow code must go through the gateway so they
-  are counted. See
-  [External writes and step retries](../../use/workflows.md#external-writes-and-step-retries).
+- Workflow step external writes: the fetch gateway records qualifying writes so
+  a failed step can stop rather than repeat them. See
+  [External writes and step retries](../../use/workflows.md#external-writes-and-step-retries)
+  for behavior and
+  [RunLog records and aggregates](#runlog-records-and-aggregates) for storage
+  details.
+
+### RunLog records and aggregates
+
+The
+[RunLog Durable Object](../../../packages/worker/src/run-records/run-log-do.ts)
+stores run history, workflow write counts, and run-location aggregates.
+
+- **Workflow writes:** the gateway passes `workflowStepRunId` for the step
+  attempt (cloud) or its execution-context run (capability proxy).
+  `recordExternalWrite` follows a bounded chain of parents and updates the
+  running rows. A run finish preserves recorded writes when replacing metadata.
+- **Run locations:** `locationDayCounts` reads counts by start day in UTC and
+  finishing location. Finished top-level non-export runs count once. The schema
+  migration seeds the aggregate from retained history.

@@ -33,6 +33,7 @@ import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { declaredCapabilitiesOf } from './package-app-effective-capabilities.ts'
 import { collectAppEntryReachableFiles } from './app-entry-import-graph.ts'
+import type { ModuleImportNodesCache } from './import-specifiers.ts'
 import type { RequestedProfileGrant } from '#worker/profiles/rules.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
@@ -77,13 +78,16 @@ export async function scanPackageAppForProfile(input: {
 	appPackageId: string
 	loadPackage: ClosurePackageLoader
 	budgetMs?: number
+	importNodesCache?: ModuleImportNodesCache
 }): Promise<PackageAppProfileScan> {
+	const importNodesCache = input.importNodesCache ?? new Map()
 	const declared = new Set(declaredCapabilitiesOf(input.manifest))
 	const reasons: Array<string> = []
 	const called = new Set<string>()
 	const appReachable = await collectAppEntryReachableFiles({
 		files: input.sourceFiles,
 		manifest: input.manifest,
+		importNodesCache,
 	})
 	const rootFiles = appReachable
 		? appReachable.reachableFiles
@@ -96,7 +100,7 @@ export async function scanPackageAppForProfile(input: {
 	for (const path of rootPaths) {
 		const source = rootFiles[path]
 		if (typeof source !== 'string') continue
-		const parsed = await parseModule(source)
+		const parsed = await parseModule(source, path)
 		if (!parsed) {
 			reasons.push(`\`${path}\` could not be parsed.`)
 			continue
@@ -118,6 +122,7 @@ export async function scanPackageAppForProfile(input: {
 				appFiles: input.sourceFiles,
 				manifest: input.manifest,
 				loadPackage: input.loadPackage,
+				importNodesCache,
 			}),
 			timedOut,
 		])
@@ -165,6 +170,34 @@ export type PackageAppProfileReconcileResult =
 	| { status: 'needs-approval'; profileId: string; reasons: Array<string> }
 	| { status: 'missing'; missing: Array<PackageAppProfileMissing> }
 
+type PackageAppProfileSource = Pick<
+	EntitySourceRow,
+	'id' | 'user_id' | 'entity_id' | 'manifest_path' | 'source_root'
+>
+
+/** Scan a published app's reachable source without changing profile grants. */
+export async function scanPublishedPackageAppProfile(input: {
+	env: Env
+	source: PackageAppProfileSource
+	files: Record<string, string>
+	baseUrl: string
+}): Promise<PackageAppProfileScan | null> {
+	const manifestText = input.files[input.source.manifest_path]
+	if (typeof manifestText !== 'string') return null
+	const manifest = JSON.parse(manifestText) as AuthoredPackageJson
+	if (!manifest.kody?.app) return null
+	return await scanPackageAppForProfile({
+		manifest,
+		sourceFiles: packageSourceFiles(input).files,
+		appPackageId: input.source.entity_id,
+		loadPackage: createSavedPackageClosureLoader({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.source.user_id,
+		}),
+	})
+}
+
 /**
  * Before a version of an app serves: keep its profile's grants equal to what
  * that version needs. A clean scan of a private app grants what the
@@ -174,17 +207,12 @@ export type PackageAppProfileReconcileResult =
  */
 export async function reconcilePackageAppProfile(input: {
 	env: Env
-	source: {
-		id: string
-		user_id: string
-		entity_id: string
-		manifest_path: string
-		source_root: string
-	}
+	source: PackageAppProfileSource
 	publishedCommit: string
 	publisherId: string
 	files: Record<string, string>
 	baseUrl: string
+	scan?: PackageAppProfileScan
 }): Promise<PackageAppProfileReconcileResult> {
 	const { env, source } = input
 	const db = env.APP_DB
@@ -199,16 +227,20 @@ export async function reconcilePackageAppProfile(input: {
 		packageId,
 	})
 	const own = packageSourceFiles({ source, files: input.files })
-	const scan = await scanPackageAppForProfile({
-		manifest,
-		sourceFiles: own.files,
-		appPackageId: packageId,
-		loadPackage: createSavedPackageClosureLoader({
-			env,
-			baseUrl: input.baseUrl,
-			userId: orgId,
-		}),
-	})
+	const importNodesCache: ModuleImportNodesCache = new Map()
+	const scan =
+		input.scan ??
+		(await scanPackageAppForProfile({
+			manifest,
+			sourceFiles: own.files,
+			appPackageId: packageId,
+			importNodesCache,
+			loadPackage: createSavedPackageClosureLoader({
+				env,
+				baseUrl: input.baseUrl,
+				userId: orgId,
+			}),
+		}))
 	const now = new Date().toISOString()
 	// An uncertain scan falls back to the declared names (the outer cap), and
 	// the owner approves what they reach.
@@ -225,6 +257,7 @@ export async function reconcilePackageAppProfile(input: {
 	const appReachable = await collectAppEntryReachableFiles({
 		files: own.files,
 		manifest,
+		importNodesCache,
 	})
 	const rootCredentialNeeds =
 		typeof own.manifestContent === 'string'
@@ -237,6 +270,7 @@ export async function reconcilePackageAppProfile(input: {
 							mode: 'published',
 						}),
 						files: appReachable ? appReachable.reachableFiles : own.files,
+						importNodesCache,
 						visiting: new Set([source.id]),
 					})
 				).needs
@@ -252,6 +286,7 @@ export async function reconcilePackageAppProfile(input: {
 		rootCredentialNeeds,
 		sourceFiles: own.files,
 		rootManifest: manifest,
+		importNodesCache,
 	})
 	const registry = await getStaticRegistry()
 	const needs = packageAppProfileNeeds({

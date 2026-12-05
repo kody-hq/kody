@@ -1,9 +1,4 @@
 /** @jsxImportSource @emotion/react */
-import { lazy, Suspense, useState } from 'react'
-import { LoadingIndicator } from './loading-indicator.tsx'
-const FileStorageSettings = lazy(
-	() => import('../pages/file-storage-settings.tsx'),
-)
 import { Button } from './button.tsx'
 import { renderIcon } from './icon.tsx'
 import {
@@ -14,67 +9,46 @@ import {
 	MenuTrigger,
 } from './menu.tsx'
 import { colors } from '#universal/styles/tokens.ts'
+/** The link the Create menu's New page item opens. */
+export function workspaceNewPageHref(orgSlug: string, parentId?: string) {
+	return `/@${orgSlug}/-/files?new=page${parentId ? `&parent=${parentId}` : ''}`
+}
+
 export function WorkspaceCreateMenu({
 	orgSlug,
 	parentId,
 	canCreate,
 	onUpload,
-	canManageStorage = false,
 }: {
 	orgSlug: string
 	parentId?: string
 	canCreate: boolean
 	onUpload: () => void
-	canManageStorage?: boolean
 }) {
-	const [storageOpen, setStorageOpen] = useState(false)
-	if (!canCreate && !canManageStorage) return null
+	if (!canCreate) return null
 	return (
-		<>
-			<Menu>
-				<MenuTrigger
-					aria-label="Create"
-					title="Create"
-					render={
-						<Button variant="ghost" size="xs" iconOnly css={denseIconCss} />
-					}
+		<Menu>
+			<MenuTrigger
+				aria-label="Create"
+				title="Create"
+				render={
+					<Button variant="ghost" size="xs" iconOnly css={denseIconCss} />
+				}
+			>
+				{renderIcon('plus', { size: '16px' })}
+			</MenuTrigger>
+			<MenuContent aria-label="Create item">
+				<MenuLinkItem href={workspaceNewPageHref(orgSlug, parentId)}>
+					New page
+				</MenuLinkItem>
+				<MenuLinkItem
+					href={`/@${orgSlug}/-/files?new=folder${parentId ? `&parent=${parentId}` : ''}`}
 				>
-					{renderIcon('plus', { size: '16px' })}
-				</MenuTrigger>
-				<MenuContent aria-label="Create item">
-					{canCreate && (
-						<>
-							<MenuLinkItem
-								href={`/@${orgSlug}/-/files?new=page${parentId ? `&parent=${parentId}` : ''}`}
-							>
-								New page
-							</MenuLinkItem>
-							<MenuLinkItem
-								href={`/@${orgSlug}/-/files?new=folder${parentId ? `&parent=${parentId}` : ''}`}
-							>
-								New directory
-							</MenuLinkItem>
-							<MenuItem onClick={onUpload}>Upload files</MenuItem>
-						</>
-					)}
-					{canManageStorage && (
-						<MenuItem onClick={() => setStorageOpen(true)}>
-							Storage settings
-						</MenuItem>
-					)}
-				</MenuContent>
-			</Menu>
-			{storageOpen && (
-				<Suspense
-					fallback={<LoadingIndicator label="Opening storage settings" />}
-				>
-					<FileStorageSettings
-						orgSlug={orgSlug}
-						onClose={() => setStorageOpen(false)}
-					/>
-				</Suspense>
-			)}
-		</>
+					New directory
+				</MenuLinkItem>
+				<MenuItem onClick={onUpload}>Upload files</MenuItem>
+			</MenuContent>
+		</Menu>
 	)
 }
 

@@ -12,6 +12,7 @@ import {
 	type SecretPlaceholderRequestPlacementHit,
 } from '#worker/credentials/secret-placeholder-request-placement.ts'
 import type { ResolvedSecretProviderSlots } from '#worker/credentials/secret-provider-slots.ts'
+import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
 import {
 	detectLegacyCredentialPatternsCodemod,
 	detectLegacyCredentialPatternsCodemodId,
@@ -52,8 +53,16 @@ import { normalizeRepoWorkspacePath } from './manifest.ts'
 const credentialPatternCheckLabel = `codemod ${detectLegacyCredentialPatternsCodemodId}`
 const credentialStampGateHeading =
 	'Credential stamp publish gate (issue #3836 phase 1):'
-const credentialStampGateFixIntro =
-	'Publish failed. Declare each need in kody.credentials with a real description. Use its literal key with credential(key) or credentials(key), or fill it by name with a placeholder or createAuthenticatedFetch: a name built at run time must match a slot key, or a "prefix": true slot\'s "<key>-<account>" names. Callers pick stable credential ids in a run or use stored mappings. Keep existing mount bindings until their static dependents migrate. Fix each item below, then publish again.'
+/**
+ * The items lead a refusal, right after this line: places that show only the
+ * start of a check message (a run's last_error) still name what to fix.
+ */
+const credentialStampGateFailedLead =
+	'Publish failed. Fix each item below, then publish again.'
+const credentialStampGateFixGuidance =
+	'Declare each need in kody.credentials with a real description. Use its literal key with credential(key) or credentials(key), or fill it by name with a placeholder or createAuthenticatedFetch: a name built at run time must match a slot key, or a "prefix": true slot\'s "<key>-<account>" names. Callers pick stable credential ids in a run or use stored mappings. Keep existing mount bindings until their static dependents migrate.'
+const serverEvalGateFixGuidance =
+	'Server-runtime code must be statically analyzable so its credential uses can be stamped.'
 const credentialPatternFindingsHeading = `Credential placeholder references (${credentialPatternCheckLabel}):`
 const credentialPatternLabelsDoc =
 	'Labels are described under "Credential slots" in the packages docs.'
@@ -318,7 +327,11 @@ type CredentialTreeViewPlan = {
  */
 export type CredentialTreeScanPlan =
 	| { sizeLimitMessage: string }
-	| { stamp: CredentialTreeViewPlan; full: CredentialTreeViewPlan | null }
+	| {
+			stamp: CredentialTreeViewPlan
+			full: CredentialTreeViewPlan | null
+			dependencyChunks?: Array<Array<string>>
+	  }
 
 export type CredentialTreeChunkRequest = {
 	view: 'stamp' | 'full'
@@ -362,6 +375,25 @@ export type CredentialTreeScanner = {
 /** A rough node count for a module the index did not parse. */
 const sourceCharactersPerAstNode = 4
 
+function splitCredentialScanUnits<Unit extends { astNodes: number }>(
+	units: Array<Unit>,
+	maxChunkAstNodes: number,
+): Array<Array<Unit>> {
+	const chunks: Array<Array<Unit>> = [[]]
+	let chunkAstNodes = 0
+	for (const unit of units) {
+		const chunk = chunks.at(-1)!
+		if (chunk.length > 0 && chunkAstNodes + unit.astNodes > maxChunkAstNodes) {
+			chunks.push([unit])
+			chunkAstNodes = unit.astNodes
+		} else {
+			chunk.push(unit)
+			chunkAstNodes += unit.astNodes
+		}
+	}
+	return chunks
+}
+
 async function planCredentialTreeView(
 	files: Record<string, string>,
 	serverPaths: ReadonlyArray<string>,
@@ -381,22 +413,10 @@ async function planCredentialTreeView(
 	].sort((left, right) =>
 		left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
 	)
-	const chunks: Array<ScannableModulePlan['visit']> = [[]]
-	let chunkAstNodes = 0
-	for (const unit of units) {
-		const chunk = chunks.at(-1)!
-		if (chunk.length > 0 && chunkAstNodes + unit.astNodes > maxChunkAstNodes) {
-			chunks.push([unit])
-			chunkAstNodes = unit.astNodes
-		} else {
-			chunk.push(unit)
-			chunkAstNodes += unit.astNodes
-		}
-	}
 	return {
 		modulePaths: plan.modulePaths,
 		serverPaths: [...serverPaths],
-		chunks,
+		chunks: splitCredentialScanUnits(units, maxChunkAstNodes),
 	}
 }
 
@@ -408,20 +428,47 @@ async function planCredentialTreeView(
 export async function planCredentialTreeScan(
 	files: Record<string, string>,
 	maxChunkAstNodes = Number.POSITIVE_INFINITY,
+	stampOnly = false,
 ): Promise<CredentialTreeScanPlan> {
-	const sizeLimitMessage = await credentialScanSizeLimitFailure(files)
-	if (sizeLimitMessage) return { sizeLimitMessage }
+	if (!stampOnly) {
+		const sizeLimitMessage = await credentialScanSizeLimitFailure(files)
+		if (sizeLimitMessage) return { sizeLimitMessage }
+	}
 	const serverPaths = await collectServerRuntimeModulePaths(files)
 	const stampFiles = omitOversizedClientCredentialStampModules(
 		files,
 		serverPaths,
 	)
+	const stamp = await planCredentialTreeView(
+		stampFiles,
+		[...serverPaths].sort(),
+		maxChunkAstNodes,
+	)
+	if (stampOnly) {
+		const astNodes = new Map(
+			stamp.chunks.flat().map((unit) => [unit.path, unit.astNodes]),
+		)
+		const units = Object.keys(stampFiles)
+			.filter(
+				(path) => path !== 'package.json' && !isTypeDeclarationFilePath(path),
+			)
+			.map((path) => ({
+				path,
+				astNodes: Math.max(
+					astNodes.get(path) ?? 0,
+					Math.ceil(stampFiles[path]!.length / sourceCharactersPerAstNode),
+				),
+			}))
+		return {
+			stamp,
+			full: null,
+			dependencyChunks: splitCredentialScanUnits(units, maxChunkAstNodes).map(
+				(chunk) => chunk.map((unit) => unit.path),
+			),
+		}
+	}
 	return {
-		stamp: await planCredentialTreeView(
-			stampFiles,
-			[...serverPaths].sort(),
-			maxChunkAstNodes,
-		),
+		stamp,
 		// The stamp scan left oversized client modules out, so the findings that
 		// cover every module need their own walk of the full tree.
 		full:
@@ -549,10 +596,41 @@ function requireChunkPart<Part>(part: Part | null): Part {
 	return part
 }
 
+export async function scanPlannedCredentialStamp(input: {
+	manifest: string | undefined
+	plan: CredentialTreeViewPlan
+	scanner: Pick<CredentialTreeScanner, 'chunks'>
+	secretProviders?: ResolvedSecretProviderSlots
+}) {
+	const chunks = await input.scanner.chunks(
+		input.plan.chunks.map((visit) => ({
+			view: 'stamp',
+			modulePaths: input.plan.modulePaths,
+			serverPaths: input.plan.serverPaths,
+			visit,
+			fetchBodies: false,
+		})),
+	)
+	const passes = chunks.map((chunk) => requireChunkPart(chunk.stamp))
+	return sealCredentialStamp(
+		input.manifest,
+		passes.length
+			? mergeCredentialStampPasses(passes)
+			: await collectCredentialStampPasses(
+					input.manifest == null ? {} : { 'package.json': input.manifest },
+					new Set(),
+				),
+		{ secretProviders: input.secretProviders },
+	)
+}
+
 /**
  * Credential stamp publish gate: fail closed on non-literal / unstampable
- * credential patterns and on eval / new Function / non-literal import() in
- * server-runtime entry graphs. Auto-writes missing `kody.credentials` keys
+ * credential patterns and on eval, Function (except the exact
+ * `Function("return this")()` lookup), and non-literal import() in server-runtime
+ * entry graphs. Resolve computed imports statically in the build, tree-shake
+ * their loader, or move it to a `kody.app.client` entry not imported by the
+ * server. Auto-writes missing `kody.credentials` keys
  * from the stamp and fails when any stamped key lacks a description.
  */
 export async function buildCredentialPatternCheck(
@@ -684,19 +762,26 @@ export async function buildCredentialPatternCheck(
 						`Missing kody.credentials keys (add these with a real description; publish seals them into the stamp and never overwrites a description you already wrote): ${merged.addedKeys.join(', ')}.`,
 					]
 				: []
+		const credentialFailure = stamp.failures.some(
+			(failure) => failure.code !== 'server_eval',
+		)
 		return {
 			kind: 'credentials',
 			ok: false,
 			message: [
 				credentialStampGateHeading,
-				credentialStampGateFixIntro,
-				...deprecation,
+				credentialStampGateFailedLead,
 				...failureLines,
 				...addedNote,
+				credentialFailure
+					? credentialStampGateFixGuidance
+					: serverEvalGateFixGuidance,
+				...deprecation,
 				...staleNote,
 				...(mountNote ? [mountNote] : []),
-				credentialStampConversionFixGuidance,
-				...typeHintLines,
+				...(credentialFailure
+					? [credentialStampConversionFixGuidance, ...typeHintLines]
+					: []),
 			].join('\n'),
 			sourceFiles: merged.files,
 			stampKeys: stamp.keys,

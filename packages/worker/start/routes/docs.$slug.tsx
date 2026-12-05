@@ -8,19 +8,18 @@ import { docHref, resolveLegacyDocSlug } from '#universal/docs-nav.ts'
 import { DocDetailRoute } from '../pages/doc-detail.tsx'
 import { documentHead } from '../components/document-head.ts'
 import { loadDoc } from '#start/server/docs'
-import { isPublicDocSlug } from '../page-access.ts'
+import { useShellData } from './__root.tsx'
 
 const pageQuery = createPageQuery('loadDoc', loadDoc, {
 	staleTime: 5 * 60_000,
 	gcTime: 30 * 60_000,
-	freshAuthorization: ({ slug }) => !isPublicDocSlug(slug),
 })
 
 export const Route = createFileRoute('/docs/$slug')({
 	staticData: {
 		anonymousDocumentCache: 'marketing',
 		shell: { gutters: 'page' },
-		sessionVerification: 'public-doc',
+		sessionVerification: 'page-data',
 	},
 	server: { middleware: [negotiatedDocument], handlers: { GET: docMarkdown } },
 	context: ({ params }) => ({ pageQueryInput: { slug: params.slug } }),
@@ -44,7 +43,9 @@ export const Route = createFileRoute('/docs/$slug')({
 	notFoundComponent: NotFoundPage,
 })
 function Doc() {
-	return <DocDetailRoute {...usePageData()} />
+	const { doc } = usePageData()
+	const { session } = useShellData()
+	return <DocDetailRoute doc={doc} session={session} />
 }
 
 function usePageData() {

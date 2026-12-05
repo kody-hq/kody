@@ -102,6 +102,28 @@ test('bootstrap redeem reports a personal org with no orgs row by username', asy
 	expect(redeemed.loginOrg).toEqual({ slug: 'bootstrap-user' })
 })
 
+test('bootstrap redeems a code carrying migrated credential scopes', async () => {
+	const { db, sqlite } = createDb()
+	const minted = await mintCliCredentialBootstrap({ db, userId, now: start })
+	sqlite
+		.prepare(
+			'UPDATE cli_credential_bootstrap_codes SET scopes_json = ? WHERE id = ?',
+		)
+		.run(
+			JSON.stringify(['integration:view', 'secret:read', 'secret:view']),
+			parseCliBootstrapCode(minted.bootstrap_code)?.codeId ?? '',
+		)
+	const redeemed = await redeemCliCredentialBootstrap({
+		db,
+		code: minted.bootstrap_code,
+		now: at(10),
+	})
+	expect(redeemed.token.scopes).toEqual([
+		'integration:read',
+		'secret:read_local',
+	])
+})
+
 test('bootstrap mint narrows only when scopes or lifetime are explicit', async () => {
 	const { db } = createDb()
 	const requested = [...cliCredentialBootstrapNarrowScopes]

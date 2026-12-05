@@ -38,6 +38,7 @@ import {
 import { formatToolResult, type ToolCallResult } from './tool-result.js'
 import { publishCliExitCode, publishRefusalMessage } from './publish-exit.js'
 import { resolveLocalExecuteBearer } from './local-execute-auth.js'
+import { withLocalRanOn } from './local-ran-on.js'
 import { assertNoUnknownCliOptions } from './unknown-cli-option.js'
 import {
 	isPublishedPackageInvokeSpecifier,
@@ -69,6 +70,7 @@ import {
 	loginBrowserOpenFailedNotice,
 } from './login-notice.js'
 import { readPackageVersion } from './package-info.js'
+import { cliApiHeaders } from './client-telemetry.js'
 import { paramsReadStdin, readParamsFlags, readStdin } from './params-input.js'
 import { redactError } from './redact.js'
 
@@ -407,8 +409,11 @@ export async function runCli(
 			refreshGitCredentialHelperPinIfNeeded({
 				mcpUrl: process.env.KODY_MCP_URL || undefined,
 			})
-		} catch {
-			// Ignore refresh failures; the user's command still runs.
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error)
+			process.stderr.write(
+				`kody: could not update the git credential helper pin (${reason}). Run \`kody auth setup-git\` to retry, or set KODY_SKIP_GIT_HELPER_REFRESH=1 to skip this check.\n`,
+			)
 		}
 	}
 	const skipSkillRefresh =
@@ -1063,13 +1068,18 @@ async function dispatch(
 				const { ensureMockTarget } = await import('./mock/mock-server.js')
 				const mock = await ensureMockTarget({
 					resetStorage: parsed.values['reset-storage'] === true,
+					onStatus: (message) => writeErr(`${message}\n`),
 					...(org ? { orgSlug: org } : {}),
 				})
 				try {
 					const me = await fetch(
 						`${mock.apiUrl}/v1/me${org ? `?org=${encodeURIComponent(org)}` : ''}`,
 						{
-							headers: { authorization: `Bearer ${mock.token}` },
+							headers: {
+								authorization: `Bearer ${mock.token}`,
+								...cliApiHeaders(),
+							},
+							redirect: 'error',
 						},
 					)
 					const body = (await me.json()) as Record<string, unknown>
@@ -1132,6 +1142,7 @@ async function dispatch(
 					const { ensureMockTarget } = await import('./mock/mock-server.js')
 					const mock = await ensureMockTarget({
 						resetStorage: parsed.values['reset-storage'] === true,
+						onStatus: (message) => writeErr(`${message}\n`),
 					})
 					apiUrl = mock.apiUrl
 					closeMock = mock.started ? () => mock.server.close() : undefined
@@ -1420,6 +1431,7 @@ async function dispatch(
 					const { ensureMockTarget } = await import('./mock/mock-server.js')
 					const mock = await ensureMockTarget({
 						resetStorage: parsed.values['reset-storage'] === true,
+						onStatus: (message) => writeErr(`${message}\n`),
 						packageId: localPackageRun
 							? `local:${localPackageRun.kodyId}`
 							: undefined,
@@ -1442,22 +1454,24 @@ async function dispatch(
 					token: string,
 					run: () => Promise<T>,
 				): Promise<T> =>
-					target === 'mock'
-						? await run()
-						: await (
-								await import('./local-execute-run-record.js')
-							).withLocalExecuteRunRecord(
-								{
-									apiUrl,
-									token,
-									...(org ? { org } : {}),
-									...(typeof args.conversationId === 'string'
-										? { conversationId: args.conversationId }
-										: {}),
-									onWarning: (message) => writeErr(`${message}\n`),
-								},
-								run,
-							)
+					withLocalRanOn(
+						target === 'mock'
+							? await run()
+							: await (
+									await import('./local-execute-run-record.js')
+								).withLocalExecuteRunRecord(
+									{
+										apiUrl,
+										token,
+										...(org ? { org } : {}),
+										...(typeof args.conversationId === 'string'
+											? { conversationId: args.conversationId }
+											: {}),
+										onWarning: (message) => writeErr(`${message}\n`),
+									},
+									run,
+								),
+					)
 				if (localPackageRun) {
 					const packageRun = localPackageRun
 					const { buildLocalPackageContext, runLocalPackageModule } =
@@ -2035,6 +2049,10 @@ async function dispatch(
 			} catch {
 				packageId = undefined
 			}
+			const port =
+				typeof parsed.values.port === 'string'
+					? parseDevPort(parsed.values.port)
+					: undefined
 			const auth = await resolveDevAuth({
 				target,
 				token,
@@ -2045,13 +2063,10 @@ async function dispatch(
 					? { passthroughHosts }
 					: {}),
 				resetStorage: parsed.values['reset-storage'] === true,
+				onStatus: (message) => io.stderr(`${message}\n`),
 				...(packageId ? { packageId } : {}),
 				...(org && target === 'mock' ? { orgSlug: org } : {}),
 			})
-			const port =
-				typeof parsed.values.port === 'string'
-					? parseDevPort(parsed.values.port)
-					: undefined
 			const appBasePath =
 				typeof parsed.values['app-base-path'] === 'string'
 					? parsed.values['app-base-path']
@@ -2106,6 +2121,14 @@ async function dispatch(
 													kody,
 													manifest,
 													runJobs: parsed.values['run-jobs'] === true,
+													onWarning: (message) =>
+														onEvent?.({
+															type: 'log',
+															source: 'workerd',
+															level: 'warn',
+															message,
+															request: null,
+														}),
 												}),
 												close: kody.close,
 											}
@@ -2444,7 +2467,9 @@ async function dispatch(
 						status: 'failed',
 						workflow_id: error.workflowId,
 						run_status: error.runStatus,
-						message: error.message,
+						message: error.reason,
+						retryable: error.retryHint !== null,
+						retry_hint: error.retryHint,
 					}
 				} finally {
 					interrupt.dispose()

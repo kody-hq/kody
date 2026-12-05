@@ -9,6 +9,7 @@ import {
 import { AccountManagementShell } from '../pages/account-management-components.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 export const Route = createFileRoute('/files/invites/$token')({
+	staticData: { sessionVerification: 'page-data' },
 	preload: false,
 	staleTime: 0,
 	loader: ({ params }) => loadFileInvitation({ data: { token: params.token } }),

@@ -3,6 +3,10 @@ import {
 	type ProbeOutcome,
 	type StatusComponentId,
 } from './status-types.ts'
+import {
+	probePackageExecution,
+	type PackageExecutionProbeConfig,
+} from './package-execution-probe.ts'
 
 /**
  * Active probes the status worker runs every scheduled tick. Direct probes
@@ -31,6 +35,7 @@ type ProbeConfig = {
 	fetcher?: typeof fetch
 	/** When set, used only for jobs probes (service binding). */
 	jobsFetcher?: typeof fetch
+	packageExecution?: PackageExecutionProbeConfig
 }
 
 type HealthComponentsBody = {
@@ -380,17 +385,20 @@ export async function runAllProbes(
 	const fetcher = config.fetcher ?? fetch
 	const jobsFetcher = config.jobsFetcher ?? fetcher
 	const jobsOrigin = config.jobsOrigin ?? jobsProbeOrigin
-	const [app, mcp, packageRuntime, jobs, storage] = await Promise.all([
-		probeApp(fetcher, config.primaryOrigin),
-		probeMcp(fetcher, config.primaryOrigin),
-		probePackageRuntime(fetcher, config.packageAppOrigin),
-		probeJobs(jobsFetcher, jobsOrigin),
-		probeStorageComponents(fetcher, config.primaryOrigin),
-	])
+	const [app, mcp, packageRuntime, jobs, storage, packageExecution] =
+		await Promise.all([
+			probeApp(fetcher, config.primaryOrigin),
+			probeMcp(fetcher, config.primaryOrigin),
+			probePackageRuntime(fetcher, config.packageAppOrigin),
+			probeJobs(jobsFetcher, jobsOrigin),
+			probeStorageComponents(fetcher, config.primaryOrigin),
+			probePackageExecution(fetcher, config.packageExecution),
+		])
 	const outcomes = [
 		app.outcome,
 		mcp,
 		packageRuntime.outcome,
+		packageExecution,
 		jobs.outcome,
 		...storage.outcomes,
 	]

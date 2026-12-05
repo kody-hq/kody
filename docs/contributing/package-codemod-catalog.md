@@ -161,9 +161,9 @@ finding message starts with one fixed pattern label:
 
 | Label                  | Matches                                                                                                                                                                                                                                                                                  |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `literal secret`       | A complete `{{secret:…}}`, `{{secret-basic:…}}`, `{{secret/provider:…}}`, or `{{integration-token:…}}` placeholder, or a known string passed to `createAuthenticatedFetch`, `packageSecrets.get`, `secretHeaders.basic`, or similar helpers, unless it names a declared slot of its kind |
+| `literal secret`       | A complete legacy placeholder (secret, two-name Basic secret, vault provider, or integration token), or a known string passed to `createAuthenticatedFetch`, `packageSecrets.get`, `secretHeaders.basic`, or similar helpers, unless it names a declared slot of its kind                |
 | `computed secret`      | A secret placeholder built at runtime, or a secret helper called with a runtime name                                                                                                                                                                                                     |
-| `computed integration` | `createAuthenticatedFetch`, `integrationTokenRefresh`, or `{{integration-token:…}}` with a runtime name                                                                                                                                                                                  |
+| `computed integration` | `createAuthenticatedFetch`, `integrationTokenRefresh`, or a legacy integration-token placeholder with a runtime name                                                                                                                                                                     |
 | `kody.mcp`             | Any `kody.mcp` access, including `const { mcp } = kody`                                                                                                                                                                                                                                  |
 | `\|scope=`             | A `\|scope=package` or `\|scope=session` placeholder suffix, a computed scope, or a `scope` option other than `'user'` on a secret helper (`\|scope=user` is the caller's own secret)                                                                                                    |
 | `secretMounts`         | `package.json#kody.secretMounts`. Detected, and a manifest-only declaration is a non-failing compat finding: keep mounts stale static dependents still read (`static_dependents`) and delete a mount only once none do. `packageSecrets.get` in new source still fails the publish gate. |
@@ -172,27 +172,33 @@ finding message starts with one fixed pattern label:
 | `packageSecrets.get`   | Any `packageSecrets.get` or `kody.packageSecretGet` call                                                                                                                                                                                                                                 |
 
 A reference that names a declared `kody.credentials` slot of its kind is not a
-finding. A secret name needs a `secret` slot: `{{secret:NAME}}`, either
-`{{secret-basic:…}}` name, `packageSecrets.get`, and the secret helper fields.
-An integration name needs an `oauth` slot: `{{integration-token:NAME}}`,
-`createAuthenticatedFetch`, and `integrationTokenRefresh`. A vault reference
-names no slot, so it stays a finding.
+finding. A secret name needs a `secret` slot: a legacy secret placeholder,
+either name of a two-name Basic placeholder, `packageSecrets.get`, and the
+secret helper fields. An integration name needs an `oauth` slot: a legacy
+integration-token placeholder, `createAuthenticatedFetch`, and
+`integrationTokenRefresh`. A vault reference names no slot, so it stays a
+finding.
 
 A known string is a literal, a top-level `const` string (including one imported
 from a relative module), or a template or `+` chain of those. A local binding
 that shadows a module constant is not treated as that constant.
-Placeholder-shaped text that names nothing, such as `{{secret:<name>}}` in help
-or redaction text, is ignored. Test files (`*.test.*`, `*.spec.*`, and anything
-under `__tests__/`) are skipped unless a runtime entry points at them: `exports`
-(import/default, not types-only), `main` / `module` / `browser`, `kody.app`
-entries, job entries, subscription handlers, or a module those entries reach
-through a bundler-resolved import (`import` / `export … from`, `import()`,
-`require()`).
+Placeholder-shaped text that names nothing (an angle-bracket marker such as
+`<name>` in help or redaction text) is ignored. Test files (`*.test.*`,
+`*.spec.*`, and anything under `__tests__/`) are skipped unless a runtime entry
+points at them: `exports` (import/default, not types-only), `main` / `module` /
+`browser`, `kody.app` entries, job entries, subscription handlers, or a module
+those entries reach through a bundler-resolved import (`import` /
+`export … from`, `import()`, `require()`).
 
 Helpers are matched by name, comments are ignored, and an unparseable module
-falls back to a text match. The publish stamp gate is stricter: an unparseable
-server-runtime module that mentions `credential`, `credentials`, or `kody` fails
-with `non_literal`. An unsuffixed `{{secret:NAME}}` still reads a package-scoped
+falls back to a text match. The publish stamp gate reports `non_literal` for an
+unparseable server-runtime `.js`, `.mjs`, or `.cjs` module even if it has no
+credential mentions. For other extensions it reports this error when the module
+mentions `credential`, `credentials`, or `kody`. Rename JavaScript files that
+use TypeScript syntax to `.ts` or `.tsx`, or remove the TypeScript syntax. The
+[scan parser](../../packages/worker/src/module-source.ts) uses the compact
+JavaScript parser for these three JavaScript extensions and Babel for typed
+modules. An unsuffixed legacy secret placeholder still reads a package-scoped
 secret before the user one, and no static scan can see that, so `|scope=`
 findings undercount package-scoped buckets. Count those with the read-only
 `adminPackageScopedSecretReport` (live package-scope secrets by org and package)
@@ -202,17 +208,20 @@ unstampable patterns. This module yields a publish gate failure for `index.ts`
 (computed integration/secret names and `|scope=`). Literal `kody.mcp.linear` is
 reported by this codemod as `kody.mcp` and is stampable once a `kind: "mcp"`
 slot is declared; dynamic `kody.mcp[variable]` in a scanned module fails the
-stamp gate. A module is omitted from those AST walks
-(`omitOversizedClientCredentialStampModules`) only by its path: it sits under
-the declared `kody.app.assets` directory, under the directory of the
-`kody.app.client` entry (when no server module lives there), or under a build
-output directory (`dist`, `build`, `out`, `.output`), no server runtime root
-reaches it, and it is over 256 KiB. That keeps prebuilt client bundles from
-blowing the Durable Object CPU budget. Every other module is walked whatever its
-size, and one that cannot be walked fails the check with its path. Larger trees
-are walked in throwaway isolates, and the cloud keeps each module's result
-(keyed by its content and `credentialScanCacheVersion`) so the next check walks
-only what changed. Server modules are walked whatever their size:
+stamp gate. The
+[stamp scanner](../../packages/worker/src/credentials/credential-stamp.ts) skips
+unreferenced static assets. It also omits modules over 256 KiB under the assets
+directory, the app client directory (if it contains no server modules), or a
+build output directory (`dist`, `build`, `out`, `.output`) when no server
+runtime root reaches them. Larger trees are walked in throwaway isolates, and
+the cloud keeps each module's result (keyed by its content and
+`credentialScanCacheVersion`) so the next check walks only what changed. Server
+modules are walked whatever their size:
+
+Legacy source of this shape. These docs no longer show placeholder strings, so
+the sketch uses made-up helpers (`legacySecretRef`, `legacyPackageSecretRef`)
+where real source holds the placeholder string itself; the scan reports the
+string, not these helpers:
 
 ```ts
 import { createAuthenticatedFetch, kody } from 'kody:runtime'
@@ -222,8 +231,10 @@ export default async function digest(input: { account: string; key: string }) {
 	await kody.mcp.linear.list_issues({})
 	return fetch('https://api.example.com', {
 		headers: {
-			'x-api-key': `{{secret:${input.key}}}`,
-			authorization: 'Bearer {{secret:EXAMPLE_TOKEN|scope=package}}',
+			// legacy placeholder built from input.key
+			'x-api-key': legacySecretRef(input.key),
+			// legacy placeholder with a package scope suffix
+			authorization: `Bearer ${legacyPackageSecretRef('EXAMPLE_TOKEN')}`,
 		},
 	}).then(() => google('https://www.googleapis.com/calendar/v3/users/me'))
 }
@@ -232,10 +243,11 @@ export default async function digest(input: { account: string; key: string }) {
 Publish error (credentials check `ok: false`): the package must be
 **conversion-ready**. Declare every credential as a `kody.credentials` slot with
 a real description, use literal keys (`credential("SLOT")` /
-`createAuthenticatedFetch("SLOT")` / `{{secret:SLOT}}`) or names built at run
-time that match a declared slot, and remove `|scope=package` / `|scope=session`,
-`packageSecrets.get`, vault placeholders, server `eval` / `new Function` /
-non-literal `import()`, and computed `credential()` keys.
+`createAuthenticatedFetch("SLOT")` / a legacy placeholder naming `SLOT`) or
+names built at run time that match a declared slot, and remove `|scope=package`
+/ `|scope=session`, `packageSecrets.get`, vault placeholders, server `eval` /
+`new Function` / `Function(...)` (except the exact `Function("return this")()`
+lookup) / non-literal `import()`, and computed `credential()` keys.
 
 A secret or integration name built at run time (from an `account` or
 `secretName` parameter, for example) passes when hand-written slots cover it.
@@ -355,10 +367,10 @@ enforcement ([#3822](https://github.com/kody-hq/kody/issues/3822)). See
 The
 [declaration codemod](../../packages/worker/src/package-codemods/codemods/0013-declare-credential-needs.ts)
 adds a `kody.credentials` slot for each name the package fills through the fetch
-gateway by a literal name and does not declare yet: `{{secret:NAME}}`,
-`{{integration-token:NAME}}`, `createAuthenticatedFetch('NAME')`, and the secret
-fields of `secretHeaders.basic` and `oauthClientCredentials`. Names are resolved
-through module and imported constants, as in `0010`. A name that
+gateway by a literal name and does not declare yet: legacy secret and
+integration-token placeholders, `createAuthenticatedFetch('NAME')`, and the
+secret fields of `secretHeaders.basic` and `oauthClientCredentials`. Names are
+resolved through module and imported constants, as in `0010`. A name that
 `kody.secretMounts` also mounts still gets a slot, because the stored needs
 closure reads only `kody.credentials`.
 
@@ -376,9 +388,10 @@ Object fields match by spelling across every object, so a literal a field holds
 (`{ account: 'default' }`) counts only when it is also a `<name>-<suffix>` head.
 The codemod declares each literal the name can be. Where the traced value is a
 literal, a hyphen, then anything (`` `${DEFAULT}-${purpose}` ``,
-`prefix + '-' + account`, `{{secret:stripe-${env}}}`), it declares that literal
-as a `prefix: true` slot, or sets `prefix: true` on the slot already declared.
-It never writes a prefix that is not a literal in the source.
+`prefix + '-' + account`, a legacy placeholder naming `stripe-${env}`), it
+declares that literal as a `prefix: true` slot, or sets `prefix: true` on the
+slot already declared. It never writes a prefix that is not a literal in the
+source.
 
 The
 [name tracer](../../packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts)

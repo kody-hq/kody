@@ -4,6 +4,13 @@ import { publishedCommitMovedDuringPublishMessage } from '#worker/repo/publish-c
 
 const mockModule = vi.hoisted(() => ({
 	publishFromExternalRef: vi.fn(),
+	rebuildPublishedPackageArtifactsViaRepoSession: vi.fn(
+		async (..._args: Array<unknown>) => ({ rebuiltTargetCount: 0 }),
+	),
+	settleFailedPublishRebuild: vi.fn(async (..._args: Array<unknown>) => ({
+		status: 'restored',
+		commit: 'commit-old',
+	})),
 	clearExpiredPackageGitWriteMinters: vi.fn(
 		async (..._args: Array<unknown>) => {},
 	),
@@ -12,6 +19,16 @@ const mockModule = vi.hoisted(() => ({
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 	clearExpiredPackageGitWriteMinters: (...args: Array<unknown>) =>
 		mockModule.clearExpiredPackageGitWriteMinters(...args),
+}))
+
+vi.mock('#mcp/capabilities/repo/package-artifact-rebuild.ts', () => ({
+	rebuildPublishedPackageArtifactsViaRepoSession: (...args: Array<unknown>) =>
+		mockModule.rebuildPublishedPackageArtifactsViaRepoSession(...args),
+}))
+
+vi.mock('#mcp/capabilities/repo/settle-failed-publish-rebuild.ts', () => ({
+	settleFailedPublishRebuild: (...args: Array<unknown>) =>
+		mockModule.settleFailedPublishRebuild(...args),
 }))
 
 vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
@@ -82,15 +99,81 @@ test('a reconciled publish runs as the pusher against the pushed commit and sett
 		allowForce: false,
 		baseUrl: 'https://kody.test',
 		requestedByUserId: 'user-pusher',
+		rebuildPackageArtifacts: false,
+		deferBundleCheckToRebuild: true,
 	})
+	expect(
+		mockModule.rebuildPublishedPackageArtifactsViaRepoSession,
+	).toHaveBeenCalledWith(
+		expect.objectContaining({
+			sourceId: 'source-package',
+			publishedCommit: 'commit-new',
+		}),
+	)
 	expect(updates).toHaveLength(1)
 	const query = String(updates[0]?.[0])
-	expect(query).toContain('external_check_until = ?')
+	// The horizon stays open for a newer push; the scan closes it.
+	expect(query).not.toContain('external_check_until')
 	expect(query).toContain('external_check_failed_commit = ?')
 	expect(updates[0]).not.toContain('commit-new')
 	expect(mockModule.clearExpiredPackageGitWriteMinters).toHaveBeenCalledWith(
 		expect.objectContaining({ scope: { orgId: userId, packageId: 'pkg-1' } }),
 	)
+})
+
+test('a reconciled publish whose artifact rebuild fails restores the last good commit and backs the head off', async () => {
+	mockModule.publishFromExternalRef.mockReset()
+	mockModule.settleFailedPublishRebuild.mockClear()
+	mockModule.publishFromExternalRef.mockResolvedValueOnce({
+		status: 'published',
+		previous_commit: 'commit-old',
+		published_commit: 'commit-new',
+	})
+	const { UserCodeError } = await import('#worker/user-code-error.ts')
+	mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockRejectedValueOnce(
+		new UserCodeError('Could not resolve "missing"'),
+	)
+	const updates: Array<Array<unknown>> = []
+	const result = await publishReconciledPush({
+		env: createEnv(updates),
+		userId,
+		params,
+		now,
+	})
+	expect(result).toMatchObject({
+		status: 'checks_failed',
+		failed_checks: [{ kind: 'bundle', ok: false }],
+	})
+	expect(mockModule.settleFailedPublishRebuild).toHaveBeenCalledWith(
+		expect.objectContaining({
+			sourceId: 'source-package',
+			failedCommit: 'commit-new',
+		}),
+	)
+	expect(updates[0]).toContain('commit-new')
+})
+
+test('a reconciled push over the build limits keeps the whole next step in its failed check', async () => {
+	mockModule.publishFromExternalRef.mockReset()
+	mockModule.publishFromExternalRef.mockResolvedValueOnce({
+		status: 'published',
+		previous_commit: 'commit-old',
+		published_commit: 'commit-new',
+	})
+	const { UserCodeError } = await import('#worker/user-code-error.ts')
+	const { isolatedRunnerResourceLimitAdvice, publishOutsideCloudAdvice } =
+		await import('#worker/repo/isolated-runner-limit-message.ts')
+	const message = `Package source publish succeeded, but bundle artifact rebuild failed. Failed: { kind "app", artifact "<default>", entry "app/router.ts", bundle "app" }, { kind "app-client", artifact "<default>", entry "app/assets/entry.ts", bundle "app-client" }, { kind "module", artifact ".", entry "src/index.ts", bundle "module" }, { kind "importable-module", artifact ".", entry "src/index.ts", bundle "importable-module" }: The build exceeded the isolated rebuild runner's memory or CPU limits even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}.`
+	mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockRejectedValueOnce(
+		new UserCodeError(message),
+	)
+	const result = await publishReconciledPush({
+		env: createEnv([]),
+		userId,
+		params,
+		now,
+	})
+	expect(result.failed_checks).toEqual([{ kind: 'bundle', ok: false, message }])
 })
 
 test('a reconciled publish whose checks fail records the failed head and keeps every possible pusher', async () => {

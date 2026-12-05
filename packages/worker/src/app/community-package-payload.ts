@@ -180,6 +180,7 @@ export async function loadCommunityPackagePayload(input: {
 	username: string
 	kodyId: string
 	installOrg?: string | null
+	settings?: boolean
 }) {
 	const { env, request } = input
 	let pendingChangesPromise: ReturnType<
@@ -187,6 +188,7 @@ export async function loadCommunityPackagePayload(input: {
 	> | null = null
 	const page = await loadPackagePage({
 		...input,
+		includeManagementDetails: input.settings === true,
 		onManagePackage: (managedPackage) => {
 			pendingChangesPromise ??= loadPackagePendingChangesForManagedPackage({
 				env,
@@ -199,46 +201,56 @@ export async function loadCommunityPackagePayload(input: {
 	const [pendingChanges, readme, hasAgentsDocs, securityAudit] =
 		await Promise.all([
 			pendingChangesPromise ?? loadPackagePendingChanges({ env, page }),
-			readmeForPackagePage(
-				{
-					env,
-					request,
-					listingReadme: page.listing?.listing?.readmeContent,
-					ownerSourceId: page.ownerPackage?.sourceId,
-					viewerIsOwner: page.viewerIsOwner,
-					ownerUserId: page.ownerUserId,
-					isPrivate: packagePageIsPrivate(page),
-				},
-				serverTiming,
-			),
-			recordServerTiming(
-				'agents-docs',
-				() =>
-					loadPackagePageHasAgentsDocs({
-						env,
+			input.settings
+				? null
+				: readmeForPackagePage(
+						{
+							env,
+							request,
+							listingReadme: page.listing?.listing?.readmeContent,
+							ownerSourceId: page.ownerPackage?.sourceId,
+							viewerIsOwner: page.viewerIsOwner,
+							ownerUserId: page.ownerUserId,
+							isPrivate: packagePageIsPrivate(page),
+						},
+						serverTiming,
+					),
+			input.settings
+				? false
+				: recordServerTiming(
+						'agents-docs',
+						() =>
+							loadPackagePageHasAgentsDocs({
+								env,
+								request,
+								listingId: page.listing?.listing?.id,
+								ownerSourceId: page.ownerPackage?.sourceId,
+								viewerIsOwner: page.viewerIsOwner,
+								ownerUserId: page.ownerUserId,
+							}),
 						request,
-						listingId: page.listing?.listing?.id,
-						ownerSourceId: page.ownerPackage?.sourceId,
-						viewerIsOwner: page.viewerIsOwner,
+					),
+			input.settings
+				? null
+				: loadPublicSecurityAudit(env, {
 						ownerUserId: page.ownerUserId,
+						packageId:
+							page.followTarget?.kind === 'package'
+								? page.followTarget.id
+								: null,
 					}),
-				request,
-			),
-			loadPublicSecurityAudit(env, {
-				ownerUserId: page.ownerUserId,
-				packageId:
-					page.followTarget?.kind === 'package' ? page.followTarget.id : null,
-			}),
 		])
-	const imageBaseHref = resolvePackagePageReadmeImageBaseHref({
-		listingId: page.listing?.listing?.id,
-		ownerUsername: page.username,
-		kodyId: page.kodyId,
-		usedListingReadme: Boolean(page.listing?.listing?.readmeContent),
-		readmeCommit: readme.readmeCommit,
-		publishedCommit: page.ownerPackage?.publishedCommit,
-		pinnedCommit: page.listing?.listing?.pinnedCommit,
-	})
+	const imageBaseHref = readme
+		? resolvePackagePageReadmeImageBaseHref({
+				listingId: page.listing?.listing?.id,
+				ownerUsername: page.username,
+				kodyId: page.kodyId,
+				usedListingReadme: Boolean(page.listing?.listing?.readmeContent),
+				readmeCommit: readme.readmeCommit,
+				publishedCommit: page.ownerPackage?.publishedCommit,
+				pinnedCommit: page.listing?.listing?.pinnedCommit,
+			})
+		: null
 	return {
 		kind: 'page' as const,
 		serverTiming,
@@ -258,8 +270,8 @@ export async function loadCommunityPackagePayload(input: {
 			viewerIsAdmin: page.listing?.viewerIsAdmin ?? false,
 			forkPrompt: page.listing?.forkPrompt ?? '',
 			viewerInstall: page.listing?.viewerInstall ?? null,
-			readmeContent: readme.readmeContent,
-			readmeFences: readme.readmeFences,
+			readmeContent: readme?.readmeContent ?? null,
+			readmeFences: readme?.readmeFences,
 			hasAgentsDocs,
 			imageBaseHref,
 			ownerPackage: ownerPackageForClient(page),

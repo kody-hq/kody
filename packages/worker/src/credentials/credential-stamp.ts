@@ -7,6 +7,11 @@
  */
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
+import {
+	isPlainJavaScriptModule,
+	plainJavaScriptTypeSyntaxAdvice,
+} from '#worker/module-source.ts'
 import {
 	type AstNode,
 	constantsWithoutShadows,
@@ -14,6 +19,7 @@ import {
 	shareModulePasses,
 	getNodeName,
 	isPackageAppAssetPath,
+	listScannableModulePaths,
 	parseModule,
 	readPackageAppAssetsDirectory,
 	readModuleParseError,
@@ -778,20 +784,22 @@ function scanUnparsedCredentialKeys(source: string, scan: KeyScan) {
 const unparsedCredentialMentionPattern = /\b(?:credentials?|kody)\b/
 
 /**
- * A server-runtime module the parser rejects could alias or pass credential
- * around unseen, so it fails closed when it mentions credential or kody.
+ * Report every server-runtime JavaScript parse failure. For other module
+ * types, report failures that mention credential, credentials, or kody.
  */
 async function unparsedServerModuleFailure(
 	path: string,
 	source: string,
 ): Promise<CredentialStampGateFailure | null> {
-	if (!unparsedCredentialMentionPattern.test(source)) return null
+	const plainJavaScript = isPlainJavaScriptModule(path)
+	if (!plainJavaScript && !unparsedCredentialMentionPattern.test(source))
+		return null
 	const parseError =
-		(await readModuleParseError(source)) ?? 'unknown parse error'
+		(await readModuleParseError(source, path)) ?? 'unknown parse error'
 	return {
 		code: 'non_literal',
 		path,
-		message: `${path}: server-runtime module could not be parsed (${parseError}), so publish cannot check how it uses credential, credentials, or kody. Fix the syntax error, or rewrite the module in syntax TypeScript accepts.`,
+		message: `${path}: server-runtime module could not be parsed (${parseError}), so publish cannot check how it uses credential, credentials, or kody. ${plainJavaScript ? `Fix the syntax error. ${plainJavaScriptTypeSyntaxAdvice}` : 'Fix the syntax error, or rewrite the module in syntax TypeScript accepts.'}`,
 	}
 }
 
@@ -821,6 +829,16 @@ function nonLiteralFixMessage(kind: string) {
  * Modules shared with the UI graph follow the server rule.
  */
 export async function collectServerRuntimeModulePaths(
+	files: Record<string, string>,
+): Promise<Set<string>> {
+	return new Set(
+		[...(await collectServerRuntimeSourcePaths(files))].filter((path) =>
+			scannableModuleFilePattern.test(path),
+		),
+	)
+}
+
+async function collectServerRuntimeSourcePaths(
 	files: Record<string, string>,
 ): Promise<Set<string>> {
 	const manifestSource = files[packageManifestPath]
@@ -880,12 +898,48 @@ export async function collectServerRuntimeModulePaths(
 			rootPackage,
 			importNodesCache,
 		})) {
-			if (scannableModuleFilePattern.test(path)) {
-				serverReachable.add(path)
-			}
+			serverReachable.add(path)
 		}
 	}
 	return serverReachable
+}
+
+/**
+ * Keep the scanner's executable source, including assets reached by either
+ * runtime graph, but not files used only by the static asset server.
+ */
+export async function credentialScanWorkingFiles(
+	files: Record<string, string>,
+): Promise<Record<string, string>> {
+	const assetsDirectory = readPackageAppAssetsDirectory(
+		files[packageManifestPath],
+	)
+	const paths = Object.keys(files)
+	const hasAssets = paths.some((path) =>
+		isPackageAppAssetPath(path, assetsDirectory),
+	)
+	const runtime = hasAssets
+		? await collectServerRuntimeSourcePaths(files)
+		: new Set<string>()
+	if (hasAssets) {
+		for (const path of await listScannableModulePaths(files)) runtime.add(path)
+	}
+	const kept = paths.filter((path) => {
+		if (path === packageManifestPath) return true
+		if (runtime.has(path)) return true
+		if (isPackageAppAssetPath(path, assetsDirectory)) return false
+		// Dependency pinning also recognizes static imports in files whose
+		// extension is not JS or TS. Keep them and potential graph edges.
+		return (
+			scannableModuleFilePattern.test(path) ||
+			(!files[path]!.includes('\0') &&
+				!shouldStoreArtifactBlobAsLatin1(path) &&
+				/\b(?:import|export|require)\b/.test(files[path]!))
+		)
+	})
+	return kept.length === paths.length
+		? files
+		: Object.fromEntries(kept.map((path) => [path, files[path]!]))
 }
 
 const globalObjectNames = new Set(['globalThis', 'window', 'global', 'self'])
@@ -943,6 +997,39 @@ function isEvalOrFunctionTarget(node: AstNode | null | undefined): boolean {
 const serverEvalTextFallbackPattern =
 	/\b(?:globalThis|window|global|self)\s*(?:\?\.)?\s*(?:\.\s*(?:eval|Function)\b|\[\s*['"](?:eval|Function)['"]\s*\])|\beval\s*\(|\b(?:new\s+)?Function\s*\(|\bimport\s*\(\s*[^'"`]/
 
+function isParenthesized(node: AstNode) {
+	return (
+		(node.extra as { parenthesized?: boolean } | undefined)?.parenthesized ===
+		true
+	)
+}
+
+// The fixed function body only returns the global object; no code comes from data.
+function isGlobalThisLookupCall(node: AstNode, parent: AstNode | undefined) {
+	const target = node.callee
+	const body = node.arguments?.[0]
+	return (
+		parent?.type === 'CallExpression' &&
+		parent.callee === node &&
+		parent.arguments?.length === 0 &&
+		parent.optional !== true &&
+		parent.typeParameters == null &&
+		parent.typeArguments == null &&
+		node.type === 'CallExpression' &&
+		node.optional !== true &&
+		node.typeParameters == null &&
+		node.typeArguments == null &&
+		!isParenthesized(node) &&
+		target?.type === 'Identifier' &&
+		target.name === 'Function' &&
+		!isParenthesized(target) &&
+		node.arguments?.length === 1 &&
+		(body?.type === 'Literal' || body?.type === 'StringLiteral') &&
+		body.value === 'return this' &&
+		!isParenthesized(body)
+	)
+}
+
 async function scanServerEvalFailures(
 	files: Record<string, string>,
 	serverPaths: ReadonlySet<string>,
@@ -956,24 +1043,28 @@ async function scanServerEvalFailures(
 				failures.push({
 					code: 'server_eval',
 					path,
-					message: `${path}: server-runtime code looks like it uses eval, new Function, or a non-literal import(). Remove those from execute/export/handler/trigger and Worker app graphs (UI/client bundles may keep them). Shared modules follow the server rule.`,
+					message: `${path}: unparseable server-runtime code looks like it uses eval, Function, or import() with a non-literal specifier. The exact Function("return this")() lookup is allowed only in parseable code. Resolve computed imports in the build (use static imports or tree-shake the loader), or move the code into a kody.app.client entry not imported by the server.`,
 				})
 			}
 			return
 		}
 		let foundEval = false
-		walkAst(parsed, (node) => {
+		walkAst(parsed, (node, ancestors) => {
 			if (foundEval) return
 			if (
 				(node.type === 'CallExpression' ||
 					node.type === 'OptionalCallExpression' ||
 					node.type === 'NewExpression') &&
-				isEvalOrFunctionTarget(node.callee)
+				isEvalOrFunctionTarget(node.callee) &&
+				!isGlobalThisLookupCall(node, ancestors.at(-1))
 			) {
 				foundEval = true
 			}
 		})
-		const dynamicImports = await collectDynamicImportExpressionNodes(source)
+		const dynamicImports = await collectDynamicImportExpressionNodes(
+			source,
+			isPlainJavaScriptModule(path) ? { filePath: path } : undefined,
+		)
 		const hasNonLiteralImport = dynamicImports.some(
 			(node) => node.literalSpecifier == null,
 		)
@@ -981,7 +1072,7 @@ async function scanServerEvalFailures(
 			failures.push({
 				code: 'server_eval',
 				path,
-				message: `${path}: server-runtime code must not use eval, new Function (including globalThis/window aliases and Function("…")()), or import() with a non-literal specifier. Move that code into a kody.app.client (UI) entry, or rewrite it to static imports. Shared modules imported by server entries follow the server rule.`,
+				message: `${path}: server-runtime code must not use eval, new Function, Function(...) (except the exact Function("return this")() lookup), or import() with a non-literal specifier. Resolve computed imports in the build (use static imports or tree-shake the loader), or move the code into a kody.app.client entry not imported by the server.`,
 			})
 		}
 	}
@@ -998,7 +1089,7 @@ async function scanServerEvalFailures(
 		if (walk.listed.has(path) || !walk.visits(path) || files[path] == null) {
 			continue
 		}
-		await visit(path, await parseModule(files[path]))
+		await visit(path, await parseModule(files[path], path))
 	}
 	return failures.sort(compareFailurePaths)
 }

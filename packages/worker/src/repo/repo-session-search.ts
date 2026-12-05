@@ -189,7 +189,7 @@ function searchInText(input: {
 	// Reused across files; early truncation can leave lastIndex mid-string.
 	matcher.lastIndex = 0
 	const lines = source.split('\n')
-	const lineOffsets: number[] = []
+	const lineOffsets: Array<number> = []
 	let offset = 0
 	for (const line of lines) {
 		lineOffsets.push(offset)
@@ -200,8 +200,8 @@ function searchInText(input: {
 		column: number
 		match: string
 		lineText: string
-		beforeLines?: string[]
-		afterLines?: string[]
+		beforeLines?: Array<string>
+		afterLines?: Array<string>
 	}> = []
 	let truncated = false
 	for (const match of source.matchAll(matcher)) {

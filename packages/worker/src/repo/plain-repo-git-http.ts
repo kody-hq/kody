@@ -12,34 +12,19 @@ import {
 } from '#worker/repo/artifacts.ts'
 import {
 	artifactsGitReceivePackBusyCode,
-	artifactsReceivePackBodyLimitBytes,
-	artifactsReceivePackBusyRetryAfterSeconds,
 	isArtifactsGitReceivePackBusyResponse,
 	plainRepoGitHttpErrorBodyReadLimitBytes,
 	readCappedResponseText,
 	repositoryBusyRetryMessage,
 	repositoryBusyRetryResponse,
-	artifactsReceivePackBusyBackoffMs,
-	artifactsReceivePackWaitBudgetMs,
-	readReceivePackBodyWithLimit,
-	ReceivePackBodyTooLargeError,
-	ReceivePackBodyTimeoutError,
-	ReceivePackWaitTimeoutError,
-	waitOutReceivePackBusy,
-	withReceivePackGate,
 } from '@kody-internal/shared/artifacts-receive-pack-wait.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { evaluateRepoFeatureFlag } from '#worker/feature-flags/repo-flags.ts'
-import { repoPushQueueFlagKey } from '#universal/feature-flags/registry.ts'
 import {
-	createDirectReceivePackStats,
 	measureReceivePack,
 	recordReceivePackMetrics,
-	type DirectReceivePackStats,
 } from '#worker/repo/receive-pack-metrics.ts'
 import {
 	repoPushQueueOutcomeHeader,
-	repoPushQueuePathDirect,
 	repoPushQueuePathHeader,
 	repoPushQueuePathQueued,
 	repoPushQueueRetryAfterSeconds,
@@ -57,10 +42,6 @@ const gitReceivePackService = 'git-receive-pack'
 
 export {
 	artifactsGitReceivePackBusyCode,
-	artifactsReceivePackBodyLimitBytes,
-	artifactsReceivePackBusyBackoffMs,
-	artifactsReceivePackBusyRetryAfterSeconds,
-	artifactsReceivePackWaitBudgetMs,
 	isArtifactsGitReceivePackBusyResponse,
 	plainRepoGitHttpErrorBodyReadLimitBytes,
 	readCappedResponseText,
@@ -197,15 +178,18 @@ function notFoundResponse() {
 	})
 }
 
+/**
+ * Offers Basic too: git sends `x:<token>` URL userinfo (`authenticated_remote`)
+ * only after a challenge for a scheme it supports, and it has no Bearer support.
+ */
 function unauthorizedResponse() {
-	return new Response('Unauthorized', {
-		status: 401,
-		headers: {
-			'Cache-Control': 'no-store',
-			'Content-Type': 'text/plain; charset=utf-8',
-			'WWW-Authenticate': 'Bearer realm="kody-git"',
-		},
+	const headers = new Headers({
+		'Cache-Control': 'no-store',
+		'Content-Type': 'text/plain; charset=utf-8',
 	})
+	headers.append('WWW-Authenticate', 'Basic realm="kody-git"')
+	headers.append('WWW-Authenticate', 'Bearer realm="kody-git"')
+	return new Response('Unauthorized', { status: 401, headers })
 }
 
 function methodNotAllowedResponse(allow: string) {
@@ -415,119 +399,6 @@ function proxiedUpstreamResponse(upstream: Response) {
 	})
 }
 
-async function proxyArtifactsReceivePack(input: {
-	target: ResolvedPlainGitTarget
-	sourceId: string
-	request: Request
-	token: string
-	stats: DirectReceivePackStats
-}): Promise<Response> {
-	const upstreamUrl = buildArtifactsSmartHttpUrl(input.target.remote, {
-		kind: 'receive-pack',
-		sourceId: input.sourceId,
-	})
-	const headers = forwardGitRequestHeaders({
-		request: input.request,
-		token: input.token,
-	})
-
-	const deadlineMs = Date.now() + artifactsReceivePackWaitBudgetMs
-	try {
-		return await withReceivePackGate(
-			input.sourceId,
-			artifactsReceivePackWaitBudgetMs,
-			async () => {
-				input.stats.gateAcquiredAt = Date.now()
-				// Buffer only while holding the gate so queued pushes do not each
-				// retain a full pack in isolate memory while they wait their turn.
-				let packBody: Uint8Array
-				try {
-					packBody = await readReceivePackBodyWithLimit(
-						input.request.body,
-						artifactsReceivePackBodyLimitBytes,
-						Math.max(0, deadlineMs - Date.now()),
-					)
-				} catch (error) {
-					if (error instanceof ReceivePackBodyTimeoutError) {
-						return new Response(error.message, {
-							status: 408,
-							headers: {
-								'Cache-Control': 'no-store',
-								'Content-Type': 'text/plain; charset=utf-8',
-							},
-						})
-					}
-					if (error instanceof ReceivePackBodyTooLargeError) {
-						return new Response(error.message, {
-							status: 413,
-							headers: {
-								'Cache-Control': 'no-store',
-								'Content-Type': 'text/plain; charset=utf-8',
-							},
-						})
-					}
-					throw error
-				}
-				const waited = await waitOutReceivePackBusy({
-					deadlineMs,
-					backoffMs: artifactsReceivePackBusyBackoffMs,
-					send: async (_attempt, signal) => {
-						input.stats.attempts += 1
-						input.stats.firstSendAt ??= Date.now()
-						return fetchWithHeadersTimeout(upstreamUrl, {
-							method: 'POST',
-							headers,
-							body: packBody as BodyInit,
-							signal,
-						})
-					},
-					isBusy: (response, bodyText) =>
-						isArtifactsGitReceivePackBusyResponse({
-							status: response.status,
-							bodyText,
-						}),
-					readBusyBody: readCappedResponseText,
-				})
-				if (waited.kind === 'timeout') {
-					return repositoryBusyRetryResponse()
-				}
-				if (waited.response.ok) {
-					return proxiedUpstreamResponse(waited.response)
-				}
-				return new Response(await waited.response.text(), {
-					status: waited.response.status,
-					statusText: waited.response.statusText,
-					headers: filterProxiedResponseHeaders(waited.response.headers),
-				})
-			},
-		)
-	} catch (error) {
-		if (error instanceof ReceivePackWaitTimeoutError) {
-			return repositoryBusyRetryResponse()
-		}
-		throw error
-	}
-}
-
-/**
- * Repo-scoped `repo-push-queue` flag. Evaluation failures fail closed to the
- * isolate-local wait-and-retry path, like every other flag.
- */
-async function evaluateRepoPushQueue(
-	db: D1Database,
-	subject: { sourceId: string; ownerId: string },
-) {
-	try {
-		return await evaluateRepoFeatureFlag(db, repoPushQueueFlagKey, subject)
-	} catch (error) {
-		console.warn('repo-push-queue-flag-evaluation-failed', {
-			sourceId: subject.sourceId,
-			error: error instanceof Error ? error.message : String(error),
-		})
-		return null
-	}
-}
-
 /**
  * Hand the push to the per-repo `RepoPushQueueV1` Durable Object
  * (`kody-push-queue`). The queue acks only after the pack has landed in its
@@ -575,12 +446,7 @@ async function proxyReceivePackViaQueue(input: {
 			sourceId: input.sourceId,
 			error: error instanceof Error ? error.message : String(error),
 		})
-		const unavailable = repositoryBusyRetryResponse(
-			repoPushQueueRetryAfterSeconds,
-		)
-		unavailable.headers.set(repoPushQueuePathHeader, repoPushQueuePathQueued)
-		unavailable.headers.set(repoPushQueueOutcomeHeader, 'unavailable')
-		return unavailable
+		return pushQueueUnavailableResponse()
 	}
 	return new Response(queued.body, {
 		status: queued.status,
@@ -589,10 +455,20 @@ async function proxyReceivePackViaQueue(input: {
 	})
 }
 
+function pushQueueUnavailableResponse() {
+	const unavailable = repositoryBusyRetryResponse(
+		repoPushQueueRetryAfterSeconds,
+	)
+	unavailable.headers.set(repoPushQueuePathHeader, repoPushQueuePathQueued)
+	unavailable.headers.set(repoPushQueueOutcomeHeader, 'unavailable')
+	return unavailable
+}
+
 /**
- * Route one receive-pack to the push queue (flag on) or the isolate-local
- * wait-and-retry proxy, then record its `git_push` cost/outcome event and
- * the repo owner's flag exposure.
+ * Route one receive-pack through the per-repo push queue, then record its
+ * `git_push` cost/outcome event. Every push goes through the queue; without
+ * the `REPO_PUSH_QUEUE` binding the client gets the same retryable 503 as an
+ * unhealthy queue.
  */
 async function proxyReceivePack(input: {
 	env: Env
@@ -602,47 +478,32 @@ async function proxyReceivePack(input: {
 	token: string
 }): Promise<Response> {
 	const pushQueue = input.env.REPO_PUSH_QUEUE
-	const evaluation = pushQueue
-		? await evaluateRepoPushQueue(input.env.APP_DB, {
-				sourceId: input.sourceId,
-				ownerId: input.target.ownerId,
-			})
-		: null
-	const path = pushQueue && evaluation?.enabled ? 'queued' : 'direct'
-	const direct = createDirectReceivePackStats()
 	const startedAt = Date.now()
 	let response: Response | null = null
 	try {
-		if (pushQueue && path === 'queued') {
-			response = await proxyReceivePackViaQueue({
-				pushQueue,
-				target: input.target,
+		if (!pushQueue) {
+			console.warn('repo-push-queue-binding-missing', {
 				sourceId: input.sourceId,
-				request: input.request,
-				token: input.token,
 			})
-		} else {
-			response = await proxyArtifactsReceivePack({
-				target: input.target,
-				sourceId: input.sourceId,
-				request: input.request,
-				token: input.token,
-				stats: direct,
-			})
-			response.headers.set(repoPushQueuePathHeader, repoPushQueuePathDirect)
+			response = pushQueueUnavailableResponse()
+			return response
 		}
+		response = await proxyReceivePackViaQueue({
+			pushQueue,
+			target: input.target,
+			sourceId: input.sourceId,
+			request: input.request,
+			token: input.token,
+		})
 		return response
 	} finally {
 		await recordReceivePackMetrics({
 			env: input.env,
 			ownerId: input.target.ownerId,
-			evaluation,
 			metrics: measureReceivePack({
-				path,
 				response,
 				startedAt,
 				endedAt: Date.now(),
-				direct,
 			}),
 		})
 	}
@@ -651,7 +512,7 @@ async function proxyReceivePack(input: {
 /**
  * Receive-pack for a plain repo reached through its canonical
  * `/@owner/name.git` remote (public-package-git-http.ts). Same push queue
- * routing, wait-and-retry, and `git_push` recording as `/git/sources/{id}.git`.
+ * routing and `git_push` recording as `/git/sources/{id}.git`.
  */
 export function proxyPlainRepoReceivePack(input: {
 	env: Env
@@ -729,9 +590,9 @@ async function proxyArtifactsGitRequest(input: {
 
 /**
  * Authenticated smart HTTP Git proxy for plain repos minted by
- * `repoGetGitRemote`. On Artifacts receive-pack lock contention, waits in a
- * bounded FIFO (same-isolate) and retries upstream before returning 503 +
- * Retry-After. Ref updates stay atomic at Artifacts; non-fast-forward rejects
+ * `repoGetGitRemote`. Receive-pack goes through the per-repo push queue
+ * (`RepoPushQueueV1`), which waits out Artifacts lock contention in FIFO order
+ * and answers 503 + Retry-After when the repo stays busy. Ref updates stay atomic at Artifacts; non-fast-forward rejects
  * pass through unchanged.
  */
 export async function handlePlainRepoGitHttpRequest(

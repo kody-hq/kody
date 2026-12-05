@@ -79,6 +79,7 @@ export async function collectLinkedPackageImports(input: {
 type LinkedDependency = {
 	modules: WorkerLoaderModules
 	dependencies: Array<BundleArtifactDependency>
+	bytes: number
 }
 
 /**
@@ -158,7 +159,11 @@ async function linkDependency(input: {
 			? { wasm: snapshotStringToBytes(source, path).slice().buffer }
 			: source
 	}
-	return { modules: linkedModules, dependencies: artifact.dependencies }
+	return {
+		modules: linkedModules,
+		dependencies: artifact.dependencies,
+		bytes: workerLoaderModulesByteSize(linkedModules),
+	}
 }
 
 /**
@@ -179,6 +184,7 @@ export async function linkUploadedPackageImports(input: {
 }) {
 	const modules: WorkerLoaderModules = { ...input.modules }
 	const publishedArtifactDependencies: Array<BundleArtifactDependency> = []
+	let linkedBytes = 0
 	for (const placeholder of [...input.referenced].sort()) {
 		const specifier = input.linkedImports.get(placeholder)
 		if (!specifier) {
@@ -201,9 +207,11 @@ export async function linkUploadedPackageImports(input: {
 		const linked = await pending
 		Object.assign(modules, linked.modules)
 		publishedArtifactDependencies.push(...linked.dependencies)
+		linkedBytes += linked.bytes
 	}
 	return {
 		modules: stripKodyRuntimeModules(modules),
 		publishedArtifactDependencies,
+		linkedBytes,
 	}
 }

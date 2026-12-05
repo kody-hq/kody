@@ -4,6 +4,9 @@
 underlying call for the hosted MCP paths. It is the number to compare with
 per-call MCP gateways: Kody round trip minus the same call made directly.
 
+For a daemon vs. cloud comparison, use the
+[execution-context hop benchmark](./execution-context-performance.md) instead.
+
 ```bash
 npm run latency-bench -- --origin http://localhost:3742 --n 30
 npm run latency-bench -- --origin <preview> --email me@kentcdodds.com --password ilikecode \
@@ -20,7 +23,7 @@ Paths (each records one cold sample, then `--n` warm samples, p50/p95/p99):
 | `mcp-tools-list`         | OAuth token check + stateless lane + tool registration, no tool handler         |
 | `execute-noop`           | `export default async () => 1`: pure platform overhead incl. dynamic worker     |
 | `execute-fetch-plain`    | one `fetch` through the sandbox fetch gateway (needs `--fetch-url`)             |
-| `execute-fetch-secret`   | same fetch with a `{{secret:NAME}}` header (needs `--secret-name`)              |
+| `execute-fetch-secret`   | same fetch with a legacy secret placeholder header (needs `--secret-name`)      |
 | `execute-mcp-tool`       | `kody.mcp[server].tool(args)` through the MCP client hub (needs `--mcp-server`) |
 | `execute-package-export` | import and call a saved package export (needs `--package-import`)               |
 | `search`                 | the `search` tool                                                               |

@@ -123,7 +123,8 @@ request to the package export that owns it.
 1. Declare it under `package.json#kody.webhooks`: a `name`, the `export` it
    binds to, and `verification`. Use an HMAC type (header and encoding) when the
    sender signs with a shared secret, `oidc-jwt` (issuer, JWKS URL, audience,
-   optional email) when it sends a signed OIDC bearer token, or
+   and the sender's `email`, which Google Pub/Sub push needs so tokens for other
+   service accounts are refused) when it sends a signed OIDC bearer token, or
    `{ "type": "url-secret" }` when it cannot sign; then the URL secret is the
    only credential. A declared HMAC or `oidc-jwt` type never falls back to the
    URL secret. The [signing presets](../use/webhooks.md#signing-presets) list
@@ -207,12 +208,15 @@ turns anything on.
   without a new approval while nothing changed since Approve: the same URL,
   credential picks, apply destination, and package capabilities and credential
   needs, called with scopes at least as broad as the approval's. An
-  inbound-email sender rule you turned off comes back the same way. Anything
-  else needs Approve again, and the refusal says what changed: a rotated URL,
-  different credentials, a different destination, a package version that asks
-  for more, or a deleted URL (which revokes the approval). Approvals made before
-  Kody started recording them are not on record, so the first turn-on after one
-  is turned off still goes through Approve.
+  inbound-email sender rule you turned off comes back the same way.
+  [`enablementEnable`](../../packages/worker/src/enablements/service.ts) also
+  returns your existing on row for an inbound-email topic if there is no off row
+  to restore and no re-enable refusal. Anything else needs Approve again, and
+  the refusal says what changed: a rotated URL, different credentials, a
+  different destination, a package version that asks for more, or a deleted URL
+  (which revokes the approval). Approvals made before Kody started recording
+  them are not on record, so the first turn-on after one is turned off still
+  goes through Approve.
 - If you lose access to the package, the org, or a credential the run uses, the
   enablement pauses and events are dropped. It resumes by itself on the next
   event once access is back.

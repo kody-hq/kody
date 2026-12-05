@@ -13,6 +13,7 @@ export const Route = createFileRoute(
 )({
 	validateSearch: validateCredentialSearch,
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: {
 			section: 'credentials',
 			suffix: [{ param: 'credentialId' }],

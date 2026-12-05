@@ -42,7 +42,7 @@ test('below every threshold does not alert', () => {
 	).toEqual({ action: 'below_threshold', retryRatePercent: 1 })
 })
 
-test('a retry rate over 1% alerts once there is enough traffic', () => {
+test('a retry rate over 1% alerts once there are enough retries', () => {
 	const decision = decideD1ReplicaReadAlert({
 		counts: counts({ replicaReads: 1000, retries: 11 }),
 		state: null,
@@ -54,14 +54,24 @@ test('a retry rate over 1% alerts once there is enough traffic', () => {
 		triggers: ['retry_rate'],
 		incidentKey: 'd1-replica-alert-2026-11-25-00',
 	})
-	// The same rate on too little traffic is noise.
+	// The two windows that filed cards in the first week of full rollout:
+	// a handful of retries over a 1% rate, all absorbed by the primary.
+	for (const window of [
+		counts({ replicaReads: 224, retries: 4, writeRetries: 3, readFailures: 1 }),
+		counts({ replicaReads: 525, retries: 6, readFailures: 6 }),
+	]) {
+		expect(
+			decideD1ReplicaReadAlert({ counts: window, state: null, now }).action,
+		).toBe('below_threshold')
+	}
+	// Ten retries are a rate even on light traffic.
 	expect(
 		decideD1ReplicaReadAlert({
-			counts: counts({ replicaReads: 199, retries: 10 }),
+			counts: counts({ replicaReads: 60, retries: 10 }),
 			state: null,
 			now,
-		}).action,
-	).toBe('below_threshold')
+		}),
+	).toMatchObject({ action: 'notify', triggers: ['retry_rate'] })
 })
 
 test('an absolute retry burst alerts whatever the rate', () => {
@@ -133,6 +143,20 @@ test('the event carries numbers, the card, and the kill switch only', () => {
 			document500s: 3,
 		}),
 		colos: [{ colo: 'DFW', retries: 12, failedResponses: 3 }],
+		retrySites: [
+			{
+				reason: 'read_failed',
+				callSite: 'POST /mcp',
+				cause: 'Network connection lost',
+				retries: 15,
+			},
+			{
+				reason: 'write',
+				callSite: 'GET /@:owner/-/billing',
+				cause: 'UPDATE orgs',
+				retries: 5,
+			},
+		],
 		retryRatePercent: 2,
 		triggers: ['retry_rate', 'document_500s'],
 		incidentKey: 'd1-replica-alert-2026-11-25-00',
@@ -159,6 +183,23 @@ test('the event carries numbers, the card, and the kill switch only', () => {
 	})
 	expect(event.card.body).toMatch(/^D1 replica alert: 20 of 1000 replica reads/)
 	expect(event.card.body).toContain('DFW (12 retries, 3 5xx)')
+	expect(event.retry_sites).toEqual([
+		{
+			reason: 'read_failed',
+			call_site: 'POST /mcp',
+			cause: 'Network connection lost',
+			retries: 15,
+		},
+		{
+			reason: 'write',
+			call_site: 'GET /@:owner/-/billing',
+			cause: 'UPDATE orgs',
+			retries: 5,
+		},
+	])
+	expect(event.card.body).toContain(
+		'- 15 x POST /mcp: read failed (Network connection lost)\n- 5 x GET /@:owner/-/billing: wrote (UPDATE orgs)',
+	)
 	expect(event.card.body).toContain(
 		'Kill switch: Set feature flag d1-replica-reads to enabled:false',
 	)
@@ -180,7 +221,16 @@ function analytics(totals: Record<string, number>) {
 		const body = String(init?.body)
 		const data = body.includes('GROUP BY colo')
 			? [{ colo: 'DFW', retries: 9, failed_responses: 0 }]
-			: [totals]
+			: body.includes('GROUP BY reason')
+				? [
+						{
+							reason: 'write',
+							call_site: 'GET /_serverFn/b45a311a9b99',
+							cause: 'UPDATE orgs',
+							retries: '9',
+						},
+					]
+				: [totals]
 		return new Response(JSON.stringify({ data }))
 	})
 }
@@ -224,6 +274,14 @@ test('the lane fans one event per breach, then holds during the cooldown', async
 	expect(params).toMatchObject({
 		event: 'd1.replica_reads.alert',
 		colos: [{ colo: 'DFW', retries: 9, failed_responses: 0 }],
+		retry_sites: [
+			{
+				reason: 'write',
+				call_site: 'GET /_serverFn/b45a311a9b99',
+				cause: 'UPDATE orgs',
+				retries: 9,
+			},
+		],
 	})
 	expect(JSON.parse(store.values.get(d1ReplicaReadAlertKvKey)!)).toEqual({
 		incidentKey: 'd1-replica-alert-2026-11-25-00',

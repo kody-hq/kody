@@ -48,7 +48,8 @@ request.
 - **HTTP Open API / CapabilityProxy:** query parameter `?org=<slug>` (or org
   id). Do **not** send `X-Kody-Org` — the API edge does not forward custom
   headers.
-- **Default:** personal org (person `stable_user_id`).
+- **Default:** the person's personal org (`users.personal_org_id`). New signups
+  get a personal org id distinct from their person id.
 - **Errors:** inaccessible or unknown `org` → `401 unauthorized` with a message
   that names `?org=`.
 - **Git HTTPS:** there is no `?org=` on the git URL. Authz is **user-wide across
@@ -93,6 +94,13 @@ git config --global credential.https://kody.codes.helper '!kody git-credential'
 git config --global credential.https://kody.codes.useHttpPath true
 ```
 
+The helper key can hold several values. Setup and the automatic pin refresh (any
+newer CLI command) replace only Kody's entry and keep the others in order,
+including an empty `helper =` placed first to stop inherited helpers (such as a
+system `osxkeychain`) from also answering. If the refresh cannot write git
+config, the command still runs and prints a one-line warning to stderr; set
+`KODY_SKIP_GIT_HELPER_REFRESH=1` to skip the check.
+
 ## Authenticated git HTTP
 
 Canonical URL:
@@ -121,12 +129,16 @@ that owner.
 
 - **Plain repos:** push updates live HEAD (same as Artifacts write remotes from
   `repoGetGitRemote`).
-- **Packages:** push moves live HEAD. The five-minute publish reconcile then
-  publishes it unless the package is locked, waits on an owner approval, or
-  fails its publish checks. A locked package publishes only on an explicit
-  package action.
-- Access default: mint an Artifacts **write** token when the caller can write,
-  otherwise **read**.
+- **Packages:** a push to an unlocked default branch moves live HEAD and opens
+  the publish reconcile window. A topic-branch push does not publish. For a
+  locked package, push a topic branch and open a merge request. The
+  [package Git proxy](../../packages/worker/src/repo/public-package-git-http.ts)
+  applies the
+  [ref policy](../../packages/worker/src/repo/package-push-ref-policy.node.test.ts)
+  before forwarding: if any ref is refused, it rejects the whole push and
+  reports the refusal in Git's receive-pack response.
+- `packageGetGitRemote` defaults to a Kody Git credential with **write** scope
+  when the caller can write, otherwise **read**.
 
 ### Authz
 

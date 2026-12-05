@@ -1,3 +1,4 @@
+import type * as PublishedBundleArtifactsModule from '#worker/package-runtime/published-bundle-artifacts.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -132,9 +133,9 @@ vi.mock('#worker/community/repo.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', async () => {
-	const actual = await vi.importActual<
-		typeof import('#worker/package-runtime/published-bundle-artifacts.ts')
-	>('#worker/package-runtime/published-bundle-artifacts.ts')
+	const actual = await vi.importActual<typeof PublishedBundleArtifactsModule>(
+		'#worker/package-runtime/published-bundle-artifacts.ts',
+	)
 	return {
 		...actual,
 		isPublishedPackageArtifactBuiltForCommit: (...args: Array<unknown>) =>
@@ -1138,9 +1139,34 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 		"Failed while finalizing the uploaded build: Cannot read properties of undefined (reading 'get')",
 	)
 
-	mockModule.runIsolatedUploadedBuildPersist.mockRejectedValueOnce(
-		new Error('Durable Object exceeded its CPU time limit and was reset'),
+	const reset = new Error(
+		'Durable Object exceeded its CPU time limit and was reset',
 	)
+	mockModule.runIsolatedUploadedBuildPersist.mockClear()
+	mockModule.runIsolatedUploadedBuildPersist.mockRejectedValueOnce(reset)
+	await expect(
+		publishExternalPushCapability.handler(
+			{
+				package_id: 'package-1',
+				baseline_published_commit: 'commit-old',
+				publish_build_id: 'pb_demo',
+			},
+			ctx,
+		),
+	).resolves.toMatchObject({ status: 'published' })
+	expect(mockModule.runIsolatedUploadedBuildPersist).toHaveBeenCalledTimes(3)
+	expect(mockModule.runIsolatedUploadedBuildPersist).toHaveBeenNthCalledWith(
+		2,
+		expect.objectContaining({ targets: [uploadedTargets[0]] }),
+	)
+	expect(mockModule.runIsolatedUploadedBuildPersist).toHaveBeenNthCalledWith(
+		3,
+		expect.objectContaining({ targets: [uploadedTargets[1]] }),
+	)
+
+	mockModule.runIsolatedUploadedBuildPersist
+		.mockRejectedValueOnce(reset)
+		.mockRejectedValueOnce(reset)
 	await expect(
 		publishExternalPushCapability.handler(
 			{
@@ -1152,9 +1178,9 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 		),
 	).rejects.toSatisfy((error: Error) => {
 		expect(error.message).toContain('Finalization still runs on Kody')
-		expect(error.message).toContain(
-			'`src/b.ts (module)` (781 KiB), `src/a.ts (module)` (391 KiB)',
-		)
+		expect(error.message).toContain('This target hit the limit on its own')
+		expect(error.message).toContain('`src/a.ts (module)` (391 KiB)')
+		expect(error.message).not.toContain('`src/b.ts (module)`')
 		expect(error.message).not.toContain('--build local')
 		return true
 	})

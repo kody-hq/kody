@@ -3,7 +3,6 @@ import {
 	type AppStarterInspection,
 	inspectAppStarterCandidate,
 	listAdminAppStarters,
-	listAppStarterCandidates,
 } from '#worker/app-starters/service.ts'
 import type { AdminStarterTemplatesLoaderData } from '#universal/loader-data.ts'
 
@@ -22,14 +21,7 @@ export async function loadAdminStarterTemplatesData(
 	env: Env,
 	input: { candidatePackage?: string | null } = {},
 ): Promise<AdminStarterTemplatesLoaderData> {
-	const [entries, candidates] = await Promise.all([
-		listAdminAppStarters(env),
-		listAppStarterCandidates(env).catch((error: unknown) => {
-			// The picker shows no candidates; the starter list still loads.
-			console.error('app-starter-candidates-load-failed', error)
-			return []
-		}),
-	])
+	const entries = await listAdminAppStarters(env)
 	let candidate: AdminStarterTemplatesLoaderData['candidate'] = null
 	let candidateError: string | null = null
 	if (input.candidatePackage) {
@@ -65,7 +57,6 @@ export async function loadAdminStarterTemplatesData(
 			previewUrl: previewUrlFor(entry),
 			status: entry.problems.length === 0 ? 'ready' : 'failed',
 		})),
-		candidates,
 		candidate,
 		candidateError,
 	}

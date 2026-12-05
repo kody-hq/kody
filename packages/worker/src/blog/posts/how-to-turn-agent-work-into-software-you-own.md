@@ -44,10 +44,9 @@ Kody runs the code next to your secrets and your storage.
 A concrete ask: "What did my favorite bot ship recently on GitHub?"
 
 Search finds the saved GitHub token and a memory that names the bot. Execute
-fetches that user's public events with
-`Authorization: Bearer {{secret:githubAccessToken}}` and keeps published
-releases and new public repos. You get a list, or you get "nothing new." Either
-way, the shape of the answer is now known.
+fetches that user's public events with `credential('github').fetch` and keeps
+published releases and new public repos. You get a list, or you get "nothing
+new." Either way, the shape of the answer is now known.
 
 That's the whole first step. One conversation. One working walk. Don't automate
 yet. Don't schedule yet. Make the answer exist once, against your real APIs,

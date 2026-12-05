@@ -15,6 +15,7 @@ import {
 	illustratedErrorImageCss,
 	illustratedErrorPageCss,
 } from '#client/illustrated-error-page.ts'
+import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
 
 export type PackageNoAccessPageProps = {
 	username: string
@@ -115,6 +116,6 @@ const packageNameCss = {
 
 const securityAuditCss = {
 	width: '100%',
-	maxWidth: '48rem',
+	maxWidth: layoutMaxWidths.narrow,
 	textAlign: 'left' as const,
 }

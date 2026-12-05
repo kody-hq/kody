@@ -763,6 +763,104 @@ function appManifestFiles(extra: Record<string, string>) {
 	}
 }
 
+function bundledServerFiles(source: string) {
+	return appManifestFiles({
+		'src/server.ts': `${source}\nexport default { fetch() { return new Response("ok") } }`,
+		'src/client.ts': 'export {}',
+	})
+}
+
+test.each(["'return this'", '"return this"'])(
+	'server eval gate allows the bundled global lookup with %s',
+	async (body) => {
+		const result = await scanCredentialStamp(
+			bundledServerFiles(
+				`var root = freeGlobal || freeSelf || Function(${body})();`,
+			),
+		)
+		expect(result.failures).toEqual([])
+	},
+)
+
+test('server eval gate still rejects the bundled lazy route loader alongside the global lookup', async () => {
+	const result = await scanCredentialStamp(
+		bundledServerFiles(
+			`var root = freeGlobal || freeSelf || Function('return this')();
+async function loadRouteModule(route) { return await import(route.module) }`,
+		),
+	)
+	expect(result.failures).toEqual([
+		{
+			code: 'server_eval',
+			path: 'src/server.ts',
+			message: expect.stringContaining('non-literal specifier'),
+		},
+	])
+})
+
+test.each([
+	'Function("return 1")()',
+	'Function("return this ")()',
+	'Function(`return this`)()',
+	'Function(s)()',
+	'Function("return this")',
+	'const f = Function("return this"); f()',
+	'new Function("return this")()',
+	'new Function("a", "return this")()',
+	'Function("a", "return this")()',
+	'Function("return this")(1)',
+	'globalThis.Function("return this")()',
+	'(Function)("return this")()',
+	'(Function("return this"))()',
+	'Function(("return this"))()',
+	'Function("return this")?.()',
+	'Function?.("return this")()',
+	'Function<unknown>("return this")()',
+	'Function("return this")<unknown>()',
+	'(Function("return this") as () => unknown)()',
+	'eval("this")',
+	'Function("return this")(); eval("1")',
+])('server eval gate still rejects %s', async (source) => {
+	const result = await scanCredentialStamp(bundledServerFiles(source))
+	expect(result.failures).toEqual([
+		expect.objectContaining({ code: 'server_eval', path: 'src/server.ts' }),
+	])
+})
+
+test('unparseable server source cannot use the global lookup exception', async () => {
+	const result = await scanCredentialStamp(
+		bundledServerFiles('const = ; Function("return this")()'),
+	)
+	expect(result.failures).toEqual([
+		expect.objectContaining({ code: 'server_eval', path: 'src/server.ts' }),
+	])
+})
+
+test.each(['js', 'mjs', 'cjs'])(
+	'server %s source cannot use TypeScript syntax and gets rename advice',
+	async (extension) => {
+		const path = `app.${extension}`
+		const files = {
+			'package.json': JSON.stringify({
+				name: '@example/app',
+				kody: { id: 'app', description: 'Test app.', app: { entry: path } },
+			}),
+			[path]:
+				'export default { fetch() { return new Response("ok" as string) } }',
+		}
+		const result = await scanCredentialStamp(files)
+		expect(result.failures).toEqual([
+			expect.objectContaining({
+				code: 'non_literal',
+				path,
+				message: expect.stringMatching(
+					/^app\..*:.*Unexpected token.*rename the file to \.ts or \.tsx, or remove the TypeScript syntax/,
+				),
+			}),
+		])
+	},
+)
+
 test('server eval / new Function / non-literal import fail; UI client entry is exempt', async () => {
 	const serverEval = await scanCredentialStamp(
 		appManifestFiles({
@@ -934,6 +1032,27 @@ test('large prebuilt client asset does not fail stamp and stays cheap to scan', 
 			(f) => f.code === 'server_eval' && f.path === 'src/server.ts',
 		),
 	).toBe(true)
+})
+
+test('a declared asset remains credential-scanned when imported by the server', async () => {
+	const server = 'export default { fetch: () => new Response("ok") }'
+	const files = assetsAppFiles({
+		'src/server.ts': server,
+		'public/chunk.js':
+			"import { credential } from 'kody:runtime'; credential('ASSET_KEY'); eval('1')",
+	})
+	const unreferenced = await scanCredentialStamp(files)
+	expect(unreferenced.keys).toEqual([])
+	expect(unreferenced.failures).toEqual([])
+
+	const reachable = await scanCredentialStamp({
+		...files,
+		'src/server.ts': `import '../public/chunk.js'; ${server}`,
+	})
+	expect(reachable.keys).toEqual(['ASSET_KEY'])
+	expect(reachable.failures).toContainEqual(
+		expect.objectContaining({ code: 'server_eval', path: 'public/chunk.js' }),
+	)
 })
 
 test('a credential use in a skipped client module never reaches the stamp', async () => {

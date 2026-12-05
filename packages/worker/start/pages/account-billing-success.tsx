@@ -4,6 +4,10 @@ import { Button } from '../components/button.tsx'
 import { kodyDiscordInviteUrl } from '#universal/community-links.ts'
 import type { AccountBillingSuccessLoaderData } from '#universal/loader-data.ts'
 import {
+	giftTrialFirstChargeCopy,
+	giftTrialSingleInvoicePromoCopy,
+} from './gift-trial-checkout-copy.tsx'
+import {
 	cardCss,
 	pageDescriptionCss,
 	pageHeaderCss,
@@ -54,13 +58,18 @@ export function AccountBillingSuccessPage({
 			<header css={pageHeaderCss}>
 				<h1 css={pageTitleCss}>You&rsquo;re in</h1>
 				<p css={pageDescriptionCss}>
-					Your paid plan is active. Same factory, more room for jobs, workflows,
-					and daily volume.
+					{data.giftTrialFirstChargeAt
+						? 'Your Pro subscription is set up.'
+						: 'Your paid plan is active. Same factory, more room for jobs, workflows, and daily volume.'}
 				</p>
 			</header>
 			<div css={cardCss}>
 				<p css={statusCss} role="status">
-					Thanks for paying for the volume you actually use.
+					{data.giftTrialFirstChargeAt
+						? giftTrialFirstChargeCopy(data.giftTrialFirstChargeAt)
+						: data.giftTrialSingleInvoicePromo
+							? giftTrialSingleInvoicePromoCopy
+							: 'Thanks for paying for the volume you actually use.'}
 				</p>
 				<div css={ctaRowCss}>
 					<Button

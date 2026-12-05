@@ -3,7 +3,10 @@ import {
 	type GrantPreset,
 	permissionsForGrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
-import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import {
+	readStoredOrgPermissions,
+	type OrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	maxGrantsPerProfile,
@@ -261,7 +264,10 @@ export async function listPackageProfileGrants(input: {
 			}
 			byGrant.set(row.grant_id, grant)
 		}
-		grant.permissions.push(row.permission)
+		for (const permission of readStoredOrgPermissions([row.permission])) {
+			if (!grant.permissions.includes(permission))
+				grant.permissions.push(permission)
+		}
 	}
 	const grants = [...byGrant.values()]
 	const inactive = await inactiveProfileChains(input.db, {

@@ -3,7 +3,8 @@
  *
  * Use `compileAccessForRequest` for one request or
  * `compileAccessForRequests` to batch reads across orgs. Grant-based compiles
- * use the derived access_cache keyed by access_epoch.
+ * normalize stored permission names and use the derived access_cache keyed by
+ * access_epoch.
  */
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
@@ -13,6 +14,7 @@ import {
 import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import {
 	isOrgPermission,
+	readStoredOrgPermissions,
 	orgPermissions,
 	type OrgGrantResourceType,
 	type OrgPermission,
@@ -126,11 +128,10 @@ type AccessCacheRow = {
 }
 
 /**
- * Bumped when a compile starts deriving permissions an older cache row lacks,
- * so those rows recompile instead of serving stale access. 2: Use on
- * execution contexts shared with all members.
+ * Cache rows with a different format recompile even at the current access
+ * epoch. Format 5 includes normalized stored grant permissions.
  */
-const compiledCacheFormat = 2
+const compiledCacheFormat = 5
 
 function parseCompiledJson(
 	json: string,
@@ -212,10 +213,11 @@ function applyGrantRows(
 	resourcePermissionsOut: Map<string, Set<OrgPermission>>,
 ) {
 	for (const row of rows) {
-		if (!isOrgPermission(row.permission)) continue
+		const permissions = readStoredOrgPermissions([row.permission])
+		if (!permissions.length) continue
 		if (row.resource_type === 'org') {
 			if (row.resource_id !== orgId) continue
-			orgPermissionsOut.add(row.permission)
+			for (const permission of permissions) orgPermissionsOut.add(permission)
 			continue
 		}
 		const key = resourceGrantKey(
@@ -227,7 +229,7 @@ function applyGrantRows(
 			set = new Set()
 			resourcePermissionsOut.set(key, set)
 		}
-		set.add(row.permission)
+		for (const permission of permissions) set.add(permission)
 	}
 }
 

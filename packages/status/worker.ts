@@ -1,4 +1,15 @@
 import { faviconIcoRedirectLocation } from './favicon.ts'
+import { manualIncidentPath } from '@kody-internal/shared/status-manual-incident.ts'
+import { handleManualIncidents } from './manual-incidents.ts'
+import {
+	packageCanaryVerifyPath,
+	verifyPackageCanary,
+} from './package-execution-probe.ts'
+import {
+	handleOpsSubscriptions,
+	opsSubscriptionsPath,
+} from './ops-subscriptions.ts'
+import { handleSentryAlert, sentryAlertPath } from './sentry-alert.ts'
 import {
 	handleIncidentDeleteRequest,
 	handleIncidentRetrospectiveRequest,
@@ -25,6 +36,30 @@ async function handleMaintenance(
 	env: StatusWorkerEnv,
 	pathname: string,
 ): Promise<Response> {
+	if (pathname === packageCanaryVerifyPath) {
+		return verifyPackageCanary(request, env.STATUS_PACKAGE_CANARY_CREDENTIAL)
+	}
+	if (pathname === sentryAlertPath) {
+		return handleSentryAlert(
+			request,
+			env.STATUS_SENTRY_WEBHOOK_SECRET,
+			(page) => getStore(env).pageOps(page),
+		)
+	}
+	if (pathname === opsSubscriptionsPath) {
+		return handleOpsSubscriptions({
+			request,
+			env,
+			change: (change) => getStore(env).updateOpsSubscription(change),
+		})
+	}
+	if (pathname === manualIncidentPath) {
+		return handleManualIncidents({
+			request,
+			secret: env.STATUS_INCIDENT_EVENT_SECRET,
+			change: (action) => getStore(env).changeManualIncident(action),
+		})
+	}
 	const retrospectiveIncidentId = parseIncidentRetrospectivePath(pathname)
 	if (retrospectiveIncidentId !== null) {
 		const store = getStore(env)
@@ -54,6 +89,13 @@ export default {
 		const url = new URL(request.url)
 		if (url.pathname.startsWith('/__maintenance/')) {
 			return handleMaintenance(request, env, url.pathname)
+		}
+		if (url.hostname === 'status.kody.codes') {
+			const canonical = new URL(env.STATUS_PAGE_URL)
+			url.protocol = canonical.protocol
+			url.hostname = canonical.hostname
+			url.port = canonical.port
+			return Response.redirect(url.href, 308)
 		}
 		if (request.method !== 'GET' && request.method !== 'HEAD') {
 			return new Response('Method not allowed', { status: 405 })
@@ -129,9 +171,14 @@ export default {
 				},
 			})
 		}
-		return new Response('Not found', { status: 404 })
+		const asset = await env.ASSETS.fetch(request)
+		return asset.status === 404
+			? new Response('Not found', { status: 404 })
+			: asset
 	},
 	async scheduled(_controller, env, ctx) {
 		ctx.waitUntil(getStore(env).runProbes())
 	},
-} satisfies ExportedHandler<StatusWorkerEnv>
+} satisfies ExportedHandler<
+	StatusWorkerEnv & { ASSETS: Pick<Fetcher, 'fetch'> }
+>

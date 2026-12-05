@@ -3,6 +3,10 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
+	webhookLegacyHmacIdSql,
+	webhookLegacyHmacNameSql,
+} from '#worker/webhooks/repo.ts'
+import {
 	legacyFillModes,
 	legacyFillPlacements,
 	legacyFillSurfaces,
@@ -89,8 +93,8 @@ export const adminLegacyCredentialUsageCapability = defineDomainCapability(
 						ctx.env.APP_DB.prepare(
 							`SELECT count(*) AS count FROM webhook_endpoints
 						WHERE deleted_at IS NULL
-							AND hmac_secret_name IS NOT NULL
-							AND hmac_credential_id IS NULL${settingsFilter}`,
+							AND (${webhookLegacyHmacNameSql}) IS NOT NULL
+							AND (${webhookLegacyHmacIdSql}) IS NULL${settingsFilter}`,
 						)
 							.bind(...filters)
 							.first<number>('count'),

@@ -42,6 +42,7 @@ vi.mock('#worker/open-api/invoke.ts', () => ({
 const {
 	createProfileTokenForUser,
 	loadProfilesPageData,
+	loadProfileTokens,
 	revokeProfileTokenForUser,
 	shortenProfileExpiryForUser,
 } = await import('./profiles.ts')
@@ -146,7 +147,9 @@ test('Owners asking for every member pass all_members; members cannot', async ()
 		'revoked',
 		'parent_inactive',
 	])
-	expect(data.tokens.map((token) => token.id)).toEqual(['tok_1'])
+	expect(mocks.operation).not.toHaveBeenCalled()
+	const tokens = await loadProfileTokens(base)
+	expect(tokens).toMatchObject([{ id: 'tok_1' }])
 
 	mocks.binding.mockResolvedValue({
 		org: { id: 'org_acme', slug: 'acme' },

@@ -8,6 +8,7 @@ import {
 import { documentHead } from '../components/document-head.ts'
 
 export const Route = createFileRoute('/onboarding/step-1_/$agent')({
+	staticData: { sessionVerification: 'page-data' },
 	context: ({ params }) => {
 		const agent = readOnboardingAgentSegment(params.agent)
 		return {

@@ -23,7 +23,7 @@ import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidenta
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import {
 	resolveSavedPackageImport,
-	SavedPackageNotFoundError,
+	missingSavedPackageAdvice,
 } from './package-import-resolution.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 
@@ -175,9 +175,9 @@ test('Use grant: grantee bound to owner org resolves and execute looks up that o
 			}),
 		),
 	).resolves.toBeNull()
-	expect(new SavedPackageNotFoundError(packageName).message).toContain(
-		'communityFork it into this org',
-	)
+	await expect(
+		missingSavedPackageAdvice({ db, orgId: granteeId, packageName }),
+	).resolves.toContain('communityFork it into this org')
 
 	vi.spyOn(mcpExecutor, 'createExecuteExecutor').mockImplementation(
 		() =>

@@ -7,6 +7,8 @@ import type * as ManagerClient from '#worker/jobs/manager-client.ts'
 import { loadPackageMappingScopeForViewer } from '#app/package-credentials-access.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
+import { resolvePackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
+import { enqueueWentPublicApproval } from '#worker/package-capabilities/went-public-approval.ts'
 import {
 	dailyTarget as daily,
 	mappingFixtureBaseUrl as baseUrl,
@@ -19,7 +21,12 @@ import {
 	resolveMappingChanges,
 	writeMappingChanges,
 } from './package-credential-mapping-changes.ts'
-import { buildPackageCredentialsView } from './package-credential-mappings.ts'
+import {
+	buildPackageCredentialsView,
+	buildPackageMappingPickerChoices,
+} from './package-credential-mappings.ts'
+import * as credentialList from './credential-list.ts'
+import { mappingOptions } from '../../client/routes/package-credentials-editing.ts'
 
 vi.mock(
 	'#worker/test-support/apply-all-migrations.ts',
@@ -74,6 +81,29 @@ test('flag-off mapping writes keep accepting legacy needs', async () => {
 	).toMatchObject({
 		credentials: [{ id: prod }],
 	})
+})
+
+test('only the Credentials tab reads the full credential list', async () => {
+	const t = await setup()
+	const scope = await t.scopeFor('bea', 'owner')
+	const list = vi.spyOn(credentialList, 'listCredentialsForViewer')
+	try {
+		const mappings = await buildPackageCredentialsView(scope, {
+			tab: 'mappings',
+		})
+		const triggers = await buildPackageCredentialsView(scope, {
+			tab: 'triggers',
+		})
+		expect(list).not.toHaveBeenCalled()
+		expect(triggers.needs).toEqual(mappings.needs)
+		const credentials = await buildPackageCredentialsView(scope, {
+			tab: 'credentials',
+		})
+		expect(list).toHaveBeenCalledOnce()
+		expect(credentials.needs).toEqual(mappings.needs)
+	} finally {
+		list.mockRestore()
+	}
 })
 
 test('the view shows needs, options, triggers, and what is incomplete', async () => {
@@ -170,6 +200,25 @@ test('an expired provider-less key is not offered as a possible match', async ()
 	).not.toHaveProperty('possibleMatches')
 })
 
+test('page views omit picker choices without changing the displayed mapping', async () => {
+	const t = await setup()
+	await t.storeKey('org-mail', 'resend')
+	const scope = await t.scopeFor('bea', 'owner')
+	const complete = await buildPackageCredentialsView(scope)
+	const overview = await buildPackageCredentialsView(scope, {
+		tab: 'mappings',
+		includePickerChoices: false,
+	})
+	const fullNeed = complete.needs.find(({ key }) => key === 'mail')!
+	const displayedNeed = overview.needs.find(({ key }) => key === 'mail')!
+	const need = scope.needs.find(({ key }) => key === 'mail')!
+	expect(fullNeed.options.map(({ name }) => name)).toContain('org-mail')
+	expect(displayedNeed).toEqual({ ...fullNeed, options: [] })
+	expect(buildPackageMappingPickerChoices(scope, need)).toEqual({
+		options: fullNeed.options,
+	})
+})
+
 test('publisher needs offer and auto-resolve only org credentials', async () => {
 	const t = await setup()
 	await t.storeKey('org-mail', 'resend')
@@ -208,6 +257,122 @@ test('publisher needs offer and auto-resolve only org credentials', async () => 
 		status: 'ready',
 		credentials: [{ name: 'org-mail', scope: 'org' }],
 	})
+})
+
+test('a self-published package still shows credential settings with no eligible webhook Keys', async () => {
+	const t = await setup()
+	const { manifest } = await mocks.loadPackageManifestBySourceId()
+	manifest.kody.webhooks[0].verification = {
+		type: 'hmac-sha256',
+		header: 'x-signature',
+		encoding: 'hex',
+		secretName: 'mail',
+	}
+	const local = await t.storeKey('local-key', 'resend')
+	await t.db
+		.prepare('UPDATE saved_packages SET is_internet_visible = 1 WHERE id = ?')
+		.bind(t.savedPackage.id)
+		.run()
+	const approval = await enqueueWentPublicApproval({
+		env: t.env,
+		ownerUserId: t.acmeId,
+		savedPackage: t.savedPackage,
+		publishedCommit: 'test-commit',
+		fingerprint: 'fp',
+		requestedByUserId: t.people.bea.stableUserId,
+		selfPublish: true,
+	})
+	await resolvePackageApprovalRequest(t.db, {
+		id: approval.id,
+		status: 'approved',
+		resolvedByUserId: t.people.bea.stableUserId,
+	})
+	const scope = await t.scopeFor('bea', 'owner')
+	expect(scope.webhookSecretCandidates?.has(local)).toBe(false)
+	expect((await buildPackageCredentialsView(scope)).needs).toEqual(
+		expect.arrayContaining([expect.objectContaining({ key: 'mail' })]),
+	)
+})
+
+test('webhook settings and approval accept only local non-vault signing Keys', async () => {
+	const t = await setup()
+	const { manifest } = await mocks.loadPackageManifestBySourceId()
+	manifest.kody.webhooks[0].verification = {
+		type: 'hmac-sha256',
+		header: 'x-signature',
+		encoding: 'hex',
+		secretName: 'mail',
+	}
+	const local = await t.storeKey('local-key', 'resend')
+	const vault = await t.storeKey('vault-key', 'resend')
+	await t.db
+		.prepare('UPDATE secret_entries SET config_json = ? WHERE id = ?')
+		.bind(
+			JSON.stringify({
+				kind: 'vault-item',
+				bindingId: 'binding',
+				providerId: 'vault',
+				encryptedRef: 'cipher',
+			}),
+			vault,
+		)
+		.run()
+	const personalOwner = await loadPersonalOrgIdForPerson(
+		t.db,
+		t.people.bea.personId,
+	)
+	await saveSecret({
+		env: t.env,
+		userId: personalOwner,
+		scope: 'user',
+		name: 'personal-key',
+		value: 'v',
+		audit: null,
+	})
+	const personal = await t.db
+		.prepare(`SELECT id FROM secret_entries WHERE name = 'personal-key'`)
+		.first<{ id: string }>()
+	await t.db
+		.prepare(
+			'INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at) VALUES (?, ?, ?, ?)',
+		)
+		.bind(personal!.id, t.people.bea.personId, t.acmeId, now)
+		.run()
+	const scope = await t.scopeFor('bea', 'owner')
+	expect(scope.usable.map(({ id }) => id)).toEqual(
+		expect.arrayContaining([local, vault, personal!.id]),
+	)
+	const view = await buildPackageCredentialsView(scope)
+	const mail = view.needs.find(({ key }) => key === 'mail')!
+	expect(mappingOptions(mail, orgDefault).map(({ id }) => id)).toEqual([local])
+	for (const target of [daily, mine]) {
+		expect(mappingOptions(mail, target).map(({ id }) => id)).toContain(
+			personal!.id,
+		)
+		const changes = await resolveMappingChanges(scope, [
+			{ target, needKey: 'mail', credentials: [{ id: personal!.id }] },
+		])
+		expect(changes).toMatchObject([{ error: null }])
+	}
+	for (const id of [personal!.id, vault]) {
+		expect(
+			await resolveMappingChanges(scope, [
+				{ target: orgDefault, needKey: 'mail', credentials: [{ id }] },
+			]),
+		).toMatchObject([
+			{
+				error: {
+					code: 'not_allowed',
+					message: expect.stringContaining('stored Key in the webhook'),
+				},
+			},
+		])
+	}
+	await expect(
+		t.apply('bea', 'owner', [
+			{ target: orgDefault, needKey: 'mail', credentials: [{ id: local }] },
+		]),
+	).resolves.toMatchObject([{ error: null }])
 })
 
 test('publisher needs allow clearing grandfathered personal and trigger mappings but refuse sets', async () => {

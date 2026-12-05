@@ -9,7 +9,7 @@ import {
 } from './automation-settings.ts'
 import { planTargets } from './routing.ts'
 import { routePublishBuild } from './route-publish-build.ts'
-import { mergeGrant } from './service.ts'
+import { grantSummary, mergeGrant } from './service.ts'
 import { ecpDefaultGrant } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
 	describeAutomationExecution,
@@ -155,12 +155,30 @@ test('mergeGrant tracks explicit timeoutMs separately from default grant timeout
 
 	const concurrencyOnly = mergeGrant(ecpDefaultGrant, {
 		limits: { maxConcurrent: 4 },
-	} as Partial<typeof ecpDefaultGrant>)
+	})
 	expect(concurrencyOnly.limits.maxConcurrent).toBe(4)
 	expect(concurrencyOnly.limits.timeoutMs).toBe(
 		ecpDefaultGrant.limits.timeoutMs,
 	)
 	expect(concurrencyOnly.limits.timeoutMsExplicit).toBeUndefined()
+	expect(grantSummary(concurrencyOnly).timeoutMsExplicit).toBe(false)
+	expect(grantSummary(explicitDefault).timeoutMsExplicit).toBe(true)
+
+	const cleared = mergeGrant(explicitDefault, {
+		limits: { timeoutMs: null },
+	})
+	expect(cleared.limits.timeoutMs).toBe(ecpDefaultGrant.limits.timeoutMs)
+	expect(cleared.limits.timeoutMsExplicit).toBeUndefined()
+	expect(grantSummary(cleared).timeoutMsExplicit).toBe(false)
+
+	const clearedFromCustom = mergeGrant(updated, {
+		limits: { timeoutMs: null },
+	})
+	expect(clearedFromCustom.limits.timeoutMs).toBe(
+		ecpDefaultGrant.limits.timeoutMs,
+	)
+	expect(clearedFromCustom.limits.timeoutMsExplicit).toBeUndefined()
+	expect(grantSummary(clearedFromCustom).timeoutMsExplicit).toBe(false)
 })
 
 test('automation execution UI helpers treat null as Follows your chain', () => {
@@ -200,11 +218,12 @@ test('routePublishBuild rejects context-run caller only for named context or non
 		request: contextRunRequest,
 		apiUrl: 'https://kody.codes',
 		context: 'my-laptop',
-		source: {
-			kind: 'git',
-			repoUrl: 'https://example.com',
-			commit: 'abc',
-		} as never,
+		loadSource: async () =>
+			({
+				kind: 'git',
+				repoUrl: 'https://example.com',
+				commit: 'abc',
+			}) as never,
 		limits: { timeoutMs: 60_000, memoryMb: 512 },
 		runDeadlineMs: 70_000,
 		fallbackToCloud: true,
@@ -216,11 +235,12 @@ test('routePublishBuild rejects context-run caller only for named context or non
 		request: contextRunRequest,
 		apiUrl: 'https://kody.codes',
 		context: null,
-		source: {
-			kind: 'git',
-			repoUrl: 'https://example.com',
-			commit: 'abc',
-		} as never,
+		loadSource: async () =>
+			({
+				kind: 'git',
+				repoUrl: 'https://example.com',
+				commit: 'abc',
+			}) as never,
 		limits: { timeoutMs: 60_000, memoryMb: 512 },
 		runDeadlineMs: 70_000,
 		fallbackToCloud: false,

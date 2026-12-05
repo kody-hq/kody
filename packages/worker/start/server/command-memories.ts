@@ -4,7 +4,7 @@ import { loadScopedCollection } from './collection-context.ts'
 import { searchMemoryMetadata } from '#mcp/memory/repo.ts'
 
 export const loadCommandMemories = createServerOnlyFn(
-	async (orgSlug: string, query: string, preferredIds: string[]) => {
+	async (orgSlug: string, query: string, preferredIds: Array<string>) => {
 		const { bindings, user } = await loadScopedCollection({
 			orgSlug,
 			section: 'memories',

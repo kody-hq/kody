@@ -1,3 +1,4 @@
+import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import type { z } from 'zod'
 import { createServerFn, createServerOnlyFn } from '@tanstack/react-start'
 import { redirect, notFound } from '@tanstack/react-router'
@@ -7,19 +8,26 @@ import {
 	connectWebhookSchema,
 	connectWebhookDecisionSchema,
 } from '../connect-input.ts'
+import { routes } from '#universal/routes.ts'
+/** `/connect/secrets` reads come from `/@{slug}/-/connect/secrets`, the org in the path. */
+function pagePath(path: string, orgSlug: string | undefined) {
+	return path === '/connect/secrets' && orgSlug
+		? routes.orgConnectSecrets.href({ orgSlug })
+		: path
+}
 async function context(
 	path:
 		| '/connect/secrets'
 		| '/connect/oauth'
 		| '/connect/webhook-apply'
 		| '/connect/secret-set',
-	input: { orgSlug?: string; search: [string, string][] },
+	input: { orgSlug?: string; search: Array<[string, string]> },
 ) {
 	const { withWebsiteRead, WebsiteAuthenticationError } =
 		await import('./mutation-context.ts')
 	const { loadDocumentHead } = await import('./document-head.ts')
 	const search = new URLSearchParams(input.search).toString()
-	const href = path + (search ? `?${search}` : '')
+	const href = pagePath(path, input.orgSlug) + (search ? `?${search}` : '')
 	try {
 		return await withWebsiteRead(
 			{ scope: input.orgSlug ? { orgSlug: input.orgSlug } : undefined },
@@ -51,11 +59,17 @@ export const readConnectSecrets = createServerOnlyFn(
 			path,
 			data,
 		)
-		const [{ loadAccountSecretsSelection }, { loadPlacementApproval }] =
-			await Promise.all([
-				import('../../src/app/account-secrets-data.ts'),
-				import('../../src/app/credential-placement-approval.ts'),
-			])
+		const [
+			{ loadAccountSecretsSelection, approvalSecretsMissingErrors },
+			{ loadPlacementApproval },
+			{ findApprovalSecretsInOtherOrgs },
+			{ normalizeBulkPackageSecretApprovalNames },
+		] = await Promise.all([
+			import('../../src/app/account-secrets-data.ts'),
+			import('../../src/app/credential-placement-approval.ts'),
+			import('../../src/app/secret-approval-other-orgs.ts'),
+			import('../../src/mcp/secrets/package-approval-url.ts'),
+		])
 		const [selection, placement] = await Promise.all([
 			loadAccountSecretsSelection({
 				env: bindings,
@@ -65,26 +79,45 @@ export const readConnectSecrets = createServerOnlyFn(
 			}),
 			path !== '/connect/secrets'
 				? null
-				: data.approval.scope !== 'user' && data.placement.length > 0
-					? {
-							placementApproval: null,
-							placementApprovalError:
-								'Fill placement can only be requested for your own credentials. Ask for a new link without a package or session scope.',
-						}
-					: loadPlacementApproval({
-							env: bindings,
-							user,
-							names: data.approval.names,
-							parts: data.placement,
-							credentialId: data.placementCredentialId ?? null,
-						}),
+				: loadPlacementApproval({
+						env: bindings,
+						user,
+						names: data.approval.names,
+						parts: data.placement,
+						credentialId: data.placementCredentialId ?? null,
+						target: data.approval,
+					}),
 		])
-		const payload = placement ? { ...selection, ...placement } : selection
+		const approvalOrgSlug = user.request?.org.slug ?? null
+		const approvalNames = normalizeBulkPackageSecretApprovalNames(
+			data.approval.names.flatMap((value) => value.split(',')),
+		)
+		const approvalOtherOrgs =
+			path === '/connect/secrets' &&
+			data.approval.scope === 'user' &&
+			selection.approvalError &&
+			approvalSecretsMissingErrors.has(selection.approvalError)
+				? await findApprovalSecretsInOtherOrgs({
+						env: bindings,
+						user,
+						names: approvalNames,
+					})
+				: []
+		const scoped: AccountSecretsLoaderData = {
+			...selection,
+			approvalOrg: approvalOrgSlug
+				? { slug: approvalOrgSlug, fromLink: Boolean(data.orgSlug) }
+				: null,
+			approvalOtherOrgs,
+		}
+		const payload: AccountSecretsLoaderData = placement
+			? { ...scoped, ...placement }
+			: scoped
 		return {
 			payload,
 			head: loadDocumentHead(
 				path === '/connect/secrets' ? 'connectSecrets' : 'connectSecretSet',
-				path,
+				pagePath(path, data.orgSlug),
 				{ accountSecrets: payload },
 				search,
 			),
@@ -94,6 +127,72 @@ export const readConnectSecrets = createServerOnlyFn(
 export const loadConnectSecrets = createServerFn({ method: 'GET' })
 	.validator(connectSecretsSchema)
 	.handler(({ data }) => readConnectSecrets('/connect/secrets', data))
+/**
+ * `/connect/secrets` without an org in its path: send the viewer to
+ * `/@{slug}/-/connect/secrets` when the owning org is clear (the `org` param,
+ * the one org holding the named secrets, or the viewer's current org), and
+ * return the orgs to choose from when several hold them.
+ * Remove when: legacy `/connect/secrets` hits stay at zero.
+ */
+export const resolveLegacyConnectSecrets = createServerFn({ method: 'GET' })
+	.validator(connectSecretsSchema)
+	.handler(async ({ data }) => {
+		const search = new URLSearchParams(data.search)
+		search.delete('org')
+		const target = (
+			orgSlug: string,
+			disposition: string,
+			names?: ReadonlyArray<string>,
+		) => {
+			console.info('legacy_connect_secrets_hit', { disposition })
+			// Bulk approval refuses the whole request if one name lacks Write.
+			if (names) {
+				search.delete('name')
+				search.delete('names')
+				if (names.length === 1) search.set('name', names[0]!)
+				else search.set('names', names.join(','))
+			}
+			const query = search.toString()
+			return redirect({
+				href: `${routes.orgConnectSecrets.href({ orgSlug })}${query ? `?${query}` : ''}`,
+				statusCode: 302,
+				headers: { 'Cache-Control': 'private, no-store' },
+			})
+		}
+		if (data.orgSlug) throw target(data.orgSlug, 'org_param')
+		const { bindings, user, loadDocumentHead } = await context(
+			'/connect/secrets',
+			{ search: data.search },
+		)
+		const currentOrgSlug = user.request?.org.slug || user.username
+		if (data.approval.scope !== 'user')
+			throw target(currentOrgSlug, 'current_org')
+		const [
+			{ findApprovalSecretOwnerOrgs },
+			{ normalizeBulkPackageSecretApprovalNames },
+		] = await Promise.all([
+			import('../../src/app/secret-approval-other-orgs.ts'),
+			import('../../src/mcp/secrets/package-approval-url.ts'),
+		])
+		const owners = await findApprovalSecretOwnerOrgs({
+			env: bindings,
+			user,
+			names: normalizeBulkPackageSecretApprovalNames(
+				data.approval.names.flatMap((value) => value.split(',')),
+			),
+		})
+		if (owners.length === 1)
+			throw target(owners[0]!.slug, 'owner_org', owners[0]!.names)
+		if (owners.length === 0) throw target(currentOrgSlug, 'current_org')
+		console.info('legacy_connect_secrets_hit', { disposition: 'chooser' })
+		return {
+			orgs: owners,
+			preselected: owners.some((org) => org.slug === currentOrgSlug)
+				? currentOrgSlug
+				: owners[0]!.slug,
+			head: loadDocumentHead('connectSecrets', '/connect/secrets'),
+		}
+	})
 export const loadConnectWebhookApply = createServerFn({ method: 'GET' })
 	.validator(connectWebhookSchema)
 	.handler(async ({ data }) => {

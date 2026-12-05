@@ -9,6 +9,7 @@ import { assertNotSealedSecretProviderExport } from '#mcp/secrets/secret-provide
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { PublishedBundleArtifact } from './published-runtime-artifacts.ts'
 import {
+	missingSavedPackageAdvice,
 	parseKodyPackageSpecifier,
 	resolveSavedPackageImport,
 } from './package-import-resolution.ts'
@@ -56,7 +57,13 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 	})
 	if (!resolution) {
 		throw new Error(
-			`Dynamic Kody package import "${input.specifier}" could not find saved package "${parsed.packageName}" in this org. To use a package from another org, communityFork it into this org and import the copy.`,
+			`Dynamic Kody package import "${input.specifier}" could not find saved package "${parsed.packageName}" in this org. ${await missingSavedPackageAdvice(
+				{
+					db: input.env.APP_DB,
+					orgId: input.userId,
+					packageName: parsed.packageName,
+				},
+			)}`,
 		)
 	}
 	const { row } = resolution

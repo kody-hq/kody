@@ -7,6 +7,8 @@
  * own `mine` layer and enablements show. Nothing here reads a value.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	hasApprovedOffWebhookEnablement,
 	isNarrowableEmailCatchAll,
@@ -48,7 +50,9 @@ import {
 	savedCredentialNeeds,
 	type SavedCredentialNeed,
 } from './credential-needs.ts'
+import type { PackageCredentialsTab } from '#universal/package-credentials-page.ts'
 import { buildNeedCreateUrl } from './need-create-url.ts'
+import { canResolveMappedWebhookSecret } from './webhook-secret-lookup.ts'
 
 export type PackageMappingScope = {
 	env: Env
@@ -56,11 +60,13 @@ export type PackageMappingScope = {
 	/** A session context bound to the package's org. */
 	request: RequestContext
 	actorId: string
+	actorPersonalOrgId?: OwnerId
 	savedPackage: SavedPackageRecord
 	canManage: boolean
 	/** Needs a saved credential fills; secret-provider needs are left out. */
 	needs: Array<SavedCredentialNeed>
 	usable: Array<UsableCredential>
+	webhookSecretCandidates?: ReadonlySet<string>
 	triggers: Array<DeclaredTrigger>
 	rows: Array<CredentialMappingRow>
 	usernames: Map<string, string>
@@ -82,7 +88,8 @@ function sameSender(
 
 /**
  * The enablement a viewer edits for a trigger: their own for a schedule or
- * subscription, or the webhook's single enabler, which may be someone else.
+ * subscription. For webhooks, prefer the viewer's row and otherwise return
+ * the first available enabler as read-only.
  * An inbound-email subscription with `sender` matches that sender only, so
  * another sender of the same topic stays a separate enablement. With no
  * sender, one email row is that rule; several rows are ambiguous and match
@@ -134,6 +141,7 @@ export async function loadPackageMappingScope(input: {
 	env: Env
 	baseUrl: string
 	request: RequestContext
+	actorPersonalOrgId?: OwnerId
 	savedPackage: SavedPackageRecord
 	canManage: boolean
 }): Promise<PackageMappingScope> {
@@ -153,6 +161,7 @@ export async function loadPackageMappingScope(input: {
 			env: input.env,
 			request: input.request,
 			packageId: savedPackage.id,
+			actorPersonalOrgId: input.actorPersonalOrgId,
 		}),
 		listDeclaredTriggers({
 			env: input.env,
@@ -168,30 +177,83 @@ export async function loadPackageMappingScope(input: {
 			.filter((enablement) => String(enablement.enablerUserId) === actorId)
 			.map((enablement) => enablement.id),
 	)
-	const rows = await loadCredentialMappings({
-		db: input.env.APP_DB,
-		orgId: savedPackage.userId,
-		packageId: savedPackage.id,
-		personId: actorId,
-		enablementIds: ownEnablementIds,
-	})
-	const usernames = await loadUsernames(
-		input.env.APP_DB,
-		rows.map((row) => row.updatedByUserId ?? ''),
+	const hasWebhookSecrets = triggers.some(
+		(trigger) => trigger.webhookSecretNeedKeys?.length,
 	)
+	const [eligibleIds, { rows, usernames }] = await Promise.all([
+		mapWithConcurrency(
+			hasWebhookSecrets
+				? usable.filter((credential) => credential.scope === 'org')
+				: [],
+			8,
+			async ({ id }) => {
+				const eligible = await canResolveMappedWebhookSecret({
+					env: input.env,
+					orgId: savedPackage.userId,
+					packageId: savedPackage.id,
+					credentialId: id,
+				})
+				return eligible ? id : null
+			},
+		),
+		loadCredentialMappings({
+			db: input.env.APP_DB,
+			orgId: savedPackage.userId,
+			packageId: savedPackage.id,
+			personId: actorId,
+			enablementIds: ownEnablementIds,
+		}).then(async (rows) => ({
+			rows,
+			usernames: await loadUsernames(
+				input.env.APP_DB,
+				rows.map((row) => row.updatedByUserId ?? ''),
+			),
+		})),
+	])
 	return {
 		env: input.env,
 		baseUrl: input.baseUrl,
 		request: input.request,
 		actorId,
+		actorPersonalOrgId: input.actorPersonalOrgId,
 		savedPackage,
 		canManage: input.canManage,
 		needs,
 		usable,
+		webhookSecretCandidates: new Set(
+			eligibleIds.filter((id): id is string => id !== null),
+		),
 		triggers,
 		rows,
 		usernames,
 	}
+}
+
+function webhookSecretTriggerNames(scope: PackageMappingScope, key: string) {
+	return [
+		...new Set(
+			scope.triggers
+				.filter(
+					(trigger) =>
+						trigger.kind === 'webhook' &&
+						trigger.webhookSecretNeedKeys?.includes(key),
+				)
+				.map((trigger) => trigger.name),
+		),
+	]
+}
+
+export function isWebhookSecretMapping(
+	scope: PackageMappingScope,
+	key: string,
+	target: 'org' | 'mine' | 'enablement',
+	trigger?: Pick<DeclaredTrigger, 'kind' | 'name'> | null,
+) {
+	if (target === 'mine') return false
+	const names = webhookSecretTriggerNames(scope, key)
+	return target === 'org'
+		? names.length > 0
+		: trigger?.kind === 'webhook' && names.includes(trigger.name)
 }
 
 export function toCredentialRef(credential: UsableCredential): CredentialRef {
@@ -268,14 +330,30 @@ export function refsForIds(
 function storedView(
 	scope: PackageMappingScope,
 	row: CredentialMappingRow | null,
+	trigger?: Pick<DeclaredTrigger, 'kind' | 'name'>,
 ): StoredCredentialMapping | null {
 	if (!row) return null
-	const usableIds = new Set(scope.usable.map((credential) => credential.id))
+	const usableIds = new Set(
+		scope.usable
+			.filter(
+				({ id }) =>
+					!isWebhookSecretMapping(
+						scope,
+						row.needKey,
+						row.target.target,
+						trigger,
+					) || scope.webhookSecretCandidates?.has(id),
+			)
+			.map(({ id }) => id),
+	)
 	const username = row.updatedByUserId
 		? scope.usernames.get(row.updatedByUserId)
 		: undefined
 	return {
-		credentials: refsForIds(scope, row.credentialIds),
+		credentials: refsForIds(
+			scope,
+			row.credentialIds.filter((id) => usableIds.has(id)),
+		),
 		unusableIds: row.credentialIds.filter((id) => !usableIds.has(id)),
 		updatedAt: row.updatedAt,
 		updatedBy: username ? { username } : null,
@@ -285,18 +363,30 @@ function storedView(
 export function effectiveMapping(
 	scope: PackageMappingScope,
 	need: SavedCredentialNeed,
-	input: { trigger: CredentialMappingRow | null; createUrl: string },
+	input: {
+		trigger: CredentialMappingRow | null
+		triggerRef?: Pick<DeclaredTrigger, 'kind' | 'name'>
+		createUrl: string
+	},
 ): EffectiveCredentialMapping {
 	const layer = (target: CredentialMappingRowTarget) =>
 		findStoredRow(scope, need.key, target)?.credentialIds ?? null
+	const usable = scope.usable
 	const stored = resolveStoredMapping({
 		trigger: input.trigger?.credentialIds ?? null,
 		mine: layer({ target: 'mine', personId: scope.actorId }),
 		org: layer({ target: 'org' }),
-		usable: scope.usable,
-		accepts: (credential) =>
+		usable,
+		accepts: (credential, source) =>
 			needAcceptsKind(need.kind, credential.kind) &&
-			needAcceptsProvider(need.provider, credential.provider),
+			needAcceptsProvider(need.provider, credential.provider) &&
+			(!isWebhookSecretMapping(
+				scope,
+				need.key,
+				source === 'trigger' ? 'enablement' : source,
+				input.triggerRef,
+			) ||
+				scope.webhookSecretCandidates?.has(credential.id) === true),
 	})
 	const notReady = (
 		status: Exclude<EffectiveCredentialMapping['status'], 'ready'>,
@@ -338,8 +428,8 @@ export function effectiveMapping(
 	const resolution = resolveNeedCandidates(
 		need,
 		need.supplier === 'publisher'
-			? scope.usable.filter((credential) => credential.scope === 'org')
-			: scope.usable,
+			? usable.filter((credential) => credential.scope === 'org')
+			: usable,
 	)
 	if (resolution.autoPick) {
 		return {
@@ -426,8 +516,38 @@ function lockedToPackage(
 	)
 }
 
+/** Build choices for one need, with a separate eligible subset for signing. */
+export function buildPackageMappingPickerChoices(
+	scope: PackageMappingScope,
+	need: SavedCredentialNeed,
+): Pick<PackageCredentialNeedView, 'options' | 'webhookSecretOptions'> {
+	const triggerNames = webhookSecretTriggerNames(scope, need.key)
+	const options = scope.usable
+		.filter(
+			(credential) =>
+				(need.supplier !== 'publisher' || credential.scope === 'org') &&
+				needAcceptsKind(need.kind, credential.kind) &&
+				needAcceptsProvider(need.provider, credential.provider),
+		)
+		.map(toCredentialRef)
+	return {
+		options,
+		...(triggerNames.length
+			? {
+					webhookSecretOptions: {
+						triggerNames,
+						credentials: options.filter(({ id }) =>
+							scope.webhookSecretCandidates?.has(id),
+						),
+					},
+				}
+			: {}),
+	}
+}
+
 export async function buildPackageCredentialsView(
 	scope: PackageMappingScope,
+	options: { tab?: PackageCredentialsTab; includePickerChoices?: boolean } = {},
 ): Promise<PackageCredentialsView> {
 	const createUrls = await needCreateUrls(scope)
 	const createUrlFor = (key: string) => createUrls.get(key)!
@@ -470,19 +590,13 @@ export async function buildPackageCredentialsView(
 				),
 			},
 			effective,
-			options: scope.usable
-				.filter(
-					(credential) =>
-						(need.supplier !== 'publisher' || credential.scope === 'org') &&
-						needAcceptsKind(need.kind, credential.kind) &&
-						needAcceptsProvider(need.provider, credential.provider),
-				)
-				.map(toCredentialRef),
+			...(options.includePickerChoices === false
+				? { options: [] }
+				: buildPackageMappingPickerChoices(scope, need)),
 			createUrl: createUrlFor(need.key),
 		}
 	})
-	// Webhooks list one DeclaredTrigger per minted URL; group by name so the
-	// Triggers tab shows one card with every sibling enablement as an instance.
+	// Group declared triggers by kind and name, including sibling webhook URLs.
 	const groupedTriggers = new Map<string, typeof scope.triggers>()
 	for (const trigger of scope.triggers) {
 		const key = `${trigger.kind}:${trigger.name}`
@@ -490,158 +604,161 @@ export async function buildPackageCredentialsView(
 		if (members) members.push(trigger)
 		else groupedTriggers.set(key, [trigger])
 	}
-	const triggers = await Promise.all(
-		[...groupedTriggers.values()].map(
-			async (members): Promise<PackageTriggerView> => {
-				const primary = members[0]!
-				const merged = {
-					...primary,
-					instanceId:
-						members.find((member) => member.instanceId)?.instanceId ?? null,
-					enablements: members.flatMap((member) => member.enablements),
-				}
-				const { enablement, otherEnabler } = viewerEnablement(
-					merged,
-					scope.actorId,
-				)
-				const ref = { kind: primary.kind, name: primary.name }
-				const emailTopic =
-					primary.kind === 'subscription' &&
-					isInboundEmailApprovalTopic(primary.name)
-				const ownRows = merged.enablements.filter(
-					(row) => String(row.enablerUserId) === scope.actorId,
-				)
-				const liveOwnCount = ownRows.filter((row) => row.state !== 'off').length
-				const mappingRowsFor = (
-					row: EnablementRecord | null,
-					options: { recordIncomplete: boolean },
-				) =>
-					otherEnabler
-						? []
-						: scope.needs.map((need) => {
-								const override = row
-									? findStoredRow(scope, need.key, {
-											target: 'enablement',
-											enablementId: row.id,
-											personId: scope.actorId,
-										})
-									: null
-								const effective = effectiveMapping(scope, need, {
-									trigger: override,
-									createUrl: createUrlFor(need.key),
-								})
-								if (
-									options.recordIncomplete &&
-									row &&
-									isIncomplete(effective.status)
-								) {
-									incomplete.push({
-										needKey: need.key,
-										where: {
-											type: 'trigger',
-											trigger: ref,
-											// Disambiguate only when the viewer has several live instances.
-											...(liveOwnCount > 1 ? { enablementId: row.id } : {}),
-										},
-										status: effective.status,
-										...possibleMatchesOf(effective),
-									})
-								}
-								return {
-									needKey: need.key,
-									override: storedView(scope, override),
-									effective,
-								}
-							})
-				const canEditPrimary =
-					primary.kind === 'webhook'
-						? merged.instanceId !== null && !otherEnabler
-						: true
-				const labelFor = (row: EnablementRecord) =>
-					members.find((member) => member.instanceId === row.instanceId)
-						?.instanceLabel ?? null
-				const instances: Array<PackageTriggerInstanceView> = otherEnabler
-					? enablement
-						? [
-								{
-									enablement: {
-										id: enablement.id,
-										state: enablement.state,
-										enabledByYou: false,
-									},
-									canEdit: false,
-									endpointId:
-										primary.kind === 'webhook' ? enablement.instanceId : null,
-									instanceLabel: labelFor(enablement),
-									mappings: [],
-								},
-							]
-						: []
-					: ownRows.map((row) => ({
-							enablement: {
-								id: row.id,
-								state: row.state,
-								enabledByYou: true,
-								...(emailTopic && row.senderKind
-									? {
-											emailSender: {
-												kind: row.senderKind,
-												value: row.senderValue,
-												narrowable: isNarrowableEmailCatchAll(row),
-											},
-										}
-									: {}),
-							},
-							canEdit: canEditPrimary,
-							endpointId: primary.kind === 'webhook' ? row.instanceId : null,
-							instanceLabel: labelFor(row),
-							mappings: mappingRowsFor(row, { recordIncomplete: true }),
-						}))
-				// An off trigger still lists need rows (null overrides) so the editor
-				// can turn it on by saving a pick, same shape as before instances.
-				const mappings = otherEnabler
+	const triggerReads = [...groupedTriggers.values()].map(
+		async (members): Promise<PackageTriggerView> => {
+			const primary = members[0]!
+			const merged = {
+				...primary,
+				instanceId:
+					members.find((member) => member.instanceId)?.instanceId ?? null,
+				enablements: members.flatMap((member) => member.enablements),
+			}
+			const { enablement, otherEnabler } = viewerEnablement(
+				merged,
+				scope.actorId,
+			)
+			const ref = { kind: primary.kind, name: primary.name }
+			const emailTopic =
+				primary.kind === 'subscription' &&
+				isInboundEmailApprovalTopic(primary.name)
+			const ownRows = merged.enablements.filter(
+				(row) => String(row.enablerUserId) === scope.actorId,
+			)
+			const liveOwnCount = ownRows.filter((row) => row.state !== 'off').length
+			const mappingRowsFor = (
+				row: EnablementRecord | null,
+				options: { recordIncomplete: boolean },
+			) =>
+				otherEnabler
 					? []
-					: (instances[0]?.mappings ??
-						mappingRowsFor(null, { recordIncomplete: false }))
-				const hasApprovedOffEnablement =
-					primary.kind === 'webhook' &&
-					enablement === null &&
-					!otherEnabler &&
-					merged.instanceId !== null
-						? await hasApprovedOffWebhookEnablement({
-								db: scope.env.APP_DB,
-								orgId: scope.savedPackage.userId,
-								instanceId: merged.instanceId,
-								triggerName: primary.name,
-								enablerUserId: scope.actorId,
+					: scope.needs.map((need) => {
+							const override = row
+								? findStoredRow(scope, need.key, {
+										target: 'enablement',
+										enablementId: row.id,
+										personId: scope.actorId,
+									})
+								: null
+							const effective = effectiveMapping(scope, need, {
+								trigger: override,
+								triggerRef: ref,
+								createUrl: createUrlFor(need.key),
 							})
-						: false
-				return {
-					trigger: ref,
-					instanceId: merged.instanceId,
-					enablement: enablement
-						? {
-								id: enablement.id,
-								state: enablement.state,
-								enabledByYou: !otherEnabler,
+							if (
+								options.recordIncomplete &&
+								row &&
+								isIncomplete(effective.status)
+							) {
+								incomplete.push({
+									needKey: need.key,
+									where: {
+										type: 'trigger',
+										trigger: ref,
+										// Disambiguate only when the viewer has several live instances.
+										...(liveOwnCount > 1 ? { enablementId: row.id } : {}),
+									},
+									status: effective.status,
+									...possibleMatchesOf(effective),
+								})
 							}
-						: null,
-					canEdit: canEditPrimary,
-					mappings,
-					instances,
-					canAddInstance:
-						canEditPrimary && !emailTopic && merged.instanceId !== null,
-					...(hasApprovedOffEnablement
-						? { hasApprovedOffEnablement: true }
-						: {}),
-				}
-			},
-		),
+							return {
+								needKey: need.key,
+								override: storedView(scope, override, ref),
+								effective,
+							}
+						})
+			const canEditPrimary =
+				primary.kind === 'webhook'
+					? merged.instanceId !== null && !otherEnabler
+					: true
+			const labelFor = (row: EnablementRecord) =>
+				members.find((member) => member.instanceId === row.instanceId)
+					?.instanceLabel ?? null
+			const instances: Array<PackageTriggerInstanceView> = otherEnabler
+				? enablement
+					? [
+							{
+								enablement: {
+									id: enablement.id,
+									state: enablement.state,
+									enabledByYou: false,
+								},
+								canEdit: false,
+								endpointId:
+									primary.kind === 'webhook' ? enablement.instanceId : null,
+								instanceLabel: labelFor(enablement),
+								mappings: [],
+							},
+						]
+					: []
+				: ownRows.map((row) => ({
+						enablement: {
+							id: row.id,
+							state: row.state,
+							enabledByYou: true,
+							...(emailTopic && row.senderKind
+								? {
+										emailSender: {
+											kind: row.senderKind,
+											value: row.senderValue,
+											narrowable: isNarrowableEmailCatchAll(row),
+										},
+									}
+								: {}),
+						},
+						canEdit: canEditPrimary,
+						endpointId: primary.kind === 'webhook' ? row.instanceId : null,
+						instanceLabel: labelFor(row),
+						mappings: mappingRowsFor(row, { recordIncomplete: true }),
+					}))
+			// An off trigger without an instance still shows default need mappings.
+			const mappings = otherEnabler
+				? []
+				: (instances[0]?.mappings ??
+					mappingRowsFor(null, { recordIncomplete: false }))
+			const hasApprovedOffEnablement =
+				(options.tab === undefined || options.tab === 'triggers') &&
+				primary.kind === 'webhook' &&
+				enablement === null &&
+				!otherEnabler &&
+				merged.instanceId !== null
+					? await hasApprovedOffWebhookEnablement({
+							db: scope.env.APP_DB,
+							orgId: scope.savedPackage.userId,
+							instanceId: merged.instanceId,
+							triggerName: primary.name,
+							enablerUserId: scope.actorId,
+						})
+					: false
+			return {
+				trigger: ref,
+				instanceId: merged.instanceId,
+				enablement: enablement
+					? {
+							id: enablement.id,
+							state: enablement.state,
+							enabledByYou: !otherEnabler,
+						}
+					: null,
+				canEdit: canEditPrimary,
+				mappings,
+				instances,
+				canAddInstance:
+					canEditPrimary && !emailTopic && merged.instanceId !== null,
+				...(hasApprovedOffEnablement ? { hasApprovedOffEnablement: true } : {}),
+			}
+		},
 	)
-	const listed = await listCredentialsForViewer({
-		env: scope.env,
-		request: scope.request,
-	})
+	const [triggers, listed] = await Promise.all([
+		Promise.all(triggerReads),
+		options.tab === undefined || options.tab === 'credentials'
+			? listCredentialsForViewer({
+					env: scope.env,
+					request: scope.request,
+					actorPersonalOrgId: scope.actorPersonalOrgId,
+				})
+			: [],
+	])
 	return {
 		ok: true,
 		package: {

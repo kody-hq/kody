@@ -8,6 +8,8 @@ import {
 	publishedArtifactNeedsPackageBindingRebuild,
 } from '#worker/package-runtime/pre-binding-artifact-repair.ts'
 import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
+import { memoizeReadPerRequest } from '#worker/request-context.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	loadPackageManifestForSource,
@@ -99,23 +101,40 @@ export async function resolveSavedPackageForPackageAppSlug(input: {
 	db: D1Database
 	userId: string
 	slug: string
+	boundPackageId?: string
+	load?: () => Promise<PackageAppSlugLookup | null>
 }): Promise<PackageAppSlugLookup | null> {
-	return await resolvePackageAppSlugWithFreshnessCache({
-		userId: input.userId,
-		slug: input.slug,
-		load: async () => {
-			const savedPackage = await resolveSavedPackageRef(input.db, {
+	// Routing, visit authorization, and serving each resolve the slug; the
+	// request memo shares one lookup, miss included, which the freshness cache
+	// deliberately does not retain.
+	return await memoizeReadPerRequest({
+		key: JSON.stringify([
+			'package-app-slug',
+			input.userId,
+			input.slug,
+			input.boundPackageId,
+		]),
+		load: () =>
+			resolvePackageAppSlugWithFreshnessCache({
 				userId: input.userId,
-				ref: input.slug,
-				match: 'slug',
-				followRedirects: true,
-			})
-			if (!savedPackage) return null
-			return {
-				savedPackage,
-				retired: getPackageNameLeaf(savedPackage.name) !== input.slug,
-			}
-		},
+				slug: input.slug,
+				...(input.boundPackageId && { boundPackageId: input.boundPackageId }),
+				load:
+					input.load ??
+					(async () => {
+						const savedPackage = await resolveSavedPackageRef(input.db, {
+							userId: input.userId,
+							ref: input.slug,
+							match: 'slug',
+							followRedirects: true,
+						})
+						if (!savedPackage) return null
+						return {
+							savedPackage,
+							retired: getPackageNameLeaf(savedPackage.name) !== input.slug,
+						}
+					}),
+			}),
 	})
 }
 
@@ -155,17 +174,20 @@ export async function loadInvokeManifestBySourceId(input: {
 	sourceId: string
 	/** Load this published commit instead of the serving one. */
 	commit?: string | null
+	resolvedSource?: EntitySourceRow
 }): Promise<LoadedPackageManifest> {
-	const source = await loadSourceRowWithFreshnessCache({
-		userId: input.userId,
-		sourceId: input.sourceId,
-		load: () =>
-			loadPackageSourceRowForUser({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.sourceId,
-			}),
-	})
+	const source =
+		input.resolvedSource ??
+		(await loadSourceRowWithFreshnessCache({
+			userId: input.userId,
+			sourceId: input.sourceId,
+			load: () =>
+				loadPackageSourceRowForUser({
+					env: input.env,
+					userId: input.userId,
+					sourceId: input.sourceId,
+				}),
+		}))
 	return await loadPackageManifestForSource({
 		env: input.env,
 		userId: input.userId,

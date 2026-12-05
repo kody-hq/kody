@@ -4,7 +4,11 @@ import {
 	resolvePackageExportPath,
 } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
-import type { ModuleSourceParseError } from '#worker/module-source.ts'
+import {
+	isPlainJavaScriptModule,
+	type ModuleSourceParseError,
+	plainJavaScriptTypeSyntaxAdvice,
+} from '#worker/module-source.ts'
 import { UserCodeError } from '#worker/user-code-error.ts'
 import {
 	getBarePackageNameFromSpecifier,
@@ -93,13 +97,19 @@ function formatQuotedList(values: ReadonlyArray<string>) {
  * the unscoped root (`fs` covers `fs/promises`). This is a host runtime
  * affordance, not a framework special case.
  */
-const nodeBuiltinPackageNames = new Set([
+export const nodeBuiltinPackageNames = new Set([
 	'_http_agent',
 	'_http_client',
 	'_http_common',
 	'_http_incoming',
 	'_http_outgoing',
 	'_http_server',
+	'_stream_duplex',
+	'_stream_passthrough',
+	'_stream_readable',
+	'_stream_transform',
+	'_stream_wrap',
+	'_stream_writable',
 	'_tls_common',
 	'_tls_wrap',
 	'assert',
@@ -428,7 +438,10 @@ function formatUnparseableBareImportFilesMessage(
 ) {
 	return (
 		`Package entry source could not be parsed for bare-import dependency checks (${failures.map(formatBareImportParseFailure).join('; ')}). ` +
-		'Fix the syntax so publish can verify declared dependencies before advancing published_commit.'
+		'Fix the syntax so publish can verify declared dependencies before advancing published_commit.' +
+		(failures.some(({ path }) => isPlainJavaScriptModule(path))
+			? ` ${plainJavaScriptTypeSyntaxAdvice}`
+			: '')
 	)
 }
 

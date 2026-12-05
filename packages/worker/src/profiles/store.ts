@@ -6,7 +6,10 @@
  * type `profile`) never feed a person's roles or org binding, so these writes
  * do not bump `orgs.access_epoch`.
  */
-import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import {
+	readStoredOrgPermissions,
+	type OrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
 import {
 	maxProfileDepth,
 	profilePurgeAfterDays,
@@ -204,7 +207,10 @@ export async function loadProfileGrants(
 			list.push(grant)
 			byProfile.set(row.subject_id, list)
 		}
-		grant.permissions.push(row.permission)
+		for (const permission of readStoredOrgPermissions([row.permission])) {
+			if (!grant.permissions.includes(permission))
+				grant.permissions.push(permission)
+		}
 	}
 	return byProfile
 }

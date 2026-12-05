@@ -221,8 +221,8 @@ export const EnvSchema = object({
 	// Highlight worker service binding. Optional: tests and single-worker
 	// local fallback to plaintext tokens when the binding is absent.
 	HIGHLIGHT: optionalFetcherSchema,
-	// Repo push queue worker (`kody-push-queue`). Optional: tests and local
-	// single-worker dev keep the isolate-local receive-pack wait path.
+	// Repo push queue worker (`kody-push-queue`). Every plain-repo push goes
+	// through it; without the binding (local dev) pushes get a retryable 503.
 	REPO_PUSH_QUEUE: optionalFetcherSchema,
 	STORAGE_RUNNER: requiredDurableObjectNamespaceSchema(
 		'Missing STORAGE_RUNNER binding for durable execute and job storage.',
@@ -318,6 +318,7 @@ export const EnvSchema = object({
 	EXECUTE_INTERPRETABLE_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	MCP_SEARCH_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	RECAP_EVENTS: optionalAnalyticsEngineDatasetSchema,
+	CLIENT_VERSION_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	D1_REPLICA_READ_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	ONBOARDING_FUNNEL_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	PACKAGE_APP_LEGACY_EVENTS: optionalAnalyticsEngineDatasetSchema,
@@ -460,6 +461,7 @@ export const EnvSchema = object({
 	// /__maintenance/status-incidents returns not-configured and the status
 	// worker skips emit (sweep polling remains the backstop).
 	STATUS_INCIDENT_EVENT_SECRET: optionalNonEmptyStringSchema,
+	STATUS_MANUAL_INCIDENT_ORIGIN: optionalNonEmptyStringSchema,
 	// Dedicated canary OAuth access token for the hourly authenticated MCP
 	// execute fallback. Timestamp-only fleet heartbeat never stores this.
 	MCP_EXECUTE_HEALTH_CANARY_ACCESS_TOKEN: optionalNonEmptyStringSchema,

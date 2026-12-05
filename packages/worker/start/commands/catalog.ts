@@ -12,8 +12,8 @@ export function commandCatalog(
 	session: SessionInfo | null,
 	slug: string | undefined,
 	pathname: string,
-): Command[] {
-	const commands: Command[] = [
+): Array<Command> {
+	const commands: Array<Command> = [
 		['Documentation', '/docs', 'help guides'],
 		['Community', '/community', 'discover packages install'],
 		['Pricing', '/pricing', 'plans'],

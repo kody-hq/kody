@@ -91,7 +91,13 @@ type AppCheckConsoleError = {
 }
 
 type AppCheckIssue = {
-	kind: 'page_status' | 'console' | 'accessibility' | 'lighthouse'
+	/** `audit_not_run`: a check tool failed, which says nothing about the app. */
+	kind:
+		| 'page_status'
+		| 'console'
+		| 'accessibility'
+		| 'lighthouse'
+		| 'audit_not_run'
 	message: string
 }
 
@@ -268,6 +274,9 @@ function summarize(input: {
 	rules: ReadonlyArray<AppCheckAccessibilityRule>
 }): string {
 	const [top, ...rest] = input.issues
+	if (top?.kind === 'audit_not_run') {
+		return `Result: FAIL. Not every audit ran, so this is not a clean result. ${input.issues.map((issue) => issue.message).join(' ')} That is a kody app check problem, not a finding about the app; run \`kody app check\` again, and report it if it repeats.`
+	}
 	if (top) {
 		const more =
 			rest.length > 0
@@ -300,11 +309,10 @@ export function buildAppCheckReport(input: {
 		lighthouse: input.lighthouse,
 		consoleErrors,
 	})
-	for (const variant of input.axe) {
-		if (!variant.error) continue
+	for (const [reason, variants] of axeNotRun(input.axe)) {
 		issues.push({
-			kind: 'accessibility',
-			message: `axe could not check ${variant.viewport} ${variant.colorScheme}: ${sentence(firstLine(variant.error))}`,
+			kind: 'audit_not_run',
+			message: `axe did not run on ${variants.join(', ')}, so accessibility there was not checked: ${sentence(reason)}`,
 		})
 	}
 	return {
@@ -322,6 +330,21 @@ export function buildAppCheckReport(input: {
 		lighthouse: { ...input.lighthouse, thresholds: lighthouseThresholds },
 		console: { errors: consoleErrors, entries: input.consoleEntries },
 	}
+}
+
+/** Variants axe could not check, grouped by the first line of the error. */
+function axeNotRun(
+	variants: ReadonlyArray<AppCheckVariantAxe>,
+): Map<string, Array<string>> {
+	const byReason = new Map<string, Array<string>>()
+	for (const variant of variants) {
+		if (variant.error === undefined) continue
+		const reason = firstLine(variant.error) || 'unknown error'
+		const names = byReason.get(reason) ?? []
+		names.push(`${variant.viewport} ${variant.colorScheme}`)
+		byReason.set(reason, names)
+	}
+	return byReason
 }
 
 function inlineCode(text: string): string {
@@ -356,8 +379,18 @@ export function formatAppCheckMarkdown(report: AppCheckReport): string {
 
 	lines.push('', '## Accessibility violations', '')
 	const rules = report.accessibility.rules
+	const notRun = axeNotRun(report.accessibility.variants)
+	const checkedVariants = report.accessibility.variants.filter(
+		(variant) => variant.error === undefined,
+	).length
 	if (rules.length === 0) {
-		lines.push('None found.')
+		lines.push(
+			notRun.size === 0
+				? 'None found.'
+				: checkedVariants === 0
+					? 'Not checked: axe did not run.'
+					: 'None found in the variants axe checked.',
+		)
 	} else {
 		for (const rule of rules.slice(0, markdownListLimit)) {
 			const selectors = rule.selectors
@@ -376,14 +409,8 @@ export function formatAppCheckMarkdown(report: AppCheckReport): string {
 			),
 		)
 	}
-	const axeErrors = report.accessibility.variants.filter(
-		(variant) => variant.error,
-	)
-	for (const variant of axeErrors) {
-		lines.push(
-			'',
-			`axe could not check ${variant.viewport} ${variant.colorScheme}: ${firstLine(variant.error ?? '')}`,
-		)
+	for (const [reason, variants] of notRun) {
+		lines.push('', `axe did not run on ${variants.join(', ')}: ${reason}`)
 	}
 
 	lines.push('', '## Lighthouse scores', '')

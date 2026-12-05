@@ -3,6 +3,11 @@
 Each person picks which notification kinds reach them on which channel from
 **Account → Notifications** (`/account/notifications`).
 
+The
+[account settings service](../../../packages/worker/src/app/account-notifications.ts)
+loads those choices, applies edits, and registers or replaces browser
+subscriptions. Delivery uses the separate [send-time check](#the-one-check).
+
 ## Model
 
 - The catalog lives in `packages/worker/universal/notification-catalog.ts`:
@@ -50,11 +55,11 @@ The Waiting page is not part of this system.
   (RFC 8291) on WebCrypto.
 - `VAPID_PRIVATE_KEY` is a base64url 32-byte P-256 scalar Worker secret, with
   optional `VAPID_SUBJECT`. Production syncs both from GitHub Actions secrets,
-  each preview deploy generates a fresh key, and local dev sets one in
-  `packages/worker/.env` to try push. Without it, browser push is off and the
-  Browsers section says so. Changing the key invalidates every browser
-  subscription; the Notifications page resubscribes this browser on the next
-  visit.
+  each preview generates a key on its first deploy and keeps it across
+  redeploys, and local dev sets one in `packages/worker/.env` to try push.
+  Without it, browser push is off and the Browsers section says so. Changing the
+  key invalidates every browser subscription; the Notifications page
+  resubscribes this browser on the next visit.
 - `browser_push_subscriptions` holds one row per browser profile with a
   per-device switch. The Browser column is the account-level switch per kind.
 - `public/push-sw.js` shows the notification and opens same-origin URLs only.

@@ -8,6 +8,7 @@ import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.
 import { buildBillingFailureAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { formatTimestampDate as formatCancelDate } from '../components/local-timestamp.tsx'
+import { giftTrialCheckoutCopy } from './gift-trial-checkout-copy.tsx'
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import {
@@ -41,6 +42,10 @@ import {
 	billingPortalMutationOptions,
 } from '../billing-checkout.ts'
 import { ReferredByPanel } from './account-billing-referred-by.tsx'
+import { loadBillingReferrals } from '#start/server/account-collections'
+import { PageSection } from '../components/page-section.tsx'
+import { createPageQuery } from '../page-query.ts'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 
 import {
 	colors,
@@ -148,6 +153,11 @@ const subscriptionStatusBadgeTone = {
 	muted: 'neutral',
 } satisfies Record<SubscriptionStatusTone, BadgeTone>
 
+const billingReferralsQuery = createPageQuery(
+	'loadBillingReferrals',
+	loadBillingReferrals,
+)
+
 export function AccountBillingPage({
 	payload,
 	currentHref,
@@ -156,7 +166,8 @@ export function AccountBillingPage({
 	currentHref: string
 }) {
 	const capture = useSubmitterScope()
-	const [promoCode, setPromoCode] = useState('')
+	const { actorKey } = useMatchedPageScope()
+	const [promoCode, setPromoCode] = useState(payload.promoFromLink?.code ?? '')
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(
 			payload.error ?? payload.notice ?? null,
@@ -198,7 +209,7 @@ export function AccountBillingPage({
 	>(null)
 	const [selectedIntervalByPlan, setSelectedIntervalByPlan] = useState<
 		Record<PaidTier, BillingInterval>
-	>({ pro: 'month' })
+	>({ pro: payload.promoFromLink?.interval ?? 'month' })
 	function applyPayload(payload: AccountBillingLoaderData) {
 		setFeedback(
 			createUiFeedback(
@@ -395,7 +406,7 @@ export function AccountBillingPage({
 								tone="muted"
 								href={billing.usageHref ?? orgOverviewPath(billing.org.slug)}
 							>
-								view usage
+								View usage
 							</TextLink>
 						</div>
 						{statusInfo && statusInfo.tone !== 'action' ? (
@@ -414,6 +425,21 @@ export function AccountBillingPage({
 							<p css={descriptionCss}>
 								Your subscription is scheduled to cancel on{' '}
 								{formatCancelDate(billing.cancelAt)}.
+							</p>
+						) : null}
+						{billing.giftTrialCheckout ? (
+							<p css={descriptionCss}>
+								{giftTrialCheckoutCopy(
+									billing.giftTrialCheckout,
+									selectedIntervalByPlan.pro === 'year' ||
+										Boolean(promoCode.trim()),
+								)}
+							</p>
+						) : billing.temporaryProEndsAt ? (
+							<p css={descriptionCss}>
+								Your temporary Pro access ends on{' '}
+								{formatCancelDate(billing.temporaryProEndsAt)}. Subscribe below
+								to keep Pro.
 							</p>
 						) : null}
 						{billing.creditsEligible && billing.creditsHref ? (
@@ -446,120 +472,134 @@ export function AccountBillingPage({
 						) : null}
 					</AccountManagementPanel>
 
-					{billing.referralProgram ? (
-						<AccountManagementPanel
-							title="Refer a friend"
-							description={
-								payload.org.personal
-									? 'Share your link. When someone signs up with it, or an existing Free user adds you under Referred by within 72 hours of signing up and before their first payment, you both get one month of Pro once they verify their email and pay their first invoice. There is no cap. This link credits your personal account; each organization has its own link on its billing page.'
-									: `Share ${orgName}'s link. When someone signs up with it, or an existing Free user adds @${payload.org.slug} under Referred by within 72 hours of signing up and before their first payment, ${orgName} gets one month of Pro and so do they, once they verify their email and pay their first invoice (an owner of ${orgName} also needs a verified email). There is no cap. Rewards from this link go to ${orgName}, not your personal account; your personal link is on your personal billing page.`
-							}
-						>
-							<div
-								css={{
-									display: 'grid',
-									gap: spacing.sm,
-								}}
-							>
-								<div css={fieldCss}>
-									<label htmlFor="referral-share-url" css={fieldLabelCss}>
-										{payload.org.personal
-											? 'Your referral link'
-											: `${orgName}'s referral link`}
-									</label>
-									<div
-										css={{
-											display: 'flex',
-											flexWrap: 'wrap',
-											gap: spacing.sm,
-											alignItems: 'center',
-										}}
+					<PageSection
+						query={billingReferralsQuery(actorKey, {
+							orgSlug: payload.org.slug,
+						})}
+						label="Referrals"
+						loadWhenVisible
+						minBlockSize="8rem"
+						placeholder={<AccountManagementPanel title="Refer a friend" />}
+					>
+						{(referralProgram) =>
+							referralProgram ? (
+								<div css={{ display: 'grid', gap: spacing.md }}>
+									<AccountManagementPanel
+										title="Refer a friend"
+										description={
+											payload.org.personal
+												? 'Share your link. When someone signs up with it, or an existing Free user adds you under Referred by within 72 hours of signing up and before their first payment, you both get one month of Pro once they verify their email and pay their first invoice. There is no cap. This link credits your personal account; each organization has its own link on its billing page.'
+												: `Share ${orgName}'s link. When someone signs up with it, or an existing Free user adds @${payload.org.slug} under Referred by within 72 hours of signing up and before their first payment, ${orgName} gets one month of Pro and so do they, once they verify their email and pay their first invoice (an owner of ${orgName} also needs a verified email). There is no cap. Rewards from this link go to ${orgName}, not your personal account; your personal link is on your personal billing page.`
+										}
 									>
-										<Input
-											id="referral-share-url"
-											type="url"
-											readOnly
-											value={billing.referralProgram.shareUrl}
+										<div
 											css={{
-												flex: '1 1 16rem',
+												display: 'grid',
+												gap: spacing.sm,
 											}}
-										/>
-										<CopyTextButton
-											value={billing.referralProgram.shareUrl}
-											idleLabel="Copy link"
-											variant="ghost"
-											size="sm"
-											ariaLabel="Copy referral link"
-										/>
-									</div>
-								</div>
-								<MetadataGrid
-									items={[
-										{
-											label: 'Rewarded',
-											value: String(billing.referralProgram.rewardedCount),
-										},
-										{
-											label: 'Pending first payment',
-											value: String(billing.referralProgram.pendingCount),
-										},
-										{
-											label: 'Pro credit through',
-											value: billing.referralProgram.creditExpiresAt
-												? formatCancelDate(
-														billing.referralProgram.creditExpiresAt,
-													)
-												: 'None yet',
-										},
-									]}
-								/>
-								{billing.referralProgram.referrals.length > 0 ? (
-									<ul
-										css={{
-											margin: 0,
-											padding: 0,
-											listStyle: 'none',
-											display: 'grid',
-											gap: spacing.xs,
-										}}
-									>
-										{billing.referralProgram.referrals.map((item) => (
-											<li
-												key={`${item.createdAt}:${item.refereeUsername ?? 'unknown'}`}
-												css={descriptionCss}
-											>
-												{item.refereeUsername
-													? `@${item.refereeUsername}`
-													: 'A referred account'}{' '}
-												{item.status === 'rewarded' ? (
-													item.rewardedAt ? (
-														<>
-															earned {rewardRecipient} a month on{' '}
-															{formatCancelDate(item.rewardedAt)}
-														</>
-													) : (
-														`earned ${rewardRecipient} a month`
-													)
-												) : (
-													'is referred and has not paid yet'
-												)}
-											</li>
-										))}
-									</ul>
-								) : (
-									<p css={descriptionCss}>No one has used this link yet.</p>
-								)}
-							</div>
-						</AccountManagementPanel>
-					) : null}
+										>
+											<div css={fieldCss}>
+												<label htmlFor="referral-share-url" css={fieldLabelCss}>
+													{payload.org.personal
+														? 'Your referral link'
+														: `${orgName}'s referral link`}
+												</label>
+												<div
+													css={{
+														display: 'flex',
+														flexWrap: 'wrap',
+														gap: spacing.sm,
+														alignItems: 'center',
+													}}
+												>
+													<Input
+														id="referral-share-url"
+														type="url"
+														readOnly
+														value={referralProgram.shareUrl}
+														css={{
+															flex: '1 1 16rem',
+														}}
+													/>
+													<CopyTextButton
+														value={referralProgram.shareUrl}
+														idleLabel="Copy link"
+														variant="ghost"
+														size="sm"
+														ariaLabel="Copy referral link"
+													/>
+												</div>
+											</div>
+											<MetadataGrid
+												items={[
+													{
+														label: 'Rewarded',
+														value: String(referralProgram.rewardedCount),
+													},
+													{
+														label: 'Pending first payment',
+														value: String(referralProgram.pendingCount),
+													},
+													{
+														label: 'Pro credit through',
+														value: referralProgram.creditExpiresAt
+															? formatCancelDate(
+																	referralProgram.creditExpiresAt,
+																)
+															: 'None yet',
+													},
+												]}
+											/>
+											{referralProgram.referrals.length > 0 ? (
+												<ul
+													css={{
+														margin: 0,
+														padding: 0,
+														listStyle: 'none',
+														display: 'grid',
+														gap: spacing.xs,
+													}}
+												>
+													{referralProgram.referrals.map((item) => (
+														<li
+															key={`${item.createdAt}:${item.refereeUsername ?? 'unknown'}`}
+															css={descriptionCss}
+														>
+															{item.refereeUsername
+																? `@${item.refereeUsername}`
+																: 'A referred account'}{' '}
+															{item.status === 'rewarded' ? (
+																item.rewardedAt ? (
+																	<>
+																		earned {rewardRecipient} a month on{' '}
+																		{formatCancelDate(item.rewardedAt)}
+																	</>
+																) : (
+																	`earned ${rewardRecipient} a month`
+																)
+															) : (
+																'is referred and has not paid yet'
+															)}
+														</li>
+													))}
+												</ul>
+											) : (
+												<p css={descriptionCss}>
+													No one has used this link yet.
+												</p>
+											)}
+										</div>
+									</AccountManagementPanel>
 
-					{billing.referralProgram ? (
-						<ReferredByPanel
-							key={payload.org.slug}
-							orgSlug={payload.org.slug}
-							referredBy={billing.referralProgram.referredBy}
-						/>
-					) : null}
+									<ReferredByPanel
+										key={payload.org.slug}
+										orgSlug={payload.org.slug}
+										referredBy={referralProgram.referredBy}
+									/>
+								</div>
+							) : null
+						}
+					</PageSection>
 
 					{billing.cancelAt ? (
 						<AccountManagementPanel

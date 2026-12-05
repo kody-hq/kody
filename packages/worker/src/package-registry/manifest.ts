@@ -1,5 +1,6 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { listJsonSchemaSubsetProblems } from '@kody-internal/shared/json-schema-subset.ts'
+import { readPackageAppAssetsDirectoryValue } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import {
 	getPackageAppHostLabelLengthError,
 	isPackageAppHostLabelReservedPackageLeaf,
@@ -31,6 +32,8 @@ import {
 	type PackageAppAnonymousRealtimeMode,
 	type PackageExportTarget,
 	type PackageWebhookChallenge,
+	type WebhookFormFields,
+	type WebhookSignedPayload,
 } from './types.ts'
 
 const packageManifestPath = 'package.json'
@@ -484,13 +487,23 @@ export function getPackageAppClientExternals(manifest: AuthoredPackageJson) {
  * assets directory.
  */
 export function getPackageAppAssetsDirectory(manifest: AuthoredPackageJson) {
-	const assetsDirectory = manifest.kody.app?.assets?.trim()
+	return getPackageAppAssetsDeclaration(manifest)?.directory ?? null
+}
+
+export function getPackageAppAssetsDeclaration(manifest: AuthoredPackageJson) {
+	const assets = manifest.kody.app?.assets
+	const assetsDirectory = readPackageAppAssetsDirectoryValue(assets)?.trim()
 	if (!assetsDirectory) return null
 	const normalized = normalizePackageWorkspacePath(assetsDirectory).replace(
 		/\/+$/,
 		'',
 	)
-	return normalized.length > 0 ? normalized : null
+	return normalized.length > 0
+		? {
+				directory: normalized,
+				immutablePrefixes: typeof assets === 'object' ? assets.immutable : [],
+			}
+		: null
 }
 
 /** `kody.app.realtime.anonymous`, or null when the app has not opted in. */
@@ -523,7 +536,8 @@ export type PackageWebhookHmacVerificationEntry = {
 	secretName?: string
 	encoding: 'hex' | 'base64'
 	prefix?: string
-	signedPayload?: 'body' | 'timestamp.body'
+	signedPayload?: WebhookSignedPayload
+	formFields?: WebhookFormFields
 	profile?: 'standard-webhooks'
 }
 
@@ -621,6 +635,9 @@ export function listPackageWebhooks(
 									: {}),
 								...(webhook.verification.signedPayload !== undefined
 									? { signedPayload: webhook.verification.signedPayload }
+									: {}),
+								...(webhook.verification.formFields !== undefined
+									? { formFields: webhook.verification.formFields }
 									: {}),
 								...(webhook.verification.profile
 									? { profile: webhook.verification.profile }
@@ -1956,6 +1973,12 @@ export function buildPackageSearchDocument(
 			webhook.verification.type !== 'oidc-jwt' &&
 			webhook.verification.signedPayload
 				? `signed:${webhook.verification.signedPayload}`
+				: '',
+			webhook.verification &&
+			webhook.verification.type !== 'url-secret' &&
+			webhook.verification.type !== 'oidc-jwt' &&
+			webhook.verification.formFields
+				? `form-fields:${webhook.verification.formFields}`
 				: '',
 			webhook.replay?.timestampHeader
 				? `replay-timestamp:${webhook.replay.timestampHeader}:${webhook.replay.timestampFormat ?? ''}`

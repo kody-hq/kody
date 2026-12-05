@@ -86,8 +86,6 @@ export function pageFixture(
 		enabled: true,
 		orgSlug: 'jane',
 		personalOrg: true,
-		teams: [],
-		attachableOrgs: [],
 		contexts: [contextFixture(), sharedBuildbox, offlineServer],
 		chain: chainFixture([
 			{ kind: 'context', id: 'ec_server', usable: true },

@@ -43,6 +43,7 @@ import {
 	PackageAppInstallDialog,
 } from '../components/package-app-install.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
+import { ExperimentBadge } from '../components/experiment-badge.tsx'
 import { AccountSectionTabs } from './account-section-tabs.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
@@ -52,9 +53,10 @@ import {
 	type PackageSecurityAuditDetailView,
 } from '#universal/package-security-audit-rubric.ts'
 import {
-	visuallyHiddenCss,
+	layoutMaxWidths,
 	type ButtonSize,
 	type ButtonVariant,
+	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
 
 const galleryAudit: PackageSecurityAuditDetailView = {
@@ -89,8 +91,13 @@ const galleryAudit: PackageSecurityAuditDetailView = {
 	},
 }
 
-const variants: ButtonVariant[] = ['primary', 'secondary', 'ghost', 'danger']
-const sizes: ButtonSize[] = ['xs', 'sm', 'md', 'lg']
+const variants: Array<ButtonVariant> = [
+	'primary',
+	'secondary',
+	'ghost',
+	'danger',
+]
+const sizes: Array<ButtonSize> = ['xs', 'sm', 'md', 'lg']
 
 /**
  * One section per shared component. `npm run ui:verify` screenshots, scans,
@@ -133,6 +140,11 @@ const uiGallerySections: ReadonlyArray<{
 					</Button>
 					<Button href="/docs" variant="secondary">
 						Secondary link
+					</Button>
+				</GalleryRow>
+				<GalleryRow label="pending">
+					<Button type="button" pending pendingLabel="Saving…">
+						Save
 					</Button>
 				</GalleryRow>
 			</>
@@ -362,6 +374,17 @@ const uiGallerySections: ReadonlyArray<{
 						Escape hides it until focus leaves.
 					</Tooltip>
 				</Button>
+			</GalleryRow>
+		),
+	},
+	{
+		id: 'experiment-badge',
+		title: 'Experiment badge',
+		render: () => (
+			<GalleryRow label="after a link label">
+				<a href="#experiment-badge" css={{ color: colors.text }}>
+					Files <ExperimentBadge id="gallery-experiment-badge" />
+				</a>
 			</GalleryRow>
 		),
 	},
@@ -809,7 +832,7 @@ function GalleryRow(props: { label: string; children: ReactNode }) {
 const pageCss = {
 	display: 'grid',
 	gap: spacing.xl,
-	maxWidth: '72rem',
+	maxWidth: layoutMaxWidths.extended,
 	margin: '0 auto',
 	padding: `${spacing.xl} 0`,
 }

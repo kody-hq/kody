@@ -16,13 +16,14 @@ banner and applies no code, so this folder is dead code that can go at any time.
 
 ## Files
 
-| File                             | Role                                                                                                             |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `offer.ts`                       | End time, list prices, discount percents, copy, countdown format, pre-paint script. Browser safe.                |
-| `countdown.ts`                   | One client timer for the countdown, the end-of-sale hide, and dismissal (`localStorage`).                        |
-| `banner.tsx`                     | `BlackFridaySiteBar` and `BlackFridayWorkspaceCard`.                                                             |
-| `server.ts`                      | Eligibility (`blackFridayOfferAvailable`), shell data, and the checkout code. Holds the code names. Server only. |
-| `black-friday-2026.node.test.ts` | Tests for all of the above, including checkout through `startWebsiteCheckout`.                                   |
+| File                                           | Role                                                                                              |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `offer.ts`                                     | End time, list prices, discount percents, copy, countdown format, pre-paint script. Browser safe. |
+| `countdown.ts`                                 | One client timer for the countdown, the end-of-sale hide, and dismissal (`localStorage`).         |
+| `banner.tsx`                                   | `BlackFridaySiteBar` and `BlackFridayWorkspaceCard`.                                              |
+| `server.ts`                                    | Eligibility and the checkout code. Holds the code names. Server only.                             |
+| `../../server/black-friday-workspace-offer.ts` | Reads eligibility for the visible workspace card after the page opens.                            |
+| `black-friday-2026.node.test.ts`               | Tests for all of the above, including checkout through `startWebsiteCheckout`.                    |
 
 The end time and prices in `offer.ts` must match the Stripe promotion codes
 (`expires_at` 1796457599, 25% off once, 50% off for 2 months). Server HTML never
@@ -38,12 +39,13 @@ first paint, and hides the banner for a visitor who dismissed it.
 3. `packages/worker/start/components/workspace-layout.tsx`: remove the
    `BlackFridayWorkspaceCard` import and its mount in `<main>` (the
    `fullPanel ? null : ...` expression around it goes too).
-4. `packages/worker/start/server/shell.ts`: remove the `loadBlackFridayBanner`
+4. `packages/worker/start/server/shell.ts`: remove the `isBlackFridayActive`
    import and the `blackFridayBanner` field of the shell data.
 5. `packages/worker/src/app/handlers/org-billing.ts` (`startWebsiteCheckout`):
-   remove the `resolveBlackFridayCheckoutPromo` import and the `else` branch
-   that calls it. `promoIsOptional` is then always false: remove it, the
-   `!reserved` fallthrough, and the full-price retry in the `catch`.
+   remove the `isBlackFridayYearlyCode` fallback, `isExpiredBlackFridayCode`
+   guard, and the `resolveBlackFridayCheckoutPromo` import and its `else`
+   branch. `promoIsOptional` is then always false: remove it, the `!reserved`
+   fallthrough, and the full-price retry in the `catch`.
 6. `packages/worker/src/billing/checkout-promo.ts`: remove
    `hasBlockingPromoClaim` (only this campaign reads it).
 7. `packages/worker/tsconfig-worker.json`, `tsconfig-start-tests.json`, and

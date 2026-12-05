@@ -9,10 +9,8 @@ import {
 import { getCommunityListingById } from '#worker/community/repo.ts'
 import { getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
 import { deferWork } from '#worker/deferred-work.ts'
-import {
-	anonymousHtmlEdgeCacheHeader,
-	workerDefaultCache,
-} from '#app/anonymous-html-edge-cache.ts'
+import { anonymousHtmlEdgeCacheHeader } from '#app/anonymous-html-edge-cache.ts'
+import { workerDefaultCache } from '#app/worker-default-cache.ts'
 
 type CommunityIconParams = { iconCommit: string; listingId: string }
 

@@ -477,7 +477,7 @@ export function createDatabase(
 										String(left['next_run_at']).localeCompare(
 											String(right['next_run_at']),
 										),
-									) as T[],
+									) as Array<T>,
 								}
 							}
 							if (
@@ -496,7 +496,7 @@ export function createDatabase(
 										String(left['next_run_at']).localeCompare(
 											String(right['next_run_at']),
 										),
-									) as T[],
+									) as Array<T>,
 								}
 							}
 							if (
@@ -521,7 +521,7 @@ export function createDatabase(
 										}))
 										.sort((left, right) =>
 											String(left['name']).localeCompare(String(right['name'])),
-										) as T[],
+										) as Array<T>,
 								}
 							}
 							if (
@@ -541,7 +541,7 @@ export function createDatabase(
 									).map((row) => ({
 										id: row['id'],
 										published_commit: row['published_commit'],
-									})) as T[],
+									})) as Array<T>,
 								}
 							}
 							if (
@@ -565,7 +565,7 @@ export function createDatabase(
 														String(name ?? '') &&
 													row['entry_point'] === entryPoint,
 											),
-									) as T[],
+									) as Array<T>,
 								}
 							}
 							if (
@@ -582,7 +582,7 @@ export function createDatabase(
 										String(right['updated_at']).localeCompare(
 											String(left['updated_at']),
 										),
-									) as T[],
+									) as Array<T>,
 								}
 							}
 							if (
@@ -597,11 +597,11 @@ export function createDatabase(
 										String(right['updated_at']).localeCompare(
 											String(left['updated_at']),
 										),
-									) as T[],
+									) as Array<T>,
 								}
 							}
 							if (query.includes('FROM org_limit_overrides')) {
-								return { results: [] as T[] }
+								return { results: [] as Array<T> }
 							}
 							throw new Error(`Unsupported all query: ${query}`)
 						},

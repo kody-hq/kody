@@ -14,14 +14,16 @@ import {
 	type GrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
 import {
-	isOrgPermission,
-	withoutRetiredOrgPermissions,
+	readStoredOrgPermissions,
 	type OrgGrantResourceType,
 	type OrgPermission,
 	type OrgResourceType,
 } from '@kody-internal/shared/org-permissions.ts'
 import { mintPersonId } from '@kody-internal/shared/owner-person-ids.ts'
-import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import {
@@ -181,10 +183,8 @@ export function isGrantResourceType(value: string): value is GrantResourceType {
 	return (grantResourceTypes as ReadonlyArray<string>).includes(value)
 }
 
-const orgRoleValues = ['owner', 'admin', 'member', 'billing'] as const
-
 function isOrgRole(value: string): value is OrgRole {
-	return (orgRoleValues as ReadonlyArray<string>).includes(value)
+	return (orgRoles as ReadonlyArray<string>).includes(value)
 }
 
 function isGrantPreset(value: string): value is GrantPreset {
@@ -941,7 +941,7 @@ function groupGrantRows(rows: ReadonlyArray<GrantJoinRow>): Array<GrantView> {
 		if (row.permission) grant.permissions.push(row.permission)
 	}
 	for (const grant of byId.values()) {
-		grant.permissions.sort()
+		grant.permissions = readStoredOrgPermissions(grant.permissions).sort()
 	}
 	return [...byId.values()]
 }
@@ -1177,12 +1177,7 @@ function parseStoredInvite(row: InviteRow): StoredInvite {
 		? parseJsonStringList(row.permissions_json, `Invite ${row.id} permissions`)
 		: null
 	const permissions = permissionValues
-		? withoutRetiredOrgPermissions(permissionValues).map((permission) => {
-				if (!isOrgPermission(permission)) {
-					throw new Error(`Invite ${row.id} has permission ${permission}.`)
-				}
-				return permission
-			})
+		? readStoredOrgPermissions(permissionValues)
 		: null
 	return {
 		id: row.id,

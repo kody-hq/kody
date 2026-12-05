@@ -1,5 +1,8 @@
 import { expect, test } from 'vitest'
-import { credentialStampMaxModuleScanBytes } from '#worker/credentials/credential-stamp.ts'
+import {
+	credentialStampMaxModuleScanBytes,
+	scanCredentialStamp,
+} from '#worker/credentials/credential-stamp.ts'
 import {
 	buildCredentialPatternCheck,
 	type CredentialTreeChunkRequest,
@@ -7,6 +10,7 @@ import {
 	planCredentialTreeScan,
 	scanCredentialTreeChunk,
 	scanCredentialTreeChunkModules,
+	scanPlannedCredentialStamp,
 } from './credential-pattern-check.ts'
 
 function overTheWire<Value>(value: Value): Value {
@@ -119,6 +123,26 @@ const describedCredentials = {
 	BILLING: { description: 'Billing API key.' },
 	STALE: { description: 'No longer used.' },
 }
+
+test.each([true, false])(
+	'persisted stamp scan preserves keys and findings (has modules: %s)',
+	async (hasModules) => {
+		const files = hasModules
+			? tree(describedCredentials)
+			: { 'package.json': manifest(describedCredentials) }
+		const plan = await planCredentialTreeScan(files, 60, true)
+		if ('sizeLimitMessage' in plan) throw new Error(plan.sizeLimitMessage)
+		const { scanner, requests } = chunkedScanner(files, 60)
+		await expect(
+			scanPlannedCredentialStamp({
+				manifest: files['package.json'],
+				plan: plan.stamp,
+				scanner,
+			}),
+		).resolves.toEqual(await scanCredentialStamp(files))
+		if (hasModules) expect(requests.length).toBeGreaterThan(3)
+	},
+)
 
 async function expectChunkedMatchesInProcess(files: Record<string, string>) {
 	const inProcess = await buildCredentialPatternCheck(files)

@@ -1,7 +1,15 @@
 import { loadModuleSourceParser } from '#worker/module-source.ts'
-import { expect, test } from 'vitest'
+import { expect, expectTypeOf, test } from 'vitest'
+import {
+	type WebhookSignedPayload,
+	webhookSignedPayloadValues,
+} from '@kody-internal/shared/webhook-signed-payload.ts'
+import type { PackageWebhookListItem } from '#universal/loader-data.ts'
+import type { WebhookVerificationConfig } from '#worker/webhooks/types.ts'
+import { webhookVerificationPublicSchema } from '#worker/mcp/capabilities/webhooks/shared.ts'
 import {
 	buildPackageSearchProjection,
+	getPackageAppAssetsDeclaration,
 	getPackageAppAssetsDirectory,
 	getPackageAppClientReadableCookieNames,
 	getPackageAppClientEntryPath,
@@ -14,9 +22,31 @@ import {
 	assertKodyDescriptionLength,
 	KODY_DESCRIPTION_MAX_LENGTH,
 	packageWebhookDefinitionSchema,
+	packageWebhookHmacVerificationSchema,
 } from './types.ts'
 
 const parser = await loadModuleSourceParser()
+
+test('manifest and public webhook verification share the signed payload enum and types', () => {
+	const authored =
+		packageWebhookHmacVerificationSchema.shape.signedPayload.unwrap()
+	const publicOutput = webhookVerificationPublicSchema
+		.unwrap()
+		.options[0].shape.signedPayload.unwrap()
+	expect(authored.options).toEqual(webhookSignedPayloadValues)
+	expect(publicOutput).toBe(authored)
+
+	type LoaderHmac = Extract<
+		PackageWebhookListItem['verification'],
+		{ type: 'hmac-sha1' | 'hmac-sha256' }
+	>
+	expectTypeOf<LoaderHmac['signedPayload']>().toEqualTypeOf<
+		WebhookSignedPayload | undefined
+	>()
+	expectTypeOf<WebhookVerificationConfig['signedPayload']>().toEqualTypeOf<
+		WebhookSignedPayload | undefined
+	>()
+})
 
 test('Standard Webhooks requires all replay headers and the fixed symmetric scheme', () => {
 	const webhook = {
@@ -174,6 +204,10 @@ test('parseAuthoredPackageJson accepts kody.app.client and kody.app.assets next 
 	expect(getPackageAppEntryPath(manifest)).toBe('src/app.ts')
 	expect(getPackageAppClientEntryPath(manifest)).toBe('src/client.tsx')
 	expect(getPackageAppAssetsDirectory(manifest)).toBe('public')
+	expect(getPackageAppAssetsDeclaration(manifest)).toEqual({
+		directory: 'public',
+		immutablePrefixes: [],
+	})
 	expect(getPackageAppClientExternals(manifest)).toEqual([])
 
 	const workerOnly = parse('@kentcdodds/worker-app', {
@@ -202,6 +236,46 @@ test('parseAuthoredPackageJson accepts kody.app.client and kody.app.assets next 
 		{ mode: 'published' },
 	)
 	expect(published.kody.app).toEqual({ entry: './app/router.ts' })
+})
+
+test('normalizes immutable asset directory declarations and rejects unsafe paths', () => {
+	const assets = (value: unknown) =>
+		parse('@kentcdodds/browser-app', {
+			app: { entry: './app.ts', assets: value },
+		})
+	expect(
+		getPackageAppAssetsDeclaration(
+			assets({
+				directory: './public/',
+				immutable: ['./chunks/', 'vendor/icons'],
+			}),
+		),
+	).toEqual({
+		directory: 'public',
+		immutablePrefixes: ['chunks', 'vendor/icons'],
+	})
+	for (const prefix of [
+		'',
+		' ',
+		'.',
+		'../chunks',
+		'foo/../chunks',
+		'/chunks',
+		'C:/chunks',
+		'foo//chunks',
+		'chunks\\images',
+		'**/*.js',
+	]) {
+		expect(() =>
+			assets({ directory: './public', immutable: [prefix] }),
+		).toThrow('Invalid package.json')
+	}
+	expect(() => assets({ directory: 'public', immutable: [] })).toThrow(
+		'Invalid package.json',
+	)
+	expect(() => assets({ directory: '/public', immutable: ['chunks'] })).toThrow(
+		'Invalid package.json',
+	)
 })
 
 test('kody.app.cookies.clientReadable accepts bounded non-empty names', () => {
@@ -689,6 +763,74 @@ test('kody.emits mcp: true opts a topic into MCP Events; false or absent does no
 			},
 		}),
 	).toThrow(/expected boolean[\s\S]*\.mcp/)
+})
+
+test('form-sorted webhook signing accepts delivery-ID-only replay and no timestamp', () => {
+	const verification = {
+		type: 'hmac-sha1',
+		header: 'x-form-signature',
+		secretName: 'formSigningKey',
+		encoding: 'base64',
+		signedPayload: 'url.form-sorted',
+	}
+	for (const replay of [undefined, { deliveryIdHeader: 'x-delivery-id' }]) {
+		const manifest = parse(
+			'@kentcdodds/sentry-bridge',
+			sentryHook({ verification, replay }),
+			sentryExports,
+		)
+		expect(manifest.kody.webhooks?.[0]?.verification).toEqual(verification)
+		expect(manifest.kody.webhooks?.[0]?.replay).toEqual(replay)
+	}
+})
+
+test.each(['received', 'dedupe'] as const)(
+	'form-signed webhooks preserve formFields %s',
+	(formFields) => {
+		const verification = {
+			...hmac('x-form-signature', 'formSigningKey'),
+			signedPayload: 'url.form-sorted',
+			formFields,
+		}
+		const manifest = parse(
+			'@kentcdodds/sentry-bridge',
+			sentryHook({ verification }),
+			sentryExports,
+		)
+		expect(manifest.kody.webhooks?.[0]?.verification).toEqual(verification)
+	},
+)
+
+test('formFields requires form signing', () => {
+	expect(() =>
+		parse(
+			'@kentcdodds/sentry-bridge',
+			sentryHook({
+				verification: {
+					...hmac('x-form-signature', 'formSigningKey'),
+					signedPayload: 'body',
+					formFields: 'dedupe',
+				},
+			}),
+			sentryExports,
+		),
+	).toThrow(/verification.formFields requires signedPayload "url.form-sorted"/)
+})
+
+test('form-signed webhooks cannot use JSON params mode', () => {
+	const verification = {
+		...hmac('x-form-signature', 'formSigningKey'),
+		signedPayload: 'url.form-sorted',
+	}
+	expect(() =>
+		parse(
+			'@kentcdodds/sentry-bridge',
+			sentryHook({ verification, inputMode: 'params' }),
+			sentryExports,
+		),
+	).toThrow(
+		/Form-signed webhooks receive the request; inputMode "params" requires a JSON body/,
+	)
 })
 
 test('parseAuthoredPackageJson accepts kody.webhooks with verification, replay, challenge, and trusted rate limits', () => {

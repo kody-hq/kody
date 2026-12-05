@@ -97,8 +97,9 @@ async function setup() {
 	}
 	const partition = async (source: string) =>
 		await partitionSecretPlaceholderRequestPlacementHits({
-			db,
+			env,
 			ownerId,
+			sourceId: null,
 			baseUrl,
 			hits: await findSecretPlaceholderRequestPlacements({
 				'src/index.ts': source,
@@ -117,10 +118,10 @@ test('a body placeholder the Key does not allow blocks and links its approval pa
 	expect(allowed).toEqual([])
 	expect(blocked).toHaveLength(1)
 	const link = new URL(blocked[0]!.approvalUrl!)
-	expect(link.pathname).toBe('/connect/secrets')
+	expect(link.pathname).toBe('/@owneruser/-/connect/secrets')
 	expect(link.searchParams.get('name')).toBe('apiKey')
 	expect(link.searchParams.get('placement')).toBe('body')
-	expect(link.searchParams.get('org')).toBe('owneruser')
+	expect(link.searchParams.has('org')).toBe(false)
 	expect(link.searchParams.get('credential')).toBe(id)
 	const message = formatSecretPlaceholderRequestPlacementNotice({
 		hits: blocked,

@@ -1,16 +1,14 @@
 /** @jsxImportSource @emotion/react */
 import { textSearch, withoutTextSearch } from '../filter-search.ts'
-import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
+import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { AccountMcpServersPage } from '../pages/account-mcp-servers.tsx'
-import { loadMcpServersPage } from '#start/server/account-collections'
+import { mcpServersPageQuery as pageQuery } from '../mcp-servers-query.ts'
 import { documentHead } from '../components/document-head.ts'
-const pageQuery = createPageQuery('loadMcpServersPage', loadMcpServersPage, {
-	staleTime: 60_000,
-})
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/mcp-servers_/new')({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: ['q'],
 		workspaceSwitch: { section: 'mcp-servers', suffix: ['new'] },
 		navigation: { rail: 'workspace', item: 'credentials' },

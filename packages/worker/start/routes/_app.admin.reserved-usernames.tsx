@@ -12,6 +12,7 @@ const pageQuery = createPageQuery(
 
 export const Route = createFileRoute('/_app/admin/reserved-usernames')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'admin', item: 'reserved-usernames' },
 	},
 	context: ({ location }) => ({

@@ -5,6 +5,7 @@ import { loadVerifyEmailDestination } from '#start/server/action-page'
 import { VerifyEmailRoute } from '../pages/verify-email.tsx'
 
 export const Route = createFileRoute('/verify-email-destination')({
+	staticData: { sessionVerification: 'page-data' },
 	server: { handlers: { HEAD: verifyEmailDestinationHead } },
 	preload: false,
 	staleTime: Infinity,

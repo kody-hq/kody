@@ -45,7 +45,7 @@ export type FocusStop = {
 }
 
 /** `truncated` is the stop limit when the tab order had not wrapped by then. */
-export type FocusSweep = { stops: FocusStop[]; truncated: number | null }
+export type FocusSweep = { stops: Array<FocusStop>; truncated: number | null }
 
 /**
  * Tab through the page (or one container) the way a keyboard user would and
@@ -75,7 +75,7 @@ export async function sweepFocus(
 			marker.remove()
 		}
 	}, options.within ?? null)
-	const stops: FocusStop[] = []
+	const stops: Array<FocusStop> = []
 	const maxStops = options.maxStops ?? 80
 	for (let index = 0; index <= maxStops; index++) {
 		if (index < maxStops) await page.keyboard.press('Tab')
@@ -170,7 +170,7 @@ export async function sweepFocus(
 
 export function describeFocusProblems({ stops, truncated }: FocusSweep) {
 	const problems = stops.flatMap((stop) => {
-		const problems: string[] = []
+		const problems: Array<string> = []
 		if (!stop.hasIndicator)
 			problems.push(`${stop.description}: no visible focus indicator`)
 		if (!stop.onScreen)

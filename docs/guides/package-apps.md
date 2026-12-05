@@ -606,18 +606,26 @@ npx @kodycodes/cli@latest dev --target prod    # local app, real Kody
 CLI) into the Kody cache. It holds the hosted origin, platform, runtime, jobs
 and highlight workers, and `kody dev` starts them under local wrangler with
 local D1, Durable Objects, KV, R2, queues, workflows and worker loaders. Each
-rebuild saves the working tree into that local Kody through the real
-`packageSave` route, and every request runs through the hosted package app
-runtime. Mapped local deps (`.kody/deps.json` and `package.json#kody.localDeps`,
-the same maps `kody execute --local` reads) that the package imports, directly
-or through another mapped dep, are saved first, each under the name it is mapped
-as. Editing a mapped dep re-saves it and the packages that import it. Like
-hosted Kody, local Kody only saves packages in the app's own scope, so a mapped
-dep from another scope (an `@danj` app mapping `kody:@someone/shared`) stops the
-save before anything is saved, with a message naming the dep and its mapped
-path. Fork the dep into the app's scope (for example as `@danj/shared`), then
-import and map that copy. Nothing is proxied to hosted Kody, and nothing you do
-locally touches your hosted account.
+rebuild syncs the working tree to that local Kody over loopback Git, so the 5
+MiB JSON request limit for `POST /v1/packages` does not apply to local dev. App
+requests run through the same package app runtime as hosted Kody; static assets
+are served from disk. Mapped local deps (`.kody/deps.json` and
+`package.json#kody.localDeps`, the same maps `kody execute --local` reads) that
+the package imports, directly or through another mapped dep, are saved first,
+each under the name it is mapped as. Editing a mapped dep re-saves it and the
+packages that import it. Like hosted Kody, local Kody only saves packages in the
+app's own scope, so a mapped dep from another scope (an `@danj` app mapping
+`kody:@someone/shared`) stops the save before anything is saved, with a message
+naming the dep and its mapped path. Fork the dep into the app's scope (for
+example as `@danj/shared`), then import and map that copy. A package only
+bundles files inside its own folder, so a mapped dep that imports a file outside
+it (`import { greet } from '../../shared/greet.ts'`) also fails the save, naming
+the dep and the import. Move or copy that file into the dep. Local Kody starts
+with an empty org, so importing a package from the app's own scope that is not
+mapped (an `@danj` app importing `kody:@danj/shared` with no map entry) fails
+the save with a tip to map it in `.kody/deps.json` or
+`package.json#kody.localDeps`. Nothing is proxied to hosted Kody, and nothing
+you do locally touches your hosted account.
 
 So under `kody dev` the hosted code runs for:
 
@@ -635,7 +643,10 @@ Only the edges of the system are mocked, as listed in
 [Boundary mocks in `kody dev`](#boundary-mocks-in-kody-dev). Local state (D1,
 Durable Objects, the local account and its API token) lives under
 `<kody cache>/dev-state/<hash of the package root>`, outside the package, and
-survives restarts. Delete that directory to start over.
+survives restarts. To start over, pass `--reset-storage` to `kody dev` or
+`kody execute --target mock` from the package directory: it deletes that
+directory and the mock session store, prints one line naming both, and refuses
+with `dev_state_in_use` while another process still uses the state.
 
 `--target prod` and mock execute code outside package exports use a lighter
 working-tree bridge instead. It runs the bundle in a local workerd and sends
@@ -655,10 +666,26 @@ To seed local package state, run
 `kody execute --local --target mock --invoke <export>` from the package
 directory, with the seed module declared in `package.json#exports`.
 `--file <path>` also works when the file is a declared package export. Execute
-attaches to a running `kody dev --target mock` for that package, or starts
-one-shot local Kody using the same persistent dev-state store. Inline code and
+attaches to a running `kody dev --target mock` for that package, whatever port
+it was started on, or starts one-shot local Kody using the same persistent
+dev-state store. That store is open in one process at a time: while a
+`kody dev --target mock` is still starting, or another one-shot execute holds
+it, execute fails with `dev_state_in_use` and names the process. The result ends
+with `Ran on this machine, via running kody dev (pid <pid>).` or
+`Ran on this machine, via a one-shot local Kody.`, and its `ranOn` is
+`{ kind: "local", id: "local", name: "this machine", via }`. These runs have no
+`usage` and never count toward your hosted execute allowance. Inline code and
 non-export files cannot directly access local package state; put storage
 operations in a package export and invoke it instead.
+
+A one-shot run pays for starting and stopping local Kody on every call. The
+first call also installs `@kodycodes/dev-runtime` into the Kody cache and
+applies the first-run D1 migrations; later calls reuse both. On an 8-core Linux
+machine a later one-shot call takes about 8 s: about 5 s to start the local
+workers, about 3 s to sync the package and run the export, and well under a
+second for CLI startup, migrations, the local login and shutdown. Slower or
+busier machines take longer. Attaching to a running `kody dev --target mock`
+skips the worker startup, so keep one running when you call exports repeatedly.
 
 ### Boundary mocks in `kody dev`
 
@@ -672,10 +699,9 @@ hosted binding is dropped from the local stack without an entry here.
   and `--passthrough <host,...>` opts hosts into the real network. Without a
   mocks file, public hosts reach the real network (private hosts need
   `--allow-private-network`), so `kody dev` is not offline.
-- **Third-party services that need a secret.** Mock them in `.kody/mocks.ts`.
-  Your code still sends `{{secret:...}}` placeholders, and the mock sees the
-  placeholder value from [Mock package secrets](#mock-package-secrets), never a
-  real credential.
+- **Third-party services that need a credential.** Mock them in
+  `.kody/mocks.ts`. The mock never sees a real credential; see
+  [Mock package secrets](#mock-package-secrets).
 - **Email delivery.** See [Email outbox](#email-outbox).
 - **Artifacts.** The local mock Cloudflare worker and a local git server hold
   package sources.
@@ -710,6 +736,10 @@ instead of a mail provider. Read it at `GET /__kody/dev/outbox` on the
 They attach to a running `kody dev` for the package, and start a one-shot local
 Kody otherwise. Subscriptions are enabled locally on every save, and `emit`
 validates the topic against the package manifest the same way hosted does.
+Inbound email (`email.message.received`) is the exception: like hosted Kody, it
+runs only for a sender you approve, so a save leaves it off and prints the local
+approval link while the app keeps serving. Once you approve a sender there,
+later saves keep that rule on.
 
 Jobs do not run on their schedule by default, so a save never sets off a burst
 of work. Pass `kody dev --run-jobs` to leave them on their real schedule in the
@@ -827,8 +857,11 @@ While it runs, `kody dev`:
 - rebuilds on save without dropping requests. A request that arrives during a
   rebuild waits for it, so you never get a `503` or the previous build.
 - serves build errors (`file:line:col` plus a code frame) and uncaught handler
-  errors (stack mapped to your `.ts` sources) as dev-only `500` pages until they
-  are fixed.
+  errors (message and stack) as dev-only `500` pages until they are fixed, and
+  prints them with their stack and reports them as `lastError` in
+  `/__kody/dev/status`. Without `--target mock` the stack is mapped to your
+  `.ts` sources; with it, frames point at the bundle local Kody built. Hosted
+  Kody never sends a stack.
 - streams the app's `console.*` output to the terminal, tagged by request.
 - reloads open HTML pages after each rebuild and shows build errors in an
   overlay. There is no HMR; `--no-live-reload` turns this off.
@@ -837,7 +870,11 @@ While it runs, `kody dev`:
   the same URLs as a published app. `packageContext.clientModuleUrl` points at
   the local client bundle.
 - uses a stable port per package and moves to the next free port when that one
-  is taken. `--port <n>` is used exactly.
+  is taken. `--port <n>` is used exactly. Either way, `kody dev fetch`,
+  `kody app check` and `kody execute --local --target mock` attach to it. With
+  `--target mock`, one `kody dev` runs per package, because the package's local
+  state is open in one process at a time; a second `--port` server is refused
+  with `dev_already_running`.
 - listens on `127.0.0.1` only. Pass `--host 0.0.0.0` (or `::`, or one LAN IP) to
   open the app from a phone or e-reader on the same network; it prints the
   `network:` URLs to open and a stderr warning that anyone on the network can
@@ -881,9 +918,12 @@ id and last error. After local mock and prod both look right, publish, then use
 ### Check app quality with `kody app check`
 
 Run `kody app check` during development and fix what it shows. From the package
-directory (or `kody app check ./my-package`), it starts the same `kody dev`
-preview, renders it in Chromium at desktop and mobile sizes in light and dark,
-and runs axe-core and Lighthouse. It writes these files to
+directory (or `kody app check ./my-package`), it renders the `kody dev` preview
+for the package in Chromium at desktop and mobile sizes in light and dark, and
+runs axe-core and Lighthouse. When `kody dev` is already running for the package
+with the same `--target` and `--org`, the check reuses that preview, including
+any mock data you seeded. Otherwise it starts its own preview with separate
+local state, which takes longer. It writes these files to
 `<package>/.kody/app-check/` (or `--out <dir>`):
 
 - `app-check.md`: a short summary for an agent's context window. It starts with
@@ -896,10 +936,15 @@ and runs axe-core and Lighthouse. It writes these files to
   `mobile-dark.png`.
 
 The check is optional. Pass or fail lives in the report, and the command exits
-non-zero only when the preview or the browser cannot start. The first run
-installs Playwright, axe-core, Lighthouse, and the Playwright Chromium browser
-into the Kody cache, then reuses them. The default folder has its own
-`.gitignore`, so the report stays out of git and the published snapshot.
+non-zero only when the preview or the browser cannot start, or when the package
+does not build. A broken build makes `kody dev` serve its build-error page
+instead of the app, so the check prints the build error and audits nothing. An
+audit that could not run (for example axe on one variant) is reported as not run
+with its error, never as a clean result. The first run installs Playwright,
+axe-core, and Lighthouse into the Kody cache and the Playwright Chromium browser
+into Playwright's browsers folder (`PLAYWRIGHT_BROWSERS_PATH` when set), then
+reuses them. The default folder has its own `.gitignore`, so the report stays
+out of git and the published snapshot.
 
 See also
 [Package lifecycle](./package-lifecycle.md#validate-and-test-before-publish) for
@@ -939,8 +984,8 @@ rewrite pass.
   [Write limiter implementation](../../packages/worker/src/package-runtime/package-app-default-rate-limit.ts).
 - **Dot-prefixed paths.** The `kody.app.assets` path resolver rejects
   dot-prefixed path segments such as `.env` and `.git`, with an exception for
-  `.well-known`. Keep secrets in Kody secrets and reference them with
-  `{{secret:name}}`.
+  `.well-known`. Keep secrets in Kody credentials, declare them in
+  `kody.credentials`, and use them through `credential(key)`.
   [Asset path resolver](../../packages/worker/src/package-runtime/package-app-assets-directory.ts).
 
 ## Smoke with appFetch
@@ -1865,10 +1910,14 @@ keep them out of the client bundle too, declare them as
   the page supplies an [import map](#import-maps-and-externals).
 - `assets` — a subdirectory of static files served as-is at
   `<appBasePath>/_assets/<path inside the directory>` with a content type
-  inferred from the extension (`.css`, `.png`, `.wasm`, `.woff2`, …), a
-  commit-scoped `ETag`, and `Cache-Control: private, max-age=300`. No TypeScript
-  compile, no bundling. Two root names are reserved because the platform answers
-  them first: `__version.json` (see
+  inferred from the extension (`.css`, `.png`, `.wasm`, `.woff2`, …) and a
+  commit-scoped `ETag`. The string form (for example `"./public"`) uses
+  `Cache-Control: private, max-age=300`. To opt in entire subdirectories of
+  content-hashed files, use
+  `{ "directory": "./public", "immutable": ["assets"] }`. See
+  [Static asset caching and rollbacks](#static-asset-caching-and-rollbacks). No
+  TypeScript compile, no bundling. Two root names are reserved because the
+  platform answers them first: `__version.json` (see
   [Service worker precache](#service-worker-precache)) and, when `client` is
   declared, anything shaped like the compiled module
   (`client.<16-char-hash>.js`). Publish rejects a root asset with either name;
@@ -2201,9 +2250,8 @@ inside the app (`${appBase}/`, `${appBase}/settings`) so the pages people spend
 time on are controlled; the root visit still gets the module straight from the
 platform with its immutable cache header.
 
-Static `assets` paths are not fingerprinted (they carry a commit-scoped `ETag`
-and a five-minute max-age), so precache them keyed by `publishedCommit` and drop
-old caches on activate.
+For ordinary static assets, precache by `publishedCommit` and drop old caches on
+activate.
 
 ### Troubleshooting
 
@@ -2236,6 +2284,45 @@ old caches on activate.
 Checked-in browser-ready `.js` served from the fetch handler with an explicit
 `Content-Type` is valid; `client` is the pit-of-success path for source you want
 compiled.
+
+## Static asset caching and rollbacks
+
+Use `assets.immutable` for content-hashed assets whose filenames change with
+their bytes. See
+[cache headers and edge caching](#cache-headers-and-edge-caching) or
+[serving history and rollbacks](#serving-history-and-rollbacks) for details.
+
+### Cache headers and edge caching
+
+Immutable caching requires explicit opt-in via `assets.immutable`. Each entry is
+a directory prefix relative to the assets directory, not a glob. List only
+directories whose filenames change whenever their bytes change, such as Vite's
+default hashed build output under `assets/`. Kody does not inspect filenames for
+hashes or special-case build tools. Other files keep the five-minute private
+cache.
+
+Opted-in files from a published commit get a one-year immutable cache header.
+The [app server](../../packages/worker/src/package-runtime/package-app-serve.ts)
+marks it public only for anonymous asset requests to an internet-visible app
+serving a commit approved for public visitors. Signed-in visitors and
+non-internet-visible apps receive private immutable responses. The
+[edge cache](../../packages/worker/src/package-runtime/package-app-immutable-asset-cache.ts)
+stores full anonymous GET responses from the selected commit, bypasses range and
+ETag-conditional requests, and matches entries to the current serving version.
+
+### Serving history and rollbacks
+
+If the selected commit lacks a file under an immutable prefix, Kody checks up to
+five previously served commits, newest first. Public visitors can only look back
+to commits recorded as serving while the app was internet-visible. Private apps
+also have serving history. History starts when this feature is deployed; older
+commits are not backfilled. A candidate must have opted the path in and still
+have its exact bytes in its retained snapshot. A never-published or purged hash,
+or one outside that window, returns `404` with `no-store`; Kody does not restore
+an old snapshot from Git. A browser can still reuse an immutable response it has
+already cached. When you republish a rollback, files in the rolled-back commit
+win; chunks from later served commits remain reachable while within that window
+and retained. Ordinary static assets never look back.
 
 ## WebAssembly
 

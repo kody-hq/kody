@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
+import { callCapabilityProxy } from '../src/capability-proxy.js'
 import {
 	generateContextKey,
 	importContextKey,
@@ -171,7 +172,15 @@ test('serial hops reuse one connection and the run summary splits Kody time from
 		privateKey: await importContextKey(privateKeyJwk),
 		hopStats,
 	})
-	for (let i = 0; i < 4; i++) await hop(scoped, apiUrl, i)
+	for (let i = 0; i < 4; i++) {
+		await callCapabilityProxy({
+			apiUrl,
+			token: 'unused',
+			fetchFn: scoped,
+			path: ['kody', 'usageGet'],
+			args: [{}],
+		})
+	}
 
 	assert.equal(hopStats.count, 4)
 	assert.deepEqual(
@@ -185,6 +194,17 @@ test('serial hops reuse one connection and the run summary splits Kody time from
 	assert.equal(summary.hopAccessP50Ms, 5)
 	assert.equal(summary.hopAccountP50Ms, 10)
 	assert.equal(summary.hopDispatchP50Ms, 7)
+	assert.equal(summary.hopAccountStateMs, 40)
+	assert.equal(summary.hopOperationMs, 32)
+	assert.equal(summary.hopDispatchMs, 28)
+	assert.equal(summary.hopServerMs, 192)
+	assert.equal(summary.hopLeaseMs, 80)
+	assert.equal(summary.hopReadCount, 4)
+	assert.equal(summary.hopWriteCount, 0)
+	assert.equal(summary.hopSamplesDropped, 0)
+	assert.equal(summary.hopOps[0]?.op, 'kody.usageGet')
+	assert.equal(summary.hopOps[0]?.count, 4)
+	assert.equal(summary.hopSlowest.length, 4)
 	assert.ok((summary.hopMaxMs ?? -1) >= (summary.hopP50Ms ?? 0))
 	assert.equal(summary.hopWireP50Ms !== undefined, true)
 	const line = hopSummaryLogLine('run_summary', hopStats, 99)
@@ -198,6 +218,52 @@ test('serial hops reuse one connection and the run summary splits Kody time from
 		line,
 		/slowest \d+ ms \(Kody 48, lease 20, (new|reused) connection\)/,
 	)
+})
+
+test('write lease and operation are disjoint on new servers, with no arguments in op keys', async () => {
+	const { privateKeyJwk } = await generateContextKey()
+	const hopStats: RunHopStats = { count: 0, totalMs: 0 }
+	const scoped = runScopedFetch({
+		apiUrl: 'https://api.example',
+		ecid: 'ec_test',
+		runId: 'run_write',
+		privateKey: await importContextKey(privateKeyJwk),
+		hopStats,
+		fetchFn: async () =>
+			new Response('', {
+				status: 500,
+				headers: {
+					'Server-Timing':
+						'auth;dur=14, accountState_auth;dur=5, write_lease;dur=3, write_lease_exclusive;dur=0, operation;dur=20, dispatch;dur=18',
+				},
+			}),
+	})
+	await assert.rejects(
+		callCapabilityProxy({
+			apiUrl: 'https://api.example',
+			token: 'unused',
+			org: 'private',
+			fetchFn: scoped,
+			path: ['kody', 'x'.repeat(100)],
+			args: ['private'],
+		}),
+	)
+	await scoped('https://api.example/v1/capability-proxy/call?private=hidden', {
+		method: 'POST',
+		body: JSON.stringify({ path: ['kody', 'untrusted'], args: ['private'] }),
+	})
+	const summary = summarizeHops(hopStats)
+	assert.equal(summary.hopWriteCount, 2)
+	assert.equal(summary.hopFailedCount, 2)
+	assert.equal(summary.hopServerMs, 74)
+	assert.equal(summary.hopAccountStateMs, 10)
+	assert.equal(summary.hopWriteLeaseMs, 6)
+	assert.equal(summary.hopOperationMs, 40)
+	assert.deepEqual(summary.hopOps.map(({ op }) => op).sort(), [
+		'/v1/capability-proxy/call',
+		'kody.' + 'x'.repeat(75),
+	])
+	assert.equal(summary.hopSlowest[0]?.failed, true)
 })
 
 test('parseServerTimingDurations reads dur per name and keeps the first of a name', () => {

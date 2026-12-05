@@ -15,6 +15,9 @@ import {
 export const ecpSignatureHeader = 'Kody-ECP-Signature'
 export const ecpSignatureNewKeyHeader = 'Kody-ECP-Signature-New'
 export const ecpRunHeader = 'Kody-ECP-Run'
+export const ecpGatewayHopTimingHeader = 'Kody-ECP-Gateway-Timing'
+export const capabilityProxyGatewayFetchPath =
+	'/v1/capability-proxy/gateway-fetch'
 
 export const ecpHttpClockSkewMs = 60_000
 export const ecpHttpNonceWindowMs = 120_000

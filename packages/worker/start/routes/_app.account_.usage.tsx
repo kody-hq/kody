@@ -10,6 +10,7 @@ const pageQuery = createPageQuery('loadUsagePage', loadUsagePage, {
 
 export const Route = createFileRoute('/_app/account_/usage')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'workspace', item: 'usage' },
 	},
 	server: { middleware: [creditTopUpHead] },

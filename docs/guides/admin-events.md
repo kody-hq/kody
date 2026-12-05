@@ -339,7 +339,7 @@ stops delivery on the next incident.
 
 There is no Queue / DLQ for these topics. A missing secret, a down main worker,
 or a failed invoke is logged and skipped. Packages that also reconcile
-`https://status.kody.codes/status.json` can catch an incident that is still
+`https://status.kody.build/status.json` can catch an incident that is still
 open, or still listed in recent history, on the next sweep. An incident that
 opens and resolves between polls can be missed. Probe recording never waits on
 fan-out.
@@ -369,7 +369,7 @@ type StatusIncidentResolvedEvent = {
 }
 ```
 
-`status_url` is the public status page (`https://status.kody.codes`).
+`status_url` is the public status page (`https://status.kody.build`).
 `component` is a status-page card id such as `app_db` or `app`. `detail` is the
 probe reason (`timeout`, `error`, …) or `null`. Timestamps are ISO-8601 UTC. The
 event omits probe logs, health-check bodies, user identities, secrets, and
@@ -941,25 +941,47 @@ permission to suspend an account.
 
 ## `d1.replica_reads.alert` (admins)
 
+Use this topic to page operators when D1 replica reads trigger too many primary
+retries or document failures. The
+[alert lane](../../packages/worker/src/d1-replica-read-alert.ts) checks the last
+15 minutes every 5 minutes and dispatches to admin packages, with
+`FIRST_PARTY_ORG_IDS` as additional recipients.
+
+### Telemetry
+
 Every request that reads a D1 replica session writes one point to the
 `D1_REPLICA_READ_EVENTS` Analytics Engine dataset
-(`kody_d1_replica_read_events`): whether it ran again on the primary (after a
-write or a failed replica read), whether the final response was a 5xx, whether a
-document route failed, and the Cloudflare colo. The `d1_replica_read_alert` lane
-runs every 5 minutes over the last 15 minutes and emits `d1.replica_reads.alert`
-when any threshold trips. The
-[lane](../../packages/worker/src/d1-replica-read-alert.ts) uses the admin
-dispatcher with `FIRST_PARTY_ORG_IDS` as additional recipients.
+(`kody_d1_replica_read_events`). The
+[point builder](../../packages/worker/src/d1-replica-read-events.ts) records
+whether it ran again on the primary (after a write or a failed replica read),
+whether the final response was a 5xx, whether a document route failed, and the
+Cloudflare colo. A point that retried also names its call site (method and route
+with owner and package names replaced, such as `GET /@:owner/-/billing` or
+`GET /_serverFn/b45a311a9b99`) and its cause (the write's verb and table, such
+as `UPDATE orgs`, or the replica error's first sentence, such as
+`Network connection lost`).
 
-| Trigger         | Threshold                                                 | Why                                                                             |
-| --------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `retry_rate`    | retries over 1% of replica reads, with at least 200 reads | a retry adds a second render; over 1% the replica is costing more than it saves |
-| `retry_burst`   | 50 retries                                                | a burst pages even when total traffic hides it in the rate                      |
-| `document_500s` | 3 document route 500s on requests that read a replica     | a page that failed after a replica read is user visible; 3 skips a single flake |
+### Thresholds and cooldown
+
+| Trigger         | Threshold                                                  | Why                                                                             |
+| --------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `retry_rate`    | retries over 1% of replica reads, with at least 10 retries | a retry adds a second render; over 1% the replica is costing more than it saves |
+| `retry_burst`   | 50 retries                                                 | a burst pages even when total traffic hides it in the rate                      |
+| `document_500s` | 3 document route 500s on requests that read a replica      | a page that failed after a replica read is user visible; 3 skips a single flake |
+
+A 15-minute window holds a median of about 50 replica reads, so a rate needs a
+count under it. In the first week of full rollout (late November 2026) no window
+had more than 6 retries, the primary rerun absorbed every one (no 5xx), and the
+two cards that fired on 4 and 6 retries were noise. Of the 56 retries that week,
+40 followed a write (28 from the billing page's Stripe refresh) and 16 followed
+transient replica errors (`Network connection lost`, one `D1 DB is overloaded`
+burst).
 
 A sustained spike keeps one `incident_key` (`d1-replica-alert-<UTC date>-<hour>`
 of the first breach) until 30 quiet minutes pass, and re-sends at most once per
 60-minute KV cooldown. A failed dispatch does not start the cooldown.
+
+### Event payload
 
 ```ts
 type D1ReplicaReadAlertEvent = {
@@ -976,10 +998,16 @@ type D1ReplicaReadAlertEvent = {
 	failed_responses: number
 	document_500s: number
 	colos: Array<{ colo: string; retries: number; failed_responses: number }>
+	retry_sites: Array<{
+		reason: 'write' | 'read_failed'
+		call_site: string
+		cause: string
+		retries: number
+	}>
 	triggers: Array<'retry_rate' | 'retry_burst' | 'document_500s'>
 	thresholds: {
 		retry_rate_percent: number
-		min_replica_reads: number
+		min_retries: number
 		retry_burst: number
 		document_500s: number
 	}
@@ -999,11 +1027,17 @@ type D1ReplicaReadAlertEvent = {
 
 `card` is ready for `@kody/kody-factory/create`: its `body` starts with
 `D1 replica alert:` and ends with the kill switch (set feature flag
-`d1-replica-reads` to `enabled:false`). `idempotencyKey` is the incident key, so
-a re-send during one incident can use the same key. The
+`d1-replica-reads` to `enabled:false`). The body lists the top five retry sites
+(`retry_sites`). A write retry is a request that opted in to replica reads and
+then wrote; its rerun keeps the permission checks and the write on the primary,
+so a stale replica grant never decides a write. Pages that sync on view (the
+billing page's Stripe refresh, a merge request's head refresh) produce a few; a
+hot call site among them should read the primary from the start. A read failure
+is the replica erroring. `idempotencyKey` is the incident key, so a re-send
+during one incident can use the same key. The
 [event builder](../../packages/worker/src/d1-replica-read-alert.ts) includes
-aggregate counts by colo, alert metadata, and a card stub, not request paths,
-SQL, or user, org, or package records.
+aggregate counts by colo and retry site, alert metadata, and a card stub, not
+raw request paths, SQL values, or user, org, or package records.
 
 ## `email.delivery.burst` (admins)
 

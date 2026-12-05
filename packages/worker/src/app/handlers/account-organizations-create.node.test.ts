@@ -1,3 +1,4 @@
+import type * as AuthorizeModule from '#worker/authorization/authorize.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -26,9 +27,9 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('#worker/authorization/authorize.ts', async () => {
-	const actual = await vi.importActual<
-		typeof import('#worker/authorization/authorize.ts')
-	>('#worker/authorization/authorize.ts')
+	const actual = await vi.importActual<typeof AuthorizeModule>(
+		'#worker/authorization/authorize.ts',
+	)
 	return {
 		...actual,
 		authorize: (...args: Array<unknown>) => mocks.authorize(...args),

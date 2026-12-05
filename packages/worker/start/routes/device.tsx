@@ -19,6 +19,7 @@ export const Route = createFileRoute('/device')({
 		},
 	},
 	staticData: {
+		sessionVerification: 'page-data',
 		documentNavigation: true,
 		shell: { preserveLoginReturn: true },
 	},

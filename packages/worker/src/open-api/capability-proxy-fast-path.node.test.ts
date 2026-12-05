@@ -72,6 +72,29 @@ test('packageStorageSql skips buildKodyToolContext and records pkg_host_tools an
 	])
 })
 
+test('packageStorageSqlBatch dispatches one host call for all statements', async () => {
+	const results = [{ rows: [{ n: 1 }] }, { rows: [{ n: 2 }] }]
+	const sqlBatch = vi.fn().mockResolvedValue(results)
+	mockFns.createCapabilityProxyPackageHostTools.mockResolvedValue({
+		packageStorageSqlBatch: sqlBatch,
+	})
+	const args = {
+		packageId: 'package-binding',
+		statements: [
+			{ query: 'select ? as n', params: [1] },
+			{ query: 'select ? as n', params: [2] },
+		],
+	}
+	await expect(
+		runCapabilityProxyCall({
+			ctx: fakeContext([]),
+			call: { path: ['kody', 'packageStorageSqlBatch'], args: [args] },
+		}),
+	).resolves.toEqual({ result: results })
+	expect(sqlBatch).toHaveBeenCalledExactlyOnceWith(args)
+	expect(mockFns.buildKodyToolContext).not.toHaveBeenCalled()
+})
+
 test('non-MCP kody capability passes singleCapabilityName to buildKodyToolContext and records tool_ctx and dispatch timing', async () => {
 	const listSpy = vi.fn().mockResolvedValue({ contexts: [] })
 	mockFns.buildKodyToolContext.mockResolvedValue({

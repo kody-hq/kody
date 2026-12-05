@@ -1,22 +1,23 @@
 /**
- * Owner approval of a credential placement request from `/connect/secrets`
- * (`placement=query,path,body`). Approving widens the stored placement to the
- * requested parts and records the owner opt-in for exactly those parts (plus
- * the ones already opted in), in the same audited batch. Only the website
- * calls this; agents can only build the link.
+ * Website approval of a credential placement request from `/connect/secrets`.
+ * Approving needs Write on the linked org or package credential. The audited
+ * update widens placement and records opt-in for the requested parts, preserving
+ * existing opt-ins.
  */
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { isReservedSecretName } from '#mcp/secrets/name-guards.ts'
 import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
+import { findSecret } from '#mcp/secrets/service.ts'
+import type { SecretScope } from '#mcp/secrets/types.ts'
+import type { StorageContext } from '#mcp/storage.ts'
 import {
 	AuthorizationError,
 	authorize,
 } from '#worker/authorization/authorize.ts'
-import {
-	readStoredCredentialPlacement,
-	updateCredentialFields,
-} from '#worker/credentials/credential-fields.ts'
+import { updateCredentialFields } from '#worker/credentials/credential-fields.ts'
 import {
 	credentialPermissionFamily,
 	credentialResource,
@@ -82,6 +83,60 @@ function requestedNames(names: ReadonlyArray<string>) {
 	)
 }
 
+/** Where the link's credential lives: `scope=package&packageId=` names a package's own. */
+export type PlacementApprovalTarget = {
+	scope: string
+	storagePackageId?: string
+	sessionId?: string
+}
+
+type PlacementLookup = {
+	scope: SecretScope
+	storageContext: StorageContext | null
+}
+
+const unsupportedPlacementTarget =
+	'Fill placement can only be approved for your own or a package credential. Ask for a new link without a session scope.'
+
+/** Null for a target a placement link may not name (session storage). */
+function placementLookupFor(
+	target: PlacementApprovalTarget | null | undefined,
+): PlacementLookup | null {
+	if (target?.sessionId?.trim()) return null
+	if (!target || target.scope === 'user') {
+		return target?.storagePackageId?.trim()
+			? null
+			: { scope: 'user', storageContext: null }
+	}
+	const packageId = target.storagePackageId?.trim()
+	if (target.scope !== 'package' || !packageId) return null
+	return {
+		scope: 'package',
+		storageContext: { packageId, sessionId: null, appId: null },
+	}
+}
+
+/** The run-time secret lookup, held to the link's scope. */
+async function findPlacementCredential(input: {
+	env: Env
+	orgId: OwnerId
+	name: string
+	lookup: PlacementLookup
+}) {
+	if (isReservedSecretName(input.name)) return null
+	const found = await findSecret({
+		env: input.env,
+		userId: input.orgId,
+		name: input.name,
+		scope: input.lookup.scope,
+		storageContext: input.lookup.storageContext,
+		includeExpired: true,
+	})
+	return found.credentialId
+		? { id: found.credentialId, placement: found.placement }
+		: null
+}
+
 const pinnedCredentialMismatch =
 	'This link was made for a different credential than the one saved under that name here. Open the link from the original error again, or ask for a new link.'
 
@@ -108,29 +163,23 @@ export async function pinnedCredentialMismatchFor(input: {
 	user: AuthenticatedAppUser
 	names: ReadonlyArray<string>
 	credentialId: string | null | undefined
-	/** Where the host update writes; pinned ids only name org-scope credentials. */
-	target?: { scope: string; storagePackageId?: string; sessionId?: string }
+	/** Where the host update writes: the org's own or one package's credentials. */
+	target?: PlacementApprovalTarget
 }): Promise<string | null> {
 	if (!input.credentialId) return null
 	const names = requestedNames(input.names)
 	if (names.length !== 1) return pinnedCredentialMismatch
-	const target = input.target
-	if (
-		target &&
-		(target.scope !== 'user' ||
-			target.storagePackageId?.trim() ||
-			target.sessionId?.trim())
-	) {
-		return pinnedCredentialMismatch
-	}
+	const lookup = placementLookupFor(input.target)
+	if (!lookup) return pinnedCredentialMismatch
 	const orgId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const stored = await readStoredCredentialPlacement({
-		db: input.env.APP_DB,
+	const stored = await findPlacementCredential({
+		env: input.env,
 		orgId,
 		name: names[0]!,
+		lookup,
 	})
 	return pinnedCredentialError({
 		credentialId: input.credentialId,
@@ -147,10 +196,13 @@ export async function loadCredentialPlacementApprovalView(input: {
 	parts: ReadonlyArray<string>
 	/** The exact credential the link was made for, when pinned. */
 	credentialId?: string | null
+	target?: PlacementApprovalTarget
 }): Promise<CredentialPlacementApprovalView | null> {
 	const parts = normalizePlacementApprovalParts(input.parts)
 	const names = requestedNames(input.names)
 	if (parts.length === 0 || names.length === 0) return null
+	const lookup = placementLookupFor(input.target)
+	if (!lookup) throw new McpCallerError(unsupportedPlacementTarget)
 	const orgId = ownerIdFromCaller({
 		request: input.user.request,
 		user: input.user.mcpUser,
@@ -161,10 +213,11 @@ export async function loadCredentialPlacementApprovalView(input: {
 		missingNames: [],
 	}
 	for (const name of names) {
-		const stored = await readStoredCredentialPlacement({
-			db: input.env.APP_DB,
+		const stored = await findPlacementCredential({
+			env: input.env,
 			orgId,
 			name,
+			lookup,
 		})
 		const pinned = pinnedCredentialError({
 			credentialId: input.credentialId,
@@ -205,6 +258,7 @@ export async function approveCredentialPlacement(input: {
 	parts: ReadonlyArray<string>
 	/** The exact credential the link was made for, when pinned. */
 	credentialId?: string | null
+	target?: PlacementApprovalTarget
 }) {
 	const parts = normalizePlacementApprovalParts(input.parts)
 	const names = requestedNames(input.names)
@@ -223,6 +277,13 @@ export async function approveCredentialPlacement(input: {
 			400,
 		)
 	}
+	const lookup = placementLookupFor(input.target)
+	if (!lookup) {
+		return operationResult(
+			{ ok: false, error: unsupportedPlacementTarget },
+			400,
+		)
+	}
 	const request = input.user.request
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	const db = input.env.APP_DB
@@ -233,7 +294,12 @@ export async function approveCredentialPlacement(input: {
 			plan: CredentialPlacementApprovalPlan
 		}> = []
 		for (const name of names) {
-			const stored = await readStoredCredentialPlacement({ db, orgId, name })
+			const stored = await findPlacementCredential({
+				env: input.env,
+				orgId,
+				name,
+				lookup,
+			})
 			const pinned = pinnedCredentialError({
 				credentialId: input.credentialId,
 				names,

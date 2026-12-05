@@ -6,38 +6,41 @@ import { redirect } from '@tanstack/react-router'
 import { accountReturnLocation } from './auth-return-location.ts'
 
 export const loadAccountPage = createServerFn({ method: 'GET' })
-	.validator((search: string) => {
+	.validator((input: string | { view: 'security' | 'data' }) => {
+		if (
+			typeof input === 'object' &&
+			input &&
+			(input.view === 'security' || input.view === 'data')
+		)
+			return { search: '', view: input.view }
+		const search = input
 		if (
 			typeof search !== 'string' ||
 			(search !== '' && !search.startsWith('?'))
 		)
 			throw new Error('Invalid search')
-		return search
+		return { search, view: 'profile' as const }
 	})
-	.handler(async ({ data: search }) => {
+	.handler(async ({ data: { search, view } }) => {
 		const [
 			{ getRequest, setResponseHeader },
 			{ setAuthSessionSecret },
 			{ requireAuthenticatedPageUser },
 			{ loadAccountConnectionsData },
 			{ loadAccountProfileData },
-			{ loadOnboardingData },
-			{ loadChecklist },
 		] = await Promise.all([
 			import('@tanstack/react-start/server'),
 			import('../../src/app/auth-session.ts'),
 			import('../../src/app/page-auth.ts'),
 			import('../../src/app/account-connections-data.ts'),
 			import('../../src/app/account-profile-data.ts'),
-			import('../../src/app/onboarding-data.ts'),
-			import('../../src/app/handlers/onboarding.ts'),
 		])
 		const appEnv = getStartRequestEnv()
 		setAuthSessionSecret(appEnv.COOKIE_SECRET)
 		const request = getRequest()
 		setResponseHeader('Cache-Control', 'private, no-store')
 		const pageUrl = new URL(request.url)
-		pageUrl.pathname = '/account'
+		pageUrl.pathname = view === 'profile' ? '/account' : `/account/${view}`
 		pageUrl.search = search
 		const user = await requireAuthenticatedPageUser(request, appEnv, {
 			redirectTo: accountReturnLocation(
@@ -53,27 +56,57 @@ export const loadAccountPage = createServerFn({ method: 'GET' })
 				statusCode: user.status,
 			})
 		}
-		const [accountProfile, accountConnections, onboarding] = await Promise.all([
-			loadAccountProfileData(user, appEnv),
-			loadAccountConnectionsData({ env: appEnv, userId: user.userId }),
-			loadOnboardingData({
-				env: appEnv,
-				requestUrl: pageUrl.href,
-				personId: personalOrgId(user.mcpUser.userId),
-				username: user.username,
-				emailVerified: user.emailVerified,
+		const [accountProfile, accountConnections] = await Promise.all([
+			loadAccountProfileData(user, appEnv, {
+				includeFormerEmails: view === 'security',
 			}),
+			view === 'security'
+				? loadAccountConnectionsData({ env: appEnv, userId: user.userId })
+				: null,
 		])
-		if (user.emailVerified)
-			onboarding.checklist = await loadChecklist(
-				appEnv,
-				personalOrgIdForPerson(user.mcpUser),
-				personalOrgId(user.mcpUser.userId),
-				user.username,
-				onboarding.hasMcpClient,
-				{ hasSecondMcpClient: onboarding.hasSecondMcpClient },
-			)
-		const payloads = { accountProfile, accountConnections, onboarding }
-		// Profile, Security and Data share this resource, but own distinct route heads.
+		const payloads = { accountProfile, accountConnections }
 		return { payloads }
 	})
+
+export const loadAccountDeleteConfirmation = createServerFn({
+	method: 'GET',
+}).handler(async () => {
+	const [{ loadPersonalCollection }, { readAccountHasUsablePassword }] =
+		await Promise.all([
+			import('./collection-context.ts'),
+			import('../../src/app/account-connections-data.ts'),
+		])
+	const { bindings, user } = await loadPersonalCollection('/account/data')
+	return {
+		hasUsablePassword: await readAccountHasUsablePassword(
+			bindings.APP_DB,
+			user.userId,
+		),
+	}
+})
+
+export const loadAccountOnboardingBanner = createServerFn({
+	method: 'GET',
+}).handler(async () => {
+	const [
+		{ loadPersonalCollection },
+		{ loadChecklist, loadOnboardingResumeProgress },
+	] = await Promise.all([
+		import('./collection-context.ts'),
+		import('../../src/app/handlers/onboarding.ts'),
+	])
+	const { bindings, user } = await loadPersonalCollection('/account')
+	if (!user.emailVerified) return null
+	const orgId = personalOrgIdForPerson(user.mcpUser)
+	const personId = personalOrgId(user.mcpUser.userId)
+	const progress = await loadOnboardingResumeProgress(bindings, orgId, personId)
+	const checklist = await loadChecklist(
+		bindings,
+		orgId,
+		personId,
+		user.username,
+		progress.hasMcpClient,
+		progress,
+	)
+	return { needsOnboarding: !progress.hasMcpClient, checklist }
+})

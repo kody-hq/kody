@@ -179,14 +179,55 @@ function setLocalState(
 	rememberBounded(isolateState, scope, state)
 }
 
-async function readEntry(env: BreakerEnv, scope: string, now: number) {
+/** A started anonymous usage read that a later gate call can await. */
+export type PackageAppUsageRead = {
+	kv: BreakerEnv['BUNDLE_ARTIFACTS_KV']
+	scope: string
+	generation: number
+	startedAt: number
+	pending: Promise<unknown>
+}
+
+/** Start the anonymous usage-denial KV read used by a package-app request. */
+export function prefetchAnonymousPackageAppUsage(
+	env: BreakerEnv,
+	ownerId: OwnerId,
+): PackageAppUsageRead | undefined {
+	if (!env.BUNDLE_ARTIFACTS_KV) return undefined
+	const scope = breakerScope(ownerId, null)
+	const startedAt = Date.now()
 	const cached = isolateState.get(scope)
-	if (cached && cached.expiresAt > now) return cached.entry
+	if (cached && cached.expiresAt > startedAt) return undefined
 	const generation = scopeGeneration.get(scope) ?? 0
-	const stored = await env.BUNDLE_ARTIFACTS_KV.get(
+	const pending = readStoredEntry(env, scope)
+	pending.catch(() => {}) // The gate observes this only after earlier checks pass.
+	return { kv: env.BUNDLE_ARTIFACTS_KV, scope, generation, startedAt, pending }
+}
+
+async function readStoredEntry(env: BreakerEnv, scope: string) {
+	return await env.BUNDLE_ARTIFACTS_KV.get(
 		`${breakerKeyPrefix}:${scope}`,
 		'json',
 	)
+}
+
+async function readEntry(
+	env: BreakerEnv,
+	scope: string,
+	now: number,
+	prefetched?: PackageAppUsageRead,
+) {
+	const cached = isolateState.get(scope)
+	if (cached && cached.expiresAt > now) return cached.entry
+	const generation = scopeGeneration.get(scope) ?? 0
+	const read =
+		prefetched?.scope === scope &&
+		prefetched.kv === env.BUNDLE_ARTIFACTS_KV &&
+		prefetched.generation === generation &&
+		now < prefetched.startedAt + isolateStateTtlMs
+			? prefetched
+			: undefined
+	const stored = await (read?.pending ?? readStoredEntry(env, scope))
 	const entry = isBreakerEntry(stored) ? stored : null
 	if ((scopeGeneration.get(scope) ?? 0) !== generation) {
 		const local = isolateState.get(scope)
@@ -194,7 +235,7 @@ async function readEntry(env: BreakerEnv, scope: string, now: number) {
 	}
 	rememberBounded(isolateState, scope, {
 		entry,
-		expiresAt: now + isolateStateTtlMs,
+		expiresAt: (read?.startedAt ?? now) + isolateStateTtlMs,
 	})
 	return entry
 }
@@ -313,6 +354,7 @@ export async function gatePackageAppUsage(input: {
 	/** The usage check; throws a usage denial when the org is over its limit. */
 	check: () => Promise<void>
 	waitUntil: (promise: Promise<unknown>) => void
+	prefetched?: PackageAppUsageRead
 	now?: number
 }): Promise<void> {
 	const clock = () => input.now ?? Date.now()
@@ -320,7 +362,7 @@ export async function gatePackageAppUsage(input: {
 	const scope = breakerScope(input.ownerId, input.actorId)
 	let entry: BreakerEntry | null
 	try {
-		entry = await readEntry(input.env, scope, now)
+		entry = await readEntry(input.env, scope, now, input.prefetched)
 	} catch (error) {
 		console.warn('package-app-usage-breaker-read-failed', error)
 		const outcome = await runCheck(input.env, input.check)

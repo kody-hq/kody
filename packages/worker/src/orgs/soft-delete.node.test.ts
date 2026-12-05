@@ -1,3 +1,4 @@
+import type * as BillingModule from './billing.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -9,7 +10,7 @@ import { provisionPersonalOrg } from './provision.ts'
 import { FreeOrgLimitError, countLiveFreeOwnedOrgs } from './billing.ts'
 
 vi.mock('./billing.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./billing.ts')>()
+	const actual = await importOriginal<typeof BillingModule>()
 	return {
 		...actual,
 		countLiveFreeOwnedOrgs: vi.fn(actual.countLiveFreeOwnedOrgs),

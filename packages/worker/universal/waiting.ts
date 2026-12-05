@@ -22,7 +22,6 @@ export const waitingItemKinds = [
 	'integration-auth',
 	'enablement-paused',
 	'secret-expired',
-	'publish-lock',
 	'publish-held',
 	'package-merge-requests',
 	'app-runs-as',
@@ -146,12 +145,6 @@ export type WaitingPausedEnablementSignal = {
 
 const waitingPausedEnablementCap = 3
 
-type WaitingLockedPackageSignal = {
-	id: string
-	name: string
-	kodyId: string
-}
-
 /** An internet-visible app whose latest publish waits for capability approval. */
 type WaitingHeldPublishSignal = {
 	id: string
@@ -197,7 +190,6 @@ export type WaitingSignals = {
 	integrationAuth: Array<WaitingIntegrationAuthSignal>
 	pausedEnablements: Array<WaitingPausedEnablementSignal>
 	expiredSecrets: Array<WaitingExpiredSecretSignal>
-	lockedPackages: Array<WaitingLockedPackageSignal>
 	heldPublishes?: Array<WaitingHeldPublishSignal>
 	mergeRequests?: Array<WaitingMergeRequestSignal>
 	appsWithoutRunsAs?: Array<WaitingAppRunsAsSignal>
@@ -239,7 +231,6 @@ const kindRank: Record<WaitingItemKind, number> = {
 	'integration-auth': 2,
 	'enablement-paused': 3,
 	'secret-expired': 4,
-	'publish-lock': 5,
 	'publish-held': 6,
 	'package-merge-requests': 7,
 	'app-runs-as': 7,
@@ -398,32 +389,6 @@ export function buildWaitingItems(
 		})
 	}
 
-	for (const pkg of signals.lockedPackages) {
-		const scope = packageScopeFromNameOrOwner({
-			packageName: pkg.name,
-			ownerUsername: signals.username,
-			kodyId: pkg.kodyId,
-		})
-		items.push({
-			id: `publish-lock:${pkg.id}`,
-			kind: 'publish-lock',
-			title: `${pkg.name} changes are protected`,
-			why: 'Review and merge a request to publish package changes.',
-			who: 'you',
-			doLabel: 'Review merge requests',
-			href: scope
-				? routes.communityPackageMergeRequests.href({
-						username: scope.ownerUsername,
-						kodyId: scope.kodyId,
-					})
-				: routes.communityPackageMergeRequests.href({
-						username: signals.username,
-						kodyId: pkg.kodyId,
-					}),
-			severity: 'block',
-		})
-	}
-
 	for (const pkg of signals.mergeRequests ?? []) {
 		const scope = packageScopeFromNameOrOwner({
 			packageName: pkg.name,
@@ -433,7 +398,7 @@ export function buildWaitingItems(
 		items.push({
 			id: `package-merge-requests:${pkg.id}`,
 			kind: 'package-merge-requests',
-			title: `${pkg.name} has ${String(pkg.count)} open merge requests`,
+			title: `${pkg.name} has ${String(pkg.count)} open merge ${pkg.count === 1 ? 'request' : 'requests'}`,
 			why: 'Review the proposed branch changes before they are merged into the default branch.',
 			who: 'you',
 			doLabel: 'Review merge requests',
@@ -518,6 +483,53 @@ export function buildWaitingItems(
 		})
 	}
 
+	return sortWaitingItems([
+		...items.map((item) => relocateWaitingHref(item, orgSlug)),
+		...buildWaitingOnboardingItems(signals, orgSlug),
+		...buildWaitingStatusItems(signals, orgSlug),
+	])
+}
+
+export function buildWaitingOnboardingItems(
+	signals: Pick<
+		WaitingSignals,
+		'onboardingDismissed' | 'onboardingRemaining' | 'emailVerified' | 'username'
+	>,
+	orgSlug: string,
+) {
+	if (signals.onboardingDismissed) return []
+	const items: Array<WaitingItem> = []
+	for (const step of signals.onboardingRemaining) {
+		if (step === 'verify-email' && !signals.emailVerified) continue
+		if (onboardingWaitingCoarseIdSet.has(step)) continue
+		items.push(
+			relocateWaitingHref(
+				{
+					id: `onboarding:${step}`,
+					kind: 'onboarding',
+					title: onboardingChecklistItemLabels[step],
+					why: 'Setup is still unfinished. Finish this step, or dismiss the checklist on Get started.',
+					who: 'you',
+					doLabel: 'Continue setup',
+					href: onboardingChecklistItemHref(step, signals.username),
+					severity: 'setup',
+				},
+				orgSlug,
+			),
+		)
+	}
+	return items
+}
+
+export function buildWaitingStatusItems(
+	signals: Pick<
+		WaitingSignals,
+		'entitlementCaps' | 'errorRate' | 'firstUseMissing'
+	>,
+	orgSlug: string,
+) {
+	const items: Array<WaitingItem> = []
+
 	for (const cap of signals.entitlementCaps) {
 		items.push({
 			id: `entitlement:${cap.resource}`,
@@ -550,42 +562,24 @@ export function buildWaitingItems(
 		})
 	}
 
-	if (!signals.onboardingDismissed) {
-		for (const step of signals.onboardingRemaining) {
-			if (step === 'verify-email' && !signals.emailVerified) continue
-			if (onboardingWaitingCoarseIdSet.has(step)) continue
-			items.push({
-				id: `onboarding:${step}`,
-				kind: 'onboarding',
-				title: onboardingChecklistItemLabels[step],
-				why: 'Setup is still unfinished. Finish this step, or dismiss the checklist on Get started.',
-				who: 'you',
-				doLabel: 'Continue setup',
-				href: onboardingChecklistItemHref(step, signals.username),
-				severity: 'setup',
-			})
-		}
-	}
-
-	for (const id of signals.firstUseMissing) {
+	for (const id of signals.firstUseMissing)
 		items.push(buildFirstUseWaitingItem(id))
-	}
+	return items.map((item) => relocateWaitingHref(item, orgSlug))
+}
 
-	return items
-		.map((item) => relocateWaitingHref(item, orgSlug))
-		.sort((left, right) => {
-			const severity =
-				severityRank[left.severity] - severityRank[right.severity]
-			if (severity !== 0) return severity
-			const kind = kindRank[left.kind] - kindRank[right.kind]
-			if (kind !== 0) return kind
-			if (left.kind === 'first-use' && right.kind === 'first-use') {
-				return firstUseItemRank(left.id) - firstUseItemRank(right.id)
-			}
-			if (left.id.endsWith('-more')) return 1
-			if (right.id.endsWith('-more')) return -1
-			return left.title.localeCompare(right.title)
-		})
+export function sortWaitingItems(items: ReadonlyArray<WaitingItem>) {
+	return [...items].sort((left, right) => {
+		const severity = severityRank[left.severity] - severityRank[right.severity]
+		if (severity !== 0) return severity
+		const kind = kindRank[left.kind] - kindRank[right.kind]
+		if (kind !== 0) return kind
+		if (left.kind === 'first-use' && right.kind === 'first-use') {
+			return firstUseItemRank(left.id) - firstUseItemRank(right.id)
+		}
+		if (left.id.endsWith('-more')) return 1
+		if (right.id.endsWith('-more')) return -1
+		return left.title.localeCompare(right.title)
+	})
 }
 
 function relocateWaitingHref(item: WaitingItem, orgSlug: string): WaitingItem {

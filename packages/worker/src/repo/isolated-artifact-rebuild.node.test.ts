@@ -1,5 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { getStagedJson, putStagedJson } from './chunked-kv-staging.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
 import {
 	createIsolatedArtifactRebuildRunner,
@@ -41,11 +43,10 @@ test('createIsolatedArtifactRebuildRunner returns null without bindings', () => 
 })
 
 test('runner touches staging TTL, fans out one target chunk per throwaway DO, and maps reset errors', async () => {
-	const put = vi.fn(async () => undefined)
-	const get = vi.fn(async () =>
-		JSON.stringify({ sourceFiles: { 'package.json': '{}' } }),
-	)
-	const del = vi.fn(async () => undefined)
+	const { kv: memory } = createMemoryKvNamespace()
+	const put = vi.fn(memory.put.bind(memory))
+	const get = vi.fn(memory.get.bind(memory))
+	const del = vi.fn(memory.delete.bind(memory))
 	const runIsolatedArtifactRebuild = vi.fn(async () => ({
 		ok: true,
 		message: 'rebuilt',
@@ -60,12 +61,23 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 	if (!runner) throw new Error('expected runner')
 
 	const stagingKey = `${isolatedArtifactRebuildStagingKeyPrefix}user-1:stage-1`
+	const staged = { sourceFiles: { 'package.json': '{}' } }
+	await putStagedJson({
+		kv: memory,
+		key: stagingKey,
+		value: staged,
+		expirationTtl: 60,
+	})
+	put.mockClear()
 	await runner.touch(stagingKey)
-	expect(get).toHaveBeenCalledWith(stagingKey, 'text')
-	expect(put).toHaveBeenCalledWith(
-		stagingKey,
-		JSON.stringify({ sourceFiles: { 'package.json': '{}' } }),
-		{ expirationTtl: 15 * 60 },
+	expect(put).toHaveBeenCalledWith(stagingKey, expect.any(String), {
+		expirationTtl: 15 * 60,
+	})
+	expect(put).toHaveBeenCalledWith(`${stagingKey}:chunk:0`, expect.anything(), {
+		expirationTtl: 15 * 60,
+	})
+	await expect(getStagedJson({ kv: memory, key: stagingKey })).resolves.toEqual(
+		staged,
 	)
 
 	const target = {
@@ -105,9 +117,25 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 	expect(resetOutcome.message).toContain(
 		'search({ entity: "guide:heavy_work_offload" })',
 	)
+	expect(resetOutcome.message).toContain('even on its own')
 	expect(resetOutcome.results).toEqual([
 		expect.objectContaining({ ok: false, target }),
 	])
+	expect(resetOutcome).not.toHaveProperty('retrySmallerBatch')
+
+	// Several builds shared the isolate, so none is "too large on its own".
+	runIsolatedArtifactRebuild.mockRejectedValueOnce(
+		new Error('Durable Object exceeded its CPU time limit and was reset.'),
+	)
+	await expect(
+		runner.run({
+			...runInput,
+			targets: [
+				target,
+				{ ...target, kind: 'app' as const, bundleKind: 'app' as const },
+			],
+		}),
+	).resolves.toMatchObject({ ok: false, retrySmallerBatch: true })
 
 	// Deploy resets must not be remapped to "package too large" — callers retry.
 	runIsolatedArtifactRebuild.mockRejectedValueOnce(
@@ -119,6 +147,7 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 
 	await runner.discard(stagingKey)
 	expect(del).toHaveBeenCalledWith(stagingKey)
+	expect(del).toHaveBeenCalledWith(`${stagingKey}:chunk:0`)
 })
 
 test('targets that build the same bundle share one isolate chunk', async () => {
@@ -342,4 +371,14 @@ test('persistUploaded runs one batch on a throwaway DO and maps an isolate reset
 		message: 'batch too big',
 		results: [{ ok: false, message: 'batch too big', target }],
 	})
+	const multiple = {
+		...request,
+		targets: [target, { ...target, entryPoint: 'src/another.ts' }],
+	}
+	runIsolatedUploadedBuildPersist.mockRejectedValueOnce(
+		new Error('Durable Object exceeded its CPU time limit and was reset.'),
+	)
+	await expect(
+		runner.persistUploaded(multiple, 'batch too big'),
+	).resolves.toMatchObject({ ok: false, retrySmallerBatch: true })
 })

@@ -26,7 +26,7 @@ import { SiteLink } from './site-link.tsx'
 import { withInstallOrg } from '#universal/community-search.ts'
 
 import { Tooltip } from './tooltip.tsx'
-import { Combobox } from './combobox.tsx'
+import { SelectCombobox } from './select-combobox.tsx'
 import { CopyTextButton } from './copy-text-button.tsx'
 
 import { matchesSearchQuery } from '#client/search-filter.ts'
@@ -82,6 +82,7 @@ function fileByteLength(data: PackageFilesLoaderData) {
 }
 
 declare module '@tanstack/history' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface HistoryState {
 		fileColumnNavigation?: boolean
 	}
@@ -702,10 +703,10 @@ function FileContent({
 								},
 							}}
 						>
-							<Combobox
+							<SelectCombobox
 								id={displayId}
 								label="File display"
-								selectOnly
+
 								minListWidth={144}
 								hideLabel
 								value={raw ? 'raw' : 'formatted'}

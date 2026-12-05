@@ -112,7 +112,7 @@ test('host approval URLs name the owning org so the page reads that org', () => 
 			storageContext: null,
 		}),
 	).toBe(
-		'https://kody.codes/connect/secrets?org=kody&name=rooms-wake-key-root&hosts=kody.kody.run',
+		'https://kody.codes/@kody/-/connect/secrets?name=rooms-wake-key-root&hosts=kody.kody.run',
 	)
 	expect(
 		buildSecretHostBulkApprovalUrlIfNeeded({
@@ -122,6 +122,6 @@ test('host approval URLs name the owning org so the page reads that org', () => 
 			hosts: ['api.example.com'],
 		}),
 	).toBe(
-		'https://kody.codes/connect/secrets?org=kody&names=a%2Cb&hosts=api.example.com',
+		'https://kody.codes/@kody/-/connect/secrets?names=a%2Cb&hosts=api.example.com',
 	)
 })

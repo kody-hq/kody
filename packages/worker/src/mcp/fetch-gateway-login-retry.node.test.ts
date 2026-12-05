@@ -1,3 +1,6 @@
+import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
+import type * as LoginSessionStoreModule from '#worker/credentials/login-session-store.ts'
+import type * as CredentialClientGatewayModule from '#mcp/credential-client-gateway.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
@@ -20,9 +23,7 @@ import {
 vi.mock(
 	'#worker/credentials/fill-placement-opt-ins.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
-		>()),
+		...(await importOriginal<typeof FillPlacementOptInsModule>()),
 		readFillPlacementOptIn: async () => ({
 			query: true,
 			path: true,
@@ -92,16 +93,12 @@ const recordRetried = vi.hoisted(() =>
 vi.mock(
 	'#worker/credentials/login-session-store.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/login-session-store.ts')
-		>()),
+		...(await importOriginal<typeof LoginSessionStoreModule>()),
 		recordRetriedLoginSession: recordRetried,
 	}),
 )
 vi.mock('#mcp/credential-client-gateway.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#mcp/credential-client-gateway.ts')
-	>()),
+	...(await importOriginal<typeof CredentialClientGatewayModule>()),
 	resolveCredentialClientPlacement: resolvePlacement,
 }))
 

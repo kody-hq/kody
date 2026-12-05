@@ -27,7 +27,13 @@ import type {
 } from '#worker/package-registry/types.ts'
 import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
 import {
+	deleteStagedValue,
+	getStagedJson,
+	putStagedJson,
+} from './chunked-kv-staging.ts'
+import {
 	runRepoChecks,
+	scanPublishedCredentialStampInIsolation,
 	type RepoCheckKind,
 	type RepoCheckResult,
 } from './checks.ts'
@@ -51,7 +57,10 @@ import {
 } from './publish-size-hints.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow } from './types.ts'
-import type { PackageAppProfileReconcileResult } from '#worker/package-runtime/package-app-profile-publish.ts'
+import type {
+	PackageAppProfileReconcileResult,
+	PackageAppProfileScan,
+} from '#worker/package-runtime/package-app-profile-publish.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -72,15 +81,6 @@ import {
  */
 
 const stagingTtlSeconds = 15 * 60
-/** Below the 25 MiB KV value limit, with headroom. */
-const stagingChunkMaxBytes = 20 * 1024 * 1024
-
-type StagedPublishWorkManifest = {
-	version: 1
-	chunkCount: number
-	byteLength: number
-	kodyIgnoredDeclarationFiles?: Array<string>
-}
 
 /**
  * The tree every publish work step reads: `.kodyignore` already applied, so
@@ -119,14 +119,9 @@ export function createPublishWorkTree(input: {
 	}
 }
 
-function stagingChunkKey(stagingKey: string, index: number) {
-	return `${stagingKey}:chunk:${index}`
-}
-
 /**
  * Stage a file tree in KV for publish work isolates. Publish snapshots can be
- * up to the Artifacts pack ceiling, past one KV value, so the encoded JSON is
- * split into byte chunks under a small manifest entry.
+ * up to the Artifacts pack ceiling, past one KV value, so it is chunked.
  */
 export async function stagePublishWorkFiles(input: {
 	kv: KVNamespace
@@ -134,29 +129,10 @@ export async function stagePublishWorkFiles(input: {
 	tree: PublishWorkTree
 }) {
 	const stagingKey = isolatedCheckStagingKeyForUser(input.userId)
-	const bytes = new TextEncoder().encode(JSON.stringify(input.tree.files))
-	const chunkCount = Math.max(
-		1,
-		Math.ceil(bytes.byteLength / stagingChunkMaxBytes),
-	)
-	for (let index = 0; index < chunkCount; index += 1) {
-		const chunk = bytes.slice(
-			index * stagingChunkMaxBytes,
-			(index + 1) * stagingChunkMaxBytes,
-		)
-		await input.kv.put(stagingChunkKey(stagingKey, index), chunk.buffer, {
-			expirationTtl: stagingTtlSeconds,
-		})
-	}
-	const manifest: StagedPublishWorkManifest = {
-		version: 1,
-		chunkCount,
-		byteLength: bytes.byteLength,
-		...(input.tree.kodyIgnoredDeclarationFiles.length > 0
-			? { kodyIgnoredDeclarationFiles: input.tree.kodyIgnoredDeclarationFiles }
-			: {}),
-	}
-	await input.kv.put(stagingKey, JSON.stringify(manifest), {
+	await putStagedJson({
+		kv: input.kv,
+		key: stagingKey,
+		value: input.tree,
 		expirationTtl: stagingTtlSeconds,
 	})
 	return stagingKey
@@ -166,29 +142,14 @@ export async function loadStagedPublishWorkFiles(input: {
 	kv: KVNamespace
 	stagingKey: string
 }): Promise<PublishWorkTree | null> {
-	const manifest = await input.kv.get<StagedPublishWorkManifest>(
-		input.stagingKey,
-		'json',
-	)
-	if (!manifest || manifest.version !== 1) return null
-	const bytes = new Uint8Array(manifest.byteLength)
-	let offset = 0
-	for (let index = 0; index < manifest.chunkCount; index += 1) {
-		const chunk = await input.kv.get(
-			stagingChunkKey(input.stagingKey, index),
-			'arrayBuffer',
-		)
-		if (!chunk) return null
-		bytes.set(new Uint8Array(chunk), offset)
-		offset += chunk.byteLength
-	}
-	if (offset !== manifest.byteLength) return null
+	const tree = await getStagedJson<Partial<PublishWorkTree>>({
+		kv: input.kv,
+		key: input.stagingKey,
+	})
+	if (!tree?.files) return null
 	return {
-		files: JSON.parse(new TextDecoder().decode(bytes)) as Record<
-			string,
-			string
-		>,
-		kodyIgnoredDeclarationFiles: manifest.kodyIgnoredDeclarationFiles ?? [],
+		files: tree.files,
+		kodyIgnoredDeclarationFiles: tree.kodyIgnoredDeclarationFiles ?? [],
 	}
 }
 
@@ -197,14 +158,7 @@ async function discardStagedPublishWorkFiles(input: {
 	stagingKey: string
 }) {
 	try {
-		const manifest = await input.kv.get<StagedPublishWorkManifest>(
-			input.stagingKey,
-			'json',
-		)
-		await input.kv.delete(input.stagingKey)
-		for (let index = 0; index < (manifest?.chunkCount ?? 0); index += 1) {
-			await input.kv.delete(stagingChunkKey(input.stagingKey, index))
-		}
+		await deleteStagedValue({ kv: input.kv, key: input.stagingKey })
 	} catch (error) {
 		// Best effort: staging entries expire via their TTL anyway.
 		reportHandledError('discard-staged-publish-work-files-delete', error)
@@ -215,11 +169,16 @@ function isSnapshotBinaryFile(path: string, content: string) {
 	return content.includes('\0') || shouldStoreArtifactBlobAsLatin1(path)
 }
 
+function isWasmModulePath(path: string) {
+	return path.toLowerCase().endsWith('.wasm')
+}
+
 /**
  * Check workspace over a snapshot file map (`bytesToSnapshotString`
  * encoding), read in place rather than copied. Binary blobs read as empty
- * and stat by size, the same shape `packageCheck` (`kody dev check`)
- * checks, so publish and dev check agree.
+ * and stat by size, except `.wasm` modules which preserve their snapshot
+ * bytes so Wasm checks (sha256, size caps, denylist, bundling) inspect the
+ * real binary instead of 0 bytes.
  */
 export function createPublishSnapshotCheckWorkspace(
 	files: Record<string, string>,
@@ -234,6 +193,7 @@ export function createPublishSnapshotCheckWorkspace(
 		async readFile(path: string) {
 			const file = snapshotFile(path)
 			if (!file) return null
+			if (isWasmModulePath(file.path)) return file.content
 			return isSnapshotBinaryFile(file.path, file.content) ? '' : file.content
 		},
 		async stat(path: string) {
@@ -333,8 +293,12 @@ type PublishWorkOps = {
 		input: { source: EntitySourceRow; publishedCommit: string }
 		result: { forceArtifactRebuild: boolean }
 	}
-	'package-app-profile': {
+	'package-app-profile-scan': {
 		input: PublishWorkPackageAppProfileInput
+		result: PackageAppProfileScan | null
+	}
+	'package-app-profile-grants': {
+		input: PublishWorkPackageAppProfileInput & { scan: PackageAppProfileScan }
 		result: PackageAppProfileReconcileResult
 	}
 }
@@ -578,6 +542,8 @@ export function createInlinePublishHeavyWork(input: {
 				source: stampInput.source,
 				publishedCommit: stampInput.publishedCommit,
 				files: publishedFiles,
+				scanInIsolation: (input) =>
+					scanPublishedCredentialStampInIsolation(input),
 			})
 			// The checker version is sealed by finalize once the whole publish is
 			// durable, so an interrupted finalize stays resumable.
@@ -668,7 +634,8 @@ const publishWorkOpSteps: Record<PublishWorkOp, RepoCheckStep | null> = {
 	'store-credential-stamp': 'credentials',
 	'refresh-projection': 'finalize',
 	'refresh-already-published-snapshot': 'finalize',
-	'package-app-profile': 'finalize',
+	'package-app-profile-scan': 'app-profile-scan',
+	'package-app-profile-grants': 'app-profile-grants',
 }
 
 /** Run one publish work step over a staged tree already in this isolate. */
@@ -712,8 +679,25 @@ export async function runPublishWorkStep<Op extends PublishWorkOp>(input: {
 				return null
 			case 'refresh-already-published-snapshot':
 				return await work.refreshAlreadyPublishedSnapshot(typed.input)
-			case 'package-app-profile':
-				return await work.reconcilePackageAppProfile(typed.input)
+			case 'package-app-profile-scan': {
+				const { scanPublishedPackageAppProfile } =
+					await import('#worker/package-runtime/package-app-profile-publish.ts')
+				return await scanPublishedPackageAppProfile({
+					env: input.env,
+					source: typed.input.source,
+					files: tree.files,
+					baseUrl: typed.input.baseUrl,
+				})
+			}
+			case 'package-app-profile-grants': {
+				const { reconcilePackageAppProfile } =
+					await import('#worker/package-runtime/package-app-profile-publish.ts')
+				return await reconcilePackageAppProfile({
+					env: input.env,
+					files: tree.files,
+					...typed.input,
+				})
+			}
 			default: {
 				const exhaustive: never = typed
 				throw new Error(
@@ -1061,12 +1045,20 @@ export function bindPublishHeavyWork(input: {
 				userId,
 				input: refreshInput,
 			}),
-		reconcilePackageAppProfile: async (profileInput) =>
-			await runner.run({
-				op: 'package-app-profile',
+		async reconcilePackageAppProfile(profileInput) {
+			const scan = await runner.run({
+				op: 'package-app-profile-scan',
 				stagingKey,
 				userId,
 				input: profileInput,
-			}),
+			})
+			if (!scan) return { status: 'skipped' }
+			return await runner.run({
+				op: 'package-app-profile-grants',
+				stagingKey,
+				userId,
+				input: { ...profileInput, scan },
+			})
+		},
 	}
 }

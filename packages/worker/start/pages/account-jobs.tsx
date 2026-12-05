@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import type { JobDetailForPage } from '../jobs-query.ts'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import type { Command } from '../commands/model.ts'
 import {
@@ -56,6 +57,10 @@ import {
 	recordCellClamp,
 } from './record-table.tsx'
 
+type JobsPagePayload = Omit<AccountJobsLoaderData, 'alarm' | 'selectedJob'> & {
+	selectedJob: JobDetailForPage | null
+}
+
 const clampedCellCss = recordCellClamp(28)
 
 export function AccountJobsPage({
@@ -63,7 +68,7 @@ export function AccountJobsPage({
 	currentHref,
 	selectedId,
 }: {
-	payload: AccountJobsLoaderData
+	payload: JobsPagePayload
 	currentHref: string
 	selectedId: string | null
 }) {
@@ -197,7 +202,7 @@ export function AccountJobsPage({
 										await runMutation.mutateAsync({ id: job.id, orgSlug })
 									},
 								},
-							] as Command[])),
+							] as Array<Command>)),
 					{
 						id: `toggle-job:${orgSlug}:${job.id}`,
 						title: `${job.killSwitchEnabled ? 'Resume' : 'Pause'} ${job.name}`,
@@ -373,6 +378,7 @@ export function AccountJobsPage({
 				record={
 					detail
 						? renderAccountJobDetail({
+								actorKey,
 								username,
 								orgSlug,
 								currentHref,
@@ -427,9 +433,9 @@ export function AccountJobsPage({
 }
 
 function optimisticJobs(
-	data: AccountJobsLoaderData,
+	data: JobsPagePayload,
 	body: { id: string; killSwitchEnabled: boolean },
-): AccountJobsLoaderData {
+): JobsPagePayload {
 	const update = <T extends AccountJobListItem>(job: T): T => {
 		if (job.id !== body.id) return job
 		return { ...job, killSwitchEnabled: body.killSwitchEnabled }

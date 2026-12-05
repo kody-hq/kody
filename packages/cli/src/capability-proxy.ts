@@ -1,3 +1,4 @@
+import type { ReadableStream } from 'node:stream/web'
 import type {
 	Agent as HttpAgent,
 	IncomingMessage,
@@ -5,6 +6,7 @@ import type {
 } from 'node:http'
 import type { Socket } from 'node:net'
 import { Readable } from 'node:stream'
+import { capabilityProxyGatewayFetchPath } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
 	capabilityProxyForbiddenMessage,
 	currentStoredTokenLifetimeAlias,
@@ -20,13 +22,12 @@ import {
 	formatCredentialClientError,
 	type CredentialCallMapInput,
 } from './credential-call-map.js'
-import { cliName } from './defaults.js'
 import {
 	formatUnreachableApiMessage,
 	requestSentStatus,
 	type RequestSentStatus,
 } from './network-error.js'
-import { readPackageVersion } from './package-info.js'
+import { cliApiHeaders } from './client-telemetry.js'
 
 /**
  * HTTP contract for Kody's CapabilityProxy (Open API `/v1`). Local execute
@@ -53,8 +54,6 @@ import { readPackageVersion } from './package-info.js'
  */
 const capabilityProxySessionPath = 'v1/capability-proxy/session'
 const capabilityProxyCallPath = 'v1/capability-proxy/call'
-/** Streaming ambient/secret fetch hop (raw body; not JSON `/call`). */
-const capabilityProxyGatewayFetchPath = 'v1/capability-proxy/gateway-fetch'
 
 /** Allowlisted metadata headers for {@link capabilityProxyGatewayFetchPath}. */
 export const gatewayFetchUrlHeaderName = 'X-Kody-Gateway-Url'
@@ -407,6 +406,13 @@ export type CapabilityProxyCall = {
 	credentials?: CredentialCallMapInput
 }
 
+export const capabilityProxyOperationPath = Symbol(
+	'capabilityProxyOperationPath',
+)
+export type CapabilityProxyRequestInit = RequestInit & {
+	[capabilityProxyOperationPath]?: ReadonlyArray<string>
+}
+
 export type CapabilityProxyClientInput = {
 	apiUrl: string
 	token: string
@@ -516,6 +522,7 @@ export async function callCapabilityProxy(
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify(payload),
+		[capabilityProxyOperationPath]: input.path,
 	})
 	const body = await readJson(response)
 	if (!response.ok) {
@@ -562,7 +569,7 @@ export async function callCapabilityProxyGatewayFetchStream(
 ): Promise<Response> {
 	assertTokenSafeApiUrl(input.apiUrl)
 	const url = withOrgQuery(
-		capabilityProxyUrl(input.apiUrl, capabilityProxyGatewayFetchPath),
+		capabilityProxyUrl(input.apiUrl, capabilityProxyGatewayFetchPath.slice(1)),
 		input.org,
 	)
 	if (input.fetchFn) {
@@ -669,7 +676,7 @@ function gatewayFetchRequestHeaders(
 	const headers: Record<string, string> = {
 		accept: '*/*',
 		authorization: `Bearer ${input.token}`,
-		'user-agent': `${cliName}/${readPackageVersion()}`,
+		...cliApiHeaders(),
 		[gatewayFetchUrlHeaderName]: input.gateway.url,
 	}
 	if (input.gateway.method) {
@@ -754,14 +761,11 @@ function nodeIncomingToWebResponse(response: IncomingMessage): Response {
 			headers,
 		})
 	}
-	return new Response(
-		Readable.toWeb(response) as import('node:stream/web').ReadableStream,
-		{
-			status,
-			statusText: response.statusMessage ?? '',
-			headers,
-		},
-	)
+	return new Response(Readable.toWeb(response) as ReadableStream, {
+		status,
+		statusText: response.statusMessage ?? '',
+		headers,
+	})
 }
 
 /**
@@ -828,18 +832,19 @@ export async function checkCredentialCallMap(
 async function send(
 	input: CapabilityProxyClientInput,
 	url: URL,
-	init: RequestInit,
+	init: CapabilityProxyRequestInit,
 ): Promise<Response> {
 	const fetchFn = input.fetchFn ?? capabilityProxyFetch()
 	try {
 		return await fetchFn(url, {
 			...init,
+			redirect: 'error',
 			signal: input.signal,
 			headers: {
 				...(init.headers as Record<string, string> | undefined),
 				accept: 'application/json',
 				authorization: `Bearer ${input.token}`,
-				'user-agent': `${cliName}/${readPackageVersion()}`,
+				...cliApiHeaders(),
 			},
 		})
 	} catch (error) {

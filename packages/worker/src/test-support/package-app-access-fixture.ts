@@ -1,4 +1,5 @@
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
+import { ensurePackageAppLastOpenedTestSchema } from '#worker/test-support/package-app-last-opened-test-schema.ts'
 import { env } from 'cloudflare:workers'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
 import { ensureOpenLinkTestSchema } from '#worker/app-visit/open-link-test-schema.ts'
@@ -66,6 +67,7 @@ export async function seedPackageAppAccessFixture() {
 			name.endsWith('-package-app-run-consents.sql'),
 		),
 	)
+	await ensurePackageAppLastOpenedTestSchema()
 	try {
 		await env.APP_DB.prepare(
 			`ALTER TABLE users ADD COLUMN password_changed_at TEXT`,
@@ -188,22 +190,6 @@ export async function seedPackageAppAccessFixture() {
 			now,
 		)
 	}
-	// Workers-unit D1 starts empty; production applies migration 0124.
-	await run(
-		`CREATE TABLE IF NOT EXISTS package_capability_approvals (
-			id TEXT PRIMARY KEY NOT NULL,
-			package_id TEXT NOT NULL,
-			owner_user_id TEXT NOT NULL,
-			published_commit TEXT NOT NULL,
-			fingerprint TEXT NOT NULL,
-			capability_set_json TEXT NOT NULL,
-			dependency_snapshot_json TEXT NOT NULL DEFAULT '{}',
-			approved_by_user_id TEXT NOT NULL,
-			approved_at TEXT NOT NULL,
-			created_at TEXT NOT NULL,
-			served_at TEXT
-		)`,
-	)
 	await run(
 		`INSERT OR IGNORE INTO package_capability_approvals (
 			id, package_id, owner_user_id, published_commit, fingerprint,

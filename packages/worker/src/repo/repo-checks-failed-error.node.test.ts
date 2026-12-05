@@ -24,7 +24,9 @@ test('createRepoChecksError joins author check failures into RepoChecksFailedErr
 	])
 	expect(error).toBeInstanceOf(RepoChecksFailedError)
 	expect(error.name).toBe('RepoChecksFailedError')
-	expect(error.message).toBe('src/receive.js(1,1): type error\nbundle boom')
+	expect(error.message).toBe(
+		'src/receive.js(1,1): type error\npublish:bundle: bundle boom',
+	)
 })
 
 test('createRepoChecksError throws RepoChecksPlatformError when any failure is Kody infrastructure', () => {

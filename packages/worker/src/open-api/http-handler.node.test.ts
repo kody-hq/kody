@@ -77,6 +77,53 @@ test('rejects missing, invalid, and revoked tokens with 401', async () => {
 	expect(afterRevoke.body.error?.message).toMatch(/revoked/)
 })
 
+test('records legacy and current CLI metadata from authenticated Open API requests', async () => {
+	const api = await createApi()
+	const token = await api.mint(['org:read'])
+	const ua = { 'user-agent': '@kodycodes/cli/3.68.9' }
+	expect((await api.call('GET', '/v1/me', { headers: ua })).status).toBe(401)
+	expect(api.sqlite.prepare('SELECT * FROM client_installs').all()).toEqual([])
+	expect((await api.call('GET', '/v1/me', { token, headers: ua })).status).toBe(
+		200,
+	)
+	const installId = '120b3425-b6ec-4466-b4f3-f194d9a1f112'
+	const builtAt = '2026-02-01T00:00:00.000Z'
+	expect(
+		(
+			await api.call('GET', '/v1/me', {
+				token,
+				headers: {
+					...ua,
+					'x-kody-client': 'cli',
+					'x-kody-client-version': '3.68.10',
+					'x-kody-client-built-at': builtAt,
+					'x-kody-client-platform': 'linux/x64/node26',
+					'x-kody-client-install-id': installId,
+				},
+			})
+		).status,
+	).toBe(200)
+	expect(
+		api.sqlite
+			.prepare(`SELECT install_id, user_id, version, built_at
+		FROM client_installs ORDER BY install_id`)
+			.all(),
+	).toEqual([
+		{
+			install_id: null,
+			user_id: api.userId,
+			version: '3.68.9',
+			built_at: null,
+		},
+		{
+			install_id: installId,
+			user_id: api.userId,
+			version: '3.68.10',
+			built_at: builtAt,
+		},
+	])
+})
+
 test('bootstrap redeem returns the minting session org as login_org', async () => {
 	const api = await createApi()
 	const now = new Date().toISOString()
@@ -987,4 +1034,45 @@ test('search tool route always returns the documented isError flag', async () =>
 			isError: false,
 		})
 	}
+})
+
+test('search tool route reads a package outside the token scopes as missing', async () => {
+	const api = await createApi()
+	const now = new Date().toISOString()
+	api.sqlite
+		.prepare(
+			`INSERT INTO saved_packages (
+				id, user_id, name, kody_id, description, tags_json, search_text,
+				source_id, has_app, hidden, is_private, created_at, updated_at
+			) VALUES (?, ?, ?, ?, '', '[]', NULL, ?, 0, 0, 0, ?, ?)`,
+		)
+		.run(
+			'pkg-a-id',
+			api.userId,
+			'@api-user/pkg-a',
+			'pkg-a',
+			'source-a',
+			now,
+			now,
+		)
+	const token = await api.mint(['search:read'])
+	const errors = []
+	for (const entity of [
+		'package:pkg-a#index.ts',
+		'package:pkg-missing#index.ts',
+	]) {
+		const response = await api.call('POST', '/v1/search/tool', {
+			token,
+			body: { entity },
+		})
+		expect(response.status).toBe(200)
+		expect(response.body).toMatchObject({ isError: true })
+		errors.push(
+			(response.body['structuredContent'] as { error?: string }).error,
+		)
+	}
+	expect(errors).toEqual([
+		'Saved package not found for this user.',
+		'Saved package not found for this user.',
+	])
 })

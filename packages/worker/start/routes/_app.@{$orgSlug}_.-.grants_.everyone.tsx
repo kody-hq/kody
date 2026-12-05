@@ -6,12 +6,11 @@ import { OrgSubjectAccessPage } from '../pages/org-subject-access.tsx'
 const pageQuery = createPageQuery(
 	'loadOrgSubjectAccess',
 	loadOrgSubjectAccess,
-	{
-		freshAuthorization: true,
-	},
+	{},
 )
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/grants_/everyone')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'grants' },
 		navigation: { rail: 'workspace', item: 'grants' },
 		orgScope: {},

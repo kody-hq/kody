@@ -6,12 +6,12 @@ import { SessionInsightsPage } from '../pages/session-insights.tsx'
 const pageQuery = createPageQuery(
 	'loadOrgSessionInsights',
 	loadOrgSessionInsights,
-	{ freshAuthorization: true },
 )
 export const Route = createFileRoute(
 	'/_app/@{$orgSlug}_/-/settings_/session-insights',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'settings', suffix: ['session-insights'] },
 		navigation: { rail: 'workspace', item: 'settings' },
 		orgScope: {},

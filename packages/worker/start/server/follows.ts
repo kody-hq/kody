@@ -12,35 +12,59 @@ const target = z.object({
 })
 const orgInput = z.object({ orgSlug })
 
+async function readOrgFollowsScope(orgSlug: string) {
+	const [{ loadScopedCollection }, { resolveOrgManagementAccess }] =
+		await Promise.all([
+			import('./collection-context.ts'),
+			import('#app/org-management-access.ts'),
+		])
+	const context = await loadScopedCollection({
+		orgSlug,
+		section: 'follows',
+		returnTo: `/@${encodeURIComponent(orgSlug)}/-/follows`,
+	})
+	const access = await resolveOrgManagementAccess({
+		env: context.bindings,
+		request: context.request,
+		user: context.user,
+		orgSlug,
+		permission: 'org:read',
+	})
+	if (!access.ok) {
+		if (access.status === 404) throw notFound()
+		throw new PermissionDeniedError(access.error)
+	}
+	return { env: context.bindings, org: access.org }
+}
+
 export const loadOrgFollows = createServerFn({ method: 'GET' })
 	.validator(orgInput)
 	.handler(async ({ data }) => {
-		const [
-			{ loadScopedCollection },
-			{ resolveOrgManagementAccess },
-			{ loadOrgFollowsData },
-		] = await Promise.all([
-			import('./collection-context.ts'),
-			import('#app/org-management-access.ts'),
+		const [scope, { loadOrgFollowsData }] = await Promise.all([
+			readOrgFollowsScope(data.orgSlug),
 			import('#app/follows-web.ts'),
 		])
-		const context = await loadScopedCollection({
-			orgSlug: data.orgSlug,
-			section: 'follows',
-			returnTo: `/@${encodeURIComponent(data.orgSlug)}/-/follows`,
-		})
-		const access = await resolveOrgManagementAccess({
-			env: context.bindings,
-			request: context.request,
-			user: context.user,
-			orgSlug: data.orgSlug,
-			permission: 'org:read',
-		})
-		if (!access.ok) {
-			if (access.status === 404) throw notFound()
-			throw new PermissionDeniedError(access.error)
-		}
-		return loadOrgFollowsData({ env: context.bindings, org: access.org })
+		return loadOrgFollowsData(scope)
+	})
+
+export const loadOrgFollowWarnings = createServerFn({ method: 'GET' })
+	.validator(orgInput)
+	.handler(async ({ data }) => {
+		const [{ env, org }, { loadUnhandledFollowEvents }] = await Promise.all([
+			readOrgFollowsScope(data.orgSlug),
+			import('#worker/follow/handlers.ts'),
+		])
+		return loadUnhandledFollowEvents({ env, orgId: org.id })
+	})
+
+export const loadOrgFollowUpdates = createServerFn({ method: 'GET' })
+	.validator(orgInput)
+	.handler(async ({ data }) => {
+		const [{ env, org }, { loadOrgFollowRecentUpdates }] = await Promise.all([
+			readOrgFollowsScope(data.orgSlug),
+			import('#app/follows-web.ts'),
+		])
+		return loadOrgFollowRecentUpdates({ env, orgId: org.id })
 	})
 
 export const loadPackageFollow = createServerFn({ method: 'GET' })

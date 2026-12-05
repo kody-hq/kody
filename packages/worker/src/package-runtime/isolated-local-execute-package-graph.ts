@@ -306,24 +306,28 @@ async function resolvePackageGraphCacheKey(input: {
 				`Could not resolve saved package import ${specifier} for local execute: no saved package named ${parseKodyPackageSpecifier(specifier).packageName} in this org.`,
 			)
 		}
-		const source = await loadPackageSourceRowForUser({
-			env: input.env,
-			userId: input.userId,
-			sourceId: resolved.row.sourceId,
-		})
-		const commit = servingCommitForSource(source)
+		const [source, artifacts] = await Promise.allSettled([
+			loadPackageSourceRowForUser({
+				env: input.env,
+				userId: input.userId,
+				sourceId: resolved.row.sourceId,
+			}),
+			listPublishedBundleArtifactsBySourceId(
+				input.env.APP_DB,
+				resolved.row.userId,
+				resolved.row.sourceId,
+			),
+		])
+		if (source.status === 'rejected') throw source.reason
+		const commit = servingCommitForSource(source.value)
 		if (!commit) return null
-		const artifacts = await listPublishedBundleArtifactsBySourceId(
-			input.env.APP_DB,
-			resolved.row.userId,
-			resolved.row.sourceId,
-		)
+		if (artifacts.status === 'rejected') throw artifacts.reason
 		parts.push([
 			specifier,
 			resolved.row.id,
 			resolved.row.sourceId,
 			commit,
-			artifacts
+			artifacts.value
 				.map((artifact): [string, string, string] => [
 					artifact.id,
 					artifact.kvKey,

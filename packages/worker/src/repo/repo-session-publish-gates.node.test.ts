@@ -1,5 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { getStagedJson } from './chunked-kv-staging.ts'
 import { createWorkspaceStateBackend, type Workspace } from '@cloudflare/shell'
 import type git from 'isomorphic-git'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -202,6 +204,7 @@ vi.mock('./artifacts.ts', async () => {
 })
 
 vi.mock('./checks.ts', () => ({
+	scanPublishedCredentialStampInIsolation: async () => null,
 	runRepoChecks: (...args: Parameters<typeof Checks.runRepoChecks>) =>
 		mockModule.runRepoChecks(...args),
 	validatePackageBundles: (
@@ -936,34 +939,24 @@ test('published artifact rebuild rejects when a concurrent publish moves the com
 	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(
 		publishedSnapshot(filesA, { publishedCommit: commitA }),
 	)
-	const put = vi.fn(
-		async (_key: string, _body: string, _options: unknown) => undefined,
-	)
+	const { kv: staging } = createMemoryKvNamespace()
 	const staged = await repoSession(
-		kvEnv({ put }),
+		kvEnv(staging),
 	).stagePublishedPackageArtifactRebuild({
 		sourceId: 'source-1',
 		userId: ownerIdFromStored('user-1'),
 		publishedCommit: commitA,
 	})
-	const stagedBody = put.mock.calls[0]?.[1]
-	expect(typeof stagedBody).toBe('string')
-	const stagedPayload = JSON.parse(stagedBody as string) as {
-		sourceFiles: Record<string, string>
-		publishedCommit: string
-	}
+	const stagedPayload = await getStagedJson({
+		kv: staging,
+		key: staged.stagingKey,
+	})
 	expect(stagedPayload).toEqual({
 		sourceFiles: filesA,
 		publishedCommit: commitA,
 	})
 
-	const rebuildKv = {
-		get: vi.fn(async () => stagedPayload),
-		put: vi.fn(async () => undefined),
-	}
-	const outcome = await repoSession(
-		kvEnv(rebuildKv),
-	).runIsolatedArtifactRebuild({
+	const outcome = await repoSession(kvEnv(staging)).runIsolatedArtifactRebuild({
 		stagingKey: staged.stagingKey,
 		sourceId: 'source-1',
 		userId: ownerIdFromStored('user-1'),

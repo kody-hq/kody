@@ -1,3 +1,6 @@
+import type * as RepoModule from '@kody-internal/shared/jobs/repo.ts'
+import type * as StoreModule from './store.ts'
+import type * as SentryModule from '@sentry/cloudflare'
 import type { JobRow } from '@kody-internal/shared/jobs/repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -20,8 +23,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@kody-internal/shared/jobs/repo.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('@kody-internal/shared/jobs/repo.ts')>()
+	const actual = await importOriginal<typeof RepoModule>()
 	return {
 		...actual,
 		listSilentlyOverdueJobRowsPage: (...args: Array<unknown>) =>
@@ -32,7 +34,7 @@ vi.mock('@kody-internal/shared/jobs/repo.ts', async (importOriginal) => {
 })
 
 vi.mock('./store.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./store.ts')>()
+	const actual = await importOriginal<typeof StoreModule>()
 	return {
 		...actual,
 		getWorkerStateValue: (...args: Array<unknown>) =>
@@ -43,7 +45,7 @@ vi.mock('./store.ts', async (importOriginal) => {
 })
 
 vi.mock('@sentry/cloudflare', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('@sentry/cloudflare')>()
+	const actual = await importOriginal<typeof SentryModule>()
 	return {
 		...actual,
 		withScope: (callback: (scope: unknown) => void) =>

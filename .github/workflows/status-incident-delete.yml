@@ -1,7 +1,7 @@
 name: 🧹 Status Incident Delete
 
 # Deletes one resolved, health-check-only status incident through
-# DELETE https://status.kody.codes/__maintenance/incidents/:id. The bearer is
+# DELETE https://status.kody.build/__maintenance/incidents/:id. The bearer is
 # the STATUS_INCIDENT_EVENT_SECRET Actions secret, which no operator shell
 # holds. Record the impact-check evidence before running this (see the
 # Retrospectives section of packages/status/readme.md).
@@ -76,7 +76,7 @@ jobs:
             exit 1
           fi
           status=$(curl -sS -o response.json -w '%{http_code}' -X DELETE \
-            "https://status.kody.codes/__maintenance/incidents/${INCIDENT_ID}" \
+            "https://status.kody.build/__maintenance/incidents/${INCIDENT_ID}" \
             -H "Authorization: Bearer ${STATUS_INCIDENT_EVENT_SECRET}")
           cat response.json
           echo

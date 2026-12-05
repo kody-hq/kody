@@ -16,7 +16,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 type ReservedUsernamesInput = {
 	env: Env
 	request: Request
-	usernames: string[]
+	usernames: Array<string>
 }
 export async function addAdminReservedUsernames(input: ReservedUsernamesInput) {
 	const actor = await requireUserWithRole(input.request, input.env, 'admin')
@@ -33,7 +33,7 @@ async function updateReservedUsernames(input: {
 	env: Env
 	request: Request
 	actor: Awaited<ReturnType<typeof requireUserWithRole>>
-	usernames: string[]
+	usernames: Array<string>
 	kind: 'add' | 'remove'
 }) {
 	const usernames = input.usernames

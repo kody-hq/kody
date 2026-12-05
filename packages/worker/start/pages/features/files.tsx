@@ -3,38 +3,11 @@ import { SiteLink } from '../../components/site-link.tsx'
 import { Textarea } from '../../components/input.tsx'
 import { FeatureRelated } from './feature-related.tsx'
 import { FeatureCtaActions, FeatureCtaLink } from './feature-cta.tsx'
-import { FeatureAvailability, FeatureExample } from './feature-example.tsx'
+import { FeatureAvailability } from './feature-example.tsx'
+import { FilesHero, type FilesHeroAgent } from './files-hero.tsx'
 
-const create = `fileCreate({
-  file_id: '<new uuid>',
-  write_id: '<new uuid>',
-  name: 'launch-plan.md',
-  media_type: 'text/markdown',
-  content: '# Launch plan\\n\\n- Draft the announcement',
-})`
-
-const write = `fileWrite({
-  file_id,
-  write_id: '<new uuid>',
-  base_revision_id, // the version you read
-  content,
-})
-
-// someone saved first? nothing is overwritten:
-{
-  ok: false,
-  code: 'revision_conflict',
-  current: '...',
-  proposed: '...'
-}`
-
-const share = `// a read link anyone can open; turn it off to revoke
-filePublicLinkSet({ file_id, enabled: true })
-
-// a temporary download URL, up to 24 hours
-fileAssetSign({ file_id, minutes: 60 })`
-
-export function FilesFeature() {
+/** Render the Files marketing page with the selected agents in its scripted demo. */
+export function FilesFeature(props: { agents: ReadonlyArray<FilesHeroAgent> }) {
 	return (
 		<div className="study files">
 			<div className="split">
@@ -63,34 +36,8 @@ export function FilesFeature() {
 					</FeatureAvailability>
 				</div>
 				<div>
-					<span className="example">Example calls your agent makes</span>
-					<FeatureExample
-						title="Workspace files"
-						state="Early access"
-						tabsLabel="Files example"
-						tabs={[
-							{
-								id: 'create',
-								label: 'Create',
-								summary: 'An agent creates a Markdown file in the workspace.',
-								code: create,
-							},
-							{
-								id: 'write',
-								label: 'Save',
-								summary:
-									'A save names the version it was based on. A conflict returns both versions and overwrites neither.',
-								code: write,
-							},
-							{
-								id: 'share',
-								label: 'Share',
-								summary:
-									'An agent can turn on a public read link or make a temporary download URL.',
-								code: share,
-							},
-						]}
-					/>
+					<span className="example">Demo: one page, four editors</span>
+					<FilesHero agents={props.agents} />
 				</div>
 			</div>
 			<section className="story-section">

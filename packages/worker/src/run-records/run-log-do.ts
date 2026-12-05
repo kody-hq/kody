@@ -40,8 +40,16 @@ import {
 	getRecoveryBookmark,
 	restoreToBookmark,
 } from '#worker/dr/do-pitr.ts'
-import { terminalWorkflowStatusValues } from '#worker/package-runtime/workflow-statuses.ts'
+import {
+	deadTerminalWorkflowStatusValues,
+	terminalWorkflowStatusValues,
+} from '#worker/package-runtime/workflow-statuses.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
+import {
+	countHopRecordingFailure,
+	deleteHopRecordingArtifacts,
+	isHopRecordingKey,
+} from '#worker/execution-contexts/hop-recording.ts'
 import type { RunLogAdminInsightsSnapshot } from './admin-insights-snapshot.ts'
 import {
 	emptyRunLogFailureCounts,
@@ -141,7 +149,7 @@ const metaSchemaVersionKey = 'schema_version'
 /** YYYYMMDD coverage floor for warm v12→v13 (no backfill). Fresh DOs omit this. */
 const metaRunDayCountsSinceKey = 'run_day_counts_since'
 /** Bump when initializeSchema's DDL set changes; warm objects skip DDL. */
-export const runLogSchemaVersion = 25
+export const runLogSchemaVersion = 26
 
 function utcDayToMetaInt(day: string): number {
 	return Number(day.replaceAll('-', ''))
@@ -780,6 +788,7 @@ function mapWorkflowProjectionRow(
 		completedAt:
 			row['completed_at'] == null ? null : String(row['completed_at']),
 		lastError: row['last_error'] == null ? null : String(row['last_error']),
+		retryHint: row['retry_hint'] == null ? null : String(row['retry_hint']),
 		enqueuedCommit:
 			row['enqueued_commit'] == null ? null : String(row['enqueued_commit']),
 		sourceRevision: parseWorkflowProjectionSourceRevision(
@@ -1132,7 +1141,8 @@ class RunLogBase extends DurableObject<Env> {
 				last_error TEXT,
 				enqueued_commit TEXT,
 				source_revision TEXT,
-				progress_json TEXT
+				progress_json TEXT,
+				retry_hint TEXT
 			)
 		`)
 		if (installedVersion != null && installedVersion < 14) {
@@ -1143,6 +1153,9 @@ class RunLogBase extends DurableObject<Env> {
 		}
 		if (installedVersion != null && installedVersion < 24) {
 			this.migrateWorkflowProjectionProgressForV24()
+		}
+		if (installedVersion != null && installedVersion < 26) {
+			this.migrateWorkflowProjectionRetryHintForV26()
 		}
 		this.sql.exec(
 			`CREATE INDEX IF NOT EXISTS idx_workflow_projections_created
@@ -1532,6 +1545,16 @@ class RunLogBase extends DurableObject<Env> {
 		try {
 			this.sql.exec(
 				`ALTER TABLE workflow_projections ADD COLUMN progress_json TEXT`,
+			)
+		} catch {
+			// Column already present on a partially migrated object.
+		}
+	}
+
+	private migrateWorkflowProjectionRetryHintForV26() {
+		try {
+			this.sql.exec(
+				`ALTER TABLE workflow_projections ADD COLUMN retry_hint TEXT`,
 			)
 		} catch {
 			// Column already present on a partially migrated object.
@@ -2073,12 +2096,30 @@ class RunLogBase extends DurableObject<Env> {
 	private deleteRunsByIds(ids: Array<string>) {
 		// Cap/age eviction deletes runs rows only. Durable run_day_counts keep
 		// Overview history for the retention window.
+		const keys: Array<string> = []
 		for (const id of ids) {
 			this.sql.exec(`DELETE FROM run_logs WHERE run_id = ?`, id)
-			this.sql.exec(`DELETE FROM runs WHERE id = ?`, id)
+			const deleted = this.sql
+				.exec<{ key: string | null }>(
+					`DELETE FROM runs WHERE id = ?
+				 RETURNING json_extract(metadata_json, '$.executionContext.hopRecording.key') AS key`,
+					id,
+				)
+				.toArray()[0]
+			if (isHopRecordingKey(deleted?.key)) keys.push(deleted.key)
 		}
+		this.scheduleHopRecordingDeletes(keys)
 		this.adjustRunCount(-ids.length)
 		if (ids.length > 0) this.invalidateReadMemos()
+	}
+
+	private scheduleHopRecordingDeletes(keys: Array<string>) {
+		if (!keys.length) return
+		this.ctx.waitUntil(
+			deleteHopRecordingArtifacts(this.env.REPO_SESSION_BLOBS, keys).catch(() =>
+				countHopRecordingFailure('run_delete'),
+			),
+		)
 	}
 
 	/**
@@ -3056,9 +3097,41 @@ class RunLogBase extends DurableObject<Env> {
 		return { updated }
 	}
 
+	async linkHopRecording(input: {
+		runId: string
+		contextId: string
+		key: string
+		expiresAt: number
+	}) {
+		if (!isHopRecordingKey(input.key)) return { linked: false }
+		const patch = `json_set(metadata_json, '$.executionContext.id', ?, '$.executionContext.hopRecording', json(?))`
+		const pointer = JSON.stringify({
+			key: input.key,
+			expiresAt: input.expiresAt,
+		})
+		const linked =
+			this.sql.exec(
+				`UPDATE runs SET metadata_json = ${patch}
+			 WHERE id = ? AND status != 'running'
+			 AND (json_type(metadata_json, '$.executionContext') IS NULL OR json_type(metadata_json, '$.executionContext') = 'object')
+			 AND COALESCE(json_extract(metadata_json, '$.executionContext.id'), ?) = ?
+			 AND length(CAST(${patch} AS BLOB)) <= ?`,
+				input.contextId,
+				pointer,
+				input.runId,
+				input.contextId,
+				input.contextId,
+				input.contextId,
+				pointer,
+				runRecordMaxJsonBytes,
+			).rowsWritten > 0
+		if (linked) this.invalidateReadMemos()
+		return { linked }
+	}
+
 	/**
-	 * Count an external write on a running run and its running parents, so the
-	 * workflow step run above an execution-context run sees the write too.
+	 * Record a workflow write on the run and its running ancestors.
+	 * Stop at a missing row or the traversal limit; skip non-running rows.
 	 */
 	async recordExternalWrite(input: {
 		runId: string
@@ -3861,6 +3934,48 @@ class RunLogBase extends DurableObject<Env> {
 	 * an error with diagnostic logs (not deleted) so Activity keeps evidence
 	 * of pre-execution failures.
 	 */
+	/**
+	 * Admin repair: ledger rows under one token and package whose key equals a
+	 * given prefix or starts with `<prefix>:`. With `apply`, deletes the
+	 * `failed` rows so the same key runs again; other rows are only reported.
+	 */
+	async resetFailedPackageInvocations(input: {
+		tokenId: string
+		packageId: string
+		idempotencyKeyPrefixes: Array<string>
+		apply: boolean
+	}): Promise<{
+		records: Array<PackageInvocationLedgerRecord>
+		deletedIds: Array<string>
+	}> {
+		const records = input.idempotencyKeyPrefixes.flatMap((prefix) =>
+			this.sql
+				.exec<Record<string, SqlStorageValue>>(
+					`SELECT * FROM package_invocation_ledger
+					WHERE token_id = ? AND package_id = ?
+						AND (idempotency_key = ? OR substr(idempotency_key, 1, ?) = ?)
+					ORDER BY created_at ASC`,
+					input.tokenId,
+					input.packageId,
+					prefix,
+					prefix.length + 1,
+					`${prefix}:`,
+				)
+				.toArray()
+				.map(mapInvocationLedgerRow),
+		)
+		const deletedIds = input.apply
+			? records.filter((record) => record.status === 'failed').map((r) => r.id)
+			: []
+		for (const id of deletedIds) {
+			this.sql.exec(
+				`DELETE FROM package_invocation_ledger WHERE id = ? AND status = 'failed'`,
+				id,
+			)
+		}
+		return { records, deletedIds }
+	}
+
 	async releasePackageInvocation(input: {
 		invocationId: string
 		claimUpdatedAt: string
@@ -3942,18 +4057,31 @@ class RunLogBase extends DurableObject<Env> {
 		const terminalPlaceholders = workflowProjectionTerminalStatuses
 			.map(() => '?')
 			.join(', ')
+		// The first recorded failure of a dead run is its reason: a later engine
+		// read (a cancel racing the failure) must not replace it.
+		const firstFailureKept = `workflow_projections.last_error IS NOT NULL AND COALESCE(workflow_projections.status, '') IN (${deadTerminalWorkflowStatusValues
+			.map((status) => `'${status}'`)
+			.join(', ')})`
 		this.sql.exec(
 			`INSERT INTO workflow_projections (
 				id, binding_name, source_type, package_id, kody_id, source_id,
 				workflow_name, export_name, idempotency_key, run_at, plan_date,
 				status, created_at, updated_at, completed_at, last_error,
-				enqueued_commit, source_revision
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				retry_hint, enqueued_commit, source_revision
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				status = excluded.status,
 				updated_at = excluded.updated_at,
 				completed_at = COALESCE(excluded.completed_at, workflow_projections.completed_at),
-				last_error = COALESCE(excluded.last_error, workflow_projections.last_error)
+				retry_hint = CASE
+					WHEN ${firstFailureKept} THEN workflow_projections.retry_hint
+					WHEN excluded.last_error IS NULL THEN workflow_projections.retry_hint
+					ELSE excluded.retry_hint
+				END,
+				last_error = CASE
+					WHEN ${firstFailureKept} THEN workflow_projections.last_error
+					ELSE COALESCE(excluded.last_error, workflow_projections.last_error)
+				END
 			WHERE excluded.updated_at >= workflow_projections.updated_at
 				AND (
 					COALESCE(workflow_projections.status, '') NOT IN (${terminalPlaceholders})
@@ -3975,6 +4103,7 @@ class RunLogBase extends DurableObject<Env> {
 			updatedAt,
 			input.completedAt ?? null,
 			input.lastError ?? null,
+			input.lastError == null ? null : (input.retryHint ?? null),
 			input.enqueuedCommit ?? null,
 			input.sourceRevision ?? null,
 			...workflowProjectionTerminalStatuses,
@@ -5669,10 +5798,18 @@ class RunLogBase extends DurableObject<Env> {
 	}
 
 	async clearAll(): Promise<{ ok: true }> {
+		const keys = this.sql
+			.exec<{ key: string }>(
+				`SELECT json_extract(metadata_json, '$.executionContext.hopRecording.key') AS key
+			 FROM runs WHERE json_type(metadata_json, '$.executionContext.hopRecording.key') = 'text'`,
+			)
+			.toArray()
+			.map((row) => row.key)
 		await this.ctx.storage.deleteAlarm().catch(() => {
 			// Best effort: deleteAll below still clears persisted alarm state.
 		})
 		await this.ctx.storage.deleteAll()
+		this.scheduleHopRecordingDeletes(keys)
 		this.retentionAlarmArmed = false
 		this.retentionIdleConfirmed = true
 		this.runCountCache = null
@@ -5770,6 +5907,12 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		runId: string
 		metadataJson: string
 	}) => Promise<{ updated: boolean }>
+	linkHopRecording: (input: {
+		runId: string
+		contextId: string
+		key: string
+		expiresAt: number
+	}) => Promise<{ linked: boolean }>
 	recordExternalWrite: (input: {
 		runId: string
 		write: RunExternalWrite
@@ -5824,6 +5967,15 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		released: boolean
 		record: PackageInvocationLedgerRecord | null
 		runFinished: boolean
+	}>
+	resetFailedPackageInvocations: (input: {
+		tokenId: string
+		packageId: string
+		idempotencyKeyPrefixes: Array<string>
+		apply: boolean
+	}) => Promise<{
+		records: Array<PackageInvocationLedgerRecord>
+		deletedIds: Array<string>
 	}>
 	upsertWorkflowProjection: (
 		input: WorkflowProjectionUpsertInput,

@@ -1,3 +1,5 @@
+import { buildCredentialApprovalHref } from '../packages/worker/universal/credential-contracts.ts'
+import { connectAppMcpClient } from '../tools/mcp-oauth-client.ts'
 import { saveKeyThroughUi } from './account-fixtures.ts'
 import { createPreviewPackage } from '../tools/control-kody/package-create.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
@@ -99,7 +101,7 @@ test('Credentials lists a key, filters by kind, and opens its detail pane withou
 
 	// A filter changes only the displayed rows. Keep the same mounted table and
 	// do not invoke either a page loader or the session verifier.
-	const requests: string[] = []
+	const requests: Array<string> = []
 	const collectRequest = (request: { url(): string }) => {
 		if (request.url().includes('/_serverFn/')) requests.push(request.url())
 	}
@@ -202,8 +204,9 @@ test('Credentials lists a key, filters by kind, and opens its detail pane withou
 	).toBeVisible()
 })
 
-test('the legacy secret editor confirms creations and metadata saves', async ({
+test('the legacy secret editor loads values on demand and preserves them during metadata saves', async ({
 	page,
+	browser,
 	seedE2eUser,
 	login,
 }) => {
@@ -219,8 +222,46 @@ test('the legacy secret editor confirms creations and metadata saves', async ({
 		name: 'EXISTING_KEY',
 		value: `existing-${runId}`,
 	})
-	await page.goto(`/@${user.username}/-/secrets/user/EXISTING_KEY`)
+	const document = await page.goto(
+		`/@${user.username}/-/secrets/user/EXISTING_KEY`,
+	)
+	expect(await document!.text()).not.toContain(`existing-${runId}`)
 	await waitForClientHydration(page)
+	const valueField = page.getByLabel('Secret value', { exact: true })
+	await expect(valueField).toHaveValue('')
+	const revealResponse = page.waitForResponse((response) => {
+		const path = new URL(response.url()).pathname
+		return (
+			path.startsWith('/_serverFn/') &&
+			Buffer.from(path.slice('/_serverFn/'.length), 'base64url')
+				.toString()
+				.includes('revealAccountSecret')
+		)
+	})
+	await page.getByRole('button', { name: 'Show secret value' }).click()
+	await expect(valueField).toHaveValue(`existing-${runId}`)
+	const revealed = await revealResponse
+	expect(revealed.headers()['cache-control']).toContain('no-store')
+	const sent = revealed.request()
+	const contentType = sent.headers()['content-type']
+	if (!contentType) throw new Error('Missing reveal request content type')
+	const signedOut = await browser.newContext()
+	try {
+		const denied = await signedOut.request.post(sent.url(), {
+			data: sent.postDataBuffer()!,
+			headers: {
+				'content-type': contentType,
+				origin: new URL(sent.url()).origin,
+				'x-tsr-serverFn': 'true',
+			},
+			maxRedirects: 0,
+		})
+		expect(await denied.text()).not.toContain(`existing-${runId}`)
+	} finally {
+		await signedOut.close()
+	}
+	await page.getByRole('button', { name: 'Hide secret value' }).click()
+	await expect(valueField).toHaveValue('')
 	await page.getByRole('button', { name: 'New secret', exact: true }).click()
 	await expect(page).toHaveURL(new RegExp(`/@${user.username}/-/secrets/new$`))
 	await expect(
@@ -247,6 +288,9 @@ test('the legacy secret editor confirms creations and metadata saves', async ({
 	await expect(
 		page.getByRole('textbox', { name: 'Description', exact: true }),
 	).toHaveValue('Updated legacy description')
+	await expect(valueField).toHaveValue('')
+	await page.getByRole('button', { name: 'Show secret value' }).click()
+	await expect(valueField).toHaveValue(`new-${runId}`)
 })
 
 test('the creation link saves Key, URL, and login credentials from their prefill', async ({
@@ -407,6 +451,21 @@ test('a bare create page leads with the agent prompt, and links open the form di
 		headAhead: false,
 	})
 
+	const isPackageChoicesRequest = (url: string) => {
+		const prefix = '/_serverFn/'
+		const path = new URL(url).pathname
+		return (
+			path.startsWith(prefix) &&
+			Buffer.from(path.slice(prefix.length), 'base64url')
+				.toString()
+				.includes('loadCredentialsPackageChoices')
+		)
+	}
+	let packageChoiceRequests = 0
+	page.on('request', (request) => {
+		if (isPackageChoicesRequest(request.url())) packageChoiceRequests += 1
+	})
+
 	// Server HTML already leads with the agent card; the form is not there.
 	const html = await (
 		await page.request.get(`/@${user.username}/-/credentials/new`)
@@ -437,7 +496,12 @@ test('a bare create page leads with the agent prompt, and links open the form di
 	await expect(access.getByLabel('Any package in this org')).toBeChecked()
 	await expect(access.getByRole('combobox')).toHaveCount(0)
 	await access.getByLabel('Only selected packages').check()
+	expect(packageChoiceRequests).toBe(0)
+	const packageChoices = page.waitForResponse((response) =>
+		isPackageChoicesRequest(response.url()),
+	)
 	await access.getByRole('button', { name: 'Add packages' }).click()
+	expect((await packageChoices).ok()).toBe(true)
 	const picker = access.getByRole('combobox', { name: 'Add allowed package' })
 	await picker.fill('exam')
 	await page.keyboard.press('ArrowDown')
@@ -485,6 +549,18 @@ test('a bare create page leads with the agent prompt, and links open the form di
 	// The package's own Credentials tab opens that same package key flow.
 	await page.goto(`/@${user.username}/example/credentials`)
 	await waitForClientHydration(page)
+	const packageTabs = page.getByRole('navigation', { name: 'Repository' })
+	await packageTabs
+		.getByRole('link', { name: 'Default mappings', exact: true })
+		.click()
+	await expect(page.getByTestId('package-mappings')).toBeVisible()
+	await expect(page.getByTestId('package-credentials-error')).toHaveCount(0)
+	await packageTabs.getByRole('link', { name: 'Triggers', exact: true }).click()
+	await expect(page.getByTestId('package-triggers')).toBeVisible()
+	await expect(page.getByTestId('package-credentials-error')).toHaveCount(0)
+	await packageTabs
+		.getByRole('link', { name: 'Credentials', exact: true })
+		.click()
 	await page.getByTestId('package-credentials-add-key').click()
 	await expect(page).toHaveURL(
 		new RegExp(`scope=package&packageId=${created.packageId}`),
@@ -492,4 +568,145 @@ test('a bare create page leads with the agent prompt, and links open the form di
 	await expect(
 		page.getByTestId('connect-credential-package-key'),
 	).toContainText('can read this key')
+
+	await page.getByLabel('Name', { exact: true }).fill('PKG_KEY')
+	await page.getByLabel('Value', { exact: true }).fill(`package-key-${runId}`)
+	await page.getByTestId('connect-credential-save').click()
+	await expect(page.getByTestId('connect-credential-saved')).toContainText(
+		'PKG_KEY is saved',
+	)
+	const document = await page.goto(
+		`/@${user.username}/-/secrets/package/${created.packageId}/PKG_KEY`,
+	)
+	expect(document!.status()).toBe(200)
+	expect(await document!.text()).not.toContain(`package-key-${runId}`)
+	await waitForClientHydration(page)
+	const packageValue = page.getByLabel('Secret value', { exact: true })
+	await expect(packageValue).toHaveValue('')
+	await page.getByRole('button', { name: 'Show secret value' }).click()
+	await expect(packageValue).toHaveValue(`package-key-${runId}`)
+})
+
+test('a package mapping loads its credential choices when Change opens', async ({
+	page,
+	request,
+	seedE2eUser,
+	login,
+	baseURL,
+}) => {
+	test.setTimeout(process.env.CI ? 120_000 : 90_000)
+	const stamp = Date.now()
+	const user = await seedE2eUser({
+		email: `picker-${stamp}@example.com`,
+		username: `picker-${stamp}`,
+		password: 'package-mapping-picker-password',
+	})
+	await login({ email: user.email, password: user.password, mode: 'login' })
+	const kodyId = 'mapping-example'
+	await using connection = await connectAppMcpClient(baseURL!, user)
+	const published = await connection.client.callTool({
+		name: 'execute',
+		arguments: {
+			code: `import { kody } from 'kody:runtime'
+export default async function main(input) {
+	return await kody.packageSave({ files: input.files })
+}`,
+			params: {
+				files: [
+					{
+						path: 'package.json',
+						content: JSON.stringify({
+							name: `@${user.username}/${kodyId}`,
+							exports: { '.': './src/index.ts' },
+							kody: {
+								id: kodyId,
+								description: 'Mapping picker browser fixture',
+								credentials: {
+									mail: {
+										kind: 'secret',
+										provider: 'resend',
+										description: 'Send email',
+									},
+								},
+							},
+						}),
+					},
+					{
+						path: 'README.md',
+						content:
+							'# Mapping example\n\n## Intent\n\nVerify the credential mapping picker.\n',
+					},
+					{
+						path: 'AGENTS.md',
+						content: '# Agent notes\n\nOpen the mapping picker.\n',
+					},
+					{
+						path: 'src/index.ts',
+						content: 'export default function main() { return { ok: true } }\n',
+					},
+				],
+			},
+		},
+	})
+	expect(published.isError, JSON.stringify(published.content)).not.toBe(true)
+
+	await page.goto(
+		`/connect/credential?kind=secret&kindMode=required&name=picker_mail&provider=resend&org=${user.username}`,
+	)
+	await waitForClientHydration(page)
+	await page.getByLabel('Value', { exact: true }).fill('local-fixture-key')
+	await page.getByTestId('connect-credential-save').click()
+	await expect(page.getByTestId('connect-credential-saved')).toContainText(
+		'picker_mail is saved',
+	)
+
+	const pickerRequests: Array<string> = []
+	page.on('request', (request) => {
+		const url = new URL(request.url())
+		if (
+			url.pathname.startsWith('/_serverFn/') &&
+			[...url.searchParams.values()].some((value) =>
+				value.includes('"needKey"'),
+			)
+		) {
+			pickerRequests.push(request.url())
+		}
+	})
+	await page.goto(`/@${user.username}/${kodyId}/mappings`)
+	await waitForClientHydration(page)
+	const change = page.getByRole('button', {
+		name: 'Change the org default for mail',
+	})
+	await expect(change).toBeVisible()
+	expect(pickerRequests).toHaveLength(0)
+	const editor = page.getByTestId('package-mapping-editor')
+
+	await change.click()
+	await expect(editor.getByRole('radio', { name: 'picker_mail' })).toBeVisible()
+	expect(pickerRequests).toHaveLength(1)
+	await editor.getByRole('button', { name: 'Cancel' }).click()
+	await change.click()
+	await expect(editor.getByRole('radio', { name: 'picker_mail' })).toBeVisible()
+	expect(pickerRequests).toHaveLength(1)
+	const signedOut = await request.get(pickerRequests[0]!, { maxRedirects: 0 })
+	expect(await signedOut.text()).not.toContain('picker_mail')
+
+	const approval = buildCredentialApprovalHref({
+		username: user.username,
+		kodyId,
+		changes: [
+			{
+				target: { type: 'default', layer: 'org' },
+				needKey: 'mail',
+				credentials: [{ name: 'picker_mail', scope: 'org' }],
+			},
+		],
+	})
+	const document = await page.goto(approval)
+	expect(document?.status()).toBe(200)
+	const html = await document!.text()
+	expect(html).toContain('data-testid="approval-change-0"')
+	expect(html).toContain('picker_mail')
+	expect(html).not.toContain('local-fixture-key')
+	await expect(page.getByTestId('credential-approval-approve')).toBeEnabled()
 })

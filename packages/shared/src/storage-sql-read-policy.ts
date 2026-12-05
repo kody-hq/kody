@@ -40,6 +40,11 @@ export type StorageSqlReadCursor = {
 	[Symbol.iterator](): Iterator<Record<string, StorageSqlReadValue>>
 }
 
+export type StorageSqlReadRowObserver = (
+	row: StorageSqlReadResult['rows'][number],
+	rowsRead: number,
+) => void
+
 type StorageSqlReadDisposition = 'allow' | 'warn' | 'stop'
 
 export function storageSqlReadDisposition(input: {
@@ -120,6 +125,7 @@ export function collectStorageSqlCursor(
 		drainOverflow: boolean
 		writeFinished: boolean
 		maxRows: number
+		onResultRow?: StorageSqlReadRowObserver
 	},
 ): StorageSqlReadCollection {
 	const rows: Array<Record<string, StorageSqlReadValue>> = []
@@ -135,6 +141,7 @@ export function collectStorageSqlCursor(
 			if (!options.drainOverflow) break
 			continue
 		}
+		options.onResultRow?.(row, cursor.rowsRead)
 		rows.push(row)
 	}
 	if (!options.writeFinished && cursor.rowsRead > storageSqlRowsReadCeiling) {

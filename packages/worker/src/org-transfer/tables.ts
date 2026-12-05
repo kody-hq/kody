@@ -30,6 +30,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	saved_packages: move(
 		'user_id re-pointed; name rewritten to @<target slug>/<kody_id>.',
 	),
+	package_app_served_commits: keep(
+		'Serving history is scoped to the package owner. The package ownership update clears it, so the destination starts with a fresh history.',
+	),
 	package_capability_approvals: keep(
 		'Internet-visible capability approvals are owner attestations. Rows for moved packages are deleted so the destination owner must re-approve; is_internet_visible is cleared on transfer.',
 	),
@@ -47,6 +50,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	),
 	package_app_run_consents: keep(
 		'Approval belongs to the consenting person and the stable package id.',
+	),
+	package_app_last_opened: keep(
+		'Last-opened times belong to the person in the source org. Reads require the package to still belong to that org, so rows for moved packages never match.',
 	),
 	package_app_grant_credential_mappings: keep(
 		'Visitor credential mappings follow the person and their app grant, not the package owner.',
@@ -223,6 +229,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	email_sender_rules: keep(emailStays),
 	email_verifications: keep(personOwned),
 	feature_flag_exposure_rollups: keep(usageHistory),
+	client_installs: keep(usageHistory),
 	feature_flag_user_overrides: keep(personOwned),
 	handles: keep(orgMembershipShape),
 	invites: keep(orgMembershipShape),
@@ -240,6 +247,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	org_invite_links: keep(orgMembershipShape),
 	org_limit_overrides: keep(orgMembershipShape),
 	org_memberships: keep(orgMembershipShape),
+	unified_permission_cutover_members: keep(orgMembershipShape),
 	org_user_budgets: keep(orgMembershipShape),
 	orgs: keep(orgMembershipShape),
 	package_codemod_run_items: keep(

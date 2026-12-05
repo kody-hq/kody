@@ -1,3 +1,4 @@
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import {
 	getPackageNameLeaf,
 	getPackageNameScope,
@@ -222,7 +223,8 @@ export async function lookupPackageAppCustomHostname(input: {
 	return lookupFromRow(row)
 }
 
-const verifiedPackageLookupSql = `SELECT
+function verifiedPackageLookupSql(username: string, kodyId: string) {
+	return `SELECT
 	ch.hostname AS hostname,
 	ch.binding_kind AS binding_kind,
 	ch.package_id AS package_id,
@@ -238,38 +240,104 @@ INNER JOIN saved_packages sp
 	ON sp.id = ch.package_id${andLiveDeletedAtSql('sp')}
 INNER JOIN orgs live_owner
 	ON live_owner.id = sp.user_id
-	AND live_owner.slug = ?${andActiveOrgSql('live_owner')}
+	AND live_owner.slug = ${username}${andActiveOrgSql('live_owner')}
 WHERE ch.binding_kind = 'app'
 	AND ch.hostname_status = 'active'
 	AND ch.ssl_status = 'active'
-	AND lower(substr(sp.name, instr(sp.name, '/') + 1)) = ?
-ORDER BY ch.hostname ASC
-LIMIT 1`
+	AND lower(substr(sp.name, instr(sp.name, '/') + 1)) = ${kodyId}
+ORDER BY ch.hostname ASC`
+}
 
-/**
- * Verified app-level custom hostname for the package an app-origin URL names
- * (`/@username/packages/{kodyId}`). Org-level rows are ignored. When several
- * verified app hostnames exist, the lexicographically smallest hostname wins
- * ({@link pickPrimaryVerifiedAppCustomHostname}).
- */
-export async function lookupVerifiedAppCustomHostnameForPackage(input: {
+export async function listPackageAppLocationRows(input: {
+	db: D1Database
+	packageIds: Array<string>
+	customHostnames: boolean
+}) {
+	const name = 'trim(dependency.name)'
+	const username = `lower(trim(substr(${name}, 2, instr(${name}, '/') - 2)))`
+	const leaf = `lower(trim(substr(${name}, instr(${name}, '/') + 1)))`
+	return await allInChunks<
+		{
+			id: string
+			name: string
+			has_app: number
+			hostname: string | null
+		},
+		string
+	>(input.db, input.packageIds, 90, (ids) =>
+		input.db
+			.prepare(
+				`SELECT dependency.id, dependency.name, dependency.has_app,
+				${
+					input.customHostnames
+						? `CASE WHEN dependency.has_app = 1 THEN (
+					SELECT hostname FROM (${verifiedPackageLookupSql(username, leaf)} LIMIT 1)
+				) END`
+						: 'NULL'
+				} AS hostname
+			FROM saved_packages dependency
+			WHERE dependency.id IN (${ids.map(() => '?').join(', ')})${andLiveDeletedAtSql('dependency')}`,
+			)
+			.bind(...ids),
+	)
+}
+
+type PackageHostnameLookupInput = {
 	db: D1Database
 	username: string
 	kodyId: string
-}): Promise<VerifiedAppCustomHostname | null> {
+}
+
+function prepareVerifiedHostnameLookup(
+	input: PackageHostnameLookupInput,
+	sql: string,
+	primary: boolean,
+) {
 	const username = normalizeUsername(input.username)
 	const kodyId = input.kodyId.trim().toLowerCase()
 	if (!username || getUsernameFormatValidationError(username) || !kodyId) {
 		return null
 	}
-	const row = await input.db
-		.prepare(verifiedPackageLookupSql)
+	return input.db
+		.prepare(primary ? `${sql} LIMIT 1` : sql)
 		.bind(username, kodyId)
-		.first<HostnameLookupSqlRow>()
+}
+
+/**
+ * Primary verified app-level custom hostname for the package an app-origin URL
+ * names (`/@username/packages/{kodyId}`).
+ * {@link pickPrimaryVerifiedAppCustomHostname}
+ */
+export async function lookupVerifiedAppCustomHostnameForPackage(
+	input: PackageHostnameLookupInput,
+): Promise<VerifiedAppCustomHostname | null> {
+	const statement = prepareVerifiedHostnameLookup(
+		input,
+		verifiedPackageLookupSql('?', '?'),
+		true,
+	)
+	const row = await statement?.first<HostnameLookupSqlRow>()
 	if (!row) return null
 	const lookup = lookupFromRow(row)
 	if (!lookup || !isVerifiedAppCustomHostname(lookup)) return null
 	return lookup
+}
+
+export async function listVerifiedAppCustomHostnamesForPackage(
+	input: PackageHostnameLookupInput,
+): Promise<Array<VerifiedAppCustomHostname>> {
+	const statement = prepareVerifiedHostnameLookup(
+		input,
+		verifiedPackageLookupSql('?', '?'),
+		false,
+	)
+	const rows = await statement?.all<HostnameLookupSqlRow>()
+	return (rows?.results ?? [])
+		.map(lookupFromRow)
+		.filter(
+			(mapping): mapping is VerifiedAppCustomHostname =>
+				mapping !== null && isVerifiedAppCustomHostname(mapping),
+		)
 }
 
 const verifiedOrgLookupSql = `SELECT
@@ -293,31 +361,41 @@ INNER JOIN saved_packages sp
 WHERE ch.binding_kind = 'org'
 	AND ch.hostname_status = 'active'
 	AND ch.ssl_status = 'active'
-ORDER BY ch.hostname ASC
-LIMIT 1`
+ORDER BY ch.hostname ASC`
 
 /**
- * Verified org-level custom hostname for a package owned by the org named in
- * the URL (`/@username/packages/{kodyId}` or `{username}.kody.run/...`).
- * App-level rows take precedence at serve time; this backs handoff when only
- * an org domain is configured.
+ * First verified org-level custom hostname in lexical order for the named
+ * live package and owner. The caller decides whether to use an app binding
+ * instead.
  */
-export async function lookupVerifiedOrgCustomHostnameForPackage(input: {
-	db: D1Database
-	username: string
-	kodyId: string
-}): Promise<VerifiedOrgCustomHostname | null> {
-	const username = normalizeUsername(input.username)
-	const kodyId = input.kodyId.trim().toLowerCase()
-	if (!username || getUsernameFormatValidationError(username) || !kodyId) {
-		return null
-	}
-	const row = await input.db
-		.prepare(verifiedOrgLookupSql)
-		.bind(username, kodyId)
-		.first<HostnameLookupSqlRow>()
+export async function lookupVerifiedOrgCustomHostnameForPackage(
+	input: PackageHostnameLookupInput,
+): Promise<VerifiedOrgCustomHostname | null> {
+	const statement = prepareVerifiedHostnameLookup(
+		input,
+		verifiedOrgLookupSql,
+		true,
+	)
+	const row = await statement?.first<HostnameLookupSqlRow>()
 	if (!row) return null
 	const lookup = lookupFromRow(row)
 	if (!lookup || !isVerifiedOrgCustomHostname(lookup)) return null
 	return lookup
+}
+
+export async function listVerifiedOrgCustomHostnamesForPackage(
+	input: PackageHostnameLookupInput,
+): Promise<Array<VerifiedOrgCustomHostname>> {
+	const statement = prepareVerifiedHostnameLookup(
+		input,
+		verifiedOrgLookupSql,
+		false,
+	)
+	const rows = await statement?.all<HostnameLookupSqlRow>()
+	return (rows?.results ?? [])
+		.map(lookupFromRow)
+		.filter(
+			(mapping): mapping is VerifiedOrgCustomHostname =>
+				mapping !== null && isVerifiedOrgCustomHostname(mapping),
+		)
 }

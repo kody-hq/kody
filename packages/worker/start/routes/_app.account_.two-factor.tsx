@@ -10,6 +10,7 @@ const pageQuery = createPageQuery('loadAccountSecurity', loadAccountSecurity, {
 
 export const Route = createFileRoute('/_app/account_/two-factor')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'account', item: 'security' },
 	},
 	context: () => ({ pageQueryInput: 'two-factor' as const }),

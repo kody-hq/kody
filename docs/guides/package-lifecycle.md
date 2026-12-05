@@ -141,12 +141,16 @@ Saved package code reuses another package through a static
 
 Publishing a saved package runs the credential stamp publish gate. It refuses
 `import()` with a non-literal specifier in server-runtime code: exports, jobs,
-subscription handlers, the app server entry, and every module they import. Only
-`kody.app.client` browser entries are outside that rule. The failure reads:
+subscription handlers, the app server entry, and every module they import. It
+also refuses `eval`, `new Function`, and `Function(...)`, except for the exact
+`Function("return this")()` global lookup used by lodash and similar vendored
+code. The exception works only when the gate can parse the source.
 
-```text
-<path>: server-runtime code must not use eval, new Function (...), or import() with a non-literal specifier.
-```
+If a bundled framework leaves a lazy loader such as `import(route.module)` in
+the server output, configure the build to resolve the imports statically or
+tree-shake the unused loader out of that bundle. If the loader is needed only in
+the browser, move it to a `kody.app.client` entry that the server graph does not
+import.
 
 So `import(specifier)` for a package name that is data works in ad hoc
 `execute`, not in saved package server code. A literal

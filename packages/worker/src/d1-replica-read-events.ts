@@ -1,17 +1,8 @@
 /**
- * Countable D1 replica read telemetry. One Analytics Engine point per request
- * that read a replica session, written by `renderWithReplicaReads`, so the
- * `d1_replica_read_alert` lane can compute a retry rate. Points carry outcome
- * classes and the Cloudflare colo only: no paths, SQL, or user data.
- *
- * Production dataset `kody_d1_replica_read_events` (preview:
- * `kody_d1_replica_read_events_preview`), binding `D1_REPLICA_READ_EVENTS`.
- *
- * - blob1: retry reason (`none`, `write`, `read_failed`)
- * - blob2: final response (`ok`, `5xx`)
- * - blob3: document route (`ok`, `error`)
- * - blob4: Cloudflare colo, or empty
- * - double1: 1
+ * Analytics Engine telemetry for requests that use D1 replica reads.
+ * `renderWithReplicaReads` writes one point per request that read a replica
+ * so the `d1_replica_read_alert` lane can compute a retry rate.
+ * See {@link buildD1ReplicaReadDataPoint} for the point layout.
  */
 
 export type D1ReplicaRetryReason = 'write' | 'read_failed'
@@ -21,6 +12,60 @@ export type D1ReplicaReadOutcome = {
 	status: number
 	documentFailed: boolean
 	colo?: string
+	/** For a retry: `d1ReplicaRetryCallSite` of the request. */
+	callSite?: string
+	/** For a retry: `d1ReplicaRetryCause` of the write or read failure. */
+	cause?: string
+}
+
+const serverFunctionIdChars = 12
+
+/**
+ * The request's method and route with owner and package names replaced, so
+ * a retry can name its call site without naming anyone.
+ */
+export function d1ReplicaRetryCallSite(method: string, pathname: string) {
+	const segments = pathname.split('/').filter(Boolean)
+	const [first, second, third] = segments
+	let route: string
+	if (first === '_serverFn') {
+		route = `/_serverFn/${(second ?? '').slice(0, serverFunctionIdChars)}`
+	} else if (first?.startsWith('@')) {
+		route =
+			second === '-'
+				? `/@:owner/-${third ? `/${third}` : ''}`
+				: `/@:owner${second ? `/:package${third ? `/${third}` : ''}` : ''}`
+	} else {
+		route = first ? `/${first}` : '/'
+	}
+	return `${method} ${route}`.slice(0, 64)
+}
+
+const writeStatementPattern =
+	/^\s*(INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM|CREATE\s+(?:UNIQUE\s+)?\w+(?:\s+IF\s+NOT\s+EXISTS)?|DROP\s+\w+(?:\s+IF\s+EXISTS)?|ALTER\s+TABLE)\s+["`]?(\w+)/i
+
+/**
+ * What made a request retry, without SQL values: the write's verb and table
+ * (`UPDATE orgs`), or the replica error's first sentence.
+ */
+export function d1ReplicaRetryCause(
+	reason: D1ReplicaRetryReason,
+	source: string,
+) {
+	if (reason === 'write') {
+		const match = writeStatementPattern.exec(source)
+		return match
+			? `${match[1]!.replace(/\s+/g, ' ').toUpperCase()} ${match[2]}`.slice(
+					0,
+					64,
+				)
+			: 'write'
+	}
+	const message = source
+		.replace(/^(\w*Error:\s*)+/, '')
+		.replace(/^D1_ERROR:\s*/, '')
+		.replace(/;?\s*reference\s*=.*$/i, '')
+	return (message.split(/(?<=\w)\.(\s|$)/)[0] ?? '').trim().slice(0, 64)
 }
 
 export function buildD1ReplicaReadDataPoint(
@@ -32,6 +77,8 @@ export function buildD1ReplicaReadDataPoint(
 			outcome.status >= 500 ? '5xx' : 'ok',
 			outcome.documentFailed ? 'error' : 'ok',
 			(outcome.colo ?? '').slice(0, 8),
+			outcome.retry ? (outcome.callSite ?? '') : '',
+			outcome.retry ? (outcome.cause ?? '') : '',
 		],
 		doubles: [1],
 	}
@@ -86,6 +133,26 @@ FROM ${input.dataset}
 WHERE ${windowWhere(input)}
 	AND (blob1 != 'none' OR blob2 = '5xx')
 GROUP BY colo
+ORDER BY retries DESC
+LIMIT 5
+FORMAT JSON`
+}
+
+/** The call sites and causes that retried most over the window. */
+export function buildD1ReplicaReadRetrySiteQuery(input: {
+	dataset: string
+	windowStart: Date
+	windowEnd: Date
+}) {
+	return `SELECT
+	blob1 AS reason,
+	blob5 AS call_site,
+	blob6 AS cause,
+	SUM(_sample_interval) AS retries
+FROM ${input.dataset}
+WHERE ${windowWhere(input)}
+	AND blob1 != 'none'
+GROUP BY reason, call_site, cause
 ORDER BY retries DESC
 LIMIT 5
 FORMAT JSON`
@@ -151,4 +218,33 @@ export function parseD1ReplicaReadColos(
 			failedResponses: count(row.failed_responses),
 		}))
 		.filter((row) => /^[A-Z]{3,4}$/.test(row.colo))
+}
+
+export type D1ReplicaRetrySite = {
+	reason: D1ReplicaRetryReason
+	callSite: string
+	cause: string
+	retries: number
+}
+
+export function parseD1ReplicaRetrySites(
+	rows: Array<{
+		reason?: string | null
+		call_site?: string | null
+		cause?: string | null
+		retries?: number | string | null
+	}>,
+): Array<D1ReplicaRetrySite> {
+	return rows.flatMap((row) =>
+		row.reason === 'write' || row.reason === 'read_failed'
+			? [
+					{
+						reason: row.reason,
+						callSite: String(row.call_site ?? '').slice(0, 64),
+						cause: String(row.cause ?? '').slice(0, 64),
+						retries: count(row.retries),
+					},
+				]
+			: [],
+	)
 }

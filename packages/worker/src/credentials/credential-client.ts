@@ -13,6 +13,7 @@
  * can Use.
  */
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -84,6 +85,7 @@ import type {
 	ResolveCredentialInput,
 } from './credential-resolver.ts'
 import { resolveCredential } from './resolve-credential.ts'
+import { findNeedNearMisses, type NeedNearMiss } from './need-near-misses.ts'
 import {
 	signingOperationTypes,
 	type SigningOperation,
@@ -127,6 +129,8 @@ export type CredentialClientErrorBody = {
 	possibleMatches?: Array<CredentialClientOption>
 	/** Absolute creation link; always set for unbound, ambiguous, and not-found errors. */
 	createUrl?: string
+	/** Absolute review link when a change is already waiting on the owner. */
+	approvalUrl?: string
 	/** Seconds until a login's exchange may run again after it failed. */
 	retryAfterSeconds?: number
 }
@@ -150,7 +154,9 @@ function refusal(
 	// The link rides in the message too: a fetch rejection carries only that.
 	const text = extra.createUrl
 		? `${message} Create one at ${extra.createUrl}`
-		: message
+		: extra.approvalUrl
+			? `${message} Review the pending change at ${extra.approvalUrl}.`
+			: message
 	return new CredentialClientError({
 		code,
 		message: text,
@@ -170,7 +176,11 @@ export function toCredentialClientError(
 ) {
 	if (error instanceof CredentialClientError) return error
 	if (error instanceof CredentialNeedUndeclaredError) {
-		return refusal(error.code, error.detail)
+		return refusal(
+			error.code,
+			error.detail,
+			error.approvalUrl ? { approvalUrl: error.approvalUrl } : {},
+		)
 	}
 	if (error instanceof CredentialRequestRefusedError) {
 		return refusal(error.code, error.message)
@@ -438,6 +448,8 @@ function pickOne(input: {
 	key: string | null
 	candidates: Array<UsableCredential>
 	possibleMatches: Array<UsableCredential>
+	/** Credentials named like the need that did not match it, with fixes. */
+	nearMisses?: Array<NeedNearMiss>
 	describe: string
 	/** Set unless exactly one candidate matches: the error's creation link. */
 	createUrl?: string
@@ -445,12 +457,15 @@ function pickOne(input: {
 	const [only, second] = input.candidates
 	if (only && !second) return only
 	if (!only) {
+		const nearMisses = input.nearMisses ?? []
 		throw refusal(
 			'credential_unbound',
 			`No credential you can use matches ${input.describe}.${
-				input.possibleMatches.length > 0
-					? ' Some matching credentials have no provider; pick one by id, or set its provider with credentialUpdate so it resolves on its own.'
-					: ''
+				nearMisses.length > 0
+					? nearMisses.map((miss) => ` ${miss.hint}`).join('')
+					: input.possibleMatches.length > 0
+						? ' Some matching credentials have no provider; pick one by id, or set its provider with credentialUpdate so it resolves on its own.'
+						: ''
 			}`,
 			{
 				retryWith: input.possibleMatches.map((match) =>
@@ -773,13 +788,12 @@ async function resolveKey(
 				})),
 			)
 		}
+		const needUsable =
+			need?.supplier === 'publisher'
+				? usable.filter((credential) => credential.scope === 'org')
+				: usable
 		const resolution = need
-			? resolveNeedCandidates(
-					need,
-					need.supplier === 'publisher'
-						? usable.filter((credential) => credential.scope === 'org')
-						: usable,
-				)
+			? resolveNeedCandidates(need, needUsable)
 			: {
 					autoPick: null as UsableCredential | null,
 					candidates: usable.filter(
@@ -801,6 +815,7 @@ async function resolveKey(
 			key,
 			candidates: resolution.candidates,
 			possibleMatches: resolution.possibleMatches,
+			nearMisses: need ? findNeedNearMisses(need, needUsable) : [],
 			describe: target.describe,
 			createUrl,
 		})
@@ -1304,6 +1319,112 @@ async function withClientErrors<T>(
 	}
 }
 
+function readHmacSigningOperation(
+	operation: Extract<SigningOperation, { type: 'hmac' }>,
+): Extract<SigningOperation, { type: 'hmac' }> {
+	if ((operation.message === undefined) === (operation.payload === undefined)) {
+		throw refusal(
+			'invalid_request',
+			'HMAC sign() requires exactly one of message or payload.',
+		)
+	}
+	if (
+		operation.algorithm !== 'hmac-sha256' &&
+		operation.algorithm !== 'hmac-sha1'
+	) {
+		throw refusal(
+			'invalid_request',
+			'HMAC sign() algorithm must be "hmac-sha256" or "hmac-sha1".',
+		)
+	}
+	if (operation.encoding !== 'hex' && operation.encoding !== 'base64') {
+		throw refusal(
+			'invalid_request',
+			'HMAC sign() encoding must be "hex" or "base64".',
+		)
+	}
+	if (operation.prefix !== undefined && typeof operation.prefix !== 'string') {
+		throw refusal('invalid_request', 'HMAC sign() prefix must be a string.')
+	}
+	if (operation.payload === undefined) {
+		if (
+			typeof operation.message !== 'string' &&
+			!(operation.message instanceof ArrayBuffer)
+		) {
+			throw refusal(
+				'invalid_request',
+				'HMAC sign() message must be a string or ArrayBuffer.',
+			)
+		}
+		return operation
+	}
+	const payload = operation.payload
+	if (
+		!payload ||
+		typeof payload !== 'object' ||
+		(payload.type !== 'timestamp.body' && payload.type !== 'url.form-sorted')
+	) {
+		throw refusal(
+			'invalid_request',
+			'HMAC sign() payload type must be "timestamp.body" or "url.form-sorted".',
+		)
+	}
+	const body = readHmacPayloadBody(payload.body)
+	if (payload.type === 'timestamp.body') {
+		if (typeof payload.timestamp !== 'string' || !payload.timestamp.trim()) {
+			throw refusal(
+				'invalid_request',
+				'HMAC sign() payload timestamp must be a non-empty string.',
+			)
+		}
+	} else {
+		if (
+			typeof payload.url !== 'string' ||
+			!/^https?:\/\//i.test(payload.url) ||
+			!URL.canParse(payload.url)
+		) {
+			throw refusal(
+				'invalid_request',
+				'HMAC sign() payload url must be an absolute HTTP(S) URL.',
+			)
+		}
+		if (
+			payload.formFields !== undefined &&
+			payload.formFields !== 'received' &&
+			payload.formFields !== 'dedupe'
+		) {
+			throw refusal(
+				'invalid_request',
+				'HMAC sign() payload formFields must be "received" or "dedupe".',
+			)
+		}
+	}
+	return { ...operation, payload: { ...payload, body } }
+}
+
+function readHmacPayloadBody(body: unknown) {
+	if (typeof body === 'string' || body instanceof ArrayBuffer) return body
+	if (
+		body &&
+		typeof body === 'object' &&
+		'base64' in body &&
+		typeof body.base64 === 'string'
+	) {
+		try {
+			return base64ToBytes(body.base64).buffer
+		} catch {
+			throw refusal(
+				'invalid_request',
+				'HMAC sign() payload body has invalid base64.',
+			)
+		}
+	}
+	throw refusal(
+		'invalid_request',
+		'HMAC sign() payload body must be a string or ArrayBuffer.',
+	)
+}
+
 export async function signWithCredentialClient(
 	ctx: CredentialClientContext,
 	input: { handle?: unknown; host?: unknown; operation?: unknown },
@@ -1323,6 +1444,10 @@ export async function signWithCredentialClient(
 		}
 		// HMAC may use a Key (`secret`) or a signing credential. JWT signing
 		// still requires kind "signing" (key material that never leaves).
+		const validatedOperation =
+			operation.type === 'hmac'
+				? readHmacSigningOperation(operation)
+				: operation
 		const allowedKinds =
 			operation.type === 'hmac'
 				? (['signing', 'secret'] as const)
@@ -1333,7 +1458,7 @@ export async function signWithCredentialClient(
 				use: 'signing',
 				credentialId: use.handle.id,
 				requestHost: host,
-				operation,
+				operation: validatedOperation,
 			}),
 		)
 	})

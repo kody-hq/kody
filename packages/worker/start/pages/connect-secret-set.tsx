@@ -18,7 +18,6 @@ import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { connectSecretSetQuery } from '../connect-secret-set-query.ts'
 import { usePageQuery } from '../page-query.ts'
-import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { fillPlacementViewFromDraft } from '#universal/credential-fill-placement.ts'
 import { CredentialFillPlacementFields } from './credential-fill-placement-fields.tsx'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
@@ -124,7 +123,7 @@ export function ConnectSecretSetRoute({
 			) {
 				throw new Error('Choose at least one fill-placement part.')
 			}
-			const payload = (await saveSecretRecord({
+			const payload = await saveSecretRecord({
 				data: {
 					orgSlug: org || undefined,
 					fields: {
@@ -144,26 +143,29 @@ export function ConnectSecretSetRoute({
 								?.trim() || null,
 					},
 				},
-			})) as AccountSecretsLoaderData
+			})
 
-			return payload
+			if (!payload.ok) throw new Error(payload.error)
+			return readAccountSecretsSaveWarning(payload)
 		},
-		onSuccess: async (payload, { href, actorKey }) => {
+		onSuccess: async (_warning, { href, actorKey }) => {
 			const queryKey = connectSecretSetQuery(
 				actorKey,
 				connectSecretsInput(new URL(href, 'https://kody.local').search),
 			).queryKey
 			await client.cancelQueries({ queryKey, exact: true })
-			client.setQueryData(queryKey, (old) => (old ? { ...old, payload } : old))
-			// Refresh the submitting actor without copying one org response into another org cache.
 			await client.invalidateQueries({
+				queryKey,
+				exact: true,
+				refetchType: 'none',
+			})
+			// Refresh the submitting actor without copying one org response into another org cache.
+			void client.invalidateQueries({
 				queryKey: ['page', actorKey, 'loadSecretsPage'],
 			})
 		},
 	})
-	const saveWarning = mutation.data
-		? readAccountSecretsSaveWarning(mutation.data)
-		: null
+	const saveWarning = mutation.data ?? null
 	const saved = mutation.isSuccess
 	const saving = mutation.isPending
 	const message = mutation.error?.message ?? null

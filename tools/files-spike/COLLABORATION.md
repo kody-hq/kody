@@ -78,20 +78,20 @@ the authorized metadata catalog for its tree, while rendering is virtualized.
 The paged directory API is available for incremental consumers; this is not a
 claim of a 100,000-file browser benchmark.
 
-Owners can explicitly connect R2 or Amazon S3 through Storage settings in the
-create menu. A dedicated encrypted workspace credential supplies signing keys,
-with a required endpoint host allowlist and no package restriction. Keys stay
-server-side and resolve through the central credential authorization and audit
-service. A storage connection acts as its authorizing owner with only secret:use
-scope, never as a browser session or an agent run. Its authorizer must remain an
-active owner. Another owner can explicitly reconnect the same provider identity,
-including with a replacement credential, without moving its bucket or stranding
-history. Credential renames preserve the stable binding. Org-only resolution
-never falls back to a personal credential. Connection verification writes,
-reads, verifies, and deletes a probe. Failed cleanup remains durable and is
-retried. A failed reconnection leaves the existing provider and active selection
-unchanged. Arbitrary custom storage hosts are not accepted by this first
-provider policy.
+Owners can explicitly connect R2 or Amazon S3 through the Storage settings cog
+in the Files toolbar. A dedicated encrypted workspace credential supplies
+signing keys, with a required endpoint host allowlist and no package
+restriction. Keys stay server-side and resolve through the central credential
+authorization and audit service. A storage connection acts as its authorizing
+owner with only secret:use scope, never as a browser session or an agent run.
+Its authorizer must remain an active owner. Another owner can explicitly
+reconnect the same provider identity, including with a replacement credential,
+without moving its bucket or stranding history. Credential renames preserve the
+stable binding. Org-only resolution never falls back to a personal credential.
+Connection verification writes, reads, verifies, and deletes a probe. Failed
+cleanup remains durable and is retried. A failed reconnection leaves the
+existing provider and active selection unchanged. Arbitrary custom storage hosts
+are not accepted by this first provider policy.
 
 New revisions use the selected provider. Existing revision locators remain
 immutable. Switching back to included storage never migrates or deletes existing

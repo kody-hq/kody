@@ -359,8 +359,8 @@ export async function withStagedTreeForTypecheck<T>(input: {
 	}
 }
 
-export function listInstalledNodeModulesDirs(repoRoot: string): string[] {
-	const dirs: string[] = []
+export function listInstalledNodeModulesDirs(repoRoot: string): Array<string> {
+	const dirs: Array<string> = []
 	if (existsSync(join(repoRoot, 'node_modules'))) dirs.push('node_modules')
 	let workspaces: unknown = []
 	try {
@@ -385,7 +385,7 @@ export function listInstalledNodeModulesDirs(repoRoot: string): string[] {
 	return dirs
 }
 
-function listChildDirs(repoRoot: string, parent: string): string[] {
+function listChildDirs(repoRoot: string, parent: string): Array<string> {
 	try {
 		return readdirSync(join(repoRoot, parent), { withFileTypes: true })
 			.filter((entry) => entry.isDirectory())

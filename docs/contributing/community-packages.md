@@ -10,6 +10,9 @@ until the forker publishes through a repo session. See
 [Public packages (usage)](../use/community-packages.md) for agent-facing
 workflows.
 
+For implementation details, see [Storage](#storage) or
+[Public response shapes and install prompts](#public-response-shapes).
+
 ## Architecture overview
 
 ```
@@ -84,16 +87,23 @@ Worker handles it before the anonymous HTML edge cache and Start. Flow:
    `Location` / `WWW-Authenticate` / `Set-Cookie` so the Artifacts host and
    credentials never reach the client.
 5. Anonymous `git-receive-pack` / `?service=git-receive-pack` → `401`
-   (credential challenge). Authenticated callers with `package:write` may push
-   (live HEAD only; no auto-publish). See
-   [auth-setup-git](../guides/auth-setup-git.md).
+   (credential challenge). For authenticated package writes, the proxy reads the
+   [pkt-line command prefix](../../packages/worker/src/repo/git-pkt-line.ts)
+   before forwarding the pack and returns a Git report-status rejection for
+   refused refs. See
+   [Git push semantics](../guides/auth-setup-git.md#push-semantics).
 
-Owner Artifacts remotes remain `packageGetGitRemote` (signed-in). See
+Signed-in owners can use `packageGetGitRemote` to set up Git access. See
 [Public packages (usage)](../use/community-packages.md#clone-a-public-package-read-only-git).
 
 Profile activity reads stored `community_activity_events` plus public forks from
 `community_forks`. Forks appear only while the forker's saved package copy has
 `is_private = 0`. Ratings are never projected into profile activity.
+
+The [profile service](../../packages/worker/src/community/profile-service.ts)
+can resolve a username to a profile before loading its details. Package and
+repository lists can defer job and webhook counts; the separate count reader
+returns those counts by package ID.
 
 `fork_count` (catalog cards, listing detail, OG image, MCP) counts **public**
 forks only: the fork's saved package is live, `is_private = 0`, `hidden = 0`,
@@ -116,6 +126,30 @@ yellow **Fork outdated** copy-prompt control (linked to that listing tree);
 listing detail uses a link-break icon for the same action. Clearing an outdated
 banner is done by publishing with `repoPublishSession` and
 `absorbed_upstream_commit`; that does not copy files.
+
+An explicit absorb commit (`absorbed_upstream_commit`, or `originCommit` on
+`absorbCommunityForkUpstream`) for a listing fork must be the listing pin or an
+ancestor of it in the listing origin repo. Anything else, or a commit whose
+ancestry cannot be read, is rejected, so `origin_commit` always names a commit
+that a plain `git fetch` of the listing's public remote brings down with the
+pin. The owner can then run `git diff <origin_commit> <listing_pinned_commit>`
+to see what changed upstream since the last absorb.
+
+The public remote serves only the published snapshot commit, together with the
+history behind it. Codemod applies before the parent fix (`codemodParentFixAt`)
+published with no parent, which cut that history, so older pins and absorb
+markers were no longer fetchable. `adminPackageHistoryRepair` reconnects it: for
+each publicly listed package whose listing predates the pre-fix codemod write,
+it publishes one merge commit with the current published commit as first parent
+and each cut-off served commit as another parent. Files are unchanged and no
+commit is rewritten. Unpublishing a listing deletes it and makes the package
+private, so a listing older than the codemod proves the cut history was already
+public. Private, hidden, or later-relisted packages are not repaired, and
+history an owner replaced with a confirmed destructive overwrite stays cut
+because the walk stops at that parentless owner root. Locked packages get a
+`kody/codemod-history-repair` merge request instead. Packages opted out of Kody
+migrations, and packages whose owner rejected that merge request, are skipped.
+See [Package codemods](./package-codemods.md#mcp--fleet-admin-domain).
 
 `community_listings` enforces one listing per `(owner_user_id, package_id)`.
 Admin **delist** sets `status = 'delisted'`, blocks owner re-publish, and blocks
@@ -160,11 +194,15 @@ report row.
 
 ### Public response shapes
 
-[`community-public.ts`](../../packages/worker/src/app/community-public.ts) maps
-profiles, packages, activity, and listings to the website's public response
-types. The mappers select fields explicitly rather than serializing the stored
-records; for example, the profile mapper returns the username instead of the
-stable user ID.
+The website uses explicit public response types for profiles, packages,
+activity, and listings.
+
+- [Response mappers](../../packages/worker/src/app/community-public.ts) select
+  fields from the stored records. For example, the profile mapper returns the
+  username instead of the stable user ID.
+- [Install prompts](../../packages/worker/universal/community-install-prompts.ts)
+  are shared with the client: a successful publish gets setup instructions, and
+  an unpublished fork that needs adaptation gets a review-and-publish prompt.
 
 ### KV snapshots
 

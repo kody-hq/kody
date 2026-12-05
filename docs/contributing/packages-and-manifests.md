@@ -117,6 +117,24 @@ Contributor guidance:
   published bundle artifact rebuild path, since both must agree on what the
   saved package can execute.
 
+### Relative imports
+
+Unresolved static relative imports fail bundle validation. The
+[publish bundle preflight](../../packages/worker/src/repo/unresolved-relative-imports.ts)
+distinguishes paths outside the package from files missing in the publish
+snapshot:
+
+- For an outside path, move or copy the file into the package and update the
+  import.
+- For a missing snapshot file, add it, correct the import path, or check whether
+  `.kodyignore` excluded it.
+
+The
+[relative-import resolver](../../packages/worker/src/package-runtime/package-bundle-unsupported-imports.ts)
+runs after the plugins that externalize modules Kody supplies at load time. When
+the bundler would leave a static `./` or `../` import external because it could
+not resolve it, the resolver reports the importer and specifier instead.
+
 ## Mental model
 
 Think in terms of:
@@ -179,6 +197,12 @@ A saved package is a repo with the package extension activated. Four concepts:
   forked modules. The bundler rewrites non-literal `import(...)` expressions
   through a host `__kodyComputedPackageImport` bridge that loads `kody:@`
   specifiers. Prefer a static import when the name is known at write time.
+- The [publish preflight](#relative-imports) walks static and literal dynamic
+  relative imports from bundle entrypoints. Explicit type-only imports and
+  re-exports are skipped. When a TypeScript import has only a matching
+  declaration file, the preflight still reports it if esbuild retains the import
+  at runtime or the probe fails. Literal Wasm specifiers go to the
+  [separate Wasm gate](../../packages/worker/src/repo/checks.ts).
 - `kody:runtime` is a reserved host-external virtual module. The bundler may add
   a placeholder so author code can keep `import { kody } from "kody:runtime"`,
   but published bundle artifacts must not persist the host runtime
@@ -312,10 +336,15 @@ A package app is a hosted Worker entry running in the package-app isolate:
   code runs
 - `kody.app.assets` (optional) is a static directory served as-is from the
   published source snapshot under `<appBasePath>/_assets/`; publish checks
-  require it to be a populated subdirectory. JavaScript assets carry
-  `Service-Worker-Allowed: <appBasePath>/` so a service worker shipped there can
-  claim the slash-terminated app mount but never a sibling mount that shares the
-  prefix
+  require it to be a populated subdirectory. Use a directory string for the
+  default private five-minute cache or
+  `{ "directory": "./public", "immutable": ["assets"] }` to opt content-hashed
+  subdirectories into
+  [immutable caching](../guides/package-apps.md#static-asset-caching-and-rollbacks).
+  The non-empty `immutable` array contains relative directory prefixes, not
+  globs. JavaScript assets carry `Service-Worker-Allowed: <appBasePath>/` so a
+  service worker shipped there can claim the slash-terminated app mount but
+  never a sibling mount that shares the prefix
 - `packageContext.assetBasePath` and `packageContext.clientModuleUrl` expose
   those URLs to the fetch handler
 - durable package data uses `packageStorage()` (same
@@ -658,12 +687,12 @@ Package source is edited and published through repo-backed flows.
 ## External Artifacts pushes
 
 Saved package source repos are real Cloudflare Artifacts git repositories.
-`packageGetGitRemote` mints a short-lived Artifacts token for the canonical
-source repo (defaults to **write** when you have write access, otherwise
-**read**; explicit `scope` is honored) and returns a plain remote URL,
-`git_author` (the signed-in Kody account), and setup commands that use
-`http.extraHeader` for secret-bearing credentials and set local git `user.email`
-/ `user.name` from that account identity. Pushing with a read remote fails with:
+`packageGetGitRemote` mints a short-lived Kody credential for the package Git
+proxy (defaults to **write** when you have write access, otherwise **read**;
+explicit `scope` is honored) and returns a plain remote URL, `git_author` (the
+signed-in Kody account), and setup commands that use `http.extraHeader` for
+secret-bearing credentials and set local git `user.email` / `user.name` from
+that account identity. Pushing with a read remote fails with:
 `this remote is read-only; request scope: 'write'`.
 
 After a direct `git push`, `packagePublishExternalPush` resolves the package's
@@ -693,6 +722,36 @@ unless the caller passes `allow_force: true`. When `saved_packages.locked_at` is
 set, checks still run and the result is `locked` with an approval URL;
 `published_commit` does not move until the owner promotes that commit on the
 website.
+
+Cloud rebuilds and offloaded uploads use different paths through the
+[isolated artifact runner](../../packages/worker/src/repo/isolated-artifact-rebuild.ts).
+A cloud rebuild bundles up to four distinct builds per disposable RepoSession
+isolate from staged source. An offloaded publish groups targets by build and
+uses both a byte budget and an eight-build limit per isolate. A single build
+that exceeds the byte budget gets its own batch. The isolate reads, verifies,
+links, and persists the uploaded builds without bundling them again. See
+[Publish packages too big for Kody cloud](../guides/publish-large-packages.md#what-runs-where).
+
+For large published trees, the
+[credential stamp scanner](../../packages/worker/src/repo/checks.ts) stages
+source and splits planning, module scanning, and static dependency collection
+into [isolated phases](../../packages/worker/src/repo/isolated-check-phases.ts).
+If the isolated path is unavailable, the caller uses the in-process scanner. The
+[app profile scan](../../packages/worker/src/package-runtime/package-app-profile-publish.ts)
+is separate: it reports capabilities and scan uncertainty from the app and its
+imports without reconciling grants.
+
+The package typecheck treats job and subscription handlers as callable
+entrypoints. It also checks importable modules and authored TypeScript `exports`
+type targets other than declaration files. When a path is both callable and
+importable, the callable check takes precedence.
+
+The [merge engine](../../packages/worker/src/repo/package-merge-engine.ts) uses
+the publish pipeline for its candidate commit. It returns check failures and
+credential review requests as structured outcomes. Other publish failures before
+the candidate reaches the base ref surface as `PackageMergePublishFailedError`;
+if a publish throws after the base ref reaches the candidate, the outcome is
+`finish_publishing`.
 
 When publish succeeds, `packagePublishExternalPush` decorates the response with
 `static_dependents`, a bounded summary of direct saved packages whose published

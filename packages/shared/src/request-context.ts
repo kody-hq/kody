@@ -14,7 +14,9 @@ import type { OwnerId, PersonId } from './owner-person-ids.ts'
  * removing, or promoting Owners. Member and Billing hold their presets plus
  * grants. `null` membership is Automation or an outside collaborator.
  */
-export type OrgRole = 'owner' | 'admin' | 'member' | 'billing'
+export const orgRoles = ['owner', 'admin', 'member', 'billing'] as const
+
+export type OrgRole = (typeof orgRoles)[number]
 
 export type RequestOrg = {
 	id: OwnerId

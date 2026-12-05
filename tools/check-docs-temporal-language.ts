@@ -180,7 +180,7 @@ export function stripMarkdownCode(content: string): string {
 export function findTemporalLanguageMatches(input: {
 	relativePath: string
 	content: string
-}): TemporalLanguageMatch[] {
+}): Array<TemporalLanguageMatch> {
 	const relativePath = input.relativePath.replaceAll('\\', '/')
 	if (
 		exemptRelativePaths.has(relativePath) ||

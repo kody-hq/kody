@@ -4,9 +4,9 @@
  * enabler, and only while the enabler still has access. A trigger nobody
  * turned on runs nothing: there is no run without a person.
  *
- * Lost access pauses the enablement and its events are dropped. The next
- * event checks again and resumes it once access is back. There is never a
- * fallback to another person, another credential, or Owner.
+ * Lost access pauses the enablement. The next matching event rechecks access,
+ * but an inactive-profile pause requires turning the enablement on again.
+ * Permission-read errors propagate instead of being recorded as access loss.
  */
 import {
 	isOrgPermission,
@@ -230,19 +230,17 @@ type AccessCheck =
 	| { ok: true; run: EnablementRun; access: EffectivePermissions }
 	| { ok: false; pause: EnablementPauseInput | null }
 
-async function checkEnablerAccess(input: {
-	env: Env
-	enablement: EnablementRecord
-	packageResource: OrgResource
-}): Promise<AccessCheck> {
-	const { enablement } = input
-	const db = input.env.APP_DB
+/** Reconstruct the enabler's request context; permission checks are separate. */
+export async function loadEnablementRunIdentity(
+	db: D1Database,
+	enablement: EnablementRecord,
+) {
 	const enabler = await loadLiveEnabler(db, enablement.enablerUserId)
 	const binding = enabler
 		? await loadOrgBindingForOrg(db, enablement.enablerUserId, enablement.orgId)
 		: null
 	if (!enabler || !binding) {
-		return { ok: false, pause: { reason: 'org_access' } }
+		return null
 	}
 	const run: EnablementRun = {
 		id: enablement.id,
@@ -263,6 +261,19 @@ async function checkEnablerAccess(input: {
 		},
 		orgBinding: binding,
 	})
+	return { request, run }
+}
+
+async function checkEnablerAccess(input: {
+	env: Env
+	enablement: EnablementRecord
+	packageResource: OrgResource
+}): Promise<AccessCheck> {
+	const { enablement } = input
+	const db = input.env.APP_DB
+	const identity = await loadEnablementRunIdentity(db, enablement)
+	if (!identity) return { ok: false, pause: { reason: 'org_access' } }
+	const { request, run } = identity
 	// A profile chain never comes back once revoked or expired, so a
 	// profile pause never lifts here: an active credential must turn it on.
 	if (enablement.pause?.reason === 'profile_inactive') {

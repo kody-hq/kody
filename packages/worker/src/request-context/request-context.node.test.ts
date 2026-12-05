@@ -1,11 +1,20 @@
-import { expect, test } from 'vitest'
-import type { McpUserContext } from '@kody-internal/shared/chat.ts'
+import { parseSafe, type InferOutput } from 'remix/data-schema'
+import { expect, expectTypeOf, test } from 'vitest'
+import {
+	mcpOrgBindingSchema,
+	type McpUserContext,
+} from '@kody-internal/shared/chat.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
+import {
 	createMcpCallerContext,
+	createMcpCallerContextWire,
 	parseMcpCallerContext,
 	parseMcpCallerContextWire,
 	toMcpCallerContextWire,
@@ -559,4 +568,64 @@ test('a persisted lineage drops retired scopes instead of failing closed', () =>
 	])
 	lineage.credential.scopes = ['job:launch']
 	expect(parseRequestLineage(lineage)).toBeNull()
+})
+
+test('pending workflows keep rollback-readable scopes without granting secret:view', () => {
+	const lineage = requestLineage(
+		deriveRequestContext({ user, source: { kind: 'schedule', jobId: 'j' } }),
+	)
+	for (const [scopes, expected] of [
+		[
+			['secret:view', 'integration:view', 'secret:read', 'package:read'],
+			['integration:read', 'secret:read_local', 'package:read'],
+		],
+		[['secret:view'], []],
+	]) {
+		expect(
+			parseRequestLineage({
+				...lineage,
+				credential: { ...lineage.credential, scopes },
+			})?.credential.scopes,
+		).toEqual(expected)
+	}
+})
+
+test('an Admin org binding round-trips on the wire and derives Admin membership', () => {
+	const wire = createMcpCallerContextWire({
+		baseUrl: 'https://kody.example',
+		user,
+		orgBinding: {
+			org: { id: ownerIdFromStored(stableId), slug: 'team' },
+			role: 'admin',
+		},
+	})
+	const serialized = JSON.parse(JSON.stringify(wire))
+	expect(parseMcpCallerContextWire(serialized).orgBinding).toEqual({
+		org: { id: stableId, slug: 'team' },
+		role: 'admin',
+	})
+	const parsed = parseMcpCallerContext(serialized, { kind: 'mcp-oauth' })
+	expect(parsed.request?.org).toEqual({ id: stableId, slug: 'team' })
+	expect(parsed.request?.membership).toEqual({ role: 'admin' })
+})
+
+test('the wire org binding accepts every OrgRole and nothing else', () => {
+	expectTypeOf<
+		InferOutput<typeof mcpOrgBindingSchema>['role']
+	>().toEqualTypeOf<OrgRole | null>()
+	for (const role of [...orgRoles, null]) {
+		expect(
+			parseSafe(mcpOrgBindingSchema, {
+				org: { id: stableId, slug: 'team' },
+				role,
+			}).success,
+		).toBe(true)
+	}
+	expect(() =>
+		parseMcpCallerContextWire({
+			baseUrl: 'https://kody.example',
+			user,
+			orgBinding: { org: { id: stableId, slug: 'team' }, role: 'superuser' },
+		}),
+	).toThrow('Invalid MCP caller context')
 })

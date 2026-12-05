@@ -49,9 +49,9 @@ type Destination = {
 	embed?: boolean
 }
 const Context = createContext<{
-	jobs: UploadJob[]
-	enqueue: (files: File[], destination: Destination) => void
-	consumeEmbeds: (ids: string[]) => void
+	jobs: Array<UploadJob>
+	enqueue: (files: Array<File>, destination: Destination) => void
+	consumeEmbeds: (ids: Array<string>) => void
 } | null>(null)
 export function useWorkspaceUploads() {
 	const value = useContext(Context)
@@ -341,14 +341,14 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 
 /** Runs at most two uploads at a time and starts the next as each settles. */
 function createUploadQueue(onUploaded: () => void) {
-	let jobs: UploadJob[] = []
+	let jobs: Array<UploadJob> = []
 	let scheduled = false
 	let stopped = false
 	const listeners = new Set<() => void>()
 	const active = new Map<string, AbortController>()
 	let warning = false
 	const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-	function set(next: UploadJob[]) {
+	function set(next: Array<UploadJob>) {
 		jobs = next
 		const running = !stopped && jobs.some((job) => activeStatus(job.status))
 		if (running !== warning) {
@@ -450,7 +450,8 @@ function createUploadQueue(onUploaded: () => void) {
 			return () => listeners.delete(listener)
 		},
 		read: () => jobs,
-		update: (change: (items: UploadJob[]) => UploadJob[]) => set(change(jobs)),
+		update: (change: (items: Array<UploadJob>) => Array<UploadJob>) =>
+			set(change(jobs)),
 		patch,
 		abort: (id: string) => active.get(id)?.abort(),
 		resume() {

@@ -67,7 +67,7 @@ function normalizeTypedHost(raw: string) {
 export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 	const { credentialName } = props
 	const [editing, setEditing] = useState(false)
-	const [draft, setDraft] = useState<string[]>([])
+	const [draft, setDraft] = useState<Array<string>>([])
 	const [typed, setTyped] = useState('')
 	const [error, setError] = useState<string | null>(null)
 	const [status, setStatus] = useState<string | null>(null)
@@ -79,7 +79,7 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 		saved && saved.from === props.settings ? saved.settings : props.settings
 	const mutation = useCredentialMutation(
 		{ orgSlug: props.orgSlug },
-		(hosts: string[]) => {
+		(hosts: Array<string>) => {
 			const orgSlug = props.orgSlug
 			if (!orgSlug) throw new Error('Organization not found.')
 			return saveCredentialHosts({

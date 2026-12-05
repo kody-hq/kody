@@ -6,6 +6,8 @@
 import {
 	isOrgPermission,
 	orgPermissions,
+	readStoredOrgPermissions,
+	rollbackReadableOrgPermission,
 	withoutRetiredOrgPermissions,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
@@ -83,7 +85,9 @@ export function apiTokenScopeIncludes(
  * throws on other unknown values.
  */
 export function normalizeApiTokenScopes(input: ReadonlyArray<unknown>) {
-	const values = withoutRetiredOrgPermissions(input)
+	const values = withoutRetiredOrgPermissions(input).map(
+		rollbackReadableOrgPermission,
+	)
 	const unknown = values.filter((value) => !isOrgPermission(value))
 	if (unknown.length > 0) {
 		throw new Error(
@@ -91,4 +95,11 @@ export function normalizeApiTokenScopes(input: ReadonlyArray<unknown>) {
 		)
 	}
 	return [...new Set(values as ReadonlyArray<ApiTokenScope>)].sort()
+}
+
+export function readStoredApiTokenScopes(json: string) {
+	const values: unknown = JSON.parse(json)
+	if (!Array.isArray(values))
+		throw new Error('Stored API token scopes must be an array.')
+	return readStoredOrgPermissions(values).sort()
 }

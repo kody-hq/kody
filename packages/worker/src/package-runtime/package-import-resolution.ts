@@ -1,3 +1,4 @@
+import { getOrgById } from '#worker/orgs/repo.ts'
 import { getSavedPackageByName } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
@@ -9,15 +10,30 @@ import {
 export const packageSpecifierPrefix = 'kody:@'
 
 /**
+ * Explain a missing `kody:@scope/pkg` import. Same-org misses need saving;
+ * another org's package must be forked into the caller's org first.
+ */
+export async function missingSavedPackageAdvice(input: {
+	db: D1Database
+	orgId: string
+	packageName: string
+}) {
+	const org = await getOrgById(input.db, input.orgId)
+	const scope = input.packageName.slice(1).split('/')[0]?.toLowerCase()
+	if (org && scope === org.slug.toLowerCase()) {
+		return `No package by that name is saved in @${org.slug}: check the name, or save it there first.`
+	}
+	return "Imports resolve only within the caller's org; to use a package from another org, communityFork it into this org and import the copy."
+}
+
+/**
  * Caller referenced a `kody:@scope/pkg` import that is not saved in this org.
  * Observability treats it like `PackageNameInputError` and keeps it off
  * Sentry (KODY-86).
  */
 export class SavedPackageNotFoundError extends Error {
-	constructor(packageName: string) {
-		super(
-			`Saved package "${packageName}" was not found in this org. Imports resolve only within the caller's org; to use a package from another org, communityFork it into this org and import the copy.`,
-		)
+	constructor(packageName: string, advice: string) {
+		super(`Saved package "${packageName}" was not found in this org. ${advice}`)
 		this.name = 'SavedPackageNotFoundError'
 	}
 }

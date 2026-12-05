@@ -4,15 +4,24 @@
  * stack, and save the working tree into it on every build. Nothing here
  * talks to hosted Kody.
  */
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createWriteStream, existsSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import {
+	copyFile,
+	mkdir,
+	mkdtemp,
+	readFile,
+	rename,
+	rm,
+	writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { windowsFileLaunch } from '../execution-context/windows-command.js'
 import { npmInstallEnv } from '../cached-npm-install.js'
 import {
@@ -28,6 +37,8 @@ import {
 import { collectPackageCheckFiles } from '../package-check-files.js'
 import type { KodyPackageManifest } from '../package-manifest.js'
 import { readPackageVersion } from '../package-info.js'
+import { cliApiHeaders } from '../client-telemetry.js'
+import { publishRefusalMessage } from '../publish-exit.js'
 import { StructuredCliError } from '../structured-error.js'
 import { userCacheDir } from '../workerd-binary.js'
 import type { LocalKodyUpstream } from '../package-app-dev.js'
@@ -36,13 +47,31 @@ import {
 	packageAppHostEntryQueryParam,
 } from '@kody-internal/shared/public-urls.ts'
 import { localUsernameFor } from './dev-app-origin.js'
-import { parseLocalKodyLogLine, type DevEvent } from './dev-events.js'
+import { createLocalKodyLogParser, type DevEvent } from './dev-events.js'
+import { localKodyStateDirEnvVar } from './dev-registry.js'
 import { devWorkDirPrefix, startProcessReaper } from './process-reaper.js'
+
+const execFileAsync = promisify(execFile)
+
+function isWasmFilePath(path: string) {
+	return path.toLowerCase().endsWith('.wasm')
+}
+
+async function runLocalSyncGit(
+	dir: string,
+	args: Array<string>,
+	extraEnv?: Record<string, string>,
+) {
+	await execFileAsync('git', args, {
+		cwd: dir,
+		maxBuffer: 64 * 1024 * 1024,
+		...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
+	})
+}
 
 const devRuntimePackageName = '@kodycodes/dev-runtime'
 
-/** Overrides {@link localKodyStateDir} so a second stack (`kody app check`) never shares ports with `kody dev`. */
-export const localKodyStateDirEnvVar = 'KODY_DEV_STATE_DIR'
+export { localKodyStateDirEnvVar }
 
 export function localKodyStateDir(
 	root: string,
@@ -116,6 +145,9 @@ function monorepoEntry(): string | null {
 	return null
 }
 
+/** The version a checkout build carries until semantic-release stamps it. */
+const unreleasedVersion = '0.0.0-semantically-released'
+
 async function ensureDevRuntime(
 	input: {
 		env?: NodeJS.ProcessEnv
@@ -168,13 +200,17 @@ async function ensureDevRuntime(
 			code: 'bundle_failed',
 			message:
 				registry === 'missing'
-					? `${spec} is not on npm yet (release still propagating).`
+					? version === unreleasedVersion
+						? `${spec} is an unreleased checkout version and is not on npm.`
+						: `${spec} is not on npm yet (release still propagating).`
 					: `Could not install ${spec} for kody dev (${error instanceof Error ? error.message : String(error)}).`,
 			target: 'mock',
 			where: root,
 			fix:
 				registry === 'missing'
-					? 'Retry in a few minutes or pin the previous CLI version.'
+					? version === unreleasedVersion
+						? `This CLI is built from a checkout, so no matching runtime is published. Build the in-repo runtime (npm run build -w ${devRuntimePackageName}) or set KODY_DEV_RUNTIME_DIR to a directory holding dist/index.js.`
+						: 'Retry in a few minutes or pin the previous CLI version.'
 					: registry === 'unreachable'
 						? `Connect to the network and retry so the CLI can install ${spec} into the Kody cache (${dirname(root)}).`
 						: `Check the npm install error above and retry installing ${spec} into the Kody cache (${dirname(root)}).`,
@@ -287,6 +323,8 @@ export async function startLocalKody(input: {
 	let outbound: Awaited<ReturnType<typeof startOutboundGateway>> | null = null
 	try {
 		outbound = gateway ? await startOutboundGateway(gateway) : null
+		const onEvent = input.onEvent
+		const errorLogs = onEvent ? createLocalKodyLogParser(onEvent) : null
 		const kody = await runtime.startDevRuntime({
 			stateDir,
 			username: localUsernameFor(input.manifest),
@@ -296,9 +334,7 @@ export async function startLocalKody(input: {
 			onStatus: input.onStatus,
 			onLog: (line) => {
 				log.write(`[${line.source}] ${line.line}\n`)
-				if (line.source !== 'wrangler' || !input.onEvent) return
-				const event = parseLocalKodyLogLine(line.line)
-				if (event) input.onEvent(event)
+				if (line.source === 'wrangler') errorLogs?.push(line.line)
 			},
 			onSpawn: (pid) => reaper?.trackGroup(pid),
 			onExit: (pid) => reaper?.untrackGroup(pid),
@@ -307,6 +343,7 @@ export async function startLocalKody(input: {
 			...kody,
 			close: async () => {
 				await kody.close()
+				errorLogs?.flush()
 				reaper?.close()
 				await outbound?.close()
 			},
@@ -314,8 +351,24 @@ export async function startLocalKody(input: {
 	} catch (error) {
 		reaper?.close()
 		await outbound?.close()
-		throw error
+		throw localKodyStartError(error, input.manifest)
 	}
+}
+
+function localKodyStartError(error: unknown, manifest: KodyPackageManifest) {
+	const inUse = error as {
+		code?: unknown
+		ownerPid?: unknown
+		stateDir?: unknown
+	}
+	if (inUse?.code !== 'dev_state_in_use') return error
+	return new StructuredCliError({
+		code: 'dev_state_in_use',
+		message: `Local Kody for ${manifest.name} is already open in process ${String(inUse.ownerPid)} (a \`kody dev --target mock\` or another mock execute for this package), and its local state can only be open once.`,
+		where: String(inUse.stateDir),
+		fix: `Wait for that process to finish starting or exit, then retry: \`kody execute --local --target mock\` attaches to a running \`kody dev --target mock\` once it is listening. Or stop it with \`kill ${String(inUse.ownerPid)}\`.`,
+		target: 'mock',
+	})
 }
 
 /**
@@ -387,6 +440,8 @@ export function createLocalKodyUpstream(input: {
 	/** Leave package jobs on their real schedule (`kody dev --run-jobs`). */
 	runJobs?: boolean
 	fetchFn?: typeof fetch
+	/** A save went through but left something for the person to do. */
+	onWarning?: (message: string) => void
 }): LocalKodyUpstream {
 	const fetchFn = input.fetchFn ?? fetch
 	let packageId: string | null = null
@@ -395,30 +450,51 @@ export function createLocalKodyUpstream(input: {
 	let watchPaths: ReadonlyArray<string> = []
 	// The same capability proxy `kody execute --local` uses, so each call runs
 	// the real capability handler on the local stack.
-	const call = async (operation: string, args: unknown) => {
-		const response = await fetchFn(
-			`${input.kody.origin}/v1/capability-proxy/call`,
-			{
-				method: 'POST',
-				headers: {
-					authorization: `Bearer ${input.kody.apiToken}`,
-					'content-type': 'application/json',
+	const call = async (operation: string, args: unknown): Promise<unknown> => {
+		for (let attempt = 0; ; attempt++) {
+			const response = await fetchFn(
+				`${input.kody.origin}/v1/capability-proxy/call`,
+				{
+					method: 'POST',
+					redirect: 'error',
+					headers: {
+						authorization: `Bearer ${input.kody.apiToken}`,
+						'content-type': 'application/json',
+						...cliApiHeaders(),
+					},
+					body: JSON.stringify({ path: ['kody', operation], args: [args] }),
 				},
-				body: JSON.stringify({ path: ['kody', operation], args: [args] }),
-			},
-		)
-		const body = (await response.json().catch(() => null)) as {
-			result?: unknown
-			error?: { code?: string; message?: string }
-		} | null
-		if (!response.ok || !body || 'error' in body) {
-			throw new StructuredCliError({
-				code: 'dev_local_call_failed',
-				message: `Local Kody ${operation} failed (HTTP ${response.status}): ${body?.error?.message ?? 'no response body'}`,
-				target: 'mock',
-			})
+			)
+			const body = (await response.json().catch(() => null)) as {
+				result?: unknown
+				error?: {
+					code?: string
+					message?: string
+					details?: { code?: unknown }
+				}
+			} | null
+			// Wrangler can lose a poll response while the publish keeps running.
+			if (
+				operation === 'packageRunResult' &&
+				response.status === 500 &&
+				!body &&
+				attempt < 3
+			) {
+				await new Promise((resolveDelay) => setTimeout(resolveDelay, 250))
+				continue
+			}
+			if (!response.ok || !body || 'error' in body) {
+				throw new StructuredCliError({
+					code: 'dev_local_call_failed',
+					message: `Local Kody ${operation} failed (HTTP ${response.status}): ${body?.error?.message ?? 'no response body'}`,
+					target: 'mock',
+					...(typeof body?.error?.details?.code === 'string'
+						? { details: { reason: body.error.details.code } }
+						: {}),
+				})
+			}
+			return body.result
 		}
-		return body.result
 	}
 	const pauseJobs = async () => {
 		const listed = (await call('jobList', {})) as {
@@ -430,46 +506,172 @@ export function createLocalKodyUpstream(input: {
 	}
 	// Local subscriptions are on by default so `kody dev emit` and package
 	// events reach their handlers; enabling them touches nothing outside.
+	// Inbound email is the exception: it runs only for a sender someone
+	// approves, so until then the app still serves and the save says how.
+	const warned = new Set<string>()
 	const enableSubscriptions = async (id: string) => {
 		for (const topic of Object.keys(input.manifest.subscriptions ?? {})) {
-			await call('enablementEnable', {
-				packageId: id,
-				triggerKind: 'subscription',
-				triggerName: topic,
-			})
+			try {
+				await call('enablementEnable', {
+					packageId: id,
+					triggerKind: 'subscription',
+					triggerName: topic,
+				})
+			} catch (error) {
+				if (
+					!(error instanceof StructuredCliError) ||
+					error.details?.reason !== 'email_approval_required'
+				) {
+					throw error
+				}
+				const message = `Subscription "${topic}" stays off in local Kody until you approve a sender; the app still serves. ${error.message.replace(/^[\s\S]*?failed \(HTTP \d+\): /, '')}`
+				if (warned.has(message)) continue
+				warned.add(message)
+				input.onWarning?.(message)
+			}
 		}
 	}
 	const save = async (request: {
+		name: string
+		root: string
 		files: Array<{ path: string; content: string }>
+		binaryPaths: Array<string>
 		packageId: string | undefined
 		what: string
 	}) => {
-		const response = await fetchFn(`${input.kody.origin}/v1/packages`, {
-			method: 'POST',
-			headers: {
-				authorization: `Bearer ${input.kody.apiToken}`,
-				'content-type': 'application/json',
-			},
-			// The local copy is owned by kody dev and mirrors the working tree, so
-			// replacing it on each build is the intent, not a destructive edit.
-			body: JSON.stringify({
-				...(request.packageId ? { package_id: request.packageId } : {}),
-				confirm_destructive_overwrite: true,
-				files: request.files,
-			}),
-		})
-		const body = (await response.json().catch(() => null)) as Record<
-			string,
-			unknown
-		> | null
-		if (!response.ok) {
+		const remote = (await call('packageGetGitRemote', {
+			...(request.packageId
+				? { package_id: request.packageId }
+				: { name: request.name, create: true }),
+			scope: 'write',
+		})) as {
+			package_id?: string
+			remote?: string
+			git_extra_header?: string
+		}
+		const targetPackageId = remote.package_id ?? request.packageId
+		if (!targetPackageId || !remote.remote || !remote.git_extra_header) {
 			throw new Error(
-				`Saving ${request.what} into local Kody failed (HTTP ${response.status}): ${JSON.stringify(body).slice(0, 500)}`,
+				`Saving ${request.what} into local Kody failed: packageGetGitRemote did not return a remote.`,
 			)
 		}
-		const saved = (body?.package ?? body) as Record<string, unknown> | null
-		const id = saved?.package_id ?? saved?.id
-		return typeof id === 'string' ? id : null
+		const stageDir = await mkdtemp(join(tmpdir(), 'kody-local-sync-'))
+		try {
+			for (const file of request.files) {
+				const dest = join(stageDir, file.path)
+				await mkdir(dirname(dest), { recursive: true })
+				await writeFile(dest, file.content, 'utf8')
+			}
+			for (const binaryPath of request.binaryPaths) {
+				const dest = join(stageDir, binaryPath)
+				await mkdir(dirname(dest), { recursive: true })
+				await copyFile(join(request.root, binaryPath), dest)
+			}
+			const noLfsFilterArgs = [
+				'-c',
+				'filter.lfs.clean=',
+				'-c',
+				'filter.lfs.smudge=',
+				'-c',
+				'filter.lfs.process=',
+				'-c',
+				'filter.lfs.required=false',
+			]
+			const noHooksArgs = [
+				'-c',
+				`core.hooksPath=${join(stageDir, '.git', 'kody-no-hooks')}`,
+			]
+			await runLocalSyncGit(stageDir, ['init', '-q', '-b', 'main'])
+			// Every file in stageDir was already selected by collectPackageCheckFiles
+			// (which includes tracked files matching .gitignore), so force-add all of
+			// them and disable LFS clean filters so checked-out .wasm bytes stay raw.
+			await runLocalSyncGit(stageDir, [
+				...noLfsFilterArgs,
+				'add',
+				'--force',
+				'-A',
+			])
+			await runLocalSyncGit(stageDir, [
+				...noLfsFilterArgs,
+				...noHooksArgs,
+				'-c',
+				'user.name=kody dev',
+				'-c',
+				'user.email=dev@kody.localhost',
+				'-c',
+				'commit.gpgsign=false',
+				'commit',
+				'-q',
+				'-m',
+				'kody dev sync',
+			])
+			await runLocalSyncGit(
+				stageDir,
+				[
+					...noHooksArgs,
+					'-c',
+					'credential.helper=',
+					'push',
+					'--force',
+					'--quiet',
+					remote.remote,
+					'HEAD:refs/heads/main',
+				],
+				{
+					GIT_TERMINAL_PROMPT: '0',
+					GIT_CONFIG_COUNT: '1',
+					GIT_CONFIG_KEY_0: 'http.extraHeader',
+					GIT_CONFIG_VALUE_0: remote.git_extra_header,
+				},
+			)
+		} finally {
+			await rm(stageDir, { recursive: true, force: true })
+		}
+		let publishResult = (await call('packagePublishExternalPush', {
+			package_id: targetPackageId,
+			allow_force: true,
+			confirm_destructive_overwrite: true,
+		})) as Record<string, unknown>
+		if (
+			publishResult.status === 'dispatched' &&
+			typeof publishResult.workflow_id === 'string'
+		) {
+			const workflowId = publishResult.workflow_id
+			for (;;) {
+				const run = (await call('packageRunResult', {
+					workflow_id: workflowId,
+				})) as {
+					status?: string | null
+					result?: Record<string, unknown> | null
+					last_error?: string | null
+				}
+				// A refused publish ends errored and still stores its full answer;
+				// last_error only summarizes it.
+				if (run.result) {
+					publishResult = run.result
+					break
+				}
+				if (
+					run.status === 'errored' ||
+					run.status === 'terminated' ||
+					run.status === 'cancelled'
+				) {
+					throw new Error(
+						`Saving ${request.what} into local Kody failed: ${run.last_error ?? `publish ${run.status}`}`,
+					)
+				}
+				await new Promise((resolveDelay) => setTimeout(resolveDelay, 250))
+			}
+		}
+		if (
+			publishResult.status !== 'published' &&
+			publishResult.status !== 'already_published'
+		) {
+			throw new Error(
+				`Saving ${request.what} into local Kody failed: ${publishRefusalMessage(publishResult)}`,
+			)
+		}
+		return targetPackageId
 	}
 	return {
 		origin: input.kody.origin,
@@ -553,6 +755,9 @@ export function createLocalKodyUpstream(input: {
 					...Object.keys(tree.files).map((path) =>
 						join(dep.manifest.root, path),
 					),
+					...Object.keys(tree.binaryFiles)
+						.filter(isWasmFilePath)
+						.map((path) => join(dep.manifest.root, path)),
 				)
 			}
 			watchPaths = depFiles
@@ -561,11 +766,12 @@ export function createLocalKodyUpstream(input: {
 			let changed = false
 			for (const pkg of packages) {
 				const tree = await readTree(pkg.root)
-				// `kody dev` serves kody.app.assets directly from disk; local Kody's
-				// /v1/packages accepts UTF-8 text files only. When the assets directory
-				// contains only binary files (e.g. MP4s/images), omit `kody.app.assets`
-				// from the manifest sent to local Kody so the text-only save accepts it
-				// while still rejecting a truly empty or invalid assets directory.
+				const wasmBinaryPaths = Object.keys(tree.binaryFiles)
+					.filter(isWasmFilePath)
+					.sort()
+				// `kody dev` serves assets directly from disk. Omit the assets
+				// declaration when the directory only contains binary files,
+				// while still rejecting a truly empty or invalid directory.
 				const normalizedAssets = normalizeAssetsDir(pkg.assetsDir)
 				const omitAssets =
 					normalizedAssets !== null &&
@@ -585,9 +791,12 @@ export function createLocalKodyUpstream(input: {
 								})
 							: content,
 				}))
-				const hash = createHash('sha256')
-					.update(JSON.stringify(files))
-					.digest('hex')
+				const hasher = createHash('sha256').update(JSON.stringify(files))
+				for (const wasmPath of wasmBinaryPaths) {
+					hasher.update(wasmPath)
+					hasher.update(await readFile(join(pkg.root, wasmPath)))
+				}
+				const hash = hasher.digest('hex')
 				// Unchanged deps are not re-saved. Once one changes, everything
 				// after it (its dependents) is, so none keeps a stale copy.
 				const isRoot = pkg.root === input.manifest.root
@@ -596,14 +805,20 @@ export function createLocalKodyUpstream(input: {
 				// Forgotten until the save lands, so a failed package and its
 				// dependents all re-save on the next sync.
 				savedHashes.delete(pkg.name)
+				const what = isRoot
+					? 'the working tree'
+					: `mapped local dep ${pkg.name} (${pkg.root})`
 				const id = await save({
+					name: pkg.name,
+					root: pkg.root,
 					files,
+					binaryPaths: wasmBinaryPaths,
 					packageId: savedIds.get(pkg.name),
-					what: isRoot
-						? 'the working tree'
-						: `mapped local dep ${pkg.name} (${pkg.root})`,
+					what,
+				}).catch((error: unknown) => {
+					throw withUnmappedDepTip(error, input.manifest)
 				})
-				if (id) savedIds.set(pkg.name, id)
+				savedIds.set(pkg.name, id)
 				savedHashes.set(pkg.name, hash)
 			}
 			packageId = savedIds.get(input.manifest.name) ?? packageId
@@ -614,6 +829,25 @@ export function createLocalKodyUpstream(input: {
 		},
 		watchPaths: () => watchPaths,
 	}
+}
+
+/**
+ * Local Kody starts with an empty org, so an import of a package in the app's
+ * own scope is missing unless the app maps a local checkout of it.
+ */
+function withUnmappedDepTip(error: unknown, manifest: KodyPackageManifest) {
+	if (!(error instanceof Error)) return error
+	const missing = /Saved package "(@[^"/]+\/[^"]+)" was not found/.exec(
+		error.message,
+	)?.[1]
+	const scope = localUsernameFor(manifest)
+	if (!missing || missing.slice(1).split('/')[0]?.toLowerCase() !== scope) {
+		return error
+	}
+	return new Error(
+		`${error.message}\nTip: kody dev saves into an empty local @${scope}, so ${missing} is there only if this package maps it. Map it in .kody/deps.json (or package.json#kody.localDeps) to a local checkout of ${missing}, then save again.`,
+		{ cause: error },
+	)
 }
 
 /**

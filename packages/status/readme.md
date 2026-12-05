@@ -1,7 +1,7 @@
 # kody status worker
 
 The public status page for kody, served at
-[status.kody.codes](https://status.kody.codes). It is deliberately a separate
+[status.kody.build](https://status.kody.build). It is deliberately a separate
 Cloudflare Worker with its own storage so it stays up when the main worker's
 deploys, code, or database are broken (see decision record 0004).
 
@@ -15,6 +15,10 @@ deploys, code, or database are broken (see decision record 0004).
     `status: "ok"`; an apex 302 is not up)
   - jobs-worker `GET /health` and `GET /health/components` over a service
     binding (no public jobs hostname; JOBS_DB rides on the Jobs component)
+  - **Package execution** imports a real package and uses a stored credential
+    once per minute. The verifier expects the default scoped Key injection
+    (`Authorization: Bearer`) and checks the nonce sent by the package. See
+    [canary provisioning](./fixtures/canary/README.md).
   -     MCP execute evidence: a successful authenticated execute completion in the
     previous minute (read cheaply from `/health/components`) skips a synthetic.
     Otherwise the worker runs at most one authenticated
@@ -49,11 +53,71 @@ deploys, code, or database are broken (see decision record 0004).
   failed; red when the incident lasted an hour or more, or at least 5% of probes
   failed. Cards start at the first day with samples instead of padding empty
   leading days.
-- Operator alert emails go to `ALERT_EMAIL_TO` through the Cloudflare Email REST
-  API: one email when an outage starts, at most one reminder per day while it
-  lasts, one all-clear when everything has recovered, all under a daily cap
-  (`STATUS_ALERT_DAILY_LIMIT`). Alert links use `STATUS_PAGE_URL`
-  (`https://status.kody.codes`).
+- Incident transitions page operators via the Cloudflare Email REST API
+  (`ALERT_EMAIL_TO`), the official Discord bot, and Web Push from this Worker.
+  Probe incidents also get a daily email reminder while they remain open. Alert
+  links use `STATUS_PAGE_URL`. Per-channel results and bounded retries are
+  stored separately; one failed channel does not prevent the others. Status
+  transitions and Sentry each have their own rolling daily budgets.
+
+## Independent operator paging
+
+Deploy syncs the official `DISCORD_BOT_TOKEN` to the status Worker as
+`STATUS_OPS_DISCORD_BOT_TOKEN`, using the existing private ops channel in
+`STATUS_OPS_DISCORD_CHANNEL_ID`. It also syncs the existing `VAPID_PRIVATE_KEY`
+and optional `VAPID_SUBJECT`.
+
+- For browser push, use `adminStatusPushEnrollment({})` to mint a single-use,
+  five-minute enrollment code as a Kody site admin. On the status page open
+  **Ops notifications (Kody admins)**, enter the code in the browser to
+  subscribe, and enable notifications. On iOS, install the app from the status
+  page first and use the installed app. Disable that browser from the same form
+  with a fresh code. Admin authorization is checked when minting the code. The
+  status worker verifies it and stores the browser subscription in its own
+  Durable Object; sends have no dependency on the app or its database. Expired
+  endpoints are removed on HTTP 404 or 410. Re-enroll after migrating the status
+  hostname because browser subscriptions are origin-bound.
+- For Sentry, set GitHub secret `STATUS_SENTRY_WEBHOOK_SECRET` to the internal
+  integration's signing secret and target the status worker's
+  `POST /__maintenance/sentry-alert` route. Use issue alert and metric alert
+  rules. Deliveries must carry `sentry-hook-signature` and
+  `sentry-hook-resource`. Unsupported signed resources return 200 without
+  paging. The route queues delivery before acknowledging; same-issue deliveries
+  in a given hour are deduplicated by level. Keep any existing triage
+  integration separate from this paging integration.
+
+## Manual incidents
+
+Site admins can call `adminStatusIncident` to list, create, update, or resolve
+manual incidents. Production sets `STATUS_MANUAL_INCIDENT_ORIGIN` to
+`https://status.kody.build` in `packages/worker/wrangler.jsonc`; no GitHub
+Actions variable is needed. To target another status worker, set the Worker
+environment variable to its HTTPS origin. Keep the existing shared
+`STATUS_INCIDENT_EVENT_SECRET` configured.
+
+```ts
+import { kody } from 'kody:runtime'
+
+export default () =>
+	kody.adminStatusIncident({
+		action: 'create',
+		title: 'Delays in package execution',
+		bodyMarkdown:
+			'We are investigating intermittent delays in package execution.',
+		impact: 'degraded',
+		components: ['package_execution'],
+		confirmPublic: true,
+	})
+```
+
+Create requires `title`, `bodyMarkdown`, and `impact` (`degraded`,
+`partial_outage`, `major_outage`, or `maintenance`). Update and resolve require
+the returned `id`; updates can change the published copy or append a timeline
+`note`, including on resolved incidents. Every write requires
+`confirmPublic: true` after reviewing the text for private identifiers and
+credentials; there is no separate approval URL. Create and resolve send real
+pages. The public `manualIncidents` array in `/status.json` is additive: the
+existing probe `openIncidents` and `recentIncidents` arrays are unchanged.
 
 When an incident opens or resolves, the worker also POSTs a small JSON payload
 to the main worker (`POST /__maintenance/status-incidents`) when the shared
@@ -101,7 +165,7 @@ not origin — so a down main worker cannot block it:
 
 ```bash
 curl -fsS -X POST \
-  "https://status.kody.codes/__maintenance/incidents/10/retrospective" \
+  "https://status.kody.build/__maintenance/incidents/10/retrospective" \
   -H "Authorization: Bearer $STATUS_INCIDENT_EVENT_SECRET" \
   -H "Content-Type: application/json" \
   --data @packages/status/retrospectives/jobs-2026-09-02.json
@@ -130,7 +194,7 @@ a bearer `DELETE` on the same host:
 
 ```bash
 curl -fsS -X DELETE \
-  "https://status.kody.codes/__maintenance/incidents/11" \
+  "https://status.kody.build/__maintenance/incidents/11" \
   -H "Authorization: Bearer $STATUS_INCIDENT_EVENT_SECRET"
 ```
 
@@ -252,6 +316,9 @@ secret is synced at deploy time from the Email Sending-only
 fails when that secret is unset. Without the Worker secret, alert emails are
 skipped and logged.
 
-Wrangler attaches `status.kody.codes` as a custom domain. The deploy healthcheck
+Wrangler attaches `status.kody.build` as a custom domain. The deploy healthcheck
 probes that host's `/health`. Other component probes do not depend on the status
-hostname.
+hostname. The legacy `status.kody.codes` custom domain returns a 308 to the new
+host, preserving the path and query. Authenticated `/__maintenance/*` requests
+are handled directly on either host so their bearer tokens are not lost on a
+cross-origin redirect.

@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
 import {
 	runIsolatedModuleArtifactRebuild,
 	type IsolatedModuleArtifactRebuildOutcome,
@@ -119,10 +120,6 @@ import {
 import { createRepoChecksError } from './repo-checks-failed-error.ts'
 import { confirmRemoteRefAtCommit } from './confirm-remote-ref.ts'
 import { readRemoteRefNotConfirmedError } from './remote-ref-not-confirmed-error.ts'
-import {
-	planCredentialTreeScan,
-	scanCredentialTreeChunkModules,
-} from './credential-pattern-check.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { pausedSessionMovedMessage } from '#worker/credentials/credential-needs-approval.ts'
 import {
@@ -139,6 +136,7 @@ import {
 } from './isolated-artifact-rebuild.ts'
 import {
 	isolatedCheckStagingKeyBelongsToUser,
+	runIsolatedCredentialPhase,
 	type IsolatedCheckPhaseOutcome,
 	type IsolatedCheckPhaseRequest,
 } from './isolated-check-phases.ts'
@@ -171,6 +169,7 @@ import {
 	publishFromExternalRef as publishExternalRefSource,
 } from './external-publish.ts'
 import { PublishSupersededError } from './publish-superseded-error.ts'
+import { getStagedJson, putStagedJson } from './chunked-kv-staging.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import {
 	bindPublishHeavyWork,
@@ -220,6 +219,8 @@ import {
 import {
 	buildRepoApplyPatchParseCallerMessage,
 	buildRepoSessionDirectoryTargetMessage,
+	buildRepoSessionEmptyBaseMovedMessage,
+	buildRepoSessionEmptyPublishMessage,
 	buildRepoSessionNotFoundForUserMessage,
 	buildRepoSessionNotFoundMessage,
 	externalPathFromRawWorkspaceEisdirMessage,
@@ -241,7 +242,10 @@ import {
 	readPublishGitNoteFromArtifactsRepo,
 	type KodyPublishGitNoteChecks,
 } from './publish-git-notes.ts'
-import { createIsomorphicGitFs } from './isomorphic-git-fs.ts'
+import {
+	createIsomorphicGitFs,
+	isGitObjectNotFoundError,
+} from './isomorphic-git-fs.ts'
 import { loadIsomorphicGit, type IsomorphicGit } from './isomorphic-git-lazy.ts'
 import {
 	isTransientArtifactsGitError,
@@ -885,13 +889,40 @@ class RepoSessionBase extends DurableObject<Env> {
 	}
 
 	private async getHeadCommit() {
-		const log = await (
-			await this.ensureGit()
-		).log({
-			dir: repoSessionWorkspacePrefix,
-			depth: 1,
-		})
+		const log = await this.readSessionLog(1)
 		return log[0]?.oid ?? null
+	}
+
+	/** Empty when HEAD is unborn (a session opened on an empty plain repo). */
+	private async readSessionLog(depth?: number) {
+		try {
+			return await (
+				await this.ensureGit()
+			).log({
+				dir: repoSessionWorkspacePrefix,
+				depth,
+			})
+		} catch (error) {
+			if (isGitObjectNotFoundError(error) && !(await this.hasHeadCommit())) {
+				return []
+			}
+			throw error
+		}
+	}
+
+	private async hasHeadCommit() {
+		const { git } = await loadIsomorphicGit()
+		try {
+			await git.resolveRef({
+				fs: this.rawGitFileSystem,
+				dir: repoSessionWorkspacePrefix,
+				ref: 'HEAD',
+			})
+			return true
+		} catch (error) {
+			if (isGitObjectNotFoundError(error)) return false
+			throw error
+		}
 	}
 
 	/**
@@ -1924,11 +1955,11 @@ class RepoSessionBase extends DurableObject<Env> {
 				source.entity_kind === 'repo'
 					? await resolveLiveSourceHeadCommit(this.env, source)
 					: source.published_commit
-			if (!baseCommit) {
+			// A plain repo with no commits (fresh from repoCreate) opens on an
+			// empty tree; the first publish becomes the repo's initial commit.
+			if (!baseCommit && source.entity_kind !== 'repo') {
 				throw new Error(
-					source.entity_kind === 'repo'
-						? `Plain repo "${source.repo_id}" has no commits yet. Push an initial commit through the git lane before opening a session.`
-						: `Source "${source.id}" has no published commit yet. Bootstrap the source repo before opening a repo session.`,
+					`Source "${source.id}" has no published commit yet. Bootstrap the source repo before opening a repo session.`,
 				)
 			}
 			const sourceHead =
@@ -1957,13 +1988,21 @@ class RepoSessionBase extends DurableObject<Env> {
 					source,
 				),
 			})
-			const sourceBranch =
+			// Plain repos publish to the Artifacts default branch, which is also
+			// where the live HEAD (and so the session base) is read from.
+			const sourceInfoBranch = sourceHead
+				? null
+				: (await sourceRepo.info())?.defaultBranch || null
+			const sourceDefaultBranch =
 				sourceHead?.defaultBranch ??
+				(source.entity_kind === 'repo' ? sourceInfoBranch : null)
+			const sourceBranch =
+				sourceDefaultBranch ??
 				input.defaultBranch ??
-				(await sourceRepo.info())?.defaultBranch ??
+				sourceInfoBranch ??
 				defaultSessionBranch
 			if (
-				sourceHead &&
+				sourceDefaultBranch &&
 				input.defaultBranch &&
 				input.defaultBranch !== sourceBranch
 			) {
@@ -1972,33 +2011,54 @@ class RepoSessionBase extends DurableObject<Env> {
 				)
 			}
 			const sessionBranch = buildSessionBranchName(input.sessionId)
-			await this.cloneArtifactsRepoWithRetry({
-				remote: sourceAccess.remote,
-				token: sourceAccess.token,
-				branch: sourceBranch,
-				resetBeforeFirstAttempt: true,
-			})
-			await (
-				await this.ensureGit()
-			).checkout({
-				dir: repoSessionWorkspacePrefix,
-				ref: baseCommit,
-				force: true,
-			})
-			await (
-				await this.ensureGit()
-			).checkout({
-				dir: repoSessionWorkspacePrefix,
-				branch: sessionBranch,
-			})
-			await (
-				await this.ensureGit()
-			).push({
-				dir: repoSessionWorkspacePrefix,
-				remote: 'origin',
-				ref: sessionBranch,
-				...buildArtifactsGitAuth({ token: sourceAccess.token }),
-			})
+			if (baseCommit) {
+				await this.cloneArtifactsRepoWithRetry({
+					remote: sourceAccess.remote,
+					token: sourceAccess.token,
+					branch: sourceBranch,
+					resetBeforeFirstAttempt: true,
+				})
+				await (
+					await this.ensureGit()
+				).checkout({
+					dir: repoSessionWorkspacePrefix,
+					ref: baseCommit,
+					force: true,
+				})
+				await (
+					await this.ensureGit()
+				).checkout({
+					dir: repoSessionWorkspacePrefix,
+					branch: sessionBranch,
+				})
+				await (
+					await this.ensureGit()
+				).push({
+					dir: repoSessionWorkspacePrefix,
+					remote: 'origin',
+					ref: sessionBranch,
+					...buildArtifactsGitAuth({ token: sourceAccess.token }),
+				})
+			} else {
+				// Nothing to clone or push yet: the session branch is unborn
+				// until the first commit.
+				await this.resetWorkspace()
+				await this.workspace.mkdir(repoSessionWorkspacePrefix, {
+					recursive: true,
+				})
+				await (
+					await this.ensureGit()
+				).init({
+					dir: repoSessionWorkspacePrefix,
+					defaultBranch: sessionBranch,
+				})
+				await (
+					await this.ensureGit()
+				).remote({
+					dir: repoSessionWorkspacePrefix,
+					add: { name: 'origin', url: sourceAccess.remote },
+				})
+			}
 			try {
 				const now = nowIso()
 				const newSessionRow: RepoSessionRow = {
@@ -2274,7 +2334,7 @@ class RepoSessionBase extends DurableObject<Env> {
 							mode: 'session',
 							manifestPath: source.manifest_path,
 							sourceRoot: source.source_root || '/',
-							baseUrl: source.source_root,
+							baseUrl: getAppBaseUrl({ env: this.env }),
 							sourceId: source.id,
 							...(input.expectedPackageScope !== undefined
 								? { expectedPackageScope: input.expectedPackageScope }
@@ -2901,10 +2961,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		depth?: number
 	}) {
 		await this.getSessionState(input.sessionId, input.userId)
-		return (await this.ensureGit()).log({
-			dir: repoSessionWorkspacePrefix,
-			depth: input.depth,
-		})
+		return this.readSessionLog(input.depth)
 	}
 
 	async sessionCommit(input: {
@@ -3006,6 +3063,11 @@ class RepoSessionBase extends DurableObject<Env> {
 			throw new Error('Provide at least one path to restore.')
 		}
 		const commit = input.commit ?? sessionRow.base_commit
+		if (!commit) {
+			throw new Error(
+				`Path "${input.paths[0]?.trim() ?? ''}" was not found at the session base: this session opened on an empty repo. Pass commit with an oid from repoLog, or delete the file with repoEditFiles.`,
+			)
+		}
 		const { git } = await loadIsomorphicGit()
 		const plannedRestores: Array<{
 			path: string
@@ -3134,7 +3196,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				mode: 'session',
 				manifestPath: source.manifest_path,
 				sourceRoot: source.source_root || '/',
-				baseUrl: source.source_root,
+				baseUrl: getAppBaseUrl({ env: this.env }),
 				sourceId: source.id,
 				// Honor an explicit scope even on a still-plain repo: promote
 				// runs package checks before flipping entity_kind.
@@ -3261,9 +3323,12 @@ class RepoSessionBase extends DurableObject<Env> {
 					'Isolated check phase staging key does not belong to the requesting user.',
 			}
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		const sourceFiles = staged?.sourceFiles
 		if (!sourceFiles) {
 			return {
@@ -3288,30 +3353,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				targets: input.typecheckTargets,
 			})
 		}
-		if (input.phase === 'credentials-plan') {
-			return {
-				ok: true,
-				message: '',
-				credentialPlan: await planCredentialTreeScan(
-					sourceFiles,
-					input.maxChunkAstNodes,
-				),
-			}
-		}
-		if (input.phase === 'credentials-chunk') {
-			return {
-				ok: true,
-				message: '',
-				credentialChunkModules: await scanCredentialTreeChunkModules(
-					sourceFiles,
-					input.chunk,
-				),
-			}
-		}
-		const exhaustive: never = input
-		throw new Error(
-			`Unsupported isolated check phase: ${JSON.stringify(exhaustive)}`,
-		)
+		return await runIsolatedCredentialPhase(input, sourceFiles)
 	}
 
 	/**
@@ -3521,16 +3563,12 @@ class RepoSessionBase extends DurableObject<Env> {
 				input.publishedCommit,
 			)
 		const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
-		await stagingKv.put(
-			stagingKey,
-			JSON.stringify({
-				sourceFiles,
-				publishedCommit: input.publishedCommit,
-			}),
-			{
-				expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
-			},
-		)
+		await putStagedJson({
+			kv: stagingKv,
+			key: stagingKey,
+			value: { sourceFiles, publishedCommit: input.publishedCommit },
+			expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+		})
 		return { stagingKey }
 	}
 
@@ -3632,10 +3670,13 @@ class RepoSessionBase extends DurableObject<Env> {
 				results,
 			}
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
 			publishedCommit?: string
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		const sourceFiles = staged?.sourceFiles
 		if (!sourceFiles) {
 			const message =
@@ -3788,14 +3829,12 @@ class RepoSessionBase extends DurableObject<Env> {
 		})
 		if (!verified.ok) return verified
 		const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
-		await this.env.BUNDLE_ARTIFACTS_KV.put(
-			stagingKey,
-			JSON.stringify({
-				sourceFiles,
-				publishedCommit: input.publishedCommit,
-			}),
-			{ expirationTtl: isolatedArtifactRebuildStagingTtlSeconds },
-		)
+		await putStagedJson({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: stagingKey,
+			value: { sourceFiles, publishedCommit: input.publishedCommit },
+			expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+		})
 		return { ok: true, stagingKey, targets: verified.targets }
 	}
 
@@ -3842,10 +3881,13 @@ class RepoSessionBase extends DurableObject<Env> {
 				results,
 			}
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
 			publishedCommit?: string
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		if (
 			!staged?.sourceFiles ||
 			staged.publishedCommit !== input.publishedCommit
@@ -3889,6 +3931,14 @@ class RepoSessionBase extends DurableObject<Env> {
 			targets: remaining,
 		})
 		if (!persisted.ok) {
+			if ('retrySmallerBatch' in persisted) {
+				return {
+					ok: false,
+					message: 'The linked build exceeds the persist batch budget.',
+					results,
+					retrySmallerBatch: true,
+				}
+			}
 			results.push(...failTargets(remaining, persisted.message, true))
 			return { ok: false, message: persisted.message, results }
 		}
@@ -4005,7 +4055,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			buildAppBundle: async ({ entryPoint }) =>
 				await buildKodyAppBundle({
 					env: this.env,
-					baseUrl: input.baseUrl ?? input.source.source_root,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint,
@@ -4022,7 +4072,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			buildModuleBundle: async ({ entryPoint }) =>
 				await buildKodyModuleBundle({
 					env: this.env,
-					baseUrl: input.baseUrl ?? input.source.source_root,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint,
@@ -4032,7 +4082,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			buildImportableModuleBundle: async ({ entryPoint }) =>
 				await buildKodyImportableModuleBundle({
 					env: this.env,
-					baseUrl: input.baseUrl ?? input.source.source_root,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint,
@@ -4067,6 +4117,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			sourceFiles: input.sourceFiles,
 			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
 			prepareCache: input.prepareCache,
+			sharedModules: new Map() as SharedNpmModuleCache,
 		}
 		return memoizePublishedPackageArtifactBuilders({
 			buildAppBundle: async ({ entryPoint }) =>
@@ -4151,9 +4202,12 @@ class RepoSessionBase extends DurableObject<Env> {
 				'Isolated artifact build check staging key does not belong to the requesting user.',
 			)
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		if (!staged?.sourceFiles) {
 			return failAll(
 				'Isolated artifact build check staging data expired or is missing; run the check again.',
@@ -4213,9 +4267,12 @@ class RepoSessionBase extends DurableObject<Env> {
 					'Isolated artifact reuse scan staging key does not belong to the requesting user.',
 			}
 		}
-		const staged = await this.env.BUNDLE_ARTIFACTS_KV.get<{
+		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
-		}>(input.stagingKey, 'json')
+		}>({
+			kv: this.env.BUNDLE_ARTIFACTS_KV,
+			key: input.stagingKey,
+		})
 		if (!staged?.sourceFiles) {
 			return {
 				ok: false,
@@ -4255,7 +4312,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 		const builders = await this.publishedPackageArtifactBuilders({
 			userId: input.userId,
-			baseUrl: input.baseUrl ?? input.source.source_root,
+			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 			sourceFiles: input.sourceFiles,
 			rootPackageId: input.savedPackage.id,
 			prepareCache: input.prepareCache ?? new Map(),
@@ -4302,6 +4359,21 @@ class RepoSessionBase extends DurableObject<Env> {
 		await this.commitIfDirty(
 			`Save repo session ${sessionRow.id} changes before rebase`,
 		)
+		if (!sessionRow.base_commit && source.entity_kind === 'repo') {
+			if (await resolveLiveSourceHeadCommit(this.env, source)) {
+				// Unrelated histories: the session root cannot merge onto commits
+				// another writer pushed after it opened on the empty repo.
+				throw new Error(buildRepoSessionEmptyBaseMovedMessage(sessionRow.id))
+			}
+			// Still empty: nothing to merge.
+			return {
+				ok: true,
+				sessionId: sessionRow.id,
+				baseCommit: '',
+				headCommit: await this.getHeadCommit(),
+				merged: false,
+			}
+		}
 		const { git, http } = await loadIsomorphicGit()
 		const fetchAuth = buildArtifactsGitAuth({ token: sessionAccess.token })
 		const { fetchHead } = await withDeadline(
@@ -4396,6 +4468,11 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 		}
 		const liveHead = await resolveLiveSourceHeadCommit(this.env, input.source)
+		if (liveHead && !input.sessionRow.base_commit) {
+			throw new Error(
+				buildRepoSessionEmptyBaseMovedMessage(input.sessionRow.id),
+			)
+		}
 		if ((liveHead ?? '') !== input.sessionRow.base_commit) {
 			return {
 				status: 'base_moved',
@@ -4414,6 +4491,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				input.commitMessage?.trim() ||
 					`Publish repo session ${input.sessionRow.id}`,
 			)) ?? (await this.getHeadCommit())
+		if (!sessionHeadCommit) {
+			throw new Error(buildRepoSessionEmptyPublishMessage(input.sessionRow.id))
+		}
 		await (
 			await this.ensureGit()
 		).push({
@@ -4429,7 +4509,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				remoteRef: input.sessionRow.source_branch,
 				remote: input.sessionAccess.remote,
 				token: input.sessionAccess.token,
-				expectedCommit: sessionHeadCommit ?? input.sessionRow.base_commit,
+				expectedCommit: sessionHeadCommit,
 			})
 		} catch (error) {
 			if (isGitPushNotFastForwardError(error)) {
@@ -4445,7 +4525,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 			throw error
 		}
-		const publishedCommit = sessionHeadCommit ?? input.sessionRow.base_commit
+		const publishedCommit = sessionHeadCommit
 		await this.attachSourcePublishGitNote({
 			source: input.source,
 			commitOid: publishedCommit,
@@ -4935,7 +5015,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				source,
 				publishedCommit,
 				work,
-				baseUrl: source.source_root,
+				baseUrl: getAppBaseUrl({ env: this.env }),
 				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
 				actorUserId: input.requestedByUserId ?? undefined,
 				actorProfileId: input.publisherRequest?.credential.profileId ?? null,
@@ -5145,7 +5225,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				mode: 'authoring',
 				manifestPath: source.manifest_path,
 				sourceRoot: source.source_root || '/',
-				baseUrl: input.baseUrl ?? source.source_root,
+				baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 				sourceId: source.id,
 				...(input.expectedPackageScope !== undefined
 					? { expectedPackageScope: input.expectedPackageScope }
@@ -5301,7 +5381,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				allowForce: input.allowForce,
 				destructiveOverwriteConfirmed: input.destructiveOverwriteConfirmed,
 				work,
-				baseUrl: input.baseUrl ?? source.source_root,
+				baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
 				expectedPackageScope: input.expectedPackageScope,
 				protectedMainMerge: input.protectedMainMerge,

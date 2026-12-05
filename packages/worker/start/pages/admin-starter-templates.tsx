@@ -40,7 +40,8 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { useRouter } from '@tanstack/react-router'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { loadAdminStarterCandidateChoices } from '#start/server/admin-starter-templates'
 import { useState, type FormEvent } from 'react'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -296,6 +297,9 @@ function ManifestPreview(props: { candidate: AdminStarterTemplateCandidate }) {
 	)
 }
 
+const starterCandidateKey = (actorKey: string | null) =>
+	['admin-starter-candidates', actorKey] as const
+
 function AddStarterForm(props: {
 	payload: AdminStarterTemplatesLoaderData
 	defaultRank: number
@@ -304,7 +308,28 @@ function AddStarterForm(props: {
 	onAdd: (input: { package: string; rank: number; enabled: boolean }) => void
 	onCancel: () => void
 }) {
-	const { candidate, candidateError, candidates } = props.payload
+	const { candidate, candidateError } = props.payload
+	const { actorKey } = useMatchedPageScope()
+	const [pickerOpen, setPickerOpen] = useState(false)
+	const choices = useQuery({
+		queryKey: starterCandidateKey(actorKey),
+		queryFn: () => loadAdminStarterCandidateChoices(),
+		enabled: pickerOpen,
+		staleTime: 60_000,
+		meta: { actorKey },
+	})
+	const options = (choices.data ?? []).map((option) => ({
+		id: option.packageName,
+		label: option.packageName,
+		keywords: [option.kodyId],
+	}))
+	if (candidate && !options.some(({ id }) => id === candidate.packageName)) {
+		options.push({
+			id: candidate.packageName,
+			label: candidate.packageName,
+			keywords: [],
+		})
+	}
 	const [enabled, setEnabled] = useState(true)
 	const canAdd = candidate?.canAdd ?? false
 	function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -334,11 +359,15 @@ function AddStarterForm(props: {
 					placeholder="Search packages in the Kody org"
 					value={candidate?.packageName ?? ''}
 					disabled={props.disabled}
-					options={candidates.map((option) => ({
-						id: option.packageName,
-						label: option.packageName,
-						keywords: [option.kodyId],
-					}))}
+					options={options}
+					onOpenChange={setPickerOpen}
+					optionsStatus={
+						choices.isError
+							? 'Could not load packages. Close and reopen to retry.'
+							: pickerOpen && choices.isPending
+								? 'Loading packages…'
+								: undefined
+					}
 					onChange={props.onPick}
 				/>
 				<p css={descriptionCss}>
@@ -682,7 +711,8 @@ export function AdminStarterTemplatesPage(props: {
 	selection: { selectedId: string | null; isCreating: boolean }
 }) {
 	const { starters } = props.payload
-	const { pageLocation } = useMatchedPageScope()
+	const { actorKey, pageLocation } = useMatchedPageScope()
+	const client = useQueryClient()
 	const router = useRouter()
 	const captureSubmitter = useSubmitterScope()
 	const invalidate = usePageInvalidation(['loadAdminStarterTemplates'])
@@ -699,6 +729,8 @@ export function AdminStarterTemplatesPage(props: {
 	const addMutation = useMutation({
 		...mutationOptions,
 		mutationFn: addAdminAppStarter,
+		onSuccess: () =>
+			client.resetQueries({ queryKey: starterCandidateKey(actorKey) }),
 	})
 	const updateMutation = useMutation({
 		...mutationOptions,
@@ -711,6 +743,8 @@ export function AdminStarterTemplatesPage(props: {
 	const removeMutation = useMutation({
 		...mutationOptions,
 		mutationFn: removeAdminAppStarter,
+		onSuccess: () =>
+			client.resetQueries({ queryKey: starterCandidateKey(actorKey) }),
 	})
 	const isMutating =
 		addMutation.isPending ||

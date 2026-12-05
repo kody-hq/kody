@@ -15,8 +15,7 @@ is the constant.
 
 ## Rules
 
-- Flat `test(...)`. Inline the setup. Skip `describe`, `beforeEach`, and shared
-  mutable state.
+- Inline the setup. Skip `beforeEach` and shared mutable state.
 - Skip pins of exported constants, copies of the production helper, and checks
   the type system already makes.
 - An absence assertion belongs on a live path that can still show the thing

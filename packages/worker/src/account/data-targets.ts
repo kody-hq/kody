@@ -235,6 +235,15 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		columns: ['person_id'],
 	},
 	{
+		kind: 'user_columns',
+		table: 'package_app_last_opened',
+		columns: ['person_id', 'org_id'],
+		includeInExport: false,
+		surface: 'package_app_last_opened',
+		reason:
+			'Last-opened times that order the Overview Apps rail, not portable data. Account deletion removes the rows.',
+	},
+	{
 		kind: 'bucket_parent',
 		table: 'package_app_grant_credential_mappings',
 		parentTable: 'package_app_oauth_grants',
@@ -324,6 +333,14 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		columns: ['referrer_org_id', 'referee_stable_user_id'],
 	},
 	{ kind: 'user_id', table: 'feature_flag_exposure_rollups' },
+	{
+		kind: 'user_id',
+		table: 'client_installs',
+		includeInExport: false,
+		surface: 'Client version telemetry',
+		reason:
+			'Operator-only aggregate analytics; install rows may represent shared devices.',
+	},
 	{ kind: 'user_id', table: 'agent_package_conversation_uses' },
 	// Per-package codemod outcomes belong to the package owner. Delete before
 	// anonymizing run attribution so orphaned items do not outlive the user.
@@ -564,6 +581,15 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	},
 	{ kind: 'user_id', table: 'user_repos' },
 	{ kind: 'user_id', table: 'saved_packages' },
+	{
+		kind: 'user_columns',
+		table: 'package_app_served_commits',
+		columns: ['owner_user_id'],
+		includeInExport: false,
+		surface: 'package_app_served_commits',
+		reason:
+			'Bounded serving history used for immutable asset delivery, not portable package data. Account deletion removes the rows.',
+	},
 	// Approvals belong to the package owner org. Deleting a teammate who once
 	// clicked Approve must not wipe the attestation; only owner purge does.
 	{
@@ -932,6 +958,7 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'db_user_id', table: 'user_mcp_oauth_clients' },
 	{ kind: 'db_user_id', table: 'oauth_connections' },
 	{ kind: 'user_id', table: 'handles' },
+	{ kind: 'user_id', table: 'unified_permission_cutover_members' },
 	{ kind: 'user_id', table: 'org_memberships' },
 	{
 		kind: 'replace_user_column',

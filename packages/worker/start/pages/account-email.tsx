@@ -1,6 +1,16 @@
 /** @jsxImportSource @emotion/react */
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
+import { PageSection } from '../components/page-section.tsx'
+import {
+	type EmailPageData,
+	emailKeys,
+	emailSearch,
+} from './email-resources.ts'
+import {
+	emailDestinationsQuery,
+	emailUsageQuery,
+} from './email-resource-queries.ts'
 import { useActorRef } from '@xstate/react'
 import { submissionGateState } from '#client/routes/submission-gate-state.ts'
 import { createUiFeedback } from '#client/ui-feedback.ts'
@@ -21,7 +31,6 @@ import {
 import { acceptedEmailVerificationDelivery } from '#universal/email-verification-delivery.ts'
 import type {
 	AccountEmailDestinationsLoaderData,
-	AccountEmailLoaderData,
 	AccountEmailMessageDetail,
 } from '#universal/loader-data.ts'
 import { orgGrantsPath, relocateAccountHref } from '#universal/org-pages.ts'
@@ -64,7 +73,6 @@ import {
 	AccountPageHeader,
 } from './account-management-components.tsx'
 import { emailResumeMutationOptions } from './email-resume-mutation.ts'
-import { emailKeys, emailSearch } from './email-resources.ts'
 import {
 	EmailTriageBadges,
 	emailViewOptions,
@@ -130,12 +138,10 @@ export function AccountEmailMissingGrant({
 
 export function AccountEmailPage({
 	payload,
-	destinations,
 	currentHref,
 	selectedId,
 }: {
-	payload: AccountEmailLoaderData
-	destinations: AccountEmailDestinationsLoaderData
+	payload: EmailPageData
 	currentHref: string
 	selectedId: string | null
 }) {
@@ -171,10 +177,6 @@ export function AccountEmailPage({
 		actorKey: string | null
 		email: string | null
 	} | null>(null)
-	const accountEmailDestinations = useAccountEmailDestinations(
-		destinations,
-		actorKey,
-	)
 	const { session } = useShellData()
 	const invalidatePages = () =>
 		Promise.all([
@@ -544,65 +546,14 @@ export function AccountEmailPage({
 							</Button>
 						</div>
 					) : null}
-					{data.usage || data.inboxAddress ? (
-						<div
-							css={{
-								display: 'grid',
-								gap: spacing.sm,
-							}}
-						>
-							{data.inboxAddress ? (
-								<p css={{ margin: 0, color: colors.text }}>
-									Inbox address:{' '}
-									<code css={{ overflowWrap: 'anywhere' }}>
-										{data.inboxAddress}
-									</code>
-								</p>
-							) : null}
-							{data.usage ? (
-								<p
-									css={{
-										margin: 0,
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
-									}}
-								>
-									Plan {data.usage.plan}: {data.usage.stored_messages.count}/
-									{data.usage.stored_messages.limit} stored ·{' '}
-									{data.usage.receives_today.count}/
-									{data.usage.receives_today.limit} received today ·{' '}
-									{data.usage.sends_today.count}/{data.usage.sends_today.limit}{' '}
-									sent today
-								</p>
-							) : null}
-						</div>
+					{data.inboxAddress ? (
+						<p css={{ margin: 0, color: colors.text }}>
+							Inbox address:{' '}
+							<code css={{ overflowWrap: 'anywhere' }}>
+								{data.inboxAddress}
+							</code>
+						</p>
 					) : null}
-					{destinations
-						? renderAccountEmailDestinationsPanel({
-								destinations: accountEmailDestinations.destinations,
-								additionalRemaining:
-									accountEmailDestinations.additionalRemaining,
-								additionalLimit: accountEmailDestinations.additionalLimit,
-								draftEmail: accountEmailDestinations.draftEmail,
-								status: accountEmailDestinations.status,
-								message: accountEmailDestinations.message,
-								tone: accountEmailDestinations.tone,
-								pendingId: accountEmailDestinations.pendingId,
-								onDraftEmailInput: accountEmailDestinations.updateDraftEmail,
-								onAddSubmit: (event) => {
-									void accountEmailDestinations.handleAddSubmit(event)
-								},
-								onResend: (id) => {
-									void accountEmailDestinations.resend(id)
-								},
-								onSetDefault: (id) => {
-									void accountEmailDestinations.setDefault(id)
-								},
-								onRemove: (id) => {
-									void accountEmailDestinations.remove(id)
-								},
-							})
-						: null}
 					<RecordTable
 						mode="expand"
 						busy={false}
@@ -750,6 +701,8 @@ export function AccountEmailPage({
 						record={
 							selectedMessage
 								? renderAccountEmailDetail({
+										actorKey,
+										org,
 										onNavigate: (href) => {
 											void router.navigate({ to: href })
 										},
@@ -807,6 +760,46 @@ export function AccountEmailPage({
 								: null
 						}
 					/>
+					<PageSection
+						query={emailUsageQuery(actorKey, org)}
+						label="Email usage"
+						loadWhenVisible
+						minBlockSize="1.25rem"
+						placeholder={null}
+					>
+						{(usage) =>
+							usage && !('missingGrant' in usage) ? (
+								<p
+									css={{
+										margin: 0,
+										color: colors.textMuted,
+										fontSize: typography.fontSize.sm,
+									}}
+								>
+									Plan {usage.plan}: {usage.stored_messages.count}/
+									{usage.stored_messages.limit} stored ·{' '}
+									{usage.receives_today.count}/{usage.receives_today.limit}{' '}
+									received today · {usage.sends_today.count}/
+									{usage.sends_today.limit} sent today
+								</p>
+							) : null
+						}
+					</PageSection>
+					<PageSection
+						query={emailDestinationsQuery(actorKey)}
+						label="Email destinations"
+						id="email-destinations"
+						loadWhenVisible
+						minBlockSize="8rem"
+						placeholder={null}
+					>
+						{(destinations) => (
+							<EmailDestinations
+								destinations={destinations}
+								actorKey={actorKey}
+							/>
+						)}
+					</PageSection>
 				</>
 			) : null}
 			{showUnverified ? (
@@ -837,4 +830,40 @@ export function AccountEmailPage({
 			) : null}
 		</AccountManagementShell>
 	)
+}
+
+function EmailDestinations({
+	destinations,
+	actorKey,
+}: {
+	destinations: AccountEmailDestinationsLoaderData
+	actorKey: string | null
+}) {
+	const accountEmailDestinations = useAccountEmailDestinations(
+		destinations,
+		actorKey,
+	)
+	return renderAccountEmailDestinationsPanel({
+		destinations: accountEmailDestinations.destinations,
+		additionalRemaining: accountEmailDestinations.additionalRemaining,
+		additionalLimit: accountEmailDestinations.additionalLimit,
+		draftEmail: accountEmailDestinations.draftEmail,
+		status: accountEmailDestinations.status,
+		message: accountEmailDestinations.message,
+		tone: accountEmailDestinations.tone,
+		pendingId: accountEmailDestinations.pendingId,
+		onDraftEmailInput: accountEmailDestinations.updateDraftEmail,
+		onAddSubmit: (event) => {
+			void accountEmailDestinations.handleAddSubmit(event)
+		},
+		onResend: (id) => {
+			void accountEmailDestinations.resend(id)
+		},
+		onSetDefault: (id) => {
+			void accountEmailDestinations.setDefault(id)
+		},
+		onRemove: (id) => {
+			void accountEmailDestinations.remove(id)
+		},
+	})
 }

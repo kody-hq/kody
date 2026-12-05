@@ -963,19 +963,24 @@ export const workflowAttemptStoppedErrorName = 'workflow_attempt_stopped'
 const workflowAttemptStoppedTriageNote =
 	'auto-ignored: the durable workflow ran this step again'
 
+const workflowCancelledTriageNote =
+	'auto-ignored: the workflow run was cancelled, so this step never finished'
+
 /**
  * Close the `running` rows a durable workflow instance left behind when a
  * step attempt's isolate was killed before its finish write (CPU or memory
  * limit, eviction). `outcome` says what happened next: `retried` and
  * `succeeded` close them as ignored history; `failed` (the workflow's final
  * failure) leaves them open and notifies `run.error.recorded` subscribers,
- * since no later attempt reported the failure. Never throws.
+ * since no later attempt reported the failure; `cancelled` (the instance was
+ * terminated, so it never runs its own finish writes) closes them as ignored
+ * history too. Never throws.
  */
 export async function closeStoppedWorkflowAttemptRuns(input: {
 	env: Env
 	userId?: OwnerId | null
 	workflowId: string
-	outcome: 'retried' | 'succeeded' | 'failed'
+	outcome: 'retried' | 'succeeded' | 'failed' | 'cancelled'
 	/** Appended to the failed rows' message (what the owner can do next). */
 	failureHint?: string
 	waitUntil?: (promise: Promise<unknown>) => void
@@ -983,6 +988,7 @@ export async function closeStoppedWorkflowAttemptRuns(input: {
 	const userId = runLogOwnerId(input.userId)
 	if (!runLogBinding(input.env) || !userId) return []
 	const failed = input.outcome === 'failed'
+	const cancelled = input.outcome === 'cancelled'
 	let closed: Array<RunRecord>
 	try {
 		closed = await withDeadline(
@@ -999,10 +1005,20 @@ export async function closeStoppedWorkflowAttemptRuns(input: {
 					errorName: workflowAttemptStoppedErrorName,
 					errorMessage: failed
 						? `This workflow step attempt stopped before it recorded a result (for example, it hit the CPU or memory limit), and the workflow failed.${input.failureHint ? ` ${input.failureHint}` : ''}`
-						: 'This workflow step attempt stopped before it recorded a result (for example, it hit the CPU or memory limit), and the workflow ran the step again.',
+						: cancelled
+							? 'The workflow run was cancelled before this step attempt recorded a result.'
+							: 'This workflow step attempt stopped before it recorded a result (for example, it hit the CPU or memory limit), and the workflow ran the step again.',
 					errorTriage: failed ? null : 'ignored',
-					triageNote: failed ? null : workflowAttemptStoppedTriageNote,
-					triagedBy: failed ? null : 'system:workflow-retry',
+					triageNote: failed
+						? null
+						: cancelled
+							? workflowCancelledTriageNote
+							: workflowAttemptStoppedTriageNote,
+					triagedBy: failed
+						? null
+						: cancelled
+							? 'system:workflow-cancel'
+							: 'system:workflow-retry',
 				}),
 		)
 	} catch (error) {
@@ -1546,6 +1562,33 @@ export async function touchPackageInvocationRecord(input: {
 	)
 }
 
+/** See `RunLog.resetFailedPackageInvocations`. */
+export async function resetFailedPackageInvocationRecords(input: {
+	env: Env
+	userId: OwnerId
+	tokenId: string
+	packageId: string
+	idempotencyKeyPrefixes: Array<string>
+	apply: boolean
+}) {
+	return await withDeadline(
+		{
+			label: 'run_log.reset_failed_package_invocations',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).resetFailedPackageInvocations({
+				tokenId: input.tokenId,
+				packageId: input.packageId,
+				idempotencyKeyPrefixes: input.idempotencyKeyPrefixes,
+				apply: input.apply,
+			}),
+	)
+}
+
 export async function releasePackageInvocationRecord(input: {
 	env: Env
 	userId: OwnerId
@@ -1629,6 +1672,9 @@ async function dispatchTerminalRunRecordSideEffects(input: {
 }): Promise<void> {
 	if (input.status !== 'error') return
 	if (input.handle.context.surface === 'subscription') return
+	// A child run (an execution-context run) fails through its parent, whose
+	// record reports the same outcome, so each failed run notifies once.
+	if (input.handle.context.parentRunId) return
 	try {
 		// Dynamic import: a static edge to package-subscriptions pulls
 		// package-invocations and deepens the account-export cycle (see the

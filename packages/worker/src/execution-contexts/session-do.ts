@@ -1,4 +1,8 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 import { endRunAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type {
@@ -29,13 +33,16 @@ import {
 	ecpCommitGraceMs,
 	ecpContextKeyId,
 	ecpFramesPerSecond,
+	ecpHopRecordingChunkSize,
 	ecpHttpNonceWindowMs,
 	ecpHttpSignaturePrefix,
 	ecpLivenessFreshMs,
 	ecpDeadlineCancelGraceMs,
 	ecpLostAfterDeadlineMs,
+	ecpGrantMaximums,
 	ecpRunReadyWindowMs,
 	ecpRunStartAckFeature,
+	ecpCancelTimingFeature,
 	ecpMaxConcurrentRunsCap,
 	ecpMaxRunLogLines,
 	ecpCancelReasons,
@@ -65,6 +72,7 @@ import {
 import {
 	ensureRunRecordStarted,
 	finishRunRecord,
+	runLogRpc,
 } from '#worker/run-records/service.ts'
 import type { CredentialCallMapJson } from '#worker/credentials/credential-call-map.ts'
 import {
@@ -73,12 +81,15 @@ import {
 } from './run-packages.ts'
 import {
 	type ExecuteRequirement,
+	contextRunTimeoutMs,
 	grantRefusal,
 	markQueuedAttemptExpired,
 	markQueuedAttemptRan,
 	queuedProfileRefusal,
 	withRunTiming,
+	withLostRunTiming,
 } from './routing.ts'
+import { contextRunCancelledSummary } from '#mcp/execution-timeout-next-step.ts'
 import {
 	getExecutionContext,
 	loadContextAccess,
@@ -87,6 +98,13 @@ import {
 } from './store.ts'
 import { isExecutionContextsEnabledFor } from './flag.ts'
 import { runTiming, type ExecutionContextRunTiming } from './run-timing.ts'
+import {
+	countHopRecordingFailure,
+	hopRecordingKey,
+	hopRecordingRetentionMs,
+	hopRecordingWindowMs,
+	readHopRecordingChunk,
+} from './hop-recording.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import {
 	type RunRecordHandle,
@@ -98,7 +116,8 @@ export const executionContextsUnavailableCode = 'execution_contexts_unavailable'
 const ticketLifetimeMs = 30_000
 const historyRetentionMs = 30 * 24 * 60 * 60 * 1000
 const historyMaxRows = 1_000
-const maxRunResultBytes = 1024 * 1024
+const maxRunOutcomeBytes = 1024 * 1024
+const maxBufferedHopRecordingBytes = 16 * 1024 * 1024
 const queuedRetryMs = 30_000
 const queuedAcceptWindowMs = 10_000
 
@@ -134,6 +153,12 @@ export type ExecutionContextLease = {
 	profileId?: string | null
 	runtime: EcpGrant['runtime']
 	deadline: number
+	/** The time budget (ms) the deadline enforces; older leases omit it. */
+	timeoutMs?: number
+	/** The surface's Kody cloud budget (ms); older leases omit it. */
+	surfaceTimeoutMs?: number
+	/** A workflow step's run, so deadline copy says to split the step. */
+	workflowStep?: boolean
 	sharedRun: boolean
 	/**
 	 * The run's credential call map, held here so Kody applies it to the run's
@@ -228,6 +253,7 @@ type SocketAttachment = {
 	welcomed?: boolean
 	/** The daemon starts a run on `run.start`, after its `run.ready`. */
 	startAck?: boolean
+	cancelTiming?: boolean
 	/** When getStatus last wrote last_seen_at; survives hibernation. */
 	lastSeenWrittenAt?: number
 	/** Open API origin the daemon connected through; run requests name it. */
@@ -287,6 +313,11 @@ type RunRow = {
 }
 
 type Waiter<T> = { resolve: (value: T) => void }
+type HopRecordingRunIdentity = Pick<RunRecordHandle, 'id' | 'userId'>
+type RunRecordOutcome =
+	| ExecutionContextRunResult
+	| { lost: true }
+	| { cancelled: string; timing?: ExecutionContextRunTiming }
 
 function randomId(prefix: string) {
 	const bytes = new Uint8Array(16)
@@ -387,14 +418,49 @@ export function summarizeRunFailure(result: ExecutionContextRunResult): {
 	}
 }
 
+/**
+ * This context ends a queued run by its expiry and a committed run by its
+ * deadline (the alarm), so the run's records and an attached parent's must not
+ * read as stranded at the surface's short TTL. They still heal one TTL later if
+ * that final write is lost.
+ */
+function runRecordHoldUntil(deadline: number) {
+	return new Date(
+		deadline + ecpDeadlineCancelGraceMs + runRecordStaleRunningTtlMsShortLived,
+	).toISOString()
+}
+
 const lostSummary =
 	'The execution context disconnected after the run started and did not report a result (execution_context_lost).'
 
 const lostBeforeStartSummary =
 	'The execution context disconnected before it started the run (execution_context_lost).'
 
-function cancelledSummary(reason: string) {
-	return `The run was cancelled (${reason}).`
+function cancelledSummary(
+	context: string | null,
+	reason: string,
+	run?: Pick<RunRow, 'lease_json'> | null,
+	timing?: ExecutionContextRunTiming,
+) {
+	let lease: Partial<ExecutionContextLease> = {}
+	try {
+		lease = run?.lease_json
+			? (JSON.parse(run.lease_json) as Partial<ExecutionContextLease>)
+			: {}
+	} catch {
+		// Permanent: an unreadable lease only loses the budget from the copy.
+	}
+	return contextRunCancelledSummary({
+		reason,
+		context,
+		timeoutMs: typeof lease.timeoutMs === 'number' ? lease.timeoutMs : null,
+		surfaceTimeoutMs:
+			typeof lease.surfaceTimeoutMs === 'number'
+				? lease.surfaceTimeoutMs
+				: null,
+		workflowStep: lease.workflowStep === true,
+		timing,
+	})
 }
 
 function terminalOutcome(state: string): RunHistoryOutcome | null {
@@ -495,6 +561,9 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		if (!runColumns.has('ready_at')) {
 			sql.exec(`ALTER TABLE runs ADD COLUMN ready_at INTEGER`)
 		}
+		if (!runColumns.has('hop_recording_parent_json')) {
+			sql.exec(`ALTER TABLE runs ADD COLUMN hop_recording_parent_json TEXT`)
+		}
 		for (const column of ['failure_reason', 'error_summary'] as const) {
 			try {
 				sql.exec(`ALTER TABLE history ADD COLUMN ${column} TEXT`)
@@ -531,6 +600,10 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	// ---------- snapshot and keys ----------
+
+	#contextName(): string | null {
+		return this.#snapshot()?.name ?? null
+	}
 
 	#snapshot(): ExecutionContextSnapshot | null {
 		const row = this.ctx.storage.sql
@@ -935,6 +1008,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					Array.isArray(features) && features.includes(daemonControlFeature)
 				attachment.startAck =
 					Array.isArray(features) && features.includes(ecpRunStartAckFeature)
+				attachment.cancelTiming =
+					Array.isArray(features) && features.includes(ecpCancelTimingFeature)
 				ws.serializeAttachment(attachment)
 				this.#updateStatus(ws, body.status)
 				await this.#reconcileHeldRuns(ws, body)
@@ -975,6 +1050,9 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			case 'run.result':
 				await this.#onRunResult(ws, frame)
 				return
+			case 'run.hops':
+				this.#onRunHops(body)
+				return
 			case 'command.finished':
 				await this.#onCommandFinished(frame.body)
 				return
@@ -982,6 +1060,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				this.#onControlResult(frame.body)
 				return
 			case 'run.cancel.ack':
+				this.#rememberCancelTiming(runId, body.timing, Date.now())
+				return
 			case 'grant.ack':
 			case 'error':
 				return
@@ -1168,6 +1248,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		request: EcpRunRequestBody
 		lease: ExecutionContextLease
 		runRecord: RunRecordHandle | null
+		hopRecordingExpiresAt?: number
 		position: number
 		/**
 		 * No caller waits on this run (a queued run), so nobody could send it
@@ -1264,6 +1345,10 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const sent = await this.#send(live.ws, 'run.request', {
 			...input.request,
 			apiUrl: live.attachment.apiOrigin ?? input.request.apiUrl,
+			...(input.hopRecordingExpiresAt !== undefined &&
+			input.hopRecordingExpiresAt > now
+				? { hopRecordingExpiresAt: input.hopRecordingExpiresAt }
+				: {}),
 		})
 		if (!sent) {
 			this.#acceptWaiters.delete(lease.runId)
@@ -1322,18 +1407,13 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			...(readySid ? { startAck: true } : {}),
 		})
 		if (readySid) await this.#ensureAlarm(Date.now() + ecpRunReadyWindowMs)
-		// This context ends the run by its deadline (the alarm below), so its
-		// run record must not read as stranded at the surface's short TTL. It
-		// still heals one TTL later if that final write is lost.
-		await ensureRunRecordStarted({
-			env: this.env,
-			handle: input.runRecord,
-			staleAfter: new Date(
-				input.request.deadline +
-					ecpDeadlineCancelGraceMs +
-					runRecordStaleRunningTtlMsShortLived,
-			).toISOString(),
-		})
+		const staleAfter = runRecordHoldUntil(input.request.deadline)
+		await Promise.all(
+			[input.runRecord, this.#attachedParentRunRecord(lease.runId)].map(
+				(handle) =>
+					ensureRunRecordStarted({ env: this.env, handle, staleAfter }),
+			),
+		)
 		await this.#ensureAlarm(input.request.deadline + ecpDeadlineCancelGraceMs)
 		return { outcome: 'committed' }
 	}
@@ -1364,6 +1444,12 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			input.expiresAt,
 			Date.now(),
 		)
+		// Expiry or dispatch settles a queued run, so its record waits that long.
+		await ensureRunRecordStarted({
+			env: this.env,
+			handle: input.runRecord,
+			staleAfter: runRecordHoldUntil(input.expiresAt),
+		})
 		await this.#ensureAlarm(this.#queueRecheckAt(Date.now(), input.expiresAt))
 		// It may have come back between the offline probe and now.
 		if (this.#liveSocket()) this.ctx.waitUntil(this.#drainQueue())
@@ -1597,13 +1683,20 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		this.#assertQueuedTransition(queued.run_id, 'starting')
 		this.#dispatchingQueued.add(queued.run_id)
 		const now = Date.now()
-		const queuedTimeoutMs =
-			!grant.limits.timeoutMsExplicit &&
-			!lease.sharedRun &&
-			typeof request.limits?.timeoutMs === 'number' &&
-			request.limits.timeoutMs > grant.limits.timeoutMs
-				? Math.min(request.limits.timeoutMs, 15 * 60_000)
-				: grant.limits.timeoutMs
+		// The lease carries the surface's cloud budget; the grant, which may
+		// have changed while queued, caps or overrides it only when explicit.
+		const queuedTimeoutMs = Math.min(
+			contextRunTimeoutMs({
+				grant,
+				surfaceTimeoutMs:
+					typeof lease.surfaceTimeoutMs === 'number'
+						? lease.surfaceTimeoutMs
+						: typeof request.limits?.timeoutMs === 'number'
+							? request.limits.timeoutMs
+							: grant.limits.timeoutMs,
+			}),
+			ecpGrantMaximums.timeoutMs,
+		)
 		const deadline = now + queuedTimeoutMs
 		let dispatched: Awaited<
 			ReturnType<ExecutionContextSessionV1Base['dispatch']>
@@ -1624,6 +1717,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				lease: {
 					...lease,
 					deadline,
+					timeoutMs: queuedTimeoutMs,
 					runtime: grant.runtime,
 				},
 				runRecord: handle
@@ -1636,6 +1730,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 						}
 					: null,
 				position: queued.position,
+				hopRecordingExpiresAt: row.hop_recording_expires_at ?? undefined,
 				unattended: true,
 			})
 		} finally {
@@ -1992,11 +2087,198 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		})
 	}
 
+	#settlingRunRecords = new Set<string>()
+	#pendingHopRecordings = new Map<
+		string,
+		{
+			expiresAt: number
+			offset: number
+			bytes: number
+			chunks: Array<string>
+			done: boolean
+		}
+	>()
+	#bufferedHopRecordingBytes = 0
+
 	async #onRunResult(ws: WebSocket, frame: EcpFramePayload) {
 		const runId = typeof frame.body.runId === 'string' ? frame.body.runId : ''
 		const receivedAt = Date.now()
 		await this.#send(ws, 'run.result.ack', { runId }, frame.seq)
 		await this.#applyRunResult(frame.body, receivedAt)
+	}
+
+	#discardHopRecording(runId: string) {
+		const pending = this.#pendingHopRecordings.get(runId)
+		if (pending) this.#bufferedHopRecordingBytes -= pending.bytes
+		this.#pendingHopRecordings.delete(runId)
+	}
+
+	#onRunHops(body: Record<string, unknown>) {
+		const now = Date.now()
+		for (const [id, pending] of this.#pendingHopRecordings)
+			if (pending.expiresAt <= now) this.#discardHopRecording(id)
+		const { runId, expiresAt, offset, done } = body
+		if (
+			typeof runId !== 'string' ||
+			typeof expiresAt !== 'number' ||
+			!Number.isSafeInteger(expiresAt) ||
+			expiresAt <= now ||
+			expiresAt > now + hopRecordingWindowMs
+		)
+			return
+		const run = this.#run(runId)
+		if (
+			!run?.started_at ||
+			run.started_at < expiresAt - hopRecordingWindowMs ||
+			run.started_at >= expiresAt
+		)
+			return
+		const pending = this.#pendingHopRecordings.get(runId) ?? {
+			expiresAt,
+			offset: 0,
+			bytes: 0,
+			chunks: [],
+			done: false,
+		}
+		if (pending.done) return
+		const samples = readHopRecordingChunk(body.samples)
+		if (
+			pending.expiresAt !== expiresAt ||
+			offset !== pending.offset ||
+			!samples ||
+			typeof done !== 'boolean' ||
+			(!done && samples.length !== ecpHopRecordingChunkSize)
+		) {
+			this.#discardHopRecording(runId)
+			countHopRecordingFailure('chunk')
+			return
+		}
+		const chunk = JSON.stringify(samples).slice(1, -1)
+		const bytes = chunk.length + 1
+		if (
+			this.#bufferedHopRecordingBytes + bytes >
+			maxBufferedHopRecordingBytes
+		) {
+			this.#discardHopRecording(runId)
+			countHopRecordingFailure('buffer')
+			return
+		}
+		pending.chunks.push(chunk)
+		pending.bytes += bytes
+		pending.offset += samples.length
+		pending.done = done
+		this.#bufferedHopRecordingBytes += bytes
+		this.#pendingHopRecordings.set(runId, pending)
+		if (done && run.state !== 'committed')
+			this.#publishSettledHopRecording(runId)
+	}
+
+	#publishSettledHopRecording(runId: string) {
+		const pending = this.#pendingHopRecordings.get(runId)
+		if (!pending?.done || this.#settlingRunRecords.has(runId)) return
+		this.#discardHopRecording(runId)
+		if (pending.expiresAt <= Date.now()) return
+		this.ctx.waitUntil(
+			this.#publishHopRecording(runId, pending.expiresAt, pending.chunks).catch(
+				() => countHopRecordingFailure('publish'),
+			),
+		)
+	}
+
+	async #publishHopRecording(
+		runId: string,
+		expiresAt: number,
+		chunks: Array<string>,
+	) {
+		const run = this.#run(runId)
+		const contextId = this.#snapshot()?.ecid
+		if (
+			!run ||
+			!contextId ||
+			!['succeeded', 'failed', 'cancelled'].includes(run.state)
+		)
+			return
+		const current = async () => {
+			const row = await getExecutionContext(this.env.APP_DB, contextId)
+			return (
+				row &&
+				!row.revoked_at &&
+				row.hop_recording_expires_at === expiresAt &&
+				expiresAt > Date.now()
+			)
+		}
+		if (!(await current())) return
+		const parentJson = this.ctx.storage.sql
+			.exec<{ hop_recording_parent_json: string | null }>(
+				`SELECT hop_recording_parent_json FROM runs WHERE run_id = ?`,
+				runId,
+			)
+			.toArray()[0]?.hop_recording_parent_json
+		const parent = parentJson
+			? (JSON.parse(parentJson) as HopRecordingRunIdentity)
+			: null
+		const own = run.run_record_json
+			? (JSON.parse(run.run_record_json) as HopRecordingRunIdentity)
+			: null
+		const samples = `[${chunks.filter(Boolean).join(',')}]`
+		const publish = (handle: HopRecordingRunIdentity) =>
+			this.#writeHopRecording(contextId, handle, samples, current).catch(() =>
+				countHopRecordingFailure('publish'),
+			)
+		await Promise.all([
+			...(own ? [publish(own)] : []),
+			...(parent && (parent.id !== own?.id || parent.userId !== own.userId)
+				? [publish(parent)]
+				: []),
+		])
+	}
+
+	async #writeHopRecording(
+		contextId: string,
+		handle: HopRecordingRunIdentity,
+		samples: string,
+		current: () => Promise<boolean | null>,
+	) {
+		const bucket = this.env.REPO_SESSION_BLOBS
+		if (!bucket) throw new Error('Hop recording bucket is unavailable.')
+		const key = hopRecordingKey(contextId, handle.userId, handle.id)
+		const artifactExpiresAt = Date.now() + hopRecordingRetentionMs
+		const artifact = await withDeadline(
+			{ label: 'hop_recording.write', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				bucket.put(key, samples, {
+					onlyIf: { etagDoesNotMatch: '*' },
+					httpMetadata: { contentType: 'application/json' },
+				}),
+		)
+		if (!artifact) return
+		let linked = false
+		try {
+			if (!(await current())) return
+			const result = await withDeadline(
+				{
+					label: 'hop_recording.link',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					runLogRpc({
+						env: this.env,
+						userId: handle.userId,
+					}).linkHopRecording({
+						runId: handle.id,
+						contextId,
+						key,
+						expiresAt: artifactExpiresAt,
+					}),
+			)
+			linked = result.linked
+		} finally {
+			if (!linked)
+				await withDeadline(
+					{ label: 'hop_recording.discard', timeoutMs: outboundTimeoutMs.r2 },
+					() => bucket.delete(key),
+				)
+		}
 	}
 
 	/**
@@ -2057,12 +2339,11 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				body.structuredContent && typeof body.structuredContent === 'object'
 					? (body.structuredContent as Record<string, unknown>)
 					: {},
-			...(timing ? { timing } : {}),
 		}
 		let boundedResult: ExecutionContextRunResult = result
 		let resultJson = JSON.stringify(boundedResult)
 		let resultBytes = new TextEncoder().encode(resultJson).byteLength
-		const limit = maxRunResultBytes
+		const limit = maxRunOutcomeBytes
 		if (resultBytes > limit && !boundedResult.isError) {
 			boundedResult = limitExecutionContextRunResult(
 				boundedResult,
@@ -2081,15 +2362,26 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				},
 			} satisfies ExecutionContextRunResult)
 		}
+		// Sanitized timing has its own bounds and does not consume the outcome budget.
+		if (timing) {
+			resultJson = `${resultJson.slice(0, -1)},"timing":${JSON.stringify(timing)}}`
+		}
 		const finalResult = JSON.parse(resultJson) as ExecutionContextRunResult
 		if (finalResult.isError && body.cancelReason === 'deadline') {
 			const ended = this.#finishRun(runId, 'cancelled', {
 				resultJson,
 				cancelReason: 'deadline',
 				failureReason: 'deadline',
-				errorSummary: cancelledSummary('deadline'),
+				errorSummary: cancelledSummary(
+					this.#contextName(),
+					'deadline',
+					run,
+					timing,
+				),
 			})
-			if (ended) await this.#finishRunRecord(run, { cancelled: 'deadline' })
+			if (ended) {
+				await this.#settleRunRecord(run, { cancelled: 'deadline', timing })
+			}
 			return
 		}
 		const finished = this.#finishRun(
@@ -2100,35 +2392,67 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				...(finalResult.isError ? summarizeRunFailure(finalResult) : {}),
 			},
 		)
-		if (finished) await this.#finishRunRecord(run, finalResult)
+		if (finished) await this.#settleRunRecord(run, finalResult)
 	}
 
-	async #finishRunRecord(
-		run: RunRow,
-		result: ExecutionContextRunResult | { lost: true } | { cancelled: string },
-	) {
-		const outcome = this.#runRecordInputForResult(result)
+	async #settleRunRecord(run: RunRow, result: RunRecordOutcome) {
+		this.#settlingRunRecords.add(run.run_id)
+		try {
+			await this.#finishRunRecord(run, result)
+		} finally {
+			this.#settlingRunRecords.delete(run.run_id)
+			this.#publishSettledHopRecording(run.run_id)
+		}
+	}
+
+	#pendingCancelRecords = new Map<string, () => void>()
+
+	#rememberCancelTiming(runId: string, reported: unknown, receivedAt: number) {
+		const acknowledge = this.#pendingCancelRecords.get(runId)
+		if (!acknowledge) return
+		const run = this.#run(runId)
+		const timing = run && runTiming(reported, run.started_at, receivedAt)
+		if (timing) {
+			this.ctx.storage.sql.exec(
+				`UPDATE runs SET result_json = ? WHERE run_id = ? AND state = 'cancelled' AND result_json IS NULL`,
+				JSON.stringify({ timing }),
+				runId,
+			)
+		}
+		acknowledge()
+	}
+
+	#cancelledRunTiming(run: RunRow): ExecutionContextRunTiming | undefined {
+		return JSON.parse(run.result_json ?? '{}').timing
+	}
+
+	async #finishRunRecord(run: RunRow, result: RunRecordOutcome) {
+		const outcome = this.#runRecordInputForResult(result, run)
+		const updateMetadata = outcome.timing
+			? (metadata: Record<string, unknown>) =>
+					withRunTiming(metadata, outcome.timing!)
+			: 'lost' in result
+				? withLostRunTiming
+				: undefined
 		if (run.run_record_json) {
 			const handle = JSON.parse(run.run_record_json) as RunRecordHandle
-			if (outcome.timing) {
-				handle.context.metadata = withRunTiming(
-					handle.context.metadata ?? {},
-					outcome.timing,
-				)
-			}
+			if (updateMetadata)
+				handle.context.metadata = updateMetadata(handle.context.metadata ?? {})
 			await this.#writeRunRecord(handle, outcome.input)
 		}
 		await this.#finishAttachedParentRunRecord(
 			run.run_id,
 			outcome.input,
-			outcome.timing
-				? (metadata) => withRunTiming(metadata, outcome.timing!)
-				: undefined,
+			updateMetadata,
 		)
 	}
 
 	#runRecordInputForResult(
-		result: ExecutionContextRunResult | { lost: true } | { cancelled: string },
+		result:
+			| ExecutionContextRunResult
+			| { lost: true }
+			| { cancelled: string; timing?: ExecutionContextRunTiming },
+		run?: RunRow,
 	): {
 		input: Omit<Parameters<typeof finishRunRecord>[0], 'env' | 'handle'>
 		timing?: ExecutionContextRunTiming
@@ -2145,11 +2469,22 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		if ('cancelled' in result) {
 			return {
+				timing: result.timing,
 				input: {
 					status: 'error',
-					error: Object.assign(new Error(cancelledSummary(result.cancelled)), {
-						name: 'ExecutionContextRunCancelled',
-					}),
+					error: Object.assign(
+						new Error(
+							cancelledSummary(
+								this.#contextName(),
+								result.cancelled,
+								run,
+								result.timing,
+							),
+						),
+						{
+							name: 'ExecutionContextRunCancelled',
+						},
+					),
 				},
 			}
 		}
@@ -2187,12 +2522,17 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			JSON.stringify(input.parentRunRecord),
 		)
 		const run = this.#run(input.runId)
+		const queuedUntil = this.ctx.storage.sql
+			.exec<{
+				expires_at: number
+			}>(`SELECT expires_at FROM queued WHERE run_id = ?`, input.runId)
+			.toArray()[0]?.expires_at
 		if (run) {
 			if (run.state === 'succeeded' || run.state === 'failed') {
 				const parsed = JSON.parse(
 					run.result_json ?? '{}',
 				) as ExecutionContextRunResult
-				const outcome = this.#runRecordInputForResult(parsed)
+				const outcome = this.#runRecordInputForResult(parsed, run)
 				const settled = await this.#finishAttachedParentRunRecord(
 					input.runId,
 					outcome.input,
@@ -2203,12 +2543,22 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				return { attached: settled }
 			}
 			if (run.state === 'cancelled') {
-				const outcome = this.#runRecordInputForResult({
-					cancelled: run.cancel_reason ?? 'cancelled',
-				})
+				if (this.#settlingRunRecords.has(input.runId)) {
+					return { attached: true }
+				}
+				const outcome = this.#runRecordInputForResult(
+					{
+						cancelled: run.cancel_reason ?? 'cancelled',
+						timing: this.#cancelledRunTiming(run),
+					},
+					run,
+				)
 				const settled = await this.#finishAttachedParentRunRecord(
 					input.runId,
 					outcome.input,
+					outcome.timing
+						? (metadata) => withRunTiming(metadata, outcome.timing!)
+						: undefined,
 				)
 				return { attached: settled }
 			}
@@ -2217,14 +2567,35 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				const settled = await this.#finishAttachedParentRunRecord(
 					input.runId,
 					outcome.input,
+					withLostRunTiming,
 				)
 				return { attached: settled }
 			}
-			if (run.state === 'active') {
+			if (
+				isState(runDispatchState, run.state) &&
+				!finalStatesOf(runDispatchState).includes(
+					parseState(runDispatchState, run.state),
+				)
+			) {
+				// Still running or queued after a busy offer: the child's terminal
+				// result settles the parent.
+				const holdUntil = run.state === 'committed' ? run.deadline : queuedUntil
+				if (holdUntil !== undefined) {
+					await ensureRunRecordStarted({
+						env: this.env,
+						handle: input.parentRunRecord,
+						staleAfter: runRecordHoldUntil(holdUntil),
+					})
+				}
 				return { attached: true }
 			}
 		}
-		if (this.#stillQueued(input.runId)) {
+		if (queuedUntil !== undefined) {
+			await ensureRunRecordStarted({
+				env: this.env,
+				handle: input.parentRunRecord,
+				staleAfter: runRecordHoldUntil(queuedUntil),
+			})
 			return { attached: true }
 		}
 		// Run already left `queued` (expired, rejected, cancelled, or dropped)
@@ -2239,7 +2610,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const message =
 			historyRow?.error_summary ??
 			(historyRow?.cancel_reason
-				? cancelledSummary(historyRow.cancel_reason)
+				? cancelledSummary(this.#contextName(), historyRow.cancel_reason)
 				: 'Execution context run ended before its terminal result could be attached.')
 		const settled = await this.#finishAttachedParentRunRecord(input.runId, {
 			status: 'error',
@@ -2250,6 +2621,16 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		return { attached: settled }
 	}
 
+	#attachedParentRunRecord(runId: string): RunRecordHandle | null {
+		const row = this.ctx.storage.sql
+			.exec<{ handle_json: string }>(
+				`SELECT handle_json FROM parent_run_records WHERE run_id = ?`,
+				runId,
+			)
+			.toArray()[0]
+		return row ? (JSON.parse(row.handle_json) as RunRecordHandle) : null
+	}
+
 	async #finishAttachedParentRunRecord(
 		runId: string,
 		input: Omit<Parameters<typeof finishRunRecord>[0], 'env' | 'handle'>,
@@ -2257,14 +2638,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			metadata: Record<string, unknown>,
 		) => Record<string, unknown>,
 	): Promise<boolean> {
-		const row = this.ctx.storage.sql
-			.exec<{ handle_json: string }>(
-				`SELECT handle_json FROM parent_run_records WHERE run_id = ?`,
-				runId,
-			)
-			.toArray()[0]
-		if (!row) return true
-		const parentHandle = JSON.parse(row.handle_json) as RunRecordHandle
+		const parentHandle = this.#attachedParentRunRecord(runId)
+		if (!parentHandle) return true
 		if (metadataTransform) {
 			parentHandle.context.metadata = metadataTransform(
 				parentHandle.context.metadata ?? {},
@@ -2316,10 +2691,18 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				return false
 			}
 		}
-		this.ctx.storage.sql.exec(
-			`DELETE FROM parent_run_records WHERE run_id = ?`,
-			runId,
-		)
+		this.ctx.storage.transactionSync(() => {
+			this.ctx.storage.sql.exec(
+				`UPDATE runs SET hop_recording_parent_json = ?
+				 WHERE run_id = ? AND state IN ('succeeded', 'failed', 'cancelled')`,
+				JSON.stringify({ id: parentHandle.id, userId: parentHandle.userId }),
+				runId,
+			)
+			this.ctx.storage.sql.exec(
+				`DELETE FROM parent_run_records WHERE run_id = ?`,
+				runId,
+			)
+		})
 		return true
 	}
 
@@ -2338,13 +2721,14 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	/** Wait up to `waitMs` for a committed run's terminal state. */
-	async awaitResult(input: {
-		runId: string
-		waitMs: number
-	}): Promise<
+	async awaitResult(input: { runId: string; waitMs: number }): Promise<
 		| { state: 'pending' }
 		| { state: 'succeeded' | 'failed'; result: ExecutionContextRunResult }
-		| { state: 'cancelled'; reason: string | null }
+		| {
+				state: 'cancelled'
+				reason: string | null
+				timing?: ExecutionContextRunTiming
+		  }
 		| { state: 'lost'; mayHaveStarted: boolean }
 		| { state: 'unknown' }
 	> {
@@ -2360,8 +2744,16 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 							run.result_json ?? '{}',
 						) as ExecutionContextRunResult,
 					}
-				case 'cancelled':
-					return { state: 'cancelled' as const, reason: run.cancel_reason }
+				case 'cancelled': {
+					const { timing } = JSON.parse(
+						run.result_json ?? '{}',
+					) as Partial<ExecutionContextRunResult>
+					return {
+						state: 'cancelled' as const,
+						reason: run.cancel_reason,
+						...(timing ? { timing } : {}),
+					}
+				}
 				case 'lost':
 					return {
 						state: 'lost' as const,
@@ -2409,14 +2801,44 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		const ended = this.#finishRun(input.runId, 'cancelled', {
 			cancelReason: input.reason,
 			failureReason: input.reason,
-			errorSummary: cancelledSummary(input.reason),
+			errorSummary: cancelledSummary(this.#contextName(), input.reason, run),
 		})
+		if (ended) this.#settlingRunRecords.add(input.runId)
 		const ws = this.#socket()
-		if (ws) await this.#send(ws, 'run.cancel', input)
+		const ack =
+			ended &&
+			ws &&
+			(ws.deserializeAttachment() as SocketAttachment).cancelTiming
+				? new Promise<void>((resolve) =>
+						this.#pendingCancelRecords.set(input.runId, resolve),
+					)
+				: undefined
+		const sent = ws && (await this.#send(ws, 'run.cancel', input))
 		return {
 			ended,
 			finishRecord: async () => {
-				if (ended) await this.#finishRunRecord(run, { cancelled: input.reason })
+				if (!ended) return
+				const finish = async () => {
+					this.#pendingCancelRecords.delete(input.runId)
+					await this.#settleRunRecord(run, {
+						cancelled: input.reason,
+						timing: this.#cancelledRunTiming(this.#run(input.runId) ?? run),
+					})
+				}
+				if (!sent || !ack) return finish()
+				this.ctx.waitUntil(
+					(async () => {
+						let timer: ReturnType<typeof setTimeout> | undefined
+						await Promise.race([
+							ack,
+							new Promise<void>((resolve) => {
+								timer = setTimeout(resolve, 1_000)
+							}),
+						])
+						clearTimeout(timer)
+						await finish()
+					})(),
+				)
 			},
 		}
 	}
@@ -2492,18 +2914,24 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				env: this.env,
 				handle,
 				status: 'error',
-				error: Object.assign(new Error(cancelledSummary('user_cancelled')), {
-					name: 'ExecutionContextRunCancelled',
-				}),
+				error: Object.assign(
+					new Error(cancelledSummary(this.#contextName(), 'user_cancelled')),
+					{
+						name: 'ExecutionContextRunCancelled',
+					},
+				),
 			})
 		}
 		await this.#finishAttachedParentRunRecord(
 			input.runId,
 			{
 				status: 'error',
-				error: Object.assign(new Error(cancelledSummary('user_cancelled')), {
-					name: 'ExecutionContextRunCancelled',
-				}),
+				error: Object.assign(
+					new Error(cancelledSummary(this.#contextName(), 'user_cancelled')),
+					{
+						name: 'ExecutionContextRunCancelled',
+					},
+				),
 			},
 			(metadata) => markQueuedAttemptExpired(metadata, 'user_cancelled'),
 		)

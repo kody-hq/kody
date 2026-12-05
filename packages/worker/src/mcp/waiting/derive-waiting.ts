@@ -18,14 +18,17 @@ import { listSecrets } from '#mcp/secrets/service.ts'
 import { getCachedMcpClientHubServers } from '#worker/mcp-client/hub-client.ts'
 import type { McpClientHubSnapshot } from '#worker/mcp-client/types.ts'
 import { listMcpServerSettings } from '#worker/mcp-client/settings-service.ts'
-import { loadInboundMcpConnectionState } from '#worker/connected-mcp-agents.ts'
+import { hasInboundMcpConnection } from '#worker/connected-mcp-agents.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { readEntitlementUsageSnapshot } from '#worker/entitlements/usage-snapshot.ts'
 import { getUserEntitlement } from '#worker/entitlements/service.ts'
-import { isSavedPackageLocked } from '#worker/package-registry/package-publish-lock.ts'
+import {
+	loadSavedPackageViewerAccess,
+	savedPackageViewerAllows,
+} from '#worker/app/package-viewer-access.ts'
 import { listHeldForApprovalPackages } from '#worker/package-capabilities/held-for-approval.ts'
 import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
 import { listJoinedIntegrations } from '#worker/integrations/service.ts'
@@ -37,6 +40,7 @@ import { summarizeRunRecords } from '#worker/run-records/service.ts'
 import { accountActivitySummaryWindowMs } from '#universal/account-activity-filters.ts'
 import {
 	buildWaitingItems,
+	buildWaitingOnboardingItems,
 	isUnexpiredEpochMs,
 	isWaitingMcpServerState,
 	waitingFirstUseIds,
@@ -76,6 +80,8 @@ export async function deriveWaitingItems(input: {
 	user: DeriveWaitingUser
 	orgSlug: string
 	now?: Date
+	includeStatus?: boolean
+	includeOnboarding?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<Array<WaitingItem>> {
 	const signals = await collectWaitingSignals(input)
@@ -139,10 +145,72 @@ export async function deriveWaitingItemsForStableUser(input: {
 	}
 }
 
+function readScheduledJobCount(env: Env, ownerId: OwnerId) {
+	return Promise.resolve().then(() =>
+		jobsData(env).countJobsForUser({ userId: ownerId }),
+	)
+}
+
+function checkFirstJob(count: Promise<number>) {
+	return count.then(
+		(value) => value > 0,
+		(error: unknown) => {
+			reportHandledError('probe-has-job-read', error)
+			return null
+		},
+	)
+}
+
+export async function collectWaitingStatus(input: {
+	env: Env
+	user: DeriveWaitingUser
+	now?: Date
+}) {
+	const { env, user } = input
+	const now = input.now ?? new Date()
+	const scheduledJobCount = readScheduledJobCount(env, user.stableUserId)
+	const [errorRate, entitlementCaps, firstJob] = await Promise.all([
+		collectErrorRate(env, user.stableUserId, now),
+		collectEntitlementCaps(env, user, now, scheduledJobCount),
+		checkFirstJob(scheduledJobCount),
+	])
+	return {
+		errorRate,
+		entitlementCaps,
+		firstJob,
+	}
+}
+
+export async function collectWaitingOnboardingItems(input: {
+	env: WaitingEnv
+	user: DeriveWaitingUser
+	orgSlug: string
+}) {
+	const { env, user, orgSlug } = input
+	const personId = user.actorStableUserId ?? user.stableUserId
+	if (await readOnboardingChecklistDismissed({ env, personId })) return []
+	const hasMcpClient = await userHasMcpOAuthGrants(env, personId)
+	// The other checklist steps are covered by the verification and first-use
+	// reminders already in Waiting. Only the connection steps are shown here.
+	return buildWaitingOnboardingItems(
+		{
+			username: user.username,
+			emailVerified: user.emailVerified,
+			onboardingDismissed: false,
+			onboardingRemaining: hasMcpClient
+				? ['connect-second-agent']
+				: ['connect-agent', 'connect-second-agent'],
+		},
+		orgSlug,
+	)
+}
+
 export async function collectWaitingSignals(input: {
 	env: WaitingEnv
 	user: DeriveWaitingUser
 	now?: Date
+	includeStatus?: boolean
+	includeOnboarding?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<WaitingSignals> {
 	const now = input.now ?? new Date()
@@ -153,8 +221,27 @@ export async function collectWaitingSignals(input: {
 			userId: user.stableUserId,
 		}),
 	)
+	const ownedAppsRead = packagesRead.then(async (packages) => {
+		const apps = packages.ok ? packages.value.filter((pkg) => pkg.hasApp) : []
+		if (apps.length === 0) return []
+		try {
+			const binding = await loadOrgBindingForOrg(
+				env.APP_DB,
+				user.personId,
+				user.stableUserId,
+			)
+			return binding?.role === 'owner' ? apps : []
+		} catch (error) {
+			reportHandledError('waiting-app-owner-read', error)
+			return []
+		}
+	})
+	const statusRead =
+		input.includeStatus === false
+			? { errorRate: null, entitlementCaps: [], firstJob: null }
+			: collectWaitingStatus({ env, user, now })
+
 	const [
-		onboardingDismissed,
 		hasMcpClient,
 		mcpServers,
 		integrationsProbe,
@@ -162,11 +249,9 @@ export async function collectWaitingSignals(input: {
 		packagesProbe,
 		mergeRequestsProbe,
 		pendingEmailChange,
-		errorRate,
-		entitlementCaps,
+		status,
 		activationStamps,
 		firstMemory,
-		firstJob,
 		discordJoined,
 		enablementsProbe,
 		contextNoticesProbe,
@@ -175,17 +260,9 @@ export async function collectWaitingSignals(input: {
 		appCallsDeniedProbe,
 		sessionAnalyticsChoice,
 	] = await Promise.all([
-		readOnboardingChecklistDismissed({
-			env,
-			personId: user.actorStableUserId ?? user.stableUserId,
-		}).catch((error: unknown) => {
-			reportHandledError(
-				'collect-waiting-signals-onboarding-dismissed-read',
-				error,
-			)
-			return true
-		}),
-		userHasMcpOAuthGrants(env, user.actorStableUserId ?? user.stableUserId),
+		input.includeOnboarding === false
+			? false
+			: userHasMcpOAuthGrants(env, user.actorStableUserId ?? user.stableUserId),
 		collectMcpServerSignals(env, user.stableUserId, input.waitUntil),
 		probe(() => listJoinedIntegrations({ env, userId: user.stableUserId })),
 		probe(() =>
@@ -197,46 +274,21 @@ export async function collectWaitingSignals(input: {
 		),
 		packagesRead,
 		packagesRead.then((packages) =>
-			probe(async () => {
-				if (!packages.ok || packages.value.length === 0) return []
-				const ids = packages.value.map((pkg) => pkg.id)
-				const placeholders = ids.map(() => '?').join(', ')
-				const { results } = await env.APP_DB.prepare(
-					`SELECT package_id, COUNT(*) AS request_count
-					FROM package_merge_requests
-					WHERE owner_user_id = ? AND status = 'open'
-						AND package_id IN (${placeholders})
-					GROUP BY package_id`,
-				)
-					.bind(user.stableUserId, ...ids)
-					.all<{ package_id: string; request_count: number }>()
-				const counts = new Map(
-					results.map((row) => [row.package_id, row.request_count]),
-				)
-				return packages.value.flatMap((pkg) => {
-					const count = counts.get(pkg.id) ?? 0
-					return count > 0
-						? [
-								{
-									id: pkg.id,
-									name: pkg.name,
-									kodyId: pkg.kodyId,
-									count,
-								},
-							]
-						: []
-				})
-			}),
+			probe(() =>
+				collectMergeRequestSignals({
+					env,
+					user,
+					packages: packages.ok ? packages.value : [],
+				}),
+			),
 		),
 		collectPendingEmailChange(env, user.userId, now),
-		collectErrorRate(env, user.stableUserId, now),
-		collectEntitlementCaps(env, user, now),
+		statusRead,
 		probeActivationStamps(
 			env.APP_DB,
 			user.actorStableUserId ?? user.stableUserId,
 		),
 		probeHasMemory(env.APP_DB, user.stableUserId),
-		probeHasJob(env, user.stableUserId),
 		readOfficialDiscordMembershipForUser({
 			env,
 			userId: user.userId,
@@ -263,57 +315,50 @@ export async function collectWaitingSignals(input: {
 				),
 			),
 		),
-		packagesRead.then((packages) =>
-			probe(() =>
-				appsWithoutRunsAs(
-					env,
-					user.stableUserId,
-					user.personId,
-					packages.ok ? packages.value : [],
-				),
-			),
+		ownedAppsRead.then((apps) =>
+			probe(() => appsWithoutRunsAs(env, user.stableUserId, apps)),
 		),
-		packagesRead.then((packages) =>
-			probe(() =>
-				appCallsDenied(
-					env,
-					user.stableUserId,
-					user.personId,
-					packages.ok ? packages.value : [],
-					now.getTime(),
-				),
-			),
+		ownedAppsRead.then((apps) =>
+			probe(() => appCallsDenied(env, user.stableUserId, apps, now.getTime())),
 		),
 		collectSessionAnalyticsChoice(env.APP_DB, user),
 	])
 
 	// A failed package probe leaves both inputs unknown so the checklist
 	// re-derives them itself.
-	const checklist = await deriveOnboardingChecklist({
-		env,
-		personId: user.actorStableUserId ?? user.stableUserId,
-		userId: user.stableUserId,
-		emailVerified: user.emailVerified,
-		hasMcpClient,
-		...(packagesProbe.ok && {
-			hasAccessWin: !!(
-				activationStamps?.first_search_at ||
-				activationStamps?.first_execute_at ||
-				firstMemory ||
-				packagesProbe.value.length
-			),
-			savedPackageCount: packagesProbe.value.length,
-		}),
-		now,
-	}).catch((error: unknown) => {
-		reportHandledError('collect-waiting-signals-onboarding-checklist', error)
-		return { items: [], complete: true }
-	})
+	const checklist =
+		input.includeOnboarding === false
+			? { items: [], complete: true }
+			: await deriveOnboardingChecklist({
+					env,
+					personId: user.actorStableUserId ?? user.stableUserId,
+					userId: user.stableUserId,
+					emailVerified: user.emailVerified,
+					hasMcpClient,
+					...(packagesProbe.ok && {
+						hasAccessWin: !!(
+							activationStamps?.first_search_at ||
+							activationStamps?.first_execute_at ||
+							firstMemory ||
+							packagesProbe.value.length
+						),
+						savedPackageCount: packagesProbe.value.length,
+					}),
+					now,
+				}).catch((error: unknown) => {
+					reportHandledError(
+						'collect-waiting-signals-onboarding-checklist',
+						error,
+					)
+					return { items: [], complete: true }
+				})
 
 	return {
 		username: user.username,
 		emailVerified: user.emailVerified,
-		onboardingDismissed: onboardingDismissed || checklist.complete,
+		onboardingDismissed:
+			Boolean(activationStamps?.onboarding_checklist_dismissed_at?.trim()) ||
+			checklist.complete,
 		onboardingRemaining: checklist.items
 			.filter((item) => !item.done)
 			.map((item) => item.id),
@@ -330,9 +375,6 @@ export async function collectWaitingSignals(input: {
 		expiredSecrets: secretsProbe.ok
 			? expiredUserSecrets(secretsProbe.value)
 			: [],
-		lockedPackages: packagesProbe.ok
-			? lockedSavedPackages(packagesProbe.value)
-			: [],
 		mergeRequests: mergeRequestsProbe.ok ? mergeRequestsProbe.value : [],
 		heldPublishes: heldPublishesProbe.ok
 			? heldPublishesProbe.value.map((held) => ({
@@ -348,8 +390,8 @@ export async function collectWaitingSignals(input: {
 			: [],
 		appCallsDenied: appCallsDeniedProbe.ok ? appCallsDeniedProbe.value : [],
 		pendingEmailChange,
-		errorRate,
-		entitlementCaps,
+		errorRate: status.errorRate,
+		entitlementCaps: status.entitlementCaps,
 		sessionAnalyticsChoice,
 		contextNotices: contextNoticesProbe.ok
 			? contextNoticesProbe.value.map((notice) => ({
@@ -367,7 +409,7 @@ export async function collectWaitingSignals(input: {
 				activationStamp(activationStamps, 'first_saved_package_at'),
 				packagesProbe,
 			),
-			job: firstJob,
+			job: status.firstJob,
 			integration: integrationsProbe.ok
 				? integrationsProbe.value.length > 0
 				: null,
@@ -444,9 +486,7 @@ function combineFirstPackage(
 async function userHasMcpOAuthGrants(env: WaitingEnv, stableUserId: OwnerId) {
 	try {
 		const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(env)
-		if (!helpers) return false
-		const inbound = await loadInboundMcpConnectionState(helpers, stableUserId)
-		return inbound.uniqueClientCount > 0
+		return await hasInboundMcpConnection(helpers, stableUserId)
 	} catch (error) {
 		reportHandledError('user-has-mcp-oauth-grants-read', error)
 		return false
@@ -547,25 +587,12 @@ function expiredUserSecrets(
 		.map((secret) => ({ name: secret.name }))
 }
 
-/** Owners only: they can fix it and can read every package in the org. */
+/** Called after verifying the viewer owns the organization. */
 async function appsWithoutRunsAs(
 	env: WaitingEnv,
 	orgId: string,
-	personId: string,
-	packages: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
+	apps: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
 ) {
-	const apps = packages.filter((pkg) => pkg.hasApp)
-	if (apps.length === 0) return []
-	const binding = await loadOrgBindingForOrg(env.APP_DB, personId, orgId).catch(
-		(error: unknown) => {
-			console.warn(
-				'waiting: could not read the org role, so app-runs-as items are omitted',
-				error,
-			)
-			return null
-		},
-	)
-	if (binding?.role !== 'owner') return []
 	const resolved = await Promise.all(
 		apps.map(async (pkg) => ({
 			pkg,
@@ -597,16 +624,11 @@ const appCallDeniedWindowDays = 7
 async function appCallsDenied(
 	env: WaitingEnv,
 	orgId: string,
-	personId: string,
 	packages: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
 	now: number,
 ) {
-	const apps = new Map(
-		packages.filter((pkg) => pkg.hasApp).map((pkg) => [pkg.id, pkg]),
-	)
-	if (apps.size === 0) return []
-	const binding = await loadOrgBindingForOrg(env.APP_DB, personId, orgId)
-	if (binding?.role !== 'owner') return []
+	if (packages.length === 0) return []
+	const apps = new Map(packages.map((pkg) => [pkg.id, pkg]))
 	const since = new Date(now - appCallDeniedWindowDays * 86_400_000)
 		.toISOString()
 		.slice(0, 10)
@@ -640,15 +662,48 @@ async function appCallsDenied(
 	})
 }
 
-function lockedSavedPackages(
-	packages: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
-) {
-	return packages
-		.filter((pkg) => isSavedPackageLocked(pkg.lockedAt))
+/**
+ * Open merge requests per package, only on packages the viewer may merge
+ * (`package:publish`, the same check as merging one). A protected package
+ * with nothing open has no item.
+ */
+export async function collectMergeRequestSignals(input: {
+	env: Env
+	user: Pick<DeriveWaitingUser, 'stableUserId' | 'personId' | 'username'>
+	packages: ReadonlyArray<{ id: string; name: string; kodyId: string }>
+}) {
+	const { env, user } = input
+	if (input.packages.length === 0) return []
+	const { results } = await env.APP_DB.prepare(
+		`SELECT package_id, COUNT(*) AS request_count
+		FROM package_merge_requests
+		WHERE owner_user_id = ? AND status = 'open'
+		GROUP BY package_id`,
+	)
+		.bind(user.stableUserId)
+		.all<{ package_id: string; request_count: number }>()
+	const counts = new Map(
+		results.map((row) => [row.package_id, row.request_count]),
+	)
+	const open = input.packages.filter((pkg) => (counts.get(pkg.id) ?? 0) > 0)
+	if (open.length === 0) return []
+	const access = await loadSavedPackageViewerAccess({
+		env,
+		viewer: { userId: user.personId, username: user.username },
+		ownerId: user.stableUserId,
+	})
+	return open
+		.filter((pkg) =>
+			savedPackageViewerAllows(access, 'package:publish', {
+				ownerId: user.stableUserId,
+				packageId: pkg.id,
+			}),
+		)
 		.map((pkg) => ({
 			id: pkg.id,
 			name: pkg.name,
 			kodyId: pkg.kodyId,
+			count: counts.get(pkg.id) ?? 0,
 		}))
 }
 
@@ -656,6 +711,7 @@ type ActivationStampRow = {
 	first_search_at: string | null
 	first_execute_at: string | null
 	first_saved_package_at: string | null
+	onboarding_checklist_dismissed_at: string | null
 }
 
 /** `null` (missing row or read failure) means every stamp is unknown. */
@@ -663,7 +719,8 @@ async function probeActivationStamps(db: D1Database, userId: OwnerId) {
 	try {
 		return await db
 			.prepare(
-				`SELECT first_search_at, first_execute_at, first_saved_package_at
+				`SELECT first_search_at, first_execute_at, first_saved_package_at,
+				        onboarding_checklist_dismissed_at
 				 FROM users
 				 WHERE stable_user_id = ?
 				 ${andLiveDeletedAtSql()} LIMIT 1`,
@@ -689,16 +746,6 @@ async function probeHasMemory(db: D1Database, userId: OwnerId) {
 		return rows.length > 0
 	} catch (error) {
 		reportHandledError('probe-has-memory-read', error)
-		return null
-	}
-}
-
-async function probeHasJob(env: WaitingEnv, userId: OwnerId) {
-	try {
-		const count = await jobsData(env).countJobsForUser({ userId })
-		return count > 0
-	} catch (error) {
-		reportHandledError('probe-has-job-read', error)
 		return null
 	}
 }
@@ -751,6 +798,7 @@ async function collectEntitlementCaps(
 	env: Env,
 	user: DeriveWaitingUser,
 	now: Date,
+	scheduledJobCount: Promise<number>,
 ) {
 	try {
 		const entitlement = await getUserEntitlement(env.APP_DB, {
@@ -763,6 +811,7 @@ async function collectEntitlementCaps(
 			env,
 			usageUserId: user.stableUserId,
 			entitlement,
+			scheduledJobCount,
 			now,
 		})
 		return snapshot.resources

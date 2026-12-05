@@ -6,7 +6,10 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { authorizeRepoSessionPackageWrite } from './authorize-repo-session-package.ts'
-import { isRepoSessionRebaseStoppedMessage } from '#worker/repo/repo-session-caller-error.ts'
+import {
+	isRepoSessionEmptyBaseMovedMessage,
+	isRepoSessionRebaseStoppedMessage,
+} from '#worker/repo/repo-session-caller-error.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { repoSessionIdSchema } from './repo-shared.ts'
 import {
@@ -64,7 +67,8 @@ export const repoRebaseSessionCapability = defineDomainCapability(
 				const conflict = getErrorCauseChain(error).find(
 					(entry) =>
 						entry instanceof Error &&
-						isRepoSessionRebaseStoppedMessage(entry.message),
+						(isRepoSessionRebaseStoppedMessage(entry.message) ||
+							isRepoSessionEmptyBaseMovedMessage(entry.message)),
 				)
 				if (conflict instanceof Error) {
 					throw new McpCallerError(conflict.message, { cause: error })

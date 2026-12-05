@@ -142,7 +142,7 @@ export type PackageCollaboratorInviteView = {
 	createdAt: string
 }
 
-export type PackageCollaboratorTeamOption = {
+type PackageCollaboratorTeamOption = {
 	id: string
 	slug: string
 	name: string
@@ -150,7 +150,7 @@ export type PackageCollaboratorTeamOption = {
 }
 
 /** Everyone in the owning org, offered until it already holds a grant. */
-export type PackageCollaboratorEveryoneOption = {
+type PackageCollaboratorEveryoneOption = {
 	orgId: string
 	memberCount: number
 }
@@ -158,16 +158,22 @@ export type PackageCollaboratorEveryoneOption = {
 export type PackageCollaboratorSubjectType = 'user' | 'team' | 'org' | 'profile'
 
 /** One of the viewer's own active profiles (ADR 0092; profiles experiment). */
-type PackageCollaboratorProfileOption = {
+export type PackageCollaboratorProfileOption = {
 	id: string
 	name: string
 	depth: number
 }
 
-export type PackageCollaboratorMemberOption = {
+type PackageCollaboratorMemberOption = {
 	userId: string
 	username: string | null
 	displayName: string | null
+}
+
+export type PackageCollaboratorOptions = {
+	everyone: PackageCollaboratorEveryoneOption | null
+	teams: Array<PackageCollaboratorTeamOption>
+	members: Array<PackageCollaboratorMemberOption>
 }
 
 export type PackageCollaboratorsView = {
@@ -184,15 +190,6 @@ export type PackageCollaboratorsView = {
 	collaborators: Array<PackageCollaboratorView>
 	/** Pending grant invites on this package; always empty in a team org. */
 	invites: Array<PackageCollaboratorInviteView>
-	/** Teams and members not already holding a grant on this package. */
-	options: {
-		/** Null once everyone in the org already holds a grant here. */
-		everyone: PackageCollaboratorEveryoneOption | null
-		teams: Array<PackageCollaboratorTeamOption>
-		members: Array<PackageCollaboratorMemberOption>
-		/** The viewer's profiles; absent unless the profiles experiment is on. */
-		profiles?: Array<PackageCollaboratorProfileOption>
-	}
 	/** Null when the package has no unmappable credentials. */
 	unmappableCredentials?: PackageUnmappableCredentialsView | null
 }

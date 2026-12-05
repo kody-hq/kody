@@ -899,11 +899,19 @@ export default async function noteCheck() {
 	const insert = await rejected(() =>
 		reader.sql("insert into notes (name) values ('blocked')"),
 	)
-	const hasWriteMethods = ['set', 'delete', 'clear'].some(
+	const hasWriteMethods = ['set', 'delete', 'clear', 'sqlBatch'].some(
 		(name) => typeof reader[name] === 'function',
 	)
 	await packageStorage().set('written-by-export', 'yes')
 	await packageStorage().sql("insert into notes (name) values ('export-write')")
+	const batch = await packageStorage().sqlBatch([
+		{ query: 'insert into notes values (?) returning name', params: ['batch-write'] },
+		{ query: 'select name from notes where name = ?', params: ['seeded'] },
+	])
+	const failedBatch = await rejected(() => packageStorage().sqlBatch([
+		{ query: 'insert into notes values (?)', params: ['rolled back'] },
+		{ query: 'insert into notes values (?)', params: ['seeded'] },
+	]))
 	const rows = await reader.sql('select name from notes order by name asc')
 	return {
 		bucketId: reader.id,
@@ -911,6 +919,8 @@ export default async function noteCheck() {
 		insert,
 		hasWriteMethods,
 		readValue: await reader.get('written-by-export'),
+		batch: batch.map((result) => result.rows),
+		failedBatch,
 		names: rows.rows.map((row) => row.name),
 	}
 }`,
@@ -940,7 +950,9 @@ export default async function main() {
 			),
 			hasWriteMethods: false,
 			readValue: 'yes',
-			names: ['export-write', 'seeded'],
+			batch: [[{ name: 'batch-write' }], [{ name: 'seeded' }]],
+			failedBatch: expect.stringContaining('statement index 1'),
+			names: ['batch-write', 'export-write', 'seeded'],
 		})
 	},
 )

@@ -40,6 +40,15 @@ Kody stores the following kinds of account data:
 - **Usage:** first-seen activation timestamps (email verification, MCP
   connection, execute, saved package, secret, integration, and job), MCP client
   name when known, and last-active day stamps for return metrics.
+- **Client version telemetry:** The Kody CLI and desktop app send their version,
+  build date (when available), platform (OS and CPU architecture, plus Node
+  major version for the CLI), and an optional random install ID on existing
+  requests. We record first and last seen and may associate these records with
+  your signed-in user ID. No IP addresses or hardware identifiers are stored in
+  this telemetry. Records expire after 180 days of inactivity; admins see only
+  aggregates. Set `KODY_TELEMETRY=0` or `DO_NOT_TRACK=1` in the app's
+  environment to omit the install ID. The version and platform are still sent,
+  and signed-in activity can still count toward distinct-user totals.
 - **Content and configuration:** credentials, memories, packages and their
   source, jobs, email inboxes and messages, durable storage, MCP server
   configuration, and OAuth grants.
@@ -382,9 +391,11 @@ A codemod apply rewrites only what the reviewed transform matches, runs the same
 checks as a normal publish, records a `codemod(<id>): ...` commit in the
 package's own git history, keeps a revert snapshot, and dispatches a
 `package.codemod.applied` (or `.reverted`) event your packages can subscribe to.
-Unlocked packages also advance `published_commit`. Locked packages still get
-that commit on HEAD so the owner can review and promote it later; fleet apply
-does not skip them. Fleet runs are audit-logged.
+Unlocked packages also advance `published_commit`. On a protected (locked)
+package the commit goes to a `kody/codemod-<id>` branch with a merge request the
+owner merges or rejects; a rejected or closed one declines that codemod for the
+package. Packages opted out of codemods are skipped. Fleet runs are
+audit-logged.
 
 Running a codemod never shows an admin your source. Scan and run results expose
 only package identity (ids), affected file paths, and the codemod's own fixed

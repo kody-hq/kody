@@ -4,7 +4,14 @@ import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { publishedPackageArtifactBuildKey } from '#worker/package-runtime/package-artifact-targets.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
+import { uploadedBuildPersistBatchBytes } from '#worker/publish-offload/policy.ts'
+import type { UploadedPublishBuildTarget } from '#worker/publish-offload/types.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
+import {
+	deleteStagedValue,
+	putStagedJson,
+	touchStagedValue,
+} from './chunked-kv-staging.ts'
 import type { EntitySourceRow } from './types.ts'
 import {
 	isolatedRunnerResourceLimitAdvice,
@@ -16,31 +23,13 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 /**
- * Heavy published-package artifact rebuilds run in fresh, throwaway
- * `REPO_SESSION` isolates instead of the long-lived publish session Durable
- * Object. One large package (for example morning-briefing) could otherwise
- * push the session isolate (workspace + git state + esbuild-wasm) over the
- * Durable Object memory limit and kill the publish (same class of failure as
- * kody-hq/kody#987 for check phases). Each rebuild chunk gets a brand-new
- * DO id, so:
+ * Run cloud artifact rebuilds and uploaded-build persistence in fresh
+ * `REPO_SESSION` isolates so the publish session does not hold their peak
+ * memory. Rebuild batches bundle targets; upload batches verify and link
+ * already-built modules.
  *
- * - rebuilds never stack their peak memory on top of the session isolate or
- *   each other (esbuild-wasm memory in particular never shrinks once grown),
- * - a package too large for even a single target surfaces as a failed rebuild
- *   with an actionable message instead of an opaque isolate reset, and
- * - the throwaway instances never touch their own Durable Object storage, so
- *   nothing persists for their random ids.
- *
- * Workspace source files are staged once in KV with a short TTL (collected by
- * the session DO) and fetched by each rebuild isolate; the RPC payloads stay
- * small. The orchestrator refreshes that TTL between isolate waves so large
- * packages cannot outlive the initial lease mid-fan-out.
- *
- * Targets are chunked per throwaway isolate (same pattern as check-phase
- * bundle validation) so a multi-export package does not pay one cold
- * esbuild-wasm boot per export. Chunk size stays small so one isolate does
- * not stack toward the memory limit that motivated kody-hq/kody#987;
- * isolate concurrency stays capped so publish cannot stampede DO capacity.
+ * The session stages workspace files in KV and passes the key to each batch.
+ * The orchestrator can refresh the staging TTL between waves.
  */
 
 export const isolatedArtifactRebuildStagingKeyPrefix =
@@ -60,13 +49,9 @@ export const isolatedArtifactRebuildChunkSize = 4
 export const isolatedArtifactRebuildChunkConcurrency = 2
 
 /**
- * Distinct builds one throwaway isolate stores when committing an uploaded
- * (local or context) build. Nothing is built there, only read, verified,
- * linked, hashed, and written, so a batch can be larger than a rebuild
- * chunk. Each batch holds its own modules plus the linked `kody:@` modules
- * it imports, so the limit is per batch, never per package.
+ * Limit per-build I/O fan-out even when every upload in a batch is small.
  */
-export const uploadedBuildPersistChunkSize = 8
+export const uploadedBuildPersistMaxBuildsPerBatch = 8
 
 /**
  * Targets one throwaway isolate compares with the published commit. Each one
@@ -167,6 +152,7 @@ export type IsolatedArtifactRebuildOutcome = {
 	ok: boolean
 	message: string
 	results: Array<IsolatedArtifactRebuildTargetResult>
+	retrySmallerBatch?: true
 }
 
 type IsolatedArtifactRebuildStub = {
@@ -225,21 +211,6 @@ function isDurableObjectResourceLimitResetError(error: unknown) {
 	)
 }
 
-function describeTarget(target: PublishedPackageArtifactBuildTarget) {
-	return [
-		`kind "${target.kind}"`,
-		`artifact "${target.artifactName ?? '<default>'}"`,
-		`entry "${target.entryPoint}"`,
-		`bundle "${target.bundleKind}"`,
-	].join(', ')
-}
-
-function describeTargets(
-	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
-) {
-	return targets.map((target) => `{ ${describeTarget(target)} }`).join(', ')
-}
-
 /**
  * Returns a runner when the env carries the bindings the offload needs;
  * callers fall back to per-target session rebuild otherwise (unit tests and
@@ -280,14 +251,18 @@ export function createIsolatedArtifactRebuildRunner(
 			return await call(stub)
 		} catch (error) {
 			if (isDurableObjectResourceLimitResetError(error)) {
+				// Several builds shared the isolate: the caller retries them in
+				// smaller batches, so only a lone build reports the limit.
 				const message =
 					limitMessage ??
-					`Artifact rebuild for ${describeTargets(request.targets)} ` +
-						"exceeded the isolated rebuild runner's memory or CPU limits " +
-						`even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
+					"The build exceeded the isolated rebuild runner's memory or CPU " +
+						`limits even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
 				return {
 					ok: false,
 					message,
+					...(groupArtifactTargetsByBuild(request.targets).size > 1
+						? { retrySmallerBatch: true as const }
+						: {}),
 					results: request.targets.map((target) => ({
 						ok: false,
 						message,
@@ -300,9 +275,9 @@ export function createIsolatedArtifactRebuildRunner(
 	}
 	return {
 		async touch(stagingKey) {
-			const payload = await stagingKv.get(stagingKey, 'text')
-			if (payload == null) return
-			await stagingKv.put(stagingKey, payload, {
+			await touchStagedValue({
+				kv: stagingKv,
+				key: stagingKey,
 				expirationTtl: stagingTtlSeconds,
 			})
 		},
@@ -333,11 +308,12 @@ export function createIsolatedArtifactRebuildRunner(
 		},
 		async stage(input) {
 			const stagingKey = isolatedArtifactRebuildStagingKeyForUser(input.userId)
-			await stagingKv.put(
-				stagingKey,
-				JSON.stringify({ sourceFiles: input.sourceFiles }),
-				{ expirationTtl: stagingTtlSeconds },
-			)
+			await putStagedJson({
+				kv: stagingKv,
+				key: stagingKey,
+				value: { sourceFiles: input.sourceFiles },
+				expirationTtl: stagingTtlSeconds,
+			})
 			return stagingKey
 		},
 		async buildCheck(request) {
@@ -404,7 +380,7 @@ export function createIsolatedArtifactRebuildRunner(
 		},
 		async discard(stagingKey) {
 			try {
-				await stagingKv.delete(stagingKey)
+				await deleteStagedValue({ kv: stagingKv, key: stagingKey })
 			} catch (error) {
 				// Best effort: the staging entry expires via its TTL anyway.
 				reportHandledError('isolated-artifact-rebuild-discard-staging', error)
@@ -422,19 +398,59 @@ export function chunkArtifactTargetsPerIsolate(
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>,
 	chunkSize = isolatedArtifactRebuildChunkSize,
 ) {
-	const sameBuild = new Map<
-		string,
-		Array<PublishedPackageArtifactBuildTarget>
-	>()
+	return chunkArray(
+		[...groupArtifactTargetsByBuild(targets).values()],
+		chunkSize,
+	).map((groups) => groups.flat())
+}
+
+export function groupArtifactTargetsByBuild<
+	T extends PublishedPackageArtifactBuildTarget,
+>(targets: ReadonlyArray<T>) {
+	const sameBuild = new Map<string, Array<T>>()
 	for (const target of targets) {
 		const key = publishedPackageArtifactBuildKey(target)
 		const group = sameBuild.get(key)
 		if (group) group.push(target)
 		else sameBuild.set(key, [target])
 	}
-	return chunkArray([...sameBuild.values()], chunkSize).map((groups) =>
-		groups.flat(),
+	return sameBuild
+}
+
+/** Split uploaded targets by build, byte budget, and build-count limit. */
+export function batchUploadedBuildTargets(
+	targets: ReadonlyArray<UploadedPublishBuildTarget>,
+) {
+	const uploadedBytesByTarget = new Map(
+		targets.map(({ target, uploadedBytes }) => [target, uploadedBytes]),
 	)
+	const groups = groupArtifactTargetsByBuild(
+		targets.map(({ target }) => target),
+	)
+	const batches: Array<Array<PublishedPackageArtifactBuildTarget>> = []
+	let batch: Array<PublishedPackageArtifactBuildTarget> = []
+	let batchBytes = 0
+	let builds = 0
+	for (const targets of groups.values()) {
+		const bytes = targets.reduce(
+			(total, target) => total + uploadedBytesByTarget.get(target)!,
+			0,
+		)
+		if (
+			builds === uploadedBuildPersistMaxBuildsPerBatch ||
+			(builds > 0 && batchBytes + bytes > uploadedBuildPersistBatchBytes)
+		) {
+			batches.push(batch)
+			batch = []
+			batchBytes = 0
+			builds = 0
+		}
+		batch.push(...targets)
+		batchBytes += bytes
+		builds += 1
+	}
+	if (builds > 0) batches.push(batch)
+	return batches
 }
 
 /**
@@ -445,9 +461,7 @@ export function chunkArtifactTargetsPerIsolate(
  * check meets the same per-isolate batching as the publish rebuild.
  */
 export async function runIsolatedArtifactRebuildWaves(input: {
-	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
-	/** Distinct builds per isolate; defaults to `isolatedArtifactRebuildChunkSize`. */
-	chunkSize?: number
+	chunks: ReadonlyArray<Array<PublishedPackageArtifactBuildTarget>>
 	runChunk(
 		targets: Array<PublishedPackageArtifactBuildTarget>,
 	): Promise<IsolatedArtifactRebuildOutcome>
@@ -458,12 +472,8 @@ export async function runIsolatedArtifactRebuildWaves(input: {
 		result: PromiseSettledResult<IsolatedArtifactRebuildOutcome>,
 	): boolean
 }) {
-	const isolateChunks = chunkArtifactTargetsPerIsolate(
-		input.targets,
-		input.chunkSize,
-	)
 	const waves = chunkArray(
-		isolateChunks,
+		input.chunks,
 		isolatedArtifactRebuildChunkConcurrency,
 	)
 	let failed = false
@@ -479,6 +489,79 @@ export async function runIsolatedArtifactRebuildWaves(input: {
 			if (input.recordChunk(targets, result)) failed = true
 		}
 	}
+}
+
+/**
+ * Runs one chunk, and when its isolate hit the memory or CPU limit with
+ * several builds in it, runs it again as two smaller chunks (recursively),
+ * so only a build that is over the limits on its own is reported as one.
+ */
+export async function runChunkSplittingOnIsolateLimit(
+	targets: Array<PublishedPackageArtifactBuildTarget>,
+	run: (
+		targets: Array<PublishedPackageArtifactBuildTarget>,
+	) => Promise<IsolatedArtifactRebuildOutcome>,
+	beforeRetry: () => Promise<void>,
+): Promise<IsolatedArtifactRebuildOutcome> {
+	const outcome = await run(targets)
+	const distinctBuilds = groupArtifactTargetsByBuild(targets).size
+	if (!outcome.retrySmallerBatch || distinctBuilds < 2) return outcome
+	const results: IsolatedArtifactRebuildOutcome['results'] = []
+	for (const smallerChunk of chunkArtifactTargetsPerIsolate(
+		targets,
+		Math.ceil(distinctBuilds / 2),
+	)) {
+		await beforeRetry()
+		const result = await runChunkSplittingOnIsolateLimit(
+			smallerChunk,
+			run,
+			beforeRetry,
+		)
+		results.push(...result.results)
+		if (!result.ok) return { ok: false, message: result.message, results }
+	}
+	return { ok: true, message: 'Artifact targets built.', results }
+}
+
+/**
+ * Refreshes the staging TTL at most once a second: split chunks and later
+ * waves share one key, and KV allows one write per key per second.
+ */
+export function createStagingRefresher(
+	runner: Pick<IsolatedArtifactRebuildRunner, 'touch'>,
+	stagingKey: string,
+) {
+	let refreshedAt = Date.now()
+	let refresh: Promise<void> | undefined
+	return async () => {
+		if (!refresh && Date.now() - refreshedAt >= 1_000) {
+			refresh = runner
+				.touch(stagingKey)
+				.then(() => {
+					refreshedAt = Date.now()
+				})
+				.finally(() => {
+					refresh = undefined
+				})
+		}
+		await refresh
+	}
+}
+
+/** Failed targets that share a cause, so the cause is stated once. */
+export function groupTargetFailuresByMessage(
+	failures: ReadonlyArray<{
+		target: PublishedPackageArtifactBuildTarget
+		message: string
+	}>,
+) {
+	const groups = new Map<string, Array<PublishedPackageArtifactBuildTarget>>()
+	for (const { target, message } of failures) {
+		const group = groups.get(message)
+		if (group) group.push(target)
+		else groups.set(message, [target])
+	}
+	return [...groups].map(([message, targets]) => ({ message, targets }))
 }
 
 export { stagingTtlSeconds as isolatedArtifactRebuildStagingTtlSeconds }

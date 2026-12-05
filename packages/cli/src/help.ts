@@ -212,15 +212,17 @@ ${orgBlock}
              its version supports \`git-credential\`, else
              \`npx -y @kodycodes/cli@<exact>\` — never a major-only range or
              ephemeral npx cache path) + \`useHttpPath\`. Re-run (or any
-             newer CLI command) rewrites stale helper pins. Undo with
+             newer CLI command) rewrites stale helper pins, replacing only
+             Kody's entry (an empty \`helper =\` reset stays). Undo with
              \`kody auth remove-git\`. Does not change \`kody login\` /
              existing auth flows.
 
   auth remove-git
-             Inverse of \`auth setup-git\`: removes every
-             \`credential.https://<host>.*\` helper entry setup-git may have
+             Inverse of \`auth setup-git\`: removes the Kody
+             \`credential.https://<host>.helper\` entries setup-git may have
              written (global and local; including stale \`~/.npm/_npx\` and
-             major-only \`@1\` pins) and revokes any token an older CLI left
+             major-only \`@1\` pins; other helpers and an empty
+             \`helper =\` reset stay), \`useHttpPath\`, and revokes any token an older CLI left
              in the old API-token slot. Idempotent when nothing is set up;
              prints what it removed. Leaves the saved credential alone.
 
@@ -374,8 +376,10 @@ ${orgBlock}
              package apps guide target table.
 
   --reset-storage
-             With \`--target mock\`, wipe the mock session's scratch storage
-             before the command.
+             With \`--target mock\`, delete the mock session store before the
+             command. In a package directory it also deletes that package's
+             local Kody state (package storage, local D1 and Durable Objects,
+             the local account). Refuses while kody dev uses that state.
 
   --app-base-path <path>
              With \`kody dev\`, serve the old path address instead of the
@@ -483,16 +487,21 @@ ${orgBlock}
              \`.kody/mocks.ts\`. Share previews are out of scope.
 
   kody app check
-             Optional quality check for a package app. Starts the
-             \`kody dev\` preview, renders it in Chromium at desktop and
+             Optional quality check for a package app. Renders the
+             \`kody dev\` preview already running for the package (started
+             without \`--port\`, same target and org), or starts its own
+             when none is running. Renders it in Chromium at desktop and
              mobile sizes in light and dark, and runs axe-core and
              Lighthouse. Writes \`app-check.md\` (short summary for agents)
              and \`app-check.json\` (full results) to
              \`<package>/.kody/app-check/\` (or \`--out <dir>\`). Pass or fail
              is in the report; the command exits non-zero only when the
-             preview or browser cannot start. The first run installs
-             Playwright, axe-core, Lighthouse, and Chromium into the Kody
-             cache (\`KODY_CACHE_DIR\`) and reuses them after that. Run it
+             preview or browser cannot start, or when the package does not
+             build (it prints the build error instead of auditing the
+             build-error page). The first run installs
+             Playwright, axe-core, and Lighthouse into the Kody cache
+             (\`KODY_CACHE_DIR\`) and Chromium into the Playwright
+             browsers folder, and reuses them after that. Run it
              during development and fix what it shows.
 
   kody app fetch

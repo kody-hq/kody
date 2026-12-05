@@ -10,7 +10,7 @@ export const loadRepositoryCreatePage = createServerFn({ method: 'GET' })
 	.handler(async ({ data }) => {
 		const [
 			{ loadScopedCollection },
-			{ loadRepositoryCreateOptions },
+			{ loadDefaultRepositoryOwner },
 			{ loadDocumentHead },
 		] = await Promise.all([
 			import('./collection-context.ts'),
@@ -23,15 +23,31 @@ export const loadRepositoryCreatePage = createServerFn({ method: 'GET' })
 			section: 'repositories',
 			returnTo: pathname,
 		})
-		const payload = await loadRepositoryCreateOptions({
+		const owner = await loadDefaultRepositoryOwner({
 			env: bindings,
 			request,
 			user,
 		})
 		return {
-			payload,
+			owner,
 			head: loadDocumentHead('orgRepositoryNew', pathname),
 		}
+	})
+
+export const loadRepositoryOwners = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug: orgSlugSchema }))
+	.handler(async ({ data }) => {
+		const [{ loadScopedCollection }, { loadRepositoryCreateOptions }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/handlers/repository-create.ts'),
+			])
+		const { bindings, request, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'repositories',
+			returnTo: routes.orgRepositoryNew.href({ orgSlug: data.orgSlug }),
+		})
+		return loadRepositoryCreateOptions({ env: bindings, request, user })
 	})
 
 export const createRepository = createServerFn({ method: 'POST' })

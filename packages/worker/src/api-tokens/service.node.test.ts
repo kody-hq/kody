@@ -8,7 +8,7 @@ import {
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { apiTokenScopeIncludes } from './scopes.ts'
+import { apiTokenScopeIncludes, normalizeApiTokenScopes } from './scopes.ts'
 import {
 	apiTokenLifetimeAliases,
 	apiTokenPolicy,
@@ -94,6 +94,41 @@ test('resolveApiTokenLifetime rejects prototype keys as aliases', () => {
 	expect(() => resolveApiTokenLifetime({ lifetime: 'toString' })).toThrow(
 		/lifetime must be "short" or "long"/,
 	)
+})
+
+test('stored tokens accept both credential scope spellings without granting unknown scopes', async () => {
+	const { sqlite, db } = createDb()
+	const minted = await mintApiToken({
+		db,
+		userId,
+		name: 'compatibility',
+		scopes: ['integration:read', 'secret:read_local'],
+		idleTtlSeconds: shortLife.idleTtlSeconds,
+		maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
+		createdVia: 'api',
+		now: start,
+	})
+	const expected = ['integration:read', 'secret:read_local']
+	expect(normalizeApiTokenScopes(['integration:view', 'secret:read'])).toEqual(
+		expected,
+	)
+	expect(() => normalizeApiTokenScopes(['secret:view'])).toThrow(
+		/Unknown API token scope/,
+	)
+	for (const scopes of [
+		expected,
+		['integration:view', 'secret:read', 'secret:view'],
+	]) {
+		sqlite
+			.prepare('UPDATE api_tokens SET scopes_json = ? WHERE id = ?')
+			.run(JSON.stringify(scopes), minted.id)
+		const result = await authenticateApiToken({
+			db,
+			token: minted.token,
+			now: at(60),
+		})
+		expect(result.ok && result.record.scopes).toEqual(expected)
+	}
 })
 
 test('authentication rejects malformed, wrong-secret, expired, and revoked tokens', async () => {

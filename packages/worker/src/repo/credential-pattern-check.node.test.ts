@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { durablePublishRefusalReason } from '#worker/package-runtime/durable-publish-result.ts'
 import { buildCredentialPatternCheck } from './credential-pattern-check.ts'
 
 const hintsHeading = 'Credential migration options (ADR 0068):'
@@ -250,4 +251,37 @@ test('packageSecrets.get still fails the stamp gate when secretMounts remain', a
 	expect(result.ok).toBe(false)
 	expect(result.message).toMatch(/packageSecrets\.get/)
 	expect(result.message).toMatch(/Publish failed/)
+})
+
+test('server_eval-only failures skip the credential declaration guidance', async () => {
+	const result = await buildCredentialPatternCheck({
+		'package.json': manifest(),
+		'src/index.ts':
+			'export default async (r: { module: string }) => import(r.module)',
+	})
+	expect(result.ok).toBe(false)
+	expect(result.message).toMatch(/^Credential stamp publish gate/)
+	expect(result.message).toMatch(/non-literal specifier/)
+	expect(result.message).toMatch(/statically analyzable/)
+	expect(result.message).not.toMatch(/Declare each need in kody.credentials/)
+	expect(result.message).not.toMatch(/Fix: declare every need/)
+})
+
+test('a stamp gate refusal leads with its items, so a run summary names every missing key', async () => {
+	const keys = ['demo-login', 'second-key', 'third-key']
+	const result = await check(
+		`import { credential } from 'kody:runtime'\nexport const login = async () => [${keys.map((key) => `await credential('${key}')`).join(', ')}]`,
+	)
+	expect(result.ok).toBe(false)
+	const lines = result.message.split('\n')
+	expect(lines.slice(0, 2)).toEqual([
+		'Credential stamp publish gate (issue #3836 phase 1):',
+		'Publish failed. Fix each item below, then publish again.',
+	])
+	expect(lines[2]).toMatch(/^- /)
+	const summary = durablePublishRefusalReason({
+		status: 'checks_failed',
+		failed_checks: [result],
+	})
+	for (const key of keys) expect(summary).toContain(key)
 })

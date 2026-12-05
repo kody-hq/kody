@@ -13,7 +13,7 @@ import {
 test('typing skips authority calls but selected, reentry, invalidation and actor changes verify', async () => {
 	let actorKey = 'actor-a'
 	let committed: CommittedPage | null = null
-	const checks: string[] = []
+	const checks: Array<string> = []
 	const root = createRootRoute({
 		beforeLoad: ({ location, matches, preload }) => {
 			if (

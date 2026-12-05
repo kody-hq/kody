@@ -14,10 +14,17 @@ import {
 	guestPhase,
 } from '#worker/guest/guest-accounts.ts'
 import { guestRestrictionError } from '#worker/guest/guest-policy.ts'
+import { ifNoneMatchMatches } from '@kody-internal/shared/if-none-match.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	capabilityProxyGatewayFetchPath,
+	ecpGatewayHopTimingHeader,
+	ecpSignatureHeader,
+} from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	assertAccountWritableDb,
+	measureAccountWriteLease,
 	withAccountWriteLease,
 	withRunAccountWriteLease,
 } from '#worker/account/deletion-state.ts'
@@ -29,6 +36,7 @@ import {
 	usageAttributionFieldsFromRequest,
 } from '#worker/usage/record-usage.ts'
 import { authenticateApiRequest } from './authenticate.ts'
+import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
 import {
 	handleExecutionContextKeyRoute,
@@ -64,6 +72,7 @@ import {
 	isCliCredentialBootstrapRedeemOperation,
 } from './invoke.ts'
 import {
+	capabilityProxyGatewayFetchResponse,
 	gatewayFetchErrorHeaderName,
 	runCapabilityProxyGatewayFetchStream,
 } from './capability-proxy-gateway-fetch-stream.ts'
@@ -110,6 +119,7 @@ function isReadOnlyCapabilityProxyCall(
 	}
 	const name = path[1]
 	if (typeof name !== 'string') return false
+	if (name === 'packageStorageSqlBatch') return false
 	if (readOnlyPackageHostToolNames.has(name)) return true
 	if (name === 'packageStorageSql') {
 		const args = params.args
@@ -180,22 +190,6 @@ async function sha256Hex(text: string) {
 	).join('')
 }
 
-/**
- * RFC 9110 If-None-Match: `*` or 1#entity-tag. Opaque tags are quoted and may
- * contain commas, so the list is not split on every comma. Weak and strong
- * tags compare by opaque value.
- */
-function etagMatches(ifNoneMatch: string | null, etag: string) {
-	if (!ifNoneMatch) return false
-	const trimmed = ifNoneMatch.trim()
-	if (trimmed === '*') return true
-	const target = etag.trim().replace(/^W\//, '')
-	for (const match of trimmed.matchAll(/(?:W\/)?"[^"]*"/g)) {
-		if (match[0].replace(/^W\//, '') === target) return true
-	}
-	return false
-}
-
 function json(body: unknown, init: ResponseInit = {}) {
 	return Response.json(body ?? null, {
 		...init,
@@ -263,6 +257,7 @@ async function handleOperation(input: {
 	appOrigin: string
 	waitUntil: (promise: Promise<unknown>) => void
 	loopbackExports?: Cloudflare.Exports
+	serverTiming: Array<ServerTimingEntry>
 }) {
 	const match = matchApiRoute(input.request.method, input.url.pathname)
 	switch (match.kind) {
@@ -333,6 +328,14 @@ async function handleOperation(input: {
 			),
 		)
 		const result = { ...redeemed.token, login_org: redeemed.loginOrg }
+		input.waitUntil(
+			recordClientVersion({
+				env: input.env,
+				headers: input.request.headers,
+				surface: 'api',
+				userId: () => redeemed.userId,
+			}),
+		)
 		if (shouldCheckNativeOutput(input.env)) {
 			assertNativeOutputMatchesSchema({
 				operationId: matchedOperation.operationId,
@@ -372,7 +375,7 @@ async function handleOperation(input: {
 	}
 
 	// Phases on the response, so a slow call shows where its time went.
-	const serverTiming: Array<ServerTimingEntry> = []
+	const { serverTiming } = input
 	let ctx
 	try {
 		ctx = await pushServerTiming(serverTiming, 'auth', () =>
@@ -492,20 +495,18 @@ async function handleOperation(input: {
 		return respond(await run())
 	}
 	return respond(
-		await pushServerTiming(serverTiming, 'write_lease', () =>
-			withOperationWriteLease({
-				ctx,
-				env: input.env,
-				stableUserId: userId,
-				operationId: matchedOperation.operationId,
-				write: run,
-			}),
-		),
+		await withOperationWriteLease({
+			ctx,
+			env: input.env,
+			stableUserId: userId,
+			operationId: matchedOperation.operationId,
+			write: run,
+		}),
 	)
 }
 
 /** Context run hops share their run's lease; every other caller leases per call. */
-function withOperationWriteLease<T>(input: {
+async function withOperationWriteLease<T>(input: {
 	ctx: ApiInvocationContext
 	env: Env
 	stableUserId: OwnerId
@@ -513,22 +514,30 @@ function withOperationWriteLease<T>(input: {
 	write: () => Promise<T>
 }) {
 	const { principal } = input.ctx
-	if (principal.kind === 'execution-context-run') {
-		return withRunAccountWriteLease({
-			db: input.env.APP_DB,
-			stableUserId: input.stableUserId,
-			runKey: `${principal.ecid}:${principal.runId}`,
-			env: input.env,
-			write: input.write,
-		})
-	}
-	return withAccountWriteLease({
-		db: input.env.APP_DB,
-		stableUserId: input.stableUserId,
-		holder: `api:${input.operationId}`,
-		env: input.env,
-		write: input.write,
-	})
+	const serverTiming = input.ctx.serverTiming
+	serverTiming?.push({ name: 'write_lease_exclusive', durationMs: 0 })
+	return measureAccountWriteLease(
+		serverTiming,
+		input.write,
+		(write, timing) => {
+			const lease = {
+				db: input.env.APP_DB,
+				stableUserId: input.stableUserId,
+				env: input.env,
+				serverTiming: timing,
+				write,
+			}
+			return principal.kind === 'execution-context-run'
+				? withRunAccountWriteLease({
+						...lease,
+						runKey: `${principal.ecid}:${principal.runId}`,
+					})
+				: withAccountWriteLease({
+						...lease,
+						holder: `api:${input.operationId}`,
+					})
+		},
+	)
 }
 
 async function handleCapabilityProxyGatewayFetchStream(input: {
@@ -542,10 +551,12 @@ async function handleCapabilityProxyGatewayFetchStream(input: {
 }) {
 	const userId = personalOrgIdForPerson(input.ctx.callerContext.user)
 	const run = () =>
-		runCapabilityProxyGatewayFetchStream({
-			ctx: input.ctx,
-			request: input.request,
-		})
+		pushServerTiming(input.ctx.serverTiming, 'operation', () =>
+			runCapabilityProxyGatewayFetchStream({
+				ctx: input.ctx,
+				request: input.request,
+			}),
+		)
 	let outcome: 'success' | 'error' = 'error'
 	let failureCode: string | null = null
 	try {
@@ -553,7 +564,9 @@ async function handleCapabilityProxyGatewayFetchStream(input: {
 		let response: Response
 		if (!writes) {
 			if (checksAccountStateHere(input.ctx)) {
-				await assertAccountWritableDb(input.env.APP_DB, userId)
+				await pushServerTiming(input.ctx.serverTiming, 'accountState', () =>
+					assertAccountWritableDb(input.env.APP_DB, userId),
+				)
 			}
 			response = await run()
 		} else {
@@ -566,7 +579,7 @@ async function handleCapabilityProxyGatewayFetchStream(input: {
 			})
 		}
 		outcome = 'success'
-		return response
+		return capabilityProxyGatewayFetchResponse(response, input.ctx)
 	} catch (error) {
 		const apiError = toApiError(error)
 		failureCode = apiError.code
@@ -615,6 +628,7 @@ export async function handleOpenApiRequest(input: {
 	loopbackExports?: Cloudflare.Exports
 }): Promise<Response> {
 	const url = new URL(input.request.url)
+	const serverTiming: Array<ServerTimingEntry> = []
 	try {
 		if (url.pathname === openApiDocumentPath) {
 			if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
@@ -627,7 +641,9 @@ export async function handleOpenApiRequest(input: {
 			}
 			const { text, etag } = await openApiResponseBody(url.origin)
 			const headers = { 'Cache-Control': 'public, max-age=300', ETag: etag }
-			if (etagMatches(input.request.headers.get('If-None-Match'), etag)) {
+			if (
+				ifNoneMatchMatches(input.request.headers.get('If-None-Match'), etag)
+			) {
 				return new Response(null, { status: 304, headers })
 			}
 			return new Response(text, {
@@ -650,7 +666,7 @@ export async function handleOpenApiRequest(input: {
 		if (isLocalExecutePackageWasmRoute(url.pathname)) {
 			return await handleLocalExecutePackageWasmRoute({ ...input, url })
 		}
-		return await handleOperation({ ...input, url })
+		return await handleOperation({ ...input, url, serverTiming })
 	} catch (error) {
 		const apiError = toApiError(error)
 		reportApiServerError({
@@ -661,8 +677,19 @@ export async function handleOpenApiRequest(input: {
 		})
 		// Auth and routing failures on the streaming gateway hop are Kody's
 		// own errors too, so mark them like the handler's.
-		if (url.pathname === '/v1/capability-proxy/gateway-fetch') {
+		const isGatewayFetch = url.pathname === capabilityProxyGatewayFetchPath
+		if (isGatewayFetch) {
 			apiError.headers[gatewayFetchErrorHeaderName] = apiError.code
+		}
+		if (
+			url.pathname.startsWith('/v1/capability-proxy/') &&
+			serverTiming.length
+		) {
+			const header =
+				isGatewayFetch && input.request.headers.has(ecpSignatureHeader)
+					? ecpGatewayHopTimingHeader
+					: 'Server-Timing'
+			apiError.headers[header] = formatServerTimingHeader(serverTiming)
 		}
 		return apiErrorResponse(apiError)
 	}

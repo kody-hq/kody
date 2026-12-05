@@ -173,6 +173,7 @@ import { Route as AppAdminStarterTemplatesRouteImport } from './routes/_app.admi
 import { Route as AppAdminSystemEmailRouteImport } from './routes/_app.admin.system-email'
 import { Route as AppAdminUsersRouteImport } from './routes/_app.admin.users'
 import { Route as KodyAuthSplatRouteImport } from './routes/[_]kody.auth.$'
+import { Route as AdminInsightsClientVersionsDotjsonRouteImport } from './routes/admin_.insights_.client-versions[.]json'
 import { Route as AuthProviderCallbackRouteImport } from './routes/auth_.$provider_.callback'
 import { Route as BlogCategoryCategoryRouteImport } from './routes/blog.category.$category'
 import { Route as BlogSeriesSeriesRouteImport } from './routes/blog.series.$series'
@@ -195,6 +196,7 @@ import { Route as OnboardingStep2ServiceRouteImport } from './routes/onboarding.
 import { Route as OnboardingStep3AgentRouteImport } from './routes/onboarding.step-3_.$agent'
 import { Route as ProfilesUsernameOgDotpngRouteImport } from './routes/profiles_.$username_.og[.]png'
 import { Route as DotwellKnownAgentSkillsSkillIdSKILLDotmdRouteImport } from './routes/[.]well-known_.agent-skills_.$skillId_.SKILL[.]md'
+import { Route as AtChar123orgSlugChar125ConnectSecretsRouteImport } from './routes/@{$orgSlug}_.-.connect.secrets'
 import { Route as AtChar123orgSlugChar125ConnectionsSplatRouteImport } from './routes/@{$orgSlug}_.-.connections_.$'
 import { Route as AtChar123usernameChar125KodyIdAssetsSplatRouteImport } from './routes/@{$username}_.$kodyId_.assets_.$'
 import { Route as AtChar123usernameChar125KodyIdIconIconCommitRouteImport } from './routes/@{$username}_.$kodyId_.icon_.$iconCommit'
@@ -227,7 +229,6 @@ import { Route as AppAtChar123orgSlugChar125TeamsRouteImport } from './routes/_a
 import { Route as AppAtChar123orgSlugChar125UsageRouteImport } from './routes/_app.@{$orgSlug}_.-.usage'
 import { Route as AppAtChar123orgSlugChar125WaitingRouteImport } from './routes/_app.@{$orgSlug}_.-.waiting'
 import { Route as AppAtChar123orgSlugChar125WebhooksRouteImport } from './routes/_app.@{$orgSlug}_.-.webhooks'
-import { Route as AppAtChar123orgSlugChar125WorkflowsRouteImport } from './routes/_app.@{$orgSlug}_.-.workflows'
 import { Route as AppAtChar123usernameChar125KodyIdApproveCapabilitiesRouteImport } from './routes/_app.@{$username}_.$kodyId_.approve-capabilities'
 import { Route as AppAtChar123usernameChar125KodyIdApproveCredentialsRouteImport } from './routes/_app.@{$username}_.$kodyId_.approve-credentials'
 import { Route as AppAtChar123usernameChar125KodyIdApprovePublishRouteImport } from './routes/_app.@{$username}_.$kodyId_.approve-publish'
@@ -260,6 +261,7 @@ import { Route as AppAccountSecretsApproveRouteImport } from './routes/_app.acco
 import { Route as AppAccountSecretsNewRouteImport } from './routes/_app.account_.secrets_.new'
 import { Route as AppAccountWorkflowsWorkflowIdRouteImport } from './routes/_app.account_.workflows_.$workflowId'
 import { Route as AppAdminAccountDeletionsApprovalIdRouteImport } from './routes/_app.admin.account-deletions_.$approvalId'
+import { Route as AppAdminInsightsClientVersionsRouteImport } from './routes/_app.admin.insights_.client-versions'
 import { Route as AppAdminInsightsSessionsRouteImport } from './routes/_app.admin.insights_.sessions'
 import { Route as AppAdminOrgsOrgSlugRouteImport } from './routes/_app.admin.orgs_.$orgSlug'
 import { Route as AppAdminPlatformIntegrationsSlugRouteImport } from './routes/_app.admin.platform-integrations_.$slug'
@@ -304,7 +306,7 @@ import { Route as AppAtChar123orgSlugChar125SecretProvidersApproveRouteImport } 
 import { Route as AppAtChar123orgSlugChar125SecretsApproveRouteImport } from './routes/_app.@{$orgSlug}_.-.secrets_.approve'
 import { Route as AppAtChar123orgSlugChar125SecretsNewRouteImport } from './routes/_app.@{$orgSlug}_.-.secrets_.new'
 import { Route as AppAtChar123orgSlugChar125SettingsSessionInsightsRouteImport } from './routes/_app.@{$orgSlug}_.-.settings_.session-insights'
-import { Route as AppAtChar123orgSlugChar125WorkflowsWorkflowIdRouteImport } from './routes/_app.@{$orgSlug}_.-.workflows_.$workflowId'
+import { Route as AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125RouteImport } from './routes/_app.@{$orgSlug}_.-.workflows_.{-$workflowId}'
 import { Route as AppAtChar123usernameChar125KodyIdFilesSplatRouteImport } from './routes/_app.@{$username}_.$kodyId_.files.$'
 import { Route as AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRouteImport } from './routes/_app.@{$username}_.$kodyId_.merge-requests_.$requestId'
 import { Route as AppAccountAgentsNewAgentRouteImport } from './routes/_app.account_.agents_.new_.$agent'
@@ -1173,6 +1175,12 @@ const KodyAuthSplatRoute = KodyAuthSplatRouteImport.update({
   path: '/_kody/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminInsightsClientVersionsDotjsonRoute =
+  AdminInsightsClientVersionsDotjsonRouteImport.update({
+    id: '/admin_/insights_/client-versions.json',
+    path: '/admin/insights/client-versions.json',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AuthProviderCallbackRoute = AuthProviderCallbackRouteImport.update({
   id: '/auth_/$provider_/callback',
   path: '/auth/$provider/callback',
@@ -1289,6 +1297,12 @@ const DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute =
   DotwellKnownAgentSkillsSkillIdSKILLDotmdRouteImport.update({
     id: '/.well-known_/agent-skills_/$skillId_/SKILL.md',
     path: '/.well-known/agent-skills/$skillId/SKILL.md',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const AtChar123orgSlugChar125ConnectSecretsRoute =
+  AtChar123orgSlugChar125ConnectSecretsRouteImport.update({
+    id: '/@{$orgSlug}_/-/connect/secrets',
+    path: '/@{$orgSlug}/-/connect/secrets',
     getParentRoute: () => rootRouteImport,
   } as any)
 const AtChar123orgSlugChar125ConnectionsSplatRoute =
@@ -1483,12 +1497,6 @@ const AppAtChar123orgSlugChar125WebhooksRoute =
     path: '/@{$orgSlug}/-/webhooks',
     getParentRoute: () => AppRoute,
   } as any)
-const AppAtChar123orgSlugChar125WorkflowsRoute =
-  AppAtChar123orgSlugChar125WorkflowsRouteImport.update({
-    id: '/@{$orgSlug}_/-/workflows',
-    path: '/@{$orgSlug}/-/workflows',
-    getParentRoute: () => AppRoute,
-  } as any)
 const AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute =
   AppAtChar123usernameChar125KodyIdApproveCapabilitiesRouteImport.update({
     id: '/@{$username}_/$kodyId_/approve-capabilities',
@@ -1672,6 +1680,12 @@ const AppAdminAccountDeletionsApprovalIdRoute =
   AppAdminAccountDeletionsApprovalIdRouteImport.update({
     id: '/admin/account-deletions_/$approvalId',
     path: '/admin/account-deletions/$approvalId',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppAdminInsightsClientVersionsRoute =
+  AppAdminInsightsClientVersionsRouteImport.update({
+    id: '/admin/insights_/client-versions',
+    path: '/admin/insights/client-versions',
     getParentRoute: () => AppRoute,
   } as any)
 const AppAdminInsightsSessionsRoute =
@@ -1937,12 +1951,14 @@ const AppAtChar123orgSlugChar125SettingsSessionInsightsRoute =
     path: '/@{$orgSlug}/-/settings/session-insights',
     getParentRoute: () => AppRoute,
   } as any)
-const AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute =
-  AppAtChar123orgSlugChar125WorkflowsWorkflowIdRouteImport.update({
-    id: '/@{$orgSlug}_/-/workflows_/$workflowId',
-    path: '/@{$orgSlug}/-/workflows/$workflowId',
-    getParentRoute: () => AppRoute,
-  } as any)
+const AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route =
+  AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125RouteImport.update(
+    {
+      id: '/@{$orgSlug}_/-/workflows_/{-$workflowId}',
+      path: '/@{$orgSlug}/-/workflows/{-$workflowId}',
+      getParentRoute: () => AppRoute,
+    } as any,
+  )
 const AppAtChar123usernameChar125KodyIdFilesSplatRoute =
   AppAtChar123usernameChar125KodyIdFilesSplatRouteImport.update({
     id: '/@{$username}_/$kodyId_/files/$',
@@ -2251,6 +2267,7 @@ export interface FileRoutesByFullPath {
   '/admin/system-email': typeof AppAdminSystemEmailRoute
   '/admin/users': typeof AppAdminUsersRoute
   '/_kody/auth/$': typeof KodyAuthSplatRoute
+  '/admin/insights/client-versions.json': typeof AdminInsightsClientVersionsDotjsonRoute
   '/auth/$provider/callback': typeof AuthProviderCallbackRoute
   '/blog/category/$category': typeof BlogCategoryCategoryRoute
   '/blog/series/$series': typeof BlogSeriesSeriesRoute
@@ -2274,6 +2291,7 @@ export interface FileRoutesByFullPath {
   '/admin/': typeof AppAdminIndexRoute
   '/dev/mockups/': typeof DevMockupsIndexRoute
   '/.well-known/agent-skills/$skillId/SKILL.md': typeof DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute
+  '/@{$orgSlug}/-/connect/secrets': typeof AtChar123orgSlugChar125ConnectSecretsRoute
   '/@{$orgSlug}/-/connections/$': typeof AtChar123orgSlugChar125ConnectionsSplatRoute
   '/@{$username}/$kodyId/assets/$': typeof AtChar123usernameChar125KodyIdAssetsSplatRoute
   '/@{$username}/$kodyId/icon/$iconCommit': typeof AtChar123usernameChar125KodyIdIconIconCommitRoute
@@ -2306,7 +2324,6 @@ export interface FileRoutesByFullPath {
   '/@{$orgSlug}/-/usage': typeof AppAtChar123orgSlugChar125UsageRoute
   '/@{$orgSlug}/-/waiting': typeof AppAtChar123orgSlugChar125WaitingRoute
   '/@{$orgSlug}/-/webhooks': typeof AppAtChar123orgSlugChar125WebhooksRoute
-  '/@{$orgSlug}/-/workflows': typeof AppAtChar123orgSlugChar125WorkflowsRoute
   '/@{$username}/$kodyId/approve-capabilities': typeof AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute
   '/@{$username}/$kodyId/approve-credentials': typeof AppAtChar123usernameChar125KodyIdApproveCredentialsRoute
   '/@{$username}/$kodyId/approve-publish': typeof AppAtChar123usernameChar125KodyIdApprovePublishRoute
@@ -2338,6 +2355,7 @@ export interface FileRoutesByFullPath {
   '/account/secrets/new': typeof AppAccountSecretsNewRoute
   '/account/workflows/$workflowId': typeof AppAccountWorkflowsWorkflowIdRoute
   '/admin/account-deletions/$approvalId': typeof AppAdminAccountDeletionsApprovalIdRoute
+  '/admin/insights/client-versions': typeof AppAdminInsightsClientVersionsRoute
   '/admin/insights/sessions': typeof AppAdminInsightsSessionsRoute
   '/admin/orgs/$orgSlug': typeof AppAdminOrgsOrgSlugRoute
   '/admin/platform-integrations/$slug': typeof AppAdminPlatformIntegrationsSlugRoute
@@ -2383,7 +2401,7 @@ export interface FileRoutesByFullPath {
   '/@{$orgSlug}/-/secrets/approve': typeof AppAtChar123orgSlugChar125SecretsApproveRoute
   '/@{$orgSlug}/-/secrets/new': typeof AppAtChar123orgSlugChar125SecretsNewRoute
   '/@{$orgSlug}/-/settings/session-insights': typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
-  '/@{$orgSlug}/-/workflows/$workflowId': typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
+  '/@{$orgSlug}/-/workflows/{-$workflowId}': typeof AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route
   '/@{$username}/$kodyId/files/$': typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
   '/@{$username}/$kodyId/merge-requests/$requestId': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   '/account/agents/new/$agent': typeof AppAccountAgentsNewAgentRoute
@@ -2570,6 +2588,7 @@ export interface FileRoutesByTo {
   '/admin/system-email': typeof AppAdminSystemEmailRoute
   '/admin/users': typeof AppAdminUsersRoute
   '/_kody/auth/$': typeof KodyAuthSplatRoute
+  '/admin/insights/client-versions.json': typeof AdminInsightsClientVersionsDotjsonRoute
   '/auth/$provider/callback': typeof AuthProviderCallbackRoute
   '/blog/category/$category': typeof BlogCategoryCategoryRoute
   '/blog/series/$series': typeof BlogSeriesSeriesRoute
@@ -2593,6 +2612,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AppAdminIndexRoute
   '/dev/mockups': typeof DevMockupsIndexRoute
   '/.well-known/agent-skills/$skillId/SKILL.md': typeof DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute
+  '/@{$orgSlug}/-/connect/secrets': typeof AtChar123orgSlugChar125ConnectSecretsRoute
   '/@{$orgSlug}/-/connections/$': typeof AtChar123orgSlugChar125ConnectionsSplatRoute
   '/@{$username}/$kodyId/assets/$': typeof AtChar123usernameChar125KodyIdAssetsSplatRoute
   '/@{$username}/$kodyId/icon/$iconCommit': typeof AtChar123usernameChar125KodyIdIconIconCommitRoute
@@ -2625,7 +2645,6 @@ export interface FileRoutesByTo {
   '/@{$orgSlug}/-/usage': typeof AppAtChar123orgSlugChar125UsageRoute
   '/@{$orgSlug}/-/waiting': typeof AppAtChar123orgSlugChar125WaitingRoute
   '/@{$orgSlug}/-/webhooks': typeof AppAtChar123orgSlugChar125WebhooksRoute
-  '/@{$orgSlug}/-/workflows': typeof AppAtChar123orgSlugChar125WorkflowsRoute
   '/@{$username}/$kodyId/approve-capabilities': typeof AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute
   '/@{$username}/$kodyId/approve-credentials': typeof AppAtChar123usernameChar125KodyIdApproveCredentialsRoute
   '/@{$username}/$kodyId/approve-publish': typeof AppAtChar123usernameChar125KodyIdApprovePublishRoute
@@ -2657,6 +2676,7 @@ export interface FileRoutesByTo {
   '/account/secrets/new': typeof AppAccountSecretsNewRoute
   '/account/workflows/$workflowId': typeof AppAccountWorkflowsWorkflowIdRoute
   '/admin/account-deletions/$approvalId': typeof AppAdminAccountDeletionsApprovalIdRoute
+  '/admin/insights/client-versions': typeof AppAdminInsightsClientVersionsRoute
   '/admin/insights/sessions': typeof AppAdminInsightsSessionsRoute
   '/admin/orgs/$orgSlug': typeof AppAdminOrgsOrgSlugRoute
   '/admin/platform-integrations/$slug': typeof AppAdminPlatformIntegrationsSlugRoute
@@ -2702,7 +2722,7 @@ export interface FileRoutesByTo {
   '/@{$orgSlug}/-/secrets/approve': typeof AppAtChar123orgSlugChar125SecretsApproveRoute
   '/@{$orgSlug}/-/secrets/new': typeof AppAtChar123orgSlugChar125SecretsNewRoute
   '/@{$orgSlug}/-/settings/session-insights': typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
-  '/@{$orgSlug}/-/workflows/$workflowId': typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
+  '/@{$orgSlug}/-/workflows/{-$workflowId}': typeof AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route
   '/@{$username}/$kodyId/files/$': typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
   '/@{$username}/$kodyId/merge-requests/$requestId': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   '/account/agents/new/$agent': typeof AppAccountAgentsNewAgentRoute
@@ -2892,6 +2912,7 @@ export interface FileRoutesById {
   '/_app/admin/system-email': typeof AppAdminSystemEmailRoute
   '/_app/admin/users': typeof AppAdminUsersRoute
   '/_kody/auth/$': typeof KodyAuthSplatRoute
+  '/admin_/insights_/client-versions.json': typeof AdminInsightsClientVersionsDotjsonRoute
   '/auth_/$provider_/callback': typeof AuthProviderCallbackRoute
   '/blog/category/$category': typeof BlogCategoryCategoryRoute
   '/blog/series/$series': typeof BlogSeriesSeriesRoute
@@ -2915,6 +2936,7 @@ export interface FileRoutesById {
   '/_app/admin/': typeof AppAdminIndexRoute
   '/dev/mockups/': typeof DevMockupsIndexRoute
   '/.well-known_/agent-skills_/$skillId_/SKILL.md': typeof DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute
+  '/@{$orgSlug}_/-/connect/secrets': typeof AtChar123orgSlugChar125ConnectSecretsRoute
   '/@{$orgSlug}_/-/connections_/$': typeof AtChar123orgSlugChar125ConnectionsSplatRoute
   '/@{$username}_/$kodyId_/assets_/$': typeof AtChar123usernameChar125KodyIdAssetsSplatRoute
   '/@{$username}_/$kodyId_/icon_/$iconCommit': typeof AtChar123usernameChar125KodyIdIconIconCommitRoute
@@ -2947,7 +2969,6 @@ export interface FileRoutesById {
   '/_app/@{$orgSlug}_/-/usage': typeof AppAtChar123orgSlugChar125UsageRoute
   '/_app/@{$orgSlug}_/-/waiting': typeof AppAtChar123orgSlugChar125WaitingRoute
   '/_app/@{$orgSlug}_/-/webhooks': typeof AppAtChar123orgSlugChar125WebhooksRoute
-  '/_app/@{$orgSlug}_/-/workflows': typeof AppAtChar123orgSlugChar125WorkflowsRoute
   '/_app/@{$username}_/$kodyId_/approve-capabilities': typeof AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute
   '/_app/@{$username}_/$kodyId_/approve-credentials': typeof AppAtChar123usernameChar125KodyIdApproveCredentialsRoute
   '/_app/@{$username}_/$kodyId_/approve-publish': typeof AppAtChar123usernameChar125KodyIdApprovePublishRoute
@@ -2979,6 +3000,7 @@ export interface FileRoutesById {
   '/_app/account_/secrets_/new': typeof AppAccountSecretsNewRoute
   '/_app/account_/workflows_/$workflowId': typeof AppAccountWorkflowsWorkflowIdRoute
   '/_app/admin/account-deletions_/$approvalId': typeof AppAdminAccountDeletionsApprovalIdRoute
+  '/_app/admin/insights_/client-versions': typeof AppAdminInsightsClientVersionsRoute
   '/_app/admin/insights_/sessions': typeof AppAdminInsightsSessionsRoute
   '/_app/admin/orgs_/$orgSlug': typeof AppAdminOrgsOrgSlugRoute
   '/_app/admin/platform-integrations_/$slug': typeof AppAdminPlatformIntegrationsSlugRoute
@@ -3024,7 +3046,7 @@ export interface FileRoutesById {
   '/_app/@{$orgSlug}_/-/secrets_/approve': typeof AppAtChar123orgSlugChar125SecretsApproveRoute
   '/_app/@{$orgSlug}_/-/secrets_/new': typeof AppAtChar123orgSlugChar125SecretsNewRoute
   '/_app/@{$orgSlug}_/-/settings_/session-insights': typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
-  '/_app/@{$orgSlug}_/-/workflows_/$workflowId': typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
+  '/_app/@{$orgSlug}_/-/workflows_/{-$workflowId}': typeof AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route
   '/_app/@{$username}_/$kodyId_/files/$': typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
   '/_app/@{$username}_/$kodyId_/merge-requests_/$requestId': typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   '/_app/account_/agents_/new_/$agent': typeof AppAccountAgentsNewAgentRoute
@@ -3214,6 +3236,7 @@ export interface FileRouteTypes {
     | '/admin/system-email'
     | '/admin/users'
     | '/_kody/auth/$'
+    | '/admin/insights/client-versions.json'
     | '/auth/$provider/callback'
     | '/blog/category/$category'
     | '/blog/series/$series'
@@ -3237,6 +3260,7 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/dev/mockups/'
     | '/.well-known/agent-skills/$skillId/SKILL.md'
+    | '/@{$orgSlug}/-/connect/secrets'
     | '/@{$orgSlug}/-/connections/$'
     | '/@{$username}/$kodyId/assets/$'
     | '/@{$username}/$kodyId/icon/$iconCommit'
@@ -3269,7 +3293,6 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/usage'
     | '/@{$orgSlug}/-/waiting'
     | '/@{$orgSlug}/-/webhooks'
-    | '/@{$orgSlug}/-/workflows'
     | '/@{$username}/$kodyId/approve-capabilities'
     | '/@{$username}/$kodyId/approve-credentials'
     | '/@{$username}/$kodyId/approve-publish'
@@ -3301,6 +3324,7 @@ export interface FileRouteTypes {
     | '/account/secrets/new'
     | '/account/workflows/$workflowId'
     | '/admin/account-deletions/$approvalId'
+    | '/admin/insights/client-versions'
     | '/admin/insights/sessions'
     | '/admin/orgs/$orgSlug'
     | '/admin/platform-integrations/$slug'
@@ -3346,7 +3370,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/secrets/approve'
     | '/@{$orgSlug}/-/secrets/new'
     | '/@{$orgSlug}/-/settings/session-insights'
-    | '/@{$orgSlug}/-/workflows/$workflowId'
+    | '/@{$orgSlug}/-/workflows/{-$workflowId}'
     | '/@{$username}/$kodyId/files/$'
     | '/@{$username}/$kodyId/merge-requests/$requestId'
     | '/account/agents/new/$agent'
@@ -3533,6 +3557,7 @@ export interface FileRouteTypes {
     | '/admin/system-email'
     | '/admin/users'
     | '/_kody/auth/$'
+    | '/admin/insights/client-versions.json'
     | '/auth/$provider/callback'
     | '/blog/category/$category'
     | '/blog/series/$series'
@@ -3556,6 +3581,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/dev/mockups'
     | '/.well-known/agent-skills/$skillId/SKILL.md'
+    | '/@{$orgSlug}/-/connect/secrets'
     | '/@{$orgSlug}/-/connections/$'
     | '/@{$username}/$kodyId/assets/$'
     | '/@{$username}/$kodyId/icon/$iconCommit'
@@ -3588,7 +3614,6 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/usage'
     | '/@{$orgSlug}/-/waiting'
     | '/@{$orgSlug}/-/webhooks'
-    | '/@{$orgSlug}/-/workflows'
     | '/@{$username}/$kodyId/approve-capabilities'
     | '/@{$username}/$kodyId/approve-credentials'
     | '/@{$username}/$kodyId/approve-publish'
@@ -3620,6 +3645,7 @@ export interface FileRouteTypes {
     | '/account/secrets/new'
     | '/account/workflows/$workflowId'
     | '/admin/account-deletions/$approvalId'
+    | '/admin/insights/client-versions'
     | '/admin/insights/sessions'
     | '/admin/orgs/$orgSlug'
     | '/admin/platform-integrations/$slug'
@@ -3665,7 +3691,7 @@ export interface FileRouteTypes {
     | '/@{$orgSlug}/-/secrets/approve'
     | '/@{$orgSlug}/-/secrets/new'
     | '/@{$orgSlug}/-/settings/session-insights'
-    | '/@{$orgSlug}/-/workflows/$workflowId'
+    | '/@{$orgSlug}/-/workflows/{-$workflowId}'
     | '/@{$username}/$kodyId/files/$'
     | '/@{$username}/$kodyId/merge-requests/$requestId'
     | '/account/agents/new/$agent'
@@ -3854,6 +3880,7 @@ export interface FileRouteTypes {
     | '/_app/admin/system-email'
     | '/_app/admin/users'
     | '/_kody/auth/$'
+    | '/admin_/insights_/client-versions.json'
     | '/auth_/$provider_/callback'
     | '/blog/category/$category'
     | '/blog/series/$series'
@@ -3877,6 +3904,7 @@ export interface FileRouteTypes {
     | '/_app/admin/'
     | '/dev/mockups/'
     | '/.well-known_/agent-skills_/$skillId_/SKILL.md'
+    | '/@{$orgSlug}_/-/connect/secrets'
     | '/@{$orgSlug}_/-/connections_/$'
     | '/@{$username}_/$kodyId_/assets_/$'
     | '/@{$username}_/$kodyId_/icon_/$iconCommit'
@@ -3909,7 +3937,6 @@ export interface FileRouteTypes {
     | '/_app/@{$orgSlug}_/-/usage'
     | '/_app/@{$orgSlug}_/-/waiting'
     | '/_app/@{$orgSlug}_/-/webhooks'
-    | '/_app/@{$orgSlug}_/-/workflows'
     | '/_app/@{$username}_/$kodyId_/approve-capabilities'
     | '/_app/@{$username}_/$kodyId_/approve-credentials'
     | '/_app/@{$username}_/$kodyId_/approve-publish'
@@ -3941,6 +3968,7 @@ export interface FileRouteTypes {
     | '/_app/account_/secrets_/new'
     | '/_app/account_/workflows_/$workflowId'
     | '/_app/admin/account-deletions_/$approvalId'
+    | '/_app/admin/insights_/client-versions'
     | '/_app/admin/insights_/sessions'
     | '/_app/admin/orgs_/$orgSlug'
     | '/_app/admin/platform-integrations_/$slug'
@@ -3986,7 +4014,7 @@ export interface FileRouteTypes {
     | '/_app/@{$orgSlug}_/-/secrets_/approve'
     | '/_app/@{$orgSlug}_/-/secrets_/new'
     | '/_app/@{$orgSlug}_/-/settings_/session-insights'
-    | '/_app/@{$orgSlug}_/-/workflows_/$workflowId'
+    | '/_app/@{$orgSlug}_/-/workflows_/{-$workflowId}'
     | '/_app/@{$username}_/$kodyId_/files/$'
     | '/_app/@{$username}_/$kodyId_/merge-requests_/$requestId'
     | '/_app/account_/agents_/new_/$agent'
@@ -4127,6 +4155,7 @@ export interface RootRouteChildren {
   DotwellKnownMcpServerCardDotjsonRoute: typeof DotwellKnownMcpServerCardDotjsonRoute
   AtChar123orgSlugChar125ConnectionsRoute: typeof AtChar123orgSlugChar125ConnectionsRoute
   KodyAuthSplatRoute: typeof KodyAuthSplatRoute
+  AdminInsightsClientVersionsDotjsonRoute: typeof AdminInsightsClientVersionsDotjsonRoute
   AuthProviderCallbackRoute: typeof AuthProviderCallbackRoute
   BlogCategoryCategoryRoute: typeof BlogCategoryCategoryRoute
   BlogSeriesSeriesRoute: typeof BlogSeriesSeriesRoute
@@ -4146,6 +4175,7 @@ export interface RootRouteChildren {
   ProfilesUsernameOgDotpngRoute: typeof ProfilesUsernameOgDotpngRoute
   DevMockupsIndexRoute: typeof DevMockupsIndexRoute
   DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute: typeof DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute
+  AtChar123orgSlugChar125ConnectSecretsRoute: typeof AtChar123orgSlugChar125ConnectSecretsRoute
   AtChar123orgSlugChar125ConnectionsSplatRoute: typeof AtChar123orgSlugChar125ConnectionsSplatRoute
   AtChar123usernameChar125KodyIdAssetsSplatRoute: typeof AtChar123usernameChar125KodyIdAssetsSplatRoute
   AtChar123usernameChar125KodyIdIconIconCommitRoute: typeof AtChar123usernameChar125KodyIdIconIconCommitRoute
@@ -5315,6 +5345,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof KodyAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin_/insights_/client-versions.json': {
+      id: '/admin_/insights_/client-versions.json'
+      path: '/admin/insights/client-versions.json'
+      fullPath: '/admin/insights/client-versions.json'
+      preLoaderRoute: typeof AdminInsightsClientVersionsDotjsonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/auth_/$provider_/callback': {
       id: '/auth_/$provider_/callback'
       path: '/auth/$provider/callback'
@@ -5467,6 +5504,13 @@ declare module '@tanstack/react-router' {
       path: '/.well-known/agent-skills/$skillId/SKILL.md'
       fullPath: '/.well-known/agent-skills/$skillId/SKILL.md'
       preLoaderRoute: typeof DotwellKnownAgentSkillsSkillIdSKILLDotmdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/@{$orgSlug}_/-/connect/secrets': {
+      id: '/@{$orgSlug}_/-/connect/secrets'
+      path: '/@{$orgSlug}/-/connect/secrets'
+      fullPath: '/@{$orgSlug}/-/connect/secrets'
+      preLoaderRoute: typeof AtChar123orgSlugChar125ConnectSecretsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/@{$orgSlug}_/-/connections_/$': {
@@ -5693,13 +5737,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAtChar123orgSlugChar125WebhooksRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/@{$orgSlug}_/-/workflows': {
-      id: '/_app/@{$orgSlug}_/-/workflows'
-      path: '/@{$orgSlug}/-/workflows'
-      fullPath: '/@{$orgSlug}/-/workflows'
-      preLoaderRoute: typeof AppAtChar123orgSlugChar125WorkflowsRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/@{$username}_/$kodyId_/approve-capabilities': {
       id: '/_app/@{$username}_/$kodyId_/approve-capabilities'
       path: '/@{$username}/$kodyId/approve-capabilities'
@@ -5922,6 +5959,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/account-deletions/$approvalId'
       fullPath: '/admin/account-deletions/$approvalId'
       preLoaderRoute: typeof AppAdminAccountDeletionsApprovalIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/admin/insights_/client-versions': {
+      id: '/_app/admin/insights_/client-versions'
+      path: '/admin/insights/client-versions'
+      fullPath: '/admin/insights/client-versions'
+      preLoaderRoute: typeof AppAdminInsightsClientVersionsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/admin/insights_/sessions': {
@@ -6232,11 +6276,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/@{$orgSlug}_/-/workflows_/$workflowId': {
-      id: '/_app/@{$orgSlug}_/-/workflows_/$workflowId'
-      path: '/@{$orgSlug}/-/workflows/$workflowId'
-      fullPath: '/@{$orgSlug}/-/workflows/$workflowId'
-      preLoaderRoute: typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRouteImport
+    '/_app/@{$orgSlug}_/-/workflows_/{-$workflowId}': {
+      id: '/_app/@{$orgSlug}_/-/workflows_/{-$workflowId}'
+      path: '/@{$orgSlug}/-/workflows/{-$workflowId}'
+      fullPath: '/@{$orgSlug}/-/workflows/{-$workflowId}'
+      preLoaderRoute: typeof AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125RouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/@{$username}_/$kodyId_/files/$': {
@@ -6494,7 +6538,6 @@ interface AppRouteChildren {
   AppAtChar123orgSlugChar125UsageRoute: typeof AppAtChar123orgSlugChar125UsageRoute
   AppAtChar123orgSlugChar125WaitingRoute: typeof AppAtChar123orgSlugChar125WaitingRoute
   AppAtChar123orgSlugChar125WebhooksRoute: typeof AppAtChar123orgSlugChar125WebhooksRoute
-  AppAtChar123orgSlugChar125WorkflowsRoute: typeof AppAtChar123orgSlugChar125WorkflowsRoute
   AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute: typeof AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute
   AppAtChar123usernameChar125KodyIdApproveCredentialsRoute: typeof AppAtChar123usernameChar125KodyIdApproveCredentialsRoute
   AppAtChar123usernameChar125KodyIdApprovePublishRoute: typeof AppAtChar123usernameChar125KodyIdApprovePublishRoute
@@ -6526,6 +6569,7 @@ interface AppRouteChildren {
   AppAccountSecretsNewRoute: typeof AppAccountSecretsNewRoute
   AppAccountWorkflowsWorkflowIdRoute: typeof AppAccountWorkflowsWorkflowIdRoute
   AppAdminAccountDeletionsApprovalIdRoute: typeof AppAdminAccountDeletionsApprovalIdRoute
+  AppAdminInsightsClientVersionsRoute: typeof AppAdminInsightsClientVersionsRoute
   AppAdminInsightsSessionsRoute: typeof AppAdminInsightsSessionsRoute
   AppAdminOrgsOrgSlugRoute: typeof AppAdminOrgsOrgSlugRoute
   AppAdminPlatformIntegrationsSlugRoute: typeof AppAdminPlatformIntegrationsSlugRoute
@@ -6558,7 +6602,7 @@ interface AppRouteChildren {
   AppAtChar123orgSlugChar125SecretsApproveRoute: typeof AppAtChar123orgSlugChar125SecretsApproveRoute
   AppAtChar123orgSlugChar125SecretsNewRoute: typeof AppAtChar123orgSlugChar125SecretsNewRoute
   AppAtChar123orgSlugChar125SettingsSessionInsightsRoute: typeof AppAtChar123orgSlugChar125SettingsSessionInsightsRoute
-  AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute: typeof AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute
+  AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route: typeof AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route
   AppAtChar123usernameChar125KodyIdFilesSplatRoute: typeof AppAtChar123usernameChar125KodyIdFilesSplatRoute
   AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute: typeof AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute
   AppAccountAgentsNewAgentRoute: typeof AppAccountAgentsNewAgentRoute
@@ -6678,8 +6722,6 @@ const AppRouteChildren: AppRouteChildren = {
     AppAtChar123orgSlugChar125WaitingRoute,
   AppAtChar123orgSlugChar125WebhooksRoute:
     AppAtChar123orgSlugChar125WebhooksRoute,
-  AppAtChar123orgSlugChar125WorkflowsRoute:
-    AppAtChar123orgSlugChar125WorkflowsRoute,
   AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute:
     AppAtChar123usernameChar125KodyIdApproveCapabilitiesRoute,
   AppAtChar123usernameChar125KodyIdApproveCredentialsRoute:
@@ -6725,6 +6767,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountWorkflowsWorkflowIdRoute: AppAccountWorkflowsWorkflowIdRoute,
   AppAdminAccountDeletionsApprovalIdRoute:
     AppAdminAccountDeletionsApprovalIdRoute,
+  AppAdminInsightsClientVersionsRoute: AppAdminInsightsClientVersionsRoute,
   AppAdminInsightsSessionsRoute: AppAdminInsightsSessionsRoute,
   AppAdminOrgsOrgSlugRoute: AppAdminOrgsOrgSlugRoute,
   AppAdminPlatformIntegrationsSlugRoute: AppAdminPlatformIntegrationsSlugRoute,
@@ -6782,8 +6825,8 @@ const AppRouteChildren: AppRouteChildren = {
     AppAtChar123orgSlugChar125SecretsNewRoute,
   AppAtChar123orgSlugChar125SettingsSessionInsightsRoute:
     AppAtChar123orgSlugChar125SettingsSessionInsightsRoute,
-  AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute:
-    AppAtChar123orgSlugChar125WorkflowsWorkflowIdRoute,
+  AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route:
+    AppAtChar123orgSlugChar125WorkflowsChar123WorkflowIdChar125Route,
   AppAtChar123usernameChar125KodyIdFilesSplatRoute:
     AppAtChar123usernameChar125KodyIdFilesSplatRoute,
   AppAtChar123usernameChar125KodyIdMergeRequestsRequestIdRoute:
@@ -6978,6 +7021,8 @@ const rootRouteChildren: RootRouteChildren = {
   AtChar123orgSlugChar125ConnectionsRoute:
     AtChar123orgSlugChar125ConnectionsRoute,
   KodyAuthSplatRoute: KodyAuthSplatRoute,
+  AdminInsightsClientVersionsDotjsonRoute:
+    AdminInsightsClientVersionsDotjsonRoute,
   AuthProviderCallbackRoute: AuthProviderCallbackRoute,
   BlogCategoryCategoryRoute: BlogCategoryCategoryRoute,
   BlogSeriesSeriesRoute: BlogSeriesSeriesRoute,
@@ -6998,6 +7043,8 @@ const rootRouteChildren: RootRouteChildren = {
   DevMockupsIndexRoute: DevMockupsIndexRoute,
   DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute:
     DotwellKnownAgentSkillsSkillIdSKILLDotmdRoute,
+  AtChar123orgSlugChar125ConnectSecretsRoute:
+    AtChar123orgSlugChar125ConnectSecretsRoute,
   AtChar123orgSlugChar125ConnectionsSplatRoute:
     AtChar123orgSlugChar125ConnectionsSplatRoute,
   AtChar123usernameChar125KodyIdAssetsSplatRoute:

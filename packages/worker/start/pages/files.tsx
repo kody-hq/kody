@@ -20,8 +20,12 @@ import {
 	ThumbnailSizeControl,
 } from './workspace-view-controls.tsx'
 import { useFileBrowserPreferences } from '../components/use-file-browser-preferences.ts'
-import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
+import {
+	WorkspaceEmptyFolder,
+	WorkspaceEmptyPreview,
+} from './workspace-empty-folder.tsx'
 import { WorkspaceHeader } from './workspace-header.tsx'
+import { WorkspaceStorageControls } from './workspace-storage-controls.tsx'
 import { WorkspaceBreadcrumbs } from './workspace-breadcrumbs.tsx'
 import { WorkspaceGallery } from './workspace-gallery.tsx'
 import {
@@ -35,9 +39,11 @@ import {
 	packagesDirectoryHref,
 	repoWorkspaceHref,
 } from './workspace-packages.tsx'
-import { Combobox } from '../components/combobox.tsx'
-import { WorkspaceCreateMenu } from '../components/workspace-create-menu.tsx'
-import { useHydrated } from '../components/use-hydrated.ts'
+import { SelectCombobox } from '../components/select-combobox.tsx'
+import {
+	WorkspaceCreateMenu,
+	workspaceNewPageHref,
+} from '../components/workspace-create-menu.tsx'
 import { useWorkspaceUploads } from '../components/workspace-uploads.tsx'
 import { WorkspaceExplorerLayout } from '../components/workspace-explorer-layout.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
@@ -99,7 +105,6 @@ import { HtmlPreview } from './file-viewers/html-file-viewer.tsx'
 import { CsvPreview } from './file-viewers/csv-file-viewer.tsx'
 import { FileViewer } from './file-viewers/file-viewer.tsx'
 import { fileAssetUrl } from '#universal/file-assets.ts'
-import { fileStorageQuotaError } from '#universal/file-storage.ts'
 const CollaborativeFileView = lazy(
 	() => import('./collaborative-file-view.tsx'),
 )
@@ -257,7 +262,6 @@ export function FilesPage({
 	onToggleBranch: (id: string) => void
 }) {
 	const uploads = useWorkspaceUploads()
-	const hydrated = useHydrated()
 	const columnFocusHandoff = useRef<string | null>(null)
 	const finderHover = useState(true)
 	const fileSurface = useRef<HTMLElement>(null)
@@ -269,30 +273,30 @@ export function FilesPage({
 	const [explorerVisible, setExplorerVisible] = useState(true)
 	const [storageOpen, setStorageOpen] = useState(false)
 	const queryClient = useQueryClient()
+	const { actorKey } = useMatchedPageScope()
 	const storageUsage = useQuery({
-		queryKey: ['file-storage-usage', data.orgSlug],
+		queryKey: ['file-storage-usage', actorKey, data.orgSlug],
 		queryFn: async () =>
 			(await loadFilesPage({ data: { orgSlug: data.orgSlug } })).storage,
 		initialData: data.storage,
 		enabled: false,
+		meta: { actorKey },
 	})
 	useExternalInstanceSync(() => {
-		queryClient.setQueryData(['file-storage-usage', data.orgSlug], data.storage)
-	}, [queryClient, data.orgSlug, data.storage])
-	const { includedBytes, usedBytes, external } = storageUsage.data
-	const storageFull =
-		!external &&
-		includedBytes > 0 &&
-		usedBytes !== null &&
-		usedBytes >= includedBytes
-	const formatStorage = (bytes: number) => {
-		const mebibytes = bytes / (1024 * 1024)
-		return mebibytes > 0 && mebibytes < 0.01
-			? '<0.01'
-			: new Intl.NumberFormat('en', { maximumFractionDigits: 2 }).format(
-					mebibytes,
-				)
-	}
+		queryClient.setQueryData(
+			['file-storage-usage', actorKey, data.orgSlug],
+			data.storage,
+		)
+	}, [queryClient, actorKey, data.orgSlug, data.storage])
+	const storageControls = embedded ? undefined : (
+		<WorkspaceStorageControls
+			usage={storageUsage.data}
+			writesEnabled={data.writes_enabled}
+			onOpenSettings={
+				data.canManageStorage ? () => setStorageOpen(true) : undefined
+			}
+		/>
+	)
 	const selected = data.selected
 	const canCreateIn = (id?: string) =>
 		id
@@ -367,18 +371,6 @@ export function FilesPage({
 	const uploadInput = useRef<HTMLInputElement>(null)
 	const replacementInput = useRef<HTMLInputElement>(null)
 	const [message, setMessage] = useState('')
-	const quotaError = message.includes(fileStorageQuotaError)
-	const storageBlocked =
-		quotaError ||
-		(!external && (storageFull || !data.writes_enabled)) ||
-		uploads.jobs.some(
-			(job) =>
-				job.org === data.orgSlug &&
-				job.status === 'failed' &&
-				job.error?.includes(fileStorageQuotaError),
-		)
-	const showStorageRecovery =
-		data.canManageStorage && (embedded ? quotaError : storageBlocked)
 	const [preview, setPreview] = useState(
 		fileViewerKind(
 			selected?.file.name ?? '',
@@ -640,7 +632,7 @@ export function FilesPage({
 	}
 
 	function enqueueUploads(
-		files: File[],
+		files: Array<File>,
 		target?: FileMetadata,
 		explicit?: { id: string | undefined },
 	) {
@@ -840,7 +832,7 @@ export function FilesPage({
 			/>
 		)
 	}
-	function contextActions(target: Element): ContextAction[] | undefined {
+	function contextActions(target: Element): Array<ContextAction> | undefined {
 		// A file kept on screen while the next one loads is not the selected
 		// file, so no action here would mean what the reader sees.
 		if (target.closest('[data-stale-preview]')) return
@@ -926,7 +918,7 @@ export function FilesPage({
 						},
 					]
 				: undefined
-		const actions: ContextAction[] = [
+		const actions: Array<ContextAction> = [
 			{
 				id: 'open',
 				label:
@@ -1278,49 +1270,6 @@ export function FilesPage({
 					}}
 				/>
 				{message && !selected && !creating && <p role="status">{message}</p>}
-				{!showPackages && (!embedded || showStorageRecovery) && (
-					<div
-						css={{
-							display: 'flex',
-							flexWrap: 'wrap',
-							gap: spacing.sm,
-							alignItems: 'center',
-							padding: `${spacing.sm} ${spacing.md}`,
-							fontSize: 13,
-							color: colors.textMuted,
-						}}
-					>
-						{!embedded && (
-							<>
-								{usedBytes !== null && (
-									<span role="status">
-										{formatStorage(usedBytes)} of {formatStorage(includedBytes)}{' '}
-										MiB included storage used
-									</span>
-								)}
-								{external && <span>· New revisions use your bucket</span>}
-								{storageFull && (
-									<span role="status">Included storage is full.</span>
-								)}
-								{!data.writes_enabled && (
-									<span role="status">File storage is unavailable.</span>
-								)}
-							</>
-						)}
-						{showStorageRecovery && (
-							<Button
-								variant="secondary"
-								size="sm"
-								type="button"
-
-								disabled={!hydrated}
-								onClick={() => setStorageOpen(true)}
-							>
-								Connect a bucket
-							</Button>
-						)}
-					</div>
-				)}
 				{storageOpen && (
 					<Suspense
 						fallback={<LoadingIndicator label="Opening storage settings" />}
@@ -1372,9 +1321,6 @@ export function FilesPage({
 									Files
 								</Button>
 								<WorkspaceCreateMenu
-									canManageStorage={
-										data.canManageStorage && data.collaborationEnabled
-									}
 									orgSlug={data.orgSlug}
 									parentId={explorerCreationParent}
 									canCreate={
@@ -1740,6 +1686,7 @@ export function FilesPage({
 							{(!selected || isDirectory) && !creating ? (
 								showPackages ? (
 									<WorkspaceRepoBrowser
+										storageControls={storageControls}
 										focusHandoff={columnFocusHandoff}
 										finderHover={finderHover}
 										pageData={data}
@@ -1760,6 +1707,7 @@ export function FilesPage({
 									/>
 								) : (
 									<WorkspaceHome
+										storageControls={storageControls}
 										focusHandoff={columnFocusHandoff}
 										finderHover={finderHover}
 										files={data.files}
@@ -1873,9 +1821,6 @@ export function FilesPage({
 														orgSlug={data.orgSlug}
 													/>
 													<WorkspaceCreateMenu
-														canManageStorage={
-															data.canManageStorage && data.collaborationEnabled
-														}
 														canCreate={
 															data.writes_enabled &&
 															canCreateIn(selected?.file.parentId ?? parentId)
@@ -1893,6 +1838,7 @@ export function FilesPage({
 													ref={collaborationToolbar}
 												/>
 											)}
+											{storageControls}
 
 											{!binary &&
 												!isPage &&
@@ -2352,9 +2298,7 @@ export function FilesPage({
 													data.writes_enabled && canCreateIn(id)
 												}
 												directory={selected.file}
-												canManageStorage={
-													data.canManageStorage && data.collaborationEnabled
-												}
+												storageControls={storageControls}
 												onDestinationChange={setBrowseDestination}
 												onUpload={() => uploadInput.current?.click()}
 											/>
@@ -2582,7 +2526,11 @@ export function FilesPage({
 		</ContextMenuSurface>
 	)
 }
-function isDescendant(files: FileMetadata[], id: string, ancestorId: string) {
+function isDescendant(
+	files: Array<FileMetadata>,
+	id: string,
+	ancestorId: string,
+) {
 	const visited = new Set<string>()
 	let current: string | undefined = id
 	while (current && !visited.has(current)) {
@@ -2593,8 +2541,8 @@ function isDescendant(files: FileMetadata[], id: string, ancestorId: string) {
 	return false
 }
 
-function itemPath(files: FileMetadata[], id: string) {
-	const path: string[] = []
+function itemPath(files: Array<FileMetadata>, id: string) {
+	const path: Array<string> = []
 	const visited = new Set<string>()
 	let current: string | undefined = id
 	while (current && !visited.has(current)) {
@@ -2685,6 +2633,7 @@ function TrashView({
 }
 
 function WorkspaceRepoBrowser({
+	storageControls,
 	focusHandoff,
 	finderHover,
 	pageData,
@@ -2695,6 +2644,7 @@ function WorkspaceRepoBrowser({
 	open,
 	search,
 }: {
+	storageControls?: ReactNode
 	focusHandoff: RefObject<string | null>
 	finderHover: [boolean, (value: boolean) => void]
 	pageData: PageData
@@ -2711,10 +2661,14 @@ function WorkspaceRepoBrowser({
 	const repos = (query.data?.packages ?? []).filter(
 		(item) => item.canOpenDetail !== false,
 	)
-	const selectedRepo = repos.find((item) => item.kodyId === repo)
+	const selectedRepo = query.isError
+		? undefined
+		: repos.find((item) => item.kodyId === repo)
 	const tree = useQuery({
 		queryKey: ['workspace-repo-tree', actorKey, owner, repo],
 		enabled: !!selectedRepo,
+		meta: { actorKey },
+		retry: (count, error) => !isNotFound(error) && count < 3,
 		queryFn: () =>
 			loadWorkspaceRepoFiles({
 				data: { username: owner, kodyId: selectedRepo!.kodyId, path: '' },
@@ -2760,7 +2714,7 @@ function WorkspaceRepoBrowser({
 	}
 	for (const item of repos) {
 		const id = add(item, '', true, packagesFolder.id)
-		if (item.kodyId !== selectedRepo?.kodyId) continue
+		if (item.kodyId !== selectedRepo?.kodyId || tree.isError) continue
 		for (const filePath of tree.data?.paths ?? []) {
 			const parts = filePath.split('/')
 			let parentId = id
@@ -2864,6 +2818,7 @@ function WorkspaceRepoBrowser({
 				/>
 			)}
 			<WorkspaceHome
+				storageControls={storageControls}
 				focusHandoff={focusHandoff}
 				finderHover={finderHover}
 				files={Array.from(entries.values(), (entry) => entry.file)}
@@ -3013,6 +2968,8 @@ function WorkspaceRepoPreviewContent({
 	const { actorKey } = useMatchedPageScope()
 	const query = useQuery({
 		queryKey: ['workspace-repo-preview', actorKey, owner, repo, path, refName],
+		meta: { actorKey },
+		retry: (count, error) => !isNotFound(error) && count < 3,
 		queryFn: () =>
 			loadWorkspaceRepoFiles({
 				data: { username: owner, kodyId: repo, path, ref: refName },
@@ -3068,15 +3025,14 @@ function WorkspaceHome({
 	onDestinationChange,
 	onUpload,
 	pageData,
-	canManageStorage = pageData?.canManageStorage &&
-		pageData.collaborationEnabled,
+	storageControls,
 	finderActive,
 	onSelectionChange,
 	onRename,
 	onCommitRename,
 }: {
 	repoBrowser?: {
-		columnFiles: FileMetadata[]
+		columnFiles: Array<FileMetadata>
 		loadingFolderId?: string
 		href: (id: string) => string
 		openHref: (id: string) => string
@@ -3087,7 +3043,7 @@ function WorkspaceHome({
 	focusHandoff?: RefObject<string | null>
 	finderHover?: [boolean, (value: boolean) => void]
 	pageData?: PageData
-	canManageStorage?: boolean
+	storageControls?: ReactNode
 	finderActive?: string
 	onSelectionChange?: (id: string | undefined) => void
 	onCommitRename?: (
@@ -3295,7 +3251,6 @@ function WorkspaceHome({
 					)}
 					{repoBrowser?.actions}
 					<WorkspaceCreateMenu
-						canManageStorage={canManageStorage}
 						canCreate={canCreate(creationParent)}
 						orgSlug={orgSlug}
 						parentId={creationParent}
@@ -3316,12 +3271,12 @@ function WorkspaceHome({
 						<span css={{ flex: 1 }} />
 					)}
 					{view !== 'list' && (
-						<Combobox
+						<SelectCombobox
 							id="workspace-sort"
 							compact
 							label="Sort workspace"
 							hideLabel
-							selectOnly
+
 							value={sort}
 							options={[
 								{ id: 'updated', label: 'Recently edited' },
@@ -3338,6 +3293,7 @@ function WorkspaceHome({
 							onChange={resizeThumbnails}
 						/>
 					)}
+					{storageControls}
 					<WorkspaceViewControls
 						view={view}
 						changeView={changeView}
@@ -3397,6 +3353,17 @@ function WorkspaceHome({
 							setColumnParent(id)
 							onDestinationChange?.(id)
 						}}
+						emptyPreview={
+							repoBrowser ? undefined : (
+								<WorkspaceEmptyPreview
+									newFileHref={
+										canCreate(creationParent)
+											? workspaceNewPageHref(orgSlug, creationParent)
+											: undefined
+									}
+								/>
+							)
+						}
 						renderIcon={(file) => (
 							<FileGlyph mediaType={file.mediaType} name={file.name} />
 						)}

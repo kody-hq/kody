@@ -44,6 +44,10 @@ import {
 } from '#worker/repo/isolated-runner-limit-message.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
+	isRepoSessionEmptyBaseMovedMessage,
+	isRepoSessionEmptyPublishMessage,
+} from '#worker/repo/repo-session-caller-error.ts'
+import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
@@ -51,12 +55,17 @@ import {
 /**
  * A publish step that exceeded the compute limit is deterministic for this
  * tree: say so (and what to do) instead of letting edge mapping call it a
- * storage outage (KODY-CY).
+ * storage outage (KODY-CY). Empty-repo session misses are caller-correctable
+ * too.
  */
 function toPublishComputeLimitCallerError(error: unknown) {
 	if (error instanceof McpCallerError) return error
 	const message = getErrorMessage(error)
-	if (isPublishComputeLimitMessage(message)) {
+	if (
+		isPublishComputeLimitMessage(message) ||
+		isRepoSessionEmptyPublishMessage(message) ||
+		isRepoSessionEmptyBaseMovedMessage(message)
+	) {
 		return new McpCallerError(message, { cause: error })
 	}
 	if (isDurableObjectIsolateResourceLimitResetError(error)) {

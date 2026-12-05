@@ -12,10 +12,14 @@ import {
 	createOrganizationInviteLink,
 	revokeOrganizationInviteLink,
 } from '#start/server/org-mutations'
-import type {
-	OrgInviteLinkView,
-	OrgMembersTeamOption,
-} from '#universal/loader-data.ts'
+import type { OrgInviteLinkView } from '#universal/loader-data.ts'
+import {
+	loadOrgInviteTeamOptions,
+	loadOrgMemberInviteLinks,
+} from '#start/server/org-management'
+import { createPageQuery } from '../page-query.ts'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
+import { usePageSectionVisibility } from '../components/page-section.tsx'
 import { orgRoleLabel } from '#universal/org-pages.ts'
 import {
 	fieldCss,
@@ -30,7 +34,7 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
-import type { QueryKey } from '@tanstack/react-query'
+import { useQuery, type QueryKey } from '@tanstack/react-query'
 import { useRef, useState, type ReactNode } from 'react'
 import { useInviteHandoff } from '../use-invite-handoff.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -49,16 +53,25 @@ async function copyText(text: string) {
 	}
 }
 
+const inviteTeamOptionsQuery = createPageQuery(
+	'loadOrgInviteTeamOptions',
+	loadOrgInviteTeamOptions,
+)
+const memberInviteLinksQuery = createPageQuery(
+	'loadOrgMemberInviteLinks',
+	loadOrgMemberInviteLinks,
+)
+
 export function OrgMembersInviteLinks({
-	links,
-	teams,
+	links: initialLinks,
+	roles = ['member', 'billing'],
 	slug,
 	queryKey,
 	onMessage,
 	emailTabContent,
 }: {
-	links: ReadonlyArray<OrgInviteLinkView>
-	teams: ReadonlyArray<OrgMembersTeamOption>
+	links?: ReadonlyArray<OrgInviteLinkView>
+	roles?: ReadonlyArray<'member' | 'billing'>
 	slug: string
 	queryKey: QueryKey
 	onMessage: (message: string, tone: 'info' | 'error') => void
@@ -66,6 +79,19 @@ export function OrgMembersInviteLinks({
 }) {
 	const [activeTab, setActiveTab] = useState<'link' | 'email'>('link')
 	const [formOpen, setFormOpen] = useState(false)
+	const [advancedOpen, setAdvancedOpen] = useState(false)
+	const { actorKey } = useMatchedPageScope()
+	const { observeSection, shouldLoad } = usePageSectionVisibility()
+	const inviteLinks = useQuery({
+		...memberInviteLinksQuery(actorKey, { slug }),
+		enabled: initialLinks === undefined && activeTab === 'link' && shouldLoad,
+	})
+	const links = initialLinks ?? inviteLinks.data
+	const teamOptions = useQuery({
+		...inviteTeamOptionsQuery(actorKey, { slug }),
+		enabled: activeTab === 'link' && formOpen && advancedOpen,
+	})
+	const teams = teamOptions.data ?? []
 	const [creatingLink, setCreatingLink] = useState(false)
 	const [role, setRole] = useState<'member' | 'billing'>('member')
 	const [label, setLabel] = useState('')
@@ -108,6 +134,7 @@ export function OrgMembersInviteLinks({
 
 	function closeForm() {
 		setFormOpen(false)
+		setAdvancedOpen(false)
 		resetFormFields()
 	}
 
@@ -225,7 +252,7 @@ export function OrgMembersInviteLinks({
 					<Tab name="link">Invite link</Tab>
 					<Tab name="email">Email or username</Tab>
 				</TabList>
-				<TabPanel name="link" css={tabPanelCss}>
+				<TabPanel name="link" css={tabPanelCss} ref={observeSection}>
 					{copiedLink ? (
 						<Stack gap="xs">
 							<div css={copiedLinkCss} data-testid="invite-link-url">
@@ -266,7 +293,11 @@ export function OrgMembersInviteLinks({
 						</Stack>
 					) : null}
 
-					{links.length > 0 ? (
+					{links === undefined ? (
+						inviteLinks.isError ? (
+							<p role="status">Invite links could not load.</p>
+						) : null
+					) : links.length > 0 ? (
 						<ul css={listCss} data-testid="org-invite-links">
 							{links.map((link, index) => (
 								<li
@@ -366,11 +397,17 @@ export function OrgMembersInviteLinks({
 									/>
 								</Field>
 							</Inline>
-							<details>
+							<details
+								open={advancedOpen}
+								onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+							>
 								<summary css={summaryCss}>
 									Teams, domains, and use limit
 								</summary>
 								<Stack gap="md" css={detailsBodyCss}>
+									{teamOptions.isError ? (
+										<p role="status">Teams could not load.</p>
+									) : null}
 									{teams.length > 0 ? (
 										<fieldset css={teamFieldsetCss}>
 											<span css={fieldLabelCss}>Default teams</span>

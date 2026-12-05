@@ -2,6 +2,7 @@
  * Observe mode: fills still succeed, but durable would-block records are
  * scheduled when a placeholder site is outside the credential's stored placement.
  */
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { expandSecretPlaceholders } from '#mcp/fetch-gateway.ts'
@@ -15,7 +16,7 @@ import * as observations from '#worker/credentials/fill-placement-observations.t
 import * as optIns from '#worker/credentials/fill-placement-opt-ins.ts'
 
 vi.mock('cloudflare:workers', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('cloudflare:workers')>()
+	const actual = await importOriginal<typeof CloudflareWorkersModule>()
 	return {
 		...actual,
 		waitUntil: (promise: Promise<unknown>) => {

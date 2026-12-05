@@ -1,3 +1,5 @@
+import type * as CollectionContextModule from '../../../start/server/collection-context.ts'
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as EmailDestinations from '#worker/email/destinations.ts'
@@ -21,14 +23,12 @@ const state = vi.hoisted(() => ({
 vi.mock(
 	'../../../start/server/collection-context.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('../../../start/server/collection-context.ts')
-		>()),
+		...(await importOriginal<typeof CollectionContextModule>()),
 		loadScopedCollection: state.collection,
 	}),
 )
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	env: state.env,
 }))
 vi.mock('@tanstack/react-start/server', () => ({
@@ -120,9 +120,11 @@ test('email server resources return independent message lists and actor destinat
 	])
 	expect(state.authenticate).toHaveBeenCalledWith(state.request, state.env, {
 		redirectTo: '/account/email?q=&page=1&pageSize=25',
+		prefetchFeatureFlags: false,
 	})
 	expect(state.authenticate).toHaveBeenCalledWith(state.request, state.env, {
 		redirectTo: '/account/email',
+		prefetchFeatureFlags: false,
 	})
 	expect(listEmailNotificationDestinations).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -176,6 +178,7 @@ test('org inbox passes explicit filters and never derives selection from a reque
 		returnTo: '/@team/-/email?q=subject&page=3&pageSize=50&view=spam',
 	})
 	expect(readAccountEmailData).toHaveBeenLastCalledWith({
+		includeMailboxSummary: false,
 		env: { APP_DB: {} },
 		user: { userId: 42 },
 		query: 'subject',

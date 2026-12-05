@@ -381,7 +381,7 @@ function buildGatewayFetchStreamOperation(
 			header(
 				'X-Kody-Gateway-Url',
 				true,
-				'Absolute outbound URL. May contain literal `{{secret:…}}` / `{{integration-token:…}}` placeholders.',
+				'Absolute outbound URL. May contain legacy secret or integration-token placeholders.',
 			),
 			header(
 				'X-Kody-Gateway-Method',

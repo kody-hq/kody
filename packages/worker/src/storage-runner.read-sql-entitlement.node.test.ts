@@ -71,6 +71,7 @@ const {
 	createStorageBytesEntitlementRunCache,
 	createStorageKodyTools,
 	isReadOnlyStorageSqlQuery,
+	writeStorageSqlBatchWithinEntitlement,
 	writeStorageWithinEntitlement,
 	readOnlyStorageSqlDeniedMessage,
 	storageEstimateReadRetryDelaysMs,
@@ -334,7 +335,7 @@ test('writable storageSql skips read-only fan-out and enforces mutating entitlem
 function writeWithinLimit(
 	options: Pick<
 		Parameters<typeof writeStorageWithinEntitlement<string>>[0],
-		'write'
+		'cache' | 'write'
 	> & { legacyWrite?: () => Promise<string> },
 ) {
 	return writeStorageWithinEntitlement<string>({
@@ -342,6 +343,7 @@ function writeWithinLimit(
 		userId: ownerIdFromStored('user-1'),
 		email: null,
 		storageId: 'package:skills',
+		cache: options.cache,
 		method: 'sqlQueryWithinLimit',
 		legacyRequested: () => 1,
 		legacyWrite: options.legacyWrite ?? (async () => 'legacy'),
@@ -373,6 +375,43 @@ test('in-write check sends the room left outside the target bucket', async () =>
 	// Meter + stored peer + probed peer; the target is measured in-write.
 	expect(write).toHaveBeenCalledWith(freeStorageBytes - (50 + 100 + 64))
 	expect(mockModule.getEstimatedBytes).toHaveBeenCalledTimes(1)
+})
+
+test('a schema-only SQL batch refreshes the cached size used by writes to another bucket', async () => {
+	clearCalls()
+	const cache = createStorageBytesEntitlementRunCache()
+	const storageId = 'bucket-a'
+	cache.bucketBytes.set(storageId, 64)
+	const sqlBatchWithinLimit = vi.fn(async () => ({
+		withinLimit: true as const,
+		result: [],
+		databaseBytes: 128,
+		previousDatabaseBytes: 64,
+	}))
+	await writeStorageSqlBatchWithinEntitlement({
+		env: createEstimateEnv(),
+		userId: ownerIdFromStored('user-1'),
+		email: null,
+		storageId,
+		cache,
+		statements: [{ query: 'CREATE TABLE IF NOT EXISTS notes (id INTEGER)' }],
+		runner: { sqlBatchWithinLimit },
+	})
+	expect(sqlBatchWithinLimit).toHaveBeenCalledWith(
+		expect.objectContaining({ maxDatabaseBytes: Number.MAX_SAFE_INTEGER }),
+	)
+	expect(mockModule.listUserStorageBucketEstimates).not.toHaveBeenCalled()
+	mockModule.listUserStorageBucketEstimates.mockResolvedValueOnce([
+		{ storageId, kind: 'unknown', estimatedBytes: 64 },
+	])
+	const write = vi.fn(async (_maxDatabaseBytes: number) => ({
+		withinLimit: true as const,
+		result: 'written',
+		databaseBytes: 64,
+		previousDatabaseBytes: 64,
+	}))
+	await expect(writeWithinLimit({ cache, write })).resolves.toBe('written')
+	expect(write).toHaveBeenCalledWith(planLimits.free.maxStorageBytes - 128)
 })
 
 test('in-write check rejects a rolled-back write with the entitlement error', async () => {

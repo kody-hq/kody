@@ -385,6 +385,7 @@ test('resolveEntityDetail loads {name}:integration via getJoinedIntegration, iso
 test('resolveEntityDetail hostedUrl uses PACKAGE_APP_BASE_URL when configured', async () => {
 	mockModule.resolveSavedPackageRef.mockResolvedValue({
 		packageId: 'pkg-1',
+		userId: ownerIdFromStored('user-1'),
 		kodyId: 'demo',
 		name: '@user/demo',
 		description: 'Demo package',
@@ -415,6 +416,7 @@ test('resolveEntityDetail hostedUrl uses PACKAGE_APP_BASE_URL when configured', 
 test('resolveEntityDetail hostedUrl uses the package name leaf when kodyId lags', async () => {
 	mockModule.resolveSavedPackageRef.mockResolvedValue({
 		packageId: 'pkg-1',
+		userId: ownerIdFromStored('user-1'),
 		kodyId: 'stale-id',
 		name: '@user/demo',
 		description: 'Demo package',

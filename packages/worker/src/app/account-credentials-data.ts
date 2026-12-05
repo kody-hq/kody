@@ -11,7 +11,10 @@ import { loadCredentialRawSigningView } from '#app/credential-raw-signing.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { listCredentialProviderBindings } from '#worker/credentials/credential-provider-bindings.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
-import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
+import {
+	listSavedPackagesByIds,
+	listSavedPackagesByUserId,
+} from '#worker/package-registry/repo.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { CredentialListFilters } from '#universal/credential-contracts.ts'
 import {
@@ -19,13 +22,31 @@ import {
 	filterCredentialList,
 } from '#universal/credentials-list.ts'
 
-/** The Credentials list for the org this request is bound to. */
+export async function loadCredentialPackageChoices(input: {
+	env: Env
+	user: AuthenticatedAppUser
+}) {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const packages = await listSavedPackagesByUserId(input.env.APP_DB, { userId })
+	return packages.map(({ id, kodyId, name }) => ({ id, kodyId, name }))
+}
+
+/**
+ * Load Credentials for the bound org, with detail for a selected credential.
+ * Use {@link loadCredentialPackageChoices} for the on-demand package picker.
+ */
 export async function loadAccountCredentialsData(input: {
 	env: Env
 	user: AuthenticatedAppUser
 	filters?: CredentialListFilters
 	/** A credential id to load the detail pane for. */
 	selectedId?: string | null
+	listPackageLabelsOnly?: boolean
+	/** Labels named in the create link. Other package choices load on demand. */
+	creationPackageLabelIds?: Array<string>
 }): Promise<AccountCredentialsResponse> {
 	const orgId = ownerIdFromCaller({
 		request: input.user.request,
@@ -35,16 +56,37 @@ export async function loadAccountCredentialsData(input: {
 	const personalId = personalOrgIdForPerson(input.user.mcpUser)
 	const teamOrg = orgId !== personalId
 	const orgSlug = input.user.request.org.slug ?? input.user.username
-	const [personalOrgSlug, listed, providers, packages] = await Promise.all([
-		teamOrg
+	const creation = input.creationPackageLabelIds !== undefined
+	const [personalOrgSlug, listed, providers, allPackages] = await Promise.all([
+		teamOrg && !creation
 			? loadOrgBindingForOrg(input.env.APP_DB, viewer, personalId).then(
 					(binding) => binding?.org.slug ?? null,
 				)
 			: orgSlug,
-		listCredentialsForViewer({ env: input.env, request: input.user.request }),
-		listCredentialProviderBindings(input.env.APP_DB, orgId),
-		listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
+		listCredentialsForViewer({
+			env: input.env,
+			request: input.user.request,
+			actorPersonalOrgId: input.user.mcpUser.personalOrgId,
+		}),
+		creation ? [] : listCredentialProviderBindings(input.env.APP_DB, orgId),
+		input.creationPackageLabelIds
+			? listSavedPackagesByIds(input.env.APP_DB, {
+					userId: orgId,
+					packageIds: input.creationPackageLabelIds,
+				})
+			: input.listPackageLabelsOnly
+				? null
+				: listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
 	])
+	const packages =
+		allPackages ??
+		(await listSavedPackagesByIds(input.env.APP_DB, {
+			userId: orgId,
+			packageIds: [
+				...listed.map((item) => item.packageId),
+				...providers.map((binding) => binding.packageId),
+			].filter((id): id is string => Boolean(id)),
+		}))
 	// `selected` does not depend on the filters.
 	const selectedItem = input.selectedId
 		? listed.find((item) => item.id === input.selectedId)
@@ -141,12 +183,14 @@ export async function loadAccountCredentialsData(input: {
 	try {
 		// Soft-fail only here: listLocalReadSettings must still throw for CLI
 		// local reads (missing map entry means off, not "query failed").
-		const settings = await listLocalReadSettings(input.env.APP_DB, [
-			...listed
-				.filter((item) => item.kind === 'secret' && item.packageId === null)
-				.map((item) => item.id),
-			...providers.map((binding) => binding.id),
-		])
+		const settings = creation
+			? []
+			: await listLocalReadSettings(input.env.APP_DB, [
+					...listed
+						.filter((item) => item.kind === 'secret' && item.packageId === null)
+						.map((item) => item.id),
+					...providers.map((binding) => binding.id),
+				])
 		for (const [credentialId, setting] of settings) {
 			if (setting.enabled) {
 				localReadBadges[credentialId] = { lastReadAt: setting.lastReadAt }

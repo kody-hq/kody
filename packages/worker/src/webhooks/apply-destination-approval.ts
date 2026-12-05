@@ -251,7 +251,7 @@ export function buildWebhookApplyDestinationApprovalRequiredMessage(input: {
 			]
 		: []
 	return [
-		'HTTP webhookUrlApply requires owner approval for this outbound registration (prompt-injection / confused-deputy protection). This uses the same account approval flow as secret host approval (/connect/secrets), secret package grants, and locked-package publish approval: send the owner the approval_url, wait for them to Allow on the website, then retry. Agents cannot grant access.',
+		'HTTP webhookUrlApply requires owner approval for this outbound registration (prompt-injection / confused-deputy protection). This uses the same account approval flow as secret host approval (/@<org-slug>/-/connect/secrets), secret package grants, and locked-package publish approval: send the owner the approval_url, wait for them to Allow on the website, then retry. Agents cannot grant access.',
 		'',
 		`approval_url: ${input.approvalUrl}`,
 		`method: ${input.destination.method}`,

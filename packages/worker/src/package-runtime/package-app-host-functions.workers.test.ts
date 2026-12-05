@@ -1,6 +1,7 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
+import { packageAppDispatchTimingHeader } from './package-app-diagnostics.ts'
 
 /**
  * `kody.appRateLimit`, `kody.appSpendGet` and `kody.appPublisherGet` are
@@ -20,6 +21,26 @@ export default {
 		return Response.json(out)
 	},
 }`
+
+test('the Dynamic Worker reports its first fetch as cold and later fetches as warm', async () => {
+	const t = await setupServedPackageApp({
+		appSource: `export default {
+			fetch() {
+				return new Response('streamed body', {
+					headers: { '${packageAppDispatchTimingHeader}': 'authored' },
+				});
+			}
+		}`,
+	})
+	for (const cold of [1, 0]) {
+		const response = await t.fetchApp({ visitor: null })
+		expect(response.status).toBe(200)
+		expect(response.headers.get(packageAppDispatchTimingHeader)).toMatch(
+			new RegExp(`^${cold},\\d+,\\d+,\\d+$`),
+		)
+		await expect(response.text()).resolves.toBe('streamed body')
+	}
+})
 
 test(
 	'a signed-out visitor reaches the app rate limit, spend and publisher without declaring them',

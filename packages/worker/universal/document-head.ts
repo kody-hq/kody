@@ -302,6 +302,7 @@ const routeDocumentHeads = {
 	adminCommunityReports: titleOnly('Community reports'),
 	adminInsights: titleOnly('Admin insights'),
 	adminSessionInsights: titleOnly('Admin session insights'),
+	adminClientVersions: titleOnly('Admin client version age'),
 	adminPlatformFeedback: titleOnly('Admin platform feedback'),
 	adminSystemEmail: titleOnly('Admin system email'),
 	blog: publicPageHead('blog', 'Blog', {
@@ -487,8 +488,8 @@ const routeDocumentHeads = {
 	},
 	notFoundPage: titleOnly(NOT_FOUND_DOCUMENT_TITLE),
 	internalErrorPage: titleOnly(INTERNAL_ERROR_DOCUMENT_TITLE),
-	login: publicPageHead('login', DEFAULT_DOCUMENT_TITLE),
-	signup: publicPageHead('signup', DEFAULT_DOCUMENT_TITLE),
+	login: publicPageHead('login', 'Sign in'),
+	signup: publicPageHead('signup', 'Sign up'),
 	onboarding: publicPageHead('onboarding', 'Get started'),
 	onboardingStep1: publicPageHead('onboarding', 'Get started'),
 	onboardingStep1Agent: publicPageHead('onboarding', 'Get started'),

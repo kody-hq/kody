@@ -5,7 +5,11 @@ import { NativeAuth } from '../components/native-auth.tsx'
 import { LoginPage } from '../pages/login.tsx'
 import { loadAuthPage } from '#start/server/auth-page'
 export const Route = createFileRoute('/signup')({
-	staticData: { anonymousDocumentCache: 'marketing', shell: { mode: 'auth' } },
+	staticData: {
+		sessionVerification: 'page-data',
+		anonymousDocumentCache: 'marketing',
+		shell: { mode: 'auth' },
+	},
 	head: staticDocumentHead('signup'),
 	loaderDeps: ({ search }) => search,
 	loader: ({ abortController, location }) =>

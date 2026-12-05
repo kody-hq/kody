@@ -5,7 +5,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { OAuthCallbackRoute } from '../pages/oauth-callback.tsx'
 
 export const Route = createFileRoute('/oauth/callback')({
-	staticData: { documentNavigation: true },
+	staticData: { sessionVerification: 'page-data', documentNavigation: true },
 	server: {
 		handlers: { GET: oauthCallbackDocument, HEAD: oauthCallbackDocument },
 	},

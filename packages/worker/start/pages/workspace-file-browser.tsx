@@ -51,6 +51,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 	onOpen,
 	renderIcon,
 	renderPreview,
+	emptyPreview,
 	onDestinationChange,
 	filter = 'all',
 	fullPreview = false,
@@ -59,7 +60,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 	onRenameDone,
 	onCommitRename,
 }: {
-	files: T[]
+	files: Array<T>
 	renamingId?: string | null
 	onRenameDone?: () => void
 	onCommitRename?: (id: string, name: string) => Promise<boolean | undefined>
@@ -79,6 +80,8 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 	itemHref?: (id: string) => string
 	renderIcon: (file: T) => ReactNode
 	renderPreview?: (file: T) => ReactNode
+	/** Shown in the preview pane while no file is selected. */
+	emptyPreview?: ReactNode
 	onDestinationChange?: (id: string | undefined) => void
 }) {
 	const files =
@@ -90,13 +93,13 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 		(id === packagesFolder.id
 			? `/@${orgSlug}/-/files?collection=packages`
 			: `/@${orgSlug}/-/files?file=${id}`)
-	const [selection, setSelection] = useState<string[] | null>(null)
+	const [selection, setSelection] = useState<Array<string> | null>(null)
 	const requested = useRef(selectionKey)
 	useLayoutMeasure(() => {
 		if (requested.current !== selectionKey) setSelection(null)
 		requested.current = selectionKey
 	}, [selectionKey])
-	function select(next: string[]) {
+	function select(next: Array<string>) {
 		setSelection(next)
 		const id = next.at(-1)
 		if (requested.current !== (id ?? 'root')) {
@@ -185,7 +188,7 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 
 	const router = useRouter()
 	const byId = new Map(files.map((file) => [file.id, file]))
-	const rootPath: T[] = []
+	const rootPath: Array<T> = []
 	let ancestor = rootId ? byId.get(rootId) : undefined
 	const visited = new Set<string>()
 	while (ancestor && !visited.has(ancestor.id)) {
@@ -207,6 +210,11 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 		!files.some((file) => file.parentId === selected.id)
 			? selected.id
 			: loadingFolderId
+	const previewsSelected =
+		!!selected &&
+		selected.id !== pendingFolderId &&
+		(selected.mediaType !== workspaceDirectoryMediaType ||
+			!files.some((file) => file.parentId === selected.id))
 	const columns: Array<T | undefined> = [
 		undefined,
 		...path.filter(
@@ -582,74 +590,85 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 					</Fragment>
 				)
 			})}
-			{renderPreview &&
-				selected &&
-				selected.id !== pendingFolderId &&
-				(selected.mediaType !== workspaceDirectoryMediaType ||
-					!files.some((file) => file.parentId === selected.id)) && (
-					<section
-						aria-label={`Preview ${selected.name}`}
-						data-workspace-item={selected.id}
-						css={{
-							flex: '1 1 440px',
-							display: 'flex',
-							flexDirection: 'column',
-							gap: spacing.md,
-							minHeight: 0,
-							minWidth: 320,
-							padding: fullPreview ? 0 : 16,
-							overflow: 'auto',
-							scrollSnapAlign: 'start',
-						}}
-					>
-						{!fullPreview && (
-							<div
+			{emptyPreview && !previewsSelected && !pendingFolderId ? (
+				<section
+					aria-label="No file selected"
+					css={{
+						flex: '1 1 0',
+						display: 'flex',
+						flexDirection: 'column',
+						minHeight: 0,
+						minWidth: 0,
+						scrollSnapAlign: 'start',
+					}}
+				>
+					{emptyPreview}
+				</section>
+			) : null}
+			{renderPreview && selected && previewsSelected && (
+				<section
+					aria-label={`Preview ${selected.name}`}
+					data-workspace-item={selected.id}
+					css={{
+						flex: '1 1 440px',
+						display: 'flex',
+						flexDirection: 'column',
+						gap: spacing.md,
+						minHeight: 0,
+						minWidth: 320,
+						padding: fullPreview ? 0 : 16,
+						overflow: 'auto',
+						scrollSnapAlign: 'start',
+					}}
+				>
+					{!fullPreview && (
+						<div
+							css={{
+								display: 'flex',
+								alignItems: 'center',
+								gap: spacing.sm,
+								flexShrink: 0,
+							}}
+						>
+							{!fullPreview && (
+								<>
+									{renderIcon(selected)}
+									<strong
+										css={{
+											flex: 1,
+											overflow: 'hidden',
+											textOverflow: 'ellipsis',
+										}}
+									>
+										{selected.name}
+									</strong>
+								</>
+							)}
+							<SiteLink
+								href={href(selected.id)}
 								css={{
-									display: 'flex',
-									alignItems: 'center',
-									gap: spacing.sm,
-									flexShrink: 0,
+									color: colors.textMuted,
+									textDecoration: 'none',
+									fontSize: 12,
 								}}
 							>
-								{!fullPreview && (
-									<>
-										{renderIcon(selected)}
-										<strong
-											css={{
-												flex: 1,
-												overflow: 'hidden',
-												textOverflow: 'ellipsis',
-											}}
-										>
-											{selected.name}
-										</strong>
-									</>
-								)}
-								<SiteLink
-									href={href(selected.id)}
-									css={{
-										color: colors.textMuted,
-										textDecoration: 'none',
-										fontSize: 12,
-									}}
-								>
-									Open ↗
-								</SiteLink>
-							</div>
-						)}
-						{selected.mediaType === workspaceDirectoryMediaType ? (
-							<WorkspaceEmptyFolder />
-						) : (
-							renderPreview(selected)
-						)}
-					</section>
-				)}
+								Open ↗
+							</SiteLink>
+						</div>
+					)}
+					{selected.mediaType === workspaceDirectoryMediaType ? (
+						<WorkspaceEmptyFolder />
+					) : (
+						renderPreview(selected)
+					)}
+				</section>
+			)}
 		</div>
 	)
 }
 let measure: CanvasRenderingContext2D | null | undefined
 /** The width that shows every name in a column untruncated, like Finder's double-click. */
-function fitColumnWidth(nav: HTMLElement | undefined, names: string[]) {
+function fitColumnWidth(nav: HTMLElement | undefined, names: Array<string>) {
 	const rows = Array.from(
 		nav?.querySelectorAll<HTMLElement>('[data-browser-name]') ?? [],
 	)
@@ -679,7 +698,7 @@ export function WorkspaceIconGrid({
 	pointerHover?: boolean
 	thumbnailSize?: number
 	includePackages?: boolean
-	files: BrowserFile[]
+	files: Array<BrowserFile>
 	orgSlug: string
 	itemHref?: (id: string) => string
 	renderIcon: (file: BrowserFile) => ReactNode

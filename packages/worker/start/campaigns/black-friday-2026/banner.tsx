@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useRouter } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
 import { Button } from '../../components/button.tsx'
 import { renderIcon } from '../../components/icon.tsx'
 import { useShellData } from '../../routes/__root.tsx'
@@ -21,8 +22,17 @@ import {
 	blackFridayCountdownAttribute,
 	blackFridayHiddenAttribute,
 	blackFridayPrePaintScript,
+	isBlackFridayActive,
 	type BlackFridayAudience,
 } from './offer.ts'
+import { readBlackFridayWorkspaceOffer } from '#start/server/black-friday-workspace-offer'
+import { createPageQuery } from '../../page-query.ts'
+
+const workspaceOfferQuery = createPageQuery(
+	'readBlackFridayWorkspaceOffer',
+	readBlackFridayWorkspaceOffer,
+	{ staleTime: 60_000 },
+)
 
 /** Full-bleed bar above the site header, for signed-out visitors. */
 export function BlackFridaySiteBar(props: { signupHref: string }) {
@@ -32,15 +42,21 @@ export function BlackFridaySiteBar(props: { signupHref: string }) {
 }
 
 /**
- * Card at the top of the workspace main column, for eligible Free orgs.
+ * Card after the workspace content, for eligible Free orgs.
  * `orgSlug` is the workspace the rail shows; null means the personal one.
  */
 export function BlackFridayWorkspaceCard(props: { orgSlug: string | null }) {
-	const { blackFridayBanner, session } = useShellData()
-	if (blackFridayBanner?.audience !== 'free') return null
+	const { actorKey, session } = useShellData()
 	const orgSlug =
 		props.orgSlug ?? session?.organizations.find((org) => org.personal)?.slug
-	if (!orgSlug || !blackFridayBanner.orgSlugs.includes(orgSlug)) return null
+	const countdown = useBlackFridayCountdown()
+	const active = isBlackFridayActive(Date.now()) && countdown !== null
+	const offer = useQuery({
+		...workspaceOfferQuery(actorKey, { orgSlug: orgSlug ?? '' }),
+		enabled: active && countdown !== '' && !!actorKey && !!orgSlug,
+		retry: false,
+	})
+	if (!active || !orgSlug || !offer.isSuccess || !offer.data) return null
 	return <Banner audience="free" href={orgBillingPath(orgSlug)} />
 }
 

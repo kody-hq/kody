@@ -20,6 +20,7 @@ import {
 } from '#worker/repo/serving-commit.ts'
 import {
 	kodyDevClockOffsetMs,
+	isKodyDevStack,
 	kodyDevClockShimSource,
 	kodyDevColdIsolates,
 	kodyDevStorageLatencyMs,
@@ -34,6 +35,7 @@ import {
 	hasPublishedRuntimeArtifacts,
 	type PublishedBundleArtifact,
 	readPackageAppWorkerTemplate,
+	readRawPackageAppWorkerTemplate,
 } from './published-runtime-artifacts.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -43,6 +45,7 @@ import {
 } from '@kody-internal/shared/request-context.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import { withRequestBilling } from './package-app-billing.ts'
+import { tracePackageAppPhase } from './package-app-tracing.ts'
 import {
 	WorkerEntrypoint,
 	exports as workerExports,
@@ -60,6 +63,7 @@ import {
 	packageAppCallerDisconnectGraceExpiredLog,
 	packageAppCallerDisconnectGraceExpiredMessage,
 	packageAppCallerDisconnectGraceMs,
+	packageAppDispatchTimingHeader,
 	packageAppRequestIdHeader,
 	packageAppRuntimeErrorHeader,
 	packageAppRuntimeRunIdHeader,
@@ -117,6 +121,7 @@ import {
 	packageStorageReadOnlyWriteMessage,
 	createStorageBytesEntitlementRunCache,
 	writeStorageWithinEntitlement,
+	writeStorageSqlBatchWithinEntitlement,
 	storageSqlNeedsWriteEntitlement,
 	storageRunnerRpc,
 } from '#worker/storage-runner.ts'
@@ -131,7 +136,10 @@ import {
 } from '#worker/server-timing.ts'
 import { createDynamicWorkerCompatibilityOptions } from '#worker/dynamic-worker-compatibility.ts'
 import { packageRealtimeSessionRpc } from './realtime-session.ts'
-import { gatePackageAppUsage } from './package-app-usage-breaker.ts'
+import {
+	gatePackageAppUsage,
+	type PackageAppUsageRead,
+} from './package-app-usage-breaker.ts'
 import {
 	createDynamicCallableWorkflow,
 	type PackageWorkflowCreateInput,
@@ -196,6 +204,7 @@ import { checkPackageAppRateLimit } from '#worker/package-runtime/package-app-ra
 import { packageAppSpendGet } from '#worker/package-runtime/package-app-spend.ts'
 import {
 	resolveCanonicalPackageAppLocation,
+	resolvePackageAppRunLocation,
 	resolvePackageAppRunLocations,
 } from '#worker/package-app-public-url.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
@@ -295,6 +304,7 @@ export const packageAppSandboxBridgeMethods = [
 	'packageStorageList',
 	'packageStorageSet',
 	'packageStorageSql',
+	'packageStorageSqlBatch',
 	'realtimeBroadcast',
 	'realtimeDisconnect',
 	'realtimeEmit',
@@ -356,23 +366,44 @@ function createPackageAppWorkerSource(input: {
 	packageAppCookiePrefix: string
 	/** `kody dev --clock` offset; zero leaves the module text unchanged. */
 	clockOffsetMs?: number
+	/**
+	 * Local `kody dev` stack only: a thrown handler error rides the internal
+	 * 500 as `{ name, message, stack }` JSON so serve can hand it to the dev
+	 * proxy. Hosted Kody keeps an empty body.
+	 */
+	exposeDevErrors?: boolean
 }) {
 	const mcpServerNamesExpr = input.preloadMcpServerNames
 		? 'await runtimeBridge.listMcpServerNames().catch(() => [])'
 		: '() => runtimeBridge.listMcpServerNames().catch(() => [])'
 	return `
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
+import * as __kodyWorkers from 'cloudflare:workers';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { channel as __kodyDiagnosticsChannel } from 'node:diagnostics_channel';
+const __kodyTimingNow = Date.now.bind(Date);
 ${kodyDevClockShimSource(input.clockOffsetMs ?? 0)}
 // CPU sampling for Activity: the first fetch on this isolate (cold) and about
 // ${packageAppWarmCpuSampleRate * 100}% of later ones publish a marker; the host tail stores only
 // invocations that carry it. Never billed.
 const __kodyCpuSampleChannel = __kodyDiagnosticsChannel(${JSON.stringify(packageAppCpuSampleChannel)});
+const __kodyEnterAppSpan = __kodyWorkers.tracing?.enterSpan?.bind(__kodyWorkers.tracing);
+function __kodyTraceAppPhase(name, run) {
+	return __kodyEnterAppSpan ? __kodyEnterAppSpan(name, run) : run();
+}
+function __kodyTimeAppPhase(name, timing, key, run) {
+	return __kodyTraceAppPhase(name, async () => {
+		const startedAt = __kodyTimingNow();
+		try {
+			return await run();
+		} finally {
+			timing[key] = __kodyTimingNow() - startedAt;
+		}
+	});
+}
+
 let __kodyIsolateServedFetch = false;
-function __kodyMarkCpuSample(request) {
-	const cold = !__kodyIsolateServedFetch;
-	__kodyIsolateServedFetch = true;
+function __kodyMarkCpuSample(request, cold) {
 	if (!cold && Math.random() >= ${packageAppWarmCpuSampleRate}) return;
 	try {
 		const requestId = request.headers.get(${JSON.stringify(packageAppRequestIdHeader)});
@@ -670,7 +701,7 @@ function __kodyCreateAppPackageBindings(bridge, identity) {
 	return map;
 }
 async function __kodyRunUserCode(env, callback, identity = null) {
-	await __kodyEnsureRuntimeLoaded();
+	await __kodyTraceAppPhase('kody.app.runtime_module', __kodyEnsureRuntimeLoaded);
 	const bindings = __kodyCreateAppPackageBindings(__kodyCaptureRuntimeBridge(env), identity);
 	if (typeof __kodyRunWithPackageBindingsFn !== 'function') {
 		return await callback();
@@ -1249,6 +1280,11 @@ function createRuntime(runtimeBridge, packageContext, packageApps, mcpServerName
 					params,
 					writable: true,
 				}),
+			sqlBatch: async (statements) =>
+				await runtimeBridge.packageStorageSqlBatch({
+					packageId: storagePackageId,
+					statements,
+				}),
 			set: async (key, value) =>
 				await runtimeBridge.packageStorageSet({
 					packageId: storagePackageId,
@@ -1530,7 +1566,34 @@ function tagPackageAppRuntimeRun(response, runtimeRunId) {
 
 export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 	async fetch(request) {
-		__kodyMarkCpuSample(request);
+		const startedAt = __kodyTimingNow();
+		const cold = !__kodyIsolateServedFetch;
+		__kodyIsolateServedFetch = true;
+		__kodyMarkCpuSample(request, cold);
+		const timing = { userModule: null, handler: null };
+		const response = await __kodyTraceAppPhase('kody.app.request', (span) => {
+			if (span?.isTraced) {
+				span.setAttribute('kody.app.cold', cold);
+				const requestId = request.headers.get(${JSON.stringify(packageAppRequestIdHeader)});
+				if (requestId) span.setAttribute('kody.request_id', requestId);
+			}
+			return this.#serveAppRequest(request, timing);
+		});
+		if (!response || response.webSocket || response.status === 101) return response;
+		try {
+			const tagged = new Response(response.body, response);
+			tagged.headers.set(
+				${JSON.stringify(packageAppDispatchTimingHeader)},
+				(cold ? '1,' : '0,') + startedAt + ',' +
+					(timing.userModule ?? '') + ',' + (timing.handler ?? ''),
+			);
+			return tagged;
+		} catch {
+			return response;
+		}
+	}
+
+	async #serveAppRequest(request, timing) {
 		const runtimeBridge = __kodySettledBridge(this.env.${packageAppRuntimeBindingName});
 		const requestUrl = new URL(request.url);
 		// Read before any package code runs. Ticket and visitor stay in ALS
@@ -1592,7 +1655,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		try {
 			consoleCapture.install();
 			const response = await __kodyVisitStorage.run({ ticket: visitTicket }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
-				const userModule = await import(${JSON.stringify(`./${input.mainModule}`)});
+				const userModule = await __kodyTimeAppPhase('kody.app.user_module', timing, 'userModule', () => import(${JSON.stringify(`./${input.mainModule}`)}));
 				const runtimeEnv = createPackageAppEnv(this.env, userModule);
 				const candidate = userModule.default ?? userModule;
 				const fetchHandler =
@@ -1604,7 +1667,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				if (!fetchHandler) {
 					throw new Error('Package apps must default export a fetch handler or an object with fetch().');
 				}
-				return await fetchHandler(request, runtimeEnv, this.ctx);
+				return await __kodyTimeAppPhase('kody.app.handler', timing, 'handler', () => fetchHandler(request, runtimeEnv, this.ctx));
 			}, identityOnlyVisitor)));
 			// Authors (or proxied upstreams) must not set the internal throw
 			// marker; only the catch path below may attach it.
@@ -1674,7 +1737,21 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			if (runtimeRunId) {
 				headers.set(${JSON.stringify(packageAppRuntimeRunIdHeader)}, runtimeRunId);
 			}
-			return new Response(null, { status: 500, headers });
+			${
+				input.exposeDevErrors === true
+					? `headers.set('content-type', 'application/json');
+			return new Response(
+				JSON.stringify({
+					...serializedError,
+					stack:
+						enrichedError && typeof enrichedError.stack === 'string'
+							? enrichedError.stack
+							: '',
+				}),
+				{ status: 500, headers },
+			);`
+					: 'return new Response(null, { status: 500, headers });'
+			}
 		} finally {
 			consoleCapture.restore();
 		}
@@ -2862,52 +2939,57 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			input.billedOrgId,
 			input.packageAppVisitorProfileId,
 		)
-		if (input.writable && storageSqlNeedsWriteEntitlement(input.query)) {
-			return await this.writeStorageAllowed({
-				storageId: input.storageId,
-				method: 'sqlQueryWithinLimit',
-				write: (maxDatabaseBytes) =>
-					withDeadline(
-						{
-							label: 'runner.sql_query_within_limit',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() =>
-							runner.sqlQueryWithinLimit({
-								query: input.query,
-								params: input.params,
-								maxDatabaseBytes,
-							}),
-					),
-				legacyRequested: () =>
-					estimateEntitlementStorageSqlWriteBytes({
+		return await tracePackageAppPhase('kody.app.storage_sql', async () => {
+			if (input.writable && storageSqlNeedsWriteEntitlement(input.query)) {
+				return await this.writeStorageAllowed({
+					storageId: input.storageId,
+					method: 'sqlQueryWithinLimit',
+					write: (maxDatabaseBytes) =>
+						withDeadline(
+							{
+								label: 'runner.sql_query_within_limit',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								runner.sqlQueryWithinLimit({
+									query: input.query,
+									params: input.params,
+									maxDatabaseBytes,
+								}),
+						),
+					legacyRequested: () =>
+						estimateEntitlementStorageSqlWriteBytes({
+							query: input.query,
+							params: input.params,
+						}),
+					legacyWrite: () =>
+						withDeadline(
+							{
+								label: 'runner.sql_query',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								runner.sqlQuery({
+									query: input.query,
+									params: input.params,
+									writable: input.writable,
+								}),
+						),
+				})
+			}
+			return await withDeadline(
+				{
+					label: 'runner.sql_query',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					runner.sqlQuery({
 						query: input.query,
 						params: input.params,
+						writable: input.writable,
 					}),
-				legacyWrite: () =>
-					withDeadline(
-						{
-							label: 'runner.sql_query',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() =>
-							runner.sqlQuery({
-								query: input.query,
-								params: input.params,
-								writable: input.writable,
-							}),
-					),
-			})
-		}
-		return await withDeadline(
-			{ label: 'runner.sql_query', timeoutMs: outboundTimeoutMs.durableObject },
-			() =>
-				runner.sqlQuery({
-					query: input.query,
-					params: input.params,
-					writable: input.writable,
-				}),
-		)
+			)
+		})
 	}
 
 	private async setValueWithEntitlement(input: {
@@ -3073,6 +3155,14 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		return await this.packageStorageSetAs(null, input)
 	}
 
+	async packageStorageSqlBatch(input: {
+		packageId: string
+		statements: unknown
+		readOnly?: boolean
+	}) {
+		return await this.packageStorageSqlBatchAs(null, input)
+	}
+
 	async packageStorageDelete(input: {
 		packageId: string
 		key: string
@@ -3113,6 +3203,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			value: unknown
 			query: string
 			params?: Array<unknown>
+			statements?: unknown
 			writable?: boolean
 			prefix?: string | null
 			pageSize?: number
@@ -3132,6 +3223,8 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				return await this.packageStorageListAs(boundPackageId, input)
 			case 'packageStorageSql':
 				return await this.packageStorageSqlAs(boundPackageId, input)
+			case 'packageStorageSqlBatch':
+				return await this.packageStorageSqlBatchAs(boundPackageId, input)
 			case 'packageStorageSet':
 				return await this.packageStorageSetAs(boundPackageId, input)
 			case 'packageStorageDelete':
@@ -3224,6 +3317,39 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			packageAppVisitorUserId: input.packageAppVisitorUserId,
 			packageAppVisitorProfileId: input.packageAppVisitorProfileId,
 			billedOrgId: input.billedOrgId,
+		})
+	}
+
+	private async packageStorageSqlBatchAs(
+		boundPackageId: string | null,
+		input: {
+			packageId: string
+			statements?: unknown
+			readOnly?: boolean
+			packageAppVisitorUserId?: string
+			packageAppVisitorProfileId?: string
+			billedOrgId?: OwnerId
+		},
+	) {
+		const packageId = this.resolvePackageStorageOwner(
+			input.packageId,
+			boundPackageId,
+		)
+		this.assertPackageStorageWritable(packageId, input)
+		const storageId = buildPackageStorageId(packageId)
+		return await writeStorageSqlBatchWithinEntitlement({
+			env: this.env,
+			userId: this.ctx.props.userId,
+			email: this.ctx.props.email,
+			cache: this.storageBytesEntitlementCache,
+			storageId,
+			statements: input.statements,
+			runner: this.getStorageRunner(
+				storageId,
+				input.packageAppVisitorUserId,
+				input.billedOrgId,
+				input.packageAppVisitorProfileId,
+			),
 		})
 	}
 
@@ -4165,10 +4291,30 @@ async function buildPackageAppPublicContext(input: {
 		mount?: PackageAppMount
 	}
 }) {
+	const cookiePrefix = await packageAppCookiePrefix(input.savedPackage.id)
+	const hosted = hostedPackageAppPublicLocation(input)
+	if (hosted) return { ...hosted, cookiePrefix }
+	// Background/synthetic callers get the canonical hosted URL, the same one
+	// non-app runs read in packageContext.
+	const canonical = await resolveCanonicalPackageAppLocation({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		packageName: input.savedPackage.name,
+	})
+	return { ...canonical, cookiePrefix }
+}
+
+function hostedPackageAppPublicLocation(input: {
+	savedPackage: { name: string }
+	runtime: {
+		servingUsername?: string
+		hostedOrigin?: string
+		mount?: PackageAppMount
+	}
+}) {
 	const username =
 		input.runtime.servingUsername ??
 		getUsernameFromPackageName(input.savedPackage.name)
-	const cookiePrefix = await packageAppCookiePrefix(input.savedPackage.id)
 	// Public URLs use the name leaf (Kent: slug = leaf). Keep kodyId on the
 	// package context as identity; only the path segment switches to the leaf.
 	const urlSlug = getPackageNameLeaf(input.savedPackage.name)
@@ -4185,17 +4331,9 @@ async function buildPackageAppPublicContext(input: {
 		return {
 			appBasePath,
 			hostedUrl: `${input.runtime.hostedOrigin.replace(/\/+$/, '')}${appBasePath}`,
-			cookiePrefix,
 		}
 	}
-	// Background/synthetic callers get the canonical hosted URL, the same one
-	// non-app runs read in packageContext.
-	const canonical = await resolveCanonicalPackageAppLocation({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		packageName: input.savedPackage.name,
-	})
-	return { ...canonical, cookiePrefix }
+	return null
 }
 
 function resolvePackageAppManifest(input: {
@@ -4465,6 +4603,85 @@ async function loadPackageAppReadOnlyStorageIds(input: {
 	}
 }
 
+function startPackageAppBuildReads(input: {
+	env: Env
+	userId: OwnerId
+	savedPackage: { id: string; publishedCommit: string | null }
+}) {
+	const { env, savedPackage } = input
+	const capabilityAllowance =
+		typeof env.APP_DB?.prepare === 'function'
+			? loadPackageAppCapabilityAllowance(env.APP_DB, {
+					packageId: savedPackage.id,
+					publishedCommit: savedPackage.publishedCommit,
+				})
+			: Promise.resolve([] as Array<string>)
+	const readOnlyStorageIds = loadPackageAppReadOnlyStorageIds({
+		env,
+		orgId: input.userId,
+		packageId: savedPackage.id,
+		publishedCommit: savedPackage.publishedCommit,
+	})
+	capabilityAllowance.catch(() => {}) // Observed by the build if admitted.
+	readOnlyStorageIds.catch(() => {}) // Observed by the build if admitted.
+	return { capabilityAllowance, readOnlyStorageIds }
+}
+
+type PackageAppBuildRead = {
+	cacheKey: string
+	reads: ReturnType<typeof startPackageAppBuildReads>
+	rawTemplate?: Promise<unknown>
+}
+
+/** Start request-independent package-app build reads before manifest work. */
+export function prefetchPackageAppBuild(input: {
+	env: Env
+	baseUrl: string
+	userId: OwnerId
+	savedPackage: { id: string; kodyId: string; name: string; sourceId: string }
+	publishedCommit: string
+	runtime: {
+		servingUsername: string
+		hostedOrigin: string
+		mount: PackageAppMount
+	}
+}): PackageAppBuildRead | undefined {
+	let hosted: ReturnType<typeof hostedPackageAppPublicLocation>
+	try {
+		hosted = hostedPackageAppPublicLocation(input)
+	} catch {
+		return undefined
+	}
+	if (!hosted) return
+	const cacheKey = createPackageAppWorkerCacheKey({
+		...hosted,
+		userId: input.userId,
+		orgSlug: input.runtime.servingUsername,
+		packageId: input.savedPackage.id,
+		kodyId: input.savedPackage.kodyId,
+		sourceId: input.savedPackage.sourceId,
+		publishedCommit: input.publishedCommit,
+		baseUrl: input.baseUrl,
+	})
+	if (!cacheKey || packageAppWorkerOptionsCache.get(cacheKey)) return
+	const reads = startPackageAppBuildReads({
+		...input,
+		savedPackage: {
+			...input.savedPackage,
+			publishedCommit: input.publishedCommit,
+		},
+	})
+	const rawTemplate = hasPublishedRuntimeArtifacts(input.env)
+		? readRawPackageAppWorkerTemplate({
+				env: input.env,
+				sourceId: input.savedPackage.sourceId,
+				publishedCommit: input.publishedCommit,
+			})
+		: undefined
+	rawTemplate?.catch(() => {}) // Observed by the template reader if admitted.
+	return { cacheKey, reads, ...(rawTemplate && { rawTemplate }) }
+}
+
 async function buildPackageAppWorkerOptionsUncached(
 	input: {
 		env: Env
@@ -4491,6 +4708,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			mount?: PackageAppMount
 		}
 		serverTiming?: Array<ServerTimingEntry>
+		buildRead?: PackageAppBuildRead
 	},
 	/**
 	 * The build cache key when this build is cached under a stable worker id;
@@ -4505,51 +4723,57 @@ async function buildPackageAppWorkerOptionsUncached(
 		sourceFiles: input.sourceFiles,
 		savedPackage: input.savedPackage,
 	})
-	// Starts before the template read so the D1 allowance row overlaps it.
-	const capabilityAllowancePending = (
-		typeof input.env.APP_DB?.prepare === 'function'
-			? loadPackageAppCapabilityAllowance(input.env.APP_DB, {
-					packageId: input.savedPackage.id,
-					publishedCommit: input.savedPackage.publishedCommit,
-				})
-			: Promise.resolve([] as Array<string>)
-	).catch((error: unknown) => {
-		if (!/no such table/i.test(String(error))) {
-			console.warn('package-app-capability-allowance-load-failed', error)
-		}
-		return [] as Array<string>
-	})
-	const readOnlyStorageIdsPending = loadPackageAppReadOnlyStorageIds({
-		env: input.env,
-		orgId: input.userId,
-		packageId: input.savedPackage.id,
-		publishedCommit: input.savedPackage.publishedCommit,
-	})
-	// The build awaits this later; a lookup that fails before then still throws there.
-	readOnlyStorageIdsPending.catch(() => {})
+	const prefetch =
+		input.buildRead?.cacheKey === bindingCacheKey ? input.buildRead : undefined
+	const reads = prefetch?.reads ?? startPackageAppBuildReads(input)
+	const capabilityAllowancePending = reads.capabilityAllowance.catch(
+		(error: unknown) => {
+			if (!/no such table/i.test(String(error))) {
+				console.warn('package-app-capability-allowance-load-failed', error)
+			}
+			return [] as Array<string>
+		},
+	)
+	const readOnlyStorageIdsPending = reads.readOnlyStorageIds
+	const rootLocation = input.runtime.hostedOrigin
+		? resolvePackageAppRunLocation({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				savedPackage: { name: input.savedPackage.name, hasApp: true },
+			})
+		: Promise.resolve({
+				hostedUrl: publicContext.hostedUrl,
+				appBasePath: publicContext.appBasePath,
+			})
+	rootLocation.catch(() => {}) // Awaited after hydration to preserve error order.
 	const published = await pushServerTiming(
 		input.serverTiming,
 		'appTemplate',
 		() =>
-			readPublishedPackageAppWorkerTemplate({
-				env: input.env,
-				manifest,
-				savedPackage: input.savedPackage,
-			}),
+			tracePackageAppPhase('kody.app.published_template', () =>
+				readPublishedPackageAppWorkerTemplate({
+					env: input.env,
+					manifest,
+					savedPackage: input.savedPackage,
+					...(prefetch?.rawTemplate && { rawApp: prefetch.rawTemplate }),
+				}),
+			),
 	)
 	const [bundled, clientArtifact, capabilityAllowance] = await Promise.all([
 		published?.bundled ??
-			resolvePackageAppBundledArtifact({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				source: input.source,
-				manifest,
-				savedPackage: input.savedPackage,
-				loadSourceFiles: input.loadSourceFiles,
-				sourceFiles: input.sourceFiles,
-				pinnedCommit: input.pinnedCommit,
-			}),
+			tracePackageAppPhase('kody.app.bundle_artifacts', () =>
+				resolvePackageAppBundledArtifact({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: input.userId,
+					source: input.source,
+					manifest,
+					savedPackage: input.savedPackage,
+					loadSourceFiles: input.loadSourceFiles,
+					sourceFiles: input.sourceFiles,
+					pinnedCommit: input.pinnedCommit,
+				}),
+			),
 		published && published.client !== undefined
 			? published.client
 			: resolvePackageAppClientArtifact({
@@ -4600,6 +4824,7 @@ async function buildPackageAppWorkerOptionsUncached(
 		env: input.env,
 		baseUrl: input.baseUrl,
 		packageIds: packageStorageGrantIds,
+		root: { packageId: input.savedPackage.id, location: rootLocation },
 	})
 	// Per-build capability for the trusted per-package bindings (GHSA-5fv3).
 	// Embedded only in the wrapper's module scope and the bridge props. A
@@ -4627,6 +4852,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			}).map((origin) => origin.hostname),
 			packageAppCookiePrefix: publicContext.cookiePrefix,
 			clockOffsetMs: kodyDevClockOffsetMs(input.env),
+			exposeDevErrors: isKodyDevStack(input.env),
 		}),
 	}
 	// The cached template is identity-free: no visitor, request context, or
@@ -4736,6 +4962,7 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	env: Env
 	manifest: AuthoredPackageJson
 	savedPackage: { sourceId: string; publishedCommit: string | null }
+	rawApp?: Promise<unknown>
 }): Promise<{
 	bundled: ReturnType<typeof servePublishedAppArtifact> | null
 	client: { mainModule: string } | null | undefined
@@ -4751,6 +4978,7 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 			publishedCommit,
 			appEntry,
 			clientEntry: getPackageAppClientEntryPath(input.manifest),
+			...(input.rawApp && { rawApp: input.rawApp }),
 		})
 		const app =
 			parts.app && !(await isUnrepairablePreBindingArtifact(parts.app))
@@ -4826,6 +5054,8 @@ export async function buildPackageAppWorker(input: {
 	loadSourceFiles?: () => Promise<Record<string, string>>
 	sourceFiles?: Record<string, string>
 	pinnedCommit?: string | null
+	usageRead?: PackageAppUsageRead
+	buildRead?: PackageAppBuildRead
 	runtime: {
 		callerContext: ReturnType<typeof createMcpCallerContext>
 		servingUsername?: string
@@ -4868,6 +5098,7 @@ export async function buildPackageAppWorker(input: {
 			env: input.env,
 			ownerId: billedOrgId,
 			actorId: request?.actor?.userId ?? null,
+			...(input.usageRead && { prefetched: input.usageRead }),
 			waitUntil: input.waitUntil ?? scheduleWorkerWaitUntil,
 			check: () =>
 				assertWithinComputeInclude({
@@ -5008,8 +5239,7 @@ export async function buildPackageAppWorker(input: {
 		// would then skip without a `dynamic_worker_day` event. The loopback
 		// bindings are minted in this request: the loader may (re)load the
 		// isolate from any request that reuses the cached build.
-		// Cold-start markers: whether this request built the worker options, and
-		// whether the loader ran the factory (a new isolate for this worker id).
+		// The wrapper reports isolate warmth once fetch runs.
 		input.serverTiming?.push({
 			name: 'appBuild',
 			durationMs: 0,
@@ -5032,10 +5262,8 @@ export async function buildPackageAppWorker(input: {
 			warmLoaderId && kodyDevColdIsolates(input.env)
 				? `${warmLoaderId}-cold-${crypto.randomUUID()}`
 				: warmLoaderId
-		let loadedNewIsolate = false
 		const stub = loaderId
 			? input.env.APP_LOADER.get(loaderId, () => {
-					loadedNewIsolate = true
 					return materializePackageAppWorkerOptions(
 						build.template,
 						requestVisit,
@@ -5050,13 +5278,6 @@ export async function buildPackageAppWorker(input: {
 						requestVisit,
 					),
 				})
-		if (loaderId) {
-			input.serverTiming?.push({
-				name: 'appIsolate',
-				durationMs: 0,
-				desc: loadedNewIsolate ? 'new' : 'reuse',
-			})
-		}
 		const billedWorkerId = build.billingWorkerId ?? build.workerId
 		if (billedWorkerId) {
 			schedulePackageAppUniqueWorkerDay({

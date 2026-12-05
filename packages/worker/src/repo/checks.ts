@@ -1,6 +1,8 @@
+import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import type { PublishBuildTypecheckTarget } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import {
 	findPackageWasmExternalProblems,
 	findPackageWasmProvenanceProblems,
@@ -66,7 +68,10 @@ import {
 	collectStaticKodyPackageImportsFromFiles,
 	isTypeDeclarationFilePath,
 } from '#worker/package-runtime/static-kody-imports.ts'
-import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
+import {
+	parseModuleSourceForImports,
+	type ModuleAstNode,
+} from '#worker/module-source.ts'
 import {
 	importWorkerBundler,
 	importWorkerBundlerTypescript,
@@ -82,10 +87,10 @@ import {
 } from './published-entrypoint-checks.ts'
 import {
 	createIsolatedCheckPhaseRunner,
+	IsolatedCredentialScanFailure,
 	isolatedBundleChunkConcurrency,
 	isolatedBundleChunkSize,
 	isolatedTypecheckChunkSize,
-	type IsolatedCheckPhaseOutcome,
 	type IsolatedCheckPhaseRunner,
 } from './isolated-check-phases.ts'
 import {
@@ -101,6 +106,7 @@ import {
 import { validateRequiredPackageDocs } from './required-package-docs.ts'
 import { validatePackageSkills } from '#worker/package-registry/package-skills.ts'
 import { listScannableModulePaths } from '#worker/credentials/module-placeholder-scan.ts'
+import { credentialScanWorkingFiles } from '#worker/credentials/credential-stamp.ts'
 import {
 	findFetchBodiesMissingSecretResolution,
 	formatFetchBodySecretResolutionWarning,
@@ -115,6 +121,7 @@ import {
 import { partitionSecretPlaceholderRequestPlacementHits } from '#worker/credentials/secret-placeholder-request-placement-allowance.ts'
 import {
 	buildCredentialPatternCheck,
+	scanPlannedCredentialStamp,
 	type CredentialPatternCheckResult,
 } from './credential-pattern-check.ts'
 import {
@@ -132,7 +139,10 @@ import {
 	type RepoCheckStep,
 } from './isolated-runner-limit-message.ts'
 import { publishSizeHints } from './publish-size-hints.ts'
-import { credentialNeedKeyNotes } from '#worker/credentials/credential-needs.ts'
+import {
+	credentialNeedKeyNotes,
+	implicitWebhookCredentialNeeds,
+} from '#worker/credentials/credential-needs.ts'
 import { computeCredentialNeedsClosure } from '#worker/credentials/credential-needs-closure.ts'
 import { republishedNeedsNote } from '#worker/enablements/republish-needs-note.ts'
 import { createSavedPackageClosureLoader } from '#worker/package-codemods/package-app-capability-closure.ts'
@@ -579,9 +589,19 @@ type KodyStorageRuntime = {
   get(key: string): Promise<unknown>;
   list(options?: KodyCapabilityArgs): Promise<unknown>;
   sql(query: string, params?: Array<KodyJsonValue>): Promise<unknown>;
+  sqlBatch(statements: Array<{ query: string; params?: unknown[] }>): Promise<Array<KodyStorageSqlResult>>;
   set(key: string, value: KodyJsonValue): Promise<unknown>;
   delete(key: string): Promise<unknown>;
   clear(): Promise<unknown>;
+};
+type KodyStorageSqlResult = {
+  columns: string[];
+  rows: Array<Record<string, string | number | null>>;
+  rowCount: number;
+  rowsRead: number;
+  rowsWritten: number;
+  truncated: boolean;
+  warning: string | null;
 };
 /**
  * Read-only handle on the same bucket: no set, delete, or clear, and sql
@@ -712,6 +732,13 @@ declare module "kody:runtime" {
     /** Set when an explicit pick has no provider and could resolve on its own. */
     readonly hint?: string;
     fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+    /**
+     * HMAC accepts \`hmac-sha256\` or \`hmac-sha1\` and exactly one of \`message\` or
+     * \`payload\`. Use \`{ type: "timestamp.body", timestamp, body }\` or
+     * \`{ type: "url.form-sorted", url, body, formFields? }\` to sign a webhook
+     * payload. The body is a string or ArrayBuffer; formFields is "received"
+     * (default) or "dedupe".
+     */
     sign?: (operation: Record<string, unknown>) => Promise<string>;
     callTool?: (tool: string, args?: Record<string, unknown>) => Promise<unknown>;
   };
@@ -785,11 +812,7 @@ export type PackageBundleTarget = {
  * `module` entrypoints are `package.json#exports` modules, which may expose
  * only named exports.
  */
-export type PackageTypecheckTarget = {
-	path: string
-	kind: 'callable' | 'module'
-	emittedEventTopics: Array<string>
-}
+export type PackageTypecheckTarget = PublishBuildTypecheckTarget
 
 function buildBundleTargetKey(target: PackageBundleTarget) {
 	return `${target.path}:${target.bundleKind}`
@@ -838,7 +861,8 @@ function collectPackageBundleTargets(manifest: AuthoredPackageJson) {
 	return Array.from(targets.values()).sort(compareBundleTargets)
 }
 
-function collectPackageTypecheckTargets(manifest: AuthoredPackageJson) {
+/** Collect callable and module entrypoints that the package typecheck covers. */
+export function collectPackageTypecheckTargets(manifest: AuthoredPackageJson) {
 	const targets = new Map<string, PackageTypecheckTarget>()
 	const emittedEventTopics = Object.keys(manifest.kody.emits ?? {})
 	const remember = (path: string, kind: PackageTypecheckTarget['kind']) => {
@@ -1087,8 +1111,9 @@ function isUnavailablePackageTypesDiagnostic(diagnostic: TypecheckDiagnostic) {
 async function collectReachableTypecheckSourceFiles(input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
+	rootManifest?: AuthoredPackageJson
 }) {
-	const rootPackage = readRootPackage(input.sourceFiles)
+	const rootPackage = readRootPackage(input.sourceFiles, input.rootManifest)
 	const paths = new Set<string>()
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	for (const target of input.targets) {
@@ -1274,7 +1299,7 @@ const maxAmbientStorageReportedFiles = 5
 async function moduleImportsAmbientStorage(source: string, filePath: string) {
 	let parsed: ModuleAstNode
 	try {
-		parsed = (await parseModuleSource(source, {
+		parsed = (await parseModuleSourceForImports(source, {
 			filePath,
 		})) as unknown as ModuleAstNode
 	} catch (error) {
@@ -1420,19 +1445,20 @@ async function buildLintCheck(sourceFiles: Record<string, string>): Promise<{
  */
 export async function runPackageTypecheckForSourceTree(input: {
 	sourceFiles: Record<string, string>
-	manifest: AuthoredPackageJson
+	targets: Array<PackageTypecheckTarget>
+	rootManifest?: AuthoredPackageJson
 }) {
-	const packageTypecheckTargets = collectPackageTypecheckTargets(input.manifest)
 	const targets =
 		input.sourceFiles[repoChecksSyntheticTsconfigPath] == null
-			? packageTypecheckTargets.filter((target) => target.kind === 'callable')
-			: packageTypecheckTargets
+			? input.targets.filter((target) => target.kind === 'callable')
+			: input.targets
 	if (targets.length === 0) {
 		return { ok: true, message: 'No typecheck targets.' }
 	}
 	return await runPackageTypecheckLanguageService({
 		sourceFiles: input.sourceFiles,
 		targets,
+		rootManifest: input.rootManifest,
 	})
 }
 
@@ -1444,6 +1470,7 @@ export async function runPackageTypecheckForSourceTree(input: {
 export async function runPackageTypecheckLanguageService(input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
+	rootManifest?: AuthoredPackageJson
 }): Promise<{ ok: boolean; message: string }> {
 	const { createFileSystemSnapshot } = await loadWorkerBundlerSnapshotTools()
 	const snapshot = await createFileSystemSnapshot(
@@ -1481,6 +1508,7 @@ export async function runPackageTypecheckLanguageService(input: {
 				: await collectReachableTypecheckSourceFiles({
 						sourceFiles: input.sourceFiles,
 						targets: input.targets,
+						rootManifest: input.rootManifest,
 					})
 		const diagnostics = getPackageTypecheckDiagnostics({
 			targets: input.targets,
@@ -1655,8 +1683,14 @@ async function buildCredentialNeedsCheck(input: {
 	sourceId?: string
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
+	importNodesCache: ModuleImportNodesCache
 }): Promise<RepoCheckResult | null> {
 	const notes = credentialNeedKeyNotes(input.manifest.kody.credentials)
+	for (const need of implicitWebhookCredentialNeeds(input.manifest)) {
+		notes.push(
+			`Webhook credential need "${need.key}" is implicit. Declare it in kody.credentials with a description.`,
+		)
+	}
 	let conflicts: Array<string> = []
 	if (input.env && input.userId) {
 		try {
@@ -1665,6 +1699,7 @@ async function buildCredentialNeedsCheck(input: {
 				userId: input.userId,
 				manifest: input.manifest,
 				files: input.sourceFiles,
+				importNodesCache: input.importNodesCache,
 			})
 			conflicts = closure.conflicts
 			const republished =
@@ -1748,21 +1783,11 @@ function credentialScanPackageName(sourceFiles: Record<string, string>) {
 	}
 }
 
-/** An isolated credential scan phase that did not return its result. */
-class IsolatedCredentialScanFailure extends Error {
-	readonly outcome: IsolatedCheckPhaseOutcome
-
-	constructor(outcome: IsolatedCheckPhaseOutcome) {
-		super(outcome.message)
-		this.name = 'IsolatedCredentialScanFailure'
-		this.outcome = outcome
-	}
-}
-
 function isolatedCredentialTreeScanner(input: {
 	runner: IsolatedCheckPhaseRunner
 	stagingKey: string
 	userId: string
+	stampOnly?: boolean
 }): CredentialTreeModuleScanner {
 	const { runner, stagingKey, userId } = input
 	return {
@@ -1772,6 +1797,7 @@ function isolatedCredentialTreeScanner(input: {
 				stagingKey,
 				userId,
 				maxChunkAstNodes: isolatedCredentialScanChunkAstNodes,
+				...(input.stampOnly ? { stampOnly: true } : {}),
 			})
 			if (!outcome.credentialPlan) {
 				throw new IsolatedCredentialScanFailure(outcome)
@@ -1798,6 +1824,69 @@ function isolatedCredentialTreeScanner(input: {
 	}
 }
 
+/** Scan a large published source tree's credential stamp in a throwaway isolate. */
+export async function scanPublishedCredentialStampInIsolation(input: {
+	sourceFiles: Record<string, string>
+	env: Env
+	userId: string
+	secretProviders: ResolvedSecretProviderSlots
+}) {
+	const { sourceFiles, env, userId, secretProviders } = input
+	if (
+		credentialScanSourceBytes(sourceFiles) <
+		isolatedCredentialScanMinSourceBytes
+	) {
+		return null
+	}
+	const runner = createIsolatedCheckPhaseRunner(env)
+	if (!runner) return null
+	const stagingKey = await runner.stage({
+		userId,
+		sourceFiles: await credentialScanWorkingFiles(sourceFiles),
+	})
+	try {
+		const scanner = isolatedCredentialTreeScanner({
+			runner,
+			stagingKey,
+			userId,
+			stampOnly: true,
+		})
+		const plan = await scanner.plan()
+		if ('sizeLimitMessage' in plan || !plan.dependencyChunks) {
+			throw new Error(
+				'Isolated credential stamp scan did not return a stamp plan.',
+			)
+		}
+		const scan = await scanPlannedCredentialStamp({
+			manifest: sourceFiles['package.json'],
+			plan: plan.stamp,
+			scanner: {
+				chunks: async (requests) => (await scanner.modules(requests)).flat(),
+			},
+			secretProviders,
+		})
+		const dependencies = await mapPool(
+			plan.dependencyChunks.filter((paths) => paths.length > 0),
+			isolatedCredentialScanChunkConcurrency,
+			async (paths) => {
+				const outcome = await runner.run({
+					phase: 'credentials-stamp-imports',
+					stagingKey,
+					userId,
+					paths,
+				})
+				if (!outcome.credentialDependencyNames) {
+					throw new IsolatedCredentialScanFailure(outcome)
+				}
+				return outcome.credentialDependencyNames
+			},
+		)
+		return { scan, dependencyNames: dependencies.flat() }
+	} finally {
+		await runner.discard(stagingKey)
+	}
+}
+
 async function runCredentialPatternCheck(input: {
 	sourceFiles: Record<string, string>
 	env?: Env
@@ -1820,7 +1909,7 @@ async function runCredentialPatternCheck(input: {
 	}
 	const stagingKey = await runner.stage({
 		userId: input.userId,
-		sourceFiles: input.sourceFiles,
+		sourceFiles: await credentialScanWorkingFiles(input.sourceFiles),
 	})
 	// Only this cloud check fills and reads the cache, with results its own
 	// isolates produced. A module whose result is not held is walked again.
@@ -2143,8 +2232,9 @@ export async function runRepoChecks(input: {
 				...(credentialPatternCheck.requestPlacementHits
 					? { hits: credentialPatternCheck.requestPlacementHits }
 					: {}),
-				...(input.env?.APP_DB ? { db: input.env.APP_DB } : {}),
+				...(input.env?.APP_DB ? { env: input.env } : {}),
 				...(input.userId ? { ownerId: input.userId } : {}),
+				...(input.sourceId ? { sourceId: input.sourceId } : {}),
 				...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
 			})
 		: null
@@ -2174,12 +2264,14 @@ export async function runRepoChecks(input: {
 		return toRepoCheckRunResult({ results, manifest, sourceFiles })
 	}
 	await input.onStep?.('package-checks')
+	const packageImportNodesCache: ModuleImportNodesCache = new Map()
 	const credentialNeedsCheck = await buildCredentialNeedsCheck({
 		env: input.env,
 		userId: input.userId,
 		...(input.sourceId ? { sourceId: input.sourceId } : {}),
 		manifest,
 		sourceFiles,
+		importNodesCache: packageImportNodesCache,
 	})
 	if (credentialNeedsCheck) {
 		results.push(credentialNeedsCheck)
@@ -2190,6 +2282,7 @@ export async function runRepoChecks(input: {
 	const capabilityDeclarationCheck = await buildCapabilityDeclarationCheck({
 		manifest,
 		sourceFiles,
+		importNodesCache: packageImportNodesCache,
 		...(input.followCapabilityImports !== false &&
 		input.env &&
 		input.baseUrl &&
@@ -2219,8 +2312,13 @@ export async function runRepoChecks(input: {
 			sourceFiles,
 			clientDeclared: getPackageAppClientEntryPath(manifest) !== null,
 		}),
-		await validatePackageAppGraphSeparation({ manifest, sourceFiles }),
+		await validatePackageAppGraphSeparation({
+			manifest,
+			sourceFiles,
+			importNodesCache: packageImportNodesCache,
+		}),
 	]
+	packageImportNodesCache.clear()
 	const failedPackageAppSurfaceCheck = packageAppSurfaceChecks.find(
 		(check) => !check.ok,
 	)
@@ -2297,7 +2395,7 @@ export async function runRepoChecks(input: {
 	) {
 		const graph = await loadReachableStaticKodyDependencyEdges({
 			env: input.env,
-			baseUrl: input.baseUrl ?? input.sourceRoot,
+			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
 			userId: input.userId,
 			rootPackageName: manifest.name,
 			rootDependencies: getDeclaredStaticKodyPackageDependencies(manifest),
@@ -2364,7 +2462,7 @@ export async function runRepoChecks(input: {
 		input.env && input.userId
 			? {
 					env: input.env,
-					baseUrl: input.baseUrl ?? input.sourceRoot,
+					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
 					userId: input.userId,
 				}
 			: null
@@ -2618,47 +2716,18 @@ export async function runRepoChecks(input: {
 			return null
 		}
 
-		const cheapBundleCheckResult = async (): Promise<{
-			ok: boolean
-			message: string
-		}> => {
-			if (missingBundleTargets.length > 0) {
-				return {
-					ok: false,
-					message: formatBundleCheckMessage({
-						missingEntryPoints: missingBundleTargets,
-						targetCount: bundleTargets.length,
-					}),
-				}
-			}
-			if (
+		const cheapBundleCheckResult = () => ({
+			ok: missingBundleTargets.length === 0,
+			message:
 				input.deferBundleCheckToRebuild === true &&
+				missingBundleTargets.length === 0 &&
 				bundleTargets.length > 0
-			) {
-				// Rebuild runs after the tip moves, so refuse imports esbuild
-				// could never resolve before promotion.
-				// `.wasm` imports pass the gate in runBundlePhase; the rebuild's
-				// Wasm plugin validates their bytes.
-				const { unresolved } = await getUnbundleableImports()
-				if (unresolved.length > 0) {
-					return {
-						ok: false,
-						message: formatUnresolvedRelativeImportsMessage(unresolved),
-					}
-				}
-				return {
-					ok: true,
-					message: deferredBundleCheckMessage,
-				}
-			}
-			return {
-				ok: true,
-				message: formatBundleCheckMessage({
-					missingEntryPoints: missingBundleTargets,
-					targetCount: bundleTargets.length,
-				}),
-			}
-		}
+					? deferredBundleCheckMessage
+					: formatBundleCheckMessage({
+							missingEntryPoints: missingBundleTargets,
+							targetCount: bundleTargets.length,
+						}),
+		})
 
 		const runBundlePhase = async (): Promise<{
 			ok: boolean
@@ -2667,17 +2736,23 @@ export async function runRepoChecks(input: {
 		}> => {
 			const wasmGate = await wasmImportsGateResult()
 			if (wasmGate) return wasmGate
+			if (missingBundleTargets.length === 0 && bundleTargets.length > 0) {
+				const { unresolved } = await getUnbundleableImports()
+				if (unresolved.length > 0) {
+					return {
+						ok: false,
+						message: formatUnresolvedRelativeImportsMessage(unresolved),
+					}
+				}
+			}
 			if (input.deferBundleCheckToRebuild === true) {
-				return await cheapBundleCheckResult()
+				return cheapBundleCheckResult()
 			}
 			const { value } = await timePublishExternalPushPhase(
 				{ phase: 'checks/bundle', timings: input.phaseTimings },
 				async () => {
-					if (missingBundleTargets.length > 0) {
-						return await cheapBundleCheckResult()
-					}
-					if (!bundleContext) {
-						return await cheapBundleCheckResult()
+					if (missingBundleTargets.length > 0 || !bundleContext) {
+						return cheapBundleCheckResult()
 					}
 					if (isolatedRunner && stagingKey) {
 						return await runChunkedBundleValidation({
@@ -2842,19 +2917,23 @@ async function secretPlaceholderRequestPlacementNotice(input: {
 	mode: SecretPlaceholderRequestPlacementMode
 	/** Already found by the isolated credentials phase. */
 	hits?: ReadonlyArray<SecretPlaceholderRequestPlacementHit>
-	db?: D1Database
+	env?: Env
 	ownerId?: string
+	/** The saved package's source row; absent before its first publish. */
+	sourceId?: string
 	baseUrl?: string
 }): Promise<{ blocks: boolean; message: string } | null> {
 	const hits =
 		input.hits ??
 		(await findSecretPlaceholderRequestPlacements(input.sourceFiles))
+	const { env, ownerId, baseUrl } = input
 	const split =
-		input.mode === 'fail' && input.db && input.ownerId && input.baseUrl
+		input.mode === 'fail' && env && ownerId && baseUrl && hits.length > 0
 			? await partitionSecretPlaceholderRequestPlacementHits({
-					db: input.db,
-					ownerId: input.ownerId,
-					baseUrl: input.baseUrl,
+					env,
+					ownerId,
+					sourceId: input.sourceId ?? null,
+					baseUrl,
 					hits,
 				})
 			: { blocked: [...hits], allowed: [] }

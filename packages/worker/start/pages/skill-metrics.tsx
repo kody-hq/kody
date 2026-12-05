@@ -27,6 +27,63 @@ const skillColors = [
 	chartColor.teal,
 ]
 
+export function SkillMetricsPlaceholder() {
+	return (
+		<section
+			css={{ ...dashboardPanelCss, height: '100%' }}
+			aria-label="Skills overview"
+		>
+			<div css={dashboardHeaderCss}>
+				<h2 css={dashboardHeadingCss}>{renderIcon('chart')} Skills</h2>
+				<span css={dashboardLinkCss}>View all</span>
+			</div>
+			<div
+				css={{ padding: `0 ${spacing.lg} ${spacing.md}` }}
+				aria-hidden="true"
+			>
+				<div
+					css={{
+						display: 'flex',
+						gap: spacing.lg,
+						marginBottom: spacing.md,
+					}}
+				>
+					{Array.from({ length: 3 }, (_, index) => (
+						<div key={index}>
+							<span
+								css={{
+									display: 'block',
+									width: '4.5rem',
+									height: '0.75rem',
+									marginBottom: spacing.xs,
+									borderRadius: '999px',
+									background: colors.borderSubtle,
+								}}
+							/>
+							<span
+								css={{
+									display: 'block',
+									width: '2.5rem',
+									height: '1.75rem',
+									borderRadius: '0.25rem',
+									background: colors.borderSubtle,
+								}}
+							/>
+						</div>
+					))}
+				</div>
+				<div
+					css={{
+						height: 100,
+						borderRadius: '0.5rem',
+						background: colors.borderSubtle,
+					}}
+				/>
+			</div>
+		</section>
+	)
+}
+
 const channelLabels: Record<SkillReadChannel, string> = {
 	'skills-page': 'Skills viewer',
 	'mcp-resource': 'MCP resource',

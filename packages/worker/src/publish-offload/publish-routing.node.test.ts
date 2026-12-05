@@ -1,3 +1,5 @@
+import type * as ContextDispatchModule from './context-dispatch.ts'
+import type * as StoreModule from './store.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	decidePublishRoute,
@@ -14,11 +16,11 @@ const dispatch = vi.hoisted(() => ({
 }))
 
 vi.mock('./context-dispatch.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('./context-dispatch.ts')>()),
+	...(await importOriginal<typeof ContextDispatchModule>()),
 	dispatchContextPublishBuild: async () => dispatch.result,
 }))
 vi.mock('./store.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('./store.ts')>()),
+	...(await importOriginal<typeof StoreModule>()),
 	createPublishBuild: async () => ({ buildId: 'pb_1', ticket: 'kpb_1' }),
 	discardUnstartedPublishBuild: dispatch.discard,
 }))

@@ -76,6 +76,7 @@ export const platformFeedbackRetentionDays = 365
 export const publishedBundleArtifactRetentionDays = 30
 export const usageRollupRetentionMonths = 24
 export const featureFlagExposureRetentionDays = 90
+export const clientInstallRetentionDays = 180
 export const auditEventRetentionDays = 180
 export const stripeWebhookEventRetentionDays = 30
 export const agentPackageConversationUseRetentionDays =
@@ -136,6 +137,14 @@ export const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
 		batchSize: retentionDefaultBatchSize,
 		description:
 			'Local-dev/test flag exposure rollups keep 90 days, matching Analytics Engine retention for the production exposure stream; the metric readout window is the current month.',
+	},
+	{
+		table: 'client_installs',
+		scope: 'per-user',
+		retentionDays: clientInstallRetentionDays,
+		batchSize: retentionDefaultBatchSize,
+		description:
+			'Client version telemetry is deleted after 180 days without an observation.',
 	},
 	{
 		table: 'credential_local_read_events',
@@ -214,6 +223,7 @@ export type RetentionPruneResult = {
 	}
 	usageRollups: number
 	featureFlagExposureRollups: number
+	clientInstalls: number
 	credentialLocalReadEvents: number
 	credentialRawSigningEvents: number
 	auditEvents: number
@@ -629,6 +639,21 @@ export async function pruneFeatureFlagExposuresForRetention(input: {
 	})
 }
 
+export async function pruneClientInstallsForRetention(input: {
+	db: D1Database
+	now: Date
+}) {
+	const cutoff = cutoffIso(input.now, clientInstallRetentionDays)
+	return selectAndDeleteByIds({
+		db: input.db,
+		bindings: [cutoff, retentionDefaultBatchSize],
+		sql: 'SELECT id FROM client_installs WHERE last_seen_at < ? ORDER BY last_seen_at, id LIMIT ?',
+		table: 'client_installs',
+		idColumn: 'id',
+		deleteGuard: { sql: 'last_seen_at < ?', bindings: [cutoff] },
+	})
+}
+
 export async function pruneAuditEventsForRetention(input: {
 	db: D1Database
 	now?: Date
@@ -764,6 +789,7 @@ export async function pruneRetention(input: {
 		},
 		usageRollups: 0,
 		featureFlagExposureRollups: 0,
+		clientInstalls: 0,
 		credentialLocalReadEvents: 0,
 		credentialRawSigningEvents: 0,
 		auditEvents: 0,
@@ -889,6 +915,13 @@ export async function pruneRetention(input: {
 			() => pruneStripeWebhookEventsForRetention({ db, now }),
 			(count) => {
 				result.stripeWebhookEvents += count
+			},
+		),
+		countTask(
+			'client_installs',
+			() => pruneClientInstallsForRetention({ db, now }),
+			(count) => {
+				result.clientInstalls += count
 			},
 		),
 		countTask(

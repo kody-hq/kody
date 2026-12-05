@@ -459,3 +459,60 @@ export function isRepoSessionApplyPatchCallerMessage(message: string) {
 export function buildRepoApplyPatchParseCallerMessage(parseMessage: string) {
 	return `${repoApplyPatchCallerMessagePrefix} is malformed: ${parseMessage}. ${repoApplyPatchMalformedGuidance}`
 }
+
+/**
+ * Stable phrase when a session opened on an empty plain repo publishes before
+ * any file exists, so there is no commit to make the repo's first. Matched in
+ * MCP observability so the expected workflow miss stays out of Sentry.
+ */
+export const repoSessionEmptyPublishMessagePhrase =
+	'" has no files to publish yet.'
+
+export function buildRepoSessionEmptyPublishMessage(sessionId: string) {
+	return `Repo session "${sessionId}${repoSessionEmptyPublishMessagePhrase} Add files with repoEditFiles, then call repoPublishSession again.`
+}
+
+export function isRepoSessionEmptyPublishMessage(message: string) {
+	return (
+		message.startsWith('Repo session "') &&
+		message.includes(repoSessionEmptyPublishMessagePhrase)
+	)
+}
+
+/**
+ * Stable phrase when a session opened on an empty plain repo publishes or
+ * rebases after another writer gave the repo its first commit. The histories
+ * are unrelated, so the only repair is a new session. Caller-correctable.
+ */
+export const repoSessionEmptyBaseMovedMessagePhrase =
+	'" opened on an empty repo that now has commits from another writer.'
+
+export function buildRepoSessionEmptyBaseMovedMessage(sessionId: string) {
+	return `Repo session "${sessionId}${repoSessionEmptyBaseMovedMessagePhrase} Open a new repo session with repoOpenSession and reapply your changes there.`
+}
+
+export function isRepoSessionEmptyBaseMovedMessage(message: string) {
+	return (
+		message.startsWith('Repo session "') &&
+		message.includes(repoSessionEmptyBaseMovedMessagePhrase)
+	)
+}
+
+/**
+ * Stable phrase from RepoSession DO `openSession` when `default_branch` names a
+ * branch other than the source's default branch. Caller-correctable.
+ */
+export function isRepoSessionSourceBranchMismatchMessage(message: string) {
+	return (
+		message.startsWith('Source "') && message.includes('" is published from "')
+	)
+}
+
+/**
+ * Stable phrase from RepoSession DO `restoreFiles` when a requested path does
+ * not exist at the restore commit (agents guess paths or restore files they
+ * just created). Caller-correctable, so it stays out of Sentry.
+ */
+export function isRepoRestorePathNotFoundMessage(message: string) {
+	return message.startsWith('Path "') && message.includes('" was not found at ')
+}

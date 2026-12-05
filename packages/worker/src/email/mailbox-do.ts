@@ -549,9 +549,10 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 
 	async getMessage(input: {
 		messageId: string
+		includeTextBody?: boolean
 	}): Promise<MailboxMessageRecord | null> {
 		this.assertReadable()
-		return this.store.getMessage(input.messageId)
+		return this.store.getMessage(input.messageId, input.includeTextBody)
 	}
 
 	async getMessageByMessageIdHeader(input: {

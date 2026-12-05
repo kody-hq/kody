@@ -1,3 +1,5 @@
+import type * as RepoModule from '#worker/package-registry/repo.ts'
+import type * as ComputePackageCapabilitySetModule from '#worker/package-capabilities/compute-package-capability-set.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
@@ -52,8 +54,7 @@ const savedApp = vi.hoisted(() => ({ hasApp: false, isInternetVisible: false }))
 const capabilitySet = vi.hoisted(() => ({ entries: [] as Array<unknown> }))
 
 vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/package-registry/repo.ts')>()
+	const actual = await importOriginal<typeof RepoModule>()
 	return {
 		...actual,
 		getSavedPackageById: async (
@@ -69,9 +70,7 @@ vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
 vi.mock(
 	'#worker/package-capabilities/compute-package-capability-set.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/package-capabilities/compute-package-capability-set.ts')
-		>()),
+		...(await importOriginal<typeof ComputePackageCapabilitySetModule>()),
 		computePackageCapabilitySet: async () => ({
 			capabilitySet: { entries: capabilitySet.entries },
 			dependencySnapshot: { dependencies: [] },
@@ -534,6 +533,50 @@ test('grant needs are kept per commit for the approved fingerprint', async () =>
 	expect(await load('commit-1')).toEqual(grants)
 	// A newer commit has no needs until its publish records them.
 	expect(await load('commit-2')).toBeNull()
+})
+
+test('persisted app authority restores old credential permissions', async () => {
+	const t = await setup()
+	await t.publishAs(t.owner)
+	t.sqlite
+		.prepare(
+			'UPDATE package_app_authority SET profile_grants_commit = ?, profile_grants_json = ? WHERE package_id = ?',
+		)
+		.run(
+			'compat',
+			JSON.stringify([
+				{
+					resourceType: 'credential',
+					resourceId: 'secret',
+					permissions: ['secret:read', 'secret:view'],
+				},
+				{
+					resourceType: 'credential',
+					resourceId: 'integration',
+					permissions: ['integration:view', 'integration:read'],
+				},
+			]),
+			t.scope.packageId,
+		)
+	expect(
+		await loadPackageAppProfileGrantNeeds({
+			db: t.db,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+			commit: 'compat',
+		}),
+	).toEqual([
+		{
+			resourceType: 'credential',
+			resourceId: 'secret',
+			permissions: ['secret:read_local'],
+		},
+		{
+			resourceType: 'credential',
+			resourceId: 'integration',
+			permissions: ['integration:read'],
+		},
+	])
 })
 
 test('an approval applies only grants the publisher still holds live', async () => {

@@ -1,8 +1,14 @@
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { createMcpCallerContext } from '#mcp/context.ts'
 import type * as CapabilityRegistry from '#mcp/capabilities/registry.ts'
 import type * as SecretsService from '#mcp/secrets/service.ts'
 import type * as DeriveWaiting from '#mcp/waiting/derive-waiting.ts'
+import type * as Authorize from '#worker/authorization/authorize.ts'
 import type * as CommunityService from '#worker/community/service.ts'
 import type * as EntitlementsService from '#worker/entitlements/service.ts'
 import type * as IntegrationsService from '#worker/integrations/service.ts'
@@ -61,6 +67,7 @@ const mockModule = vi.hoisted(() => ({
 			},
 		}),
 	),
+	computeEffectivePermissions: vi.fn(),
 	getSavedPackageById: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
 	listSavedPackagesByUserId: vi.fn<
@@ -100,6 +107,30 @@ vi.mock('#mcp/capabilities/registry.ts', () => ({
 		>
 	) => mockModule.getCapabilityRegistryForContext(...args),
 }))
+
+vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof Authorize>()
+	return {
+		...actual,
+		computeEffectivePermissions: (
+			...args: Parameters<typeof Authorize.computeEffectivePermissions>
+		) => mockModule.computeEffectivePermissions(...args),
+		// Decides on the mocked grants; real grants are covered in
+		// search-detail-package-access.node.test.ts.
+		authorizePackageRead: async (
+			...[ctx, pkg]: Parameters<typeof Authorize.authorizePackageRead>
+		) => {
+			const access = await mockModule.computeEffectivePermissions(ctx)
+			if (!access) return
+			const decision = actual.checkPermission(
+				access,
+				'package:read',
+				actual.packageResource(pkg),
+			)
+			if (!decision.allowed) throw decision.error
+		},
+	}
+})
 
 vi.mock('#worker/community/fork-listing-relation.ts', () => ({
 	applySavedPackageForkListingAncestry: async ({
@@ -266,13 +297,14 @@ const signedInUser = {
 
 async function getSearchHandler(
 	user: typeof signedInUser | null = signedInUser,
+	callerContext: unknown = { baseUrl: 'https://example.com', user },
 ) {
 	const registerTool = vi.fn()
 	const state: Record<string, unknown> = {}
 	await registerSearchTool({
 		server: { registerTool } as never,
 		getEnv: vi.fn(() => ({ APP_DB: {} })),
-		getCallerContext: vi.fn(() => ({ baseUrl: 'https://example.com', user })),
+		getCallerContext: vi.fn(() => callerContext),
 		state,
 		setState: vi.fn((nextState: typeof state) => {
 			Object.assign(state, nextState)
@@ -793,6 +825,73 @@ test('search tool batches entity detail with per-ref isolation and preserves sin
 	})
 	expect(platformFailureCall?.[0]).not.toHaveProperty('callerError', true)
 	logMcpEventSpy.mockRestore()
+})
+
+test('entity batch returns package detail only for packages the caller can read', async () => {
+	mockModule.getSavedPackageById.mockImplementation(
+		async (_db: unknown, input: { packageId: string }) =>
+			['pkg-a', 'pkg-b'].includes(input.packageId)
+				? savedPackage(input.packageId)
+				: null,
+	)
+	const manifest = {
+		name: '@user/pkg',
+		exports: { '.': './index.ts' },
+		kody: { id: 'pkg' },
+	}
+	mockModule.loadPackageSourceBySourceId.mockReset()
+	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
+		manifest,
+		files: { 'package.json': JSON.stringify(manifest), 'index.ts': '' },
+	})
+	const callerContext = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl: 'https://example.com',
+		user: { ...signedInUser, userId: personIdFromStored('user-1') },
+	})
+	mockModule.computeEffectivePermissions.mockResolvedValue({
+		orgId: ownerIdFromStored('user-1'),
+		permissions: new Set<OrgPermission>(['search:read']),
+		isOwner: false,
+		resourcePermissions: new Map([
+			['package:pkg-a', new Set<OrgPermission>(['package:read'])],
+		]),
+		credentialScopes: null,
+	})
+	// The fixture env has no D1 for the session analytics write.
+	consoleWarn.mockImplementation(() => {})
+	const handler = await getSearchHandler(signedInUser, callerContext)
+
+	const response = await handler({
+		entity: [
+			'package:pkg-a#index.ts',
+			'package:pkg-b#index.ts',
+			'package:pkg-missing#index.ts',
+		],
+		conversationId: 'conv-batch-package-grants',
+	})
+
+	expect(response.isError).toBeUndefined()
+	expect(response.structuredContent.result).toEqual([
+		expect.objectContaining({ type: 'package', id: 'pkg-a' }),
+		{
+			entityRef: 'package:pkg-b#index.ts',
+			error: 'Saved package not found for this user.',
+		},
+		{
+			entityRef: 'package:pkg-missing#index.ts',
+			error: 'Saved package not found for this user.',
+		},
+	])
+	expect(mockModule.loadPackageSourceBySourceId).toHaveBeenCalledTimes(1)
+	// One request context, so the authorize cache loads grants once per batch.
+	const requests = new Set(
+		mockModule.computeEffectivePermissions.mock.calls.map(
+			([input]) => input.request,
+		),
+	)
+	expect([...requests]).toEqual([callerContext.request])
+	mockModule.computeEffectivePermissions.mockReset()
 })
 
 test('integration entity detail enriches related packages without bloating ranked search', async () => {

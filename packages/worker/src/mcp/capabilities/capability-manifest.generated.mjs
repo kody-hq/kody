@@ -3602,7 +3602,7 @@ export const capabilityManifest = {
 				{
 					"name": "waitingSummary",
 					"domain": "account",
-					"description": "List things currently waiting on the signed-in human: email verification, OAuth reconnects, your own paused automations (enablements whose run lost access it needs), expired secrets, MCP reconnects, locked-package publishes, plan caps, wizard resume, first-use setup (search, memory, execute, package, job, integration, secret, Discord membership), and an elevated open-error rate that still needs Activity triage. Ignored and resolved Activity errors do not keep that card around. This is a current-state queue, not run history — use runSummary for Activity. Vendor outages do not appear here.",
+					"description": "List things currently waiting on the signed-in human: email verification, OAuth reconnects, your own paused automations (enablements whose run lost access it needs), expired secrets, MCP reconnects, open package merge requests you can merge, publishes held for capability approval, plan caps, wizard resume, first-use setup (search, memory, execute, package, job, integration, secret, Discord membership), and an elevated open-error rate that still needs Activity triage. Ignored and resolved Activity errors do not keep that card around. This is a current-state queue, not run history — use runSummary for Activity. Vendor outages do not appear here.",
 					"keywords": [
 						"waiting",
 						"inbox",
@@ -3663,7 +3663,6 @@ export const capabilityManifest = {
 												"integration-auth",
 												"enablement-paused",
 												"secret-expired",
-												"publish-lock",
 												"publish-held",
 												"package-merge-requests",
 												"app-runs-as",
@@ -3726,12 +3725,12 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WaitingSummaryInput = Record<string, never>",
-					"outputTypeDefinition": "type WaitingSummaryOutput = {\n\tcount: number\n\twaiting_url: string\n\titems: Array<{\n\tid: string\n\tkind: \"verify-email\" | \"mcp-server\" | \"integration-auth\" | \"enablement-paused\" | \"secret-expired\" | \"publish-lock\" | \"publish-held\" | \"package-merge-requests\" | \"app-runs-as\" | \"app-call-denied\" | \"email-change\" | \"entitlement\" | \"error-rate\" | \"onboarding\" | \"first-use\" | \"context-elevation\" | \"context-misconfigured\" | \"context-open-shell\" | \"session-analytics-choice\"\n\ttitle: string\n\twhy: string\n\twho: \"you\"\n\tdo_label: string\n\thref: string\n\tseverity: \"block\" | \"degraded\" | \"setup\"\n}>\n}"
+					"outputTypeDefinition": "type WaitingSummaryOutput = {\n\tcount: number\n\twaiting_url: string\n\titems: Array<{\n\tid: string\n\tkind: \"verify-email\" | \"mcp-server\" | \"integration-auth\" | \"enablement-paused\" | \"secret-expired\" | \"publish-held\" | \"package-merge-requests\" | \"app-runs-as\" | \"app-call-denied\" | \"email-change\" | \"entitlement\" | \"error-rate\" | \"onboarding\" | \"first-use\" | \"context-elevation\" | \"context-misconfigured\" | \"context-open-shell\" | \"session-analytics-choice\"\n\ttitle: string\n\twhy: string\n\twho: \"you\"\n\tdo_label: string\n\thref: string\n\tseverity: \"block\" | \"degraded\" | \"setup\"\n}>\n}"
 				},
 				{
 					"name": "billingCheckoutLink",
 					"domain": "account",
-					"description": "Get a checkout link a person opens to upgrade an organization to Pro (start checkout, subscribe, apply a coupon or sale discount). Returns a kody.codes URL, never a payment page: hand it to the person. When they open it, Kody checks they are signed in and can manage billing for the organization, applies any running sale price they qualify for, and sends them to Stripe to pay. You cannot pay for them, and nothing is charged until they finish. Returns ok: false with a plain reason when checkout does not apply (already on a paid plan, no billing access, unknown organization, invalid plan or interval). An organization that already has a paid plan cannot use a promo: give the person `billingManageLink` instead. A new organization from `orgCreate` needs a connection to that organization first. `offer` says whether a running sale price will apply; when it will not, the link still works at the regular price.",
+					"description": "Get a checkout link a person opens to upgrade an organization to Pro (start checkout, subscribe, apply a coupon or sale discount). Returns a kody.codes URL, never a payment page: hand it to the person. When they open it, Kody checks they are signed in and can manage billing for the organization, applies any running sale price they qualify for, and sends them to Stripe to pay. You cannot pay for them, and nothing is charged until they finish. Returns ok: false with a plain reason when checkout does not apply (already on a paid plan, no billing access, unknown organization, invalid plan or interval). An organization on a Pro trial with no subscription has not paid, so it can check out. An organization that already has a paid plan cannot use a promo: give the person `billingManageLink` instead. A new organization from `orgCreate` needs a connection to that organization first. `offer` says whether a running sale price will apply; when it will not, the link still works at the regular price.",
 					"keywords": [
 						"billing",
 						"checkout",
@@ -3876,7 +3875,7 @@ export const capabilityManifest = {
 				{
 					"name": "billingManageLink",
 					"domain": "account",
-					"description": "Get the link to an organization's billing page, where a person changes or cancels a paid plan (manage a subscription, switch from a retired plan to current Pro, update billing). Returns a kody.codes URL to hand to the person. It starts no checkout and applies no promo: promos are for new subscriptions only, so use `billingCheckoutLink` for an organization on the Free plan. Returns ok: false with a plain reason when the caller cannot manage billing for the organization.",
+					"description": "Get the link to an organization's billing page, where a person changes or cancels a paid plan (manage a subscription, switch from a retired plan to current Pro, update billing). Returns a kody.codes URL to hand to the person. It starts no checkout and applies no promo: promos are for new subscriptions only, so use `billingCheckoutLink` for an organization on the Free plan or a Pro trial with no subscription. Returns ok: false with a plain reason when the caller cannot manage billing for the organization.",
 					"keywords": [
 						"billing",
 						"billing page",
@@ -5751,6 +5750,11 @@ export const capabilityManifest = {
 								"minimum": 0,
 								"maximum": 9007199254740991
 							},
+							"secretNeedOwners": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
 							"ownersFailed": {
 								"type": "array",
 								"items": {
@@ -5894,6 +5898,39 @@ export const capabilityManifest = {
 												}
 											]
 										},
+										"secretNeedMapped": {
+											"type": [
+												"boolean",
+												"null"
+											]
+										},
+										"secretNeeds": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"source": {
+														"type": "string",
+														"enum": [
+															"verification",
+															"prove"
+														]
+													},
+													"key": {
+														"type": "string"
+													},
+													"mapped": {
+														"type": "boolean"
+													}
+												},
+												"required": [
+													"source",
+													"key",
+													"mapped"
+												],
+												"additionalProperties": false
+											}
+										},
 										"delivered": {
 											"type": "integer",
 											"minimum": 0,
@@ -5917,6 +5954,8 @@ export const capabilityManifest = {
 										"enabled",
 										"status",
 										"verification",
+										"secretNeedMapped",
+										"secretNeeds",
 										"delivered",
 										"lastDeliveredAt"
 									],
@@ -5927,6 +5966,7 @@ export const capabilityManifest = {
 						"required": [
 							"since",
 							"endpointsScanned",
+							"secretNeedOwners",
 							"ownersFailed",
 							"truncated",
 							"totals",
@@ -5935,7 +5975,222 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminWebhookVerificationScanInput = {\n\t/** ISO 8601 lower bound for counting successful deliveries. Defaults to 30 days ago (RunLog retention). */\n\tsince?: string\n\t/** Also scan disabled (but undeleted) webhook URLs. Ingress 404s them until re-enabled. */\n\tincludeDisabled?: boolean\n\t/** Also list webhooks that declare an HMAC or oidc-jwt signature scheme. Totals always count them. */\n\tincludeSignature?: boolean\n}",
-					"outputTypeDefinition": "type AdminWebhookVerificationScanOutput = {\n\tsince: string\n\tendpointsScanned: number\n\t/** Owners whose RunLog could not be read. */\n\townersFailed: Array<string>\n\t/** True when a RunLog page cap cut an owner delivery count short. */\n\ttruncated: boolean\n\ttotals: {\n\timplicit_url_secret: number\n\turl_secret: number\n\tsignature: number\n\toidc_jwt: number\n\tundeclared: number\n\tmanifest_unavailable: number\n\timplicitUrlSecretOwners: number\n\timplicitUrlSecretDelivered: number\n}\n\tendpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\twebhookName: string\n\tenabled: boolean\n\tstatus: \"implicit_url_secret\" | \"url_secret\" | \"signature\" | \"oidc_jwt\" | \"undeclared\" | \"manifest_unavailable\"\n\tverification: {\n\ttype: string\n\theader: string | null\n\tsecretName: string | null\n} | null\n\t/** Successful deliveries since `since`. */\n\tdelivered: number\n\tlastDeliveredAt: string | null\n}>\n}"
+					"outputTypeDefinition": "type AdminWebhookVerificationScanOutput = {\n\tsince: string\n\tendpointsScanned: number\n\tsecretNeedOwners: number\n\t/** Owners whose RunLog could not be read. */\n\townersFailed: Array<string>\n\t/** True when a RunLog page cap cut an owner delivery count short. */\n\ttruncated: boolean\n\ttotals: {\n\timplicit_url_secret: number\n\turl_secret: number\n\tsignature: number\n\toidc_jwt: number\n\tundeclared: number\n\tmanifest_unavailable: number\n\timplicitUrlSecretOwners: number\n\timplicitUrlSecretDelivered: number\n}\n\tendpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\twebhookName: string\n\tenabled: boolean\n\tstatus: \"implicit_url_secret\" | \"url_secret\" | \"signature\" | \"oidc_jwt\" | \"undeclared\" | \"manifest_unavailable\"\n\tverification: {\n\ttype: string\n\theader: string | null\n\tsecretName: string | null\n} | null\n\tsecretNeedMapped: boolean | null\n\tsecretNeeds: Array<{\n\tsource: \"verification\" | \"prove\"\n\tkey: string\n\tmapped: boolean\n}>\n\t/** Successful deliveries since `since`. */\n\tdelivered: number\n\tlastDeliveredAt: string | null\n}>\n}"
+				},
+				{
+					"name": "adminWebhookSecretNeedBackfill",
+					"domain": "admin",
+					"description": "Dry-run or apply the migration from legacy webhook signing and challenge Key names to credential need mappings. Applies only to live endpoints, never overwrites a mapping (including none), and reports parity, conflicts, unreadable manifests and unresolved names. No credential values are read or returned. Admin-only.",
+					"keywords": [],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"dryRun": {
+								"default": true,
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"dryRun": {
+								"type": "boolean"
+							},
+							"endpointsScanned": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"ownersWithNeeds": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"mappingsWritten": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"needs": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"ownerId": {
+											"type": "string"
+										},
+										"ownerSlug": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"endpointId": {
+											"type": "string"
+										},
+										"packageId": {
+											"type": "string"
+										},
+										"webhookName": {
+											"type": "string"
+										},
+										"source": {
+											"type": "string",
+											"enum": [
+												"verification",
+												"prove"
+											]
+										},
+										"key": {
+											"type": "string"
+										},
+										"layer": {
+											"type": "string",
+											"enum": [
+												"enablement",
+												"org"
+											]
+										},
+										"legacyCredentialId": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"mappedCredentialIds": {
+											"anyOf": [
+												{
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"status": {
+											"type": "string",
+											"enum": [
+												"would_write",
+												"written",
+												"already_mapped",
+												"conflict",
+												"unresolved"
+											]
+										}
+									},
+									"required": [
+										"ownerId",
+										"ownerSlug",
+										"endpointId",
+										"packageId",
+										"webhookName",
+										"source",
+										"key",
+										"layer",
+										"legacyCredentialId",
+										"mappedCredentialIds",
+										"status"
+									],
+									"additionalProperties": false
+								}
+							},
+							"unreadableManifests": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"ownerId": {
+											"type": "string"
+										},
+										"ownerSlug": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"endpointId": {
+											"type": "string"
+										},
+										"packageId": {
+											"type": "string"
+										},
+										"webhookName": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"ownerId",
+										"ownerSlug",
+										"endpointId",
+										"packageId",
+										"webhookName"
+									],
+									"additionalProperties": false
+								}
+							},
+							"undeclaredEndpoints": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"ownerId": {
+											"type": "string"
+										},
+										"ownerSlug": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"endpointId": {
+											"type": "string"
+										},
+										"packageId": {
+											"type": "string"
+										},
+										"webhookName": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"ownerId",
+										"ownerSlug",
+										"endpointId",
+										"packageId",
+										"webhookName"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"dryRun",
+							"endpointsScanned",
+							"ownersWithNeeds",
+							"mappingsWritten",
+							"needs",
+							"unreadableManifests",
+							"undeclaredEndpoints"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminWebhookSecretNeedBackfillInput = {\n\tdryRun?: boolean\n}",
+					"outputTypeDefinition": "type AdminWebhookSecretNeedBackfillOutput = {\n\tdryRun: boolean\n\tendpointsScanned: number\n\townersWithNeeds: number\n\tmappingsWritten: number\n\tneeds: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\twebhookName: string\n\tsource: \"verification\" | \"prove\"\n\tkey: string\n\tlayer: \"enablement\" | \"org\"\n\tlegacyCredentialId: string | null\n\tmappedCredentialIds: Array<string> | null\n\tstatus: \"would_write\" | \"written\" | \"already_mapped\" | \"conflict\" | \"unresolved\"\n}>\n\tunreadableManifests: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\twebhookName: string\n}>\n\tundeclaredEndpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\twebhookName: string\n}>\n}"
 				},
 				{
 					"name": "adminUserCreate",
@@ -13938,6 +14193,147 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPackageCodemodKodyCommitReportOutput = {\n\tparentFixAt: string\n\tbyCodemod: Array<{\n\tcodemodId: string\n\t/** Live packages a codemod wrote a commit to. */\n\tpackages: number\n\t/** Of those, packages written before the parent fix: upper bound on packages given a parentless commit. */\n\tpackagesBeforeParentFix: number\n\t/** Packages still serving the codemod commit; packageGet reads the serving commit while a publish is held, so it reports kody_commit for them. */\n\tpackagesStillServingKodyCommit: number\n}>\n\t/** Distinct live packages any codemod wrote to before the parent fix. */\n\tpackagesBeforeParentFix: number\n}"
 				},
 				{
+					"name": "adminPackageHistoryRepair",
+					"domain": "admin",
+					"description": "Reconnect public package history that a pre-fix codemod cut with a parentless commit, so fork owners can plain-git diff their origin_commit against the listing pin. Adds one merge commit per package (files unchanged, no history rewritten) through the normal publish path; only publicly listed packages whose listing predates the codemod, never history an owner replaced with a confirmed destructive overwrite, skips packages opted out of Kody migrations or whose owner rejected a repair, and locked packages get a merge request instead. Dry run by default; page with cursor, which keeps the packageIds filter.",
+					"keywords": [
+						"admin",
+						"codemod",
+						"parentless",
+						"history",
+						"repair",
+						"origin_commit",
+						"fork",
+						"graft"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"apply": {
+								"description": "Publish repairs. Omit or false for a dry run.",
+								"type": "boolean"
+							},
+							"packageIds": {
+								"description": "Limit to these packages, for a canary.",
+								"maxItems": 50,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
+							},
+							"cursor": {
+								"type": "string",
+								"minLength": 1
+							},
+							"limit": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 10
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"runId": {
+								"description": "Ledger run for this page when applying; null on a dry run.",
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"items": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"packageId": {
+											"type": "string"
+										},
+										"kodyId": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string",
+											"enum": [
+												"repaired",
+												"would_repair",
+												"proposed",
+												"clean",
+												"skipped",
+												"failed"
+											],
+											"description": "repaired: repair merge published. proposed: locked package, a merge request holds it for owner approval. clean: nothing cut off is missing."
+										},
+										"grafts": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											},
+											"description": "Previously served commits the repair merge adds as parents."
+										},
+										"beforeCommit": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"commit": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"detail": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"packageId",
+										"kodyId",
+										"status",
+										"grafts",
+										"beforeCommit",
+										"commit",
+										"detail"
+									],
+									"additionalProperties": false
+								}
+							},
+							"nextCursor": {
+								"description": "Pass as cursor for the next page; null when done.",
+								"type": [
+									"string",
+									"null"
+								]
+							}
+						},
+						"required": [
+							"runId",
+							"items",
+							"nextCursor"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageHistoryRepairInput = {\n\t/** Publish repairs. Omit or false for a dry run. */\n\tapply?: boolean\n\t/** Limit to these packages, for a canary. */\n\tpackageIds?: Array<string>\n\tcursor?: string\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminPackageHistoryRepairOutput = {\n\t/** Ledger run for this page when applying; null on a dry run. */\n\trunId: string | null\n\titems: Array<{\n\tpackageId: string\n\tkodyId: string\n\t/** repaired: repair merge published. proposed: locked package, a merge request holds it for owner approval. clean: nothing cut off is missing. */\n\tstatus: \"repaired\" | \"would_repair\" | \"proposed\" | \"clean\" | \"skipped\" | \"failed\"\n\t/** Previously served commits the repair merge adds as parents. */\n\tgrafts: Array<string>\n\tbeforeCommit: string | null\n\tcommit: string | null\n\tdetail: string | null\n}>\n\t/** Pass as cursor for the next page; null when done. */\n\tnextCursor: string | null\n}"
+				},
+				{
 					"name": "adminPackageCodemodOwnerNotice",
 					"domain": "admin",
 					"description": "Email the owners of packages a codemod scan flagged before a breaking gateway or credential rule change: what breaks, when, and how to fix it, naming each affected package. Dry run by default; set dryRun false to send. Each owner is emailed once per noticeId. Page with nextCursor.",
@@ -17412,7 +17808,8 @@ export const capabilityManifest = {
 												"query",
 												"path",
 												"body",
-												"url-authority"
+												"url-authority",
+												"webhook-signing"
 											]
 										},
 										"surface": {
@@ -17490,7 +17887,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminLegacyCredentialUsageInput = {\n\tfrom: string\n\tto: string\n\torgId?: string\n\tpackageId?: string\n}",
-					"outputTypeDefinition": "type AdminLegacyCredentialUsageOutput = {\n\tfills: Array<{\n\tplacement: \"header\" | \"query\" | \"path\" | \"body\" | \"url-authority\"\n\tsurface: \"execute\" | \"package\" | \"package-app\" | \"local\" | \"email\" | \"webhook\" | \"schedule\" | \"event\"\n\tmode: \"need\" | \"name\" | \"provider\" | \"integration\" | \"unknown\"\n\tresult: \"success\" | \"failure\" | \"denied\"\n\tcount: number\n}>\n\tnameStoredSettings: {\n\twebhookEndpoints: number\n\tproviderBindings: number\n}\n}"
+					"outputTypeDefinition": "type AdminLegacyCredentialUsageOutput = {\n\tfills: Array<{\n\tplacement: \"header\" | \"query\" | \"path\" | \"body\" | \"url-authority\" | \"webhook-signing\"\n\tsurface: \"execute\" | \"package\" | \"package-app\" | \"local\" | \"email\" | \"webhook\" | \"schedule\" | \"event\"\n\tmode: \"need\" | \"name\" | \"provider\" | \"integration\" | \"unknown\"\n\tresult: \"success\" | \"failure\" | \"denied\"\n\tcount: number\n}>\n\tnameStoredSettings: {\n\twebhookEndpoints: number\n\tproviderBindings: number\n}\n}"
 				},
 				{
 					"name": "adminCredentialPathSegmentImpact",
@@ -18688,7 +19085,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminPackageScopedSecretReport",
 					"domain": "admin",
-					"description": "Read-only count of live package-scoped secrets (scope \"package\", with a value) by org and package, for the credential migration (issue #3375). An unsuffixed {{secret:NAME}} reads the package bucket before the user one, so codemod 0010 |scope= findings undercount these; report this next to the 0010 fleet report. Never returns secret names or values. Admin-only; use totals in public text.",
+					"description": "Read-only count of live package-scoped secrets (scope \"package\", with a value) by org and package, for the credential migration (issue #3375). An unsuffixed legacy secret placeholder reads the package bucket before the user one, so codemod 0010 |scope= findings undercount these; report this next to the 0010 fleet report. Never returns secret names or values. Admin-only; use totals in public text.",
 					"keywords": [
 						"admin",
 						"credential",
@@ -24319,6 +24716,147 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminOrgSeatQuantityReportOutput = {\n\tsyncs: {\n\tsince: string\n\tevents: number\n\torgs: number\n\tchanges: Array<{\n\tpreviousQuantity: number\n\tnextQuantity: number\n\torgs: number\n}>\n}\n\tstripe?: {\n\tchecked: number\n\tmatching: number\n\tmismatched: number\n\tskipped: number\n\tmismatches: Array<{\n\tstripeQuantity: number\n\tliveSeats: number\n\torgs: number\n}>\n\tnextOffset: number | null\n}\n}"
 				},
 				{
+					"name": "adminClientVersionReport",
+					"domain": "admin",
+					"description": "Read the percentage of 30-day-active CLI and desktop installs or signed-in users on a build older than the given number of days. Includes only dated builds in the denominator; distinct users count by their oldest known active build.",
+					"keywords": [
+						"admin",
+						"client",
+						"version",
+						"age",
+						"compatibility",
+						"telemetry"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"days": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991,
+								"description": "Age threshold, in whole days."
+							}
+						},
+						"required": [
+							"days"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"asOf": {
+								"type": "string"
+							},
+							"activeDays": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"series": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"mode": {
+											"type": "string",
+											"enum": [
+												"installs",
+												"users"
+											]
+										},
+										"clients": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"client": {
+														"type": "string",
+														"enum": [
+															"cli",
+															"desktop"
+														]
+													},
+													"active": {
+														"type": "integer",
+														"minimum": -9007199254740991,
+														"maximum": 9007199254740991
+													},
+													"known": {
+														"type": "integer",
+														"minimum": -9007199254740991,
+														"maximum": 9007199254740991
+													},
+													"points": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"days": {
+																	"type": "integer",
+																	"minimum": -9007199254740991,
+																	"maximum": 9007199254740991
+																},
+																"older": {
+																	"type": "integer",
+																	"minimum": -9007199254740991,
+																	"maximum": 9007199254740991
+																},
+																"percent": {
+																	"type": [
+																		"number",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"days",
+																"older",
+																"percent"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"client",
+													"active",
+													"known",
+													"points"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"mode",
+										"clients"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"asOf",
+							"activeDays",
+							"series"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminClientVersionReportInput = {\n\t/** Age threshold, in whole days. */\n\tdays: number\n}",
+					"outputTypeDefinition": "type AdminClientVersionReportOutput = {\n\tasOf: string\n\tactiveDays: number\n\tseries: Array<{\n\tmode: \"installs\" | \"users\"\n\tclients: Array<{\n\tclient: \"cli\" | \"desktop\"\n\tactive: number\n\tknown: number\n\tpoints: Array<{\n\tdays: number\n\tolder: number\n\tpercent: number | null\n}>\n}>\n}>\n}"
+				},
+				{
 					"name": "adminRecapRollupReport",
 					"domain": "admin",
 					"description": "Read aggregate recap rollup coverage (row, person, org, and month counts by source, plus NULL counts per field) to verify the recap backfill. Counts only, no ids or names. Read-only.",
@@ -26461,6 +26999,247 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminFeatureFlagSetOutput = {\n\tflag: {\n\tkey: string\n\tdescription: string | null\n\tdefaultEnabled: boolean | null\n\tdefaultAudience: \"everyone\" | \"experiments_opt_in\" | null\n\tstale: boolean\n\tsuccessMetric: {\n\teventType: \"execute\" | \"package_export\" | \"package_static_call\" | \"job_run\" | \"workflow_run\" | \"realtime_session\" | \"outbound_fetch\" | \"email_send\" | \"email_received\" | \"dynamic_worker_day\" | \"dynamic_worker_invoke\" | \"dynamic_worker_cpu\" | \"durable_object_gb_seconds\" | \"durable_object_rows_read\" | \"durable_object_platform_rows_read\" | \"api_call\" | \"git_push\" | \"search_followup_entity_lookup\"\n\tmeasure: \"event_count\" | \"error_rate\" | \"avg_duration_ms\"\n\tgoal: \"increase\" | \"decrease\"\n\thypothesis: string\n\ttarget?: number\n} | null\n\tmetricReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\ton: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toff: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\toverrideUsers: number\n\torgOverride: {\n\tusers: number\n\teventCount: number\n\terrorCount: number\n\terrorRate: number | null\n\tavgDurationMs: number | null\n}\n\torgOverrideUsers: number\n\tmixedUsers: number\n}\n\tclientSupportReadout?: {\n\tstatus: \"unavailable\"\n\treason: string\n} | {\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tstatus: \"ok\"\n\twindowStart: string\n\twindowEnd: string\n\tclients: Array<{\n\tusers: number\n\tdoesNotAdvertise: number\n\tadvertisesNotSubscribed: number\n\tsubscribed: number\n\tclientName: string\n}>\n}\n\tglobal: {\n\tenabled: boolean\n\trolloutPercent: number | null\n\taudience: \"everyone\" | \"experiments_opt_in\"\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n} | null\n\toverrides: Array<{\n\t/** Stable users.stable_user_id. */\n\tstableUserId: string\n\tusername: string\n\tenabled: boolean\n\tupdatedAt: string\n}>\n\torgOverrides: Array<{\n\torgId: string\n\tslug: string\n\tdisplayName: string | null\n\tpersonal: boolean\n\tenabled: boolean\n\tnote: string\n\tupdatedByStableUserId: string | null\n\tupdatedAt: string\n}>\n}\n}"
 				},
 				{
+					"name": "adminStatusPushEnrollment",
+					"domain": "admin",
+					"description": "Mint a single-use, five-minute code to enable or disable ops Web Push on the status page. Enter the code in the browser you want to update. Admin-only; do not log or share the code.",
+					"keywords": [
+						"admin",
+						"status",
+						"ops",
+						"paging",
+						"push"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"proof": {
+								"type": "string"
+							},
+							"expiresAt": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"proof",
+							"expiresAt"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminStatusPushEnrollmentInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminStatusPushEnrollmentOutput = {\n\tproof: string\n\texpiresAt: string\n}"
+				},
+				{
+					"name": "adminStatusIncident",
+					"domain": "admin",
+					"description": "Create, update, resolve or list manually authored status-page incidents. Create requires title, bodyMarkdown and impact; update and resolve require id. All writes require confirmPublic: true after reviewing the copy for private information. Admin-only and audited.",
+					"keywords": [
+						"admin",
+						"status page",
+						"outage",
+						"incident",
+						"retrospective",
+						"markdown"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"action": {
+								"type": "string",
+								"enum": [
+									"create",
+									"update",
+									"resolve",
+									"list"
+								]
+							},
+							"id": {
+								"type": "integer",
+								"exclusiveMinimum": 0,
+								"maximum": 9007199254740991
+							},
+							"title": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 140
+							},
+							"bodyMarkdown": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 6000
+							},
+							"impact": {
+								"type": "string",
+								"enum": [
+									"degraded",
+									"partial_outage",
+									"major_outage",
+									"maintenance"
+								]
+							},
+							"components": {
+								"maxItems": 8,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"enum": [
+										"app",
+										"mcp",
+										"package_apps",
+										"package_execution",
+										"jobs",
+										"app_db",
+										"kv",
+										"assets"
+									]
+								}
+							},
+							"note": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 600
+							},
+							"confirmPublic": {
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"action"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"incidents": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "integer",
+											"exclusiveMinimum": 0,
+											"maximum": 9007199254740991
+										},
+										"title": {
+											"type": "string"
+										},
+										"bodyMarkdown": {
+											"type": "string"
+										},
+										"impact": {
+											"type": "string",
+											"enum": [
+												"degraded",
+												"partial_outage",
+												"major_outage",
+												"maintenance"
+											]
+										},
+										"components": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"app",
+													"mcp",
+													"package_apps",
+													"package_execution",
+													"jobs",
+													"app_db",
+													"kv",
+													"assets"
+												]
+											}
+										},
+										"startedAt": {
+											"type": "string"
+										},
+										"resolvedAt": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"updates": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"at": {
+														"type": "string"
+													},
+													"action": {
+														"type": "string",
+														"enum": [
+															"create",
+															"update",
+															"resolve"
+														]
+													},
+													"note": {
+														"type": [
+															"string",
+															"null"
+														]
+													}
+												},
+												"required": [
+													"at",
+													"action",
+													"note"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"title",
+										"bodyMarkdown",
+										"impact",
+										"components",
+										"startedAt",
+										"resolvedAt",
+										"updates"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"incidents"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminStatusIncidentInput = {\n\taction: \"create\" | \"update\" | \"resolve\" | \"list\"\n\tid?: number\n\ttitle?: string\n\tbodyMarkdown?: string\n\timpact?: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents?: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tnote?: string\n\tconfirmPublic?: boolean\n}",
+					"outputTypeDefinition": "type AdminStatusIncidentOutput = {\n\tincidents: Array<{\n\tid: number\n\ttitle: string\n\tbodyMarkdown: string\n\timpact: \"degraded\" | \"partial_outage\" | \"major_outage\" | \"maintenance\"\n\tcomponents: Array<\"app\" | \"mcp\" | \"package_apps\" | \"package_execution\" | \"jobs\" | \"app_db\" | \"kv\" | \"assets\">\n\tstartedAt: string\n\tresolvedAt: string | null\n\tupdates: Array<{\n\tat: string\n\taction: \"create\" | \"update\" | \"resolve\"\n\tnote: string | null\n}>\n}>\n}"
+				},
+				{
 					"name": "adminFeatureFlagOverride",
 					"domain": "admin",
 					"description": "Set or clear a per-user feature flag override by stable user id or username. Admin-only; never returns user content.",
@@ -27783,7 +28562,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminFeatureFlagRepoOverride",
 					"domain": "admin",
-					"description": "Set or clear a per-repo feature flag allowlist row (repo-scoped flags such as repo-push-queue) by repo source id or repo_id (output echoes both). The repo row wins over owner overrides, rollout, and audience. Returns the repo evaluation and the flag repo allowlist. Admin-only; never returns user content.",
+					"description": "Set or clear a per-repo feature flag allowlist row (repo-scoped flags) by repo source id or repo_id (output echoes both). The repo row wins over owner overrides, rollout, and audience. Returns the repo evaluation and the flag repo allowlist. Admin-only; never returns user content.",
 					"keywords": [
 						"admin",
 						"feature flags",
@@ -27924,7 +28703,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminFeatureFlagRepoCheck",
 					"domain": "admin",
-					"description": "Evaluate a repo-scoped feature flag (such as repo-push-queue) for one repo (source id or repo_id; output echoes both) and list the flag repo allowlist. Shows whether the repo is on and which rule decided it (override, global, rollout, default). Admin-only; never returns user content.",
+					"description": "Evaluate a repo-scoped feature flag for one repo (source id or repo_id; output echoes both) and list the flag repo allowlist. Shows whether the repo is on and which rule decided it (override, global, rollout, default). Admin-only; never returns user content.",
 					"keywords": [
 						"admin",
 						"feature flags",
@@ -28745,7 +29524,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminRepoPushQueueCost",
 					"domain": "admin",
-					"description": "Read-only cost and outcome aggregates for plain-repo git pushes (git_push usage events), split by path: queued (repo-push-queue Durable Object) vs direct (isolate-local wait-and-retry proxy). Per path: push count, ok/busy/timeout/error counts and rates, average and max wall time (Durable Object time for queued), total wall seconds, wait before the first Artifacts send, attempts and busy retries, and queue depth on arrival; plus failed pushes by error name. Default 7 days, max 31. The repo-push-queue flag readout in adminFeatureFlagList shows the matching on/off owner cohorts. Admin-only; aggregates only, never owners, usernames, or repo ids.",
+					"description": "Read-only cost and outcome aggregates for plain-repo git pushes (git_push usage events), split by path: queued (the per-repo push queue Durable Object every push uses) vs direct (the retired isolate-local proxy, historical events only). Per path: push count, ok/busy/timeout/error counts and rates, average and max wall time (Durable Object time for queued), total wall seconds, wait before the first Artifacts send, attempts and busy retries, and queue depth on arrival; plus failed pushes by error name. Default 7 days, max 31. Admin-only; aggregates only, never owners, usernames, or repo ids.",
 					"keywords": [
 						"admin",
 						"git push",
@@ -28814,7 +29593,7 @@ export const capabilityManifest = {
 												"queued",
 												"direct"
 											],
-											"description": "queued = repo-push-queue Durable Object (flag on); direct = isolate-local wait-and-retry proxy (flag off)."
+											"description": "queued = per-repo push queue Durable Object (every push); direct = retired isolate-local proxy (historical events only)."
 										},
 										"pushes": {
 											"type": "integer",
@@ -28831,7 +29610,7 @@ export const capabilityManifest = {
 											"type": "integer",
 											"minimum": 0,
 											"maximum": 9007199254740991,
-											"description": "503 + Retry-After because the repo was busy (queue full, or the direct wait ran out)."
+											"description": "503 + Retry-After because the repo was busy (queue full; historical direct pushes whose wait ran out)."
 										},
 										"timeout": {
 											"type": "integer",
@@ -28944,7 +29723,7 @@ export const capabilityManifest = {
 												"queued",
 												"direct"
 											],
-											"description": "queued = repo-push-queue Durable Object (flag on); direct = isolate-local wait-and-retry proxy (flag off)."
+											"description": "queued = per-repo push queue Durable Object (every push); direct = retired isolate-local proxy (historical events only)."
 										},
 										"errorName": {
 											"type": "string",
@@ -29032,7 +29811,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminRepoPushQueueCostInput = {\n\t/** UTC calendar days to include, ending today (default 7, max 31). */\n\tdays?: number\n}",
-					"outputTypeDefinition": "type AdminRepoPushQueueCostOutput = {\n\tdays: number\n\tstartDay: string\n\tendDay: string\n\t/** False when Analytics Engine is unreadable (local dev, missing credentials, query failure); paths are then all zero. */\n\tavailable: boolean\n\treason: string | null\n\tpaths: Array<{\n\t/** queued = repo-push-queue Durable Object (flag on); direct = isolate-local wait-and-retry proxy (flag off). */\n\tpath: \"queued\" | \"direct\"\n\tpushes: number\n\t/** 2xx responses (git ref rejections included). */\n\tok: number\n\t/** 503 + Retry-After because the repo was busy (queue full, or the direct wait ran out). */\n\tbusy: number\n\t/** Queue 90s budget expired (queued only). */\n\ttimeout: number\n\t/** Every other failure; see errors[] for names. */\n\terror: number\n\t/** (busy + timeout + error) / pushes. */\n\tfailureRate: number | null\n\t/** (busy + timeout) / pushes. */\n\tbusyOrTimeoutRate: number | null\n\t/** Average per-push wall time: Durable Object time (land + wait + send) for queued, proxy time for direct. */\n\tavgWallMs: number | null\n\tmaxWallMs: number\n\t/** Sum of per-push wall time. For queued, an upper bound on Durable Object active time (concurrent pushes to one repo overlap). */\n\ttotalWallSeconds: number\n\t/** Average time before the first Artifacts send. */\n\tavgWaitMs: number | null\n\tmaxWaitMs: number\n\t/** Average Artifacts sends per push. */\n\tavgAttempts: number | null\n\t/** Pushes with more than one Artifacts send. */\n\tretriedPushes: number\n\t/** Average queue depth on arrival (0 for direct). */\n\tavgQueueDepth: number | null\n\tmaxQueueDepth: number\n}>\n\t/** Failed pushes grouped by path and error name, largest first. */\n\terrors: Array<{\n\t/** queued = repo-push-queue Durable Object (flag on); direct = isolate-local wait-and-retry proxy (flag off). */\n\tpath: \"queued\" | \"direct\"\n\t/** busy, timeout, queue_unavailable, too_large, body_timeout, upstream_4xx, upstream_5xx, or proxy_error. */\n\terrorName: string\n\toutcome: \"busy\" | \"timeout\" | \"error\"\n\tpushes: number\n}>\n\t/** Current UTC month from D1 usage_rollups (hourly from Analytics Engine in production; direct in local dev). Both paths combined. */\n\tmonthRollup: {\n\tmonth: string\n\tpushes: number\n\terrors: number\n\tfailureRate: number | null\n\tavgWallMs: number | null\n} | null\n}"
+					"outputTypeDefinition": "type AdminRepoPushQueueCostOutput = {\n\tdays: number\n\tstartDay: string\n\tendDay: string\n\t/** False when Analytics Engine is unreadable (local dev, missing credentials, query failure); paths are then all zero. */\n\tavailable: boolean\n\treason: string | null\n\tpaths: Array<{\n\t/** queued = per-repo push queue Durable Object (every push); direct = retired isolate-local proxy (historical events only). */\n\tpath: \"queued\" | \"direct\"\n\tpushes: number\n\t/** 2xx responses (git ref rejections included). */\n\tok: number\n\t/** 503 + Retry-After because the repo was busy (queue full; historical direct pushes whose wait ran out). */\n\tbusy: number\n\t/** Queue 90s budget expired (queued only). */\n\ttimeout: number\n\t/** Every other failure; see errors[] for names. */\n\terror: number\n\t/** (busy + timeout + error) / pushes. */\n\tfailureRate: number | null\n\t/** (busy + timeout) / pushes. */\n\tbusyOrTimeoutRate: number | null\n\t/** Average per-push wall time: Durable Object time (land + wait + send) for queued, proxy time for direct. */\n\tavgWallMs: number | null\n\tmaxWallMs: number\n\t/** Sum of per-push wall time. For queued, an upper bound on Durable Object active time (concurrent pushes to one repo overlap). */\n\ttotalWallSeconds: number\n\t/** Average time before the first Artifacts send. */\n\tavgWaitMs: number | null\n\tmaxWaitMs: number\n\t/** Average Artifacts sends per push. */\n\tavgAttempts: number | null\n\t/** Pushes with more than one Artifacts send. */\n\tretriedPushes: number\n\t/** Average queue depth on arrival (0 for direct). */\n\tavgQueueDepth: number | null\n\tmaxQueueDepth: number\n}>\n\t/** Failed pushes grouped by path and error name, largest first. */\n\terrors: Array<{\n\t/** queued = per-repo push queue Durable Object (every push); direct = retired isolate-local proxy (historical events only). */\n\tpath: \"queued\" | \"direct\"\n\t/** busy, timeout, queue_unavailable, too_large, body_timeout, upstream_4xx, upstream_5xx, or proxy_error. */\n\terrorName: string\n\toutcome: \"busy\" | \"timeout\" | \"error\"\n\tpushes: number\n}>\n\t/** Current UTC month from D1 usage_rollups (hourly from Analytics Engine in production; direct in local dev). Both paths combined. */\n\tmonthRollup: {\n\tmonth: string\n\tpushes: number\n\terrors: number\n\tfailureRate: number | null\n\tavgWallMs: number | null\n} | null\n}"
 				},
 				{
 					"name": "adminAppStarterList",
@@ -33701,6 +34480,133 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminDeadLetterQueuePurgeOutput = {\n\tqueue: string\n\tpurged_count: number\n\tmessage_ids: Array<string>\n\t/** Parked messages still in the queue. Call purge again while > 0. */\n\tremaining_count: number\n\toutcome: \"purged\"\n}"
 				},
 				{
+					"name": "adminWebhookDeliveryLedgerReset",
+					"domain": "admin",
+					"description": "List, then optionally delete, the saved failed package-invocation results for provider delivery ids on one webhook endpoint. A provider redelivery reuses the delivery id, so Kody replays a saved failure instead of running the export again; deleting it lets the redelivery run. Only failed records are deleted; others are reported. Defaults to a dry run. Admin-only and audit-logged.",
+					"keywords": [
+						"admin",
+						"webhook",
+						"redelivery",
+						"replay",
+						"idempotency",
+						"ledger"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"owner_id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{64}$",
+								"description": "Org id that owns the webhook endpoint."
+							},
+							"endpoint_id": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"delivery_ids": {
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 200
+								},
+								"description": "Provider delivery ids (the header named by the webhook replay.deliveryIdHeader)."
+							},
+							"apply": {
+								"default": false,
+								"description": "false lists the saved records; true deletes the failed ones.",
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"owner_id",
+							"endpoint_id",
+							"delivery_ids"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"endpoint_id": {
+								"type": "string"
+							},
+							"applied": {
+								"type": "boolean"
+							},
+							"records": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"delivery_id": {
+											"type": "string"
+										},
+										"invocation_id": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string"
+										},
+										"export_name": {
+											"type": "string"
+										},
+										"created_at": {
+											"type": "string"
+										},
+										"deleted": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"delivery_id",
+										"invocation_id",
+										"status",
+										"export_name",
+										"created_at",
+										"deleted"
+									],
+									"additionalProperties": false
+								}
+							},
+							"unmatched_delivery_ids": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"deleted_count": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						},
+						"required": [
+							"endpoint_id",
+							"applied",
+							"records",
+							"unmatched_delivery_ids",
+							"deleted_count"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminWebhookDeliveryLedgerResetInput = {\n\t/** Org id that owns the webhook endpoint. */\n\towner_id: string\n\tendpoint_id: string\n\t/** Provider delivery ids (the header named by the webhook replay.deliveryIdHeader). */\n\tdelivery_ids: Array<string>\n\t/** false lists the saved records; true deletes the failed ones. */\n\tapply?: boolean\n}",
+					"outputTypeDefinition": "type AdminWebhookDeliveryLedgerResetOutput = {\n\tendpoint_id: string\n\tapplied: boolean\n\trecords: Array<{\n\tdelivery_id: string\n\tinvocation_id: string\n\tstatus: string\n\texport_name: string\n\tcreated_at: string\n\tdeleted: boolean\n}>\n\tunmatched_delivery_ids: Array<string>\n\tdeleted_count: number\n}"
+				},
+				{
 					"name": "adminCommunityActivityList",
 					"domain": "admin",
 					"description": "List admin-only metadata about who forked or rated public packages in the Community catalog and when. Fork rows include both agent forks and one-click installs because the existing data model records both identically. Returns no package source, rating notes, secrets, or unrelated user content.",
@@ -36855,7 +37761,7 @@ export const capabilityManifest = {
 							"guide": {
 								"type": "string",
 								"minLength": 1,
-								"description": "Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Kody is Your agents' cloud for individuals and teams. Connect the AI agent you already use over MCP and it gains durable memory, credentials it never reads, saved packages, and jobs that keep running while you are offline. Covers what Kody is, how it pairs with the agents you already use, what you cannot get elsewhere, the building blocks, real uses, and notes for an agent running a discovery interview. Nothing here requires an account. `search_and_execute`: Search finds capabilities, guides, packages, integrations, and secrets. execute runs an ephemeral module that calls what you found. Covers how they work together and the inputs an agent actually passes. The MCP api tool is documented separately. `how_kody_works`: The factory loop as a conversation: ask what your favorite bot shipped, save the answer as an export you can invoke from any agent, then a daily email that stays quiet until something actually ships. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, and memories—and know where the boundary is. `connect_your_agent`: The three-step Get started flow for people: connect the agent you already use over MCP, paste one prompt so that agent makes something useful in your account, then connect a second agent from another ecosystem and watch it reuse the same memory and package. Includes what approving access means, verified-email requirements, and which agents suit building versus using. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First-run guide for a connected agent. Teach lightly what Kody is and is not, look at what is already in this agent (connections, skills, memories, instructions, repeating processes), propose a few to move into Kody, and help move one. If there is little to move, offer seven first-win ideas instead. Set up integrations with clear difficulty. Then Step 3. `quick_example`: Agent playbook after Make something useful (`/onboarding/step-2`) or Connect your agent (`/onboarding/step-1`): run one useful ad hoc execute, show the result, persist that working code as a package they own, and offer optional triggers without recommending one. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional agent playbook: send a welcome email, point the person at their own inbox to reply, look the reply up when they say it is sent, save what matters as memories, then offer a next step. After Connect your agent (`/onboarding/step-1`), Step 2 is Make something useful (`/onboarding/step-2`) and Step 3 is Connect a second agent (`/onboarding/step-3`); the optional climax guide is quick-example. Load this when someone wants the email loop. Includes the no-polling rule and troubleshooting for missing mail and unbound tools. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Progressive disclosure for agent guidance across MCP server instructions, package docs (README.md and AGENTS.md), export JSDoc, and memories. Load this when deciding where a fact or instruction should live, or before calling metaMemoryUpsert or metaSetMcpServerInstructions. Search phrases such as \"where should this guidance live\" should find this page. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through `{{secret:name}}` placeholders: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault in secret-aware fetch without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro or apply a sale price (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox — which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute and automations on your own laptop or build server instead of Kody cloud. Credentials stay in Kody cloud; the machine adds host folders, LAN, and (after a local opt-in) shell commands via kody.command.run / kody.command.start, from execute or saved packages, with the execution_context:command grant. An experiment you turn on at /account/experiments. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU — usually a large npm graph such as PDF.js — keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Connected MCP servers expose every discovered tool to execute and every package. Lock the server to a thin package so only that published surface can call it. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through @kentcdodds/dropbox. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact)."
+								"description": "Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Kody is Your agents' cloud for individuals and teams. Connect the AI agent you already use over MCP and it gains durable memory, credentials it never reads, saved packages, and jobs that keep running while you are offline. Covers what Kody is, how it pairs with the agents you already use, what you cannot get elsewhere, the building blocks, real uses, and notes for an agent running a discovery interview. Nothing here requires an account. `search_and_execute`: Search finds capabilities, guides, packages, integrations, and secrets. execute runs an ephemeral module that calls what you found. Covers how they work together and the inputs an agent actually passes. The MCP api tool is documented separately. `how_kody_works`: The factory loop as a conversation: ask what your favorite bot shipped, save the answer as an export you can invoke from any agent, then a daily email that stays quiet until something actually ships. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, and memories—and know where the boundary is. `connect_your_agent`: The three-step Get started flow for people: connect the agent you already use over MCP, paste one prompt so that agent makes something useful in your account, then connect a second agent from another ecosystem and watch it reuse the same memory and package. Includes what approving access means, verified-email requirements, and which agents suit building versus using. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First-run guide for a connected agent. Teach lightly what Kody is and is not, look at what is already in this agent (connections, skills, memories, instructions, repeating processes), propose a few to move into Kody, and help move one. If there is little to move, offer seven first-win ideas instead. Set up integrations with clear difficulty. Then Step 3. `quick_example`: Agent playbook after Make something useful (`/onboarding/step-2`) or Connect your agent (`/onboarding/step-1`): run one useful ad hoc execute, show the result, persist that working code as a package they own, and offer optional triggers without recommending one. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional agent playbook: send a welcome email, point the person at their own inbox to reply, look the reply up when they say it is sent, save what matters as memories, then offer a next step. After Connect your agent (`/onboarding/step-1`), Step 2 is Make something useful (`/onboarding/step-2`) and Step 3 is Connect a second agent (`/onboarding/step-3`); the optional climax guide is quick-example. Load this when someone wants the email loop. Includes the no-polling rule and troubleshooting for missing mail and unbound tools. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Progressive disclosure for agent guidance across MCP server instructions, package docs (README.md and AGENTS.md), export JSDoc, and memories. Load this when deciding where a fact or instruction should live, or before calling metaMemoryUpsert or metaSetMcpServerInstructions. Search phrases such as \"where should this guidance live\" should find this page. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through declared needs and `credential(key)`: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault through credential(key) without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro or apply a sale price (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox — which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute and automations on your own laptop or build server instead of Kody cloud. Credentials stay in Kody cloud; the machine adds host folders, LAN, and (after a local opt-in) shell commands via kody.command.run / kody.command.start, from execute or saved packages, with the execution_context:command grant. An experiment you turn on at /account/experiments. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU — usually a large npm graph such as PDF.js — keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Connected MCP servers expose every discovered tool to execute and every package. Lock the server to a thin package so only that published surface can call it. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through @kentcdodds/dropbox. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact)."
 							},
 							"section": {
 								"description": "Optional heading title or slug, or a line anchor (`L165`, `L165-L180`). Oversized guides return a table of contents until a heading is requested. A missing heading or line fails instead of returning the whole guide.",
@@ -36997,7 +37903,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type CodingGuideGetInput = {\n\t/** Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Kody is Your agents' cloud for individuals and teams. Connect the AI agent you already use over MCP and it gains durable memory, credentials it never reads, saved packages, and jobs that keep running while you are offline. Covers what Kody is, how it pairs with the agents you already use, what you cannot get elsewhere, the building blocks, real uses, and notes for an agent running a discovery interview. Nothing here requires an account. `search_and_execute`: Search finds capabilities, guides, packages, integrations, and secrets. execute runs an ephemeral module that calls what you found. Covers how they work together and the inputs an agent actually passes. The MCP api tool is documented separately. `how_kody_works`: The factory loop as a conversation: ask what your favorite bot shipped, save the answer as an export you can invoke from any agent, then a daily email that stays quiet until something actually ships. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, and memories—and know where the boundary is. `connect_your_agent`: The three-step Get started flow for people: connect the agent you already use over MCP, paste one prompt so that agent makes something useful in your account, then connect a second agent from another ecosystem and watch it reuse the same memory and package. Includes what approving access means, verified-email requirements, and which agents suit building versus using. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First-run guide for a connected agent. Teach lightly what Kody is and is not, look at what is already in this agent (connections, skills, memories, instructions, repeating processes), propose a few to move into Kody, and help move one. If there is little to move, offer seven first-win ideas instead. Set up integrations with clear difficulty. Then Step 3. `quick_example`: Agent playbook after Make something useful (`/onboarding/step-2`) or Connect your agent (`/onboarding/step-1`): run one useful ad hoc execute, show the result, persist that working code as a package they own, and offer optional triggers without recommending one. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional agent playbook: send a welcome email, point the person at their own inbox to reply, look the reply up when they say it is sent, save what matters as memories, then offer a next step. After Connect your agent (`/onboarding/step-1`), Step 2 is Make something useful (`/onboarding/step-2`) and Step 3 is Connect a second agent (`/onboarding/step-3`); the optional climax guide is quick-example. Load this when someone wants the email loop. Includes the no-polling rule and troubleshooting for missing mail and unbound tools. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Progressive disclosure for agent guidance across MCP server instructions, package docs (README.md and AGENTS.md), export JSDoc, and memories. Load this when deciding where a fact or instruction should live, or before calling metaMemoryUpsert or metaSetMcpServerInstructions. Search phrases such as \"where should this guidance live\" should find this page. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through `{{secret:name}}` placeholders: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault in secret-aware fetch without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro or apply a sale price (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox — which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute and automations on your own laptop or build server instead of Kody cloud. Credentials stay in Kody cloud; the machine adds host folders, LAN, and (after a local opt-in) shell commands via kody.command.run / kody.command.start, from execute or saved packages, with the execution_context:command grant. An experiment you turn on at /account/experiments. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU — usually a large npm graph such as PDF.js — keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Connected MCP servers expose every discovered tool to execute and every package. Lock the server to a thin package so only that published surface can call it. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through @kentcdodds/dropbox. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact). */\n\tguide: string\n\t/** Optional heading title or slug, or a line anchor (`L165`, `L165-L180`). Oversized guides return a table of contents until a heading is requested. A missing heading or line fails instead of returning the whole guide. */\n\tsection?: string\n}",
+					"inputTypeDefinition": "type CodingGuideGetInput = {\n\t/** Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Kody is Your agents' cloud for individuals and teams. Connect the AI agent you already use over MCP and it gains durable memory, credentials it never reads, saved packages, and jobs that keep running while you are offline. Covers what Kody is, how it pairs with the agents you already use, what you cannot get elsewhere, the building blocks, real uses, and notes for an agent running a discovery interview. Nothing here requires an account. `search_and_execute`: Search finds capabilities, guides, packages, integrations, and secrets. execute runs an ephemeral module that calls what you found. Covers how they work together and the inputs an agent actually passes. The MCP api tool is documented separately. `how_kody_works`: The factory loop as a conversation: ask what your favorite bot shipped, save the answer as an export you can invoke from any agent, then a daily email that stays quiet until something actually ships. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, and memories—and know where the boundary is. `connect_your_agent`: The three-step Get started flow for people: connect the agent you already use over MCP, paste one prompt so that agent makes something useful in your account, then connect a second agent from another ecosystem and watch it reuse the same memory and package. Includes what approving access means, verified-email requirements, and which agents suit building versus using. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First-run guide for a connected agent. Teach lightly what Kody is and is not, look at what is already in this agent (connections, skills, memories, instructions, repeating processes), propose a few to move into Kody, and help move one. If there is little to move, offer seven first-win ideas instead. Set up integrations with clear difficulty. Then Step 3. `quick_example`: Agent playbook after Make something useful (`/onboarding/step-2`) or Connect your agent (`/onboarding/step-1`): run one useful ad hoc execute, show the result, persist that working code as a package they own, and offer optional triggers without recommending one. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional agent playbook: send a welcome email, point the person at their own inbox to reply, look the reply up when they say it is sent, save what matters as memories, then offer a next step. After Connect your agent (`/onboarding/step-1`), Step 2 is Make something useful (`/onboarding/step-2`) and Step 3 is Connect a second agent (`/onboarding/step-3`); the optional climax guide is quick-example. Load this when someone wants the email loop. Includes the no-polling rule and troubleshooting for missing mail and unbound tools. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Progressive disclosure for agent guidance across MCP server instructions, package docs (README.md and AGENTS.md), export JSDoc, and memories. Load this when deciding where a fact or instruction should live, or before calling metaMemoryUpsert or metaSetMcpServerInstructions. Search phrases such as \"where should this guidance live\" should find this page. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through declared needs and `credential(key)`: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault through credential(key) without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro or apply a sale price (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox — which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute and automations on your own laptop or build server instead of Kody cloud. Credentials stay in Kody cloud; the machine adds host folders, LAN, and (after a local opt-in) shell commands via kody.command.run / kody.command.start, from execute or saved packages, with the execution_context:command grant. An experiment you turn on at /account/experiments. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU — usually a large npm graph such as PDF.js — keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Connected MCP servers expose every discovered tool to execute and every package. Lock the server to a thin package so only that published surface can call it. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through @kentcdodds/dropbox. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact). */\n\tguide: string\n\t/** Optional heading title or slug, or a line anchor (`L165`, `L165-L180`). Oversized guides return a table of contents until a heading is requested. A missing heading or line fails instead of returning the whole guide. */\n\tsection?: string\n}",
 					"outputTypeDefinition": "type CodingGuideGetOutput = {\n\t/** Guide title. */\n\ttitle: string\n\t/** Markdown body, a heading section, or a table of contents when the bundled guide exceeds the search response budget. */\n\tbody: string\n\t/** Whether body is the full guide, a contents index, one requested heading, or a line anchor. */\n\tbodyMode: \"full\" | \"toc\" | \"section\" | \"lines\"\n\t/** The resolved heading when bodyMode is section. */\n\tsection: {\n\ttitle: string\n\tslug: string\n} | null\n\t/** The resolved line window when bodyMode is lines. startLine/endLine include context around a single requested line. */\n\tlines: {\n\tstartLine: number\n\tendLine: number\n\trequestedStartLine: number\n\trequestedEndLine: number\n\ttotalLines: number\n} | null\n\t/** Headings that can be requested with section or guide:{id}#{slug}. Line anchors use L165 or L165-L180. */\n\tsections: Array<{\n\ttitle: string\n\tslug: string\n\tlevel: number\n}>\n}"
 				}
 			]
@@ -39730,9 +40636,17 @@ export const capabilityManifest = {
 										"type": "object",
 										"properties": {
 											"timeoutMs": {
-												"type": "integer",
-												"minimum": 1000,
-												"maximum": 900000
+												"description": "Explicit per-run time limit in ms (1000 to 900000), overriding every surface budget including 5-minute workflows and jobs. Pass null to clear the override and follow each surface budget on Kody cloud (90s interactive, 5 min background).",
+												"anyOf": [
+													{
+														"type": "integer",
+														"minimum": 1000,
+														"maximum": 900000
+													},
+													{
+														"type": "null"
+													}
+												]
 											},
 											"memoryMb": {
 												"type": "integer",
@@ -39782,7 +40696,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type ExecutionContextUpdateInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tname?: string\n\t/** Server-side grant. The daemon intersects it with the machine local policy (`kody context policy` on that machine), so it can only narrow what the machine allows. fs entries are absolute host folders with mode ro or rw; a folder is mounted at its real path only where both layers allow it, with the narrower mode, and the context offers `requires: [\"fs\"]` only while at least one folder is mounted. */\n\tgrant?: {\n\tfs?: Array<{\n\tpath: string\n\tmode: \"ro\" | \"rw\"\n}>\n\tegress?: {\n\tmode: \"public\" | \"public-and-lan\" | \"allowlist\" | \"none\"\n\thosts?: Array<string>\n\tports?: Array<number>\n}\n\truntime?: {\n\tmode: \"all\"\n} | {\n\tmode: \"allowlist\"\n\tpaths: Array<string>\n}\n\tlimits?: {\n\ttimeoutMs?: number\n\tmemoryMb?: number\n\tmaxConcurrent?: number\n}\n\t/** Host commands (kody.command.*). Only `{ \"enabled\": false }` is accepted here: it turns commands off at once. Turning them on is a local action on the machine (`kody context commands on` or the desktop app), never an API call. */\n\tcommands?: {\n\tenabled: boolean\n}\n\t[key: string]: unknown\n}\n\t/** The team this machine is for (null clears). Grants nothing: Kody flags the machine when its login is not an agent profile assigned to that team. Needs Manage. */\n\tteam_slug?: string | null\n}"
+					"inputTypeDefinition": "type ExecutionContextUpdateInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tname?: string\n\t/** Server-side grant. The daemon intersects it with the machine local policy (`kody context policy` on that machine), so it can only narrow what the machine allows. fs entries are absolute host folders with mode ro or rw; a folder is mounted at its real path only where both layers allow it, with the narrower mode, and the context offers `requires: [\"fs\"]` only while at least one folder is mounted. */\n\tgrant?: {\n\tfs?: Array<{\n\tpath: string\n\tmode: \"ro\" | \"rw\"\n}>\n\tegress?: {\n\tmode: \"public\" | \"public-and-lan\" | \"allowlist\" | \"none\"\n\thosts?: Array<string>\n\tports?: Array<number>\n}\n\truntime?: {\n\tmode: \"all\"\n} | {\n\tmode: \"allowlist\"\n\tpaths: Array<string>\n}\n\tlimits?: {\n\t/** Explicit per-run time limit in ms (1000 to 900000), overriding every surface budget including 5-minute workflows and jobs. Pass null to clear the override and follow each surface budget on Kody cloud (90s interactive, 5 min background). */\n\ttimeoutMs?: number | null\n\tmemoryMb?: number\n\tmaxConcurrent?: number\n}\n\t/** Host commands (kody.command.*). Only `{ \"enabled\": false }` is accepted here: it turns commands off at once. Turning them on is a local action on the machine (`kody context commands on` or the desktop app), never an API call. */\n\tcommands?: {\n\tenabled: boolean\n}\n\t[key: string]: unknown\n}\n\t/** The team this machine is for (null clears). Grants nothing: Kody flags the machine when its login is not an agent profile assigned to that team. Needs Manage. */\n\tteam_slug?: string | null\n}"
 				},
 				{
 					"name": "executionContextNoticeDismiss",
@@ -40796,13 +41710,14 @@ export const capabilityManifest = {
 				{
 					"name": "executionContextDaemonConfig",
 					"domain": "executionContexts",
-					"description": "Change daemon config remotely: max_concurrent sets how many runs the daemon takes at once (stored by Kody, works while offline; a running daemon applies it live with no restart and runs in flight keep running) and auto_update turns automatic CLI updates on or off (needs the daemon online). Host folders and turning host commands on stay machine-side. Omit both to read the current values. Needs the operator or Manage on it.",
+					"description": "Change daemon config remotely. max_concurrent sets concurrency, and auto_update controls automatic CLI updates (needs the daemon online). hop_recording turns full hop recording on or off for up to 24 hours. Only the context operator can change hop recording. Other settings need the operator or Manage. Omit all settings to read the current values.",
 					"keywords": [
 						"execution context",
 						"daemon",
 						"config",
 						"concurrency",
-						"auto-update"
+						"auto-update",
+						"hop-recording"
 					],
 					"readOnly": false,
 					"idempotent": true,
@@ -40831,6 +41746,13 @@ export const capabilityManifest = {
 									"on",
 									"off"
 								]
+							},
+							"hop_recording": {
+								"type": "string",
+								"enum": [
+									"on",
+									"off"
+								]
 							}
 						},
 						"required": [
@@ -40838,7 +41760,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type ExecutionContextDaemonConfigInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tmax_concurrent?: number\n\tauto_update?: \"on\" | \"off\"\n}"
+					"inputTypeDefinition": "type ExecutionContextDaemonConfigInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tmax_concurrent?: number\n\tauto_update?: \"on\" | \"off\"\n\thop_recording?: \"on\" | \"off\"\n}"
 				},
 				{
 					"name": "executionContextDaemonLogs",
@@ -51670,6 +52592,18 @@ export const capabilityManifest = {
 											]
 										},
 										"last_error": {
+											"description": "Why the run did not succeed. Always set when status is errored, terminated, or cancelled, except for runs that ended before Kody recorded reasons.",
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"retryable": {
+											"type": "boolean",
+											"description": "True when the run failed in a way that starting it again fixes (a Kody infrastructure failure); retry_hint says how."
+										},
+										"retry_hint": {
+											"description": "How to retry when retryable is true; null otherwise.",
 											"type": [
 												"string",
 												"null"
@@ -51744,6 +52678,8 @@ export const capabilityManifest = {
 										"updated_at",
 										"completed_at",
 										"last_error",
+										"retryable",
+										"retry_hint",
 										"enqueued_commit",
 										"source_revision",
 										"progress"
@@ -51766,7 +52702,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WorkflowRunListInput = {\n\t/** Optional exact workflow run id (dynwf-… or pkgwf-…) from workflows.create or a dispatched durable handoff. Returns that run alone when present. */\n\tworkflow_id?: string\n\t/** Optional workflow-level status filter such as queued, running, complete, or errored. */\n\tstatus?: \"queued\" | \"running\" | \"paused\" | \"waiting\" | \"waitingForPause\" | \"unknown\" | \"complete\" | \"errored\" | \"terminated\" | \"cancelled\"\n\t/** Optional saved package id: lists runs of its exports and inline runs launched for it (such as packagePublishExternalPush). */\n\tpackage_id?: string\n\t/** Optional ISO 8601 lower bound on created_at (inclusive), for example 2026-07-01T00:00:00.000Z. */\n\tsince?: string\n\t/** Maximum number of recent workflow runs to return per page. Defaults to 25. */\n\tlimit?: number\n\t/** Opaque pagination cursor from a previous next_cursor value. Keep the same filters across pages. */\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type WorkflowRunListOutput = {\n\tworkflows: Array<{\n\tid: string\n\t/** How the run executes: package runs a saved package export; inline runs module code passed at create time (including durable handoffs such as packagePublishExternalPush). */\n\tsource_type: \"package\" | \"inline\"\n\t/** Saved package the run belongs to: the exported package for package runs, or the package an inline run was launched for (for example a durable publish). Null for inline runs with no package. */\n\tpackage_id: string | null\n\tkody_id: string | null\n\t/** Package source the run belongs to, alongside package_id. Null when package_id is null. */\n\tsource_id: string | null\n\tworkflow_name: string\n\texport_name: string | null\n\t/** Opaque dedupe key. Its format is internal, varies by operation and version, and is replaced when a failed run releases it; do not parse it. Use package_id, source_id and enqueued_commit for provenance. */\n\tidempotency_key: string\n\trun_at: string\n\tplan_date: string | null\n\tstatus: \"queued\" | \"running\" | \"paused\" | \"waiting\" | \"waitingForPause\" | \"unknown\" | \"complete\" | \"errored\" | \"terminated\" | \"cancelled\" | null\n\tcreated_at: string\n\tupdated_at: string\n\tcompleted_at: string | null\n\tlast_error: string | null\n\t/** Package workflows: the published commit resolved when the workflow was queued. Each attempt records the commit it actually ran as published_commit on its run (runList / runGet). Package-launched inline runs (such as packagePublishExternalPush): the commit the operation targets. Null when unknown. */\n\tenqueued_commit: string | null\n\t/** Package workflows: latest runs the published revision at each attempt start; pinned refuses to run if the package moved since enqueue. Null for inline workflows and package workflows queued before this was recorded. */\n\tsource_revision: \"latest\" | \"pinned\" | null\n\t/** Where a running packageCheck run is: its current phase, a one-line message, and done/total when the phase is chunked (artifact builds). Null for runs that report no progress. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnext_cursor: string | null\n}"
+					"outputTypeDefinition": "type WorkflowRunListOutput = {\n\tworkflows: Array<{\n\tid: string\n\t/** How the run executes: package runs a saved package export; inline runs module code passed at create time (including durable handoffs such as packagePublishExternalPush). */\n\tsource_type: \"package\" | \"inline\"\n\t/** Saved package the run belongs to: the exported package for package runs, or the package an inline run was launched for (for example a durable publish). Null for inline runs with no package. */\n\tpackage_id: string | null\n\tkody_id: string | null\n\t/** Package source the run belongs to, alongside package_id. Null when package_id is null. */\n\tsource_id: string | null\n\tworkflow_name: string\n\texport_name: string | null\n\t/** Opaque dedupe key. Its format is internal, varies by operation and version, and is replaced when a failed run releases it; do not parse it. Use package_id, source_id and enqueued_commit for provenance. */\n\tidempotency_key: string\n\trun_at: string\n\tplan_date: string | null\n\tstatus: \"queued\" | \"running\" | \"paused\" | \"waiting\" | \"waitingForPause\" | \"unknown\" | \"complete\" | \"errored\" | \"terminated\" | \"cancelled\" | null\n\tcreated_at: string\n\tupdated_at: string\n\tcompleted_at: string | null\n\t/** Why the run did not succeed. Always set when status is errored, terminated, or cancelled, except for runs that ended before Kody recorded reasons. */\n\tlast_error: string | null\n\t/** True when the run failed in a way that starting it again fixes (a Kody infrastructure failure); retry_hint says how. */\n\tretryable: boolean\n\t/** How to retry when retryable is true; null otherwise. */\n\tretry_hint: string | null\n\t/** Package workflows: the published commit resolved when the workflow was queued. Each attempt records the commit it actually ran as published_commit on its run (runList / runGet). Package-launched inline runs (such as packagePublishExternalPush): the commit the operation targets. Null when unknown. */\n\tenqueued_commit: string | null\n\t/** Package workflows: latest runs the published revision at each attempt start; pinned refuses to run if the package moved since enqueue. Null for inline workflows and package workflows queued before this was recorded. */\n\tsource_revision: \"latest\" | \"pinned\" | null\n\t/** Where a running packageCheck run is: its current phase, a one-line message, and done/total when the phase is chunked (artifact builds). Null for runs that report no progress. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnext_cursor: string | null\n}"
 				},
 				{
 					"name": "workflowRunCancel",
@@ -52816,7 +53752,7 @@ export const capabilityManifest = {
 				{
 					"name": "execute",
 					"domain": "meta",
-					"description": "Run `execute({ code, params })`: one ephemeral ESM module whose default export receives `params`. Example: `export default async function main(params) { return await kody.emailSend(params) }`. Same user and module graph reuse one isolate for the UTC day when varying args stay in `params`. Use this inside package and execute runtimes when reusable code needs the same module execution surface as the public MCP execute tool.",
+					"description": "Run `execute({ code, params })`: one ephemeral ESM module whose default export receives `params`. Example: `export default async function main(params) { return await kody.emailSend(params) }`. Same user and module graph reuse one isolate for the UTC day when varying args stay in `params`. Hosted execute defaults to a 90s run budget (MCP calls return `inProgress` after 45s so you can poll `runGet`; see `guide:execution_contexts#time-limits-on-a-machine` and `docs/use/execute.md#time-limits` for other run limits and workflows). Use this inside package and execute runtimes when reusable code needs the same module execution surface as the public MCP execute tool.",
 					"keywords": [
 						"execute",
 						"kody",
@@ -59140,7 +60076,7 @@ export const capabilityManifest = {
 														"expired",
 														"executor_supplied"
 													],
-													"description": "executor_supplied: a `supplier: \"executor\"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key bound to this package is named exactly like the need key); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it)."
+													"description": "executor_supplied: a `supplier: \"executor\"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key stored for this package, package scope, is named exactly like the need key; a Key only locked to the package does not count); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose; nearMisses names same-named credentials that did not match and how to fix each. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it)."
 												},
 												"autoPick": {
 													"description": "The credential name used when no call map entry is given. For a mapping of several credentials, the first one.",
@@ -59198,6 +60134,67 @@ export const capabilityManifest = {
 													"minimum": 0,
 													"maximum": 9007199254740991,
 													"description": "Matching-kind credentials you can Use that have no provider set. A call map may still pick one by name; set its provider to list and auto-resolve it."
+												},
+												"nearMisses": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string"
+															},
+															"name": {
+																"type": "string"
+															},
+															"scope": {
+																"type": "string",
+																"enum": [
+																	"org",
+																	"personal"
+																]
+															},
+															"kind": {
+																"type": "string",
+																"enum": [
+																	"secret",
+																	"oauth",
+																	"mcp",
+																	"url",
+																	"login",
+																	"signing"
+																]
+															},
+															"provider": {
+																"type": [
+																	"string",
+																	"null"
+																]
+															},
+															"reason": {
+																"type": "string",
+																"enum": [
+																	"no_provider",
+																	"provider_mismatch",
+																	"kind_mismatch"
+																]
+															},
+															"hint": {
+																"type": "string",
+																"description": "Why it did not match and the exact fix."
+															}
+														},
+														"required": [
+															"id",
+															"name",
+															"scope",
+															"kind",
+															"provider",
+															"reason",
+															"hint"
+														],
+														"additionalProperties": false
+													},
+													"description": "Unbound needs only (source auto): credentials you can Use named exactly like the need key that still did not fill it, each with the reason and the fix (set its provider with credentialUpdate, map it with credentialMappingPropose, or store a credential of the right kind). A name alone never fills a need unless the Key is stored for this package. Never carries values."
 												}
 											},
 											"required": [
@@ -59209,7 +60206,8 @@ export const capabilityManifest = {
 												"autoPick",
 												"source",
 												"yourOptions",
-												"possibleMatchCount"
+												"possibleMatchCount",
+												"nearMisses"
 											],
 											"additionalProperties": false
 										}
@@ -59341,7 +60339,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageGetInput = {\n\tpackage_id: string\n}",
-					"outputTypeDefinition": "type PackageGetOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Catalog entry id this package was forked from, or null for a self-authored package. */\n\tsource_listing_id: string | null\n\t/** Whether the source catalog entry currently resolves to an active public package, or null for a self-authored package. */\n\tlisting_current: boolean | null\n\t/** Original public package name leaf recorded when this package was forked, or null for a self-authored package. */\n\tlisting_kody_id: string | null\n\t/** Current source listing package name when the listing is active, or null when this package is self-authored or the listing is gone. */\n\tlisting_name: string | null\n\t/** Listing pinned commit this fork last absorbed. Starts as the fork-time snapshot and moves when a later publish passes absorbed_upstream_commit. */\n\torigin_commit: string | null\n\t/** Current pinned commit of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_pinned_commit: string | null\n\t/** Last community publish time of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_published_at: string | null\n\t/** True only when this community fork is outdated: the listing pin is not an ancestor of the fork tip. Null for a self-authored package. Otherwise false. */\n\tlisting_ahead: boolean | null\n\t/** Where the published version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n\t/** Informational record of the stored artifacts of the published commit: where each was built (Kody cloud, the publisher's CLI, or one of their execution contexts) and a SHA-256 of its modules. Null fields mean the artifact was stored before this was recorded. Kody does not check that an uploaded build was compiled from the pushed source, and nothing uses this record to allow or refuse a publish or a listing. */\n\tprovenance?: {\n\tcommit: string\n\tartifacts: Array<{\n\tkind: string\n\tname: string | null\n\tentry_point: string\n\tbuilt_in: \"cloud\" | \"cli\" | \"context\" | null\n\tcontext_name: string | null\n\tbundle_sha256: string | null\n}>\n}\n\t/** Latest commit whose publish completed and was not held for approval. Never the held commit: while a publish is held this is the serving commit. Null when nothing has been published yet. */\n\tpublished_commit: string | null\n\t/** Set when Kody, not the owner, wrote the published commit (a platform codemod). A clone made before then does not have it, so fetch and merge it before the next push or the push is not a fast-forward. */\n\tkody_commit?: {\n\tcommit: string\n\tcodemod_id: string\n\twritten_at: string\n\tmessage: string\n} | null\n\t/** The commit that is live: what apps, exports, jobs, and subscriptions run right now. It trails published_commit only while a new publish is still building. Null when nothing serves yet. */\n\tserving_commit: string | null\n\t/** A commit that is built but held for capability approval. It serves nobody until the owner approves it at approval_url. Null when nothing is held, and for callers who cannot edit this package. */\n\theld_commit: string | null\n\t/** Owner page that approves held_commit. Null when held_commit is null. */\n\tapproval_url: string | null\n\t/** Present when the package has an app that has no one to run as: its server-side Kody calls that act as the publisher fail until it is published again by the person the app should act as. */\n\tapp_runs_as_warning?: string\n\texports: Array<{\n\t/** Package export subpath from package.json exports. */\n\tsubpath: string\n\t/** Ready-to-use kody: import specifier for this export. */\n\timport_specifier: string\n\t/** Package-relative runtime source path for this export. */\n\truntime_target: string | null\n\t/** Package-relative types source path for this export, when declared. */\n\ttypes_path: string | null\n\t/** Export description parsed from JSDoc when available. */\n\tdescription: string | null\n\t/** Primary export type signature parsed from source when available. Null when the export has more than one callable function; use `functions` in that case. */\n\ttype_definition: string | null\n\t/** Callable functions extracted from this export. Namespace modules that export several helpers list each one here. */\n\tfunctions: Array<{\n\t/** Exported function name. Default exports use the name \"default\". */\n\tname: string\n\t/** Function JSDoc description when available. */\n\tdescription: string | null\n\t/** Function type signature parsed from source when available. */\n\ttype_definition: string | null\n}>\n\t/** Type, interface, enum, and `typeof` const definitions referenced by this export's callable functions. */\n\treferenced_types: Array<{\n\tname: string\n\tkind: \"type\" | \"interface\" | \"enum\" | \"const\"\n\t/** Source text of the referenced type, interface, or enum. For a `const` reached through `typeof`, the resolved schema input fields when the initializer is a schema builder, otherwise its declaration. */\n\tdefinition: string\n}>\n}>\n\t/** FYI metadata for package-scoped secrets owned by this package, including package_id. Never plaintext values. These are not execute-usable via search; using them still requires package context. */\n\tpackage_secrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}>\n\t/** Credential needs (ADR 0068): the published `kody.credentials` closure, including needs inherited from statically imported packages (`from`), each with how it resolves for you. Options list only credentials you can Use; never values. */\n\tcredentials: {\n\tneeds: Array<{\n\tkey: string\n\t/** When set, only credentials of this kind match. When omitted, any fetch-capable credential (secret, oauth, login) for the provider matches. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n\tprovider: string\n\tdescription: string\n\tmultiple: boolean\n\t/** Who supplies the credential when the package-credential-suppliers flag is on: publisher (the org mapping, usable by app visitors through the app) or executor (each person who uses the package picks their own). Omitted for needs with no supplier, which keep the default package behavior. */\n\tsupplier?: \"publisher\" | \"executor\"\n\t/** Executor needs only: true when a visitor must connect a credential before the app serves (the default); false for an optional need. */\n\trequired?: boolean\n\t/** Older alias for supplier: \"publisher\". Still accepted in manifests. */\n\townerCredentialForVisitors?: true\n\t/** The imported package that declares this need, when inherited. */\n\tfrom?: string\n\t/** executor_supplied: a `supplier: \"executor\"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key bound to this package is named exactly like the need key); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it). */\n\tstatus: \"ready\" | \"ambiguous\" | \"unbound\" | \"expired\" | \"executor_supplied\"\n\t/** The credential name used when no call map entry is given. For a mapping of several credentials, the first one. */\n\tautoPick: string | null\n\t/** Where status and autoPick come from: visitor (an executor need; each visitor picks), mine (your own default mapping), org (the org default mapping), or auto (matched by kind and provider). A trigger run may use its own trigger mapping instead. */\n\tsource: \"mine\" | \"org\" | \"auto\" | \"visitor\"\n\t/** Credentials you can Use whose kind and provider match the need. For an executor need these are the credentials you would pick when you use the package yourself. */\n\tyourOptions: Array<{\n\tname: string\n\tscope: \"org\" | \"personal\"\n\torg?: string\n\thosts: Array<string>\n}>\n\t/** Matching-kind credentials you can Use that have no provider set. A call map may still pick one by name; set its provider to list and auto-resolve it. */\n\tpossibleMatchCount: number\n}>\n\t/** Published `kody.credentials` slots that fail the current slot schema, with the validation message. They are left out of `needs`, so nothing fills them. Fix each slot in package.json and republish. */\n\tinvalidSlots: Array<{\n\tkey: string\n\tmessage: string\n}>\n\t/** Whether the package-credential-suppliers early-access flag is on for the org that owns this package. When false, `supplier` and `required` in its manifest are ignored and executor needs behave like ordinary needs. */\n\tsuppliersEnabled: boolean\n}\n\t/** Machine access the package declares in `kody.machine`: named commands, local network destinations and host folders its code uses on an execution context. Only its own declarations; a package it imports does not pass access on. Declaring grants nothing: the machine defines each entry and its operator approves the package. */\n\tmachine: {\n\tneeds: Array<{\n\t/** The name the machine gives the entry. */\n\tname: string\n\tkind: \"command\" | \"lan\" | \"fs\"\n\tdescription: string\n\thosts?: Array<string>\n\tports?: Array<number>\n\tmode?: \"ro\" | \"rw\"\n}>\n}\n}"
+					"outputTypeDefinition": "type PackageGetOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Catalog entry id this package was forked from, or null for a self-authored package. */\n\tsource_listing_id: string | null\n\t/** Whether the source catalog entry currently resolves to an active public package, or null for a self-authored package. */\n\tlisting_current: boolean | null\n\t/** Original public package name leaf recorded when this package was forked, or null for a self-authored package. */\n\tlisting_kody_id: string | null\n\t/** Current source listing package name when the listing is active, or null when this package is self-authored or the listing is gone. */\n\tlisting_name: string | null\n\t/** Listing pinned commit this fork last absorbed. Starts as the fork-time snapshot and moves when a later publish passes absorbed_upstream_commit. */\n\torigin_commit: string | null\n\t/** Current pinned commit of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_pinned_commit: string | null\n\t/** Last community publish time of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_published_at: string | null\n\t/** True only when this community fork is outdated: the listing pin is not an ancestor of the fork tip. Null for a self-authored package. Otherwise false. */\n\tlisting_ahead: boolean | null\n\t/** Where the published version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n\t/** Informational record of the stored artifacts of the published commit: where each was built (Kody cloud, the publisher's CLI, or one of their execution contexts) and a SHA-256 of its modules. Null fields mean the artifact was stored before this was recorded. Kody does not check that an uploaded build was compiled from the pushed source, and nothing uses this record to allow or refuse a publish or a listing. */\n\tprovenance?: {\n\tcommit: string\n\tartifacts: Array<{\n\tkind: string\n\tname: string | null\n\tentry_point: string\n\tbuilt_in: \"cloud\" | \"cli\" | \"context\" | null\n\tcontext_name: string | null\n\tbundle_sha256: string | null\n}>\n}\n\t/** Latest commit whose publish completed and was not held for approval. Never the held commit: while a publish is held this is the serving commit. Null when nothing has been published yet. */\n\tpublished_commit: string | null\n\t/** Set when Kody, not the owner, wrote the published commit (a platform codemod). A clone made before then does not have it, so fetch and merge it before the next push or the push is not a fast-forward. */\n\tkody_commit?: {\n\tcommit: string\n\tcodemod_id: string\n\twritten_at: string\n\tmessage: string\n} | null\n\t/** The commit that is live: what apps, exports, jobs, and subscriptions run right now. It trails published_commit only while a new publish is still building. Null when nothing serves yet. */\n\tserving_commit: string | null\n\t/** A commit that is built but held for capability approval. It serves nobody until the owner approves it at approval_url. Null when nothing is held, and for callers who cannot edit this package. */\n\theld_commit: string | null\n\t/** Owner page that approves held_commit. Null when held_commit is null. */\n\tapproval_url: string | null\n\t/** Present when the package has an app that has no one to run as: its server-side Kody calls that act as the publisher fail until it is published again by the person the app should act as. */\n\tapp_runs_as_warning?: string\n\texports: Array<{\n\t/** Package export subpath from package.json exports. */\n\tsubpath: string\n\t/** Ready-to-use kody: import specifier for this export. */\n\timport_specifier: string\n\t/** Package-relative runtime source path for this export. */\n\truntime_target: string | null\n\t/** Package-relative types source path for this export, when declared. */\n\ttypes_path: string | null\n\t/** Export description parsed from JSDoc when available. */\n\tdescription: string | null\n\t/** Primary export type signature parsed from source when available. Null when the export has more than one callable function; use `functions` in that case. */\n\ttype_definition: string | null\n\t/** Callable functions extracted from this export. Namespace modules that export several helpers list each one here. */\n\tfunctions: Array<{\n\t/** Exported function name. Default exports use the name \"default\". */\n\tname: string\n\t/** Function JSDoc description when available. */\n\tdescription: string | null\n\t/** Function type signature parsed from source when available. */\n\ttype_definition: string | null\n}>\n\t/** Type, interface, enum, and `typeof` const definitions referenced by this export's callable functions. */\n\treferenced_types: Array<{\n\tname: string\n\tkind: \"type\" | \"interface\" | \"enum\" | \"const\"\n\t/** Source text of the referenced type, interface, or enum. For a `const` reached through `typeof`, the resolved schema input fields when the initializer is a schema builder, otherwise its declaration. */\n\tdefinition: string\n}>\n}>\n\t/** FYI metadata for package-scoped secrets owned by this package, including package_id. Never plaintext values. These are not execute-usable via search; using them still requires package context. */\n\tpackage_secrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}>\n\t/** Credential needs (ADR 0068): the published `kody.credentials` closure, including needs inherited from statically imported packages (`from`), each with how it resolves for you. Options list only credentials you can Use; never values. */\n\tcredentials: {\n\tneeds: Array<{\n\tkey: string\n\t/** When set, only credentials of this kind match. When omitted, any fetch-capable credential (secret, oauth, login) for the provider matches. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n\tprovider: string\n\tdescription: string\n\tmultiple: boolean\n\t/** Who supplies the credential when the package-credential-suppliers flag is on: publisher (the org mapping, usable by app visitors through the app) or executor (each person who uses the package picks their own). Omitted for needs with no supplier, which keep the default package behavior. */\n\tsupplier?: \"publisher\" | \"executor\"\n\t/** Executor needs only: true when a visitor must connect a credential before the app serves (the default); false for an optional need. */\n\trequired?: boolean\n\t/** Older alias for supplier: \"publisher\". Still accepted in manifests. */\n\townerCredentialForVisitors?: true\n\t/** The imported package that declares this need, when inherited. */\n\tfrom?: string\n\t/** executor_supplied: a `supplier: \"executor\"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key stored for this package, package scope, is named exactly like the need key; a Key only locked to the package does not count); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose; nearMisses names same-named credentials that did not match and how to fix each. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it). */\n\tstatus: \"ready\" | \"ambiguous\" | \"unbound\" | \"expired\" | \"executor_supplied\"\n\t/** The credential name used when no call map entry is given. For a mapping of several credentials, the first one. */\n\tautoPick: string | null\n\t/** Where status and autoPick come from: visitor (an executor need; each visitor picks), mine (your own default mapping), org (the org default mapping), or auto (matched by kind and provider). A trigger run may use its own trigger mapping instead. */\n\tsource: \"mine\" | \"org\" | \"auto\" | \"visitor\"\n\t/** Credentials you can Use whose kind and provider match the need. For an executor need these are the credentials you would pick when you use the package yourself. */\n\tyourOptions: Array<{\n\tname: string\n\tscope: \"org\" | \"personal\"\n\torg?: string\n\thosts: Array<string>\n}>\n\t/** Matching-kind credentials you can Use that have no provider set. A call map may still pick one by name; set its provider to list and auto-resolve it. */\n\tpossibleMatchCount: number\n\t/** Unbound needs only (source auto): credentials you can Use named exactly like the need key that still did not fill it, each with the reason and the fix (set its provider with credentialUpdate, map it with credentialMappingPropose, or store a credential of the right kind). A name alone never fills a need unless the Key is stored for this package. Never carries values. */\n\tnearMisses: Array<{\n\tid: string\n\tname: string\n\tscope: \"org\" | \"personal\"\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n\tprovider: string | null\n\treason: \"no_provider\" | \"provider_mismatch\" | \"kind_mismatch\"\n\t/** Why it did not match and the exact fix. */\n\thint: string\n}>\n}>\n\t/** Published `kody.credentials` slots that fail the current slot schema, with the validation message. They are left out of `needs`, so nothing fills them. Fix each slot in package.json and republish. */\n\tinvalidSlots: Array<{\n\tkey: string\n\tmessage: string\n}>\n\t/** Whether the package-credential-suppliers early-access flag is on for the org that owns this package. When false, `supplier` and `required` in its manifest are ignored and executor needs behave like ordinary needs. */\n\tsuppliersEnabled: boolean\n}\n\t/** Machine access the package declares in `kody.machine`: named commands, local network destinations and host folders its code uses on an execution context. Only its own declarations; a package it imports does not pass access on. Declaring grants nothing: the machine defines each entry and its operator approves the package. */\n\tmachine: {\n\tneeds: Array<{\n\t/** The name the machine gives the entry. */\n\tname: string\n\tkind: \"command\" | \"lan\" | \"fs\"\n\tdescription: string\n\thosts?: Array<string>\n\tports?: Array<number>\n\tmode?: \"ro\" | \"rw\"\n}>\n}\n}"
 				},
 				{
 					"name": "packageGetGitRemote",
@@ -60059,7 +61057,7 @@ export const capabilityManifest = {
 				{
 					"name": "appFetch",
 					"domain": "packages",
-					"description": "Send an HTTP request to a hosted package app as the signed-in person, e.g. appFetch({ app: \"@acme/board\", path: \"/api/cards\" }). Redirects within the app are followed by default and listed in redirects, with redirected: true and the final url; pass redirect: \"manual\" to get the 3xx response itself with its Location header. Use appList to find an address, including apps shared from another org. Calls can have real side effects, even with synthetic: true. See /docs/agent-apps for access and consent.",
+					"description": "Send an HTTP request to a hosted package app as the signed-in person, e.g. appFetch({ app: \"@acme/board\", path: \"/api/cards\" }). Follows redirects within the app (listed in redirects); redirect: \"manual\" returns the 3xx. Use appList to find an address, including apps shared from another org. Calls can have real side effects, even with synthetic: true. See /docs/agent-apps for access and consent.",
 					"keywords": [
 						"app",
 						"package app",
@@ -63441,7 +64439,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageRunResult",
 					"domain": "packages",
-					"description": "Follow a durable packageCheck or packagePublishExternalPush run by its workflow id, and read its full result once it finishes. Poll until `status` is terminal (`complete`, `errored`, `terminated`, `cancelled`) or `available` is true; `progress` is the current phase, a one-line message, and done/total when the phase is chunked (artifact builds). `kind: \"packageCheck\"` carries `ok`, `package_name`, `checks`, and `notices` in `result`. `kind: \"packagePublishExternalPush\"` carries the publish answer in `result` (status, commits, manifest, static dependents, hints, phase timings), including a refusal, whose run ends `errored`. A run Kody itself failed stores no result: its reason is `last_error`. Results expire after one day. `status: null` means no check or publish run with this id exists for the account; other workflow runs are read with workflowRunList.",
+					"description": "Follow a durable packageCheck or packagePublishExternalPush run by its workflow id, and read its full result once it finishes. Poll until `status` is terminal (`complete`, `errored`, `terminated`, `cancelled`) or `available` is true; `progress` is the current phase, a one-line message, and done/total when the phase is chunked (artifact builds). `kind: \"packageCheck\"` carries `ok`, `package_name`, `checks`, and `notices` in `result`. `kind: \"packagePublishExternalPush\"` carries the publish answer in `result` (status, commits, manifest, static dependents, hints, phase timings), including a refusal, whose run ends `errored`. A run Kody itself failed stores no result: its reason is `last_error`, and `retryable` with `retry_hint` say whether and how to start it again. Results expire after one day. `status: null` means no check or publish run with this id exists for the account; other workflow runs are read with workflowRunList.",
 					"keywords": [
 						"package",
 						"check",
@@ -63547,7 +64545,18 @@ export const capabilityManifest = {
 								"description": "Where a running run is; null before its first report."
 							},
 							"last_error": {
-								"description": "Why the run errored; null otherwise.",
+								"description": "Why the run errored, was terminated, or was cancelled; null otherwise.",
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"retryable": {
+								"type": "boolean",
+								"description": "True when the run failed in a way that starting it again fixes (a Kody infrastructure failure)."
+							},
+							"retry_hint": {
+								"description": "How to retry when retryable is true; null otherwise.",
 								"type": [
 									"string",
 									"null"
@@ -63560,12 +64569,14 @@ export const capabilityManifest = {
 							"result",
 							"status",
 							"progress",
-							"last_error"
+							"last_error",
+							"retryable",
+							"retry_hint"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageRunResultInput = {\n\t/** `workflow_id` from the dispatched packageCheck or publish. */\n\tworkflow_id: string\n}",
-					"outputTypeDefinition": "type PackageRunResultOutput = {\n\tavailable: boolean\n\t/** Which operation the run executed; null when unavailable. */\n\tkind: \"packageCheck\" | \"packagePublishExternalPush\" | null\n\t/** The stored result; null when unavailable. */\n\tresult: Record<string, unknown> | null\n\t/** Workflow status of the run, such as queued, running, complete, or errored. Null when the account has no check or publish run with this id. */\n\tstatus: string | null\n\t/** Where a running run is; null before its first report. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n\t/** Why the run errored; null otherwise. */\n\tlast_error: string | null\n}"
+					"outputTypeDefinition": "type PackageRunResultOutput = {\n\tavailable: boolean\n\t/** Which operation the run executed; null when unavailable. */\n\tkind: \"packageCheck\" | \"packagePublishExternalPush\" | null\n\t/** The stored result; null when unavailable. */\n\tresult: Record<string, unknown> | null\n\t/** Workflow status of the run, such as queued, running, complete, or errored. Null when the account has no check or publish run with this id. */\n\tstatus: string | null\n\t/** Where a running run is; null before its first report. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n\t/** Why the run errored, was terminated, or was cancelled; null otherwise. */\n\tlast_error: string | null\n\t/** True when the run failed in a way that starting it again fixes (a Kody infrastructure failure). */\n\tretryable: boolean\n\t/** How to retry when retryable is true; null otherwise. */\n\tretry_hint: string | null\n}"
 				},
 				{
 					"name": "packageDelete",
@@ -69759,6 +70770,10 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"description": "Run id from runList, jobGet recent_runs, or another run reference."
+							},
+							"include_hop_samples": {
+								"description": "Load the full hop recording if this run has a retained artifact.",
+								"type": "boolean"
 							}
 						},
 						"required": [
@@ -70087,6 +71102,63 @@ export const capabilityManifest = {
 									],
 									"additionalProperties": false
 								}
+							},
+							"hop_samples": {
+								"anyOf": [
+									{
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"atMs": {
+													"type": "number"
+												},
+												"ms": {
+													"type": "number"
+												},
+												"connectMs": {
+													"type": "number"
+												},
+												"serverMs": {
+													"type": "number"
+												},
+												"leaseMs": {
+													"type": "number"
+												},
+												"leaseSessionMs": {
+													"type": "number"
+												},
+												"accessMs": {
+													"type": "number"
+												},
+												"accountStateMs": {
+													"type": "number"
+												},
+												"writeLeaseMs": {
+													"type": "number"
+												},
+												"operationMs": {
+													"type": "number"
+												},
+												"dispatchMs": {
+													"type": "number"
+												},
+												"op": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"atMs",
+												"ms",
+												"op"
+											],
+											"additionalProperties": false
+										}
+									},
+									{
+										"type": "null"
+									}
+								]
 							}
 						},
 						"required": [
@@ -70095,8 +71167,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type RunGetInput = {\n\t/** Run id from runList, jobGet recent_runs, or another run reference. */\n\trun_id: string\n}",
-					"outputTypeDefinition": "type RunGetOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n\t/** Return value of a finished run (same bounded snapshot as run.metadata.result, capped at 4 KiB). Omitted while running or when the run kept none. */\n\tresult?: unknown\n\tlogs: Array<{\n\trun_id: string\n\tsequence: number\n\tlevel: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n\tmessage: string\n\tfields: Record<string, unknown> | null\n}>\n}"
+					"inputTypeDefinition": "type RunGetInput = {\n\t/** Run id from runList, jobGet recent_runs, or another run reference. */\n\trun_id: string\n\t/** Load the full hop recording if this run has a retained artifact. */\n\tinclude_hop_samples?: boolean\n}",
+					"outputTypeDefinition": "type RunGetOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n\t/** Return value of a finished run (same bounded snapshot as run.metadata.result, capped at 4 KiB). Omitted while running or when the run kept none. */\n\tresult?: unknown\n\tlogs: Array<{\n\trun_id: string\n\tsequence: number\n\tlevel: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n\tmessage: string\n\tfields: Record<string, unknown> | null\n}>\n\thop_samples?: Array<{\n\tatMs: number\n\tms: number\n\tconnectMs?: number\n\tserverMs?: number\n\tleaseMs?: number\n\tleaseSessionMs?: number\n\taccessMs?: number\n\taccountStateMs?: number\n\twriteLeaseMs?: number\n\toperationMs?: number\n\tdispatchMs?: number\n\top: string\n}> | null\n}"
 				},
 				{
 					"name": "runSummary",
@@ -70721,7 +71793,7 @@ export const capabilityManifest = {
 				{
 					"name": "secretList",
 					"domain": "secrets",
-					"description": "List available secret references for the signed-in user. Results include metadata such as names, credential ids (for accessGrant), descriptions, allowed hosts, allowed packages, and package_id for package-scoped secrets, never plaintext values. Explicit listing includes caller-owned package-scoped metadata from execute (no package runtime); using a package secret still requires package context. From a package runtime, a package sees the user secrets it can use: every user secret whose allowed-packages list includes it, plus, for self-authored and adopted packages, user secrets with an empty list. A non-empty list that leaves the package out hides that secret, including for packages you authored or adopted. Listing a secret does not approve a host: outbound `fetch` still resolves `{{secret:name}}` (optionally `{{secret:name|scope=user}}`) only for approved hosts. Use `kody.secretList({ scope })` inside execute-time code for the same metadata. `scope` here is the storage scope (user | package | session); `credential(key).scope` and `credentialList` report owner scope instead, where a user- or package-scope Key in the run org reads org. Use `/connect/secret-set` for user-provided API key, token, and credential entry or rotation.",
+					"description": "List available secret references for the signed-in user. Results include metadata such as names, credential ids (for accessGrant), descriptions, allowed hosts, allowed packages, and package_id for package-scoped secrets, never plaintext values. Explicit listing includes caller-owned package-scoped metadata from execute (no package runtime); using a package secret still requires package context. From a package runtime, a package sees the user secrets it can use: every user secret whose allowed-packages list includes it, plus, for self-authored and adopted packages, user secrets with an empty list. A non-empty list that leaves the package out hides that secret, including for packages you authored or adopted. Listing a secret does not approve a host: `credential(key).fetch` still sends a secret only to approved hosts. Use `kody.secretList({ scope })` inside execute-time code for the same metadata. `scope` here is the storage scope (user | package | session); `credential(key).scope` and `credentialList` report owner scope instead, where a user- or package-scope Key in the run org reads org. Use `/@<org-slug>/-/credentials/new?kind=secret` for user-provided API key, token, and credential entry or rotation.",
 					"keywords": [
 						"secret",
 						"list",
@@ -71732,7 +72804,7 @@ export const capabilityManifest = {
 				{
 					"name": "secretSet",
 					"domain": "secrets",
-					"description": "Create or update a stored secret reference for the signed-in user. Use this for API keys, PATs, webhook HMAC secrets, and other static credentials already available inside trusted execution. Do not persist OAuth access or refresh tokens of a connection here — `/connect/oauth` and `createAuthenticatedFetch` / `integrationTokenRefresh` write those on the connection. To keep a long-lived token a token exchange returned sealed (e.g. the Plaid access_token from /item/public_token/exchange), pass it as `sealed_token` instead of `value`: Kody saves the real token, bound to the hosts it was minted for, and code never sees it (from execute, not package code: a package keeps a token it refreshes as a `login` credential used through `credential(key)`). Optional expires_at is a UTC ISO timestamp or YYYY-MM-DD; null clears expiry. Updates that only change description or expiry may omit value. Optional `placement` sets which request parts placeholders may fill (headers, query, path, body; null = anywhere); new credentials default to headers-only. Distinct from `inject` (scoped credential() client). The gateway enforces placement; query, path, and body fill only after the owner opts in on the credential page, because the host may store the value. Changing inject or widening placement is website-only from execute (hosted or --local), package, and app code. When the value has to come from the user (you do not have it), do not ask for it in chat and do not call secretSet: send a prefilled `/connect/secret-set` link (`guide:connect_secret`) and wait for the user to confirm they saved it. Its URL params are `name` (required), `description`, `allowedHosts` (comma-separated), `expiresAt`, `scope` (`user` or `package`), `packageId` (required for scope=package), and `allowedPackages`. The same link rotates a stored value. Host use is authorized through secret policy approvals. Saved secrets are consumed in outbound `fetch` calls by placeholder, e.g. `{{secret:name}}`, resolved only for approved hosts.",
+					"description": "Create or update a stored secret reference for the signed-in user. Use this for API keys, PATs, webhook HMAC secrets, and other static credentials already available inside trusted execution. Do not persist OAuth access or refresh tokens of a connection here — `/connect/oauth` and `createAuthenticatedFetch` / `integrationTokenRefresh` write those on the connection. To keep a long-lived token a token exchange returned sealed (e.g. the Plaid access_token from /item/public_token/exchange), pass it as `sealed_token` instead of `value`: Kody saves the real token, bound to the hosts it was minted for, and code never sees it (from execute, not package code: a package keeps a token it refreshes as a `login` credential used through `credential(key)`). Optional expires_at is a UTC ISO timestamp or YYYY-MM-DD; null clears expiry. Updates that only change description or expiry may omit value. Optional `placement` sets which request parts placeholders may fill (headers, query, path, body; null = anywhere); new credentials default to headers-only. Distinct from `inject` (scoped credential() client). The gateway enforces placement; query, path, and body fill only after the owner opts in on the credential page, because the host may store the value. Changing inject or widening placement is website-only from execute (hosted or --local), package, and app code. When the value has to come from the user (you do not have it), do not ask for it in chat and do not call secretSet: send a prefilled `/@<org-slug>/-/credentials/new?kind=secret&name=<name>` link (`guide:connect_secret`) and wait for the user to confirm they saved it. Its URL params are `org` (the slug of the org that will own the secret; always set it so the page opens in that org instead of the personal org), `name` (required), `description`, `allowedHosts` (comma-separated), `expiresAt`, `scope` (`user` or `package`), `packageId` (required for scope=package), and `allowedPackages`. The same link rotates a stored value. Host use is authorized through secret policy approvals; a host-approval link (`/@<org-slug>/-/connect/secrets?name=<name>&hosts=<host>`) names the org that owns the secret in its path. Package code declares a `kody.credentials` need for a saved secret and calls `credential(key).fetch`; the gateway sends the value only to approved hosts.",
 					"keywords": [
 						"secret",
 						"persist",
@@ -71771,7 +72843,7 @@ export const capabilityManifest = {
 								"minLength": 1
 							},
 							"sealed_token": {
-								"description": "A sealed token this run received, e.g. the {{integration-token:kody-sealed.…}} access_token a token exchange returned. Kody opens it and saves the real token as this user-scope Key, which code never sees. The Key goes only to the hosts the token was minted for (the token endpoint host plus the filling credentials' exact approved hosts), in a header or the body. Use instead of value; scope must be \"user\". With login_exchange, a sealed refresh_token is saved as a login credential instead, refreshed by Kody across runs. Not available to package code. Refuses a token from another run, an expired one, and a signed JWT.",
+								"description": "A sealed token this run received, e.g. the sealed access_token a token exchange returned. Kody opens it and saves the real token as this user-scope Key, which code never sees. The Key goes only to the hosts the token was minted for (the token endpoint host plus the filling credentials' exact approved hosts), in a header or the body. Use instead of value; scope must be \"user\". With login_exchange, a sealed refresh_token is saved as a login credential instead, refreshed by Kody across runs. Not available to package code. Refuses a token from another run, an expired one, and a signed JWT.",
 								"type": "string",
 								"minLength": 1
 							},
@@ -71801,7 +72873,7 @@ export const capabilityManifest = {
 								"minLength": 1
 							},
 							"kind": {
-								"description": "Optional credential kind (ADR 0068), set together with a value. \"secret\" (default) is a Key used by `{{secret:name}}` placeholders. \"url\", \"login\", and \"signing\" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`.",
+								"description": "Optional credential kind (ADR 0068), set together with a value. \"secret\" (default) is a Key used through `credential(key).fetch`. \"url\", \"login\", and \"signing\" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`.",
 								"type": "string",
 								"enum": [
 									"secret",
@@ -73748,13 +74820,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type SecretSetInput = {\n\t/** Secret name to create or update. */\n\tname: string\n\t/** Secret value to persist. Required when creating a secret. Optional on updates that only change description or expires_at. Write-only and must never be returned to the caller. A sealed token (kody-sealed.…) is refused here; pass it as sealed_token. */\n\tvalue?: string\n\t/** A sealed token this run received, e.g. the {{integration-token:kody-sealed.…}} access_token a token exchange returned. Kody opens it and saves the real token as this user-scope Key, which code never sees. The Key goes only to the hosts the token was minted for (the token endpoint host plus the filling credentials' exact approved hosts), in a header or the body. Use instead of value; scope must be \"user\". With login_exchange, a sealed refresh_token is saved as a login credential instead, refreshed by Kody across runs. Not available to package code. Refuses a token from another run, an expired one, and a signed JWT. */\n\tsealed_token?: string\n\t/** Optional human-readable description of the secret. */\n\tdescription?: string\n\t/** Optional UTC ISO expiry (or YYYY-MM-DD). Null or empty clears expiry. Omit on update to leave the existing expiry unchanged. */\n\texpires_at?: string | null\n\t/** Storage scope that owns the secret: 'user' (owner-level Key of this org), 'package' (bound to one package), or 'session'. A 'user' or 'package' Key reads scope 'org' in credentialList and credential(key).scope; 'personal' there means a personal credential granted to the org. */\n\tscope: \"session\" | \"package\" | \"user\"\n\t/** With scope 'package': the saved package (id from packageList or search, in this org) that owns the secret, so only that package can use it. Needs the same secret create/write permission as the website. Package code may only name its own package; omit it there to use the running package. */\n\tpackage_id?: string\n\t/** Optional credential kind (ADR 0068), set together with a value. \"secret\" (default) is a Key used by `{{secret:name}}` placeholders. \"url\", \"login\", and \"signing\" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\t/** Hosts an opt-in kind may be sent to: exact hosts or one wildcard level such as *.example.com. Set together with a value. Keys keep using host approvals instead. */\n\thosts?: Array<string>\n\t/** For kind \"login\": how the login fields are exchanged for a session token. Its url must be on one of `hosts`. */\n\tlogin_exchange?: {\n\turl: string\n\tmethod?: \"POST\" | \"PUT\"\n\tbodyFormat: \"json\" | \"form\"\n\tbody: Record<string, string>\n\ttokenPath: string\n\texpiresInPath?: string\n\tttlSeconds?: number\n\trefreshToken?: {\n\tpath: string\n\tfield: string\n}\n\tsingleRequest?: {\n\tlogoutUrl: string\n\theaders?: Array<{\n\tname: string\n\tfield: string\n}>\n}\n}\n\t/** Optional provider slug (for example \"github\") a scoped credential client matches package needs against. Null clears it. Keys used by placeholders ignore it. */\n\tprovider?: string | null\n\t/** Optional inject for a scoped credential client: a header with a \"{value}\" format, basic auth, or a query parameter. Defaults to `Authorization: Bearer {value}`. Placeholders ignore it. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Optional fill placement for placeholders (secret, secret-basic, and related forms): which request parts may receive the credential: headers (optionally named), query, path, and/or body. Null (legacy) means headers plus parts the owner opted into. New credentials default to headers-only when omitted. Distinct from inject, which only steers the scoped credential() client. The gateway enforces it; query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
+					"inputTypeDefinition": "type SecretSetInput = {\n\t/** Secret name to create or update. */\n\tname: string\n\t/** Secret value to persist. Required when creating a secret. Optional on updates that only change description or expires_at. Write-only and must never be returned to the caller. A sealed token (kody-sealed.…) is refused here; pass it as sealed_token. */\n\tvalue?: string\n\t/** A sealed token this run received, e.g. the sealed access_token a token exchange returned. Kody opens it and saves the real token as this user-scope Key, which code never sees. The Key goes only to the hosts the token was minted for (the token endpoint host plus the filling credentials' exact approved hosts), in a header or the body. Use instead of value; scope must be \"user\". With login_exchange, a sealed refresh_token is saved as a login credential instead, refreshed by Kody across runs. Not available to package code. Refuses a token from another run, an expired one, and a signed JWT. */\n\tsealed_token?: string\n\t/** Optional human-readable description of the secret. */\n\tdescription?: string\n\t/** Optional UTC ISO expiry (or YYYY-MM-DD). Null or empty clears expiry. Omit on update to leave the existing expiry unchanged. */\n\texpires_at?: string | null\n\t/** Storage scope that owns the secret: 'user' (owner-level Key of this org), 'package' (bound to one package), or 'session'. A 'user' or 'package' Key reads scope 'org' in credentialList and credential(key).scope; 'personal' there means a personal credential granted to the org. */\n\tscope: \"session\" | \"package\" | \"user\"\n\t/** With scope 'package': the saved package (id from packageList or search, in this org) that owns the secret, so only that package can use it. Needs the same secret create/write permission as the website. Package code may only name its own package; omit it there to use the running package. */\n\tpackage_id?: string\n\t/** Optional credential kind (ADR 0068), set together with a value. \"secret\" (default) is a Key used through `credential(key).fetch`. \"url\", \"login\", and \"signing\" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\t/** Hosts an opt-in kind may be sent to: exact hosts or one wildcard level such as *.example.com. Set together with a value. Keys keep using host approvals instead. */\n\thosts?: Array<string>\n\t/** For kind \"login\": how the login fields are exchanged for a session token. Its url must be on one of `hosts`. */\n\tlogin_exchange?: {\n\turl: string\n\tmethod?: \"POST\" | \"PUT\"\n\tbodyFormat: \"json\" | \"form\"\n\tbody: Record<string, string>\n\ttokenPath: string\n\texpiresInPath?: string\n\tttlSeconds?: number\n\trefreshToken?: {\n\tpath: string\n\tfield: string\n}\n\tsingleRequest?: {\n\tlogoutUrl: string\n\theaders?: Array<{\n\tname: string\n\tfield: string\n}>\n}\n}\n\t/** Optional provider slug (for example \"github\") a scoped credential client matches package needs against. Null clears it. Keys used by placeholders ignore it. */\n\tprovider?: string | null\n\t/** Optional inject for a scoped credential client: a header with a \"{value}\" format, basic auth, or a query parameter. Defaults to `Authorization: Bearer {value}`. Placeholders ignore it. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Optional fill placement for placeholders (secret, secret-basic, and related forms): which request parts may receive the credential: headers (optionally named), query, path, and/or body. Null (legacy) means headers plus parts the owner opted into. New credentials default to headers-only when omitted. Distinct from inject, which only steers the scoped credential() client. The gateway enforces it; query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
 					"outputTypeDefinition": "type SecretSetOutput = {\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}"
 				},
 				{
 					"name": "secretSetMany",
 					"domain": "secrets",
-					"description": "Assert authorization for, and optionally atomically persist, multiple secret references for the signed-in user (API keys, PATs, HMAC secrets). Use assertOnly before a multi-write that must not partially succeed. Do not use this for OAuth access or refresh tokens — `/connect/oauth` and `createAuthenticatedFetch` / `integrationTokenRefresh` persist those on the connection. Host use is authorized through secret policy approvals. Saved secrets are consumed in outbound `fetch` calls by placeholder, e.g. `{{secret:name}}`, resolved only for approved hosts.",
+					"description": "Assert authorization for, and optionally atomically persist, multiple secret references for the signed-in user (API keys, PATs, HMAC secrets). Use assertOnly before a multi-write that must not partially succeed. Do not use this for OAuth access or refresh tokens — `/connect/oauth` and `createAuthenticatedFetch` / `integrationTokenRefresh` persist those on the connection. Host use is authorized through secret policy approvals. Code uses saved secrets through a declared need and `credential(key).fetch`, sent only to approved hosts.",
 					"keywords": [
 						"secret",
 						"persist",
@@ -75960,7 +77032,7 @@ export const capabilityManifest = {
 								"description": "Credential id from secretList, the integrations list, or packageGet credential options."
 							},
 							"name": {
-								"description": "New name for a user-scope secret, OAuth connection, or MCP server. Secrets use letters, numbers, dots, underscores, and hyphens; OAuth connections use lowercase letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references ({{secret:<old name>}} and {{integration-token:<old name>}} placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement.",
+								"description": "New name for a user-scope secret, OAuth connection, or MCP server. Secrets use letters, numbers, dots, underscores, and hyphens; OAuth connections use lowercase letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references (legacy placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement.",
 								"type": "string",
 								"minLength": 1
 							},
@@ -77749,13 +78821,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type CredentialUpdateInput = {\n\t/** Credential id from secretList, the integrations list, or packageGet credential options. */\n\tcredential_id: string\n\t/** New name for a user-scope secret, OAuth connection, or MCP server. Secrets use letters, numbers, dots, underscores, and hyphens; OAuth connections use lowercase letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references ({{secret:<old name>}} and {{integration-token:<old name>}} placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement. */\n\tname?: string\n\t/** Provider slug (for example \"github\") package credential needs match against. Null clears it. */\n\tprovider?: string | null\n\t/** How a scoped credential client places a secret's value: a header with a \"{value}\" format, basic auth, or a query parameter. OAuth connections and MCP servers always use Authorization: Bearer. Changing it is website-only from execute, package, and app code. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders for this credential may be filled: headers (optionally named), query, path, and/or body. Null means anywhere. New credentials default to headers-only. Distinct from inject. Applies to secrets, OAuth integration tokens, and vault bindings. From execute, package, and app code only narrowing works; widening is website-only. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
+					"inputTypeDefinition": "type CredentialUpdateInput = {\n\t/** Credential id from secretList, the integrations list, or packageGet credential options. */\n\tcredential_id: string\n\t/** New name for a user-scope secret, OAuth connection, or MCP server. Secrets use letters, numbers, dots, underscores, and hyphens; OAuth connections use lowercase letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references (legacy placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement. */\n\tname?: string\n\t/** Provider slug (for example \"github\") package credential needs match against. Null clears it. */\n\tprovider?: string | null\n\t/** How a scoped credential client places a secret's value: a header with a \"{value}\" format, basic auth, or a query parameter. OAuth connections and MCP servers always use Authorization: Bearer. Changing it is website-only from execute, package, and app code. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders for this credential may be filled: headers (optionally named), query, path, and/or body. Null means anywhere. New credentials default to headers-only. Distinct from inject. Applies to secrets, OAuth integration tokens, and vault bindings. From execute, package, and app code only narrowing works; widening is website-only. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
 					"outputTypeDefinition": "type CredentialUpdateOutput = {\n\tcredential_id: string\n\tcredential_kind: \"secret\" | \"integration\" | \"mcp-server\" | \"vault\"\n\tname: string\n\tprovider: string | null\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** Present when the call renamed a credential: stored settings that still use the previous name, and what else to update. */\n\trename?: {\n\tprevious_name: string\n\tknown_references: Array<{\n\tkind: \"webhook-verification\" | \"secret-provider-door\"\n\tid: string\n\tpackage_id: string\n\tlabel: string\n}>\n\tnote: string\n}\n}"
 				},
 				{
 					"name": "credentialPlacementApprovalLink",
 					"domain": "secrets",
-					"description": "Build the owner-approval link that lets a saved user Key (secret) be filled into the request query, URL path, or body, for example a body-auth API like Plaid. Returns `approval_url` (`/connect/secrets?name=…&placement=…`, optionally with `hosts` to approve in the same click). It never changes placement: the owner must open the link, read the warning that the host may store the value, and approve. Show the link to the owner and stop; retry only after they approve. Use it when a fetch fails with credential_placement_refused for the query, path, or body (that error already carries the same link). Needs Use on the credential.",
+					"description": "Build the owner-approval link that lets a saved user Key (secret) be filled into the request query, URL path, or body, for example a body-auth API like Plaid. Returns `approval_url` (`/@<org-slug>/-/connect/secrets?name=…&placement=…`, optionally with `hosts` to approve in the same click). It never changes placement: the owner must open the link, read the warning that the host may store the value, and approve. Show the link to the owner and stop; retry only after they approve. Use it when a fetch fails with credential_placement_refused for the query, path, or body (that error already carries the same link). Needs Use on the credential.",
 					"keywords": [
 						"credential",
 						"secret",
@@ -77782,7 +78854,7 @@ export const capabilityManifest = {
 							"name": {
 								"type": "string",
 								"minLength": 1,
-								"description": "The saved user Key (secret) name, as in {{secret:name}}."
+								"description": "The saved user Key (secret) name."
 							},
 							"parts": {
 								"minItems": 1,
@@ -77896,7 +78968,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type CredentialPlacementApprovalLinkInput = {\n\t/** The saved user Key (secret) name, as in {{secret:name}}. */\n\tname: string\n\t/** Request parts to ask the owner to allow: query, path (URL path), and/or body. Headers never need approval. */\n\tparts: Array<\"query\" | \"path\" | \"body\">\n\t/** Hosts the request goes to. Hosts not yet allowed are approved in the same click; allowed ones are shown as allowed. */\n\thosts?: Array<string>\n}",
+					"inputTypeDefinition": "type CredentialPlacementApprovalLinkInput = {\n\t/** The saved user Key (secret) name. */\n\tname: string\n\t/** Request parts to ask the owner to allow: query, path (URL path), and/or body. Headers never need approval. */\n\tparts: Array<\"query\" | \"path\" | \"body\">\n\t/** Hosts the request goes to. Hosts not yet allowed are approved in the same click; allowed ones are shown as allowed. */\n\thosts?: Array<string>\n}",
 					"outputTypeDefinition": "type CredentialPlacementApprovalLinkOutput = {\n\tname: string\n\t/** already_allowed: the credential can already fill every requested part. */\n\tstatus: \"approval_required\" | \"already_allowed\"\n\t/** Link for the owner to open. Never treat it as a grant. */\n\tapproval_url: string\n\tpending_parts: Array<\"query\" | \"path\" | \"body\">\n\t/** The stored placement now. Null means not set (headers plus parts used before enforcement). */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\tmessage: string\n}"
 				},
 				{
@@ -78279,7 +79351,7 @@ export const capabilityManifest = {
 										]
 									},
 									"value": {
-										"description": "Person id, email address, or bare domain. Omit for any_authenticated.",
+										"description": "Person id (user_id from orgMemberList), email address, or bare domain. Omit for any_authenticated.",
 										"type": [
 											"string",
 											"null"
@@ -78741,13 +79813,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type CredentialMappingProposeInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\t/** Org default mappings, keyed by need key. */\n\tdefaults?: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n\t/** Your own default mappings, keyed by need key. */\n\tmine?: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n\ttriggers?: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\tname: string\n\t/** Mappings for your instance of this trigger, keyed by need key. */\n\tcredentials: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n}>\n\t/** Triggers to turn on for the approver even though they map nothing, such as a webhook with no credential needs. */\n\tenable?: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\tname: string\n}>\n\t/** Shown to the approver as an untrusted note. */\n\treason?: string\n\t/** Sender an inbound-email subscription runs for. Required when enabling email.message.received or email.message.quarantined. */\n\tsender?: {\n\tkind: \"member\" | \"address\" | \"domain\" | \"any_authenticated\"\n\t/** Person id, email address, or bare domain. Omit for any_authenticated. */\n\tvalue?: string | null\n}\n}",
+					"inputTypeDefinition": "type CredentialMappingProposeInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\t/** Org default mappings, keyed by need key. */\n\tdefaults?: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n\t/** Your own default mappings, keyed by need key. */\n\tmine?: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n\ttriggers?: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\tname: string\n\t/** Mappings for your instance of this trigger, keyed by need key. */\n\tcredentials: Record<string, {\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n} | Array<{\n\tid: string\n} | {\n\tname: string\n\tscope?: \"org\" | \"personal\"\n}>>\n}>\n\t/** Triggers to turn on for the approver even though they map nothing, such as a webhook with no credential needs. */\n\tenable?: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\t/** Job name, subscription topic, or webhook name. */\n\tname: string\n}>\n\t/** Shown to the approver as an untrusted note. */\n\treason?: string\n\t/** Sender an inbound-email subscription runs for. Required when enabling email.message.received or email.message.quarantined. */\n\tsender?: {\n\tkind: \"member\" | \"address\" | \"domain\" | \"any_authenticated\"\n\t/** Person id (user_id from orgMemberList), email address, or bare domain. Omit for any_authenticated. */\n\tvalue?: string | null\n}\n}",
 					"outputTypeDefinition": "type CredentialMappingProposeOutput = {\n\tapprovalUrl: string\n\tview: {\n\tok: true\n\tpackage: {\n\tid: string\n\tkodyId: string\n}\n\treason: string | null\n\tcanApprove: boolean\n\tfingerprint: string\n\tchanges: Array<{\n\ttarget: {\n\ttype: \"default\"\n\tlayer: \"org\" | \"mine\"\n} | {\n\ttype: \"trigger\"\n\ttrigger: {\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n}\n}\n\tneedKey: string\n\tneed: {\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | null\n\tprovider: string\n\tdescription: string\n\tmultiple: boolean\n} | null\n\t/** The stored override today; null means it inherits. */\n\tbefore: Array<{\n\tid: string\n\tname: string\n\tscope: \"org\" | \"personal\"\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n}> | null\n\t/** Stored credential ids left out of before because you can no longer use them (deleted or Use revoked). */\n\tbeforeUnusableIds: Array<string>\n\tafter: Array<{\n\tid: string\n\tname: string\n\tscope: \"org\" | \"personal\"\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n}>\n\t/** Approving turns this trigger on for the approver. */\n\twillEnable: boolean\n\terror: {\n\tcode: \"need_unknown\" | \"trigger_unknown\" | \"credential_not_found\" | \"credential_ambiguous\" | \"kind_mismatch\" | \"provider_mismatch\" | \"too_many\" | \"not_allowed\" | \"webhook_not_minted\" | \"webhook_ambiguous\" | \"webhook_other_enabler\" | \"email_approval_required\"\n\tmessage: string\n\tcreateUrl?: string\n} | null\n}>\n\t/** Sender stored when this proposal turns on an inbound-email subscription. Null when the link names no sender. */\n\tsender: {\n\tkind: \"member\" | \"address\" | \"domain\" | \"any_authenticated\"\n\tvalue: string | null\n} | null\n\tenable: Array<{\n\ttrigger: {\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n}\n\t/** False when it is already on for the approver. */\n\twillEnable: boolean\n\terror: {\n\tcode: \"need_unknown\" | \"trigger_unknown\" | \"credential_not_found\" | \"credential_ambiguous\" | \"kind_mismatch\" | \"provider_mismatch\" | \"too_many\" | \"not_allowed\" | \"webhook_not_minted\" | \"webhook_ambiguous\" | \"webhook_other_enabler\" | \"email_approval_required\"\n\tmessage: string\n} | null\n}>\n\terrors: Array<string>\n}\n\tmessage: string\n}"
 				},
 				{
 					"name": "credentialOrgGrant",
 					"domain": "secrets",
-					"description": "Grant one of your personal credentials (a secret, OAuth connection, or MCP server in your personal org) to an org you belong to (ADR 0068). It then works in that org only in your own runs: through `{{secret:name}}` and `{{integration-token:name}}` placeholders and `createAuthenticatedFetch(name)` (an org credential with the same name wins first), and through scoped `credential(key)` clients for secrets and OAuth connections (when an org credential also matches the need, `credential(key)` reports it as ambiguous until a mapping picks one; personal MCP servers are not usable through `credential(key)` yet). Nobody else there can use it, Owners and Automation included. Granting again is a no-op. Needs Write on the credential (a token needs secret:write, or integration:write for OAuth connections and MCP servers) and a live person, and is audited in your personal org. Never takes or returns a value. This is not an \"assign to org\" move: credentials cannot be transferred between orgs. If a credential was created under the wrong workspace, reconnect or create it under the right org instead of granting or inventing a move control.",
+					"description": "Grant one of your personal credentials (a secret, OAuth connection, or MCP server in your personal org) to an org you belong to (ADR 0068). It then works in that org only in your own runs: through scoped `credential(key)` clients for secrets and OAuth connections (when an org credential also matches the need, `credential(key)` reports it as ambiguous until a mapping picks one; personal MCP servers are not usable through `credential(key)` yet), and through legacy name references during migration (for those, an org credential with the same name wins first). Nobody else there can use it, Owners and Automation included. Granting again is a no-op. Needs Write on the credential (a token needs secret:write, or integration:write for OAuth connections and MCP servers) and a live person, and is audited in your personal org. Never takes or returns a value. This is not an \"assign to org\" move: credentials cannot be transferred between orgs. If a credential was created under the wrong workspace, reconnect or create it under the right org instead of granting or inventing a move control.",
 					"keywords": [
 						"credential",
 						"personal",
@@ -79287,7 +80359,7 @@ export const capabilityManifest = {
 							"private_key_secret_name": {
 								"type": "string",
 								"minLength": 1,
-								"description": "Saved signing-key secret name, or an opaque {{secret:…}} ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*."
+								"description": "Saved signing-key secret name, or a legacy opaque ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*."
 							},
 							"private_key_secret_scope": {
 								"description": "Optional secret scope. When omitted, Kody checks accessible scopes in precedence order.",
@@ -79395,7 +80467,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type SecretJwtSignInput = {\n\t/** Saved signing-key secret name, or an opaque {{secret:…}} ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*. */\n\tprivate_key_secret_name: string\n\t/** Optional secret scope. When omitted, Kody checks accessible scopes in precedence order. */\n\tprivate_key_secret_scope?: \"session\" | \"package\" | \"user\"\n\t/** Optional JSON object field containing the signing key, for example \"private_key\" for service-account JSON. */\n\tprivate_key_json_field?: string\n\talgorithm?: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** HMAC key encoding when algorithm is HS256, HS384, or HS512. Defaults to base64 (DoorDash Drive signing_secret). Not valid for RS*, PS*, ES*, or EdDSA. */\n\tkey_encoding?: \"base64\" | \"utf8\" | \"base64url\"\n\t/** Host the sealed JWT will be sent to, for example \"api.github.com\". The sealed JWT then fills only on that host's registrable domain. Required when the \"aud\" claim is not an https URL, starting 2026-12-02. */\n\tsend_to_host?: string\n\t/** Optional JWT header fields. \"alg\" must match the requested algorithm when provided. */\n\theader?: Record<string, unknown>\n\t/** JWT claims to sign. */\n\tclaims: Record<string, unknown>\n}",
+					"inputTypeDefinition": "type SecretJwtSignInput = {\n\t/** Saved signing-key secret name, or a legacy opaque ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*. */\n\tprivate_key_secret_name: string\n\t/** Optional secret scope. When omitted, Kody checks accessible scopes in precedence order. */\n\tprivate_key_secret_scope?: \"session\" | \"package\" | \"user\"\n\t/** Optional JSON object field containing the signing key, for example \"private_key\" for service-account JSON. */\n\tprivate_key_json_field?: string\n\talgorithm?: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** HMAC key encoding when algorithm is HS256, HS384, or HS512. Defaults to base64 (DoorDash Drive signing_secret). Not valid for RS*, PS*, ES*, or EdDSA. */\n\tkey_encoding?: \"base64\" | \"utf8\" | \"base64url\"\n\t/** Host the sealed JWT will be sent to, for example \"api.github.com\". The sealed JWT then fills only on that host's registrable domain. Required when the \"aud\" claim is not an https URL, starting 2026-12-02. */\n\tsend_to_host?: string\n\t/** Optional JWT header fields. \"alg\" must match the requested algorithm when provided. */\n\theader?: Record<string, unknown>\n\t/** JWT claims to sign. */\n\tclaims: Record<string, unknown>\n}",
 					"outputTypeDefinition": "type SecretJwtSignOutput = {\n\tjwt: string\n\talgorithm: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** Deprecation notice when the sealed JWT may fill on any host. Pass send_to_host to bind it; starting 2026-12-02 the call is refused instead. */\n\twarning?: string\n}"
 				}
 			]
@@ -79787,7 +80859,15 @@ export const capabilityManifest = {
 																	"type": "string",
 																	"enum": [
 																		"body",
-																		"timestamp.body"
+																		"timestamp.body",
+																		"url.form-sorted"
+																	]
+																},
+																"formFields": {
+																	"type": "string",
+																	"enum": [
+																		"received",
+																		"dedupe"
 																	]
 																},
 																"profile": {
@@ -80323,7 +81403,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WebhookListInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n}",
-					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | {\n\ttype: \"oidc-jwt\"\n\tissuer: string\n\tjwksUrl: string\n\taudience: string\n\temail?: string\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
+					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\" | \"url.form-sorted\"\n\tformFields?: \"received\" | \"dedupe\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | {\n\ttype: \"oidc-jwt\"\n\tissuer: string\n\tjwksUrl: string\n\taudience: string\n\temail?: string\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
 				},
 				{
 					"name": "webhookUrlMint",
@@ -80591,7 +81671,7 @@ export const capabilityManifest = {
 				{
 					"name": "webhookUrlApply",
 					"domain": "webhooks",
-					"description": "Register a minted webhook URL at an HTTPS destination without exposing the credential. Pass the handle from webhookUrlMint, webhookUrlRotate, or webhookList. Destination type http performs an outbound HTTPS request and substitutes {{webhookUrl}} (and optional {{webhookSecret}} — package-owned HMAC from the webhook URL record, or a verification.secretName copied onto that record at mint or rotate) server-side into url/headers/body — interactive MCP only, and only after the owner Approves the exact destination via the same account approval flow as /connect/secrets host approval (approval_url → website Allow → durable grant → retry). Package-owned HMAC is not a user secrets-list entry and never needs a secret→host Allow; destination.secretName Bearer auth does. For GitHub repository hooks, POST https://api.github.com/repos/{owner}/{repo}/hooks with User-Agent kody, {{webhookUrl}} in config.url, {{webhookSecret}} in config.secret when HMAC is declared (omit verification.secretName so mint stores package-owned HMAC), and integration \"github\" (or a host-approved token). Returns ok, remote_id, and url_host only — never the credential URL or signing secret.",
+					"description": "Register a minted webhook URL at an HTTPS destination without exposing the credential. Pass the handle from webhookUrlMint, webhookUrlRotate, or webhookList. Destination type http performs an outbound HTTPS request and substitutes {{webhookUrl}} (and optional {{webhookSecret}} — package-owned HMAC from the webhook URL record, or a verification.secretName copied onto that record at mint or rotate) server-side into url/headers/body — interactive MCP only, and only after the owner Approves the exact destination via the same account approval flow as /@<org-slug>/-/connect/secrets host approval (approval_url → website Allow → durable grant → retry). Package-owned HMAC is not a user secrets-list entry and never needs a secret→host Allow; destination.secretName Bearer auth does. For GitHub repository hooks, POST https://api.github.com/repos/{owner}/{repo}/hooks with User-Agent kody, {{webhookUrl}} in config.url, {{webhookSecret}} in config.secret when HMAC is declared (omit verification.secretName so mint stores package-owned HMAC), and integration \"github\" (or a host-approved token). Returns ok, remote_id, and url_host only — never the credential URL or signing secret.",
 					"keywords": [
 						"webhook",
 						"apply",

@@ -30,11 +30,12 @@ above. Account-level API tokens: **Manage Account → Account API Tokens**.
 
 ### Zones
 
-| Zone             | Account    | Role                                                                                                      |
-| ---------------- | ---------- | --------------------------------------------------------------------------------------------------------- |
-| `kody.codes`     | production | App origin, `status.kody.codes`, `nx-cache.kody.codes`, `inbox.kody.codes`, system mail `kody@kody.codes` |
-| `kody.run`       | production | Hosted package apps (`{username}.kody.run`). Zone routes only — not a Workers custom domain               |
-| `kentcdodds.com` | KCD / DR   | `kody-dr.kentcdodds.com` custom domain on the backup control-plane Worker                                 |
+| Zone             | Account    | Role                                                                                                             |
+| ---------------- | ---------- | ---------------------------------------------------------------------------------------------------------------- |
+| `kody.codes`     | production | App origin, legacy `status.kody.codes`, `nx-cache.kody.codes`, `inbox.kody.codes`, system mail `kody@kody.codes` |
+| `kody.build`     | production | Canonical public status page at `status.kody.build`                                                              |
+| `kody.run`       | production | Hosted package apps (`{username}.kody.run`). Zone routes only — not a Workers custom domain                      |
+| `kentcdodds.com` | KCD / DR   | `kody-dr.kentcdodds.com` custom domain on the backup control-plane Worker                                        |
 
 Retired brand hosts (`heykody.app`, `heykody.dev`, `kodyapps.dev`,
 `status.heykody.dev`) stay retired
@@ -52,7 +53,7 @@ answer as Cloudflare-level redirects. Registrar ownership is not in the repo.
 | `kody-runtime`               | `{user}.kody.run`; `/__runtime/health` | `packages/runtime-worker/wrangler.jsonc`                               |
 | `kody-jobs`                  | none (workers.dev health only)         | `packages/jobs-worker/wrangler.jsonc`                                  |
 | `kody-highlight`             | none                                   | `packages/highlight-worker/wrangler.jsonc`                             |
-| `kody-status`                | `https://status.kody.codes`            | `packages/status/wrangler.jsonc`                                       |
+| `kody-status`                | `https://status.kody.build`            | `packages/status/wrangler.jsonc`                                       |
 | `kody-nx-cache`              | `https://nx-cache.kody.codes`          | `packages/nx-cache/wrangler.jsonc`                                     |
 | `kody-production-d1-backups` | `https://kody-dr.kentcdodds.com`       | `packages/backup-control-plane/wrangler.jsonc` (DR account)            |
 | `kody-domain-redirect`       | `www.kody.codes`, `www.kody.run`       | Mentioned in [setup-manifest.md](./setup-manifest.md); apex `www` 301s |

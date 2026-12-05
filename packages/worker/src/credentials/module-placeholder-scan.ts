@@ -3,8 +3,10 @@
  * placeholder shapes, an AST walk, and the string constants a name can be
  * built from.
  */
+import { readPackageAppAssetsDirectoryValue } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import { isInertExamplePlaceholder } from '#mcp/secrets/placeholders.ts'
 import {
+	isPlainJavaScriptModule,
 	parseModuleSourceAllowingTypeAssertions,
 	type ModuleAstNode,
 } from '#worker/module-source.ts'
@@ -576,12 +578,12 @@ export function readPackageAppAssetsDirectory(
 	}
 	if (!isPlainObject(parsed) || !isPlainObject(parsed.kody)) return null
 	if (!isPlainObject(parsed.kody.app)) return null
-	const assets = parsed.kody.app.assets
-	if (typeof assets !== 'string' || assets.trim().length === 0) return null
-	const normalized = normalizePackageEntryPath(assets.trim()).replace(
-		/\/+$/,
-		'',
-	)
+	const assets = readPackageAppAssetsDirectoryValue(parsed.kody.app.assets)
+	if (!assets?.trim()) return null
+	const normalized = assets
+		.trim()
+		.replace(/^\.?\//, '')
+		.replace(/\/+$/, '')
 	return normalized.length > 0 ? normalized : null
 }
 
@@ -631,7 +633,10 @@ export async function listScannableModulePaths(files: Record<string, string>) {
 		const path = queue.pop()!
 		if (runtime.has(path)) continue
 		runtime.add(path)
-		const specifiers = await collectBundlerResolvedSpecifiers(files[path]!)
+		const specifiers = await collectBundlerResolvedSpecifiers(
+			files[path]!,
+			isPlainJavaScriptModule(path) ? { filePath: path } : undefined,
+		)
 		if (specifiers == null) continue
 		for (const specifier of specifiers) {
 			const target = resolveRelativeModulePath(path, specifier, modulePathSet)
@@ -966,7 +971,7 @@ export async function scannableModuleIndex(
 	const moduleAstNodes: Array<{ path: string; astNodes: number }> = []
 	let astNodes = 0
 	for (const path of modulePaths) {
-		const parsed = await parseModule(files[path]!)
+		const parsed = await parseModule(files[path]!, path)
 		const count = countAstNodes(parsed)
 		astNodes += count
 		moduleAstNodes.push({ path, astNodes: count })
@@ -1090,7 +1095,7 @@ async function visitModulesOnce(
 	waiters: ReadonlyArray<SharedModulePassWaiter>,
 ) {
 	for (const path of paths) {
-		const parsed = await parseModule(files[path]!)
+		const parsed = await parseModule(files[path]!, path)
 		const constants = readConstants(path)
 		for (const waiter of waiters) {
 			if (waiter.failure) continue
@@ -1212,7 +1217,7 @@ export async function forEachScannableModule(
 	for (const path of paths) {
 		await visit(
 			path,
-			await parseModule(files[path]!),
+			await parseModule(files[path]!, path),
 			index.readConstants(path),
 		)
 	}
@@ -1295,12 +1300,14 @@ export function getCalleeObjectName(callee: AstNode | undefined) {
 
 async function parseModuleResult(
 	source: string,
+	filePath?: string,
 ): Promise<
 	{ kind: 'parsed'; ast: AstNode } | { kind: 'unparseable'; message: string }
 > {
 	try {
 		const ast = (await parseModuleSourceAllowingTypeAssertions(
 			source,
+			filePath,
 		)) as unknown as AstNode
 		return { kind: 'parsed', ast }
 	} catch (error) {
@@ -1311,13 +1318,13 @@ async function parseModuleResult(
 	}
 }
 
-export async function parseModule(source: string) {
-	const result = await parseModuleResult(source)
+export async function parseModule(source: string, filePath?: string) {
+	const result = await parseModuleResult(source, filePath)
 	return result.kind === 'parsed' ? result.ast : null
 }
 
 /** The parser's message for a module {@link parseModule} returns null for. */
-export async function readModuleParseError(source: string) {
-	const result = await parseModuleResult(source)
+export async function readModuleParseError(source: string, filePath?: string) {
+	const result = await parseModuleResult(source, filePath)
 	return result.kind === 'unparseable' ? result.message : null
 }

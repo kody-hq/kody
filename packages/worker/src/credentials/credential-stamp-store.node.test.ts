@@ -1,7 +1,17 @@
+import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type * as PackageImportResolutionModule from '#worker/package-runtime/package-import-resolution.ts'
+import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
 import { expect, test, vi } from 'vitest'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { getStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { storePublishedCredentialStamp } from './credential-stamp-store.ts'
+import { scanPublishedCredentialStampInIsolation } from '#worker/repo/checks.ts'
+import {
+	runIsolatedCredentialPhase,
+	type IsolatedCheckPhaseRequest,
+} from '#worker/repo/isolated-check-phases.ts'
 
 const mockModule = vi.hoisted(() => ({
 	writePublishedCredentialStamp: vi.fn(async () => undefined),
@@ -14,9 +24,7 @@ vi.mock(
 	'#worker/package-runtime/published-runtime-artifacts.ts',
 	async (importOriginal) => {
 		const actual =
-			await importOriginal<
-				typeof import('#worker/package-runtime/published-runtime-artifacts.ts')
-			>()
+			await importOriginal<typeof PublishedRuntimeArtifactsModule>()
 		return {
 			...actual,
 			writePublishedCredentialStamp: mockModule.writePublishedCredentialStamp,
@@ -28,10 +36,7 @@ vi.mock(
 vi.mock(
 	'#worker/package-runtime/package-import-resolution.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/package-runtime/package-import-resolution.ts')
-			>()
+		const actual = await importOriginal<typeof PackageImportResolutionModule>()
 		return {
 			...actual,
 			resolveSavedPackageImport: mockModule.resolveSavedPackageImport,
@@ -40,8 +45,7 @@ vi.mock(
 )
 
 vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/repo/entity-sources.ts')>()
+	const actual = await importOriginal<typeof EntitySourcesModule>()
 	return {
 		...actual,
 		getEntitySourceById: mockModule.getEntitySourceById,
@@ -114,3 +118,113 @@ test('storePublishedCredentialStamp skips non-package sources', async () => {
 	expect(result).toBeNull()
 	expect(mockModule.writePublishedCredentialStamp).not.toHaveBeenCalled()
 })
+
+test.each([false, true])(
+	'stores the same commit-bound stamp with isolated chunks (failed chunk: %s)',
+	async (failChunk) => {
+		const files = {
+			'package.json': JSON.stringify({
+				name: '@kody/demo',
+				exports: { '.': './index.ts' },
+				kody: {
+					id: 'demo',
+					description: 'Isolated stamp store test.',
+					app: { entry: './index.ts', assets: './assets' },
+				},
+			}),
+			'index.ts': [
+				"import { credential } from 'kody:runtime'",
+				"import { slot } from './names.ts'",
+				"import './assets/imported.js'",
+				'export default () => credential(slot)',
+			].join('\n'),
+			'names.ts': "export const slot = 'API_KEY'",
+			// Dependency pinning reads static imports even in files outside the
+			// credential module walk.
+			'extra.txt': "export { default } from 'kody:@kody/dep'",
+			'assets/unused.js':
+				"import { credential } from 'kody:runtime'; credential('UNUSED')",
+			'assets/imported.js':
+				"import { credential } from 'kody:runtime'; credential('IMPORTED')",
+			'assets/media.mp4': '\0'.repeat(5 * 1024 * 1024),
+			'data/media.mp4': 'import '.repeat(1024),
+			...Object.fromEntries(
+				Array.from({ length: 4 }, (_, i) => [
+					`generated-${i}.ts`,
+					'export default [\n' +
+						'({ key: 42, flag: true }),\n'.repeat(3000) +
+						']',
+				]),
+			),
+		}
+		const { kv: staging, store: stagingStore } = createMemoryKvNamespace()
+		const phases: Array<IsolatedCheckPhaseRequest['phase']> = []
+		const env = {
+			APP_DB: {},
+			BUNDLE_ARTIFACTS_KV: staging,
+			REPO_SESSION: {
+				idFromName: (name: string) => name,
+				get: () => ({
+					async runIsolatedCheckPhase(request: IsolatedCheckPhaseRequest) {
+						phases.push(request.phase)
+						if (
+							request.phase === 'bundle-chunk' ||
+							request.phase === 'typecheck'
+						) {
+							throw new Error('Unexpected check phase')
+						}
+						if (failChunk && request.phase === 'credentials-chunk') {
+							return { ok: false, message: 'Stamp chunk failed' }
+						}
+						const staged = await getStagedJson<{
+							sourceFiles: Record<string, string>
+						}>({ kv: staging, key: request.stagingKey })
+						const stagedPaths = Object.keys(staged!.sourceFiles)
+						expect(stagedPaths).not.toContain('assets/unused.js')
+						expect(stagedPaths).not.toContain('assets/media.mp4')
+						expect(stagedPaths).not.toContain('data/media.mp4')
+						return await runIsolatedCredentialPhase(
+							request,
+							staged!.sourceFiles,
+						)
+					},
+				}),
+			},
+		} as unknown as Env
+		const input = {
+			env,
+			files,
+			source: packageSource(),
+			publishedCommit: 'commit-chunked',
+		}
+		const inline = failChunk ? null : await storePublishedCredentialStamp(input)
+		mockModule.writePublishedCredentialStamp.mockClear()
+		mockModule.resolveSavedPackageImport.mockClear()
+		const result = storePublishedCredentialStamp({
+			...input,
+			scanInIsolation: scanPublishedCredentialStampInIsolation,
+		})
+		if (failChunk) {
+			await expect(result).rejects.toThrow('Stamp chunk failed')
+			expect(mockModule.writePublishedCredentialStamp).not.toHaveBeenCalled()
+		} else {
+			expect(inline?.stamp.keys).toEqual(['API_KEY', 'IMPORTED'])
+			await expect(result).resolves.toEqual(inline)
+			expect(mockModule.resolveSavedPackageImport).toHaveBeenCalledWith(
+				expect.objectContaining({
+					specifier: { packageName: '@kody/dep', exportName: '.' },
+				}),
+			)
+			expect(mockModule.writePublishedCredentialStamp).toHaveBeenCalledWith(
+				expect.objectContaining({
+					publishedCommit: 'commit-chunked',
+					stamp: inline!.stamp,
+				}),
+			)
+		}
+		expect(
+			phases.filter((phase) => phase === 'credentials-chunk').length,
+		).toBeGreaterThan(1)
+		expect(stagingStore.size).toBe(0)
+	},
+)

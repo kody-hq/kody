@@ -24,7 +24,7 @@ import {
 } from '#universal/org-wide-manage-access.ts'
 import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
-import type { QueryKey } from '@tanstack/react-query'
+import { useQuery, type QueryKey } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { renderIcon } from '../components/icon.tsx'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -51,6 +51,16 @@ import {
 } from './record-table.tsx'
 import { Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
+import { createPageQuery } from '../page-query.ts'
+import { usePageSectionVisibility } from '../components/page-section.tsx'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
+import { loadOrgWideAccess } from '#start/server/org-management'
+
+const orgWideAccessQuery = createPageQuery(
+	'loadOrgWideAccess',
+	loadOrgWideAccess,
+)
+
 export function OrgGrantsPage(props: {
 	data: OrgGrantsLoaderData
 	queryKey: QueryKey
@@ -338,30 +348,60 @@ function OrgGrantsContent({
 				<GiveAccessPicker orgSlug={data.org.slug} people={data.people} />
 			) : null}
 			{data?.ok ? <OrgGrantsPeopleTable data={data} /> : null}
-			{data?.ok && data.orgWideRead ? (
+			{data?.ok && data.canManage && !data.org.personal ? (
+				<OrgWideAccessSection data={data} queryKey={queryKey} />
+			) : null}
+		</AccountManagementShell>
+	)
+}
+
+function OrgWideAccessSection({
+	data,
+	queryKey,
+}: {
+	data: OrgGrantsLoaderData
+	queryKey: QueryKey
+}) {
+	const { actorKey } = useMatchedPageScope()
+	const { observeSection, shouldLoad } = usePageSectionVisibility()
+	const access = useQuery({
+		...orgWideAccessQuery(actorKey, { slug: data.org.slug }),
+		enabled: shouldLoad && !data.orgWideRead,
+	})
+	const orgWideAccess = data.orgWideRead ?? access.data
+	return (
+		<div
+			ref={observeSection}
+			css={{ minBlockSize: 1 }}
+			data-testid="org-wide-access-section"
+		>
+			{access.isError ? (
+				<p role="status">Organization access options could not load.</p>
+			) : null}
+			{orgWideAccess ? (
 				<>
 					<OrgWideAccessForm
 						kind="manage"
 						orgSlug={data.org.slug}
-						subjects={data.orgWideRead.subjects}
+						subjects={orgWideAccess.subjects}
 						queryKey={queryKey}
 						canEdit={data.org.role === 'owner' || data.org.role === 'admin'}
 					/>
 					<OrgWideAccessForm
 						kind="create"
 						orgSlug={data.org.slug}
-						subjects={data.orgWideRead.subjects}
+						subjects={orgWideAccess.subjects}
 						queryKey={queryKey}
 					/>
 					<OrgWideAccessForm
 						kind="read"
 						orgSlug={data.org.slug}
-						subjects={data.orgWideRead.subjects}
+						subjects={orgWideAccess.subjects}
 						queryKey={queryKey}
 					/>
 				</>
 			) : null}
-		</AccountManagementShell>
+		</div>
 	)
 }
 

@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import { memoryStatusValues } from '#mcp/memory/types.ts'
 
-/** Keep these in sync with `.max(...)` on the shared memory field schemas. */
 export const memorySubjectMaxLength = 200
 export const memorySummaryMaxLength = 500
 export const memoryDetailsMaxLength = 2_000

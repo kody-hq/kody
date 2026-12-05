@@ -58,17 +58,22 @@ export async function loadAccountConnectedAgentsData(input: {
 	env: Env
 	requestUrl: string | URL
 	user: ConnectedAgentsUser
+	instructionsOnly?: boolean
 }): Promise<AccountConnectedAgentsLoaderData> {
 	const { personId, orgId } = connectedAgentsScope(input.user)
-	const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
-	const state = await loadInboundMcpConnectionState(helpers, personId, {
-		env: input.env,
-		orgId,
-	})
+	const agents = input.instructionsOnly
+		? []
+		: (
+				await loadInboundMcpConnectionState(
+					await resolveOAuthHelpers<OAuthGrantListHelpers>(input.env),
+					personId,
+					{ env: input.env, orgId },
+				)
+			).agents
 
 	return {
 		ok: true,
-		agents: state.agents,
+		agents,
 		mcpServerUrl: input.user.emailVerified
 			? buildMcpServerUrl({ env: input.env, requestUrl: input.requestUrl })
 			: '',

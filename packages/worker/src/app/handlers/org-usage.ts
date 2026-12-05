@@ -1,9 +1,11 @@
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-import type { BillingPageOrg } from '#app/account-billing-data.ts'
 import {
 	loadAccountBillingSummary,
+	loadAccountCreditAttribution,
 	loadAccountUsageData,
+	loadAccountUsageLimits,
+	type UsagePageOrg,
 } from '#app/account-usage-data.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -15,10 +17,10 @@ import {
 	applyCreditTopUpFromCheckoutSession,
 	CreditTopUpError,
 } from '#worker/billing/credit-top-ups.ts'
-import { getOrgById, loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
+import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 
 type OrgUsageAccess =
-	| { ok: true; org: BillingPageOrg }
+	| { ok: true; org: UsagePageOrg }
 	| { ok: false; status: 403 | 404; error: string }
 
 const creditsNoticeMessages: Record<string, string> = {
@@ -73,16 +75,11 @@ async function resolveOrgUsageAccess(input: {
 			error: `Only owners and billing admins can view usage for @${slug}.`,
 		}
 	}
-	const record = await getOrgById(input.env.APP_DB, resolution.org.id)
-	if (!record) {
-		throw new Error(`Cannot load usage: missing org ${resolution.org.id}.`)
-	}
 	return {
 		ok: true,
 		org: {
 			id: resolution.org.id,
-			slug: record.slug,
-			displayName: record.display_name,
+			slug,
 			personal:
 				resolution.org.id === personalOrgIdForPerson(input.user.mcpUser),
 		},
@@ -142,6 +139,8 @@ export async function loadOrgUsagePageResult(input: {
 	error: string | null
 	topup: string | null
 	sessionId: string | null
+	includeAttribution?: boolean
+	includeLimits?: boolean
 }) {
 	const { env, user } = input
 	const access = await resolveOrgUsageAccess({
@@ -158,12 +157,65 @@ export async function loadOrgUsagePageResult(input: {
 		env,
 		userId: user.userId,
 		org: access.org,
+		includeAttribution: input.includeAttribution,
+		includeLimits: input.includeLimits,
 		notice: readMessage(creditsNoticeMessages, input.credits),
 		error: readMessage(creditsErrorMessages, input.error),
 	})
 	if (!payload)
 		return { kind: 'denied' as const, status: 404 as const, error: 'Not found' }
 	return { kind: 'data' as const, payload }
+}
+
+export async function loadOrgUsageLimits(input: {
+	env: Env
+	user: AuthenticatedAppUser
+	orgSlug: string
+}) {
+	const access = await resolveOrgUsageAccess({
+		...input,
+		permission: 'billing:read',
+	})
+	if (!access.ok) return access
+	const limits = await loadAccountUsageLimits({
+		env: input.env,
+		userId: input.user.userId,
+		org: access.org,
+	})
+	if (!limits) return { ok: false as const, status: 404, error: 'Not found' }
+	return { ok: true as const, limits }
+}
+
+export async function loadOrgUsageAttribution(input: {
+	env: Env
+	user: AuthenticatedAppUser
+	orgSlug: string
+}) {
+	const access = await resolveOrgUsageAccess({
+		...input,
+		permission: 'billing:read',
+	})
+	if (!access.ok) return access
+	const breakdown = await loadAccountCreditAttribution({
+		env: input.env,
+		userId: input.user.userId,
+		org: access.org,
+	})
+	if (!breakdown) return { ok: false as const, status: 404, error: 'Not found' }
+	return { ok: true as const, breakdown }
+}
+
+export async function canReadOrgBilling(input: {
+	orgSlug: string
+	env: Env
+	user: AuthenticatedAppUser
+}) {
+	return (
+		await resolveOrgUsageAccess({
+			...input,
+			permission: 'billing:read',
+		})
+	).ok
 }
 
 /** The Overview billing card, or null when the viewer lacks `billing:read`. */

@@ -3,6 +3,7 @@ import {
 	maxD1BoundParameters,
 } from '@kody-internal/shared/chunk.ts'
 import { earliestSecretExpiresAt } from '@kody-internal/shared/secret-expires-at.ts'
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import { credentialGrantCleanupStatements } from '#worker/credentials/credential-grant-cleanup.ts'
 import { deleteLoginSessionsStatement } from '#worker/credentials/login-session-store.ts'
 import {
@@ -915,32 +916,29 @@ export async function listPackageScopeSecretMetadata(input: {
 	if (input.packageIds.length === 0) return []
 	const now = input.now ?? new Date().toISOString()
 	const uniquePackageIds = [...new Set(input.packageIds)]
-	const rows: Array<SecretMetadataRow> = []
-	// `/account/secrets` lists every saved package, then binds those ids in one
-	// IN (...). userId + now are two extra params; 99+ packages exceeds D1's
-	// 100-binding cap (`too many SQL variables`) and 500s the page.
-	for (const idChunk of chunkArray(
+	// Leave room for userId and now in each statement's D1 binding limit.
+	const rows = await allInChunks<Record<string, unknown>, string>(
+		input.db,
 		uniquePackageIds,
 		maxD1BoundParameters - listPackageScopeSecretFixedBindings,
-	)) {
-		const placeholders = idChunk.map(() => '?').join(', ')
-		const { results } = await input.db
-			.prepare(
-				`SELECT e.id, b.scope, b.binding_key, e.name, e.description, e.allowed_hosts, e.allowed_packages, e.created_at, e.updated_at, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at, e.placement_json AS placement_json, e.placement_origin AS placement_origin, e.encrypted_value AS encrypted_value
+		(idChunk) => {
+			const placeholders = idChunk.map(() => '?').join(', ')
+			return input.db
+				.prepare(
+					`SELECT e.id, b.scope, b.binding_key, e.name, e.description, e.allowed_hosts, e.allowed_packages, e.created_at, e.updated_at, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at, e.placement_json AS placement_json, e.placement_origin AS placement_origin, e.encrypted_value AS encrypted_value
 				FROM secret_buckets b
 				JOIN secret_entries e ON e.bucket_id = b.id
 				WHERE b.user_id = ? AND b.scope = 'package'
 					AND b.binding_key IN (${placeholders})
 					AND (b.expires_at IS NULL OR b.expires_at > ?)${andLiveDeletedAtSql('b')}${andLiveDeletedAtSql('e')}
 				ORDER BY e.name ASC`,
-			)
-			.bind(input.userId, ...idChunk, now)
-			.all<Record<string, unknown>>()
-		for (const row of results ?? []) {
-			rows.push(mapSecretMetadataRow(row))
-		}
-	}
-	return rows.sort((left, right) => left.name.localeCompare(right.name))
+				)
+				.bind(input.userId, ...idChunk, now)
+		},
+	)
+	return rows
+		.map(mapSecretMetadataRow)
+		.sort((left, right) => left.name.localeCompare(right.name))
 }
 
 function mapSecretBucketRow(row: Record<string, unknown>): SecretBucketRow {

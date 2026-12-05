@@ -87,6 +87,10 @@ function startUpdates({
 	// translated on an arm64 host.
 	architecture = null,
 	architectureChanged = () => {},
+	// Electron's own autoUpdater. On macOS electron-updater reports a download
+	// before Squirrel.Mac has staged it; only this one's update-downloaded
+	// means a quit will install the bundle.
+	nativeUpdater = null,
 }) {
 	if (!app.isPackaged || !hasUpdateFeed || isMsix || isDeb) return null
 	const readiness = createActor(updateReadinessState).start()
@@ -115,14 +119,19 @@ function startUpdates({
 		if (architectureStatus === 'switching') swapFailed(error)
 		else console.warn('Kody update failed, it will retry.')
 	})
-	updater.on('update-downloaded', () => {
-		// Installing happens on quit; a relaunch that is still translated at
-		// this version means macOS did not take the other architecture.
-		if (architectureStatus === 'switching')
+	// Installing happens on quit once Squirrel.Mac staged the bundle; a
+	// relaunch that is still translated at this version after that means
+	// macOS did not take the other architecture. A quit before staging leaves
+	// no record, so the next launch tries again.
+	if (swap)
+		nativeUpdater?.on('update-downloaded', () => {
+			if (architectureStatus !== 'switching') return
 			architecture.record.write({
 				version: app.getVersion(),
 				state: 'installing',
 			})
+		})
+	updater.on('update-downloaded', () => {
 		readiness.send({ type: 'DOWNLOAD' })
 		changed()
 	})

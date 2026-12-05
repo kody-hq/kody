@@ -4,11 +4,15 @@ import {
 } from '@kody-internal/shared/jobs/package-job-schedule.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { mcpServerNamePattern } from '@kody-internal/shared/mcp-servers.ts'
+import { normalizePackageAppAssetsPath } from '@kody-internal/shared/package-app-assets-declaration.ts'
+import { webhookSignedPayloadValues } from '@kody-internal/shared/webhook-signed-payload.ts'
 import { z } from 'zod'
 import { automationExecutionSchema } from '#worker/execution-contexts/automation-execution-schema.ts'
 import { communityPackageCategories } from '#universal/community-categories.ts'
 import type { ForkListingRelation } from '#universal/community-listing-ahead.ts'
 import { credentialFillPlacementViewSchema } from '#universal/credential-fill-placement.ts'
+
+export type { WebhookSignedPayload } from '@kody-internal/shared/webhook-signed-payload.ts'
 
 export const kodyPackageIdPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
@@ -170,6 +174,16 @@ const packageAppPathSchema = z
 	.max(512)
 	.regex(/^\/(?!\/)[^\s\\]*$/, 'Use a path inside the app, like /menubar.')
 
+const packageAppAssetsPathSchema = z.string().transform((path, ctx) => {
+	const normalized = normalizePackageAppAssetsPath(path)
+	if (normalized !== null && !/[?*[\]{}]/.test(normalized)) return normalized
+	ctx.addIssue({
+		code: 'custom',
+		message: 'Expected a relative directory path, not a glob.',
+	})
+	return z.NEVER
+})
+
 export const packageAppDefinitionSchema = z.object({
 	/**
 	 * Server entry bundled for the package-app isolate. The default export
@@ -190,7 +204,15 @@ export const packageAppDefinitionSchema = z.object({
 	 * Directory of static files served as-is under `<appBasePath>/_assets/`
 	 * (no bundling; content types inferred from the extension).
 	 */
-	assets: z.string().trim().min(1).optional(),
+	assets: z
+		.union([
+			z.string().trim().min(1),
+			z.object({
+				directory: packageAppAssetsPathSchema,
+				immutable: z.array(packageAppAssetsPathSchema).min(1),
+			}),
+		])
+		.optional(),
 	/**
 	 * Cookie names the app's page scripts must read. Kody normally adds
 	 * HttpOnly to cookies that look like sign-in or session cookies; names
@@ -514,8 +536,7 @@ export type PackageSubscriptionDefinition = z.infer<
 /** RFC 9110 token characters for HTTP field names. */
 const httpFieldNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
-export const webhookSignedPayloadValues = ['body', 'timestamp.body'] as const
-export type WebhookSignedPayload = (typeof webhookSignedPayloadValues)[number]
+export const webhookSignedPayloadSchema = z.enum(webhookSignedPayloadValues)
 
 export const webhookTimestampFormatValues = [
 	'unix-seconds',
@@ -525,6 +546,9 @@ export const webhookTimestampFormatValues = [
 ] as const
 export type WebhookTimestampFormat =
 	(typeof webhookTimestampFormatValues)[number]
+
+export const webhookFormFieldsValues = ['received', 'dedupe'] as const
+export type WebhookFormFields = (typeof webhookFormFieldsValues)[number]
 
 export const packageWebhookHmacVerificationSchema = z.object({
 	type: z.enum(['hmac-sha256', 'hmac-sha1']),
@@ -538,7 +562,8 @@ export const packageWebhookHmacVerificationSchema = z.object({
 	secretName: z.string().min(1).optional(),
 	encoding: z.enum(['hex', 'base64']),
 	prefix: z.string().optional(),
-	signedPayload: z.enum(webhookSignedPayloadValues).optional(),
+	signedPayload: webhookSignedPayloadSchema.optional(),
+	formFields: z.enum(webhookFormFieldsValues).optional(),
 	profile: z.literal('standard-webhooks').optional(),
 })
 
@@ -839,6 +864,32 @@ export const packageWebhookDefinitionSchema = z
 	})
 	.superRefine((webhook, ctx) => {
 		const verification = webhook.verification
+		if (
+			(verification?.type === 'hmac-sha256' ||
+				verification?.type === 'hmac-sha1') &&
+			verification.formFields !== undefined &&
+			verification.signedPayload !== 'url.form-sorted'
+		) {
+			ctx.addIssue({
+				code: 'custom',
+				path: ['verification', 'formFields'],
+				message:
+					'verification.formFields requires signedPayload "url.form-sorted".',
+			})
+		}
+		if (
+			webhook.inputMode === 'params' &&
+			(verification?.type === 'hmac-sha256' ||
+				verification?.type === 'hmac-sha1') &&
+			verification.signedPayload === 'url.form-sorted'
+		) {
+			ctx.addIssue({
+				code: 'custom',
+				path: ['inputMode'],
+				message:
+					'Form-signed webhooks receive the request; inputMode "params" requires a JSON body.',
+			})
+		}
 		if (
 			(verification?.type === 'hmac-sha256' ||
 				verification?.type === 'hmac-sha1') &&

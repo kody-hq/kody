@@ -5,26 +5,24 @@ import {
 	grantPresets,
 	permissionsForGrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
-import { listOrgMembers } from '#worker/orgs/org-members-list.ts'
-import { listTeams } from '#worker/orgs/org-teams-list.ts'
+import {
+	countOrgMembers,
+	listOrgMembers,
+	type ListedOrgMember,
+} from '#worker/orgs/org-members-list.ts'
+import { listTeams, type ListedTeam } from '#worker/orgs/org-teams-list.ts'
 import {
 	isPackageCollaboratorPreset,
-	type PackageCollaboratorEveryoneOption,
 	type PackageCollaboratorInviteView,
 	type PackageCollaboratorKind,
-	type PackageCollaboratorMemberOption,
-	type PackageCollaboratorTeamOption,
+	type PackageCollaboratorOptions,
 	type PackageCollaboratorView,
 } from '#universal/package-collaborators.ts'
 
 /** Collaborators and remaining add-options for one package or file. */
 export type PackageCollaborators = {
 	collaborators: Array<PackageCollaboratorView>
-	options: {
-		everyone: PackageCollaboratorEveryoneOption | null
-		teams: Array<PackageCollaboratorTeamOption>
-		members: Array<PackageCollaboratorMemberOption>
-	}
+	options: PackageCollaboratorOptions
 }
 
 type UserRow = {
@@ -152,8 +150,6 @@ export async function listResourceCollaborators(input: {
 			? listPackageProfileGrants({ db, orgId, packageId: resourceId })
 			: Promise.resolve([]),
 	])
-	const memberIds = new Set(members.map((member) => member.userId))
-	const teamsById = new Map(teams.map((team) => [team.id, team]))
 	const users = await loadUsers(db, [
 		...new Set(
 			grants
@@ -161,6 +157,88 @@ export async function listResourceCollaborators(input: {
 				.map((grant) => grant.subjectId),
 		),
 	])
+	return {
+		collaborators: projectCollaborators({
+			orgId,
+			grants,
+			members,
+			teams,
+			profileGrants,
+			users,
+		}),
+		options: collaboratorOptions(orgId, grants, members, teams),
+	}
+}
+
+type ResourceGrants = Awaited<ReturnType<typeof listGrants>>
+
+export async function listPackageCollaboratorRows(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+}) {
+	const { db, orgId, packageId } = input
+	const grantsRead = listGrants({
+		db,
+		orgId,
+		resourceType: 'package',
+		resourceId: packageId,
+	})
+	const subjectsRead = grantsRead.then(async (grants) => {
+		const userIds = [
+			...new Set(
+				grants
+					.filter((grant) => grant.subjectType === 'user')
+					.map((grant) => grant.subjectId),
+			),
+		]
+		const teamIds = grants
+			.filter((grant) => grant.subjectType === 'team')
+			.map((grant) => grant.subjectId)
+		const everyone = grants.some(
+			(grant) => grant.subjectType === 'org' && grant.subjectId === orgId,
+		)
+		const [members, teams, users, orgMemberCount] = await Promise.all([
+			listOrgMembers(db, orgId, userIds),
+			listTeams(db, orgId, teamIds),
+			loadUsers(db, userIds),
+			everyone ? countOrgMembers(db, orgId) : 0,
+		])
+		return { grants, members, teams, users, orgMemberCount }
+	})
+	const [subjects, profileGrants] = await Promise.all([
+		subjectsRead,
+		listPackageProfileGrants(input),
+	])
+	return projectCollaborators({ ...subjects, orgId, profileGrants })
+}
+
+export async function listPackageCollaboratorOptions(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+}) {
+	const { db, orgId, packageId } = input
+	const [grants, members, teams] = await Promise.all([
+		listGrants({ db, orgId, resourceType: 'package', resourceId: packageId }),
+		listOrgMembers(db, orgId),
+		listTeams(db, orgId),
+	])
+	return collaboratorOptions(orgId, grants, members, teams)
+}
+
+function projectCollaborators(input: {
+	orgMemberCount?: number
+	users: Map<string, UserRow>
+	orgId: string
+	grants: ResourceGrants
+	members: Array<ListedOrgMember>
+	teams: Array<ListedTeam>
+	profileGrants: Awaited<ReturnType<typeof listPackageProfileGrants>>
+}) {
+	const { users, orgId, grants, members, teams, profileGrants } = input
+	const memberIds = new Set(members.map((member) => member.userId))
+	const teamsById = new Map(teams.map((team) => [team.id, team]))
 
 	const collaborators = grants.flatMap(
 		(grant): Array<PackageCollaboratorView> => {
@@ -187,7 +265,7 @@ export async function listResourceCollaborators(input: {
 						displayName: null,
 						avatarUrl: null,
 						teamSlug: null,
-						teamMemberCount: members.length,
+						teamMemberCount: input.orgMemberCount ?? members.length,
 					},
 				]
 			}
@@ -260,6 +338,15 @@ export async function listResourceCollaborators(input: {
 			left.label.localeCompare(right.label, undefined, { sensitivity: 'base' }),
 	)
 
+	return collaborators
+}
+
+function collaboratorOptions(
+	orgId: string,
+	grants: ResourceGrants,
+	members: Array<ListedOrgMember>,
+	teams: Array<ListedTeam>,
+): PackageCollaboratorOptions {
 	const grantedTeams = new Set(
 		grants.filter((g) => g.subjectType === 'team').map((g) => g.subjectId),
 	)
@@ -270,31 +357,26 @@ export async function listResourceCollaborators(input: {
 		(g) => g.subjectType === 'org' && g.subjectId === orgId,
 	)
 	return {
-		collaborators,
-		options: {
-			everyone: everyoneGranted ? null : { orgId, memberCount: members.length },
-			teams: teams
-				.filter((team) => !grantedTeams.has(team.id))
-				.map((team) => ({
-					id: team.id,
-					slug: team.slug,
-					name: team.name,
-					memberCount: team.memberCount,
-				})),
-			// Owners and admins already hold every permission on every package
-			// and file, so they are not add-collaborator options.
-			members: members
-				.filter(
-					(member) =>
-						member.role !== 'owner' &&
-						member.role !== 'admin' &&
-						!grantedUsers.has(member.userId),
-				)
-				.map((member) => ({
-					userId: member.userId,
-					username: member.username,
-					displayName: member.displayName,
-				})),
-		},
+		everyone: everyoneGranted ? null : { orgId, memberCount: members.length },
+		teams: teams
+			.filter((team) => !grantedTeams.has(team.id))
+			.map((team) => ({
+				id: team.id,
+				slug: team.slug,
+				name: team.name,
+				memberCount: team.memberCount,
+			})),
+		members: members
+			.filter(
+				(member) =>
+					member.role !== 'owner' &&
+					member.role !== 'admin' &&
+					!grantedUsers.has(member.userId),
+			)
+			.map((member) => ({
+				userId: member.userId,
+				username: member.username,
+				displayName: member.displayName,
+			})),
 	}
 }

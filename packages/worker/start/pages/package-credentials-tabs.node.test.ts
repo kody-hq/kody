@@ -158,6 +158,7 @@ test('grandfathered publisher personal defaults offer only a clear action when m
 	}
 	function MappingEditor() {
 		const editor = usePackageMappingEditor('team', {
+			actorKey: null,
 			readPage: () => ({ username: 'team', kodyId: 'repo', orgSlug: 'team' }),
 			onSaved: () => {},
 		})

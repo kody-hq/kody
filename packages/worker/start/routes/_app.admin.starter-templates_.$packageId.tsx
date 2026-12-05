@@ -15,6 +15,7 @@ export const Route = createFileRoute(
 	'/_app/admin/starter-templates_/$packageId',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: ['q'],
 		navigation: { rail: 'admin', item: 'starter-templates' },
 	},

@@ -619,3 +619,82 @@ test('publish check failures return a compact check summary', async () => {
 		},
 	})
 })
+
+test('a website merge whose publish throws a raw URL parse error reports a clear failure and leaves no partial state', async () => {
+	mockModule.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		userId: 'org-1',
+		lockedAt: '2026-01-01T00:00:00.000Z',
+	})
+	const publish = vi.fn(async () => {
+		throw new TypeError('Invalid URL string.')
+	})
+	const merge = runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			via: 'website',
+			protectedMainMerge: true,
+			credentialNeedsApproved: true,
+		},
+		publish,
+	})
+	await expect(merge).rejects.toThrow(
+		'Merge did not publish: an internal error stopped publishing. Nothing was merged; main and the merge request are unchanged.',
+	)
+	await expect(merge).rejects.not.toThrow('Invalid URL')
+	expect(publish).toHaveBeenCalledTimes(1)
+	expect(mockModule.refs.get('refs/heads/main')).toBe('base-1')
+	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-1')
+	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
+	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
+	expect(mockModule.reportHandledError).toHaveBeenCalledWith(
+		'merge-request-publish',
+		expect.any(TypeError),
+	)
+})
+
+test('a publish that fails with a domain message surfaces it and discards the hidden candidate', async () => {
+	const merge = runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish: vi.fn(async () => {
+			throw new Error('Package bundle could not be stored')
+		}),
+	})
+	await expect(merge).rejects.toThrow(
+		'Merge did not publish: Package bundle could not be stored. Nothing was merged; main and the merge request are unchanged.',
+	)
+	expect(mockModule.refs.get('refs/heads/main')).toBe('base-1')
+	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
+	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
+})
+
+test('a locked retry that fails checks after main took the candidate keeps the recovery ref', async () => {
+	mockModule.getSavedPackageById.mockResolvedValue({
+		id: 'package-1',
+		userId: 'org-1',
+		lockedAt: '2026-01-01T00:00:00.000Z',
+	})
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			via: 'website',
+			protectedMainMerge: true,
+			credentialNeedsApproved: true,
+		},
+		publish: vi.fn(async () => ({
+			status: 'checks_failed' as const,
+			run_id: 'run-1',
+			manifest: null,
+			failed_checks: [
+				{ kind: 'manifest' as const, ok: false, message: 'invalid manifest' },
+			],
+		})),
+	})
+	expect(result.status).toBe('checks_failed')
+	expect(mockModule.refs.get('refs/heads/kody/merge/mr-1')).toBe('merge-1')
+})

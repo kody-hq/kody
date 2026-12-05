@@ -1,10 +1,13 @@
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { build, type Plugin } from 'esbuild'
+import type { CreateWorkerOptions } from '@cloudflare/worker-bundler'
 import { packageWasmDenylistKvPrefix } from '#worker/package-runtime/package-wasm-denylist.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 
 const mockModule = vi.hoisted(() => ({
+	probeStart: vi.fn<() => void>(),
 	createFileSystemSnapshot: vi.fn(),
 	createTypescriptLanguageService: vi.fn(),
 	buildKodyAppBundle: vi.fn(),
@@ -22,6 +25,32 @@ vi.mock('#worker/package-runtime/package-wasm-flag.ts', () => ({
 
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
 	importWorkerBundler: async () => ({
+		createWorker: async (options: CreateWorkerOptions) => {
+			mockModule.probeStart()
+			const path = options.entryPoint!
+			const extension = /\.[^.]+$/.exec(path)?.[0] ?? ''
+			await build({
+				stdin: {
+					contents: (options.files as Record<string, string>)[path]!,
+					sourcefile: path,
+					loader:
+						options.loader?.[extension] ??
+						(extension === '.tsx'
+							? 'tsx'
+							: extension === '.ts' || extension === '.mts'
+								? 'ts'
+								: 'js'),
+				},
+				bundle: true,
+				format: 'esm',
+				write: false,
+				jsx: options.jsx,
+				jsxImportSource: options.jsxImportSource,
+				target: options.target,
+				plugins:
+					options.__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired as Array<Plugin>,
+			})
+		},
 		createFileSystemSnapshot: (...args: Array<unknown>) =>
 			mockModule.createFileSystemSnapshot(...args),
 	}),
@@ -87,7 +116,11 @@ function packageJson(
 	})
 }
 
-async function runDeferred(files: Map<string, string>, env = {} as Env) {
+async function runDeferred(
+	files: Map<string, string>,
+	env = {} as Env,
+	deferBundleCheckToRebuild = true,
+) {
 	setupDefaultBundleMocks()
 	const snapshot = { read: vi.fn((path: string) => files.get(path) ?? null) }
 	const getSemanticDiagnostics = vi.fn(() => [])
@@ -112,7 +145,7 @@ async function runDeferred(files: Map<string, string>, env = {} as Env) {
 		baseUrl: 'https://kody.dev',
 		userId: ownerIdFromStored('user-123'),
 		phaseTimings,
-		deferBundleCheckToRebuild: true,
+		deferBundleCheckToRebuild,
 	})
 	return { result, phaseTimings, getSemanticDiagnostics }
 }
@@ -184,7 +217,7 @@ test('runRepoChecks defers full esbuild when rebuild will validate the same targ
 	expectNoBundleBuilds()
 })
 
-test('deferred bundle check refuses relative imports the rebuild could not resolve', async () => {
+test('full and deferred bundle checks refuse the same unresolved relative imports', async () => {
 	const files = new Map<string, string>([
 		[
 			'package.json',
@@ -209,6 +242,11 @@ test('deferred bundle check refuses relative imports the rebuild could not resol
 	expect(bundle).toMatchObject({ ok: false })
 	expect(bundle?.message).toContain('"../missing.ts" in "src/lib/helper.ts"')
 	expect(bundle?.message).not.toContain('types.ts')
+	const full = await runDeferred(files, {} as Env, false)
+	expect(full.result.ok).toBe(false)
+	expect(
+		full.result.results.find((result) => result.kind === 'bundle'),
+	).toEqual(bundle)
 	expectNoBundleBuilds()
 
 	const fixed = new Map(files)
@@ -217,6 +255,92 @@ test('deferred bundle check refuses relative imports the rebuild could not resol
 	expect(resolved.result.results).toEqual(
 		expect.arrayContaining([deferredBundle]),
 	)
+})
+
+test.each(['ts', 'cts', 'mts', 'tsx'])(
+	'full and deferred bundle checks accept declaration-backed type imports in .%s',
+	async (extension) => {
+		const entry = `src/index.${extension}`
+		const files = new Map<string, string>([
+			[
+				'package.json',
+				packageJson('declaration-imports', {}, { '.': `./${entry}` }),
+			],
+			...docs,
+			[
+				entry,
+				[
+					"import { Shape } from './types.js'",
+					"import type { Input } from './type-import.js'",
+					"export type { Output } from './type-export.js'",
+					'export const sample: Shape = { ok: true }',
+					...(extension === 'tsx' ? ['export const view = <div />'] : []),
+				].join('\n'),
+			],
+			['src/types.d.ts', 'export interface Shape { ok: boolean }\n'],
+			['src/job.ts', 'export default async () => ({ ok: true })\n'],
+		])
+
+		for (const defer of [true, false]) {
+			const result = await runDeferred(files, {} as Env, defer)
+			expect(
+				result.result.results.find((check) => check.kind === 'bundle'),
+			).toMatchObject({ ok: true })
+		}
+	},
+)
+
+test('full and deferred bundle checks report an unresolved import when the probe throws', async () => {
+	const files = new Map<string, string>([
+		['package.json', packageJson('probe-error', {}, { '.': './src/index.ts' })],
+		...docs,
+		[
+			'src/index.ts',
+			"import { Shape } from './types.js'\nexport const sample: Shape = { ok: true }\n",
+		],
+		['src/types.d.ts', 'export interface Shape { ok: boolean }\n'],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+
+	for (const defer of [true, false]) {
+		mockModule.probeStart.mockImplementationOnce(() => {
+			throw new Error('esbuild probe unavailable')
+		})
+		const result = await runDeferred(files, {} as Env, defer)
+		expect(
+			result.result.results.find((check) => check.kind === 'bundle'),
+		).toMatchObject({
+			ok: false,
+			message: expect.stringContaining('"./types.js" in "src/index.ts"'),
+		})
+	}
+})
+
+test('full and deferred bundle checks reject runtime imports backed only by declarations', async () => {
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson('declaration-imports', {}, { '.': './src/index.ts' }),
+		],
+		...docs,
+		[
+			'src/index.ts',
+			"import { value } from './types.js'\nexport const sample = value\n",
+		],
+		['src/types.d.ts', 'export declare const value: string\n'],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+
+	for (const defer of [true, false]) {
+		const result = await runDeferred(files, {} as Env, defer)
+		expect(
+			result.result.results.find((check) => check.kind === 'bundle'),
+		).toMatchObject({
+			ok: false,
+			message: expect.stringContaining('"./types.js" in "src/index.ts"'),
+		})
+	}
+	expectNoBundleBuilds()
 })
 
 test('deferred bundle check refuses .wasm imports with the import site and a workaround', async () => {
@@ -302,6 +426,68 @@ test('deferred bundle check lets .wasm imports through when the owning org has p
 		'user-123',
 	)
 	expectNoBundleBuilds()
+})
+
+test('packageCheck upload through createPublishSnapshotCheckWorkspace reports real .wasm byte size and sha256 instead of 0 bytes', async () => {
+	const { parsePackageCheckUpload } = await import('./package-check-upload.ts')
+	const { createPublishSnapshotCheckWorkspace } =
+		await import('./publish-work.ts')
+	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	const rawWasm = new Uint8Array([
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+	])
+	const expectedSha = await sha256Hex(rawWasm)
+	const parsed = parsePackageCheckUpload(
+		JSON.stringify({
+			files: {
+				'package.json': packageJson(
+					'upload-wasm-check',
+					{},
+					{ '.': './src/index.ts' },
+				),
+				...Object.fromEntries(docs),
+				'src/index.ts':
+					"import add from './add.wasm'\nexport default async () => add\n",
+				'src/job.ts': 'export default async () => ({ ok: true })\n',
+			},
+			binary_contents: {
+				'src/add.wasm': Buffer.from(rawWasm).toString('base64'),
+			},
+		}),
+	)
+	const env = { APP_DB: {} } as Env
+	setupDefaultBundleMocks()
+	const snapshot = {
+		read: vi.fn((path: string) => parsed.tree.files[path] ?? null),
+	}
+	mockModule.createFileSystemSnapshot.mockResolvedValue(snapshot)
+	mockModule.createTypescriptLanguageService.mockResolvedValue({
+		fileSystem: { ...snapshot, write: vi.fn() },
+		languageService: {
+			dispose: vi.fn(),
+			getSemanticDiagnostics: vi.fn(() => []),
+		},
+	})
+	const result = await runRepoChecks({
+		workspace: createPublishSnapshotCheckWorkspace(parsed.tree.files),
+		manifestPath: 'package.json',
+		sourceRoot: '/',
+		env,
+		baseUrl: 'https://kody.codes',
+		userId: ownerIdFromStored('user-123'),
+		deferBundleCheckToRebuild: true,
+	})
+	expect(result.ok).toBe(true)
+	const manifestCheck = result.results.find(
+		(entry) => entry.kind === 'manifest',
+	)
+	expect(manifestCheck?.message).toContain(
+		`WebAssembly src/add.wasm: 8 bytes, sha256 ${expectedSha}, repo file.`,
+	)
+	expect(manifestCheck?.message).not.toContain('0 bytes')
+	expect(manifestCheck?.message).not.toContain(
+		'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+	)
 })
 
 const wasmExternal = {

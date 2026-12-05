@@ -4,6 +4,7 @@ import {
 	appDbStorageDrRefusalBytes,
 	appDbStorageWarnBytes,
 	readAppDbStorageReport,
+	readAppDbTotalBytes,
 } from '#worker/app-db-storage.ts'
 import {
 	buildOpsAlertEvent,
@@ -92,21 +93,18 @@ export type AppDbStorageAlertResult =
 	  }
 
 /**
- * Hourly: read the APP_DB file size and largest tables (read-only) and fan an
- * `ops.alert` card at 2 GB and 4 GB. One card per threshold; a stable size
- * re-sends at most once per cooldown and the factory dedupes by card key.
+ * Hourly: read the APP_DB file size (read-only) and fan an `ops.alert` card at
+ * 2 GB and 4 GB. One card per threshold; a stable size re-sends at most once
+ * per cooldown and the factory dedupes by card key. Only a card reads the
+ * largest tables: without `dbstat` that estimate scans every table (about a
+ * million rows), enough to overload D1 for live requests if it ran hourly.
  */
 export async function checkAppDbStorageAndAlert(input: {
 	env: Parameters<typeof dispatchOpsAlert>[0]['env']
 	now?: Date
 }): Promise<AppDbStorageAlertResult> {
 	const now = input.now ?? new Date()
-	const report = await readAppDbStorageReport({
-		db: input.env.APP_DB,
-		limit: appDbStorageAlertTopTables,
-		now,
-	})
-	const { totalBytes } = report
+	const totalBytes = await readAppDbTotalBytes(input.env.APP_DB)
 	if (totalBytes === null) {
 		return { status: 'skipped', reason: 'size_unavailable' }
 	}
@@ -116,6 +114,11 @@ export async function checkAppDbStorageAndAlert(input: {
 	if ((await readOpsAlertCooldown(input.env, cooldownKey)) !== null) {
 		return { status: 'cooldown', totalBytes, level }
 	}
+	const report = await readAppDbStorageReport({
+		db: input.env.APP_DB,
+		limit: appDbStorageAlertTopTables,
+		now,
+	})
 	const status = await dispatchOpsAlert({
 		env: input.env,
 		event: buildAppDbStorageAlertEvent({

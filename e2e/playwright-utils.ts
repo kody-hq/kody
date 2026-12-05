@@ -59,6 +59,14 @@ export async function clearBrowserSession(page: Page) {
 	await page.context().clearCookies()
 }
 
+export function createRequestGate() {
+	let resolve!: () => void
+	const promise = new Promise<void>((done) => {
+		resolve = done
+	})
+	return { promise, resolve }
+}
+
 const authRetryBudgetMs = 15_000
 const authRetryPauseMs = 250
 

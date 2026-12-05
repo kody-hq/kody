@@ -1,7 +1,7 @@
 /**
  * Scratch storage for `--target mock`, keyed by the mock session id
  * (`KODY_MOCK_SESSION_ID`, or `default`) under the user cache
- * (`mock-sessions/<id>/`). Reset with `--reset-storage`.
+ * (`mock-sessions/<id>/`). `--reset-storage` deletes it (reset-mock-storage.ts).
  */
 
 import { mkdirSync } from 'node:fs'
@@ -23,10 +23,17 @@ import {
 	type StatementSync,
 } from 'node:sqlite'
 import {
+	maxStorageSqlBoundParameters,
+	normalizeStorageSqlBatch,
+	runStorageSqlBatchStatements,
+	StorageSqlBatchStatementError,
+} from '@kody-internal/shared/storage-sql-batch.ts'
+import {
 	collectStorageSqlCursor,
 	settleStorageSqlRead,
 	type StorageSqlReadCursor,
 	type StorageSqlReadResult,
+	type StorageSqlReadRowObserver,
 	type StorageSqlReadValue,
 } from '@kody-internal/shared/storage-sql-read-policy.ts'
 import {
@@ -75,7 +82,7 @@ export type MockSessionState = {
 
 const mockStateFile = 'state.json'
 
-function mockSessionRoot(
+export function mockSessionRoot(
 	sessionId: string,
 	env: NodeJS.ProcessEnv = process.env,
 ): string {
@@ -91,14 +98,10 @@ export function defaultMockSessionId(
 export async function loadMockSession(input: {
 	sessionId?: string
 	env?: NodeJS.ProcessEnv
-	reset?: boolean
 }): Promise<MockSessionState> {
 	const env = input.env ?? process.env
 	const sessionId = input.sessionId ?? defaultMockSessionId(env)
 	const root = mockSessionRoot(sessionId, env)
-	if (input.reset) {
-		await rm(root, { recursive: true, force: true })
-	}
 	await mkdir(root, { recursive: true })
 	const existing = await readMockStateFile(join(root, mockStateFile), sessionId)
 	if (existing) return existing
@@ -423,11 +426,61 @@ export function packageStorageSql(
 	env: NodeJS.ProcessEnv = process.env,
 ): StorageSqlReadResult {
 	const db = openPackageSqlDb(state, packageId, env)
+	const settled = settleStorageSqlRead(
+		collectMockStorageSql(db, query, bindings),
+	)
+	if (settled.outcome === 'error') throw settled.error
+	return settled.result
+}
+
+export function packageStorageSqlBatch(
+	state: MockSessionState,
+	packageId: string,
+	input: unknown,
+	env: NodeJS.ProcessEnv = process.env,
+): Array<StorageSqlReadResult> {
+	const statements = normalizeStorageSqlBatch(input)
+	const db = openPackageSqlDb(state, packageId, env)
+	db.exec('BEGIN')
+	try {
+		const results = runStorageSqlBatchStatements(
+			statements,
+			({ query, params }, onResultRow) =>
+				collectMockStorageSql(db, query, params, onResultRow),
+		)
+		db.exec('COMMIT')
+		return results
+	} catch (error) {
+		try {
+			db.exec('ROLLBACK')
+		} catch (rollbackError) {
+			if (
+				!(rollbackError instanceof Error) ||
+				!rollbackError.message.includes('no transaction is active')
+			) {
+				throw new StorageSqlBatchStatementError(
+					statements.length - 1,
+					rollbackError,
+				)
+			}
+		}
+		throw error instanceof StorageSqlBatchStatementError
+			? error
+			: new StorageSqlBatchStatementError(statements.length - 1, error)
+	}
+}
+
+function collectMockStorageSql(
+	db: DatabaseSync,
+	query: string,
+	bindings: Array<unknown>,
+	onResultRow?: StorageSqlReadRowObserver,
+) {
 	const params: Array<SQLInputValue> = normalizeSqlParams(bindings)
-	if (params.length > mockSqlMaxBoundParameters) {
+	if (params.length > maxStorageSqlBoundParameters) {
 		// Hosted Durable Object SQLite rejects these; fail locally the same way.
 		throw new Error(
-			`too many SQL variables: packageStorage().sql allows at most ${mockSqlMaxBoundParameters} bound parameters per statement (got ${params.length}). Split the batch.`,
+			`too many SQL variables: packageStorage().sql allows at most ${maxStorageSqlBoundParameters} bound parameters per statement (got ${params.length}). Split the batch.`,
 		)
 	}
 	let remaining = query
@@ -448,23 +501,17 @@ export function packageStorageSql(
 		if (slots.length !== params.length) {
 			throw new Error('Wrong number of parameter bindings for SQL query.')
 		}
-		const settled = settleStorageSqlRead(
-			collectStorageSqlCursor(
-				mockSqlCursor(db, stmt, bindMockSqlParams(slots, params)),
-				{
-					drainOverflow: isStorageSqlReturningMutation(stmt.sourceSQL),
-					writeFinished: isStorageSqlWrite(stmt.sourceSQL),
-					maxRows: maxStorageSqlQueryRows,
-				},
-			),
+		return collectStorageSqlCursor(
+			mockSqlCursor(db, stmt, bindMockSqlParams(slots, params)),
+			{
+				drainOverflow: isStorageSqlReturningMutation(stmt.sourceSQL),
+				writeFinished: isStorageSqlWrite(stmt.sourceSQL),
+				maxRows: maxStorageSqlQueryRows,
+				onResultRow,
+			},
 		)
-		if (settled.outcome === 'error') throw settled.error
-		return settled.result
 	}
 }
-
-/** Hosted package storage SQL's per-statement bound-parameter cap. */
-const mockSqlMaxBoundParameters = 100
 
 function prepareMockSqlStatement(db: DatabaseSync, sql: string) {
 	try {

@@ -315,9 +315,13 @@ test('publishes an external fast-forward ref after checks pass', async () => {
 		expect.objectContaining({
 			id: 'source-1',
 			publishedCommit: 'commit-new',
-			externalCheckUntil: null,
 		}),
 	)
+	// A newer push may have reopened the reconcile horizon while this
+	// publish ran, so publishing leaves it to the reconcile scan.
+	expect(
+		mockModule.moveEntitySourcePublishedCommit.mock.calls[0]?.[1],
+	).not.toHaveProperty('externalCheckUntil')
 	// A successful package publish refreshes the community listing icon so
 	// updated community-icon.* files become publicly visible without a
 	// community republish.
@@ -824,6 +828,34 @@ test('check failure leaves D1 untouched', async () => {
 	})
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 })
+
+test.each([null, 'new-publisher'])(
+	'a stamp staging failure preserves the live commit and publisher (requester: %s)',
+	async (requestedByUserId) => {
+		setupPublish()
+		mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
+		mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+		let appPublisher: string | null = 'existing-publisher'
+		mockModule.recordPackageAppPublisherUnknown.mockImplementation(async () => {
+			appPublisher = null
+			return true
+		})
+		mockModule.storePublishedCredentialStamp.mockRejectedValueOnce(
+			new Error('stamp staging failed'),
+		)
+
+		await expect(publish({ env: kvEnv, requestedByUserId })).rejects.toThrow(
+			'stamp staging failed',
+		)
+		expect(appPublisher).toBe('existing-publisher')
+		expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+		expect(mockModule.resolvePackageAppPublishingPerson).not.toHaveBeenCalled()
+		expect(mockModule.recordPackageAppPublisher).not.toHaveBeenCalled()
+		expect(mockModule.recordPackageAppPublisherUnknown).not.toHaveBeenCalled()
+		expect(mockModule.refreshSavedPackageProjection).not.toHaveBeenCalled()
+		expect(mockModule.deletePublishedSourceSnapshot).not.toHaveBeenCalled()
+	},
+)
 
 test('publishFromExternalRef fails when projection refresh fails after commit', async () => {
 	setupPublish()

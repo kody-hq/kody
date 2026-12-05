@@ -240,6 +240,33 @@ test('finishRunRecord dispatches run.error.recorded only for persisted non-subsc
 	)
 })
 
+test('finishRunRecord leaves run.error.recorded to the parent of a child run', async () => {
+	consoleWarn.mockImplementation(() => {})
+	mocks.dispatchRunErrorSubscriptionEvents.mockClear()
+	const env = createEnv()
+	const childHandle = beginRunRecord({
+		env,
+		userId: ownerIdFromStored('user-1'),
+		context: { surface: 'job', name: 'daily', parentRunId: 'parent-run' },
+	})
+	await finishRunRecord({
+		env,
+		handle: childHandle,
+		status: 'error',
+		error: new Error('The run was cancelled (deadline).'),
+	})
+	expect(mocks.finishRun).toHaveBeenCalledWith(
+		expect.objectContaining({
+			run: expect.objectContaining({
+				id: childHandle!.id,
+				status: 'error',
+				parentRunId: 'parent-run',
+			}),
+		}),
+	)
+	expect(mocks.dispatchRunErrorSubscriptionEvents).not.toHaveBeenCalled()
+})
+
 test('ensureRunRecordStarted reissues the running insert and swallows RPC failures', async () => {
 	consoleWarn.mockImplementation(() => {})
 	const env = createEnv()

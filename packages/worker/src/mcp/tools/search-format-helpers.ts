@@ -172,9 +172,7 @@ export function buildIntegrationUsage(name: string) {
 }
 
 export function buildSecretUsage(name: string) {
-	return /^[a-zA-Z0-9._-]+$/.test(name)
-		? `{{secret:${name}|scope=user}}`
-		: '(secret placeholder unavailable for this name)'
+	return `import { credential } from "kody:runtime"; const client = await credential.named(${JSON.stringify(name)}); await client.fetch(url, init). Saved packages declare a need in kody.credentials and call credential(key) instead.`
 }
 
 export function buildGuideUsage(id: string) {

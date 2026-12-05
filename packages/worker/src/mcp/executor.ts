@@ -1,4 +1,8 @@
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
+import {
+	createExecutionTimedOutNextStep,
+	formatTimeoutBudget,
+} from '#mcp/execution-timeout-next-step.ts'
 import { createIntrinsicChangeDetectorSource } from '#worker/package-runtime/intrinsic-change-detector-source.ts'
 import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
 import { createGatewayResponseUnwrapSource } from '#mcp/sandbox-rpc-outcome.ts'
@@ -2313,19 +2317,6 @@ function parseExecutorSandboxTimeoutErrorMessage(message: string) {
 const runLocallyRequirements = ['node>=22.19', 'kody_cli_signed_in']
 
 const executionTimedOutRunLocallyNextStep = `To run it as written, save the module to a file and run \`${executeLocallyCommand}\`: local runs have no execution time budget and call the same Kody capabilities.`
-
-function createExecutionTimedOutNextStep(timedOutAfterMs: number | null) {
-	const budgetSentence =
-		timedOutAfterMs === null
-			? 'The sandbox enforces a hard execution time budget (~90s for ad hoc execute), so retrying the identical call will time out again.'
-			: `The sandbox enforces a hard execution time budget and this run used its full ${formatTimeoutBudget(timedOutAfterMs)}, so retrying the identical call will time out again.`
-	return `${budgetSentence} For genuinely long-running work (batch sweeps, migrations, polling loops), have one short execute call submit a durable workflow — \`import { workflows } from 'kody:runtime'\` then \`workflows.create({ code, params })\` — and inspect progress with \`workflowRunList\`. Otherwise split the work into smaller calls that each finish well within the budget.`
-}
-
-function formatTimeoutBudget(timeoutMs: number) {
-	const seconds = timeoutMs / 1000
-	return Number.isInteger(seconds) ? `${seconds}s` : `${timeoutMs}ms`
-}
 
 function parseMissingRuntimeExportMessage(message: string) {
 	const match = /^(?:ReferenceError: )?(\w+) is not defined\b/.exec(message)

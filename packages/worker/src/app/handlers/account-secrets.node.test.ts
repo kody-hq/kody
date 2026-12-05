@@ -140,6 +140,7 @@ const mockModule = vi.hoisted(() => ({
 	setSecretAllowedPackages: vi.fn<
 		typeof secretsService.setSecretAllowedPackages
 	>(async (input) => ({
+		credentialId: 'saved-credential-id',
 		name: input.name,
 		scope: input.scope,
 		description: '',
@@ -157,6 +158,7 @@ const mockModule = vi.hoisted(() => ({
 		typeof secretsService.setSecretsAllowedPackages
 	>(async (input) =>
 		input.updates.map((update) => ({
+			credentialId: `fixture-${update.name}`,
 			name: update.name,
 			scope: input.scope,
 			description: '',
@@ -757,16 +759,12 @@ test('connect oauth rejects invalid authorization metadata', async () => {
 	expect(mockModule.upsertIntegration).not.toHaveBeenCalled()
 })
 
-test('account secrets API loads selected secret values and deletes the selected user secret', async () => {
+test('account secrets API loads selected secret metadata and deletes the selected user secret', async () => {
 	mockModule.listSecrets.mockResolvedValueOnce([
 		makeSecret('myApiKey', { description: 'API key' }),
 	] as never)
 	mockModule.listSavedPackagesByUserId.mockResolvedValueOnce([])
 	mockModule.listPackageSecretsByPackageIds.mockResolvedValueOnce(new Map())
-	mockModule.resolveSecret.mockResolvedValueOnce({
-		found: true,
-		value: 'seeded-secret-value',
-	} as never)
 
 	const call = createHandler()
 	const getResponse = await call(getRequest('?selected=user::::myApiKey'))
@@ -780,15 +778,9 @@ test('account secrets API loads selected secret values and deletes the selected 
 	expect(getPayload.selectedSecret).toMatchObject({
 		name: 'myApiKey',
 		description: 'API key',
-		value: 'seeded-secret-value',
 	})
-	expect(mockModule.resolveSecret).toHaveBeenCalledWith(
-		expect.objectContaining({
-			name: 'myApiKey',
-			scope: 'user',
-			storageContext: userStorage,
-		}),
-	)
+	expect(getPayload.selectedSecret).not.toHaveProperty('value')
+	expect(mockModule.resolveSecret).not.toHaveBeenCalled()
 
 	mockModule.deleteSecret.mockResolvedValueOnce(true)
 	mockModule.listSavedPackagesByUserId.mockResolvedValueOnce([])
@@ -843,6 +835,7 @@ test('account secrets save returns the new secret after a successful write', asy
 	expect(response.status).toBe(200)
 	expect(response.data).toMatchObject({
 		ok: true,
+		credentialId: 'saved-credential-id',
 		selectedSecret: {
 			id: 'user::::newApiKey',
 			name: 'newApiKey',

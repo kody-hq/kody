@@ -1,3 +1,7 @@
+/**
+ * Account Notifications settings and browser devices. See
+ * `notifications/preferences.ts` for preference checks used at send time.
+ */
 import type {
 	NotificationCategoryId,
 	NotificationChannel,

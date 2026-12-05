@@ -7,7 +7,11 @@ import {
 } from '#universal/styles/style-primitives.ts'
 
 type ButtonElementProps = ButtonStyleOptions &
-	ComponentProps<'button'> & { href?: undefined }
+	ComponentProps<'button'> & {
+		href?: undefined
+		pending?: boolean
+		pendingLabel?: string
+	}
 
 type ButtonLinkProps = ButtonStyleOptions &
 	ComponentProps<typeof SiteLink> & { href: string }
@@ -40,12 +44,57 @@ export function Button(props: ButtonProps) {
 		}
 		return <SiteLink data-button="" css={css} {...linkProps} />
 	}
-	const { variant, size, iconOnly, mobileFullWidth, ...buttonProps } = props
+	const {
+		variant,
+		size,
+		iconOnly,
+		mobileFullWidth,
+		pending = false,
+		pendingLabel,
+		children,
+		...buttonProps
+	} = props
 	return (
 		<button
 			data-button=""
 			css={getButtonCss({ variant, size, iconOnly, mobileFullWidth })}
 			{...buttonProps}
-		/>
+			aria-busy={pending ? true : buttonProps['aria-busy']}
+			disabled={pending || buttonProps.disabled}
+		>
+			{pendingLabel === undefined ? (
+				children
+			) : (
+				<span
+					css={{ display: 'inline-grid', placeItems: 'center', gap: 'inherit' }}
+				>
+					<span
+						aria-hidden={pending || undefined}
+						css={{
+							...buttonLabelCss,
+							visibility: pending ? 'hidden' : undefined,
+						}}
+					>
+						{children}
+					</span>
+					<span
+						aria-hidden={!pending || undefined}
+						css={{
+							...buttonLabelCss,
+							visibility: pending ? undefined : 'hidden',
+						}}
+					>
+						{pendingLabel}
+					</span>
+				</span>
+			)}
+		</button>
 	)
+}
+
+const buttonLabelCss = {
+	gridArea: '1 / 1',
+	display: 'inline-flex',
+	gap: 'inherit',
+	alignItems: 'center',
 }

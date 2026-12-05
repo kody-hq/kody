@@ -129,8 +129,8 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",
-    "@cloudflare/vite-plugin": "^1.62.5",
-    "@cloudflare/vitest-plugin": "^1.4.7",
+    "@cloudflare/vite-plugin": "^1.72.1",
+    "@cloudflare/vitest-plugin": "^1.10.3",
     "@cloudflare/workers-types": "^5.20261003.1",
     "@emotion/cache": "^11.14.0",
     "@epic-web/config": "^3.2.1",
@@ -154,7 +154,7 @@
     "knip": "^6.39.0",
     "lint-staged": "^17.6.0",
     "mermaid": "^11.17.2",
-    "miniflare": "^5.20261001.0-alpha",
+    "miniflare": "^5.20261201.0-beta",
     "msw": "^3.0.2",
     "nx": "^23.2.1",
     "oxfmt": "^0.66.0",
@@ -169,7 +169,7 @@
     "typescript": "^6.0.3",
     "vite": "^8.3.4",
     "vitest": "^4.1.12",
-    "wrangler": "^4.147.0",
+    "wrangler": "^4.171.0",
     "yjs": "^13.6.33",
     "zod": "4.6.6"
   },
@@ -182,6 +182,7 @@
     "follow-redirects": ">=1.16.2 <2.0.0",
     "tinypool": ">=2.2.0 <3.0.0",
     "body-parser": ">=2.4.0 <3.0.0",
+    "cross-spawn": ">=7.1.0 <8",
     "esbuild": "$esbuild",
     "hono": ">=4.13.16 <5.0.0",
     "@hono/node-server": ">=2.1.6 <3.0.0",
@@ -194,6 +195,7 @@
     "smol-toml": ">=1.9.0 <2.0.0",
     "zod": "4.6.6",
     "sharp": ">=0.35.5 <1.0.0",
+    "ws": ">=8.23.0 <9",
     "satori": {
       "fflate": ">=0.7.5 <0.8.0"
     },

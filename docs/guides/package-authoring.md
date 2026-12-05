@@ -30,8 +30,7 @@ package README and AGENTS.md files do not repeat it.
 
 ## Choose an authoring lane
 
-There are two lanes for writing package source. Pick based on whether you have
-local filesystem and git access:
+Choose a lane based on filesystem and Git access:
 
 - **Git lane (coding agents — preferred).** Call
   `packageGetGitRemote({ create: true, name: '@owner/leaf', description })` (or
@@ -47,18 +46,16 @@ local filesystem and git access:
   Isolate-limit bundling: `guide:publish_large_packages`. When the OAuth token
   is coarser than the export (Gmail drafts without send), lock after the first
   publish — see [locked-gmail-drafts.md](./locked-gmail-drafts.md).
-- **Tool-only lane.** Without local filesystem/git access (MCP-only agents such
-  as ChatGPT / Claude / Grok mobile apps), create with `packageSave` (complete
-  UTF-8 text file set; no binary files) and edit through repo sessions
-  (`repoOpenSession`, `repoEditFiles`, `repoCommit`, then **`repoRunChecks`**
-  before `repoPublishSession`). `repoRunChecks` is the pre-publish validate for
-  hosts that cannot run the CLI. When a coding agent _can_ run `@kodycodes/cli`,
-  also use `kody dev` / `.kody/mocks.ts` / `--local` as optional local surface
-  tests — see `guide:package_lifecycle`.
+- **Tool-only lane.** Without local git access, create with `packageSave`
+  (complete UTF-8 text files). Fix
+  [out-of-package imports or missing snapshot files](../contributing/packages-and-manifests.md#relative-imports)
+  before retrying a `publish:bundle` failure. Edit with `repoOpenSession`,
+  `repoEditFiles`, and `repoCommit`; run **`repoRunChecks`** before
+  `repoPublishSession`. For optional CLI smoke tests (`kody dev`,
+  `.kody/mocks.ts`, `--local`), see `guide:package_lifecycle`.
 
-If a request needs binary assets, many-file changes, or local build/test loops
-and you are tool-only, tell the user the task fits a coding-capable agent better
-and confirm before proceeding.
+If you are tool-only and need binaries, many-file edits, or local build/test
+loops, recommend a coding agent and confirm before proceeding.
 
 ## Package docs (`README.md` + `AGENTS.md`)
 
@@ -395,7 +392,7 @@ The steps below apply to existing packages that still use legacy placeholders or
 3. Send `bulk_approval_url` or each `approval_url`. For an unadopted fork, you
    can also review its source and send the `communityForkAdopt` approval URL
    (the
-   [website requires an Owner or Admin of the package's org](../../packages/worker/src/app/package-viewer-access.ts)),
+   [website adoption action requires an Owner or Admin of the package's org](../../packages/worker/src/app/account-package-adopt.ts)),
    then check whether any explicit grants are still needed.
 4. Wait for approval or adoption (when required), then smoke-test from `execute`
    with a static `kody:@scope/package/export` import. Use a read-only export or

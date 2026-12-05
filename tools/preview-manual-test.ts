@@ -64,7 +64,11 @@ const usageLines = [
 	'                      .tmp/control-kody-body (-<n> when several dump)',
 	'  --contains <text>   Fail unless the previous --request body includes',
 	'                      this text (repeatable)',
-	'  --check <path>      Extra authenticated GET after login (repeatable)',
+	'  --check <path>      Extra authenticated GET after login (repeatable).',
+	'                      Signed-in visitors are redirected away from',
+	'                      /login and /signup; use --public-check for those.',
+	'  --public-check <p>  Extra anonymous GET with no session cookie, expects',
+	'                      200 (repeatable; works with --skip-login)',
 	'  --cookie-file <p>   Write the session Cookie header value to a file',
 	'  --json              Machine-readable output on stdout',
 	'  --help              Print this help',
@@ -81,6 +85,7 @@ export type PreviewManualTestOptions = {
 	pollIntervalMs: number
 	skipLogin: boolean
 	checkPaths: Array<string>
+	publicCheckPaths: Array<string>
 	sessionRequests: Array<SessionRequestSpec>
 	cookieFile: string | null
 	json: boolean
@@ -244,6 +249,7 @@ export function parseArgs(argv: Array<string>): PreviewManualTestOptions {
 		pollIntervalMs: defaultPollIntervalMs,
 		skipLogin: false,
 		checkPaths: [],
+		publicCheckPaths: [],
 		sessionRequests: [],
 		cookieFile: null,
 		json: false,
@@ -298,6 +304,13 @@ export function parseArgs(argv: Array<string>): PreviewManualTestOptions {
 			}
 			case '--check': {
 				options.checkPaths.push(requireValue(argv[index + 1], '--check'))
+				index += 1
+				break
+			}
+			case '--public-check': {
+				options.publicCheckPaths.push(
+					requireValue(argv[index + 1], '--public-check'),
+				)
 				index += 1
 				break
 			}
@@ -1787,6 +1800,10 @@ async function runSmokeChecks(
 		}
 	}
 
+	for (const path of options.publicCheckPaths) {
+		checks.push(await runPathCheck(deps, origin, path, null))
+	}
+
 	if (!options.skipLogin) {
 		const auth = await fetchJson(deps, `${origin}/auth`, {
 			method: 'POST',
@@ -1914,20 +1931,7 @@ async function runSmokeChecks(
 			}
 
 			for (const path of options.checkPaths) {
-				const normalized = path.startsWith('/') ? path : `/${path}`
-				const extra = await fetchText(deps, `${origin}${normalized}`, {
-					headers: { Cookie: cookieHeader },
-					redirect: 'manual',
-				})
-				checks.push({
-					name: `GET ${normalized}`,
-					ok: extra.error ? false : extra.status === 200,
-					detail: extra.error
-						? extra.error
-						: extra.status === 200
-							? '200'
-							: `HTTP ${extra.status}`,
-				})
+				checks.push(await runPathCheck(deps, origin, path, cookieHeader))
 			}
 		}
 	}
@@ -2159,6 +2163,29 @@ async function fetchJson(
 			setCookie: [],
 			error: error instanceof Error ? error.message : String(error),
 		}
+	}
+}
+
+/** A null cookie runs the GET anonymously. */
+async function runPathCheck(
+	deps: PreviewManualTestDeps,
+	origin: string,
+	path: string,
+	cookieHeader: string | null,
+): Promise<SmokeCheck> {
+	const normalized = path.startsWith('/') ? path : `/${path}`
+	const extra = await fetchText(deps, `${origin}${normalized}`, {
+		...(cookieHeader === null ? {} : { headers: { Cookie: cookieHeader } }),
+		redirect: 'manual',
+	})
+	return {
+		name: `GET ${normalized}${cookieHeader === null ? ' (anonymous)' : ''}`,
+		ok: extra.error ? false : extra.status === 200,
+		detail: extra.error
+			? extra.error
+			: extra.status === 200
+				? '200'
+				: `HTTP ${extra.status}`,
 	}
 }
 

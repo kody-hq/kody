@@ -357,7 +357,12 @@ export async function installDaemonService(
 		...(env.run ? { run: env.run } : {}),
 	})
 	for (const warning of result.warnings) env.write(`${warning}\n`)
-	const started = await waitForStart(env, paths.statePath, before)
+	const started = await waitForStart(
+		env,
+		paths.statePath,
+		manager,
+		result.launched ? before : null,
+	)
 	const status = serviceStatus({
 		apiUrl: env.apiUrl,
 		ecid: input.ecid,
@@ -383,9 +388,15 @@ export async function installDaemonService(
 	return { ...status, started, ok: started && status.running }
 }
 
+/**
+ * Waits for the service's own daemon (not a terminal or desktop one) to report
+ * in on this CLI's version. With `before`, it must be a new process (pid or
+ * startedAt changed) since that state.
+ */
 async function waitForStart(
 	env: ServiceCommandEnv,
 	statePath: string,
+	manager: ServiceManager,
 	before: ServiceRuntimeState | null,
 ) {
 	const deadline = Date.now() + (env.startupWaitMs ?? 10_000)
@@ -393,6 +404,7 @@ async function waitForStart(
 		const state = runtimeState(statePath)
 		if (
 			state &&
+			state.service === manager &&
 			compareVersions(state.version, env.clientVersion) >= 0 &&
 			(!before ||
 				state.pid !== before.pid ||
@@ -874,6 +886,7 @@ export async function runDaemonServiceCommand(
 			await waitForStart(
 				{ ...env, clientVersion: before?.version ?? env.clientVersion },
 				paths.statePath,
+				manager,
 				before,
 			)
 		) {
@@ -1034,7 +1047,7 @@ export async function runUpdate(env: ServiceCommandEnv) {
 				),
 			)
 		: []
-	let restarted = 0
+	let ready = 0
 	for (const ecid of services) {
 		const repaired = spawnSync(
 			process.execPath,
@@ -1050,17 +1063,17 @@ export async function runUpdate(env: ServiceCommandEnv) {
 			],
 			{ stdio: 'inherit' },
 		)
-		if (repaired.status === 0) restarted++
+		if (repaired.status === 0) ready++
 		else
 			env.write(
-				`Could not restart the service for ${ecid}. Check it with: kody daemon status --context ${ecid}\n`,
+				`The service for ${ecid} is not running this version. Check it with: kody daemon status --context ${ecid}\n`,
 			)
 	}
 	const version = spawnSync(process.execPath, [program(env).entry, 'version'], {
 		encoding: 'utf8',
 	}).stdout.trim()
 	env.write(
-		`kody is now ${version || 'up to date'}.${restarted === 0 ? '' : ` Restarted ${restarted} service(s) onto it.`}\n`,
+		`kody is now ${version || 'up to date'}.${ready === 0 ? '' : ` ${ready} service(s) running it.`}\n`,
 	)
-	return restarted === services.length ? 0 : 1
+	return ready === services.length ? 0 : 1
 }

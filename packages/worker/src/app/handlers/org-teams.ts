@@ -1,3 +1,4 @@
+import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { endMemberExecutionContextLeases } from '#worker/execution-contexts/service.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -57,7 +58,7 @@ function toOrgMemberView(member: {
 	username: string | null
 	displayName: string | null
 	avatarKey: string | null
-	role: 'owner' | 'admin' | 'member' | 'billing'
+	role: OrgRole
 }): OrgMemberView {
 	return {
 		userId: member.userId,
@@ -99,6 +100,8 @@ export async function loadOrgTeamsData(input: {
 	env: Env
 	user: Parameters<typeof orgHasPermission>[1]
 	org: ManagedOrg
+	includeMemberOptions?: boolean
+	includeInviteLinks?: boolean
 }): Promise<OrgTeamsLoaderData> {
 	const canManage =
 		!input.org.personal &&
@@ -109,10 +112,10 @@ export async function loadOrgTeamsData(input: {
 		canManage && (await orgHasPermission(input.env, input.user, 'member:write'))
 	const [teams, orgMembers, inviteLinks] = await Promise.all([
 		listTeamsWithMembers(input.env.APP_DB, input.org.id),
-		canManage
+		canManage && input.includeMemberOptions !== false
 			? listOrgMembers(input.env.APP_DB, input.org.id)
 			: Promise.resolve([]),
-		canCreateInviteLinks
+		canCreateInviteLinks && input.includeInviteLinks !== false
 			? listActiveOrgInviteLinks(
 					input.env.APP_DB,
 					input.org.id,

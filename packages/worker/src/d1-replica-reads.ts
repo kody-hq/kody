@@ -4,6 +4,8 @@ import { deferWork } from '#worker/deferred-work.ts'
 import { timeD1RoundTrips } from '#worker/d1-round-trip-timing.ts'
 import {
 	buildD1ReplicaReadDataPoint,
+	d1ReplicaRetryCallSite,
+	d1ReplicaRetryCause,
 	type D1ReplicaRetryReason,
 } from '#worker/d1-replica-read-events.ts'
 import {
@@ -45,11 +47,13 @@ export type D1ReplicaReadState = {
 	wrote?: boolean
 	session?: D1DatabaseSession
 	/** Why the request must run again on the primary: a refused write or a failed read. */
-	retry?: { reason: D1ReplicaRetryReason; detail: string }
+	retry?: { reason: D1ReplicaRetryReason; detail: string; cause: string }
 	responded?: boolean
 	/** Telemetry, kept across a primary retry. */
 	replicaRead?: boolean
 	retried?: D1ReplicaRetryReason
+	retriedCallSite?: string
+	retriedCause?: string
 	documentFailed?: boolean
 	events?: AnalyticsEngineDataset
 	colo?: string
@@ -290,7 +294,11 @@ function requestSession(real: D1Database, sqls: Array<string | undefined>) {
 	if (!state.session) return undefined
 	const statement = (write ?? 'exec').trim().slice(0, 80)
 	if (!state.responded) {
-		state.retry = { reason: 'write', detail: `wrote (${statement})` }
+		state.retry = {
+			reason: 'write',
+			detail: `wrote (${statement})`,
+			cause: d1ReplicaRetryCause('write', statement),
+		}
 		throw new D1ReplicaReadWriteError()
 	}
 	console.warn('D1 write after a replica read was not retried:', statement)
@@ -319,6 +327,7 @@ async function readWithPrimaryRetry<Result>(
 			state.retry = {
 				reason: 'read_failed',
 				detail: `a read failed (${String(error).slice(0, 200)})`,
+				cause: d1ReplicaRetryCause('read_failed', String(error)),
 			}
 		}
 		throw error
@@ -475,6 +484,11 @@ function takePrimaryRetry(request: Request) {
 		`D1 replica read retried on the primary: ${request.method} ${new URL(request.url).pathname} ${state.retry.detail}`,
 	)
 	state.retried = state.retry.reason
+	state.retriedCallSite = d1ReplicaRetryCallSite(
+		request.method,
+		new URL(request.url).pathname,
+	)
+	state.retriedCause = state.retry.cause
 	state.retry = undefined
 	// A document error from the discarded replica render never reached the user.
 	state.documentFailed = false
@@ -525,6 +539,8 @@ function recordD1ReplicaRead(request: Request, status: number) {
 				status,
 				documentFailed: state.documentFailed === true,
 				colo: state.colo,
+				callSite: state.retriedCallSite,
+				cause: state.retriedCause,
 			}),
 		)
 	} catch (error) {

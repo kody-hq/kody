@@ -16,6 +16,7 @@ import { isEntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import {
 	listOrganizationsForPerson,
+	loadOrgBindingForPerson,
 	loadOrgBindingForSlug,
 	loadOrgBindingsForSlugs,
 	type OrgBinding,
@@ -50,6 +51,18 @@ async function canCreateIn(input: RepositoryCreateInput, binding: OrgBinding) {
 		request: callerContext.request,
 	})
 	return checkPermission(access, 'package:create').allowed
+}
+
+export async function loadDefaultRepositoryOwner(
+	input: RepositoryCreateInput,
+): Promise<RepositoryOwnerOption | null> {
+	const binding = await loadOrgBindingForPerson(
+		input.env.APP_DB,
+		input.user.mcpUser.userId,
+	)
+	const slug = binding.org.slug
+	if (!slug || !(await canCreateIn(input, binding))) return null
+	return { slug, displayName: null, personal: true }
 }
 
 /**

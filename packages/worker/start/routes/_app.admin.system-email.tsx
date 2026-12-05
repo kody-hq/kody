@@ -18,6 +18,7 @@ const pageQuery = createPageQuery(
 
 export const Route = createFileRoute('/_app/admin/system-email')({
 	staticData: {
+		sessionVerification: 'page-data',
 		filterSearchKeys: ['page', 'pageSize', 'view'],
 		navigation: { rail: 'admin', item: 'system-email' },
 	},

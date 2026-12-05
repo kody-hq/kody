@@ -13,6 +13,7 @@ const pageQuery = createPageQuery(
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/integrations')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'integrations' },
 		navigation: { rail: 'workspace', item: 'integrations' },
 		orgScope: { section: 'integrations' },

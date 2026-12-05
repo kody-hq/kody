@@ -31,6 +31,8 @@ import {
 export const overviewUpcomingJobsLimit = 4
 export const overviewRecentRunsLimit = 6
 export const overviewRepositoriesLimit = 5
+/** Enough tiles to fill a wide Overview rail; the rest scroll or live on the Apps page. */
+export const overviewAppsLimit = 12
 
 export type OverviewUpcomingJob = Pick<
 	AccountJobListItem,
@@ -40,9 +42,6 @@ export type OverviewUpcomingJob = Pick<
 export type OverviewRunHistory = {
 	charts: WorkspaceRunCharts
 	summary: AccountActivitySummary
-	runs: Array<AccountActivityRunListItem>
-	/** `null` when the location counts could not be read. */
-	locations: RunLocations | null
 }
 
 /** The org's registered execution contexts with live online state. */
@@ -93,7 +92,7 @@ export async function loadOverviewUpcomingJobs(input: {
 }
 
 /**
- * Load the Overview execution summary, seven-day charts, and latest runs.
+ * Load the Overview execution summary and seven-day charts.
  *
  * Total and Running match the chart window; Open errors uses Activity's
  * untriaged count.
@@ -105,24 +104,9 @@ export async function loadOverviewRunHistory(input: {
 }): Promise<OverviewRunHistory> {
 	const now = input.now ?? new Date()
 	const since = activitySummarySince(now)
-	const [summary, page, charts, locationCounts, contexts] = await Promise.all([
+	const [summary, charts] = await Promise.all([
 		summarizeRunRecords({ env: input.env, userId: input.userId, since }),
-		listRunRecords({
-			env: input.env,
-			userId: input.userId,
-			filter: { since, errorTriage: 'all' },
-			limit: overviewRecentRunsLimit,
-		}),
 		loadWorkspaceRunCharts({ env: input.env, userId: input.userId, now }),
-		loadRunLocationCounts({
-			env: input.env,
-			userId: input.userId,
-			now,
-		}).catch((error: unknown) => {
-			reportHandledError('overview-run-locations-counts', error)
-			return null
-		}),
-		loadRegisteredRunContexts({ env: input.env, orgId: input.userId }),
 	])
 	const chartTotals = overviewExecutionTotals(charts)
 	return {
@@ -135,11 +119,40 @@ export async function loadOverviewRunHistory(input: {
 			ignored: summary.ignored,
 			resolved: summary.resolved,
 		},
-		runs: page.runs
-			.slice(0, overviewRecentRunsLimit)
-			.map(toActivityRunListItem),
-		locations: locationCounts
-			? buildRunLocations({ counts: locationCounts, contexts })
-			: null,
 	}
+}
+
+export async function loadOverviewRecentRuns(input: {
+	env: Env
+	userId: OwnerId
+}): Promise<Array<AccountActivityRunListItem>> {
+	const page = await listRunRecords({
+		env: input.env,
+		userId: input.userId,
+		filter: { since: activitySummarySince(new Date()), errorTriage: 'all' },
+		limit: overviewRecentRunsLimit,
+	})
+	return page.runs.slice(0, overviewRecentRunsLimit).map(toActivityRunListItem)
+}
+
+export async function loadOverviewRunLocations(input: {
+	env: Env
+	userId: OwnerId
+	now?: Date
+}): Promise<RunLocations | null> {
+	const now = input.now ?? new Date()
+	const [locationCounts, contexts] = await Promise.all([
+		loadRunLocationCounts({
+			env: input.env,
+			userId: input.userId,
+			now,
+		}).catch((error: unknown) => {
+			reportHandledError('overview-run-locations-counts', error)
+			return null
+		}),
+		loadRegisteredRunContexts({ env: input.env, orgId: input.userId }),
+	])
+	return locationCounts
+		? buildRunLocations({ counts: locationCounts, contexts })
+		: null
 }

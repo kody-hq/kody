@@ -41,10 +41,33 @@ the normal URL-secret + optional HMAC path.
 
 HMAC `verification` signs the raw body by default (`signedPayload` omitted or
 `'body'`). Set `signedPayload` to `'timestamp.body'` when the provider HMAC
-covers `` `${timestamp}.${rawBody}` `` (Stripe). Replay protection is
-**opt-in**: body-only HMAC without `replay` does not bind a timestamp or
-delivery id, so a captured signed payload can be replayed until the URL secret
-is rotated.
+covers `` `${timestamp}.${rawBody}` `` (Stripe). `url.form-sorted` signs the
+Worker's `request.url` string without reserializing it or reading forwarded
+headers. URL parsing drops explicit default ports; proxies that rewrite the URL
+before the Worker are unsupported. This mode parses only
+`application/x-www-form-urlencoded` (parameters allowed) from the raw body bytes
+and appends each decoded name and value without separators after a stable
+`URLSearchParams.sort()` (UTF-16 code-unit order). Equal names retain received
+value order by default. With `formFields: "dedupe"`, each name's distinct
+decoded values are appended in UTF-16 code-unit order. Other content types
+return 401 with the logged reason `unsupported_content_type`. JSON/`bodySHA256`
+verification is deferred.
+
+Without separators, the signature does not authenticate field boundaries:
+someone with a captured delivery can shift characters between a field's name and
+value without changing the signed string. Handlers must validate expected field
+names and values. Ingress still requires the secret URL and a valid HMAC; the
+signing key is needed to create a new signature, not to reuse a captured one.
+
+Replay protection is **opt-in**. Neither `body` nor `url.form-sorted` signs
+timestamp or delivery-ID headers. For `url.form-sorted`, delivery-ID
+deduplication stops provider retries and unchanged replays, not someone who has
+captured the request and knows the ingress URL. Handlers that need stronger
+guarantees should verify event state with the provider. See the
+[ingress key selection](../../../packages/worker/src/webhooks/http.ts#L924-L958),
+[`buildWebhookDeliveryIdempotencyKey`](../../../packages/worker/src/webhooks/crypto.ts#L238-L247),
+and the
+[form delivery-ID-only deduplication test](../../../packages/worker/src/webhooks/http.workers.test.ts#L1476-L1521).
 
 `replay` fields:
 
@@ -184,14 +207,28 @@ flag and hash the `{ webhook, request }` envelope. Transient ledger
 lookup/terminal-persistence failures, still-in-progress replays, and other
 pre-execution infrastructure codes (`idempotency_conflict_unresolved`,
 `artifact_preparation_failed`, … — see
-`readPreExecutionPackageInvocationInfrastructureCode`) are retried. On the last
-consumer attempt (`max_retries`, currently 10) those retries record a visible
-`webhook` Activity failure (`invocation_retry_exhausted`, with diagnostic logs)
-and ack instead of falling through to the dead-letter queue. Terminal package
-errors are recorded with logs and acknowledged. A missing spilled body is a
-terminal failure (`ack_queue_payload_missing`). The consumer runs the export
-with `backgroundExecutorTimeoutMs` (5 minutes), so genuinely longer package work
-ends as an explicit timeout rather than an unknown interrupted outcome. Sync
+`readPreExecutionPackageInvocationInfrastructureCode`), plus
+`authorization_unavailable`, are retried. Those retries are bounded to the
+consumer's budget (`max_retries`, currently 10, 30 seconds apart). On the last
+attempt they record a visible `webhook` Activity failure
+(`invocation_retry_exhausted`, with diagnostic logs) and the delivery parks in
+`kody-webhook-dispatch-dlq`. A terminal platform fault (any
+`readRetryablePackageInvocationInfrastructureCode` code, such as
+`durable_object_reset`) also parks after its Activity row. Parking keeps a
+spilled body for 14 days. Nothing parked reruns on its own: it runs again only
+when an admin calls `adminDeadLetterQueueReplay` (same delivery id) or the
+provider redelivers. Terminal package errors and real permission denials are
+recorded with logs, acknowledged, and their body is deleted.
+
+For a platform fault the package-invocation ledger frees the key instead of
+saving a terminal failure. Freeing a key never starts a run; it only lets an
+explicit replay or provider redelivery of the same delivery id execute instead
+of replaying the saved failure. Failures saved before this change can be cleared
+per delivery with `adminWebhookDeliveryLedgerReset` (dry run by default; only
+`failed` records are deleted). A missing spilled body is a terminal failure
+(`ack_queue_payload_missing`). The consumer runs the export with
+`backgroundExecutorTimeoutMs` (5 minutes), so genuinely longer package work ends
+as an explicit timeout rather than an unknown interrupted outcome. Sync
 deliveries keep the 90s interactive budget behind the 30s
 `webhookSyncInvocationTimeoutMs` race. `webhook` run records use a 10-minute
 stale-`running` TTL so a full-length ack run is not reconciled early.
@@ -275,17 +312,17 @@ inside Kody and registers the URL through an outbound HTTPS request
 `verification.secretName` at mint/rotate when present). HMAC injection is not a
 user-secrets host Allow (unlike destination Bearer `secretName`). Apply is
 interactive-only and reuses the account owner approval flow (same family as
-`/connect/secrets` host approval, secret package grants, and locked-package
-publish approval): deny with `approval_url` to `/connect/webhook-apply`, owner
-Allow writes a durable destination fingerprint grant, then retry. Silent
-model-chosen apply is rejected. GitHub repository hooks use the same `http` path
-against `https://api.github.com/repos/{owner}/{repo}/hooks` with
-`{{webhookSecret}}` in `config.secret` when HMAC is declared (prefer omitting
-`verification.secretName` so mint stores package-owned HMAC). The credential and
-signing secret are injected server-side and never returned to the model.
-Delivery history is in the per-user `RunLog` Durable Object (`webhook` surface),
-not in D1. See [Data storage](./data-storage.md) and
-[Run records](./run-records.md).
+`/@<org-slug>/-/connect/secrets` host approval, secret package grants, and
+locked-package publish approval): deny with `approval_url` to
+`/connect/webhook-apply`, owner Allow writes a durable destination fingerprint
+grant, then retry. Silent model-chosen apply is rejected. GitHub repository
+hooks use the same `http` path against
+`https://api.github.com/repos/{owner}/{repo}/hooks` with `{{webhookSecret}}` in
+`config.secret` when HMAC is declared (prefer omitting `verification.secretName`
+so mint stores package-owned HMAC). The credential and signing secret are
+injected server-side and never returned to the model. Delivery history is in the
+per-user `RunLog` Durable Object (`webhook` surface), not in D1. See
+[Data storage](./data-storage.md) and [Run records](./run-records.md).
 
 Fleet scans use
 [delivery outcomes](../../../packages/worker/src/webhooks/delivery-outcomes.ts)

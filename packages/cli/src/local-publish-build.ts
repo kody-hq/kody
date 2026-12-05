@@ -1,9 +1,16 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { cliApiHeaders } from './client-telemetry.js'
+import {
+	publishBuilderVersion,
+	type EcpPublishBuildSource,
+	type PublishBuildPlan,
+} from '@kody-internal/shared/execution-context-protocol/frames.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -42,6 +49,7 @@ export type PublishBuilder = {
 		files: Array<{ path: string; base64: string }>
 		sourceRoot: string
 		manifestPath: string
+		plan?: PublishBuildPlan
 		rootPackageId: string
 		userId: string
 		baseUrl: string
@@ -51,9 +59,6 @@ export type PublishBuilder = {
 	}>
 	close(): Promise<void>
 }
-
-/** Matches the worker's `publishBuilderVersion`. */
-const cliPublishBuilderVersion = 2
 
 function sha256Hex(bytes: Uint8Array) {
 	return createHash('sha256').update(bytes).digest('hex')
@@ -103,6 +108,172 @@ export async function loadPublishBuilder(): Promise<PublishBuilder> {
 	}
 }
 
+type BuilderTargetPayload = Omit<PublishBuiltTarget, 'modules'> & {
+	modules: Record<string, string>
+}
+
+type BuilderStreamEvent =
+	| {
+			type: 'files'
+			files: Array<PublishBuildFileManifestEntry>
+	  }
+	| ({ type: 'target' } & BuilderTargetPayload)
+	| { type: 'done' }
+	| { type: 'error'; message: string }
+
+function decodeBuilderTarget(entry: BuilderTargetPayload): PublishBuiltTarget {
+	return {
+		target: entry.target,
+		mainModule: entry.mainModule,
+		modules: Object.fromEntries(
+			Object.entries(entry.modules).map(([modulePath, base64]) => [
+				modulePath,
+				new Uint8Array(Buffer.from(base64, 'base64')),
+			]),
+		),
+	}
+}
+
+function formatBuilderTransportError(error: unknown, stderr: string) {
+	const parts: Array<string> = []
+	if (error instanceof Error) {
+		parts.push(error.message)
+		const cause = error.cause
+		if (
+			cause instanceof Error &&
+			cause.message &&
+			cause.message !== error.message
+		) {
+			parts.push(cause.message)
+		} else if (typeof cause === 'string' && cause) {
+			parts.push(cause)
+		}
+	} else {
+		parts.push(String(error))
+	}
+	const detail = parts.join(': ')
+	const trimmedStderr = stderr.trim()
+	return trimmedStderr
+		? `The local publish builder stopped: ${detail}\n${trimmedStderr}`
+		: `The local publish builder stopped: ${detail}`
+}
+
+/**
+ * POST to the local workerd publish builder over `node:http` with no client
+ * header/body timeout (unlike Node's global undici `fetch`, which aborts at
+ * 300 s) and read the NDJSON stream target by target.
+ */
+export function postPublishBuilderRequest(input: {
+	port: number
+	payload: string
+	getStderr: () => string
+}): Promise<{
+	files: Array<PublishBuildFileManifestEntry>
+	targets: Array<PublishBuiltTarget>
+}> {
+	return new Promise((resolvePromise, rejectPromise) => {
+		const payloadBuffer = Buffer.from(input.payload, 'utf8')
+		const req = httpRequest(
+			{
+				hostname: '127.0.0.1',
+				port: input.port,
+				path: '/',
+				method: 'POST',
+				headers: {
+					'content-type': 'application/json',
+					'content-length': String(payloadBuffer.byteLength),
+				},
+			},
+			(res) => {
+				res.setTimeout(0)
+				res.setEncoding('utf8')
+				let buffer = ''
+				let files: Array<PublishBuildFileManifestEntry> | null = null
+				const targets: Array<PublishBuiltTarget> = []
+				let done = false
+				let settled = false
+				const finishError = (err: Error) => {
+					if (settled) return
+					settled = true
+					rejectPromise(err)
+				}
+				const handleLine = (line: string) => {
+					const trimmed = line.trim()
+					if (!trimmed) return
+					const event = JSON.parse(trimmed) as BuilderStreamEvent
+					if (event.type === 'files') {
+						files = event.files
+					} else if (event.type === 'target') {
+						targets.push(decodeBuilderTarget(event))
+					} else if (event.type === 'error') {
+						finishError(new Error(event.message))
+					} else if (event.type === 'done') {
+						done = true
+					}
+				}
+				res.on('data', (chunk: string) => {
+					if (settled) return
+					buffer += chunk
+					for (;;) {
+						const newline = buffer.indexOf('\n')
+						if (newline === -1) break
+						const line = buffer.slice(0, newline)
+						buffer = buffer.slice(newline + 1)
+						try {
+							handleLine(line)
+						} catch (error) {
+							finishError(
+								new Error(
+									formatBuilderTransportError(error, input.getStderr()),
+								),
+							)
+							res.destroy()
+							return
+						}
+					}
+				})
+				res.on('end', () => {
+					if (settled) return
+					try {
+						if (buffer.trim()) handleLine(buffer)
+					} catch (error) {
+						finishError(
+							new Error(formatBuilderTransportError(error, input.getStderr())),
+						)
+						return
+					}
+					if (settled) return
+					if (!done || files === null) {
+						finishError(
+							new Error(
+								formatBuilderTransportError(
+									new Error('builder stream ended before completion'),
+									input.getStderr(),
+								),
+							),
+						)
+						return
+					}
+					settled = true
+					resolvePromise({ files, targets })
+				})
+				res.on('error', (error) => {
+					finishError(
+						new Error(formatBuilderTransportError(error, input.getStderr())),
+					)
+				})
+			},
+		)
+		req.setTimeout(0)
+		req.on('error', (error) => {
+			rejectPromise(
+				new Error(formatBuilderTransportError(error, input.getStderr())),
+			)
+		})
+		req.end(payloadBuffer)
+	})
+}
+
 async function startPublishBuilder(input: {
 	distDir: string
 	workDir: string
@@ -139,40 +310,14 @@ async function startPublishBuilder(input: {
 		await rm(workDir, { recursive: true, force: true })
 	}
 	return {
-		publishBuilderVersion: cliPublishBuilderVersion,
+		publishBuilderVersion,
 		close,
 		async buildPublishTargets(input) {
-			const response = await fetch(`http://127.0.0.1:${workerd.port}/`, {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(input),
-			}).catch((error: unknown) => {
-				throw new Error(
-					`The local publish builder stopped: ${error instanceof Error ? error.message : String(error)}\n${stderr.trim()}`,
-				)
+			return await postPublishBuilderRequest({
+				port: workerd.port,
+				payload: JSON.stringify(input),
+				getStderr: () => stderr,
 			})
-			const body = (await response.json()) as
-				| {
-						ok: true
-						files: Array<PublishBuildFileManifestEntry>
-						targets: Array<
-							Omit<PublishBuiltTarget, 'modules'> & {
-								modules: Record<string, string>
-							}
-						>
-				  }
-				| { ok: false; message: string }
-			if (!body.ok) throw new Error(body.message)
-			const targets = body.targets.map((entry) => ({
-				...entry,
-				modules: Object.fromEntries(
-					Object.entries(entry.modules).map(([modulePath, base64]) => [
-						modulePath,
-						new Uint8Array(Buffer.from(base64, 'base64')),
-					]),
-				),
-			}))
-			return { files: body.files, targets }
 		},
 	}
 }
@@ -361,9 +506,11 @@ async function ticketFetch(
 ) {
 	const response = await fetchFn(`${ticket.uploadUrl}${suffix}`, {
 		...init,
+		redirect: 'error',
 		headers: {
 			...(init.headers as Record<string, string> | undefined),
 			authorization: `Bearer ${ticket.ticket}`,
+			...cliApiHeaders(),
 		},
 	})
 	const body = (await response.json().catch(() => null)) as Record<
@@ -393,6 +540,7 @@ export async function runLocalPublishBuild(input: {
 	fetchFn?: typeof fetch
 	/** Skip the clean-tree check (context builds use a fresh clone). */
 	freshClone?: boolean
+	plan?: PublishBuildPlan
 	loadBuilder?: () => Promise<PublishBuilder>
 	log?: (line: string) => void
 }): Promise<LocalPublishBuildResult> {
@@ -413,6 +561,7 @@ export async function runLocalPublishBuild(input: {
 			})),
 			sourceRoot: input.ticket.sourceRoot ?? '/',
 			manifestPath: input.ticket.manifestPath ?? 'package.json',
+			...(input.plan ? { plan: input.plan } : {}),
 			rootPackageId: input.ticket.packageId,
 			userId: input.ticket.userId,
 			baseUrl: input.apiUrl,
@@ -514,20 +663,20 @@ export function contextCloneGitEnv(token: string) {
  * from the run request (never the operator's CLI login), build, upload.
  */
 export async function runContextPublishBuild(input: {
-	source: {
-		buildId: string
-		packageId: string
-		commit: string
-		sourceRoot?: string
-		manifestPath?: string
-		clone: { remote: string; token: string }
-		upload: { path: string; ticket: string }
-	}
+	source: EcpPublishBuildSource
 	userId: string
 	apiUrl: string
 	fetchFn?: typeof fetch
 	loadBuilder?: () => Promise<PublishBuilder>
 }) {
+	if (
+		input.source.builderVersion !== publishBuilderVersion ||
+		!input.source.plan
+	) {
+		throw new Error(
+			'Kody did not supply a supported server publish build plan. Update the Kody CLI on this context to the server-supported version.',
+		)
+	}
 	const dir = await mkdtemp(path.join(tmpdir(), 'kody-publish-build-'))
 	try {
 		await git(dir, ['init', '--quiet'])
@@ -547,6 +696,7 @@ export async function runContextPublishBuild(input: {
 		return await runLocalPublishBuild({
 			dir,
 			freshClone: true,
+			plan: input.source.plan,
 			apiUrl: input.apiUrl,
 			...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 			...(input.loadBuilder ? { loadBuilder: input.loadBuilder } : {}),

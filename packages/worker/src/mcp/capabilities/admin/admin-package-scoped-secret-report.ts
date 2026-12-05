@@ -134,7 +134,7 @@ export const adminPackageScopedSecretReportCapability = defineDomainCapability(
 		name: 'adminPackageScopedSecretReport',
 		contextRuns: 'deny',
 		description:
-			'Read-only count of live package-scoped secrets (scope "package", with a value) by org and package, for the credential migration (issue #3375). An unsuffixed {{secret:NAME}} reads the package bucket before the user one, so codemod 0010 |scope= findings undercount these; report this next to the 0010 fleet report. Never returns secret names or values. Admin-only; use totals in public text.',
+			'Read-only count of live package-scoped secrets (scope "package", with a value) by org and package, for the credential migration (issue #3375). An unsuffixed legacy secret placeholder reads the package bucket before the user one, so codemod 0010 |scope= findings undercount these; report this next to the 0010 fleet report. Never returns secret names or values. Admin-only; use totals in public text.',
 		keywords: [
 			'admin',
 			'credential',

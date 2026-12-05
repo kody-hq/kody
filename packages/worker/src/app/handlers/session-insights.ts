@@ -16,10 +16,7 @@ import type { SessionInsightsScope } from '#universal/session-analytics.ts'
 
 type AppUser = NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 
-/**
- * The insights Kody staff see, limited to this org: the member's own data,
- * and the whole org for people who can change org settings.
- */
+/** Load the member's view and whether they can open the organization view. */
 export async function loadOrgSessionInsightsData(input: {
 	env: Env
 	user: AppUser
@@ -27,16 +24,13 @@ export async function loadOrgSessionInsightsData(input: {
 }): Promise<OrgSessionInsightsLoaderData> {
 	const db = input.env.APP_DB
 	const now = new Date()
-	const canSeeOrg = await orgHasPermission(input.env, input.user, 'org:write')
-	const [state, mine, org] = await Promise.all([
+	const [state, mine, canSeeOrg] = await Promise.all([
 		loadOrgSessionAnalyticsState(db, input.org.id),
 		loadSessionInsights(db, {
 			owner: { orgId: input.org.id, userId: input.user.mcpUser.userId },
 			now,
 		}),
-		canSeeOrg
-			? loadSessionInsights(db, { owner: { orgId: input.org.id }, now })
-			: null,
+		orgHasPermission(input.env, input.user, 'org:write'),
 	])
 	return {
 		org: {
@@ -46,7 +40,7 @@ export async function loadOrgSessionInsightsData(input: {
 		},
 		state,
 		mine,
-		organization: org,
+		canSeeOrg,
 	}
 }
 

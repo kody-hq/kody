@@ -1,14 +1,15 @@
 /** @jsxImportSource @emotion/react */
-import { useQuery } from '@tanstack/react-query'
-import { useRouteContext } from '@tanstack/react-router'
 import { sessionStuckKindLabels } from '#universal/session-analytics.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
-import { Button } from '../components/button.tsx'
-import { packageSessionInsightsQuery } from '../package-session-insights-query.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	AccountManagementPanel,
 	MetadataGrid,
 } from './account-management-components.tsx'
+import type { loadPackageSessionInsights } from '#start/server/package-session-insights'
+
+type PackageSessionInsightsData = NonNullable<
+	Awaited<ReturnType<typeof loadPackageSessionInsights>>
+>
 
 const mutedCss = {
 	margin: 0,
@@ -21,41 +22,10 @@ const mutedCss = {
  * turned on session analytics. Combined totals only.
  */
 export function PackageSessionInsights({
-	username,
-	kodyId,
+	insights,
 }: {
-	username: string
-	kodyId: string
+	insights: PackageSessionInsightsData
 }) {
-	const { actorKey } = useRouteContext({ from: '__root__' })
-	const read = useQuery({
-		...packageSessionInsightsQuery(actorKey, { username, kodyId }),
-		retry: false,
-		retryOnMount: false,
-	})
-	const insights = read.data
-	if (read.isError) {
-		return (
-			<AccountManagementPanel
-				title="Agent sessions"
-				description="How this package does in agent sessions in organizations that turned on session analytics."
-				testId="package-session-insights"
-			>
-				<p css={mutedCss} role="alert">
-					Could not load session numbers for this package.
-				</p>
-				<Button
-					type="button"
-					variant="secondary"
-					size="sm"
-					disabled={read.isFetching}
-					onClick={() => void read.refetch()}
-				>
-					Try again
-				</Button>
-			</AccountManagementPanel>
-		)
-	}
 	if (!insights) return null
 	return (
 		<AccountManagementPanel
@@ -85,6 +55,33 @@ export function PackageSessionInsights({
 					sessions from at least {insights.minOrgs} organizations.
 				</p>
 			)}
+		</AccountManagementPanel>
+	)
+}
+
+export function PackageSessionInsightsPlaceholder() {
+	return (
+		<AccountManagementPanel
+			title="Agent sessions"
+			description="How this package does in agent sessions in organizations that turned on session analytics."
+			testId="package-session-insights"
+		>
+			<div
+				css={{
+					display: 'grid',
+					gap: spacing.md,
+					minHeight: '4.5rem',
+					'& > span': {
+						height: '0.75rem',
+						borderRadius: '999px',
+						background: colors.borderSubtle,
+					},
+				}}
+				aria-hidden="true"
+			>
+				<span />
+				<span css={{ width: '70%' }} />
+			</div>
 		</AccountManagementPanel>
 	)
 }

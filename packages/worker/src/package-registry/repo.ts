@@ -67,7 +67,10 @@ const savedPackageCommunityProvenanceJoins = `LEFT JOIN community_forks
 				ON community_listings.id = community_forks.listing_id
 				AND community_listings.status = 'active'${andLiveDeletedAtSql('community_listings')}`
 
-function mapSavedPackageRow(row: Record<string, unknown>): SavedPackageRecord {
+/** Convert a D1 saved-package row into the domain record used by callers. */
+export function mapSavedPackageRow(
+	row: Record<string, unknown>,
+): SavedPackageRecord {
 	return {
 		id: String(row['id']),
 		userId: String(row['user_id']) as OwnerId,
@@ -166,8 +169,8 @@ const emptyCommunityProvenance: SavedPackageCommunityProvenance = {
 /**
  * Inserts a saved-package row. Returns whether this insert newly claimed
  * `users.first_saved_package_at` for the actor (or the owning user when no
- * actor is passed). Callers that stamp before a projection refresh must Kit
- * sync when this returns true — refresh sees an existing row and will not.
+ * actor is passed). Callers that stamp before a projection refresh sync Kit
+ * when this returns true — refresh sees an existing row and will not.
  *
  * `kody_id` is always the leaf of `name` (#1909 phase 2). Callers must not
  * invent a second id; an optional leftover `kody_id` field is ignored.
@@ -273,6 +276,8 @@ export async function updateSavedPackage(
 		 * pass null.
 		 */
 		audit: OrgAuditWriter | null
+		/** Called after a changed row is committed. */
+		onCommitted?: () => void
 	},
 ) {
 	const assignments: Array<string> = []
@@ -352,6 +357,7 @@ export async function updateSavedPackage(
 		: [await update.run()]
 
 	const changed = (result?.meta.changes ?? 0) > 0
+	if (changed) input.onCommitted?.()
 	// App-level custom hostname cache embeds the package name leaf (kodyId).
 	// A rename must drop cached Host mappings in this isolate or handoff
 	// rejects the new slug for up to the cache TTL.
@@ -531,7 +537,21 @@ export type SavedPackageRefLookup = {
 	followRedirects?: boolean
 }
 
-const savedPackageSlugSql = `substr(saved_packages.name, instr(saved_packages.name, '/') + 1)`
+/** SQL expression selecting the leaf slug from a saved package name. */
+export const savedPackageSlugSql = `substr(saved_packages.name, instr(saved_packages.name, '/') + 1)`
+
+/** Prefer a retired slug match over a retired Kody ID match in the same org. */
+export function packageAppSlugRedirectTargetSql(owner: string, slug: string) {
+	return `SELECT package_id FROM (
+				SELECT package_id, 0 AS priority FROM package_slug_redirects
+				WHERE user_id = ${owner} AND old_slug = ${slug}
+				UNION ALL
+				SELECT package_id, 1 AS priority FROM package_kody_id_redirects
+				WHERE user_id = ${owner} AND old_kody_id = ${slug}
+			)
+			ORDER BY priority
+			LIMIT 1`
+}
 
 type SavedPackageRefQuery = {
 	where: string
@@ -581,18 +601,8 @@ async function findSavedPackageIdBySlugRedirect(
 	).toLowerCase()
 	if (!kodyPackageIdPattern.test(slug)) return null
 	const row = await db
-		.prepare(
-			`SELECT package_id FROM (
-				SELECT package_id, 0 AS priority FROM package_slug_redirects
-				WHERE user_id = ? AND old_slug = ?
-				UNION ALL
-				SELECT package_id, 1 AS priority FROM package_kody_id_redirects
-				WHERE user_id = ? AND old_kody_id = ?
-			)
-			ORDER BY priority
-			LIMIT 1`,
-		)
-		.bind(input.userId, slug, input.userId, slug)
+		.prepare(packageAppSlugRedirectTargetSql('?1', '?2'))
+		.bind(input.userId, slug)
 		.first<{ package_id: string }>()
 	return row?.package_id ?? null
 }

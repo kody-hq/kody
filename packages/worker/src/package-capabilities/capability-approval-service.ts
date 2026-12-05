@@ -1,5 +1,9 @@
-import { approvedCommitCache } from './approved-commit-cache.ts'
+import { invalidateApprovedCommit } from './approved-commit-cache.ts'
 import { releaseHeldServingCommit } from './serving-commit-advance.ts'
+import {
+	heldForApprovalFromSource,
+	type HeldForApproval,
+} from './held-for-approval.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -31,14 +35,26 @@ import {
 	updateSavedPackage,
 } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
+import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
 	getPendingPackageApprovalRequest,
 	resolvePackageApprovalRequest,
 	type PackageApprovalRequest,
 } from './approval-requests-repo.ts'
-import { enqueueWentPublicApproval } from './went-public-approval.ts'
+import {
+	enqueueWentPublicApproval,
+	getUnconfirmedSelfPublish,
+	recordSelfPublishCapabilityApproval,
+} from './went-public-approval.ts'
 import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	diffServingCredentialNeeds,
+	reviewsCredentialNeedsAtServingHold,
+	type CredentialNeedChange,
+} from '#worker/credentials/credential-needs-approval.ts'
 
 export type CapabilityApprovalSummary = {
 	capabilitySet: CapabilitySet
@@ -51,6 +67,21 @@ export type CapabilityApprovalSummary = {
 	isInternetVisible: boolean
 	/** Declared but unreachable needs and fields; display only. */
 	declarations?: PackageCapabilityDeclarations
+	heldForApproval?: HeldForApproval | null
+	selfPublishedStaged?: boolean
+	heldCredentialChanges?: Array<CredentialNeedChange> | null
+}
+
+export const heldCredentialChangesUnavailableMessage =
+	'Credential need changes could not be compared. Reload the review before approving.'
+
+export function capabilityReviewFingerprint(
+	summary: CapabilityApprovalSummary,
+) {
+	const fingerprint = summary.capabilitySet.fingerprint
+	return summary.selfPublishedStaged && summary.heldForApproval
+		? `${summary.heldForApproval.heldCommit}:${fingerprint}`
+		: fingerprint
 }
 
 export async function loadCapabilityApprovalSummary(input: {
@@ -110,6 +141,14 @@ export async function loadCapabilityApprovalSummary(input: {
 			fingerprint: computed.capabilitySet.fingerprint,
 		},
 	)
+	const heldForApproval = input.savedPackage.isInternetVisible
+		? heldForApprovalFromSource(source)
+		: null
+	const selfPublishedStaged = Boolean(
+		source &&
+		source.serving_commit !== publishedCommit &&
+		(await reviewsCredentialNeedsAtServingHold({ ...input, source })),
+	)
 
 	return {
 		capabilitySet: computed.capabilitySet,
@@ -120,6 +159,17 @@ export async function loadCapabilityApprovalSummary(input: {
 		fingerprintMatchesApproval: matchingApproval != null,
 		isInternetVisible: input.savedPackage.isInternetVisible,
 		declarations: computed.declarations,
+		heldForApproval,
+		selfPublishedStaged,
+		heldCredentialChanges:
+			source && selfPublishedStaged && heldForApproval
+				? await diffServingCredentialNeeds({ env: input.env, source }).catch(
+						(error: unknown) => {
+							reportHandledError('compare-held-credential-needs', error)
+							return null
+						},
+					)
+				: undefined,
 	}
 }
 
@@ -143,6 +193,8 @@ export async function approvePackageCapabilitySet(input: {
 	 * accept keeps the default false so identical pins stay quiet.
 	 */
 	recordPin?: boolean
+	/** The commit whose stored credential-needs delta the owner reviewed. */
+	reviewedCredentialNeedsCommit?: string
 }): Promise<{
 	approval: PackageCapabilityApprovalRecord
 	capabilitySet: CapabilitySet
@@ -160,17 +212,36 @@ export async function approvePackageCapabilitySet(input: {
 			'Publish the package before approving internet-visible capabilities.',
 		)
 	}
+	if (
+		input.reviewedCredentialNeedsCommit &&
+		input.reviewedCredentialNeedsCommit !== summary.publishedCommit
+	) {
+		throw new CapabilityApprovalError(
+			'The published version changed. Review the current version before approving.',
+		)
+	}
 	const expected = input.expectedFingerprint.trim()
 	if (!expected) {
 		throw new CapabilityApprovalError(
 			'Reload the approval page and approve the current capability summary.',
 		)
 	}
-	if (expected !== summary.capabilitySet.fingerprint) {
+	if (summary.selfPublishedStaged && !summary.heldForApproval) {
+		throw new CapabilityApprovalError(
+			'The newer version is still being prepared. Reload the approval page once it is ready to review.',
+		)
+	}
+	if (summary.heldCredentialChanges === null) {
+		throw new CapabilityApprovalError(heldCredentialChangesUnavailableMessage)
+	}
+	if (expected !== capabilityReviewFingerprint(summary)) {
 		throw new CapabilityApprovalError(
 			'The capability set changed since you loaded this page. Reload, review the updated summary, and approve again.',
 		)
 	}
+	const selfPublish = input.recordPin
+		? await getUnconfirmedSelfPublish(input)
+		: null
 
 	// Keyed on recorded grant needs for the published commit, not on the
 	// serving release, so a held release that adds an app is covered too.
@@ -209,15 +280,16 @@ export async function approvePackageCapabilitySet(input: {
 		},
 	)
 	const now = new Date().toISOString()
-	const dependencySnapshotJson = serializeDependencySnapshot(
-		summary.dependencySnapshot ??
+	const dependencySnapshotJson = serializeDependencySnapshot({
+		...(summary.dependencySnapshot ??
 			emptyDependencySnapshot({
 				packageId: input.savedPackage.id,
 				kodyId: input.savedPackage.kodyId,
 				sourceId: input.savedPackage.sourceId,
 				publishedCommit: summary.publishedCommit,
-			}),
-	)
+			})),
+		reviewDeclarations: summary.declarations,
+	})
 	const capabilitySetJson = JSON.stringify(summary.capabilitySet.entries)
 	let approval = existing
 	const existingSnapshotEmpty =
@@ -264,19 +336,38 @@ export async function approvePackageCapabilitySet(input: {
 	if (!approval) {
 		throw new CapabilityApprovalError('Could not record capability approval.')
 	}
-	approvedCommitCache.delete(input.savedPackage.id)
+	const selfPublishFingerprint = selfPublish?.details['fingerprint']
+	const reviewedChange = input.reviewedCredentialNeedsCommit
+		? input.reviewedCredentialNeedsCommit === approval.publishedCommit
+		: summary.heldForApproval != null ||
+			(typeof selfPublishFingerprint === 'string' &&
+				selfPublishFingerprint !== approval.fingerprint)
+	if (selfPublish && reviewedChange) {
+		await recordSelfPublishCapabilityApproval(
+			input.env,
+			selfPublish,
+			approval.id,
+		)
+	}
+	invalidateApprovedCommit(input.savedPackage.id)
 	// Approving a held republish moves everyone to it now.
-	await releaseHeldServingCommit({
+	const released = await releaseHeldServingCommit({
 		env: input.env,
 		sourceId: input.savedPackage.sourceId,
 		userId: input.ownerUserId,
 		actorUserId: input.actorUserId,
+		expectedCommit: summary.publishedCommit,
+		reviewedFingerprint: summary.capabilitySet.fingerprint,
 	})
+	if (summary.heldForApproval && !released) {
+		throw new CapabilityApprovalError(
+			'The held version could not be released. Reload and review the current version before approving.',
+		)
+	}
 
 	// Going public pauses on the shared approval queue (`went_public`). The
 	// owner Approves that request to flip internet-visible. Re-approving an
-	// already-public package only refreshes the capability pin (storage-change
-	// trigger stays on the fingerprint match, not the queue).
+	// already-public package does not enqueue a go-public request.
 	let wentPublicRequest: PackageApprovalRequest | null = null
 	if (
 		!input.savedPackage.isInternetVisible &&
@@ -320,7 +411,6 @@ export async function clearInternetVisible(input: {
 			resolvedByUserId: input.actorUserId ?? null,
 		})
 	}
-	approvedCommitCache.delete(input.packageId)
 	const live = await getSavedPackageById(input.env.APP_DB, {
 		userId: input.ownerUserId,
 		packageId: input.packageId,
@@ -338,6 +428,15 @@ export async function clearInternetVisible(input: {
 		audit: optionalOrgAuditWriter(input.env, {
 			userId: input.actorUserId ?? null,
 		}),
+		onCommitted: () => {
+			invalidateApprovedCommit(live.id)
+			invalidateInvokeContractFreshness({
+				userId: live.userId,
+				packageIdOrKodyIds: [live.id],
+				packageAppSlugs: [getPackageNameLeaf(live.name)],
+				sourceId: live.sourceId,
+			})
+		},
 	})
 	// Only internet-visible apps hold a republish for approval.
 	if (changed) {

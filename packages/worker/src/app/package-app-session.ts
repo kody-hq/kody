@@ -279,6 +279,20 @@ function cookieHeaderHasName(cookieHeader: string, name: string) {
 	})
 }
 
+export async function hasPackageAppSessionCookie(
+	request: Request,
+	slug: string,
+) {
+	const cookie = request.headers.get('Cookie')
+	return (
+		cookie != null &&
+		cookieHeaderHasName(
+			cookie,
+			await packageAppSessionCookieName(slug, isSecureRequest(request)),
+		)
+	)
+}
+
 export async function readPackageAppSession(input: {
 	request: Request
 	env: Env

@@ -48,7 +48,7 @@ function createStore(envOverrides: Partial<StatusWorkerEnv> = {}) {
 	const env = {
 		PRIMARY_ORIGIN: 'https://kody.codes',
 		PACKAGE_APP_ORIGIN: 'https://kody.run',
-		STATUS_PAGE_URL: 'https://status.kody.codes',
+		STATUS_PAGE_URL: 'https://status.kody.build',
 		ALERT_EMAIL_TO: 'ops@example.com',
 		ALERT_EMAIL_FROM: 'status@example.com',
 		STATUS_GROK_BOT_WAKE_URL: wakeUrl,
@@ -197,7 +197,7 @@ test('origin HTML 503 opens app and mcp only, one wake, and recovery sends one a
 	expect(prompt).toContain('2 components opened an incident')
 	expect(prompt).toContain('HTTP 503')
 	expect(prompt).toContain('started 2026-11-20T05:13:24.000Z')
-	expect(prompt).toContain('Status page: https://status.kody.codes')
+	expect(prompt).toContain('Status page: https://status.kody.build')
 	expect(prompt).not.toContain('Primary database')
 	expect(prompt).not.toContain('Key-value storage')
 	expect(prompt).not.toContain('Asset storage')

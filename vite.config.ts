@@ -59,6 +59,13 @@ const redactServerAliases = [
 	replacement: '@tanstack/redact/server',
 }))
 
+// The static asset handler redirects literal @ in an asset path to %40.
+function clientChunkFileName({ name }: { name: string }) {
+	return name.includes('@')
+		? `assets/${name.replace(/[^A-Za-z0-9._-]/g, '_')}-[hash].js`
+		: 'assets/[name]-[hash].js'
+}
+
 export default defineConfig(async ({ command }) => {
 	await ensureWorkerBundlerModules()
 	await ensureGuideCatalogModules()
@@ -179,6 +186,14 @@ export default defineConfig(async ({ command }) => {
 		},
 		environments: {
 			client: {
+				build: {
+					rolldownOptions: {
+						output: {
+							chunkFileNames: clientChunkFileName,
+							entryFileNames: clientChunkFileName,
+						},
+					},
+				},
 				// The late-injected Buffer polyfill is missed by the initial dependency scan.
 				// Prebundle it so first use cannot reload a page with an unfinished form.
 				optimizeDeps: { include: ['buffer'] },

@@ -1,4 +1,16 @@
 /** @jsxImportSource @emotion/react */
+import {
+	loadUsageAttribution,
+	loadUsageLimits,
+} from '#start/server/account-collections'
+import {
+	whereItWentSectionId,
+	orgBillingPath,
+	orgUsageCreditsPath,
+} from '#universal/org-pages.ts'
+import { PageSection } from '../components/page-section.tsx'
+import { createPageQuery } from '../page-query.ts'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { TextLink } from '../components/text-link.tsx'
 import { Popover } from '@base-ui/react/popover'
 import {
@@ -35,7 +47,6 @@ import {
 	getSquircleCss,
 } from '#universal/styles/style-primitives.ts'
 import { warningOffersCredits } from '#universal/compute-overage.ts'
-import { orgBillingPath, orgUsageCreditsPath } from '#universal/org-pages.ts'
 import { formatCappedPercent } from '#universal/usage-presentation.ts'
 import { creditsActionForWallet } from '#client/routes/account-usage-shared.ts'
 import { AccountUsageCreditsSection } from './account-usage-credits.tsx'
@@ -323,6 +334,38 @@ function renderUsageProgressBar(item: AccountUsageEntitlementConsumption) {
 	)
 }
 
+const usageAttributionQuery = createPageQuery(
+	'loadUsageAttribution',
+	loadUsageAttribution,
+)
+
+function DeferredUsageAttribution({
+	orgSlug,
+	currentHref,
+}: {
+	orgSlug: string
+	currentHref: string
+}) {
+	const { actorKey } = useMatchedPageScope()
+	return (
+		<PageSection
+			query={usageAttributionQuery(actorKey, { orgSlug })}
+			id={whereItWentSectionId}
+			label="Where it went"
+			minBlockSize="9rem"
+			placeholder={<AccountManagementPanel title="Where it went" />}
+			loadWhenVisible={
+				new URL(currentHref, 'https://kody.local').hash !==
+				`#${whereItWentSectionId}`
+			}
+		>
+			{(breakdown) => (
+				<WhereItWentPanel breakdown={breakdown} anchored={false} />
+			)}
+		</PageSection>
+	)
+}
+
 export function AccountUsagePage({
 	queryKey,
 	payload,
@@ -338,9 +381,7 @@ export function AccountUsagePage({
 	const billingPath = orgBillingPath(orgSlug)
 	const accountCreditsPath = orgUsageCreditsPath(orgSlug)
 
-	const groupedRows = usage
-		? groupEntitlementRows(usage.entitlementConsumption)
-		: []
+	const { actorKey } = useMatchedPageScope()
 	const warningAction = usage
 		? creditsActionForWallet(
 				usage.computeOverage.creditWallet,
@@ -432,112 +473,36 @@ export function AccountUsagePage({
 						meters: usage.includedCompute,
 						summary: usage.includedComputeSummary,
 					})}
-					<WhereItWentPanel breakdown={usage.whereItWent} />
-					{usage.warnings.length > 0 ? (
-						<AccountManagementPanel
-							title={accountUsageWarningsPanelTitle(usage.warnings)}
-							description={
-								usage.warnings.some(hasReachedEntitlementLimit)
-									? 'These resources are at or over your plan limit.'
-									: 'These resources are above 80% of your plan limit.'
-							}
-						>
-							<ul
-								css={{
-									margin: 0,
-									paddingLeft: spacing.lg,
-									display: 'grid',
-									gap: spacing.sm,
-									color: colors.text,
-								}}
-							>
-								{usage.warnings.map((item) => (
-									<li key={item.resource}>
-										<strong>{item.label}</strong>:{' '}
-										{item.week
-											? `${formatCurrentValue(item)} / ${formatLimitValue(item)} today (${formatUsagePercent(item.percentOfLimit)}) · ${formatIntegerNumber(item.week.current)} / ${formatIntegerNumber(item.week.limit)} this week (${formatUsagePercent(item.week.percentOfLimit)})`
-											: `${formatCurrentValue(item)} / ${formatLimitValue(item)} (${formatUsagePercent(item.percentOfLimit)})`}
-										. {item.howToReduce}
-										{warningAction && warningOffersCredits(item.resource) ? (
-											<>
-												{' '}
-												<TextLink href={warningAction.href}>
-													{warningAction.label}
-												</TextLink>
-											</>
-										) : null}
-									</li>
-								))}
-							</ul>
-						</AccountManagementPanel>
-					) : null}
-					{groupedRows.map(({ group, rows }) => (
-						<AccountManagementPanel
-							key={group}
-							title={entitlementGroupLabels[group]}
-							description={
-								entitlementGroupNotes[group] ??
-								'Current use compared to your plan limit.'
-							}
-						>
-							<RecordTable
-								mode="none"
-								ariaLabel={`${entitlementGroupLabels[group]} usage`}
-								// Each group is a handful of rows inside a panel that is
-								// already part of a scrolling page; a nested scroller here
-								// would only hide rows.
-								scrollHeight="none"
-								columns={[
-									{ key: 'resource', label: 'Resource', primary: true },
-									{ key: 'current', label: 'In use', align: 'end' },
-									{ key: 'limit', label: 'Limit', align: 'end' },
-									{ key: 'used', label: 'Used', align: 'end' },
-									{ key: 'progress', label: 'Progress' },
-								]}
-								rows={rows.map((item) => ({
-									id: item.resource,
-									cells: {
-										resource: (
-											<UsageResourceName
-												id={item.resource}
-												label={item.label}
-												whatCounts={item.whatCounts}
-												howToReduce={item.howToReduce}
-												note={item.week ? weeklyUsageNote : undefined}
-											/>
-										),
-										current: item.week
-											? `${formatCurrentValue(item)} today · ${formatIntegerNumber(item.week.current)} this week`
-											: formatCurrentValue(item),
-										limit: item.week
-											? `${formatLimitValue(item)} / day · ${formatIntegerNumber(item.week.limit)} / week`
-											: formatLimitValue(item),
-										used: (
-											<span
-												css={
-													item.overEightyPercent
-														? {
-																color: chartColor.amber,
-																fontWeight: typography.fontWeight.semibold,
-															}
-														: {}
-												}
-											>
-												{formatEntitlementUsedPercent(item)}
-											</span>
-										),
-										progress: renderUsageProgressBar(item),
-									},
-								}))}
+					{usage.whereItWent ? (
+						<WhereItWentPanel breakdown={usage.whereItWent} />
+					) : (
+						<DeferredUsageAttribution
+							orgSlug={orgSlug}
+							currentHref={currentHref}
+						/>
+					)}
+					<PageSection
+						query={usageLimitsQuery(actorKey, { orgSlug })}
+						label="Plan limits"
+						loadWhenVisible
+						minBlockSize="8rem"
+						placeholder={null}
+					>
+						{(limits) => (
+							<UsageLimitsPanels
+								limits={limits}
+								warningAction={warningAction}
 							/>
-						</AccountManagementPanel>
-					))}
+						)}
+					</PageSection>
 					{usage.credits ? (
 						<AccountUsageCreditsSection
 							queryKey={queryKey}
 							key={orgSlug}
 							orgSlug={orgSlug}
 							credits={usage.credits}
+							newSubscription={usage.stripePlan === null}
+							giftTrialCheckout={usage.giftTrialCheckout}
 							notice={usage.notice}
 							error={usage.error}
 						/>
@@ -545,5 +510,119 @@ export function AccountUsagePage({
 				</>
 			) : null}
 		</AccountManagementShell>
+	)
+}
+
+const usageLimitsQuery = createPageQuery('loadUsageLimits', loadUsageLimits)
+function UsageLimitsPanels({
+	limits,
+	warningAction,
+}: {
+	limits: Awaited<ReturnType<typeof loadUsageLimits>>
+	warningAction: ReturnType<typeof creditsActionForWallet>
+}) {
+	const groupedRows = groupEntitlementRows(limits.entitlementConsumption)
+	return (
+		<div css={{ display: 'grid', gap: spacing.md }}>
+			{limits.warnings.length > 0 ? (
+				<AccountManagementPanel
+					title={accountUsageWarningsPanelTitle(limits.warnings)}
+					description={
+						limits.warnings.some(hasReachedEntitlementLimit)
+							? 'These resources are at or over your plan limit.'
+							: 'These resources are above 80% of your plan limit.'
+					}
+				>
+					<ul
+						css={{
+							margin: 0,
+							paddingLeft: spacing.lg,
+							display: 'grid',
+							gap: spacing.sm,
+							color: colors.text,
+						}}
+					>
+						{limits.warnings.map((item) => (
+							<li key={item.resource}>
+								<strong>{item.label}</strong>:{' '}
+								{item.week
+									? `${formatCurrentValue(item)} / ${formatLimitValue(item)} today (${formatUsagePercent(item.percentOfLimit)}) · ${formatIntegerNumber(item.week.current)} / ${formatIntegerNumber(item.week.limit)} this week (${formatUsagePercent(item.week.percentOfLimit)})`
+									: `${formatCurrentValue(item)} / ${formatLimitValue(item)} (${formatUsagePercent(item.percentOfLimit)})`}
+								. {item.howToReduce}
+								{warningAction && warningOffersCredits(item.resource) ? (
+									<>
+										{' '}
+										<TextLink href={warningAction.href}>
+											{warningAction.label}
+										</TextLink>
+									</>
+								) : null}
+							</li>
+						))}
+					</ul>
+				</AccountManagementPanel>
+			) : null}
+			{groupedRows.map(({ group, rows }) => (
+				<AccountManagementPanel
+					key={group}
+					title={entitlementGroupLabels[group]}
+					description={
+						entitlementGroupNotes[group] ??
+						'Current use compared to your plan limit.'
+					}
+				>
+					<RecordTable
+						mode="none"
+						ariaLabel={`${entitlementGroupLabels[group]} usage`}
+						// Each group is a handful of rows inside a panel that is
+						// already part of a scrolling page; a nested scroller here
+						// would only hide rows.
+						scrollHeight="none"
+						columns={[
+							{ key: 'resource', label: 'Resource', primary: true },
+							{ key: 'current', label: 'In use', align: 'end' },
+							{ key: 'limit', label: 'Limit', align: 'end' },
+							{ key: 'used', label: 'Used', align: 'end' },
+							{ key: 'progress', label: 'Progress' },
+						]}
+						rows={rows.map((item) => ({
+							id: item.resource,
+							cells: {
+								resource: (
+									<UsageResourceName
+										id={item.resource}
+										label={item.label}
+										whatCounts={item.whatCounts}
+										howToReduce={item.howToReduce}
+										note={item.week ? weeklyUsageNote : undefined}
+									/>
+								),
+								current: item.week
+									? `${formatCurrentValue(item)} today · ${formatIntegerNumber(item.week.current)} this week`
+									: formatCurrentValue(item),
+								limit: item.week
+									? `${formatLimitValue(item)} / day · ${formatIntegerNumber(item.week.limit)} / week`
+									: formatLimitValue(item),
+								used: (
+									<span
+										css={
+											item.overEightyPercent
+												? {
+														color: chartColor.amber,
+														fontWeight: typography.fontWeight.semibold,
+													}
+												: {}
+										}
+									>
+										{formatEntitlementUsedPercent(item)}
+									</span>
+								),
+								progress: renderUsageProgressBar(item),
+							},
+						}))}
+					/>
+				</AccountManagementPanel>
+			))}
+		</div>
 	)
 }

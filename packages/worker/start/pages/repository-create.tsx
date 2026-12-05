@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import { Field } from '../components/field.tsx'
+import { SelectCombobox } from '../components/select-combobox.tsx'
 import {
 	fieldCss,
 	fieldLabelCss,
@@ -7,16 +7,19 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { useId, useState } from 'react'
-import { createRepository } from '#start/server/repositories'
+import {
+	createRepository,
+	loadRepositoryOwners,
+} from '#start/server/repositories'
+import { createPageQuery } from '../page-query.ts'
 import { routes } from '#universal/routes.ts'
 import {
 	repositoryNameError,
 	repositoryNameHint,
 	type RepositoryCreated,
-	type RepositoryCreateOptions,
 	type RepositoryOwnerOption,
 } from '#universal/repository-create.ts'
 import {
@@ -34,10 +37,16 @@ import {
 	AccountPageHeader,
 	accountActionsCss,
 } from './account-management-components.tsx'
-import { Input, InputAddon, InputGroup, Select } from '../components/input.tsx'
+import { Input, InputAddon, InputGroup } from '../components/input.tsx'
+
+const repositoryOwnersQuery = createPageQuery(
+	'loadRepositoryOwners',
+	loadRepositoryOwners,
+	{ staleTime: 60_000 },
+)
 
 type Props = {
-	payload: RepositoryCreateOptions
+	defaultOwner: RepositoryOwnerOption | null
 	orgSlug: string
 	currentHref: string
 }
@@ -70,7 +79,8 @@ export function RepositoryCreatePage(props: Props) {
 				/>
 			) : (
 				<RepositoryCreateForm
-					owners={props.payload.owners}
+					defaultOwner={props.defaultOwner}
+					orgSlug={props.orgSlug}
 					repositoriesHref={repositoriesHref}
 					onCreated={setCreated}
 				/>
@@ -87,7 +97,8 @@ function ownerLabel(owner: RepositoryOwnerOption) {
 }
 
 function RepositoryCreateForm(props: {
-	owners: Array<RepositoryOwnerOption>
+	defaultOwner: RepositoryOwnerOption | null
+	orgSlug: string
 	repositoriesHref: string
 	onCreated: (created: RepositoryCreated) => void
 }) {
@@ -97,12 +108,18 @@ function RepositoryCreateForm(props: {
 	const ids = useId()
 	const nameNoteId = `${ids}-name-note`
 	const nameErrorId = `${ids}-name-error`
-	const [owner, setOwner] = useState(
-		() =>
-			props.owners.find((option) => option.personal)?.slug ??
-			props.owners[0]?.slug ??
-			'',
-	)
+	const [ownerPickerOpen, setOwnerPickerOpen] = useState(false)
+	const [selectedOwner, setSelectedOwner] = useState<string | null>(null)
+	const ownerChoices = useQuery({
+		...repositoryOwnersQuery(actorKey, { orgSlug: props.orgSlug }),
+		enabled: ownerPickerOpen,
+	})
+	const owners =
+		ownerChoices.data?.owners ??
+		(props.defaultOwner ? [props.defaultOwner] : [])
+	const requestedOwner = selectedOwner ?? props.defaultOwner?.slug
+	const owner =
+		owners.find((option) => option.slug === requestedOwner)?.slug ?? ''
 	const [name, setName] = useState('')
 	const [showNameError, setShowNameError] = useState(false)
 	const [serverError, setServerError] = useState<{
@@ -128,14 +145,6 @@ function RepositoryCreateForm(props: {
 			? serverError.message
 			: (mutation.error?.message ?? null)
 
-	if (props.owners.length === 0) {
-		return (
-			<AccountManagementMessage tone="error">
-				You don&apos;t have permission to create repositories in any account.
-			</AccountManagementMessage>
-		)
-	}
-
 	return (
 		<AccountManagementPanel title="Details">
 			<form
@@ -144,7 +153,7 @@ function RepositoryCreateForm(props: {
 				css={formCss}
 				onSubmit={(event) => {
 					event.preventDefault()
-					if (mutation.isPending) return
+					if (mutation.isPending || !owner) return
 					setShowNameError(true)
 					if (liveError) return
 					setServerError(null)
@@ -169,29 +178,37 @@ function RepositoryCreateForm(props: {
 						{formError}
 					</AccountManagementMessage>
 				) : null}
-				<Field label="Owner">
-					<Select
-						name="owner"
-						value={owner}
-						disabled={mutation.isPending}
-						aria-invalid={serverError?.field === 'owner' || undefined}
-						onChange={(event) => {
-							setOwner(event.currentTarget.value)
-							setServerError(null)
-						}}
-					>
-						{props.owners.map((option) => (
-							<option key={option.slug} value={option.slug}>
-								{ownerLabel(option)}
-							</option>
-						))}
-					</Select>
-				</Field>
+				<SelectCombobox
+					id={`${ids}-owner`}
+					label="Owner"
+					placeholder="Choose an owner"
+
+					value={owner}
+					disabled={mutation.isPending}
+					options={owners.map((option) => ({
+						id: option.slug,
+						label: ownerLabel(option),
+					}))}
+					onOpenChange={setOwnerPickerOpen}
+					optionsStatus={
+						ownerChoices.isError
+							? 'Owners could not load.'
+							: ownerChoices.isFetching && !ownerChoices.data
+								? 'Loading owners…'
+								: ownerChoices.data && owners.length === 0
+									? 'You don’t have permission to create repositories in any account.'
+									: undefined
+					}
+					onChange={(value) => {
+						setSelectedOwner(value)
+						setServerError(null)
+					}}
+				/>
 				<label css={fieldCss}>
 					<span css={fieldLabelCss}>Repository name</span>
 					<InputGroup>
 						<InputAddon css={namePrefixCss} aria-hidden="true">
-							@{owner}/
+							{owner ? `@${owner}/` : null}
 						</InputAddon>
 						<Input
 							name="name"
@@ -230,7 +247,11 @@ function RepositoryCreateForm(props: {
 					</span>
 				</label>
 				<div css={accountActionsCss}>
-					<Button type="submit" disabled={mutation.isPending} variant="primary">
+					<Button
+						type="submit"
+						disabled={mutation.isPending || !owner}
+						variant="primary"
+					>
 						{mutation.isPending ? 'Creating…' : 'Create repository'}
 					</Button>
 					<Button href={props.repositoriesHref} variant="secondary">

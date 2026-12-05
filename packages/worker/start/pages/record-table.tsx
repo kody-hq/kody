@@ -19,6 +19,7 @@ import {
 	revealDeepLinkedRecord,
 } from './record-deep-link.ts'
 import {
+	memo,
 	useCallback,
 	useId,
 	useRef,
@@ -471,12 +472,132 @@ const footerCss: CSSObject = {
 	borderTop: `1px solid ${colors.borderSubtle}`,
 }
 
+function columnCss(column: RecordTableColumn) {
+	return [column.align === 'end' ? numericCss : null]
+}
+
+const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
+	row: RecordTableRow
+	columns: Array<RecordTableColumn>
+	mode: RecordTableProps['mode']
+	selected: boolean
+	expanded: boolean
+	recordRowId: string
+	virtualIndex?: number
+	measureElement?: (element: Element | null) => void
+	tabIndex?: number
+	onFocusRow?: (id: string) => void
+	onNavigate?: RecordTableProps['onNavigate']
+	pointerHover?: boolean
+	selectionCell?: Slot
+}) {
+	const {
+		row,
+		columns,
+		mode,
+		selected,
+		expanded,
+		recordRowId,
+		virtualIndex,
+		measureElement,
+		tabIndex,
+		onFocusRow,
+		onNavigate,
+		pointerHover,
+		selectionCell,
+	} = input
+	const virtualMode = virtualIndex !== undefined
+	return (
+		<tr
+			{...row.attributes}
+			data-index={virtualIndex}
+			ref={measureElement}
+			aria-rowindex={virtualIndex === undefined ? undefined : virtualIndex + 2}
+			data-selected={selected ? 'true' : undefined}
+			data-record-focus={selected ? 'true' : undefined}
+			css={[
+				rowCss,
+				virtualMode &&
+					pointerHover === false && {
+						'&:hover': { background: 'transparent' },
+					},
+			]}
+		>
+			{selectionCell}
+			{columns.map((column) => {
+				const content = row.cells[column.key] ?? null
+				const rowHref = row.href
+				const primaryLink =
+					column.primary && rowHref ? (
+						<SiteLink
+							href={rowHref}
+							data-browser-item={virtualMode ? row.id : undefined}
+							tabIndex={tabIndex}
+							onFocus={onFocusRow ? () => onFocusRow(row.id) : undefined}
+							resetScroll={false}
+							aria-current={selected ? 'true' : undefined}
+							aria-expanded={
+								mode === 'expand' ? (expanded ? 'true' : 'false') : undefined
+							}
+							aria-controls={expanded ? recordRowId : undefined}
+							css={[
+								rowLinkCss,
+								virtualMode && {
+									outline: 'none',
+									boxShadow: 'none',
+									'&:focus-visible': {
+										outline: 'none',
+										boxShadow: 'none',
+									},
+								},
+							]}
+							onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+								if (!onNavigate) return
+								if (
+									!(event.currentTarget instanceof HTMLAnchorElement) ||
+									event.button !== 0 ||
+									event.metaKey ||
+									event.ctrlKey ||
+									event.altKey ||
+									event.shiftKey ||
+									event.defaultPrevented
+								) {
+									return
+								}
+								onNavigate(row.id)
+							}}
+						>
+							{content}
+						</SiteLink>
+					) : null
+				return (
+					<td
+						key={column.key}
+						data-label={column.label}
+						data-primary={column.primary ? 'true' : undefined}
+						css={[
+							column.primary ? primaryCellCss : cellCss,
+							...columnCss(column),
+						]}
+					>
+						{primaryLink && row.primaryAccessory ? (
+							<span css={primaryCellContentCss}>
+								{primaryLink}
+								{row.primaryAccessory}
+							</span>
+						) : (
+							(primaryLink ?? content)
+						)}
+					</td>
+				)
+			})}
+		</tr>
+	)
+})
+
 export function RecordTable(props: RecordTableProps) {
 	const id = useId()
 	const [stacked, setStacked] = useState(false)
-	function columnCss(column: RecordTableColumn) {
-		return [column.align === 'end' ? numericCss : null]
-	}
 
 	{
 		const { mode, onNavigate } = props
@@ -495,9 +616,13 @@ export function RecordTable(props: RecordTableProps) {
 			resolved.rows,
 			props.dataControls,
 		)
-		const columns = props.columns.filter((column) =>
+		const visibleColumns = props.columns.filter((column) =>
 			model.getColumn(column.key)!.getIsVisible(),
 		)
+		const columns =
+			visibleColumns.length === props.columns.length
+				? props.columns
+				: visibleColumns
 		const modelRows = model.getRowModel().rows
 		const rows = modelRows.map((row) => row.original)
 		const virtualMode = props.dataControls?.scrollMode === 'virtual'
@@ -707,116 +832,43 @@ export function RecordTable(props: RecordTableProps) {
 									</th>
 								</tr>
 							) : null,
-							<tr
+							<RecordTableBodyRow
 								key={row.id}
-								{...row.attributes}
-								data-index={virtualMode ? rowIndex : undefined}
-								ref={virtualMode ? virtual.measureElement : undefined}
-								aria-rowindex={virtualMode ? rowIndex + 2 : undefined}
-								data-selected={selected ? 'true' : undefined}
-								data-record-focus={selected ? 'true' : undefined}
-								css={[
-									rowCss,
-									virtualMode &&
-										props.pointerHover === false && {
-											'&:hover': { background: 'transparent' },
-										},
-								]}
-							>
-								{hasSelection ? (
-									<td css={cellCss}>
-										<RecordSelectionCheckbox
-											label={`Select ${row.selectionLabel ?? row.id}`}
-											checked={modelRows[rowIndex]!.getIsSelected()}
-											disabled={!modelRows[rowIndex]!.getCanSelect()}
-											onChange={(value) =>
-												modelRows[rowIndex]!.toggleSelected(value)
-											}
-										/>
-									</td>
-								) : null}
-								{columns.map((column) => {
-									const content = row.cells[column.key] ?? null
-									const rowHref = row.href
-									const primaryLink =
-										column.primary && rowHref ? (
-											<SiteLink
-												href={rowHref}
-												data-browser-item={virtualMode ? row.id : undefined}
-												tabIndex={
-													virtualMode
-														? row.id === (focusedId ?? rows[0]?.id)
-															? 0
-															: -1
-														: undefined
+								row={row}
+								columns={columns}
+								mode={mode}
+								selected={selected}
+								expanded={expanded}
+								recordRowId={recordRowId}
+								virtualIndex={virtualMode ? rowIndex : undefined}
+								measureElement={
+									virtualMode ? virtual.measureElement : undefined
+								}
+								tabIndex={
+									virtualMode
+										? row.id === (focusedId ?? rows[0]?.id)
+											? 0
+											: -1
+										: undefined
+								}
+								onFocusRow={virtualMode ? setFocusedId : undefined}
+								pointerHover={props.pointerHover}
+								onNavigate={onNavigate}
+								selectionCell={
+									hasSelection ? (
+										<td css={cellCss}>
+											<RecordSelectionCheckbox
+												label={`Select ${row.selectionLabel ?? row.id}`}
+												checked={modelRows[rowIndex]!.getIsSelected()}
+												disabled={!modelRows[rowIndex]!.getCanSelect()}
+												onChange={(value) =>
+													modelRows[rowIndex]!.toggleSelected(value)
 												}
-												onFocus={
-													virtualMode ? () => setFocusedId(row.id) : undefined
-												}
-												resetScroll={false}
-												aria-current={selected ? 'true' : undefined}
-												aria-expanded={
-													mode === 'expand'
-														? expanded
-															? 'true'
-															: 'false'
-														: undefined
-												}
-												aria-controls={expanded ? recordRowId : undefined}
-												css={[
-													rowLinkCss,
-													virtualMode && {
-														outline: 'none',
-														boxShadow: 'none',
-														'&:focus-visible': {
-															outline: 'none',
-															boxShadow: 'none',
-														},
-													},
-												]}
-												onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-													if (!onNavigate) return
-													if (
-														!(
-															event.currentTarget instanceof HTMLAnchorElement
-														) ||
-														event.button !== 0 ||
-														event.metaKey ||
-														event.ctrlKey ||
-														event.altKey ||
-														event.shiftKey ||
-														event.defaultPrevented
-													) {
-														return
-													}
-													onNavigate(row.id)
-												}}
-											>
-												{content}
-											</SiteLink>
-										) : null
-									return (
-										<td
-											key={column.key}
-											data-label={column.label}
-											data-primary={column.primary ? 'true' : undefined}
-											css={[
-												column.primary ? primaryCellCss : cellCss,
-												...columnCss(column),
-											]}
-										>
-											{primaryLink && row.primaryAccessory ? (
-												<span css={primaryCellContentCss}>
-													{primaryLink}
-													{row.primaryAccessory}
-												</span>
-											) : (
-												(primaryLink ?? content)
-											)}
+											/>
 										</td>
-									)
-								})}
-							</tr>,
+									) : undefined
+								}
+							/>,
 							expanded ? (
 								<tr
 									key={`${row.id}-record`}

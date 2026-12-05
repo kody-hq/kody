@@ -1,3 +1,4 @@
+import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
@@ -11,15 +12,14 @@ import {
 } from '#worker/test-support/org-binding-query.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
+import * as runRecordsService from '#worker/run-records/service.ts'
 
 // These cases cover fills the owner has opted in to; enforcement of the
 // opt-in itself is covered in fill-placement-enforcement.node.test.ts.
 vi.mock(
 	'#worker/credentials/fill-placement-opt-ins.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
-		>()),
+		...(await importOriginal<typeof FillPlacementOptInsModule>()),
 		readFillPlacementOptIn: async () => ({
 			query: true,
 			path: true,
@@ -200,6 +200,46 @@ test('ordinary streamed POST without credentials still follows a 302', async () 
 	expect(fetchStub.mock.calls[1]?.[0]?.url).toBe(
 		'https://api.example.com/final',
 	)
+})
+
+test('a workflow step POST that redirects counts its write even when the landing page fails', async () => {
+	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	const recorded = vi
+		.spyOn(runRecordsService, 'recordRunExternalWrite')
+		.mockResolvedValue(undefined)
+	const fetchStub = vi.fn(async (request: Request) => {
+		if (request.url.endsWith('/receipt')) {
+			return new Response('unavailable', { status: 503 })
+		}
+		return new Response(null, {
+			status: 303,
+			headers: { Location: 'https://api.example.com/receipt' },
+		})
+	})
+	const response = await executeGatewayFetch({
+		env,
+		props: { ...props, workflowStepRunId: 'run-step' },
+		request: new Request('https://api.example.com/orders', {
+			method: 'POST',
+			headers: { 'Content-Type': 'text/plain' },
+			body: new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode('order'))
+					controller.close()
+				},
+			}),
+			redirect: 'follow',
+			duplex: 'half',
+		} as RequestInit & { duplex: 'half' }),
+		globalFetch: fetchStub as unknown as typeof fetch,
+	})
+	expect(response.status).toBe(503)
+	expect(fetchStub).toHaveBeenCalledTimes(2)
+	expect(recorded).toHaveBeenCalledTimes(1)
+	expect(recorded.mock.calls[0]?.[0]).toMatchObject({
+		runId: 'run-step',
+		write: { method: 'POST', target: 'https://api.example.com', status: 303 },
+	})
 })
 
 test('ordinary redirect follow strips privileged headers across origins', async () => {

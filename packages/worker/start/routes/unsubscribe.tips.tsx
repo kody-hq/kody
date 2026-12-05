@@ -6,6 +6,7 @@ import { loadUnsubscribeTips } from '#start/server/action-page'
 import { UnsubscribeTipsRoute } from '../pages/unsubscribe-tips.tsx'
 
 export const Route = createFileRoute('/unsubscribe/tips')({
+	staticData: { sessionVerification: 'page-data' },
 	server: {
 		handlers: { HEAD: rejectActionPageHead, POST: unsubscribeTipsPost },
 	},

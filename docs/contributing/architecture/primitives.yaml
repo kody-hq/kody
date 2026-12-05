@@ -58,6 +58,19 @@ primitives:
       - docs/contributing/decisions/0012-universal-layer.md
       - docs/contributing/decisions/0028-list-detail-expand.md
 
+  - id: page-sections
+    group: surfaces
+    name: Server-rendered page sections
+    summary:
+      TanStack Query reads started in route loaders and streamed through
+      PageSection with size-matched placeholders.
+    code:
+      - packages/worker/start/page-query.ts
+      - packages/worker/start/components/page-section.tsx
+    docs:
+      - docs/contributing/app-performance.md
+    adrs: []
+
   - id: desktop-shell
     group: surfaces
     name: Native desktop shell
@@ -92,7 +105,7 @@ primitives:
     group: surfaces
     name: Public status page
     summary:
-      Independently deployed status worker (status.kody.codes) probing public
+      Independently deployed status worker (status.kody.build) probing public
       endpoints every minute, storing history in its own Durable Object, and
       emailing operator alerts under a capped policy.
     code:
@@ -154,7 +167,7 @@ primitives:
     summary:
       Service-binding-only worker owning RepoPushQueueV1, the per-repo Durable
       Object that lands receive-pack packs in storage and sends them to
-      Artifacts one at a time in FIFO order for repo-push-queue flagged repos.
+      Artifacts one at a time in FIFO order for every plain-repo push.
     code:
       - packages/push-queue-worker/
     adrs:
@@ -882,6 +895,8 @@ primitives:
       - packages/worker/src/mcp/capabilities/execution-contexts/
     docs:
       - docs/contributing/architecture/execution-contexts.md
+      - docs/contributing/execution-context-performance.md
+      - docs/guides/execution-contexts.md
     adrs:
       - docs/contributing/decisions/0083-context-runs-never-see-credential-values.md
       - docs/contributing/decisions/0086-automation-execution-contexts.md
@@ -895,6 +910,7 @@ primitives:
     code:
       - packages/worker/src/run-records/
       - packages/worker/src/mcp/capabilities/runs/
+      - packages/worker/src/execution-contexts/hop-recording.ts
     docs:
       - docs/contributing/architecture/run-records.md
     adrs:

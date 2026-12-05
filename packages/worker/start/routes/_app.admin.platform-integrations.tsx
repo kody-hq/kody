@@ -13,6 +13,7 @@ const pageQuery = createPageQuery(
 
 export const Route = createFileRoute('/_app/admin/platform-integrations')({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: ['q'],
 		navigation: { rail: 'admin', item: 'platform-integrations' },
 	},

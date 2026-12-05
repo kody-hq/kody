@@ -349,6 +349,21 @@ test('mock credentials OpenAll + authenticatedFetch + adminUserList fixtures', a
 				assert.deepEqual(selected.result.rows, [
 					{ file_id: 'f1', name: 'a.txt' },
 				])
+				const batch = (await call(
+					['kody', 'packageStorageSqlBatch'],
+					[
+						{
+							statements: [
+								{ query: 'select ? as name', params: ['first'] },
+								{ query: 'select ? as name', params: ['second'] },
+							],
+						},
+					],
+				)) as { result: Array<{ rows: Array<{ name: string }> }> }
+				assert.deepEqual(
+					batch.result.map((item) => item.rows),
+					[[{ name: 'first' }], [{ name: 'second' }]],
+				)
 
 				const readOnlySelect = (await call(
 					['kody', '__mockPackageStorageSql'],
@@ -356,6 +371,10 @@ test('mock credentials OpenAll + authenticatedFetch + adminUserList fixtures', a
 				)) as { result: { rows: Array<{ name: string }> } }
 				assert.deepEqual(readOnlySelect.result.rows, [{ name: 'a.txt' }])
 				for (const [path, args] of [
+					[
+						['kody', '__mockPackageStorageSqlBatch'],
+						{ statements: [{ query: 'select 1' }], readOnly: true },
+					],
 					[
 						['kody', '__mockPackageStorageSql'],
 						{

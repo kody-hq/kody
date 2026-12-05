@@ -447,7 +447,7 @@ export async function searchMemoryMetadata(
 	db: D1Database,
 	userId: string,
 	query: string,
-	preferredIds: readonly string[],
+	preferredIds: ReadonlyArray<string>,
 ): Promise<
 	Array<{ id: string; subject: string; category: string | null; tags: string }>
 > {

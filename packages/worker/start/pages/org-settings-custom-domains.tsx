@@ -16,7 +16,7 @@ import {
 	useQueryClient,
 	type QueryKey,
 } from '@tanstack/react-query'
-import type { OrgSettingsLoaderData } from '#universal/loader-data.ts'
+import type { OrgSettingsCustomDomainsView } from '#universal/loader-data.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
 	AccountManagementPanel,
@@ -31,12 +31,13 @@ import {
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { Input, Select } from '../components/input.tsx'
 
-/** The organization settings query owns domain state and refreshes after writes. */
 export function OrgSettingsCustomDomains({
-	data,
+	domains,
+	slug,
 	queryKey,
 }: {
-	data: OrgSettingsLoaderData
+	domains: OrgSettingsCustomDomainsView
+	slug: string
 	queryKey: QueryKey
 }) {
 	const client = useQueryClient()
@@ -88,8 +89,6 @@ export function OrgSettingsCustomDomains({
 				})
 		}
 	}
-	const domains = data.customDomains
-	if (!domains) return null
 	return (
 		<AccountManagementPanel title="Custom domains">
 			<p css={fieldDescriptionCss}>
@@ -128,48 +127,46 @@ export function OrgSettingsCustomDomains({
 										</div>
 									)}
 								</div>
-								{data.canManageDomains ? (
-									<div css={hostnameActionsCss}>
-										<Button
-											type="button"
-											variant="secondary"
-											disabled={isPending}
-											onClick={() =>
-												void submit(
-													() =>
-														sync.mutateAsync({
-															orgSlug: data.org.slug,
-															id: row.id,
-														}),
-													'Custom domain status refreshed from Cloudflare.',
-												)
-											}
-										>
-											{sync.isPending && sync.variables.id === row.id
-												? 'Syncing…'
-												: 'Sync'}
-										</Button>
-										<Button
-											type="button"
-											variant="secondary"
-											disabled={isPending}
-											onClick={() =>
-												void submit(
-													() =>
-														remove.mutateAsync({
-															orgSlug: data.org.slug,
-															id: row.id,
-														}),
-													'Custom domain removed.',
-												)
-											}
-										>
-											{remove.isPending && remove.variables.id === row.id
-												? 'Removing…'
-												: 'Remove'}
-										</Button>
-									</div>
-								) : null}
+								<div css={hostnameActionsCss}>
+									<Button
+										type="button"
+										variant="secondary"
+										disabled={isPending}
+										onClick={() =>
+											void submit(
+												() =>
+													sync.mutateAsync({
+														orgSlug: slug,
+														id: row.id,
+													}),
+												'Custom domain status refreshed from Cloudflare.',
+											)
+										}
+									>
+										{sync.isPending && sync.variables.id === row.id
+											? 'Syncing…'
+											: 'Sync'}
+									</Button>
+									<Button
+										type="button"
+										variant="secondary"
+										disabled={isPending}
+										onClick={() =>
+											void submit(
+												() =>
+													remove.mutateAsync({
+														orgSlug: slug,
+														id: row.id,
+													}),
+												'Custom domain removed.',
+											)
+										}
+									>
+										{remove.isPending && remove.variables.id === row.id
+											? 'Removing…'
+											: 'Remove'}
+									</Button>
+								</div>
 							</li>
 						)
 					})}
@@ -177,15 +174,15 @@ export function OrgSettingsCustomDomains({
 			) : (
 				<p css={mutedCopyCss}>No custom domains yet.</p>
 			)}
-			{data.canManageDomains && !domains.canAdd ? (
+			{!domains.canAdd ? (
 				<p data-testid="org-custom-domains-paid-only" css={fieldDescriptionCss}>
 					Custom domains need a paid plan.{' '}
-					<TextLink reloadDocument href={orgBillingPath(data.org.slug)}>
+					<TextLink reloadDocument href={orgBillingPath(slug)}>
 						See plans
 					</TextLink>
 				</p>
 			) : null}
-			{data.canManageDomains && domains.canAdd ? (
+			{domains.canAdd ? (
 				<form
 					css={formCss}
 					onSubmit={(event) => {
@@ -194,7 +191,7 @@ export function OrgSettingsCustomDomains({
 						void submit(
 							() =>
 								add.mutateAsync({
-									orgSlug: data.org.slug,
+									orgSlug: slug,
 									hostname,
 									bindingKind,
 									packageId: bindingKind === 'app' ? packageId : undefined,

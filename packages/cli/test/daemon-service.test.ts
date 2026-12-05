@@ -1,3 +1,4 @@
+import type { WrappingKeySource } from '../src/execution-context/keystore.js'
 import assert from 'node:assert/strict'
 import {
 	existsSync,
@@ -11,6 +12,7 @@ import os, { tmpdir } from 'node:os'
 import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { mock, test } from 'node:test'
+import type { CommandRunner } from '../src/execution-context/service.js'
 
 const configHome = mkdtempSync(join(tmpdir(), 'kody-daemon-service-'))
 // macOS ignores XDG_CONFIG_HOME, and Windows uses APPDATA. Keep daemon
@@ -227,10 +229,7 @@ test('the Windows logon task supervises the daemon without secrets or admin righ
 test('Task Scheduler status, restart, and disable drive schtasks', () => {
 	const calls: Array<Call> = []
 	let state = 'Running'
-	const run: import('../src/execution-context/service.js').CommandRunner = (
-		command,
-		args,
-	) => {
+	const run: CommandRunner = (command, args) => {
 		calls.push([command, ...args])
 		if (command === 'powershell.exe')
 			return { ok: true, stdout: `${state}\r\n`, stderr: '' }
@@ -334,10 +333,7 @@ function fakeSystemd(state: {
 	pid?: number
 }) {
 	const calls: Array<Call> = []
-	const run: import('../src/execution-context/service.js').CommandRunner = (
-		command,
-		args,
-	) => {
+	const run: CommandRunner = (command, args) => {
 		calls.push([command, ...args])
 		if (command === 'loginctl')
 			return { ok: true, stdout: `${state.linger}\n`, stderr: '' }
@@ -363,7 +359,7 @@ function fakeSystemd(state: {
 
 async function storeContext(
 	ecid: string,
-	wrapping: import('../src/execution-context/keystore.js').WrappingKeySource,
+	wrapping: WrappingKeySource,
 	name = 'Build box',
 	orgSlug: string | null = null,
 ) {
@@ -548,6 +544,233 @@ test('install writes the unit, starts it, repairs on re-run, and restarts onto a
 		verbs().includes('restart'),
 		'a daemon on an older version is restarted onto this one',
 	)
+})
+
+function fakeLaunchd() {
+	const calls: Array<Call> = []
+	const run: CommandRunner = (command, args) => {
+		calls.push([command, ...args])
+		if (args[0] === 'print')
+			return { ok: true, stdout: 'state = running\npid = 493\n', stderr: '' }
+		return { ok: true, stdout: '', stderr: '' }
+	}
+	return { calls, run }
+}
+
+function fakeTaskScheduler() {
+	const calls: Array<Call> = []
+	const run: CommandRunner = (command, args) => {
+		calls.push([command, ...args])
+		if (command === 'powershell.exe')
+			return { ok: true, stdout: 'Running\r\n', stderr: '' }
+		return { ok: true, stdout: '', stderr: '' }
+	}
+	return { calls, run }
+}
+
+test('install leaves a running, current service alone and reports it up without waiting for a new pid', async () => {
+	const managers = [
+		{
+			manager: 'systemd',
+			platform: 'linux',
+			fake: () => fakeSystemd({ active: true, enabled: true, linger: 'yes' }),
+			restarts: (c: Call) => c[2] === 'restart' || c[2] === 'start',
+		},
+		{
+			manager: 'launchd',
+			platform: 'darwin',
+			fake: fakeLaunchd,
+			restarts: (c: Call) => c[1] === 'kickstart' || c[1] === 'bootstrap',
+		},
+		{
+			manager: 'taskscheduler',
+			platform: 'win32',
+			fake: fakeTaskScheduler,
+			restarts: (c: Call) => c[1] === '/Run' || c[1] === '/End',
+		},
+	] as const
+	for (const { manager, platform, fake, restarts } of managers) {
+		const ecid = `ec_current_${manager}`
+		await storeContext(
+			ecid,
+			keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+		)
+		const { calls, run } = fake()
+		const lines: Array<string> = []
+		const env = {
+			apiUrl,
+			clientVersion: '1.2.3',
+			write: (text: string) => lines.push(text),
+			platform,
+			isRoot: false,
+			entryPath: entry,
+			tmpDir: null,
+			run,
+			startupWaitMs: 0,
+		}
+		await serviceCommands.installDaemonService(env, { ecid })
+		const paths = service.servicePaths({ apiUrl, ecid, manager })
+		service.writeJson(paths.statePath, {
+			pid: manager === 'launchd' ? 493 : 4242,
+			version: '1.2.3',
+			service: manager,
+			startedAt: 'x',
+		})
+		calls.length = 0
+		lines.length = 0
+		const startedAt = Date.now()
+		const status = await serviceCommands.installDaemonService(
+			{ ...env, startupWaitMs: 5_000 },
+			{ ecid },
+		)
+		assert.ok(Date.now() - startedAt < 4_000, `${manager} did not wait`)
+		assert.deepEqual(calls.filter(restarts), [], `${manager} restarts nothing`)
+		assert.equal(status.started, true, manager)
+		assert.equal(status.ok, true, manager)
+		assert.equal(status.runningVersion, '1.2.3', manager)
+		const output = lines.join('')
+		assert.match(output, /Checked the kody daemon service/)
+		assert.doesNotMatch(output, /has not reported in yet/)
+	}
+})
+
+test('install does not count a terminal daemon holding the context as the service coming up', async () => {
+	const ecid = 'ec_foreground'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const systemd = fakeSystemd({ active: true, enabled: true, linger: 'yes' })
+	const lines: Array<string> = []
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: (text: string) => lines.push(text),
+		platform: 'linux' as const,
+		isRoot: false,
+		entryPath: entry,
+		tmpDir: null,
+		run: systemd.run,
+		startupWaitMs: 0,
+	}
+	await serviceCommands.installDaemonService(env, { ecid })
+	const paths = service.servicePaths({ apiUrl, ecid, manager: 'systemd' })
+	service.writeJson(paths.statePath, {
+		pid: 7777,
+		version: '1.2.3',
+		service: null,
+		startedAt: 'x',
+	})
+	lines.length = 0
+	const status = await serviceCommands.installDaemonService(
+		{ ...env, startupWaitMs: 300 },
+		{ ecid },
+	)
+	assert.equal(status.started, false)
+	assert.equal(status.ok, false)
+	assert.match(lines.join(''), /has not reported in yet/)
+})
+
+test('install starts a loaded LaunchAgent that is not running', async () => {
+	const ecid = 'ec_launchd_stopped'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const { calls, run } = fakeLaunchd()
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: () => {},
+		platform: 'darwin' as const,
+		isRoot: false,
+		entryPath: entry,
+		tmpDir: null,
+		run,
+		startupWaitMs: 0,
+	}
+	await serviceCommands.installDaemonService(env, { ecid })
+	const stopped: typeof run = (command, args) =>
+		args[0] === 'print'
+			? (calls.push([command, ...args]),
+				{ ok: true, stdout: 'state = not running\n', stderr: '' })
+			: run(command, args)
+	calls.length = 0
+	await serviceCommands.installDaemonService({ ...env, run: stopped }, { ecid })
+	const started = calls.filter(
+		(c) => c[1] === 'kickstart' || c[1] === 'bootstrap',
+	)
+	assert.deepEqual(
+		started.map((c) => c.slice(0, 2)),
+		[['launchctl', 'kickstart']],
+	)
+	assert.ok(!started[0]?.includes('-k'), 'starts without killing anything')
+})
+
+test('install restarting an older daemon waits for the new process and fails when none reports in', async () => {
+	const ecid = 'ec_restart_wait'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const paths = service.servicePaths({ apiUrl, ecid, manager: 'systemd' })
+	const systemd = fakeSystemd({ active: true, enabled: true, linger: 'yes' })
+	let comesBack = true
+	const run: CommandRunner = (command, args) => {
+		if (args[1] === 'restart' && comesBack) {
+			service.writeJson(paths.statePath, {
+				pid: 4242,
+				version: '1.2.3',
+				service: 'systemd',
+				startedAt: 'after-restart',
+			})
+		}
+		return systemd.run(command, args)
+	}
+	const lines: Array<string> = []
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: (text: string) => lines.push(text),
+		platform: 'linux' as const,
+		isRoot: false,
+		entryPath: entry,
+		tmpDir: null,
+		run,
+		startupWaitMs: 0,
+	}
+	await serviceCommands.installDaemonService(env, { ecid })
+	const older = {
+		pid: 4242,
+		version: '1.0.0',
+		service: 'systemd',
+		startedAt: 'before',
+	}
+	const verbs = () =>
+		systemd.calls.filter((c) => c[0] === 'systemctl').map((c) => c[2])
+
+	service.writeJson(paths.statePath, older)
+	systemd.calls.length = 0
+	const restarted = await serviceCommands.installDaemonService(
+		{ ...env, startupWaitMs: 5_000 },
+		{ ecid },
+	)
+	assert.ok(verbs().includes('restart'))
+	assert.equal(restarted.started, true)
+	assert.equal(restarted.ok, true)
+
+	comesBack = false
+	service.writeJson(paths.statePath, older)
+	systemd.calls.length = 0
+	lines.length = 0
+	const failed = await serviceCommands.installDaemonService(
+		{ ...env, startupWaitMs: 300 },
+		{ ecid },
+	)
+	assert.ok(verbs().includes('restart'))
+	assert.equal(failed.started, false)
+	assert.equal(failed.ok, false)
+	assert.match(lines.join(''), /has not reported in yet/)
 })
 
 test('uninstall removes the service and offers to revoke; revoking offers to uninstall', async () => {

@@ -1,4 +1,9 @@
 import * as Y from 'yjs'
+import {
+	agentEditRanges,
+	agentSelectionMs,
+	type AgentEdit,
+} from './file-agent-edit-ranges.ts'
 import { actorColor, sessionNumber } from '#universal/collaboration-color.ts'
 import { Awareness, applyAwarenessUpdate } from 'y-protocols/awareness'
 import * as encoding from 'lib0/encoding'
@@ -27,8 +32,8 @@ import {
 
 type Cache = {
 	state: Uint8Array
-	pending: [string, string][]
-	comments: CommentCommand[]
+	pending: Array<[string, string]>
+	comments: Array<CommentCommand>
 }
 export type RoomConnection = {
 	status: 'connecting' | 'saved' | 'pending' | 'offline' | 'forbidden' | 'error'
@@ -38,8 +43,8 @@ export type RoomConnection = {
 	snapshot: RoomSnapshot | null
 }
 function remoteCollection<T extends { id: string }>(db: DbClient, id: string) {
-	let publish: (rows: T[]) => void = () => {},
-		queued: T[] = []
+	let publish: (rows: Array<T>) => void = () => {},
+		queued: Array<T> = []
 	const options = collectionOptions<T>({
 		id,
 		getKey: (row) => row.id,
@@ -63,7 +68,7 @@ function remoteCollection<T extends { id: string }>(db: DbClient, id: string) {
 	return {
 		options,
 		collection,
-		replace(rows: T[]) {
+		replace(rows: Array<T>) {
 			queued = rows
 			publish(rows)
 		},
@@ -104,6 +109,12 @@ export class FileRoomClient {
 		'participants',
 	)
 	private listeners = new Set<() => void>()
+	private editListeners = new Set<
+		(edit: AgentEdit, phase: 'before' | 'after') => boolean
+	>()
+	private stagedUpdate:
+		| { timer: ReturnType<typeof setTimeout>; apply: () => void }
+		| undefined
 	private value: RoomConnection = {
 		status: 'connecting',
 		ready: false,
@@ -112,7 +123,7 @@ export class FileRoomClient {
 		snapshot: null,
 	}
 	private pending = new Map<string, string>()
-	private pendingComments: CommentCommand[] = []
+	private pendingComments: Array<CommentCommand> = []
 	private awaiting = new Map<
 		string,
 		{ resolve: () => void; reject: (error: Error) => void }
@@ -146,7 +157,13 @@ export class FileRoomClient {
 		})
 		this.awareness.on(
 			'update',
-			({ added, updated }: { added: number[]; updated: number[] }) => {
+			({
+				added,
+				updated,
+			}: {
+				added: Array<number>
+				updated: Array<number>
+			}) => {
 				if ([...added, ...updated].includes(this.doc.clientID))
 					this.sendPresence()
 			},
@@ -156,6 +173,14 @@ export class FileRoomClient {
 		this.listeners.add(listener)
 		return () => {
 			this.listeners.delete(listener)
+		}
+	}
+	subscribeToAgentEdits(
+		listener: (edit: AgentEdit, phase: 'before' | 'after') => boolean,
+	) {
+		this.editListeners.add(listener)
+		return () => {
+			this.editListeners.delete(listener)
 		}
 	}
 	getSnapshot = () => this.value
@@ -264,7 +289,22 @@ export class FileRoomClient {
 		}
 		socket.onerror = () => this.set({ status: 'offline' })
 	}
+	private finishStagedUpdate() {
+		const staged = this.stagedUpdate
+		if (!staged) return
+		this.stagedUpdate = undefined
+		clearTimeout(staged.timer)
+		staged.apply()
+		if (!this.disposed) this.schedulePersist()
+	}
 	private receive(message: RoomServerMessage) {
+		if (
+			message.type === 'snapshot' ||
+			message.type === 'update' ||
+			message.type === 'ack' ||
+			message.type === 'file'
+		)
+			this.finishStagedUpdate()
 		if (message.type === 'snapshot') {
 			Y.applyUpdate(
 				this.doc,
@@ -303,19 +343,42 @@ export class FileRoomClient {
 					},
 				})
 		} else if (message.type === 'update') {
-			Y.applyUpdate(
-				this.doc,
-				decodeCollaborationBytes(message.update),
-				'remote',
+			const update = decodeCollaborationBytes(message.update)
+			const edit =
+				message.agent && this.editListeners.size
+					? { agent: message.agent, ...agentEditRanges(this.doc, update) }
+					: undefined
+			const apply = () => {
+				Y.applyUpdate(this.doc, update, 'remote')
+				if (this.value.snapshot)
+					this.set({
+						snapshot: {
+							...this.value.snapshot,
+							revisionId: message.revisionId,
+							sequence: Math.max(
+								this.value.snapshot.sequence,
+								message.sequence,
+							),
+						},
+					})
+				if (edit)
+					for (const listener of this.editListeners) listener(edit, 'after')
+			}
+			let selecting = false
+			if (
+				edit?.before.length &&
+				document.visibilityState === 'visible' &&
+				!matchMedia('(prefers-reduced-motion: reduce)').matches
 			)
-			if (this.value.snapshot)
-				this.set({
-					snapshot: {
-						...this.value.snapshot,
-						revisionId: message.revisionId,
-						sequence: message.sequence,
-					},
-				})
+				for (const listener of this.editListeners)
+					selecting = listener(edit, 'before') || selecting
+			if (selecting) {
+				const timer = setTimeout(
+					() => this.finishStagedUpdate(),
+					agentSelectionMs,
+				)
+				this.stagedUpdate = { timer, apply }
+			} else apply()
 		} else if (message.type === 'ack') {
 			this.awaiting.get(message.operationId)?.resolve()
 			this.awaiting.delete(message.operationId)
@@ -371,10 +434,16 @@ export class FileRoomClient {
 				message: message.message,
 			})
 		}
+		this.schedulePersist()
+	}
+	private schedulePersist() {
 		if (this.persistTimer) clearTimeout(this.persistTimer)
 		this.persistTimer = setTimeout(() => void this.persist(), 100)
 	}
-	private presence(participants: FilePresence[], recent: RecentParticipant[]) {
+	private presence(
+		participants: Array<FilePresence>,
+		recent: Array<RecentParticipant>,
+	) {
 		const sessions = new Map<string, FilePresence>()
 		for (const participant of participants) {
 			const previous = sessions.get(participant.sessionId)
@@ -492,7 +561,10 @@ export class FileRoomClient {
 			})
 	}
 
-	private mergeComments(threads: FileThread[], comments: FileComment[]) {
+	private mergeComments(
+		threads: Array<FileThread>,
+		comments: Array<FileComment>,
+	) {
 		this.threads.replace([
 			...new Map(
 				[...this.threads.collection.toArray, ...threads].map((thread) => [
@@ -569,6 +641,8 @@ export class FileRoomClient {
 
 	dispose() {
 		this.disposed = true
+		this.editListeners.clear()
+		this.finishStagedUpdate()
 		if (this.reconnect) clearTimeout(this.reconnect)
 		if (this.heartbeat) clearInterval(this.heartbeat)
 		if (this.presenceTimer) clearTimeout(this.presenceTimer)

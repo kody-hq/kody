@@ -105,7 +105,7 @@ async function planDeclarations(
 	const unresolvedImports = facts.closure.unresolvedImports
 	let computedImports = facts.closure.computedImports
 	for (const path of await listScannableModulePaths(files)) {
-		const parsed = await parseModule(files[path]!)
+		const parsed = await parseModule(files[path]!, path)
 		if (!parsed) {
 			computedImports += 1
 			continue

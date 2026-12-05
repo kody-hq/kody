@@ -13,6 +13,7 @@ export const Route = createFileRoute(
 	'/_app/@{$orgSlug}_/-/approvals/$bundleId',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'workspace', item: 'approvals' },
 		orgScope: {},
 		shell: { mode: 'focused' },

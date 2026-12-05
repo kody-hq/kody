@@ -13,14 +13,18 @@ import {
 } from '#universal/credential-placement-approval.ts'
 import { routes } from '#universal/routes.ts'
 import {
+	applyHostApprovalScopeParams,
 	buildConnectSecretsUrl,
 	classifyBulkApprovalHosts,
 } from '#mcp/secrets/host-approval.ts'
+import type { SecretScope } from '#mcp/secrets/types.ts'
+import type { StorageContext } from '#mcp/storage.ts'
 import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
 
 /**
- * `/connect/secrets?org=…&name=…&placement=body[&hosts=…][&credential=…]`. Hosts already
+ * `/@{org}/-/connect/secrets?name=…&placement=body[&hosts=…][&credential=…]`. Hosts already
  * allowed are shown as allowed; any others are approved in the same click.
+ * A package-scope secret adds `scope=package&packageId=…`, as host approvals do.
  */
 export function buildCredentialPlacementApprovalUrl(input: {
 	baseUrl: string
@@ -30,6 +34,9 @@ export function buildCredentialPlacementApprovalUrl(input: {
 	orgSlug?: string | null
 	/** Pins a single-name request to this credential. */
 	credentialId?: string | null
+	/** Where the named secret lives; omitted means the org's own (`user`) scope. */
+	scope?: SecretScope
+	storageContext?: StorageContext | null
 }) {
 	const names = normalizeBulkPackageSecretApprovalNames([...input.names])
 	const parts = normalizePlacementApprovalParts(input.parts)
@@ -54,6 +61,7 @@ export function buildCredentialPlacementApprovalUrl(input: {
 		...classified.rejected.map(({ host }) => host),
 	]
 	if (hosts.length > 0) url.searchParams.set('hosts', hosts.join(','))
+	applyHostApprovalScopeParams(url, input.scope ?? 'user', input.storageContext)
 	url.searchParams.set(placementApprovalParam, parts.join(','))
 	const credentialId = input.credentialId?.trim()
 	if (credentialId) {

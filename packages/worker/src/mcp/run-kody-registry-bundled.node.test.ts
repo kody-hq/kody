@@ -9,7 +9,7 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import * as moduleGraph from '#worker/package-runtime/module-graph.ts'
 import { runBundledModuleWithRegistry } from './run-kody-registry.ts'
 import * as mcpExecutor from '#mcp/executor.ts'
-import * as packageRepo from '#worker/package-registry/repo.ts'
+import * as hostnameLookup from '#worker/package-app-custom-hostnames/lookup.ts'
 import { createFakeRunLogNamespace } from '#worker/test-support/run-kody-registry.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
 import * as runRecords from '#worker/run-records/service.ts'
@@ -23,7 +23,7 @@ import { d1NetworkConnectionLostMessage } from '#worker/d1-retry.ts'
 // Runs resolve each run package's app location; these fixtures have no saved
 // package rows.
 beforeEach(() => {
-	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockResolvedValue([])
+	vi.spyOn(hostnameLookup, 'listPackageAppLocationRows').mockResolvedValue([])
 })
 
 vi.mock('#worker/package-runtime/module-graph.ts', async () => {

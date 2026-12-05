@@ -193,14 +193,22 @@ page with `nextCursor` null.
 | `apply`   | Same gates as dry-run. On success: snapshot the original published tree to KV for revert, commit and push (see [Drift and applyMode](#drift-and-applymode)), refresh the saved-package projection, and dispatch subscription events (see below). Re-checks drift immediately before the write.                                    |
 | `revert`  | For each `applied` item on a prior apply run: load the KV revert snapshot, verify the publish tip is still safe to restore (HEAD match for `head-and-published`; published-commit match for `published-only`), write the snapshot tree back, mark the source apply item `reverted`, and dispatch `package.codemod.reverted`.      |
 
-Locked packages (`saved_packages.locked_at` set) still run apply and revert for
-`head-and-published` codemods when HEAD matches published: the engine commits
-and pushes HEAD and does **not** advance `published_commit`. The owner reviews
-that HEAD commit later at `/@username/:name/approve-publish?commit=…`.
-`published-only` codemods **always finalize** `published_commit`, including on
-locked packages via `allowLockedPublish`. If that creates a sibling of pending
-HEAD, approve-publish promotes that commit: the owner click passes `allowForce`
-with destructive overwrite confirmation (backup required).
+Apply commits the transform to the `kody/codemod-<id>` branch first. On an
+unlocked package it publishes that commit and fast-forwards the default branch;
+if the default branch moved meanwhile, the migration stays live and a merge
+request asks the owner to bring it into main. On a locked package
+(`saved_packages.locked_at` set) apply only opens a merge request and records
+the item `proposed` with its `proposed_commit`; nothing publishes until the
+owner merges it (`applied`). Rejecting or closing that merge request marks the
+item `declined`, and later scan and apply steps skip the package for that
+codemod. A rerun whose branch tip still equals the recorded `proposed_commit`
+returns the earlier result without a new commit. Packages whose owner opted out
+of codemods (`saved_packages.codemods_opted_out_at`) record `skipped_opted_out`
+in dry-run and apply. `published-only` codemods **always finalize**
+`published_commit`, including on locked packages via `allowLockedPublish`. If
+that creates a sibling of pending HEAD, approve-publish promotes that commit:
+the owner click passes `allowForce` with destructive overwrite confirmation
+(backup required).
 
 Per-package failures are **isolated**; one package error does not abort sibling
 items in the same run step.
@@ -208,7 +216,19 @@ items in the same run step.
 A publish can land and still report an error, for example when the repo Durable
 Object is reset after it moved `published_commit`. Before recording `failed`,
 apply re-reads the source: if `published_commit` moved and the published tree
-equals the transformed tree, the item is `applied` with that commit.
+equals the transformed tree, the item is `applied` with that commit. That
+publish may have stopped before its credential needs and publish checks seal
+were written, so apply publishes the landed commit again from the codemod
+branch. A same-commit publish finishes an unsealed commit and is a no-op once it
+is sealed. If finishing fails, the item stays `applied` and its `error` says so.
+
+A publish can also land after apply recorded the item `failed` (a timed out call
+that finished later, or a step killed mid-publish). A later apply run then finds
+nothing left to transform (`clean`, or `needs_manual` with only manual
+findings); when its live `published_commit` is unsealed and is the tip of
+`kody/codemod-<id>`, apply finishes that publish the same way. Merging a codemod
+merge request on a locked package already recovers through the merge request's
+finish publishing retry.
 
 ### Run lifecycle
 
@@ -281,7 +301,8 @@ published-only (no HEAD match required; default-branch tip is not moved).
 Each per-package row in a run records one of:
 
 `detected`, `clean`, `dry_run_ok`, `dry_run_new_failures`, `needs_manual`,
-`skipped_drift`, `skipped_unpublished`, `applied`, `reverted`, `failed`.
+`skipped_drift`, `skipped_unpublished`, `skipped_opted_out`, `applied`,
+`proposed`, `declined`, `reverted`, `failed`.
 
 ## Ledger
 
@@ -295,8 +316,9 @@ for fleet runs), `initiated_by_user_id`, `filters_json`, `status` (`running` |
 `updated_at`.
 
 **`package_codemod_run_items`:** `id`, `run_id`, `user_id`, `package_id`,
-`kody_id`, `status`, `before_commit`, `after_commit`, `changed_paths_json`,
-`findings_json`, `check_summary_json`, `error`, `revert_snapshot_key`,
+`kody_id`, `status`, `before_commit`, `after_commit`, `proposed_commit` (the
+`kody/codemod-<id>` branch commit), `changed_paths_json`, `findings_json`,
+`check_summary_json`, `error`, `revert_snapshot_key`, `owner_detail_json`,
 `created_at`, `updated_at`.
 
 Ledger writes **bound** large text columns (`error`, `check_summary_json`,
@@ -341,6 +363,12 @@ Admin-gated operator fleet runs:
 - `adminPackageAppCapabilityMigrationReport` (counts for a
   [`0018-declare-package-app-capabilities`](./package-codemod-catalog.md#0018-declare-package-app-capabilities)
   run)
+- `adminPackageCodemodKodyCommitReport` (counts of packages codemods wrote to
+  before the parent fix)
+- `adminPackageHistoryRepair` (dry run by default; `apply: true` publishes one
+  repair merge per package that reconnects history a pre-fix parentless codemod
+  commit cut, recorded as a `history-repair` ledger run; see
+  [Community packages](./community-packages.md))
 
 Their `filters` take `userIds`, `packageIds`, `excludePackageIds`, and `scope`.
 `excludePackageIds` records each listed package as `needs_manual` with a fixed

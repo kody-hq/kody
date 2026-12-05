@@ -17,6 +17,7 @@ function billing(
 		stripePlan: null,
 		stripeInterval: null,
 		effectivePlan: 'free',
+		temporaryProEndsAt: null,
 		hasStripeCustomer: false,
 		cancelAt: null,
 		subscriptionStatus: null,
@@ -72,6 +73,18 @@ test('retired Standard and $49 Pro subscribers get a prorated switch to Pro', as
 		expect(html).toContain('Switch to Pro (prorated)')
 		expect(html).not.toContain('Current plan')
 	}
+})
+
+test('a Pro trial with no subscription can subscribe with a promo code', async () => {
+	const data = billing({
+		effectivePlan: 'pro',
+		temporaryProEndsAt: '2026-12-10T00:00:00.000Z',
+	})
+	expect(resolveActiveStripePlan(data)).toBeNull()
+	const html = await renderPlans(data)
+	expect(html).toContain('Promo code (optional)')
+	expect(html).toContain('Subscribe monthly')
+	expect(html).not.toContain('Current plan')
 })
 
 test('purchasable Pro subscribers see their plan and the interval switch', async () => {

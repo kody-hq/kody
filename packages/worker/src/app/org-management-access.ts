@@ -82,7 +82,10 @@ export async function resolveOrgManagementAccess(input: {
 			error: 'You do not have permission to do that in this organization.',
 		}
 	}
-	const record = await getOrgById(input.env.APP_DB, resolution.org.id)
+	const [record, personal] = await Promise.all([
+		getOrgById(input.env.APP_DB, resolution.org.id),
+		isPersonalOrg(input.env.APP_DB, resolution.org.id),
+	])
 	if (!record) {
 		throw new Error(`Cannot load organization ${resolution.org.id}.`)
 	}
@@ -97,7 +100,7 @@ export async function resolveOrgManagementAccess(input: {
 				slug,
 				avatarKey: record.avatar_key,
 			}),
-			personal: await isPersonalOrg(input.env.APP_DB, resolution.org.id),
+			personal,
 			role: resolution.role,
 		},
 	}

@@ -3,7 +3,7 @@ import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import type { FormEvent } from 'react'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
-import type { AccountSecretDetail } from '#universal/loader-data.ts'
+import type { AccountSecretListItem } from '#universal/loader-data.ts'
 import { Combobox, type ComboboxOption } from '../components/combobox.tsx'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
 import { Section } from '../components/layout.tsx'
@@ -23,7 +23,7 @@ import { Input, Select } from '../components/input.tsx'
 
 export type SecretEditorProps = {
 	isCreating: boolean
-	selectedSecret: AccountSecretDetail | null
+	selectedSecret: AccountSecretListItem | null
 	editorState: EditorState
 	setEditorState: (next: EditorState) => void
 	packageOptions: Array<{ id: string }>
@@ -32,6 +32,8 @@ export type SecretEditorProps = {
 	isMutating: boolean
 	saveState: 'idle' | 'saving' | 'deleting' | 'disconnecting'
 	showSecretValue: boolean
+	revealedValue: string | null
+	onValueChange: (value: string) => void
 	onToggleShowSecretValue: () => void
 	secretValueAutofocusKey: string
 	deleteArmed: boolean
@@ -64,6 +66,8 @@ export function SecretEditor(props: SecretEditorProps) {
 		isMutating,
 		saveState,
 		showSecretValue,
+		revealedValue,
+		onValueChange,
 		onToggleShowSecretValue,
 		secretValueAutofocusKey,
 		deleteArmed,
@@ -127,7 +131,7 @@ export function SecretEditor(props: SecretEditorProps) {
 						!isCreating &&
 						editorState.name.trim() !== selectedSecret.name &&
 						editorState.scope === selectedSecret.scope
-							? `Renaming keeps this secret's id, value, grants, package credential mappings, and history. References by name do not follow: update {{secret:${selectedSecret.name}}} placeholders and code that names "${selectedSecret.name}" to the new name.`
+							? `Renaming keeps this secret's id, value, grants, package credential mappings, and history. References by name do not follow: update call-map picks and code that names "${selectedSecret.name}" to the new name.`
 							: undefined
 					}
 				>
@@ -201,13 +205,14 @@ export function SecretEditor(props: SecretEditorProps) {
 						expiresAt,
 					})
 				}}
-				value={editorState.value}
-				onValueChange={(value) => {
-					setEditorState({
-						...editorState,
-						value,
-					})
-				}}
+				value={editorState.value || revealedValue || ''}
+				valueRequired={!selectedSecret || selectedSecret.disconnected}
+				valuePlaceholder={
+					selectedSecret && !selectedSecret.disconnected
+						? 'Leave blank to keep the stored value'
+						: undefined
+				}
+				onValueChange={onValueChange}
 				showSecretValue={showSecretValue}
 				onToggleShowSecretValue={onToggleShowSecretValue}
 				allowedHosts={editorState.allowedHosts}

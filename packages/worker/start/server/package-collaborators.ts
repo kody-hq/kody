@@ -30,7 +30,12 @@ export const loadPackageCollaborators = createServerFn({ method: 'GET' })
 		const href = `/@${encodeURIComponent(data.username)}/${encodeURIComponent(data.kodyId)}/collaborators`
 		try {
 			return await withWebsiteRead({}, async ({ request, env, user }) => {
-				const page = await loadPackagePage({ env, request, ...data })
+				const page = await loadPackagePage({
+					env,
+					request,
+					...data,
+					view: 'tab',
+				})
 				if (page.kind === 'no_access') {
 					const { packageNoAccessResult } =
 						await import('./package-no-access.ts')
@@ -85,6 +90,50 @@ export const loadPackageCollaborators = createServerFn({ method: 'GET' })
 			throw error
 		}
 	})
+export const loadPackageCollaboratorOptions = createServerFn({ method: 'GET' })
+	.validator((data: z.input<typeof packageAccessInput>) =>
+		parseRouteInput(packageAccessInput, data),
+	)
+	.handler(async ({ data }) => {
+		const [{ withWebsiteRead }, { readPackageCollaboratorOptions }] =
+			await Promise.all([
+				import('./mutation-context.ts'),
+				import('../../src/app/handlers/package-collaborators.ts'),
+			])
+		return withWebsiteRead({}, async ({ request, env, user }) => {
+			const { data: result } = await readPackageCollaboratorOptions({
+				request,
+				env,
+				user,
+				...data,
+			})
+			if (!result.ok) throw notFound()
+			return result.options
+		})
+	})
+
+export const loadPackageCollaboratorProfiles = createServerFn({ method: 'GET' })
+	.validator((data: z.input<typeof packageAccessInput>) =>
+		parseRouteInput(packageAccessInput, data),
+	)
+	.handler(async ({ data }) => {
+		const [{ withWebsiteRead }, { readPackageCollaboratorProfiles }] =
+			await Promise.all([
+				import('./mutation-context.ts'),
+				import('../../src/app/handlers/package-collaborators.ts'),
+			])
+		return withWebsiteRead({}, async ({ request, env, user }) => {
+			const { data: result } = await readPackageCollaboratorProfiles({
+				request,
+				env,
+				user,
+				...data,
+			})
+			if (!result.ok) throw notFound()
+			return result.profiles
+		})
+	})
+
 export const grantPackageCollaborator = createServerFn({ method: 'POST' })
 	.validator(grantPackageCollaboratorInput)
 	.handler(async ({ data }) => {

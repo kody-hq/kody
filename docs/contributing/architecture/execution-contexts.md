@@ -1,5 +1,15 @@
 # Execution contexts
 
+The
+[daemon config service](../../../packages/worker/src/execution-contexts/service.ts)
+gives the operator a 24-hour hop recording window. Turning it on again during
+that window keeps the current expiry. It returns the active status, expiry, and
+remaining time. The daemon sends sample chunks separately after the terminal
+result. The session checks the current setting and expiry before storing and
+linking the private artifact in `REPO_SESSION_BLOBS`. The run result never waits
+for this. See [hop performance](../execution-context-performance.md) for
+retention and read access.
+
 An execution context is a machine running `kody daemon` that registered with
 Kody. Execute runs can go there instead of Kody cloud. Everything is behind the
 `execution-contexts` feature flag (off by default, audience
@@ -7,6 +17,9 @@ Kody. Execute runs can go there instead of Kody cloud. Everything is behind the
 `403 { error: "feature_disabled" }`, and passing `context`, `fallback` or
 `requires` fails with `feature_disabled`, and runs without them run on Kody
 cloud.
+
+For measuring changes and attributing slow runs, see
+[Execution-context performance](../execution-context-performance.md).
 
 ## Pieces
 
@@ -24,12 +37,9 @@ cloud.
 | Website capability hops, page data, machine-access grants                                 | `packages/worker/src/app/handlers/execution-contexts.ts`                                                    |
 | Host commands (ADR 0093): process manager, authorize hop, opt-in route                    | `packages/cli/src/execution-context/host-commands.ts`, `packages/worker/src/execution-contexts/commands.ts` |
 
-The
-[website page contract](../../../packages/worker/universal/execution-contexts.ts)
-keeps the current context page and its cursor separate from the chain.
-`chainContexts` supplies any resolved chain contexts missing from that page. See
-the [listing reference](../../use/execution-contexts.md#listing-machines) for
-paging and the chain-wide summary.
+The website loads machine access separately from the context list and chain. See
+[listing machines](../../use/execution-contexts.md#listing-machines) for paging
+and the chain-wide summary.
 
 ## Lifecycle
 

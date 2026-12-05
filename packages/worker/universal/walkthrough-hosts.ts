@@ -313,6 +313,18 @@ export function pickWalkthroughHosts(
 	}
 }
 
+/** Two hosts from different companies, shuffled, e.g. for the Files page cursors. */
+export function pickWalkthroughHostPair(
+	randomInt: WalkthroughRandomInt = randomWalkthroughInt,
+): [WalkthroughHost, WalkthroughHost] {
+	const [first, ...rest] = shuffleWalkthroughHosts(
+		listAllWalkthroughHosts(),
+		randomInt,
+	)
+	const second = rest.find((host) => host.company !== first!.company)
+	return [first!, second!]
+}
+
 function walkthroughHostById(id: string): WalkthroughHost | undefined {
 	return walkthroughHostCatalog.find((host) => host.id === id)
 }

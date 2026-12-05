@@ -1,4 +1,7 @@
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type {
+	OwnerId,
+	PersonId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { orgUsageCreditsPath, orgUsagePath } from '#universal/org-pages.ts'
 import type { AccountBillingLoaderData } from '#universal/loader-data.ts'
 import { getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
@@ -7,6 +10,7 @@ import {
 	isBillingConfigured,
 	type BillingInterval,
 } from '#worker/billing/billing-config.ts'
+import { resolveGiftTrialCheckout } from '#worker/billing/gift-trial-checkout.ts'
 import { scheduleStripePlanRefreshBackstop } from '#worker/billing/stripe-plan-refresh-client.ts'
 import {
 	refreshStripePlanForOrg,
@@ -18,7 +22,7 @@ import {
 	type PlanName,
 } from '#universal/plans.ts'
 import { laterIsoTimestamp } from '#universal/referral-program.ts'
-import { resolveEffectivePlanWithSecondAgentGift } from '#universal/second-agent-standard-gift.ts'
+import { resolvePlanOverlay } from '#universal/second-agent-standard-gift.ts'
 import {
 	loadReferralProgramSummary,
 	personHasPaidKodyInvoice,
@@ -131,6 +135,7 @@ type PlanState = {
 	creditsEligible: boolean
 	customerId: string | null
 	overlayExpiresAt: string | null
+	giftTrialExpiresAt: string | null
 	/**
 	 * The referral link this page shows: it credits `orgId`. `refereeStableUserId`
 	 * is set on personal billing only, where the person can add who referred them.
@@ -138,7 +143,7 @@ type PlanState = {
 	referral: {
 		orgId: OwnerId
 		handle: string
-		refereeStableUserId: OwnerId | null
+		refereeStableUserId: string | null
 	} | null
 }
 
@@ -175,6 +180,7 @@ async function readPersonalPlanState(
 		stripePlan: parseStripePlanName(row.stripe_plan),
 		creditsEligible: Number(row.stripe_credits_eligible) === 1,
 		customerId: row.stripe_customer_id?.trim() || null,
+		giftTrialExpiresAt: row.second_agent_standard_gift_expires_at,
 		overlayExpiresAt: laterIsoTimestamp(
 			row.second_agent_standard_gift_expires_at,
 			row.referral_standard_credit_expires_at,
@@ -211,6 +217,7 @@ async function readTeamPlanState(env: Env, orgId: OwnerId): Promise<PlanState> {
 		stripePlan: parseStripePlanName(row.stripe_plan),
 		creditsEligible: Number(row.stripe_credits_eligible) === 1,
 		customerId: row.stripe_customer_id?.trim() || null,
+		giftTrialExpiresAt: row.second_agent_standard_gift_expires_at,
 		overlayExpiresAt: laterIsoTimestamp(
 			row.second_agent_standard_gift_expires_at,
 			row.referral_standard_credit_expires_at,
@@ -225,6 +232,7 @@ export async function loadAccountBillingData(input: {
 	userId: number
 	org: BillingPageOrg
 	seats: number
+	includeReferrals?: boolean
 	errorCode?: string | null
 	noticeCode?: string | null
 	now?: Date
@@ -289,10 +297,57 @@ export async function loadAccountBillingData(input: {
 	}
 
 	const purchasablePlans = configured ? getPurchasablePlans(input.env) : []
+	const referralProgram =
+		input.includeReferrals === false
+			? null
+			: await loadBillingReferralSummary(input, state.referral, now)
+
+	const overlay = resolvePlanOverlay(
+		state.manualPlan,
+		refreshed.stripePlan,
+		state.overlayExpiresAt,
+		now,
+	)
+	const giftTrialCheckout = overlay.isProOverlay
+		? resolveGiftTrialCheckout(state.giftTrialExpiresAt, now)
+		: null
+	return {
+		ok: true,
+		configured,
+		manualPlan: state.manualPlan,
+		stripePlan: refreshed.stripePlan,
+		stripeInterval: refreshed.stripeInterval,
+		effectivePlan: overlay.plan,
+		temporaryProEndsAt: overlay.isProOverlay ? state.overlayExpiresAt : null,
+		...(giftTrialCheckout ? { giftTrialCheckout } : {}),
+		hasStripeCustomer: Boolean(customerId),
+		cancelAt: refreshed.cancelAt,
+		subscriptionStatus: refreshed.subscriptionStatus,
+		purchasablePlans,
+		creditsEligible:
+			refreshed.stripePlan === 'pro' && refreshed.creditsEligible,
+		creditsHref: orgUsageCreditsPath(org.slug),
+		usageHref: orgUsagePath(org.slug),
+		referralProgram,
+		org: {
+			slug: org.slug,
+			displayName: org.displayName,
+			personal: org.personal,
+			seats: input.seats,
+		},
+		...(error ? { error } : {}),
+		...(notice ? { notice } : {}),
+	}
+}
+
+async function loadBillingReferralSummary(
+	input: { env: Env; userId: number },
+	referral: PlanState['referral'],
+	now: Date,
+) {
 	const origin = getCanonicalAppBaseUrl({ env: input.env })
-	const referral = state.referral
 	const refereeStableUserId = referral?.refereeStableUserId ?? null
-	const referralProgram = referral
+	return referral
 		? await loadReferralProgramSummary({
 				db: input.env.APP_DB,
 				orgId: referral.orgId,
@@ -321,35 +376,25 @@ export async function loadAccountBillingData(input: {
 				return null
 			})
 		: null
+}
 
-	return {
-		ok: true,
-		configured,
-		manualPlan: state.manualPlan,
-		stripePlan: refreshed.stripePlan,
-		stripeInterval: refreshed.stripeInterval,
-		effectivePlan: resolveEffectivePlanWithSecondAgentGift(
-			state.manualPlan,
-			refreshed.stripePlan,
-			state.overlayExpiresAt,
-			now,
-		),
-		hasStripeCustomer: Boolean(customerId),
-		cancelAt: refreshed.cancelAt,
-		subscriptionStatus: refreshed.subscriptionStatus,
-		purchasablePlans,
-		creditsEligible:
-			refreshed.stripePlan === 'pro' && refreshed.creditsEligible,
-		creditsHref: orgUsageCreditsPath(org.slug),
-		usageHref: orgUsagePath(org.slug),
-		referralProgram,
-		org: {
-			slug: org.slug,
-			displayName: org.displayName,
-			personal: org.personal,
-			seats: input.seats,
-		},
-		...(error ? { error } : {}),
-		...(notice ? { notice } : {}),
-	}
+export async function loadAccountBillingReferrals(input: {
+	env: Env
+	userId: number
+	org: BillingPageOrg
+	username: string
+	stableUserId: PersonId
+}) {
+	const handle = input.org.personal ? input.username : input.org.slug
+	return loadBillingReferralSummary(
+		input,
+		handle
+			? {
+					orgId: input.org.id,
+					handle,
+					refereeStableUserId: input.org.personal ? input.stableUserId : null,
+				}
+			: null,
+		new Date(),
+	)
 }

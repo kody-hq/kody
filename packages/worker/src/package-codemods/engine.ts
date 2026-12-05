@@ -38,6 +38,7 @@ import {
 } from '#worker/app/package-merge-requests.ts'
 import { sourceSyncSessionIdPrefix } from '#worker/repo/repo-session-due.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
+import { publishedPublishChecksAreCurrent } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	createPackageCodemodRun,
 	getPackageCodemodRunById,
@@ -1029,6 +1030,125 @@ async function findLandedPublish(input: {
 	}
 }
 
+function codemodBranchName(codemodId: string) {
+	return `kody/codemod-${codemodId}`
+}
+
+export async function publishCodemodBranchCommit(input: {
+	env: Env
+	baseUrl: string
+	userId: OwnerId
+	sourceId: string
+	branch: string
+	commit: string
+}) {
+	const sessionId = `${sourceSyncSessionIdPrefix}${input.sourceId}-codemod-${crypto.randomUUID()}`
+	return await withDeadline(
+		{
+			label: 'repo_session.publish_from_external_ref',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() =>
+			repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+				sessionId,
+				sourceId: input.sourceId,
+				userId: input.userId,
+				newCommit: input.commit,
+				branch: input.branch,
+				expectedHead: input.commit,
+				baseUrl: input.baseUrl,
+				credentialNeedsApproved: true,
+				requirePackageDocs: false,
+				enforceCredentialStamp: false,
+			}),
+	)
+}
+
+/**
+ * A codemod commit can be live with its publish unfinished: the publish moved
+ * published_commit, then died before the credential needs and the publish
+ * checks seal were written. Publishing that commit again finishes it; once it
+ * is sealed this is a no-op. Returns the error when finishing failed.
+ */
+async function finishLandedCodemodPublish(input: {
+	env: Env
+	baseUrl: string
+	userId: OwnerId
+	sourceId: string
+	branch: string
+	commit: string
+}): Promise<string | null> {
+	if (
+		await publishedPublishChecksAreCurrent({
+			env: input.env,
+			sourceId: input.sourceId,
+			publishedCommit: input.commit,
+		})
+	) {
+		return null
+	}
+	try {
+		const result = await publishCodemodBranchCommit(input)
+		if (
+			result.status === 'already_published' ||
+			result.status === 'published'
+		) {
+			return null
+		}
+		return `Finishing the landed publish returned ${result.status}.`
+	} catch (error) {
+		reportHandledError('finish-landed-codemod-publish', error)
+		return getErrorMessage(error)
+	}
+}
+
+/**
+ * A publish can also land after apply recorded it failed (a timed out call
+ * that finished later, or a step killed mid-publish). A later apply then
+ * finds nothing left to transform (clean, or only manual findings) with the
+ * codemod branch tip live, and finishes it.
+ */
+async function finishLiveCodemodCommit(input: {
+	env: Env
+	baseUrl: string
+	userId: OwnerId
+	source: { id: string; repo_id: string }
+	branch: string
+	publishedCommit: string
+}): Promise<string | null> {
+	if (
+		await publishedPublishChecksAreCurrent({
+			env: input.env,
+			sourceId: input.source.id,
+			publishedCommit: input.publishedCommit,
+		})
+	) {
+		return null
+	}
+	try {
+		const branchTip = await resolveArtifactSourceBranchTip(
+			input.env,
+			input.source.repo_id,
+			input.branch,
+		)
+		if (branchTip !== input.publishedCommit) return null
+	} catch (error) {
+		reportHandledError('finish-live-codemod-commit-branch-tip', error)
+		return null
+	}
+	const failure = await finishLandedCodemodPublish({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceId: input.source.id,
+		branch: input.branch,
+		commit: input.publishedCommit,
+	})
+	return failure
+		? `The migration is live at ${input.publishedCommit}, but finishing its publish failed: ${failure}`
+		: null
+}
+
 async function processPackageForMode(input: {
 	env: Env
 	baseUrl: string
@@ -1155,6 +1275,23 @@ async function processPackageForMode(input: {
 				manifestPath: loaded.source.manifest_path,
 				sourceRoot: loaded.source.source_root,
 			})
+			if (
+				gated.kind === 'terminal' &&
+				(gated.result.status === 'clean' ||
+					gated.result.status === 'needs_manual')
+			) {
+				return {
+					...gated.result,
+					error: await finishLiveCodemodCommit({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						userId: input.savedPackage.userId,
+						source: loaded.source,
+						branch: codemodBranchName(input.codemod.id),
+						publishedCommit,
+					}),
+				}
+			}
 			if (gated.kind === 'terminal') return gated.result
 
 			const prePublishDrift = await detectPublishedDrift({
@@ -1183,7 +1320,7 @@ async function processPackageForMode(input: {
 			)
 
 			const locked = isSavedPackageLocked(input.savedPackage.lockedAt)
-			const branch = `kody/codemod-${input.codemod.id}`
+			const branch = codemodBranchName(input.codemod.id)
 			const commitMessage = `codemod(${input.codemod.id}): ${input.codemod.description}\n\nKody-Migration: ${input.codemod.id}`
 			const previousItem = await getLatestPackageCodemodRunItemForCodemod(
 				input.env.APP_DB,
@@ -1275,26 +1412,14 @@ async function processPackageForMode(input: {
 							revertSnapshotKey,
 						})
 					}
-					const sessionId = `${sourceSyncSessionIdPrefix}${loaded.source.id}-codemod-${crypto.randomUUID()}`
-					const published = await withDeadline(
-						{
-							label: 'repo_session.publish_from_external_ref',
-							timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-						},
-						() =>
-							repoSessionRpc(input.env, sessionId).publishFromExternalRef({
-								sessionId,
-								sourceId: loaded.source.id,
-								userId: input.savedPackage.userId,
-								newCommit: branchCommit,
-								branch,
-								expectedHead: branchCommit,
-								baseUrl: input.baseUrl,
-								credentialNeedsApproved: true,
-								requirePackageDocs: false,
-								enforceCredentialStamp: false,
-							}),
-					)
+					const published = await publishCodemodBranchCommit({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						userId: input.savedPackage.userId,
+						sourceId: loaded.source.id,
+						branch,
+						commit: branchCommit,
+					})
 					afterCommit =
 						published.status === 'published' ||
 						published.status === 'already_published'
@@ -1321,26 +1446,14 @@ async function processPackageForMode(input: {
 						commitMessage,
 					})
 					proposedCommit = branchCommit
-					const sessionId = `${sourceSyncSessionIdPrefix}${loaded.source.id}-codemod-${crypto.randomUUID()}`
-					const published = await withDeadline(
-						{
-							label: 'repo_session.publish_from_external_ref',
-							timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-						},
-						() =>
-							repoSessionRpc(input.env, sessionId).publishFromExternalRef({
-								sessionId,
-								sourceId: loaded.source.id,
-								userId: input.savedPackage.userId,
-								newCommit: branchCommit,
-								branch,
-								expectedHead: branchCommit,
-								baseUrl: input.baseUrl,
-								credentialNeedsApproved: true,
-								requirePackageDocs: false,
-								enforceCredentialStamp: false,
-							}),
-					)
+					const published = await publishCodemodBranchCommit({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						userId: input.savedPackage.userId,
+						sourceId: loaded.source.id,
+						branch,
+						commit: branchCommit,
+					})
 					afterCommit =
 						published.status === 'published' ||
 						published.status === 'already_published'
@@ -1400,6 +1513,20 @@ async function processPackageForMode(input: {
 				beforeCommit: publishedCommit,
 				transformedFiles: gated.transformedFiles,
 			})
+			let finishError: string | null = null
+			if (afterCommit != null && publishError) {
+				const failure = await finishLandedCodemodPublish({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: input.savedPackage.userId,
+					sourceId: loaded.source.id,
+					branch,
+					commit: afterCommit,
+				})
+				finishError = failure
+					? `The migration is live at ${afterCommit}, but finishing its publish failed: ${failure} A later apply run retries it.`
+					: null
+			}
 			if (afterCommit == null) {
 				return emptyItemResult({
 					itemId: gated.itemId,
@@ -1511,6 +1638,7 @@ async function processPackageForMode(input: {
 				proposedCommit,
 				checkSummary: gated.checkSummary,
 				revertSnapshotKey,
+				error: finishError,
 			})
 		}
 		case 'revert':

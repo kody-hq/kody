@@ -30,8 +30,16 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 import type { CSSObject } from '@emotion/react'
-import type { QueryKey } from '@tanstack/react-query'
+import { useQuery, type QueryKey } from '@tanstack/react-query'
+import { loadOrgPendingMemberInvites } from '#start/server/org-management'
+import { createPageQuery } from '../page-query.ts'
+import { usePageSectionVisibility } from '../components/page-section.tsx'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useState } from 'react'
 import { renderIcon } from '../components/icon.tsx'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
@@ -52,7 +60,6 @@ import {
 	useListWindow,
 } from './org-list-window.tsx'
 import { Input, Select } from '../components/input.tsx'
-const memberRoles = ['owner', 'admin', 'member', 'billing'] as const
 const adminLimitsCopy =
 	'Admins can do everything an Owner can, except remove, demote, or change an Owner, make anyone an Owner, or delete the organization.'
 function memberName(member: OrgMemberView) {
@@ -61,6 +68,11 @@ function memberName(member: OrgMemberView) {
 		(member.username ? `@${member.username}` : member.userId)
 	)
 }
+const pendingMemberInvitesQuery = createPageQuery(
+	'loadOrgPendingMemberInvites',
+	loadOrgPendingMemberInvites,
+)
+
 export function OrgMembersPage(props: {
 	data: OrgMembersLoaderData
 	queryKey: QueryKey
@@ -98,16 +110,22 @@ function OrgMembersContent({
 		tone: 'info' | 'error'
 	} | null>(null)
 	const [invitee, setInvitee] = useState(''),
-		[inviteRole, setInviteRole] = useState<
-			'owner' | 'admin' | 'member' | 'billing'
-		>('member'),
+		[inviteRole, setInviteRole] = useState<OrgRole>('member'),
 		[invitePrompt, setInvitePrompt] = useState<string | null>(null),
 		[confirmed, setConfirmed] = useState<string | null>(null)
 	const args = { orgSlug: data.org.slug }
 	const members = useListWindow(data.members, (member) =>
 		[member.displayName, member.username, member.roleLabel].join(' '),
 	)
-	const invites = useListWindow(data.invites, (invite) =>
+	const { actorKey } = useMatchedPageScope()
+	const { observeSection, shouldLoad } = usePageSectionVisibility()
+	const [requestedInvites, setRequestedInvites] = useState(false)
+	const pendingInvites = useQuery({
+		...pendingMemberInvitesQuery(actorKey, { slug: data.org.slug }),
+		enabled: data.canManage && (shouldLoad || requestedInvites),
+	})
+	const inviteRows = pendingInvites.data ?? data.invites
+	const invites = useListWindow(inviteRows, (invite) =>
 		[invite.inviteeEmail, invite.inviteeUsername, invite.roleLabel].join(' '),
 	)
 	const ownerCount = data.members.filter(
@@ -115,7 +133,7 @@ function OrgMembersContent({
 	).length
 	const viewerIsOwner = data.org.role === 'owner'
 	const viewerHasOwnerAuthority = viewerIsOwner || data.org.role === 'admin'
-	function roleLocked(role: (typeof memberRoles)[number]) {
+	function roleLocked(role: OrgRole) {
 		if (role === 'owner') return !viewerIsOwner
 		if (role === 'admin') return !viewerHasOwnerAuthority
 		return false
@@ -252,7 +270,7 @@ function OrgMembersContent({
 													)
 												}
 											>
-												{memberRoles.map((role) => (
+												{orgRoles.map((role) => (
 													<option
 														key={role}
 														value={role}
@@ -304,8 +322,6 @@ function OrgMembersContent({
 			</AccountManagementPanel>
 			{data.canManage ? (
 				<OrgMembersInviteLinks
-					links={data.inviteLinks}
-					teams={data.teams}
 					slug={data.org.slug}
 					queryKey={queryKey}
 					onMessage={(text, tone) => setMessage({ text, tone })}
@@ -330,6 +346,7 @@ function OrgMembersContent({
 											current === invitee ? '' : current,
 										)
 										setInvitePrompt(result.invite?.prompt ?? null)
+										setRequestedInvites(true)
 									},
 								)
 							}}
@@ -356,7 +373,7 @@ function OrgMembersContent({
 										)
 									}
 								>
-									{memberRoles.map((role) => (
+									{orgRoles.map((role) => (
 										<option key={role} value={role} disabled={roleLocked(role)}>
 											{orgRoleLabel(role)}
 										</option>
@@ -384,64 +401,71 @@ function OrgMembersContent({
 					}
 				/>
 			) : null}
-			{data.canManage && data.invites.length > 0 ? (
-				<AccountManagementPanel title="Pending invites">
-					<ListWindowToolbar
-						window={invites}
-						label="Search invites"
-						noun="invites"
-					/>
-					<ul css={listCss} data-testid="org-invites">
-						{invites.shown.map((invite) => (
-							<li key={invite.id} css={rowItemCss} data-testid="org-invite">
-								<div css={rowCss}>
-									<span aria-hidden="true" css={inviteIconCss}>
-										{renderIcon('mail', { size: '1.25rem' })}
-									</span>
-									<span css={rowTextCss}>
-										<span css={rowNameCss}>
-											{invite.inviteeEmail ??
-												(invite.inviteeUsername
-													? `@${invite.inviteeUsername}`
-													: 'Invite')}
-										</span>
-										<span css={rowDetailCss}>
-											{invite.kind === 'membership'
-												? invite.roleLabel
-												: 'Access grant'}{' '}
-											· Pending · Expires{' '}
-											{formatTimestampDate(invite.expiresAt)}
-										</span>
-									</span>
-									{invite.kind === 'membership' ? (
-										<Button
-											type="button"
-											disabled={pending}
-											data-testid="org-invite-revoke"
-											variant="danger"
-											onClick={() =>
-												post(
-													() =>
-														revokeMutation.mutateAsync({
-															...args,
-															inviteId: invite.id,
-														}),
-													'Invite revoked.',
-												)
-											}
-										>
-											{revokeMutation.isPending &&
-											revokeMutation.variables?.inviteId === invite.id
-												? 'Revoking…'
-												: 'Revoke'}
-										</Button>
-									) : null}
-								</div>
-							</li>
-						))}
-					</ul>
-					<ListWindowMore window={invites} />
-				</AccountManagementPanel>
+			{data.canManage ? (
+				<div ref={observeSection} css={{ minBlockSize: 1 }}>
+					{pendingInvites.isError ? (
+						<p role="status">Pending invites could not load.</p>
+					) : null}
+					{inviteRows.length > 0 ? (
+						<AccountManagementPanel title="Pending invites">
+							<ListWindowToolbar
+								window={invites}
+								label="Search invites"
+								noun="invites"
+							/>
+							<ul css={listCss} data-testid="org-invites">
+								{invites.shown.map((invite) => (
+									<li key={invite.id} css={rowItemCss} data-testid="org-invite">
+										<div css={rowCss}>
+											<span aria-hidden="true" css={inviteIconCss}>
+												{renderIcon('mail', { size: '1.25rem' })}
+											</span>
+											<span css={rowTextCss}>
+												<span css={rowNameCss}>
+													{invite.inviteeEmail ??
+														(invite.inviteeUsername
+															? `@${invite.inviteeUsername}`
+															: 'Invite')}
+												</span>
+												<span css={rowDetailCss}>
+													{invite.kind === 'membership'
+														? invite.roleLabel
+														: 'Access grant'}{' '}
+													· Pending · Expires{' '}
+													{formatTimestampDate(invite.expiresAt)}
+												</span>
+											</span>
+											{invite.kind === 'membership' ? (
+												<Button
+													type="button"
+													disabled={pending}
+													data-testid="org-invite-revoke"
+													variant="danger"
+													onClick={() =>
+														post(
+															() =>
+																revokeMutation.mutateAsync({
+																	...args,
+																	inviteId: invite.id,
+																}),
+															'Invite revoked.',
+														)
+													}
+												>
+													{revokeMutation.isPending &&
+													revokeMutation.variables?.inviteId === invite.id
+														? 'Revoking…'
+														: 'Revoke'}
+												</Button>
+											) : null}
+										</div>
+									</li>
+								))}
+							</ul>
+							<ListWindowMore window={invites} />
+						</AccountManagementPanel>
+					) : null}
+				</div>
 			) : null}
 		</AccountManagementShell>
 	)

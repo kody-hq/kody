@@ -45,6 +45,11 @@ export type AutomationRouting = {
 	parentRunId?: string | null
 	/** Workflow steps: a handed-off (still running) context run fails the step. */
 	needsResult?: boolean
+	/**
+	 * The budget (ms) this surface gets on Kody cloud. Unset means the
+	 * background budget; a synchronous webhook sets the interactive one.
+	 */
+	surfaceTimeoutMs?: number | null
 }
 
 /**
@@ -139,7 +144,10 @@ export async function routeAutomationRun(input: {
 						: null,
 				unknownChainRef: 'skip',
 				allowCloudFallbackOnStrictChain: setting === null,
-				automationDefaultTimeoutMs: backgroundExecutorTimeoutMs,
+				surfaceTimeoutMs: input.routing.needsResult
+					? backgroundExecutorTimeoutMs
+					: (input.routing.surfaceTimeoutMs ?? backgroundExecutorTimeoutMs),
+				...(input.routing.needsResult ? { workflowStep: true } : {}),
 				...(input.routing.internalHandler
 					? { automationHandler: input.routing.internalHandler }
 					: {}),
@@ -155,7 +163,7 @@ export type ContextRunDeferral = {
 	state: 'queued' | 'running'
 	runId: string
 	context: string
-	contextId?: string
+	contextId: string
 	expiresAt?: string
 }
 
@@ -242,7 +250,7 @@ export async function runAutomationOnContext(input: {
 					state: 'running',
 					runId: routed.runId,
 					context,
-					...(routed.metadata.id ? { contextId: routed.metadata.id } : {}),
+					contextId: routed.contextId,
 				},
 				metadata: routed.metadata,
 			}
@@ -266,6 +274,7 @@ export async function runAutomationOnContext(input: {
 					state: 'queued',
 					runId: routed.runId,
 					context: routed.contextName,
+					contextId: routed.contextId,
 					expiresAt,
 				},
 				metadata: routed.metadata,

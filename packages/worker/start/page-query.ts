@@ -3,14 +3,18 @@ import {
 	useQuery,
 	hashKey,
 	useSuspenseQuery,
-	type QueryKey,
 	type QueryClient,
 	type FetchQueryOptions,
+	type QueryFunctionContext,
+	type QueryKey,
 	type UseSuspenseQueryOptions,
 	type UseQueryOptions,
 } from '@tanstack/react-query'
-import { isNotFound } from '@tanstack/react-router'
+import { isNotFound, isRedirect, type AnyRoute } from '@tanstack/react-router'
+import { createIsomorphicFn } from '@tanstack/react-start'
 import type { ResolvedDocumentHead } from '#universal/document-head.ts'
+import { getRequestContext } from '#worker/request-context.ts'
+import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 
 export type PageQueryPolicy<TInput = unknown> = {
 	/** How long Query considers the data fresh. */
@@ -20,12 +24,46 @@ export type PageQueryPolicy<TInput = unknown> = {
 	freshAuthorization?: boolean | ((input: TInput) => boolean)
 }
 
+type PageSectionQueryOptions = Pick<
+	FetchQueryOptions<unknown, Error, unknown, QueryKey>,
+	'queryKey' | 'meta'
+> & {
+	queryFn?: {
+		bivarianceHack(context: QueryFunctionContext<QueryKey>): unknown
+	}['bivarianceHack']
+}
+
 /**
  * How recently a permission-sensitive read must have been sent to the server
  * for a navigation to accept it. Covers the gap between hovering a link and
  * clicking it, so the hover's read is the click's read.
  */
 export const freshAuthorizationWindowMs = 5_000
+export const pageRenderBudgetMs = { app: 1_000, marketing: 300 }
+export const forcedPageSectionDelayMs = 750
+
+const pageReadStartedAt = createIsomorphicFn()
+	.client(() => Date.now())
+	.server(() => getRequestContext()?.receivedAt ?? Date.now())
+
+const forcePageSectionsToStream = createIsomorphicFn()
+	.client(() => false)
+	.server(
+		() =>
+			import.meta.env.DEV &&
+			import.meta.env.VITE_KODY_PERF_PROBE === '1' &&
+			getRequestContext()?.request.headers.get('x-kody-perf-stream') === '1',
+	)
+
+const recordStreamedQuery = createIsomorphicFn()
+	.client((_queryKey: QueryKey) => {})
+	.server((queryKey: QueryKey) => {
+		getRequestContext()?.serverTiming.push({
+			name: 'streamed',
+			durationMs: 0,
+			desc: String(queryKey[2] ?? queryKey[0] ?? ''),
+		})
+	})
 
 type ReadTimes = {
 	/** When the read now in flight was sent. */
@@ -77,12 +115,17 @@ export function createPageQuery<TInput, TData>(
 		})
 }
 
-/** Surface not-found errors from background reads even when data is cached. */
+/** Surface access failures from background reads even when data is cached. */
 export function usePageQuery<TData, TKey extends QueryKey>(
 	options: UseSuspenseQueryOptions<TData, Error, TData, TKey>,
 ) {
 	const result = useSuspenseQuery(options)
-	if (isNotFound(result.error)) throw result.error
+	if (
+		isNotFound(result.error) ||
+		isPermissionDeniedError(result.error) ||
+		isRedirect(result.error)
+	)
+		throw result.error
 	return result
 }
 
@@ -180,12 +223,13 @@ export async function ensurePageQuery<TData, TKey extends QueryKey>(
 		await client.cancelQueries({ queryKey: options.queryKey, exact: true })
 		return client.fetchQuery({ ...options, staleTime: 0 })
 	}
-	// Explicit invalidation requires authoritative data; elapsed age alone is SWR.
-	if (state?.isInvalidated) return client.fetchQuery(options)
 	return client.ensureQueryData({ ...options, revalidateIfStale: true })
 }
 
-/** Return a head fallback and, when present, its Query key instead of the page payload. */
+/**
+ * Load the main page and return its document-head fallback and key, if present.
+ * Optional section reads run in parallel and wait only up to the render budget.
+ */
 export async function loadPageQuery<
 	TData extends object,
 	TKey extends QueryKey,
@@ -193,8 +237,82 @@ export async function loadPageQuery<
 	client: QueryClient,
 	options: FetchQueryOptions<TData, Error, TData, TKey>,
 	preload: boolean,
+	pageOptions: {
+		sections?: ReadonlyArray<PageSectionQueryOptions>
+		route?: AnyRoute
+	} = {},
 ) {
-	const data = await ensurePageQuery(client, options, preload)
+	const startedAt = pageReadStartedAt()
+	const sections = pageOptions.sections ?? []
+	const forceStream = forcePageSectionsToStream()
+	const sectionReads = sections.map((section) => {
+		const queryFn = section.queryFn
+		const sectionOptions =
+			forceStream && typeof queryFn === 'function'
+				? {
+						...section,
+						queryFn: async (context: Parameters<typeof queryFn>[0]) => {
+							await new Promise<void>((resolve) =>
+								setTimeout(resolve, forcedPageSectionDelayMs),
+							)
+							return queryFn(context)
+						},
+					}
+				: section
+		return ensurePageQuery(client, sectionOptions, preload).then(
+			() => undefined,
+			(error: unknown) => {
+				console.error('page section read failed', section.queryKey[2], error)
+			},
+		)
+	})
+	const sectionSettled = Promise.all(sectionReads).then(() => true)
+	const marketing =
+		(
+			pageOptions.route?.options.staticData as
+				| { anonymousDocumentCache?: string }
+				| undefined
+		)?.anonymousDocumentCache === 'marketing'
+	const budgetMs = forceStream
+		? 0
+		: marketing
+			? pageRenderBudgetMs.marketing
+			: pageRenderBudgetMs.app
+	const deadline = startedAt + budgetMs
+	const dataPromise = ensurePageQuery(client, options, preload)
+	if (sections.length > 0) {
+		let timeout: ReturnType<typeof setTimeout> | undefined
+		try {
+			await Promise.all([
+				dataPromise,
+				Promise.race([
+					sectionSettled,
+					new Promise<void>((resolve) => {
+						timeout = setTimeout(
+							() => {
+								for (const section of sections) {
+									const state = client.getQueryState(section.queryKey)
+									if (
+										state?.fetchStatus === 'fetching' &&
+										state.data === undefined
+									) {
+										recordStreamedQuery(section.queryKey)
+									}
+								}
+								resolve()
+							},
+							Math.max(0, deadline - Date.now()),
+						)
+					}),
+				]),
+			])
+		} finally {
+			if (timeout) clearTimeout(timeout)
+		}
+	} else {
+		await dataPromise
+	}
+	const data = await dataPromise
 	const head = ('head' in data ? data.head : undefined) as
 		| ResolvedDocumentHead
 		| undefined

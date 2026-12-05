@@ -32,7 +32,7 @@ test('status incident maintenance route authenticates, validates, and fans out i
 		component: 'app_db',
 		detail: 'timeout',
 		startedAt: '2026-08-17T01:11:00.000Z',
-		statusUrl: 'https://status.kody.codes',
+		statusUrl: 'https://status.kody.build',
 	})
 	const pending: Array<Promise<unknown>> = []
 	const ctx = {

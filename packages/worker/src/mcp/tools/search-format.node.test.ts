@@ -294,7 +294,9 @@ test('search formatting keeps entity refs and generates safe, runnable usage sni
 		id: 'secret "name"',
 		entityRef: 'secret:secret "name"',
 	})
-	expect(usageOf(structuredMatches[2])).not.toContain('{{secret:')
+	expect(usageOf(structuredMatches[2])).toContain(
+		'credential.named("secret \\"name\\"")',
+	)
 
 	const githubConfig = {
 		name: 'github',
@@ -366,6 +368,44 @@ test('search formatting keeps entity refs and generates safe, runnable usage sni
 	)
 	expect(leanIntegrationDetail.markdown).not.toContain('package:github')
 	expect(leanIntegrationDetail.markdown).not.toContain('listing-1')
+})
+
+test('secret search usage teaches scoped credential clients, never the legacy placeholder', () => {
+	const legacyPlaceholder = /\{\{\s*secret/
+	for (const name of ['openaiKey', 'secret "name"']) {
+		const usage = usageOf(
+			slim([{ type: 'secret', name, description: 'Saved secret.' }])[0],
+		)
+		expect(usage).not.toMatch(legacyPlaceholder)
+		expect(usage).toContain('from "kody:runtime"')
+		expect(usage).toContain(`credential.named(${JSON.stringify(name)})`)
+		expect(usage).toContain('credential(key)')
+	}
+
+	const detail = formatEntityDetailMarkdown({
+		type: 'secret',
+		id: 'openaiKey',
+		title: 'openaiKey',
+		description: 'OpenAI API key',
+		row: {
+			name: 'openaiKey',
+			scope: 'user',
+			description: 'OpenAI API key',
+			packageId: null,
+			updatedAt: '2026-12-01T00:00:00.000Z',
+			credentialId: 'cred-openai',
+		},
+	})
+	expect(detail.markdown).not.toMatch(legacyPlaceholder)
+	expect(detail.markdown).not.toMatch(/placeholder/i)
+	expect(detail.markdown).toContain('credential.named("openaiKey")')
+	expect(detail.markdown).toContain('credential(key)')
+	expect(detail.markdown).toContain('--credential key=id:cred-openai')
+	expect(detail.structured).toMatchObject({
+		type: 'secret',
+		usage: expect.stringContaining('credential.named("openaiKey")'),
+	})
+	expect(JSON.stringify(detail.structured)).not.toMatch(legacyPlaceholder)
 })
 
 test('package entity detail is a slim index with explicit follow-up, webhook challenges, and agent docs', () => {

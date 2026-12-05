@@ -4,11 +4,10 @@ import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { ConnectCredentialRoute } from '../pages/connect-credential.tsx'
 import { loadCredentialsPage } from '#start/server/credentials'
 import { documentHead } from '../components/document-head.ts'
-const pageQuery = createPageQuery('loadCredentialsPage', loadCredentialsPage, {
-	freshAuthorization: true,
-})
+const pageQuery = createPageQuery('loadCredentialsPage', loadCredentialsPage)
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/credentials_/new')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'credentials', suffix: ['new'] },
 		navigation: { rail: 'workspace', item: 'credentials' },
 		orgScope: { section: 'credentials' },

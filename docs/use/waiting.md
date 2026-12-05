@@ -8,7 +8,11 @@ the header to the left of the avatar; the avatar goes to your public profile
 Items are derived from live account state. They disappear when the gate clears.
 There is no read/unread mark, archive, or notification table.
 
-The empty state is **Nothing is waiting on you.**
+Start with [what shows up](#what-shows-up), or see
+[how Waiting differs from Activity and Email](#not-activity-not-email) and
+[how to ask your agent](#ask-your-agent). The page loads reminders and
+invitations first, then adds status and setup cards. Its empty state is
+**Nothing is waiting on you.**
 
 ## What shows up
 
@@ -27,7 +31,9 @@ Typical items:
   this card goes only to the person who turned the automation on, never to the
   rest of the org. It clears on the next event once access is back
 - update an expired user-scope secret (up to three, then a “more” card)
-- review a locked package (published code stays put until you promote or unlock)
+- review open merge requests (one card per package with the open count;
+  [requires `package:publish` on that package](../../packages/worker/src/mcp/waiting/merge-request-signals.node.test.ts))
+- approve a publish held for new capabilities
 - confirm a pending email change
 - a plan resource at its cap
 - an elevated **open** error rate (one card that points at Activity; ignored and

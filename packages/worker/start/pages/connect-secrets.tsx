@@ -1,12 +1,11 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
-import { connectSecretsInput } from '../connect-input.ts'
+import { connectSecretsHrefInput } from '../connect-input.ts'
 import {
 	approveSecretAccess,
 	rejectSecretAccess,
 } from '#start/server/account-mutations'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
-import { routes } from '#universal/routes.ts'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
 import { buildHumanApprovalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
@@ -18,6 +17,10 @@ import { useRouteContext } from '@tanstack/react-router'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { ConnectSecretsPlacementApproval } from './connect-secrets-placement.tsx'
+import {
+	ConnectSecretsOrg,
+	connectSecretsCredentialsHref,
+} from './connect-secrets-org.tsx'
 
 import {
 	type ApprovalAction,
@@ -65,10 +68,8 @@ export function ConnectSecretsRoute({
 	const [completed, setCompleted] = useState<ApprovalAction | null>(null)
 	const capture = useSubmitterScope()
 	const captureScope = () => ({
-		queryKey: connectSecretsQuery(
-			actorKey,
-			connectSecretsInput(new URL(href, 'https://kody.local').search),
-		).queryKey,
+		queryKey: connectSecretsQuery(actorKey, connectSecretsHrefInput(href))
+			.queryKey,
 		invalidate: invalidatePages,
 	})
 	const reconcile = async (
@@ -108,13 +109,8 @@ export function ConnectSecretsRoute({
 		const isCurrent = capture()
 		setMessage(null)
 		try {
-			const url = new URL(href, 'https://kody.local')
-			const input = {
-				data: {
-					orgSlug: url.searchParams.get('org') ?? undefined,
-					refresh: connectSecretsInput(url.search),
-				},
-			}
+			const refresh = connectSecretsHrefInput(href)
+			const input = { data: { orgSlug: refresh.orgSlug, refresh } }
 			if (action === 'approve') await approve.mutateAsync(input)
 			else await reject.mutateAsync(input)
 			if (isCurrent()) setCompleted(action)
@@ -181,7 +177,9 @@ export function ConnectSecretsRoute({
 				</p>
 			</header>
 
-			{data?.approvalError ? (
+			{completed ? null : <ConnectSecretsOrg data={data} href={href} />}
+
+			{data?.approvalError && !data.approvalOtherOrgs?.length ? (
 				<section
 					css={{
 						...cardCss,
@@ -292,7 +290,7 @@ export function ConnectSecretsRoute({
 					</div>
 					{showBackToSecrets ? (
 						<Button
-							href={routes.accountCredentials.href()}
+							href={connectSecretsCredentialsHref(data)}
 							variant="secondary"
 							size="md"
 						>

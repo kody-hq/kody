@@ -3,12 +3,15 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
-const directories: string[] = []
+const directories: Array<string> = []
 afterEach(() => {
 	for (const directory of directories.splice(0))
 		rmSync(directory, { recursive: true, force: true })
 })
-function build(clientSources: string[], serverSources: string[] = []) {
+function build(
+	clientSources: Array<string>,
+	serverSources: Array<string> = [],
+) {
 	const root = mkdtempSync(join(tmpdir(), 'kody-build-boundary-'))
 	directories.push(root)
 	for (const [environment, sources] of [
@@ -39,6 +42,15 @@ test('build verification rejects server-only OAuth and rasterization sources in 
 		expect(build([source])).toThrow(
 			'server-only OAuth or image rasterization modules',
 		)
+		expect(build([], [source])).not.toThrow()
+	}
+})
+test('build verification rejects Node builtin stubs in client bundles', () => {
+	for (const source of [
+		'../../../__vite-browser-external',
+		'../../../__vite-browser-external:node:async_hooks',
+	]) {
+		expect(build([source])).toThrow('Node builtin imports reached the client')
 		expect(build([], [source])).not.toThrow()
 	}
 })

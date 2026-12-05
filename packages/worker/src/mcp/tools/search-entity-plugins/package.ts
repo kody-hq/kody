@@ -745,6 +745,11 @@ export const packageSearchEntityPlugin = {
 				webhook.verification?.type === 'hmac-sha1'
 					? (webhook.verification.signedPayload ?? null)
 					: null,
+			formFields:
+				webhook.verification?.type === 'hmac-sha256' ||
+				webhook.verification?.type === 'hmac-sha1'
+					? (webhook.verification.formFields ?? null)
+					: null,
 			challenge: webhook.challenge ?? null,
 		}))
 		const appEntry = detail.manifest.kody.app?.entry ?? null
@@ -822,6 +827,7 @@ export const packageSearchEntityPlugin = {
 				...webhooks.map((webhook) => {
 					const replayParts = [
 						webhook.signedPayload ? `signed ${webhook.signedPayload}` : null,
+						webhook.formFields ? `form fields ${webhook.formFields}` : null,
 						webhook.replay?.timestampHeader
 							? `timestamp ${webhook.replay.timestampHeader}${webhook.replay.timestampFormat ? ` ${webhook.replay.timestampFormat}` : ''}`
 							: null,

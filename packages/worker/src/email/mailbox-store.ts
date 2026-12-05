@@ -718,10 +718,16 @@ export class MailboxStore {
 		return null
 	}
 
-	getMessage(messageId: string): MailboxMessageRecord | null {
+	getMessage(
+		messageId: string,
+		includeTextBody = true,
+	): MailboxMessageRecord | null {
+		const columns = includeTextBody
+			? '*'
+			: `${mailboxMessageMetadataColumns}, html_body`
 		const row = this.sql
 			.exec<Record<string, SqlStorageValue>>(
-				`SELECT * FROM email_messages WHERE id = ? LIMIT 1`,
+				`SELECT ${columns} FROM email_messages WHERE id = ? LIMIT 1`,
 				assertMailboxNonEmptyString(messageId, 'messageId'),
 			)
 			.toArray()[0]

@@ -35,7 +35,7 @@ function componentSnapshot(
 
 function snapshot(overrides: Partial<StatusSnapshot> = {}): StatusSnapshot {
 	return {
-		generatedAt: '2026-08-04T12:00:00.000Z',
+		generatedAt: '2026-08-06T12:00:00.000Z',
 		overallStatus: 'operational',
 		components: statusComponents.map((component) =>
 			componentSnapshot({ id: component.id, name: component.name }),
@@ -81,6 +81,90 @@ const providerIncident = (shortlink: string): ProviderIncident => ({
 const missing = (html: string, fragments: Array<string>) =>
 	fragments.filter((fragment) => !html.includes(fragment))
 const commitUrl = 'https://github.com/kody-hq/kody/commit/'
+
+test('component history keeps 90 dated slots with one tracked day or no data', () => {
+	const html = renderStatusPage(
+		snapshot({
+			generatedAt: '2026-12-05T12:00:00.000Z',
+			components: [
+				componentSnapshot({
+					id: 'package_execution',
+					name: 'Package execution',
+					uptimePct: 75.27,
+					days: [
+						{
+							day: '2026-12-05',
+							total: 465,
+							failed: 115,
+							incidentMinutes: 115,
+						},
+					],
+				}),
+				componentSnapshot({
+					status: 'unknown',
+					latencyMs: null,
+					uptimePct: null,
+					days: [],
+				}),
+			],
+		}),
+	)
+
+	const rows = Array.from(
+		html.matchAll(
+			/<div class="bars">((?:<div class="bar[^"]*" title="[^"]*"><\/div>)+)<\/div>/g,
+		),
+		(match) => match[1] ?? '',
+	)
+	expect(rows).toHaveLength(2)
+	expect(rows[0]?.match(/class="bar-vacant"/g)).toHaveLength(89)
+	expect(rows[0]?.match(/class="bar bad"/g)).toHaveLength(1)
+	expect(rows[0]).toMatch(
+		/^<div class="bar-vacant" title="2026-09-07: no data"/,
+	)
+	expect(rows[0]).toMatch(
+		/<div class="bar bad" title="2026-12-05: 115 min incident · 75\.27% up"><\/div>$/,
+	)
+	expect(rows[1]?.match(/class="bar-vacant"/g)).toHaveLength(90)
+	expect(html).toContain(
+		'<span>2026-09-07</span><span>75.27% uptime (1 day)</span><span>2026-12-05</span>',
+	)
+	expect(html).toContain(
+		'<span>2026-09-07</span><span>no data yet</span><span>2026-12-05</span>',
+	)
+})
+
+test('manual copy uses safe Markdown and includes a public incident timeline and PWA enrollment', () => {
+	const startedAt = '2026-08-04T12:00:00.000Z'
+	const html = renderStatusPage(
+		snapshot({
+			manualIncidents: [
+				{
+					id: 8,
+					startedAt,
+					resolvedAt: null,
+					title: 'Some requests delayed',
+					bodyMarkdown:
+						'A **delay** occurred. <script>alert(1)</script> [unsafe](javascript:alert(1)) [safe](https://example.com/)',
+					impact: 'degraded',
+					components: ['package_execution'],
+					updates: [
+						{ at: startedAt, action: 'create', note: 'Investigating.' },
+					],
+				},
+			],
+		}),
+	)
+	expect(html).toContain('id="manual-incident-8"')
+	expect(html).toContain('Degraded performance · Package execution')
+	expect(html).toContain('<strong>delay</strong>')
+	expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+	expect(html).not.toContain('href="javascript:')
+	expect(html).toContain('href="https://example.com/"')
+	expect(html).toContain('Opened: Investigating.')
+	expect(html).toContain('href="/status.webmanifest"')
+	expect(html).toContain('adminStatusPushEnrollment')
+})
 
 test('status page renders components, incidents, unknown state, and escapes detail html', () => {
 	const healthy = renderStatusPage(snapshot())
@@ -199,13 +283,13 @@ test('status page renders components, incidents, unknown state, and escapes deta
 	).toEqual([])
 
 	expect(
-		faviconIcoRedirectLocation('https://status.kody.codes/favicon.ico', 'down'),
-	).toBe(`https://status.kody.codes${statusFaviconPath('down')}`)
+		faviconIcoRedirectLocation('https://status.kody.build/favicon.ico', 'down'),
+	).toBe(`https://status.kody.build${statusFaviconPath('down')}`)
 
 	const maintenance = renderMaintenancePage()
 	expect(
 		missing(maintenance, [
-			'href="https://status.kody.codes/"',
+			'href="https://status.kody.build/"',
 			`href="${statusFaviconPath('unknown')}"`,
 		]),
 	).toEqual([])

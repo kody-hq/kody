@@ -34,6 +34,8 @@ import {
 import { toHex } from '@kody-internal/shared/hex.ts'
 import {
 	isOrgPermission,
+	readStoredOrgPermissions,
+	rollbackReadableOrgPermission,
 	withoutRetiredOrgPermissions,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
@@ -42,11 +44,12 @@ import {
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import type {
-	OrgRole,
-	RequestBilling,
-	RequestContext,
-	RequestCredential,
+import {
+	orgRoles,
+	type OrgRole,
+	type RequestBilling,
+	type RequestContext,
+	type RequestCredential,
 } from '@kody-internal/shared/request-context.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import { newRunCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
@@ -66,7 +69,6 @@ export const packageAppAnonymousVisitTicketPrefix = 'kva1.'
 const ticketPurpose = 'kody-package-app-visit@v1'
 const anonymousTicketPurpose = 'kody-package-app-anonymous-visit@v1'
 const signingInfo = new TextEncoder().encode('kody-package-app-visit-ticket-v1')
-const orgRoles: ReadonlyArray<OrgRole> = ['owner', 'admin', 'member', 'billing']
 
 export type PackageAppVisitAudience = {
 	host: string
@@ -290,7 +292,8 @@ function isStoredVisitTicket(value: unknown): value is StoredVisitTicket {
 		isText(record.od) &&
 		isNonEmptyText(record.sub) &&
 		isText(record.vu) &&
-		(record.role === null || orgRoles.includes(record.role as OrgRole)) &&
+		(record.role === null ||
+			(orgRoles as ReadonlyArray<string>).includes(record.role as OrgRole)) &&
 		isNonEmptyText(record.binding) &&
 		(record.grantId === null || isText(record.grantId)) &&
 		Array.isArray(record.scopes) &&
@@ -298,7 +301,9 @@ function isStoredVisitTicket(value: unknown): value is StoredVisitTicket {
 		(record.cs === undefined ||
 			record.cs === null ||
 			(Array.isArray(record.cs) &&
-				withoutRetiredOrgPermissions(record.cs).every(isOrgPermission))) &&
+				withoutRetiredOrgPermissions(record.cs)
+					.map(rollbackReadableOrgPermission)
+					.every(isOrgPermission))) &&
 		(record.cp === undefined || record.cp === null || isText(record.cp)) &&
 		(record.cpi === undefined || record.cpi === null || isText(record.cpi)) &&
 		(record.cpc === undefined ||
@@ -323,7 +328,7 @@ function claimsFromStored(stored: StoredVisitTicket): PackageAppVisitClaims {
 			...(stored.cs || stored.cpi
 				? {
 						credential: {
-							scopes: (stored.cs as Array<OrgPermission> | undefined) ?? null,
+							scopes: stored.cs ? readStoredOrgPermissions(stored.cs) : null,
 							...(stored.cpi
 								? {
 										profileId: stored.cpi,
@@ -354,7 +359,7 @@ function claimsFromStored(stored: StoredVisitTicket): PackageAppVisitClaims {
 		credentialClientBinding: stored.binding,
 		grantId: stored.grantId,
 		scopes: stored.scopes,
-		credentialScopes: (stored.cs as Array<OrgPermission> | undefined) ?? null,
+		credentialScopes: stored.cs ? readStoredOrgPermissions(stored.cs) : null,
 		credentialProfileId: stored.cpi ?? null,
 		...(stored.cpi && stored.cpc?.at(-1) === stored.cpi
 			? { credentialProfileChain: stored.cpc }

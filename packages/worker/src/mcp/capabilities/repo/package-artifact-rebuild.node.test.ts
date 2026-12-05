@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as IsolatedArtifactRebuildModule from '#worker/repo/isolated-artifact-rebuild.ts'
+import { uploadedBuildPersistBatchBytes } from '#worker/publish-offload/policy.ts'
 
 import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
 
@@ -258,10 +259,13 @@ test('isolated rebuild lists then stages once, chunks targets per isolate with b
 		sampleTargets.slice(4, 8),
 	])
 
+	// Staging refreshes are spaced at least a second apart (KV write limit).
+	const dateNow = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1_000)
 	gate.releaseAll()
 	await vi.waitFor(() => {
 		expect(run).toHaveBeenCalledTimes(3)
 	})
+	dateNow.mockRestore()
 	expect(touch).toHaveBeenCalledWith(stagingKey)
 	expect(runTargets(run)[2]).toEqual(sampleTargets.slice(8))
 	gate.releaseAll()
@@ -319,6 +323,49 @@ test('isolated rebuild skips already-built or unchanged targets and does not sta
 	expect(mockModule.stagePublishedPackageArtifactRebuild).not.toHaveBeenCalled()
 })
 
+test('a package with many exports loads current artifacts in bounded passes, not all at once', async () => {
+	// A large package (kody-factory has 150 artifact targets) used to hydrate
+	// every current bundle into one isolate before checking any of them.
+	const manyTargets = Array.from({ length: 150 }, (_, index) => ({
+		kind: 'module' as const,
+		artifactName: `./export-${index}`,
+		entryPoint: `src/export-${index}.ts`,
+		bundleKind: 'module' as const,
+	}))
+	const { run } = setup({ targets: manyTargets })
+	let inFlightTargets = 0
+	let maxInFlightTargets = 0
+	mockModule.loadPublishedBundleArtifactsForPackageTargets.mockImplementation(
+		async (input: { targets: Array<Target> }) => {
+			inFlightTargets = input.targets.length
+			maxInFlightTargets = Math.max(maxInFlightTargets, inFlightTargets)
+			return new Map()
+		},
+	)
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockImplementation(
+		async (input: { target: Target }) => {
+			expect(inFlightTargets).toBeGreaterThan(0)
+			return input.target.entryPoint.endsWith('-0.ts')
+		},
+	)
+
+	expect(await rebuild()).toEqual({
+		rebuiltTargetCount: 149,
+		remainingTargetCount: 0,
+	})
+
+	const loadCalls =
+		mockModule.loadPublishedBundleArtifactsForPackageTargets.mock.calls.map(
+			(call) => (call[0] as { targets: Array<Target> }).targets,
+		)
+	expect(maxInFlightTargets).toBeLessThanOrEqual(16)
+	expect(loadCalls.flat()).toEqual(manyTargets)
+	expect(
+		mockModule.isPublishedPackageArtifactBuiltForCommit,
+	).toHaveBeenCalledTimes(150)
+	expect(runTargets(run).flat()).toEqual(manyTargets.slice(1))
+})
+
 test('force rebuilds already-built targets so already_published can repair stale same-commit artifacts', async () => {
 	const { run, discard } = setup()
 	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
@@ -346,7 +393,7 @@ test('force rebuilds already-built targets so already_published can repair stale
 
 test('rebuild failure stops later chunks and reports succeeded versus failed for isolated and fallback paths', async () => {
 	const failurePattern =
-		/Succeeded: \{ kind "module", artifact "\.", entry "src\/a\.ts", bundle "module" \}.+Failed:.+bundle b failed/
+		/Failed:.+bundle b failed.+Succeeded: \{ kind "module", artifact "\.", entry "src\/a\.ts", bundle "module" \}/
 	const isB = (target: Target) => target.artifactName === './b'
 
 	const run = vi.fn(async (input: { targets: Array<Target> }) => ({
@@ -647,6 +694,81 @@ test('mixed caller and platform rebuild failures keep a platform cause for Sentr
 	})
 })
 
+test('an isolate reset with several builds retries them in smaller chunks instead of failing them all', async () => {
+	const run = vi.fn(async (input: { targets: Array<Target> }) =>
+		input.targets.length > 1
+			? {
+					ok: false,
+					message: 'isolate limit',
+					retrySmallerBatch: true,
+					results: input.targets.map((target) => ({
+						ok: false,
+						message: 'isolate limit',
+						target,
+					})),
+				}
+			: {
+					ok: true,
+					message: 'rebuilt',
+					results: input.targets.map((target) => ({
+						ok: true,
+						message: 'rebuilt',
+						target,
+					})),
+				},
+	)
+	setup({ targets: sampleTargets.slice(0, 4), run })
+
+	await expect(rebuild()).resolves.toMatchObject({ rebuiltTargetCount: 4 })
+	expect(runTargets(run)).toEqual([
+		sampleTargets.slice(0, 4),
+		sampleTargets.slice(0, 2),
+		[sampleTargets[0]],
+		[sampleTargets[1]],
+		sampleTargets.slice(2, 4),
+		[sampleTargets[2]],
+		[sampleTargets[3]],
+	])
+})
+
+test('a build over the limits on its own states the cause, the targets, and the guidance once, as a caller error', async () => {
+	const { isUserCodeError } = await import('#worker/user-code-error.ts')
+	const { isolatedRunnerResourceLimitAdvice, publishOutsideCloudAdvice } =
+		await import('#worker/repo/isolated-runner-limit-message.ts')
+	const limitMessage = `The build exceeded the isolated rebuild runner's memory or CPU limits even on its own. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`
+	const sameBuild = [
+		sampleTargets[0]!,
+		{ ...sampleTargets[0]!, kind: 'job' as const, artifactName: 'daily' },
+	] as Array<Target>
+	const run = vi.fn(async (input: { targets: Array<Target> }) => ({
+		ok: false,
+		message: limitMessage,
+		results: input.targets.map((target) => ({
+			ok: false,
+			message: limitMessage,
+			target,
+		})),
+	}))
+	setup({ targets: sameBuild, run })
+
+	const error = await rebuild().catch((caught: unknown) => caught)
+	expect(isUserCodeError(error)).toBe(true)
+	const message = String((error as Error).message)
+	const count = (text: string) => message.split(text).length - 1
+	expect(
+		count("This package is near Kody cloud's build CPU or memory limit."),
+	).toBe(1)
+	expect(count('guide:heavy_work_offload')).toBe(1)
+	expect(count('entry "src/a.ts"')).toBe(2)
+	expect(message).toContain(
+		'Failed: { kind "module", artifact ".", entry "src/a.ts", bundle "module" }, { kind "job", artifact "daily", entry "src/a.ts", bundle "module" }: The build exceeded',
+	)
+	expect(message).not.toContain('Re-run the publish capability')
+	// The cause leads, so a capped message keeps it ahead of succeeded targets.
+	expect(message.indexOf('Failed:')).toBeLessThan(message.indexOf('Succeeded:'))
+	expect(run).toHaveBeenCalledTimes(1)
+})
+
 test('optional targets skip listing and only rebuild the supplied set', async () => {
 	const selected = sampleTargets.slice(0, 2)
 	const run = vi.fn(async (input: { targets: Array<Target> }) => ({
@@ -718,7 +840,7 @@ function storedResults(targets: Array<ManyExportTarget>, skipped = false) {
 }
 
 test('an uploaded build is stored in bounded batches and serves only after every batch', async () => {
-	const { uploadedBuildPersistChunkSize } =
+	const { uploadedBuildPersistMaxBuildsPerBatch } =
 		await import('#worker/repo/isolated-artifact-rebuild.ts')
 	const persistUploaded = vi.fn(
 		async (
@@ -745,10 +867,12 @@ test('an uploaded build is stored in bounded batches and serves only after every
 	const batches = persistUploaded.mock.calls.map((call) => call[0].targets)
 	// Per-invocation work is bounded by the batch size, not by the package.
 	for (const batch of batches) {
-		expect(batch.length).toBeLessThanOrEqual(uploadedBuildPersistChunkSize)
+		expect(batch.length).toBeLessThanOrEqual(
+			uploadedBuildPersistMaxBuildsPerBatch,
+		)
 	}
 	expect(batches).toHaveLength(
-		Math.ceil(manyExportTargets.length / uploadedBuildPersistChunkSize),
+		Math.ceil(manyExportTargets.length / uploadedBuildPersistMaxBuildsPerBatch),
 	)
 	expect(batches.flat()).toEqual(manyExportTargets)
 	expect(persistUploaded.mock.calls[0]?.[0]).toMatchObject({
@@ -768,6 +892,124 @@ test('an uploaded build is stored in bounded batches and serves only after every
 	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
 	expect(discard).toHaveBeenCalledWith(stagingKey)
 	expect(mockModule.rebuildPublishedPackageArtifact).not.toHaveBeenCalled()
+})
+
+test('large uploaded targets start in smaller batches and linked bytes can split them further', async () => {
+	const targets = manyExportTargets.slice(0, 11)
+	const uploadedBytes = Math.round(1.7 * 1024 * 1024)
+	const linkedBytes = 512 * 1024
+	const persisted: Array<ManyExportTarget> = []
+	const persistUploaded = vi.fn(
+		async ({ targets }: { targets: Array<ManyExportTarget> }) => {
+			expect(targets.length * uploadedBytes).toBeLessThanOrEqual(
+				uploadedBuildPersistBatchBytes,
+			)
+			if (
+				targets.length * (uploadedBytes + linkedBytes) >
+				uploadedBuildPersistBatchBytes
+			) {
+				return {
+					ok: false,
+					message: 'split',
+					results: [],
+					retrySmallerBatch: true,
+				}
+			}
+			persisted.push(...targets)
+			return { ok: true, message: 'stored', results: storedResults(targets) }
+		},
+	)
+	setup({ persistUploaded })
+	mockModule.stageUploadedPublishBuild.mockResolvedValueOnce({
+		ok: true,
+		stagingKey,
+		targets: targets.map((target) => ({ target, uploadedBytes })),
+	})
+
+	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+		rebuiltTargetCount: targets.length,
+	})
+	expect(
+		persistUploaded.mock.calls.map(([input]) => input.targets.length),
+	).toContain(3)
+	expect(persisted).toHaveLength(targets.length)
+	expect(persisted).toEqual(expect.arrayContaining(targets))
+	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+})
+
+test('concurrent split batches share a staging refresh without hitting the KV write limit', async () => {
+	const targets = manyExportTargets.slice(0, 7)
+	let now = 0
+	let lastWrite = 0
+	const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	const persisted: Array<ManyExportTarget> = []
+	const persistUploaded = vi.fn(
+		async ({ targets }: { targets: Array<ManyExportTarget> }) => {
+			now = 1_000
+			if (targets.length === 3) {
+				return {
+					ok: false,
+					message: 'split',
+					results: [],
+					retrySmallerBatch: true,
+				}
+			}
+			persisted.push(...targets)
+			return { ok: true, message: 'stored', results: storedResults(targets) }
+		},
+	)
+	const { touch } = setup({ persistUploaded })
+	touch.mockImplementation(async () => {
+		if (now - lastWrite < 1_000) throw new Error('KV PUT failed: 429')
+		lastWrite = now
+	})
+	mockModule.stageUploadedPublishBuild.mockResolvedValueOnce({
+		ok: true,
+		stagingKey,
+		targets: targets.map((target) => ({
+			target,
+			uploadedBytes: Math.round(1.7 * 1024 * 1024),
+		})),
+	})
+
+	try {
+		await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+			rebuiltTargetCount: targets.length,
+		})
+		expect(persisted).toHaveLength(targets.length)
+		expect(persisted).toEqual(expect.arrayContaining(targets))
+		expect(touch).toHaveBeenCalledExactlyOnceWith(stagingKey)
+		expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+	} finally {
+		clock.mockRestore()
+	}
+})
+
+test('an upload above the batch byte budget is tried in its own isolate', async () => {
+	const targets = manyExportTargets.slice(0, 3)
+	const persistUploaded = vi.fn(
+		async ({ targets }: { targets: Array<ManyExportTarget> }) => ({
+			ok: true,
+			message: 'stored',
+			results: storedResults(targets),
+		}),
+	)
+	setup({ persistUploaded })
+	mockModule.stageUploadedPublishBuild.mockResolvedValueOnce({
+		ok: true,
+		stagingKey,
+		targets: targets.map((target, index) => ({
+			target,
+			uploadedBytes: index === 1 ? uploadedBuildPersistBatchBytes + 1 : 80_000,
+		})),
+	})
+
+	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+		rebuiltTargetCount: targets.length,
+	})
+	expect(persistUploaded.mock.calls.map(([input]) => input.targets)).toEqual(
+		targets.map((target) => [target]),
+	)
 })
 
 test('a failed uploaded-build batch keeps the commit off serving, and a retry resumes after the stored batches', async () => {

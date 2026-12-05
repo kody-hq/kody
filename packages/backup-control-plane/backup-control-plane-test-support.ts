@@ -301,7 +301,7 @@ function engineTreatsAsTerminal(error: unknown): boolean {
 /** Workflow engine double that retries like the engine and records every attempt. */
 export class RetryingWorkflowStep implements BackupRuntimeStep {
 	attempts = 0
-	readonly names: string[] = []
+	readonly names: Array<string> = []
 
 	async do<T>(
 		name: string,

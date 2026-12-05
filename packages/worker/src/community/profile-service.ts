@@ -1,6 +1,7 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	ownerIdFromStored,
+	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { invalidateCommunityPublicCache } from '#app/data-cache.ts'
@@ -61,11 +62,7 @@ function toCommunityProfileRecord(input: {
 async function loadCommunityProfileFromRow(input: {
 	env: Env
 	row: UserSocialRow
-	includePrivate: boolean
-}): Promise<CommunityProfileRecord | null> {
-	if (input.row.profile_visibility === 'private' && !input.includePrivate) {
-		return null
-	}
+}): Promise<CommunityProfileRecord> {
 	const stableUserId = resolveStableUserIdFromRow(input.row)
 	// Inventory is keyed by personal org id, not person id (ADR 0063 / #3053).
 	const ownerOrgId = personalOrgIdFromUserRow(input.row)
@@ -86,13 +83,25 @@ export async function getCommunityProfileByUsername(input: {
 	username: string
 	includePrivate?: boolean
 }): Promise<CommunityProfileRecord | null> {
+	const profile = await prepareCommunityProfileByUsername(input)
+	return profile ? profile.loadDetails() : null
+}
+
+/** Resolve the profile header and defer loading its details until requested. */
+export async function prepareCommunityProfileByUsername(input: {
+	env: Env
+	username: string
+	includePrivate?: boolean
+}) {
 	const row = await getUserSocialRowByUsername(input.env.APP_DB, input.username)
-	if (!row) return null
-	return await loadCommunityProfileFromRow({
-		env: input.env,
-		row,
-		includePrivate: input.includePrivate ?? false,
-	})
+	if (!row || (row.profile_visibility === 'private' && !input.includePrivate))
+		return null
+	return {
+		username: row.username,
+		userId: personIdFromStored(row.stable_user_id),
+		visibility: row.profile_visibility,
+		loadDetails: () => loadCommunityProfileFromRow({ env: input.env, row }),
+	}
 }
 
 export async function getCommunityProfileByStableId(input: {
@@ -104,11 +113,11 @@ export async function getCommunityProfileByStableId(input: {
 		input.env.APP_DB,
 		input.stableUserId,
 	)
-	if (!row) return null
+	if (!row || (row.profile_visibility === 'private' && !input.includePrivate))
+		return null
 	return await loadCommunityProfileFromRow({
 		env: input.env,
 		row,
-		includePrivate: input.includePrivate ?? false,
 	})
 }
 
@@ -230,6 +239,7 @@ export async function listPublicProfilePackages(input: {
 	query?: string
 	limit?: number
 	includePrivate?: boolean
+	includeSignifierCounts?: boolean
 }): Promise<Array<PublicProfilePackage>> {
 	const packages = await listPublicProfilePackagesFromDb(input.env.APP_DB, {
 		ownerStableUserId: input.ownerStableUserId,
@@ -237,6 +247,9 @@ export async function listPublicProfilePackages(input: {
 		limit: input.limit,
 		includePrivate: input.includePrivate,
 	})
+	if (input.includeSignifierCounts === false) {
+		return packages.map(({ sourceId: _sourceId, ...pkg }) => pkg)
+	}
 	return await attachProfilePackageSignifierCounts({
 		env: input.env,
 		ownerStableUserId: input.ownerStableUserId,
@@ -265,6 +278,7 @@ export async function listProfileRepositories(input: {
 	query?: string
 	limit?: number
 	includePrivate?: boolean
+	includeSignifierCounts?: boolean
 }): Promise<Array<PublicProfilePackage>> {
 	// Fetch both uncapped, then merge and apply `limit` so a full package
 	// page cannot crowd out plain repos (and the reverse).
@@ -274,6 +288,7 @@ export async function listProfileRepositories(input: {
 			ownerStableUserId: input.ownerStableUserId,
 			...(input.query ? { query: input.query } : {}),
 			includePrivate: input.includePrivate,
+			includeSignifierCounts: input.includeSignifierCounts,
 		}),
 		listPublicProfileReposFromDb(input.env.APP_DB, {
 			ownerStableUserId: input.ownerStableUserId,
@@ -301,7 +316,29 @@ async function attachProfilePackageSignifierCounts(input: {
 	ownerStableUserId: string
 	packages: Array<PublicProfilePackageListRow>
 }): Promise<Array<PublicProfilePackage>> {
-	if (input.packages.length === 0) return []
+	const counts = await readProfilePackageSignifierCounts(input)
+	return input.packages.map(({ sourceId: _sourceId, ...pkg }) => ({
+		...pkg,
+		...counts.get(pkg.packageId)!,
+	}))
+}
+
+/** Read best-effort webhook and job counts keyed by saved package ID. */
+export async function readProfilePackageSignifierCounts(input: {
+	env: Env
+	ownerStableUserId: string
+	packages: ReadonlyArray<
+		Pick<PublicProfilePackageListRow, 'packageId' | 'sourceId'>
+	>
+}) {
+	if (input.packages.length === 0)
+		return new Map<
+			string,
+			{
+				webhookCount: number
+				jobCount: number
+			}
+		>()
 	const [webhookCounts, jobCountRows] = await Promise.all([
 		countWebhooksByPackageId(input.env.APP_DB, {
 			ownerStableUserId: input.ownerStableUserId,
@@ -320,9 +357,13 @@ async function attachProfilePackageSignifierCounts(input: {
 	const jobCounts = new Map(
 		jobCountRows.map((row) => [row.sourceId, row.count] as const),
 	)
-	return input.packages.map(({ sourceId, ...pkg }) => ({
-		...pkg,
-		webhookCount: webhookCounts.get(pkg.packageId) ?? 0,
-		jobCount: jobCounts.get(sourceId) ?? 0,
-	}))
+	return new Map(
+		input.packages.map(({ packageId, sourceId }) => [
+			packageId,
+			{
+				webhookCount: webhookCounts.get(packageId) ?? 0,
+				jobCount: jobCounts.get(sourceId) ?? 0,
+			},
+		]),
+	)
 }

@@ -5,6 +5,7 @@ export type AppShell = {
 }
 
 declare module '@tanstack/router-core' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface StaticDataRouteOption {
 		shell?: Partial<AppShell>
 	}
@@ -13,7 +14,7 @@ declare module '@tanstack/router-core' {
 /** Capture the destination policy alongside root loader data so pending links
  * cannot change the shell around the still-committed page. */
 export function appShellForMatches(
-	matches: readonly { staticData: { shell?: Partial<AppShell> } }[],
+	matches: ReadonlyArray<{ staticData: { shell?: Partial<AppShell> } }>,
 ): AppShell {
 	return matches.reduce<AppShell>(
 		(shell, match) => ({ ...shell, ...match.staticData.shell }),

@@ -147,6 +147,15 @@ The schema is defined by migrations in `packages/worker/migrations/`:
   `entity_sources` (`0061-community-forks-package-delete-cascade.sql`). Inert
   forks keep an `entity_sources` row and no `saved_packages` row, so a foreign
   key from `forked_package_id` cannot be declared.
+- Package-keyed rows that mean nothing once the package is gone (`enablements`,
+  `webhook_endpoints`, `webhook_apply_destination_grants`,
+  `webhook_apply_destination_pending`, `package_git_write_minters`,
+  `credential_mapping_proposals`, `package_app_capability_allowances`,
+  `saved_package_search_index_debt`) are deleted by the
+  `package_dependents_delete_on_saved_package_delete` `AFTER DELETE` trigger on
+  `saved_packages` (`0356-package-delete-dependent-rows.sql`), so every hard
+  delete (`packageDelete`, account delete, soft-delete purge) removes them in
+  the same statement. Soft-deleted packages keep them until the purge.
 - `community_activity_events`: stored `listing_published` / `listing_updated`
   profile activity events (`actor_user_id` + `listing_id`); public forks are
   derived at read time from `community_forks`
@@ -180,8 +189,8 @@ The schema is defined by migrations in `packages/worker/migrations/`:
   `draft`). Only enabled + published apps are discoverable and accept new
   connects; draft apps keep serving existing connections.
   `client_secret_encrypted` is the one credential ciphertext stored outside
-  `secret_entries` (AES-GCM with a dedicated purpose, so no `{{secret:…}}`
-  placeholder can name it); `getPlatformOauthAppClientSecret` in
+  `secret_entries` (AES-GCM with a dedicated purpose, so no credential reference
+  can name it); `getPlatformOauthAppClientSecret` in
   `packages/worker/src/integrations/platform-apps.ts` is its only decrypt
   accessor. `logo_key` / `logo_content_type`
   (`0005-platform-oauth-app-logos.sql`) point at an operator-owned provider logo
@@ -542,12 +551,13 @@ SQLite ownership (schema version tracked in `user_meter_meta`; current version
   cap counts unique workers in `daily_counters` instead.
 - `budget_spend_state` / `budget_spend_users` — this month's org budget spend
   (automation total and per-member micro-USD) for real-time budget checks.
-- `inbound_mcp_connection_last_used` — last successful MCP bearer validation per
-  inbound OAuth `clientId` (`client_id` PK, `last_used_at`). Account →
-  Connections joins this as last-used next to Revoke.
-  `ON CONFLICT … WHERE last_used_at < cutoff` debounce writes to five minutes.
-  Not time-pruned; revoke and `purge()` remove the row. Account export emits
-  `inboundConnectionLastUsed` on the first `exportCounters` page only.
+- `inbound_mcp_connection_last_used` — last recorded MCP bearer validation per
+  inbound OAuth `clientId` (`client_id` PK, `last_used_at`). The org's Agents
+  page joins this as last-used next to Revoke. The
+  [UserMeter upsert](../../../../packages/worker/src/entitlements/user-meter-do.ts)
+  advances a stored timestamp when the new timestamp is more than five minutes
+  later. Not time-pruned; revoke and `purge()` remove the row. Account export
+  emits `inboundConnectionLastUsed` on the first `exportCounters` page only.
 
 Retention is self-enforced inside the DO: every read/write path
 opportunistically deletes counter, inbound-claim, unique-worker-day, and
@@ -625,6 +635,10 @@ thread, message, and attachments in one DO SQLite transaction. Only after that
 commit does the delivery transition to `received`. Preclaim bounded rejections,
 stale-delivery reconciliation, usage/subscription effect leases, classification,
 explicit delete, export, and retention are Mailbox operations.
+
+The [Mailbox RPC](../../../../packages/worker/src/email/mailbox-types.ts)
+`getMessage` returns both body fields by default. With `includeTextBody: false`,
+it returns `textBody: null` and still loads the HTML body.
 
 Outbound USER requests write their graph to Mailbox before provider submission.
 After provider acceptance, terminal message/event persistence is retried in

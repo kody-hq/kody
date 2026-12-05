@@ -1,7 +1,8 @@
+import type * as ModuleSourceModule from '#worker/module-source.ts'
 import { expect, test, vi } from 'vitest'
 
 vi.mock('#worker/module-source.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#worker/module-source.ts')>()),
+	...(await importOriginal<typeof ModuleSourceModule>()),
 	loadModuleSourceParser: async () => {
 		throw new Error('No such module "module-source-parser.mjs".')
 	},

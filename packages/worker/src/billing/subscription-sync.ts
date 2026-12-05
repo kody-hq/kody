@@ -23,6 +23,10 @@ import {
 import { forgiveCreditUsageBeforeUnlock } from '#worker/billing/credit-wallet.ts'
 import { recordPromoClaimFromCheckoutSession } from '#worker/billing/checkout-promo.ts'
 import {
+	giftTrialCheckoutMetadataKey,
+	giftTrialSingleInvoicePromoMetadataKey,
+} from '#worker/billing/gift-trial-checkout.ts'
+import {
 	createBillingLinkReference,
 	isBillingConfigured,
 	resolveSubscriptionPlan,
@@ -645,6 +649,16 @@ export async function linkStripeCustomerFromCheckoutSessionForOrg(input: {
 		session,
 		now,
 	})
+	const trialEnd = session.metadata?.[giftTrialCheckoutMetadataKey]
+	const giftTrial =
+		session.status === 'complete' &&
+		session.metadata?.[giftTrialSingleInvoicePromoMetadataKey] === 'true'
+			? { giftTrialSingleInvoicePromo: true as const }
+			: session.status === 'complete' &&
+				  trialEnd &&
+				  Date.parse(trialEnd) > now.getTime()
+				? { giftTrialFirstChargeAt: trialEnd }
+				: {}
 
 	try {
 		await updateOrgBillingColumns({
@@ -712,6 +726,7 @@ export async function linkStripeCustomerFromCheckoutSessionForOrg(input: {
 			now.getTime() - refreshedAtMs <= checkoutLinkReplayFreshMs
 		if (linked?.stripe_plan && freshlyRefreshed) {
 			return {
+				...giftTrial,
 				stripePlan: parseStripePlanName(linked.stripe_plan),
 				creditsEligible: linked.stripe_credits_eligible === 1,
 				stripeInterval: null,
@@ -722,12 +737,15 @@ export async function linkStripeCustomerFromCheckoutSessionForOrg(input: {
 		}
 	}
 
-	return await refreshAfterCheckoutLink({
-		env: input.env,
-		orgId,
-		customerId,
-		now,
-	})
+	return {
+		...(await refreshAfterCheckoutLink({
+			env: input.env,
+			orgId,
+			customerId,
+			now,
+		})),
+		...giftTrial,
+	}
 }
 
 /**

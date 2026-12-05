@@ -3,6 +3,7 @@ import { resolveOrgAlias } from '#start/server/org-alias'
 export const Route = createFileRoute(
 	'/_app/account_/secrets_/package/$packageId/$secretName',
 )({
+	staticData: { sessionVerification: 'page-data' },
 	preload: false,
 	loaderDeps: ({ search }) => search,
 	loader: ({ location }) =>

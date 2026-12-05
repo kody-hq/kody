@@ -21,6 +21,14 @@ import { classifyBulkApprovalHosts } from '#mcp/secrets/host-approval.ts'
 import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 
+const noListedSecretsFound = 'None of the listed secrets were found.'
+const secretNotFound = 'Secret not found.'
+/** Approval errors that mean the named secrets are not in the resolved org. */
+export const approvalSecretsMissingErrors: ReadonlySet<string> = new Set([
+	noListedSecretsFound,
+	secretNotFound,
+])
+
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
@@ -59,10 +67,6 @@ type AccountSecretListItem = {
 	disconnected: boolean
 }
 
-type AccountSecretDetail = AccountSecretListItem & {
-	value: string
-}
-
 type SecretApprovalView = {
 	name: string
 	names: Array<string>
@@ -98,8 +102,8 @@ export async function loadAccountSecretsSelection(input: {
 	user: AuthenticatedUser
 	selectedSecretId: string | null
 	approval: {
-		hosts: string[]
-		names: string[]
+		hosts: Array<string>
+		names: Array<string>
 		packageId?: string
 		scope: 'user' | 'package' | 'session'
 		storagePackageId?: string
@@ -131,35 +135,17 @@ export async function loadAccountSecretsSelection(input: {
 						appId: null,
 					}
 				: null
-	const savedPackages =
-		input.savedPackages ??
-		(await listSavedPackagesByUserId(input.env.APP_DB, {
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-		}))
-	const packageOptions = input.packageOptions ?? toPackageOptions(savedPackages)
-	const packageLookup = toAllowedPackageLookup(savedPackages)
-	const secrets = await listAccountSecrets({
-		env: input.env,
-		user: input.user,
-		packageOptions,
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
 	})
-	const selectedSecret = input.selectedSecretId
-		? await resolveAccountSecretDetail({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				secretId: input.selectedSecretId,
-				secrets,
-			})
-		: null
-
-	let approval: SecretApprovalView | null = null
-	let approvalError: string | null = null
+	const savedPackages = Promise.resolve(
+		input.savedPackages ??
+			listSavedPackagesByUserId(input.env.APP_DB, { userId }),
+	)
+	const packageOptionsRead = savedPackages.then(
+		(packages) => input.packageOptions ?? toPackageOptions(packages),
+	)
 	const hasApprovalTarget = Boolean(
 		requestedApprovalHosts.valid.length > 0 ||
 		rejectedApprovalHosts.length > 0 ||
@@ -168,41 +154,68 @@ export async function loadAccountSecretsSelection(input: {
 	const hasApprovalSubject = Boolean(
 		input.selectedSecretId || requestedSecretNames.length > 0,
 	)
-	if (hasApprovalSubject && hasApprovalTarget) {
-		try {
-			approval = await resolveSecretApprovalView({
+	const [
+		{ secrets, selectedSecret },
+		{ approval, approvalError },
+		packages,
+		packageOptions,
+	] = await Promise.all([
+		(async () => {
+			const secrets = await listAccountSecrets({
 				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				secretId: input.selectedSecretId ?? null,
-				requestedHosts: requestedApprovalHosts.valid,
-				rejectedHosts: rejectedApprovalHosts,
-				requestedPackageId,
-				requestedSecretNames,
-				requestedHostScope,
-				requestedHostStorageContext,
-				savedPackageIds: new Set(savedPackages.map((entry) => entry.id)),
+				user: input.user,
+				packageOptions: packageOptionsRead,
 			})
-		} catch (error) {
-			reportHandledError('load-account-secrets-approval-request-read', error)
-			approvalError =
-				error instanceof Error
-					? error.message
-					: 'Unable to read approval request.'
-		}
-	}
+			const selectedSecret =
+				secrets.find((secret) => secret.id === input.selectedSecretId) ?? null
+			return { secrets, selectedSecret }
+		})(),
+		hasApprovalSubject && hasApprovalTarget
+			? savedPackages
+					.then((packages) =>
+						resolveSecretApprovalView({
+							env: input.env,
+							userId,
+							secretId: input.selectedSecretId ?? null,
+							requestedHosts: requestedApprovalHosts.valid,
+							rejectedHosts: rejectedApprovalHosts,
+							requestedPackageId,
+							requestedSecretNames,
+							requestedHostScope,
+							requestedHostStorageContext,
+							savedPackageIds: new Set(packages.map((entry) => entry.id)),
+						}),
+					)
+					.then((approval) => ({ approval, approvalError: null }))
+					.catch((error: unknown) => {
+						reportHandledError(
+							'load-account-secrets-approval-request-read',
+							error,
+						)
+						return {
+							approval: null,
+							approvalError:
+								error instanceof Error
+									? error.message
+									: 'Unable to read approval request.',
+						}
+					})
+			: { approval: null, approvalError: null },
+		savedPackages,
+		packageOptionsRead,
+	])
 
 	return {
 		ok: true,
 		email: input.user.email,
 		packageOptions,
-		packages: Array.from(packageLookup.values()).map((packageEntry) => ({
-			id: packageEntry.packageId,
-			kodyId: packageEntry.kodyId,
-			name: packageEntry.name,
-		})),
+		packages: Array.from(toAllowedPackageLookup(packages).values()).map(
+			(packageEntry) => ({
+				id: packageEntry.packageId,
+				kodyId: packageEntry.kodyId,
+				name: packageEntry.name,
+			}),
+		),
 		secrets,
 		selectedSecret,
 		approval,
@@ -213,32 +226,27 @@ export async function loadAccountSecretsSelection(input: {
 async function listAccountSecrets(input: {
 	env: Env
 	user: AuthenticatedUser
-	packageOptions: Array<SavedPackageOption>
+	packageOptions: Array<SavedPackageOption> | Promise<Array<SavedPackageOption>>
 }) {
-	const packageTitles = new Map(
-		input.packageOptions.map((packageOption) => [
-			packageOption.id,
-			packageOption.title,
-		]),
-	)
-	const [userSecrets, packageSecrets] = await Promise.all([
-		listSecrets({
-			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const packageOptionsRead = Promise.resolve(input.packageOptions)
+	const [userSecrets, packageSecrets, packageOptions] = await Promise.all([
+		listSecrets({ env: input.env, userId, scope: 'user' }),
+		packageOptionsRead.then((options) =>
+			listPackageSecretsByPackageIds({
+				env: input.env,
+				userId,
+				packageIds: options.map((option) => option.id),
 			}),
-			scope: 'user',
-		}),
-		listPackageSecretsByPackageIds({
-			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-			packageIds: input.packageOptions.map((packageOption) => packageOption.id),
-		}),
+		),
+		packageOptionsRead,
 	])
+	const packageTitles = new Map(
+		packageOptions.map((option) => [option.id, option.title]),
+	)
 
 	return [
 		...userSecrets.map((secret) =>
@@ -426,7 +434,7 @@ async function resolveSecretApprovalView(input: {
 			}
 		}
 		if (foundNames.length === 0) {
-			throw new Error('None of the listed secrets were found.')
+			throw new Error(noListedSecretsFound)
 		}
 		if (pendingNames.length === 0) {
 			return {
@@ -472,7 +480,7 @@ async function resolveSecretApprovalView(input: {
 			if (byName.has(name)) foundNames.push(name)
 		}
 		if (foundNames.length === 0) {
-			throw new Error('None of the listed secrets were found.')
+			throw new Error(noListedSecretsFound)
 		}
 		const firstSecret = byName.get(foundNames[0] ?? '')
 		return {
@@ -497,7 +505,7 @@ async function resolveSecretApprovalView(input: {
 		(item) => item.name === approval.name && item.scope === approval.scope,
 	)
 	if (!secret) {
-		throw new Error('Secret not found.')
+		throw new Error(secretNotFound)
 	}
 	if (
 		approval.kind === 'package' &&
@@ -518,29 +526,36 @@ async function resolveSecretApprovalView(input: {
 	} satisfies SecretApprovalView
 }
 
-async function resolveAccountSecretDetail(input: {
+export async function readAccountSecretValue(input: {
 	env: Env
-	userId: OwnerId
+	user: AuthenticatedUser
 	secretId: string
-	secrets: Array<AccountSecretListItem>
 }) {
 	const parsed = parseAccountSecretId(input.secretId)
 	if (!parsed) return null
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const packageOptions = listSavedPackagesByUserId(input.env.APP_DB, {
+		userId,
+	}).then(toPackageOptions)
+	const secrets = await listAccountSecrets({
+		...input,
+		packageOptions,
+	})
+	if (!secrets.some((secret) => secret.id === input.secretId)) return null
 
-	const selected = input.secrets.find((secret) => secret.id === input.secretId)
-	if (!selected) return null
-	const resolved = await resolveSecret({
+	const lookup = {
 		env: input.env,
-		userId: input.userId,
+		userId,
 		name: parsed.name,
 		scope: parsed.scope,
 		includeExpired: true,
 		storageContext: getSecretContextForAccountSecret(parsed),
-	})
-	return {
-		...selected,
-		value: resolved.found && resolved.value != null ? resolved.value : '',
-	} satisfies AccountSecretDetail
+	}
+	const resolved = await resolveSecret(lookup)
+	return resolved.found && resolved.value != null ? resolved.value : ''
 }
 
 function toAccountSecretListItem(

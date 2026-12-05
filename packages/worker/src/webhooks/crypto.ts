@@ -6,6 +6,7 @@ import {
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
+import type { WebhookFormFields } from '#worker/package-registry/types.ts'
 import type {
 	WebhookHmacAlgorithm,
 	WebhookSignatureEncoding,
@@ -205,6 +206,47 @@ export function buildWebhookTimestampBodyPayload(input: {
 	combined.set(prefix, 0)
 	combined.set(bodyBytes, prefix.byteLength)
 	return combined.buffer
+}
+
+export function buildWebhookUrlFormSortedPayload(input: {
+	url: string
+	body: Uint8Array
+	formFields?: WebhookFormFields
+}): ArrayBuffer {
+	// Escape non-ASCII bytes so percent decoding and UTF-8 decoding happen together.
+	const hex = '0123456789abcdef'
+	const form = new Uint8Array(input.body.length * 3 + 1)
+	// An empty first pair keeps a literal leading '?' in the first field name.
+	form[0] = 0x26
+	let length = 1
+	for (const byte of input.body) {
+		if (byte < 0x80) {
+			form[length++] = byte
+		} else {
+			form[length++] = 0x25
+			form[length++] = hex.charCodeAt(byte >> 4)
+			form[length++] = hex.charCodeAt(byte & 0xf)
+		}
+	}
+	const params = new URLSearchParams(
+		new TextDecoder().decode(form.subarray(0, length)),
+	)
+	params.sort()
+	const parts = [input.url]
+	if (input.formFields === 'dedupe') {
+		const fields = new Map<string, Set<string>>()
+		for (const [name, value] of params) {
+			const values = fields.get(name) ?? new Set<string>()
+			values.add(value)
+			fields.set(name, values)
+		}
+		for (const [name, values] of fields) {
+			for (const value of [...values].sort()) parts.push(name, value)
+		}
+	} else {
+		for (const [name, value] of params) parts.push(name, value)
+	}
+	return new TextEncoder().encode(parts.join('')).buffer
 }
 
 export async function buildWebhookDeliveryIdempotencyKey(input: {

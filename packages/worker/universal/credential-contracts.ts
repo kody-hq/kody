@@ -269,6 +269,10 @@ export type PackageCredentialNeedView = {
 	}
 	effective: EffectiveCredentialMapping
 	options: Array<CredentialRef>
+	webhookSecretOptions?: {
+		credentials: Array<CredentialRef>
+		triggerNames: Array<string>
+	}
 	createUrl: string
 }
 
@@ -919,6 +923,9 @@ export function normalizeNarrowedEmailSenderValue(
 	return normalized
 }
 
+const memberSenderValueError =
+	"\"sender_kind=member\" needs a sender_value that is an org member's person id. Turning a package on from a message on your org's Email page fills it in, and agents can read it as user_id from orgMemberList. Or use sender_kind=address with the member's email address."
+
 /**
  * `sender_kind` plus `sender_value`. Absent params are no sender. A kind
  * without a usable value, or a value without a kind, is an error.
@@ -952,13 +959,11 @@ function parseProposalSender(
 	const value = normalizeProposalSenderValue(kind, valueRaw ?? '')
 	if (!value) {
 		errors.push(
-			`"${kind === 'member' ? 'sender_kind=member' : `sender_kind=${kind}`}" needs a sender_value${
-				kind === 'member'
-					? ' that is a person id.'
-					: kind === 'address'
-						? ' that is an email address.'
-						: ' that is a bare domain.'
-			}`,
+			kind === 'member'
+				? memberSenderValueError
+				: `"sender_kind=${kind}" needs a sender_value that is ${
+						kind === 'address' ? 'an email address' : 'a bare domain'
+					}.`,
 		)
 		return null
 	}

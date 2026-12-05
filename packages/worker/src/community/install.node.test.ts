@@ -1,3 +1,5 @@
+import type * as ChecksModule from '#worker/repo/checks.ts'
+import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -48,7 +50,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 }))
 
 vi.mock('#worker/repo/checks.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('#worker/repo/checks.ts')>()
+	const actual = await importOriginal<typeof ChecksModule>()
 	return {
 		...actual,
 		runRepoChecks: mockModule.runRepoChecks,
@@ -65,7 +67,7 @@ vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#worker/repo/entity-sources.ts')>()),
+	...(await importOriginal<typeof EntitySourcesModule>()),
 	getEntitySourceById: async () => ({ published_commit: 'commit-live' }),
 }))
 

@@ -15,6 +15,7 @@ import {
 } from './artifacts-git-retry.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import { getEntitySourceById } from './entity-sources.ts'
+import { buildHistoryRepairMerge } from './history-repair-grafts.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
 import {
 	outboundTimeoutMs,
@@ -233,7 +234,10 @@ export async function writePackageCodemodBranch(input: {
 			token: access.token,
 			publishedCommit: input.expectedPublishedCommit,
 		})
-	const existing = await git.listFiles({ fs: workspace.fs, dir: workspace.dir })
+	const existing = await git.listFiles({
+		fs: workspace.fs,
+		dir: workspace.dir,
+	})
 	for (const path of input.editPaths) {
 		if (path.split('/').includes('.git')) continue
 		const absolute = `${workspace.dir}/${path}`.replace(/\/+/g, '/')
@@ -284,6 +288,123 @@ export async function writePackageCodemodBranch(input: {
 		onAuth,
 	})
 	return commit
+}
+
+/**
+ * Writes the additive history repair for one package to a Kody migration
+ * branch: one merge commit on top of the published commit that reconnects
+ * commits a pre-fix codemod cut off (see `collectHistoryRepairGrafts`). The
+ * tree is unchanged and no existing commit is rewritten. With `write: false`
+ * it only reports the grafts.
+ */
+export async function writePackageHistoryRepairBranch(input: {
+	env: Env
+	userId: OwnerId
+	sourceId: string
+	expectedPublishedCommit: string
+	cuts: ReadonlyMap<string, string>
+	branch: string
+	commitMessage: string
+	write: boolean
+}): Promise<{ grafts: Array<string>; commit: string | null }> {
+	if (!canSyncPublishedSource(input.env)) {
+		throw new Error('Package history repair requires an Artifacts Git remote.')
+	}
+	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	if (!source || source.entity_kind !== 'package') {
+		throw new Error('Package source was not found for history repair.')
+	}
+	if (source.user_id !== input.userId) {
+		throw new Error('Package source ownership mismatch for history repair.')
+	}
+	if (source.published_commit !== input.expectedPublishedCommit) {
+		throw new Error(
+			`Published commit moved for source "${source.id}" (expected ${input.expectedPublishedCommit}, found ${source.published_commit ?? 'null'}).`,
+		)
+	}
+	if (!input.branch.startsWith('kody/codemod-')) {
+		throw new Error('Package history repair must use a Kody migration branch.')
+	}
+	const access = await ensureWriteAccess({
+		env: input.env,
+		repoId: source.repo_id,
+	})
+	if (isSnapshotOnlyArtifactsRemote(input.env, access.remote)) {
+		throw new Error('Package history repair requires an Artifacts Git remote.')
+	}
+	const auth = buildArtifactsGitAuth({ token: access.token })
+	const onAuth = () => auth
+	const { git, http } = await loadIsomorphicGit()
+	const workspace = createEphemeralGitWorkspace()
+	await git.init({ fs: workspace.fs, dir: workspace.dir })
+	await git.addRemote({
+		fs: workspace.fs,
+		dir: workspace.dir,
+		remote: 'origin',
+		url: buildAuthenticatedArtifactsRemote({
+			remote: access.remote,
+			token: access.token,
+		}),
+	})
+	const loadHistory = async (commit: string) => {
+		await runArtifactsGitWithRetry(async () => {
+			try {
+				await withDeadline(
+					{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+					() =>
+						git.fetch({
+							fs: workspace.fs,
+							http,
+							dir: workspace.dir,
+							remote: 'origin',
+							ref: commit,
+							singleBranch: true,
+							tags: false,
+							onAuth,
+						}),
+				)
+			} catch (error) {
+				throw wrapArtifactsGitHttpError({
+					operation: 'git fetch',
+					remote: access.remote,
+					error,
+				})
+			}
+		})
+	}
+	const repair = await buildHistoryRepairMerge({
+		git,
+		fs: workspace.fs,
+		dir: workspace.dir,
+		tip: input.expectedPublishedCommit,
+		cuts: input.cuts,
+		loadHistory,
+		message: input.commitMessage,
+		author: packageCodemodCommitAuthor,
+	})
+	if (!repair.commit || !input.write) return { ...repair, commit: null }
+	await git.branch({
+		fs: workspace.fs,
+		dir: workspace.dir,
+		ref: input.branch,
+		object: repair.commit,
+		force: true,
+	})
+	await withDeadline(
+		{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
+		() =>
+			git.push({
+				fs: workspace.fs,
+				http,
+				dir: workspace.dir,
+				remote: 'origin',
+				ref: input.branch,
+				remoteRef: `refs/heads/${input.branch}`,
+				force: true,
+				onAuth,
+			}),
+	)
+	return repair
 }
 
 export async function fastForwardPackageCodemodBranch(input: {

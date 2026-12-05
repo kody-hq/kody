@@ -167,10 +167,10 @@ function CustomPermissions({
 	onCancel,
 }: {
 	label: string
-	selected: FilePermission[]
+	selected: Array<FilePermission>
 	disabled: boolean
-	onSelectedChange: (permissions: FilePermission[]) => void
-	onSave: (permissions: FilePermission[]) => void
+	onSelectedChange: (permissions: Array<FilePermission>) => void
+	onSave: (permissions: Array<FilePermission>) => void
 	onCancel: () => void
 }) {
 	return (
@@ -278,7 +278,7 @@ export default function FilePermissionsPanel({
 	const [recipientKey, setRecipientKey] = useState(0)
 	const [preset, setPreset] = useState<Preset>('read')
 	const [customFor, setCustomFor] = useState('')
-	const [customDraft, setCustomDraft] = useState<FilePermission[]>([])
+	const [customDraft, setCustomDraft] = useState<Array<FilePermission>>([])
 	const [inviteLink, setInviteLink] = useState('')
 	const [publicLink, setPublicLink] = useState('')
 	const [signedAssetLink, setSignedAssetLink] = useState('')

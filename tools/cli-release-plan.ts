@@ -93,13 +93,17 @@ function nextVersion(current: string, bump: ReleaseBump): string | null {
 }
 
 /**
- * Paths under `packages/cli` that should start a CLI release. npm still
+ * Paths that should start a CLI release. npm still
  * includes the root README in the tarball, but a README-only docs edit
  * must not patch-bump or publish (#4607).
  */
-export function cliPathAffectsPublishedPackage(path: string): boolean {
+export function cliPathAffectsPublishedPackage(
+	path: string,
+	bundleInputs?: ReadonlySet<string>,
+): boolean {
 	// `kody dev` installs @kodycodes/dev-runtime at the CLI's own version.
 	if (path.startsWith('packages/dev-runtime/')) return true
+	if (bundleInputs?.has(path)) return true
 	return path.startsWith('packages/cli/') && path !== 'packages/cli/README.md'
 }
 
@@ -148,6 +152,55 @@ function compareVersions(a: string, b: string): number {
 		if (diff !== 0) return diff
 	}
 	return 0
+}
+
+export type PublishedCliVersion = {
+	name: string
+	version: string
+	gitHead: string | null
+}
+
+export function pickCliReleaseVersion({
+	candidate,
+	gitHead,
+	published,
+	isAncestor,
+}: {
+	candidate: string
+	gitHead: string
+	published: Array<PublishedCliVersion>
+	isAncestor: (commit: string) => boolean
+}): { version: string } | { rebaseFrom: string } {
+	const conflicts = published.filter(
+		(entry) => entry.version === candidate && entry.gitHead !== gitHead,
+	)
+	if (conflicts.length === 0) return { version: candidate }
+	for (const entry of conflicts) {
+		if (!entry.gitHead || !isAncestor(entry.gitHead)) {
+			throw new Error(
+				`${entry.name}@${candidate} is already published from gitHead ${entry.gitHead ?? '(missing)'}, not ${gitHead} or a known ancestor.`,
+			)
+		}
+	}
+
+	const occupied = published.filter(
+		(entry) => compareVersions(entry.version, candidate) > 0,
+	)
+	let resume: string | undefined
+	let highest = candidate
+	for (const entry of occupied) {
+		if (compareVersions(entry.version, highest) > 0) highest = entry.version
+		if (
+			entry.gitHead === gitHead &&
+			(!resume || compareVersions(entry.version, resume) > 0) &&
+			occupied.every(
+				(other) => other.version !== entry.version || other.gitHead === gitHead,
+			)
+		) {
+			resume = entry.version
+		}
+	}
+	return resume ? { version: resume } : { rebaseFrom: highest }
 }
 
 /**

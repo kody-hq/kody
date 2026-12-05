@@ -1,6 +1,5 @@
 /** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
 import { lazy, Suspense } from 'react'
 import { z } from 'zod'
 import { loadPublicFile } from '#start/server/public-files'
@@ -17,6 +16,8 @@ import { HtmlPreview } from '../pages/file-viewers/html-file-viewer.tsx'
 import { CsvPreview } from '../pages/file-viewers/csv-file-viewer.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { PageSection } from '../components/page-section.tsx'
+import { createPageQuery } from '../page-query.ts'
 import { workspaceProse } from '../pages/workspace-prose.ts'
 import { spacing } from '#universal/styles/tokens.ts'
 const PageEditor = lazy(() =>
@@ -28,7 +29,10 @@ const Markdown = lazy(
 	() => import('../pages/file-viewers/markdown-file-viewer.tsx'),
 )
 export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
-	staticData: { shell: { mode: 'standalone', gutters: 'page' } },
+	staticData: {
+		sessionVerification: 'page-data',
+		shell: { mode: 'standalone', gutters: 'page' },
+	},
 	preload: false,
 	staleTime: 0,
 	validateSearch: z.object({
@@ -48,6 +52,22 @@ export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 	component: SharedFile,
 })
 type Result = Awaited<ReturnType<typeof loadPublicFile>>
+const publicFileEmbedQuery = createPageQuery(
+	'loadPublicFileEmbed',
+	async ({
+		data,
+		signal,
+	}: {
+		data: { orgSlug: string; rootId: string; token: string; itemId: string }
+		signal: AbortSignal
+	}): Promise<Result> => {
+		try {
+			return await loadPublicFile({ data, signal })
+		} catch {
+			return { ok: false }
+		}
+	},
+)
 function SharedFile() {
 	const result = Route.useLoaderData(),
 		params = Route.useParams()
@@ -83,27 +103,38 @@ function SharedFile() {
 
 function PublicEmbed({ id, depth }: { id: string; depth: number }) {
 	const { orgSlug, rootId, token } = Route.useParams()
-	const embed = useQuery({
-		queryKey: ['public-file-embed', orgSlug, rootId, token, id],
-		queryFn: async (): Promise<Result> => {
-			try {
-				return await loadPublicFile({
-					data: { orgSlug, rootId, token, itemId: id },
-				})
-			} catch {
-				return { ok: false }
-			}
-		},
-		retry: false,
-		refetchOnWindowFocus: false,
-	})
-	const result = embed.data ?? null
-	if (!result) return <LoadingIndicator label="Loading file" />
-	if (!result.ok) return <span>File unavailable</span>
 	return (
-		<div css={{ minHeight: 240, display: 'flex', flexDirection: 'column' }}>
-			<PublicPreview result={result} depth={depth} />
-		</div>
+		<PageSection
+			query={{
+				...publicFileEmbedQuery(null, { orgSlug, rootId, token, itemId: id }),
+				refetchOnWindowFocus: false,
+			}}
+			label="Embedded file"
+			minBlockSize={240}
+			placeholder={
+				<div
+					css={{
+						minHeight: 240,
+						display: 'flex',
+						alignItems: 'center',
+						justifyContent: 'center',
+					}}
+					aria-busy="true"
+				>
+					<LoadingIndicator label="Loading file" />
+				</div>
+			}
+		>
+			{(result) => (
+				<div css={{ minHeight: 240, display: 'flex', flexDirection: 'column' }}>
+					{result.ok ? (
+						<PublicPreview result={result} depth={depth} />
+					) : (
+						<span>File unavailable</span>
+					)}
+				</div>
+			)}
+		</PageSection>
 	)
 }
 function PublicPreview({

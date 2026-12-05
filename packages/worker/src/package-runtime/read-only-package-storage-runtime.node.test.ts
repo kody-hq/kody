@@ -54,6 +54,7 @@ async function loadFacade(packageId: string, runtime: Record<string, unknown>) {
 
 type Handle = Record<string, unknown> & {
 	sql: (query: string) => Promise<unknown>
+	sqlBatch?: (statements: unknown) => Promise<unknown>
 	get: (key: string) => Promise<unknown>
 }
 
@@ -77,9 +78,11 @@ test('the bound readOnlyPackageStorage() handle has no writes and marks every ca
 				expect(reader.set).toBeUndefined()
 				expect(reader.delete).toBeUndefined()
 				expect(reader.clear).toBeUndefined()
+				expect(reader.sqlBatch).toBeUndefined()
 				await reader.get('k')
 				await reader.sql('select 1')
 				expect(typeof packageStorage().set).toBe('function')
+				await packageStorage().sqlBatch!([{ query: 'select 1' }])
 			},
 		),
 	)
@@ -96,6 +99,13 @@ test('the bound readOnlyPackageStorage() handle has no writes and marks every ca
 				params: [],
 				writable: false,
 				readOnly: true,
+			},
+		},
+		{
+			method: 'packageStorageSqlBatch',
+			args: {
+				packageId: 'pkg-readonly-app',
+				statements: [{ query: 'select 1' }],
 			},
 		},
 	])

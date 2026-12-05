@@ -322,7 +322,7 @@
 					"binding": "HIGHLIGHT",
 					"service": "kody-highlight",
 				},
-				// Per-repo receive-pack write queue (repo-push-queue flag).
+				// Per-repo receive-pack write queue; every plain-repo push goes through it.
 				{
 					"binding": "REPO_PUSH_QUEUE",
 					"service": "kody-push-queue",
@@ -734,6 +734,10 @@
 					"dataset": "kody_recap_events",
 				},
 				{
+					"binding": "CLIENT_VERSION_EVENTS",
+					"dataset": "kody_client_version_events",
+				},
+				{
 					"binding": "D1_REPLICA_READ_EVENTS",
 					"dataset": "kody_d1_replica_read_events",
 				},
@@ -760,6 +764,7 @@
 			],
 			"vars": {
 				"SENTRY_ENVIRONMENT": "production",
+				"STATUS_MANUAL_INCIDENT_ORIGIN": "https://status.kody.build",
 				"CAPABILITY_VECTOR_INDEX_LAYOUT": "single",
 				"FILES_INCLUDED_BYTES": "67108864",
 				// JSON number on purpose: buildSentryOptions reads the raw
@@ -1025,7 +1030,7 @@
 					"binding": "HIGHLIGHT",
 					"service": "kody-highlight",
 				},
-				// Per-repo receive-pack write queue (repo-push-queue flag).
+				// Per-repo receive-pack write queue; every plain-repo push goes through it.
 				{
 					"binding": "REPO_PUSH_QUEUE",
 					"service": "kody-push-queue",
@@ -1339,6 +1344,10 @@
 				{
 					"binding": "RECAP_EVENTS",
 					"dataset": "kody_recap_events_preview",
+				},
+				{
+					"binding": "CLIENT_VERSION_EVENTS",
+					"dataset": "kody_client_version_events_preview",
 				},
 				{
 					"binding": "D1_REPLICA_READ_EVENTS",

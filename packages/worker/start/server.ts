@@ -19,7 +19,11 @@ import {
 	roundTripTraceHeader,
 	roundTripTraceHeaderName,
 } from '../src/binding-round-trip-timing.ts'
-import { logDocumentErrors } from '../src/app/document-error-log.ts'
+import {
+	d1UnavailableRetryAfterSeconds,
+	isD1UnavailableDocumentFailure,
+	logDocumentErrors,
+} from '../src/app/document-error-log.ts'
 import { applyServerTimingHeader } from '../src/server-timing.ts'
 
 const startHandler = createStartHandler(async (context) => {
@@ -33,15 +37,18 @@ const startHandler = createStartHandler(async (context) => {
 			.filter((match) => match.status === 'error')
 			.map((match) => match.error),
 	)
-	const status = denied ? 403 : getResponseStatus()
+	const unavailable =
+		!denied && isD1UnavailableDocumentFailure(context.router.state.matches)
+	const status = denied ? 403 : unavailable ? 503 : getResponseStatus()
 	if (!denied) logDocumentErrors(context.router.state.matches)
 	const result = await defaultStreamHandler(context)
 	const response = result instanceof Response ? result : result.response
-	if (status === 200 || (response.status !== 200 && !denied)) return result
-	const withStatus = new Response(response.body, {
-		status,
-		headers: response.headers,
-	})
+	if (status === 200 || (response.status !== 200 && !denied && !unavailable))
+		return result
+	const headers = new Headers(response.headers)
+	if (unavailable)
+		headers.set('Retry-After', String(d1UnavailableRetryAfterSeconds))
+	const withStatus = new Response(response.body, { status, headers })
 	return result instanceof Response
 		? withStatus
 		: { ...result, response: withStatus }

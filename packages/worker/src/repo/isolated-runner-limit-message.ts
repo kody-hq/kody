@@ -131,10 +131,8 @@ export function credentialScanSizeLimitMessage(input: {
 		`cost grows with the amount of code in them. ` +
 		`The limit is ${input.maxAstNodes.toLocaleString('en-US')} syntax ` +
 		`nodes across those modules. The heaviest it read before stopping are ` +
-		`${formatHintList(input.largest)}. Import less from the server entry ` +
-		'points, drop bundled dependencies the runtime does not need, or list ' +
-		'code the runtime never imports in a `.kodyignore` file next to ' +
-		'package.json, then run `kody dev check` again.'
+		`${formatHintList(input.largest)}. ` +
+		credentialScanShrinkAdvice
 	)
 }
 
@@ -180,6 +178,8 @@ export type RepoCheckStep =
 	| 'lint'
 	| 'bundle'
 	| 'typecheck'
+	| 'app-profile-scan'
+	| 'app-profile-grants'
 	| 'finalize'
 	| 'rebuild'
 
@@ -193,6 +193,8 @@ const repoCheckStepLabels: Record<RepoCheckStep, string> = {
 	lint: 'the lint check',
 	bundle: 'bundle validation',
 	typecheck: 'the TypeScript typecheck',
+	'app-profile-scan': 'scanning the app for profile grants',
+	'app-profile-grants': 'reconciling the app profile grants',
 	finalize: 'finalizing the publish',
 	rebuild: 'the published artifact rebuild',
 }
@@ -212,8 +214,12 @@ const sourceTreeAdvice =
 	'their cost grows with that source even when the runtime code is small. ' +
 	'Move scripts, fixtures, generated or vendored code, and examples out of ' +
 	'the package source root or list them in a `.kodyignore` file next to ' +
-	'package.json (never README.md or AGENTS.md, which publish requires), ' +
+	'package.json (keep README.md, AGENTS.md, and the declared app assets), ' +
 	'then run `kody dev check` again.'
+
+const credentialScanShrinkAdvice =
+	'Keep the declared app assets in the published tree. Unreferenced static assets do not need credential scanning; assets imported as code still do. ' +
+	'Reduce the executable code the scan reads: remove unused bundled code and dependencies, then run `kody dev check` again.'
 
 /**
  * Isolate memory and CPU use is not exactly repeatable: garbage collection
@@ -234,6 +240,9 @@ export function repoCheckStepResourceLimitAdvice(
 	step: RepoCheckStep | null,
 	offloadedBuild = false,
 ) {
+	if (step === 'credentials') {
+		return repoCheckStepShrinkAdvice(step)
+	}
 	if (offloadedBuild) {
 		return `${offloadedPublishComputeAdvice} ${sourceTreeAdvice}`
 	}
@@ -253,11 +262,14 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 			)
 		case 'staging':
 		case 'source-walk':
-		case 'credentials':
 		case 'package-checks':
 		case 'lint':
 		case 'typecheck':
+		case 'app-profile-scan':
+		case 'app-profile-grants':
 			return sourceTreeAdvice
+		case 'credentials':
+			return `${offloadedPublishComputeAdvice} ${credentialScanShrinkAdvice}`
 		case 'bundle':
 		case 'rebuild':
 			return isolatedRunnerResourceLimitAdvice()
@@ -308,15 +320,23 @@ const uploadedBuildPersistLimitPhrase =
 export function uploadedBuildPersistLimitMessage(input: {
 	/** The failed batch's targets and the bytes uploaded for each. */
 	batch: Array<LargePathHint>
-	batchSize: number
+	distinctBuilds: number
 }) {
 	const largest = [...input.batch].sort((a, b) => b.bytes - a.bytes).slice(0, 6)
 	const remaining = input.batch.length - largest.length
+	const scope =
+		input.distinctBuilds > 1
+			? 'These targets were processed together in one batch, so this does not mean any target exceeds the limit on its own'
+			: input.batch.length === 1
+				? 'This target hit the limit on its own'
+				: 'One build shared by these targets hit the limit on its own'
 	return [
 		`${uploadedBuildPersistLimitPhrase}, so the publish stopped.`,
 		'Your build was not rebuilt. Finalization still runs on Kody for local and execution context builds.',
-		`Kody verifies the upload, links the published exports it imports, and stores up to ${input.batchSize} distinct builds per isolate, so these targets hit the limit on their own (uploaded size, before linked \`kody:@\` modules): ${formatHintList(largest)}${remaining > 0 ? `, and ${remaining} more` : ''}.`,
-		'Make these exports smaller or import fewer large `kody:@` exports from them. If this keeps happening, report it with `feedbackSubmit` and include this message.',
+		`${scope} (uploaded size, before linked \`kody:@\` modules): ${formatHintList(largest)}${remaining > 0 ? `, and ${remaining} more` : ''}.`,
+		input.distinctBuilds === 1
+			? 'A smaller build or fewer large `kody:@` imports can reduce the work. If this keeps happening, report it with `feedbackSubmit` and include this message.'
+			: 'Retrying the same upload skips targets already stored. If this keeps happening, report it with `feedbackSubmit` and include this message.',
 	].join(' ')
 }
 

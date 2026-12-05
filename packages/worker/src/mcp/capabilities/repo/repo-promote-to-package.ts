@@ -127,7 +127,7 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 			)
 			if (!head.commit) {
 				throw new McpCallerError(
-					`Plain repo "${userRepo.name}" has no commits yet. Add a root package.json and push before promoting.`,
+					`Plain repo "${userRepo.name}" has no commits yet. Add a root package.json, then push it or publish a repo session (repoOpenSession, repoPublishSession) before promoting.`,
 				)
 			}
 			const packageJsonBytes = await withDeadline(

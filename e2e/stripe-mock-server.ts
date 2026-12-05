@@ -124,7 +124,7 @@ export async function startStripeMock() {
 			}
 			if (request.headers.authorization !== `Bearer ${token}`)
 				return json({ error: { message: 'Unauthorized' } }, 401)
-			const chunks: Buffer[] = []
+			const chunks: Array<Buffer> = []
 			for await (const chunk of request) chunks.push(Buffer.from(chunk))
 			const form = new URLSearchParams(Buffer.concat(chunks).toString())
 			const idempotencyKey = request.headers['idempotency-key']

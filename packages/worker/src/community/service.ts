@@ -37,6 +37,7 @@ import {
 	deleteEntitySource,
 	getEntitySourceById,
 } from '#worker/repo/entity-sources.ts'
+import { resolveListingPinAncestry } from './fork-listing-relation.ts'
 import {
 	buildEntityRepoId,
 	resolveArtifactSourceHead,
@@ -1008,24 +1009,18 @@ export async function listCommunityIndexOverview(input: {
 	categoryCounts: CommunityCategoryCounts
 }> {
 	const sort = resolveCommunityListingSort(input.sort)
-	const categoryCounts = await getCommunityCategoryCounts({ env: input.env })
+	const [categoryCounts, withAggregates] = await Promise.all([
+		getCommunityCategoryCounts({ env: input.env }),
+		listCommunityIndexOverviewCandidates(input.env.APP_DB, {
+			limitPerCategory:
+				sort === 'newest'
+					? communityIndexOverviewLimitPerCategory
+					: communityIndexOverviewCandidateLimitPerCategory,
+			categories: communityListingCategories,
+		}).then((rows) => attachListingAggregatesBatch(input.env.APP_DB, rows)),
+	])
 	const populated = communityListingCategories.filter(
 		(category) => categoryCounts[category] > 0,
-	)
-	if (populated.length === 0) {
-		return {
-			listings: [],
-			groups: [],
-			categoryCounts,
-		}
-	}
-	const rows = await listCommunityIndexOverviewCandidates(input.env.APP_DB, {
-		limitPerCategory: communityIndexOverviewCandidateLimitPerCategory,
-		categories: populated,
-	})
-	const withAggregates = await attachListingAggregatesBatch(
-		input.env.APP_DB,
-		rows,
 	)
 	const byCategory = new Map<
 		CommunityListingCategory,
@@ -2595,6 +2590,14 @@ export async function absorbCommunityForkUpstream(input: {
 	})
 	const listing = { id: fork.listingId, pinnedCommit: upstream.pinnedCommit }
 	const originCommit = input.originCommit?.trim() || listing.pinnedCommit
+	if (listing.id && originCommit !== listing.pinnedCommit) {
+		await assertListingHistoryHasCommit({
+			env: input.env,
+			listingId: listing.id,
+			listingPinnedCommit: listing.pinnedCommit,
+			commit: originCommit,
+		})
+	}
 	if (fork.originCommit === originCommit) {
 		return {
 			packageId: savedPackage.id,
@@ -2624,6 +2627,31 @@ export async function absorbCommunityForkUpstream(input: {
 		listingPinnedCommit: listing.pinnedCommit,
 		alreadyAbsorbed: false,
 	}
+}
+
+/**
+ * A listing fork's origin_commit must be in the history the listing's public
+ * Git remote serves (the pin or one of its ancestors), so the owner can diff
+ * it against the pin with plain git.
+ */
+async function assertListingHistoryHasCommit(input: {
+	env: Env
+	listingId: string
+	listingPinnedCommit: string
+	commit: string
+}) {
+	const inHistory = await resolveListingPinAncestry({
+		env: input.env,
+		listingId: input.listingId,
+		listingPinnedCommit: input.commit,
+		originCommit: input.listingPinnedCommit,
+	})
+	if (inHistory === true) return
+	throw new CommunityActionError(
+		inHistory === false
+			? `Commit ${input.commit} is not in the listing's history (pin ${input.listingPinnedCommit}), so it cannot be recorded as origin_commit. Absorb the listing pin or one of its ancestors.`
+			: `Could not read the listing's history to confirm commit ${input.commit} is in it. Retry, or absorb the listing pin ${input.listingPinnedCommit}.`,
+	)
 }
 
 /**

@@ -239,7 +239,6 @@ test('usage data is readable by owners and billing admins of the org in the URL'
 		org: {
 			id: 'org-acme',
 			slug: 'acme',
-			displayName: 'Acme',
 			personal: false,
 		},
 	})
@@ -248,7 +247,6 @@ test('usage data is readable by owners and billing admins of the org in the URL'
 			org: {
 				id: 'org-acme',
 				slug: 'acme',
-				displayName: 'Acme',
 				personal: false,
 			},
 		}),

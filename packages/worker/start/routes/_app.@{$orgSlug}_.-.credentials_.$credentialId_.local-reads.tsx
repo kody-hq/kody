@@ -8,6 +8,7 @@ export const Route = createFileRoute(
 	'/_app/@{$orgSlug}_/-/credentials_/$credentialId_/local-reads',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'workspace', item: 'credentials' },
 		orgScope: { section: 'credentials' },
 	},

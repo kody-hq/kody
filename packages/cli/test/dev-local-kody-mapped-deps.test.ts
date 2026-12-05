@@ -6,6 +6,7 @@
  * the sync before anything is saved.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import {
 	mkdir,
@@ -125,12 +126,13 @@ test(
 				name: '@danj/app',
 				source: "export default async function main() {\n\treturn 'ok'\n}\n",
 				extra: {
-					app: { entry: 'src/app.ts' },
+					app: { entry: 'src/app.ts', assets: './public' },
 					dependencies: { '@danj/audible-auth': '*' },
 					localDeps: { '@danj/token': '../token' },
 				},
 				files: {
 					'src/app.ts': `import { auth } from 'kody:@danj/audible-auth'\n\nexport default {\n\tasync fetch() {\n\t\treturn new Response(auth())\n\t}\n}\n`,
+					'public/client.983fd0.js': 'export default "fixture asset"\n',
 				},
 			}),
 			'.kody/deps.json': `${JSON.stringify({ '@danj/audible-auth': '../auth' })}\n`,
@@ -138,6 +140,239 @@ test(
 		const manifest = await loadPackageManifest(appRoot)
 		// Pick the port the way `kody dev` does. An OS-assigned ephemeral port
 		// can be taken by a local Kody child process before the app binds it.
+		const port = await reserveDevPort({
+			host: '127.0.0.1',
+			port: defaultDevPort(manifest.kodyId),
+			explicit: false,
+		})
+		const auth = await resolveDevAuth({
+			target: 'mock',
+			token: 'mock',
+			apiUrl: 'https://api.kody.codes',
+			resetStorage: true,
+			packageId: 'local:app',
+		})
+		const kody = await startLocalKody({ manifest, packageAppPort: port })
+		try {
+			const server = await startPackageAppDev({
+				manifest,
+				localKody: createLocalKodyUpstream({
+					kody,
+					manifest,
+					fetchFn(url, init) {
+						assert.notEqual(new URL(String(url)).pathname, '/v1/packages')
+						return fetch(url, init)
+					},
+				}),
+				token: auth.token,
+				apiUrl: auth.apiUrl,
+				target: 'mock',
+				port,
+				debounceMs: 20,
+			})
+			try {
+				const host = new URL(server.hostedUrl).host
+				const first = await get(server.localUrl, host)
+				assert.equal(first.status, 200, first.body)
+				assert.equal(first.body, 'auth with token v1')
+				assert.deepEqual(
+					await get(
+						new URL('/_assets/client.983fd0.js', server.localUrl).href,
+						host,
+					),
+					{ status: 200, body: 'export default "fixture asset"\n' },
+				)
+
+				const tokenPath = join(scratch, 'token/src/index.ts')
+				await writeFile(`${tokenPath}.next`, tokenSource('v2'))
+				await rename(`${tokenPath}.next`, tokenPath)
+				await waitFor(
+					async () => {
+						const next = await get(server.localUrl, host)
+						return next.body === 'auth with token v2' ? next : undefined
+					},
+					'the edited mapped dep to reach the app',
+					60_000,
+				)
+			} finally {
+				await server.close()
+			}
+		} finally {
+			await kody.close()
+			await auth.closeMock?.()
+			if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
+			else process.env.KODY_CACHE_DIR = previousCache
+			await rm(scratch, { recursive: true, force: true, maxRetries: 10 })
+			await rm(cache, { recursive: true, force: true, maxRetries: 10 })
+		}
+	},
+)
+
+test(
+	'kody dev --target mock says to map an unmapped import from the app scope, not to fork it',
+	{
+		skip:
+			!devRuntimeBuilt &&
+			!process.env.KODY_REQUIRE_DEV_RUNTIME &&
+			'build @kodycodes/dev-runtime first',
+		timeout: 240_000,
+	},
+	async () => {
+		const scratch = await realpath(
+			await mkdtemp(join(tmpdir(), 'kody-dev-unmapped-dep-')),
+		)
+		const cache = await mkdtemp(join(tmpdir(), 'kody-dev-unmapped-dep-cache-'))
+		const previousCache = process.env.KODY_CACHE_DIR
+		process.env.KODY_CACHE_DIR = cache
+		const appRoot = join(scratch, 'app')
+		await writeTree(
+			appRoot,
+			packageFiles({
+				name: '@danj/app',
+				source: "export default async function main() {\n\treturn 'ok'\n}\n",
+				extra: {
+					app: { entry: 'src/app.ts' },
+					dependencies: { '@danj/audible-auth': '*' },
+				},
+				files: {
+					'src/app.ts': `import { auth } from 'kody:@danj/audible-auth'\n\nexport default {\n\tasync fetch() {\n\t\treturn new Response(auth())\n\t}\n}\n`,
+				},
+			}),
+		)
+		const manifest = await loadPackageManifest(appRoot)
+		const port = await reserveDevPort({
+			host: '127.0.0.1',
+			port: defaultDevPort(manifest.kodyId),
+			explicit: false,
+		})
+		const kody = await startLocalKody({ manifest, packageAppPort: port })
+		try {
+			const upstream = createLocalKodyUpstream({ kody, manifest })
+			await assert.rejects(upstream.sync(), (error: Error) => {
+				assert.match(
+					error.message,
+					/Saved package "@danj\/audible-auth" was not found in this org\. No package by that name is saved in @danj: check the name, or save it there first\./,
+				)
+				assert.match(
+					error.message,
+					/\nTip: kody dev saves into an empty local @danj, so @danj\/audible-auth is there only if this package maps it\. Map it in \.kody\/deps\.json \(or package\.json#kody\.localDeps\) to a local checkout of @danj\/audible-auth, then save again\.$/,
+				)
+				assert.doesNotMatch(error.message, /communityFork/)
+				return true
+			})
+		} finally {
+			await kody.close()
+			if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
+			else process.env.KODY_CACHE_DIR = previousCache
+			await rm(scratch, { recursive: true, force: true, maxRetries: 10 })
+			await rm(cache, { recursive: true, force: true, maxRetries: 10 })
+		}
+	},
+)
+
+test(
+	'kody dev --target mock refuses to save a mapped dep that imports a file outside its folder',
+	{
+		skip:
+			!devRuntimeBuilt &&
+			!process.env.KODY_REQUIRE_DEV_RUNTIME &&
+			'build @kodycodes/dev-runtime first',
+		timeout: 240_000,
+	},
+	async () => {
+		const scratch = await realpath(
+			await mkdtemp(join(tmpdir(), 'kody-dev-outside-import-')),
+		)
+		const cache = await mkdtemp(
+			join(tmpdir(), 'kody-dev-outside-import-cache-'),
+		)
+		const previousCache = process.env.KODY_CACHE_DIR
+		process.env.KODY_CACHE_DIR = cache
+		const appRoot = join(scratch, 'app')
+		await writeTree(scratch, {
+			'shared/greet.ts':
+				"export function greet(name: string) {\n\treturn 'hi ' + name\n}\n",
+		})
+		await writeTree(
+			join(scratch, 'greeter'),
+			packageFiles({
+				name: '@danj/greeter',
+				source: `import { greet } from '../../shared/greet.ts'\n\nexport function hello() {\n\treturn greet('app')\n}\n`,
+			}),
+		)
+		await writeTree(appRoot, {
+			...packageFiles({
+				name: '@danj/app',
+				source: "export default async function main() {\n\treturn 'ok'\n}\n",
+				extra: {
+					app: { entry: 'src/app.ts' },
+					dependencies: { '@danj/greeter': '*' },
+				},
+				files: {
+					'src/app.ts': `import { hello } from 'kody:@danj/greeter'\n\nexport default {\n\tasync fetch() {\n\t\treturn new Response(hello())\n\t}\n}\n`,
+				},
+			}),
+			'.kody/deps.json': `${JSON.stringify({ '@danj/greeter': '../greeter' })}\n`,
+		})
+		const manifest = await loadPackageManifest(appRoot)
+		const port = await reserveDevPort({
+			host: '127.0.0.1',
+			port: defaultDevPort(manifest.kodyId),
+			explicit: false,
+		})
+		const kody = await startLocalKody({ manifest, packageAppPort: port })
+		try {
+			const upstream = createLocalKodyUpstream({ kody, manifest })
+			await assert.rejects(upstream.sync(), (error: Error) => {
+				assert.match(
+					error.message,
+					/^Saving mapped local dep @danj\/greeter \(.*greeter\) into local Kody failed: /,
+				)
+				assert.match(
+					error.message,
+					/import relative module\(s\) outside the package folder: "\.\.\/\.\.\/shared\/greet\.ts" in "src\/index\.ts"\. A package only bundles files inside its own folder \(the one with its package\.json\), so move or copy the file\(s\) into the package, import them from there, then publish again\./,
+				)
+				return true
+			})
+		} finally {
+			await kody.close()
+			if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
+			else process.env.KODY_CACHE_DIR = previousCache
+			await rm(scratch, { recursive: true, force: true, maxRetries: 10 })
+			await rm(cache, { recursive: true, force: true, maxRetries: 10 })
+		}
+	},
+)
+
+test(
+	'kody dev --target mock shows an uncaught handler error with its stack on the 500 page and in status',
+	{
+		skip:
+			!devRuntimeBuilt &&
+			!process.env.KODY_REQUIRE_DEV_RUNTIME &&
+			'build @kodycodes/dev-runtime first',
+		timeout: 240_000,
+	},
+	async () => {
+		const scratch = await realpath(
+			await mkdtemp(join(tmpdir(), 'kody-dev-handler-throw-')),
+		)
+		const cache = await mkdtemp(join(tmpdir(), 'kody-dev-handler-throw-cache-'))
+		const previousCache = process.env.KODY_CACHE_DIR
+		process.env.KODY_CACHE_DIR = cache
+		const appRoot = join(scratch, 'app')
+		await writeTree(
+			appRoot,
+			packageFiles({
+				name: '@danj/app',
+				source: "export default async function main() {\n\treturn 'ok'\n}\n",
+				extra: { app: { entry: 'src/app.ts' } },
+				files: {
+					'src/app.ts': `function explode(): never {\n\tthrow new Error('boom from /throw')\n}\n\nexport default {\n\tasync fetch(request: Request) {\n\t\tif (new URL(request.url).pathname === '/throw-string') throw 'plain kaboom'\n\t\texplode()\n\t}\n}\n`,
+				},
+			}),
+		)
+		const manifest = await loadPackageManifest(appRoot)
 		const port = await reserveDevPort({
 			host: '127.0.0.1',
 			port: defaultDevPort(manifest.kodyId),
@@ -163,21 +398,23 @@ test(
 			})
 			try {
 				const host = new URL(server.hostedUrl).host
-				const first = await get(server.localUrl, host)
-				assert.equal(first.status, 200, first.body)
-				assert.equal(first.body, 'auth with token v1')
-
-				const tokenPath = join(scratch, 'token/src/index.ts')
-				await writeFile(`${tokenPath}.next`, tokenSource('v2'))
-				await rename(`${tokenPath}.next`, tokenPath)
-				await waitFor(
-					async () => {
-						const next = await get(server.localUrl, host)
-						return next.body === 'auth with token v2' ? next : undefined
-					},
-					'the edited mapped dep to reach the app',
-					60_000,
+				const crashed = await get(new URL('/throw', server.localUrl).href, host)
+				assert.equal(crashed.status, 500, crashed.body)
+				assert.match(crashed.body, /Error: boom from \/throw/)
+				assert.match(crashed.body, /\n\s+at explode /)
+				const lastError = server.status().lastError
+				assert.equal(lastError?.kind, 'runtime')
+				assert.equal(lastError?.message, 'Error: boom from /throw')
+				assert.match(
+					lastError?.stack ?? '',
+					/^Error: boom from \/throw\n\s+at explode /,
 				)
+				const thrownString = await get(
+					new URL('/throw-string', server.localUrl).href,
+					host,
+				)
+				assert.equal(thrownString.status, 500)
+				assert.match(thrownString.body, /plain kaboom/)
 			} finally {
 				await server.close()
 			}
@@ -247,10 +484,99 @@ test('kody dev --target mock stops before saving when a mapped dep is from anoth
 	}
 })
 
+test('a refused local Kody save names every item of the full refusal, not the cut last_error', async () => {
+	const scratch = await realpath(
+		await mkdtemp(join(tmpdir(), 'kody-local-refusal-')),
+	)
+	const root = join(scratch, 'package')
+	const previousGitConfig = process.env.GIT_CONFIG_GLOBAL
+	try {
+		await writeTree(
+			root,
+			packageFiles({
+				name: '@danj/stamp-app',
+				source: 'export default async function main() { return null }\n',
+			}),
+		)
+		const remote = join(scratch, 'remote.git')
+		execFileSync('git', ['init', '--quiet', '--bare', remote])
+		process.env.GIT_CONFIG_GLOBAL = join(scratch, 'gitconfig')
+		const keys = Array.from({ length: 40 }, (_, index) => `login-key-${index}`)
+		const refusal = [
+			'Credential stamp publish gate (issue #3836 phase 1):',
+			'Publish failed. Fix each item below, then publish again.',
+			...keys.map(
+				(key) =>
+					`- src/login.ts: credential("${key}") has no kody.credentials slot with a description.`,
+			),
+			'Declare each need in kody.credentials with a real description.'.repeat(
+				20,
+			),
+		].join('\n')
+		const upstream = createLocalKodyUpstream({
+			kody: {
+				origin: 'http://127.0.0.1:9',
+				apiToken: 'local',
+			} as unknown as LocalKody,
+			manifest: await loadPackageManifest(root),
+			runJobs: true,
+			fetchFn: (async (_url: string | URL | Request, init?: RequestInit) => {
+				const call = JSON.parse(String(init?.body))
+				switch (call.path[1]) {
+					case 'packageGetGitRemote':
+						return Response.json({
+							result: {
+								package_id: 'pkg-1',
+								remote,
+								git_extra_header: 'X-Test: local',
+							},
+						})
+					case 'packagePublishExternalPush':
+						return Response.json({
+							result: { status: 'dispatched', workflow_id: 'workflow-1' },
+						})
+					case 'packageRunResult':
+						return Response.json({
+							result: {
+								status: 'errored',
+								last_error: `Publish workflow: packagePublishExternalPush returned checks_failed: credentials: ${refusal.slice(0, 600)}`,
+								result: {
+									status: 'checks_failed',
+									failed_checks: [
+										{ kind: 'credentials', ok: false, message: refusal },
+									],
+									manifest: null,
+								},
+							},
+						})
+					default:
+						throw new Error(`Unexpected capability: ${call.path[1]}`)
+				}
+			}) as typeof fetch,
+		})
+		await assert.rejects(upstream.sync(), (error: Error) => {
+			assert.match(
+				error.message,
+				/^Saving the working tree into local Kody failed: Publish checks failed\.\n- credentials: Credential stamp publish gate/,
+			)
+			for (const key of keys) {
+				assert.ok(error.message.includes(`credential("${key}")`), key)
+			}
+			return true
+		})
+	} finally {
+		if (previousGitConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL
+		else process.env.GIT_CONFIG_GLOBAL = previousGitConfig
+		await rm(scratch, { recursive: true, force: true })
+	}
+})
+
 test('local Kody sync omits kody.app.assets from the saved manifest when the directory has only binary files', async () => {
-	const root = await realpath(
+	const scratch = await realpath(
 		await mkdtemp(join(tmpdir(), 'kody-local-binary-assets-')),
 	)
+	const root = join(scratch, 'package')
+	const previousGitConfig = process.env.GIT_CONFIG_GLOBAL
 	try {
 		await writeTree(
 			root,
@@ -270,7 +596,28 @@ test('local Kody sync omits kody.app.assets from the saved manifest when the dir
 			join(root, 'public/clip.mp4'),
 			Buffer.from([0x00, 0x00, 0x00, 0x18, 0xff, 0xfe]),
 		)
-		let savedFiles: Array<{ path: string; content: string }> = []
+		const remote = join(scratch, 'remote.git')
+		execFileSync('git', ['init', '--quiet', '--bare', remote])
+		const gitConfig = join(scratch, 'gitconfig')
+		const hooks = join(scratch, 'hooks')
+		await mkdir(hooks)
+		await writeFile(join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', {
+			mode: 0o755,
+		})
+		await writeFile(join(hooks, 'pre-push'), '#!/bin/sh\nexit 1\n', {
+			mode: 0o755,
+		})
+		for (const [key, value] of [
+			['commit.gpgsign', 'true'],
+			['gpg.program', join(scratch, 'missing-gpg')],
+			['core.hooksPath', hooks],
+		]) {
+			execFileSync('git', ['config', '--file', gitConfig, key!, value!])
+		}
+		process.env.GIT_CONFIG_GLOBAL = gitConfig
+		const calls: Array<unknown> = []
+		let polls = 0
+		let losePollResponses = false
 		const upstream = createLocalKodyUpstream({
 			kody: {
 				origin: 'http://127.0.0.1:9',
@@ -279,41 +626,81 @@ test('local Kody sync omits kody.app.assets from the saved manifest when the dir
 			manifest: await loadPackageManifest(root),
 			runJobs: true,
 			fetchFn: (async (url: string | URL | Request, init?: RequestInit) => {
-				if (String(url).endsWith('/v1/packages')) {
-					const body = JSON.parse(String(init?.body)) as {
-						files: Array<{ path: string; content: string }>
-					}
-					savedFiles = body.files
-					return new Response(JSON.stringify({ package_id: 'pkg-1' }), {
-						status: 200,
-						headers: { 'content-type': 'application/json' },
-					})
+				assert.equal(new URL(String(url)).pathname, '/v1/capability-proxy/call')
+				const call = JSON.parse(String(init?.body))
+				calls.push(call)
+				switch (call.path[1]) {
+					case 'packageGetGitRemote':
+						return Response.json({
+							result: {
+								package_id: 'pkg-1',
+								remote,
+								git_extra_header: 'X-Test: local',
+							},
+						})
+					case 'packagePublishExternalPush':
+						return Response.json({
+							result: { status: 'dispatched', workflow_id: 'workflow-1' },
+						})
+					case 'packageRunResult':
+						polls++
+						if (polls === 1 || losePollResponses) {
+							return new Response(null, { status: 500 })
+						}
+						return Response.json({
+							result: { status: 'complete', result: { status: 'published' } },
+						})
+					default:
+						throw new Error(`Unexpected capability: ${call.path[1]}`)
 				}
-				return new Response(JSON.stringify({ result: {} }), {
-					status: 200,
-					headers: { 'content-type': 'application/json' },
-				})
 			}) as typeof fetch,
 		})
 		await upstream.sync()
-		const savedPackageJson = savedFiles.find(
-			(file) => file.path === 'package.json',
-		)
-		assert.ok(savedPackageJson, 'package.json must be included')
-		const parsed = JSON.parse(savedPackageJson.content) as {
+		assert.equal(upstream.packageId(), 'pkg-1')
+		assert.deepEqual(calls, [
+			{
+				path: ['kody', 'packageGetGitRemote'],
+				args: [{ name: '@danj/media-app', create: true, scope: 'write' }],
+			},
+			{
+				path: ['kody', 'packagePublishExternalPush'],
+				args: [
+					{
+						package_id: 'pkg-1',
+						allow_force: true,
+						confirm_destructive_overwrite: true,
+					},
+				],
+			},
+			...Array.from({ length: 2 }, () => ({
+				path: ['kody', 'packageRunResult'],
+				args: [{ workflow_id: 'workflow-1' }],
+			})),
+		])
+		const readGit = (args: Array<string>) =>
+			execFileSync('git', ['--git-dir', remote, ...args], { encoding: 'utf8' })
+		const parsed = JSON.parse(readGit(['show', 'main:package.json'])) as {
 			kody?: { app?: { entry?: string; assets?: string } }
 		}
 		assert.equal(parsed.kody?.app?.entry, './src/app.ts')
 		assert.equal(
 			parsed.kody?.app?.assets,
 			undefined,
-			'kody.app.assets should be omitted for local text-only save when public/ has only binary files',
+			'kody.app.assets should be omitted when no asset is synced',
 		)
 		assert.ok(
-			!savedFiles.some((file) => file.path.startsWith('public/')),
-			'no placeholder or binary bytes should be sent under public/',
+			!readGit(['ls-tree', '-r', '--name-only', 'main']).includes('public/'),
+			'no placeholder or media bytes should be synced under public/',
 		)
+		losePollResponses = true
+		await assert.rejects(
+			upstream.sync(),
+			/Local Kody packageRunResult failed \(HTTP 500\): no response body/,
+		)
+		assert.equal(polls, 6)
 	} finally {
-		await rm(root, { recursive: true, force: true })
+		if (previousGitConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL
+		else process.env.GIT_CONFIG_GLOBAL = previousGitConfig
+		await rm(scratch, { recursive: true, force: true })
 	}
 })

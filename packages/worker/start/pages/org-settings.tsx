@@ -41,6 +41,9 @@ import {
 	OrgVisibilityFieldset,
 	type OrgProfileVisibilityChoice,
 } from '../components/org-visibility-fieldset.tsx'
+import { loadOrgSettingsCustomDomains } from '#start/server/org-management'
+import { createPageQuery } from '../page-query.ts'
+import { PageSection } from '../components/page-section.tsx'
 import { OrgSettingsCustomDomains } from './org-settings-custom-domains.tsx'
 import { OrgSettingsMemberCreation } from './org-settings-member-creation.tsx'
 import { OrgSettingsSessionAnalytics } from './org-settings-session-analytics.tsx'
@@ -63,10 +66,35 @@ export function OrgSettingsPage(props: OrgSettingsProps) {
 	return <OrgSettingsEditor key={hashKey(props.queryKey)} {...props} />
 }
 
+const customDomainsQuery = createPageQuery(
+	'loadOrgSettingsCustomDomains',
+	loadOrgSettingsCustomDomains,
+)
+
 function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
+	const { actorKey } = useRouteContext({ from: '__root__' })
+	const domains = customDomainsQuery(actorKey, { slug: data.org.slug })
+	const domainsSection = data.canManageDomains ? (
+		<PageSection
+			query={domains}
+			label="Custom domains"
+			loadWhenVisible
+			minBlockSize="2rem"
+			placeholder={null}
+		>
+			{(result) =>
+				result && (
+					<OrgSettingsCustomDomains
+						domains={result}
+						slug={data.org.slug}
+						queryKey={domains.queryKey}
+					/>
+				)
+			}
+		</PageSection>
+	) : null
 	const client = useQueryClient()
 	const router = useRouter()
-	const { actorKey } = useRouteContext({ from: '__root__' })
 	const capture = useSubmitterScope()
 	const [draftName, setDraftName] = useState(data.org.displayName ?? '')
 	const savedVisibility = data.profileVisibility ?? 'public'
@@ -182,11 +210,7 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 							.
 						</p>
 					</AccountManagementPanel>
-					<OrgSettingsCustomDomains
-						key={data.org.slug}
-						data={data}
-						queryKey={queryKey}
-					/>
+					{domainsSection}
 					<OrgSettingsUsageWarnings
 						key={`usage-warnings:${data.org.slug}`}
 						data={data}
@@ -333,11 +357,7 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 						data={data}
 						queryKey={queryKey}
 					/>
-					<OrgSettingsCustomDomains
-						key={data.org.slug}
-						data={data}
-						queryKey={queryKey}
-					/>
+					{domainsSection}
 					<OrgSettingsUsageWarnings
 						key={`usage-warnings:${data.org.slug}`}
 						data={data}

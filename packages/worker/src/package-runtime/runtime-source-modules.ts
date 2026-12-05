@@ -720,6 +720,8 @@ function __kodyCreateBindingPackageStorage(binding, packageId, readOnly) {
 			await call('packageStorageList', { ...options, packageId }),
 		sql: async (query, params = []) =>
 			await call('packageStorageSql', { packageId, query, params, writable: true }),
+		sqlBatch: async (statements) =>
+			await call('packageStorageSqlBatch', { packageId, statements }),
 		set: async (key, value) =>
 			await call('packageStorageSet', { packageId, key, value }),
 		delete: async (key) => await call('packageStorageDelete', { packageId, key }),

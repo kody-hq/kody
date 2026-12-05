@@ -15,6 +15,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { AuthorizationUnavailableError } from './authorization-unavailable.ts'
 import {
 	compiledAccessExpired,
 	compileAccessForRequest,
@@ -402,7 +403,10 @@ function loadEffectivePermissions(input: {
 		if (effectivePermissionsByRequest.get(input.request) === promise) {
 			effectivePermissionsByRequest.delete(input.request)
 		}
-		throw error
+		// Preserve caller errors; report other failures to load effective
+		// permissions as unavailable, not as a denial.
+		if (error instanceof McpCallerError) throw error
+		throw new AuthorizationUnavailableError({ cause: error })
 	})
 	effectivePermissionsByRequest.set(input.request, promise)
 	return promise
@@ -939,6 +943,18 @@ export function packageResource(input: {
 		orgId: ownerIdFromStored(input.userId),
 		label: input.label,
 	}
+}
+
+/**
+ * The one read check for a resolved saved package: `package:read`, needed for
+ * its source files, manifest, export contracts, and detail record. Call it
+ * once the package row is known, before loading any of those.
+ */
+export async function authorizePackageRead(
+	ctx: { env: Env; request: RequestContext | null },
+	pkg: { id: string; userId: string; label?: string },
+): Promise<void> {
+	await authorize(ctx, 'package:read', packageResource(pkg))
 }
 
 /**

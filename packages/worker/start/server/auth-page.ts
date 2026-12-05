@@ -15,7 +15,7 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 		const [
 			{ env },
 			{ getRequest, setResponseHeader },
-			{ loadSessionInfo },
+			{ loadSessionViewer },
 			{ normalizeRedirectTo },
 			{ getEnabledOauthProviders, oauthProviderDefinitions },
 			{ getTurnstileSiteKey },
@@ -33,9 +33,9 @@ export const loadAuthPage = createServerFn({ method: 'GET' })
 		])
 		const appEnv = getEnv(env)
 		setAuthSessionSecret(appEnv.COOKIE_SECRET)
-		const { session, setCookie } = await loadSessionInfo(getRequest(), appEnv)
+		const { user, setCookie } = await loadSessionViewer(getRequest(), appEnv)
 		if (setCookie) setResponseHeader('Set-Cookie', setCookie)
-		if (session)
+		if (user)
 			throw redirect({
 				href: normalizeRedirectTo(data.redirectTo) ?? '/account',
 				statusCode: 302,

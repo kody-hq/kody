@@ -1,5 +1,8 @@
 /** @jsxImportSource @emotion/react */
 import { TextLink } from '../components/text-link.tsx'
+import { loadAccountOnboardingBanner } from '#start/server/account-page'
+import { createPageQuery } from '../page-query.ts'
+import { PageSection } from '../components/page-section.tsx'
 import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { listenForAvatarFileDrop } from '#client/listen-for-avatar-file-drop.ts'
@@ -55,6 +58,11 @@ import {
 	requestResendVerification,
 } from './email-verification-prompt.tsx'
 import { renderOnboardingBanner } from './onboarding-banner.tsx'
+
+const accountOnboardingBannerQuery = createPageQuery(
+	'loadAccountOnboardingBanner',
+	loadAccountOnboardingBanner,
+)
 
 export function AccountPage({
 	payloads,
@@ -130,8 +138,6 @@ export function AccountPage({
 		initial.email,
 		initial.formerEmails ?? [],
 	)
-	const needsOnboarding = payloads.onboarding?.needsOnboarding === true
-	const onboardingChecklist = payloads.onboarding?.checklist ?? null
 
 	function releaseOptimisticAvatar() {
 		if (!optimisticAvatar.current) return
@@ -405,11 +411,6 @@ export function AccountPage({
 								secondaryLabel: 'Verification page',
 							})
 						: null}
-					{emailVerified &&
-					(needsOnboarding ||
-						shouldShowOnboardingChecklist(onboardingChecklist))
-						? renderOnboardingBanner({ checklist: onboardingChecklist })
-						: null}
 					<AccountWorkspaceNote username={username} />
 					<AccountProfilePanel
 						{...{
@@ -451,6 +452,23 @@ export function AccountPage({
 								accountEmailClaims.updateEmailChangePassword,
 						}}
 					/>
+					{emailVerified ? (
+						<PageSection
+							query={accountOnboardingBannerQuery(actorKey, undefined)}
+							label="Get started with Kody"
+							minBlockSize={1}
+							placeholder={null}
+							loadWhenVisible
+						>
+							{(data) =>
+								data &&
+								(data.needsOnboarding ||
+									shouldShowOnboardingChecklist(data.checklist))
+									? renderOnboardingBanner({ checklist: data.checklist })
+									: null
+							}
+						</PageSection>
+					) : null}
 					<AccountConvertPersonalOrgPanel key={actorKey} username={username} />
 				</>
 			) : null}
@@ -502,11 +520,9 @@ export function AccountPage({
 					</AccountManagementPanel>
 					<AccountManagementPanel
 						title="Delete account"
-						description="Permanently delete this Kody account and every isolated store attached to it. This cannot be undone."
+						description="Permanently delete this Kody account. This cannot be undone."
 					>
-						<AccountDeletePanel
-							hasUsablePassword={accountConnections.hasUsablePassword}
-						/>
+						<AccountDeletePanel />
 					</AccountManagementPanel>
 				</>
 			) : null}

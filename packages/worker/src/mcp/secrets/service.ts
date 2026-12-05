@@ -1556,10 +1556,12 @@ export async function findSecret(
 /**
  * One lookup for `resolveCredential`: the metadata it authorizes on, and a
  * `readValue` that decrypts only when the door calls it after authorizing.
- * Only a `secret` is found: a later kind places its own value through its
- * resolver, so a placeholder never fills it.
+ * Looks up stored secrets. A mapped webhook lookup can opt in to a stored
+ * signing credential by ID.
  */
-export async function findSecretForUse(input: ResolveSecretInput): Promise<{
+export async function findSecretForUse(
+	input: ResolveSecretInput & { allowSigning?: boolean },
+): Promise<{
 	found: FoundSecret
 	storedName?: string
 	injectJson?: string
@@ -1568,7 +1570,12 @@ export async function findSecretForUse(input: ResolveSecretInput): Promise<{
 	const found = await findSecretEntry(input)
 	if (
 		!found ||
-		found.entry.kind !== 'secret' ||
+		(found.entry.kind !== 'secret' &&
+			!(
+				input.allowSigning &&
+				input.credentialId &&
+				found.entry.kind === 'signing'
+			)) ||
 		readVaultItemConfig(found.entry.config_json) ||
 		isDisconnectedSecretEncryptedValue(found.entry.encrypted_value)
 	) {
@@ -2468,7 +2475,7 @@ export async function setSecretsAllowedPackages(input: {
 	updates: Array<{ name: string; allowedPackages: Array<string> }>
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
-}): Promise<Array<SecretMetadata>> {
+}): Promise<Array<ListedSecret>> {
 	if (input.updates.length === 0) return []
 	if (input.scope !== 'user') {
 		if (input.updates.some((update) => update.allowedPackages.length > 0)) {
@@ -2560,8 +2567,9 @@ export async function setSecretsAllowedPackages(input: {
 		await recordCredentialAudit(input.audit, auditChanges)
 	}
 
-	return prepared.map((entry) =>
-		toSecretMetadata({
+	return prepared.map((entry) => ({
+		credentialId: entry.existingEntry.id,
+		...toSecretMetadata({
 			name: entry.name,
 			scope: input.scope,
 			description: entry.existingEntry.description,
@@ -2579,7 +2587,7 @@ export async function setSecretsAllowedPackages(input: {
 			),
 			placementOrigin: entry.existingEntry.placement_origin ?? null,
 		}),
-	)
+	}))
 }
 
 export async function setSecretAllowedPackages(input: {
@@ -2693,14 +2701,16 @@ export async function lockSecretToPackage(input: {
 	if (state.alreadyGranted) {
 		return state.secret
 	}
-	return setSecretAllowedPackages({
-		env: input.env,
-		userId: input.userId,
-		name: input.name,
-		scope: 'user',
-		allowedPackages: [...state.secret.allowedPackages, state.savedPackage.id],
-		audit: input.audit,
-	})
+	const { credentialId: _credentialId, ...secret } =
+		await setSecretAllowedPackages({
+			env: input.env,
+			userId: input.userId,
+			name: input.name,
+			scope: 'user',
+			allowedPackages: [...state.secret.allowedPackages, state.savedPackage.id],
+			audit: input.audit,
+		})
+	return secret
 }
 
 function optInNeedsRow(

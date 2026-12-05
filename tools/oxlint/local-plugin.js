@@ -21,6 +21,8 @@ import {
 const EXAMPLE_IDENTIFIER = '__oxlint_plugin_example__'
 const CLIENT_ROUTE_FILE_PATTERN =
 	/(^|\/)packages\/worker\/client\/routes\/.+\.(ts|tsx)$/
+const PAGE_READ_ROUTE_FILE_PATTERN =
+	/(^|\/)packages\/worker\/start\/routes\/.+\.(ts|tsx)$/
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.[^.]+$/
 const SHARED_LOADER_DATA_TYPE_NAMES = new Set([
 	'AccountSecretListItem',
@@ -1303,12 +1305,148 @@ const noIsolatePromiseMemoRule = {
 	},
 }
 
+const pageReadsStartInLoaderRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'First-paint reads in Start routes must start in the loader and render through PageSection.',
+		},
+		schema: [],
+		messages: {
+			routeIsServer:
+				'Do not branch page reads with `isServer` in a route. Start them in `loadPageQuery` sections and render with `PageSection`; see docs/contributing/app-performance.md.',
+			routeUseQuery:
+				'Start first-paint reads in `loadPageQuery` sections and render them with `PageSection`; see docs/contributing/app-performance.md.',
+		},
+	},
+	createOnce(context) {
+		let checkFile = false
+		return {
+			Program() {
+				checkFile = PAGE_READ_ROUTE_FILE_PATTERN.test(
+					repoRelativePath(context.filename),
+				)
+			},
+			ImportDeclaration(node) {
+				if (!checkFile || node.source.value !== '@tanstack/react-query') {
+					return
+				}
+				for (const specifier of node.specifiers) {
+					if (
+						specifier.type === 'ImportSpecifier' &&
+						specifier.imported.name === 'isServer'
+					) {
+						context.report({
+							node: specifier,
+							messageId: 'routeIsServer',
+						})
+					}
+				}
+			},
+			CallExpression(node) {
+				if (
+					checkFile &&
+					node.callee.type === 'Identifier' &&
+					node.callee.name === 'useQuery'
+				) {
+					context.report({ node, messageId: 'routeUseQuery' })
+				}
+			},
+		}
+	},
+}
+
+const LAYOUT_TOKEN_VALUES = new Map([
+	['48rem', 'layoutMaxWidths.narrow'],
+	['64rem', 'layoutMaxWidths.content'],
+	['72rem', 'layoutMaxWidths.extended'],
+	['96rem', 'layoutMaxWidths.wide'],
+	['43rem', 'articleMeasure'],
+	['clamp(1.25rem, 4vw, 2.5rem)', 'pageGutter'],
+])
+const LAYOUT_TOKEN_SOURCE =
+	'packages/worker/universal/styles/style-primitives.ts'
+
+const noHandCopiedLayoutTokenRule = {
+	meta: {
+		type: 'problem',
+		docs: {
+			description:
+				'Require page containers to import layout widths and gutters from style-primitives instead of copying the values.',
+		},
+		schema: [],
+		messages: {
+			useLayoutToken:
+				"`{{value}}` is a layout token. Import `{{token}}` from '#universal/styles/style-primitives.ts' so the page stays aligned with the site header.",
+		},
+	},
+	createOnce(context) {
+		let skip = false
+		function check(node, value) {
+			if (skip) return
+			const token = LAYOUT_TOKEN_VALUES.get(value.trim())
+			if (!token) return
+			context.report({
+				node,
+				messageId: 'useLayoutToken',
+				data: { value: value.trim(), token },
+			})
+		}
+		return {
+			before() {
+				skip =
+					repoRelativePath(context.filename) === LAYOUT_TOKEN_SOURCE ||
+					NON_PRODUCTION_PATH_PATTERN.test(repoRelativePath(context.filename))
+			},
+			Literal(node) {
+				if (typeof node.value === 'string') check(node, node.value)
+			},
+			TemplateLiteral(node) {
+				if (node.expressions.length === 0) {
+					check(node, node.quasis[0]?.value.cooked ?? '')
+				}
+			},
+		}
+	},
+}
+
+const noDescribeRule = {
+	meta: {
+		type: 'suggestion',
+		docs: {
+			description:
+				'Keep tests flat: one test(...) per workflow, no describe blocks.',
+		},
+		schema: [],
+		messages: {
+			flatTest:
+				'Write a flat `test(...)` and put the scenario in its title instead of grouping with `describe`.',
+		},
+	},
+	createOnce(context) {
+		return {
+			CallExpression(node) {
+				const callee =
+					node.callee.type === 'MemberExpression'
+						? node.callee.object
+						: node.callee
+				if (callee.type !== 'Identifier' || callee.name !== 'describe') return
+				context.report({ node: node.callee, messageId: 'flatTest' })
+			},
+		}
+	},
+}
+
 const plugin = {
 	meta: { name: 'kody-custom' },
 	rules: {
 		'enforce-import-boundaries': enforceImportBoundariesRule,
+		'page-reads-start-in-loader': pageReadsStartInLoaderRule,
+		'no-describe': noDescribeRule,
 		'no-example-identifier': noExampleIdentifierRule,
 		'no-floating-promise': noFloatingPromiseRule,
+		'no-hand-copied-layout-token': noHandCopiedLayoutTokenRule,
 		'no-isolate-promise-memo': noIsolatePromiseMemoRule,
 		'no-inline-type-only-import': noInlineTypeOnlyImportRule,
 		'no-literal-frame-src': noLiteralFrameSrcRule,

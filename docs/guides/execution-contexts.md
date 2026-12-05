@@ -157,6 +157,11 @@ the context, so the daemon starts at login or boot and restarts after a crash:
   hidden and restarts the daemon after a crash. Windows on Arm runs the x64
   runtime under emulation.
 
+Running `kody daemon install` again (as `kody update` does) repairs the service:
+it starts a stopped one, restarts one on an older version or with a changed
+service file, and leaves a running, current one alone. It exits 0 once the
+service runs this CLI's version.
+
 | Command                                        | What it does                                           |
 | ---------------------------------------------- | ------------------------------------------------------ |
 | `kody daemon status` (`--json`)                | Names each problem with the command that fixes it      |
@@ -339,8 +344,11 @@ A run can also pick where it goes:
 
 Kody decides how many runs a machine takes at once:
 `kody daemon config set max-concurrent <n>` or `executionContextDaemonConfig`
-with `max_concurrent`, from 1 to 8 (default 2). A running daemon applies a
-change live, with no restart, and runs in flight keep running.
+with `max_concurrent`, from 1 to 8 (default 2). Changing it needs Manage on the
+context
+([test](../../packages/worker/src/execution-contexts/commands.node.test.ts)). A
+running daemon applies a change live, with no restart, and runs in flight keep
+running.
 
 When every slot is taken, the machine is busy, and busy works like offline: the
 run moves to the next chain entry or Kody cloud. A run that named one `context`
@@ -349,11 +357,25 @@ a run finishes or pass `fallback: "chain"`.
 
 ## Time limits on a machine
 
-Every run on an execution context, whether `execute`, a job, a webhook, a
-subscription, or a package workflow step, stops at the context grant's
-`timeoutMs` instead of the Kody cloud budgets: 90 s by default, up to 15
-minutes. Change it with
-`executionContextUpdate({ id, grant: { limits: { timeoutMs } } })`.
+A run on an execution context gets the same time budget as the same surface on
+Kody cloud, on your own machine or one shared from another org: 90 s for
+`execute`, package export calls, and synchronous webhooks; 5 minutes for jobs,
+async webhooks, subscriptions, and package workflow steps. A grant `timeoutMs`
+you set (up to 15 minutes) replaces that budget for those runs on that machine;
+the 90 s grant default does not. Context publish builds use the
+[publish-build timeout](../../packages/worker/src/execution-contexts/routing.ts)
+instead. `executionContextGet` reports whether an override is active in
+`grantSummary.timeoutMsExplicit`. Set an override with
+`executionContextUpdate({ id, grant: { limits: { timeoutMs } } })`. Omit
+`timeoutMs` to leave the override unchanged, or pass `null` to clear it and
+follow the surface budget.
+
+A run that hits its budget is cancelled with `deadline`, and the error names the
+budget (and calls out `grant.limits.timeoutMs` when an explicit grant override
+differs from the surface's Kody cloud budget). When the machine reported hop
+timing it also names how many `kody.*` calls ran and how long they took: each
+call from a machine is an HTTPS round trip to Kody cloud, so the fix is usually
+fewer or batched calls.
 
 - **`execute`** waits for the result as long as its transport allows (about 45 s
   over MCP, about 105 s for the CLI's `kody execute --context`), then returns
@@ -654,6 +676,13 @@ Pick one:
 Turn it off the same way. It is only for your account.
 
 ## Related
+
+The context operator can turn **Hop recording** on or off in the Daemon card.
+Sharing Manage access does not grant that switch
+([daemon config authorization test](../../packages/worker/src/execution-contexts/mutation-scopes.node.test.ts)).
+Recording expires 24 hours after activation; turning it on while active keeps
+the existing expiry. See
+[recording and reading hop timings](../contributing/execution-context-performance.md#read-the-run-record).
 
 - [Execute field reference](../use/execute.md) for `context`, `chain`,
   `fallback`, and `requires`

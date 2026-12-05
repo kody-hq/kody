@@ -1,4 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+import { contextRunCancelledSummary } from '#mcp/execution-timeout-next-step.ts'
 import {
 	type EcpCancelReason,
 	type EcpCapabilities,
@@ -8,6 +10,7 @@ import {
 	sha256Base64Url,
 	ecpDefaultGrant,
 	ecpHostOperatorOnlyFeature,
+	ecpLostAfterDeadlineMs,
 	ecpTypeScriptSourceFeature,
 	ecpPublishBuildFeature,
 	ecpPackageRuntimeStoreFeature,
@@ -97,6 +100,7 @@ export type ExecutionContextRunMetadata = {
 	yours?: boolean
 	/** Where the run's time went, when the context reported it. */
 	timing?: ExecutionContextRunTiming
+	timingMissing?: 'daemon_lost'
 }
 
 /** Where a run happened: Kody cloud or one execution context. */
@@ -266,7 +270,12 @@ export type RoutingOutcome =
 			result: ExecutionContextRunResult
 			metadata: ExecutionContextRunMetadata
 	  }
-	| { kind: 'pending'; runId: string; metadata: ExecutionContextRunMetadata }
+	| {
+			kind: 'pending'
+			runId: string
+			contextId: string
+			metadata: ExecutionContextRunMetadata
+	  }
 
 /**
  * Pure: a committed run whose context dropped may go to a later target only
@@ -336,6 +345,30 @@ export function requirementRefusal(
 		return 'no_lan'
 	}
 	return null
+}
+
+/**
+ * A grant timeout the operator set. Rows stored before `timeoutMsExplicit`
+ * existed count as explicit only when they differ from the default.
+ */
+export function grantTimeoutIsExplicit(grant: EcpGrant) {
+	return (
+		grant.limits.timeoutMsExplicit === true ||
+		grant.limits.timeoutMs !== ecpDefaultGrant.limits.timeoutMs
+	)
+}
+
+/**
+ * For ordinary context runs, use the surface budget unless the operator
+ * set a grant timeout. Publish builds use their own deadline.
+ */
+export function contextRunTimeoutMs(input: {
+	grant: EcpGrant
+	surfaceTimeoutMs: number
+}) {
+	return grantTimeoutIsExplicit(input.grant)
+		? input.grant.limits.timeoutMs
+		: input.surfaceTimeoutMs
 }
 
 /**
@@ -487,7 +520,7 @@ export async function routeExecute(input: {
 	 * picks or params, and it gets the publish-build limits.
 	 */
 	publishBuild?: {
-		source: EcpPublishBuildSource
+		loadSource: () => Promise<EcpPublishBuildSource>
 		limits: { timeoutMs: number; memoryMb: number }
 	} | null
 	/**
@@ -496,10 +529,13 @@ export async function routeExecute(input: {
 	 */
 	allowCloudFallbackOnStrictChain?: boolean
 	/**
-	 * Default timeout (ms) for an automation run on the operator's own context
-	 * when the grant's `timeoutMs` was not explicitly set.
+	 * The surface's Kody cloud sandbox budget (ms): the run gets the same on
+	 * any context, the operator's own or one shared from another org.
+	 * Unset means interactive (`defaultExecutorTimeoutMs`).
 	 */
-	automationDefaultTimeoutMs?: number | null
+	surfaceTimeoutMs?: number | null
+	/** A workflow step: its deadline copy says to split the step. */
+	workflowStep?: boolean
 	/**
 	 * Declared non-exported automation handler authorized for this run only.
 	 */
@@ -694,15 +730,18 @@ export async function routeExecute(input: {
 			skip('invoke_not_supported')
 			continue
 		}
+		const publishSource = await input.publishBuild?.loadSource()
 		const now = Date.now()
-		const hasExplicitTimeout =
-			grant.limits.timeoutMsExplicit === true ||
-			grant.limits.timeoutMs !== ecpDefaultGrant.limits.timeoutMs
+		const surfaceTimeoutMs =
+			input.publishBuild?.limits.timeoutMs ??
+			input.surfaceTimeoutMs ??
+			defaultExecutorTimeoutMs
 		const effectiveTimeoutMs =
 			input.publishBuild?.limits.timeoutMs ??
-			(!sharedRun && input.automationDefaultTimeoutMs && !hasExplicitTimeout
-				? input.automationDefaultTimeoutMs
-				: grant.limits.timeoutMs)
+			contextRunTimeoutMs({
+				grant,
+				surfaceTimeoutMs,
+			})
 		const deadline = now + effectiveTimeoutMs
 		const lease: ExecutionContextLease = {
 			runId: input.runId,
@@ -718,6 +757,9 @@ export async function routeExecute(input: {
 				: {}),
 			runtime: grant.runtime,
 			deadline,
+			timeoutMs: effectiveTimeoutMs,
+			surfaceTimeoutMs,
+			...(input.workflowStep ? { workflowStep: true } : {}),
 			sharedRun,
 			credentials: credentialCallMapToJson(input.credentials),
 			...(input.automationHandler
@@ -740,15 +782,11 @@ export async function routeExecute(input: {
 				orgId: input.request.orgId,
 				orgSlug: input.request.orgSlug,
 			},
-			source: input.publishBuild
-				? input.publishBuild.source
-				: {
-						kind: 'code',
-						code: input.code!,
-						sha256: await sha256Base64Url(
-							new TextEncoder().encode(input.code!),
-						),
-					},
+			source: publishSource ?? {
+				kind: 'code',
+				code: input.code!,
+				sha256: await sha256Base64Url(new TextEncoder().encode(input.code!)),
+			},
 			params: input.publishBuild ? {} : (input.params ?? {}),
 			...(input.conversationId ? { conversationId: input.conversationId } : {}),
 			...(input.responseLimit !== undefined
@@ -789,6 +827,7 @@ export async function routeExecute(input: {
 					request,
 					lease,
 					runRecord: input.runRecord,
+					hopRecordingExpiresAt: row.hop_recording_expires_at ?? undefined,
 					position: attempts.length + 1,
 				}),
 		)
@@ -852,7 +891,13 @@ export async function routeExecute(input: {
 					stub.awaitResult({
 						runId: input.runId,
 						// One wait allowance for the whole call, however many targets ran.
-						waitMs: Math.max(0, Math.min(waitUntil, deadline) - Date.now()),
+						// Past the deadline by the lost window, so a deadline cancel
+						// reports as one instead of as a still-pending run.
+						waitMs: Math.max(
+							0,
+							Math.min(waitUntil, deadline + ecpLostAfterDeadlineMs) -
+								Date.now(),
+						),
 					}),
 			)
 			if ('result' in settled) {
@@ -869,7 +914,14 @@ export async function routeExecute(input: {
 					return {
 						kind: 'ran',
 						result: failure(
-							`The run on ${row.name} was cancelled (${settled.reason ?? 'cancelled'}).`,
+							contextRunCancelledSummary({
+								reason: settled.reason ?? 'cancelled',
+								context: row.name,
+								timeoutMs: effectiveTimeoutMs,
+								surfaceTimeoutMs,
+								workflowStep: input.workflowStep === true,
+								timing: settled.timing ?? null,
+							}),
 							'execution_context_cancelled',
 						),
 						metadata: ran,
@@ -909,7 +961,12 @@ export async function routeExecute(input: {
 				case 'unknown':
 					return lostResult()
 				case 'pending':
-					return { kind: 'pending', runId: input.runId, metadata: ran }
+					return {
+						kind: 'pending',
+						runId: input.runId,
+						contextId: row.id,
+						metadata: ran,
+					}
 			}
 		} finally {
 			input.signal?.removeEventListener('abort', onAbort)
@@ -1022,7 +1079,7 @@ const contextReasonText: Record<string, string> = {
 	operator_left:
 		'operator_left: the person who runs this machine is no longer a member of this org',
 	publish_build_unsupported:
-		'publish_build_unsupported: publish builds need git, and its daemon did not report it (git missing, or a daemon too old to say); install git there and run `kody daemon update`, or publish with `--context cloud`',
+		'publish_build_unsupported: update the Kody CLI on this context. For a released install, run `kody daemon update`. For a source or branch install, update the checkout, rebuild the CLI, and restart the daemon from that build. Make sure git is installed, or publish with `--context cloud`',
 }
 
 export function describeAttempts(attempts: ReadonlyArray<RoutingAttempt>) {
@@ -1135,6 +1192,19 @@ export function withRunTiming(
 		| undefined
 	if (!context) return metadata
 	return { ...metadata, executionContext: { ...context, timing } }
+}
+
+export function withLostRunTiming(
+	metadata: Record<string, unknown>,
+): Record<string, unknown> {
+	const context = metadata.executionContext as
+		| ExecutionContextRunMetadata
+		| undefined
+	if (!context) return metadata
+	return {
+		...metadata,
+		executionContext: { ...context, timingMissing: 'daemon_lost' },
+	}
 }
 
 function markQueuedAttempt(

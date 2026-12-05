@@ -37,10 +37,10 @@ function CommandController({ children }: { children: ReactNode }) {
 	const pathname = useLocation({ select: (location) => location.pathname })
 	const [open, setOpen] = useState(false)
 	const [shortcuts, setShortcuts] = useState(false)
-	const [registrations, setRegistrations] = useState<Record<string, Command[]>>(
-		{},
-	)
-	const register = useCallback((id: string, commands: Command[]) => {
+	const [registrations, setRegistrations] = useState<
+		Record<string, Array<Command>>
+	>({})
+	const register = useCallback((id: string, commands: Array<Command>) => {
 		setRegistrations((previous) => ({ ...previous, [id]: commands }))
 		return () =>
 			setRegistrations((previous) => {

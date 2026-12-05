@@ -95,3 +95,102 @@ export function createUnsupportedImportsPlugin(input: {
 		},
 	}
 }
+
+type RelativeImportResolution = {
+	path: string
+	namespace: string
+	external: boolean
+	errors: Array<unknown>
+	sideEffects?: boolean
+	pluginData?: unknown
+	suffix?: string
+}
+
+type UnresolvedRelativeImportsPluginBuild = {
+	onResolve(
+		options: { filter: RegExp },
+		callback: (args: {
+			path: string
+			importer: string
+			namespace: string
+			resolveDir: string
+			kind: string
+			pluginData?: unknown
+		}) => Promise<
+			| Omit<RelativeImportResolution, 'errors'>
+			| { errors: Array<{ text: string }> }
+			| undefined
+		>,
+	): void
+	resolve(
+		path: string,
+		options: {
+			importer: string
+			namespace: string
+			resolveDir: string
+			kind: string
+			pluginData: unknown
+		},
+	): Promise<RelativeImportResolution>
+}
+
+const relativeImportProbe = { kodyRelativeImportProbe: true }
+
+export function unresolvedRelativeImportMessage(input: {
+	specifier: string
+	importer: string
+}) {
+	return `Cannot resolve "${input.specifier}" imported from "${displayPath(input.importer)}": no file at that path is in the package. Add the file or fix the import path.`
+}
+
+/**
+ * Reject unresolved static relative imports during bundling.
+ * See docs/contributing/packages-and-manifests.md#relative-imports.
+ */
+export function createUnresolvedRelativeImportsPlugin() {
+	return {
+		name: 'kody-unresolved-relative-imports',
+		setup(build: UnresolvedRelativeImportsPluginBuild) {
+			build.onResolve({ filter: /^\.\.?\// }, async (args) => {
+				if (
+					args.kind !== 'import-statement' ||
+					args.pluginData === relativeImportProbe
+				) {
+					return
+				}
+				const resolved = await build.resolve(args.path, {
+					importer: args.importer,
+					namespace: args.namespace,
+					resolveDir: args.resolveDir,
+					kind: args.kind,
+					pluginData: relativeImportProbe,
+				})
+				if (resolved.errors.length > 0) return
+				if (!resolved.external) {
+					return {
+						path: resolved.path,
+						namespace: resolved.namespace,
+						external: false,
+						...(resolved.sideEffects === undefined
+							? {}
+							: { sideEffects: resolved.sideEffects }),
+						...(resolved.suffix ? { suffix: resolved.suffix } : {}),
+						...(resolved.pluginData === undefined
+							? {}
+							: { pluginData: resolved.pluginData }),
+					}
+				}
+				return {
+					errors: [
+						{
+							text: unresolvedRelativeImportMessage({
+								specifier: args.path,
+								importer: args.importer,
+							}),
+						},
+					],
+				}
+			})
+		},
+	}
+}

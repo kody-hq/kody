@@ -1,3 +1,4 @@
+import { orgRoles } from '@kody-internal/shared/request-context.ts'
 import { z } from 'zod'
 import { loadAdminUserByTarget } from '#worker/admin/users-data.ts'
 import { listAdminUserOrgMemberships } from '#worker/admin/orgs-data.ts'
@@ -33,7 +34,7 @@ const outputSchema = z.object({
 					slug: z.string(),
 					displayName: z.string().nullable(),
 					kind: z.enum(['personal', 'team']),
-					role: z.enum(['owner', 'admin', 'member', 'billing']),
+					role: z.enum(orgRoles),
 					effectivePlan: z.enum(['free', 'standard', 'pro', 'max']),
 					deleted: z.boolean(),
 				}),

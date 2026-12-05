@@ -17,6 +17,7 @@
  */
 import {
 	isOrgPermission,
+	rollbackReadableOrgPermission,
 	type OrgPermission,
 	withoutRetiredOrgPermissions,
 } from '@kody-internal/shared/org-permissions.ts'
@@ -222,7 +223,9 @@ export function rewriteLegacyApiTokenScopes(
 ): Array<OrgPermission> {
 	const rewritten = new Set<OrgPermission>()
 	const unknown: Array<string> = []
-	for (const scope of withoutRetiredOrgPermissions(scopes)) {
+	for (const scope of withoutRetiredOrgPermissions(scopes).map(
+		rollbackReadableOrgPermission,
+	)) {
 		if (isLegacyApiTokenScope(scope)) {
 			for (const permission of legacyApiTokenScopeMap[scope]) {
 				rewritten.add(permission)

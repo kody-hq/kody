@@ -74,6 +74,7 @@ export const savePackageCredentialMappings = createServerFn({ method: 'POST' })
 			return (
 				await mutatePackageCredentialMappings({
 					scope,
+					includePickerChoices: false,
 					body: { changes: data.changes, enablements: data.enablements },
 				})
 			).data

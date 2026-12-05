@@ -64,8 +64,9 @@ function credentialKindLabel(kind: CredentialKind) {
 export async function listOrgGrantsForView(
 	db: D1Database,
 	orgId: string,
+	loadedGrants?: ReadonlyArray<GrantView>,
 ): Promise<Array<ListedOrgGrant>> {
-	const grants = await listGrants({ db, orgId })
+	const grants = loadedGrants ?? (await listGrants({ db, orgId }))
 	if (grants.length === 0) return []
 
 	const userIds = [

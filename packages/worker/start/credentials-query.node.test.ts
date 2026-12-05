@@ -3,7 +3,10 @@ import {
 	defaultParseSearch,
 	defaultStringifySearch,
 } from '@tanstack/react-router'
-vi.mock('#start/server/credentials', () => ({ loadCredentialsPage: vi.fn() }))
+vi.mock('#start/server/credentials', () => ({
+	loadCredentialsPage: vi.fn(),
+	loadCredentialsPackageChoices: vi.fn(),
+}))
 import {
 	credentialsPageQuery,
 	validateCredentialSearch,

@@ -126,8 +126,8 @@ export function buildDevProxyUpstreamHeaders(input: {
 	publicUrl: string
 	runSecret: string
 	requestId: string
-}): Record<string, string | number | string[] | undefined> {
-	const headers: Record<string, string | number | string[] | undefined> = {
+}): Record<string, string | number | Array<string> | undefined> {
+	const headers: Record<string, string | number | Array<string> | undefined> = {
 		...input.incoming,
 	}
 	for (const name of forwardingHeaderNames) {

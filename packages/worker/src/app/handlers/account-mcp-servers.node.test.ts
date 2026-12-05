@@ -228,9 +228,13 @@ vi.mock('#worker/mcp-client/settings-service.ts', () => ({
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: async () => [
+	listSavedPackagesByUserId: vi.fn(async () => [
 		{ id: 'pkg-drafts', kodyId: 'gmail-drafts' },
-	],
+	]),
+	getSavedPackageById: vi.fn(async () => ({
+		id: 'pkg-drafts',
+		kodyId: 'gmail-drafts',
+	})),
 }))
 
 vi.mock('#worker/integrations/provider-marks.ts', async (importOriginal) => {
@@ -349,6 +353,42 @@ function createCallbackClient() {
 		}
 	}
 }
+
+test('the MCP Servers page only reads the package named by an approval link', async () => {
+	const { loadAccountMcpServersData } =
+		await import('#app/account-mcp-servers-data.ts')
+	const { getSavedPackageById, listSavedPackagesByUserId } =
+		await import('#worker/package-registry/repo.ts')
+	const user = await mockModule.readAuthenticatedAppUser(
+		new Request(apiUrl),
+		env,
+	)
+	if (!user) throw new Error('Missing test user')
+	vi.mocked(listSavedPackagesByUserId).mockClear()
+	vi.mocked(getSavedPackageById).mockClear()
+
+	const ordinary = await loadAccountMcpServersData({
+		env,
+		user,
+		packageOptions: {},
+	})
+	expect(ordinary.savedPackages).toEqual([])
+	expect(getSavedPackageById).not.toHaveBeenCalled()
+
+	const approval = await loadAccountMcpServersData({
+		env,
+		user,
+		packageOptions: { approvalPackageId: 'pkg-drafts' },
+	})
+	expect(approval.savedPackages).toEqual([
+		{ id: 'pkg-drafts', kodyId: 'gmail-drafts' },
+	])
+	expect(getSavedPackageById).toHaveBeenCalledExactlyOnceWith(env.APP_DB, {
+		userId: userScope.userId,
+		packageId: 'pkg-drafts',
+	})
+	expect(listSavedPackagesByUserId).not.toHaveBeenCalled()
+})
 
 test('MCP servers API lists, adds, reconnects, disables, and deletes with user scope', async () => {
 	const { get, post } = createApiClient()

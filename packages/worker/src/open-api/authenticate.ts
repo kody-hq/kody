@@ -43,6 +43,7 @@ import {
 	type ApiInvocationContext,
 } from './context.ts'
 import { ApiError } from './errors.ts'
+import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
 import {
 	ecpRunHeader,
@@ -140,16 +141,18 @@ function mcpOauthAudienceMatches(
 
 /**
  * Resolve `?org=` for a user-owned token. Accepts a public slug or an org id.
- * Blank/missing defaults to the person's personal org.
+ * Blank/missing defaults to the person's personal org (`users.personal_org_id`,
+ * which need not equal the person id).
  */
 export async function resolveOrgBindingForUserOwnedToken(input: {
 	db: D1Database
 	userId: string
+	personalOrgId: string
 	orgHint: string | null | undefined
 }): Promise<OrgBinding | null> {
 	const hint = input.orgHint?.trim() ?? ''
 	if (!hint) {
-		return loadOrgBindingForOrg(input.db, input.userId, input.userId)
+		return loadOrgBindingForOrg(input.db, input.userId, input.personalOrgId)
 	}
 	const bySlug = await getOrgBySlug(input.db, hint)
 	if (bySlug) {
@@ -172,6 +175,7 @@ export async function resolveOrgBindingForUserOwnedToken(input: {
 async function resolveOrgBindingForApiTokenRecord(input: {
 	db: D1Database
 	userId: string
+	personalOrgId: string
 	record: ApiTokenRecord
 	orgHint: string | null | undefined
 }): Promise<OrgBinding | null> {
@@ -179,6 +183,7 @@ async function resolveOrgBindingForApiTokenRecord(input: {
 		return resolveOrgBindingForUserOwnedToken({
 			db: input.db,
 			userId: input.userId,
+			personalOrgId: input.personalOrgId,
 			orgHint: input.orgHint,
 		})
 	}
@@ -261,6 +266,7 @@ async function authenticateWithApiToken(input: {
 	const orgBinding = await resolveOrgBindingForApiTokenRecord({
 		db: input.env.APP_DB,
 		userId: authContext.user.userId,
+		personalOrgId: personalOrgIdForPerson(authContext.user),
 		record,
 		orgHint: input.orgHint,
 	})
@@ -453,8 +459,11 @@ async function authenticateWithExecutionContextLease(input: {
 	// has seen the run, its D1 access read starts alongside the session check.
 	// Its result is used only after the session accepts this call.
 	const known = knownRunLeases.get(`${signature.ec}:${input.runId}`)
+	const earlyTiming = input.serverTiming
+		? ([] as Array<ServerTimingEntry>)
+		: undefined
 	const earlyAccess = known
-		? loadExecutionContextRunAccess(input.env, known)
+		? loadExecutionContextRunAccess(input.env, known, earlyTiming)
 		: undefined
 	// Awaited below once the session accepts, which surfaces any failure.
 	earlyAccess?.catch(() => {})
@@ -509,10 +518,23 @@ async function authenticateWithExecutionContextLease(input: {
 			message,
 		})
 	}
-	const access = await pushServerTiming(input.serverTiming, 'run_access', () =>
-		earlyAccess && known && sameRunAccess(known, lease)
-			? earlyAccess
-			: loadExecutionContextRunAccess(input.env, lease),
+	const access = await pushServerTiming(
+		input.serverTiming,
+		'run_access',
+		async () => {
+			if (!earlyAccess || !known || !sameRunAccess(known, lease)) {
+				return loadExecutionContextRunAccess(
+					input.env,
+					lease,
+					input.serverTiming,
+				)
+			}
+			try {
+				return await earlyAccess
+			} finally {
+				if (earlyTiming) input.serverTiming?.push(...earlyTiming)
+			}
+		},
 	)
 	if (!access.ok) {
 		throw await accessLost(
@@ -594,7 +616,22 @@ async function authenticateWithExecutionContextLease(input: {
  * email, not suspended, not deleting, and the credential must postdate the
  * last password change. Throws `ApiError` (401/403).
  */
-export async function authenticateApiRequest(input: {
+export async function authenticateApiRequest(
+	input: Parameters<typeof authenticateApiRequestInternal>[0],
+): Promise<ApiInvocationContext> {
+	const ctx = await authenticateApiRequestInternal(input)
+	input.waitUntil(
+		recordClientVersion({
+			env: input.env,
+			headers: input.request.headers,
+			surface: 'api',
+			userId: () => ctx.callerContext.user.userId,
+		}),
+	)
+	return ctx
+}
+
+async function authenticateApiRequestInternal(input: {
 	request: Request
 	env: Env
 	appOrigin: string

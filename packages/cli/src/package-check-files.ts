@@ -163,6 +163,13 @@ export function formatUnpublishedBundleInputMessage(
 	relativePath: string,
 	options?: { hasPrebuild?: boolean },
 ): string {
+	if (
+		relativePath === '..' ||
+		relativePath.startsWith('../') ||
+		isAbsolute(relativePath)
+	) {
+		return `${relativePath} is imported from outside the package folder, and a package only bundles files inside its own folder (the one with its package.json). Move or copy it into the package and import it from there.`
+	}
 	const base = `${relativePath} is imported but will not be in the published snapshot (gitignored, untracked, or matched by .kodyignore). Commit it and keep it out of .kodyignore, or generate it somewhere publish can see.`
 	if (options?.hasPrebuild === true) {
 		return `${base} Note: kody.dev.prebuild runs only in \`kody dev\`; publish builds the git snapshot, so commit generated output.`
@@ -235,6 +242,13 @@ export async function collectPackageCheckFiles(
 		} catch (error) {
 			if (isMissingPathError(error)) continue
 			throw error
+		}
+		if (path.toLowerCase().endsWith('.wasm')) {
+			binaryFiles[path] = bytes.byteLength
+			if (includeBinaryContents) {
+				binaryContents[path] = bytes.toString('base64')
+			}
+			continue
 		}
 		try {
 			files[path] = utf8.decode(bytes)

@@ -527,10 +527,10 @@ export function WorkspaceLayout() {
 						}}
 					>
 						{session.guest ? <GuestBanner guest={session.guest} /> : null}
+						<Outlet />
 						{fullPanel ? null : (
 							<BlackFridayWorkspaceCard orgSlug={navigation.orgSlug} />
 						)}
-						<Outlet />
 					</main>
 				</div>
 			</WorkspaceLayoutContext>

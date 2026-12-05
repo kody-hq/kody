@@ -1,11 +1,11 @@
 /**
  * Gate for platform transactional mail (kody@ / system domain).
  *
- * - Essential mail always attempts the send, subject only to per-recipient
- *   cooldown after a final (or deferred blocklist) failure.
- * - Holdable mail is also skipped when the recipient's MX provider is
- *   currently rejecting kody.codes (observed from delivery events, with a
- *   static MX seed as fallback).
+ * - Essential mail checks recipient suppression, including prior hard
+ *   bounces for password resets, and per-recipient cooldown. The send also
+ *   honors preferences for kinds with optional email.
+ * - Holdable mail adds a hold when the recipient's MX provider is rejecting
+ *   kody.codes, based on delivery events with static seed rows as a fallback.
  */
 
 import { sendCloudflareEmail } from '#app/email/cloudflare-email.ts'
@@ -31,7 +31,7 @@ import {
 } from '#universal/notification-catalog.ts'
 import {
 	findNotificationRecipientUserId,
-	isNotificationEnabled,
+	readNotificationCell,
 } from '#worker/notifications/preferences.ts'
 import {
 	deliverBrowserNotification,
@@ -115,6 +115,7 @@ export type TransactionalSendHoldCode =
 	| 'recipient_hard_bounce'
 	| 'recipient_suppressed'
 	| 'notification_preference_off'
+	| 'notification_preference_unavailable'
 
 export type TransactionalSendGateResult =
 	| { allowed: true }
@@ -244,10 +245,10 @@ export type GatedTransactionalSendResult =
 	  }
 
 /**
- * Run the transactional send gate for every recipient, then Cloudflare Email
- * Sending. One held recipient holds the whole message. Hold and cooldown
- * outcomes look like a skipped send so callers that already treat
- * `ok: false` as non-throwing keep working.
+ * Send through Cloudflare after gating recipients and applying their
+ * notification preferences. A recipient hold skips the entire message.
+ * Hold and cooldown outcomes return `{ ok: false, skipped: true }` rather
+ * than throw, so callers can handle them as non-throwing send failures.
  */
 export async function sendGatedTransactionalEmail(input: {
 	db: D1Database
@@ -308,13 +309,27 @@ export async function sendGatedTransactionalEmail(input: {
 	}
 
 	const preferenceKind = notificationKindForEmail(input.kind)
-	const recipients = preferenceKind
+	const { recipients, unchecked } = preferenceKind
 		? await applyNotificationPreferences({
 				...input,
 				kind: preferenceKind,
 				recipients: allRecipients,
 			})
-		: allRecipients
+		: { recipients: allRecipients, unchecked: false }
+	if (recipients.length === 0 && unchecked) {
+		console.info('transactional-email-held', {
+			kind: input.kind,
+			code: 'notification_preference_unavailable',
+		})
+		return {
+			ok: false,
+			skipped: true,
+			hold: true,
+			error:
+				'The recipient notification settings could not be read, so this email waits for a later send.',
+			code: 'notification_preference_unavailable',
+		}
+	}
 	if (recipients.length === 0) {
 		console.info('transactional-email-held', {
 			kind: input.kind,
@@ -354,7 +369,9 @@ function notificationKindForEmail(kind: string): NotificationKind | null {
 /**
  * Drops recipients whose account turned this kind's email off, and sends
  * web push to the accounts with its Browser channel on. Locked email skips
- * the lookup; an address with no account gets the catalog default.
+ * the lookup; an address with no account gets the catalog default. An
+ * optional email whose account or choice cannot be read is dropped and
+ * reported as `unchecked`, so callers retry it instead of treating it as off.
  */
 async function applyNotificationPreferences(input: {
 	db: D1Database
@@ -364,12 +381,14 @@ async function applyNotificationPreferences(input: {
 	notificationEnv?: BrowserPushEnv
 	notificationUrl?: string
 	fetchImpl?: typeof fetch
-}): Promise<Array<string>> {
+}): Promise<{ recipients: Array<string>; unchecked: boolean }> {
 	const emailOptional = isOptionalNotificationCell(input.kind, 'email')
 	const browserOffered = notificationCellDefault(input.kind, 'browser') !== 'na'
 	const pushEnv = browserOffered ? input.notificationEnv : undefined
-	if (!emailOptional && !pushEnv) return input.recipients
+	if (!emailOptional && !pushEnv)
+		return { recipients: input.recipients, unchecked: false }
 	const kept: Array<string> = []
+	let unchecked = false
 	for (const recipient of input.recipients) {
 		let userId: string | null = null
 		try {
@@ -378,7 +397,8 @@ async function applyNotificationPreferences(input: {
 			// Without the account, its choice is unknown: locked email still
 			// sends, optional email waits for the next send.
 			console.warn('notification-recipient-lookup-failed', error)
-			if (!emailOptional) kept.push(recipient)
+			if (emailOptional) unchecked = true
+			else kept.push(recipient)
 			continue
 		}
 		if (pushEnv && userId) {
@@ -391,18 +411,28 @@ async function applyNotificationPreferences(input: {
 				fetchImpl: input.fetchImpl,
 			})
 		}
-		const emailOn =
-			!emailOptional ||
-			(userId
-				? await isNotificationEnabled(input.db, {
-						userId,
-						kind: input.kind,
-						channel: 'email',
-					})
-				: notificationCellDefault(input.kind, 'email') === 'on')
-		if (emailOn) kept.push(recipient)
+		if (!emailOptional) {
+			kept.push(recipient)
+			continue
+		}
+		if (!userId) {
+			if (notificationCellDefault(input.kind, 'email') === 'on')
+				kept.push(recipient)
+			continue
+		}
+		try {
+			const emailOn = await readNotificationCell(input.db, {
+				userId,
+				kind: input.kind,
+				channel: 'email',
+			})
+			if (emailOn) kept.push(recipient)
+		} catch (error) {
+			console.warn('notification-preference-read-failed', error)
+			unchecked = true
+		}
 	}
-	return kept
+	return { recipients: kept, unchecked }
 }
 
 export { emailProviderHoldMessage, emailRecipientCooldownBlockedMessage }

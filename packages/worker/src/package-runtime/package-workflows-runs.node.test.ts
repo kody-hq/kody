@@ -617,6 +617,83 @@ test('listWorkflowRunsForUser refreshes before applying status filter', async ()
 	expect(stillRunning).toEqual([])
 })
 
+test('a run the engine ended before it wrote its own end keeps the engine reason and a retry hint', async () => {
+	runRecordMocks.resetProjections()
+	const userId = ownerIdFromStored('user-1')
+	const seedRunning = (env: Env, id: string, workflowName: string) =>
+		runRecordMocks.upsertWorkflowProjection({
+			env,
+			userId,
+			projection: {
+				id,
+				bindingName: dynamicCallableWorkflowsBindingName,
+				sourceType: 'inline',
+				workflowName,
+				idempotencyKey: `${id}-key`,
+				runAt: '2026-12-04T19:38:15.000Z',
+				status: 'running',
+				createdAt: '2026-12-04T19:38:15.000Z',
+				updatedAt: '2026-12-04T19:38:15.000Z',
+			},
+		})
+
+	// Dec 4: the payload check threw before the run's own error handling, so
+	// only the engine knew why.
+	const lineageEnv = createWorkflowEnv(
+		createWorkflowBinding({
+			existing: {
+				id: 'dynwf-no-lineage',
+				status: 'errored',
+				error: 'Dynamic callable workflow payload has no request lineage.',
+			},
+		}),
+	)
+	await seedRunning(
+		lineageEnv,
+		'dynwf-no-lineage',
+		'packagePublishExternalPush',
+	)
+	const lineageRun = await getPackageRunForUser({
+		env: lineageEnv,
+		userId,
+		id: 'dynwf-no-lineage',
+	})
+	expect(lineageRun).toMatchObject({
+		status: 'errored',
+		lastError:
+			"Kody's workflow engine stopped the run: Dynamic callable workflow payload has no request lineage.",
+		retryHint: expect.stringContaining('Safe to retry'),
+	})
+	await expect(
+		runRecordMocks.getWorkflowProjection({
+			env: lineageEnv,
+			userId,
+			id: 'dynwf-no-lineage',
+		}),
+	).resolves.toMatchObject({
+		status: 'errored',
+		lastError: lineageRun?.lastError,
+		retryHint: lineageRun?.retryHint,
+	})
+
+	// An out-of-memory or evicted Worker leaves no engine error at all.
+	const evictedEnv = createWorkflowEnv(
+		createWorkflowBinding({
+			existing: { id: 'dynwf-evicted', status: 'errored' },
+		}),
+	)
+	await seedRunning(evictedEnv, 'dynwf-evicted', 'packageCheck')
+	const evictedRuns = await listWorkflowRunsForUser({
+		env: evictedEnv,
+		userId,
+	})
+	expect(evictedRuns.find((row) => row.id === 'dynwf-evicted')).toMatchObject({
+		status: 'errored',
+		lastError: expect.stringContaining('ran out of memory or was evicted'),
+		retryHint: expect.stringContaining('run the check again'),
+	})
+})
+
 test('getPackageRunForUser follows check and publish runs only, refreshed from the engine', async () => {
 	runRecordMocks.resetProjections()
 	const binding = createWorkflowBinding({

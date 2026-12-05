@@ -354,7 +354,7 @@ test('kody context capability adds, lists and removes definitions on this machin
 		writeFileSync(commandFile, JSON.stringify({ ...kdocker, exec: ['./x'] }))
 		await assert.rejects(run(['add', 'command', commandFile]), /relative path/)
 		assert.equal((await run(['remove', 'command', 'kdocker'])).code, 0)
-		assert.equal((await run(['remove', 'command', 'kdocker'])).code, 1)
+		assert.equal((await run(['remove', 'command', 'kdocker'])).code, 0)
 		await assert.rejects(
 			run(['add', 'shell', commandFile]),
 			/Usage: kody context capability/,

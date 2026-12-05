@@ -1,6 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
+	bindPublishHeavyWork,
 	createIsolatedPublishWorkRunner,
 	createPublishSnapshotCheckWorkspace,
 	createPublishWorkTree,
@@ -83,10 +84,21 @@ test('publish work staging round-trips a tree larger than one KV value, binary b
 	).resolves.toBeNull()
 })
 
-test('the snapshot check workspace passes binary blobs by size only, like kody dev check', async () => {
+test('the snapshot check workspace passes binary blobs by size only, except .wasm modules keep their bytes', async () => {
+	const wasmBytes = String.fromCharCode(
+		0x00,
+		0x61,
+		0x73,
+		0x6d,
+		0x01,
+		0x00,
+		0x00,
+		0x00,
+	)
 	const workspace = createPublishSnapshotCheckWorkspace({
 		'package.json': '{"name":"@user/demo"}',
 		'assets/logo.png': String.fromCharCode(0x89, 0x50, 0x00, 0xff),
+		'src/og/wasm/yoga.wasm': wasmBytes,
 	})
 	await expect(workspace.readFile('package.json')).resolves.toBe(
 		'{"name":"@user/demo"}',
@@ -95,9 +107,16 @@ test('the snapshot check workspace passes binary blobs by size only, like kody d
 	await expect(workspace.stat('assets/logo.png')).resolves.toEqual({
 		size: 4,
 	})
+	await expect(workspace.readFile('src/og/wasm/yoga.wasm')).resolves.toBe(
+		wasmBytes,
+	)
+	await expect(workspace.stat('src/og/wasm/yoga.wasm')).resolves.toEqual({
+		size: 8,
+	})
 	expect((await workspace.glob()).map((entry) => entry.path).sort()).toEqual([
 		'assets/logo.png',
 		'package.json',
+		'src/og/wasm/yoga.wasm',
 	])
 })
 
@@ -124,6 +143,71 @@ function createFakeNamespace(
 		},
 	}
 }
+
+test.each(['app', 'library', 'scan-error'] as const)(
+	'isolates the app profile scan from grant reconciliation: %s',
+	async (scenario) => {
+		const requests: Array<{ name: string; request: PublishWorkRequest }> = []
+		const scan = {
+			status: 'uncertain',
+			reasons: ['The app picks capability names at run time.'],
+		} as const
+		const scanError = new Error('Profile scan failed')
+		const fake = createFakeNamespace(async (call) => {
+			requests.push(call)
+			if (call.request.op === 'package-app-profile-scan') {
+				if (scenario === 'scan-error') throw scanError
+				return scenario === 'library' ? null : scan
+			}
+			return {
+				status: 'needs-approval',
+				profileId: 'profile-1',
+				reasons: scan.reasons,
+			}
+		})
+		const runner = createIsolatedPublishWorkRunner({
+			REPO_SESSION: fake.namespace,
+			BUNDLE_ARTIFACTS_KV: createFakeKv(),
+		} as unknown as Env)!
+		const stagingKey = await runner.stage({
+			userId,
+			tree: { files: {}, kodyIgnoredDeclarationFiles: [] },
+		})
+		const work = bindPublishHeavyWork({ runner, stagingKey, userId })
+		const profile = {
+			source,
+			publishedCommit: 'commit-2',
+			publisherId: 'person-1',
+			baseUrl: 'https://example.test',
+		}
+		const result = work.reconcilePackageAppProfile(profile)
+		if (scenario === 'scan-error') {
+			await expect(result).rejects.toBe(scanError)
+		} else if (scenario === 'library') {
+			await expect(result).resolves.toEqual({ status: 'skipped' })
+		} else {
+			await expect(result).resolves.toEqual({
+				status: 'needs-approval',
+				profileId: 'profile-1',
+				reasons: scan.reasons,
+			})
+		}
+		expect(requests.map(({ request }) => request)).toEqual([
+			{ op: 'package-app-profile-scan', stagingKey, userId, input: profile },
+			...(scenario === 'app'
+				? [
+						{
+							op: 'package-app-profile-grants',
+							stagingKey,
+							userId,
+							input: { ...profile, scan },
+						},
+					]
+				: []),
+		])
+		expect(new Set(requests.map(({ name }) => name)).size).toBe(requests.length)
+	},
+)
 
 test('every publish work step runs on its own fresh throwaway isolate', async () => {
 	const kv = createFakeKv()
@@ -312,7 +396,7 @@ test('.kodyignore drops ignored files before staging, so they never count toward
 		tree,
 	})
 	expect(stagedBytes(kv)).toBe(
-		new TextEncoder().encode(JSON.stringify(kept)).byteLength,
+		new TextEncoder().encode(JSON.stringify(tree)).byteLength,
 	)
 	await expect(
 		loadStagedPublishWorkFiles({

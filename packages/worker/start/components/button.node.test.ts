@@ -33,3 +33,22 @@ test('without href it renders a button', () => {
 	)
 	expect(html).toMatch(/<button [^>]*type="button"/)
 })
+
+test('pending and idle labels share the same sizing cell without exposing both names', () => {
+	const render = (pending: boolean) =>
+		renderToStaticMarkup(
+			createElement(Button, { pending, pendingLabel: 'Saving…' }, 'Save'),
+		)
+	const idle = render(false)
+	const pending = render(true)
+	for (const html of [idle, pending]) {
+		expect(html).toContain('display:inline-grid')
+		expect(html).toContain('grid-area:1/1')
+		expect(html).toContain('visibility:hidden')
+	}
+	expect(idle).toMatch(/<span (?![^>]*aria-hidden)[^>]*>Save<\/span>/)
+	expect(idle).toMatch(/<span [^>]*aria-hidden="true"[^>]*>Saving…<\/span>/)
+	expect(pending).toMatch(/<button [^>]*aria-busy="true"[^>]*disabled=""/)
+	expect(pending).toMatch(/<span [^>]*aria-hidden="true"[^>]*>Save<\/span>/)
+	expect(pending).toMatch(/<span (?![^>]*aria-hidden)[^>]*>Saving…<\/span>/)
+})

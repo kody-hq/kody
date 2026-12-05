@@ -2,9 +2,7 @@
 import { publicAsset } from '../public-assets.ts'
 import type { CSSObject } from '@emotion/react'
 import {} from 'react'
-import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { SiteLink } from '../components/site-link.tsx'
-import { useRouter } from '@tanstack/react-router'
 import {
 	type McpClientKind,
 	type OnboardingAgentChooserPick,
@@ -40,7 +38,6 @@ import {
 	renderPanelContent,
 	renderPanelWarning,
 } from './onboarding-mcp-client-panels.tsx'
-import { onboardingAgentPickerPrefetchHrefs } from '#client/routes/onboarding-picker-prefetch.ts'
 
 type OnboardingMcpClientTabsProps = {
 	mcpServerUrl: string
@@ -162,7 +159,6 @@ function AgentHelpLink(props: {
  * Step 3 passes `ecosystemGroups` and renders those groups instead.
  */
 export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
-	const router = useRouter()
 	const { mcpServerUrl, highlights } = props
 	const selectedAgent = props.selectedAgent ?? null
 	const chooser = props.chooser ?? canonicalOnboardingAgentChooser()
@@ -173,18 +169,6 @@ export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
 	const greyedTitles = props.greyedTitles ?? {}
 	const ecosystemGroups = props.ecosystemGroups
 
-	useExternalInstanceSync(() => {
-		const prefetchAgentIds = ecosystemGroups?.flatMap((group) => group.agents)
-		const hrefs = onboardingAgentPickerPrefetchHrefs(
-			selectedAgent,
-			chooser,
-			search,
-			agentHref,
-			prefetchAgentIds,
-		)
-		for (const href of hrefs)
-			void router.preloadRoute({ to: href }).catch(() => {})
-	}, [router, selectedAgent, chooser, search, agentHref, ecosystemGroups])
 	if (!selectedAgent && ecosystemGroups && ecosystemGroups.length > 0) {
 		return (
 			<div

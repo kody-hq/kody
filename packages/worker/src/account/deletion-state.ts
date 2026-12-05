@@ -28,6 +28,10 @@ import {
 } from './write-lease-timing.ts'
 import { runWithTransientDurableObjectResetRetry } from '#worker/durable-object-reset-retry.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	pushServerTiming,
+	type ServerTimingEntry,
+} from '#worker/server-timing.ts'
 
 export class AccountDeletionInProgressError extends Error {
 	constructor() {
@@ -704,36 +708,90 @@ export async function assertAccountWritable(env: Env, stableUserId: OwnerId) {
 }
 
 /**
- * Live lease frames keyed by stable user id, propagated down the current
- * async call chain. Nested {@link withAccountWriteLease} calls for the same
- * user reuse the outer lease while its frame is still active instead of
- * paying another acquire/release round trip: the outer lease spans the nested
- * write, so deletion stays blocked for exactly as long as it does today. MCP
- * requests, app requests, job runs, and package invocations all take a lease
- * at their boundary, so before this reuse a single execute call that invoked
- * one package export paid for two full leases.
- *
- * Frames deactivate when the outer lease releases. Detached work (for
- * example callbacks spawned inside `write`) inherits this AsyncLocalStorage
- * context, and without the active flag it would keep skipping acquisition
- * after the lease row was already released.
+ * Nested writes for the same account reuse the active lease. Detached work
+ * can inherit the frame but must acquire a lease once it is inactive.
  */
 type AccountWriteLeaseFrame = { active: boolean }
 const heldAccountWriteLeaseStorage = new AsyncLocalStorage<
 	ReadonlyMap<string, AccountWriteLeaseFrame>
 >()
 
-export async function withAccountWriteLease<T>(input: {
+const hostedAccountTiming = new AsyncLocalStorage<Array<ServerTimingEntry>>()
+
+export function runWithHostedAccountTiming<T>(
+	timing: Array<ServerTimingEntry>,
+	run: () => Promise<T>,
+) {
+	return hostedAccountTiming.run(timing, run)
+}
+
+export async function measureAccountWriteLease<T>(
+	timing: Array<ServerTimingEntry> | undefined,
+	write: () => Promise<T>,
+	run: (
+		write: () => Promise<T>,
+		timing?: Array<ServerTimingEntry>,
+	) => Promise<T>,
+): Promise<T> {
+	if (!timing) return run(write)
+	const accountTiming: Array<ServerTimingEntry> = []
+	const startedAt = Date.now()
+	let writeMs = 0
+	try {
+		return await run(async () => {
+			const startedAt = Date.now()
+			try {
+				return await write()
+			} finally {
+				writeMs += Date.now() - startedAt
+			}
+		}, accountTiming)
+	} finally {
+		const accountMs = accountTiming.reduce(
+			(sum, entry) => sum + entry.durationMs,
+			0,
+		)
+		if (accountTiming.length)
+			timing.push({ name: 'accountState', durationMs: accountMs })
+		timing.push({
+			name: 'write_lease',
+			durationMs: Math.max(0, Date.now() - startedAt - writeMs - accountMs),
+		})
+	}
+}
+
+type AccountWriteLeaseInput<T> = {
 	db: D1Database
 	stableUserId: OwnerId
 	holder?: string
 	env: UserMeterEnv
+	serverTiming?: Array<ServerTimingEntry>
 	write: () => Promise<T>
-}) {
+}
+
+export async function withAccountWriteLease<T>(
+	input: AccountWriteLeaseInput<T>,
+) {
 	const heldLeases = heldAccountWriteLeaseStorage.getStore()
 	if (heldLeases?.get(input.stableUserId)?.active) {
 		return await input.write()
 	}
+	const timing = input.serverTiming ? undefined : hostedAccountTiming.getStore()
+	if (timing) {
+		return measureAccountWriteLease(
+			timing,
+			input.write,
+			(write, serverTiming) =>
+				holdAccountWriteLease({ ...input, write, serverTiming }, heldLeases),
+		)
+	}
+	return holdAccountWriteLease(input, heldLeases)
+}
+
+async function holdAccountWriteLease<T>(
+	input: AccountWriteLeaseInput<T>,
+	heldLeases: ReadonlyMap<string, AccountWriteLeaseFrame> | undefined,
+) {
 	const frame: AccountWriteLeaseFrame = { active: true }
 	const nextHeldLeases = new Map(heldLeases)
 	nextHeldLeases.set(input.stableUserId, frame)
@@ -753,16 +811,11 @@ export async function withAccountWriteLease<T>(input: {
 }
 
 /**
- * Write lease shared by every write hop of one execution-context run, the
- * way a cloud execute holds one lease for its whole request. A hop extends
- * the run's lease in one UserMeter call instead of checking D1, acquiring,
- * and releasing its own; run access checks the D1 deletion gate on every
- * hop. Once a deletion starts the UserMeter refuses the run lease, and the
- * hop falls back to {@link withAccountWriteLease}, which refuses the write.
- * A hop that is already writing keeps renewing until it finishes. When the
- * run ends, {@link endRunAccountWriteLease} shortens the lease to
- * `endedRunWriteLeaseGraceMs`; otherwise it lapses `writeLeaseTtlMs` after
- * the run's last write hop.
+ * Reuse one account write lease across an execution-context run's write hops.
+ * Each hop extends the lease with one UserMeter call rather than acquiring
+ * and releasing its own; run access checks the D1 deletion gate separately.
+ * If the meter refuses it, use the normal {@link withAccountWriteLease} gate.
+ * See {@link endRunAccountWriteLease} for how the shared lease drains.
  */
 export async function withRunAccountWriteLease<T>(input: {
 	db: D1Database
@@ -770,6 +823,7 @@ export async function withRunAccountWriteLease<T>(input: {
 	/** Stable per run, for example `${ecid}:${runId}`. */
 	runKey: string
 	env: UserMeterEnv
+	serverTiming?: Array<ServerTimingEntry>
 	write: () => Promise<T>
 }) {
 	const heldLeases = heldAccountWriteLeaseStorage.getStore()
@@ -795,6 +849,7 @@ export async function withRunAccountWriteLease<T>(input: {
 			stableUserId: input.stableUserId,
 			holder,
 			env: input.env,
+			serverTiming: input.serverTiming,
 			write: input.write,
 		})
 	}
@@ -866,9 +921,14 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 	holder?: string
 	env: UserMeterEnv
 	frame: AccountWriteLeaseFrame
+	serverTiming?: Array<ServerTimingEntry>
 	write: () => Promise<T>
 }) {
-	await assertAccountWritableDb(input.db, input.stableUserId)
+	const checkAccount = () =>
+		pushServerTiming(input.serverTiming, 'accountState', () =>
+			assertAccountWritableDb(input.db, input.stableUserId),
+		)
+	await checkAccount()
 	const lease: AccountWriteLease = {
 		token: crypto.randomUUID(),
 		stableUserId: input.stableUserId,
@@ -894,16 +954,18 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 		// before clearing so a deletion that started after the first acquire
 		// keeps its tombstone, then re-check after the clear so a deletion that
 		// landed in that window cannot acquire a write lease.
-		await assertAccountWritableDb(input.db, input.stableUserId)
+		await checkAccount()
 		await clearUserMeterDeletionTombstone({
 			env: input.env,
 			stableUserId: lease.stableUserId,
 		})
-		await assertAccountWritableAfterLeftoverTombstoneClear({
-			db: input.db,
-			env: input.env,
-			stableUserId: lease.stableUserId,
-		})
+		await pushServerTiming(input.serverTiming, 'accountState', () =>
+			assertAccountWritableAfterLeftoverTombstoneClear({
+				db: input.db,
+				env: input.env,
+				stableUserId: lease.stableUserId,
+			}),
+		)
 		acquired = await acquire()
 	}
 	if (!acquired.acquired) {

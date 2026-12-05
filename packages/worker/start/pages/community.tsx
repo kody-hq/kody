@@ -14,7 +14,10 @@ import {
 	transitions,
 	typography,
 } from '#universal/styles/tokens.ts'
-import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
+import {
+	layoutMaxWidths,
+	visuallyHiddenCss,
+} from '#universal/styles/style-primitives.ts'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
 import { CommunityListingsContent } from '../components/community-listings-content.tsx'
 import { CommunityInstallOrgSelect } from '../components/community-install-org-select.tsx'
@@ -27,6 +30,7 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 	const category = parseCommunityListingCategory(params.get('category'))
 	const [draft, setDraft] = useState(searchQuery)
 	const [previousQuery, setPreviousQuery] = useState(searchQuery)
+	const [installOrgOpen, setInstallOrgOpen] = useState(false)
 	if (previousQuery !== searchQuery) {
 		setPreviousQuery(searchQuery)
 		setDraft(searchQuery)
@@ -34,9 +38,12 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 	const explainer = resolveEntityExplainer('community')
 	const navigate = useNavigate()
 	// Read the org from the URL, not `data`, which can lag a picker switch.
-	const { org: installOrg, picker: installOrgPicker } = useCommunityInstallOrg(
-		actorKey != null,
-	)
+	const {
+		org: installOrg,
+		picker: installOrgPicker,
+		pickerPending,
+		pickerError,
+	} = useCommunityInstallOrg(actorKey != null, installOrgOpen)
 	return (
 		<section css={communityPageCss}>
 			<header css={communityHeadCss}>
@@ -104,13 +111,33 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 							Search
 						</Button>
 					</form>
-					{installOrgPicker ? (
+					{actorKey != null ? (
 						<div
 							data-rise
 							style={{ '--rise': '3' } as CSSProperties}
 							css={installOrgRowCss}
 						>
-							<CommunityInstallOrgSelect picker={installOrgPicker} />
+							<Button
+								type="button"
+								variant="secondary"
+								aria-expanded={installOrgOpen}
+								onClick={() => setInstallOrgOpen(!installOrgOpen)}
+							>
+								{installOrgOpen
+									? 'Close workspace picker'
+									: 'Choose fork workspace'}
+							</Button>
+							{installOrgOpen ? (
+								pickerError ? (
+									<span role="alert">Could not load workspaces.</span>
+								) : pickerPending ? (
+									<span role="status">Loading workspaces…</span>
+								) : installOrgPicker ? (
+									<CommunityInstallOrgSelect picker={installOrgPicker} />
+								) : (
+									<span role="status">No other fork workspaces available.</span>
+								)
+							) : null}
 						</div>
 					) : null}
 				</div>
@@ -142,13 +169,17 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 }
 
 const installOrgRowCss = {
+	display: 'flex',
+	flexWrap: 'wrap',
+	alignItems: 'center',
+	gap: spacing.sm,
 	marginTop: spacing.md,
 } satisfies CSSObject
 
 /* The route owns its gutters — the app shell leaves redesigned marketing
-   paths unpadded. 72rem browse measure. */
+   paths unpadded. */
 const communityPageCss = {
-	maxWidth: '72rem',
+	maxWidth: layoutMaxWidths.extended,
 	marginInline: 'auto',
 	width: '100%',
 	boxSizing: 'border-box' as const,

@@ -172,9 +172,9 @@ test('Agent profiles sits right after Agents', () => {
 		label: 'Agent profiles',
 		href: '/@acme/-/profiles',
 	})
-	expect(profiles?.badge).toBeUndefined()
+	expect(profiles?.experiment).toBeUndefined()
 })
-test('Execution contexts sits right after Jobs in Build, marked as an experiment while the flag is off', () => {
+test('Execution contexts sits right after Jobs in Build, marked as an experiment', () => {
 	const build = (groups: Array<AccountRailGroup>) =>
 		groups
 			.find((group) => group.label === 'Build')
@@ -183,7 +183,7 @@ test('Execution contexts sits right after Jobs in Build, marked as an experiment
 	expect(offIds[offIds.indexOf('jobs') + 1]).toBe('execution-contexts')
 	expect(
 		items(rails.team).find((item) => item.id === 'execution-contexts'),
-	).toMatchObject({ badge: 'Experiment' })
+	).toMatchObject({ experiment: true })
 	const flagged = workspaceRailGroups({
 		orgSlug: 'acme',
 		personal: false,
@@ -199,8 +199,8 @@ test('Execution contexts sits right after Jobs in Build, marked as an experiment
 		icon: 'server',
 	})
 	expect(
-		items(flagged).find((item) => item.id === 'execution-contexts')?.badge,
-	).toBeUndefined()
+		items(flagged).find((item) => item.id === 'execution-contexts'),
+	).toMatchObject({ experiment: true })
 	const collaborator = workspaceRailGroups({
 		orgSlug: 'acme',
 		personal: false,
@@ -222,6 +222,7 @@ test('Files appears in the workspace rail only when enabled', () => {
 	})
 	expect(items(enabled).find((item) => item.id === 'files')).toMatchObject({
 		href: '/@acme/-/files',
+		experiment: true,
 	})
 })
 

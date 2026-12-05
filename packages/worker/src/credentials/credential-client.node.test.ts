@@ -1,3 +1,5 @@
+import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { expect, test, vi } from 'vitest'
@@ -31,6 +33,7 @@ import {
 	loadRunCredentialNeedEntries,
 	openCredentialClient,
 	openCredentialClients,
+	signWithCredentialClient,
 	validateCredentialCallMap,
 } from './credential-client.ts'
 import {
@@ -41,6 +44,11 @@ import {
 } from './credential-mappings.ts'
 import * as needsClosure from './credential-needs-closure.ts'
 import type { CredentialNeed, SavedCredentialNeed } from './credential-needs.ts'
+import {
+	buildWebhookTimestampBodyPayload,
+	buildWebhookUrlFormSortedPayload,
+	verifyWebhookHmacSignature,
+} from '#worker/webhooks/crypto.ts'
 
 import {
 	createCredentialClientFixtures,
@@ -55,9 +63,7 @@ import {
 vi.mock(
 	'#worker/credentials/fill-placement-opt-ins.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
-		>()),
+		...(await importOriginal<typeof FillPlacementOptInsModule>()),
 		readFillPlacementOptIn: async () => ({
 			query: true,
 			path: true,
@@ -69,7 +75,7 @@ vi.mock(
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: (promise: Promise<unknown>) => {
 		scheduledAudits.push(promise)
 	},
@@ -84,6 +90,126 @@ vi.mock(
 )
 
 const { setup } = createCredentialClientFixtures(scheduledAudits)
+
+test('credential sign() produces signatures the webhook verifier accepts for structured payloads', async () => {
+	const t = await setup()
+	await t.storeKey({ name: 'webhook-signing', hosts: ['public.example'] })
+	const ctx = t.contextFor({ request: t.requestAs('bea', 'owner') })
+	const { handle } = await openCredentialClient(ctx, {
+		name: 'webhook-signing',
+	})
+	const host = 'public.example'
+	const url = `https://${host}:8443/path?literal=%2f`
+	const form = 'b=z&a=%2B&%62=a&b=%7A'
+	const encode = (text: string) => new TextEncoder().encode(text)
+	for (const [formFields, rawBody] of [
+		[undefined, form],
+		['received', form],
+		['dedupe', form],
+		['dedupe', ''],
+	] as const) {
+		const options = { algorithm: 'hmac-sha1', encoding: 'base64' } as const
+		const signed = await signWithCredentialClient(ctx, {
+			handle,
+			host,
+			operation: {
+				type: 'hmac',
+				...options,
+				payload: { type: 'url.form-sorted', url, body: rawBody, formFields },
+			},
+		})
+		const body = buildWebhookUrlFormSortedPayload({
+			url,
+			body: encode(rawBody),
+			formFields,
+		})
+		await expect(
+			verifyWebhookHmacSignature({
+				...options,
+				secret: resendKey,
+				body,
+				provided: signed.signature,
+			}),
+		).resolves.toBe(true)
+	}
+
+	const timestamp = '1700000000'
+	const rawBody = Uint8Array.of(0xff, 0x0a).buffer
+	const options = {
+		algorithm: 'hmac-sha256',
+		encoding: 'hex',
+		prefix: 'sha256=',
+	} as const
+	const signed = await signWithCredentialClient(ctx, {
+		handle,
+		host,
+		operation: {
+			type: 'hmac',
+			...options,
+			payload: { type: 'timestamp.body', timestamp, body: { base64: '/wo=' } },
+		},
+	})
+	for (const timestampToken of [timestamp, '1700000001']) {
+		await expect(
+			verifyWebhookHmacSignature({
+				...options,
+				secret: resendKey,
+				body: buildWebhookTimestampBodyPayload({
+					timestampToken,
+					body: rawBody,
+				}),
+				provided: signed.signature,
+			}),
+		).resolves.toBe(timestampToken === timestamp)
+	}
+})
+
+test('credential sign() rejects malformed HMAC operations as invalid_request', async () => {
+	const t = await setup()
+	const ctx = t.contextFor({ request: t.requestAs('bea', 'owner') })
+	const form = {
+		type: 'url.form-sorted',
+		url: 'https://public.example/path',
+		body: '',
+	}
+	for (const [input, message] of [
+		[{}, /exactly one/],
+		[{ message: '', payload: form }, /exactly one/],
+		[{ message: 3 }, /message must be/],
+		[{ message: '', algorithm: 'sha1' }, /algorithm must be/],
+		[{ message: '', encoding: 'binary' }, /encoding must be/],
+		[{ message: '', prefix: 3 }, /prefix must be/],
+		[{ payload: null }, /payload type must be/],
+		[{ payload: { ...form, body: undefined } }, /payload body must be/],
+		[{ payload: { ...form, body: { base64: '#' } } }, /invalid base64/],
+		[{ payload: { ...form, url: '/path' } }, /payload url must be/],
+		[
+			{ payload: { ...form, formFields: 'unknown' } },
+			/payload formFields must be/,
+		],
+		[
+			{ payload: { type: 'timestamp.body', timestamp: 1700000000, body: '' } },
+			/payload timestamp must be/,
+		],
+	] as const) {
+		await expect(
+			signWithCredentialClient(ctx, {
+				host: 'public.example',
+				operation: {
+					type: 'hmac',
+					algorithm: 'hmac-sha1',
+					encoding: 'base64',
+					...input,
+				},
+			}),
+		).rejects.toMatchObject({
+			body: {
+				code: 'invalid_request',
+				message: expect.stringMatching(message),
+			},
+		})
+	}
+})
 
 test('a client opens by key with no value, and the gateway places the key by its inject on its hosts only', async () => {
 	const t = await setup()
@@ -1273,4 +1399,23 @@ test('ownerCredentialForVisitors on a need grants no owner authority; the caller
 		body: { code: 'credential_denied' },
 		message: expect.stringContaining('no acting person'),
 	})
+})
+
+test('an unbound need error names a same-named Key that did not match, with the fix', async () => {
+	const t = await setup()
+	const packageId = await t.savePackage({
+		ownerId: t.acmeId,
+		name: '@acme/memo',
+	})
+	const bea = t.contextFor({ request: t.requestAs('bea', 'owner'), packageId })
+	mockNeeds([{ key: 'memo-bearer', provider: 'memo-bearer' }])
+	const id = await t.storeKey({ name: 'memo-bearer', provider: null })
+	const unbound = await rejection(
+		openCredentialClient(bea, { key: 'memo-bearer' }),
+	)
+	expect(unbound.body).toMatchObject({ code: 'credential_unbound' })
+	expect(unbound.message).toContain(
+		`Credential "memo-bearer" (id ${id}) is named like this need but has no provider, and only a Key stored for this package (package scope) matches a need by name. To fill it, set its provider with credentialUpdate { credential_id: "${id}", provider: "memo-bearer" }`,
+	)
+	expect(unbound.message).not.toContain(resendKey)
 })

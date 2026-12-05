@@ -8,11 +8,12 @@ import {
 	defaultParseSearch,
 	defaultStringifySearch,
 } from '@tanstack/react-router'
-import { QueryClient, dehydrate } from '@tanstack/react-query'
-import { loadEmailResources } from './email-resource-queries.ts'
+import { QueryClient } from '@tanstack/react-query'
+import { emailTextQuery, loadEmailResources } from './email-resource-queries.ts'
 import {
 	loadEmailList,
 	loadEmailDetail,
+	loadEmailText,
 	loadEmailDestinations,
 } from '#start/server/email'
 
@@ -25,10 +26,11 @@ it('email search preserves Router text values that resemble parsed types', () =>
 vi.mock('#start/server/email', () => ({
 	loadEmailList: vi.fn(),
 	loadEmailDetail: vi.fn(),
+	loadEmailText: vi.fn(),
 	loadEmailDestinations: vi.fn(),
 }))
 
-it('starts independent reads together and reuses list and destinations when selecting another message', async () => {
+it('loads the inbox and selected message together without fetching forwarding destinations or message text', async () => {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	})
@@ -36,9 +38,7 @@ it('starts independent reads together and reuses list and destinations when sele
 	let resolveDetail!: (
 		value: Awaited<ReturnType<typeof loadEmailDetail>>,
 	) => void
-	let resolveDestinations!: (
-		value: Awaited<ReturnType<typeof loadEmailDestinations>>,
-	) => void
+
 	vi.mocked(loadEmailList).mockImplementation(
 		() =>
 			new Promise((resolve) => {
@@ -51,12 +51,7 @@ it('starts independent reads together and reuses list and destinations when sele
 				resolveDetail = resolve
 			}),
 	)
-	vi.mocked(loadEmailDestinations).mockImplementation(
-		() =>
-			new Promise((resolve) => {
-				resolveDestinations = resolve
-			}),
-	)
+
 	const first = loadEmailResources(
 		client,
 		'actor',
@@ -68,7 +63,7 @@ it('starts independent reads together and reuses list and destinations when sele
 	await vi.waitFor(() => {
 		expect(loadEmailList).toHaveBeenCalledOnce()
 		expect(loadEmailDetail).toHaveBeenCalledOnce()
-		expect(loadEmailDestinations).toHaveBeenCalledOnce()
+		expect(loadEmailDestinations).not.toHaveBeenCalled()
 	})
 	resolveList({
 		ok: true,
@@ -78,9 +73,7 @@ it('starts independent reads together and reuses list and destinations when sele
 		inboxAddress: null,
 		verificationMessage: null,
 		outboundDeliveryPausedAt: null,
-		inboxes: [],
 		messages: [],
-		usage: null,
 		page: 1,
 		pageSize: 25,
 		total: 0,
@@ -88,30 +81,17 @@ it('starts independent reads together and reuses list and destinations when sele
 		view: 'inbox',
 	})
 	resolveDetail(null)
-	resolveDestinations({
-		ok: true,
-		destinations: [],
-		additionalLimit: 3,
-		additionalRemaining: 3,
-	})
 	await first
-	// Router's loader fills the same Query cache used by SSR dehydration.
-	// Destinations must be included even before their UI is mounted.
-	expect(dehydrate(client).queries).toEqual(
-		expect.arrayContaining([
-			expect.objectContaining({
-				queryKey: emailKeys.destinations('actor'),
-				state: expect.objectContaining({
-					data: {
-						ok: true,
-						destinations: [],
-						additionalLimit: 3,
-						additionalRemaining: 3,
-					},
-				}),
-			}),
-		]),
+	expect(client.getQueryData(emailKeys.destinations('actor'))).toBeUndefined()
+	expect(loadEmailText).not.toHaveBeenCalled()
+	vi.mocked(loadEmailText).mockResolvedValueOnce('message text')
+	await expect(
+		client.ensureQueryData(emailTextQuery('actor', 'acme', 'one')),
+	).resolves.toBe('message text')
+	expect(loadEmailText).toHaveBeenCalledWith(
+		expect.objectContaining({ data: { org: 'acme', messageId: 'one' } }),
 	)
+
 	vi.mocked(loadEmailDetail).mockResolvedValue(null)
 	await loadEmailResources(
 		client,
@@ -122,7 +102,7 @@ it('starts independent reads together and reuses list and destinations when sele
 		),
 	)
 	expect(loadEmailList).toHaveBeenCalledOnce()
-	expect(loadEmailDestinations).toHaveBeenCalledOnce()
+	expect(loadEmailDestinations).not.toHaveBeenCalled()
 	expect(loadEmailDetail).toHaveBeenCalledTimes(2)
 	await loadEmailResources(
 		client,

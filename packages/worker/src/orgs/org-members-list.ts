@@ -1,4 +1,7 @@
-import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 
 export type ListedOrgMember = {
 	userId: string
@@ -18,10 +21,8 @@ export type ListedOrgInvite = {
 	createdAt: string
 }
 
-const orgRoleValues = ['owner', 'admin', 'member', 'billing'] as const
-
 function isOrgRole(value: string): value is OrgRole {
-	return (orgRoleValues as ReadonlyArray<string>).includes(value)
+	return (orgRoles as ReadonlyArray<string>).includes(value)
 }
 
 /**
@@ -31,7 +32,9 @@ function isOrgRole(value: string): value is OrgRole {
 export async function listOrgMembers(
 	db: D1Database,
 	orgId: string,
+	ids?: ReadonlyArray<string>,
 ): Promise<Array<ListedOrgMember>> {
+	if (ids?.length === 0) return []
 	const rows = await db
 		.prepare(
 			`SELECT m.user_id AS user_id,
@@ -45,6 +48,7 @@ export async function listOrgMembers(
 			  AND u.deleted_at IS NULL
 			 WHERE m.org_id = ?
 			   AND m.deleted_at IS NULL
+			   ${ids ? 'AND m.user_id IN (SELECT value FROM json_each(?))' : ''}
 			 ORDER BY
 			   CASE m.role
 			     WHEN 'owner' THEN 0
@@ -55,7 +59,7 @@ export async function listOrgMembers(
 			   END,
 			   COALESCE(u.username, m.user_id) ASC`,
 		)
-		.bind(orgId)
+		.bind(orgId, ...(ids ? [JSON.stringify(ids)] : []))
 		.all<{
 			user_id: string
 			role: string
@@ -75,6 +79,18 @@ export async function listOrgMembers(
 			},
 		]
 	})
+}
+
+export async function countOrgMembers(db: D1Database, orgId: string) {
+	const row = await db
+		.prepare(
+			`SELECT COUNT(*) AS count FROM org_memberships
+			 WHERE org_id = ? AND deleted_at IS NULL
+			   AND role IN ('owner', 'admin', 'member', 'billing')`,
+		)
+		.bind(orgId)
+		.first<{ count: number }>()
+	return Number(row?.count ?? 0)
 }
 
 /**

@@ -141,12 +141,15 @@ accepted as Bearer
 reject non-`kody_at_` bearers with `401 Invalid API token`. Older CLIs keep
 using MCP and the local-execute OAuth routes.
 
-`POST /v1/secrets/local-read` returns secret values for `kody secret get` and
-`kody run` only ([ADR 0097](../decisions/0097-local-secret-reads.md)). It takes
-a `kody_at_` bearer over HTTP and refuses the MCP `api` tool, CLI OAuth, and
-execution-context runs. Each secret needs Use, its local reads switch on, and
-`secret:read_local` on agent-minted tokens (`kody login` device tokens count as
-holding it). Refusals are 403 with a plain-language reason per secret.
+`POST /v1/secrets/local-read` is the HTTP operation behind `kody secret get` and
+`kody run` ([ADR 0097](../decisions/0097-local-secret-reads.md)). The
+[operation](../../../packages/worker/src/open-api/secret-local-read-operation.ts)
+requires a `kody_at_` token principal. Each secret needs Use and its local reads
+switch on. Agent-minted tokens also need `secret:read_local`, and each profile
+in the token's chain needs Read locally on the secret. The
+[reader](../../../packages/worker/src/credentials/local-read.ts) returns either
+all requested values or none. The operation returns 403 for refusals, or 429
+with `Retry-After` when rate limited, with a reason per secret.
 
 - Scopes are org permissions (`resource-type:action`: `org:read`, `org:execute`,
   `package:read`, `search:read`, …). Vocabulary:
@@ -229,14 +232,16 @@ module and does not silently hop to `kody.execute`. See
 - Package-graph uses the same static-import scanner and resolution policy as
   cloud ad hoc execute (imports resolve only in the caller's org). Prefer
   published `importable-module` artifacts; unpublished or missing artifacts
-  answer `400 package_import_unpublished`. Literal dynamic `import("kody:@…")`
-  answers `400 unsupported_dynamic_package_import`. Inline `code` is capped just
-  under the Open API JSON body limit (5 MiB) so the JSON wrapper still fits —
-  the same body ceiling as every other JSON Open API op (publish's 10 MiB
-  per-file limit is Artifacts git, not this route). Callers with larger modules
-  (or `kody dev` worker bundles that only need stamped deps) pass `imports`
-  alone; origin synthesizes a tiny entry from that list so the multi-megabyte
-  bundle never crosses the wire.
+  answer `400 package_import_unpublished`. A published bundle that imports a
+  relative file it does not contain answers `400 package_import_unresolved`
+  naming the import (publish now refuses such bundles). Literal dynamic
+  `import("kody:@…")` answers `400 unsupported_dynamic_package_import`. Inline
+  `code` is capped just under the Open API JSON body limit (5 MiB) so the JSON
+  wrapper still fits — the same body ceiling as every other JSON Open API op
+  (publish's 10 MiB per-file limit is Artifacts git, not this route). Callers
+  with larger modules (or `kody dev` worker bundles that only need stamped deps)
+  pass `imports` alone; origin synthesizes a tiny entry from that list so the
+  multi-megabyte bundle never crosses the wire.
 - Package-graph builds never run in the API isolate. Origin caches unsigned
   graphs by import identity and builds misses in a throwaway `RepoSession`
   isolate
@@ -296,9 +301,9 @@ module and does not silently hop to `kody.execute`. See
   `executeGatewayFetch` / `expandSecretPlaceholders` (same as cloud sandbox
   `fetch`). Package-graph always returns the `.__kody_virtual__/runtime.js`
   gateway-fetch shim (even when the entry has no `kody:@` imports) so ad-hoc
-  scripts that call ambient `fetch` with `{{secret:…}}` still hop here. It also
-  rewrites published modules so ambient `fetch` hops here and quoted
-  `{{secret:name|scope=…}}` literals become `__kodySecretRef(...)` — secret
+  scripts that call ambient `fetch` with legacy secret placeholders still hop
+  here. It also rewrites published modules so ambient `fetch` hops here and
+  quoted legacy placeholder literals become `__kodySecretRef(...)` — secret
   plaintext never enters local workerd, and a missing secret fails closed before
   any third-party request. Small buffered placeholder-bearing bodies use this
   JSON hop (4 MiB). Streamed bodies, `multipart/*` bodies, and bodies that would
@@ -326,9 +331,11 @@ module and does not silently hop to `kody.execute`. See
   `kody.credentialClientCheck({ packageId?, strict? })` checks the map before
   code runs. The session's `features` lists `credential-call-map` when origin
   serves both. Handles bind to the CapabilityProxy token, not a run, and a
-  claimed `packageId` must pass `package:execute`. A client `fetch` carries only
-  the handle in `x-kody-credential-client`, so it always takes the gateway-fetch
-  hop, where origin places the credential. See
+  claimed `packageId` must pass `package:execute`; when it is a package-graph
+  binding, the check counts the needs of every entry package signed into it (the
+  CLI sends one, so an imported package's need is not "unknown"). A client
+  `fetch` carries only the handle in `x-kody-credential-client`, so it always
+  takes the gateway-fetch hop, where origin places the credential. See
   [CLI local credential runtime](../contracts/cli-local-credential-runtime.md).
 - Stamped `packageStorage` / `packageSecrets`: local shim factories hop as
   `kody.packageStorage*` / `kody.packageSecret*` (secret authority via

@@ -2,6 +2,11 @@ import { expect, test } from 'vitest'
 import { createElement } from 'react'
 import { renderStartPage } from './test-support/render-start-page.ts'
 import { ConnectSecretsRoute } from './pages/connect-secrets.tsx'
+import { ConnectSecretsOrgChooserPage } from './pages/connect-secrets-org-chooser.tsx'
+import {
+	connectSecretsHrefInput,
+	connectSecretsPathOrgSlug,
+} from './connect-input.ts'
 const email = 'user@example.com'
 function userSecret(name: string, allowedHosts: Array<string>) {
 	return {
@@ -204,4 +209,240 @@ test('native Start does not call a placement request allowed while a named crede
 	expect(html).toContain('Some of this request could not be allowed')
 	expect(html).toContain('data-testid="connect-secrets-placement-missing"')
 	expect(html).not.toContain('Placement allowed')
+})
+
+function sessionWithOrgs() {
+	return {
+		email,
+		emailVerified: true,
+		emailVerificationDelivery: null,
+		username: 'kent',
+		avatarUrl: null,
+		roles: [],
+		permissions: [],
+		featureFlags: {},
+		organizations: [
+			{ slug: 'kent', displayName: null, role: 'owner', personal: true },
+			{ slug: 'kody', displayName: 'Kody', role: 'owner', personal: false },
+		],
+	} as never
+}
+
+async function renderOrgScoped(
+	query: string,
+	overrides: Partial<Parameters<typeof ConnectSecretsRoute>[0]['initialData']>,
+) {
+	const secret = userSecret('NX_TOKEN', [])
+	return await renderStartPage(
+		createElement(ConnectSecretsRoute, {
+			initialData: {
+				ok: true,
+				email,
+				packageOptions: [],
+				packages: [],
+				secrets: [secret],
+				selectedSecret: null,
+				approval: {
+					name: secret.name,
+					names: [secret.name],
+					scope: 'user',
+					requestedHost: 'nx-cache.example.com',
+					requestedHosts: ['nx-cache.example.com'],
+					rejectedHosts: [],
+					requestedPackageId: null,
+					currentAllowedHosts: [],
+					currentAllowedPackages: [],
+				},
+				approvalError: null,
+				...overrides,
+			},
+		}),
+		`/connect/secrets?${query}`,
+		sessionWithOrgs(),
+	)
+}
+
+test('a link that names its org disables the org chooser and says why', async () => {
+	const html = await renderOrgScoped(
+		'org=kody&name=NX_TOKEN&hosts=nx-cache.example.com',
+		{
+			approvalOrg: { slug: 'kody', fromLink: true },
+		},
+	)
+	expect(html).toContain('data-testid="connect-secrets-org"')
+	expect(html).toMatch(/<select[^>]*disabled/)
+	expect(html).toContain(
+		'This link names the organization that owns the secret',
+	)
+	expect(html).not.toContain('connect-secrets-org-picker')
+})
+
+test('a link without an org held by several orgs asks which one, preselecting the current org', async () => {
+	const html = await renderStartPage(
+		createElement(ConnectSecretsOrgChooserPage, {
+			orgs: [
+				{ slug: 'kent', displayName: null },
+				{ slug: 'kody', displayName: 'Kody' },
+			],
+			preselected: 'kody',
+			href: '/connect/secrets?org=stale&name=NX_TOKEN&hosts=nx-cache.example.com',
+		}),
+		'/connect/secrets?name=NX_TOKEN&hosts=nx-cache.example.com',
+		sessionWithOrgs(),
+	)
+	expect(html).toContain('data-testid="connect-secrets-org-chooser"')
+	expect(html).toContain('action="/connect/secrets"')
+	expect(html).toMatch(/<option[^>]*value="kody"[^>]*selected/)
+	expect(html).toContain('name="hosts" value="nx-cache.example.com"')
+	expect(html).not.toContain('value="stale"')
+})
+
+test('approval page input reads the org from the path over a stale org param', () => {
+	expect(connectSecretsPathOrgSlug('/@kody/-/connect/secrets')).toBe('kody')
+	expect(connectSecretsPathOrgSlug('/connect/secrets')).toBeNull()
+	const input = connectSecretsHrefInput(
+		'/@kody/-/connect/secrets?org=kent&name=NX_TOKEN&hosts=nx-cache.example.com',
+	)
+	expect(input.orgSlug).toBe('kody')
+	expect(input.approval.names).toEqual(['NX_TOKEN'])
+	expect(
+		connectSecretsHrefInput('/connect/secrets?name=NX_TOKEN').orgSlug,
+	).toBe(undefined)
+})
+
+test('a secret saved in another org links there instead of saying not found', async () => {
+	const html = await renderOrgScoped(
+		'name=NX_TOKEN&hosts=nx-cache.example.com',
+		{
+			approval: null,
+			secrets: [],
+			approvalError: 'None of the listed secrets were found.',
+			approvalOrg: { slug: 'kent', fromLink: false },
+			approvalOtherOrgs: [
+				{ slug: 'kody', displayName: 'Kody', names: ['NX_TOKEN'] },
+			],
+		},
+	)
+	expect(html).toContain('data-testid="connect-secrets-other-org"')
+	expect(html).toContain('not saved in')
+	expect(html).toContain('<strong>Kody</strong>')
+	expect(html).toContain(
+		'href="/@kody/-/connect/secrets?hosts=nx-cache.example.com&amp;name=NX_TOKEN"',
+	)
+	expect(html).not.toContain('None of the listed secrets were found.')
+})
+
+test('the other-org link carries only the names the viewer can approve there', async () => {
+	const html = await renderOrgScoped(
+		'name=NX_TOKEN&name=OTHER_TOKEN&hosts=nx-cache.example.com',
+		{
+			approval: null,
+			secrets: [],
+			approvalError: 'None of the listed secrets were found.',
+			approvalOrg: { slug: 'kent', fromLink: false },
+			approvalOtherOrgs: [
+				{ slug: 'kody', displayName: 'Kody', names: ['NX_TOKEN'] },
+			],
+		},
+	)
+	expect(html).toContain(
+		'href="/@kody/-/connect/secrets?hosts=nx-cache.example.com&amp;name=NX_TOKEN"',
+	)
+	expect(html).not.toContain('OTHER_TOKEN&amp;')
+})
+
+test('a placement approval for a secret saved in another org links there', async () => {
+	const html = await renderOrgScoped(
+		'name=NX_TOKEN&hosts=nx-cache.example.com&placement=body',
+		{
+			approval: null,
+			secrets: [],
+			approvalError: 'None of the listed secrets were found.',
+			placementApproval: {
+				parts: ['body'],
+				credentials: [],
+				missingNames: ['NX_TOKEN'],
+			},
+			placementApprovalError: null,
+			approvalOrg: { slug: 'kent', fromLink: false },
+			approvalOtherOrgs: [
+				{ slug: 'kody', displayName: 'Kody', names: ['NX_TOKEN'] },
+			],
+		},
+	)
+	expect(html).toContain('data-testid="connect-secrets-placement"')
+	expect(html).toContain('data-testid="connect-secrets-other-org"')
+	expect(html).not.toContain('data-testid="connect-secrets-placement-error"')
+	expect(html).not.toContain('data-testid="connect-secrets-placement-missing"')
+})
+
+test('back to credentials stays in the org the approval wrote', async () => {
+	const secret = userSecret('NX_TOKEN', ['nx-cache.example.com'])
+	const html = await renderOrgScoped(
+		'org=kody&name=NX_TOKEN&hosts=nx-cache.example.com',
+		{
+			secrets: [secret],
+			approval: {
+				name: secret.name,
+				names: [secret.name],
+				scope: 'user',
+				requestedHost: 'nx-cache.example.com',
+				requestedHosts: ['nx-cache.example.com'],
+				rejectedHosts: [],
+				requestedPackageId: null,
+				currentAllowedHosts: ['nx-cache.example.com'],
+				currentAllowedPackages: [],
+			},
+			approvalOrg: { slug: 'kody', fromLink: true },
+		},
+	)
+	expect(html).toContain('href="/@kody/-/credentials"')
+})
+
+test('the other-org link joins several approvable names the way approval links do', async () => {
+	const html = await renderOrgScoped(
+		'names=NX_TOKEN,OTHER_TOKEN,THIRD_TOKEN&hosts=nx-cache.example.com',
+		{
+			approval: null,
+			secrets: [],
+			approvalError: 'None of the listed secrets were found.',
+			approvalOrg: { slug: 'kent', fromLink: false },
+			approvalOtherOrgs: [
+				{
+					slug: 'kody',
+					displayName: 'Kody',
+					names: ['NX_TOKEN', 'OTHER_TOKEN'],
+				},
+			],
+		},
+	)
+	expect(html).toContain(
+		'href="/@kody/-/connect/secrets?hosts=nx-cache.example.com&amp;names=NX_TOKEN%2COTHER_TOKEN"',
+	)
+})
+
+test('placement approval still lists names saved in no org the viewer can approve', async () => {
+	const html = await renderOrgScoped(
+		'names=NX_TOKEN,UNSAVED_TOKEN&hosts=nx-cache.example.com&placement=body',
+		{
+			approval: null,
+			secrets: [],
+			approvalError: 'None of the listed secrets were found.',
+			placementApproval: {
+				parts: ['body'],
+				credentials: [],
+				missingNames: ['NX_TOKEN', 'UNSAVED_TOKEN'],
+			},
+			placementApprovalError: null,
+			approvalOrg: { slug: 'kent', fromLink: false },
+			approvalOtherOrgs: [
+				{ slug: 'kody', displayName: 'Kody', names: ['NX_TOKEN'] },
+			],
+		},
+	)
+	const missing = html.slice(
+		html.indexOf('data-testid="connect-secrets-placement-missing"'),
+	)
+	expect(missing).toContain('<code>UNSAVED_TOKEN</code>')
+	expect(missing).not.toContain('<code>NX_TOKEN</code>')
 })

@@ -8,12 +8,11 @@ import { CommunityDetailRoute } from '../pages/community-detail.tsx'
 import { renderMissingListing } from '../components/community-detail-sections.tsx'
 import { documentHead } from '../components/document-head.ts'
 
-const pageQuery = createPageQuery('loadPackage', loadPackage, {
-	freshAuthorization: true,
-})
+const pageQuery = createPageQuery('loadPackage', loadPackage)
 
 export const Route = createFileRoute('/_app/@{$username}_/$kodyId')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceLayout: 'resource',
 		anonymousDocumentCache: 'visibility',
 		shell: { gutters: 'page' },

@@ -10,6 +10,9 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { getWorkerSentryOptions } from './sentry-options.ts'
 import { handleRequest } from '../start/http-entry.ts'
+import { setAuthSessionSecret } from '#app/auth-session.ts'
+import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
+import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	handleAuthorizeRouteException,
@@ -213,7 +216,6 @@ const appHandler = withCors({
 	},
 	async handler(request, env, ctx) {
 		const url = new URL(request.url)
-
 		// Limited browsers (ADR 0094) get sign-in pages without the app bundle.
 		// The flag lives in the URL so cached documents never mix the two.
 		if (
@@ -430,7 +432,10 @@ const appHandler = withCors({
 		// who may run the app). This handler returns 500 in production rather
 		// than executing package code if that routing invariant is broken.
 		if (isPackageAppRequestPath(url.pathname)) {
-			const response = await handlePackageAppRequest(request, env)
+			const response = await runWithDeferredWork(
+				(promise) => ctx.waitUntil(promise),
+				() => handlePackageAppRequest(request, env),
+			)
 			return stripPackageAppRuntimeRunId(response).response
 		}
 
@@ -468,6 +473,22 @@ const appHandler = withCors({
 			}
 		}
 
+		if (request.headers.get('x-kody-client') === 'desktop') {
+			ctx.waitUntil(
+				recordClientVersion({
+					env,
+					headers: request.headers,
+					surface: 'website',
+					userId: async () => {
+						setAuthSessionSecret(env.COOKIE_SECRET)
+						const { user } = await loadResolvedRequestAuth(request, env)
+						return user && !user.accountSuspended && !user.accountDeleting
+							? user.mcpUser.userId
+							: null
+					},
+				}),
+			)
+		}
 		return handleRequest(request, env, ctx)
 	},
 })

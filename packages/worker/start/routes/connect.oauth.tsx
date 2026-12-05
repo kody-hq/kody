@@ -6,6 +6,7 @@ import { loadConnectOauth } from '#start/server/connect'
 import { ConnectOauthRoute } from '../pages/connect-oauth.tsx'
 import { documentHead } from '../components/document-head.ts'
 export const Route = createFileRoute('/connect/oauth')({
+	staticData: { sessionVerification: 'page-data' },
 	validateSearch: (search: Record<string, unknown>) => search,
 	loaderDeps: ({ search }) => search,
 	loader: ({ abortController, location }) =>

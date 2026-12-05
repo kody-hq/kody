@@ -90,35 +90,44 @@ export async function loadConnectOauthLoaderData(
 			(await readAuthenticatedAppUser(request, env, {
 				prefetchFeatureFlags: true,
 			}))
+		if (!user) {
+			return {
+				ok: true,
+				provider: null,
+				integration: null,
+				redirectUri,
+				chooser: { options: [] },
+			}
+		}
+		const [listScope, orgApps] = await Promise.all([
+			loadResourceListScope(
+				{ env, request: user.request },
+				'integration:read',
+				'credential',
+			),
+			input.orgSlug
+				? listPinnedConnectableApps({
+						env,
+						request: user.request,
+						mcpUser: user.mcpUser,
+					})
+				: undefined,
+		])
 		return {
 			ok: true,
 			provider: null,
 			integration: null,
 			redirectUri,
-			chooser: user
-				? await loadConnectOauthChooser({
-						env,
-						userId: ownerIdFromCaller({
-							request: user.request,
-							user: user.mcpUser,
-						}),
-						listScope: await loadResourceListScope(
-							{ env, request: user.request },
-							'integration:read',
-							'credential',
-						),
-						orgSlug: input.orgSlug,
-						orgApps: input.orgSlug
-							? (
-									await listPinnedConnectableApps({
-										env,
-										request: user.request,
-										mcpUser: user.mcpUser,
-									})
-								)?.apps
-							: undefined,
-					})
-				: { options: [] },
+			chooser: await loadConnectOauthChooser({
+				env,
+				userId: ownerIdFromCaller({
+					request: user.request,
+					user: user.mcpUser,
+				}),
+				listScope,
+				orgSlug: input.orgSlug,
+				orgApps: orgApps?.apps,
+			}),
 		}
 	}
 	const user =

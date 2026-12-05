@@ -20,7 +20,7 @@ import { invalidRequest } from './errors.ts'
 /**
  * CapabilityProxy bridge for local `createAuthenticatedFetch`: the CLI / local
  * workerd never sees OAuth access tokens. Host expands
- * `{{integration-token:…}}` through the same fetch gateway cloud execute uses,
+ * integration-token placeholders through the same fetch gateway cloud execute uses,
  * then returns a JSON-safe response envelope the local runtime reconstructs.
  *
  * Optional `packageId` is the package graph's signed binding (never a bare

@@ -1,8 +1,7 @@
 /**
  * Preview seed accounts for the execution context e2e matrix, one per runner.
  * Each account has its own free personal org, so parallel jobs never share a
- * plan limit such as concurrent workflows. Keep in sync with the matrix in
- * .github/workflows/execution-context-e2e.yml.
+ * plan limit such as concurrent workflows.
  */
 export const executionContextE2eRunners = [
 	'ubuntu-latest',

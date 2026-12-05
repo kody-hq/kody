@@ -669,6 +669,8 @@ type MailboxCoreRpc = {
 	}) => Promise<MailboxThreadRecord | null>
 	getMessage: (input: {
 		messageId: string
+		/** Defaults to true. False omits the text body, not the HTML body. */
+		includeTextBody?: boolean
 	}) => Promise<MailboxMessageRecord | null>
 	getMessageByMessageIdHeader: (input: {
 		messageIdHeader: string

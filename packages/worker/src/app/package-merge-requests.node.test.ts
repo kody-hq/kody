@@ -395,6 +395,7 @@ test('live request does not close while its hidden merge ref exists', async () =
 		requestId: 'mr-1',
 	})
 
+	expect(mockModule.resolveArtifactDefaultBranchHead).toHaveBeenCalledTimes(1)
 	expect(result.status).toBe('open')
 	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
 	expect(mockModule.refreshPackageMergeRequestHead).not.toHaveBeenCalled()

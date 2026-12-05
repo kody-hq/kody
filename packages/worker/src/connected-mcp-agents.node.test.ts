@@ -1,6 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
+	hasInboundMcpConnection,
 	loadInboundMcpConnectionState,
 	revokeConnectedMcpAgent,
 } from '#worker/connected-mcp-agents.ts'
@@ -72,6 +73,57 @@ function loadState(input: Parameters<typeof createHelpers>[0]) {
 		ownerIdFromStored('user-1'),
 	)
 }
+
+test('connection presence stops once a valid grant is found without looking up clients', async () => {
+	const userId = ownerIdFromStored('user-1')
+	const helpers = createHelpers({
+		grants: [grant('grant-1', 'client-a'), grant('grant-2', 'client-b')],
+	})
+	const list = vi.spyOn(helpers, 'listUserGrants')
+	const lookup = vi.spyOn(helpers, 'lookupClient')
+
+	await expect(hasInboundMcpConnection(helpers, userId)).resolves.toBe(true)
+	expect(list).toHaveBeenCalledTimes(1)
+	expect(lookup).not.toHaveBeenCalled()
+
+	await expect(
+		hasInboundMcpConnection(
+			createHelpers({
+				grants: [grant('grant-1', ' '), grant('grant-2', 'client-b')],
+			}),
+			userId,
+		),
+	).resolves.toBe(true)
+	await expect(
+		hasInboundMcpConnection(
+			createHelpers({ grants: [grant('', 'client-a')] }),
+			userId,
+		),
+	).resolves.toBe(false)
+})
+
+test('inbound connection state starts independent client label reads together', async () => {
+	const gate = Promise.withResolvers<void>()
+	const helpers = createHelpers({
+		grants: [grant('grant-1', 'client-a'), grant('grant-2', 'client-b')],
+	})
+	const lookup = vi
+		.spyOn(helpers, 'lookupClient')
+		.mockImplementation(async () => {
+			await gate.promise
+			return null
+		})
+	const state = loadInboundMcpConnectionState(
+		helpers,
+		ownerIdFromStored('user-1'),
+	)
+	try {
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2))
+	} finally {
+		gate.resolve()
+	}
+	await expect(state).resolves.toMatchObject({ uniqueClientCount: 2 })
+})
 
 test('inbound connection state pages grants and counts unique clientIds', async () => {
 	const sameClient = await loadState({

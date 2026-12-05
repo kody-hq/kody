@@ -1,9 +1,18 @@
 /** @jsxImportSource @emotion/react */
 import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { appHotkeys } from '../commands/hotkeys.ts'
-import { useExternalInstanceSync, useLayoutMeasure } from '../lib/primitives.ts'
+import {
+	useExternalInstanceSync,
+	useLayoutMeasure,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import { useCallback, useRef, useState } from 'react'
 import * as Y from 'yjs'
+import {
+	agentEditLayerStyle,
+	editRangeRects,
+	mountAgentEditOverlay,
+} from './file-agent-edit-overlay.ts'
 import type {
 	CommentAnchor,
 	FilePresence,
@@ -30,16 +39,65 @@ export function CollaborativeTextEditor({
 }: {
 	client: FileRoomClient
 	content: string
-	participants: FilePresence[]
+	participants: Array<FilePresence>
 	readOnly: boolean
 	onComment?: (anchor: CommentAnchor) => void
 	activeAnchor?: CommentAnchor
-	threads: FileThread[]
+	threads: Array<FileThread>
 	activeThreadId: string | null
 	onSelectThread: (thread: FileThread) => void
 }) {
 	const input = useRef<HTMLTextAreaElement>(null),
 		mirror = useRef<HTMLPreElement>(null)
+	const editLayer = useRef<HTMLDivElement>(null)
+	useResourceLifetime(() => {
+		const surface = mirror.current
+		const viewport = input.current
+		const layer = editLayer.current
+		if (!surface || !viewport || !layer) return () => {}
+		const text = client.doc.getText('content')
+		return mountAgentEditOverlay(
+			client,
+			surface,
+			viewport,
+			layer,
+			({ start, end }) => {
+				const from = Y.createAbsolutePositionFromRelativePosition(
+					start,
+					client.doc,
+				)
+				const to = Y.createAbsolutePositionFromRelativePosition(end, client.doc)
+				if (from?.type !== text || to?.type !== text || to.index < from.index)
+					return []
+				const rects: Array<DOMRect> = []
+				for (const span of surface.querySelectorAll<HTMLElement>(
+					'[data-text-start]',
+				)) {
+					const offset = Number(span.dataset.textStart)
+					const node = span.firstChild
+					if (!(node instanceof Text)) continue
+					const left = Math.max(from.index - offset, 0)
+					const right = Math.min(to.index - offset, node.length)
+					if (right < left || (right === left && from.index !== to.index))
+						continue
+					rects.push(
+						...editRangeRects({ node, offset: left }, { node, offset: right }),
+					)
+					if (from.index === to.index) break
+				}
+				if (
+					!rects.length &&
+					from.index === to.index &&
+					surface.lastChild instanceof Text
+				) {
+					const node = surface.lastChild
+					return editRangeRects({ node, offset: 0 }, { node, offset: 0 })
+				}
+				return rects
+			},
+		)
+	}, [client])
+
 	const [selectedAnchor, setSelectedAnchor] = useState<CommentAnchor | null>(
 		null,
 	)
@@ -84,9 +142,9 @@ export function CollaborativeTextEditor({
 			? [{ thread, offset: range.from }]
 			: []
 	})
-	const [markers, setMarkers] = useState<Array<{ top: number; ids: string[] }>>(
-		[],
-	)
+	const [markers, setMarkers] = useState<
+		Array<{ top: number; ids: Array<string> }>
+	>([])
 	const [scrollTop, setScrollTop] = useState(0)
 	const anchorKey = JSON.stringify(
 		threadAnchors.map(({ thread, offset }) => [thread.id, offset]),
@@ -94,10 +152,10 @@ export function CollaborativeTextEditor({
 	useLayoutMeasure(() => {
 		const surface = mirror.current
 		if (!surface) return
-		const anchors: [string, number][] = JSON.parse(anchorKey)
+		const anchors: Array<[string, number]> = JSON.parse(anchorKey)
 		const measure = () => {
 			const top = surface.getBoundingClientRect().top
-			const lines = new Map<number, string[]>()
+			const lines = new Map<number, Array<string>>()
 			for (const [id, offset] of anchors) {
 				const node = surface.querySelector(`[data-text-start="${offset}"]`)
 				const first = node?.getClientRects()[0]
@@ -338,6 +396,7 @@ export function CollaborativeTextEditor({
 				))}
 				{'\u200b'}
 			</pre>
+			<div ref={editLayer} aria-hidden="true" css={agentEditLayerStyle} />
 			{markers.map(({ top, ids }) => {
 				const active = ids.indexOf(activeThreadId ?? '')
 				return (

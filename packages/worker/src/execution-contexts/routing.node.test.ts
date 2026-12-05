@@ -1,8 +1,17 @@
 import { expect, test } from 'vitest'
-import { ecpDefaultGrant } from '@kody-internal/shared/execution-context-protocol/index.ts'
+import {
+	ecpDefaultGrant,
+	ecpPublishBuildFeature,
+} from '@kody-internal/shared/execution-context-protocol/index.ts'
+import {
+	backgroundExecutorTimeoutMs,
+	defaultExecutorTimeoutMs,
+} from '#mcp/executor-budgets.ts'
 import { runChainShapeError } from './chain-rules.ts'
 import {
+	contextRunTimeoutMs,
 	describeAttempts,
+	grantTimeoutIsExplicit,
 	describeCloudFallback,
 	describeRanOn,
 	historyRanOn,
@@ -579,10 +588,13 @@ export default async function main(params) {
 	expect(text).toContain('kody daemon update')
 })
 
-test('publish builds skip a context whose daemon did not report git, and say how to fix it', () => {
+test('publish builds require the server-plan capability and say how to upgrade', () => {
 	expect(publishBuildSupported({})).toBe(false)
 	expect(publishBuildSupported({ features: ['typescript-source'] })).toBe(false)
-	expect(publishBuildSupported({ features: ['publish-build'] })).toBe(true)
+	expect(publishBuildSupported({ features: ['publish-build'] })).toBe(false)
+	expect(publishBuildSupported({ features: [ecpPublishBuildFeature] })).toBe(
+		true,
+	)
 	const text = describeAttempts([
 		{
 			target: 'ec_nas',
@@ -593,6 +605,11 @@ test('publish builds skip a context whose daemon did not report git, and say how
 	])
 	expect(text).toContain('family-vault')
 	expect(text).toContain('git')
+	expect(text).toContain('update the Kody CLI on this context')
+	expect(text).toContain('For a released install, run `kody daemon update`')
+	expect(text).toContain(
+		'For a source or branch install, update the checkout, rebuild the CLI, and restart the daemon from that build',
+	)
 	expect(text).toContain('--context cloud')
 })
 
@@ -644,4 +661,47 @@ test('a cloud fallback after a lost run says the context dropped before it start
 			attempts: [{ target: 'ec_box', name: 'build-box', outcome: 'lost' }],
 		}),
 	).toBe('Ran on Kody cloud after build-box dropped before it started the run.')
+})
+
+test('a context run gets its surface cloud budget unless the operator set the grant timeout', () => {
+	const interactive = defaultExecutorTimeoutMs
+	const background = backgroundExecutorTimeoutMs
+	const defaultGrant = ecpDefaultGrant
+	const legacyDefaultRow = {
+		...ecpDefaultGrant,
+		limits: { ...ecpDefaultGrant.limits, timeoutMs: 90_000 },
+	}
+	const explicitShort = {
+		...ecpDefaultGrant,
+		limits: { ...ecpDefaultGrant.limits, timeoutMs: 30_000 },
+	}
+	const explicitDefault = {
+		...ecpDefaultGrant,
+		limits: {
+			...ecpDefaultGrant.limits,
+			timeoutMs: 90_000,
+			timeoutMsExplicit: true,
+		},
+	}
+	// The same for the operator's own context and one shared from another org:
+	// the limit has no shared-run input.
+	for (const grant of [defaultGrant, legacyDefaultRow]) {
+		expect(grantTimeoutIsExplicit(grant)).toBe(false)
+		expect(contextRunTimeoutMs({ grant, surfaceTimeoutMs: interactive })).toBe(
+			90_000,
+		)
+		// jobs, async webhooks, subscriptions, and workflow steps
+		expect(contextRunTimeoutMs({ grant, surfaceTimeoutMs: background })).toBe(
+			300_000,
+		)
+	}
+	expect(
+		contextRunTimeoutMs({ grant: explicitShort, surfaceTimeoutMs: background }),
+	).toBe(30_000)
+	expect(
+		contextRunTimeoutMs({
+			grant: explicitDefault,
+			surfaceTimeoutMs: background,
+		}),
+	).toBe(90_000)
 })

@@ -58,11 +58,10 @@ export async function loadStoredNotificationPreferences(
 }
 
 /**
- * The one check every notification path uses before it delivers. Locked
- * cells skip storage entirely; a storage failure turns optional cells off,
- * since the stored choice may be off.
+ * Whether a cell delivers, throwing when storage cannot answer. Locked cells
+ * skip storage entirely.
  */
-export async function isNotificationEnabled(
+export async function readNotificationCell(
 	db: D1Database,
 	input: {
 		userId: string
@@ -73,19 +72,34 @@ export async function isNotificationEnabled(
 	const cell = notificationCellDefault(input.kind, input.channel)
 	if (cell === 'locked') return true
 	if (cell === 'na') return false
-	try {
-		const row = await db
-			.prepare(
-				`SELECT enabled FROM notification_preferences
-				 WHERE user_id = ? AND kind = ? AND channel = ?`,
-			)
-			.bind(input.userId, input.kind, input.channel)
-			.first<{ enabled: number }>()
-		return resolveNotificationCell(
-			input.kind,
-			input.channel,
-			row ? row.enabled === 1 : undefined,
+	const row = await db
+		.prepare(
+			`SELECT enabled FROM notification_preferences
+			 WHERE user_id = ? AND kind = ? AND channel = ?`,
 		)
+		.bind(input.userId, input.kind, input.channel)
+		.first<{ enabled: number }>()
+	return resolveNotificationCell(
+		input.kind,
+		input.channel,
+		row ? row.enabled === 1 : undefined,
+	)
+}
+
+/**
+ * The one check every notification path uses before it delivers. A storage
+ * failure turns optional cells off, since the stored choice may be off.
+ */
+export async function isNotificationEnabled(
+	db: D1Database,
+	input: {
+		userId: string
+		kind: NotificationKind
+		channel: NotificationChannel
+	},
+): Promise<boolean> {
+	try {
+		return await readNotificationCell(db, input)
 	} catch (error) {
 		console.warn('notification-preference-read-failed', error)
 		return false

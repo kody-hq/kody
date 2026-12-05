@@ -17,6 +17,7 @@ import { localExecuteOrgPermissions } from './legacy-scope-rewrite.ts'
 import {
 	apiTokenScopeIncludes,
 	normalizeApiTokenScopes,
+	readStoredApiTokenScopes,
 	type ApiTokenScope,
 } from './scopes.ts'
 import {
@@ -590,9 +591,7 @@ export async function redeemCliCredentialBootstrap(input: {
 
 		let scopes: Array<ApiTokenScope>
 		try {
-			scopes = normalizeApiTokenScopes(
-				JSON.parse(row.scopes_json) as Array<unknown>,
-			)
+			scopes = readStoredApiTokenScopes(row.scopes_json)
 		} catch {
 			throw new McpCallerError('Stored bootstrap scopes are invalid.')
 		}

@@ -1,5 +1,7 @@
 const packageTsconfigPath = 'tsconfig.json'
 
+export const packageTypeScriptLoaderOverrides = { '.cts': 'ts' } as const
+
 type EsbuildJsx = 'automatic' | 'transform' | 'preserve'
 
 function mapTsconfigJsx(jsx: string): EsbuildJsx | undefined {

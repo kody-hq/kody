@@ -14,10 +14,10 @@ import {
 	armCronJobsForCallerEnablementIds,
 	planTriggerEnablementForCaller,
 	runNewEnablementPlans,
-	TriggerEnablementError,
 	type DeclaredTrigger,
 	type NewTriggerEnablementPlan,
 } from '#worker/enablements/service.ts'
+import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import {
 	isApprovalGatedTrigger,
 	recordEnablementApproval,
@@ -54,6 +54,7 @@ import type { SavedCredentialNeed } from './credential-needs.ts'
 import {
 	findStoredRow,
 	needAcceptsKind,
+	isWebhookSecretMapping,
 	needAcceptsProvider,
 	needCreateUrls,
 	refsForIds,
@@ -113,9 +114,10 @@ function resolvePick(input: {
 	need: SavedCredentialNeed
 	usable: ReadonlyArray<UsableCredential>
 	createUrl: string
+	webhookSecretCandidates?: ReadonlySet<string>
 }): UsableCredential {
 	const { pick, need } = input
-	const named =
+	const matching =
 		'id' in pick
 			? input.usable.filter((credential) => credential.id === pick.id)
 			: input.usable.filter(
@@ -123,6 +125,16 @@ function resolvePick(input: {
 						credential.name === pick.name &&
 						(!pick.scope || credential.scope === pick.scope),
 				)
+	const named = input.webhookSecretCandidates
+		? matching.filter(({ id }) => input.webhookSecretCandidates!.has(id))
+		: matching
+	if (matching.length > 0 && named.length === 0) {
+		refuse(
+			'not_allowed',
+			`Webhook verification or challenge need "${need.key}" requires a stored Key in the webhook's org, not a personal grant or vault reference.`,
+			input.createUrl,
+		)
+	}
 	if (named.length === 0) {
 		refuse(
 			'credential_not_found',
@@ -393,8 +405,16 @@ export async function resolveMappingChanges(
 						: `Need "${need.key}" takes one credential.`,
 				)
 			}
+			const webhookSecret = isWebhookSecretMapping(
+				scope,
+				need.key,
+				target.rowTarget?.target ?? 'enablement',
+				target.trigger,
+			)
 			const usable =
-				change.target.type === 'default' && change.target.layer === 'org'
+				!webhookSecret &&
+				change.target.type === 'default' &&
+				change.target.layer === 'org'
 					? scope.usable.filter((credential) => credential.scope === 'org')
 					: scope.usable
 			const picked = change.credentials.map((pick) =>
@@ -403,6 +423,9 @@ export async function resolveMappingChanges(
 					need,
 					usable,
 					createUrl: createUrls.get(need.key)!,
+					webhookSecretCandidates: webhookSecret
+						? (scope.webhookSecretCandidates ?? new Set())
+						: undefined,
 				}),
 			)
 			const unique = [...new Map(picked.map((c) => [c.id, c])).values()]

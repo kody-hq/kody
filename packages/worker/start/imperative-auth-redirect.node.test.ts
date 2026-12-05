@@ -66,7 +66,7 @@ async function renderAuthHooks(throwOnSessionError = false) {
 		resend: ReturnType<typeof useResendVerification>
 		connection: ReturnType<typeof useConnectOauthOperations>
 	}
-	const rendered: AuthOperations[] = []
+	const rendered: Array<AuthOperations> = []
 	function AuthHooks() {
 		const hooks = {
 			social: useSocialSignIn(),

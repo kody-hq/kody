@@ -177,14 +177,14 @@ workflows.
 
 Sandbox budgets are the same on every plan:
 
-| Run                                                                       | Budget                                                          |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| MCP / ad-hoc execute, package export HTTP invokes, `sync` webhooks        | ~90s                                                            |
-| Jobs (scheduled and `jobRunNow`, including package exports they import)   | 5 minutes                                                       |
-| Ack (queued) webhook deliveries                                           | 5 minutes                                                       |
-| Each workflow step                                                        | 5 minutes                                                       |
-| `execute --local`                                                         | none (fetch deadlines apply)                                    |
-| Any run on an execution context (execute, jobs, webhooks, workflow steps) | the context grant's `timeoutMs` (default 90s, up to 15 minutes) |
+| Run                                                                       | Budget                                                                                  |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| MCP / ad-hoc execute, package export HTTP invokes, `sync` webhooks        | ~90s                                                                                    |
+| Jobs (scheduled and `jobRunNow`, including package exports they import)   | 5 minutes                                                                               |
+| Ack (queued) webhook deliveries                                           | 5 minutes                                                                               |
+| Each workflow step                                                        | 5 minutes                                                                               |
+| `execute --local`                                                         | none (fetch deadlines apply)                                                            |
+| Any run on an execution context (execute, jobs, webhooks, workflow steps) | the same surface's budget above, or the grant's `timeoutMs` when set (up to 15 minutes) |
 
 A `sync` webhook's HTTP response stops waiting after 30s. Work that does not fit
 the interactive budget goes in a workflow or a job.
@@ -276,12 +276,12 @@ max 256 characters) when you want to choose the retry token on the first call.
   before the terminal write), Kody reconciles it to an error with
   **`errorName=platform_interrupted`** after a few minutes (platform weather;
   outcome unknown — not a user-authored package failure). A run on an execution
-  context is not stranded while it is inside its grant's `timeoutMs`: it stays
-  `running` until it ends, and is reconciled only a few minutes after its
-  deadline. Keyed package invocations write `package invocation started: …` onto
-  the running row before sandbox work, so that reconciled row is not an empty
-  log. Polling **`runGet`** or retrying the same key then returns that terminal
-  outcome instead of `inProgress` forever.
+  context is not stranded while it is inside its time budget: it stays `running`
+  until it ends, and is reconciled only a few minutes after its deadline. Keyed
+  package invocations write `package invocation started: …` onto the running row
+  before sandbox work, so that reconciled row is not an empty log. Polling
+  **`runGet`** or retrying the same key then returns that terminal outcome
+  instead of `inProgress` forever.
 
 Ordinary short calls can omit the key. Those runs are still listed in Activity
 when they finish. A call that is still running at the transport budget returns
@@ -353,9 +353,8 @@ authority: A's export may use secrets locked to A (or A's `kody.secretMounts`)
 without granting those secrets to the execute entry. The execute entry cannot
 select A's id on `kody.packageSecretGet` / `Has`; only A's stamped
 `packageSecrets` binding carries that authority. Unstamped execute entry code
-can still use **your** user secrets through `{{secret:...}}` placeholders; it
-cannot use A's mounts. In the execute entry itself, `packageContext` stays
-`null`.
+can still use **your** credentials through `credential(key)`; it cannot use A's
+mounts. In the execute entry itself, `packageContext` stays `null`.
 
 When you need to edit saved source, prefer the repo-backed workflow in
 [Repo-backed editing sessions](./repo-sessions.md). Open by package identity
@@ -381,9 +380,10 @@ package with **`packageStorage()`**. Another package's data goes through a
 static import of that package's export so its stamp does the reading and
 writing. See [Package storage](./packages.md#package-storage).
 
-`packageStorage()` exposes `get` / `set` / `list` / `sql` / `delete` / `clear` /
-`id`. `readOnlyPackageStorage()` reaches the same bucket with only `get` /
-`list` / `sql` (one read statement) / `id`, and rejects writes; see
+`packageStorage()` exposes `get` / `set` / `list` / `sql` / `sqlBatch` /
+`delete` / `clear` / `id`. `readOnlyPackageStorage()` reaches the same bucket
+with only `get` / `list` / `sql` (one read statement) / `id`, and rejects
+writes; see
 [Read-only package storage](./packages.md#read-only-package-storage). `sql(...)`
 returns a result object, not the row array directly:
 
@@ -403,6 +403,17 @@ return {
 }
 ```
 
+Use [`sqlBatch`](./packages.md#atomic-sql-batches) on a writable handle to run
+1–50 single-statement entries (`{ query, params? }`) in one call and one
+transaction. Each entry accepts up to 100 bound parameters. Results use the
+`sql()` shape and come back in statement order. A statement failure or a storage
+or result limit failure rolls back the whole batch. Read-only handles and grants
+cannot run batches.
+
+Writable `sql()` accepts semicolon-separated statements, but only the last
+statement can take bindings and return rows. Interactive read-then-write
+transactions across separate calls are not supported.
+
 Read query rows from **`result.rows`**. The other fields are useful for
 inspection and debugging, especially when validating whether a query read or
 wrote storage. `sql(...)` returns at most 1000 rows and sets `truncated: true`
@@ -420,6 +431,13 @@ read include. `warning` is a string once the statement examines at least
 1,000,000 rows (usage past the include is billed from credits). One read stops
 after 1,000,000,000 rows examined, with `storage.sql read stopped…`. Narrow with
 `LIMIT` or `WHERE`. The 1,000-row cap limits the response, not the scan.
+
+Hosted storage is SQLite in a Durable Object. One string, BLOB, row, or key and
+value can be at most 8 MiB, one SQL statement at most 100,000 bytes, and one
+statement can bind at most 100 parameters. A write past a limit stores nothing
+and throws an error that starts with `Storage limit exceeded:` and names the
+limit. See [Storage size limits](./packages.md#storage-size-limits) for every
+limit and the exact errors.
 
 Pass bindings as one array: `sql(query, [a, b])` binds `a` to the first slot and
 `b` to the second, and `sql(query, [])` binds nothing. A non-array second
@@ -594,7 +612,7 @@ await github.fetch('https://api.github.com/repos/acme/widgets/issues', {
 ```
 
 For existing placeholder calls, see
-[legacy fetch compatibility](./secrets-and-values.md#placeholders-in-fetch).
+[legacy fetch compatibility](./secrets-and-values.md#legacy-placeholders).
 
 ## Named state
 

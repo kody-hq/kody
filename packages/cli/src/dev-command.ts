@@ -97,6 +97,7 @@ export async function resolveDevAuth(input: {
 	/** Mock identity org slug (`--org`); defaults to mock-org. */
 	orgSlug?: string
 	resetStorage?: boolean
+	onStatus?: (message: string) => void
 	sessionId?: string
 	packageId?: string
 	depResolve?: DevAuth['depResolve']
@@ -115,6 +116,7 @@ export async function resolveDevAuth(input: {
 	const ensured = await ensureMockTarget({
 		sessionId: input.sessionId,
 		resetStorage: input.resetStorage,
+		onStatus: input.onStatus,
 		packageId: input.packageId,
 		orgSlug: input.orgSlug ?? input.org,
 	})
@@ -182,20 +184,21 @@ export async function runDevServe(input: {
 		})
 	}
 	const manifest = await loadPackageManifest(input.cwd)
-	if (input.port === undefined) {
-		const running = await findRunningDevServer({
-			root: manifest.root,
+	const running = await findRunningDevServer({
+		root: manifest.root,
+		target: input.target,
+	})
+	if (running && (input.port === undefined || input.target === 'mock')) {
+		const { registration } = running
+		throw new StructuredCliError({
+			code: 'dev_already_running',
 			target: input.target,
+			message: `kody dev is already running for ${manifest.name} at ${registration.origin}${registration.basePath || '/'} (pid ${registration.pid}).`,
+			fix:
+				input.target === 'mock'
+					? `Reuse it (\`kody dev fetch <path>\` and \`kody execute --local --target mock\` attach automatically), or stop it with \`kill ${registration.pid}\`. A second mock server cannot share this package's local state.`
+					: `Reuse it (\`kody dev fetch <path>\` attaches automatically), stop it with \`kill ${registration.pid}\`, or pass --port to start a second server.`,
 		})
-		if (running) {
-			const { registration } = running
-			throw new StructuredCliError({
-				code: 'dev_already_running',
-				target: input.target,
-				message: `kody dev is already running for ${manifest.name} at ${registration.origin}${registration.basePath || '/'} (pid ${registration.pid}).`,
-				fix: `Reuse it (\`kody dev fetch <path>\` attaches automatically), stop it with \`kill ${registration.pid}\`, or pass --port to start a second server.`,
-			})
-		}
 	}
 	const onEvent = input.json
 		? (event: DevEvent) => writeJsonEvent(input.io, event)
@@ -249,10 +252,10 @@ export async function runDevServe(input: {
 			// Register as soon as the port is bound so a second `kody dev`
 			// during the first build hits `dev_already_running` instead of
 			// stealing the next free port and overwriting the registry.
-			// Explicit `--port` starts a second server on purpose — leave the
-			// primary attach registry alone so fetch keeps talking to it.
+			// A `--port` server beside a running one leaves its registration
+			// alone so attaching commands keep talking to the first server.
 			onListening: async ({ port, localUrl, appBasePath }) => {
-				if (input.port !== undefined) return
+				if (running) return
 				await writeDevRegistration({
 					pid: process.pid,
 					origin: localUrl,
@@ -931,6 +934,13 @@ const computeLimitCheckPhrases = [
 	"exceeded the isolated rebuild runner's memory or CPU limits",
 ]
 
+function isComputeLimitedCheck(check: PackageCheckResult['checks'][number]) {
+	return (
+		!check.ok &&
+		computeLimitCheckPhrases.some((phrase) => check.message.includes(phrase))
+	)
+}
+
 /** Why an attempt is worth repeating, or null when its answer is final. */
 function publishChecksRetryReason(
 	attempt:
@@ -938,13 +948,7 @@ function publishChecksRetryReason(
 		| { ok: false; error: unknown },
 ): string | null {
 	if (attempt.ok) {
-		const limited = attempt.value.checks.some(
-			(check) =>
-				!check.ok &&
-				computeLimitCheckPhrases.some((phrase) =>
-					check.message.includes(phrase),
-				),
-		)
+		const limited = attempt.value.checks.some(isComputeLimitedCheck)
 		return limited ? 'hit a Kody server memory or CPU limit' : null
 	}
 	const error = attempt.error
@@ -964,8 +968,8 @@ async function runPublishChecksWithRetry(input: {
 	run: () => Promise<PackageCheckResult>
 	stderr: (text: string) => void
 	delayMs?: number
-	/** Called when the last attempt still hit a limit or timed out. */
-	onComputeLimit?: () => void
+	/** Called when the last attempt still needs advice about offloading the build. */
+	onBuildOffloadAdvice?: () => void
 }): Promise<PackageCheckResult> {
 	for (let attempt = 1; ; attempt += 1) {
 		const settled = await input.run().then(
@@ -974,7 +978,16 @@ async function runPublishChecksWithRetry(input: {
 		)
 		const reason = publishChecksRetryReason(settled)
 		if (reason === null || attempt >= publishChecksMaxAttempts) {
-			if (reason !== null) input.onComputeLimit?.()
+			if (
+				reason !== null &&
+				(!settled.ok ||
+					settled.value.checks.some(
+						(check) =>
+							check.kind !== 'credentials' && isComputeLimitedCheck(check),
+					))
+			) {
+				input.onBuildOffloadAdvice?.()
+			}
 			if (settled.ok) return settled.value
 			throw settled.error
 		}
@@ -1215,7 +1228,7 @@ export async function runDevCheck(input: {
 			const outcome = await runPublishChecksWithRetry({
 				run: () => input.runPublishChecks!(tree),
 				stderr: input.io.stderr,
-				onComputeLimit: () => {
+				onBuildOffloadAdvice: () => {
 					hitComputeLimit = true
 				},
 				...(input.publishChecksRetryDelayMs !== undefined
