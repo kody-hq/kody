@@ -10,22 +10,9 @@ category: platform
 
 # Connect Muse chat to Kody
 
-Muse chat (Meta's Muse assistant at [muse.ai](https://muse.ai); the older
-agent.meta.ai address redirects there) can use Kody over MCP, but it has no
-native MCP server settings screen, and it is not the same host as Muse Code.
-Muse Code connects from a machine with `~/.config/muse/settings.json` and
-`muse mcp login kody` (see the Muse Code entry in the
-[host notes](../use/connect-your-agent.md)). Do not follow those instructions
-for Muse chat, and do not paste `npx @kodycodes/cli install` into Muse chat:
-that runs in Muse's Linux VM and cannot configure Muse Code on your machine.
-
-Muse chat connects through a custom connector: Muse builds a small MCP client
-for Kody's hosted MCP server and stores the OAuth credential in its Secure
-credentials store. The client speaks Streamable HTTP, and every tool call is
-gated behind an explicit allowlist.
-
-This guide covers the search-only setup. `execute` is a deliberate opt-in after
-search works, not part of the default setup.
+For [Muse chat](https://muse.ai), register a static OAuth client on Kody, save
+it in Muse's Secure credentials store, then test the connector with read-only
+search. This is not Muse Code's MCP flow.
 
 ## What approving access means
 
@@ -133,23 +120,9 @@ Only `search` needs to be allowlisted to reach this point.
 
 ## What failed on the first attempt
 
-Three failures shaped this guide. Each looked like a different problem until the
-error itself was read:
-
-1. **Wrong redirect URI.** The first client was registered with an older example
-   callback instead of the `hatch` callback above. Authorize failed with
-   `Invalid redirect URI` before any consent screen appeared. The fix was a new
-   client with the exact `hatch` callback, not an edit to the old client.
-2. **A 403 that was not a Kody refusal.** `list-tools` returned HTTP 403, which
-   first read as a scope, audience, or agent-grant problem. The error body was
-   Cloudflare Error 1010, `browser_signature_banned`: the edge had blocked the
-   client's signature before the request ever reached Kody, so no token, scope,
-   or grant diagnosis applied. See Troubleshooting.
-3. **A Muse entry that was the wrong host.** The Agents page showed a connected
-   Muse entry, which first read as proof that Muse chat was granted. Its
-   connection instructions were for Muse Code. A connection marked connected,
-   and an Agents entry, do not prove that Muse chat tools work; only the proof
-   step in step 3 does.
+Check [the registered redirect](#invalid-redirect-uri-at-authorize) before
+changing the connector, and read [a 403 body](#http-403-on-list-tools) before
+changing OAuth settings.
 
 ## Troubleshooting
 
@@ -168,31 +141,13 @@ one rather than trying to change it in place.
 
 ### HTTP 403 on list-tools
 
-Read the error body before diagnosing scope, audience, or grants. A 403 from
-Cloudflare, not from Kody, has a body like `error code: 1010` in plain text, or
-JSON like this:
+Read the error body. Cloudflare `error code: 1010` or `browser_signature_banned`
+blocks the request before Kody. Ask the deployment owner to review the rule if
+Muse cannot set a descriptive client User-Agent. This app-origin check does not
+apply to `*.kody.run` package apps.
 
-```json
-{
-	"type": "https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1010/",
-	"title": "Error 1010: Access denied",
-	"error_name": "browser_signature_banned"
-}
-```
-
-That error means Cloudflare blocked the request based on the client's signature
-before it ever reached Kody. A library default User-Agent (for example Python's
-`Python-urllib/3.x`) can trigger it. Cloudflare recommends a descriptive
-User-Agent that identifies the client instead. If Muse does not provide a way to
-configure that header, contact the deployment owner to review the Cloudflare
-rule; do not spoof a browser User-Agent to evade the block. Package-app hosts
-(`*.kody.run`) do not run this check, so the block applies to the app origin
-only.
-
-Once the error body is from Kody rather than Cloudflare, the usual MCP OAuth
-distinction applies: 401 means a missing, invalid, or expired token (Kody's 401
-carries a `WWW-Authenticate: Bearer resource_metadata=...` header), and 403
-means a valid token that lacks the required scope or resource audience.
+From Kody, 401 with `WWW-Authenticate` means a missing, invalid, or expired
+token; 403 means the token does not satisfy scope or resource audience.
 
 ### The connection is marked connected, but tools still fail
 

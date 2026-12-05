@@ -1,5 +1,10 @@
 # Secrets and host approval
 
+For new code,
+[declare, map, and approve a credential](../guides/credentials.md). Use this
+reference for storage scopes, API fields, sealed signing, and legacy
+compatibility.
+
 ## Secrets
 
 Credential setup uses **saved secrets**, **`/connect/oauth`** for OAuth,
@@ -17,7 +22,7 @@ switching to **execute**.
 During **execute**, **`await kody.secretList({})`** (or a narrowed **`scope`**
 such as **`package`**) returns **metadata only**: names, descriptions, allowed
 hosts, **`package_id`** for package-scoped secrets, **`expires_at`**, and
-remaining **`ttl_ms`** — not plaintext values. Explicit listing includes
+remaining **`ttl_ms`** - not plaintext values. Explicit listing includes
 caller-owned package-scoped metadata even without a package runtime; using a
 package secret still requires package context. **search** does not return or
 rank package-scoped secret references. Expired secrets stay in the list with
@@ -46,7 +51,7 @@ already attached to the request.
 **`packageGet`** includes their metadata as an FYI when you are inspecting that
 package. User-scoped secrets follow the bundler stamp: code that originates from
 package A authorizes as A, including when B statically imports A's export. B's
-own code still cannot read a secret locked only to A — including by passing A's
+own code still cannot read a secret locked only to A - including by passing A's
 id to `kody.packageSecretGet` / `Has`. Only A's stamped `packageSecrets` binding
 carries that authority. Access rules are covered in
 [Package approval](#package-approval).
@@ -59,7 +64,7 @@ replacement.
 
 **`kody.secretSet(...)`** persists a value that is already available inside
 execution (for example an API key the package just minted). It does not return
-secret values. Do not use it for OAuth access or refresh tokens —
+secret values. Do not use it for OAuth access or refresh tokens -
 `/connect/oauth` and **`createAuthenticatedFetch`** /
 **`integrationTokenRefresh`** persist those on the connection. Optional
 **`expires_at`** is a UTC ISO timestamp (or `YYYY-MM-DD` at midnight UTC). Omit
@@ -68,7 +73,7 @@ only change description or expiry may omit **`value`**. Package runtimes cannot
 change expiry on a user secret.
 
 Pass **`sealed_token`** instead of **`value`** to save a sealed token from the
-same run — an `access_token`, `refresh_token`, or `id_token` the gateway
+same run - an `access_token`, `refresh_token`, or `id_token` the gateway
 returned after filling a credential. Kody opens it and stores the real token as
 a Key. That Key fills only on the token endpoint's host, the exact hosts
 approved on the credentials that minted it, and its JWT audience host, in a
@@ -168,18 +173,17 @@ prefilling **`/connect/secret-set`** can set **`expiresAt`** as a query
 parameter so the human pastes the token without typing the date. See
 [Ask the user to save a secret](../guides/account-secret-setup.md).
 
-A connection authorizes _your_ agent — and any code you run or install — to act
+A connection authorizes _your_ agent - and any code you run or install - to act
 as you on that provider. Kody does not control or supervise what your agent does
 with the access you grant; scope connections deliberately and revoke unused
 ones. See the [Terms](/terms).
 
 ## Requests with credentials
 
-Use the need's scoped `fetch` client for HTTP requests. Kody enforces the Key's
-approved hosts and placement, always sends credentials over HTTPS, and redacts
-direct echoes before your code reads the response. For a webhook URL that is
-itself a secret, use a URL credential. For a token exchange, choose a Login
-credential. See [Credentials](../guides/credentials.md) for setup and examples.
+Use
+[scoped credential clients](../guides/credentials.md#scoped-clients-credentialkey)
+for new code. Existing placeholders follow
+[legacy substitution](#legacy-placeholders).
 
 ## Legacy placeholders
 
@@ -205,7 +209,7 @@ text is filled with the secret.
 
 - To **mention** a placeholder in prose, write the name as an angle-bracket
   marker such as `<name>`. Angle brackets are outside the placeholder name
-  charset (`[a-zA-Z0-9._-]`), so that form is inert everywhere — it cannot
+  charset (`[a-zA-Z0-9._-]`), so that form is inert everywhere - it cannot
   resolve in this request or any later one.
 - To send a body that **quotes** the syntax (an issue, comment, or chat
   message), set the **`x-kody-secret-resolution: headers-only`** header on that
@@ -251,14 +255,14 @@ missing host.
 
 The caller supplies the JWT header and claims, then performs any provider-
 specific token exchange with ordinary **`fetch`**. Pass the saved secret as
-**`private_key_secret_name`** — a saved secret name **or** a legacy opaque ref
+**`private_key_secret_name`** - a saved secret name **or** a legacy opaque ref
 from `packageSecrets.get` (a PEM private key for asymmetric algorithms: PKCS#8
 `BEGIN PRIVATE KEY`, PKCS#1 `BEGIN RSA PRIVATE KEY`, or SEC1
 `BEGIN EC PRIVATE KEY`; HMAC key material for HS*). For service-account JSON
 secrets, pass **`private_key_json_field: "private_key"`** to sign with that
 field. Supported algorithms:
 
-- **HMAC:** `HS256`, `HS384`, `HS512` — **`key_encoding`** is **`base64`**
+- **HMAC:** `HS256`, `HS384`, `HS512` - **`key_encoding`** is **`base64`**
   (default, DoorDash Drive `signing_secret`), **`utf8`**, or **`base64url`**.
   After decoding, the key must be at least 32, 48, or 64 bytes (JWA)
 - **RSA PKCS#1:** `RS256` (default), `RS384`, `RS512`
@@ -273,84 +277,25 @@ and the formats Kody accepts.
 HMAC-signed JWTs (`HS256`, `HS384`, `HS512`) use this primitive. Standalone HMAC
 signatures, RSA HTTP request signatures (`http-signature`), and owner-opt-in raw
 RSA (`rsa-sha256`) use `credential().sign`, not this primitive. See
-[Credentials — Signing](../guides/credentials.md#signing).
+[Credentials - Signing](../guides/credentials.md#signing).
 
 ## Host approval
 
-If a request fails because a host is not approved for that secret, use the
-approval path the error provides. Host approval lives on the dedicated
-**`/@<org-slug>/-/connect/secrets`** page — the same kind of focused page as
-**`/connect/oauth`**. A link looks like
-`/@acme/-/connect/secrets?name=cloudflareToken&hosts=api.cloudflare.com`. The
-org slug in the path selects the credential workspace. When several hosts (or
-several secrets) need approval together, Kody can send one link with
-comma-separated **`names`** and **`hosts`**. That page lists every valid host
-and approves them in one click. Values that are not hostname-shaped (a truncated
-token such as `api.ope`, a path such as `api.openai.com/v1`, empty or
-whitespace) are shown as invalid and are not written to the allowlist — copy the
-link again if a client wrapped it.
-
-Saving a secret does not by itself approve new hosts. Self-authored and adopted
-packages do not skip this gate: an empty host allowlist blocks secret-bearing
-fetch even when package read/use is automatic.
+Use the approval URL from the error. See
+[host approval](../guides/credentials.md#host-approval) for the link format and
+host rules.
 
 ## Package approval
 
-User-scoped secrets are available automatically for **reading and using**
-(mounts, fetch placeholders, named capability lookups including `secretList`) to
-packages the user authored themselves and adopted community forks, as long as
-the secret's `allowed_packages` list is empty. A non-empty list is enforced for
-every package: a package that is not on it is denied, including packages you
-authored or adopted, and the error names the credential and the package with an
-approval link. Only the account owner can adopt, on the package settings page
-after a real source review; `communityForkAdopt` returns that link and agents
-cannot adopt. Unadopted community-forked packages need explicit **package**
-approval (`allowed_packages`) before those read/use paths. Approval is checked
-against the **stamped** package — the module that originated the call — not the
-importing run. Dependents statically import the owning export; they do not need
-their own grant for secrets locked to that owner. Updating, disconnecting, or
-deleting a user secret from package code (`secretSet`, `secretDisconnect`,
-`secretDelete`) always needs the grant on the stamp package, including for
-self-authored and adopted packages. Disconnect clears the value but keeps the
-row, placement, and grants; Delete removes the credential. Only the account
-owner can add a package to that grant on `/@<slug>/-/secrets/user/:name` or
-`/@<slug>/-/secrets/approve`.
-**`resourceLock({ kind: 'secret', name, package_id })`** returns an approval URL
-for the owner to click (one-click Allow, same spirit as
-`/@<org-slug>/-/connect/secrets`); it does not change `allowed_packages`. Send
-the link and wait. Removing a grant is also website-only. `secretSet` cannot
-change `allowed_packages`. Official OAuth token rotation
-(`createAuthenticatedFetch` 401 retry via `integrationTokenRefresh`) persists
-host-side and does not need that write grant.
-
-Publish and save warn when a package fills a user credential whose
-`allowed_packages` list is non-empty and does not include that package, because
-that use is denied at runtime; publishing and saving still succeed. Approve the
-package on the secret's page (or via the approval link in the warning), or move
-the credential use into a package that is already on the list.
-
-**Host approval is separate and is never automatic**, including for
-self-authored and adopted packages. An empty host allowlist blocks every
-credential fetch even when package read/use is automatic. Saving a secret or
-succeeding in an ad hoc execute smoke test does not approve a host or grant
-package write access.
-
-When several secrets need the same package approved, Kody can provide a bulk
-approval URL shaped like
-`/@<slug>/-/secrets/approve?package_id=...&names=secretA,secretB`. That page
-lists every pending secret and approves them in one click. A single-secret link
-grants one package on one secret. For community forks, reviewing the source and
-sending the owner the `communityForkAdopt` adoption link is an alternative to
-sending those approval links only when the secret's `allowed_packages` list is
-empty; a non-empty list still needs the fork approved on it. Agents and package
-runtimes cannot adopt.
+Use the [package approval procedure](../guides/credentials.md#package-approval)
+for stamps, allowlists, adoption, and bulk approval.
 
 ## Package config vs package storage
 
 Package-scoped secrets are **package config**: they are keyed by the saved
 package id. They hold credentials, not application records.
 
-Durable package data — rows, documents, checkpoints — lives in the package
+Durable package data - rows, documents, checkpoints - lives in the package
 storage bucket via `packageStorage()`. See
 [Package state model](./packages.md#package-state-model).
 
@@ -360,6 +305,6 @@ Durable facts and preferences belong in memories. Package runtime state and
 knobs belong in `packageStorage()`. Versioned config belongs in a repo.
 Credentials belong in secrets. OAuth client ids belong in integrations. OAuth
 access and refresh tokens, and a user-registered app's client secret, live on
-the integration — they do not appear in the Secrets list. PATs, API keys, and
+the integration - they do not appear in the Secrets list. PATs, API keys, and
 provider-issued webhook HMAC secrets live in the secret store. GitHub-style
 package-owned HMAC lives on the webhook URL record, not in the Secrets list.

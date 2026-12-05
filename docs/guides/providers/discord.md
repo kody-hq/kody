@@ -13,24 +13,14 @@ lastVerified: 2026-08
 
 # Connect Discord
 
-Discord apps are free and need no review for ordinary use. Which lane you need
-depends entirely on the task, because Discord splits its API between user OAuth
-tokens and bot tokens.
-
-## What you get
-
-Once connected, you can ask Kody things like:
-
-- "Which Discord servers am I in?" (OAuth user token)
-- "Post the daily standup summary to #general." (bot token)
-- "Watch #support for questions mentioning billing." (bot token plus the Message
-  Content intent)
+Choose user OAuth for identity and guild membership, or a bot Key to read and
+post in channels where the bot is installed.
 
 ## User OAuth token vs bot token
 
 An OAuth user token cannot read server channel messages. OAuth scopes such as
 `identify`, `email`, `guilds`, `connections`, and `guilds.members.read` cover
-your identity, your server list, and your membership details — nothing inside
+your identity, your server list, and your membership details - nothing inside
 channels.
 
 Reading or posting in servers requires a bot: create a bot user on your app's
@@ -98,7 +88,7 @@ client secret. Paste the client credentials into the setup form, then authorize.
 
 ### Save the bot token in Kody
 
-Save it through the account secrets page — never paste the token into chat:
+Save it through the account secrets page - never paste the token into chat:
 
 ```text
 https://kody.codes/@<org-slug>/-/credentials/new?kind=secret&name=discordBotToken&description=Discord%20bot%20token&allowedHosts=discord.com&scope=user
@@ -108,44 +98,11 @@ Approve the `discord.com` host on the same page after saving.
 
 ## Verify
 
-Lane A (OAuth integration) — run in `execute` after connecting:
-
-```ts
-import { createAuthenticatedFetch } from 'kody:runtime'
-
-export default async function main() {
-	const discordFetch = await createAuthenticatedFetch('discord')
-	const response = await discordFetch('https://discord.com/api/users/@me')
-	if (!response.ok) {
-		throw new Error(
-			`Discord smoke test failed: ${response.status} ${await response.text()}`,
-		)
-	}
-	const me = (await response.json()) as { username: string }
-	return { username: me.username }
-}
-```
-
-Lane B (bot token): set the Key's provider to `discord` and its header placement
-to `Authorization` with the format `Bot {value}`. If you can Use both the OAuth
-connection and the bot Key, pick the bot Key by ID in the
-[execute credential map](../credentials.md#picking-a-credential).
-
-```ts
-import { credential } from 'kody:runtime'
-
-export default async function main() {
-	const discord = await credential('discord')
-	const response = await discord.fetch('https://discord.com/api/v10/users/@me')
-	if (!response.ok) {
-		throw new Error(
-			`Discord bot smoke test failed: ${response.status} ${await response.text()}`,
-		)
-	}
-	const bot = (await response.json()) as { username: string }
-	return { username: bot.username }
-}
-```
+OAuth: fetch `https://discord.com/api/users/@me` through the connection. Bot:
+set provider `discord` and inject `Authorization: Bot {value}`, then fetch
+`https://discord.com/api/v10/users/@me`. If both credentials match,
+[pick the intended ID](../credentials.md#picking-a-credential). Verify the
+returned identity before sharing the package.
 
 ## Scopes
 
@@ -156,17 +113,17 @@ OAuth scopes (Lane A), space-delimited:
   or per-server member data.
 - Fuller tier: add `email`, `connections` (linked accounts), and
   `guilds.members.read` (your member profile per server). None of these read
-  channel messages — that stays bot-only.
+  channel messages - that stays bot-only.
 
 Bot capabilities (Lane B) are governed by the permissions integer in the install
 URL, the bot's roles in each server, and privileged intents such as Message
-Content — not by OAuth scopes.
+Content - not by OAuth scopes.
 
 ## Troubleshooting
 
 - `invalid_grant` or `invalid_request` on token exchange: the endpoint accepts
   only form-encoded bodies (Kody sends that by default), and each authorization
-  code is single-use — restart the connect flow for a fresh code.
+  code is single-use - restart the connect flow for a fresh code.
 - OAuth calls failing after a week: access tokens expire in 7 days and refresh
   tokens rotate. `createAuthenticatedFetch` refreshes automatically; a raw
   cached token does not survive.
@@ -181,20 +138,7 @@ Content — not by OAuth scopes.
 
 ## Wrap it in a package and verify
 
-A saved integration or bot-token secret is credentials only. Finish by putting a
-package in front of it so your automations call maintained helpers instead of
-repeating raw API calls:
-
-1. Run `communitySearch({ query: 'discord' })` for an existing listing and
-   prefer a trusted match when one appears; fork it with `communityFork` (or
-   click **Install** on the listing page), align its README **Required setup**
-   with the integration or secret names from this guide, and run its smoke test
-   from `execute`.
-2. When no listing fits, create a thin helpers package that owns your Discord
-   surface (post message, read channel, member checks) following
-   `search({ entity: "guide:package_authoring" })`, and give it a smoke-test
-   export that calls `users/@me` with your credentials.
-
-Either way, end by invoking the package's smoke test and confirming it returns
-your bot or user identity — proving the package, the credentials, and the host
-approval all line up.
+Run `communitySearch({ query: 'discord' })` and review a matching helper before
+installing or forking. If none fits, [author a helper](../package-authoring.md)
+with a read-only `users/@me` export. Run the package's smoke test and confirm
+the intended bot or user identity.

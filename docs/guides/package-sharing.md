@@ -14,42 +14,21 @@ audience: agents
 
 # Share a package and manage access
 
-Access in Kody belongs to an **organization**. Resources (packages, apps, jobs,
-secrets, integrations, memory, email) live in one org, and a **grant** gives one
-person or team a preset on one resource. To let someone use a package without
-sharing a login, grant them **Use** on it.
-
-> [!WATCH] https://www.youtube.com/watch?v=1P5AcX_BJSw Watch: Kody package
-> access: from just you to the whole internet
-
-> [!TIP] Grants and forks work together. Grant **Read** when someone should see
-> your private source and fork their own copy; grant **Use** when they should
-> run **your** live package. See
-> [Share source with one person](#share-source-with-one-person).
+Use **Collaborators** on a package to grant Read for source and forks, Use to
+run the live package, or Contribute or Manage to edit it. For membership and
+org-wide grants, see [Organizations](./organizations.md). For each caller to
+bring its own account, see [Shared packages](./shared-packages.md).
 
 ## Share source with one person
 
-To let one person (inside or outside your organization) read a private package
-and fork it into their own Kody, without running yours or opening your app:
-
-1. Open the package's **Collaborators** tab and give them **Read**: pick the
-   member, or in a personal org invite their email or username with **Read**.
-   Agents call `packageCollaboratorSet` with `"preset": "read"` (a username
-   outside the org becomes an outside collaborator), `inviteCreate` with
-   `kind: "grant"` and `"preset": "read"`, or `inviteLinkCreate` with
-   `"preset": "read"`. The CLI takes `--preset read`.
-2. They open the package page and click **Fork**, or their agent calls
-   `packageFork` with `{ "package": "@owner/package-name" }`.
-3. The fork is a new package in their own org. It records where it came from, so
-   they see when your source moves ahead, and it runs and bills in their org.
-
-Read is `package:read` only. They can view and `git clone` the source, but
-cannot run your package (no `package:execute`) or open your app (no
-`app:execute`). Forking never gives them more access to your package. Everyone
-with a preset that includes read (Read, Use, Contribute, Manage) and you as the
-owner can fork the same way. Someone without access still gets a 404 and cannot
-fork. Making a package public is a different choice: anyone on the internet can
-read and fork the default branch.
+Give the person [Read](#presets) from **Collaborators**, or use
+`packageCollaboratorSet`, `inviteCreate` with `kind: "grant"`, or
+`inviteLinkCreate` with preset `read` (`--preset read` in the CLI). They can
+clone or choose **Fork**, or call
+`packageFork({ package: "@owner/package-name" })`. A fork tracks its source but
+runs and bills in the caller's own org. Read does not let them run your package
+or open your app; forking does not broaden access. Without access they get 404.
+A public package lets anyone read and fork its default branch.
 
 ## Presets
 
@@ -143,53 +122,20 @@ audited the same way.
 
 ## On the web
 
-People with Manage on a package see a **Collaborators** tab on the package page
-(`/@owner/<package>/collaborators`). It lists who has access and their preset,
-adds everyone in this organization, a team, or an org member, changes a preset,
-and removes access, using the package collaborator calls. **Advanced: choose
-permissions** under each preset picker sends an explicit permission list
-instead. Outside collaborators are listed and can be removed; their access is
-changed through `accessGrant` or `packageCollaboratorSet`. Org owners always
-have full access and are not listed.
-
-In a personal org there are no members or teams to add, so the tab invites
-people instead:
-
-- **Invite a collaborator** takes an email or username and a preset: **Read** to
-  read and fork the source without running it, **Use** to run it and read the
-  source, **Contribute** to also update it, or **Manage** to also publish,
-  delete, and choose who else has access. It calls `inviteCreate` with
-  `kind: "grant"`.
-- The invite message is shown once, with a copy button. Send it to the person so
-  their agent can call `inviteAccept`. Open **Details** to see the message.
-- **Pending invites** lists invites that have not been accepted. **Revoke**
-  calls `inviteRevoke`.
-- Once the person accepts, they appear under **Who has access** as an outside
-  collaborator. **Remove** calls `packageCollaboratorRemove`.
-
-The tab also links to creating a team org for group sharing through members and
-teams. Team orgs use member and team controls on this tab.
+With Manage, open **Collaborators** (`/@owner/<package>/collaborators`). In a
+team org, add a team, member, or everyone. In a personal org, **Invite a
+collaborator** by email or username and choose a preset. Copy the one-time
+invitation for the recipient to accept, or use **Pending invites → Revoke**.
+After acceptance, remove the outside collaborator under **Who has access**. To
+change an outside collaborator's preset, use `accessGrant` or
+`packageCollaboratorSet`. Owners already have full access and are not listed.
 
 ## Access for one person
 
-In a team org, an Owner or Admin selects **Access** on a non-Owner, non-Admin
-row in **Members** or on a row in **Collaborators**, or selects a person-linked
-grant on **Grants**. That page is `/@<slug>/-/grants/user/<userId>`
-(`Access for {name}`). It lists what that person can use in this organization
-and **Give access** grants or revokes a preset on specific packages, apps, and
-credentials in one submit. Team and everyone grants appear as read-only. Owners
-and Admins already hold everything that page can grant, so there is nothing to
-grant them. A person with no membership or grant 404s.
-
-Teams and everyone in the org get the same treatment:
-`/@<slug>/-/grants/team/<teamId>` and `/@<slug>/-/grants/everyone`. Those pages
-group grants by resource type, change presets in place, and remove one grant or
-a selected set at once (`revokeOrganizationGrants`). A team page shows everyone
-grants as read-only.
-
-The package **Collaborators** tab stays the place to share one package. Use
-**Access** when the work is one person across packages, apps, and credentials.
-Agents still call `accessGrant`, `accessRevoke`, and `packageCollaboratorSet`.
+Use
+[**Access** on the team org's Grants page](./organizations.md#access-for-one-person)
+to manage one person's package, app, and credential grants. Use
+**Collaborators** for everyone who can use a single package.
 
 ## Open API
 
@@ -311,31 +257,15 @@ view.
 
 ### Who pays when a Use collaborator runs your package
 
-The org is the billing boundary, and a connection is billed to the org it is
-bound to. Jesse connects with the **owning** org selected, so everything his
-runs use is charged there:
+A collaborator connects to the owning org. That org pays for usage, credits,
+fetches, and pooled execute limits. Grant-only collaborators use the pool
+without adding a paid seat. See
+[how the execute pool is sized](./organizations.md#execute-limits-one-org-wide-pool).
 
-| Meter                                                                | Charged to                     |
-| -------------------------------------------------------------------- | ------------------------------ |
-| Usage events, credits, org and per-user budgets, outbound fetch      | **Owning org** (the bound org) |
-| Daily and weekly **execute** limits (unique execute workers per day) | **Owning org's** execute pool  |
-
-Execute limits are one org-wide pool that grows with the org's paid seats. A
-grant-only collaborator draws from the owning org's pool but is not a seat, so
-granting someone Use does not change your seat count or grow your pool. Nothing
-from these runs is charged to the collaborator's personal plan.
-
-Example: Jesse has Use on `@acme/bot`. Connected as `@acme`, a run debits acme's
-credits and budgets and counts against acme's execute pool. Jesse's own
-personal-org limits are untouched by those runs.
-
-Package **apps** are the exception. When Jesse opens an internal app of `@acme`
-in the browser (he holds a grant on it but is not a member), his own personal
-org pays for the metered work his visits cause, and acme keeps paying the app's
-Worker compute. Internet-visible apps stay paid by acme for every visitor. See
-[Package apps: who pays for visits](/docs/package-apps#who-pays-for-visits). See
-[Organizations](/docs/organizations#execute-limits-one-org-wide-pool) for how
-the pool is sized.
+For an internal app, an outside collaborator's personal org pays for their
+metered visit; the publisher pays for Worker compute. An internet-visible app's
+publisher pays for every visit. See
+[app visit billing](/docs/package-apps#who-pays-for-visits).
 
 ### Secrets and integrations on a granted run
 
@@ -359,39 +289,22 @@ See [Secrets](/docs/secrets) for host and package allowlists.
 
 ### Triggers in a shared package
 
-A package's jobs, subscriptions, and webhooks run only for people who turn them
-on for themselves with `enablementEnable`, and each run acts as that person with
-their live access. If Jesse turns on the nightly job in `@acme/bot`, it runs as
-Jesse, with Jesse's grants, and pauses if he loses access. Usage still counts
-against `@acme`. See
-[Organizations](/docs/organizations#automation-runs-as-the-person-who-turned-it-on).
+Approving a job, subscription, or webhook runs it as the approving person, with
+their live grants. It pauses if they lose access and still bills the owning org.
+See
+[automation identity](./organizations.md#automation-runs-as-the-person-who-turned-it-on).
 
 ## Share with a link
 
-The package's [Collaborators tab](#on-the-web) also has **Share with a link**,
-in personal and team orgs alike, for when you do not know the person's email or
-username. Pick a preset, how many people may use the link (1 by default; blank
-for anyone who has it), and how many days it lasts (7 by default, up to 365).
-The link is copied once; Kody keeps only its hash.
+Choose **Collaborators → Share with a link** in any org. Pick a preset, expiry
+(7 days by default, up to 365), and max uses (1 by default; blank means
+unlimited). Copy the link when it is shown. The recipient must accept; the link
+grants access only to the package, never lowers an existing preset, and does not
+add a member.
 
-Whoever opens the link sees what it gives: the package, the preset, and who
-shared it. They can create an account first if they do not have one. Opening the
-link changes nothing; they choose **Accept** or **Decline**. A signed-in person
-who opened it also finds it on their Waiting page and in the Invites panel on
-their Organizations page (`/account/organizations`) until they accept, decline,
-or the link stops working.
-
-Accepting grants the preset on that one package. Someone who is not a member of
-the owning org becomes an **outside collaborator**; the link never adds anyone
-to the org. Accepting never lowers access: a person who already has Manage keeps
-it when they accept a Use link, and an Owner already has everything.
-
-Each person can use a package link once. If you later remove them, the same link
-does not let them back in; send a new one. The tab lists active links with their
-uses and expiry, and **Revoke** stops one immediately. Links stop working when
-they expire, run out of uses, the package is deleted, or the person who made the
-link loses access. Creating, revoking, and accepting a link are in the org audit
-log (`invite_link.created`, `invite_link.revoked`, `invite_link.joined`).
+List, revoke, or create links in the tab or with the
+[invite-link operations](./organizations.md#invite-links). Each person can use a
+package link once; if you remove them, send a new link to invite them again.
 
 ## Cross-org imports
 
@@ -403,14 +316,8 @@ into your own org and import the copy.
 
 ## Which call to use
 
-- Who has access to one package: `packageCollaboratorList`
-- Add a team or org member to one package, or change their preset:
-  `packageCollaboratorSet`; remove one with `packageCollaboratorRemove`
-- One person or team, already known: `accessGrant`
-- Someone without access or an account yet: `inviteCreate` with `kind: "grant"`,
-  or a link from **Share with a link** on the Collaborators tab when you do not
-  know their email or username
-- The whole org: `inviteCreate` with `kind: "membership"` or `orgMemberUpdate`
-- Take access away: `accessRevoke` (a grant) or `orgMemberRemove` (a member)
-
-Search these names first and open capability detail for the exact call shape.
+Use [collaborator operations](#package-collaborators) on one package,
+[grant operations](#grant-access) for a known subject, or
+[a grant invite](#invite-someone-who-has-no-access-yet) for a recipient to
+accept. For a team's membership, use `inviteCreate` with `kind: "membership"`,
+`orgMemberUpdate`, or `orgMemberRemove`.

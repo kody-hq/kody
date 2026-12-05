@@ -66,8 +66,8 @@ Prefer an agent-native channel. The agent stays the brain; Kody stays the tools.
   and [privacy](https://bezalel.sh/privacy.md).
 - **Grok Bot / Cursor (and similar hosts)** - same architecture on a different
   surface. In the official Kody Discord, `@Kody` / a grok-bot wake hands the
-  message to an agent; the agent replies in-channel. See
-  [`@kentcdodds/grok-bot`](https://kody.codes/@kentcdodds/grok-bot).
+  message to an agent; the agent replies in-channel. Review the `grok-bot`
+  example in Community.
 
 There is no official personal iMessage API from Apple. Something has to bridge
 Messages (or a hosted line) into the agent. That bridge is the hard part. The
@@ -121,29 +121,14 @@ Community chat often wants the same shape:
 2. `@Kody` or a grok-bot wake reaches an agent (brain).
 3. That agent calls Kody packages and memory (tools), then replies in-thread.
 
-Same split as iMessage. Different surface. See
-[`@kentcdodds/grok-bot`](https://kody.codes/@kentcdodds/grok-bot).
+Use the `grok-bot` Community example for the same split on Discord.
 
 ## What to build vs what not to wait for
 
-**Do this now**
-
-1. Choose a brain that already speaks the surface you care about.
-2. Connect it to Kody ([Connect your agent](./connect-your-agent.md)).
-3. Give trusted humans access on that surface only.
-4. Teach the agent to reach for Kody for memory and packages instead of stuffing
-   state into one chat host.
-
-**Skip waiting for**
-
-- A "chat with Kody" inbox. That would invert the product.
-- A pure cloud personal iMessage API. Apple does not offer one for this use.
-
-**Optional later**
-
-- A Kody package that normalizes Photon webhooks (or a self-hosted BlueBubbles
-  server) into the same event shape Discord already uses, so jobs can run with
-  no model in the loop.
+First connect an existing chat agent to Kody and restrict its senders. Add a
+bridge only when you need a surface the agent does not already support.
+Normalize message ingress into events for unattended package work; keep replies
+on the original surface. Kody is not its own text inbox or chat model.
 
 ## Where to go next
 

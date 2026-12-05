@@ -12,26 +12,8 @@ lastVerified: 2026-08
 
 # Connect Google (Gmail, Calendar, Drive)
 
-Connect Google by creating your own OAuth client in Google Cloud. Register
-Kody's redirect URI, then finish on `/connect/oauth`. Inbox reading and
-Drive-wide access need those scopes on the client you own.
-
-For a teaching walkthrough of Gmail inbox reading as an interactive agent
-transcript, see [google-oauth.md](../google-oauth.md).
-
-For drafts the agent must not send, watch
-[Make your agent safe and autonomous](https://www.youtube.com/watch?v=_EJTrJFLa3g).
-The written version is [Gmail drafts without send](../locked-gmail-drafts.md).
-
-## What you get
-
-Once connected, you can ask Kody things like:
-
-- "What is on my calendar tomorrow?" or "Summarize this week's meetings."
-- "Send this status update to the billing alias." (`gmail.send`)
-- "Check my inbox for the invoice from Acme and summarize it."
-  (`gmail.readonly`)
-- "Find the latest budget spreadsheet in my Drive." (Drive-wide access)
+Create a Google OAuth client for Gmail, Calendar, Drive, People, or YouTube.
+Publish the consent app to Production to avoid a seven-day refresh lifetime.
 
 ## Before you start
 
@@ -71,7 +53,7 @@ seven days. Everything works during setup, then the integration silently dies a
 week later with `invalid_grant` errors on refresh.
 
 Fix: on the **Audience** page, click **Publish app** to move the app to
-**Production**. Google shows an "unverified app" warning during consent — click
+**Production**. Google shows an "unverified app" warning during consent - click
 **Advanced -> Go to <app name> (unsafe)** and continue. For a personal app this
 is expected: the unverified-app cap of 100 users is irrelevant when you are the
 only user, and full verification (which restricted Gmail scopes would require,
@@ -105,32 +87,11 @@ Google only returns a refresh token on the first consent for a given client;
 
 ## Verify
 
-Run this smoke test in `execute` after connecting (adjust the integration name
-if you chose something other than `google`):
-
-```ts
-import { createAuthenticatedFetch } from 'kody:runtime'
-
-export default async function main() {
-	const googleFetch = await createAuthenticatedFetch('google')
-	const response = await googleFetch(
-		'https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=3',
-	)
-	if (!response.ok) {
-		throw new Error(
-			`Calendar smoke test failed: ${response.status} ${await response.text()}`,
-		)
-	}
-	const data = (await response.json()) as {
-		items?: Array<{ summary?: string }>
-	}
-	return { calendars: data.items?.map((item) => item.summary) }
-}
-```
-
-For a Gmail-scoped connection, swap the URL for
-`https://gmail.googleapis.com/gmail/v1/users/me/profile` (and make sure
-`gmail.googleapis.com` is in the connection's allowed hosts).
+With your Calendar connection, fetch
+`https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=3`. For
+Gmail, use `https://gmail.googleapis.com/gmail/v1/users/me/profile` and approve
+`gmail.googleapis.com`. Use a
+[scoped client](../credentials.md#scoped-clients-credentialkey).
 
 ## Scopes
 
@@ -141,7 +102,7 @@ Start minimal and widen only when a task needs it:
   `https://www.googleapis.com/auth/drive.readonly`. These are "sensitive"
   scopes; verification only matters for public apps.
 - Gmail read: `https://www.googleapis.com/auth/gmail.readonly`. Every Gmail read
-  scope, including `gmail.metadata`, is "restricted" — public apps would need
+  scope, including `gmail.metadata`, is "restricted" - public apps would need
   full Google verification with an annual CASA security assessment, which is why
   this setup stays a personal unverified app.
 - Send-only: `https://www.googleapis.com/auth/gmail.send` is sensitive rather
@@ -150,7 +111,7 @@ Start minimal and widen only when a task needs it:
   [`gmail.compose`](https://developers.google.com/workspace/gmail/api/auth/scopes)
   is restricted and "Manage drafts and send emails." Creating a draft requires
   that grant (or a wider write scope). Publish a drafts-only package and lock it
-  so the token cannot grow into send — see
+  so the token cannot grow into send - see
   [locked-gmail-drafts.md](../locked-gmail-drafts.md).
 - Fuller tier: read-write Calendar (`.../auth/calendar`) or Drive
   (`.../auth/drive`) let Kody create events and files, at the cost of a much
@@ -163,7 +124,7 @@ Changing scopes means reconnecting: update the **Data Access** tab, then open
 ## Troubleshooting
 
 - `redirect_uri_mismatch` during consent: the registered redirect URI must be
-  exactly `https://kody.codes/connect/oauth` — no trailing slash, no `www`.
+  exactly `https://kody.codes/connect/oauth` - no trailing slash, no `www`.
 - Integration works for a week, then fails with `invalid_grant`: the app is in
   **Testing** publishing status. Publish it to Production and reconnect.
 - No refresh token saved: Google only returns one on first consent. Reconnect
@@ -178,26 +139,7 @@ Changing scopes means reconnecting: update the **Data Access** tab, then open
 
 ## Use the `@kody/google` package and verify
 
-A saved integration is auth credentials only. Finish by forking `@kody/google`,
-a public community package from the `@kody` org, so day-to-day work goes through
-maintained Gmail, Calendar, and Drive helpers in **your** org instead of raw
-`createAuthenticatedFetch` calls.
-
-1. Search for `@kody/google`. It covers Gmail, Calendar, Drive, People, and
-   YouTube.
-2. `communityFork` it into your org (or click **Install** on the listing).
-3. Check the fork's README **Required setup**: the `personal` account alias maps
-   to an integration named `google` — the default name this guide's connect link
-   uses, so the primary lane needs no adaptation.
-4. Verify the fork against your integration from `execute`:
-
-```ts
-import { smokeTest } from 'kody:@<your-username>/google'
-
-export default async function main() {
-	return smokeTest({ account: 'personal' })
-}
-```
-
-A successful response returns the Google profile your integration resolves to —
-proving the fork, the OAuth tokens, and the host approvals all line up.
+Install or fork `@kody/google` for Gmail, Calendar, Drive, People, and YouTube
+helpers. Call its `smokeTest({ account: 'personal' })` export and confirm the
+returned Google profile. The `personal` alias expects a connection named
+`google`.

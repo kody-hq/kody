@@ -15,21 +15,20 @@ category: platform
 
 # Credentials
 
-A credential is anything Kody uses to reach a service for you: an API key, an
-OAuth connection, an MCP server, a webhook URL, a username and password, or a
-signing key. Credentials belong to an org (or to you, as personal credentials)
-and show up together on your org's **Credentials** page.
+Choose a credential for the service, declare what the package needs, and map the
+need to a saved credential ID. Code requests an operation through
+`credential(key)`; Kody fills the credential at the network boundary.
 
-Code names a credential and requests an operation rather than reading the stored
-value. For a fetch, the gateway fills the outgoing request; see
-[Requests with credentials](#requests-with-credentials) for host checks and the
-limits of echo redaction. A
-[signing credential](../../packages/worker/src/credentials/credential-client.ts)
-returns a signature, not the key. Treat a signed bearer token like any other
-bearer token.
+1. [Choose a kind](#the-kinds) and
+   [create the credential](#creating-credentials).
+2. [Declare the need](#declare-needs-in-kodycredentials) and
+   [map or substitute a credential](#picking-a-credential).
+3. [Review host and package approval](#requests-with-credentials).
+4. [Open a scoped client](#scoped-clients-credentialkey) and make a small
+   read-only test request.
 
-> [!WATCH] https://www.youtube.com/watch?v=YlbJd-amFoQ Watch: Kody packages and
-> credentials: declare, map, and lock
+> [!WATCH] https://www.youtube.com/watch?v=YlbJd-amFoQ Watch: declare, map, and
+> lock credentials
 
 ## The kinds
 
@@ -53,114 +52,86 @@ declares a provider it uses with a `kind: "secret-provider"` need (see
 [Use a provider in a saved package](./secret-providers.md#use-a-provider-in-a-saved-package)).
 No saved credential ever fills that need.
 
-Every credential has:
-
-- **name**: a label, such as `work` or `personal`.
-- **ID**: the stable identity used in picks and mappings. Renaming a credential
-  does not change its ID.
-- **scope**: who owns it, seen from the run's org. `org` means the run's org
-  owns it: every Key, login, OAuth connection, or MCP server stored in that org
-  reads `org`, including a credential saved with `secretSet({ scope: 'user' })`
-  and a Key bound to the package. `personal` means it is the caller's own
-  personal credential, stored in their personal org and granted to this org one
-  org at a time. In your personal org, your own credentials read `org`. See
-  [Scope in code](#scope-in-code).
-- **provider**: an optional slug such as `github`. Package needs match on it.
-- **hosts**: the only hosts the value may be sent to, over HTTPS. Hosts live on
-  the credential, never in a package manifest, so publishing or forking a
-  package cannot widen them.
-- **inject** (Keys used through `credential()`): where the value goes, a header,
-  Basic auth, or a query parameter. The default is
-  `Authorization: Bearer {value}`.
+Map by stable ID, not the editable name. A need matches on provider and kind.
+The credential owns the HTTPS hosts and injection settings; changing a manifest
+cannot widen them. See [scope in code](#scope-in-code) for the difference
+between org ownership and personal grants.
 
 ## Requests with credentials
 
-Declare a credential need for each service the package uses. The owner maps the
-need to a credential ID, then Kody supplies the value only at the network
-boundary. Use a Key for header, Basic auth, or query placement; a URL credential
-for a webhook URL or fixed secret URL prefix; and a Login credential for a token
-exchange.
+Declare and map the need, then call `credential(key).fetch()`. A Key defaults to
+`Authorization: Bearer {value}`. Use a URL credential for a secret URL prefix
+and Login for token exchange.
 
-Existing packages that use legacy placeholder references keep running during
-migration; see [Migrating from placeholders](#migrating-from-placeholders). New
-code declares needs and calls `credential(key)`.
+### Host approval
 
-```ts
-import { credential } from 'kody:runtime'
+The
+[client's host and transport checks](../../packages/worker/src/credentials/credential-hosts.node.test.ts)
+reject unapproved or insecure destinations. A Key with no allowed hosts sends
+nowhere. Use the error's approval URL or
+`/@<org-slug>/-/connect/secrets?names=<name1>,<name2>&hosts=api.example.com`.
+One link can review multiple Keys and hosts. Enter exact host names, not
+wildcards, ports, paths, or truncated links. An agent sends the link and waits;
+a successful smoke test does not add hosts.
 
-export default async function listRepos() {
-	const github = await credential('github')
-	const response = await github.fetch('https://api.github.com/user/repos')
-	return response.json()
-}
-```
+To edit a Key or OAuth connection, choose **Edit hosts** on its Credentials
+page. OAuth retains the API base and token hosts; built-in apps retain their
+fixed hosts. Edits are audited and unavailable to agents.
 
-- The request must be HTTPS and its host must be one of the credential's hosts.
-  Otherwise the client throws `host_not_allowed` or `insecure_transport`; the
-  value is never sent.
-- You approve a Key's hosts on the approval link your agent sends
-  (`/@<org-slug>/-/connect/secrets`). A Key with no approved hosts sends
-  nowhere.
-- To change a Key's or an OAuth connection's hosts later, open it on the
-  Credentials page and choose **Edit hosts**. Enter host names only (such as
-  `content.dropboxapi.com`); Kody sends credentials only over HTTPS, with no
-  wildcards, ports, or paths. An OAuth connection always keeps its API base and
-  token hosts; a connection to a built-in app keeps the hosts Kody sets for it.
-  Each change is recorded in the org audit log. Agents cannot edit hosts.
-- The gateway
-  [redacts echoed credential values](../../packages/worker/src/mcp/secrets/echo-redaction.node.test.ts)
-  in the response. A value with at least 12 characters and 5 distinct characters
-  is eligible for substring redaction. For a shorter or repetitive value, the
-  gateway matches standalone occurrences and leaves embedded occurrences (such
-  as digits within an ID) intact. For a full JSON body it matches these weak
-  values inside strings, not JSON numbers. A response to a request filled with a
-  weak value carries an `x-kody-secret-redaction-warning` header, which
-  sandboxed runs copy to the log.
-- [Run output redaction](../../packages/worker/src/mcp/secrets/execution-secret-redactor.node.test.ts)
-  applies to values tracked by the run. It matches standalone weak values in
-  results and logs, including inside strings in JSON text. It warns when
-  standalone matching leaves an occurrence intact. In errors it masks tracked
-  values even inside longer text.
+[Echo redaction](../../packages/worker/src/mcp/secrets/echo-redaction.node.test.ts)
+masks substrings only for values with at least 12 characters and 5 distinct
+characters. Weaker values get standalone matching; embedded text and JSON
+numbers can remain visible. Look for `x-kody-secret-redaction-warning` and the
+run log.
+[Run output redaction](../../packages/worker/src/mcp/secrets/execution-secret-redactor.node.test.ts)
+also matches standalone weak values in results and logs; errors mask tracked
+values even inside longer text.
 
-The client places the value where the credential says (its **inject**: a header,
-Basic auth, or a query parameter, or the URL, login, or OAuth flow of its kind).
-Code never decides where a value goes. Each Key also stores a **fill placement**
-(headers, optionally named; query; path; and/or body), which the owner edits on
-the credential detail page. An approved request profile that puts a Key in the
-body or path needs that part allowed there too.
+### Package approval
 
-A placement refusal can include a link such as
-`/@<org-slug>/-/connect/secrets?name=<key>&placement=body`. The page shows the
-credential, requested parts, and the "host may store this" warning. The
-[approval handler](../../packages/worker/src/app/credential-placement-approval.ts)
-requires Write on the credential. A link with
-`scope=package&packageId=<package-id>`
-[targets that package's own Key, not a same-named org Key](../../packages/worker/src/credentials/secret-placeholder-request-placement-package-scope.node.test.ts).
+For a user-scoped Key with an empty `allowed_packages` list, self-authored
+packages and adopted forks get automatic read/use. Unadopted forks need approval
+or reviewed adoption. With a non-empty list, every package must be listed.
+Mutation always needs a grant, even for packages you authored or adopted.
+Approval follows the stamped module that made the call, not the importing run.
+Host-side official OAuth refresh does not need the mutation grant.
 
-For an org Key, agents can ask for approval using the
-[read-only `credentialPlacementApprovalLink` capability](../../packages/worker/src/mcp/capabilities/secrets/credential-placement-approval-link.ts)
-(MCP `api`, or
-`kody api credentialPlacementApprovalLink --params '{"name":"plaidSecret","parts":["body"],"hosts":["production.plaid.com"]}'`).
-Include `hosts` to ask for host approval on the same page. Other refusals link
-to the credential's fill placement setting
-(`/@<org>/-/credentials/<credential>#fill-placement`).
+Run
+[`resourceLock({ kind: 'secret', name, package_id })`](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts)
+to get the approval URL, not to apply the grant. The owner grants or removes
+access on the website. `secretSet` cannot alter `allowed_packages`. Use the
+returned link or:
+
+- Single:
+  `/@<slug>/-/secrets/user/{secretName}?package_id={savedPackageId}&package={kodyId}`
+- Bulk:
+  `/@<slug>/-/secrets/approve?package_id={savedPackageId}&package={kodyId}&names={secret1},{secret2}`
+
+Check `pending_secret_package_approvals` after save or publish. Prefer
+`bulk_approval_url` if several Keys are pending. When the list is empty and
+source review supports adoption, `communityForkAdopt` returns an owner-only
+adoption link instead. Publishing can succeed with a warning even though runtime
+denies a Key; wait for approval or adoption, then test a read-only export via a
+static package import. Legacy mounts resolve on the package's own job, app,
+subscription, or HTTP surface.
 
 ### Approve an exact request
 
-For new Key integrations that need a JSON body field, a URL path segment, or
-several credentials in one request, use an approved request profile and
-`credential(key).fetch()`. A profile describes the package, destination, method,
-and credential locations. It is separate from the Key's allowed hosts and **Fill
-placement** settings. The
-[credential client](../../packages/worker/src/credentials/client-resolver.ts)
-refuses a body or path profile request until the owner also allows the matching
-part under **Fill placement**.
+For body fields, URL path segments, and requests with several credentials, use
+an [approved request profile](../contributing/credential-request-profiles.md).
+Save the typed JSON under **Approve an exact request** as an org Owner with
+Write on the Key. This is separate from its allowed hosts and **Fill placement**
+(named headers, query, path, body). The
+[client resolver](../../packages/worker/src/credentials/client-resolver.ts) also
+checks the placement for approved body or path fields.
 
-An org Owner with credential Write access saves or removes the JSON profile
-under **Approve an exact request** on the Key's page
-([approval handler](../../packages/worker/src/app/credential-placement-mutation.ts)).
-See [approved request profiles](../contributing/credential-request-profiles.md)
-for the three profile types.
+For org Keys,
+`kody api credentialPlacementApprovalLink --params '{"name":"partnerKey","parts":["body"],"hosts":["api.example.com"]}'`
+returns a review link. The placement handler requires Write. A
+`scope=package&packageId=<package-id>` link
+[targets the package's own Key](../../packages/worker/src/credentials/secret-placeholder-request-placement-package-scope.node.test.ts).
+If the error gives a link to
+`/@<org>/-/credentials/<credential>#fill-placement`, use that form.
 
 ## Scoped clients: `credential(key)`
 
@@ -181,254 +152,125 @@ The client has `name`, `scope`, `kind`, and `hosts`, plus one of:
 - `callTool` for MCP servers,
 - `sign` for signing credentials.
 
-A relative URL resolves against the credential's first exact host. An absolute
-URL must be on one of its hosts. If code sets the header the credential injects,
-the credential's value replaces it. Redirects are followed by the client, and
-the credential only travels to its own hosts. A 401 or 403 response carries an
-`x-kody-credential-hint` header naming the inject shape (for example
-`header Authorization Bearer`), never the value.
+A relative URL uses the credential's first exact host. A configured injected
+header replaces any same-named caller header. The credential is sent only to its
+own hosts on redirects; see the exceptions for [URL](#url) and [Login](#login).
+A 401 or 403 can carry `x-kody-credential-hint` with the inject shape, not the
+value.
 
-`credentials(key)` returns an array of clients for a need declared with
-`multiple: true`.
-
-The client's type is `KodyCredentialClient`, exported from `kody:runtime`
-(`import type { KodyCredentialClient } from 'kody:runtime'`). Use it to type a
-helper that takes a client, and call `credential('key')` with a literal key
-where the client is opened (the same goes for `credential.visitor('key')`):
-publish refuses code that passes `credential`, `credentials`, or
-`credential.visitor` itself around at run time, but type-only uses such as
-`typeof credential` are fine
-([stamp rule](../use/packages.md#declare-what-a-stamped-package-may-use)).
+Use `credentials(key)` for a `multiple: true` need. Pass clients as
+`KodyCredentialClient` from `kody:runtime`. Open them at a literal key; the
+[publish stamp](../use/packages.md#declare-what-a-stamped-package-may-use)
+checks runtime aliases of `credential`, `credentials`, and `credential.visitor`,
+not type-only references.
 
 ### Scope in code
 
-`client.scope` uses the same two values as `credentialList` and call maps: `org`
-or `personal`, relative to the run's org. `secretSet` and `secretList` use a
-different word, the storage scope (`user`, `package`, or `session`), which says
-where a Key is stored, not whose it is. A `user`-scope Key is an owner-level Key
-of the org it was saved in; `user` alone does not make it a personal credential.
-It reads `personal` only when its owner grants it from their personal org to a
-team org and it runs there (see the table).
+`client.scope` and `credentialList` report ownership relative to the run's org.
+`secretSet` and `secretList` instead report storage scope (`user`, `package`, or
+`session`).
 
-| Credential                                                                   | `secretList` scope            | `client.scope`                 |
-| ---------------------------------------------------------------------------- | ----------------------------- | ------------------------------ |
-| Key saved with `secretSet({ scope: 'user' })` in the run's org               | `user`                        | `org`                          |
-| Key saved with `secretSet({ scope: 'package' })` for the running package     | `package`                     | `org`                          |
-| OAuth connection or MCP server in the run's org                              | not listed                    | `org`                          |
-| Your `user`-scope Key in your personal org, run in your personal org         | `user`                        | `org`                          |
-| Your `user`-scope Key in your personal org, granted to and run in a team org | `user` (in your personal org) | `personal`                     |
-| Key saved with `secretSet({ scope: 'session' })`                             | `session`                     | never opened by `credential()` |
+| Credential                                                                                      | Client scope                         |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------ |
+| Key saved with `scope: 'user'` or `scope: 'package'` in the run's org; OAuth or MCP in that org | `org`                                |
+| Your credential in your personal org, used there                                                | `org`                                |
+| Your credential granted from your personal org to a team org, used there                        | `personal`                           |
+| Session Key                                                                                     | Not available through `credential()` |
 
-Most package code should not branch on `scope`. Kody already picked the
-credential and checked that the run may use it, and both scopes fetch the same
-way. Use it for labels, logs, or results that say whose account was used:
-
-```ts
-import { credential } from 'kody:runtime'
-
-export default async function checkPortal() {
-	const login = await credential('portal')
-	// Do not refuse a login because scope is 'org': a credential saved with
-	// secretSet({ scope: 'user' }) in the run's org reads 'org'.
-	const response = await login.fetch('/api/me')
-	return {
-		account: login.scope === 'personal' ? `${login.name} (yours)` : login.name,
-		ok: response.ok,
-	}
-}
-```
-
-To require one specific credential, declare the need with a `provider` and
-`kind`, and let the caller map it by `{ id }` (see
-[Picking a credential](#picking-a-credential)) instead of checking `scope` in
-code.
+Use scope to label results. To require a specific account, map its ID rather
+than branching on scope.
 
 ### Declare needs in `kody.credentials`
 
-A package lists the credentials it needs in `package.json`. Each need has a
-provider (which defaults to the key) and a required description that tells the
-person choosing a credential why the package wants it.
+List each service in `package.json`:
 
 ```json
 {
-	"name": "@you/pr-digest",
-	"exports": { "./summarize": "./src/summarize.ts" },
 	"kody": {
-		"description": "Summarize open pull requests every morning.",
 		"credentials": {
-			"github": { "description": "Read pull requests to summarize them" },
-			"slack": { "description": "Post the summary to a channel" }
+			"github": { "description": "Read pull requests" },
+			"calendar": {
+				"provider": "google",
+				"kind": "oauth",
+				"multiple": true,
+				"description": "Calendars to include"
+			}
 		}
 	}
 }
 ```
 
-`kind` is optional. Without it, any credential for that provider that can make
-requests matches: a Key such as a personal access token, an OAuth connection, or
-a login. `credential('github')` picks the right path for whichever one is used
-(placing the Key's header, refreshing an OAuth token once on a 401, or running
-the login exchange), so the package code is identical for a PAT and for OAuth.
+`provider` defaults to the key; a description explains why the package needs it.
+Omit `kind` to accept a matching Key, OAuth connection, or Login. Name the kind
+for signing, MCP, URL, or provider-specific OAuth. For two named accounts from
+the same provider, use two need keys with the same `provider`.
 
-Declare `kind` only when the package needs a specific shape:
+For legacy runtime names, `prefix: true` on `google` covers `google` and
+`google-work`, not `googlework`; it works with no kind, `secret`, or `oauth`.
+`credential(key)` still takes the exact key. The
+[stamp tests](../../packages/worker/src/credentials/credential-stamp.node.test.ts)
+and
+[runtime enforcement](../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts)
+define which names are accepted.
 
-```json
-"credentials": {
-	"github": { "description": "Read pull requests to summarize them" },
-	"apple-music": { "kind": "signing", "description": "Sign developer tokens" },
-	"linear": { "kind": "mcp", "description": "Create issues for failing checks" },
-	"alerts-bot": { "kind": "url", "provider": "telegram", "description": "Post alerts" },
-	"google": { "kind": "oauth", "multiple": true, "description": "Calendars to include" }
-}
-```
-
-- `signing` for `sign()`, `mcp` for `callTool()`, `url` for a whole-URL secret,
-  or `oauth` when the provider only works through OAuth (Google user data, for
-  example).
-- A second account from the same provider gets its own key with an explicit
-  `provider`.
-- `"prefix": true` makes a need also cover names that are its key, a hyphen,
-  then a purpose: `"google": { "prefix": true, ... }` covers `google` and
-  `google-work`, not `googlework` or `github`. It exists for legacy code that
-  takes an account name at run time and references the credential by that name
-  (see [Migrating from placeholders](#migrating-from-placeholders)).
-  `credential(key)` still takes the exact key; new code declares one need per
-  account and lets the caller pick with a call map. It is valid with no `kind`,
-  or `secret` or `oauth`. There is no wider wildcard.
-- Write these slots by hand for a legacy package that builds names at run time
-  from `account` or `secretName` parameters. Publish checks that each slot has a
-  description and a valid `prefix`, and that the static scanner's
-  [recognized names and conventions](../../packages/worker/src/credentials/credential-stamp.node.test.ts)
-  match an exact or prefix slot. At run time a package subject to credential
-  declaration enforcement
-  [cannot use a name outside its slots](../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts).
-  Callers can keep passing `account` or `secretName`.
-- Needs have no hosts or inject fields (those belong to the credential). An
-  optional `placement` on a need is the reviewable default for package-scope
-  secrets that need inserts as that name (Connect / `secretSet` when no row
-  exists yet), instead of headers-only. Disconnect clears the value but keeps
-  the row and placement; reconnect fills the same record so placement wins over
-  the manifest default. Delete removes the credential entirely; a later Connect
-  is a new insert. Package runtimes cannot set placement themselves; the owner
-  can edit it on the credential detail page.
+Hosts and inject belong to the credential. A need's optional `placement` sets
+the initial fill placement of a new package-scoped Key with that name.
+Disconnect preserves the existing setting; delete then recreate uses the current
+default. Edit existing placement on the credential page.
 
 ### Choose who supplies a package credential
 
-When the `package-credential-suppliers` flag is on, a need can declare
-`supplier: "publisher"` or `supplier: "executor"`. A publisher need is set by
-the package publisher with an org-level mapping. It cannot be set by a
-per-person or per-trigger mapping, and a visitor cannot resolve it from their
-own credentials. An app uses it with `credential("key")`.
+Check `packageGet.credentials.suppliersEnabled`. When false, `supplier` and
+`required` are ignored. Without a supplier, ordinary
+[mapping order](#picking-a-credential) applies.
 
-An executor need is chosen by each person who uses the app. Its consent scope is
-`need:<key>`. The app resolves only the credential IDs selected for that need in
-that person's live Sign in with Kody grant. It does not fall back to the
-publisher's credentials, the visitor's personal defaults, or automatic matching.
-A mapped credential is rechecked for live Use access on every call.
+| `supplier`  | Who maps it                                                      | App code                    |
+| ----------- | ---------------------------------------------------------------- | --------------------------- |
+| `publisher` | Publisher's org default only; no per-person or trigger overrides | `credential("key")`         |
+| `executor`  | Visitor's live Sign in with Kody grant (`need:<key>`)            | `credential.visitor("key")` |
 
-`kody.credentials` is where a credential need and its supplier are declared. An
-executor need gets its own `need:<key>` consent scope from that declaration and
-needs no `kody.app.visitorNeeds` entry. A `kody.app.visitorNeeds` entry whose
-`credential` names an executor need is accepted as an alias for it; it cannot
-name a publisher need. Use `kody.app.visitorNeeds` for capability needs.
+Executor selection never falls back to the publisher, defaults, or automatic
+matching. Kody rechecks Use each call. An app's plain `credential("key")`
+returns `credential_denied` for an executor slot; an absent grant mapping
+returns `credential_unbound`. On direct runs, use plain `credential("key")` to
+resolve the executor's own credential. Required executor needs are the default:
+the app waits for consent; direct runs fail before execution with
+`credential_required`. Only executor slots accept `required: false`.
 
-In app code, open an executor need with `credential.visitor("key")`. Plain
-`credential("key")` never reads the visitor's pick. Inside an app it is refused
-with `credential_denied`, naming `credential.visitor`. In a direct run (execute,
-a job, or another package calling it) the person running it is the executor, so
-`credential("key")` resolves their own credentials.
+Use `kody.app.visitorNeeds` for capability needs; a credential entry may alias
+an executor need, never a publisher need. Executor needs already get the consent
+scope.
 
-To check whether the flag is on for an org, call `packageGet` on one of its
-packages: `credentials.suppliersEnabled` is `true` when it is. While it is
-`false`, `supplier` and `required` are ignored and needs resolve without a
-supplier.
-
-`packageGet` also lists `credentials.invalidSlots`: published `kody.credentials`
-slots that fail the current slot schema, each with its validation message.
-Nothing fills those slots; fix them and republish.
-
-When a need is `unbound`, its `packageGet` entry lists `nearMisses`: credentials
-you can use that are named exactly like the need but did not fill it, each with
-the reason (`no_provider`, `provider_mismatch`, or `kind_mismatch`) and the fix,
-such as setting the credential's provider with `credentialUpdate` or mapping it
-with `credentialMappingPropose`. Name alone fills a need only for a Key stored
-for that package; a Key that is merely locked to the package still needs the
-need's provider or a mapping. An unbound `credential("key")` error names the
-same near misses. Values are never included.
-
-Executor needs default to required. Set `required: false` to make a need
-optional. Required needs cannot be skipped in consent, and the app does not
-serve until the visitor has connected a usable credential. A direct run that
-cannot resolve a required executor need fails before execution with
-`credential_required`, naming the need. Inside an app, an executor need without
-its grant mapping fails with `credential_unbound`; it never falls back to the
-publisher's credential. `required` is valid only for executor-supplied needs.
-The older `ownerCredentialForVisitors: true` setting keeps its meaning as a
-publisher-supplied alias. A need with no supplier keeps the existing package
-behavior.
+In `packageGet`, fix `credentials.invalidSlots` and republish. An unbound need's
+`nearMisses` lists same-named credentials excluded by `no_provider`,
+`provider_mismatch`, or `kind_mismatch`. Use `credentialUpdate` to set provider
+or `credentialMappingPropose` to map by ID. A name alone fills a need only for a
+Key stored for that package, not an org Key locked to it.
 
 ### Publisher-supplied credentials in apps
 
-Package apps use the publisher's credentials for every visitor.
-`ownerCredentialForVisitors: true` still parses on a need as a leftover alias
-for `supplier: "publisher"`. Omit it on new packages. See
-[Packages](../use/packages.md#publisher-supplied-credentials-in-apps).
-
-Publisher-supplied needs and needs shared with visitors are **unmappable**: they
-always act as your org. While a package has one, only org Owners can push,
-publish, or change it, and sharing Contribute or Manage warns by credential
-name. An Owner can allow a specific collaborator per grant. See
-[Unmappable credentials](./package-sharing.md#unmappable-credentials).
+`ownerCredentialForVisitors: true` is the legacy publisher alias.
+Publisher-supplied credentials always act as the owning org and cannot be
+substituted by a visitor. See
+[sharing restrictions and overrides](./package-sharing.md#unmappable-credentials).
 
 ## Renaming a credential
 
-Secrets, OAuth connections, and MCP servers rename in place. Rename a secret by
-editing **Name** on its page; rename an OAuth connection or MCP server with
-**Rename** on its credential page. Or call `credentialUpdate` with the
-credential id and a new `name`:
+Edit **Name** on a Key, choose **Rename** for an OAuth connection or MCP server,
+or call `credentialUpdate({ credential_id, name })` with Write. Send the rename
+on its own, not with provider, inject, or placement. The audit log records
+`credential.renamed`. Grants, mappings, ID picks, histories, and tokens stay on
+the same ID.
 
-```json
-{
-	"operationId": "credentialUpdate",
-	"params": {
-		"credential_id": "cred_…",
-		"name": "work-google"
-	}
-}
-```
+Name picks, `credential.named()`, and legacy name lookups do not follow a
+rename. Review `rename.known_references` for webhook and secret provider
+settings and search your code separately. For stable scripts use
+`--credential key=id:<credential id>`.
 
-The credential keeps its id, so grants, package credential mappings, trigger
-overrides, `--credential key=id:<credential id>` picks, read history, and audit
-history stay attached. OAuth tokens and MCP OAuth state carry over; nothing
-needs reconnecting. The
-[`credentialUpdate` handler](../../packages/worker/src/mcp/capabilities/secrets/credential-update.ts)
-requires Write on the credential and records the rename as `credential.renamed`
-in the audit log.
-
-Rules for the new name:
-
-- Secrets: letters, numbers, dots, underscores, hyphens; unique in the scope.
-- OAuth connections: lowercase letters, numbers, dots, underscores, hyphens, up
-  to 100, not starting or ending with a hyphen. The `kody-sealed.` prefix is
-  reserved.
-- MCP servers: lowercase letters, numbers, and dashes, up to 64.
-- OAuth connections and MCP servers
-  [share one namespace in the org](../../packages/worker/src/credentials/credential-rename.node.test.ts),
-  so a name either already uses is refused.
-
-References by name do not follow, and there is no alias for the old name:
-`--credential key=<old name>` picks, `credential.named('<old name>')`,
-name-based legacy placeholders, and package or execute code that names the
-credential fail until you update them, or resolve to a different credential if
-another usable credential takes the old name. Mappings, `credential(key)` needs,
-and legacy secret placeholders that resolve through a mapping use the ID and
-keep working. Pick by id (`--credential key=id:<credential id>`) in scripts so a
-rename, or a new credential that later takes the old name, never changes what
-they resolve to.
-
-Vault bindings
-[cannot be renamed](../../packages/worker/src/credentials/credential-rename.node.test.ts):
-their name is the provider id that the provider package declares
-(`kody.secretProvider.id`).
+The
+[rename checks](../../packages/worker/src/credentials/credential-rename.node.test.ts)
+enforce name validity, a shared OAuth/MCP namespace, and fixed names for vault
+bindings.
 
 ## Each kind through `credential()`
 
@@ -733,7 +575,7 @@ the sealed token in the run that minted it and mint it again next run.
 For APIs that want a signed JWT, an HMAC, or an RSA-signed HTTP request. Code
 gets the signature, never the key. Declare `kind: "signing"` for JWT key
 material. HMAC also works through `sign({ type: "hmac", ... })` on an ordinary
-Key (`secret`) — the same Key a webhook `verification.secretName` already uses —
+Key (`secret`) - the same Key a webhook `verification.secretName` already uses -
 so you do not need to re-kind a webhook consumer secret as `signing`.
 
 ```ts
@@ -768,9 +610,9 @@ Pass exactly one of `message` or `payload`. To sign the same input as an
 incoming webhook verifier, pass one of these payloads. Use a string for UTF-8
 text or an `ArrayBuffer` to preserve the exact body bytes.
 
-- `{ type: 'timestamp.body', timestamp, body }` — signs the exact timestamp
+- `{ type: 'timestamp.body', timestamp, body }` - signs the exact timestamp
   token (a string), a period, and the raw body.
-- `{ type: 'url.form-sorted', url, body, formFields }` — signs the exact URL
+- `{ type: 'url.form-sorted', url, body, formFields }` - signs the exact URL
   string followed by the decoded, sorted form fields. Pass the raw URL-encoded
   body. Omit `formFields` to preserve repeated values in received order, or set
   it to `'dedupe'` to sort and deduplicate them.
@@ -820,89 +662,47 @@ once. See [ADR 0099](../contributing/decisions/0099-rsa-request-signing.md).
 
 ## Creating credentials
 
-Your agent sends a creation link, and you paste the value into the page, never
-into chat. Links carry your org in the path:
+Open **Credentials → Add credential** and choose **Copy prompt** for agent setup
+or **Create one manually**. A prefilled link opens the form directly:
 
 ```txt
-https://kody.codes/@acme/-/credentials/new?kind=url&name=alerts-bot&provider=telegram&allowedHosts=api.telegram.org
+https://kody.codes/@<org>/-/credentials/new?kind=url&name=alerts-bot&provider=telegram&allowedHosts=api.telegram.org
 ```
 
-`kind` preselects a kind; add `kindMode=required` to lock it. `name`,
-`provider`, `description`, and `allowedHosts` prefill the form. The page saves
-Key, URL, login, and signing credentials in place, and hands OAuth and MCP
-servers to their own connect flows.
+`kindMode=required` locks the kind. `name`, `provider`, `description`, and
+`allowedHosts` prefill editable fields. Enter values on the page, not in chat.
+OAuth and MCP open their own connect flows. Add a package-only Key from its
+Credentials tab or pass `scope=package&packageId=<package-id>`. For an org Key,
+**Which packages can read it** defaults to any package subject to the
+[approval rules](#package-approval); choose **Only these packages** to set
+`allowedPackages`.
 
-The **Add credential** button on the Credentials page opens the page without a
-link. It leads with **Copy prompt**, a short prompt you paste into your agent so
-it works out the kind, name, and hosts and hands back a prefilled link. **Create
-one manually** opens the same form in place. A link with any prefill skips
-straight to the form.
-
-On that form, **Which packages can read it** is **Any package in this org** (the
-default) or **Only these packages**, which locks the credential to the packages
-you pick (`allowedPackages`). A key that belongs to one package is made from
-that package's own **Credentials** tab (**Add a key only this package can
-read**), or from a link that names the package (`scope=package&packageId=...`).
-
-Code that already holds a value (a key the package just minted) can store it
-with `secretSet`, which also takes `kind`, `hosts`, `login_exchange`,
-`provider`, and `inject`. Whoever supplies a value decides where it may go, so
-`kind` and `hosts` are set together with the value.
+For agent handoff use the [prefilled Key form](./account-secret-setup.md). Code
+holding a newly minted value uses `secretSet`; the
+[capability schema](../../packages/worker/src/mcp/capabilities/secrets/secret-set.ts)
+documents kind, hosts, provider, inject, and login exchange options.
 
 ## Picking a credential
 
-You can have several credentials for the same provider, such as `work` and
-`personal`. When code calls `credential(key)`, Kody uses the first of these that
-applies:
+Kody checks these in order:
 
-1. The caller's credentials map for this run.
-2. A stored mapping for the trigger that started the run.
-3. Your default mapping for the package, then the org's default.
-4. The one credential you can Use that matches the need.
+1. Per-run execute map, e.g.
+   `{ credentials: { github: { id: "<credential-id>" } } }`, or
+   `--credential github=id:<credential-id>` in the CLI.
+2. Mapping on the trigger that started the run.
+3. Your personal default, then the org default, on the **entry package**.
+4. A single usable credential matching the need.
 
-Kody never guesses between two matches. Zero matches is `credential_unbound` and
-two or more is `credential_ambiguous`.
+Get IDs with `credentialList` or **Credentials**. For a `multiple` need, pass an
+array of picks; `[]` intentionally selects none. An unknown map key warns on
+execute. A pick requires Use; it does not grant access.
 
-Pass a map on `execute` next to its `code`:
-
-```json
-{
-	"code": "import action from 'kody:@you/pr-digest/summarize'\nexport default (params) => action(params)",
-	"credentials": {
-		"github": { "id": "github-credential-id" },
-		"slack": { "id": "slack-credential-id" }
-	}
-}
-```
-
-Get IDs from the Credentials page or `credentialList`. For a `multiple` need,
-provide an array of ID picks; `[]` picks none on purpose. On `execute`, a key
-that no package in the run declares gets a warning, not a failure. The CLI takes
-the same picks:
-
-```bash
-npx @kodycodes/cli execute --invoke kody:@you/pr-digest/summarize \
-  --credential github=id:github-credential-id --credential slack=id:slack-credential-id
-```
-
-A pick grants nothing. It chooses only among credentials you can already Use.
-Running code through a client needs your Use on the credential; a package's
-identity never grants access on its own.
-
-Defaults and trigger mappings are stored on the package you run (the entry
-package), including needs it inherits from its dependencies. When a dependency
-calls `credential(key)` in that run, it uses the entry package's mappings (the
-first entry that has the need when one run has several, and a caller that is
-itself an entry uses its own), and a creation link names the entry package. A
-mapping stored on the dependency applies only when you run the dependency
-itself. Agents propose changes with `credentialMappingPropose`; you approve them
-on the package's approval page or its **Credentials** tab.
-
-To build one shared package that many callers use with their own accounts, see
-[Shared packages for many accounts](./shared-packages.md).
-
-A Key bound to one package fills only that package's own `credential()` calls,
-so map an org or personal credential for a need the entry package inherits.
+Use the entry package's **Credentials** tab or have the agent call
+`credentialMappingPropose` and send the approval link. Inherited needs also use
+the entry package's mapping (the first matching entry in a multi-entry run
+unless the caller is itself an entry). A dependency's mapping applies only when
+it is run directly. A package-scoped Key only fills calls by its owning package.
+For several independent callers, see [Shared packages](./shared-packages.md).
 
 ### Errors
 
@@ -925,28 +725,17 @@ Every credential error is structured: it has a `code`, a message, and
 | `host_not_allowed`           | The request's host is not one of the credential's hosts                                 |
 | `insecure_transport`         | The request is not HTTPS                                                                |
 
-When a need has no usable credential, or more than one, the error carries
-`createUrl`: a link to the creation page prefilled for that need, so an agent
-can hand you a link instead of a bare error. A name that matches nothing
-(`credential_not_found`) carries one too.
+Use `retryWith` for ready-to-retry picks. `credential_ambiguous` includes
+`options` by name and scope. Unbound, ambiguous, and missing credentials include
+a prefilled `createUrl`. `credential.named(name)` is for ad hoc code and
+unshared personal packages.
 
-```ts
-try {
-	const github = await credential('github')
-} catch (error) {
-	if (error.code === 'credential_ambiguous') {
-		// error.options: [{ name: 'work', scope: 'org', … }, { name: 'personal', … }]
-		// error.retryWith: [{ credentials: { github: { name: 'work', scope: 'org' } } }, …]
-	}
-	if (error.code === 'credential_unbound') {
-		// error.createUrl: https://kody.codes/@acme/-/credentials/new?provider=github&…
-	}
-	throw error
-}
-```
+## Keys and placeholders
 
-`credential.named(name)` picks by exact name in ad hoc code and in unshared
-packages in your personal org. Shared packages declare needs instead.
+Use a [scoped Key client](#key) for new code. See
+[migration](#migrating-from-placeholders) and the
+[legacy field reference](../use/secrets-and-values.md#legacy-placeholders) for
+existing code.
 
 ## Webhook verification
 
@@ -1006,34 +795,19 @@ Treat a minted webhook URL like any other credential. Details:
 
 ## Personal credentials
 
-A Key, OAuth connection, or MCP server in your personal org is a personal
-credential. Grant it to a team org with `credentialOrgGrant`. It then works in
-that org only in your own runs, through `credential(key)` (and legacy name
-references during migration). For name lookups, an org credential with the same
-name wins first; a call-map `id` pick always selects that exact credential.
-Nobody else there can use it, Owners and Automation included.
-`credentialOrgRevoke` removes the grant.
+Use `credentialOrgGrant` to allow your Key or OAuth connection from your
+personal org in your own runs in a team org. The grant does not transfer
+ownership or let other users use it. An org credential wins same-name lookups;
+an ID pick selects exactly one. List or remove grants with
+`credentialOrgGrantList` and `credentialOrgRevoke`. For operation details see
+[personal credentials in a team org](../use/secrets-and-values.md#personal-credentials-in-a-team-org).
+Add an MCP server to the team org for scoped clients.
 
-There is no "assign to org" control that moves a credential from one workspace
-to another. If a connection or secret was created under the wrong workspace,
-reconnect or create it under the right org (use that org's Credentials / Connect
-pages, or pass `--org` / `?org=`). Granting a personal credential into a team
-org shares it for your own runs there; it does not transfer ownership.
-
-Grant APIs (`credentialOrgGrant`, `credentialOrgRevoke`,
-`credentialOrgGrantList`) are in
-[Personal credentials in a team org](../use/secrets-and-values.md#personal-credentials-in-a-team-org).
-
-When a team org has registered an OAuth app, each Member can connect their own
-account through it (**Connect your own account** on the app's page, or
-`/connect/oauth?org=<org>&app=<app>&mode=personal`). The connection is yours and
-lives in your personal org, but it is pinned to that org: it is granted there
-automatically, can never be granted anywhere else, and works only in your own
-runs in that org. The org's client secret stays with the org. Org Owners can see
-who connected (member, account label, date) and revoke a connection, but never
-use it or read its tokens. Revoking, leaving the org, or deleting the app wipes
-it and revokes it with the provider where the provider supports that. See
-[OAuth](./oauth.md#connect-your-own-account-through-an-orgs-app).
+If you saved a credential in the wrong workspace, recreate or reconnect it in
+the right org (select the Credentials page, `--org`, or `?org=`). When the team
+owns the OAuth app, use
+[**Connect your own account**](./oauth.md#connect-your-own-account-through-an-orgs-app)
+for an org-pinned connection.
 
 ## Large bodies on local execute
 

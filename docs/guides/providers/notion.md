@@ -13,18 +13,8 @@ lastVerified: 2026-08
 
 # Connect Notion
 
-Notion calls integrations "connections" and manages them in its Developer
-portal. There are two lanes: an internal connection whose token you save as a
-Kody secret (fastest), or a public connection connected through the hosted OAuth
-flow (durable, works across workspaces).
-
-## What you get
-
-Once connected, you can ask Kody things like:
-
-- "Add today's meeting notes to my Notes database."
-- "Search my Notion for the onboarding checklist and summarize it."
-- "Append this reading list to my Books page."
+Use an internal token for selected pages in one workspace, or a public OAuth
+connection for a user-authorized workspace.
 
 ## Before you start
 
@@ -42,14 +32,14 @@ Once connected, you can ask Kody things like:
 1. Open the Developer portal at
    [app.notion.com/developers](https://app.notion.com/developers) and create a
    connection for your workspace (type: internal).
-2. In the connection's tokens section, copy the secret — it starts with `ntn_`.
+2. In the connection's tokens section, copy the secret - it starts with `ntn_`.
 3. In Notion, open each page or database Kody should reach, open the page menu
    (`...`) -> **Connections**, and add your connection. Child pages inherit
    access.
 
 ### Save the token in Kody
 
-Save it through the account secrets page — never paste the token into chat:
+Save it through the account secrets page - never paste the token into chat:
 
 ```text
 https://kody.codes/@<org-slug>/-/credentials/new?kind=secret&name=notionToken&description=Notion%20internal%20connection%20token&allowedHosts=api.notion.com&scope=user
@@ -60,7 +50,7 @@ Approve the `api.notion.com` host on the same page after saving.
 ## Lane B: public connection (OAuth)
 
 1. In the Developer portal, create a **public** connection. Choose the
-   installation scope carefully — it cannot be changed after creation.
+   installation scope carefully - it cannot be changed after creation.
 2. On the **Configuration** tab, set the redirect URI to
    `https://kody.codes/connect/oauth` (a self-hosted deployment registers its
    own origin plus `/connect/oauth`) and copy the client ID and client secret.
@@ -79,7 +69,7 @@ Decoded: authorize URL `https://api.notion.com/v1/oauth/authorize`, token URL
 `https://api.notion.com/v1/oauth/token`, `flow=confidential`, and
 `extraAuthorizeParams={"owner":"user"}` (the page adds `response_type=code`
 itself). No `tokenExchangeStyle` is needed: Kody defaults `api.notion.com` to
-`basic-json` — HTTP Basic credentials with a JSON body — which is what Notion's
+`basic-json` - HTTP Basic credentials with a JSON body - which is what Notion's
 token endpoint expects. Paste the client ID and secret into the setup form, then
 authorize and pick the pages Kody may access.
 
@@ -90,52 +80,11 @@ also how you change which pages are shared.
 
 ## Verify
 
-Lane A (saved Key): set the Key's provider to `notion`, then run in `execute`
-after the host is approved. If you can Use multiple Notion credentials, pick the
-Key by ID in the
-[execute credential map](../credentials.md#picking-a-credential).
-
-```ts
-import { credential } from 'kody:runtime'
-
-export default async function main() {
-	const notion = await credential('notion')
-	const response = await notion.fetch('https://api.notion.com/v1/users/me', {
-		headers: {
-			'Notion-Version': '2026-03-11',
-		},
-	})
-	if (!response.ok) {
-		throw new Error(
-			`Notion smoke test failed: ${response.status} ${await response.text()}`,
-		)
-	}
-	const me = (await response.json()) as { name?: string; type: string }
-	return { type: me.type, name: me.name }
-}
-```
-
-Lane B (OAuth integration):
-
-```ts
-import { createAuthenticatedFetch } from 'kody:runtime'
-
-export default async function main() {
-	const notionFetch = await createAuthenticatedFetch('notion')
-	const response = await notionFetch('https://api.notion.com/v1/users/me', {
-		headers: { 'Notion-Version': '2026-03-11' },
-	})
-	if (!response.ok) {
-		throw new Error(
-			`Notion smoke test failed: ${response.status} ${await response.text()}`,
-		)
-	}
-	const me = (await response.json()) as { name?: string; type: string }
-	return { type: me.type, name: me.name }
-}
-```
-
-Every Notion API request needs the `Notion-Version` header.
+Set the Key's provider to `notion` for the internal lane. Through the Key or
+OAuth connection fetch `https://api.notion.com/v1/users/me` with
+`Notion-Version: 2026-03-11`. Include that header on every Notion request. If
+both credentials match,
+[pick the intended ID](../credentials.md#picking-a-credential).
 
 ## Scopes and access
 
@@ -169,26 +118,6 @@ internal connection, edit the page's **Connections** menu.
 
 ## Use the `@kody/notion` package and verify (Lane B / OAuth)
 
-Lane A stays on the raw `notionToken` fetch above. `@kody/notion`, a public
-community package from the `@kody` org, is the Lane B finish after you fork it:
-it uses the saved `notion` OAuth integration and does not read `notionToken`.
-
-1. Search for `@kody/notion`. It wraps pages, databases, and a generic request
-   escape hatch.
-2. `communityFork` it into your org (or click **Install** on the listing).
-3. Check the fork's README **Required setup**: it expects an OAuth integration
-   named `notion` — the default name this guide's Lane B connect link uses, so
-   no adaptation is needed.
-4. Verify the fork against the OAuth integration from `execute`:
-
-```ts
-import smokeTest from 'kody:@<your-username>/notion/smoke-test'
-
-export default async function main() {
-	return smokeTest()
-}
-```
-
-A successful response confirms OAuth access without returning workspace PII —
-proving the fork, the tokens, and the page grants all line up. Remember the
-package only sees pages you shared on Notion's consent screen.
+Install or fork `@kody/notion` for pages, databases, and generic requests. Its
+OAuth lane expects a connection named `notion`, not a `notionToken` Key. Run
+`kody:@<your-org>/notion/smoke-test` and verify a page selected at consent.

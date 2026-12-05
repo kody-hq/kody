@@ -12,61 +12,44 @@ audience: agents
 
 # Organizations
 
-Every signed-in person has a **personal** (signup) organization. You can also
-create **team** organizations. Resources (packages, secrets, jobs, and so on)
-belong to one org. Handles are permanent: `@slug` does not rename.
+Use a personal org for your own resources and a team org to manage access for
+members and teams. Each connection and resource belongs to one org.
 
-The org is the billing and data boundary: its resources, usage, limits, and bill
-stay inside it. Inside an org, grants control access.
+| You want to                                    | Use                                                                                                                     |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Add people to the org or a team                | [Invites](#invites)                                                                                                     |
+| Let all or selected members create resources   | [Member permissions](#member-permissions)                                                                               |
+| Grant access across a resource type            | [Org-wide read](#org-wide-read-access) or [org-wide package and app management](#org-wide-manage-for-packages-and-apps) |
+| Share or fork one package                      | [Package sharing](./package-sharing.md)                                                                                 |
+| Run one shared package with different accounts | [Shared packages](./shared-packages.md)                                                                                 |
 
-> [!WATCH] https://www.youtube.com/watch?v=8VE6rSL-8nI Watch: Kody orgs and
-> sharing: members, grants, and outside collaborators
-
-| Role                 | Holds                                                                                                                                                                                          |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Owner**            | Every org permission, including deleting the org and changing Owners                                                                                                                           |
-| **Admin**            | Everything an Owner can except deleting the org; changing, removing, or promoting Owners; and [moving a Pro plan](#move-a-pro-plan) (that still needs Owner). Invite links cannot grant Admin. |
-| **Member**           | Org basics (`org:read`, `member:read`, `team:read`, `search:read`), what [member permissions](#member-permissions) allow, and grants                                                           |
-| **Billing**          | Org basics plus `billing:read` / `billing:write`. Not a paid seat.                                                                                                                             |
-| Outside collaborator | Catalog search (`search:read`) plus their grants. Not a member.                                                                                                                                |
-
-See [Share a package](/docs/package-sharing) for presets and grants.
+| Role                 | Access                                                                                                                     |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Owner                | All org permissions                                                                                                        |
+| Admin                | Owner access except deleting the org, changing Owners, or [moving Pro](#move-a-pro-plan). Invite links cannot grant Admin. |
+| Member               | `org:read`, `member:read`, `team:read`, `search:read`, enabled create permissions, and grants                              |
+| Billing              | Org basics plus `billing:read` and `billing:write`; not a paid seat                                                        |
+| Outside collaborator | `search:read` and resource grants; not a member                                                                            |
 
 ## Member permissions
 
-Like a code host's "members can create repositories" setting, an Owner or Admin
-chooses what every Member of a team org can create without a grant:
-**Organization settings**, **Member permissions**, or `orgUpdate`.
+In **Organization settings → Member permissions**, Owners and Admins set the
+defaults. Equivalent `orgUpdate` fields:
 
-| Setting                              | Default | Gives every Member                                                                 |
-| ------------------------------------ | ------- | ---------------------------------------------------------------------------------- |
-| Members can create packages and apps | Off     | `package:create`: save, fork, and first-publish packages, repos, and their apps    |
-| Members can create credentials       | On      | `secret:create`, `integration:create`: new secrets, OAuth connections, MCP servers |
+| Field                            | Default | Permission                                                                             |
+| -------------------------------- | ------- | -------------------------------------------------------------------------------------- |
+| `members_can_create_packages`    | Off     | `package:create`: save, fork, first-publish, or create a repo and its app              |
+| `members_can_create_credentials` | On      | `secret:create`, `integration:create`: create Keys, OAuth connections, and MCP servers |
 
-```json
-{ "members_can_create_packages": true, "members_can_create_credentials": true }
-```
+Owners and Admins can create regardless. Creators get Manage on their own
+resources; editing an existing resource requires its Write permission. For
+selected members or teams, use **Grants → Create access** or `accessGrant` with
+`resource_type: "org"` and the permissions above, even when a default is off.
 
-Owners and Admins can always create. Whoever creates something gets full
-(`manage`) access to it. Changing an existing package or credential still needs
-its own write permission, so these settings never let a Member edit what someone
-else made. The settings are enforced on the server for every path (MCP, the API,
-the CLI's first publish and repo push, and the website). A Member who is refused
-gets an error naming the setting and the Grants page.
-
-To let only some people or teams create, leave a setting off and use **Grants**,
-**Create access** (or `accessGrant` with `resource_type: "org"` and
-`permissions: ["package:create"]`, `["secret:create"]`, or
-`["integration:create"]`). Those grants still apply when a setting is off.
-
-Owners and Admins can also turn off
-[usage warnings](/docs/platform-efficiency#usage-warnings) (the 80% and 100%
-usage emails and the monthly execute heads-up) with `orgUpdate`
-`{ "usage_warnings": false }` or **Organization settings**, **Usage warnings**.
-
-For agent session counts, see
-[Session analytics](../use/privacy.md#session-analytics-opt-in), including the
-organization setting and how to view or delete insights.
+For other org settings, see
+[usage warnings](./platform-efficiency.md#usage-warnings)
+(`orgUpdate({ usage_warnings: false })`) and
+[session analytics](../use/privacy.md#session-analytics-opt-in).
 
 ## Org-wide read access
 
@@ -150,119 +133,73 @@ once and revoking the grant removes access everywhere.
 
 ## Access for one person
 
-In a team org, an Owner or Admin opens **Members**, **Collaborators**, or a
-person-linked row on **Grants**, then **Access**
-(`/@<slug>/-/grants/user/<userId>`). That page lists what one person can use in
-the org and **Give access** grants or revokes a preset on specific packages,
-apps, and credentials. Team and everyone grants show as read-only. Owners and
-Admins already hold everything that page can grant. Use the package
-**Collaborators** tab to share one package; use **Access** for one person across
-resource types. Details:
-[Share a package](/docs/package-sharing#access-for-one-person).
+In a team org, an Owner or Admin selects **Access** from **Members**,
+**Collaborators**, or a person-linked row on **Grants**. **Give access** at
+`/@<slug>/-/grants/user/<userId>` sets or revokes presets across packages, apps,
+and credentials in one submit. Team and everyone grants are read-only on that
+page. Owners and Admins already have access; a person with neither membership
+nor grants returns 404.
 
-Teams and everyone in the org get the same treatment. **Grants** lists one row
-per person, team, and the whole org with a short summary (for example
-`Org: 9 permissions, 14 packages, 2 apps`). A team row opens
-`/@<slug>/-/grants/team/<teamId>` and the everyone row opens
-`/@<slug>/-/grants/everyone`. Those pages group grants by resource type, change
-presets in place, and remove one grant or a selected set at once. A team page
-shows everyone grants as read-only.
+**Grants** also summarizes access by team and the whole org. Open
+`/@<slug>/-/grants/team/<teamId>` or `/@<slug>/-/grants/everyone` to change
+presets or revoke selected grants by resource type. An everyone grant is
+read-only on a team page. For a single package, use its
+[Collaborators tab](./package-sharing.md#on-the-web).
 
 ## Delete a team
 
-`teamDelete` (`DELETE /v1/orgs/teams/{team_id}`, or pass `team_slug`) needs
-`team:write`, the same as creating a team. It is a soft delete and lands in the
-org audit log as `team.deleted`. Members stay in the organization but lose every
-grant they held through the team right away; Kody ends their open
-execution-context leases. The grant rows stay for history and never apply to
-another team. The slug is free again: a new team with the same slug starts with
-no grants.
+Call `teamDelete` (`DELETE /v1/orgs/teams/{team_id}`; accepts `team_slug`) with
+`team:write`. Members keep org membership but lose team grants and open
+execution-context leases. The soft delete records `team.deleted`; historical
+grants never carry over if you reuse the slug.
 
 ## Personal vs team
 
-|                    | Personal                                                | Team                                                                                                                                                                                                                                                               |
-| ------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Created            | At signup (slug = username)                             | `orgCreate` or Create organization                                                                                                                                                                                                                                 |
-| Members / teams    | No. Create a team org to invite people or group them    | Yes                                                                                                                                                                                                                                                                |
-| Package grants     | `accessGrant` / grant invites / package invite links    | Same, plus the Grants page and per-person **Access** (`/@<slug>/-/grants/user/<userId>`)                                                                                                                                                                           |
-| Resource web pages | Secrets, jobs, repositories, apps, agents, and the rest | Every resource page reads the org. Agents lists connections approved for that org; **Repositories** lists packages you can see plus every plain repo the org owns (API/CLI still say `package`); **Apps** (`/@<slug>/-/apps`) lists packages with `kody.app.entry` |
+Kody creates a personal org at signup with your username as its slug; it has no
+members or teams. It supports
+[package collaborator grants](./package-sharing.md). Create a team org from the
+org switcher or `orgCreate` to add members, teams, and org-wide grants.
 
-Switch orgs from the workspace name at the top of the workspace rail (it keeps
-the section you are on), from the avatar menu's Manage group, or pick the org at
-MCP consent. Overview is `/@<slug>/-/overview`. One connection binds one org.
+Switch orgs from the workspace name or avatar menu, or select the org at MCP
+consent. **Overview** is `/@<slug>/-/overview`. **Agents** shows that org's
+connections; **Repositories** shows visible packages and plain repos (API/CLI
+say `package`); **Apps** lists packages with `kody.app.entry`.
 
 ## Link to your own pages with `/@me`
 
-`/@me` always means the signed-in person's own (personal) account. Any path
-under it redirects to the same path on your handle, so
-[`kody.codes/@me/-/profiles`](https://kody.codes/@me/-/profiles) opens
-`/@<your-username>/-/profiles`. The rest of the path and the query string are
-kept. Signed-out visitors sign in first and then land on the resolved page. `me`
-is reserved, so no person or org can claim that handle.
-
-Handy settings links: [`/@me/-/settings`](https://kody.codes/@me/-/settings),
-[`/@me/-/secrets`](https://kody.codes/@me/-/secrets),
-[`/@me/-/agents`](https://kody.codes/@me/-/agents),
-[`/@me/-/apps`](https://kody.codes/@me/-/apps),
-[`/@me/-/email`](https://kody.codes/@me/-/email),
-[`/@me/-/jobs`](https://kody.codes/@me/-/jobs),
-[`/@me/-/activity`](https://kody.codes/@me/-/activity), and
-[`/@me/-/waiting`](https://kody.codes/@me/-/waiting).
-
-Agents: when a doc shows `/@<slug>/-/...` for the person's personal account and
-you don't know their username, link `https://kody.codes/@me/-/...` instead. Use
-the real slug for team orgs: `/@me` never points at a team org.
+Use [`/@me/-/profiles`](https://kody.codes/@me/-/profiles) or another workspace
+path when you do not know the person's username. After sign-in, Kody replaces
+`@me` with their personal slug and preserves the remaining path and query. The
+`me` handle is reserved. Use the real slug for team orgs.
 
 ## Public org page
 
-A team org's page at `kody.codes/@<slug>` is **Public** by default: anyone can
-see its name, photo, bio, and public packages. Members are never listed, and
-private or hidden packages never show. Pick **Private** when you create the org,
-or later in **Settings** (Owners and Admins), or pass `profile_visibility`
-(`public` | `private`) to `orgCreate` / `orgUpdate`. A private org's page is a
-not-found page for everyone outside it, the same as a handle that doesn't exist.
-Members of a public org see the public page with an **Organization home** link
-(`/@<slug>?view=home`); on a private org the home is at `/@<slug>`. A personal
-org's page is your account profile, set on Account.
+A team org's [public page](https://kody.codes) at `/@<slug>` shows its name,
+photo, bio, and public packages, not members or hidden packages. It is public by
+default. Set `profile_visibility: "private"` in `orgCreate` / `orgUpdate`, or in
+**Settings** as an Owner or Admin. Outsiders get 404. The member home is
+`/@<slug>?view=home` for public orgs and `/@<slug>` for private orgs. Manage
+your personal profile under **Account**.
 
 ## Invites
 
-An invite waits on the person it is for and shows on the page that sent it:
+Open **Waiting** (`/@<org>/-/waiting`) or **Invites** (`/account/organizations`)
+to accept or decline addressed invites and links you opened.
+[Verify your email](../../packages/worker/src/app/handlers/account-invites.ts)
+for email-addressed invites. Agents accept addressed invites with
+`inviteAccept`; declining records `invite.declined`.
 
-- **Waiting on you.** Every pending invite you can answer is a card on your
-  Waiting page (`/@<org>/-/waiting`) and a row in the Invites panel on your
-  Organizations page (`/account/organizations`), each with **Accept** and
-  **Decline**. That covers invites addressed to your email or username and
-  invite links you opened. The
-  [pending invite list](../../packages/worker/src/orgs/repo.node.test.ts) leaves
-  out email-addressed invites until you verify your email. The
-  [answer endpoint](../../packages/worker/src/app/handlers/account-invites.ts)
-  also requires verification for those invites. Declining ends the invite
-  (recorded as `invite.declined`).
-- **Sent by you.** The page you sent it from lists it until it is answered or
-  lapses: **Members** shows invites addressed to people as Pending, with
-  **Revoke** on membership invites, plus active Members links; **Teams** lists
-  each team's links; a package's **Collaborators** tab lists its links. Every
-  link has **Revoke**.
-
-Agents use `inviteAccept` with the token and `inviteRevoke` for addressed
-invites.
+Find pending membership invites on **Members**, team links on **Teams**, and
+package links on **Collaborators**. Revoke an addressed invite with **Revoke**
+or `inviteRevoke`.
 
 ## How do I invite my whole team?
 
-Use a **Members** invite link when you do not know every email yet, or when many
-people should join with the same role. Prefer addressed `inviteCreate` only when
-you need to invite one known person (and optionally Owner or Admin).
-
-1. On the web: open `/@<org>/-/members`, create an invite link (Member by
-   default; optional label, default teams, domains, max uses, expiry), copy the
-   credential once, and share it.
-2. As an agent: call `inviteLinkCreate` (needs `member:write`) in that org, then
-   share the returned URL or tell people to call `inviteLinkAccept` with the
-   token. List with `inviteLinkList`. End a link with `inviteLinkRevoke`.
-3. CLI/Open API: `POST /v1/access/invite-links`, `GET /v1/access/invite-links`,
-   `POST /v1/access/invite-links/accept`, and
-   `POST /v1/access/invite-links/{invite_link_id}/revoke`.
+On **Members**, make one invite link for a group. Use an addressed
+`inviteCreate` for one known person or a role an invite link cannot grant.
+Manage links with `inviteLinkCreate`, `inviteLinkList`, `inviteLinkAccept`, and
+`inviteLinkRevoke`. The [Open API schema](./open-api.md) lists their HTTP
+routes.
 
 ## Invite links
 

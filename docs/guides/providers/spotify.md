@@ -13,21 +13,12 @@ lastVerified: 2026-08
 
 # Connect Spotify
 
-Spotify uses a personal app created in its developer dashboard, connected to
-Kody with the authorization code + PKCE flow. PKCE is a public-client flow, so
-no client secret needs to be stored.
-
-## What you get
-
-Once connected, you can ask Kody things like:
-
-- "What did I listen to this morning?"
-- "Add the current track to my liked songs playlist."
-- "Build a report of my top artists this month."
+Use your own Spotify app and PKCE. Check Premium and Development Mode limits
+first; playback also requires an active device.
 
 ## Before you start
 
-Read the costs section first — Spotify's Development Mode has real
+Read the costs section first - Spotify's Development Mode has real
 prerequisites.
 
 ### Costs and limits
@@ -43,7 +34,7 @@ prerequisites.
   [February 2026 migration guide](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)
   for the endpoint list.
 - Extended Quota Mode is only available to organizations with at least 250k
-  monthly active users — not a realistic path for individuals. Personal use
+  monthly active users - not a realistic path for individuals. Personal use
   stays in Development Mode, which is fine for one user: the app owner can
   always authorize their own app.
 
@@ -85,29 +76,14 @@ Decoded: authorize URL `https://accounts.spotify.com/authorize`, token URL
 authorize.
 
 Access tokens last one hour. Refresh responses may rotate the refresh token or
-omit it (keep using the existing one when omitted) — Kody's token refresh
+omit it (keep using the existing one when omitted) - Kody's token refresh
 handles both cases automatically. Refresh tokens hard-expire six months after
 the original authorization regardless of use.
 
 ## Verify
 
-Run this smoke test in `execute` after connecting:
-
-```ts
-import { createAuthenticatedFetch } from 'kody:runtime'
-
-export default async function main() {
-	const spotifyFetch = await createAuthenticatedFetch('spotify')
-	const response = await spotifyFetch('https://api.spotify.com/v1/me')
-	if (!response.ok) {
-		throw new Error(
-			`Spotify smoke test failed: ${response.status} ${await response.text()}`,
-		)
-	}
-	const me = (await response.json()) as { display_name?: string; id: string }
-	return { id: me.id, displayName: me.display_name }
-}
-```
+Fetch `https://api.spotify.com/v1/me` through the connected Spotify credential
+and check the returned profile.
 
 ## Scopes
 
@@ -136,7 +112,7 @@ Changing scopes means reconnecting: `/connect/oauth?provider=spotify` with a new
 - `403` on a specific endpoint that works elsewhere: that endpoint may be
   unavailable in Development Mode; check the February 2026 migration guide.
 - App suddenly failing across the board: check that the app owner's Premium
-  subscription is active — Development Mode requires it.
+  subscription is active - Development Mode requires it.
 - `401` after roughly an hour in a long-running script: access tokens expire
   hourly. Use `createAuthenticatedFetch`, which refreshes automatically, instead
   of caching a raw token.
@@ -147,22 +123,7 @@ Changing scopes means reconnecting: `/connect/oauth?provider=spotify` with a new
 
 ## Use a helper package and verify
 
-A saved integration is auth credentials only. Finish by putting maintained
-helpers in front of it. There is no `@kody/spotify` package, so this path uses
-another person's public package. Review the source, then fork it.
-
-1. Find the package with `communitySearch({ query: 'spotify' })` — the
-   `@kentcdodds/spotify` package wraps playback, playlists, search, library, and
-   devices. It is not admin-trusted, so review the forked source before
-   publishing (forks land inert until you publish them).
-2. Fork it with `communityFork` (or click **Install** on the package page).
-3. Check the fork's README **Required setup**: the default account maps to an
-   integration named `spotify` — the name this guide's connect link uses, so the
-   primary lane works as-is. Remove the `spotify-family` second-account wiring
-   unless you have one.
-4. Verify the package against your integration from `execute` with a read-only
-   helper, for example a library or search export, and confirm it returns your
-   data. Playback helpers additionally need an active Spotify device.
-
-That closes the loop: credentials connected, smoke-tested raw, and exercised
-through the package your automations will actually call.
+Search Community for `spotify`. Review and fork a matching helper; there is no
+official `@kody/spotify` package. Use a connection named `spotify` if the helper
+expects that default. Remove unused second-account wiring, test library or
+search, and activate a device before testing playback.

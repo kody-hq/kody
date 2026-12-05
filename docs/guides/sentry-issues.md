@@ -11,16 +11,9 @@ category: platform
 
 # Sentry Issues
 
-The homepage **Trigger it** card labeled Webhook is this example. Sentry (or any
-vendor that can POST JSON) knocks on a credentialed URL Kody hosts. The bound
-package export runs. No chat, no inference, no tokens spent on the delivery
-itself.
-
-Live public package:
-[`@kentcdodds/sentry-triage`](https://kody.codes/@kentcdodds/sentry-triage).
-Fork that public package when you want the same issue door on your Sentry
-projects. The HTTP contract is in [Inbound webhooks](../use/webhooks.md). The
-"which trigger" guide is [Jobs, workflows, and webhooks](./triggers.md).
+Verify a Sentry webhook and dispatch the new issue to a package export. Search
+Community for `sentry-triage` to reuse a handler. See
+[Inbound webhooks](../use/webhooks.md) for HMAC, minting, and rotation.
 
 ## The knock
 
@@ -29,12 +22,12 @@ the HMAC against a named secret, then invokes the package export declared on
 that webhook. Fast skips stay synchronous. Durable triage (Discord status, Seer
 RCA, waking an agent) is extra work the package chooses to stage after the ack.
 
-Kent's copy wakes Cole (Grok Bot) per issue, keeps one Discord status message
-per issue, and never auto-spawns Cursor from the webhook path. Cole may spawn
-Cursor later when isolated repo work is the right tool. Your fork can stop at
-"verify, store, notify" if you do not want an agent in the loop. Either way the
-package, not a model, receives every delivery; an agent wakes only when the
-package decides to stage that work.
+The example can wake an agent per issue, keeps one Discord status message per
+issue, and never auto-spawns Cursor from the webhook path. Cole may spawn Cursor
+later when isolated repo work is the right tool. Your fork can stop at "verify,
+store, notify" if you do not want an agent in the loop. Either way the package,
+not a model, receives every delivery; an agent wakes only when the package
+decides to stage that work.
 
 Sentry event text is untrusted data. Treat titles, breadcrumbs, and request
 bodies as attacker-controlled.
@@ -98,10 +91,11 @@ Setup, in order:
 5. Smoke-test before you trust production: send yourself one delivery, or invoke
    the export from `execute` with a `kodyDryRun` payload.
 
-Kent's handler acks quickly, stages the full body in `packageStorage()`, and
-dispatches `./process-sentry-webhook` through `workflows.create` with a bounded
-`{ payloadKey, issueId, resource, action }` object. A late, large Sentry POST
-does not have to finish triage inside the webhook budget.
+The example handler acknowledges quickly, stages the full body in
+`packageStorage()`, and dispatches `./process-sentry-webhook` through
+`workflows.create` with a bounded `{ payloadKey, issueId, resource, action }`
+object. A late, large Sentry POST does not have to finish triage inside the
+webhook budget.
 
 Rotate, reveal, and the cross-package index live on the package settings
 **Webhooks** section and `/@<slug>/-/webhooks`. The rotate overlap window is in
@@ -109,44 +103,22 @@ Rotate, reveal, and the cross-package index live on the package settings
 
 ## Example prompts
 
-**Build one**
-
-> Search Kody for sentry issues and inbound webhooks. I want a package that
-> accepts Sentry issue webhooks, verifies HMAC with a named secret, acks fast,
-> and mails me the new issue id. Do not put the URL in chat. After publish, mint
-> the webhook and tell me to paste the URL from package settings into Sentry.
-
-**Fork the public one**
-
-> Open https://kody.codes/@kentcdodds/sentry-triage and fork it. Call `./adapt`
-> first and walk me through the owner-specific swaps (Sentry projects, Discord
-> channel, secrets). Keep the live `sentry` webhook on Kent's package alone.
-
-**Dry-run an existing copy**
-
-> Import `kody:@me/sentry-triage/handle-sentry-webhook` and invoke it with
-> `{ request: { json: { action: "created", kodyDryRun: true, data: { issue: { id: "1", title: "smoke" } } } } }`.
-> Show me what it would do without waking anyone.
+> Fork a Sentry triage package and run `./adapt` first. Set my project filters,
+> channel, and Keys. Dry-run `action: "created"` with a representative issue and
+> `kodyDryRun: true`; show the routing result without waking anyone.
 
 ## What you see
 
-| Surface                     | What it is for                                                         |
-| --------------------------- | ---------------------------------------------------------------------- |
-| Package settings → Webhooks | Mint, reveal, rotate, disable, enable. Reveal is audit-logged          |
-| `/@<slug>/-/webhooks`       | Every webhook across packages, with links to those settings sections   |
-| `/@<slug>/-/activity`       | Delivery metadata and handler runs. Bodies are never stored there      |
-| Discord (Kent's copy)       | One status card per issue, edited in place from start to finish        |
-| Chat (`execute`)            | Dry-run the handler, `./reset-issue`, `./triage-report`, `./reconcile` |
-
-The homepage card is a tile with the kicker **Webhook** and the title **Sentry
-Issues**. It links here.
+Check status on **Webhooks**, invocations in **Activity**, and the triage
+message on the configured channel. Mint, rotate, or revoke URLs from the
+package's **Webhooks** controls.
 
 ## Where to go next
 
-- [Inbound webhooks](../use/webhooks.md) — HMAC, replay windows, mint/rotate,
+- [Inbound webhooks](../use/webhooks.md) - HMAC, replay windows, mint/rotate,
   trusted clients.
-- [Jobs, workflows, and webhooks](./triggers.md) — when a webhook is the right
+- [Jobs, workflows, and webhooks](./triggers.md) - when a webhook is the right
   door versus a cron or a subscription.
-- [Agent inbox](./agent-inbox.md) — the email sibling on the same homepage row.
-- [Package authoring](./package-authoring.md) — README Intent, AGENTS.md, and
+- [Agent inbox](./agent-inbox.md) - the email sibling on the same homepage row.
+- [Package authoring](./package-authoring.md) - README Intent, AGENTS.md, and
   publish checks.

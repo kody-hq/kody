@@ -12,21 +12,8 @@ lastVerified: 2026-11
 
 # Connect GitHub
 
-GitHub has two good lanes:
-
-- **Personal access token** — fastest for many automations; saved as a Kody Key
-  credential with provider `github`, which fills the `github` credential
-  `@kody/github` reads.
-- **Bring-your-own OAuth App** — when you want a durable OAuth connection with
-  your own client and rate limits.
-
-## What you get
-
-Once connected, you can ask Kody things like:
-
-- "List my open pull requests and summarize the review comments."
-- "Create an issue in my dotfiles repo about the flaky bootstrap script."
-- "What merged in acme/api this week?"
+Start with a fine-grained personal access token for repository and pull request
+access. Use your own OAuth app if you need account OAuth or notifications.
 
 ## Before you start
 
@@ -260,27 +247,9 @@ authorize.
 
 ## Verify
 
-Saved secret: [Confirm the call](#confirm-the-call).
-
-OAuth integration:
-
-```ts
-import { createAuthenticatedFetch } from 'kody:runtime'
-
-export default async function main() {
-	const githubFetch = await createAuthenticatedFetch('github')
-	const response = await githubFetch('https://api.github.com/user', {
-		headers: { Accept: 'application/vnd.github+json' },
-	})
-	if (!response.ok) {
-		throw new Error(
-			`GitHub smoke test failed: ${response.status} ${await response.text()}`,
-		)
-	}
-	const user = (await response.json()) as { login: string }
-	return { login: user.login }
-}
-```
+Use [the same `GET https://api.github.com/user` request](#confirm-the-call) for
+a saved Key or OAuth connection. Map the intended ID if several credentials
+match.
 
 ## Scopes
 
@@ -288,7 +257,7 @@ OAuth App scopes are space-delimited and coarse:
 
 - Minimal read-mostly tier: `read:user`, `user:email`, `notifications`,
   `public_repo` (public repositories only), `read:org`.
-- Fuller tier: `repo` grants full read/write on private repositories — there is
+- Fuller tier: `repo` grants full read/write on private repositories - there is
   no read-only scope for private repos, so requesting private access means
   accepting write access too. Add `gist` for gists.
 
@@ -311,36 +280,9 @@ private repositories: their permissions are per-repository and per-capability.
 
 ## Use the `@kody/github` package and verify
 
-A saved token or integration is credentials only. Finish by forking the
-`@kody/github` helpers so day-to-day work goes through maintained code in
-**your** org instead of hand-rolled API calls. `@kody/github` is a public
-community package from the `@kody` org.
-
-1. Search for `@kody/github`. It wraps REST, GraphQL, pagination, and PR
-   helpers.
-2. `communityFork` it into your org (or click **Install** on the listing).
-3. Check the fork's README **Prerequisites / setup**. The package declares one
-   credential named `github` with no kind, so the saved token (provider
-   `github`) or a GitHub OAuth connection can fill it. Helpers take no auth
-   options: since `@kody/github` 1.0.0, passing `secretName`, `integrationName`,
-   or `account` throws. With one GitHub credential, Kody uses it. The execute
-   credentials map is only needed when you have more than one: pass your own
-   credential's name (the token Key you saved, or your GitHub OAuth connection)
-   as `credentials: { github: '<credential-name>' }` next to `code`, or
-   `--credential github=<credential-name>` with the CLI. A package that imports
-   the fork from a job or webhook needs a default mapping for its `github` need
-   on that package's **Credentials** tab.
-4. Verify the fork against your credentials from `execute`, adding the
-   credentials map from step 3 if you have more than one GitHub credential:
-
-```ts
-import getViewer from 'kody:@<your-username>/github/get-viewer'
-
-export default async function main() {
-	return getViewer()
-}
-```
-
-A successful response returns the GitHub login your token resolves to, and
-`auth` names the credential it used. That proves the fork, the credential, and
-`api.github.com` all line up.
+Install or fork `@kody/github` for REST, GraphQL, pagination, and PR helpers.
+Its untyped `github` need accepts a Key with provider `github` or GitHub OAuth.
+Set a [credential mapping](../credentials.md#picking-a-credential) on the entry
+package. Helpers do not take `secretName`, `integrationName`, or `account`.
+Invoke `kody:@<your-org>/github/get-viewer` and confirm the returned login and
+`auth` label.

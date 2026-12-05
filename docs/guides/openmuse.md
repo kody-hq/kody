@@ -13,98 +13,20 @@ category: platform
 
 # OpenMuse and Kody
 
-[OpenMuse](https://github.com/CopilotKit/OpenMuse) is CopilotKit's open-source
-personal agent. You run it yourself, open it on your phone or in a browser, ask
-for an outcome, watch the plan, review the actions that matter, and come back to
-the result. It is MIT licensed and, in its own words, an alpha for self-hosting
-and building on.
+Use [OpenMuse](https://github.com/CopilotKit/OpenMuse) for personal-agent chat,
+a browser it can control, local work, and human review. Connect it to Kody over
+MCP for state and tools shared across agents.
 
-Kody is Your agents' cloud. OpenMuse and Kody are complementary: OpenMuse is a
-place to talk to a personal agent, and Kody is what that agent keeps (and shares
-with Claude, Cursor, Codex, and the rest) after the conversation ends. The rest
-of this page is about using them together.
+| Layer       | Use                                                                                                                                                       |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Surface     | OpenMuse's phone or web UI, streamed chat and cards                                                                                                       |
+| Brain       | Its CopilotKit chat/task agents or your own AG-UI agent                                                                                                   |
+| Shared home | Kody [memory](./memory.md), [credentials](./credentials.md), [packages](./package-lifecycle.md), [triggers](./triggers.md), and [inbox](./agent-inbox.md) |
 
-## What each one is good at
-
-### OpenMuse
-
-- **A personal-agent app.** One codebase for iOS, Android, and web, with
-  streamed chat and inline cards for email, browser results, PDFs, plans, and
-  finance.
-- **An agent computer.** A persistent Chromium profile and an optional Linux
-  terminal and workspace. You can open the same browser session and take control
-  whenever you want.
-- **Visible, durable work.** Task plans with progress, input requests,
-  approvals, and receipts. Pause, resume, cancel, or retry, and interrupted work
-  picks back up.
-- **Goals and tracking.** Goals with milestones, plus recurring checks on public
-  pages for changes, availability, or a price crossing a threshold.
-- **Reviewed personal actions.** Gmail and Calendar over your own Google OAuth
-  client, where every send and every event change waits for your review.
-- **Any harness.** OpenMuse speaks [AG-UI](https://docs.ag-ui.com), so you can
-  keep its interface and swap the agent behind it.
-
-The full list lives in OpenMuse's
-[feature inventory](https://raw.githubusercontent.com/CopilotKit/OpenMuse/main/docs/FEATURES.md)
-and
-[roadmap](https://raw.githubusercontent.com/CopilotKit/OpenMuse/main/ROADMAP.md).
-
-### Kody
-
-- **One home across agents.** [Memory](/docs/memory), [secrets](/docs/secrets),
-  [packages](/docs/package-lifecycle),
-  [jobs, workflows, and webhooks](/docs/triggers), and an
-  [email inbox](/docs/agent-inbox) that belong to your account, not to one app.
-- **Secrets your agent never reads.** Code references a key by name and Kody
-  substitutes it at the network boundary, only for hosts you approved. No
-  capability returns the plaintext.
-- **Automations with no model in the loop.** Once something works, it saves as a
-  package, and a job or webhook runs that code on Kody's cloud. No tokens, no
-  prompt to drift, and nothing depends on your laptop or your OpenMuse server
-  being awake.
-- **Portable MCP.** The same account works from every
-  [connected agent](/docs/connect-your-agent): Claude, ChatGPT, Cursor, Codex,
-  Grok, Copilot, Gemini, OpenClaw, and OpenMuse once you wire it up.
-
-## Surface, brain, home
-
-The same three layers from [Text your agent](/docs/text-your-agent) apply here:
-
-| Layer       | What it is                              | With OpenMuse                                                      |
-| ----------- | --------------------------------------- | ------------------------------------------------------------------ |
-| **Surface** | Where you talk to the agent             | The OpenMuse app on your phone or in a browser                     |
-| **Brain**   | The agent harness that reasons and acts | OpenMuse's built-in agent, or your own AG-UI agent behind OpenMuse |
-| **Home**    | Durable state the brain calls over MCP  | Kody (memory, secrets, packages, jobs, webhooks, inbox)            |
-
-OpenMuse keeps the interactive part: chat, the browser you can take over, plans
-you approve. Kody keeps the parts that should outlive one app and work from your
-other agents too.
-
-## What to put where
-
-Some things only make sense in OpenMuse. Browsing a site with you watching,
-filling a PDF from an email attachment, or drafting a calendar change you review
-on your phone all belong there.
-
-Some things belong in Kody because another agent (or no agent at all) will need
-them later:
-
-- **A preference you do not want to repeat.** "Our kids are 8 and 11, and we
-  prefer weekday mornings for outings." Saved as a Kody memory, it shows up
-  tomorrow in Claude or Cursor too.
-- **A credential an automation needs.** An API key for a service you script
-  against goes in Kody secrets, so your OpenMuse agent can use it in code
-  without reading it, and so can every other connected agent.
-- **Something you want every morning.** Work it out once in OpenMuse chat, then
-  save it as a Kody package with a job that emails you the result. It keeps
-  running whether or not your OpenMuse host is up.
-- **Something a provider should trigger.** A GitHub, Stripe, or Sentry event
-  lands on a Kody [webhook](/docs/triggers) and runs your package directly.
-
-There is some overlap. Both have memories, and both can watch a public page on a
-schedule. A simple rule: if only your OpenMuse agent will ever care, keep it in
-OpenMuse. If it should follow you to another agent, or run as plain code on a
-schedule, put it in Kody.
+Keep private browser sessions, desktop work, and review flows with OpenMuse.
+Save a reusable action to Kody if other agents or unattended jobs need it. Kody
+does not get access to OpenMuse's Chromium profile or local sandbox just by
+connecting MCP.
 
 ## Connect OpenMuse to Kody
 
@@ -212,18 +134,9 @@ OpenMuse's browser and computer tools.
 
 ## A worked example
 
-On your phone, you ask OpenMuse to read the school-trip email and research the
-aquarium exhibits. That part is pure OpenMuse: mail cards, a browser you can
-take over, a reply you review.
-
-Along the way you tell it the kids' ages and that weekday mornings work best.
-The agent saves that as a Kody memory. Next week, planning a different outing
-from Claude on your laptop, the agent already knows.
-
-Then you say, "Every Friday, email me free family events near us for the
-weekend." The agent works out the sources once, saves a Kody package, and
-schedules a job that emails you the result. Friday comes, the job runs on Kody's
-cloud with no model in the loop, and your OpenMuse server can be off.
+Read a trip email and review a reply in OpenMuse. With permission, put lasting
+preferences in Kody memory so another agent can retrieve them. Turn a repeated
+task into a Kody package and schedule only after the smoke test works.
 
 ## Things to know
 

@@ -11,28 +11,14 @@ category: platform
 
 # Agent inbox
 
-The homepage **Trigger it** card labeled Email is this example. Every Kody
-account already has an address. Mail that arrives there is stored and emits
-`email.message.received`. "Forward it to Kody" is a valid trigger for people and
-systems that can send email but cannot call an API.
+Route mail sent to a tagged Kody inbox address into a package subscription.
+Store the mail first, then let an enabled handler decide whether to brief an
+agent, extract a fact, or do nothing.
 
-The inbox is a door into a package you own. Conversations stay with your agent,
-and a package can wake that agent when a message needs one, the way Kent's
-grok-bot does below. To give people a familiar chat surface for your agent, see
-[Text your agent](./text-your-agent.md).
-
-Watch:
-[Kody Improves itself from your feedback](https://www.youtube.com/watch?v=QYOTz0P33tY)
-for one inbox that wakes an agent from mail.
-
-Live public behavior:
-[`@kentcdodds/grok-bot`](https://kody.codes/@kentcdodds/grok-bot)
-`./handle-email-message-received`. Mail to `kentcdodds+patch@inbox.kody.codes`
-wakes that bot with a thread briefing. Cold mail from strangers is ignored.
-Unaliased mail returns `{ handled: false }` so another subscriber can still run.
-
-The storage contract is [Email primitives](../use/email-primitives.md). The
-event contract is [Subscriptions and events](./package-subscriptions.md).
+Search Community for `grok-bot` to inspect an example that handles
+`./handle-email-message-received`. See
+[Email primitives](../use/email-primitives.md) for delivery and
+[Subscriptions](./package-subscriptions.md) for the event contract.
 
 ## The address
 
@@ -120,9 +106,9 @@ After publish, smoke-test from interactive MCP with
 Replay uses a stored inbound id. Fixture `params` are for synthetic envelopes.
 Pass exactly one of `params` or `email_message_id`.
 
-Kent's grok-bot handler:
+Example handler:
 
-- Wakes on `you+patch@…` when Kent is on the thread (From Kent, Kent on To/Cc,
+- Wakes on `you+patch@…` when the owner is on the thread (as sender or on To/Cc,
   or a later reply on an opened thread).
 - Ignores cold mail from strangers.
 - Returns `{ handled: false }` for unaliased mail so the Discord inbox
@@ -131,51 +117,27 @@ Kent's grok-bot handler:
 
 ## Example prompts
 
-**Build one**
-
-> Search Kody for agent inbox and email.message.received. I want a package that
-> watches my Kody inbox and only handles mail to
-> `{my-username}+todo@inbox.kody.codes`. On a match, store a one-line summary
-> and mail me a notify-self note. Ignore everything else. After publish,
-> smoke-test with packageSubscriptionDispatch on one stored message.
-
-**Wire a plus-tag to an existing agent**
-
-> Look at https://kody.codes/@kentcdodds/grok-bot and the
-> `./handle-email-message-received` export. I want the same plus-tag wake on my
-> account: mail to `{my-username}+patch@inbox.kody.codes` should brief my
-> connected agent. Do not invent a "chat with Kody" inbox.
-
-**Prove it from chat**
-
-> Import `kody:@kentcdodds/grok-bot/handle-email-message-received` with
-> `{ dryRun: true, message: { from_address: "me@example.com", to_addresses: ["me+patch@inbox.kody.codes"], subject: "Fwd: please look" } }`
-> only if that package is already mine. Otherwise fork first. Show me the
-> routing decision.
+> Build an inbox handler for `{my-username}+todo@inbox.kody.codes`. For enabled,
+> authenticated senders, store a one-line summary. For `+patch`, brief my agent
+> with the thread. Return `{ handled: false }` for unrelated tags. Add and run a
+> `dryRun` check without waking anyone.
 
 ## What you see
 
-| Surface                      | What it is for                                                        |
-| ---------------------------- | --------------------------------------------------------------------- |
-| `{you}@inbox.kody.codes`     | The address you give other people and systems                         |
-| `{you}+tag@inbox.kody.codes` | The same inbox, with a tag the handler can branch on                  |
-| `/@<slug>/-/email`           | Stored inbound and outbound copies, destinations, sender rules        |
-| `/@<slug>/-/activity`        | Subscription runs for `email.message.received`                        |
-| Chat (`execute`)             | `emailMessageSearch` / `emailMessageGet`, or a dry-run of the handler |
-
-The homepage card is a tile with the kicker **Email** and the title **Agent
-inbox**. It links here.
+Read stored messages in **Email**, approvals in **Waiting**, and actual handler
+runs in **Activity**. Use the package's **Triggers** tab to inspect sender
+rules.
 
 ## Where to go next
 
-- [Wake your agent](./wake-your-agent.md) — pick MCP Events, a webhook POST, or
+- [Wake your agent](./wake-your-agent.md) - pick MCP Events, a webhook POST, or
   email wake from what the agent's client supports.
-- [Email primitives](../use/email-primitives.md) — addressing, plus-tags,
+- [Email primitives](../use/email-primitives.md) - addressing, plus-tags,
   quotas, `emailSend` / `emailReply`. `emailReply` will not answer quarantined
   mail until you release it.
-- [Subscriptions and events](./package-subscriptions.md) — payload shape and
+- [Subscriptions and events](./package-subscriptions.md) - payload shape and
   synthetic dispatch.
-- [Email and memories](./first-win.md) — optional welcome-email loop. That
+- [Email and memories](./first-win.md) - optional welcome-email loop. That
   playbook does not create packages.
-- [Purchase thanks](./purchase-thanks.md) — the event sibling on the same
+- [Purchase thanks](./purchase-thanks.md) - the event sibling on the same
   homepage row.

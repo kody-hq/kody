@@ -10,31 +10,23 @@ category: platform
 
 # Kody Open API
 
-The Kody Open API and MCP `api` tool are available to every signed-in account.
-Call Kody over HTTPS at [api.kody.codes](https://api.kody.codes)
-(`/openapi.json` and `/v1/*`), run one operation from an agent with MCP `api`,
-or use `kody api` from a terminal. Interactive docs:
-[api-docs.kody.codes](https://api-docs.kody.codes).
-
-This page covers the three ways to call it, minting scoped API tokens, editing a
-Files page with `pagePatch`, and metering.
+Call Kody from a signed-in agent with MCP `api`, from a terminal with
+`kody api`, or over HTTPS at [api.kody.codes](https://api.kody.codes). Browse
+the schema at [api-docs.kody.codes](https://api-docs.kody.codes), then
+[mint a scoped token](#mint-a-scoped-api-token) for HTTPS or CI.
 
 ## What it is
 
-- **Kody Open API** — JSON HTTP at [api.kody.codes](https://api.kody.codes)
-  (`/openapi.json` and `/v1/*`).
-- **MCP `api` tool** — run one Open API operation (`operationId` + `params`)
-  from a connected agent. Use it to mint, list, and revoke scoped API tokens
-  (`tokenCreate` / `tokenList` / `tokenRevoke`). There is no account UI for
-  tokens.
-- **CLI `kody api`** — the same call from a terminal:
-  `kody api <operationId> --params '<json>'`. For large params, read them from a
-  file (`kody api pagePatch --params-file patch.json`) or pipe them in
-  (`cat patch.json | kody api pagePatch --params -`).
+| Surface | Request                                                                                    |
+| ------- | ------------------------------------------------------------------------------------------ |
+| HTTPS   | `/v1/*` with a Bearer token; schema at [openapi.json](https://api.kody.codes/openapi.json) |
+| MCP     | `api({ operationId, params })` as the signed-in user                                       |
+| CLI     | `kody api <operationId> --params '<json>'`                                                 |
 
-For CLI `--local` setup and usage (CapabilityProxy / package-graph), see
-[Local CLI execute](./local-execute.md) (`guide:local_execute`). That path is
-separate from Open API; some `/v1` routes exist so the CLI can hop to origin.
+For large CLI inputs, use `kody api pagePatch --params-file patch.json` or
+`cat patch.json | kody api pagePatch --params -`.
+[Local CLI execute](./local-execute.md) is separate; some `/v1` routes bridge it
+to Kody.
 
 ## Mint a scoped API token
 
@@ -130,9 +122,9 @@ A response with `ok: false` means nothing was written. It carries
 `current_revision_id` and `current` (the current page JSON with every block ID
 and kind):
 
-- `code: "revision_conflict"` — the page changed after your base. Rebuild the
+- `code: "revision_conflict"` - the page changed after your base. Rebuild the
   operations from `current`.
-- `code: "invalid_patch"` — the batch does not fit the page. Read `message` for
+- `code: "invalid_patch"` - the batch does not fit the page. Read `message` for
   the reason. `operation_index` is zero-based for an error such as an unknown
   block ID, or `null` for a batch-level error such as a final page over 250
   blocks.
@@ -150,11 +142,11 @@ still meters as usual.
 
 ## Where to go next
 
-- [api-docs.kody.codes](https://api-docs.kody.codes) — interactive OpenAPI
-- [API versioning and deprecation](./api-versioning.md) — `/v1` policy, windows,
+- [api-docs.kody.codes](https://api-docs.kody.codes) - interactive OpenAPI
+- [API versioning and deprecation](./api-versioning.md) - `/v1` policy, windows,
   `Retry-After` on `429`
-- [Local CLI execute](./local-execute.md) — `@kodycodes/cli execute --local`
-- [Runtime and efficiency](./platform-efficiency.md) — how cloud execute meters
+- [Local CLI execute](./local-execute.md) - `@kodycodes/cli execute --local`
+- [Runtime and efficiency](./platform-efficiency.md) - how cloud execute meters
   worker days
 - Contributor detail:
   [Open API architecture](../contributing/architecture/open-api.md)

@@ -12,20 +12,8 @@ lastVerified: 2026-08
 
 # Connect Salesforce
 
-Every connection is bring-your-own: you create a Connected App or External
-Client App in the org, register Kody's redirect URI, then finish OAuth on
-`/connect/oauth`.
-
-## What you get
-
-Once connected, you can ask Kody things like:
-
-- "Run this SOQL query and summarize the results."
-- "Describe the Contact sObject and list its custom fields."
-- "Show the Opportunity records that closed this month."
-
-Exact access depends on the Connected App scopes and the Salesforce user's
-permissions in that org.
+Create a Connected App or External Client App in each Salesforce org. Keep
+production and sandbox connections separate.
 
 ## Before you start
 
@@ -51,7 +39,7 @@ confidential web app.
    Client App Manager** and create a new app with OAuth enabled.
 2. Set the callback / redirect URI to exactly `https://kody.codes/connect/oauth`
    (a self-hosted deployment registers its own origin plus `/connect/oauth`).
-   Matching is exact — a trailing slash or `heykody.dev` host fails.
+   Matching is exact - a trailing slash or `heykody.dev` host fails.
 3. Select OAuth scopes that include `api`, `refresh_token`, and
    `offline_access`. Add more only when a workflow needs them.
 4. Copy the consumer key (client ID) and consumer secret (client secret). Paste
@@ -99,28 +87,17 @@ that connection instead of the default `salesforce` name.
 
 ## Verify
 
-After connecting, `communityFork` `@kody/salesforce` into your org and run the
-fork's smoke test from `execute` (pass `integrationName` when the connection is
-not named `salesforce`):
-
-```ts
-import smokeTest from 'kody:@<your-username>/salesforce/smoke-test'
-
-export default async function main() {
-	return smokeTest()
-}
-```
-
-A successful response confirms OAuth without returning profile PII. Once that
-passes, day-to-day calls go through package helpers such as `./query`,
-`./describe-sobject`, `./request`, and `./triage-error`.
+Fork `@kody/salesforce` and invoke `kody:@<your-org>/salesforce/smoke-test`;
+pass `integrationName` if the connection is not named `salesforce`. A successful
+test confirms OAuth without printing profile data. Then use `./query`,
+`./describe-sobject`, `./request`, or `./triage-error`.
 
 ## Scopes
 
 Space-delimited. The official connect link requests:
 
-- `api` — REST and SOAP API access for the authorized user
-- `refresh_token` and `offline_access` — a refresh token so Kody can keep
+- `api` - REST and SOAP API access for the authorized user
+- `refresh_token` and `offline_access` - a refresh token so Kody can keep
   calling after the access token expires
 
 Widen only when a later workflow needs extra Salesforce OAuth scopes, then
@@ -131,7 +108,7 @@ refresh.
 ## Troubleshooting
 
 - Redirect URI mismatch: the Connected App / External Client App callback must
-  be exactly `https://kody.codes/connect/oauth`. Do not register `heykody.dev` —
+  be exactly `https://kody.codes/connect/oauth`. Do not register `heykody.dev` -
   production callback and connect URLs are on `kody.codes`.
 - Sandbox authorize or token errors: the connect URL still points at
   `login.salesforce.com`. Rebuild it with `test.salesforce.com` and a distinct

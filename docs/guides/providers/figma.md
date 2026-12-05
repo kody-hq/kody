@@ -11,26 +11,8 @@ lastVerified: 2026-10
 
 # Connect Figma
 
-Figma has no built-in Kody OAuth app. Connect with bring-your-own OAuth
-(recommended) or a personal/plan access token, then call Figma through
-[`@kody/figma`](https://kody.codes/@kody/figma) over the Figma REST API.
-
-**Agents use Figma through Kody REST** (an OAuth integration or a PAT plus
-`@kody/figma`). This is **not** Figma's allowlisted remote MCP. Do not connect
-Figma's remote MCP for this path.
-
-## What you get
-
-Once connected, you can ask Kody things like:
-
-- "Summarize the Checkout file and list its top-level pages."
-- "List comments on this Figma design URL."
-- "Render the empty-state frame as a PNG."
-
-Exact capabilities depend on the OAuth scopes or token permissions you grant.
-
-> [!WATCH] https://youtu.be/b_jLu3FYkTI Watch: Give your agent Figma access with
-> Kody
+Use your own OAuth app for ongoing file and comment access, or a personal or
+plan access token for a Key-backed connection.
 
 ## Before you start
 
@@ -104,46 +86,11 @@ For a second account or token, use a distinct secret name such as
 
 ## Use the `@kody/figma` package and verify
 
-Credentials alone are not the finish. Fork
-[`@kody/figma`](https://kody.codes/@kody/figma), a public community package from
-the `@kody` org, so your automations call maintained helpers over Figma REST:
-
-1. Search for `@kody/figma` (or open the listing) and `communityFork` it into
-   your org (or click **Install**).
-2. Check the fork's README **Required setup**: Lane A expects an OAuth
-   integration named `figma`; Lane B expects secret `figmaPat`. Both need host
-   `api.figma.com`.
-3. Verify from `execute` (adjust the import to your fork):
-
-```ts
-import smokeTest from 'kody:@<your-username>/figma/smoke-test'
-
-export default async function main() {
-	return smokeTest()
-}
-```
-
-A successful live response looks like `{ ok: true, live: true, … }` without
-returning account PII. Without credentials, smoke-test still returns setup URLs
-so the package stays forkable before anyone connects.
-
-Optional OAuth-only probe with the raw runtime helper:
-
-```ts
-import { createAuthenticatedFetch } from 'kody:runtime'
-
-export default async function main() {
-	const figmaFetch = await createAuthenticatedFetch('figma')
-	const response = await figmaFetch('https://api.figma.com/v1/me')
-	if (!response.ok) {
-		throw new Error(
-			`Figma smoke test failed: ${response.status} ${await response.text()}`,
-		)
-	}
-	const me = (await response.json()) as { id?: string; handle?: string }
-	return { id: me.id, handle: me.handle }
-}
-```
+Fork [`@kody/figma`](https://kody.codes/@kody/figma). Its README expects OAuth
+`figma` or Key `figmaPat` and host `api.figma.com`. Invoke
+`kody:@<your-org>/figma/smoke-test` and expect `ok: true, live: true`. Without a
+credential it returns setup URLs. For a raw OAuth check, fetch
+`https://api.figma.com/v1/me`.
 
 ## Scopes
 
@@ -180,6 +127,4 @@ scope and the next setup URL.
 
 ## Related
 
-- [Integration bootstrap](../integration-bootstrap.md)
-- [OAuth](../oauth.md)
-- [`@kody/figma` listing](https://kody.codes/@kody/figma)
+[Integration bootstrap](../integration-bootstrap.md) and [OAuth](../oauth.md).
