@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -619,6 +620,11 @@ export function runWrangler(args: Array<string>, options?: WranglerRunOptions) {
 	})
 
 	const status = result.status ?? 1
+	if (
+		status === 0 &&
+		(args[1] === 'create' || args[2] === 'create' || args[3] === 'set')
+	)
+		resourceMutations++
 	const stdout = result.stdout ?? ''
 	const stderr = result.stderr ?? ''
 	const timeoutMessage =
@@ -1138,6 +1144,24 @@ export async function ensureR2BucketLifecycle({
 		console.error(`[dry-run] set R2 lifecycle for ${name}`)
 		return { name, policy }
 	}
+	const { CLOUDFLARE_ACCOUNT_ID: accountId, CLOUDFLARE_API_TOKEN: apiToken } =
+		process.env
+	if (!run && accountId && apiToken) {
+		const actual = await cloudflareApiRequest<R2LifecyclePolicyDocument>({
+			accountId,
+			apiToken,
+			pathname: `/r2/buckets/${encodeURIComponent(name)}/lifecycle`,
+		})
+		const normalize = (document: R2LifecyclePolicyDocument) =>
+			[...document.rules].sort((a, b) =>
+				String(a.id).localeCompare(String(b.id)),
+			)
+		if (
+			actual.result &&
+			isDeepStrictEqual(normalize(actual.result), normalize(policy))
+		)
+			return { name, policy }
+	}
 
 	const tempDir = mkdtempSync(path.join(os.tmpdir(), 'kody-r2-lifecycle-'))
 	const policyPath = path.join(tempDir, 'lifecycle.json')
@@ -1414,6 +1438,11 @@ type CloudflareApiRequestInput = {
 	now?: () => number
 }
 
+let resourceMutations = 0
+export function countResourceMutations() {
+	return resourceMutations
+}
+
 async function cloudflareApiRequestOnce<T>(input: CloudflareApiRequestInput) {
 	const baseUrl = input.apiBaseUrl ?? 'https://api.cloudflare.com/client/v4'
 	const url = `${baseUrl.replace(/\/$/, '')}/accounts/${encodeURIComponent(input.accountId)}${input.pathname}`
@@ -1460,6 +1489,7 @@ async function cloudflareApiRequestOnce<T>(input: CloudflareApiRequestInput) {
 				`Cloudflare API request failed (${response.status}): ${error?.message ?? error?.code ?? input.pathname}`,
 			)
 		}
+		if (input.method && input.method !== 'GET') resourceMutations++
 		return payload
 	} finally {
 		clearTimeout(timeout)
@@ -1559,6 +1589,7 @@ async function cloudflareRootApiRequestOnce<T>(
 				`Cloudflare API request failed (${response.status}): ${error?.message ?? error?.code ?? input.pathname}`,
 			)
 		}
+		if (input.method && input.method !== 'GET') resourceMutations++
 		return payload
 	} finally {
 		clearTimeout(timeout)

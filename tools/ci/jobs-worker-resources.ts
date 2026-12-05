@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 import {
+	countResourceMutations,
 	ensureCloudflareQueue,
 	fail,
 	listCloudflareQueues,
@@ -330,6 +331,7 @@ async function ensureJobsWorkerResources(options: CliOptions) {
 
 	// Emit GitHub Actions-friendly outputs (stdout only).
 	console.log(`jobs_wrangler_config=${options.outConfigPath}`)
+	console.log(`resource_mutations=${countResourceMutations()}`)
 	console.log(`jobs_worker_name=${workerName}`)
 	console.log(`jobs_d1_database_name=${d1.name}`)
 	console.log(`jobs_d1_database_id=${d1.id}`)

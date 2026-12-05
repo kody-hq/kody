@@ -539,6 +539,21 @@ live version IDs, the checked-out commit, and the migration heads to
 `refs/heads/deploy-state/production`. Each state commit contains `release.json`;
 its first-parent history is the ledger.
 
+Production reconciliation requires `DEPLOY_RECONCILE_KEY` in the production
+environment. Generate a random 32-byte value, encoded as 64 hexadecimal
+characters. Allow the deploy workflow to write
+`refs/heads/deploy-state/reconcile-*`. These refs store authenticated encrypted
+state, including generated configuration and keyed fingerprints, never Worker
+secret values. Rotating the key requires retiring the old reconcile refs with an
+approved operator before the next deploy can seed new state.
+
+The daily production reconciliation workflow bypasses the resource cache and
+checks managed secret bindings against the last sync. It fails on drift so the
+existing default-branch `@kody/ci-cards` integration opens a Factory card.
+Cloudflare does not expose deployed secret values, so this audit can detect
+missing managed bindings, not out-of-band value changes. Use GitHub's production
+secrets as the source of truth for rotations.
+
 To roll back, dispatch **Approved production Worker operation** on `main` with
 operation and confirmation both set to `rollback`. Review and approve the
 waiting job. It restores the newest recorded tuple other than the one already

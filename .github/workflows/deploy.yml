@@ -94,6 +94,7 @@ jobs:
         ${{ steps.sha_guard.outputs.deploy_nx_cache_worker }}
       capability_vector_reindex_required:
         ${{ steps.resources.outputs.capability_vector_reindex_required }}
+      reindex_state: ${{ steps.resources.outputs.reindex_state }}
       deploy_url: ${{ steps.deploy.outputs.url }}
     environment:
       name: production
@@ -124,7 +125,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '5'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '6'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -562,11 +563,12 @@ jobs:
         if: steps.sha_guard.outputs.deploy_jobs == 'true'
         id: jobs_resources
         env:
+          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          node tools/ci/jobs-worker-resources.ts ensure --env production --out-config packages/jobs-worker/wrangler-production.generated.json | tee -a "$GITHUB_OUTPUT"
+          node tools/ci/reconcile-inputs.ts jobs
 
       - name: 🗄️ Apply D1 Migrations (jobs)
         if: steps.sha_guard.outputs.deploy_jobs == 'true'
@@ -595,6 +597,8 @@ jobs:
       - name: 🔐 Sync jobs worker secrets
         if: steps.sha_guard.outputs.deploy_jobs == 'true'
         env:
+          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
+          DEPLOY_SECRET_SYNC_TARGET: kody-jobs
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_CONFIG:
@@ -724,6 +728,7 @@ jobs:
         if: steps.product_workers.outputs.deploy == 'true'
         id: resources
         env:
+          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           APP_BASE_URL: ${{ vars.APP_BASE_URL }}
           # Legacy app hostnames kept attached (and optionally redirected)
@@ -748,7 +753,7 @@ jobs:
             ${{ secrets.PACKAGE_APP_ZONE_ID || vars.PACKAGE_APP_ZONE_ID }}
         run: |
           set -euo pipefail
-          node tools/ci/production-resources.ts ensure --out-config packages/worker/wrangler-production.generated.json | tee -a "$GITHUB_OUTPUT"
+          node tools/ci/reconcile-inputs.ts origin
 
       - name: Require steady-state Worker topology
         if: steps.product_workers.outputs.deploy == 'true'
@@ -824,6 +829,9 @@ jobs:
       - name: 🔐 Sync Cloudflare Secrets (bulk)
         if: steps.product_workers.outputs.deploy == 'true'
         env:
+          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
+          DEPLOY_SECRET_SYNC_TARGET: kody-production
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_APP_API_TOKEN: ${{ secrets.CLOUDFLARE_APP_API_TOKEN }}
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
@@ -862,8 +870,8 @@ jobs:
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
         run: >
-          node tools/ci/sync-worker-secrets.ts --env production --config
-          "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
+          node tools/ci/sync-worker-secrets.ts --versioned --env production
+          --config "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
           --set-from-env-optional SECRET_STORE_KEY --set-from-env-optional
           AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env
           CLOUDFLARE_API_TOKEN=CLOUDFLARE_APP_API_TOKEN --set-from-env-optional
@@ -904,11 +912,11 @@ jobs:
       # COOKIE_SECRET to kody-runtime-production while deploy uploads
       # kody-runtime. Preview uses the same empty-env pin.
       - name: 🔐 Sync Cloudflare Secrets to runtime worker (bulk)
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_runtime == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
+        if: steps.product_workers.outputs.deploy == 'true'
         env:
+          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
+          DEPLOY_SECRET_SYNC_TARGET: kody-runtime
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_RUNTIME_API_TOKEN:
             ${{ secrets.CLOUDFLARE_RUNTIME_API_TOKEN }}
@@ -920,8 +928,8 @@ jobs:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           PACKAGE_APP_TICKET_KEYS: ${{ secrets.PACKAGE_APP_TICKET_KEYS }}
         run: >
-          node tools/ci/sync-worker-secrets.ts --env "" --name kody-runtime
-          --config "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
+          node tools/ci/sync-worker-secrets.ts --versioned --env "" --name
+          kody-runtime --config "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
           --set-from-env-optional SECRET_STORE_KEY --set-from-env-optional
           AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env
           CLOUDFLARE_API_TOKEN=CLOUDFLARE_RUNTIME_API_TOKEN
@@ -931,15 +939,11 @@ jobs:
       # Objects execute capabilities that need OAuth, Stripe, and the rest.
       # --env "" with --name: same wrangler suffix pitfall as runtime.
       - name: 🔐 Sync Cloudflare Secrets to platform worker (bulk)
-        if: >-
-          steps.product_workers.outputs.deploy == 'true' &&
-          (steps.sha_guard.outputs.deploy_platform == 'true' ||
-            steps.resources.outputs.origin_deploy_mode == 'fresh')
+        if: steps.product_workers.outputs.deploy == 'true'
         env:
-          # A fresh account has no Worker version for versions secret bulk to patch.
-          PLATFORM_SECRET_MODE:
-            ${{ steps.resources.outputs.origin_deploy_mode != 'fresh' &&
-            '--versioned' || '' }}
+          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
+          DEPLOY_SECRET_SYNC_TARGET: kody-platform
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_APP_API_TOKEN: ${{ secrets.CLOUDFLARE_APP_API_TOKEN }}
           WRANGLER_CONFIG:
@@ -976,8 +980,7 @@ jobs:
             ${{ secrets.CLOUDFLARE_OBSERVABILITY_READ_TOKEN }}
           ECP_FRAME_SIGNING_KEYS: ${{ secrets.ECP_FRAME_SIGNING_KEYS }}
         run: >
-          node tools/ci/sync-worker-secrets.ts
-          ${PLATFORM_SECRET_MODE:+$PLATFORM_SECRET_MODE} --env "" --name
+          node tools/ci/sync-worker-secrets.ts --versioned --env "" --name
           kody-platform --config "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
           --set-from-env-optional SECRET_STORE_KEY --set-from-env-optional
           AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env
@@ -1390,6 +1393,7 @@ jobs:
           # tools/ci/wrangler-log-scan-secrets.node.test.ts keeps this in sync.
           WRANGLER_LOG_SCAN_SECRETS: >-
             {"AI_GATEWAY_ID": ${{ toJSON(secrets.AI_GATEWAY_ID) }},
+            "DEPLOY_RECONCILE_KEY": ${{ toJSON(secrets.DEPLOY_RECONCILE_KEY) }},
             "CAPABILITY_REINDEX_SECRET": ${{
             toJSON(secrets.CAPABILITY_REINDEX_SECRET) }},
             "CLOUDFLARE_API_TOKEN": ${{ toJSON(secrets.CLOUDFLARE_API_TOKEN) }},
@@ -1471,6 +1475,8 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🧭 Full vector reindex (new metadata indexes)
     timeout-minutes: 30
+    permissions:
+      contents: write
     # Vectorize only filters vectors upserted after a metadata index exists.
     # When the deploy just added metadata indexes to the production index,
     # force-reindex every vector kind once so filtered queries (builtin
@@ -1510,6 +1516,12 @@ jobs:
             exit 1
           fi
           node tools/ci/reindex-capabilities.ts --url "$DEPLOY_URL" --force --max-sweeps 60
+
+      - name: Record completed full reindex
+        env:
+          DEPLOY_RECONCILE_KEY: ${{ secrets.DEPLOY_RECONCILE_KEY }}
+          REINDEX_STATE: ${{ needs.deploy.outputs.reindex_state }}
+        run: node tools/ci/reconcile-inputs.ts reindex-complete
 
   deploy-status-worker:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}

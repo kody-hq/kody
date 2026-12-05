@@ -14,7 +14,7 @@ test('backfill resumes apply and bounded verification before opening either gate
 	sqlite.exec(
 		readFileSync(
 			new URL(
-				'../../migrations/0354-data-backfill-progress.sql',
+				'../../migrations/0355-data-backfill-progress.sql',
 				import.meta.url,
 			),
 			'utf8',
