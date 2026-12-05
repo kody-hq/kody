@@ -101,8 +101,12 @@ Use `runList` and read `metadata.executionContext.timing`:
   queueing, or transport overhead. Storage set dispatch includes
   `storageAuthorityMs` for package binding and tool setup, `storageLimitMs` for
   the live entitlement read, `storageUsageMs` for outside-bucket usage, and
-  `storageSetRpcMs` for the limited write RPC. These optional slices are nested
-  and do not add to server totals.
+  `storageSetRpcMs` for the limited write RPC. Within `storageUsageMs`,
+  `storageUsageMeterMs` (UserMeter) and `storageUsageInventoryMs` (D1 bucket
+  inventory) run in parallel and appear when the usage snapshot is read.
+  `storageUsageProbeMs` covers live estimate reads and retries, and appears only
+  when buckets need probing. These optional slices are nested and do not add to
+  server totals.
 - `hopOps` ranks up to 20 operation keys by total sampled time, plus `other`.
   `hopSlowest` keeps up to ten slow hops with run-relative start offsets.
   Together these lists occupy at most 8 KiB. Operation keys contain no arguments

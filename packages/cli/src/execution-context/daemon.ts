@@ -106,6 +106,9 @@ export type HopSample = {
 	storageAuthorityMs?: number
 	storageLimitMs?: number
 	storageUsageMs?: number
+	storageUsageMeterMs?: number
+	storageUsageInventoryMs?: number
+	storageUsageProbeMs?: number
 	storageSetRpcMs?: number
 }
 
@@ -180,6 +183,9 @@ function hopSample(
 		storageAuthorityMs: 'storage_authority',
 		storageLimitMs: 'storage_limit',
 		storageUsageMs: 'storage_usage',
+		storageUsageMeterMs: 'storage_usage_meter',
+		storageUsageInventoryMs: 'storage_usage_inventory',
+		storageUsageProbeMs: 'storage_usage_probe',
 		storageSetRpcMs: 'storage_set_rpc',
 	} as const
 	for (const [key, name] of Object.entries(named)) {

@@ -291,7 +291,7 @@ test('hop recordings attribute time outside the session and inside storage dispa
 			new Response('', {
 				headers: {
 					'Server-Timing':
-						'auth;dur=30, lease;dur=20, lease_session;dur=4, operation;dur=40, dispatch;dur=36, storage_authority;dur=5, storage_limit;dur=7, storage_usage;dur=8, storage_set_rpc;dur=11',
+						'auth;dur=30, lease;dur=20, lease_session;dur=4, operation;dur=40, dispatch;dur=36, storage_authority;dur=5, storage_limit;dur=7, storage_usage;dur=8, storage_usage_meter;dur=5, storage_usage_inventory;dur=6, storage_usage_probe;dur=2, storage_set_rpc;dur=11',
 				},
 			}),
 	})
@@ -307,5 +307,8 @@ test('hop recordings attribute time outside the session and inside storage dispa
 	assert.equal(sample?.storageAuthorityMs, 5)
 	assert.equal(sample?.storageLimitMs, 7)
 	assert.equal(sample?.storageUsageMs, 8)
+	assert.equal(sample?.storageUsageMeterMs, 5)
+	assert.equal(sample?.storageUsageInventoryMs, 6)
+	assert.equal(sample?.storageUsageProbeMs, 2)
 	assert.equal(sample?.storageSetRpcMs, 11)
 })

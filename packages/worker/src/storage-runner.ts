@@ -1790,18 +1790,23 @@ export async function assertStorageRunnerWriteWithinEntitlement(input: {
 async function readStorageEntitlementUsageSnapshot(input: {
 	env: Env
 	userId: OwnerId
+	serverTiming?: Array<ServerTimingEntry>
 }): Promise<StorageEntitlementUsageSnapshot> {
 	const [meterBytes, bucketEstimates] = await Promise.all([
-		readStorageBytesFromUserMeter({
-			db: input.env.APP_DB,
-			env: input.env,
-			userId: input.userId,
-			now: new Date(),
-		}),
-		listUserStorageBucketEstimates({
-			env: input.env,
-			userId: input.userId,
-		}),
+		pushServerTiming(input.serverTiming, 'storage_usage_meter', () =>
+			readStorageBytesFromUserMeter({
+				db: input.env.APP_DB,
+				env: input.env,
+				userId: input.userId,
+				now: new Date(),
+			}),
+		),
+		pushServerTiming(input.serverTiming, 'storage_usage_inventory', () =>
+			listUserStorageBucketEstimates({
+				env: input.env,
+				userId: input.userId,
+			}),
+		),
 	])
 	return {
 		meterBytes,
@@ -1825,6 +1830,7 @@ async function readStorageBytesOutsideBucket(input: {
 	userId: OwnerId
 	storageId: string
 	cache: StorageBytesEntitlementRunCache
+	serverTiming?: Array<ServerTimingEntry>
 }): Promise<number> {
 	const cache = input.cache
 	if (!cache.usage) {
@@ -1847,32 +1853,40 @@ async function readStorageBytesOutsideBucket(input: {
 			bucketsToProbe.push({ storageId, kind: bucket.kind })
 		}
 	}
-	for (
-		let offset = 0;
-		offset < bucketsToProbe.length;
-		offset += maxConcurrentStorageEstimateReads
-	) {
-		const chunk = bucketsToProbe.slice(
-			offset,
-			offset + maxConcurrentStorageEstimateReads,
+	if (bucketsToProbe.length > 0) {
+		await pushServerTiming(
+			input.serverTiming,
+			'storage_usage_probe',
+			async () => {
+				for (
+					let offset = 0;
+					offset < bucketsToProbe.length;
+					offset += maxConcurrentStorageEstimateReads
+				) {
+					const chunk = bucketsToProbe.slice(
+						offset,
+						offset + maxConcurrentStorageEstimateReads,
+					)
+					const estimates = await readStorageEstimateChunkWithRetry({
+						env: input.env,
+						userId: input.userId,
+						buckets: chunk,
+						reportOperation: 'storage_entitlement_baseline',
+					})
+					for (const [index, estimate] of estimates.entries()) {
+						const storageId = chunk[index]?.storageId
+						if (!storageId) continue
+						cache.bucketBytes.set(storageId, estimate.estimatedBytes)
+						recordStorageBucketEstimate({
+							env: input.env,
+							userId: input.userId,
+							storageId,
+							estimatedBytes: estimate.estimatedBytes,
+						})
+					}
+				}
+			},
 		)
-		const estimates = await readStorageEstimateChunkWithRetry({
-			env: input.env,
-			userId: input.userId,
-			buckets: chunk,
-			reportOperation: 'storage_entitlement_baseline',
-		})
-		for (const [index, estimate] of estimates.entries()) {
-			const storageId = chunk[index]?.storageId
-			if (!storageId) continue
-			cache.bucketBytes.set(storageId, estimate.estimatedBytes)
-			recordStorageBucketEstimate({
-				env: input.env,
-				userId: input.userId,
-				storageId,
-				estimatedBytes: estimate.estimatedBytes,
-			})
-		}
 	}
 	let bytes = usage.meterBytes
 	for (const [storageId, bucket] of usage.buckets) {
@@ -1945,6 +1959,7 @@ export async function writeStorageWithinEntitlement<T>(input: {
 					userId: input.userId,
 					storageId: input.storageId,
 					cache,
+					serverTiming: input.serverTiming,
 				}),
 			)
 		: 0
