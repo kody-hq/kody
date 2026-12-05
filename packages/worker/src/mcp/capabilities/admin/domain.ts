@@ -65,6 +65,7 @@ import { adminDeadLetterQueueListCapability } from './admin-dead-letter-queue-li
 import { adminDeadLetterQueuePeekCapability } from './admin-dead-letter-queue-peek.ts'
 import { adminDeadLetterQueuePurgeCapability } from './admin-dead-letter-queue-purge.ts'
 import { adminDeadLetterQueueReplayCapability } from './admin-dead-letter-queue-replay.ts'
+import { adminWebhookDeliveryLedgerResetCapability } from './admin-webhook-delivery-ledger-reset.ts'
 import { adminUserUsageCapability } from './admin-user-usage.ts'
 import { adminFleetErrorRateCapability } from './admin-fleet-error-rate.ts'
 import { adminOrgUsageCapability } from './admin-org-usage.ts'
@@ -348,6 +349,7 @@ export const adminDomain = defineDomain({
 		adminDeadLetterQueueReplayCapability,
 		adminDeadLetterQueueAckCapability,
 		adminDeadLetterQueuePurgeCapability,
+		adminWebhookDeliveryLedgerResetCapability,
 		adminCommunityActivityListCapability,
 		adminCommunityOrphanForksCleanupCapability,
 		adminOrphanPackageStorageCleanupCapability,

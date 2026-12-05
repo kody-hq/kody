@@ -207,14 +207,28 @@ flag and hash the `{ webhook, request }` envelope. Transient ledger
 lookup/terminal-persistence failures, still-in-progress replays, and other
 pre-execution infrastructure codes (`idempotency_conflict_unresolved`,
 `artifact_preparation_failed`, … — see
-`readPreExecutionPackageInvocationInfrastructureCode`) are retried. On the last
-consumer attempt (`max_retries`, currently 10) those retries record a visible
-`webhook` Activity failure (`invocation_retry_exhausted`, with diagnostic logs)
-and ack instead of falling through to the dead-letter queue. Terminal package
-errors are recorded with logs and acknowledged. A missing spilled body is a
-terminal failure (`ack_queue_payload_missing`). The consumer runs the export
-with `backgroundExecutorTimeoutMs` (5 minutes), so genuinely longer package work
-ends as an explicit timeout rather than an unknown interrupted outcome. Sync
+`readPreExecutionPackageInvocationInfrastructureCode`), plus
+`authorization_unavailable`, are retried. Those retries are bounded to the
+consumer's budget (`max_retries`, currently 10, 30 seconds apart). On the last
+attempt they record a visible `webhook` Activity failure
+(`invocation_retry_exhausted`, with diagnostic logs) and the delivery parks in
+`kody-webhook-dispatch-dlq`. A terminal platform fault (any
+`readRetryablePackageInvocationInfrastructureCode` code, such as
+`durable_object_reset`) also parks after its Activity row. Parking keeps a
+spilled body for 14 days. Nothing parked reruns on its own: it runs again only
+when an admin calls `adminDeadLetterQueueReplay` (same delivery id) or the
+provider redelivers. Terminal package errors and real permission denials are
+recorded with logs, acknowledged, and their body is deleted.
+
+For a platform fault the package-invocation ledger frees the key instead of
+saving a terminal failure. Freeing a key never starts a run; it only lets an
+explicit replay or provider redelivery of the same delivery id execute instead
+of replaying the saved failure. Failures saved before this change can be cleared
+per delivery with `adminWebhookDeliveryLedgerReset` (dry run by default; only
+`failed` records are deleted). A missing spilled body is a terminal failure
+(`ack_queue_payload_missing`). The consumer runs the export with
+`backgroundExecutorTimeoutMs` (5 minutes), so genuinely longer package work ends
+as an explicit timeout rather than an unknown interrupted outcome. Sync
 deliveries keep the 90s interactive budget behind the 30s
 `webhookSyncInvocationTimeoutMs` race. `webhook` run records use a 10-minute
 stale-`running` TTL so a full-length ack run is not reconciled early.

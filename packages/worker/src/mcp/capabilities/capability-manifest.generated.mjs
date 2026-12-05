@@ -34480,6 +34480,133 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminDeadLetterQueuePurgeOutput = {\n\tqueue: string\n\tpurged_count: number\n\tmessage_ids: Array<string>\n\t/** Parked messages still in the queue. Call purge again while > 0. */\n\tremaining_count: number\n\toutcome: \"purged\"\n}"
 				},
 				{
+					"name": "adminWebhookDeliveryLedgerReset",
+					"domain": "admin",
+					"description": "List, then optionally delete, the saved failed package-invocation results for provider delivery ids on one webhook endpoint. A provider redelivery reuses the delivery id, so Kody replays a saved failure instead of running the export again; deleting it lets the redelivery run. Only failed records are deleted; others are reported. Defaults to a dry run. Admin-only and audit-logged.",
+					"keywords": [
+						"admin",
+						"webhook",
+						"redelivery",
+						"replay",
+						"idempotency",
+						"ledger"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"owner_id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{64}$",
+								"description": "Org id that owns the webhook endpoint."
+							},
+							"endpoint_id": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"delivery_ids": {
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 200
+								},
+								"description": "Provider delivery ids (the header named by the webhook replay.deliveryIdHeader)."
+							},
+							"apply": {
+								"default": false,
+								"description": "false lists the saved records; true deletes the failed ones.",
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"owner_id",
+							"endpoint_id",
+							"delivery_ids"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"endpoint_id": {
+								"type": "string"
+							},
+							"applied": {
+								"type": "boolean"
+							},
+							"records": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"delivery_id": {
+											"type": "string"
+										},
+										"invocation_id": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string"
+										},
+										"export_name": {
+											"type": "string"
+										},
+										"created_at": {
+											"type": "string"
+										},
+										"deleted": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"delivery_id",
+										"invocation_id",
+										"status",
+										"export_name",
+										"created_at",
+										"deleted"
+									],
+									"additionalProperties": false
+								}
+							},
+							"unmatched_delivery_ids": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"deleted_count": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						},
+						"required": [
+							"endpoint_id",
+							"applied",
+							"records",
+							"unmatched_delivery_ids",
+							"deleted_count"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminWebhookDeliveryLedgerResetInput = {\n\t/** Org id that owns the webhook endpoint. */\n\towner_id: string\n\tendpoint_id: string\n\t/** Provider delivery ids (the header named by the webhook replay.deliveryIdHeader). */\n\tdelivery_ids: Array<string>\n\t/** false lists the saved records; true deletes the failed ones. */\n\tapply?: boolean\n}",
+					"outputTypeDefinition": "type AdminWebhookDeliveryLedgerResetOutput = {\n\tendpoint_id: string\n\tapplied: boolean\n\trecords: Array<{\n\tdelivery_id: string\n\tinvocation_id: string\n\tstatus: string\n\texport_name: string\n\tcreated_at: string\n\tdeleted: boolean\n}>\n\tunmatched_delivery_ids: Array<string>\n\tdeleted_count: number\n}"
+				},
+				{
 					"name": "adminCommunityActivityList",
 					"domain": "admin",
 					"description": "List admin-only metadata about who forked or rated public packages in the Community catalog and when. Fork rows include both agent forks and one-click installs because the existing data model records both identically. Returns no package source, rating notes, secrets, or unrelated user content.",

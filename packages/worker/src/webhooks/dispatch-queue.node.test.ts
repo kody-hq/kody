@@ -30,7 +30,18 @@ const mocks = vi.hoisted(() => ({
 	getRunRecord: vi.fn(
 		async (..._args: Array<unknown>): Promise<unknown> => null,
 	),
+	parkDeadLetterMessage: vi.fn(async (..._args: Array<unknown>) => {}),
 }))
+
+vi.mock('#worker/dead-letter/store.ts', async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import('#worker/dead-letter/store.ts')>()
+	return {
+		...actual,
+		parkDeadLetterMessage: (...args: Array<unknown>) =>
+			mocks.parkDeadLetterMessage(...args),
+	}
+})
 
 vi.mock('#worker/run-records/service.ts', async (importOriginal) => {
 	const actual =
@@ -132,6 +143,14 @@ function createBatch(messages: Array<ReturnType<typeof createQueueMessage>>) {
 	} as unknown as MessageBatch<unknown>
 }
 
+const emptyKvEnv = {
+	BUNDLE_ARTIFACTS_KV: {
+		get: async () => null,
+		put: async () => {},
+		delete: async () => {},
+	},
+} as unknown as Env
+
 const handledResponse = {
 	status: 200,
 	body: { ok: true, result: { handled: true } },
@@ -172,7 +191,7 @@ test('ack webhook work outlives the old waitUntil window and persists a terminal
 	)
 	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
 
-	const processing = processWebhookDispatch(createMessage(), {} as Env)
+	const processing = processWebhookDispatch(createMessage(), emptyKvEnv)
 	await vi.advanceTimersByTimeAsync(30_000)
 	expect(mocks.recordWebhookDelivery).not.toHaveBeenCalled()
 	await vi.advanceTimersByTimeAsync(1_000)
@@ -217,7 +236,7 @@ test('queue retries incomplete terminal persistence and acks terminal outcomes',
 
 	await handleWebhookDispatchQueue(
 		createBatch([retry, artifactRetry, terminal, persistenceFailure, invalid]),
-		{} as Env,
+		emptyKvEnv,
 	)
 
 	expect(
@@ -243,7 +262,7 @@ test('queue records a terminal failure when retryable artifact prep is exhausted
 	const exhausted = createQueueMessage('exhausted', createMessage())
 	exhausted.attempts = webhookDispatchMaxRetries
 
-	await handleWebhookDispatchQueue(createBatch([exhausted]), {} as Env)
+	await handleWebhookDispatchQueue(createBatch([exhausted]), emptyKvEnv)
 
 	expect(queueOutcome(exhausted)).toEqual(acked)
 	expect(mocks.recordWebhookDelivery).toHaveBeenCalledWith(
@@ -285,7 +304,7 @@ test('ack retries pass deliveryId as claimOwner so a dead attempt can be taken o
 	const retry = createQueueMessage('owner-retry', message)
 	retry.attempts = 2
 
-	await handleWebhookDispatchQueue(createBatch([retry]), {} as Env)
+	await handleWebhookDispatchQueue(createBatch([retry]), emptyKvEnv)
 
 	expect(mocks.dispatchWebhookInvocation).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -313,7 +332,7 @@ test('exhausted invocation_in_progress records a visible failed delivery', async
 	const exhausted = createQueueMessage('in-progress-exhausted', createMessage())
 	exhausted.attempts = webhookDispatchMaxRetries
 
-	await handleWebhookDispatchQueue(createBatch([exhausted]), {} as Env)
+	await handleWebhookDispatchQueue(createBatch([exhausted]), emptyKvEnv)
 
 	expect(queueOutcome(exhausted)).toEqual(acked)
 	expect(mocks.recordWebhookDelivery).toHaveBeenCalledWith(
@@ -336,6 +355,263 @@ test('exhausted invocation_in_progress records a visible failed delivery', async
 			]),
 		}),
 	)
+})
+
+test('authorization_unavailable retries inside the queue budget, then parks with its body kept and is never rerun automatically', async () => {
+	const unavailable = {
+		status: 503,
+		body: {
+			ok: false,
+			error: {
+				code: 'authorization_unavailable',
+				message:
+					'Kody could not verify permissions for this request (authorization_unavailable). Retry after 30 seconds.',
+			},
+		},
+	}
+	mocks.dispatchWebhookInvocation.mockResolvedValue(unavailable)
+	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
+	mocks.parkDeadLetterMessage.mockClear()
+	const payloadKvKey = webhookDispatchPayloadKvKey('user-1', 'delivery-1')
+	const puts: Array<[string, string, unknown]> = []
+	const deletes: Array<string> = []
+	const kv = {
+		get: async (key: string) =>
+			key === payloadKvKey ? '{"event":"error"}' : null,
+		put: async (key: string, value: string, options: unknown) =>
+			void puts.push([key, value, options]),
+		delete: async (key: string) => void deletes.push(key),
+	}
+	const spilled = { ...createMessage(), payloadKvKey }
+	spilled.params = {
+		...spilled.params,
+		request: { ...spilled.params.request, body: '', json: null },
+	}
+	const env = { BUNDLE_ARTIFACTS_KV: kv, APP_DB: {} } as unknown as Env
+
+	const early = createQueueMessage('early', spilled)
+	await handleWebhookDispatchQueue(createBatch([early]), env)
+	expect(queueOutcome(early)).toEqual(retried)
+	expect(mocks.parkDeadLetterMessage).not.toHaveBeenCalled()
+
+	const last = createQueueMessage('last', spilled)
+	last.attempts = webhookDispatchMaxRetries
+	await handleWebhookDispatchQueue(createBatch([last]), env)
+	expect(queueOutcome(last)).toEqual(acked)
+	expect(mocks.parkDeadLetterMessage).toHaveBeenCalledTimes(1)
+	expect(mocks.parkDeadLetterMessage).toHaveBeenCalledWith(
+		env.APP_DB,
+		expect.objectContaining({
+			deadLetterQueue: 'kody-webhook-dispatch-dlq',
+			messageId: 'last',
+			sourceQueue: 'kody-webhook-dispatch',
+			bodyJson: JSON.stringify(spilled),
+		}),
+	)
+	expect(puts).toEqual([
+		[payloadKvKey, '{"event":"error"}', { expirationTtl: 14 * 24 * 60 * 60 }],
+	])
+	expect(deletes).not.toContain(payloadKvKey)
+	expect(mocks.recordWebhookDelivery).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			outcome: 'failed',
+			error: 'invocation_retry_exhausted',
+			invocationErrorCode: 'authorization_unavailable',
+		}),
+	)
+})
+
+test('a real permission denial is a terminal failure: acked, body deleted, not parked', async () => {
+	mocks.dispatchWebhookInvocation.mockResolvedValue({
+		status: 500,
+		body: {
+			ok: false,
+			error: {
+				code: 'execution_failed',
+				message:
+					'Kody returned insufficient_scope: your org role does not grant "package:execute".',
+			},
+		},
+	})
+	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
+	mocks.parkDeadLetterMessage.mockClear()
+	const payloadKvKey = webhookDispatchPayloadKvKey('user-1', 'delivery-1')
+	const deletes: Array<string> = []
+	const kv = {
+		get: async () => '{"event":"error"}',
+		delete: async (key: string) => void deletes.push(key),
+	}
+	const spilled = { ...createMessage(), payloadKvKey }
+	const denied = createQueueMessage('denied', spilled)
+
+	await handleWebhookDispatchQueue(createBatch([denied]), {
+		BUNDLE_ARTIFACTS_KV: kv,
+	} as unknown as Env)
+
+	expect(queueOutcome(denied)).toEqual(acked)
+	expect(mocks.parkDeadLetterMessage).not.toHaveBeenCalled()
+	expect(deletes).toEqual([payloadKvKey])
+})
+
+test('a park that fails retries only to park: the retried message never reruns the export', async () => {
+	consoleError.mockImplementation(() => {})
+	mocks.dispatchWebhookInvocation.mockClear().mockResolvedValue({
+		status: 503,
+		body: {
+			ok: false,
+			error: { code: 'durable_object_reset', message: 'reset' },
+		},
+	})
+	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
+	mocks.parkDeadLetterMessage
+		.mockClear()
+		.mockRejectedValueOnce(new Error('APP_DB unavailable'))
+		.mockResolvedValueOnce(undefined)
+	const values = new Map<string, string>()
+	const kv = {
+		get: async (key: string) => values.get(key) ?? null,
+		put: async (key: string, value: string) => void values.set(key, value),
+		delete: async (key: string) => void values.delete(key),
+	}
+	const env = { BUNDLE_ARTIFACTS_KV: kv, APP_DB: {} } as unknown as Env
+
+	const first = createQueueMessage('first', createMessage())
+	await handleWebhookDispatchQueue(createBatch([first]), env)
+	expect(queueOutcome(first)).toEqual(retried)
+	expect(values.size).toBe(1)
+
+	const retry = { ...createQueueMessage('first', createMessage()), attempts: 2 }
+	await handleWebhookDispatchQueue(createBatch([retry]), env)
+	expect(queueOutcome(retry)).toEqual(acked)
+	expect(mocks.dispatchWebhookInvocation).toHaveBeenCalledTimes(1)
+	expect(mocks.parkDeadLetterMessage).toHaveBeenCalledTimes(2)
+	expect(values.size).toBe(0)
+})
+
+test('an attempt past the retry budget records the failure and parks without running the export', async () => {
+	mocks.dispatchWebhookInvocation.mockClear()
+	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
+	mocks.parkDeadLetterMessage.mockClear().mockResolvedValueOnce(undefined)
+	const late = {
+		...createQueueMessage('late', createMessage()),
+		attempts: webhookDispatchMaxRetries + 1,
+	}
+
+	await handleWebhookDispatchQueue(createBatch([late]), emptyKvEnv)
+
+	expect(queueOutcome(late)).toEqual(acked)
+	expect(mocks.dispatchWebhookInvocation).not.toHaveBeenCalled()
+	expect(mocks.recordWebhookDelivery).toHaveBeenCalledWith(
+		expect.objectContaining({
+			outcome: 'failed',
+			error: 'invocation_retry_exhausted',
+			invocationErrorCode: 'retry_budget_exhausted',
+		}),
+	)
+	expect(mocks.parkDeadLetterMessage).toHaveBeenCalledTimes(1)
+})
+
+test.each([
+	['success', 0],
+	['error', 1],
+] as const)(
+	'an attempt past the retry budget keeps a finished %s row and does not rerun',
+	async (status, parks) => {
+		mocks.dispatchWebhookInvocation.mockClear()
+		mocks.recordWebhookDelivery.mockClear()
+		mocks.parkDeadLetterMessage.mockClear().mockResolvedValue(undefined)
+		mocks.getRunRecord.mockResolvedValueOnce({
+			run: { status, metadata: {} },
+			logs: [],
+		})
+		const late = {
+			...createQueueMessage('late', createMessage()),
+			attempts: webhookDispatchMaxRetries + 1,
+		}
+
+		await handleWebhookDispatchQueue(createBatch([late]), emptyKvEnv)
+
+		expect(queueOutcome(late)).toEqual(acked)
+		expect(mocks.dispatchWebhookInvocation).not.toHaveBeenCalled()
+		expect(mocks.recordWebhookDelivery).not.toHaveBeenCalled()
+		expect(mocks.parkDeadLetterMessage).toHaveBeenCalledTimes(parks)
+	},
+)
+
+test('a DLQ replay runs the export even though its delivery row already failed', async () => {
+	mocks.dispatchWebhookInvocation.mockClear().mockResolvedValue(handledResponse)
+	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
+	mocks.getRunRecord.mockResolvedValue({
+		run: {
+			status: 'error',
+			errorName: 'invocation_retry_exhausted',
+			metadata: {},
+		},
+		logs: [],
+	})
+	const kv = { get: async () => null, delete: async () => {} }
+	const replay = {
+		...createQueueMessage('replay', createMessage()),
+		attempts: 2,
+	}
+
+	await handleWebhookDispatchQueue(createBatch([replay]), {
+		BUNDLE_ARTIFACTS_KV: kv,
+	} as unknown as Env)
+
+	expect(queueOutcome(replay)).toEqual(acked)
+	expect(mocks.dispatchWebhookInvocation).toHaveBeenCalledTimes(1)
+	mocks.getRunRecord.mockReset().mockResolvedValue(null)
+})
+
+test('a park whose pending marker cannot be written still retries so the delivery reaches the DLQ', async () => {
+	consoleError.mockImplementation(() => {})
+	mocks.dispatchWebhookInvocation.mockResolvedValue({
+		status: 503,
+		body: {
+			ok: false,
+			error: { code: 'durable_object_reset', message: 'reset' },
+		},
+	})
+	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
+	mocks.parkDeadLetterMessage
+		.mockClear()
+		.mockRejectedValueOnce(new Error('APP_DB unavailable'))
+	const message = createQueueMessage('unmarked', createMessage())
+	const kv = {
+		get: async () => null,
+		put: async () => {
+			throw new Error('KV unavailable')
+		},
+		delete: async () => {},
+	}
+
+	await handleWebhookDispatchQueue(createBatch([message]), {
+		BUNDLE_ARTIFACTS_KV: kv,
+	} as unknown as Env)
+
+	expect(queueOutcome(message)).toEqual(retried)
+})
+
+test('a saved result that cannot be returned is a terminal failure, not parked', async () => {
+	mocks.dispatchWebhookInvocation.mockResolvedValue({
+		status: 500,
+		body: {
+			ok: false,
+			error: {
+				code: 'idempotency_response_unavailable',
+				message: 'Stored package invocation response is unavailable.',
+			},
+		},
+	})
+	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
+	mocks.parkDeadLetterMessage.mockClear()
+	const replayed = createQueueMessage('replayed', createMessage())
+
+	await handleWebhookDispatchQueue(createBatch([replayed]), emptyKvEnv)
+
+	expect(queueOutcome(replayed)).toEqual(acked)
+	expect(mocks.parkDeadLetterMessage).not.toHaveBeenCalled()
 })
 
 test('queue retries pre-execution conflict codes and records failed invokes with logs', async () => {
@@ -364,7 +640,7 @@ test('queue retries pre-execution conflict codes and records failed invokes with
 	const conflict = createQueueMessage('conflict', createMessage())
 	const failed = createQueueMessage('failed', createMessage())
 
-	await handleWebhookDispatchQueue(createBatch([conflict, failed]), {} as Env)
+	await handleWebhookDispatchQueue(createBatch([conflict, failed]), emptyKvEnv)
 
 	expect([conflict, failed].map(queueOutcome)).toEqual([retried, acked])
 	expect(mocks.recordWebhookDelivery).toHaveBeenCalledTimes(1)
@@ -417,7 +693,7 @@ test('queue records credential_placement_refused for an ack delivery the fetch g
 	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
 	const refused = createQueueMessage('refused', createMessage())
 
-	await handleWebhookDispatchQueue(createBatch([refused]), {} as Env)
+	await handleWebhookDispatchQueue(createBatch([refused]), emptyKvEnv)
 
 	expect(queueOutcome(refused)).toEqual(acked)
 	expect(mocks.recordWebhookDelivery).toHaveBeenLastCalledWith(
@@ -462,7 +738,7 @@ test('queue dispatch unwraps params-mode first args and hashes request-mode call
 	mocks.dispatchWebhookInvocation.mockResolvedValue(handledResponse)
 	mocks.recordWebhookDelivery.mockResolvedValue(undefined)
 	const dispatch = async (message: WebhookDispatchQueueMessage) => {
-		await expect(processWebhookDispatch(message, {} as Env)).resolves.toBe(
+		await expect(processWebhookDispatch(message, emptyKvEnv)).resolves.toBe(
 			'terminal',
 		)
 		return mocks.dispatchWebhookInvocation.mock.lastCall?.[0]
@@ -589,7 +865,10 @@ test('the consumer marks the accepted row started, then queued with the reason w
 	const crashed = createQueueMessage('crashed', createMessage())
 	const transient = createQueueMessage('transient', createMessage())
 
-	await handleWebhookDispatchQueue(createBatch([crashed, transient]), {} as Env)
+	await handleWebhookDispatchQueue(
+		createBatch([crashed, transient]),
+		emptyKvEnv,
+	)
 
 	expect([crashed, transient].map(queueOutcome)).toEqual([retried, retried])
 	expect(mocks.recordWebhookDelivery).not.toHaveBeenCalled()
@@ -620,7 +899,7 @@ test('a thrown processing error on the last attempt finishes the row failed inst
 		attempts: webhookDispatchMaxRetries,
 	}
 
-	await handleWebhookDispatchQueue(createBatch([last]), {} as Env)
+	await handleWebhookDispatchQueue(createBatch([last]), emptyKvEnv)
 
 	expect(queueOutcome(last)).toEqual(acked)
 	expect(mocks.recordWebhookDelivery).toHaveBeenCalledWith(
@@ -858,7 +1137,7 @@ test('a last attempt whose terminal row cannot be written is retried, not acked'
 		attempts: webhookDispatchMaxRetries,
 	}
 
-	await handleWebhookDispatchQueue(createBatch([last]), {} as Env)
+	await handleWebhookDispatchQueue(createBatch([last]), emptyKvEnv)
 
 	expect(queueOutcome(last)).toEqual(retried)
 })
@@ -868,7 +1147,7 @@ test('a processing failure is logged once and the export call gets the deadline 
 	mocks.dispatchWebhookInvocation.mockRejectedValueOnce(new Error('boom'))
 	const failing = createQueueMessage('failing', createMessage())
 
-	await handleWebhookDispatchQueue(createBatch([failing]), {} as Env)
+	await handleWebhookDispatchQueue(createBatch([failing]), emptyKvEnv)
 
 	expect(queueOutcome(failing)).toEqual(retried)
 	expect(

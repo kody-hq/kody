@@ -8,6 +8,7 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { cliCredentialBootstrapCapability } from '#mcp/capabilities/meta/cli-credential-bootstrap.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import { ApiError, invalidRequest } from './errors.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { runCapabilityProxyCall } from './capability-proxy.ts'
@@ -118,6 +119,19 @@ test('unexpected capability failures hide written secrets and API tokens', async
 	expect(message).not.toContain(apiToken)
 	expect(message).toContain('kody_bc_[redacted]')
 	expect(message).not.toContain(bootstrapCode)
+})
+
+test('a capability that cannot read permissions keeps the retryable authorization_unavailable answer', async () => {
+	mockToolContext(() => {
+		throw new AuthorizationUnavailableError({ cause: new Error('D1 down') })
+	})
+	const error = await callSecretSet()
+	expect(error).toBeInstanceOf(ApiError)
+	expect(error).toMatchObject({
+		status: 503,
+		code: 'authorization_unavailable',
+		headers: { 'Retry-After': '30' },
+	})
 })
 
 test('caller errors from a capability keep their status with secrets redacted', async () => {
