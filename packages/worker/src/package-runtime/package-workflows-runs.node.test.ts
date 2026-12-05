@@ -660,6 +660,7 @@ test('a run the engine ended before it wrote its own end keeps the engine reason
 		env: lineageEnv,
 		userId,
 		id: 'dynwf-no-lineage',
+		canRead: () => true,
 	})
 	expect(lineageRun).toMatchObject({
 		status: 'errored',
