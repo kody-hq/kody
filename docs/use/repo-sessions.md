@@ -185,8 +185,8 @@ discard or idle sweep.
 A published session is closed. `repoGetSession` still reads it, but edits,
 `repoRunChecks`, `repoRebaseSession`, another `repoPublishSession`, and other
 session operations fail with a 400 that says to call `repoOpenSession`. Publish
-already required passing checks on the published tree, so there is nothing left
-to check on that session. Open a new session for follow-up work.
+already validated that tree, so there is nothing left to check on that session.
+Open a new session for follow-up work.
 
 ### `write` edits vs patches
 

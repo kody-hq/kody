@@ -13,7 +13,7 @@ export function buildRepoSessionInactiveMessage(
 ) {
 	const closed =
 		status === 'published'
-			? 'is published, so it is closed: its changes are live, and publish only ran after repoRunChecks passed on that tree.'
+			? 'is published, so it is closed: its publish already ran (repoGetSession shows the result in last_publish).'
 			: `is ${status}, so it is closed.`
 	return `Repo session "${sessionId}" ${closed} Call repoOpenSession to start a new session for further edits or checks.`
 }
