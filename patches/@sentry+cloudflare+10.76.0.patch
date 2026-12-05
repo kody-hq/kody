@@ -1,0 +1,42 @@
+diff --git a/node_modules/@sentry/cloudflare/build/cjs/utils/invocationScope.js b/node_modules/@sentry/cloudflare/build/cjs/utils/invocationScope.js
+index 4f6d9b0..60d385a 100644
+--- a/node_modules/@sentry/cloudflare/build/cjs/utils/invocationScope.js
++++ b/node_modules/@sentry/cloudflare/build/cjs/utils/invocationScope.js
+@@ -4,8 +4,13 @@ const core = require('@sentry/core');
+ 
+ function withInvocationIsolationScope(callback) {
+   const isolationScope = core.getIsolationScope();
+-  const newIsolationScope = isolationScope === core.getDefaultIsolationScope() ? isolationScope.clone() : isolationScope;
+-  return core.withIsolationScope(newIsolationScope, () => callback(newIsolationScope));
++  if (isolationScope !== core.getDefaultIsolationScope()) {
++    return core.withIsolationScope(isolationScope, () => callback(isolationScope));
++  }
++  // Fork the current scope as well: `init()` binds the invocation's client to
++  // the current scope, which outside an invocation is the isolate-wide default.
++  const newIsolationScope = isolationScope.clone();
++  return core.withScope(() => core.withIsolationScope(newIsolationScope, () => callback(newIsolationScope)));
+ }
+ 
+ exports.withInvocationIsolationScope = withInvocationIsolationScope;
+diff --git a/node_modules/@sentry/cloudflare/build/esm/utils/invocationScope.js b/node_modules/@sentry/cloudflare/build/esm/utils/invocationScope.js
+index 2ce58f8..3d11a36 100644
+--- a/node_modules/@sentry/cloudflare/build/esm/utils/invocationScope.js
++++ b/node_modules/@sentry/cloudflare/build/esm/utils/invocationScope.js
+@@ -1,9 +1,14 @@
+-import { getIsolationScope, getDefaultIsolationScope, withIsolationScope } from '@sentry/core';
++import { getIsolationScope, getDefaultIsolationScope, withIsolationScope, withScope } from '@sentry/core';
+ 
+ function withInvocationIsolationScope(callback) {
+   const isolationScope = getIsolationScope();
+-  const newIsolationScope = isolationScope === getDefaultIsolationScope() ? isolationScope.clone() : isolationScope;
+-  return withIsolationScope(newIsolationScope, () => callback(newIsolationScope));
++  if (isolationScope !== getDefaultIsolationScope()) {
++    return withIsolationScope(isolationScope, () => callback(isolationScope));
++  }
++  // Fork the current scope as well: `init()` binds the invocation's client to
++  // the current scope, which outside an invocation is the isolate-wide default.
++  const newIsolationScope = isolationScope.clone();
++  return withScope(() => withIsolationScope(newIsolationScope, () => callback(newIsolationScope)));
+ }
+ 
+ export { withInvocationIsolationScope };
