@@ -229,120 +229,56 @@ app-owned keys in it. App-owned `BUNDLE_ARTIFACTS_KV` keys are:
   `adminReservedUsernameRemove` capabilities.
 
 Account deletion derives these keys from D1 rows and package ids before deleting
-D1 projections. New KV prefixes must add corresponding account-deletion coverage
-or a deliberate retention note.
+D1 projections.
 
 ### R2 key contracts
 
-App-owned R2 keys are:
+| Key                                                                | Contents and deletion                                                                                                                                                                                 |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `community-icon:v3/{listingId}/{commit}/asset`                     | Public 256px WebP listing icon; deletion strictly purges each owned listing prefix, including `v1/` and `v2/`                                                                                         |
+| `identity-icon:v1/{repoId}/{commit}/asset`                         | 256px WebP package or repo mark; deletion purges each owned `repo_id` prefix                                                                                                                          |
+| `user-avatars/{stableUserId}/{contentHash}.{extension}`            | Avatars; deletion purges the whole prefix, including stale replacements                                                                                                                               |
+| `email-raw:v1:{userId}/{messageId}`                                | Raw MIME named by `email_messages.raw_mime_key` (`emailRawMimeKey`, `email/blob-keys.ts`); `userId` prefix is the isolation contract                                                                  |
+| `email-attachment:v1:{userId}/{messageId}/{attachmentId}`          | External attachments (`emailAttachmentBlobKey`); same isolation and deletion                                                                                                                          |
+| `files:v1/{ownerId}/{fileId}/{revisionId}` (+ `{key}/yjs`)         | Immutable org-file revisions in `FILE_BLOBS` or an external provider (`fileBlobKey`); inventory from `FileStore.inventory`; `FileStore.purge` deletes external objects, then the prefix, then catalog |
+| `repo-session:{durableObjectId}/…`                                 | Ephemeral RepoSession spill in `REPO_SESSION_BLOBS`, purged through each session DO, never exported                                                                                                   |
+| `org-resource-transfers/{fromOrgId}/{toOrgId}/{stamp}-{uuid}.json` | `OPERATOR_BACKUPS` rollback snapshot from [org resource transfer](../../org-resource-transfer.md) (ciphertext stays sealed); deleted with either org, not exported                                    |
 
-- `community-icon:v3/{listingId}/{commit}/asset` — processed public community
-  icon bytes (256px WebP) at the listing's pinned or icon commit. The listing id
-  is the public ownership boundary. Account deletion paginates and strictly
-  deletes every key under each D1-owned listing prefix, including historical
-  `community-icon:v1/` and `community-icon:v2/` revisions.
-- `identity-icon:v1/{repoId}/{commit}/asset` — processed list/identity mark
-  bytes (256px WebP) for a package or plain repo at its published or indexed
-  commit. The Artifacts `repo_id` is the ownership boundary. Account deletion
-  paginates and strictly deletes every key under each D1-owned repo prefix.
-
-- `user-avatars/{stableUserId}/{contentHash}.{extension}` — profile avatars.
-  Account deletion paginates and strictly deletes the complete stable-user
-  prefix, including historical replacements left by earlier cleanup failures.
-
-- `email-raw:v1:{userId}/{messageId}` — raw email MIME for the message row that
-  stores this key in `email_messages.raw_mime_key`. Built by `emailRawMimeKey`
-  in `packages/worker/src/email/blob-keys.ts`. The `userId` prefix is part of
-  the per-user isolation contract; account deletion removes a user's blobs under
-  the matching prefix (and any remaining inventoried keys).
-
-- `email-attachment:v1:{userId}/{messageId}/{attachmentId}` — standalone
-  attachment bytes (`storage_kind = 'external'`). Built by
-  `emailAttachmentBlobKey` in `packages/worker/src/email/blob-keys.ts`. Same
-  per-user prefix isolation and account-deletion coverage as raw MIME.
-
-- `files:v1/{ownerId}/{fileId}/{revisionId}` — immutable org-file revision bytes
-  in `FILE_BLOBS` by default (or a configured external R2/S3 provider), plus
-  optional `{key}/yjs` collaboration checkpoints. Built by `fileBlobKey` in
-  `packages/worker/src/files/object-keys.ts`. `collectAccountR2Inventory` lists
-  keys from `FileStore.inventory` when `FILE_STORE` is bound. Account deletion
-  deletes external-provider objects, then prefix-purges `files:v1/{ownerId}/` in
-  `FILE_BLOBS` inside `FileStore.purge` before clearing the catalog.
-
-- `repo-session:{durableObjectId}/…` — ephemeral RepoSession Workspace spill in
-  `REPO_SESSION_BLOBS`. Account deletion prefix-purges via each session Durable
-  Object. This scratch is excluded from the `r2_object` account-export section;
-  canonical repo bytes stay in Artifacts.
-
-- `org-resource-transfers/{fromOrgId}/{toOrgId}/{stamp}-{uuid}.json` in
-  `OPERATOR_BACKUPS` — rollback snapshot written by
-  [org resource transfer](../../org-resource-transfer.md) apply. Encrypted
-  columns stay sealed. Account deletion and org hard purge delete every backup
-  naming the owner as source or target; account export skips it because the same
-  rows export from D1.
-
-New R2 key prefixes must add corresponding account-deletion coverage or a
-deliberate retention note, same as KV. Exportable registered R2 surfaces
-(`EMAIL_BLOBS`, `COMMUNITY_ASSETS`, `FILE_BLOBS`) use the bounded `r2_object`
-account-export section. Email, avatar, and icon inventory is derived from the
-same user-owned D1 or Mailbox rows used by account deletion; file-revision
-inventory comes from `FileStore.inventory`. `REPO_SESSION_BLOBS` is registered
-R2 but is ephemeral session scratch, so it is purged with the session instead of
-exported.
+New R2 or KV prefixes need account-deletion coverage or a deliberate retention
+note. `EMAIL_BLOBS`, `COMMUNITY_ASSETS` and `FILE_BLOBS` export through the
+bounded `r2_object` section, with inventory derived from the same D1 or Mailbox
+rows deletion uses.
 
 ### Vectorize metadata contracts
 
-Vector ids, namespaces, and metadata are conventional and require reindexing
-when changed. User-owned vectors use the account's 64-character stable user id
-as their Vectorize namespace. Builtin capability vectors use the reserved
-`__kody_builtin__` namespace; stable user ids are lowercase SHA-256 hex, so the
-reserved value cannot collide with an account. Namespace filtering is the
-primary isolation boundary and is applied by Vectorize before search. The
-`userId` metadata filter remains mandatory on every user-owned query as
-defense-in-depth.
+Changing ids, namespaces or metadata requires a reindex.
 
-User-owned ids must also stay within Cloudflare Vectorize's 64-byte id limit:
-builders first emit the legacy passthrough form when it fits, then fall back to
-`{prefix}_sha256:{truncatedHexDigest}` for overlong raw ids. Length checks are
-UTF-8 byte checks, not JavaScript string-length checks, and the digest form is
-deterministic so upserts and deletes target the same vector.
+- **Isolation:** user vectors live in namespace = 64-char stable user id
+  (filtered before search) and every user query also filters `userId` metadata.
+  Builtins use `__kody_builtin__`, which cannot collide with lowercase SHA-256
+  hex.
+- **Ids** fit Vectorize's 64-byte limit (UTF-8 bytes): passthrough when it fits,
+  else deterministic `{prefix}_sha256:{truncatedHexDigest}`.
 
-- Memories: `memory_{memoryId}` in namespace `{userId}`, with metadata
-  `{ kind: 'memory', userId, status, category? }`. Memory ids are UUID-like, so
-  search parses only the passthrough `memory_` form back to the D1 id.
-- Jobs: `job_{jobId}` or `job_sha256:{digest}` with metadata
-  `{ kind: 'job', userId }` in namespace `{userId}`. Package-owned job ids
-  `package-job:{packageId}:{jobName}` often need the digest form.
-- Saved packages: `package_{packageId}` or `package_sha256:{digest}` with
-  metadata `{ kind: 'package', userId }` in namespace `{userId}`.
-- Builtin capabilities: id is the capability name in namespace
-  `__kody_builtin__`, with metadata `{ kind: 'builtin', domain }`.
+| Kind          | Id                                                                    | Metadata                                        |
+| ------------- | --------------------------------------------------------------------- | ----------------------------------------------- |
+| Memory        | `memory_{memoryId}` (only passthrough parsed)                         | `{ kind: 'memory', userId, status, category? }` |
+| Job           | `job_{jobId}` or `job_sha256:{digest}` (package-job ids often digest) | `{ kind: 'job', userId }`                       |
+| Saved package | `package_{packageId}` or `package_sha256:{digest}`                    | `{ kind: 'package', userId }`                   |
+| Builtin       | capability name                                                       | `{ kind: 'builtin', domain }`                   |
 
-Search paths query only per-account namespaces plus the reserved builtin
-namespace. Vector rows are derived from D1. User-owned memory, job, and
-saved-package vectors upsert on write; saved packages also mark
-`saved_package_search_index_debt` and reconcile after the response. Each upsert
-(write-time or reindex) records a SHA-256 of embedding model, dimensions,
-`vectorEmbedFingerprintVersion`, truncated embed text, and canonical Vectorize
-metadata in `vector_embed_fingerprints` (`user_id` is the Vectorize namespace:
-the account id, or `__kody_builtin__` for builtins). A later upsert with the
-same hash skips Workers AI and Vectorize. Metadata is part of the hash so a
-memory status or category change still rewrites the vector. `force: true` on the
-maintenance body ignores fingerprints and rewrites Vectorize — required after
-Vectorize data loss, because a D1 restore still has the skip rows, and after a
-pooling-only embedding change (pooling is not in the hash). Bump
-`vectorEmbedFingerprintVersion` when the metadata contract changes so hashes
-invalidate even if embed text is unchanged. The bounded
-`POST /__maintenance/reindex-capabilities` sweep rebuilds requested kinds
-(`phases`; omit the field to rebuild every kind), keyset-pages memory, job, and
-saved-package rows, rebuilds builtins in their reserved namespace, and returns
-before a request-time budget. An incomplete sweep includes `complete: false` and
-a `cursor` so the caller can POST again until `complete` is true. Production
-deploy CI loops that endpoint with `{ "phases": ["capabilities"] }` after each
-production ship so only builtin capability vectors refresh. A full sweep
-(embedding-model change, metadata-contract change, or disaster recovery) omits
-`phases` or lists every kind. Disaster recovery POSTs `{ "force": true }` so
-restored fingerprints cannot skip an empty index.
+- Vectors derive from D1 and upsert on write; saved packages also mark
+  `saved_package_search_index_debt` and reconcile after the response.
+- `vector_embed_fingerprints` stores SHA-256 of model, dimensions,
+  `vectorEmbedFingerprintVersion`, truncated text and metadata; an equal hash
+  skips Workers AI and Vectorize. Bump the version when the metadata contract
+  changes. `force: true` ignores fingerprints and is required after Vectorize
+  data loss (D1 restore keeps skip rows) and pooling-only changes (pooling is
+  not hashed).
+- `POST /__maintenance/reindex-capabilities` rebuilds `phases` (omit for all),
+  keyset-paging rows; repeat with `cursor` until `complete: true`. Deploy CI
+  sends `{ "phases": ["capabilities"] }` after each production ship; model or
+  metadata changes run a full sweep; DR sends `{ "force": true }`.
 
 ### `entity_sources` and package import contracts
 
