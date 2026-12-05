@@ -234,7 +234,7 @@ vi.mock('#worker/run-records/service.ts', async () => {
 	}
 })
 
-const { registerExecuteTool } = await import('./execute.ts')
+const { registerExecuteTool, runExecuteToolCall } = await import('./execute.ts')
 
 const userMeter = createInMemoryUserMeterEnv()
 
@@ -1247,6 +1247,19 @@ test('execute tool releases a keyed claim when a usage denial stops the load', a
 		)
 		expect(mockModule.finishRunRecord).not.toHaveBeenCalled()
 	}
+})
+
+test('successful OpenAPI execute does not update MCP execute evidence', async () => {
+	await getExecuteHandler()
+	moduleReturns({ ok: true })
+	const result = await runExecuteToolCall({
+		env: stubEnv as never,
+		callerContext: { baseUrl: 'https://example.com', user: null } as never,
+		loopbackExports: {} as Cloudflare.Exports,
+		args: { code: okCode },
+	})
+	expect(result.isError).toBe(false)
+	expect(heartbeatMock.scheduleFleetExecuteLastSuccess).not.toHaveBeenCalled()
 })
 
 test('execute tool attaches entitlement metadata on denials and quota, not on success, and heartbeats only on success', async () => {
