@@ -6,7 +6,7 @@
  */
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { isTransientDurableObjectResetError } from '#worker/durable-object-reset-retry.ts'
-import { type creatingWorkflowProjectionStatus } from '#worker/run-records/workflow-projection.ts'
+import type { creatingWorkflowProjectionStatus } from '#worker/run-records/workflow-projection.ts'
 import {
 	ArtifactsGitUnavailableError,
 	isArtifactsGitTransientRemapError,
