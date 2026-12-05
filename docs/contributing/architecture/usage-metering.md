@@ -98,40 +98,29 @@ Paths are under `packages/worker/src/`.
 
 ### Durable Object rows-read policy
 
-Cloudflare bills SQLite-backed Durable Objects for rows read, including
-key-value `get()` / `list()` calls on their hidden table. Kody splits that cost
-by who controls the query shape:
+Cloudflare bills SQLite DOs for rows read, including key-value `get()` /
+`list()`. Kody splits by who controls the query:
 
-- **Customer (`durable_object_rows_read`)** — StorageRunner, the per-bucket
-  store behind `storage.*` and `packageStorage()`. SQL uses the cursor's real
-  `rowsRead`; the KV API exposes no cursor, so reads use Cloudflare's documented
-  per-key / per-entry billing unit. `exportStorage` is platform-initiated
-  (account export, backup) and stays unmetered. This is the include / credit
-  debit meter.
-- **Platform (`durable_object_platform_rows_read`)** — RunLog run history. Its
-  reads come from Kody's own queries (one RunLog hot spot read ~14B rows/day on
-  one account), so they are recorded for cost visibility but never counted
-  against a customer's include or invoiced.
-- **Not instrumented** — Mailbox (inbound volume is sender-controlled and small:
-  ~7M rows in September 2026), UserMeter (enforcement bookkeeping, ~10M),
-  RepoSessionIndex, RepoSession, McpClientHub, and MCP session DOs. Their cost
-  shows only in Cloudflare account analytics. Instrument one by recording its
-  cursor `rowsRead` through `recordDurableObjectPlatformRowsRead`.
+- **Customer (`durable_object_rows_read`):** StorageRunner (`storage.*`,
+  `packageStorage()`); SQL uses cursor `rowsRead`, KV uses Cloudflare's per-key
+  / per-entry unit. `exportStorage` (export, backup) is unmetered. This is the
+  include and credit-debit meter.
+- **Platform (`durable_object_platform_rows_read`):** RunLog, whose queries are
+  Kody's (one hot spot read ~14B rows/day on one account); visibility only,
+  never charged.
+- **Not instrumented:** Mailbox (~7M rows, September 2026), UserMeter (~10M),
+  RepoSessionIndex, RepoSession, McpClientHub, MCP session DOs; only account
+  analytics shows them. Instrument via `recordDurableObjectPlatformRowsRead`.
 
-Per-call rows-read points share the ~250 `writeDataPoint` per-invocation budget
-with every other usage event, so they always go through the coalescer
-(`queueDurableObjectRowsRead`) rather than writing one point per query.
+Points share the ~250 `writeDataPoint` per-invocation budget, so always use the
+coalescer (`queueDurableObjectRowsRead`), never one point per query.
 
 ### Oversized storage reads
 
-A single StorageRunner SQL statement is allowed when it examines more rows than
-a typical query. That matches compute-wallet overage: meter the rows, warn, and
-do not invoice. Kody absorbs the infrastructure cost under the ceiling below.
-The monthly include, credit debit, and empty-wallet stop are unchanged (see
-[Prepaid credits](./entitlements.md#prepaid-credits)).
-
-The returned row list stays capped at `maxStorageSqlQueryRows` (1,000) with
-`truncated: true`. That cap limits the response. Scan cost is the cursor's
+Large single statements are allowed, like compute overage: meter, warn, absorb
+under the ceiling; include, debits and empty-wallet stop are unchanged
+([prepaid credits](./entitlements.md#prepaid-credits)). Returned rows stay
+capped at `maxStorageSqlQueryRows` (1,000, `truncated: true`); cost is cursor
 `rowsRead`.
 
 | Constant                    | Value         | Effect                                                                                                                                                                                |
@@ -139,69 +128,49 @@ The returned row list stays capped at `maxStorageSqlQueryRows` (1,000) with
 | `storageSqlRowsReadWarnAt`  | 1,000,000     | The call succeeds. `warning` says the read was allowed and counts toward the monthly Rows read include (credits past the include).                                                    |
 | `storageSqlRowsReadCeiling` | 1,000,000,000 | A read cursor stops. The call fails with `storage.sql read stopped…`. Rows already examined are still metered (`outcome: error`, so they stay in `event_count` and the credit debit). |
 
-Mutating statements (`INSERT` / `UPDATE` / `DELETE` / `REPLACE`, including after
-`WITH`) keep stepping so a write is not cut off. Other writes, including
-`CREATE TABLE AS SELECT`, also succeed when the scan passes the ceiling:
-`warning` says the write finished and the rows are metered, because the bucket
-change is already committed. Verb checks ignore words inside strings,
-identifiers, and comments. After `WITH`, only `INSERT` / `UPDATE` / `DELETE` /
-`REPLACE` count as writes, so a `WITH … SELECT` that quotes `insert` or names a
-CTE `create` stays a read and still stops at the ceiling.
-
-Both constants live in `packages/shared/src/storage-sql-read-policy.ts`. They
-are a gut feel, not a price: 1,000,000 rows is one unit at the published
-$0.002 per million rate, and 1,000,000,000 rows is $2 at that rate (about $1 at
-Cloudflare list). Move them when fleet data says the line is wrong. Some plans
-(`ORDER BY`, aggregates) finish the scan inside SQLite before the first row is
-yielded, so Cloudflare may already have counted those rows before the ceiling
-check runs. Stopping still refuses the result and meters what the cursor
-reports.
+- Writes never stop: `INSERT` / `UPDATE` / `DELETE` / `REPLACE` (also after
+  `WITH`) and other writes such as `CREATE TABLE AS SELECT` finish past the
+  ceiling with a `warning`, because the change is committed. Verb checks ignore
+  strings, identifiers and comments; after `WITH` only those four verbs count,
+  so `WITH … SELECT` quoting `insert` stays a read.
+- Constants (`packages/shared/src/storage-sql-read-policy.ts`) are gut feel, not
+  price (1M rows is one $0.002 unit; 1B is $2, about $1 at list); move them when
+  fleet data says so. Plans like `ORDER BY` or aggregates may scan fully before
+  the first row, so Cloudflare may count rows before the check; the result is
+  still refused and metered.
 
 ### Durable Object duration: estimate vs bill
 
-Cloudflare bills Durable Object duration on wall-clock time an object is active
-and not hibernation-eligible, at 128 MB, against an account-wide include
-(400,000 GB-s/month, then $12.50 per million GB-s). Kody has two per-user views
-of it. Neither is an invoice line.
+Cloudflare bills active, non-hibernatable wall time at 128 MB against an account
+include (400,000 GB-s/month, then $12.50 per million GB-s). Neither Kody view is
+an invoice.
 
-- **Cloudflare-measured (trustworthy, per object):** the hourly
-  `durable_object_duration_attribution` lane (minute 20;
-  `packages/worker/src/usage/durable-object-duration-attribution.ts`) reads
-  Cloudflare GraphQL `durableObjectsPeriodicGroups.sum.activeTime` per
-  `objectId` for yesterday and today (UTC). It rebuilds `idFromName` for every
-  frozen per-user name (McpClientHub, RunLog, UserMeter, Mailbox,
-  RepoSessionIndex, StripePlanRefresh by stable user id; StorageRunner and
-  RepoSession from `user_storage_buckets`; PackageRealtimeSession from
-  app-bearing `saved_packages`) and writes absolute daily rows to
-  `durable_object_duration_daily`, diffing against stored rows: unchanged rows
-  are skipped, changed rows go out as multi-row upserts, stale rows are deleted,
-  and statements go in small paced `batch()` calls so one run never bursts
-  thousands of statements at D1 (KODY-DS). It writes fleet totals and the
-  attributed share to `durable_object_duration_coverage_daily`. Admin usage
-  shows GB-s (active seconds × 0.128) and gross dollars at list.
-- **Not attributed:** MCP session DOs (named by transport session), JobManager
-  (lives on `kody-jobs`, no origin binding), repo sessions discarded before the
-  lane runs, platform singletons, and objects beyond the top 10,000 by active
-  time on a day (`truncated = 1` on the coverage row). These stay in the day's
-  unattributed total; nothing is guessed. The day's total comes from
-  Cloudflare's account-wide aggregate (a second, dimension-less group in the
-  same query), so truncation never shrinks the denominator. A response with no
-  matching account fails the lane rather than zeroing the day, a day with no
-  objects yet (analytics lag) keeps its last write, and owners whose deletion or
-  soft-delete started after the owner snapshot get no rows. A live team org id
-  (no `users` row) is kept. The live-owner predicate is `liveBillingOwnerSql`,
-  shared with `usage_rollups`.
-- **Why it is an estimate:** the include and Cloudflare's rounding apply to the
-  account total, isolate sharing does not change per-object billing, and
-  analytics for the current day are partial until the next day's run.
-- **RPC proxy (`durable_object_gb_seconds`):** caller-side StorageRunner RPC
-  wall clock × 0.128. It misses time an object stays active without an RPC
-  (sockets, alarms) and every other class. Keep it for burst shape only; use the
-  Cloudflare-measured view for cost.
+- **Cloudflare-measured (per object):** hourly lane
+  `durable_object_duration_attribution` (minute 20,
+  `usage/durable-object-duration-attribution.ts`) reads GraphQL
+  `durableObjectsPeriodicGroups.sum.activeTime` per `objectId` for yesterday and
+  today (UTC), rebuilding `idFromName` for frozen per-user names (McpClientHub,
+  RunLog, UserMeter, Mailbox, RepoSessionIndex, StripePlanRefresh by stable id;
+  StorageRunner and RepoSession from `user_storage_buckets`;
+  PackageRealtimeSession from app packages). It diffs into
+  `durable_object_duration_daily` (skip unchanged, multi-row upserts, delete
+  stale, small paced `batch()` calls so D1 never gets thousands at once,
+  KODY-DS) and writes totals to `durable_object_duration_coverage_daily`. Admin
+  shows GB-s (active s × 0.128) and list dollars.
+- **Unattributed, never guessed:** MCP session DOs, JobManager (on `kody-jobs`),
+  repo sessions discarded first, singletons, and beyond the top 10,000 objects
+  (`truncated = 1`). The day total comes from a dimension-less account
+  aggregate, so truncation never shrinks it. No matching account fails the lane;
+  an empty day (lag) keeps its last write; owners deleting after the snapshot
+  get no rows; live team org ids are kept (`liveBillingOwnerSql`, shared with
+  `usage_rollups`).
+- **Estimate because** include and rounding apply to the account total and
+  today's analytics are partial.
+- **RPC proxy (`durable_object_gb_seconds`)** misses non-RPC activity (sockets,
+  alarms) and other classes: burst shape only.
 
-The lane uses the origin `CLOUDFLARE_API_TOKEN` (Account Analytics read, same as
-the Analytics Engine SQL API) and fails the lane loudly if Cloudflare rejects
-the query.
+The lane uses origin `CLOUDFLARE_API_TOKEN` (Account Analytics read) and fails
+loudly when Cloudflare rejects the query.
 
 ### `package_static_call`: statically imported package export calls
 
