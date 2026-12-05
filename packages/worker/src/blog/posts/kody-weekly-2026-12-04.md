@@ -271,10 +271,15 @@ rejects unsigned or forged deliveries for them before your code runs.
 		"type": "oidc-jwt",
 		"issuer": "https://accounts.google.com",
 		"jwksUrl": "https://www.googleapis.com/oauth2/v3/certs",
-		"audience": "https://hooks.example.com/acme-pubsub-push"
+		"audience": "https://hooks.example.com/acme-pubsub-push",
+		"email": "pubsub-push@acme-project.iam.gserviceaccount.com"
 	}
 }
 ```
+
+Set `email` to the push subscription's service account. Google signs tokens for
+every service account with whatever audience it asks for, so without `email` a
+token minted for someone else's service account passes too.
 
 Docs: [Triggers](https://kody.codes/docs/triggers) ·
 [Credentials: Webhook verification](https://kody.codes/docs/credentials#webhook-verification)

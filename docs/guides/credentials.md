@@ -985,6 +985,22 @@ segment of the minted URL as its credential:
 "verification": { "type": "url-secret" }
 ```
 
+A sender that signs each delivery with an OIDC bearer JWT, such as Google
+Pub/Sub push, needs no stored credential: Kody checks the token against the
+issuer's public keys. Set `email` to the sender's identity, because an issuer
+like Google signs tokens for every service account with any audience the caller
+asks for:
+
+```json
+"verification": {
+	"type": "oidc-jwt",
+	"issuer": "https://accounts.google.com",
+	"jwksUrl": "https://www.googleapis.com/oauth2/v3/certs",
+	"audience": "https://hooks.example.com/acme-pubsub-push",
+	"email": "pubsub-push@acme-project.iam.gserviceaccount.com"
+}
+```
+
 Treat a minted webhook URL like any other credential. Details:
 [Inbound webhooks](../use/webhooks.md).
 

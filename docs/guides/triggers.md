@@ -123,7 +123,8 @@ request to the package export that owns it.
 1. Declare it under `package.json#kody.webhooks`: a `name`, the `export` it
    binds to, and `verification`. Use an HMAC type (header and encoding) when the
    sender signs with a shared secret, `oidc-jwt` (issuer, JWKS URL, audience,
-   optional email) when it sends a signed OIDC bearer token, or
+   and the sender's `email`, which Google Pub/Sub push needs so tokens for other
+   service accounts are refused) when it sends a signed OIDC bearer token, or
    `{ "type": "url-secret" }` when it cannot sign; then the URL secret is the
    only credential. A declared HMAC or `oidc-jwt` type never falls back to the
    URL secret. The [signing presets](../use/webhooks.md#signing-presets) list
