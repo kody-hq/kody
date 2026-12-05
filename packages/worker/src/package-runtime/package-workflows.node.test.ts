@@ -751,7 +751,9 @@ test.each([
 		}
 		try {
 			const failure = await run().catch((caught: unknown) => caught)
-			expect(failure).toBeInstanceOf(NonRetryableError)
+			if (!(failure instanceof NonRetryableError)) {
+				throw new Error('Expected a NonRetryableError.')
+			}
 			// A bare isolate reset names no package step, so it is Kody's to fix.
 			expect(sentryEventFor(failure) !== null).toBe(reported)
 			expect(attempts.get('execute inline workflow code')).toBe(1)
