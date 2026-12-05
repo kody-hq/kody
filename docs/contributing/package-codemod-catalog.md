@@ -9,144 +9,72 @@ rollout rules live in [Package codemods](./package-codemods.md).
 
 ### `0001-ambient-storage-to-package-storage`
 
-This permanent repair codemod converts ambient `storage` imports rejected by
-package publish checks to `packageStorage()` **at call sites**:
+Permanent repair: ambient `storage` (rejected at publish) becomes
+`packageStorage()` at each call site (`storage.get(...)` →
+`packageStorage().get(...)`, no module-scope binding), renaming or dropping the
+`kody:runtime` specifier.
 
-- Rewrites member uses (`storage.get(...)` → `packageStorage().get(...)`) via
-  AST range replacement; it does **not** insert a module-scope
-  `const storage = packageStorage()` binding.
-- Adjusts the `kody:runtime` import: rename `storage` → `packageStorage`, or
-  drop the `storage` specifier when `packageStorage` is already imported.
-- Emits `needsManual` for aliased imports, non-member uses (value-passing),
-  re-exports, multiple runtime imports, binding sites, and post-rewrite
-  verification failures.
-- Emits `needsManual` for **parse failures** on scannable module files that
-  mention `kody:runtime` and `storage`.
-- **Manifest gate:** when `package.json#kody` declares any non-empty `app`,
-  `jobs`, `subscriptions`, or `webhooks` surface, every ambient-storage
-  candidate file gets `needsManual` — ambient `storage` and `packageStorage()`
-  use different bucket identities on those execution surfaces, so automatic
-  rewrite risks silent data repointing.
+- `needsManual`: aliased imports, value-passing uses, re-exports, multiple
+  runtime imports, binding sites, verification failures, and parse failures in
+  files mentioning `kody:runtime` and `storage`.
+- **Manifest gate:** any non-empty `kody` `app`, `jobs`, `subscriptions` or
+  `webhooks` makes every candidate file `needsManual`, because ambient and
+  package storage use different buckets there and a rewrite would silently
+  repoint data.
 
 ### `0002-static-first-invocation`
 
-This permanent repair codemod brings package source into the static-first
-two-rule contract enforced at publish time (see
-[`architecture/invocation-overhead-guardrails.md`](./architecture/invocation-overhead-guardrails.md)):
-
-- Rewrites `packages.invokeChecked(...)` member calls (including
-  `packages?.invokeChecked`) to `packages.invoke(...)` via AST range
-  replacement, then composes the `0006-invoke-object-to-specifier` repair over
-  those files so safe object inputs become scoped string-first calls in the same
-  run.
-- Emits `needsManual` when that second-stage object repair cannot safely derive
-  the owner/target. That second stage is all-or-nothing: any manual finding
-  restores the original tree and returns `changed: false`, forcing the engine's
-  `needs_manual` stop instead of applying a partial rewrite to removed API.
-- Emits `needsManual` for `packages.check(...)` (its contract return value has
-  no mechanical equivalent — `invoke` checks internally) and for literal dynamic
-  `import("kody:@...")` (namespace semantics and `kody.dependencies` manifest
-  changes need a human), naming the replacement in each finding.
-- Emits `needsManual` for parse failures on scannable module files that
-  reference unsupported forms, and verifies post-rewrite that no detectable
-  `packages.invokeChecked` member expressions remain.
-- Detection reuses the publish-check collector
-  (`package-runtime/deprecated-invocation-usage.ts`), so parsed `detect`
-  findings and failing publish lint results stay in lockstep. Unparseable files
-  produce codemod-only `needsManual` findings because publish lint cannot
-  classify them.
+Permanent repair to the publish-time static-first contract
+([invocation guardrails](./architecture/invocation-overhead-guardrails.md)).
+Rewrites `packages.invokeChecked` / `packages?.invokeChecked` to
+`packages.invoke`, then composes `0006` in the same run. That stage is
+all-or-nothing: any manual finding restores the tree and returns
+`changed: false`. `needsManual` for `packages.check(...)`, literal dynamic
+`import("kody:@...")`, and parse failures; verifies no `invokeChecked` remains.
+Detection reuses `package-runtime/deprecated-invocation-usage.ts`, so findings
+match publish lint.
 
 ### `0006-invoke-object-to-specifier`
 
-This permanent repair codemod converts the publish-blocked object-only dynamic
-package API to an explicit owner-scoped specifier:
+Permanent repair for the publish-blocked object form:
+`packages.invoke({ kodyId: "target", exportName, params, idempotencyKey, topic })`
+→
+`packages.invoke("kody:@owner/target", { exportName, params, idempotencyKey, topic })`,
+owner from the caller's `package.json.name` (preserving caller-owned lookup).
+Handles `packages?.invoke`, keeps options and keyless behavior, rewrites
+complete JS/TS Markdown examples, and is idempotent.
 
-- Rewrites
-  `packages.invoke({ kodyId: "target", exportName, params, idempotencyKey, topic })`
-  to
-  `packages.invoke("kody:@owner/target", { exportName, params, idempotencyKey, topic })`.
-  The owner scope comes from the invoking package's `package.json.name`, which
-  preserves the old API's caller-owned lookup.
-- Handles direct and optional `packages?.invoke` calls and preserves option
-  expressions and keyless/exactly-once behavior.
-- Rewrites complete examples in JavaScript/TypeScript Markdown fences and inline
-  code spans. Untyped/unsupported fences, partial snippets, and matching prose
-  remain unchanged with `needsManual`.
-- Leaves already string-first calls unchanged and is idempotent.
-- Emits `needsManual` for immutable `packageId` targets, dynamic or indirect
-  input objects, calls without `exportName`, computed properties, spreads,
-  comments in the removed field, parse failures, and manifests without a valid
-  scoped package name.
-- Emits file-level `needsManual` findings when the `package.json` scope is not
-  the package's org: the old bare-id lookup resolved in the package's org, so
-  rewriting to a different manifest scope would retarget the call.
-- Remains registered because publish checks permanently reject object-only
-  `packages.invoke` in JavaScript and TypeScript. Authors and operators can use
-  this codemod as the mechanical repair path for source that predates or
-  bypasses those checks.
+- `needsManual`: `packageId` targets, dynamic or indirect objects, missing
+  `exportName`, computed properties, spreads, comments in the removed field,
+  parse failures, unscoped manifests, untyped or partial fences.
+- File-level `needsManual` when the manifest scope is not the package's org,
+  since the old bare id resolved in the org.
 
 ### `0007-prefix-packages-invoke-specifiers`
 
-This permanent migration codemod moves string-first dynamic invocation to the
-preferred explicit scheme:
-
-- Rewrites literal `packages.invoke("@owner/package[/export]", options)` calls
-  to `packages.invoke("kody:@owner/package[/export]", options)`.
-- Rewrites parseable non-object dynamic first arguments (identifiers, member and
-  helper-call expressions, conditionals, and interpolated templates) through a
-  marked inline normalizer. The original expression is passed into the IIFE and
-  therefore evaluated exactly once. At runtime the normalizer trims strings only
-  to detect a leading `@`, prefixes that trimmed prefixless value, and passes
-  already-prefixed strings, other strings, and non-strings through unchanged so
-  the existing runtime parser still canonicalizes or rejects them.
-- Preserves the complete options argument byte-for-byte, including `exportName`,
-  so an export subpath keeps its existing precedence.
-- Handles JavaScript and TypeScript modules plus parseable JS/TS fenced and
-  inline examples in Markdown and MDX. TypeScript uses a return assertion on the
-  generated normalizer; JavaScript and untyped inline examples use a JSDoc
-  expression assertion, so generated JavaScript contains no TypeScript syntax.
-- Leaves already-prefixed calls and marked generated normalizers unchanged and
-  is deterministic and idempotent.
-- Emits fixed, privacy-safe `needsManual` messages for ambiguous bindings,
-  spread/missing arguments, genuinely call-shaped examples outside parseable
-  JS/TS Markdown ranges, and parse failures. Unparseable source has no textual
-  rewrite fallback: without an AST, the codemod cannot prove either binding or
-  argument boundaries safely. Markdown prose that merely names `packages.invoke`
-  without a following call is ignored. Messages never interpolate a specifier,
-  package, export, parameter, or source value.
-- Leaves object-only calls unchanged. Their migration remains the permanent
-  `0006-invoke-object-to-specifier` codemod's responsibility.
-
-Prefixless calls remain publishable during this measurement phase; 0007 is a
-migration aid, not a publish-rejection rule.
+Permanent migration: `packages.invoke("@owner/package[/export]", options)` →
+`"kody:@owner/package[/export]"`; options are preserved byte-for-byte.
+Non-object dynamic first arguments go through a marked inline normalizer IIFE
+(evaluated once; prefixes only a trimmed leading `@`, passes anything else
+through for the runtime parser). Covers JS/TS modules and parseable Markdown and
+MDX examples (TypeScript return assertion; JSDoc in JavaScript). Idempotent.
+Fixed privacy-safe `needsManual` messages (never interpolating values) for
+ambiguous bindings, spread or missing args, unparseable source (no textual
+fallback) and call-shaped examples outside JS/TS ranges. Object calls belong to
+`0006`. Prefixless calls still publish; this is a migration aid.
 
 ### `0008-packages-invoke-to-static-import`
 
-This permanent migration codemod removes author-facing `packages.invoke`
-(decision 0037):
+Permanent migration removing author-facing `packages.invoke` (decision 0037):
+literal specifiers become `import export from "kody:@owner/package/export"` plus
+`export(params)`, adding `kody.dependencies` in modules only (not Markdown);
+computed specifiers become `(await import(specifier)).default(...)`
+(name-as-data only). `needsManual` for `idempotencyKey` (use workflows),
+ambiguous options and prose naming `packages.invoke`. Idempotent.
 
-- Rewrites literal `packages.invoke("kody:@owner/package/export", { params })`
-  calls to a static `import export from "kody:@owner/package/export"` plus
-  `export(params)`, and adds the package name to
-  `package.json#kody.dependencies` when the rewrite is in a JS/TS module. Repo
-  checks only count those static imports, so Markdown examples are rewritten
-  without declaring unused dependencies.
-- Rewrites computed first arguments to `(await import(specifier)).default(...)`.
-  That is the name-as-data path; do not use this rewrite when the name is known
-  at write time.
-- Handles JavaScript and TypeScript modules plus parseable JS/TS fenced and
-  inline examples in Markdown and MDX.
-- Emits `needsManual` for keyed invokes (`idempotencyKey` — use workflows),
-  ambiguous options, and leftover prose that still names `packages.invoke`.
-- Leaves already-migrated static imports unchanged and is idempotent.
-
-Fleet scan `803e3045` found zero executable-source findings, drift, or errors.
-Its three remaining findings are private README-only documentation debt: those
-files cannot execute and therefore do not block later runtime/type prefix
-removal once the telemetry gate passes. Keep the debt tracked as an aggregate
-owner-action count without publishing private package ids or owners. Codemod
-0007 and the local prefixless teaching error remain the repair path for those
-documents.
+Fleet scan `803e3045`: no executable findings; three private README-only
+findings remain as aggregate owner-action debt (never publish their ids) and do
+not block prefix removal.
 
 ### `0010-detect-legacy-credential-patterns`
 
