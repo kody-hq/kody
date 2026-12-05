@@ -25,6 +25,12 @@ function git(...args: Array<string>) {
 	}).trim()
 }
 
+function pushRehearsalRef(source: string, ref: string) {
+	execFileSync('git', ['push', 'origin', `${source}:${ref}`], {
+		stdio: 'inherit',
+	})
+}
+
 function rehearsalRef(kind: 'freeze' | 'tuple', id: string) {
 	if (!runIdPattern.test(id))
 		throw new Error('Expected a numeric rehearsal run ID.')
@@ -125,7 +131,7 @@ async function run(mode: string, root: string) {
 			await seedCandidateProbe({ ...target, broken: false }),
 		)
 		console.log(
-			'Approved rehearsal rollback restored the exact recorded tuple.',
+			`Approved rehearsal rollback restored the exact recorded tuple: ${JSON.stringify(expected)}`,
 		)
 		return
 	}
@@ -176,12 +182,15 @@ async function run(mode: string, root: string) {
 				promoted++
 			},
 			async freeze() {
-				git('push', 'origin', `HEAD:${freeze}`)
+				pushRehearsalRef('HEAD', freeze)
 			},
 		})
 		if (mode !== 'normal' || !promoted)
 			throw new Error('Expected a different rehearsal result.')
 		assertTuple(await target.readLive(), candidate)
+		console.log(
+			`Both probe lanes passed before and after ${promoted} isolated Worker promotions: ${JSON.stringify({ starting, candidate })}`,
+		)
 		const seedCommit = git(
 			'-c',
 			'user.name=Kody Deploy',
@@ -197,10 +206,9 @@ async function run(mode: string, root: string) {
 				validateRunId: process.env.REHEARSAL_VALIDATE_RUN_ID,
 			}),
 		)
-		git('push', 'origin', `${seedCommit}:${rehearsalRef('tuple', id)}`)
-		console.log(
-			'Both probe lanes passed before and after promoting the isolated tuple.',
-		)
+		const tupleRef = rehearsalRef('tuple', id)
+		pushRehearsalRef(seedCommit, tupleRef)
+		console.log(`Recorded rehearsal tuple: ${tupleRef}`)
 	} catch (error) {
 		if (mode === 'broken-package' && failedBefore && !promoted) {
 			assertTuple(await target.readLive(), starting)
@@ -214,7 +222,7 @@ async function run(mode: string, root: string) {
 			if (!git('ls-remote', '--exit-code', 'origin', freeze))
 				throw new Error('Rollback did not set the rehearsal freeze ref.')
 			console.log(
-				'Two injected failures restored the exact starting tuple and set the rehearsal freeze.',
+				`Two injected failures restored the exact starting tuple ${JSON.stringify(starting)} and set ${freeze}.`,
 			)
 			return
 		}

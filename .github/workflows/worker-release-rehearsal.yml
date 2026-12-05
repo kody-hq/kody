@@ -50,6 +50,8 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 0
 
       - name: Check rehearsal inputs
         id: tree
