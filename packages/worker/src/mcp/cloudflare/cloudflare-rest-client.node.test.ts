@@ -1,10 +1,13 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 import {
 	assertSafeCloudflareApiV4Path,
+	CloudflareApiError,
+	CloudflareApiUnreachableError,
 	createCloudflareRestClient,
 	CloudflareRestClient,
+	isCloudflareApiUnavailableError,
 } from './cloudflare-rest-client.ts'
 
 type RecordedRequest = Pick<Request, 'method' | 'headers' | 'text'>
@@ -148,4 +151,59 @@ test('Cloudflare API v4 path guard rejects dot segments, not dots in values', ()
 	expect(() =>
 		assertSafeCloudflareApiV4Path('/client/v4/zones?name=a..b.example'),
 	).not.toThrow()
+})
+
+function clientWithFetch(fetch: Fetcher['fetch']) {
+	return new CloudflareRestClient({
+		apiToken: 'token',
+		baseUrl: 'https://api.cloudflare.test',
+		fetcher: { fetch } as Fetcher,
+	})
+}
+
+test('a Cloudflare request with no response is a typed unavailable error', async () => {
+	const transport = await clientWithFetch(async () => {
+		throw new TypeError('Network connection lost.')
+	})
+		.rawRequest({ method: 'GET', path: '/client/v4/accounts' })
+		.catch((error: unknown) => error)
+	expect(transport).toBeInstanceOf(CloudflareApiUnreachableError)
+	expect(transport).toMatchObject({ reason: 'transport' })
+	expect(isCloudflareApiUnavailableError(transport)).toBe(true)
+
+	vi.useFakeTimers()
+	try {
+		const hung = clientWithFetch(
+			(_input, init) =>
+				new Promise((_, reject) => {
+					init?.signal?.addEventListener('abort', () =>
+						reject(init.signal?.reason),
+					)
+				}),
+		)
+			.rawRequest({ method: 'GET', path: '/client/v4/accounts' })
+			.catch((error: unknown) => error)
+		await vi.advanceTimersByTimeAsync(30_000)
+		const expired = await hung
+		expect(expired).toBeInstanceOf(CloudflareApiUnreachableError)
+		expect(expired).toMatchObject({
+			reason: 'deadline_exceeded',
+			message: 'cloudflare_api.request exceeded its 30000ms deadline',
+		})
+		expect(isCloudflareApiUnavailableError(expired)).toBe(true)
+	} finally {
+		vi.useRealTimers()
+	}
+
+	expect(
+		isCloudflareApiUnavailableError(
+			new CloudflareApiError('rate limited', { status: 429 }),
+		),
+	).toBe(true)
+	expect(
+		isCloudflareApiUnavailableError(
+			new CloudflareApiError('forbidden', { status: 403 }),
+		),
+	).toBe(false)
+	expect(isCloudflareApiUnavailableError(new Error('parser bug'))).toBe(false)
 })
