@@ -681,7 +681,7 @@ function useDaemonControls(props: {
 			context.id,
 			context.client?.version,
 		],
-		enabled: online && canControl,
+		enabled: online && context.isOperator,
 		queryFn: async () => {
 			const result = (await runExecutionContextDaemonAction({
 				data: {

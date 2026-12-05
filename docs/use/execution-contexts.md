@@ -153,9 +153,9 @@ newer and a latest version that is skipped because it failed to start here.
 - The desktop app: **This machine** (in the web account menu) > the **Automatic
   updates** toggle.
 - The context page shows the daemon's CLI version and whether auto-update is on.
-  While the daemon is online, it also lists the daemon's problems with their
-  fix: an auto-update that failed (with its error), a service file whose program
-  is gone, or a Node.js older than the CLI supports.
+  While the daemon is online, its operator also sees the daemon's problems with
+  their fix: an auto-update that failed (with its error), a service file whose
+  program is gone, or a Node.js older than the CLI supports.
 
 ### Node.js upgrades
 

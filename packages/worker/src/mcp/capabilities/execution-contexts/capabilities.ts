@@ -888,7 +888,7 @@ export const executionContextDaemonStatusCapability = defineDomainCapability(
 		contextRuns: daemonContextRuns,
 		orgPermission: 'execution_context:read',
 		description:
-			'Daemon status for an execution context: online / paused / offline / revoked, who paused it and why, and (for its operator, Manage holders and org owners/admins, when online) a live snapshot from the daemon: version, service manager, auto-update, concurrency, runs in flight and problems.',
+			'Daemon status for an execution context: online / paused / offline / revoked, who paused it and why, and (for its operator, Manage holders and org owners/admins, when online) a live snapshot from the daemon: version, service manager, auto-update, concurrency and runs in flight, plus (operator only, since they name host paths) its problems with their fix and the last auto-update check and attempt.',
 		keywords: ['execution context', 'daemon', 'status', 'health', 'version'],
 		readOnly: true,
 		idempotent: true,
