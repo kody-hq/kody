@@ -68,8 +68,15 @@ test('fixes name only what can work: a settable provider, the mapping layer the 
 		{ key: 'mail_token', provider: 'mail_token', supplier: 'publisher' },
 		[credential({ name: 'mail_token', provider: 'resend' })],
 	)
+	const [orgDefault] = findNeedNearMisses(
+		{ key: 'deploy', provider: 'fly', supplier: 'publisher' },
+		[credential({ name: 'deploy' })],
+	)
+	expect(orgDefault?.hint).toContain(
+		'credentialMappingPropose (defaults: { "deploy": { id: "id-deploy" } })',
+	)
 	expect(publisher?.reason).toBe('provider_mismatch')
 	expect(publisher?.hint).toBe(
-		'Credential "mail_token" (id id-mail_token) is named like this need but its provider is "resend", and this need takes provider "mail_token". If it is for this need, map it to this need with credentialMappingPropose (defaults: { "mail_token": { id: "id-mail_token" } }).',
+		`Credential "mail_token" (id id-mail_token) is named like this need but its provider is "resend", and this need takes provider "mail_token". No credential provider can be "mail_token": set a provider slug (lowercase letters, numbers, and hyphens) on this need in the package's kody.credentials, then the same provider on this credential.`,
 	)
 })
