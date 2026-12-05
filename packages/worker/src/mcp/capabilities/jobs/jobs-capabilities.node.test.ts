@@ -494,7 +494,7 @@ test('jobRunNow refuses a caller without job:execute', async () => {
 	mockModule.authorize.mockResolvedValue(undefined)
 })
 
-test('jobList requires job read grants and token scope for rows and alarm targets', async () => {
+test('jobList permits the Owner floor and still narrows rows and alarms by token and profile', async () => {
 	const packageJobId = 'package-job:pkg-1:nightly'
 	const hiddenJobId = 'package-job:pkg-other:nightly'
 	mockModule.inspectJobsForUser.mockResolvedValue({
@@ -502,11 +502,15 @@ test('jobList requires job read grants and token scope for rows and alarm target
 		alarm: alarm({ nextRunnableJobId: hiddenJobId }),
 	})
 	const visible = await jobListCapability.handler({}, ctx)
-	expect(visible.jobs.map(({ id }) => id)).toEqual(['job-123'])
+	expect(visible.jobs.map(({ id }) => id)).toEqual([
+		'job-123',
+		packageJobId,
+		hiddenJobId,
+	])
 	expect(visible.alarm).toMatchObject({
-		next_runnable_job_id: null,
-		next_runnable_run_at: null,
-		alarm_scheduled_for: null,
+		next_runnable_job_id: hiddenJobId,
+		next_runnable_run_at: '2026-04-20T18:30:00.000Z',
+		alarm_scheduled_for: '2026-04-20T18:30:00.000Z',
 	})
 	const packageToken = createMcpCallerContext({
 		source: { kind: 'api-token', tokenId: 'package-only' },
@@ -554,6 +558,10 @@ test('jobList requires job read grants and token scope for rows and alarm target
 		source: { kind: 'mcp-oauth' },
 		baseUrl: 'https://example.com',
 		user: { ...user, userId: personIdFromStored('no-job-grants') },
+		orgBinding: {
+			org: { id: ownerIdFromStored('user-123'), slug: 'user-123' },
+			role: 'member',
+		},
 	})
 	await provisionPersonalOrg(db, {
 		stableUserId: 'no-job-grants',
@@ -797,6 +805,7 @@ test('job inspection capabilities expose due-now state, history, alarm status, o
 		)
 		expect(ungranted.workflows.map((workflow) => workflow.id)).toEqual([
 			'dynwf-123',
+			'pkgwf-123',
 			'dynwf-errored',
 		])
 		expect(workflowListResult.workflows[0]).toMatchObject({

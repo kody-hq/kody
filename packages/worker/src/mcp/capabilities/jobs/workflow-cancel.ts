@@ -2,6 +2,7 @@ import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts
 import {
 	authorize,
 	authorizeOrgWide,
+	assertOrgWideTargetlessRun,
 	checkPermission,
 	allowsTargetlessOwner,
 	computeEffectivePermissions,
@@ -130,7 +131,7 @@ export const workflowCancelCapability = defineDomainCapability(
 			} else {
 				// Inline workflow run with no package or job target: Owner-only (subject to token/profile scopes) or org-wide job:execute.
 				if (!allowsTargetlessOwner(effective, 'job:execute')) {
-					await authorizeOrgWide(auth, 'job:execute')
+					assertOrgWideTargetlessRun(effective, 'job:execute')
 				}
 			}
 			const result = await cancelWorkflowRunForUser({

@@ -269,10 +269,10 @@ test('jobs UI and MCP both require owning package:execute for run and package:wr
 			request: f.requestFor(uid, role),
 		}) as Parameters<typeof runAccountJobNow>[0]['user']
 
-	// Admin without explicit grants is denied on both MCP and UI
+	// Admin can run the job without separate job or package grants.
 	await expect(
 		jobRunNowCapability.handler({ id: jobId }, f.mcpCtxFor(f.adminId, 'admin')),
-	).rejects.toThrow(/Missing job:execute/)
+	).resolves.toMatchObject({ execution: { ok: true } })
 	await expect(
 		runAccountJobNow({
 			env: f.env,
@@ -280,7 +280,7 @@ test('jobs UI and MCP both require owning package:execute for run and package:wr
 			id: jobId,
 			request: new Request('https://example.com'),
 		}),
-	).rejects.toThrow(/Missing job:execute/)
+	).resolves.toMatchObject({ status: 200 })
 
 	// Member with ONLY job:execute (missing package:execute) is denied on both MCP and UI
 	await upsertGrant({
@@ -400,7 +400,7 @@ test('workflowRunCancel authorizes on concrete package target and is Owner-only 
 			{ id: 'pkgwf-1' },
 			f.mcpCtxFor(f.adminId, 'admin'),
 		),
-	).rejects.toThrow(/Missing package:execute/)
+	).resolves.toMatchObject({ cancelled: true })
 
 	await upsertGrant({
 		db: f.db,

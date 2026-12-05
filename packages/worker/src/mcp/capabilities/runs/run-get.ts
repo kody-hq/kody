@@ -1,4 +1,5 @@
 import {
+	assertOrgWideTargetlessRun,
 	authorizeOrgWide,
 	allowsTargetlessOwner,
 	computeEffectivePermissions,
@@ -152,7 +153,9 @@ export const runGetCapability = defineDomainCapability(
 			const allowedTargetless =
 				!jobId && !packageId && allowsTargetlessOwner(effective, 'job:read')
 			if (!allowedByJob && !allowedByPackage && !allowedTargetless) {
-				await authorizeOrgWide(auth, 'job:read')
+				if (!jobId && !packageId)
+					assertOrgWideTargetlessRun(effective, 'job:read')
+				else await authorizeOrgWide(auth, 'job:read')
 			}
 			const retained = result.run.metadata['result']
 			const key = args.include_hop_samples

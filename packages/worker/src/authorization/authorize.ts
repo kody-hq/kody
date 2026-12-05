@@ -61,6 +61,7 @@ export type EffectivePermissions = {
 	/** True when the actor is an Admin (see {@link hasOwnerAuthority}). */
 	isAdmin?: boolean
 	legacyPrivilegedFloor?: true
+	roleOnlyJobPermissions?: ReadonlySet<OrgPermission>
 	/** Per-resource grants keyed by `${type}:${id}`. */
 	resourcePermissions: ReadonlyMap<string, ReadonlySet<OrgPermission>>
 	credentialScopes: ReadonlySet<OrgPermission> | null
@@ -283,6 +284,7 @@ function toEffective(
 		isOwner: compiled.isOwner,
 		...(compiled.isAdmin ? { isAdmin: true } : {}),
 		...(compiled.legacyPrivilegedFloor ? { legacyPrivilegedFloor: true } : {}),
+		roleOnlyJobPermissions: compiled.roleOnlyJobPermissions,
 		resourcePermissions: compiled.resourcePermissions,
 		credentialScopes: request.credential.scopes
 			? new Set(request.credential.scopes)
@@ -946,6 +948,35 @@ export function checkOrgWide(
 		resource: undefined,
 		message: `Missing ${permission} across this org. A grant on one resource does not cover org-wide reads. ${ownerCanGrant(permission, undefined)}`,
 	})
+}
+
+export function authorizeRunHistory(
+	access: EffectivePermissions,
+	permission: 'job:read' | 'job:write',
+): { includeTargetless: boolean } {
+	const decision = checkOrgWide(access, permission)
+	if (!decision.allowed) throw decision.error
+	return {
+		includeTargetless: !access.roleOnlyJobPermissions?.has(permission),
+	}
+}
+
+export function assertOrgWideTargetlessRun(
+	access: EffectivePermissions,
+	permission: 'job:read' | 'job:write' | 'job:execute',
+) {
+	const decision = checkOrgWide(
+		access.roleOnlyJobPermissions?.has(permission)
+			? {
+					...access,
+					permissions: new Set(
+						[...access.permissions].filter((held) => held !== permission),
+					),
+				}
+			: access,
+		permission,
+	)
+	if (!decision.allowed) throw decision.error
 }
 
 export function checkTargetlessPermission(

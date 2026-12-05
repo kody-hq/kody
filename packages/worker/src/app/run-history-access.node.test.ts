@@ -10,7 +10,7 @@ import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
-import { canReadOrgRunHistory } from './run-history-access.ts'
+import { readOrgRunHistoryScope } from './run-history-access.ts'
 
 async function setup() {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
@@ -84,17 +84,17 @@ test('org roles alone do not grant access to the entire run history', async () =
 	const { env, ownerId, requestFor } = await setup()
 	const memberId = testStableUserIdFromEmail('member@example.com')
 	await expect(
-		canReadOrgRunHistory({ env, request: requestFor(ownerId, 'owner') }),
-	).resolves.toBe(false)
+		readOrgRunHistoryScope({ env, request: requestFor(ownerId, 'owner') }),
+	).resolves.toEqual({ excludeTargetless: true })
 	await expect(
-		canReadOrgRunHistory({ env, request: requestFor(memberId, 'member') }),
-	).resolves.toBe(false)
+		readOrgRunHistoryScope({ env, request: requestFor(memberId, 'member') }),
+	).resolves.toBeNull()
 	await expect(
-		canReadOrgRunHistory({ env, request: requestFor(memberId, 'billing') }),
-	).resolves.toBe(false)
-	await expect(canReadOrgRunHistory({ env, request: null })).resolves.toBe(
-		false,
-	)
+		readOrgRunHistoryScope({ env, request: requestFor(memberId, 'billing') }),
+	).resolves.toBeNull()
+	await expect(
+		readOrgRunHistoryScope({ env, request: null }),
+	).resolves.toBeNull()
 })
 
 test('an org job:read grant opens run history; a grant on one job does not', async () => {
@@ -109,9 +109,9 @@ test('an org job:read grant opens run history; a grant on one job does not', asy
 		resourceId: 'job-1',
 		permissions: ['job:read', 'job:execute'],
 	})
-	await expect(canReadOrgRunHistory({ env, request: request() })).resolves.toBe(
-		false,
-	)
+	await expect(
+		readOrgRunHistoryScope({ env, request: request() }),
+	).resolves.toBeNull()
 
 	await grant({
 		subjectId: memberId,
@@ -119,7 +119,7 @@ test('an org job:read grant opens run history; a grant on one job does not', asy
 		resourceId: ownerId,
 		permissions: ['job:read'],
 	})
-	await expect(canReadOrgRunHistory({ env, request: request() })).resolves.toBe(
-		true,
-	)
+	await expect(
+		readOrgRunHistoryScope({ env, request: request() }),
+	).resolves.toEqual({ excludeTargetless: false })
 })

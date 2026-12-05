@@ -434,7 +434,7 @@ export const loadConnectedAppRevokeOptions = createServerFn({ method: 'GET' })
 	})
 
 async function activityScope(orgSlug: string) {
-	const [{ loadScopedCollection }, { canReadOrgRunHistory }] =
+	const [{ loadScopedCollection }, { readOrgRunHistoryScope }] =
 		await Promise.all([
 			import('./collection-context.ts'),
 			import('../../src/app/run-history-access.ts'),
@@ -444,9 +444,11 @@ async function activityScope(orgSlug: string) {
 		section: 'activity',
 		returnTo: routes.orgActivity.href({ orgSlug }),
 	})
-	if (!(await canReadOrgRunHistory({ env: bindings, request: user.request })))
-		return null
-	return { env: bindings, user }
+	const scope = await readOrgRunHistoryScope({
+		env: bindings,
+		request: user.request,
+	})
+	return scope ? { env: bindings, user, ...scope } : null
 }
 
 export const loadActivityRanOnChoices = createServerFn({ method: 'GET' })

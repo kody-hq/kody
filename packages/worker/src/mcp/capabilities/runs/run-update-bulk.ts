@@ -1,7 +1,7 @@
 import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
 import {
 	authorize,
-	authorizeOrgWide,
+	assertOrgWideTargetlessRun,
 	allowsTargetlessOwner,
 	computeEffectivePermissions,
 	orgResource,
@@ -156,7 +156,7 @@ export const runUpdateBulkCapability = defineDomainCapability(
 					)
 				}
 				if (!allowsTargetlessOwner(effective, 'job:write')) {
-					await authorizeOrgWide(auth, 'job:write')
+					assertOrgWideTargetlessRun(effective, 'job:write')
 				}
 			}
 			const errorTriage = args.triage === 'open' ? null : args.triage

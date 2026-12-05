@@ -43,6 +43,10 @@ import {
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 const allOrgPermissions: ReadonlySet<OrgPermission> = new Set(orgPermissions)
+const managedResourceFloor = orgPermissions.filter(
+	(permission) =>
+		permission.startsWith('package:') || permission.startsWith('job:'),
+)
 
 /**
  * Admin holds every org-level Owner permission except deleting the org. The Owner-only
@@ -85,6 +89,7 @@ export type CompiledAccess = {
 	/** True when the actor is a live Admin. */
 	isAdmin?: boolean
 	legacyPrivilegedFloor?: true
+	roleOnlyJobPermissions?: ReadonlySet<OrgPermission>
 	/** Org-level permissions from role + grants on the org resource. */
 	orgPermissions: ReadonlySet<OrgPermission>
 	/**
@@ -136,7 +141,7 @@ type AccessCacheRow = {
  * Cache rows with a different format recompile even at the current access
  * epoch.
  */
-const compiledCacheFormat = 6
+const compiledCacheFormat = 7
 
 function parseCompiledJson(
 	json: string,
@@ -152,6 +157,7 @@ function parseCompiledJson(
 		format?: unknown
 		isOwner?: unknown
 		isAdmin?: unknown
+		roleOnlyJobPermissions?: unknown
 		orgPermissions?: unknown
 		resourcePermissions?: unknown
 		unmappableChangesAllowed?: unknown
@@ -172,6 +178,12 @@ function parseCompiledJson(
 		orgPerms.add(permission)
 	}
 	const resourcePermissions = new Map<string, ReadonlySet<OrgPermission>>()
+	const roleOnlyJobPermissions = new Set<OrgPermission>()
+	if (!Array.isArray(record.roleOnlyJobPermissions)) return null
+	for (const value of record.roleOnlyJobPermissions) {
+		if (!isOrgPermission(value) || !value.startsWith('job:')) return null
+		roleOnlyJobPermissions.add(value)
+	}
 	for (const [key, value] of Object.entries(record.resourcePermissions)) {
 		if (!Array.isArray(value)) return null
 		const set = new Set<OrgPermission>()
@@ -192,6 +204,7 @@ function parseCompiledJson(
 		isOwner: record.isOwner,
 		...(record.isAdmin === true ? { isAdmin: true } : {}),
 		orgPermissions: orgPerms,
+		roleOnlyJobPermissions,
 		resourcePermissions,
 		unmappableChangesAllowed,
 	}
@@ -209,6 +222,7 @@ function serializeCompiled(
 		isOwner: compiled.isOwner,
 		...(compiled.isAdmin ? { isAdmin: true } : {}),
 		orgPermissions: [...compiled.orgPermissions].sort(),
+		roleOnlyJobPermissions: [...(compiled.roleOnlyJobPermissions ?? [])].sort(),
 		resourcePermissions,
 		unmappableChangesAllowed: [
 			...(compiled.unmappableChangesAllowed ?? []),
@@ -673,6 +687,14 @@ function compileFromRoleAndGrants(input: {
 	}
 	const resourcePermissions = new Map<string, Set<OrgPermission>>()
 	applyGrantRows(input.grantRows, input.orgId, orgPerms, resourcePermissions)
+	const roleOnlyJobPermissions = new Set<OrgPermission>()
+	if (input.role === 'owner' || input.role === 'admin') {
+		for (const permission of managedResourceFloor) {
+			if (permission.startsWith('job:') && !orgPerms.has(permission))
+				roleOnlyJobPermissions.add(permission)
+			orgPerms.add(permission)
+		}
+	}
 	applyAdHocRule(orgPerms, resourcePermissions)
 	const unmappableChangesAllowed = new Set<string>()
 	for (const row of input.grantRows) {
@@ -700,6 +722,7 @@ function compileFromRoleAndGrants(input: {
 		isOwner: input.role === 'owner',
 		...(input.role === 'admin' ? { isAdmin: true } : {}),
 		orgPermissions: orgPerms,
+		roleOnlyJobPermissions,
 		resourcePermissions,
 		unmappableChangesAllowed,
 		validUntil,
@@ -721,7 +744,7 @@ function noCompiledAccess(orgId: OwnerId): CompiledAccess {
  * Compile what `request`'s actor may do in `request.org`. Results are cached
  * in access_cache by epoch.
  *
- * Every role needs explicit grants for resources. A request with no person holds nothing:
+ * Owners and Admins manage packages and jobs by role. A request with no person holds nothing:
  * every run acts as a real person (a trigger as its enabler).
  */
 export async function compileAccessForRequest(input: {
@@ -998,6 +1021,8 @@ async function compileUncached(
 		const permissions = new Set(compiled.orgPermissions)
 		for (const permission of orgPermissions) {
 			if (
+				!permission.startsWith('secret:') &&
+				!permission.startsWith('integration:') &&
 				permission !== 'execution_context:execute' &&
 				permission !== 'execution_context:command' &&
 				permission !== 'machine_capability:use' &&
@@ -1008,6 +1033,7 @@ async function compileUncached(
 		return {
 			...compiled,
 			orgPermissions: permissions,
+			roleOnlyJobPermissions: undefined,
 			legacyPrivilegedFloor: true,
 		}
 	}

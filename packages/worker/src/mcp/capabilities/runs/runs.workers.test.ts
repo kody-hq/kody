@@ -12,7 +12,12 @@ import {
 	insertWorkerFixtureGrant,
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
-import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
+import {
+	beginRunRecord,
+	finishRunRecord,
+	loadWorkspaceRunCharts,
+} from '#worker/run-records/service.ts'
+import { overviewExecutionTotals } from '#universal/workspace-charts.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import type {
 	RunRecordContext,
@@ -117,7 +122,7 @@ async function createTenant(
 	}
 }
 
-test('runGet preserves Owner access only to targetless runs without a grant', async () => {
+test('the Owner floor opens targeted runs but not targetless list or summary results', async () => {
 	const owner = await createTenant('targetless', [], false)
 	await seedActivatedPermissionCoverage(env.APP_DB, owner.userId)
 	const targetless = await owner.finishRun({
@@ -133,9 +138,19 @@ test('runGet preserves Owner access only to targetless runs without a grant', as
 	await expect(owner.get(targetless.id)).resolves.toMatchObject({
 		run: { id: targetless.id },
 	})
-	await expect(owner.get(scoped.id)).rejects.toMatchObject({
-		permission: 'job:read',
+	await expect(owner.get(scoped.id)).resolves.toMatchObject({
+		run: { id: scoped.id },
 	})
+	await expect(owner.list()).resolves.toMatchObject({
+		runs: [{ id: scoped.id }],
+	})
+	await expect(owner.summary()).resolves.toMatchObject({ total: 1 })
+	const charts = await loadWorkspaceRunCharts({
+		env,
+		userId: ownerIdFromStored(owner.userId),
+		excludeTargetless: true,
+	})
+	expect(overviewExecutionTotals(charts).total).toBe(1)
 })
 
 test(

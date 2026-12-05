@@ -5,7 +5,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import {
 	authorize,
-	authorizeOrgWide,
+	assertOrgWideTargetlessRun,
 	allowsTargetlessOwner,
 	computeEffectivePermissions,
 	orgResource,
@@ -117,7 +117,7 @@ export const runUpdateCapability = defineDomainCapability(
 			} else {
 				const effective = await computeEffectivePermissions(auth)
 				if (!allowsTargetlessOwner(effective, 'job:write')) {
-					await authorizeOrgWide(auth, 'job:write')
+					assertOrgWideTargetlessRun(effective, 'job:write')
 				}
 			}
 			const errorTriage = args.triage === 'open' ? null : args.triage

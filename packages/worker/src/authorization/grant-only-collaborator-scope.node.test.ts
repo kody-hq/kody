@@ -457,8 +457,11 @@ test('run history needs org-wide job:read unless scoped to a granted job', async
 			filter: expect.objectContaining({ jobId: grantedJobId }),
 		}),
 	)
-	await expect(runListCapability.handler({}, owner)).rejects.toBeInstanceOf(
-		AuthorizationError,
+	await runListCapability.handler({}, owner)
+	expect(mocks.listRunRecords).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			filter: expect.objectContaining({ excludeTargetless: true }),
+		}),
 	)
 	await seedGrant({
 		db,
@@ -474,6 +477,11 @@ test('run history needs org-wide job:read unless scoped to a granted job', async
 		.run()
 	const freshOwner = contextFor({ userId: ownerId, role: 'owner' })
 	await runListCapability.handler({}, freshOwner)
+	expect(mocks.listRunRecords).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			filter: expect.objectContaining({ excludeTargetless: false }),
+		}),
+	)
 
 	mocks.getRunRecord.mockResolvedValue({
 		run: { id: 'run-1', jobId: otherJobId },

@@ -37,7 +37,7 @@ async function seedOwner(db: D1Database, email: string) {
 	return { userId, username }
 }
 
-test('owner compiles org authority but no resource permissions without grants', async () => {
+test('owner compiles org authority and the managed resource floor without grants', async () => {
 	const db = await createDb()
 	const { userId, username } = await seedOwner(db, 'owner@example.com')
 	const request = deriveRequestContext({
@@ -56,39 +56,61 @@ test('owner compiles org authority but no resource permissions without grants', 
 	)
 	expect(compiled.isOwner).toBe(true)
 	expect(compiled.orgPermissions.has('org:delete')).toBe(true)
-	expect(compiled.orgPermissions.has('package:write')).toBe(false)
+	expect(compiled.orgPermissions.has('package:write')).toBe(true)
+	expect(compiled.orgPermissions.has('secret:read')).toBe(false)
 	expect(compiled.resourcePermissions.size).toBe(0)
 })
 
-test('live owners retain the legacy resource floor until the org is activated, even without a cutover snapshot', async () => {
-	const db = await createDb()
-	const { userId, username } = await seedOwner(db, 'legacy-owner@example.com')
-	const request = deriveRequestContext({
-		user: { userId: personIdFromStored(userId), username },
-		source: { kind: 'session' },
-		orgBinding: {
-			org: { id: ownerIdFromStored(userId), slug: username },
-			role: 'owner',
-		},
-	})
-	const access = await compileAccessForRequest({ db, request })
-	expect(access.orgPermissions.has('package:write')).toBe(true)
-	expect(access.orgPermissions.has('integration:view')).toBe(true)
-	expect(access.orgPermissions.has('machine_capability:use')).toBe(false)
-	const strict = await withoutUnifiedPermissionLegacyFloor(() =>
-		compileAccessForRequest({ db, request }),
-	)
-	expect(strict.orgPermissions.has('package:write')).toBe(false)
-	await db
-		.prepare('INSERT INTO unified_permission_coverage VALUES (?, ?2, 0, ?2)')
-		.bind(userId, '2026-12-01T00:00:00.000Z')
-		.run()
-	expect(
-		(await compileAccessForRequest({ db, request })).orgPermissions.has(
-			'package:write',
-		),
-	).toBe(false)
-})
+test.each(['owner', 'admin'] as const)(
+	'%s keeps the package and job floor but no credential access across activation',
+	async (role) => {
+		const db = await createDb()
+		const { userId, username } = await seedOwner(db, 'legacy-owner@example.com')
+		const request = deriveRequestContext({
+			user: { userId: personIdFromStored(userId), username },
+			source: { kind: 'session' },
+			orgBinding: {
+				org: { id: ownerIdFromStored(userId), slug: username },
+				role,
+			},
+		})
+		function expectFloor(
+			access: Awaited<ReturnType<typeof compileAccessForRequest>>,
+		) {
+			for (const permission of [
+				'package:read',
+				'package:write',
+				'job:read',
+				'job:write',
+				'org:write',
+			] as const)
+				expect(access.orgPermissions.has(permission)).toBe(true)
+			for (const permission of [
+				'secret:view',
+				'secret:use',
+				'secret:read',
+				'integration:view',
+				'integration:use',
+				'machine_capability:use',
+			] as const)
+				expect(access.orgPermissions.has(permission)).toBe(false)
+		}
+		const access = await compileAccessForRequest({ db, request })
+		expectFloor(access)
+		expect(access.orgPermissions.has('file:read')).toBe(true)
+		const strict = await withoutUnifiedPermissionLegacyFloor(() =>
+			compileAccessForRequest({ db, request }),
+		)
+		expectFloor(strict)
+		await db
+			.prepare('INSERT INTO unified_permission_coverage VALUES (?, ?2, 0, ?2)')
+			.bind(userId, '2026-12-01T00:00:00.000Z')
+			.run()
+		const activated = await compileAccessForRequest({ db, request })
+		expectFloor(activated)
+		expect(activated.orgPermissions.has('file:read')).toBe(false)
+	},
+)
 
 test('a Use grant on a package plus the ad-hoc rule grants org:execute', async () => {
 	const db = await createDb()

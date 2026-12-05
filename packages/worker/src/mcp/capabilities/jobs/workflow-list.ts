@@ -239,6 +239,9 @@ export const workflowListCapability = defineDomainCapability(
 				'package',
 			)
 			const ownerInlineAllowed = allowsTargetlessOwner(effective, 'job:read')
+			const allRuns =
+				jobScope.kind === 'all' &&
+				!effective.roleOnlyJobPermissions?.has('job:read')
 			if (
 				!ownerInlineAllowed &&
 				jobScope.kind === 'granted' &&
@@ -264,7 +267,7 @@ export const workflowListCapability = defineDomainCapability(
 				userId: ownerIdFromCaller(ctx.callerContext),
 				limit: args.limit,
 				cursor: args.cursor ?? null,
-				...(jobScope.kind === 'all' ? {} : { canRead }),
+				...(allRuns ? {} : { canRead }),
 				filter: {
 					workflowId: args.workflow_id ?? null,
 					status: args.status ?? null,
