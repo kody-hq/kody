@@ -1362,7 +1362,10 @@ async function serveInternetVisiblePackageApp(input: {
 		...(admission?.boundPackageId ? { resolvedSlug: lookup } : {}),
 		...(resolvedManifestSource && { resolvedManifestSource }),
 		anonymousAssetRequest: input.anonymousAssetRequest,
-		packagePath: input.packagePath,
+		packagePath:
+			org === hostOrg
+				? input.packagePath
+				: { ...input.packagePath, username: org.username },
 		serverTiming: input.serverTiming,
 	})
 	// A response that may name the visitor must never reach a shared cache.
