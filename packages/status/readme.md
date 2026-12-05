@@ -87,9 +87,11 @@ and optional `VAPID_SUBJECT`.
 ## Manual incidents
 
 Site admins can call `adminStatusIncident` to list, create, update, or resolve
-manual incidents. Configure the GitHub Actions repository variable
-`STATUS_MANUAL_INCIDENT_ORIGIN` to the active status worker HTTPS origin, and
-keep the existing shared `STATUS_INCIDENT_EVENT_SECRET` configured.
+manual incidents. Production sets `STATUS_MANUAL_INCIDENT_ORIGIN` to
+`https://status.kody.build` in `packages/worker/wrangler.jsonc`; no GitHub
+Actions variable is needed. To target another status worker, set the Worker
+environment variable to its HTTPS origin. Keep the existing shared
+`STATUS_INCIDENT_EVENT_SECRET` configured.
 
 ```ts
 import { kody } from 'kody:runtime'
