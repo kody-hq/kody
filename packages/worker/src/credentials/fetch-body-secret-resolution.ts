@@ -1,8 +1,8 @@
 /**
- * Non-blocking warning when a package fetch sends a body the gateway will
- * still scan for `{{secret:name}}`. Paired with
- * `packages/cli/src/fetch-body-secret-resolution.ts` — keep the two copies
- * identical. Publish and `kody dev check` both call this; neither fails.
+ * Non-blocking warning when a package fetch sends a body the gateway
+ * might still scan for `{{secret:name}}`. Keep this in sync with
+ * `packages/cli/src/fetch-body-secret-resolution.ts`.
+ * Publish and `kody dev check` both call this; neither fails.
  *
  * Clear cases only. The init and headers values are read as object literals,
  * written inline or held in a `const` the module binds once and the call can
@@ -10,14 +10,14 @@
  * object sets `x-kody-secret-resolution` to anything other than `on` (trim +
  * lowercase, matching the gateway). A body that is a literal, or
  * `JSON.stringify` / `new URLSearchParams` of literal data, is author-written
- * and is not warned. Headers built by a helper, header spreads, and names
- * bound more than once still warn: the scanner cannot see `headers-only` on
- * those bags. Comments, strings, regex literals, and template text are not
+ * and is not warned. A spread in the headers needs an explicit mode after
+ * the last spread. Headers built by a helper and names bound more than once
+ * still warn. Comments, strings, regex literals, and template text are not
  * code, so a fetch written inside them (a browser script string) is skipped.
  */
 
 export const fetchBodySecretResolutionWarningLead =
-	'WARNING: a fetch sends a body without x-kody-secret-resolution. The gateway fills {{secret:name}} anywhere in that body, so text this package did not write can fail with Secret "name" was not found, or a saved secret can be sent to a host the credential allows. Set x-kody-secret-resolution: headers-only on that fetch (headers still resolve). This does not block publish.'
+	'WARNING: Kody could not verify that x-kody-secret-resolution opts this fetch out of body resolution. By default, the gateway fills {{secret:name}} anywhere in the body, so text this package did not write can fail with Secret "name" was not found, or a saved secret can be sent to a host the credential allows. Set x-kody-secret-resolution: headers-only where the check can read it, such as after the last spread in a headers object literal (headers still resolve). This does not block publish.'
 
 const secretResolutionHeaderName = 'x-kody-secret-resolution'
 const maxWarningSites = 8
@@ -349,36 +349,66 @@ function callSendsUnresolvedDynamicBody(
 	if (headers.spread || headers.method) return true
 	const headersObject = resolveObjectLiteral(headers.value, scan, call.index)
 	if (headersObject == null) return true
-	return headersLeaveBodyResolutionOn(headersObject)
+	return headersLeaveBodyResolutionOn(
+		headersObject,
+		() =>
+			isWholeObjectLiteral(init) &&
+			lastProperty(properties, 'headers', { stopAtUnknown: true }) === headers,
+	)
 }
 
-/**
- * True when this headers object literal still fills the body. A spread warns:
- * we cannot prove headers-only. A bag that sets the resolution mode to
- * something other than `on` opts out.
- */
-function headersLeaveBodyResolutionOn(headersObject: string): boolean {
+function isWholeObjectLiteral(source: string): boolean {
+	const object = readBalanced(source, 0, '{', '}')
+	return (
+		object != null &&
+		skipWhitespaceAndComments(source, object.end) === source.length
+	)
+}
+
+function headersLeaveBodyResolutionOn(
+	headersObject: string,
+	headersAreNotOverridden: () => boolean,
+): boolean {
 	const properties = readObjectProperties(headersObject)
 	if (properties == null) return true
-	if (properties.some((property) => property.spread)) return true
+	const hasSpread = properties.some((property) => property.spread)
 	const resolution = lastProperty(properties, secretResolutionHeaderName, {
 		caseInsensitive: true,
+		stopAtUnknown: hasSpread,
 	})
 	if (resolution == null || resolution.method) return true
-	const mode = staticStringValue(resolution.value)
-	if (mode == null) return false
-	return mode.trim().toLowerCase() === 'on'
+	if (hasSpread) {
+		const value = resolution.value.trim()
+		const literal = /^('[^'\\]*'|"[^"\\]*"|`[^`\\]*`)/.exec(value)?.[0]
+		if (
+			literal == null ||
+			skipWhitespaceAndComments(value, literal.length) !== value.length
+		) {
+			return true
+		}
+		const mode = staticStringValue(literal)?.trim().toLowerCase()
+		return (
+			mode == null ||
+			mode === 'on' ||
+			!isWholeObjectLiteral(headersObject) ||
+			!headersAreNotOverridden()
+		)
+	}
+	return staticStringValue(resolution.value)?.trim().toLowerCase() === 'on'
 }
 
 function lastProperty(
 	properties: ReadonlyArray<ObjectProperty>,
 	key: string,
-	options?: { caseInsensitive?: boolean },
+	options?: { caseInsensitive?: boolean; stopAtUnknown?: boolean },
 ): ObjectProperty | undefined {
 	const needle = options?.caseInsensitive ? key.toLowerCase() : key
 	for (let index = properties.length - 1; index >= 0; index -= 1) {
 		const property = properties[index]!
 		const name = property.key
+		if (options?.stopAtUnknown && (name == null || property.escapedKey)) {
+			return undefined
+		}
 		if (name == null) continue
 		const match = options?.caseInsensitive ? name.toLowerCase() : name
 		if (match === needle) return property
@@ -391,6 +421,7 @@ type ObjectProperty = {
 	value: string
 	spread: boolean
 	method: boolean
+	escapedKey?: boolean
 }
 
 function readObjectProperties(source: string): Array<ObjectProperty> | null {
@@ -429,6 +460,7 @@ function readObjectProperties(source: string): Array<ObjectProperty> | null {
 				value: '',
 				spread: false,
 				method: true,
+				escapedKey: key.raw.includes('\\'),
 			})
 			index = method
 			continue
@@ -439,6 +471,7 @@ function readObjectProperties(source: string): Array<ObjectProperty> | null {
 				value: key.raw,
 				spread: false,
 				method: false,
+				escapedKey: key.raw.includes('\\'),
 			})
 			continue
 		}
@@ -449,6 +482,7 @@ function readObjectProperties(source: string): Array<ObjectProperty> | null {
 			value: value.text,
 			spread: false,
 			method: false,
+			escapedKey: key.raw.includes('\\'),
 		})
 		index = value.end
 	}

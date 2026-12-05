@@ -157,6 +157,40 @@ test('warns when headers come from a variable, helper, or spread', () => {
 	).toEqual([2])
 })
 
+test.each([
+	["...base, 'x-kody-secret-resolution': 'headers-only'", []],
+	["'x-kody-secret-resolution': 'headers-only', ...base", [1]],
+	["...base, 'x-kody-secret-resolution': mode", [1]],
+	["...base, 'x-kody-secret-resolution': ' ON '", [1]],
+	["...base, 'x-kody-secret-resolution': '\\x6fn'", [1]],
+	[
+		"...base, 'x-kody-secret-resolution': 'on', 'x-kody-secret-resolution': 'off'",
+		[],
+	],
+	[
+		"...base, 'x-kody-secret-resolution': 'off', 'x-kody-secret-resolution': 'on'",
+		[1],
+	],
+	["...base, 'x-kody-secret-resolution': 'headers-only', [key]: 'on'", [1]],
+])(
+	'checks the final explicit mode in spread headers: %s',
+	(headers, expected) => {
+		expect(lines(`fetch(url, { body, headers: { ${headers} } })`)).toEqual(
+			expected,
+		)
+	},
+)
+
+test('follows a const with spread headers but warns if init may override it', () => {
+	expect(
+		lines(`
+			const headers = { ...base, 'x-kody-secret-resolution': 'headers-only' }
+			fetch(url, { ...init, body, headers })
+			fetch(url, { body, headers, ...init })
+		`),
+	).toEqual([4])
+})
+
 test('ignores an async fetch method on a package app entry', () => {
 	expect(
 		lines(`

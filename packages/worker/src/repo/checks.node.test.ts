@@ -1674,6 +1674,33 @@ test('runRepoChecks warns when a fetch body is not opted out of secret resolutio
 	)
 })
 
+test('runRepoChecks warns only about the unverifiable spread and Headers cases', async () => {
+	const { result } = await runChecks(
+		packageFiles(manifest('forwarded-body-headers'), {
+			'src/index.ts': [
+				'export const ready = true',
+				'export async function post(url, body, init = {}) {',
+				"  await fetch(url, { body, headers: { ...init.headers, 'x-kody-secret-resolution': 'headers-only' } })",
+				"  await fetch(url, { body, headers: { 'x-kody-secret-resolution': 'headers-only', ...init.headers } })",
+				'  const headers = new Headers(init.headers)',
+				"  headers.set('x-kody-secret-resolution', 'headers-only')",
+				'  return fetch(url, { body, headers })',
+				'}',
+			].join('\n'),
+		}),
+	)
+	expect(result.ok).toBe(true)
+	const check = findCheck(result, 'credentials')
+	expect(check?.message).toContain(
+		'Kody could not verify that x-kody-secret-resolution opts this fetch out of body resolution.',
+	)
+	expect(check?.message).toContain(
+		'after the last spread in a headers object literal',
+	)
+	expect(check?.message).toContain('- src/index.ts:4\n- src/index.ts:7')
+	expect(check?.message).not.toContain('- src/index.ts:3')
+})
+
 test('runRepoChecks fails publish on credential placeholders in a fetch body', async () => {
 	const { result } = await runChecks(
 		packageFiles(
