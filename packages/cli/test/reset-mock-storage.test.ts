@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { runCli } from '../src/cli.js'
 import { resolveDevAuth } from '../src/dev-command.js'
 import { localKodyStateDir } from '../src/dev/local-kody.js'
 import { resetMockStorage } from '../src/mock/reset-mock-storage.js'
@@ -112,6 +113,36 @@ test('--reset-storage refuses while a live process owns the local package store'
 		assert.equal(existsSync(seeded.packageStore), true)
 		assert.equal(existsSync(join(seeded.sessionRoot, 'state.json')), true)
 	} finally {
+		await seeded.cleanup()
+	}
+})
+
+test('kody dev --reset-storage with an invalid --port deletes nothing', async () => {
+	const seeded = await seedPackage()
+	const previous = { cwd: process.cwd(), cache: process.env.KODY_CACHE_DIR }
+	try {
+		process.env.KODY_CACHE_DIR = seeded.cache
+		process.chdir(seeded.root)
+		let output = ''
+		const code = await runCli(
+			['dev', '--target', 'mock', '--reset-storage', '--port', 'nope'],
+			{
+				stdout: (text) => {
+					output += text
+				},
+				stderr: (text) => {
+					output += text
+				},
+			},
+		)
+		assert.equal(code, 1)
+		assert.match(output, /invalid_port/)
+		assert.equal(existsSync(seeded.packageStore), true)
+		assert.equal(existsSync(join(seeded.sessionRoot, 'state.json')), true)
+	} finally {
+		process.chdir(previous.cwd)
+		if (previous.cache === undefined) delete process.env.KODY_CACHE_DIR
+		else process.env.KODY_CACHE_DIR = previous.cache
 		await seeded.cleanup()
 	}
 })

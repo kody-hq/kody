@@ -2048,6 +2048,10 @@ async function dispatch(
 			} catch {
 				packageId = undefined
 			}
+			const port =
+				typeof parsed.values.port === 'string'
+					? parseDevPort(parsed.values.port)
+					: undefined
 			const auth = await resolveDevAuth({
 				target,
 				token,
@@ -2062,10 +2066,6 @@ async function dispatch(
 				...(packageId ? { packageId } : {}),
 				...(org && target === 'mock' ? { orgSlug: org } : {}),
 			})
-			const port =
-				typeof parsed.values.port === 'string'
-					? parseDevPort(parsed.values.port)
-					: undefined
 			const appBasePath =
 				typeof parsed.values['app-base-path'] === 'string'
 					? parsed.values['app-base-path']
