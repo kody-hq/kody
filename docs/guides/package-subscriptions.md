@@ -16,19 +16,14 @@ category: platform
 
 # Package subscriptions and events
 
-Use package subscriptions when a saved package should react to Kody-owned event
-topics. The saved package remains the top-level entity; subscriptions are nested
-manifest metadata and package runtime handlers.
-
-Watch:
-[Kody subscriptions: email and Discord events wake your agents](https://www.youtube.com/watch?v=8Tx8YpLh2y8)
-and
-[Kody triggers by example: schedules, webhooks, email, and events](https://www.youtube.com/watch?v=Atn8dO_ZGs0).
+A saved package reacts to Kody event topics through handlers declared in its
+manifest. This page is the event contract reference: manifest shape, testing,
+package-emitted topics, then one section per built-in topic. Choosing between
+subscriptions, jobs, workflows and webhooks: [Triggers](./triggers.md). Videos:
+[subscriptions](https://www.youtube.com/watch?v=8Tx8YpLh2y8),
+[triggers by example](https://www.youtube.com/watch?v=Atn8dO_ZGs0).
 
 ## Manifest shape
-
-Declare subscriptions in `package.json#kody.subscriptions` as a record keyed by
-event topic:
 
 ```json
 {
@@ -48,75 +43,40 @@ event topic:
 }
 ```
 
-Each subscription definition supports:
+- `handler` (required): package-local module path.
+- `description` (optional): shown in package detail and listings.
+- `filters` (optional): topic-specific dispatcher metadata.
 
-- `handler` (required): package-local module path for the event handler.
-- `description` (optional): human-readable purpose for package detail and
-  subscription listings.
-- `filters` (optional): topic-specific metadata reserved for dispatchers.
-
-Package checks normalize handler paths and build published bundle artifacts for
-subscription handlers. Runtime dispatch invokes the handler through the normal
-package execution path with package context, package-owned storage,
-package-owned secrets, and `kody:runtime`.
+Checks normalize handler paths and build handler artifacts. Dispatch runs the
+handler on the normal package path with context, storage, secrets and
+`kody:runtime`.
 
 ## Discovery
 
-Use `search` for package subscription work, then call the built-in
-`packageSubscriptionsList` capability to inspect the signed-in user's declared
-subscriptions:
+`packageSubscriptionsList({ "topic": "email.message.received" })` lists scoped
+`name`, `package_id`, topic, handler, description and filters for the signed-in
+user. Check it before debugging dispatch or adding fan-out.
 
-```json
-{
-	"topic": "email.message.received"
-}
-```
-
-The result lists scoped package `name`, `package_id`, topic, handler,
-description, and filters. Use this before debugging event dispatch, building
-fan-out, or deciding whether a package already subscribes to a topic.
-
-Host wake paths (email, Discord-driven package events, webhooks that fan out via
-subscriptions, integrations, and the other subscription discovery helpers) read
-a per-user KV cache of the computed topic→package map rather than loading every
-saved package manifest. The manifest remains the only source of truth; publish
-and unpublish refresh the cache. Prefer that pattern (normalized source +
-computed cache, invalidate on the write that changes the source, no TTL) over a
-denormalized topic-index table.
+Wake paths read a per-user KV cache of the topic-to-package map, refreshed on
+publish and unpublish; the manifest stays the source of truth. Prefer that
+pattern (normalized source, computed cache invalidated on write, no TTL) over a
+denormalized index table.
 
 ## Local testing before publish
 
-MCP-only agents validate unpublished subscription wiring with `repoRunChecks`,
-publish, then smoke with `packageSubscriptionDispatch` (below).
-
-When Node ≥22.19 and `@kodycodes/cli` are available, you can also exercise the
-handler locally before publish with `kody dev emit`:
-
-```bash
-npx @kodycodes/cli@latest dev emit email.message.received --body ./fixtures/event.json
-```
-
-That delivers the platform subscription envelope (`synthetic: true`, and an
-`idempotency_key` when the body omits one) to the local handler declared in
-`package.json#kody.subscriptions`. On `--target mock` (the `kody dev` default),
-any declared event type is allowed — the mock does not restrict to the live
-platform catalog. See
-[Package lifecycle → Validate and test before publish](./package-lifecycle.md#validate-and-test-before-publish)
-for the other surfaces (exports, jobs, webhooks) and for hosts without a CLI.
+`npx @kodycodes/cli@latest dev emit email.message.received --body ./fixtures/event.json`
+delivers the subscription envelope (`synthetic: true`, plus an `idempotency_key`
+when the body has none) to the local handler. On mock any declared topic is
+allowed. MCP-only agents: `repoRunChecks`, publish, then
+[synthetic dispatch](#synthetic-dispatch). All surfaces:
+[Validate and test before publish](./package-lifecycle.md#validate-and-test-before-publish).
 
 ## Synthetic dispatch
 
-`packageSubscriptionDispatch` is the **interactive MCP** post-publish smoke test
-for **one** declared subscription handler on **one** owner-scoped saved package.
-It is a platform-marked real-surface run with real side effects. Call it after
-publish to verify handler wiring without waiting for production fan-out.
-
-Package reuse is a static `import … from 'kody:@scope/pkg/export'` (declare
-`kody.dependencies`). See [Package reuse](../use/packages.md#package-reuse).
-
-Look up the package with the scoped `@owner/leaf` name from
-`packageSubscriptionsList` (or `package_id` when the name is not known). See
-[Synthetic event dispatch](../use/synthetic-event-dispatch.md) for the fields.
+`packageSubscriptionDispatch` runs **one** declared handler on **one**
+owner-scoped saved package after publish, as a real run with real side effects.
+Use the scoped name from `packageSubscriptionsList` (or `package_id`). Fields:
+[Synthetic event dispatch](../use/synthetic-event-dispatch.md).
 
 ```json
 {
@@ -126,67 +86,45 @@ Look up the package with the scoped `@owner/leaf` name from
 }
 ```
 
-For stored inbound mail, replay with `email_message_id` instead of `params`.
-Pass exactly one of `params` or `email_message_id`. There is no caller
-`idempotency_key` — the platform generates internal idempotency keys.
-
-Final `published` and `already_published` results from
-`packagePublishExternalPush` include `test_hints.subscriptions[]` with a starter
-snippet per declared topic when subscriptions are present. For a `dispatched`
-result, poll the workflow to completion before reading its final publish result.
-Failed and non-fast-forward results have no test hints. The CLI
-(`kody package publish`) exits 0 for `published`, `already_published`, and
-`dispatched`; refusal statuses (`checks_failed`, `not_fast_forward`, `locked`,
-`approval_required`, and any other non-success status) exit 1 with the error on
-stderr.
+Pass exactly one of `params` or `email_message_id` (replays stored inbound
+mail). There is no caller `idempotency_key`. Final `published` and
+`already_published` publish results include `test_hints.subscriptions[]` with a
+starter per topic; poll a `dispatched` publish to completion first.
 
 ### Handler guidance
 
-- **Platform markers.** The platform sets top-level `synthetic: true` and, for
-  stored-mail replay, `replay_of`. Real event dispatch strips caller-supplied
-  `synthetic` and `replay_of` from handler envelopes. Run records agree with the
-  handler payload.
-- **`params` or `email_message_id`.** Fixture `params` merge into the handler
-  envelope before markers are added. `email_message_id` rebuilds the stored
-  inbound email envelope from D1.
-- **Treat synthetic identically to production.** Handlers run the same code path
-  unless a deliberately visible irreversible-side-effect guard says otherwise.
-- **Start minimal.** Begin with `{}` or the smallest object your handler
-  accepts, then add fields until the smoke test covers the branches you care
-  about.
-- **Filters are not applied.** Production dispatch for package-emitted topics
-  skips subscribers when `filters` do not match the payload; synthetic dispatch
-  always runs the named package. Put filter-matching fields inside `params` when
-  testing filter-dependent code paths.
-- **Admin-only topics** gate **production** fan-out on admin role; synthetic
-  dispatch still runs your handler directly for smoke testing. Signed-in admins
-  can read those topics in the Admin docs section.
-- **Activity.** Synthetic runs appear on the `subscription` surface. Handler
-  failures do not emit `run.error.recorded` (recursion guard).
-
-Full call semantics and examples:
-[Synthetic event dispatch](../use/synthetic-event-dispatch.md).
+- The platform sets `synthetic: true` (and `replay_of` for mail replay) and
+  strips caller-supplied copies on real dispatch.
+- `params` merge into the envelope before markers; `email_message_id` rebuilds
+  the stored envelope from D1.
+- Run the same code path for synthetic and production unless a visible guard
+  protects an irreversible effect.
+- Start with `{}` or the smallest accepted object, then add fields.
+- Filters are not applied: synthetic dispatch always runs the named package, so
+  put filter-matching fields in `params`.
+- Admin-only topics gate production fan-out on admin role; synthetic dispatch
+  still runs the handler.
+- Synthetic runs show on the `subscription` surface; handler failures do not
+  emit `run.error.recorded` (recursion guard).
 
 ## Package-emitted topics (`@scope/...`)
 
-Packages can define their own event topics and emit to them; every other package
-saved by the same user that declares the topic in `kody.subscriptions` receives
-the event. There is no cross-user delivery.
+A package can emit its own topics; other packages saved by the same user that
+subscribe receive them. No cross-user delivery.
 
 ### Declaring emitted topics
 
-Declare topics in `package.json#kody.emits`. Topics must use the scoped form
-`@{username}/topic.name` with a lower-dot-case body, and the scope must match
-the emitting package's npm scope. Set `"mcp": true` on a topic to also expose it
-over [MCP Events](./mcp-events.md) (flag-gated; nothing is exposed by default):
+Declare `package.json#kody.emits` with `@{username}/topic.name` (lower-dot-case,
+scope matching the package). `"mcp": true` also exposes a topic over
+[MCP Events](./mcp-events.md) (flag-gated).
 
 ```json
 {
-	"name": "@kentcdodds/discord-gateway",
+	"name": "@scope/discord-gateway",
 	"kody": {
 		"description": "Discord gateway.",
 		"emits": {
-			"@kentcdodds/discord.message.created": {
+			"@scope/discord.message.created": {
 				"description": "A Discord message was created.",
 				"payloadSchema": {
 					"type": "object",
@@ -203,83 +141,50 @@ over [MCP Events](./mcp-events.md) (flag-gated; nothing is exposed by default):
 }
 ```
 
-`payloadSchema` is optional. When present it must be a JSON Schema subset with
-root `"type": "object"`; supported keywords are `type`, `description`,
-`properties`, `required`, `additionalProperties` (boolean), `items`, `enum`,
-`const`, `minLength`, `maxLength`, `minimum`, `maximum`, `minItems`, and
-`maxItems`. Unsupported keywords fail package checks at publish time so authors
-never rely on silently ignored constraints. Declared schemas appear in package
-search/detail projections so subscribers can discover payload shapes.
+Optional `payloadSchema` is a JSON Schema subset with root `"type": "object"`:
+`type`, `description`, `properties`, `required`, `additionalProperties`
+(boolean), `items`, `enum`, `const`, `minLength`, `maxLength`, `minimum`,
+`maximum`, `minItems`, `maxItems`. Other keywords fail checks. Schemas appear in
+search and detail.
 
 ### Emitting
 
-Hosted package code can emit its package's events from jobs, exports,
-subscription handlers, webhook handlers, package apps, and `execute` calls that
-import a package export. Kody uses the emitting package's identity and
-`kody.emits` declaration, including when another package calls its code
-([package identity and topic checks](../../packages/worker/src/package-runtime/package-events-surfaces.workers.test.ts)):
+Jobs, exports, subscription and webhook handlers, apps and `execute` calls that
+import a package export can emit. Kody uses the emitting package's identity and
+`kody.emits`, even when another package calls its code
+([tests](../../packages/worker/src/package-runtime/package-events-surfaces.workers.test.ts)):
 
 ```ts
 import { events } from 'kody:runtime'
 
 await events.dispatch({
-	topic: '@kentcdodds/discord.message.created',
+	topic: '@scope/discord.message.created',
 	idempotencyKey: `discord:message-create:${message.id}`,
 	payload: { messageId: message.id, channelId: message.channelId },
 })
 ```
 
-Rules:
-
-- The topic must be declared in the emitting package's `kody.emits`.
-- `idempotencyKey` is required; payloads must be JSON objects and are validated
-  against `payloadSchema` when declared.
-- Payloads are capped at 64 KiB (canonical JSON). Store large data with
-  `packageStorage()` and emit a reference instead.
-- An ad hoc snippet has no package identity, so
-  [calling `events.dispatch` directly fails](../../packages/worker/src/package-runtime/package-events-surfaces.workers.test.ts).
-  Put the emit in a saved package export and call that export instead:
-
-  ```ts
-  // In @kentcdodds/rooms, src/post-message.ts (declares the topic in kody.emits)
-  import { events } from 'kody:runtime'
-
-  export default async function postMessage(input: {
-  	roomId: string
-  	messageId: string
-  }) {
-  	return await events.dispatch({
-  		topic: '@kentcdodds/rooms.message.posted',
-  		idempotencyKey: `rooms:${input.roomId}:${input.messageId}`,
-  		payload: input,
-  	})
-  }
-  ```
-
-  ```ts
-  // An execute call: the event is emitted as @kentcdodds/rooms
-  import postMessage from 'kody:@kentcdodds/rooms/post-message'
-
-  export default async () =>
-  	await postMessage({ roomId: 'office', messageId: 'm-1' })
-  ```
-
-- Emit from a hosted run. The
+- The topic must be in the package's `kody.emits`.
+- `idempotencyKey` is required; payloads are JSON objects, validated against
+  `payloadSchema`, capped at 64 KiB (store large data and emit a reference).
+- Ad hoc snippets have no package identity, so direct `events.dispatch` fails.
+  Put the emit in a saved export and call it (static
+  `import postMessage from 'kody:@scope/rooms/post-message'`).
+- The
   [local runtime rejects `events.dispatch`](../../packages/worker/src/package-runtime/local-execute-runtime-support.ts);
-  run the export on Kody instead.
+  emit from a hosted run.
 
 ### Delivery semantics
 
-`events.dispatch` validates the event, enqueues it on the
-`kody-package-events-dispatch` Queue (with DLQ), and returns
-`{ topic, source, idempotencyKey, status: "enqueued" }`. If the queue is
-unavailable or enqueueing fails,
-[dispatch falls back to inline delivery](../../packages/worker/src/package-invocations/subscription-dispatch.ts)
-and reports `status: "delivered_inline"`. This status describes the delivery
-path, not whether handlers succeeded. Check subscriber run records for outcomes.
+`events.dispatch` enqueues on `kody-package-events-dispatch` (with DLQ) and
+returns `{ topic, source, idempotencyKey, status: "enqueued" }`. Without the
+Queue binding (local, preview) or on enqueue failure it
+[delivers inline](../../packages/worker/src/package-invocations/subscription-dispatch.ts)
+with `status: "delivered_inline"`. Status is the path, not handler success;
+check subscriber runs.
 
-The Queue consumer resolves the emitting org's subscribed packages at delivery
-time and invokes each `subscription:@scope/topic` handler with:
+The consumer resolves the emitting org's subscribers at delivery time and calls
+each `subscription:@scope/topic` handler with:
 
 ```ts
 type PackageEventEnvelope = {
@@ -290,34 +195,26 @@ type PackageEventEnvelope = {
 }
 ```
 
-- Per-subscriber invocations are exactly-once keyed on
-  `(source package, subscriber package, topic, idempotencyKey)`, so Queue
-  redelivery replays stored results instead of re-running handlers.
-- One account has at most 4 package events being delivered at a time. More than
-  that wait and are checked again after a delay that grows from a few seconds up
-  to 5 minutes. Waiting this way does not use up retries, and a burst from one
-  account does not delay other accounts' events.
-- Infrastructure failures before handler code runs retry via the Queue (3
-  attempts, then the `kody-package-events-dispatch-dlq` dead-letter queue).
-  Terminal handler failures do not retry — a stored failed invocation replays
-  rather than re-running — and stay visible in run records.
-- Event-driven chains carry a nested invocation depth budget (max 8 hops), so
-  emit cycles between packages terminate.
-- In environments without the Queue binding (local dev, preview) — or when an
-  enqueue fails — dispatch falls back to inline delivery with the same consumer
-  code path and reports `status: "delivered_inline"` instead of `"enqueued"`.
+- Exactly once per
+  `(source package, subscriber package, topic, idempotencyKey)`; redelivery
+  replays stored results.
+- At most 4 package events deliver per account at a time; others wait (a few
+  seconds up to 5 minutes) without using retries or delaying other accounts.
+- Infrastructure failures before handler code retry 3 times, then go to
+  `kody-package-events-dispatch-dlq`. Handler failures do not retry and stay in
+  run records.
+- Chains have a depth budget of 8 hops, so emit cycles end.
 
 ### Filters on package-emitted topics
 
-A subscription to a package-emitted topic may declare `filters`; every filter
-key must be present in the event payload with an equal JSON value or the
+Every filter key must be in the payload with an equal JSON value, or the
 subscriber is skipped:
 
 ```json
 {
 	"kody": {
 		"subscriptions": {
-			"@kentcdodds/discord.message.created": {
+			"@scope/discord.message.created": {
 				"handler": "./src/on-general-chat-message.ts",
 				"filters": { "channelId": "1470913684598423592" }
 			}
@@ -326,8 +223,7 @@ subscriber is skipped:
 }
 ```
 
-Platform-owned topics (below) keep their existing behavior: their dispatchers
-define whether and how `filters` apply.
+Platform-owned topics define their own filter behavior.
 
 ## `email.message.received`
 
