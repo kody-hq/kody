@@ -335,82 +335,27 @@ GET  /profiles/:username/packages/:kodyId/approve-credentials.json?<proposal>
 POST /profiles/:username/packages/:kodyId/approve-credentials.json?<proposal>
 ```
 
-```ts
-export type CredentialApprovalErrorCode =
-	| 'need_unknown'
-	| 'trigger_unknown'
-	| 'credential_not_found'
-	| 'credential_ambiguous'
-	| 'kind_mismatch'
-	| 'provider_mismatch'
-	| 'too_many'
-	| 'not_allowed'
-	| 'webhook_not_minted'
-	| 'webhook_other_enabler'
-	| 'email_approval_required'
+Types:
+[`credential-contracts.ts`](../../../packages/worker/universal/credential-contracts.ts).
+`CredentialApprovalErrorCode`: `need_unknown`, `trigger_unknown`,
+`credential_not_found`, `credential_ambiguous`, `kind_mismatch`,
+`provider_mismatch`, `too_many`, `not_allowed`, `webhook_not_minted`,
+`webhook_other_enabler`, `email_approval_required`.
 
-export type CredentialApprovalChangeView = {
-	target: CredentialMappingTarget
-	needKey: string
-	need: {
-		kind: CredentialKind | null
-		provider: string
-		description: string
-		multiple: boolean
-	} | null
-	/** The stored override today; null means it inherits. */
-	before: Array<CredentialRef> | null
-	after: Array<CredentialRef>
-	/** Approving turns this trigger on for the approver. */
-	willEnable: boolean
-	error: {
-		code: CredentialApprovalErrorCode
-		message: string
-		createUrl?: string
-	} | null
-}
-
-/** A trigger the proposal turns on with no mapping of its own. */
-export type CredentialApprovalEnableView = {
-	trigger: CredentialTriggerRef
-	/** False when it is already on (or paused) for the approver: a no-op. */
-	willEnable: boolean
-	error: { code: CredentialApprovalErrorCode; message: string } | null
-}
-
-export type CredentialApprovalView = {
-	ok: true
-	package: { id: string; kodyId: string }
-	reason: string | null
-	/** False when any change or enable has an error, or on parse errors. */
-	canApprove: boolean
-	/** Pins what was reviewed: changes resolved to credential ids, and enables. */
-	fingerprint: string
-	changes: Array<CredentialApprovalChangeView>
-	enable: Array<CredentialApprovalEnableView>
-	/** Sender stored on an inbound-email enablement. Null when unnamed. */
-	sender: {
-		kind: 'member' | 'address' | 'domain' | 'any_authenticated'
-		value: string | null
-	} | null
-	/** Proposal-level problems (bad param names, too many params). */
-	errors: Array<string>
-}
-```
-
-```ts
-/** Approve refused; nothing was written. `view` is resolved fresh. */
-export type CredentialApprovalFailure = {
-	ok: false
-	error: string
-	view: CredentialApprovalView
-}
-
-export type CredentialApprovalSuccess = {
-	ok: true
-	view: CredentialApprovalView
-}
-```
+- `CredentialApprovalView`:
+  `{ ok: true, package: { id, kodyId }, reason, canApprove, fingerprint, changes, enable, sender, errors }`.
+  `canApprove` is false on any change, enable or parse error; `fingerprint` pins
+  the reviewed changes (resolved to credential ids) and enables; `sender` is the
+  inbound-email sender (`member` | `address` | `domain` | `any_authenticated`,
+  or null); `errors` are proposal-level (bad names, too many params).
+- Each `changes[]` row: `target`, `needKey`, `need` (or null), `before` (stored
+  override; null inherits), `after`, `willEnable` (approving turns the trigger
+  on), `error` (`{ code, message, createUrl? }` or null).
+- Each `enable[]` row: `trigger`, `willEnable` (false when already on or paused:
+  a no-op), `error`.
+- POST returns `CredentialApprovalSuccess` `{ ok: true, view }` or
+  `CredentialApprovalFailure` `{ ok: false, error, view }` (nothing written,
+  `view` resolved fresh).
 
 - `GET` resolves for the signed-in viewer and never writes: 401 without a
   session, 404 when the org or package is invisible or `package:execute` is
