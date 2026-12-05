@@ -1,7 +1,7 @@
 /**
  * Scratch storage for `--target mock`, keyed by the mock session id
  * (`KODY_MOCK_SESSION_ID`, or `default`) under the user cache
- * (`mock-sessions/<id>/`). Reset with `--reset-storage`.
+ * (`mock-sessions/<id>/`). `--reset-storage` deletes it (reset-mock-storage.ts).
  */
 
 import { mkdirSync } from 'node:fs'
@@ -82,7 +82,7 @@ export type MockSessionState = {
 
 const mockStateFile = 'state.json'
 
-function mockSessionRoot(
+export function mockSessionRoot(
 	sessionId: string,
 	env: NodeJS.ProcessEnv = process.env,
 ): string {
@@ -98,14 +98,10 @@ export function defaultMockSessionId(
 export async function loadMockSession(input: {
 	sessionId?: string
 	env?: NodeJS.ProcessEnv
-	reset?: boolean
 }): Promise<MockSessionState> {
 	const env = input.env ?? process.env
 	const sessionId = input.sessionId ?? defaultMockSessionId(env)
 	const root = mockSessionRoot(sessionId, env)
-	if (input.reset) {
-		await rm(root, { recursive: true, force: true })
-	}
 	await mkdir(root, { recursive: true })
 	const existing = await readMockStateFile(join(root, mockStateFile), sessionId)
 	if (existing) return existing
