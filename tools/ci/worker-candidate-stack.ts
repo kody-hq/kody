@@ -67,12 +67,9 @@ export function candidateAccount() {
 }
 
 export function candidateArtifactsToken(deployToken: string) {
-	const token = process.env.CLOUDFLARE_RUNTIME_API_TOKEN?.trim()
-	if (!token || token === deployToken.trim())
-		throw new Error(
-			'Candidate Artifacts requires the existing scoped Cloudflare runtime credential, not the deploy credential.',
-		)
-	return token
+	return (
+		process.env.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN?.trim() || deployToken
+	)
 }
 
 function node(args: Array<string>, env = process.env) {

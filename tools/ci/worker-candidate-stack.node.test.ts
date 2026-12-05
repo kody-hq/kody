@@ -15,14 +15,12 @@ import {
 } from './worker-candidate-stack.ts'
 import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
 
-test('candidate Artifacts fails closed without a separate runtime token', () => {
+test('candidate Artifacts prefers its dedicated credential and otherwise matches PR previews', () => {
 	try {
-		vi.stubEnv('CLOUDFLARE_RUNTIME_API_TOKEN', '')
-		expect(() => candidateArtifactsToken('deploy')).toThrow()
-		vi.stubEnv('CLOUDFLARE_RUNTIME_API_TOKEN', 'deploy')
-		expect(() => candidateArtifactsToken('deploy')).toThrow()
-		vi.stubEnv('CLOUDFLARE_RUNTIME_API_TOKEN', 'runtime')
-		expect(candidateArtifactsToken('deploy')).toBe('runtime')
+		vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', '')
+		expect(candidateArtifactsToken('deploy')).toBe('deploy')
+		vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', 'artifacts')
+		expect(candidateArtifactsToken('deploy')).toBe('artifacts')
 	} finally {
 		vi.unstubAllEnvs()
 	}
