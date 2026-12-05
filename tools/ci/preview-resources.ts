@@ -974,6 +974,9 @@ async function ensurePreviewResources(options: CliOptions) {
 	console.log(`wrangler_config=${generatedConfigPath}`)
 	console.log(`origin_deploy_mode=${deployPlan.mode}`)
 	console.log(`origin_entry=${deployPlan.originEntry}`)
+	console.log(
+		`origin_deploy_reason=${deployState.reason.startsWith('Cloudflare script probe failed') ? 'Cloudflare script probe failed; script topology is unknown.' : deployPlan.reason}`,
+	)
 	console.log(`d1_database_name=${d1.name}`)
 	console.log(`d1_database_id=${d1.id}`)
 	console.log(`audit_d1_database_name=${auditD1.name}`)

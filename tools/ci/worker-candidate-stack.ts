@@ -201,16 +201,16 @@ export async function prepareCandidateStack(input: {
 		),
 	)
 	const mode = resources.get('origin_deploy_mode')
+	const entry = resources.get('origin_entry')
+	const reason = resources.get('origin_deploy_reason')
+	const plan = `${mode ?? 'unknown'} (${entry ?? 'unknown'} entry): ${reason ?? 'No classifier reason reported.'}`
 	if (input.requireExisting && mode !== 'steady')
 		throw new Error(
-			`Run a normal rehearsal to establish a live baseline first. ${await inspectCandidateTopology(stack)}`,
+			`Run a normal rehearsal to establish a live baseline first. Preview plan: ${plan}`,
 		)
-	if (
-		resources.get('origin_entry') !== 'slim' ||
-		(mode !== 'fresh' && mode !== 'steady')
-	)
+	if (entry !== 'slim' || (mode !== 'fresh' && mode !== 'steady'))
 		throw new Error(
-			`Candidate stack must be fresh or use the split Worker topology. Preview plan: ${mode ?? 'unknown'}; live inspection: ${await inspectCandidateTopology(stack)}`,
+			`Candidate stack must be fresh or use the split Worker topology. Preview plan: ${plan}`,
 		)
 	for (const [worker, config, sibling] of [
 		['runtime', runtime, 'platform'],

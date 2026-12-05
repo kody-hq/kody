@@ -378,8 +378,37 @@ test('topology diagnostics report missing expected classes without unrelated nam
 			missingPlatform: platformOwnedClassNames,
 			missingRuntime: runtimeOwnedClassNames,
 			originOwned: [platformOwnedClassNames[0]],
+			namespacePages: [{ page: 1, count: 2, totalPages: 1 }],
 		},
 	])
+})
+
+test('inspects ownership on later namespace pages when total_pages is absent', async () => {
+	const state = await inspect(async (input) => {
+		const url = new URL(String(input))
+		if (!url.pathname.endsWith('/workers/durable_objects/namespaces'))
+			return multipartScript()
+		return Response.json({
+			success: true,
+			result:
+				url.searchParams.get('page') === '1'
+					? Array.from({ length: 100 }, (_, index) => ({
+							script: 'another-stack',
+							class: `Unrelated${index}`,
+						}))
+					: [
+							...platformOwnedClassNames.map((className) => ({
+								script: productionPlatformScriptName,
+								class: className,
+							})),
+							...runtimeOwnedClassNames.map((className) => ({
+								script: productionRuntimeScriptName,
+								class: className,
+							})),
+						],
+		})
+	})
+	expect(state.mode).toBe('steady')
 })
 
 test('bootstrap config keeps the full entry and locally owns transferred classes', async () => {
