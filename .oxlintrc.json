@@ -18,6 +18,7 @@
 		},
 		{
 			"files": [
+				"packages/worker/src/codemode-normalize-load.ts",
 				"packages/worker/src/isomorphic-git-load.ts",
 				"packages/worker/src/postal-mime-load.ts",
 				"packages/worker/src/module-source.ts"

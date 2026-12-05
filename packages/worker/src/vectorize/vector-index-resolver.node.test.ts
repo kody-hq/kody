@@ -1,3 +1,4 @@
+import type * as VectorNamespaceLimitAlertModule from './vector-namespace-limit-alert.ts'
 import { expect, test, vi } from 'vitest'
 import { reindexVectorCandidates } from './reindex-batches.ts'
 import {
@@ -13,9 +14,7 @@ import { BUILTIN_VECTOR_NAMESPACE } from './vector-namespaces.ts'
 
 const reportVectorUpsertFailure = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('./vector-namespace-limit-alert.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('./vector-namespace-limit-alert.ts')
-	>()),
+	...(await importOriginal<typeof VectorNamespaceLimitAlertModule>()),
 	reportVectorUpsertFailure,
 }))
 

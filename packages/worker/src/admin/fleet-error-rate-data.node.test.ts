@@ -1,3 +1,4 @@
+import type * as AggregateRollupsModule from '#worker/usage/aggregate-rollups.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
@@ -14,8 +15,7 @@ const queryMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/usage/aggregate-rollups.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/usage/aggregate-rollups.ts')>()
+	const actual = await importOriginal<typeof AggregateRollupsModule>()
 	return {
 		...actual,
 		queryAnalyticsEngineSql: (...args: Array<unknown>) =>

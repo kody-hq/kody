@@ -1,3 +1,5 @@
+import type * as RepoModule from '#worker/package-registry/repo.ts'
+import type * as ComputePackageCapabilitySetModule from '#worker/package-capabilities/compute-package-capability-set.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
@@ -52,8 +54,7 @@ const savedApp = vi.hoisted(() => ({ hasApp: false, isInternetVisible: false }))
 const capabilitySet = vi.hoisted(() => ({ entries: [] as Array<unknown> }))
 
 vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/package-registry/repo.ts')>()
+	const actual = await importOriginal<typeof RepoModule>()
 	return {
 		...actual,
 		getSavedPackageById: async (
@@ -69,9 +70,7 @@ vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
 vi.mock(
 	'#worker/package-capabilities/compute-package-capability-set.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/package-capabilities/compute-package-capability-set.ts')
-		>()),
+		...(await importOriginal<typeof ComputePackageCapabilitySetModule>()),
 		computePackageCapabilitySet: async () => ({
 			capabilitySet: { entries: capabilitySet.entries },
 			dependencySnapshot: { dependencies: [] },

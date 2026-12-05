@@ -1,3 +1,4 @@
+import type * as SoftDeleteModule from '#worker/orgs/soft-delete.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import { accountDeletionConfirmationPhrase } from '#universal/account-deletion-confirmation.ts'
 import { UserDeleteBlockedSoleOwnerError } from '#worker/orgs/soft-delete.ts'
@@ -22,8 +23,7 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('#worker/orgs/soft-delete.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/orgs/soft-delete.ts')>()
+	const actual = await importOriginal<typeof SoftDeleteModule>()
 	return {
 		...actual,
 		softDeleteUserAccount: (...args: Array<unknown>) =>

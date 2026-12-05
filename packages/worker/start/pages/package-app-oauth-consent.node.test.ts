@@ -1,3 +1,4 @@
+import type * as ReactModule from 'react'
 import { createElement } from 'react'
 import { expect, test, vi } from 'vitest'
 import { renderStartPage } from '../test-support/render-start-page.ts'
@@ -8,7 +9,7 @@ import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 const advancedView = vi.hoisted(() => ({ enabled: false }))
 
 vi.mock('react', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('react')>()
+	const actual = await importOriginal<typeof ReactModule>()
 	return {
 		...actual,
 		useState(initial: unknown) {

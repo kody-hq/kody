@@ -1,3 +1,4 @@
+import type * as SoftDeleteModule from '#worker/orgs/soft-delete.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AuditLog from '#worker/audit-log.ts'
@@ -13,8 +14,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/orgs/soft-delete.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/orgs/soft-delete.ts')>()
+	const actual = await importOriginal<typeof SoftDeleteModule>()
 	return {
 		...actual,
 		restoreOrg: mocks.restoreOrg,

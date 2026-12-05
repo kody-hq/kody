@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite'
 import {
 	createOauthPendingSignupCookie,
 	readOauthPendingSignup,
@@ -265,7 +266,7 @@ test('username availability endpoint reports status and rate limits', async () =
 	expect(limited.data).toMatchObject({ ok: false, code: 'rate_limited' })
 })
 
-function countUsers(sqlite: import('node:sqlite').DatabaseSync) {
+function countUsers(sqlite: DatabaseSync) {
 	return (
 		sqlite.prepare(`SELECT COUNT(*) AS n FROM users`).get() as { n: number }
 	).n

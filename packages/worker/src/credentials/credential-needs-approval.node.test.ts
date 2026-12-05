@@ -1,3 +1,5 @@
+import type * as IsolatedArtifactRebuildModule from '#worker/repo/isolated-artifact-rebuild.ts'
+import type * as CapabilityApprovalServiceModule from '#worker/package-capabilities/capability-approval-service.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -61,9 +63,7 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 vi.mock(
 	'#worker/repo/isolated-artifact-rebuild.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/repo/isolated-artifact-rebuild.ts')
-		>()),
+		...(await importOriginal<typeof IsolatedArtifactRebuildModule>()),
 		createIsolatedArtifactRebuildRunner: () => ({
 			persistUploaded: (...args: Array<unknown>) =>
 				mocks.persistUploaded(...args),
@@ -82,9 +82,7 @@ vi.mock(
 	'#worker/package-capabilities/capability-approval-service.ts',
 	async (importOriginal) => ({
 		capabilityReviewFingerprint: (
-			await importOriginal<
-				typeof import('#worker/package-capabilities/capability-approval-service.ts')
-			>()
+			await importOriginal<typeof CapabilityApprovalServiceModule>()
 		).capabilityReviewFingerprint,
 		loadCapabilityApprovalSummary: (...args: Array<unknown>) =>
 			mocks.loadCapabilityApprovalSummary(...args),

@@ -1,9 +1,10 @@
+import type * as ImportSpecifiersModule from './import-specifiers.ts'
 import { expect, test, vi } from 'vitest'
 
 const parseCalls = vi.hoisted(() => ({ count: 0 }))
 
 vi.mock('./import-specifiers.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./import-specifiers.ts')>()
+	const actual = await importOriginal<typeof ImportSpecifiersModule>()
 	return {
 		...actual,
 		parseBundlerResolvedSpecifiers: (

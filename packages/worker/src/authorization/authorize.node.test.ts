@@ -1,3 +1,4 @@
+import type * as AccessCompileModule from './access-compile.ts'
 import type * as UnmappableCredentialsModule from '#worker/credentials/package-unmappable-credentials.ts'
 import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
@@ -54,7 +55,7 @@ vi.mock(
 )
 
 vi.mock('./access-compile.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./access-compile.ts')>()
+	const actual = await importOriginal<typeof AccessCompileModule>()
 	return {
 		...actual,
 		compileAccessForRequest: (...args: Array<unknown>) =>

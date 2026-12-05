@@ -1,3 +1,6 @@
+import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type * as PackageImportResolutionModule from '#worker/package-runtime/package-import-resolution.ts'
+import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
 import { expect, test, vi } from 'vitest'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { getStagedJson } from '#worker/repo/chunked-kv-staging.ts'
@@ -21,9 +24,7 @@ vi.mock(
 	'#worker/package-runtime/published-runtime-artifacts.ts',
 	async (importOriginal) => {
 		const actual =
-			await importOriginal<
-				typeof import('#worker/package-runtime/published-runtime-artifacts.ts')
-			>()
+			await importOriginal<typeof PublishedRuntimeArtifactsModule>()
 		return {
 			...actual,
 			writePublishedCredentialStamp: mockModule.writePublishedCredentialStamp,
@@ -35,10 +36,7 @@ vi.mock(
 vi.mock(
 	'#worker/package-runtime/package-import-resolution.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/package-runtime/package-import-resolution.ts')
-			>()
+		const actual = await importOriginal<typeof PackageImportResolutionModule>()
 		return {
 			...actual,
 			resolveSavedPackageImport: mockModule.resolveSavedPackageImport,
@@ -47,8 +45,7 @@ vi.mock(
 )
 
 vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/repo/entity-sources.ts')>()
+	const actual = await importOriginal<typeof EntitySourcesModule>()
 	return {
 		...actual,
 		getEntitySourceById: mockModule.getEntitySourceById,

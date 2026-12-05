@@ -1,3 +1,4 @@
+import type * as AuthorizeModule from '#worker/authorization/authorize.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	ownerIdFromStored,
@@ -14,9 +15,7 @@ const mocks = vi.hoisted(() => ({
 	load: vi.fn(),
 }))
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#worker/authorization/authorize.ts')
-	>()),
+	...(await importOriginal<typeof AuthorizeModule>()),
 	authorize: mocks.authorize,
 }))
 vi.mock('#worker/orgs/repo.ts', () => ({ getOrgById: mocks.getOrg }))

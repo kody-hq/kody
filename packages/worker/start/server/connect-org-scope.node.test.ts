@@ -1,3 +1,4 @@
+import type * as OrgRequestBindingModule from '#app/org-request-binding.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { connectOauthInput } from '../connect-input.ts'
 const state = vi.hoisted(() => ({
@@ -41,7 +42,7 @@ vi.mock('#worker/orgs/repo.ts', () => ({
 	loadOrgBindingForSlug: state.binding,
 }))
 vi.mock('#app/org-request-binding.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#app/org-request-binding.ts')>()),
+	...(await importOriginal<typeof OrgRequestBindingModule>()),
 	loadRequestOrgResolution: state.resolution,
 }))
 vi.mock('#worker/request-context/request-context.ts', () => ({

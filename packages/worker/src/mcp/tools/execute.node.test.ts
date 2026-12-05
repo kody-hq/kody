@@ -1,3 +1,4 @@
+import type * as ObservabilityModule from '#mcp/observability.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
@@ -141,7 +142,7 @@ const observabilityMock = vi.hoisted(() => ({
 }))
 
 vi.mock('#mcp/observability.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('#mcp/observability.ts')>()
+	const actual = await importOriginal<typeof ObservabilityModule>()
 	observabilityMock.logMcpEvent.mockImplementation(actual.logMcpEvent)
 	return { ...actual, logMcpEvent: observabilityMock.logMcpEvent }
 })

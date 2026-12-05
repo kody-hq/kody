@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { executeE2eD1Command } from './d1-utils.ts'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
@@ -47,7 +48,7 @@ test('Overview loads recent activity when the panel scrolls into view', async ({
 	).toBeVisible()
 })
 
-async function readScroll(page: import('@playwright/test').Page) {
+async function readScroll(page: Page) {
 	return page.evaluate(() => ({
 		windowY: window.scrollY,
 		rail: document.querySelector('[data-workspace-scroll]')?.scrollTop ?? null,
