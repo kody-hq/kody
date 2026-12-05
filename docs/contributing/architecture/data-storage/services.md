@@ -551,12 +551,13 @@ SQLite ownership (schema version tracked in `user_meter_meta`; current version
   cap counts unique workers in `daily_counters` instead.
 - `budget_spend_state` / `budget_spend_users` — this month's org budget spend
   (automation total and per-member micro-USD) for real-time budget checks.
-- `inbound_mcp_connection_last_used` — last successful MCP bearer validation per
-  inbound OAuth `clientId` (`client_id` PK, `last_used_at`). Account →
-  Connections joins this as last-used next to Revoke.
-  `ON CONFLICT … WHERE last_used_at < cutoff` debounce writes to five minutes.
-  Not time-pruned; revoke and `purge()` remove the row. Account export emits
-  `inboundConnectionLastUsed` on the first `exportCounters` page only.
+- `inbound_mcp_connection_last_used` — last recorded MCP bearer validation per
+  inbound OAuth `clientId` (`client_id` PK, `last_used_at`). The org's Agents
+  page joins this as last-used next to Revoke. The
+  [UserMeter upsert](../../../../packages/worker/src/entitlements/user-meter-do.ts)
+  advances a stored timestamp when the new timestamp is more than five minutes
+  later. Not time-pruned; revoke and `purge()` remove the row. Account export
+  emits `inboundConnectionLastUsed` on the first `exportCounters` page only.
 
 Retention is self-enforced inside the DO: every read/write path
 opportunistically deletes counter, inbound-claim, unique-worker-day, and
@@ -634,6 +635,10 @@ thread, message, and attachments in one DO SQLite transaction. Only after that
 commit does the delivery transition to `received`. Preclaim bounded rejections,
 stale-delivery reconciliation, usage/subscription effect leases, classification,
 explicit delete, export, and retention are Mailbox operations.
+
+The [Mailbox RPC](../../../../packages/worker/src/email/mailbox-types.ts)
+`getMessage` returns both body fields by default. With `includeTextBody: false`,
+it returns `textBody: null` and still loads the HTML body.
 
 Outbound USER requests write their graph to Mailbox before provider submission.
 After provider acceptance, terminal message/event persistence is retried in

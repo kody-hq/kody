@@ -516,6 +516,7 @@ function lockedToPackage(
 	)
 }
 
+/** Build choices for one need, with a separate eligible subset for signing. */
 export function buildPackageMappingPickerChoices(
 	scope: PackageMappingScope,
 	need: SavedCredentialNeed,
@@ -595,8 +596,7 @@ export async function buildPackageCredentialsView(
 			createUrl: createUrlFor(need.key),
 		}
 	})
-	// Group minted webhook URLs by trigger name so the Triggers tab shows
-	// one card with every sibling enablement the viewer holds as an instance.
+	// Group declared triggers by kind and name, including sibling webhook URLs.
 	const groupedTriggers = new Map<string, typeof scope.triggers>()
 	for (const trigger of scope.triggers) {
 		const key = `${trigger.kind}:${trigger.name}`
@@ -711,8 +711,7 @@ export async function buildPackageCredentialsView(
 						instanceLabel: labelFor(row),
 						mappings: mappingRowsFor(row, { recordIncomplete: true }),
 					}))
-			// An off trigger without an instance still lists need rows with null
-			// overrides so the editor can turn it on by saving a pick.
+			// An off trigger without an instance still shows default need mappings.
 			const mappings = otherEnabler
 				? []
 				: (instances[0]?.mappings ??
