@@ -5,7 +5,10 @@
  * reason to show.
  */
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { isTransientDurableObjectResetError } from '#worker/durable-object-reset-retry.ts'
+import {
+	isDurableObjectResetRetriesExhaustedError,
+	isTransientDurableObjectResetError,
+} from '#worker/durable-object-reset-retry.ts'
 import type { creatingWorkflowProjectionStatus } from '#worker/run-records/workflow-projection.ts'
 import {
 	ArtifactsGitUnavailableError,
@@ -46,6 +49,9 @@ export type WorkflowRunStatusWrite =
 	  }
 	| { status: DeadTerminalWorkflowStatus; failure: WorkflowRunFailure }
 
+/** Step error prefix once a step failed after a recorded external write. */
+export const failedAfterSideEffectErrorCode = 'failed_after_side_effect'
+
 export function workflowRunRetryHint(workflowName: string) {
 	if (workflowName === 'packagePublishExternalPush') {
 		return 'Safe to retry: run the same publish again (`kody package publish`, or packagePublishExternalPush with the same input).'
@@ -73,13 +79,19 @@ export function workflowRunFailureFromError(input: {
 		}
 	}
 	const message = getErrorMessage(error)
-	// An owner outcome (a refused publish, a suspended owner) is final.
-	const ownerOutcome = getErrorCauseChain(error).some(
-		(entry) => entry instanceof McpCallerError,
+	const chain = getErrorCauseChain(error)
+	// An owner outcome (a refused publish, a suspended owner) is final, and a
+	// step that already wrote out could repeat that write if started again.
+	const final = chain.some(
+		(entry) =>
+			entry instanceof McpCallerError ||
+			getErrorMessage(entry).startsWith(failedAfterSideEffectErrorCode),
 	)
 	const transient =
-		!ownerOutcome &&
-		(isRetryableD1LockError(error) || isTransientDurableObjectResetError(error))
+		!final &&
+		(isRetryableD1LockError(error) ||
+			isTransientDurableObjectResetError(error) ||
+			isDurableObjectResetRetriesExhaustedError(error))
 	return { message, retryHint: transient ? retryHint : null }
 }
 

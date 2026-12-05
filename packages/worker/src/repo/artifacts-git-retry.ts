@@ -290,17 +290,26 @@ export function isArtifactsGitTimeoutError(error: unknown) {
 const networkConnectionLostPattern =
 	/^(?:Error:\s*)?Network connection lost\.?$/i
 
+const wrappedNetworkConnectionLostPattern =
+	/:\s*(?:Error:\s*)?Network connection lost\.?$/i
+
 /**
  * The Workers runtime dropped the connection mid git request (KODY-DW). The
  * bare sentence is the same one a D1 binding reports, so outside a git
- * operation only the Artifacts wrapper tells the two apart.
+ * operation only the Artifacts wrapper tells the two apart. A wrapper that
+ * crossed a sandbox boundary keeps only its message, so the wrapped sentence
+ * counts too.
  */
 export function isArtifactsGitNetworkLossError(error: unknown) {
-	return getErrorCauseChain(error).some(
-		(entry) =>
-			entry instanceof Error &&
-			networkConnectionLostPattern.test(entry.message.trim()),
-	)
+	return getErrorCauseChain(error).some((entry) => {
+		if (!(entry instanceof Error)) return false
+		const message = entry.message.trim()
+		return (
+			networkConnectionLostPattern.test(message) ||
+			(isArtifactsGitWrappedFailureMessage(message) &&
+				wrappedNetworkConnectionLostPattern.test(message))
+		)
+	})
 }
 
 export function isTransientArtifactsGitError(error: unknown) {

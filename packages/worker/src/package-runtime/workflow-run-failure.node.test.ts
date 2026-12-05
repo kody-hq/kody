@@ -1,8 +1,10 @@
 import { expect, test } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { durableObjectResetRetriesExhaustedMessage } from '#worker/durable-object-reset-retry.ts'
 import { wrapArtifactsGitHttpError } from '#worker/repo/artifacts-git-retry.ts'
 import {
+	failedAfterSideEffectErrorCode,
 	type WorkflowRunStatusWrite,
 	workflowRunFailureFromEngine,
 	workflowRunFailureFromError,
@@ -132,4 +134,49 @@ test('the retry hint shows only on a run that ended failed', () => {
 		retryable: false,
 		retry_hint: null,
 	})
+})
+
+test('retry advice follows the failure through wrappers and side effects', () => {
+	consoleError.mockImplementation(() => {})
+	const reset = new Error(
+		'Durable Object storage operation exceeded timeout which caused object to be reset.',
+	)
+	expect(
+		workflowRunFailureFromError({
+			error: new Error(
+				durableObjectResetRetriesExhaustedMessage({
+					operation: 'packagePublishExternalPush',
+					attempts: 3,
+					context: 'while publishing',
+					error: reset,
+				}),
+			),
+			workflowName: 'packagePublishExternalPush',
+		}).retryHint,
+	).toMatch(/Safe to retry: run the same publish/)
+
+	// A sandbox boundary keeps only the wrapper message, not its cause.
+	const flattened = new Error(
+		'Artifacts git fetch failed for https://example.test/repo.git: Network connection lost.',
+	)
+	expect(
+		workflowRunFailureFromError({
+			error: flattened,
+			workflowName: 'packagePublishExternalPush',
+		}),
+	).toEqual({
+		message: expect.stringContaining('network connection lost'),
+		retryHint: expect.stringMatching(/Safe to retry: run the same publish/),
+	})
+
+	const afterWrite = new Error(
+		`${failedAfterSideEffectErrorCode}: this workflow step failed after 1 external write(s), so Kody did not retry it from the start. ${reset.message}`,
+		{ cause: reset },
+	)
+	expect(
+		workflowRunFailureFromError({
+			error: afterWrite,
+			workflowName: 'packagePublishExternalPush',
+		}),
+	).toEqual({ message: afterWrite.message, retryHint: null })
 })

@@ -31,6 +31,28 @@ export function isDurableObjectIsolateResourceLimitResetError(error: unknown) {
 	return getDurableObjectIsolateResourceLimitResetMessage(error) !== undefined
 }
 
+const resetRetriesExhaustedPattern =
+	/ could not recover after \d+ transient Durable Object reset attempts\b/
+
+/**
+ * Message for work that kept hitting transient resets until its retries ran
+ * out. A later run lands on a fresh isolate, so the caller may retry it.
+ */
+export function durableObjectResetRetriesExhaustedMessage(input: {
+	operation: string
+	attempts: number
+	context: string
+	error: unknown
+}) {
+	return `${input.operation} could not recover after ${input.attempts} transient Durable Object reset attempts ${input.context}: ${getErrorMessage(input.error)}`
+}
+
+export function isDurableObjectResetRetriesExhaustedError(error: unknown) {
+	return errorCauseChainIncludes(error, (message) =>
+		resetRetriesExhaustedPattern.test(message),
+	)
+}
+
 /**
  * Platform resets that are safe to retry on a fresh isolate: deploy
  * "code was updated", storage timeouts/faults, blockConcurrencyWhile, and

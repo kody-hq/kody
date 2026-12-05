@@ -128,6 +128,7 @@ import {
 } from './workflow-statuses.ts'
 import {
 	workflowRunFailureFromEngine,
+	failedAfterSideEffectErrorCode,
 	workflowRunFailureFromError,
 	workflowStatusWriteFromEngine,
 	type WorkflowRunStatusWrite,
@@ -378,8 +379,6 @@ function workflowInvokeStepName(payload: DynamicCallableWorkflowPayload) {
 		? 'invoke saved package workflow export'
 		: 'execute inline workflow code'
 }
-
-export const failedAfterSideEffectErrorCode = 'failed_after_side_effect'
 
 function isPublishWorkflow(payload: DynamicCallableWorkflowPayload) {
 	return payload.workflowName === 'packagePublishExternalPush'
