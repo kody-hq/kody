@@ -437,7 +437,9 @@ memoized, so another check on the same request can retry the load. Open API
 `authorization_unavailable` with `Retry-After`. A package run whose Kody call
 got that answer fails with the same code, which webhook dispatch and runs retry
 within their bounded budgets. A real denial (`missing_permission` and the other
-`AuthorizationError` codes) stays a 403 and is never retried.
+`AuthorizationError` codes for authenticated callers) stays a 403 and is not an
+[infrastructure retry](../../../packages/worker/src/package-invocations/infrastructure-codes.node.test.ts).
+Open API maps `unauthenticated` to 401.
 
 `isLivePersonRequest` (`packages/worker/src/authorization/authorize.ts`) is the
 one definition of a live person: an actor plus a credential kind of `session`,
