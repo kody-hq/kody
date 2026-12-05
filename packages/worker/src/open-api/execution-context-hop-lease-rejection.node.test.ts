@@ -204,7 +204,7 @@ test('explicit session verdict rejection returns an actionable 401 ApiError and 
 	}
 })
 
-test('missing hop signature or disallowed route returns 401 and reports to Sentry', async () => {
+test('missing hop signature or disallowed route returns 401 without consuming Sentry quota', async () => {
 	const missingSigError = await authenticateApiRequest({
 		...authBase,
 		request: signedHopRequest({ omitSignature: true }),
@@ -216,10 +216,7 @@ test('missing hop signature or disallowed route returns 401 and reports to Sentr
 	expect((missingSigError as ApiError).code).toBe(
 		'execution_context_lease_invalid',
 	)
-	expect(mocks.setTag).toHaveBeenCalledWith(
-		'execution_context_hop_rejection',
-		'missing_signature',
-	)
+	expect(mocks.captureException).not.toHaveBeenCalled()
 
 	vi.clearAllMocks()
 	const routeError = await authenticateApiRequest({
@@ -231,8 +228,5 @@ test('missing hop signature or disallowed route returns 401 and reports to Sentr
 	expect(routeError).toBeInstanceOf(ApiError)
 	expect((routeError as ApiError).status).toBe(401)
 	expect((routeError as ApiError).code).toBe('execution_context_lease_invalid')
-	expect(mocks.setTag).toHaveBeenCalledWith(
-		'execution_context_hop_rejection',
-		'route_not_allowed',
-	)
+	expect(mocks.captureException).not.toHaveBeenCalled()
 })

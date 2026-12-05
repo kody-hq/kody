@@ -529,14 +529,7 @@ async function authenticateWithExecutionContextLease(input: {
 		input.request.headers.get(ecpSignatureHeader),
 	)
 	if (!signature) {
-		const message = `Send ${ecpSignatureHeader} with ${ecpRunHeader}.`
-		reportExecutionContextHopLeaseRejection({
-			reason: 'missing_signature',
-			message,
-			runId: input.runId,
-			path: url.pathname,
-		})
-		throw leaseDenied(message)
+		throw leaseDenied(`Send ${ecpSignatureHeader} with ${ecpRunHeader}.`)
 	}
 	const body = new Uint8Array(await input.request.clone().arrayBuffer())
 	const session = sessionStub(input.env, signature.ec)
@@ -763,15 +756,9 @@ async function authenticateApiRequestInternal(input: {
 	const runId = input.request.headers.get(ecpRunHeader)
 	if (runId) {
 		if (!input.allowExecutionContextLease) {
-			const message =
-				'Execution context runs can only call CapabilityProxy and package graph routes.'
-			reportExecutionContextHopLeaseRejection({
-				reason: 'route_not_allowed',
-				message,
-				runId,
-				path: new URL(input.request.url).pathname,
-			})
-			throw leaseDenied(message)
+			throw leaseDenied(
+				'Execution context runs can only call CapabilityProxy and package graph routes.',
+			)
 		}
 		return authenticateWithExecutionContextLease({ ...input, runId })
 	}
