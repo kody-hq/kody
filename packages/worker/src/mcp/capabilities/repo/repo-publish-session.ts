@@ -39,7 +39,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { UserCodeError } from '#worker/user-code-error.ts'
 import { isDurableObjectIsolateResourceLimitResetError } from '#worker/durable-object-reset-retry.ts'
 import {
-	isPublishComputeLimitMessage,
+	isPublishUserComputeLimitFailure,
 	publishComputeLimitMessage,
 } from '#worker/repo/isolated-runner-limit-message.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -62,7 +62,7 @@ function toPublishComputeLimitCallerError(error: unknown) {
 	if (error instanceof McpCallerError) return error
 	const message = getErrorMessage(error)
 	if (
-		isPublishComputeLimitMessage(message) ||
+		isPublishUserComputeLimitFailure(error) ||
 		isRepoSessionEmptyPublishMessage(message) ||
 		isRepoSessionEmptyBaseMovedMessage(message)
 	) {

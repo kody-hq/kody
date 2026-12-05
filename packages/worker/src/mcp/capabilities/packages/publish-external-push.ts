@@ -30,7 +30,7 @@ import {
 import { notePackageAppPublishRequester } from '#worker/package-runtime/package-app-authority.ts'
 import {
 	externalPublishResourceLimitMessage,
-	isPublishComputeLimitMessage,
+	isPublishUserComputeLimitFailure,
 	type RepoCheckStep,
 } from '#worker/repo/isolated-runner-limit-message.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
@@ -216,7 +216,7 @@ export function publishRequesterPersonId(
 function isExternalPublishResourceLimitError(error: unknown) {
 	if (isMcpCallerError(error)) return false
 	if (isDurableObjectIsolateResourceLimitResetError(error)) return true
-	return isPublishComputeLimitMessage(getErrorMessage(error))
+	return isPublishUserComputeLimitFailure(error)
 }
 
 function throwIfExternalPublishResourceLimit(
@@ -227,7 +227,7 @@ function throwIfExternalPublishResourceLimit(
 	if (isMcpCallerError(error)) throw error
 	if (isDurableObjectIsolateResourceLimitResetError(error)) {
 		throw new McpCallerError(
-			isPublishComputeLimitMessage(getErrorMessage(error))
+			isPublishUserComputeLimitFailure(error)
 				? getErrorMessage(error)
 				: externalPublishResourceLimitMessage(step, offloadedBuild),
 			{ cause: error },
@@ -237,7 +237,7 @@ function throwIfExternalPublishResourceLimit(
 	// A publish step that hit the limit in its own throwaway isolate: the
 	// message already names the step and what to do, and a retry of the
 	// same tree would hit it again.
-	if (isPublishComputeLimitMessage(message)) {
+	if (isPublishUserComputeLimitFailure(error)) {
 		throw new McpCallerError(message, { cause: error })
 	}
 }

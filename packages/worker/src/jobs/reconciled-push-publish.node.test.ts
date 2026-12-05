@@ -265,6 +265,55 @@ test('a reconciled publish that loses the published-commit race reports supersed
 	expect(mockModule.clearExpiredPackageGitWriteMinters).not.toHaveBeenCalled()
 })
 
+test.each(['clone', 'package-checks', 'finalize'] as const)(
+	'a reconciled publish whose %s step runs out of compute fails as the owner, off Sentry',
+	async (step) => {
+		mockModule.publishFromExternalRef.mockReset()
+		const { publishComputeLimitMessage } =
+			await import('#worker/repo/isolated-runner-limit-message.ts')
+		const { filterUserCodeErrorSentryEvent } =
+			await import('#worker/sentry-options.ts')
+		const message = publishComputeLimitMessage(step)
+		mockModule.publishFromExternalRef.mockRejectedValueOnce(new Error(message))
+		const failure = await publishReconciledPush({
+			env: createEnv([]),
+			userId,
+			params,
+			now,
+		}).catch((caught: unknown) => caught)
+		expect(failure).toMatchObject({ name: 'UserCodeError', message })
+		expect(
+			filterUserCodeErrorSentryEvent(
+				{ type: undefined },
+				{
+					originalException: failure,
+				},
+			),
+		).toBeNull()
+	},
+)
+
+test('a reconciled publish whose isolate resets with no package step still reports', async () => {
+	mockModule.publishFromExternalRef.mockReset()
+	const { filterUserCodeErrorSentryEvent } =
+		await import('#worker/sentry-options.ts')
+	const reset = new Error(
+		"Durable Object's isolate exceeded its memory limit and was reset.",
+	)
+	mockModule.publishFromExternalRef.mockRejectedValueOnce(reset)
+	const failure = await publishReconciledPush({
+		env: createEnv([]),
+		userId,
+		params,
+		now,
+	}).catch((caught: unknown) => caught)
+	expect(failure).toBe(reset)
+	const event = { type: undefined }
+	expect(
+		filterUserCodeErrorSentryEvent(event, { originalException: failure }),
+	).toBe(event)
+})
+
 test('a reconciled publish that fails for another reason still throws', async () => {
 	mockModule.publishFromExternalRef.mockReset()
 	mockModule.publishFromExternalRef.mockRejectedValueOnce(
