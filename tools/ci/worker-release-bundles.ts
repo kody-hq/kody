@@ -18,7 +18,7 @@ import {
 	runPackageProbes,
 	validatePackageProbeConfig,
 } from './deploy-package-probe.ts'
-import { parseJsonc } from './resource-utils.ts'
+import { cloudflareApiRequest, parseJsonc } from './resource-utils.ts'
 import {
 	promoteWorkerVersion,
 	readLiveWorkerVersion,
@@ -247,6 +247,8 @@ async function deployReleaseBundles(root: string) {
 		RUNTIME_CONFIG,
 		GITHUB_OUTPUT: output,
 		APP_BASE_URL,
+		CLOUDFLARE_ACCOUNT_ID: accountId,
+		CLOUDFLARE_API_TOKEN: apiToken,
 	} = process.env
 	if (
 		!buildTree ||
@@ -255,6 +257,8 @@ async function deployReleaseBundles(root: string) {
 		!ORIGIN_CONFIG ||
 		!PLATFORM_CONFIG ||
 		!RUNTIME_CONFIG ||
+		!accountId ||
+		!apiToken ||
 		!output
 	)
 		throw new Error(
@@ -306,7 +310,21 @@ async function deployReleaseBundles(root: string) {
 	)
 	const getTarget = (worker: ReleaseWorker) =>
 		targets.find((target) => target.worker === worker)!
-	const outputs = [`url=${APP_BASE_URL || 'https://kody.codes'}`]
+	const { result } = await cloudflareApiRequest<{ subdomain: string }>({
+		accountId,
+		apiToken,
+		pathname: '/workers/subdomain',
+	})
+	const subdomain = result?.subdomain
+	if (!subdomain || !/^[a-z\d-]+$/.test(subdomain))
+		throw new Error('Missing Worker healthcheck subdomain.')
+	const outputs = [
+		`url=${APP_BASE_URL || 'https://kody.codes'}`,
+		...(['platform', 'runtime'] as const).map(
+			(worker) =>
+				`${worker}_url=https://${releaseWorkerNames[worker]}.${subdomain}.workers.dev`,
+		),
+	]
 	const versions = await runWorkerPromotion({
 		async readLive() {
 			return {
@@ -351,12 +369,6 @@ async function deployReleaseBundles(root: string) {
 				throw new Error(`Could not promote Worker: ${worker}`)
 			if (restoring) return
 			outputs.push(`${worker}_changed=true`)
-			const name = releaseWorkerNames[worker]
-			const urls = result.output.match(/https:\/\/[a-z\d.-]+\.workers\.dev\b/gi)
-			const url = urls?.findLast((value) =>
-				new URL(value).hostname.split('.').includes(name),
-			)
-			if (url) outputs.push(`${worker}_url=${url}`)
 		},
 		async freeze() {
 			const { freezeProductionMerges } =
@@ -364,6 +376,14 @@ async function deployReleaseBundles(root: string) {
 			freezeProductionMerges()
 		},
 	})
+	for (const worker of releaseWorkers) {
+		const { live } = getTarget(worker)
+		const expectedCommit =
+			versions[worker] === live.versionId ? live.commit : commit
+		if (!expectedCommit || !/^[a-f0-9]{40}$/.test(expectedCommit))
+			throw new Error(`Missing expected commit for ${worker} health checks.`)
+		outputs.push(`${worker}_commit=${expectedCommit}`)
+	}
 	await appendFile(
 		output,
 		[...outputs, `versions=${JSON.stringify(versions)}`].join('\n') + '\n',

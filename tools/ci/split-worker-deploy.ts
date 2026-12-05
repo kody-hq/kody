@@ -253,6 +253,9 @@ export async function readLiveWorkerVersion(input: SplitWorkerDeployInput) {
 	const metadata = version as {
 		id?: string
 		annotations?: Record<string, string>
+		resources?: {
+			bindings?: Array<{ type: string; name: string; text?: string }>
+		}
 	} | null
 	if (metadata?.id !== versionId || !Array.isArray(listed) || !listed.length)
 		throw new Error(
@@ -261,6 +264,10 @@ export async function readLiveWorkerVersion(input: SplitWorkerDeployInput) {
 	return {
 		versionId,
 		message: metadata.annotations?.['workers/message'],
+		commit: metadata.resources?.bindings?.find(
+			(binding) =>
+				binding.type === 'plain_text' && binding.name === 'APP_COMMIT_SHA',
+		)?.text,
 		hasUndeployedVersion: listed.at(-1)?.id !== versionId,
 	}
 }

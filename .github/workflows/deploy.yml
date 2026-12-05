@@ -1071,11 +1071,11 @@ jobs:
           node tools/ci/worker-release-bundles.ts deploy .tmp/worker-release 2>&1 | tee deploy.log
 
       - name: 🩺 Healthcheck (production)
-        if: steps.deploy.outputs.origin_changed == 'true'
+        if: steps.deploy.outcome == 'success'
         shell: bash
         env:
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ steps.deploy.outputs.origin_commit }}
         run: |
           set -euo pipefail
 
@@ -1114,11 +1114,11 @@ jobs:
           exit 1
 
       - name: 🩺 Healthcheck platform worker (production)
-        if: steps.deploy.outputs.platform_changed == 'true'
+        if: steps.deploy.outcome == 'success'
         shell: bash
         env:
           PLATFORM_URL: ${{ steps.deploy.outputs.platform_url }}
-          EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ steps.deploy.outputs.platform_commit }}
         run: |
           set -euo pipefail
 
@@ -1157,11 +1157,11 @@ jobs:
           exit 1
 
       - name: 🩺 Healthcheck runtime worker (production)
-        if: steps.deploy.outputs.runtime_changed == 'true'
+        if: steps.deploy.outcome == 'success'
         shell: bash
         env:
           RUNTIME_URL: ${{ steps.deploy.outputs.runtime_url }}
-          EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ steps.deploy.outputs.runtime_commit }}
         run: |
           set -euo pipefail
 
@@ -1200,7 +1200,7 @@ jobs:
           exit 1
 
       - name: 🧪 Origin-only execute smoke check (production)
-        if: steps.deploy.outputs.origin_changed == 'true'
+        if: steps.deploy.outcome == 'success'
         shell: bash
         env:
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
@@ -1244,11 +1244,11 @@ jobs:
           exit 1
 
       - name: 🌍 Multi-region healthcheck (production)
-        if: steps.deploy.outputs.origin_changed == 'true'
+        if: steps.deploy.outcome == 'success'
         shell: bash
         env:
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
+          EXPECTED_COMMIT_SHA: ${{ steps.deploy.outputs.origin_commit }}
         run: |
           set -euo pipefail
           # The healthcheck above runs from this US runner only. Globalping

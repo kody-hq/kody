@@ -64,10 +64,25 @@ test('the exact candidate tree must pass its isolated probes before production c
 	expect(gate).toContain(
 		'CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}',
 	)
-	expect(gate).not.toContain('DEPLOY_CANDIDATE_')
+	expect(workflow).not.toContain('DEPLOY_CANDIDATE_')
 	expect(workflow).toContain(
 		'CANDIDATE_PROBE_TREE: ${{ steps.candidate_probe.outputs.tree }}',
 	)
+})
+
+test('a matching live bundle still has to pass Worker health checks', () => {
+	for (const [name, worker] of [
+		['Healthcheck (production)', 'origin'],
+		['Healthcheck platform worker (production)', 'platform'],
+		['Healthcheck runtime worker (production)', 'runtime'],
+		['Multi-region healthcheck (production)', 'origin'],
+	] as const) {
+		const step = workflow
+			.split('\n      - name:')
+			.find((step) => step.includes(name))
+		expect(step).toContain("if: steps.deploy.outcome == 'success'")
+		expect(step).toContain(`steps.deploy.outputs.${worker}_commit`)
+	}
 })
 
 test('production follow-up work requires the successful release verdict', () => {

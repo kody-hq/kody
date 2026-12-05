@@ -43,6 +43,15 @@ test('reads the 100% live version, not the newest staged secret version', async 
 						? {
 								id: versionId,
 								annotations: { 'workers/message': 'release-hash' },
+								resources: {
+									bindings: [
+										{
+											type: 'plain_text',
+											name: 'APP_COMMIT_SHA',
+											text: 'deployed-commit',
+										},
+									],
+								},
 							}
 						: [{ id: versionId }, { id: 'staged-secret-version' }]
 			return ok(JSON.stringify(payload, null, 2))
@@ -51,6 +60,7 @@ test('reads the 100% live version, not the newest staged secret version', async 
 	await expect(readLiveWorkerVersion(input)).resolves.toEqual({
 		versionId,
 		message: 'release-hash',
+		commit: 'deployed-commit',
 		hasUndeployedVersion: true,
 	})
 	await expect(
