@@ -48,6 +48,14 @@ export type PackageAppResponseRewrite = {
 	httpOnly?: { clientReadable: ReadonlyArray<string> }
 	stripRuntimeRunId?: boolean
 	cacheAudience?: PackageAppAudience
+	/**
+	 * Set at the package-app host boundary. Package-app hosts are same-site
+	 * with each other, so a sibling host's page gets this host's cookies on
+	 * its subresource loads. Only an anonymous response to a cookieless
+	 * request stays loadable cross-origin; everything else is
+	 * `Cross-Origin-Resource-Policy: same-origin`.
+	 */
+	resourcePolicy?: { requestHasCookies: boolean }
 	appendSetCookies?: Array<string>
 	serverTiming?: Array<ServerTimingEntry>
 	/**
@@ -217,6 +225,14 @@ export function applyPackageAppResponseRewrite(
 				appendPackageAppVary(headers, 'Cookie')
 				changed = true
 			}
+		}
+		if (
+			rewrite.resourcePolicy &&
+			(rewrite.resourcePolicy.requestHasCookies ||
+				rewrite.cacheAudience !== 'anonymous')
+		) {
+			headers.set('Cross-Origin-Resource-Policy', 'same-origin')
+			changed = true
 		}
 		if (rewrite.serverTiming && rewrite.serverTiming.length > 0) {
 			applyServerTimingHeader(headers, rewrite.serverTiming)

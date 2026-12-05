@@ -100,14 +100,14 @@ outside `total`.
 
 Kody's header changes to a package-app response (package cookie prefix filter,
 `HttpOnly` enforcement, Set-Cookie Domain scrub, run-id strip, `Cache-Control` /
-`Vary: Cookie`, ticket `Set-Cookie`, `Server-Timing`, visit-nonce body watch)
-are applied in one pass by `applyPackageAppResponseRewrite`
-(`package-app-response-rewrite.ts`). Inside `handlePackageAppOriginRequest`,
-serve and the origin layers register their parts with
-`deferPackageAppResponseRewrite` and the boundary builds at most one `Response`.
-Outside that scope (RPC `servePackageApp`, inline routes) the same call applies
-immediately. A layer between serve and the boundary must defer too: wrapping the
-response in a new `Response` drops the deferred rewrite.
+`Vary: Cookie`, `Cross-Origin-Resource-Policy`, ticket `Set-Cookie`,
+`Server-Timing`, visit-nonce body watch) are applied in one pass by
+`applyPackageAppResponseRewrite` (`package-app-response-rewrite.ts`). Inside
+`handlePackageAppOriginRequest`, serve and the origin layers register their
+parts with `deferPackageAppResponseRewrite` and the boundary builds at most one
+`Response`. Outside that scope (RPC `servePackageApp`, inline routes) the same
+call applies immediately. A layer between serve and the boundary must defer too:
+wrapping the response in a new `Response` drops the deferred rewrite.
 
 ## Per-isolate caches and their staleness bounds
 
