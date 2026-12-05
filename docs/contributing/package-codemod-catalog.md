@@ -325,120 +325,78 @@ query, hash) → `https://{user}.kody.run/{leaf}`. Leaves `/@user/packages/...`,
 
 ### `0017-detect-package-app-visitor-authority`
 
-Detect only (writes nothing). Package apps run as their publisher (ADR 0068),
-capped to `kody.app.capabilities`. This scan finds published apps that fail or
-change because they still assume visitor authority:
+Detect-only. Apps run as their publisher capped to `kody.app.capabilities` (ADR
+0068); this finds apps still assuming visitor authority, with fixed messages:
 
-- `undeclared capability` / `computed capability`: a `kody.<name>()` call
-  missing from `kody.app.capabilities`, or a name picked at run time. The scan
-  reads the app's own source only; calls made by imported packages also count
-  against the app's list at run time but are not reported here.
-- `kody.mcp`: an MCP server tool call from the app.
-- `visitor credential`: the app uses credentials and declares no
-  `kody.app.visitorNeeds`, so signed-in visitors get the publisher's
-  credentials.
-- `identity email`: the app reads `email` from `metaGetCurrentUser`, which needs
-  the visitor's `email` consent.
+- `undeclared capability` / `computed capability`: a `kody.<name>()` missing
+  from the list or chosen at run time (own source only; imported packages' calls
+  count at run time but are not reported).
+- `kody.mcp`: MCP tool calls from the app.
+- `visitor credential`: credentials without `kody.app.visitorNeeds`, so visitors
+  get the publisher's credentials.
+- `identity email`: reads `email` from `metaGetCurrentUser` (needs visitor
+  `email` consent).
 
-Findings carry fixed messages only. Count flagged apps with
-`adminPackageCodemodScan` (`codemodId`
+Count with `adminPackageCodemodScan` (`codemodId`
 `0017-detect-package-app-visitor-authority`).
 
 ### `0018-declare-package-app-capabilities`
 
-One-time Phase 1 migration for apps that run as their publisher (ADR 0068).
-`applyMode: 'published-only'`, so drifted apps are fixed on their published
-tree. Adds to `package.json#kody.app.capabilities` every platform capability the
-app calls by a static name:
+One-time Phase 1 migration (ADR 0068, `applyMode: 'published-only'`) adding to
+`kody.app.capabilities` every builtin-registry capability the app calls by
+static name: in its own modules (`collectModuleKodyCalls`), through its import
+closure (each imported `kody:@scope/name/export` followed along reached
+imports), and from runtime evidence (`capability_not_declared` in
+`package_app_authority_rejections` and `package_app_capability_allowances`).
 
-- directly, in its own modules (the `0017` scanner, `collectModuleKodyCalls`);
-- through its import closure: each `kody:@scope/name/export` the app imports is
-  followed from that export's entry module along relative imports and into the
-  packages those modules import (only what an import reaches counts);
-- from the runtime: `capability_not_declared` call names in
-  `package_app_authority_rejections` and the app's
-  `package_app_capability_allowances` (gap filling for computed names the scan
-  cannot see).
-
-Codemods stay pure. The codemod sets `hostFacts: ['package-app-capabilities']`,
-and the engine computes those facts with I/O before calling it
-(`computePackageAppCapabilityHostFacts` in
-`package-codemods/package-app-capability-closure.ts`) and passes them in as
-`PackageCodemodContext.packageAppCapabilities`. Only names in the builtin
-capability registry are ever added.
-
-Findings stay fixed strings. The exact names added, and per-app counts of what
-stays unresolved (computed names, `kody.mcp`, imports that cannot be followed,
-non-platform names, observed `credential.named` refusals), go in the transform's
-`ownerDetail`, stored on the run item as `owner_detail_json` (admin-only, never
-in step results). Read a run with `adminPackageAppCapabilityMigrationReport`
-(`runId`): apps and owners affected, capabilities added (total and per
-capability), and unresolved apps by package id with counts. Pass `packageId` to
-read one app's private list for its owner.
+The codemod stays pure: `hostFacts: ['package-app-capabilities']` makes the
+engine compute facts with I/O (`computePackageAppCapabilityHostFacts`,
+`package-app-capability-closure.ts`) into
+`PackageCodemodContext.packageAppCapabilities`. Exact added names and per-app
+unresolved counts (computed names, `kody.mcp`, unfollowable imports,
+non-platform names, `credential.named` refusals) go to admin-only
+`owner_detail_json`, never step results. Read with
+`adminPackageAppCapabilityMigrationReport` (`runId`, optional `packageId`).
 
 ### `0019-detect-package-app-host-migration`
 
-Scan-only inventory for the move of package apps from
-`https://{user}.kody.run/{leaf}` to `https://{leaf}--{user}.kody.run` (one host
-per app, mounted at `/`). Only looks at packages with `kody.app`; `transform`
-never changes a file. `applyMode: 'published-only'`, so an app whose default
-branch has moved past its published commit is scanned on its published tree
-instead of being `skipped_drift`. Test files, `node_modules`, and lockfiles are
-skipped. Each finding is a file path plus one fixed message naming the pattern:
+Scan-only inventory (`applyMode: 'published-only'`, `kody.app` packages only,
+skipping tests, `node_modules` and lockfiles) for the move from
+`https://{user}.kody.run/{leaf}` to `https://{leaf}--{user}.kody.run` mounted at
+`/`. Broad text matchers mean "review this file":
 
-- `old app url`: an absolute `{user}.kody.run/{leaf}` or `/packages/{leaf}` URL
-  for this app (also reported in docs and READMEs).
-- `hardcoded mount path`: a string literal that starts with `/{leaf}`.
-- `build-time base`: a build config, `base`, or router basename set to
-  `/{leaf}`.
-- `list-unsubscribe`, `oauth form_post`, `oauth redirect uri`,
-  `webhook receiver`: addresses that outside services may hold.
-- `localStorage`, `sessionStorage`, `indexedDB`, `cache storage`,
-  `service worker`: browser data scoped to the old origin.
-- `cookie path`, `cookie domain`: cookie scope tied to the mount path or host.
-- `origin check`: an origin or hostname comparison in a file that names a
-  `kody.run` host.
-- `web app manifest`: a `start_url` or `scope`, or a service worker registered
-  with a scope.
+| Labels                                                                           | Finds                                                                        |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `old app url`                                                                    | Absolute `{user}.kody.run/{leaf}` or `/packages/{leaf}` URL, docs included   |
+| `hardcoded mount path`, `build-time base`                                        | Literals starting `/{leaf}`; build `base` or router basename                 |
+| `list-unsubscribe`, `oauth form_post`, `oauth redirect uri`, `webhook receiver`  | Addresses outside services may hold                                          |
+| `localStorage`, `sessionStorage`, `indexedDB`, `cache storage`, `service worker` | Browser data scoped to the old origin                                        |
+| `cookie path`, `cookie domain`, `origin check`, `web app manifest`               | Cookie scope, origin comparisons near `kody.run`, PWA `start_url` or `scope` |
 
-The matchers are text patterns and deliberately broad: a finding means "review
-this file", not "this is broken". Count apps per pattern with
-`adminPackageCodemodScan` (`codemodId`
+Count with `adminPackageCodemodScan` (`codemodId`
 `0019-detect-package-app-host-migration`).
 
 ### `0020-package-app-host-urls`
 
-Apply step of the same move. It rewrites full `https://{user}.kody.run/{leaf}`
-URLs (and the older `/packages/{leaf}` form) of the package's **own** app to
-`https://{leaf}--{user}.kody.run`, keeping the rest of the path, query, and
-hash. An absolute URL on the new host is right wherever the page that carries it
-was loaded from, so this is the one rewrite that is correct on both addresses
-while both still serve.
+Apply step: rewrites the package's **own** full `https://{user}.kody.run/{leaf}`
+(and `/packages/{leaf}`) URLs to `https://{leaf}--{user}.kody.run`, keeping
+path, query and hash; absolute new URLs work from both addresses while both
+serve. `applyMode: 'published-only'`.
 
-- Only the package's own owner and leaf match. URLs of sibling apps, other
-  owners, longer leaves (`/notes-archive`), and template fallbacks
-  (`https://{user}.kody.run${appBasePath}`) are left alone.
-- A file that mentions origins or hostnames at all is not rewritten; it is
-  reported as `needsManual`, because the rewrite could break a check on the old
-  address. The guard is per file: a URL constant compared in a different file is
-  still rewritten, so read the dry-run diff before applying.
-- Mentions in any other form (no `https://`, `http://`, a path in another letter
-  case) are reported as `needsManual` and left as written.
-- Packages with no app, profile packages (`@{slug}/{slug}`, which keep the
-  owner's bare host), and names with no valid `{leaf}--{handle}` label are
-  unchanged.
-- Everything else `0019` reports (mount paths, build-time bases, browser
-  storage, cookie scope, origin checks, PWA scope) stays with the owner.
-- Uses `applyMode: 'published-only'`.
+- Only own owner and leaf: siblings, other owners, longer leaves
+  (`/notes-archive`) and template fallbacks
+  (`https://{user}.kody.run${appBasePath}`) are left.
+- Files mentioning origins or hostnames are `needsManual`, not rewritten (per
+  file only, so review the dry-run diff). Other forms (`http://`, no scheme,
+  different case) are `needsManual`.
+- No app, profile packages (`@{slug}/{slug}`) and invalid `{leaf}--{handle}`
+  labels are unchanged; other `0019` findings stay with the owner.
 
 ### `0021-detect-fork-upstream-updated-subscription`
 
-Scan-only count of packages whose `package.json#kody.subscriptions` still
-declares `community.fork.upstream_updated`. `transform` never changes a file:
-the topic's payload and fan-out differ from `follow.published`, so owners move
-their handler by hand. `applyMode: 'published-only'`, so a package whose default
-branch has moved past its published commit is scanned on its published tree.
-Count subscribers with `adminPackageCodemodScan` (`codemodId`
-`0021-detect-fork-upstream-updated-subscription`); the topic is removed once a
-scan reports zero. See
-[planned breaking changes](./planned-breaking-changes.md#communityforkupstream_updated).
+Scan-only (`applyMode: 'published-only'`) count of packages still subscribing to
+`community.fork.upstream_updated`; owners move handlers by hand because payload
+and fan-out differ from `follow.published`. Count with `adminPackageCodemodScan`
+(`codemodId` `0021-detect-fork-upstream-updated-subscription`); remove the topic
+at zero
+([planned breaking changes](./planned-breaking-changes.md#communityforkupstream_updated)).
