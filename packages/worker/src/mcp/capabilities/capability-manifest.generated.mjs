@@ -24716,6 +24716,147 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminOrgSeatQuantityReportOutput = {\n\tsyncs: {\n\tsince: string\n\tevents: number\n\torgs: number\n\tchanges: Array<{\n\tpreviousQuantity: number\n\tnextQuantity: number\n\torgs: number\n}>\n}\n\tstripe?: {\n\tchecked: number\n\tmatching: number\n\tmismatched: number\n\tskipped: number\n\tmismatches: Array<{\n\tstripeQuantity: number\n\tliveSeats: number\n\torgs: number\n}>\n\tnextOffset: number | null\n}\n}"
 				},
 				{
+					"name": "adminClientVersionReport",
+					"domain": "admin",
+					"description": "Read the percentage of 30-day-active CLI and desktop installs or signed-in users on a build older than the given number of days. Includes only dated builds in the denominator; distinct users count by their oldest known active build.",
+					"keywords": [
+						"admin",
+						"client",
+						"version",
+						"age",
+						"compatibility",
+						"telemetry"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"days": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991,
+								"description": "Age threshold, in whole days."
+							}
+						},
+						"required": [
+							"days"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"asOf": {
+								"type": "string"
+							},
+							"activeDays": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"series": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"mode": {
+											"type": "string",
+											"enum": [
+												"installs",
+												"users"
+											]
+										},
+										"clients": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"client": {
+														"type": "string",
+														"enum": [
+															"cli",
+															"desktop"
+														]
+													},
+													"active": {
+														"type": "integer",
+														"minimum": -9007199254740991,
+														"maximum": 9007199254740991
+													},
+													"known": {
+														"type": "integer",
+														"minimum": -9007199254740991,
+														"maximum": 9007199254740991
+													},
+													"points": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"days": {
+																	"type": "integer",
+																	"minimum": -9007199254740991,
+																	"maximum": 9007199254740991
+																},
+																"older": {
+																	"type": "integer",
+																	"minimum": -9007199254740991,
+																	"maximum": 9007199254740991
+																},
+																"percent": {
+																	"type": [
+																		"number",
+																		"null"
+																	]
+																}
+															},
+															"required": [
+																"days",
+																"older",
+																"percent"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"client",
+													"active",
+													"known",
+													"points"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"mode",
+										"clients"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"asOf",
+							"activeDays",
+							"series"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminClientVersionReportInput = {\n\t/** Age threshold, in whole days. */\n\tdays: number\n}",
+					"outputTypeDefinition": "type AdminClientVersionReportOutput = {\n\tasOf: string\n\tactiveDays: number\n\tseries: Array<{\n\tmode: \"installs\" | \"users\"\n\tclients: Array<{\n\tclient: \"cli\" | \"desktop\"\n\tactive: number\n\tknown: number\n\tpoints: Array<{\n\tdays: number\n\tolder: number\n\tpercent: number | null\n}>\n}>\n}>\n}"
+				},
+				{
 					"name": "adminRecapRollupReport",
 					"domain": "admin",
 					"description": "Read aggregate recap rollup coverage (row, person, org, and month counts by source, plus NULL counts per field) to verify the recap backfill. Counts only, no ids or names. Read-only.",

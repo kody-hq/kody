@@ -29,6 +29,11 @@ export function AdminInsightsRoute({
 					Session insights: how agent sessions go and where they get stuck
 				</TextLink>
 			</p>
+			<p css={{ margin: 0 }}>
+				<TextLink href="/admin/insights/client-versions">
+					Client version age: CLI and desktop adoption
+				</TextLink>
+			</p>
 			{renderDashboard(data)}
 		</AccountManagementShell>
 	)

@@ -271,14 +271,20 @@ try {
 			)
 			throw error
 		}
-		execFileSync('npm', ['run', 'build', '-w', cliPackageName], {
+		const cliPublishOptions = {
 			cwd: repoRoot,
-			stdio: 'inherit',
-		})
+			stdio: 'inherit' as const,
+			env: { ...process.env, KODY_CLI_BUILT_AT: new Date().toISOString() },
+		}
+		execFileSync(
+			'npm',
+			['run', 'build', '-w', cliPackageName],
+			cliPublishOptions,
+		)
 		execFileSync(
 			'npm',
 			['publish', '-w', cliPackageName, '--provenance', '--access', 'public'],
-			{ cwd: repoRoot, stdio: 'inherit' },
+			cliPublishOptions,
 		)
 		const tag = `cli-v${plan.version}`
 		git(['tag', '-a', tag, '-m', `${cliPackageName} ${plan.version}`], true)

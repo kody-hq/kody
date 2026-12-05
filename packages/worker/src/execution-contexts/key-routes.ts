@@ -15,6 +15,7 @@ import {
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { isExecutionContextsEnabledFor } from './flag.ts'
 import { authenticateApiRequest } from '#worker/open-api/authenticate.ts'
+import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { ApiError, invalidRequest } from '#worker/open-api/errors.ts'
 import {
 	buildExecutionContextLimitMessage,
@@ -250,6 +251,14 @@ export async function handleExecutionContextKeyRoute(input: {
 			}
 			throw signatureError(issued.code)
 		}
+		input.waitUntil(
+			recordClientVersion({
+				env,
+				headers: request.headers,
+				surface: 'api',
+				userId: () => row.operator_user_id,
+			}),
+		)
 		return json({
 			ticket: issued.ticket,
 			expiresAt: new Date(issued.expiresAt).toISOString(),

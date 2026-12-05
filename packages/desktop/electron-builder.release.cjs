@@ -49,6 +49,7 @@ const provisioningProfile =
 		: undefined
 module.exports = {
 	...config,
+	extraMetadata: { kodyBuiltAt: new Date().toISOString() },
 	// Architecture channels keep parallel Mac and Linux jobs from replacing
 	// each other's update manifests. Windows MSIX installs update through App
 	// Installer instead, so they ship no electron-updater feed.

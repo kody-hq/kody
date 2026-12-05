@@ -70,6 +70,7 @@ import {
 	loginBrowserOpenFailedNotice,
 } from './login-notice.js'
 import { readPackageVersion } from './package-info.js'
+import { cliApiHeaders } from './client-telemetry.js'
 import { paramsReadStdin, readParamsFlags, readStdin } from './params-input.js'
 import { redactError } from './redact.js'
 
@@ -1073,7 +1074,11 @@ async function dispatch(
 					const me = await fetch(
 						`${mock.apiUrl}/v1/me${org ? `?org=${encodeURIComponent(org)}` : ''}`,
 						{
-							headers: { authorization: `Bearer ${mock.token}` },
+							headers: {
+								authorization: `Bearer ${mock.token}`,
+								...cliApiHeaders(),
+							},
+							redirect: 'error',
 						},
 					)
 					const body = (await me.json()) as Record<string, unknown>

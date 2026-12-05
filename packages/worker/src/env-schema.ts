@@ -318,6 +318,7 @@ export const EnvSchema = object({
 	EXECUTE_INTERPRETABLE_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	MCP_SEARCH_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	RECAP_EVENTS: optionalAnalyticsEngineDatasetSchema,
+	CLIENT_VERSION_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	D1_REPLICA_READ_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	ONBOARDING_FUNNEL_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	PACKAGE_APP_LEGACY_EVENTS: optionalAnalyticsEngineDatasetSchema,
