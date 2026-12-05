@@ -372,7 +372,7 @@ export type AccentEdgeTone =
 	| 'accent'
 	| 'warning'
 	| 'danger'
-export type AccentEdgeWidth = 'md' | 'lg'
+type AccentEdgeWidth = 'md' | 'lg'
 export type AccentEdge = {
 	side: AccentEdgeSide
 	tone: AccentEdgeTone
