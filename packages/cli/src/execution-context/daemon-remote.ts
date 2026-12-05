@@ -191,6 +191,11 @@ function formatRemoteStatus(result: Record<string, unknown>) {
 		lines.push(
 			`  kody ${String(daemon.version)}, ${daemon.service ? `${String(daemon.service)} service` : 'terminal'}, auto-update ${String(daemon.autoUpdate)}, ${String(daemon.runs)}/${String(daemon.maxConcurrent)} run(s)${daemon.draining ? ', draining' : ''}`,
 		)
+		const problems = Array.isArray(daemon.problems) ? daemon.problems : []
+		for (const problem of problems as Array<Record<string, unknown>>) {
+			lines.push(`  [${String(problem.code)}] ${String(problem.message)}`)
+			if (typeof problem.fix === 'string') lines.push(`    Fix: ${problem.fix}`)
+		}
 	}
 	return lines.join('\n')
 }

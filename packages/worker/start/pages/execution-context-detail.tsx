@@ -640,6 +640,7 @@ function NoticesPanel(props: {
 }
 
 type DaemonAction = 'pause' | 'resume' | 'restart' | 'update' | 'logs'
+type DaemonProblem = { code: string; message: string; fix: string | null }
 
 const daemonActionBusyLabel: Record<DaemonAction, string> = {
 	pause: 'Pausing…',
@@ -671,6 +672,27 @@ function useDaemonControls(props: {
 	const online = context.status === 'online'
 	const serviceManaged = Boolean(context.capabilities?.service)
 	const showPauseForm = confirmingPause && visible && canPause && !paused
+	const { actorKey } = useMatchedPageScope()
+	const problems = useQuery({
+		queryKey: [
+			'execution-context-daemon-problems',
+			actorKey,
+			props.orgSlug,
+			context.id,
+			context.client?.version,
+		],
+		enabled: online && canControl,
+		queryFn: async () => {
+			const result = (await runExecutionContextDaemonAction({
+				data: {
+					orgSlug: props.orgSlug,
+					contextId: context.id,
+					action: 'problems',
+				},
+			})) as { ok: true; problems: Array<DaemonProblem> | null } | Failure
+			return result.ok ? (result.problems ?? []) : []
+		},
+	}).data
 
 	async function run(action: DaemonAction) {
 		setBusy(action)
@@ -862,6 +884,22 @@ function useDaemonControls(props: {
 				) : null}
 				{pauseForm}
 				{messages}
+				{online && problems?.length ? (
+					<Stack gap="xs" data-testid="context-daemon-problems">
+						<strong>Problems on the machine</strong>
+						{problems.map((problem) => (
+							<AccountManagementMessage key={problem.code} tone="error">
+								{problem.message}
+								{problem.fix ? (
+									<>
+										{' '}
+										Fix: <code>{problem.fix}</code>
+									</>
+								) : null}
+							</AccountManagementMessage>
+						))}
+					</Stack>
+				) : null}
 				{logLines ? (
 					<pre
 						data-testid="context-daemon-log"

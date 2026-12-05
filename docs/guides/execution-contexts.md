@@ -216,6 +216,14 @@ updates or hands off, so it keeps running the code you built; see
 The context page shows the daemon's CLI version, whether auto-update is on,
 flags it when a newer `@kodycodes/cli` is out (run `kody update` on the
 machine), and says whether it runs as a background service or in a terminal.
+While the daemon is online it also lists its problems with the fix for each,
+such as a failed auto-update or a service program a Node.js upgrade removed.
+
+The service starts `node` by a path that survives Node.js upgrades when there is
+one (Homebrew's `opt` link, fnm's default alias, mise's major folder), and an
+update after an upgrade that removed the daemon's own `node` repairs the service
+file instead of failing; see
+[Node.js upgrades](../use/execution-contexts.md#nodejs-upgrades).
 
 One runner per machine: the service, a terminal `kody daemon`, and the desktop
 app share one lock per context, so a second daemon refuses (a service waits)

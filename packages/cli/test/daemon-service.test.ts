@@ -2,6 +2,7 @@ import type { WrappingKeySource } from '../src/execution-context/keystore.js'
 import assert from 'node:assert/strict'
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	rmSync,
 	readFileSync,
@@ -10,7 +11,7 @@ import {
 } from 'node:fs'
 import os, { tmpdir } from 'node:os'
 import { syncBuiltinESMExports } from 'node:module'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { mock, test } from 'node:test'
 import type { CommandRunner } from '../src/execution-context/service.js'
 
@@ -35,9 +36,7 @@ const serviceCommands =
 const apiUrl = 'https://api.kody.test'
 const entry = join(configHome, 'cli', 'dist', 'bin.js')
 writeFileSync(join(configHome, 'placeholder'), '')
-await import('node:fs').then(({ mkdirSync }) =>
-	mkdirSync(join(configHome, 'cli', 'dist'), { recursive: true }),
-)
+mkdirSync(join(configHome, 'cli', 'dist'), { recursive: true })
 writeFileSync(entry, '')
 const program = { node: process.execPath, entry, version: '1.2.3' }
 
@@ -705,6 +704,128 @@ test('install starts a loaded LaunchAgent that is not running', async () => {
 		[['launchctl', 'kickstart']],
 	)
 	assert.ok(!started[0]?.includes('-k'), 'starts without killing anything')
+})
+
+test('a service whose node an upgrade deleted is rewritten onto a node that exists, keeping its CLI entry', async () => {
+	const ecid = 'ec_repair'
+	const paths = service.servicePaths({ apiUrl, ecid, manager: 'systemd' })
+	const gone = '/opt/homebrew/Cellar/node/26.13.1_4/bin/node'
+	const writeUnit = (node: string, cliEntry = entry) => {
+		mkdirSync(dirname(paths.unitPath), { recursive: true })
+		writeFileSync(
+			paths.unitPath,
+			service.systemdUnit({
+				...unitInput('systemd', ecid),
+				program: { ...program, node, entry: cliEntry },
+			}),
+		)
+	}
+	const { calls, run } = fakeSystemd({
+		active: true,
+		enabled: true,
+		linger: 'yes',
+	})
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: () => {},
+		platform: 'linux' as const,
+		nodePath: process.execPath,
+		run,
+	}
+	const lines: Array<string> = []
+	const log = (line: string) => lines.push(line)
+
+	writeUnit(process.execPath)
+	assert.deepEqual(
+		await serviceCommands.repairServiceProgram(env, { ecid, log }),
+		{
+			kind: 'ok',
+		},
+	)
+	assert.deepEqual(lines, [])
+
+	writeUnit(gone)
+	const repaired = await serviceCommands.repairServiceProgram(env, {
+		ecid,
+		log,
+	})
+	assert.equal(repaired.kind, 'repaired')
+	const rewritten = service.programInUnit(
+		readFileSync(paths.unitPath, 'utf8'),
+		'systemd',
+	)
+	assert.equal(rewritten.entry, entry)
+	assert.ok(rewritten.node && existsSync(rewritten.node))
+	assert.notEqual(rewritten.node, gone)
+	assert.ok(calls.some((c) => c.join(' ') === 'systemctl --user daemon-reload'))
+	assert.match(
+		lines.join('\n'),
+		/no longer exists \(\/opt\/homebrew\/Cellar\/node\/26\.13\.1_4\/bin\/node\)/,
+	)
+	assert.match(lines.join('\n'), /rewrote .* to start .* \(Node\.js v/)
+
+	// The CLI it starts is gone too: nothing to point at, so it says how to fix it.
+	writeUnit(gone, join(configHome, 'gone', 'bin.js'))
+	const failed = await serviceCommands.repairServiceProgram(env, { ecid, log })
+	assert.equal(failed.kind, 'failed')
+	assert.match(
+		(failed as { error: string }).error,
+		/Fix: npm install -g @kodycodes\/cli && kody daemon install$/,
+	)
+	rmSync(paths.unitPath, { force: true })
+})
+
+test('install reloads a LaunchAgent whose loaded definition still starts a deleted node', async () => {
+	const ecid = 'ec_launchd_stale'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const gone = '/opt/homebrew/Cellar/node/26.13.1_4/bin/node'
+	const { calls, run } = fakeLaunchd()
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: () => {},
+		platform: 'darwin' as const,
+		isRoot: false,
+		entryPath: entry,
+		nodePath: process.execPath,
+		tmpDir: null,
+		run,
+		startupWaitMs: 0,
+	}
+	await serviceCommands.installDaemonService(env, { ecid })
+	const stale: typeof run = (command, args) =>
+		args[0] === 'print'
+			? (calls.push([command, ...args]),
+				{
+					ok: true,
+					stdout: `state = running\npid = 493\nprogram = ${gone}\narguments = {\n\t\t${gone}\n\t\t${entry}\n\t}\n`,
+					stderr: '',
+				})
+			: run(command, args)
+	calls.length = 0
+	await serviceCommands.installDaemonService({ ...env, run: stale }, { ecid })
+	assert.deepEqual(
+		calls
+			.filter((c) => c[1] === 'bootout' || c[1] === 'bootstrap')
+			.map((c) => c[1]),
+		['bootout', 'bootstrap'],
+	)
+	const status = service.serviceStatus({
+		apiUrl,
+		ecid,
+		cliVersion: '1.2.3',
+		platform: 'darwin',
+		isRoot: false,
+		tmpDir: null,
+		run: stale,
+	})
+	const reload = status.problems.find((p) => p.code === 'unit-reload-pending')
+	assert.equal(reload?.fix, 'kody daemon install')
+	assert.ok(reload?.message.includes(gone))
 })
 
 test('install restarting an older daemon waits for the new process and fails when none reports in', async () => {

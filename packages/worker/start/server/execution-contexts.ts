@@ -143,7 +143,7 @@ export const setExecutionContextHopRecording = createServerFn({
 		)
 	})
 
-/** Daemon card and desktop This machine: pause, resume, restart, update, logs. */
+/** Daemon card and desktop This machine: pause, resume, restart, update, logs, problems. */
 export const runExecutionContextDaemonAction = createServerFn({
 	method: 'POST',
 })
@@ -151,7 +151,14 @@ export const runExecutionContextDaemonAction = createServerFn({
 		z.object({
 			orgSlug,
 			contextId: segment,
-			action: z.enum(['pause', 'resume', 'restart', 'update', 'logs']),
+			action: z.enum([
+				'pause',
+				'resume',
+				'restart',
+				'update',
+				'logs',
+				'problems',
+			]),
 			reason: z.string().max(200).optional(),
 		}),
 	)

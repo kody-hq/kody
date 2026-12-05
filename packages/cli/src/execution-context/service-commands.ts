@@ -13,7 +13,13 @@ import { describeHolder, lockPathFor, runnerLockHolder } from './runner-lock.js'
 import { daemonHealth } from './health.js'
 import { clearPackageGraphCache } from './package-graph-cache.js'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import {
+	existsSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs'
 import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
@@ -30,16 +36,20 @@ import {
 } from './keystore.js'
 import {
 	type CommandRunner,
+	type DaemonProgram,
 	type ServiceManager,
 	type ServiceRuntimeState,
 	currentProgram,
 	ephemeralRuntimeReason,
+	missingProgram,
+	programInUnit,
 	formatServiceStatus,
 	installService,
 	isContextGoneForGood,
 	markContextGoneForGood,
 	npxRefusal,
 	restartService,
+	runCommand,
 	startService,
 	stopService,
 	serviceManagerFor,
@@ -59,6 +69,8 @@ import {
 	updateServiceEnv,
 } from './service-env.js'
 import { validateServiceEnvKey } from './service-env-keys.js'
+import { nodeVersionOf, stableNodePath, workingNodePath } from './node-path.js'
+import { unsupportedNodeMessage } from '../node-engine.js'
 
 export type ServiceCommandEnv = {
 	apiUrl: string
@@ -217,6 +229,7 @@ function expectedUnit(
 	env: ServiceCommandEnv,
 	ecid: string,
 	manager: ServiceManager,
+	programOverride?: DaemonProgram,
 ) {
 	const paths = servicePaths({ apiUrl: env.apiUrl, ecid, manager })
 	const existing = readText(paths.unitPath)
@@ -239,7 +252,7 @@ function expectedUnit(
 			ecid,
 			contextName: context?.name ?? ecid,
 			apiUrl: env.apiUrl,
-			program: program(env),
+			program: programOverride ?? program(env),
 			paths,
 			...(env.platform ? { platform: env.platform } : {}),
 		}),
@@ -386,6 +399,91 @@ export async function installDaemonService(
 	}
 	env.write(`${formatServiceStatus(status, name)}\n`)
 	return { ...status, started, ok: started && status.running }
+}
+
+export type ServiceProgramRepair =
+	| { kind: 'ok' }
+	| { kind: 'repaired'; node: string }
+	| { kind: 'failed'; error: string }
+
+/**
+ * Called by a service daemon before it exits for its service manager to start
+ * it again: when the program the service file starts is gone (say, after a
+ * Node.js upgrade), rewrites the file the way `kody daemon install` does onto
+ * a node that works, keeping its CLI entry. The manager reads the new file
+ * at its next start (login, boot, or `kody daemon install`), so the caller
+ * keeps running in place instead of exiting onto the missing program.
+ */
+export async function repairServiceProgram(
+	env: ServiceCommandEnv,
+	input: { ecid: string; log: (line: string) => void },
+): Promise<ServiceProgramRepair> {
+	const manager = serviceManagerFor(env.platform)
+	if (!manager) return { kind: 'ok' }
+	const paths = servicePaths({ apiUrl: env.apiUrl, ecid: input.ecid, manager })
+	const existing = readText(paths.unitPath)
+	if (existing === null) return { kind: 'ok' }
+	const missing = missingProgram(existing, manager)
+	if (!missing) return { kind: 'ok' }
+	const { log } = input
+	log(`Service file: ${missing.message}`)
+	const fail = (why: string, fix = 'kody daemon install') => {
+		const error = `could not rewrite ${paths.unitPath}: ${why}. Fix: ${fix}`
+		log(`Service file: ${error}`)
+		return { kind: 'failed' as const, error }
+	}
+	const entry = programInUnit(existing, manager).entry
+	if (!entry || !existsSync(entry)) {
+		return fail(
+			`the kody CLI it starts (${entry ?? 'unreadable'}) is gone too`,
+			'npm install -g @kodycodes/cli && kody daemon install',
+		)
+	}
+	const working = env.nodePath ?? workingNodePath()
+	if (!working) {
+		return fail('no node was found on PATH or in the usual install folders')
+	}
+	const node = stableNodePath(working)
+	const version = await nodeVersionOf(node)
+	const unsupported = version
+		? unsupportedNodeMessage({
+				version,
+				nodePath: node,
+				cliVersion: env.clientVersion,
+			})
+		: `${node} did not answer node --version`
+	if (unsupported) return fail(unsupported)
+	try {
+		const { unit } = expectedUnit(env, input.ecid, manager, {
+			node,
+			entry,
+			version: env.clientVersion,
+		})
+		writeFileSync(paths.unitPath, unit, { mode: 0o644 })
+	} catch (error) {
+		return fail(error instanceof Error ? error.message : String(error))
+	}
+	log(
+		`Service file: rewrote ${paths.unitPath} to start ${node} (Node.js v${version}).`,
+	)
+	if (manager === 'systemd') {
+		const reloaded = (env.run ?? runCommand)('systemctl', [
+			'--user',
+			'daemon-reload',
+		])
+		if (!reloaded.ok)
+			log(
+				`Service file: systemctl --user daemon-reload failed: ${reloaded.stderr.trim()}`,
+			)
+	}
+	log(
+		manager === 'launchd'
+			? 'Service file: launchd keeps the old definition until the next login or `kody daemon install`, so this daemon keeps running in place.'
+			: manager === 'taskscheduler'
+				? 'Service file: the logon task runs it from the next logon, so this daemon keeps running in place.'
+				: 'Service file: systemd starts it from the next restart; this daemon keeps running in place.',
+	)
+	return { kind: 'repaired', node }
 }
 
 /**
