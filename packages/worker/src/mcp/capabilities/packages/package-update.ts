@@ -111,9 +111,16 @@ const packageUpdateChangesSchema = z
 			.describe(
 				`Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with ${packageSecurityAuditRecordOperation} using security_audit.args. Recording an audit whose computed verdict is pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name).`,
 			),
+		redirect_page_to_app: z
+			.boolean()
+			.optional()
+			.describe(
+				'Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false.',
+			),
 	})
 	.refine(
 		(changes) =>
+			changes.redirect_page_to_app !== undefined ||
 			changes.hidden !== undefined ||
 			changes.locked !== undefined ||
 			changes.visibility !== undefined ||
@@ -130,7 +137,7 @@ export const packageUpdateCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:write',
 		description:
-			'Change search visibility, publish protection (changes.locked), repo visibility (changes.visibility) or internet-visible app serving (changes.internet_visible). Locking protects the default branch and moves pending commits into a merge request. Agents need package:publish; only the owner can unlock or merge on the website. Public lists full source and fork on /community. Before making public, review source, README, Intent, description, tags, examples and hardcoded IDs for personal/household details. Stop if found: report them, suggest generalizing and wait for explicit approval. No MIT, logo or Intent gate. Private unlists (public URLs 404; forks remain). Pass confirm_name only after the owner types the matching slug. Internet-visible is separate and requires owner capability approval on the website. Metadata comes from package.json; visibility is not package.json#private.',
+			'Change search visibility, publish protection (changes.locked), repo visibility (changes.visibility), internet-visible app serving (changes.internet_visible), or redirect package page visitors to the hosted app (changes.redirect_page_to_app). Locking protects the default branch and moves pending commits into a merge request. Agents need package:publish; only the owner can unlock or merge on the website. Public lists full source and fork on /community. Before making public, review source, README, Intent, description, tags, examples and hardcoded IDs for personal/household details. Stop if found: report them, suggest generalizing and wait for explicit approval. No MIT, logo or Intent gate. Private unlists (public URLs 404; forks remain). Pass confirm_name only after the owner types the matching slug. Internet-visible is separate and requires owner capability approval on the website. Metadata comes from package.json; visibility is not package.json#private.',
 		keywords: [
 			'package',
 			'update',
@@ -265,11 +272,20 @@ export const packageUpdateCapability = defineDomainCapability(
 					),
 				)
 			}
-			if (args.changes.hidden !== undefined) {
+			if (args.changes.redirect_page_to_app === true && !existing.hasApp) {
+				throw new McpCallerError(
+					'redirect_page_to_app needs a package with an app. Add kody.app to package.json and publish first.',
+				)
+			}
+			if (
+				args.changes.hidden !== undefined ||
+				args.changes.redirect_page_to_app !== undefined
+			) {
 				const changed = await updateSavedPackage(ctx.env.APP_DB, {
 					userId: owner.ownerUserId,
 					packageId: args.package_id,
 					hidden: args.changes.hidden,
+					redirectPageToApp: args.changes.redirect_page_to_app,
 					audit: optionalOrgAuditWriter(
 						ctx.env,
 						ctx.callerContext.request ?? null,

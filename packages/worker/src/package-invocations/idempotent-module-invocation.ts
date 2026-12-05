@@ -19,6 +19,7 @@ import {
 } from '#worker/run-records/service.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
 import {
+	isDeadlineExceededError,
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
@@ -767,10 +768,12 @@ export async function invokeSavedPackageModule(input: {
 			if (
 				isRetryablePackageInvocationInfrastructureCode(
 					readInvocationErrorCode(outcome.response.body),
-				)
+				) ||
+				isDeadlineExceededError(input.signal?.reason)
 			) {
-				// A platform fault is not this key's answer. Free the key so a
-				// queue retry, DLQ replay, or provider redelivery runs it again.
+				// A platform fault, or a run the caller's deadline cancelled, is
+				// not this key's answer. Free the key so a queue retry, DLQ
+				// replay, or provider redelivery runs it again.
 				try {
 					const release = await releasePackageInvocationRecord({
 						env: input.env,

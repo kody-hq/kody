@@ -1,7 +1,10 @@
+import * as Sentry from '@sentry/cloudflare'
 import {
+	isDeadlineExceededError,
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import { isDurableObjectOverloadedMessage } from '#worker/sentry-options.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadProfileChain } from '#worker/profiles/store.ts'
 import { profileStatus } from '#worker/profiles/rules.ts'
@@ -411,6 +414,82 @@ function leaseDenied(message: string) {
 	})
 }
 
+function leaseRejectionMessage(code: string) {
+	switch (code) {
+		case 'lease_ended':
+			return 'This run lease has ended on the execution context session, so it can no longer call Kody (lease_ended). Retry the run if it ended unexpectedly.'
+		case 'revoked':
+			return 'This execution context was revoked, so its run lease is no longer valid (revoked). Re-register or reconnect the execution context.'
+		case 'clock_skew':
+			return 'Execution context hop rejected due to clock skew (>60s) between the runner and Kody (clock_skew). Sync the runner clock and retry.'
+		case 'bad_signature':
+			return 'Execution context hop rejected because its signature did not match the registered context key (bad_signature). Reconnect or re-register the execution context.'
+		case 'replay':
+			return 'Execution context hop rejected because its request nonce was already used (replay). Retry the run.'
+		default:
+			return `Execution context hop rejected by session validation (${code}). Retry the run or reconnect the execution context.`
+	}
+}
+
+function classifyLeaseValidationError(error: unknown): {
+	reason: 'session_overloaded' | 'session_timeout' | 'session_error'
+	message: string
+} {
+	const rawMessage = error instanceof Error ? error.message : String(error)
+	if (isDurableObjectOverloadedMessage(rawMessage)) {
+		return {
+			reason: 'session_overloaded',
+			message:
+				'The execution context session is temporarily overloaded and could not validate this hop (session_overloaded). Retry the run; if this persists, reduce concurrent runs on this context.',
+		}
+	}
+	if (isDeadlineExceededError(error)) {
+		return {
+			reason: 'session_timeout',
+			message:
+				'The execution context session timed out while validating this hop (session_timeout). Retry the run or check the execution context status.',
+		}
+	}
+	return {
+		reason: 'session_error',
+		message:
+			'The execution context session failed while validating this hop (session_error). Retry the run or reconnect the execution context.',
+	}
+}
+
+function reportExecutionContextHopLeaseRejection(input: {
+	reason: string
+	message: string
+	runId: string
+	ecid?: string
+	path: string
+	cause?: unknown
+}) {
+	const rawCause =
+		input.cause instanceof Error
+			? input.cause.message
+			: input.cause !== undefined
+				? String(input.cause)
+				: null
+	const sentryError = new Error(
+		`Execution context hop lease validation failed (${input.reason}): ${rawCause ?? input.message}`,
+		input.cause !== undefined ? { cause: input.cause } : undefined,
+	)
+	sentryError.name = 'ExecutionContextHopLeaseRejected'
+	Sentry.withScope((scope) => {
+		scope.setTag('execution_context_hop_rejection', input.reason)
+		if (input.ecid) scope.setTag('execution_context_id', input.ecid)
+		scope.setContext('execution_context_hop', {
+			ecid: input.ecid ?? null,
+			runId: input.runId,
+			path: input.path,
+			reason: input.reason,
+			rawCause,
+		})
+		Sentry.captureException(sentryError)
+	})
+}
+
 const knownRunLeases = new Map<string, RunAccessLease>()
 const knownRunLeaseLimit = 512
 
@@ -445,13 +524,13 @@ async function authenticateWithExecutionContextLease(input: {
 	runId: string
 	serverTiming?: Array<ServerTimingEntry>
 }): Promise<ApiInvocationContext> {
+	const url = new URL(input.request.url)
 	const signature = parseEcpSignatureHeader(
 		input.request.headers.get(ecpSignatureHeader),
 	)
 	if (!signature) {
 		throw leaseDenied(`Send ${ecpSignatureHeader} with ${ecpRunHeader}.`)
 	}
-	const url = new URL(input.request.url)
 	const body = new Uint8Array(await input.request.clone().arrayBuffer())
 	const session = sessionStub(input.env, signature.ec)
 	const bodySha256 = await sha256Base64Url(body)
@@ -467,28 +546,51 @@ async function authenticateWithExecutionContextLease(input: {
 		: undefined
 	// Awaited below once the session accepts, which surfaces any failure.
 	earlyAccess?.catch(() => {})
-	const verdict = await pushServerTiming(input.serverTiming, 'lease', () =>
-		withDeadline(
-			{
-				label: 'execution_context.authorize_run_call',
-				timeoutMs: outboundTimeoutMs.durableObject,
-			},
-			async () =>
-				await session.authorizeRunCall({
-					runId: input.runId,
-					signature,
-					method: input.request.method,
-					pathAndQuery: `${url.pathname}${url.search}`,
-					bodySha256,
-				}),
-		),
-	)
-	if (!verdict.ok) {
-		throw leaseDenied(
-			verdict.code === 'lease_ended'
-				? 'This run has ended, so it can no longer call Kody.'
-				: `Execution context request rejected (${verdict.code}).`,
+	let verdict: Awaited<ReturnType<typeof session.authorizeRunCall>>
+	try {
+		verdict = await pushServerTiming(input.serverTiming, 'lease', () =>
+			withDeadline(
+				{
+					label: 'execution_context.authorize_run_call',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				async () =>
+					await session.authorizeRunCall({
+						runId: input.runId,
+						signature,
+						method: input.request.method,
+						pathAndQuery: `${url.pathname}${url.search}`,
+						bodySha256,
+					}),
+			),
 		)
+	} catch (error) {
+		const classified = classifyLeaseValidationError(error)
+		reportExecutionContextHopLeaseRejection({
+			reason: classified.reason,
+			message: classified.message,
+			runId: input.runId,
+			ecid: signature.ec,
+			path: url.pathname,
+			cause: error,
+		})
+		throw new ApiError({
+			status: 503,
+			code: 'execution_context_unavailable',
+			message: classified.message,
+			cause: error,
+		})
+	}
+	if (!verdict.ok) {
+		const message = leaseRejectionMessage(verdict.code)
+		reportExecutionContextHopLeaseRejection({
+			reason: verdict.code,
+			message,
+			runId: input.runId,
+			ecid: signature.ec,
+			path: url.pathname,
+		})
+		throw leaseDenied(message)
 	}
 	const { lease } = verdict
 	input.serverTiming?.push({

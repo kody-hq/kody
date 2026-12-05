@@ -66,3 +66,41 @@ test('catchDeadline returns the deadline failure and rethrows anything else', as
 		}),
 	).rejects.toThrow('boom')
 })
+
+test('a drained deadline waits for the aborted call to settle before rejecting', async () => {
+	const { clock, timers } = manualClock()
+	let finish: () => void = () => {}
+	let rejected = false
+	const pending = withDeadline(
+		{ label: 'test.drain', timeoutMs: 10, drainMs: 1_000, clock },
+		(signal) =>
+			new Promise<string>((resolve) => {
+				signal.addEventListener('abort', () => {
+					finish = () => resolve('cancelled')
+				})
+			}),
+	).catch((caught: unknown) => {
+		rejected = true
+		return caught
+	})
+	timers[0]?.onExpire()
+	await new Promise((resolve) => setTimeout(resolve, 0))
+	expect(rejected).toBe(false)
+	expect(timers[1]).toMatchObject({ ms: 1_000, cleared: false })
+
+	finish()
+	const error = await pending
+	expect(error).toBeInstanceOf(DeadlineExceededError)
+	expect(timers[1]?.cleared).toBe(true)
+})
+
+test('a drained deadline rejects once the drain runs out on a call that never settles', async () => {
+	const { clock, timers } = manualClock()
+	const pending = withDeadline(
+		{ label: 'test.drain_hang', timeoutMs: 10, drainMs: 1_000, clock },
+		() => new Promise<never>(() => {}),
+	)
+	timers[0]?.onExpire()
+	timers[1]?.onExpire()
+	await expect(pending).rejects.toBeInstanceOf(DeadlineExceededError)
+})

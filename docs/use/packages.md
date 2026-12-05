@@ -48,6 +48,15 @@ commit). Making a Community-listed package internet-visible asks for
 confirmation, since anyone could then use the app as the person it runs as.
 Public listings expose a read-only
 [`.git` clone URL](./community-packages.md#clone-a-public-package-read-only-git).
+
+**Package page** (off by default) sends browser visitors to the hosted app with
+a temporary redirect: its verified custom hostname or `name--username.kody.run`.
+Managers still see the page, and `?stay` shows it to anyone with access.
+Markdown, API, MCP, and CLI reads are unchanged. Signed-out visitors to a
+private package with an internet-visible app go straight to the app if enabled;
+otherwise they get a 404. Agents set `packageUpdate` with
+`changes.redirect_page_to_app`.
+
 See [webhooks](./webhooks.md), [granting access](../guides/package-sharing.md)
 and [package skills](../guides/package-skills.md).
 

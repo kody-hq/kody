@@ -158,6 +158,10 @@ Route: `GET|POST /@:username/webhooks/:packageKodyId/:webhookName/:urlSecret`
   `durable_object_reset`) park after their Activity row; parked spills live 14
   days. **Nothing parked reruns on its own:** `adminDeadLetterQueueReplay` (same
   delivery id) or provider redelivery.
+- **Dispatch deadline:** the export has 5 minutes; if the invoke still runs at 6
+  minutes, the consumer records `invocation_deadline_exceeded` and reports to
+  Sentry. It aborts and waits for cancellation (dropping a context run), frees
+  the ledger key, then parks without retrying or starting a second run.
 - Platform faults free the ledger key instead of saving a failure (no run
   starts; it lets replay execute). Older saved failures:
   `adminWebhookDeliveryLedgerReset` (dry run by default, deletes only `failed`).

@@ -89,7 +89,10 @@ import {
 	buildWebhookNotMintedMessage,
 	stripUntrustedWebhookSyntheticFields,
 } from './synthetic.ts'
-import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 
 /** Past the background executor timeout so the run's own timeout result wins. */
@@ -1237,8 +1240,9 @@ export async function dispatchSyntheticWebhookForUser(input: {
 			{
 				label: 'webhook.synthetic_invocation',
 				timeoutMs: webhookInvokeTimeoutMs,
+				drainMs: outboundTimeoutMs.durableObject,
 			},
-			() =>
+			(signal) =>
 				dispatchWebhookInvocation({
 					env: input.env,
 					baseUrl: input.baseUrl,
@@ -1247,6 +1251,7 @@ export async function dispatchSyntheticWebhookForUser(input: {
 					exportName: declared.exportName,
 					params: exportParams,
 					idempotencyKey,
+					signal,
 				}),
 		)
 		const retryableCode =
