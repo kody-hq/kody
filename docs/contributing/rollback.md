@@ -579,9 +579,16 @@ How the workflow avoids and reports that state
   deploys in one call.
 - Secrets synced earlier in the job carry over: `versions upload` inherits
   secrets from the latest version exactly like `wrangler deploy` does.
-- Before secret sync, and again when the job fails, a read-only check compares
-  each Worker's newest version with its active deployment. A mismatch is written
-  to the job summary (version id, time, tag, message) with an error annotation.
+- Before fleet secret sync, a read-only check compares the newest origin,
+  platform, and runtime versions with the active deployments and stops if it
+  finds an orphan. The failure summary records the version ID, time, tag, and
+  message. Use the tag to inspect the originating run. Once the live tuple is
+  safe and a validated replacement is ready, manually dispatch **Deploy** from
+  `main` with `supersede_orphans=true`. This uses versioned secret sync and
+  uploads new tagged versions instead of promoting or deleting the orphan.
+  Supersession refuses an immediate Wrangler deploy fallback if a Worker is
+  missing or has a pending Durable Object migration. Do not use supersession in
+  place of rolling back an unsafe live tuple.
 - On failure, the job uploads `~/.config/.wrangler/logs` as a short-lived
   `wrangler-logs-*` artifact. `tools/ci/collect-wrangler-logs.ts` drops any log
   file that contains a secret value or a credential-shaped string first.

@@ -50,6 +50,7 @@ test('reports the undeployed stack above the active deployment', () => {
 		workerName: 'kody-production',
 		phase: 'preflight',
 		result,
+		strict: true,
 	})
 	expect(report.annotation).toMatch(
 		/^::error title=Undeployed Worker version \(kody-production\)::/,
@@ -57,6 +58,15 @@ test('reports the undeployed stack above the active deployment', () => {
 	expect(report.annotation).toContain('gh-39976970841-1')
 	expect(report.summary).toContain('`3a6da96b-6da8-4393-b906-8ede58c99374`')
 	expect(report.summary).toContain('2026-10-23T15:25:24Z')
+	expect(report.summary).toContain('supersede_orphans=true')
+	const supersession = formatOrphanReport({
+		workerName: 'kody-production',
+		phase: 'preflight',
+		result,
+		supersede: true,
+	})
+	expect(supersession.annotation).toMatch(/^::warning /)
+	expect(supersession.summary).toContain('without promoting the orphan')
 })
 
 test('author fields never reach the report', () => {

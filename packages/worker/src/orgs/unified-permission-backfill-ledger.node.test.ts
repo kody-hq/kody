@@ -20,7 +20,7 @@ test('retries preserve an org cursor without letting a stale attempt advance it 
 	sqlite.exec(
 		readFileSync(
 			new URL(
-				'../../migrations/0356-unified-permission-backfill-ledger.sql',
+				'../../migrations/0359-unified-permission-backfill-ledger.sql',
 				import.meta.url,
 			),
 			'utf8',
@@ -88,7 +88,7 @@ test('ambiguous credentials are marked without dropping other resources or the p
 	sqlite.exec(
 		readFileSync(
 			new URL(
-				'../../migrations/0356-unified-permission-backfill-ledger.sql',
+				'../../migrations/0359-unified-permission-backfill-ledger.sql',
 				import.meta.url,
 			),
 			'utf8',

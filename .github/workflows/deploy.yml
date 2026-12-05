@@ -22,6 +22,11 @@ on:
         options:
           - production
         default: production
+      supersede_orphans:
+        description:
+          Stage replacement versions instead of stopping on orphaned uploads
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -107,7 +112,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '2'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '3'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -815,35 +820,37 @@ jobs:
             --main-worker-name kody-production \
             --out-config packages/platform-worker/wrangler-production.generated.json | tee -a "$GITHUB_OUTPUT"
 
-      # Read-only: compare each Worker's newest version with its active
-      # deployment. A mismatch (an uploaded-but-undeployed version) is what
-      # makes classic secret bulk fail with Cloudflare 10215; report which
-      # version and which run uploaded it before secret sync runs.
+      # Compare each Worker's newest version with its active deployment
+      # before any fleet secret sync. Supersession stages new secret versions.
       - name: 🔎 Check for undeployed Worker versions (preflight)
         if: steps.resources.outputs.origin_deploy_mode != 'fresh'
-        continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SUPERSEDE_ORPHANS: ${{ inputs.supersede_orphans }}
           ORIGIN_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
           PLATFORM_CONFIG:
             ${{ steps.platform_config.outputs.platform_wrangler_config }}
           RUNTIME_CONFIG:
             ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
         run: |
-          if [ ! -f tools/ci/worker-orphan-check.ts ]; then exit 0; fi
-          PHASE=preflight
+          CHECK_ARGS=(--phase preflight --strict)
+          if [ "$SUPERSEDE_ORPHANS" = "true" ]; then CHECK_ARGS+=(--supersede); fi
           if [ -n "${PLATFORM_CONFIG:-}" ]; then
-            node tools/ci/worker-orphan-check.ts --phase "$PHASE" --name kody-platform --config "$PLATFORM_CONFIG"
+            node tools/ci/worker-orphan-check.ts "${CHECK_ARGS[@]}" --name kody-platform --config "$PLATFORM_CONFIG"
           fi
           if [ -n "${RUNTIME_CONFIG:-}" ]; then
-            node tools/ci/worker-orphan-check.ts --phase "$PHASE" --name kody-runtime --config "$RUNTIME_CONFIG"
+            node tools/ci/worker-orphan-check.ts "${CHECK_ARGS[@]}" --name kody-runtime --config "$RUNTIME_CONFIG"
           fi
           if [ -n "${ORIGIN_CONFIG:-}" ]; then
-            node tools/ci/worker-orphan-check.ts --phase "$PHASE" --name kody-production --config "$ORIGIN_CONFIG" --env production
+            node tools/ci/worker-orphan-check.ts "${CHECK_ARGS[@]}" --name kody-production --config "$ORIGIN_CONFIG" --env production
           fi
 
       - name: 🔐 Sync Cloudflare Secrets (bulk)
         env:
+          FLEET_SECRET_MODE:
+            ${{ inputs.supersede_orphans &&
+            steps.resources.outputs.origin_deploy_mode != 'fresh' &&
+            '--versioned' || '' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_APP_API_TOKEN: ${{ secrets.CLOUDFLARE_APP_API_TOKEN }}
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
@@ -882,7 +889,8 @@ jobs:
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
         run: >
-          node tools/ci/sync-worker-secrets.ts --env production --config
+          node tools/ci/sync-worker-secrets.ts
+          ${FLEET_SECRET_MODE:+$FLEET_SECRET_MODE} --env production --config
           "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
           --set-from-env-optional SECRET_STORE_KEY --set-from-env-optional
           AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env
@@ -928,6 +936,10 @@ jobs:
           needs.sha-guard.outputs.deploy_runtime == 'true' ||
           steps.resources.outputs.origin_deploy_mode == 'fresh'
         env:
+          FLEET_SECRET_MODE:
+            ${{ inputs.supersede_orphans &&
+            steps.resources.outputs.origin_deploy_mode != 'fresh' &&
+            '--versioned' || '' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_RUNTIME_API_TOKEN:
             ${{ secrets.CLOUDFLARE_RUNTIME_API_TOKEN }}
@@ -939,7 +951,8 @@ jobs:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           PACKAGE_APP_TICKET_KEYS: ${{ secrets.PACKAGE_APP_TICKET_KEYS }}
         run: >
-          node tools/ci/sync-worker-secrets.ts --env "" --name kody-runtime
+          node tools/ci/sync-worker-secrets.ts
+          ${FLEET_SECRET_MODE:+$FLEET_SECRET_MODE} --env "" --name kody-runtime
           --config "$WRANGLER_CONFIG" --set-from-env COOKIE_SECRET
           --set-from-env-optional SECRET_STORE_KEY --set-from-env-optional
           AI_GATEWAY_ID --set-from-env-optional SENTRY_DSN --set-from-env
@@ -1084,6 +1097,8 @@ jobs:
           needs.sha-guard.outputs.deploy_platform == 'true' ||
           steps.resources.outputs.origin_deploy_mode == 'fresh'
         env:
+          KODY_REQUIRE_SPLIT_DEPLOY:
+            ${{ inputs.supersede_orphans && '1' || '0' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
           WRANGLER_CONFIG:
@@ -1148,6 +1163,8 @@ jobs:
           needs.sha-guard.outputs.deploy_runtime == 'true' ||
           steps.resources.outputs.origin_deploy_mode == 'fresh'
         env:
+          KODY_REQUIRE_SPLIT_DEPLOY:
+            ${{ inputs.supersede_orphans && '1' || '0' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DEPLOY_COMMIT_SHA: ${{ needs.sha-guard.outputs.deploy_sha }}
           WRANGLER_CONFIG:
@@ -1263,6 +1280,8 @@ jobs:
           needs.sha-guard.outputs.deploy_main == 'true' ||
           steps.resources.outputs.origin_deploy_mode == 'fresh'
         env:
+          KODY_REQUIRE_SPLIT_DEPLOY:
+            ${{ inputs.supersede_orphans && '1' || '0' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ENV: production
           APP_BASE_URL: ${{ vars.APP_BASE_URL }}
@@ -1580,6 +1599,20 @@ jobs:
           # A full sweep (omit --phases) is a DR / embedding-model rebuild, not a
           # ship gate.
           node tools/ci/reindex-capabilities.ts --url "$DEPLOY_URL" --phases capabilities
+
+      - name: 🚨 Production deploy rollback instructions
+        if: ${{ always() && (failure() || cancelled()) }}
+        shell: bash
+        run: |
+          echo '::error title=Production deploy incomplete::If any callee was promoted and rollback is safe, roll back first. Run npm run rollback:workers from a Wrangler-authenticated checkout with KODY_ROLLBACK_CANARY_PACKAGE configured; review the plan and type ROLL BACK in the terminal.'
+          {
+            echo '### Production deploy incomplete'
+            echo 'If the live tuple is wrong and rollback is safe, freeze the deploy queue and run:'
+            echo '```sh'
+            echo 'npm run rollback:workers'
+            echo '```'
+            echo 'Use a Wrangler-authenticated checkout with KODY_ROLLBACK_CANARY_PACKAGE configured. Verify the plan and type ROLL BACK. Start within 10 minutes; complete within 20.'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 🔎 Check for undeployed Worker versions (on failure)
         if: failure()

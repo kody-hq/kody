@@ -17,7 +17,7 @@ test('activation only removes the floor for verified orgs whose access epoch sti
 	sqlite.exec(
 		readFileSync(
 			new URL(
-				'../../migrations/0355-unified-permission-coverage.sql',
+				'../../migrations/0358-unified-permission-coverage.sql',
 				import.meta.url,
 			),
 			'utf8',

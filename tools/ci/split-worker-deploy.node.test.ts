@@ -261,6 +261,43 @@ test('a failed upload that still created the tagged version deploys that version
 	expect(h.calls.filter((args) => args[1] === 'upload')).toHaveLength(1)
 })
 
+test('upload-only stages a tagged version without promoting it or applying triggers', async () => {
+	const h = harness({ upload: [ok(`Worker Version ID: ${versionId}`)] })
+	const result = await runSplitWorkerDeploy({
+		...baseInput,
+		uploadOnly: true,
+		run: h.run,
+		readRun: h.readRun,
+	})
+	expect(result).toMatchObject({ status: 0, versionId })
+	expect(
+		h.calls
+			.filter((args) => args[1] !== 'list')
+			.map((args) => args.slice(0, 2)),
+	).toEqual([['versions', 'upload']])
+})
+
+test.each([{ uploadOnly: true }, { requireSplit: true }])(
+	'version-only deploy modes (%j) refuse a pending Durable Object migration without a live fallback',
+	async (mode) => {
+		const h = harness({
+			upload: [
+				failed(
+					'This Worker has a pending Durable Object migration, which cannot be applied by `wrangler versions upload`.',
+				),
+			],
+		})
+		const result = await runSplitWorkerDeploy({
+			...baseInput,
+			...mode,
+			run: h.run,
+			readRun: h.readRun,
+		})
+		expect(result).toMatchObject({ status: 1, versionId: null })
+		expect(h.calls.some((args) => args[0] === 'deploy')).toBe(false)
+	},
+)
+
 test('pending Durable Object migrations fall back to the atomic wrangler deploy', async () => {
 	const h = harness({
 		upload: [

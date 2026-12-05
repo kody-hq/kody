@@ -34,6 +34,8 @@ import {
  */
 const splitDeployTagEnvName = 'KODY_SPLIT_DEPLOY_TAG'
 const splitDeployMessageEnvName = 'KODY_SPLIT_DEPLOY_MESSAGE'
+const splitDeployUploadOnlyEnvName = 'KODY_SPLIT_DEPLOY_UPLOAD_ONLY'
+const requireSplitDeployEnvName = 'KODY_REQUIRE_SPLIT_DEPLOY'
 
 const ansiEscapePattern = new RegExp(`${'\u001b'}\\[[0-9;]*m`, 'g')
 const versionIdPattern =
@@ -208,6 +210,8 @@ export type SplitWorkerDeployInput = {
 	env?: NodeJS.ProcessEnv
 	tag: string
 	message?: string
+	uploadOnly?: boolean
+	requireSplit?: boolean
 	run?: WranglerDeployRun
 	readRun?: WranglerDeployRun
 	sleep?: (ms: number) => Promise<void>
@@ -317,6 +321,12 @@ export async function runSplitWorkerDeploy(
 			isPendingDurableObjectMigrationUploadError(combined) ||
 			isMissingWorkerUploadError(combined)
 		) {
+			if (input.uploadOnly || input.requireSplit) {
+				log(
+					'Cannot stage this Worker version: a first deploy or pending Durable Object migration requires a separate deployment.',
+				)
+				return finish(uploaded, null)
+			}
 			// Pending DO migrations cannot ride a version upload, and a new
 			// Worker has nothing to add a version to. Classic `wrangler deploy`
 			// uses the atomic script PUT in both cases, which never leaves an
@@ -366,6 +376,10 @@ export async function runSplitWorkerDeploy(
 	}
 
 	log(`Uploaded Worker version ${versionId} (tag ${tag}).`)
+	if (input.uploadOnly) {
+		console.log(`Staged Worker Version ID: ${versionId}`)
+		return finish({ status: 0, output: '', errorMessage: '' }, versionId)
+	}
 	for (let attempt = 1; attempt <= deployAttempts; attempt += 1) {
 		log(
 			`Deploying Worker version ${versionId} at 100% (attempt ${attempt}/${deployAttempts}).`,
@@ -438,7 +452,11 @@ export async function runWorkerDeploy(input: {
 	env?: NodeJS.ProcessEnv
 }): Promise<WranglerDeployRunResult> {
 	const env = input.env ?? process.env
+	const uploadOnly = env[splitDeployUploadOnlyEnvName] === '1'
+	const requireSplit = env[requireSplitDeployEnvName] === '1'
 	if (!shouldUseSplitDeploy(input.args, env)) {
+		if (uploadOnly || requireSplit)
+			throw new Error('Versioned deployment requires a tagged split deploy.')
 		return runWranglerDeployWithRetry(input)
 	}
 	return runSplitWorkerDeploy({
@@ -447,5 +465,7 @@ export async function runWorkerDeploy(input: {
 		env,
 		tag: env[splitDeployTagEnvName]?.trim() ?? '',
 		message: env[splitDeployMessageEnvName],
+		uploadOnly,
+		requireSplit,
 	})
 }

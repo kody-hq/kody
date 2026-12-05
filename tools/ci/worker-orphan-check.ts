@@ -6,8 +6,8 @@
  * newest version is not part of the active deployment, classic
  * `wrangler secret bulk` fails with Cloudflare 10215, so the Deploy workflow
  * runs this before secret sync and again on failure. A mismatch is written to
- * the job summary and raised as an error annotation. The check never changes
- * Cloudflare state and never fails the job on its own.
+ * the job summary. The fleet preflight can block on a mismatch, unless an
+ * operator explicitly selected versioned supersession.
  *
  * Usage:
  *   node tools/ci/worker-orphan-check.ts --phase preflight \
@@ -112,11 +112,18 @@ export function formatOrphanReport(input: {
 	workerName: string
 	phase: string
 	result: Extract<OrphanCheckResult, { status: 'orphan' }>
+	supersede?: boolean
+	strict?: boolean
 }) {
-	const { workerName, phase, result } = input
+	const { workerName, phase, result, supersede, strict } = input
 	const newest = result.undeployed[0]
-	const annotation = `::error title=Undeployed Worker version (${workerName})::${escapeAnnotation(
-		`${phase}: newest ${workerName} version ${newest?.id ?? 'unknown'} (created ${newest?.createdOn || 'unknown'}, tag ${newest?.tag || 'none'}) is not in the active deployment (${result.activeVersionIds.join(', ') || 'none'}). Classic secret bulk will fail with 10215 until a deploy promotes a newer version.`,
+	const action = supersede
+		? 'Supersession approved: stage a new tagged version without promoting the orphan.'
+		: strict
+			? 'Inspect the originating run, then dispatch Deploy on main with supersede_orphans=true to replace it. Do not promote or delete the orphan.'
+			: 'Inspect the originating run before retrying. Do not promote or delete the orphan.'
+	const annotation = `::${supersede ? 'warning' : 'error'} title=Undeployed Worker version (${workerName})::${escapeAnnotation(
+		`${phase}: newest ${workerName} version ${newest?.id ?? 'unknown'} (created ${newest?.createdOn || 'unknown'}, tag ${newest?.tag || 'none'}) is not in the active deployment (${result.activeVersionIds.join(', ') || 'none'}). ${action}`,
 	)}`
 	const rows = result.undeployed
 		.map(
@@ -129,6 +136,7 @@ export function formatOrphanReport(input: {
 		'',
 		'The newest uploaded version is not part of the active deployment.',
 		'Tags of the form `gh-<run_id>-<attempt>` name the Deploy run that uploaded it.',
+		action,
 		'',
 		'| Version | Created (UTC) | Tag | Message | Source |',
 		'| --- | --- | --- | --- | --- |',
@@ -162,10 +170,21 @@ function readWrangler(args: Array<string>) {
 }
 
 function parseArgs(argv: Array<string>) {
-	const options = { phase: 'check', name: '', config: '', env: '' }
+	const options = {
+		phase: 'check',
+		name: '',
+		config: '',
+		env: '',
+		strict: false,
+		supersede: false,
+	}
 	for (let index = 0; index < argv.length; index += 1) {
 		const arg = argv[index]
 		const value = argv[index + 1] ?? ''
+		if (arg === '--strict' || arg === '--supersede') {
+			options[arg === '--strict' ? 'strict' : 'supersede'] = true
+			continue
+		}
 		if (arg === '--phase') options.phase = value
 		else if (arg === '--name') options.name = value
 		else if (arg === '--config') options.config = value
@@ -178,15 +197,17 @@ function parseArgs(argv: Array<string>) {
 
 export function main(argv = process.argv.slice(2)) {
 	const options = parseArgs(argv)
+	const unavailable = (reason: string) => {
+		if (options.strict) throw new Error(reason)
+		console.log(`::warning::${reason}; skipping.`)
+	}
 	if (!options.name) {
-		console.log('::warning::worker-orphan-check: missing --name; skipping.')
-		return
+		return unavailable('worker-orphan-check: missing --name')
 	}
 	if (options.config && !existsSync(options.config)) {
-		console.log(
-			`worker-orphan-check: ${options.config} not generated yet; skipping ${options.name}.`,
+		return unavailable(
+			`worker-orphan-check: ${options.config} not generated for ${options.name}`,
 		)
-		return
 	}
 	const targetArgs = ['--name', options.name]
 	if (options.config) targetArgs.push('--config', options.config)
@@ -199,11 +220,15 @@ export function main(argv = process.argv.slice(2)) {
 		'--json',
 		...targetArgs,
 	])
-	if (!versions.ok || !deployment.ok) {
-		console.log(
-			`::warning::worker-orphan-check could not read versions or deployments for ${options.name}; skipping.`,
+	if (
+		!versions.ok ||
+		!deployment.ok ||
+		!Array.isArray(versions.json) ||
+		!Array.isArray(asRecord(deployment.json)?.versions)
+	) {
+		return unavailable(
+			`worker-orphan-check could not read versions or deployments for ${options.name}`,
 		)
-		return
 	}
 	const result = checkForOrphanVersion(versions.json, deployment.json)
 	if (result.status === 'ok') {
@@ -216,19 +241,24 @@ export function main(argv = process.argv.slice(2)) {
 		workerName: options.name,
 		phase: options.phase,
 		result,
+		supersede: options.supersede,
+		strict: options.strict,
 	})
 	console.log(report.annotation)
 	const summaryPath = process.env.GITHUB_STEP_SUMMARY
 	if (summaryPath) appendFileSync(summaryPath, `${report.summary}\n`)
 	else console.log(report.summary)
+	if (options.strict && !options.supersede) process.exitCode = 1
 }
 
 if (isExecutedDirectly(import.meta.url)) {
 	try {
 		main()
 	} catch (error) {
+		const strict = process.argv.includes('--strict')
 		console.log(
-			`::warning::worker-orphan-check failed: ${error instanceof Error ? error.message : String(error)}`,
+			`::${strict ? 'error' : 'warning'}::worker-orphan-check failed: ${error instanceof Error ? error.message : String(error)}`,
 		)
+		if (strict) process.exitCode = 1
 	}
 }
