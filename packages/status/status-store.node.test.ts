@@ -32,7 +32,7 @@ function createStore() {
 	const env = {
 		PRIMARY_ORIGIN: 'https://kody.codes',
 		PACKAGE_APP_ORIGIN: 'https://kody.run',
-		STATUS_PAGE_URL: 'https://status.kody.codes',
+		STATUS_PAGE_URL: 'https://status.kody.build',
 		ALERT_EMAIL_TO: 'ops@example.com',
 		ALERT_EMAIL_FROM: 'status@example.com',
 	} as StatusWorkerEnv

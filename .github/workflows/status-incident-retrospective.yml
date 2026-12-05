@@ -2,7 +2,7 @@ name: 📝 Status Incident Retrospective
 
 # Publishes a committed retrospective file to one or more resolved status
 # incidents through
-# POST https://status.kody.codes/__maintenance/incidents/:id/retrospective.
+# POST https://status.kody.build/__maintenance/incidents/:id/retrospective.
 # The bearer is the STATUS_INCIDENT_EVENT_SECRET Actions secret, which no
 # operator shell holds. See the Retrospectives section of
 # packages/status/readme.md.
@@ -101,7 +101,7 @@ jobs:
           IFS=',' read -ra ids <<< "$INCIDENT_IDS"
           for id in "${ids[@]}"; do
             status=$(curl -sS -o response.json -w '%{http_code}' -X POST \
-              "https://status.kody.codes/__maintenance/incidents/${id}/retrospective" \
+              "https://status.kody.build/__maintenance/incidents/${id}/retrospective" \
               -H "Authorization: Bearer ${STATUS_INCIDENT_EVENT_SECRET}" \
               -H "Content-Type: application/json" \
               --data-binary "@${RETROSPECTIVE_FILE}")

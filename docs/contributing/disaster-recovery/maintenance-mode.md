@@ -14,7 +14,7 @@ npm run maintenance-mode -- off
 
 `node tools/maintenance-mode.ts <on|off|status>` is the same CLI. `--zone`
 defaults to `kody.codes`. `--target` defaults to
-`https://status.kody.codes/maintenance`. `--dry-run` prints the Rulesets API
+`https://status.kody.build/maintenance`. `--dry-run` prints the Rulesets API
 calls without sending writes. `--json` prints machine-readable status.
 
 The token is `CLOUDFLARE_API_TOKEN` with **Zone:Read** and Zone **"Single
@@ -44,7 +44,7 @@ Confirm:
 
 ```sh
 curl -I https://kody.codes/
-# 302 Location: https://status.kody.codes/maintenance
+# 302 Location: https://status.kody.build/maintenance
 curl --fail --silent --show-error --header "Accept: application/json" \
   https://kody.codes/health
 # 200 {"ok":true,...}

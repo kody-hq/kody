@@ -394,7 +394,7 @@ manifest public-key, production-identity, and restore-baseline registries.
 
 ### Status page worker
 
-The public status page (`packages/status/`, served at `status.kody.codes` via a
+The public status page (`packages/status/`, served at `status.kody.build` via a
 wrangler custom domain on the `kody.codes` zone) is an independently deployed
 Worker with a cron trigger and one `StatusStore` Durable Object (SQLite). It
 probes public endpoints on the origin worker (`/health`, `/health/components`)
@@ -439,10 +439,10 @@ On incident open or resolve the status worker POSTs metadata to
 subscribe to `status.incident.opened` / `status.incident.resolved`. The notify
 is fire-and-forget with a short timeout so a down or missing secret cannot stall
 probes or email. The same bearer authenticates
-`POST https://status.kody.codes/__maintenance/incidents/:id/retrospective`,
+`POST https://status.kody.build/__maintenance/incidents/:id/retrospective`,
 which attaches an operator writeup to a resolved probe-derived incident on the
 status Durable Object, and
-`DELETE https://status.kody.codes/__maintenance/incidents/:id`, which removes a
+`DELETE https://status.kody.build/__maintenance/incidents/:id`, which removes a
 resolved health-check-only incident. Those writes stay on the status worker so
 origin / `APP_DB` being down cannot block them. When the GitHub secret is unset,
 emit stays skipped and both incident maintenance routes return 503; packages can
