@@ -40,17 +40,29 @@ connect through existing apps.
 
 ## Connect your own account through an org's app
 
-As an Owner or Member (not Billing or outside collaborator), open the app in
-**Integrations → Connect your own account**:
+As an Owner, Admin, or Member, open the team organization's app in
+**Integrations → Connect your own account**. Members can also use
+`/connect/oauth?org=<org>&provider=<provider>` to connect their own account
+through the team's app. Owners and Admins with shared integration write access
+use that plain link for shared setup.
 
-`https://kody.codes/connect/oauth?org=<org>&app=<app-slug>&mode=personal`
+Links with `mode=personal` explicitly select the own-account flow, including for
+Owners and Admins. These links can specify `app=<app-slug>` to select an exact
+app, `provider=<provider>` to find matching apps, or neither to choose from the
+team's apps.
 
-The org's client secret stays with the app. Your connection lives in your
-personal org but is granted only for your own runs in the selected team org.
-Owners see member, label, and date, not scopes or tokens. Revoking, leaving the
-org, or deleting the app wipes the connection. GitHub and RFC 7009 providers
-also revoke it upstream; otherwise remove it from the provider's authorized-app
-list manually.
+If there is no matching browser sign-in app, ask an Owner to set one up or send
+you the app's **Connect your own account** link. If you already connected
+through the app, use your existing credential, reconnect to sign in again, or
+disconnect from the team org. None of these actions changes the shared
+connection, the app settings, or its client secret. This credential does not
+appear in your personal workspace and cannot be granted to another org.
+
+This credential belongs to you and works only in your own runs in that team org.
+Owners can list and revoke it, but never use it or read its tokens. Revoking,
+leaving the org, or deleting the app wipes the connection. GitHub and RFC 7009
+providers also revoke it upstream; otherwise remove it from the provider's
+authorized-app list manually.
 
 ## Token refresh
 
