@@ -6,6 +6,7 @@ import {
 import {
 	isDurableObjectIsolateResetMessage,
 	isDurableObjectIsolateResourceLimitResetMessage,
+	isDurableObjectOverloadedMessage,
 } from '#worker/sentry-options.ts'
 
 /**
@@ -67,6 +68,16 @@ export function isTransientDurableObjectResetError(error: unknown) {
 		return isDurableObjectIsolateResetMessage(error)
 	}
 	return errorCauseChainIncludes(error, isDurableObjectIsolateResetMessage)
+}
+
+export function classifyTransientDurableObjectError(
+	error: unknown,
+): 'reset' | 'overloaded' | null {
+	if (isTransientDurableObjectResetError(error)) return 'reset'
+	if (errorCauseChainIncludes(error, isDurableObjectOverloadedMessage)) {
+		return 'overloaded'
+	}
+	return null
 }
 
 function assertNotAborted(signal: AbortSignal | undefined) {
