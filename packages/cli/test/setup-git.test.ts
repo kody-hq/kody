@@ -710,7 +710,7 @@ test('describeKodyCredentialKind names the kind without echoing the value', () =
 	}
 })
 
-test('authSetupGit 401 on the saved credential tells the user to run kody login', async () => {
+test('authSetupGit 401 names the saved credential and keeps the server reason', async () => {
 	await assert.rejects(
 		() =>
 			authSetupGit({
@@ -720,11 +720,26 @@ test('authSetupGit 401 on the saved credential tells the user to run kody login'
 				runGit: () => ({ status: 0, stderr: '' }),
 				fetchFn: (async () =>
 					new Response(
-						JSON.stringify({ error: { message: 'API token expired' } }),
+						JSON.stringify({
+							error: {
+								message:
+									'API token cannot access that org. Pass ?org=<slug> for an org you belong to.',
+							},
+						}),
 						{ status: 401, headers: { 'content-type': 'application/json' } },
 					)) as typeof fetch,
 			}),
-		/kody login/,
+		(error: Error) => {
+			assert.match(
+				error.message,
+				/saved CLI credential for https:\/\/kody\.codes/,
+			)
+			assert.match(error.message, /API token cannot access that org/)
+			assert.match(error.message, /`kody login` replaces that saved credential/)
+			assert.doesNotMatch(error.message, /mints a fresh token/)
+			assert.ok(!error.message.includes('kody_at_rejected'))
+			return true
+		},
 	)
 })
 

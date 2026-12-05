@@ -141,16 +141,18 @@ function mcpOauthAudienceMatches(
 
 /**
  * Resolve `?org=` for a user-owned token. Accepts a public slug or an org id.
- * Blank/missing defaults to the person's personal org.
+ * Blank/missing defaults to the person's personal org (`users.personal_org_id`,
+ * which need not equal the person id).
  */
 export async function resolveOrgBindingForUserOwnedToken(input: {
 	db: D1Database
 	userId: string
+	personalOrgId: string
 	orgHint: string | null | undefined
 }): Promise<OrgBinding | null> {
 	const hint = input.orgHint?.trim() ?? ''
 	if (!hint) {
-		return loadOrgBindingForOrg(input.db, input.userId, input.userId)
+		return loadOrgBindingForOrg(input.db, input.userId, input.personalOrgId)
 	}
 	const bySlug = await getOrgBySlug(input.db, hint)
 	if (bySlug) {
@@ -173,6 +175,7 @@ export async function resolveOrgBindingForUserOwnedToken(input: {
 async function resolveOrgBindingForApiTokenRecord(input: {
 	db: D1Database
 	userId: string
+	personalOrgId: string
 	record: ApiTokenRecord
 	orgHint: string | null | undefined
 }): Promise<OrgBinding | null> {
@@ -180,6 +183,7 @@ async function resolveOrgBindingForApiTokenRecord(input: {
 		return resolveOrgBindingForUserOwnedToken({
 			db: input.db,
 			userId: input.userId,
+			personalOrgId: input.personalOrgId,
 			orgHint: input.orgHint,
 		})
 	}
@@ -262,6 +266,7 @@ async function authenticateWithApiToken(input: {
 	const orgBinding = await resolveOrgBindingForApiTokenRecord({
 		db: input.env.APP_DB,
 		userId: authContext.user.userId,
+		personalOrgId: personalOrgIdForPerson(authContext.user),
 		record,
 		orgHint: input.orgHint,
 	})

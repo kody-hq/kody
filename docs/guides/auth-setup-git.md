@@ -48,7 +48,8 @@ request.
 - **HTTP Open API / CapabilityProxy:** query parameter `?org=<slug>` (or org
   id). Do **not** send `X-Kody-Org` — the API edge does not forward custom
   headers.
-- **Default:** personal org (person `stable_user_id`).
+- **Default:** the person's personal org (`users.personal_org_id`). New signups
+  get a personal org id distinct from their person id.
 - **Errors:** inaccessible or unknown `org` → `401 unauthorized` with a message
   that names `?org=`.
 - **Git HTTPS:** there is no `?org=` on the git URL. Authz is **user-wide across
