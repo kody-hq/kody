@@ -128,6 +128,12 @@ export async function getActiveStableUserRolesAndPermissions(
 	return await getUserRolesAndPermissions(db, user.id)
 }
 
+/** True when `stableUserId` is a live, unsuspended site admin right now. */
+export async function isActiveSiteAdmin(db: D1Database, stableUserId: string) {
+	const access = await getActiveStableUserRolesAndPermissions(db, stableUserId)
+	return access?.roles.includes('admin') ?? false
+}
+
 function isMissingRbacTableError(error: unknown) {
 	if (!(error instanceof Error)) return false
 	const message = error.message.toLowerCase()

@@ -5,6 +5,8 @@
  * personal org. See convert-personal-org-policy.ts for product knobs.
  */
 
+import { auditDatabaseFromEnv, deferAuditEvent } from '#worker/audit-log.ts'
+import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type {
 	OwnerId,
@@ -33,7 +35,7 @@ import { ensureDefaultEmailInbox } from '#worker/email/default-inbox.ts'
 import { getPlatformEmailDomain } from '#worker/email/platform-address.ts'
 import { isUsernameClaimedInIdentity } from '#worker/identity/generated-username.ts'
 import {
-	getEffectiveUsernameValidationError,
+	getUsernameClaimValidation,
 	normalizeUsername,
 } from '#worker/identity/username.ts'
 import { mcpClientHubTransferStub } from '#worker/mcp-client/hub-transfer.ts'
@@ -197,8 +199,10 @@ async function prepareUserSecretEntries(input: {
 	}
 	statements.push(
 		input.db
-			.prepare(`UPDATE secret_buckets SET user_id = ?
- WHERE user_id = ? AND scope = 'user' AND deleted_at IS NULL`)
+			.prepare(
+				`UPDATE secret_buckets SET user_id = ?
+ WHERE user_id = ? AND scope = 'user' AND deleted_at IS NULL`,
+			)
 			.bind(input.toId, input.fromId),
 	)
 	return { statements, moved }
@@ -606,12 +610,13 @@ export async function convertPersonalOrg(input: {
 			'invalid_handle',
 		)
 	}
-	const usernameError = await getEffectiveUsernameValidationError(
+	const usernameClaim = await getUsernameClaimValidation(
 		newUsername,
 		input.env,
+		{ isSiteAdmin: () => isActiveSiteAdmin(db, input.personId) },
 	)
-	if (usernameError) {
-		throw new ConvertPersonalOrgError(usernameError, 'invalid_handle')
+	if (usernameClaim.error) {
+		throw new ConvertPersonalOrgError(usernameClaim.error, 'invalid_handle')
 	}
 
 	const person = await db
@@ -855,6 +860,21 @@ export async function convertPersonalOrg(input: {
 			if (!indexed) followUpFailures.push('memory_index')
 		} catch {
 			followUpFailures.push('memory_index')
+		}
+
+		if (usernameClaim.bypassedChecks.length > 0) {
+			deferAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: 'username_policy_bypassed',
+				result: 'success',
+				reason: [
+					'surface=username_change',
+					`site_admin_user_id=${input.personId}`,
+					`username=${newUsername}`,
+					`bypassed_checks=${usernameClaim.bypassedChecks.join(',')}`,
+				].join(';'),
+			})
 		}
 
 		return {
