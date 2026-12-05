@@ -385,169 +385,62 @@ migration plan.
 
 ### Growth and retention policies
 
-The Worker cron dispatcher runs every five minutes, but
-`packages/worker/src/app/retention.ts` gates the general retention job to the
-top of the hour. Production dispatches it as its own queue invocation; preview
-and local runtimes run it inline. Each hourly run loops in round-robin passes
-over the policy tables — every pending table gets one configured batch before
-any table gets a second one — until every table is drained or the run's time
-budget (`retentionRunTimeBudgetMs`, ~20 seconds measured with `Date.now`) is
-exhausted. The first pass always completes so a hot table cannot starve the
-others, and per-batch sizes stay small to bound D1 single-writer pressure. A
-failed table is skipped for the rest of that run while the other tables
-continue; after processing, the run rethrows a single failure or aggregates
-multiple failures. Published-bundle scans advance a `(created_at, id)` cursor
-past skipped artifacts, including those kept for active repo sessions. These
-behaviors are covered by the
-[retention failure tests](../../../../packages/worker/src/scheduled/retention-oauth-purge-failures.node.test.ts).
-Progress is reported with a one-line `retention-prune` log that includes
-batches-per-table counts and whether the budget ran out. The retention module
-owns the named constants and manifest, and
-`packages/worker/src/app/retention.node.test.ts` fails if a future
-growth-pattern D1 table is added without either a policy or a documented
-exemption.
+`packages/worker/src/app/retention.ts` runs the general retention job at the top
+of each hour (own queue invocation in production, inline in preview and local).
+It loops round-robin, one small batch per pending table per pass, until drained
+or `retentionRunTimeBudgetMs` (~20 s) runs out; the first pass always completes.
+A failed table is skipped for the rest of the run and failures are rethrown
+(aggregated) at the end. Published-bundle scans advance a `(created_at, id)`
+cursor past kept rows
+([failure tests](../../../../packages/worker/src/scheduled/retention-oauth-purge-failures.node.test.ts)).
+Each run logs one `retention-prune` line. `retention.node.test.ts` fails when a
+growth-pattern D1 table has neither a policy nor a documented exemption.
 
-Current retention policies:
+| Table or store                                                     | Policy                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `mcp_memory_conversation_suppressions`                             | Expired rows unseen 90 days (request-time prune may remove sooner)                                                                                                                                                                                                       |
+| RunLog `workflow_projections`                                      | Terminal rows 90 days, in the DO ([run records](../run-records.md))                                                                                                                                                                                                      |
+| `published_bundle_artifacts` + KV                                  | Older than 30 days, not current for any `entity_sources` row, not a listing `pinned_commit`, no active repo session; deletes the row, its blobs, `source-snapshot:v1`, `source-manifest-snapshot:v1` and `linked-artifact:v1` keys for that commit. Ambiguous cases kept |
+| Mailbox USER `email_delivery_events`                               | 90 days (DO alarm or admin RPC)                                                                                                                                                                                                                                          |
+| Mailbox USER messages, attachments, threads                        | 365 days; R2 objects before metadata with retry, then orphan threads; provider-index cleanup separately idempotent                                                                                                                                                       |
+| System email (`system_email_*`, `alternate_cleanup`)               | Dedicated job: messages, attachments, raw MIME and events over 90 days, stale daily counters, cap 5,000 messages, orphan threads; R2 first, authority rows kept on failure                                                                                               |
+| UserMeter daily counters                                           | 14 UTC days (`userMeterDailyCounterRetentionDays`)                                                                                                                                                                                                                       |
+| `usage_rollups`                                                    | 24 months by `month`; raw Analytics Engine follows platform retention                                                                                                                                                                                                    |
+| `usage_connection_daily`                                           | Hourly lane rewrites yesterday and today, prunes over 14 days; account-owned (`holder_user_id` is a person)                                                                                                                                                              |
+| `durable_object_duration_daily` (+ fleet `_coverage_daily`)        | Current month plus 24 (`usageDailyRetentionMonths`)                                                                                                                                                                                                                      |
+| `usage_attribution_daily`, `package_app_visitor_attribution_daily` | Current month plus 24; billing reads only the current month                                                                                                                                                                                                              |
+| `credential_attribution_log`                                       | 31 days (`credentialAttributionLogRetentionDays`); only `adminCredentialAttributionLogReport` reads it                                                                                                                                                                   |
+| `user_usage_campaigns` (+ `_sends`), `notification_preferences`    | Until account deletion. Campaign `ever_activated` and `cooling_terminal` are sticky; missing preferences mean catalog default and locked cells are never stored                                                                                                          |
+| `browser_push_subscriptions`                                       | Until deletion or a push 404 or 410                                                                                                                                                                                                                                      |
+| `credit_wallets`, `credit_ledger_entries`, `credit_debit_progress` | Until account deletion. Wallet per owner id in micro-USD; ledger append-only with unique `stripe_reference`; deleting an admin sets `granted_by_user_id` to `deleted-user`; debit progress keeps hourly debits idempotent                                                |
+| `feature_flag_exposure_rollups`                                    | 90 days by `day` (matches production `FLAG_EXPOSURES`)                                                                                                                                                                                                                   |
+| `platform_feedback`                                                | Open and triaged until reviewed; resolved and dismissed 365 days after `updated_at`; submitter deletion removes rest                                                                                                                                                     |
+| `audit_events` (`AUDIT_DB` only)                                   | 180 days; not user-owned, outside deletion and export                                                                                                                                                                                                                    |
+| `email_delivery_alert_events`                                      | 7 days (`emailDeliveryAlertEventRetentionDays`)                                                                                                                                                                                                                          |
+| `community_activity_events`                                        | No age limit; removed with listing or actor, exported with actor                                                                                                                                                                                                         |
+| `stripe_webhook_events`                                            | 30 days by `processed_at`; not user-owned                                                                                                                                                                                                                                |
+| `agent_package_conversation_uses`                                  | 180 days by `last_used_at` (`agentPackagePopularityMaxAgeDays`), ordered `last_used_at`, `rowid`                                                                                                                                                                         |
 
-- `mcp_memory_conversation_suppressions`: keep active suppressions and prune
-  expired rows only after they have not been seen for 90 days. The existing
-  request-time memory prune may remove expired rows sooner.
-- Terminal workflow projections age-prune after 90 days inside the per-user
-  `RunLog` DO (`workflow_projections`; see [Run records](../run-records.md)).
-- `published_bundle_artifacts`: delete D1 rows and their `BUNDLE_ARTIFACTS_KV`
-  blobs only when the row is older than 30 days, its `published_commit` is no
-  longer current for any matching `entity_sources` row, no active
-  `community_listings` row pins that commit (`pinned_commit`), and there is no
-  active repo session for the source. When a row is pruned, the matching
-  `source-snapshot:v1:{sourceId}:{commit}` and
-  `source-manifest-snapshot:v1:{sourceId}:{commit}` KV keys, and every
-  `linked-artifact:v1:{sourceId}:{commit}:` key, are deleted under the same
-  safety conditions, so per-commit snapshots do not accumulate indefinitely.
-  Ambiguous publish/edit cases are intentionally kept.
-- Mailbox `email_delivery_events`: USER events keep 90 days under the per-owner
-  DO alarm/admin RPC. System email is governed by the dedicated system-email
-  retention job, which prunes messages, external attachment objects, raw-MIME
-  blobs, and delivery events older than 90 days in parameter-bounded batches
-  within its own time budget, deletes stale `system_email_daily_counters`, caps
-  stored system messages at 5,000, and prunes orphan threads. All R2 objects are
-  deleted before dedicated metadata; a failure preserves authority rows for
-  retry. The four dedicated `system_email_*` tables therefore have explicit
-  `alternate_cleanup` dispositions.
-- Mailbox `email_messages` / `email_attachments` / `email_threads`: USER
-  messages keep 365 days. The DO deletes canonical raw-MIME/external-attachment
-  R2 objects before metadata and retries failures. It then prunes orphan
-  threads. Derived provider-index cleanup is separately idempotent.
-  `system:email` stays on the dedicated D1 retention job and has no
-  provider-index rows.
-- UserMeter daily counter rows keep fourteen UTC days
-  (`userMeterDailyCounterRetentionDays`); `adminUserMeterParity` reports
-  meter-only daily counts.
-- `usage_rollups`: per user/metric/month rollups keep 24 months by `month` key;
-  raw Analytics Engine usage events follow platform retention.
-- `usage_connection_daily`: per org, UTC day, connection (credential kind,
-  holder person, credential id), package, and event type. The hourly usage
-  aggregation lane rewrites yesterday and today from Analytics Engine and prunes
-  days older than 14. Deleted and exported with the account (`holder_user_id` is
-  a person column).
-- `user_usage_campaigns` / `user_usage_campaign_sends`: usage-state campaign
-  machine and send ledger keyed by `stable_user_id`. `ever_activated` and
-  `cooling_terminal` are sticky. Deleted and exported with the account. Durable
-  until deletion; no TTL.
-- `notification_preferences`: per person, per notification kind, per channel
-  choice keyed by `stable_user_id`. Missing rows mean the catalog default;
-  locked cells are never stored. Deleted and exported with the account. Durable
-  until deletion; no TTL.
-- `browser_push_subscriptions`: one web push subscription per browser profile
-  keyed by `stable_user_id`, with a per-device enabled flag. Push services
-  answering 404 or 410 delete the row. Deleted and exported with the account.
-- `durable_object_duration_daily`: per-user, per-DO-class, per-UTC-day
-  Cloudflare-measured active milliseconds (absolute; the hourly attribution lane
-  rewrites yesterday and today). Deleted and exported with the account.
-  `durable_object_duration_coverage_daily` is the fleet-level attributed vs
-  total companion (no user data). Both keep the current UTC month and the 24
-  calendar months before it, by `day` (`usageDailyRetentionMonths`, the
-  `usage_rollups` window).
-- `usage_attribution_daily` and `package_app_visitor_attribution_daily`: per
-  owner, UTC day, package, meter, actor, and automation source. Billing reads it
-  (budget gate, package app spend, credit attribution) only for the current UTC
-  month, so the general retention lane keeps the current UTC month and the 24
-  calendar months before it, by `day`, the same history window as
-  `usage_rollups`. Deleted and exported with the account.
-- `credential_attribution_log`: daily deduplicated credential attribution
-  refusals and changed-intrinsics observations. Its only reader is
-  `adminCredentialAttributionLogReport` (at most 31 days); billing and
-  entitlements never read it. The general retention lane keeps 31 UTC days
-  (`credentialAttributionLogRetentionDays`).
-- `credit_wallets`: one prepaid credit wallet per owner id (`user_id` is the org
-  id; personal orgs reuse `stable_user_id`). Balance in micro-USD, auto-refill
-  settings and saved card id, notice opt-outs.
-- `credit_ledger_entries`: append-only top-ups, auto-refills, admin grants (with
-  `granted_by_user_id` and `note`), and debits. `stripe_reference` is unique for
-  idempotent Stripe credits. Deleting an admin anonymizes `granted_by_user_id`
-  to `deleted-user` on recipients' rows.
-- `credit_debit_progress`: per user, UTC month, and debit meter, the billable
-  units above the include already debited or forgiven, so hourly debits stay
-  idempotent. All three credit tables are durable forever until account
-  deletion/export.
-- `feature_flag_exposure_rollups`: local-dev/test flag exposure rollups keep 90
-  days by `day` key, matching Analytics Engine retention for the production
-  `FLAG_EXPOSURES` exposure stream; the admin metric readout window is the
-  current month.
-- `platform_feedback`: open and triaged rows remain until review changes them to
-  resolved or dismissed, or the submitter deletes their account. Resolved and
-  dismissed rows keep 365 days after `updated_at`; submitter deletion removes
-  any remaining rows.
-- `audit_events`: global hashed auth/security audit events live only in the
-  dedicated `AUDIT_DB` database. All persisted writes, admin reads, insights,
-  and auth-denial alerts use that binding; the hourly retention lane prunes rows
-  after 180 days. Audit events are not user-owned and remain independent of
-  account deletion/export.
-- `email_delivery_alert_events`: hashed provider bounce and complaint rows for
-  the delivery alert window; the email delivery alert lane prunes rows older
-  than 7 days (`emailDeliveryAlertEventRetentionDays`).
-- `community_activity_events`: listing published and updated rows that community
-  profile feeds read on the request path. No age retention; removed with the
-  listing or the actor account and exported with the actor.
-- `stripe_webhook_events`: platform Stripe webhook idempotency rows keep 30 days
-  by `processed_at`. They are not user-owned and remain independent of account
-  deletion/export.
-- `agent_package_conversation_uses`: per-user package conversation-use rows keep
-  180 days by `last_used_at` (`agentPackagePopularityMaxAgeDays`). The prune
-  orders by the existing `(user_id, last_used_at)` time index via `last_used_at`
-  then `rowid`.
-- Unverified person accounts: password signups that stay unverified
-  (`users.email_verified_at` is null) for seven days and have no
-  `oauth_connections` row are deleted by the hourly `unverified_account_purge`
-  lane. Soft-deleted rows (`deleted_at` set) are out of scope for both its scan
-  and its claim: the shared
-  [eligibility predicate](../../../../packages/worker/src/account/unverified-account-purge.ts)
-  requires `users.deleted_at IS NULL`, leaving the restore window and hard
-  deletion to the soft-delete purge lane. Each run selects a bounded batch of
-  never-attempted rows first, then oldest `created_at`, skipping rows whose
-  `deleting_at` is inside a retry backoff. Before deletion it claims the row
-  atomically (restamping `deleting_at` only while eligibility still holds). Once
-  claimed, verify-email and social-login reclaim refuse the fenced account. A
-  claim-created fence is released only on pre-cleanup failures; a
-  partial-cleanup failure leaves the fence for retry. Outcomes are recorded
-  best-effort: a purge writes an `unverified_account_purged` audit row and a
-  failed deletion writes an `unverified_account_purge_failed` audit row (reason
-  `<ErrorClassName>: <first inventory/cleanup warning or message>`, email
-  addresses redacted, at most 200 characters) plus a Sentry event when Sentry is
-  configured. Either sink being unavailable is logged and skipped rather than
-  failing the batch, so the durable record can have gaps when `AUDIT_DB` is
-  down; the on-demand capability below is the authoritative read. The admin-only
-  `adminUnverifiedAccountPurgeRun` capability runs one bounded pass on demand
-  (or previews the claim page with `dryRun`) and returns per-account outcomes
-  keyed by stable user id. Social-login accounts are verified at creation and
-  are not in this set. An account that is the only Owner of a team org with
-  other members is skipped (`skipped_sole_owner`); see
-  [organizations a deleted person leaves behind](./account-lifecycle.md#organizations-a-deleted-person-leaves-behind).
+Account-owned rows above (usage, campaigns, preferences, push, DO duration,
+attribution, credits) are deleted and exported with the account.
 
-The squashed baseline defines the global time-column indexes these prunes order
-by (`created_at` / `day` / `month` / `started_at` across users); per-user
-composite indexes cannot serve those ordered scans.
+**Unverified accounts:** the hourly `unverified_account_purge` lane deletes
+password signups unverified for seven days with no `oauth_connections` row and
+`deleted_at IS NULL`
+([eligibility predicate](../../../../packages/worker/src/account/unverified-account-purge.ts)).
+Batches take never-attempted rows, then oldest, skipping `deleting_at` backoff.
+Each row is claimed atomically (restamp `deleting_at` while still eligible);
+verify-email and social reclaim then refuse it. The fence is released only on
+pre-cleanup failure; partial cleanup keeps it for retry. Best-effort
+`unverified_account_purged` / `unverified_account_purge_failed` audit rows
+(reason `<ErrorClassName>: <first warning or message>`, emails redacted, max 200
+chars) plus Sentry; sink outages only log, so `adminUnverifiedAccountPurgeRun`
+(one bounded pass, `dryRun` preview, per-account outcomes) is authoritative.
+Sole Owners of team orgs with other members are `skipped_sole_owner`
+([orgs left behind](./account-lifecycle.md#organizations-a-deleted-person-leaves-behind)).
 
-Documented exemptions: `jobs` are package-owned and stay until package sync,
-package deletion, or account deletion, and `mcp_memories` is exempt because
-memories are durable user-curated content removed by explicit user action or
-account deletion rather than by time-based retention.
+Global time-column indexes (`created_at`, `day`, `month`, `started_at`) in the
+baseline serve these ordered prunes; per-user composite indexes cannot.
+Exemptions: `jobs` (removed by package sync, package deletion or account
+deletion) and `mcp_memories` (user-curated, removed explicitly or with the
+account).
