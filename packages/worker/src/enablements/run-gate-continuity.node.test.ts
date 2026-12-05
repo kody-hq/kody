@@ -37,7 +37,7 @@ test('continuity checks the persisted enabler and exact grants without pausing o
 	await seedActivatedPermissionCoverage(db, orgId)
 	sqlite
 		.prepare(
-			"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'admin', '2026-01-01')",
+			"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'member', '2026-01-01')",
 		)
 		.run(orgId, enablerUserId)
 	const packageId = 'target-package'

@@ -1,4 +1,7 @@
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
@@ -39,6 +42,10 @@ async function discard(resourceId: string) {
 			callerContext: createMcpCallerContext({
 				source: { kind: 'mcp-oauth' },
 				baseUrl: 'https://example.com',
+				orgBinding: {
+					org: { id: ownerIdFromStored('user-1'), slug: 'acme' },
+					role: 'member',
+				},
 				user: {
 					userId: personIdFromStored('user-1'),
 					email: 'user@example.com',

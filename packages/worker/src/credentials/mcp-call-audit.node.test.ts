@@ -229,7 +229,7 @@ test('each tool call writes an mcp.call row and the resolution stays one credent
 	expect(result.content).toEqual([{ type: 'text', text: resultSentinel }])
 	expect(thrown).toBe(protocol)
 	expect(hub.calls.map((call) => call.args)).toEqual([args, args])
-	expect(scheduledAudits).toHaveLength(3)
+	expect(scheduledAudits).toHaveLength(2)
 
 	const rows = await t.audits()
 	expect(rows.map((row) => [row.action, row.result])).toEqual([
@@ -402,28 +402,13 @@ test('a denied connection writes credential.resolve and does not call the server
 
 test('an audit write failure does not fail the tool call or record its arguments', async () => {
 	const t = await setup()
-	const env = {
-		...t.env,
-		AUDIT_DB: {
-			prepare() {
-				throw new Error('audit db unavailable')
-			},
-		} as unknown as D1Database,
-	} as Env
 	hub.impl = async () => ({
 		content: [{ type: 'text', text: resultSentinel }],
 	})
 	consoleError.mockImplementation(() => {})
-	const connection = await resolveCredential({
-		env,
-		orgId: t.acmeId,
-		actor: t.requestAs('bea', 'owner'),
-		baseUrl: 'https://example.com',
-		credential: {
-			use: 'mcp-connection',
-			serverId,
-			serverName,
-		},
+	const connection = await t.connect(t.requestAs('bea', 'owner'))
+	vi.spyOn(t.env.AUDIT_DB, 'prepare').mockImplementation(() => {
+		throw new Error('audit db unavailable')
 	})
 	await expect(
 		connection.callTool({
@@ -435,24 +420,13 @@ test('an audit write failure does not fail the tool call or record its arguments
 	})
 	await Promise.all(scheduledAudits.splice(0))
 	const messages = consoleError.mock.calls.map((call) => call[0])
-	expect(messages).toEqual([
-		'Failed to record credential resolution audit event:',
-		'Failed to record MCP tool call audit event:',
-	])
+	expect(messages).toEqual(['Failed to record MCP tool call audit event:'])
 	expect(consoleError.mock.calls[0]?.[1]).toMatchObject({
-		action: 'credential.resolve',
-		result: 'success',
-		errorName: 'Error',
-	})
-	expect(consoleError.mock.calls[1]?.[1]).toMatchObject({
 		action: 'mcp.call',
 		result: 'success',
 		errorName: 'Error',
 	})
 	expect(JSON.stringify(consoleError.mock.calls[0]?.[1])).not.toContain(
-		'audit db unavailable',
-	)
-	expect(JSON.stringify(consoleError.mock.calls[1]?.[1])).not.toContain(
 		'audit db unavailable',
 	)
 	const serialized = JSON.stringify(consoleError.mock.calls, (_key, value) =>

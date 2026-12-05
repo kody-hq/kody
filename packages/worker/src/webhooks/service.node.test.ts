@@ -41,6 +41,7 @@ import {
 	rotateWebhookUrlForUser,
 } from './service.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
@@ -214,7 +215,17 @@ async function setupOwner(email: string, username: string) {
 		list: (forUserId = userId) =>
 			listWebhooksForUser({
 				env,
-				request: sessionRequestContext(forUserId),
+				request:
+					forUserId === userId
+						? sessionRequestContext(userId)
+						: deriveRequestContext({
+								user: { userId: personIdFromStored(forUserId) },
+								source: { kind: 'session' },
+								orgBinding: {
+									org: { id: ownerIdFromStored(forUserId), slug: null },
+									role: 'member',
+								},
+							}),
 				baseUrl: 'https://heykody.dev',
 				userId: ownerIdFromStored(forUserId),
 			}).then((listing) => listing.webhooks),

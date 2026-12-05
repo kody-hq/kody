@@ -55,6 +55,10 @@ const handWrittenSubjectMatches: Record<
 	string,
 	{ count: number; reason: string }
 > = {
+	'app/handlers/org-subject-access.ts': {
+		count: 1,
+		reason: 'Rechecks the exact grant edited during preflight remediation.',
+	},
 	'authorization/assert-can-confer.ts': {
 		count: 1,
 		reason:

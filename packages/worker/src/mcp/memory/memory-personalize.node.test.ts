@@ -139,6 +139,9 @@ test('memory readers match Owner read authorization before and after an explicit
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'zeta-memory-co'`)
 		.first<{ id: string }>()
+	sqlite
+		.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+		.run(org!.id)
 	await db
 		.prepare(
 			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
