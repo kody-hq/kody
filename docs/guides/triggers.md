@@ -100,15 +100,16 @@ A webhook gives a package a credentialed ingress URL; Kody dispatches validated
 requests to the bound export.
 
 1. **Declare** in `package.json#kody.webhooks`: `name`, `export`, and
-   `verification`: an HMAC type when the sender signs with a shared secret,
-   `oidc-jwt` (issuer, JWKS URL, audience, and `email`, required for Google
-   Pub/Sub push) for signed bearer tokens, or `{ "type": "url-secret" }` when it
-   cannot sign. HMAC and `oidc-jwt` never fall back to the URL secret. See
-   [signing presets](../use/webhooks.md#signing-presets). Omit `secretName` for
-   GitHub-style hooks (mint stores package-owned HMAC); set it for
-   provider-issued secrets (Sentry, Stripe) stored with `secretSet`. URL
-   ownership quizzes (X CRC, WebSub, Meta, Slack) declare `challenge`. One name
-   binds one export.
+   `verification`. Use HMAC when the sender signs with a shared secret,
+   `oidc-jwt` (issuer, JWKS URL, audience, and sender pin) for signed bearer
+   tokens, or `{ "type": "url-secret" }` when it cannot sign. For OIDC, prefer
+   `sub` or pin `email` if the issuer provides it. New or changed OIDC
+   verification requires a sender pin. HMAC and `oidc-jwt` never fall back to
+   the URL secret. See [signing presets](../use/webhooks.md#signing-presets).
+   Omit `secretName` for GitHub-style hooks (mint stores package-owned HMAC);
+   set it for provider-issued secrets (Sentry, Stripe) stored with `secretSet`.
+   URL ownership quizzes (X CRC, WebSub, Meta, Slack) declare `challenge`. One
+   name binds one export.
 2. **Mint and apply.** `webhookUrlMint` returns a `handle` and `approval_url`,
    never the URL. `webhookUrlApply` registers it (`type: "http"` with
    `{{webhookUrl}}` after the owner approves at `/connect/webhook-apply`; GitHub

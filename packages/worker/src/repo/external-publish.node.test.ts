@@ -236,6 +236,54 @@ const passingChecks = {
 	results: [{ kind: 'manifest', ok: true, message: 'ok' }],
 	manifest,
 }
+
+test.each([
+	{ senderPin: {}, warn: true },
+	{ senderPin: { sub: 'Acme:Push' }, warn: false },
+	{ senderPin: { email: 'push-sender@acme.dev' }, warn: false },
+])(
+	'publishes with the expected oidc-jwt webhook notice (warn=$warn)',
+	async ({ senderPin, warn }) => {
+		setupPublish()
+		mockModule.runRepoChecks.mockResolvedValue({
+			...passingChecks,
+			manifest: {
+				...manifest,
+				name: '@acme/push',
+				kody: {
+					id: 'push',
+					description: 'OIDC push receiver',
+					webhooks: [
+						{
+							name: 'pubsub-push',
+							export: '.',
+							verification: {
+								type: 'oidc-jwt',
+								issuer: 'https://idp.acme.dev',
+								jwksUrl: 'https://idp.acme.dev/jwks',
+								audience: 'https://hooks.example.com/acme-pubsub-push',
+								...senderPin,
+							},
+						},
+					],
+				},
+			},
+		})
+		const result = await publish()
+		expect(result.status).toBe('published')
+		if (warn) {
+			expect(result).toHaveProperty(
+				'oidc_webhook_publish_notice',
+				expect.stringContaining(
+					'https://kody.codes/docs/credentials#webhook-verification',
+				),
+			)
+		} else {
+			expect(result).not.toHaveProperty('oidc_webhook_publish_notice')
+		}
+	},
+)
+
 const kvEnv = { APP_DB: {}, BUNDLE_ARTIFACTS_KV: {} as KVNamespace } as Env
 
 function source(overrides: Record<string, unknown> = {}) {

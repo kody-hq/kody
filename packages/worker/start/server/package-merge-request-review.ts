@@ -85,7 +85,11 @@ async function review(
 > {
 	const [
 		{ bindings, user, page, ownerPackage },
-		{ getPackageMergeRequestForPackage, listPackageMergeRequestsForPackage },
+		{
+			getPackageMergeRequestForPackage,
+			listPackageMergeRequestsForPackage,
+			packageBranchList,
+		},
 	] = await Promise.all([
 		mergeRequestPage(data),
 		import('../../src/app/package-merge-requests.ts'),
@@ -94,12 +98,28 @@ async function review(
 	const packageId = ownerPackage.id
 	const actorUserId = user.mcpUser.userId
 	if (!data.requestId) {
-		const requests = await listPackageMergeRequestsForPackage({
+		const packageAccess = {
 			env: bindings,
 			ownerUserId: page.ownerUserId,
 			packageId,
 			actorUserId,
-		})
+		}
+		const [requests, branches] = await Promise.all([
+			listPackageMergeRequestsForPackage(packageAccess),
+			page.viewerCanManage
+				? packageBranchList(packageAccess).catch(async (error) => {
+						const { reportHandledError } =
+							await import('../../src/outbound/typed-failure.ts')
+						reportHandledError('load-package-merge-request-branches', error)
+						return []
+					})
+				: [],
+		])
+		const requestedBranches = new Set(
+			requests
+				.filter((request) => request.status === 'open')
+				.map((request) => request.branch),
+		)
 		const mapped = await Promise.all(
 			requests.map(async (mergeRequest) => ({
 				...mergeRequest,
@@ -122,6 +142,17 @@ async function review(
 			data: {
 				package: { id: packageId, name: ownerPackage.name },
 				requests: mapped,
+				branchesWithoutRequests: branches
+					.filter(
+						(branch) =>
+							!branch.default &&
+							!requestedBranches.has(branch.branch) &&
+							!branch.branch.startsWith('kody/') &&
+							!branch.branch.startsWith('sessions/') &&
+							branch.branch !== 'kody-published' &&
+							branch.branch !== 'kody-source-repair',
+					)
+					.map(({ branch, commit }) => ({ branch, commit })),
 			},
 		}
 	}

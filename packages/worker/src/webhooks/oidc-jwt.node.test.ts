@@ -213,6 +213,41 @@ test('accepts RS256 and ES256 tokens signed by a JWKS key and checks every claim
 	expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
+test('matches a pinned sub exactly and requires both claims when both are pinned', async () => {
+	const key = await rsaKey('rsa-sub')
+	const jwksUrl = nextJwksUrl()
+	stubJwksFetch([jwksResponse([key], 'max-age=3600')])
+	const subject = 'Acme:Push'
+	const verify = async (claims: Record<string, unknown>, email?: string) =>
+		verifyWebhookOidcJwt({
+			authorization: `Bearer ${await signJwt(key, validClaims(claims))}`,
+			verification: config(jwksUrl, { sub: subject, email }),
+			nowMs,
+		})
+
+	expect(await verify({ sub: subject, email: undefined })).toMatchObject({
+		ok: true,
+	})
+	for (const sub of [undefined, 'acme:push', 'Acme:Push ', 123]) {
+		expect(await verify({ sub })).toEqual({
+			ok: false,
+			error: 'oidc_sub_mismatch',
+		})
+	}
+	const email = 'push-sender@acme.dev'
+	expect(await verify({ sub: subject }, email)).toMatchObject({ ok: true })
+	expect(await verify({ sub: 'other' }, email)).toEqual({
+		ok: false,
+		error: 'oidc_sub_mismatch',
+	})
+	expect(
+		await verify({ sub: subject, email: 'other@acme.dev' }, email),
+	).toEqual({
+		ok: false,
+		error: 'oidc_email_mismatch',
+	})
+})
+
 test('rejects missing, malformed, forged, and disallowed-algorithm tokens', async () => {
 	const rsa = await rsaKey('rsa-1')
 	const attacker = await rsaKey('rsa-1')

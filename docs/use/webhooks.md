@@ -397,7 +397,7 @@ stores package-owned HMAC for `{ {webhookSecret} }` on apply.
 | Bitbucket Cloud                      | `hmac-sha256`, header `X-Hub-Signature`, `hex`, prefix `sha256=` (see [Bitbucket Cloud](#bitbucket-cloud))                               | Omit `secretName`; apply `{ {webhookSecret} }` |
 | Your own caller (script, server, CI) | `hmac-sha256`, header `x-kody-signature`, `hex`, prefix `sha256=` (see [Your own caller](#your-own-caller))                              | Omit `secretName`; apply `{ {webhookSecret} }` |
 | Google Pub/Sub push (OIDC token)     | `oidc-jwt`, Google issuer and JWKS URL, your audience, push service account `email` (see [Google Pub/Sub push](#google-pubsub-push))     | None: the issuer's public keys                 |
-| Any OIDC JWT sender                  | `oidc-jwt` with `issuer`, `jwksUrl`, `audience`, optional `email` (see [OIDC JWT senders](#oidc-jwt-senders-oidc-jwt))                   | None: the issuer's public keys                 |
+| Any OIDC JWT sender                  | `oidc-jwt` with `issuer`, `jwksUrl`, `audience`, and `sub` or `email` (see [OIDC JWT senders](#oidc-jwt-senders-oidc-jwt))               | None: the issuer's public keys                 |
 | A sender that cannot sign            | `{ "type": "url-secret" }` (see [Senders that cannot sign](#senders-that-cannot-sign-url-secret))                                        | The URL itself                                 |
 
 X Account Activity's `verification` block is on the
@@ -608,21 +608,27 @@ For any issuer with a JWKS that sends `Authorization: Bearer <jwt>`:
 	"issuer": "https://idp.example.com",
 	"jwksUrl": "https://idp.example.com/.well-known/jwks.json",
 	"audience": "https://hooks.example.com/acme-pubsub-push",
-	"email": "sender@example.com"
+	"sub": "push-sender-123"
 }
 ```
 
-- `issuer`, `jwksUrl` (public host) and `audience` are required absolute `https`
-  URLs. `iss` must equal `issuer`; `aud` must equal or contain `audience`.
-- `audience` is never derived from the request. Pick a stable value and never
-  include the minted URL or its secret (the manifest is not secret).
-- `email` (case insensitive) must match the token, and `email_verified: false`
-  is refused. Set it whenever the issuer signs for many senders. Google does, so
-  a Google webhook without `email` accepts other service accounts' tokens.
-- `RS256` and `ES256` only; `exp` (required), `nbf`, `iat` with 60 seconds of
-  skew.
-- JWKS cached per `max-age` (1 minute to 24 hours, 1 hour default); an unknown
-  `kid` refreshes at most once a minute; response under 64 KB, first 20 keys.
+- `issuer`, `jwksUrl` (public host), and `audience` are required absolute
+  `https` URLs. `iss` must equal `issuer`; `aud` must equal or contain
+  `audience`.
+- `audience` is never derived from the request. Use the same stable value on the
+  sender and in the manifest. Never include the minted URL or its secret.
+- Prefer `sub`: OIDC Core requires it in every ID token, and Kody matches it
+  exactly. You can pin `email` if the issuer provides it. Kody matches email
+  case insensitively and refuses explicitly unverified email claims. If you pin
+  both, both must match.
+- Validate and publish require a sender pin on new or changed OIDC verification.
+  Already-published webhooks with unchanged unpinned verification keep running
+  and show a warning until you publish a sender pin.
+- Kody accepts `RS256` and `ES256` only and checks `exp` (required), `nbf`, and
+  `iat` with 60 seconds of skew.
+- Kody caches JWKS per `Cache-Control: max-age` (1 minute to 24 hours, 1 hour
+  default). An unknown `kid` refreshes at most once a minute. Responses must be
+  under 64 KB; Kody reads at most 20 keys.
 
 Bad or missing tokens get 401 with no URL-secret fallback; a valid token on a
 wrong URL is 404. `Authorization` is not forwarded to the export.

@@ -115,6 +115,9 @@ test('package codemod engine covers lifecycle, drift, isolation, snapshot keys, 
 	})
 	expect(dryRun.summary).toMatchObject({ dry_run_ok: 1, clean: 1 })
 	expect(mocks.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
+	expect(
+		mocks.runRepoChecks.mock.calls.map(([input]) => input.sourceId),
+	).toEqual(['source-ambient', 'source-ambient'])
 
 	mockChecksByIndex((index) =>
 		index.includes('packageStorage().get')

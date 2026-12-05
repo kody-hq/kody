@@ -31,6 +31,7 @@ type PackageForksShell = {
 	viewerCanManage: boolean
 	viewerCanManageAccess: boolean
 	viewerCanSeeConnectedPeople: boolean
+	openMergeRequestCount?: number
 }
 
 export type PackageForksLoaderData = {

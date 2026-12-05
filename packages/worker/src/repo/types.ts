@@ -361,6 +361,7 @@ export type RepoExternalPublishResult =
 			/** Names stale static dependents still reading kept or removed mounts. */
 			secret_mount_compat?: string | null
 			allowed_packages_publish_notice?: string | null
+			oidc_webhook_publish_notice?: string
 	  }
 	| {
 			status: 'not_fast_forward'
@@ -389,6 +390,7 @@ export type RepoExternalPublishResult =
 			 * allowed-packages list excludes it.
 			 */
 			allowed_packages_publish_notice?: string | null
+			oidc_webhook_publish_notice?: string
 	  }
 	| {
 			status: 'protected'
@@ -400,6 +402,7 @@ export type RepoExternalPublishResult =
 			/** Names stale static dependents still reading kept or removed mounts. */
 			secret_mount_compat?: string | null
 			allowed_packages_publish_notice?: string | null
+			oidc_webhook_publish_notice?: string
 	  }
 	| {
 			status: 'approval_required'
@@ -409,6 +412,7 @@ export type RepoExternalPublishResult =
 			approval: CredentialNeedsApprovalRequired
 			secret_mount_compat?: string | null
 			allowed_packages_publish_notice?: string | null
+			oidc_webhook_publish_notice?: string
 	  }
 
 export type RepoSourceBootstrapResult = {
