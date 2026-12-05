@@ -388,6 +388,10 @@ test('credential.named works in ad hoc code and unshared personal packages only'
 	).resolves.toMatchObject({ body: { code: 'credential_denied' } })
 
 	const beaOrgId = personalOrgId(t.people.bea.personId)
+	await t.db
+		.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+		.bind(beaOrgId)
+		.run()
 	await t.storeKey({ ownerId: beaOrgId, name: 'my-key' })
 	const personalPackageId = await t.savePackage({
 		ownerId: beaOrgId,
@@ -867,6 +871,10 @@ test('an execution-context run routed for a trigger reads the same mapping layer
 
 test('a stored mapping stops applying when the need changes or is removed, and a corrupt row reads as unset', async () => {
 	const t = await setup()
+	await t.db
+		.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+		.bind(t.acmeId)
+		.run()
 	const keyA = await t.storeKey({ name: 'resend-a' })
 	await t.db
 		.prepare(
@@ -1375,6 +1383,7 @@ test('local CapabilityProxy reads the entry mapping from the signed binding, nev
 
 test('ownerCredentialForVisitors on a need grants no owner authority; the caller still resolves the credential', async () => {
 	const t = await setup()
+	mockNeeds([{ key: 'database', ownerCredentialForVisitors: true }])
 	await t.storeKey({
 		name: 'rooms-db',
 		provider: 'database',

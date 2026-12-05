@@ -94,6 +94,22 @@ vi.mock('#worker/package-registry/source.ts', () =>
 	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
 )
 
+vi.mock(
+	'#worker/credentials/credential-needs-closure.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/credentials/credential-needs-closure.ts')
+		>()),
+		loadPublishedCredentialNeeds: async () =>
+			['teamToken', 'futureToken', '1password'].map((key) => ({
+				key,
+				provider: key,
+				description: 'Credential fixture',
+				multiple: false,
+			})),
+	}),
+)
+
 vi.mock('#worker/email/mailbox-internal-read.ts', () => ({
 	listInternalEmailAttachmentsForMessage: async () => [],
 }))
