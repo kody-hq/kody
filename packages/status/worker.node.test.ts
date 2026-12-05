@@ -65,6 +65,8 @@ test.each([
 	'/health',
 	'/status.json?component=app&tag=a%2Fb&tag=c',
 	'/status-breakout.js',
+	'/status.webmanifest',
+	'/ops-sw.js',
 ])(
 	'redirects legacy status requests for %s without changing the path or query',
 	async (path) => {
@@ -89,6 +91,37 @@ test('serves static assets on the canonical host', async () => {
 	expect(fetch).toHaveBeenCalledWith(request)
 	expect(response).toBe(asset)
 })
+
+test.each([
+	'/status.webmanifest',
+	'/ops-sw.js',
+	'/ops-notifications.js',
+	'/status-icon.svg',
+])('serves the ops PWA asset %s on the canonical host', async (path) => {
+	const request = workerRequest(`https://status.kody.build${path}`)
+	const asset = new Response('asset contents')
+	const fetch = vi.fn().mockResolvedValue(asset)
+	expect(await worker.fetch(request, { ...env(), ASSETS: { fetch } })).toBe(
+		asset,
+	)
+	expect(fetch).toHaveBeenCalledWith(request)
+})
+
+test.each(['status.kody.codes', 'status.kody.build'])(
+	'dispatches ops subscription maintenance on %s without redirecting',
+	async (host) => {
+		const bindings = env()
+		const response = await worker.fetch(
+			workerRequest(`https://${host}/__maintenance/ops-notifications`, {
+				method: 'POST',
+			}),
+			bindings,
+		)
+		expect(response.status).toBe(503)
+		expect(response.headers.get('Location')).toBeNull()
+		expect(bindings.ASSETS.fetch).not.toHaveBeenCalled()
+	},
+)
 
 test.each(['status.kody.codes', 'status.kody.build'])(
 	'handles authenticated maintenance POSTs on %s without redirecting',

@@ -6,6 +6,10 @@
 import type { ExecuteHealthSnapshot } from './execute-health.ts'
 import type { IncidentRetrospective } from './retrospective.ts'
 import type { ProviderIncident } from './provider-incidents.ts'
+import type {
+	ManualIncident,
+	PublicStatusComponentId,
+} from '@kody-internal/shared/status-manual-incident.ts'
 
 export type { ExecuteHealthSnapshot, ProviderIncident }
 
@@ -13,13 +17,17 @@ export const statusComponents = [
 	{ id: 'app', name: 'App & API' },
 	{ id: 'mcp', name: 'MCP endpoint' },
 	{ id: 'package_apps', name: 'Package runtime' },
+	{ id: 'package_execution', name: 'Package execution' },
 	{ id: 'jobs', name: 'Jobs' },
 	{ id: 'app_db', name: 'Primary database' },
 	// AUDIT_DB is fail-open operator evidence on /health/components only;
 	// it is not a public status card.
 	{ id: 'kv', name: 'Key-value storage' },
 	{ id: 'assets', name: 'Asset storage' },
-] as const
+] as const satisfies ReadonlyArray<{
+	id: PublicStatusComponentId
+	name: string
+}>
 
 export type StatusComponentId = (typeof statusComponents)[number]['id']
 
@@ -75,6 +83,7 @@ export type ComponentSnapshot = {
 	id: StatusComponentId
 	name: string
 	status: ComponentStatus
+	description?: string
 	latencyMs: number | null
 	uptimePct: number | null
 	days: Array<ComponentDayStat>
@@ -86,6 +95,7 @@ export type StatusSnapshot = {
 	components: Array<ComponentSnapshot>
 	openIncidents: Array<IncidentView>
 	recentIncidents: Array<IncidentView>
+	manualIncidents?: Array<ManualIncident>
 	/**
 	 * Cloudflare Statuspage incidents that affect products kody runs on.
 	 * Null when the feed is unavailable or the cache is too stale — the page

@@ -82,6 +82,38 @@ const missing = (html: string, fragments: Array<string>) =>
 	fragments.filter((fragment) => !html.includes(fragment))
 const commitUrl = 'https://github.com/kody-hq/kody/commit/'
 
+test('manual copy uses safe Markdown and includes a public incident timeline and PWA enrollment', () => {
+	const startedAt = '2026-08-04T12:00:00.000Z'
+	const html = renderStatusPage(
+		snapshot({
+			manualIncidents: [
+				{
+					id: 8,
+					startedAt,
+					resolvedAt: null,
+					title: 'Some requests delayed',
+					bodyMarkdown:
+						'A **delay** occurred. <script>alert(1)</script> [unsafe](javascript:alert(1)) [safe](https://example.com/)',
+					impact: 'degraded',
+					components: ['package_execution'],
+					updates: [
+						{ at: startedAt, action: 'create', note: 'Investigating.' },
+					],
+				},
+			],
+		}),
+	)
+	expect(html).toContain('id="manual-incident-8"')
+	expect(html).toContain('Degraded performance · Package execution')
+	expect(html).toContain('<strong>delay</strong>')
+	expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+	expect(html).not.toContain('href="javascript:')
+	expect(html).toContain('href="https://example.com/"')
+	expect(html).toContain('Opened: Investigating.')
+	expect(html).toContain('href="/status.webmanifest"')
+	expect(html).toContain('adminStatusPushEnrollment')
+})
+
 test('status page renders components, incidents, unknown state, and escapes detail html', () => {
 	const healthy = renderStatusPage(snapshot())
 	expect(
