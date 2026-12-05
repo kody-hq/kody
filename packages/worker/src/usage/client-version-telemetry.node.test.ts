@@ -83,7 +83,7 @@ test('deduplicates same-day writes and Analytics Engine points, including across
 	const sighting = { ...frame, headers, userId }
 	await Promise.all([record(sighting), record(sighting)])
 	expect(queries).toHaveLength(1)
-	expect(userId).toHaveBeenCalledTimes(1)
+	expect(userId).toHaveBeenCalledTimes(2)
 	await createClientVersionRecorder()(sighting)
 	expect(writeDataPoint).toHaveBeenCalledTimes(1)
 	expect(writeDataPoint).toHaveBeenCalledWith({
@@ -108,6 +108,31 @@ test('deduplicates same-day writes and Analytics Engine points, including across
 			last_seen_at: nextDay.toISOString(),
 		},
 	])
+	expect(writeDataPoint).toHaveBeenCalledTimes(2)
+})
+
+test('desktop sign-in attributes an existing same-day sighting without a second analytics point', async () => {
+	const { frame, sqlite, writeDataPoint } = fixture()
+	const desktop = new Headers(headers)
+	desktop.set('x-kody-client', 'desktop')
+	desktop.set('x-kody-client-platform', 'darwin/arm64')
+	const record = createClientVersionRecorder()
+	const sighting = { ...frame, surface: 'website' as const, headers: desktop }
+	await record({ ...sighting, userId: () => null })
+	await record({ ...sighting, userId: () => 'desktop-user' })
+	const row = sqlite.prepare(
+		'SELECT user_id, last_seen_at FROM client_installs',
+	)
+	expect(row.get()).toEqual({
+		user_id: 'desktop-user',
+		last_seen_at: now.toISOString(),
+	})
+	expect(writeDataPoint).toHaveBeenCalledTimes(1)
+	await record({ ...sighting, now: nextDay, userId: () => null })
+	expect(row.get()).toEqual({
+		user_id: 'desktop-user',
+		last_seen_at: nextDay.toISOString(),
+	})
 	expect(writeDataPoint).toHaveBeenCalledTimes(2)
 })
 

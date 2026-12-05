@@ -109,7 +109,7 @@ function upsertSql(installed: boolean) {
 			built_at = CASE WHEN client_installs.version = excluded.version
 				THEN coalesce(excluded.built_at, client_installs.built_at) ELSE excluded.built_at END,
 			platform = coalesce(excluded.platform, client_installs.platform),
-			user_id = excluded.user_id,
+			user_id = coalesce(excluded.user_id, client_installs.user_id),
 			last_seen_at = excluded.last_seen_at
 		WHERE client_installs.last_seen_at < ?`
 }
@@ -139,16 +139,16 @@ export function createClientVersionRecorder() {
 				cache = { day, keys: new Set() }
 				seen.set(db, cache)
 			}
-			const userId = installId ? null : await input.userId()
+			const userId = await input.userId()
 			if (!installId && !userId) return
 			const key = installId
-				? `${client}:install:${installId}`
+				? `${client}:install:${installId}:${userId ?? ''}`
 				: `${client}:user:${userId}`
 			if (cache.keys.has(key)) return
 			if (cache.keys.size >= deduplicationLimit) cache.keys.clear()
 			cache.keys.add(key)
 			try {
-				const actor = installId ? await input.userId() : userId
+				const dayStart = `${day}T00:00:00.000Z`
 				const result = await runOnD1Primary(() =>
 					db
 						.prepare(installId ? installedUpsert : userOnlyUpsert)
@@ -158,13 +158,24 @@ export function createClientVersionRecorder() {
 							version,
 							builtAt,
 							platform,
-							actor,
+							userId,
 							timestamp,
 							timestamp,
-							`${day}T00:00:00.000Z`,
+							dayStart,
 						)
 						.run(),
 				)
+				if (!result.meta.changes && installId && userId) {
+					await runOnD1Primary(() =>
+						db
+							.prepare(`UPDATE client_installs SET user_id = ?
+								WHERE client = ? AND install_id = ?
+								AND last_seen_at >= ? AND last_seen_at <= ?
+								AND user_id IS NOT ?`)
+							.bind(userId, client, installId, dayStart, timestamp, userId)
+							.run(),
+					)
+				}
 				// The SQL guard also deduplicates across isolates. AE contains no
 				// IPs, hostnames, query text, credentials, emails or identifiers.
 				if (result.meta.changes) {
