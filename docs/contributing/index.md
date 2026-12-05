@@ -98,7 +98,8 @@ Docs for people and agents changing this repository. Served product docs live in
   [backup and disaster recovery](./disaster-recovery.md),
   [dead-letter queues](./dead-letter-queues.md),
   [account write-lease repair](./account-write-lease-repair.md),
-  [org resource transfer](./org-resource-transfer.md)
+  [org resource transfer](./org-resource-transfer.md),
+  [package transfer](./package-transfer.md)
 
 ## Architecture and contracts
 

@@ -19,6 +19,7 @@ import {
 	readOrgAccessEpoch,
 } from '#app/package-app-access-decision.ts'
 import {
+	resolveCurrentPackageAppOwner,
 	resolvePackageAppOrgOwnerByHandle,
 	type PackageAppOrgOwner,
 } from '#app/package-app-owner.ts'
@@ -124,6 +125,8 @@ export type AppVisitAuthorization =
 			app: SavedPackageRecord | null
 			/** True when the slug is a retired name for `app`. */
 			retiredSlug: boolean
+			/** True when `app` moved to `owner` from the org the handle named. */
+			movedFromHost: boolean
 			/** The person, with their role in the owning org and any profile. */
 			visitor: RuntimePackageAppVisitor
 			/** The org billed for this visit's metered work (ADR 0095). */
@@ -166,11 +169,11 @@ export async function authorizeAppVisit(input: {
 	appSlug?: string | null
 }): Promise<AppVisitAuthorization> {
 	const { env, callerRequest } = input
-	const owner = await resolvePackageAppOrgOwnerByHandle({
+	const hostOwner = await resolvePackageAppOrgOwnerByHandle({
 		env,
 		handle: input.ownerHandle,
 	})
-	if (!owner) return { kind: 'not-found' }
+	if (!hostOwner) return { kind: 'not-found' }
 	const slug = input.appSlug?.trim()
 	// Independent reads run together; outcomes are taken in order, so a
 	// failure or a miss resolves exactly as sequential reads would.
@@ -178,15 +181,25 @@ export async function authorizeAppVisit(input: {
 		slug
 			? resolveSavedPackageForPackageAppSlug({
 					db: env.APP_DB,
-					userId: owner.userId,
+					userId: hostOwner.userId,
 					slug,
 				})
 			: null,
-		readOrgAccessEpoch(env.APP_DB, owner.userId),
+		readOrgAccessEpoch(env.APP_DB, hostOwner.userId),
 	])
 	const lookup = settledValue(lookupRead)
 	const app = lookup?.savedPackage ?? null
-	const epoch = settledValue(epochRead)
+	// A package moved through an owner redirect is visited in its current org.
+	const owner = await resolveCurrentPackageAppOwner({
+		env,
+		hostOrg: hostOwner,
+		savedPackage: app,
+	})
+	if (!owner) return { kind: 'not-found' }
+	const epoch =
+		owner === hostOwner
+			? settledValue(epochRead)
+			: await readOrgAccessEpoch(env.APP_DB, owner.userId)
 	if (epoch === null) return { kind: 'not-found' }
 	const actor = callerRequest.actor
 	if (!actor) return { kind: 'forbidden', owner, app, error: null }
@@ -266,6 +279,7 @@ export async function authorizeAppVisit(input: {
 		owner,
 		app,
 		retiredSlug: lookup?.retired === true,
+		movedFromHost: owner !== hostOwner,
 		visitor,
 		billedOrgId: billing?.orgId ?? owner.userId,
 		needsRunConsent,

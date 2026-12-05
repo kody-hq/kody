@@ -30,6 +30,7 @@ import {
 	readWebhookInvocationError,
 	readWebhookInvocationResult,
 	recordWebhookDelivery,
+	withCurrentEndpointOwner,
 } from './delivery.ts'
 import {
 	deleteWebhookDispatchPayload,
@@ -362,6 +363,8 @@ async function parkInvokeDeadline(input: {
 type DispatchAttempt = {
 	queueMessage: Message<unknown>
 	message: WebhookDispatchQueueMessage
+	/** Owner the delivery was queued under; its KV payload and park marker keys use it. */
+	queuedMessage: WebhookDispatchQueueMessage
 	delivery: AckWebhookDelivery
 	attempts: number
 	attemptStartedAt: string
@@ -401,16 +404,18 @@ async function decideWebhookDispatch(
 	queueMessage: Message<unknown>,
 	env: Env,
 ): Promise<QueueDisposition> {
-	const message = parseWebhookDispatchQueueMessage(queueMessage.body)
-	if (!message) {
+	const parsed = parseWebhookDispatchQueueMessage(queueMessage.body)
+	if (!parsed) {
 		reportConsumerError('webhook-dispatch-message-invalid', {
 			queueMessageId: queueMessage.id,
 		})
 		return { kind: 'ack' }
 	}
+	const message = await withCurrentEndpointOwner(parsed, env)
 	const attempt: DispatchAttempt = {
 		queueMessage,
 		message,
+		queuedMessage: parsed,
 		delivery: ackDeliveryFromMessage(message),
 		attemptStartedAt: new Date().toISOString(),
 		attempts: (message.priorAttempts ?? 0) + queueMessage.attempts,
@@ -487,14 +492,14 @@ async function pastBudget(
  * an automatic rerun. A first attempt (including a DLQ replay) never checks.
  */
 async function parkPending(
-	{ queueMessage, message }: DispatchAttempt,
+	{ queueMessage, message, queuedMessage }: DispatchAttempt,
 	env: Env,
 ): Promise<DispatchDecision | null> {
 	try {
 		const pending = await withDeadline(kvDeadline('read park marker'), () =>
 			readWebhookDispatchParkPending({
 				kv: env.BUNDLE_ARTIFACTS_KV,
-				userId: message.endpoint.userId,
+				userId: queuedMessage.endpoint.userId,
 				deliveryId: message.deliveryId,
 			}),
 		)
@@ -566,15 +571,19 @@ async function dispatchAttempt(
 	attempt: DispatchAttempt,
 	env: Env,
 ): Promise<DispatchDecision> {
-	const { queueMessage, message, attempts } = attempt
+	const { queueMessage, message, queuedMessage, attempts } = attempt
 	const hydrated = await withDeadline(kvDeadline('load payload'), () =>
 		hydrateWebhookDispatchQueueMessage({
-			message,
+			message: queuedMessage,
 			kv: env.BUNDLE_ARTIFACTS_KV,
 		}),
 	)
 	if (!hydrated) return payloadMissing(attempt, env)
-	const outcome = await processWebhookDispatch(hydrated, env, { attempts })
+	const outcome = await processWebhookDispatch(
+		{ ...hydrated, endpoint: message.endpoint },
+		env,
+		{ attempts },
+	)
 	if (outcome === 'retry') return { kind: 'retry', reason: 'invocation_retry' }
 	if (outcome === 'park') return { kind: 'park' }
 	const payloadKvKey = message.payloadKvKey
@@ -749,11 +758,11 @@ async function recordExhausted(
  * it too), so the replay executes.
  */
 async function parkDelivery(
-	{ queueMessage, message, attempts }: DispatchAttempt,
+	{ queueMessage, message, queuedMessage, attempts }: DispatchAttempt,
 	env: Env,
 ): Promise<QueueDisposition> {
 	const kv = env.BUNDLE_ARTIFACTS_KV
-	const userId = message.endpoint.userId
+	const userId = queuedMessage.endpoint.userId
 	const deliveryId = message.deliveryId
 	try {
 		const payloadKvKey = message.payloadKvKey

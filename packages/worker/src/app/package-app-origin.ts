@@ -40,13 +40,14 @@ import type {
 	VerifiedOrgCustomHostname,
 	VerifiedPackageAppCustomHostname,
 } from '#worker/package-app-custom-hostnames/types.ts'
-import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import {
+	type PackageAppSlugLookup,
 	cacheSourceRow,
 	getCachedSourceRow,
 	invokeContractFreshnessTtlMs,
 	sourceRowCacheVersion,
 } from '#worker/package-invocations/invoke-contract-cache.ts'
+import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import { getCommunityListingByOwnerAndPackage } from '#worker/community/repo.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
@@ -91,7 +92,11 @@ import {
 	handlePackageAppOauthHostAuth,
 	isPackageAppOauthHostAuthPath,
 } from '#app/package-app-oauth-host-auth.ts'
-import { resolvePackageAppOrgOwnerByHandle } from '#app/package-app-owner.ts'
+import {
+	type PackageAppOrgOwner,
+	resolveCurrentPackageAppOwner,
+	resolvePackageAppOrgOwnerByHandle,
+} from '#app/package-app-owner.ts'
 import { readPackageAppAdmission } from '#app/package-app-admission.ts'
 import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
 import {
@@ -606,6 +611,29 @@ async function anonymousRoutingAdmission(input: {
 	return createPackageAppAdmissionRead(input)
 }
 
+function currentPackageAppOwner(
+	env: Env,
+	hostOrg: PackageAppOrgOwner,
+	lookup: PackageAppSlugLookup | null,
+) {
+	return resolveCurrentPackageAppOwner({
+		env,
+		hostOrg,
+		savedPackage: lookup?.savedPackage,
+	})
+}
+
+/** The path a moved package serves under: its current owner's handle. */
+function packagePathForOwner(
+	packagePath: PackageAppPath,
+	handle: string,
+	owner: { username: string },
+): PackageAppPath {
+	return owner.username === handle
+		? packagePath
+		: { ...packagePath, username: owner.username }
+}
+
 function resolveHostAdmissionOrg(
 	env: Env,
 	handle: string,
@@ -844,21 +872,23 @@ async function handleAppOriginPackageAppPath(input: {
 	)
 	if (retiredRedirect) return retiredRedirect
 
-	const org = await pushServerTiming(serverTiming, 'org', () =>
+	const hostOrg = await pushServerTiming(serverTiming, 'org', () =>
 		resolvePackageAppOrgOwnerByHandle({
 			env,
 			handle: packagePath.username,
 		}),
 	)
-	const slugLookup = org
+	const slugLookup = hostOrg
 		? await pushServerTiming(serverTiming, 'appSlug', () =>
 				resolveSavedPackageForPackageAppSlug({
 					db: env.APP_DB,
-					userId: org.userId,
+					userId: hostOrg.userId,
 					slug: packagePath.kodyId,
 				}),
 			)
 		: null
+	const org =
+		hostOrg && (await currentPackageAppOwner(env, hostOrg, slugLookup))
 	// The approved commit and the visitor's access are independent reads;
 	// outcomes are taken in the original order.
 	const [approvedCommitRead, userRead] = await Promise.allSettled([
@@ -1200,19 +1230,21 @@ async function serveInternetVisiblePackageApp(input: {
 	 */
 	consentPrincipal?: RuntimePackageAppIdentity | null
 }): Promise<Response | null> {
-	const org = await pushServerTiming(input.serverTiming, 'org', () =>
+	const hostOrg = await pushServerTiming(input.serverTiming, 'org', () =>
 		resolveHostAdmissionOrg(input.env, input.handle, input.admission),
 	)
-	if (!org) return null
+	if (!hostOrg) return null
 	const lookup = await pushServerTiming(input.serverTiming, 'appSlug', () =>
 		resolveHostAdmissionSlug(
 			input.env,
-			org.userId,
+			hostOrg.userId,
 			input.packagePath.kodyId,
 			input.admission,
 		),
 	)
 	if (!lookup) return null
+	const org = await currentPackageAppOwner(input.env, hostOrg, lookup)
+	if (!org) return null
 	const { savedPackage } = lookup
 	const { admission } = input
 	const readAdmissionForPackage = admission
@@ -1333,7 +1365,10 @@ async function serveInternetVisiblePackageApp(input: {
 		...(admission?.boundPackageId ? { resolvedSlug: lookup } : {}),
 		...(resolvedManifestSource && { resolvedManifestSource }),
 		anonymousAssetRequest: input.anonymousAssetRequest,
-		packagePath: input.packagePath,
+		packagePath:
+			org === hostOrg
+				? input.packagePath
+				: { ...input.packagePath, username: org.username },
 		serverTiming: input.serverTiming,
 	})
 	// A response that may name the visitor must never reach a shared cache.
@@ -1505,14 +1540,16 @@ async function servePackageAppForSession(input: {
 			}),
 		)
 		if (claims) {
-			const org = await resolvePackageAppOrgOwnerByHandle({ env, handle })
+			const hostOrg = await resolvePackageAppOrgOwnerByHandle({ env, handle })
 			const app =
-				org &&
+				hostOrg &&
 				(await resolveSavedPackageForPackageAppSlug({
 					db: env.APP_DB,
-					userId: org.userId,
+					userId: hostOrg.userId,
 					slug: packagePath.kodyId,
 				}))
+			const org =
+				hostOrg && (await currentPackageAppOwner(env, hostOrg, app || null))
 			if (!org) {
 				return createUnmatchedPackageAppPathResponse()
 			}
@@ -1610,7 +1647,7 @@ async function servePackageAppForSession(input: {
 					handle,
 					kodyId: packagePath.kodyId,
 				}),
-				packagePath,
+				packagePath: packagePathForOwner(packagePath, handle, ticket.owner),
 				serverTiming,
 			})
 			return deferPackageAppResponseRewrite(response, {
@@ -1659,7 +1696,7 @@ async function servePackageAppForSession(input: {
 						kodyId: packagePath.kodyId,
 					})
 				: null,
-			packagePath,
+			packagePath: packagePathForOwner(packagePath, handle, authorized.owner),
 			serverTiming,
 			// Agents never give consent: a missing one is reported, not offered.
 			...(authorized.agent ? { dispatch: { agent: true } } : {}),
@@ -2028,8 +2065,11 @@ async function handleOrgCustomHostnameRequest(input: {
 				slug: packagePath.kodyId,
 			}),
 	)
+	// A package that moved to another org through an owner redirect is not
+	// served here: this origin is shared by every app of the mapped org.
 	if (
 		!slugLookup ||
+		slugLookup.savedPackage.userId !== mapping.orgId ||
 		!slugLookup.savedPackage.hasApp ||
 		slugLookup.savedPackage.isInternetVisible
 	) {

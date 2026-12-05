@@ -202,32 +202,40 @@ export async function insertSavedPackage(
 ): Promise<boolean> {
 	const now = new Date().toISOString()
 	const kodyId = getPackageNameLeaf(row.name)
-	await db
-		.prepare(
-			`INSERT INTO saved_packages (
+	// A new package takes back a name a transferred package left in this org,
+	// so the cross-org redirect ends in the same write (like GitHub).
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO saved_packages (
 				id, user_id, name, kody_id, description, tags_json, search_text,
 				source_id, has_app, has_skills, hidden, is_private,
 				is_internet_visible, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			row.id,
-			row.user_id,
-			row.name,
-			kodyId,
-			row.description,
-			row.tags_json,
-			row.search_text ?? null,
-			row.source_id,
-			row.has_app,
-			row.has_skills,
-			row.hidden ?? 0,
-			row.is_private ?? 1,
-			row.is_internet_visible ?? 0,
-			row.created_at ?? now,
-			row.updated_at ?? now,
-		)
-		.run()
+			)
+			.bind(
+				row.id,
+				row.user_id,
+				row.name,
+				kodyId,
+				row.description,
+				row.tags_json,
+				row.search_text ?? null,
+				row.source_id,
+				row.has_app,
+				row.has_skills,
+				row.hidden ?? 0,
+				row.is_private ?? 1,
+				row.is_internet_visible ?? 0,
+				row.created_at ?? now,
+				row.updated_at ?? now,
+			),
+		db
+			.prepare(
+				`DELETE FROM package_owner_redirects WHERE old_owner_id = ? AND old_slug = ?`,
+			)
+			.bind(row.user_id, kodyId),
+	])
 	if (options?.stamp === false) return false
 	return await stampFirstSavedPackage(
 		db,
@@ -540,8 +548,10 @@ export type SavedPackageRefLookup = {
 	match?: 'any' | 'slug'
 	/**
 	 * When no live package owns the slug, follow `package_slug_redirects` to
-	 * the package that retired it. Only for URLs third parties hold on to
-	 * (webhook ingress, invocation, public pages); collision checks must not.
+	 * the package that retired it, then `package_owner_redirects` to a package
+	 * moved to another org (the row then has the new owner). Only for URLs
+	 * third parties hold on to (webhook ingress, invocation, public pages);
+	 * collision checks must not.
 	 */
 	followRedirects?: boolean
 }
@@ -616,6 +626,30 @@ async function findSavedPackageIdBySlugRedirect(
 	return row?.package_id ?? null
 }
 
+/**
+ * Package a selected-package transfer moved out of `userId` under this slug
+ * (`package_owner_redirects`). The row lives until the old org creates or
+ * receives a package with the slug, like a GitHub repo transfer.
+ */
+export async function findSavedPackageIdByOwnerRedirect(
+	db: D1Database,
+	input: { userId: string; ref: string },
+): Promise<string | null> {
+	const ref = input.ref.trim()
+	const slug = (
+		ref.startsWith('@') ? getPackageNameLeaf(ref) : ref
+	).toLowerCase()
+	if (!kodyPackageIdPattern.test(slug)) return null
+	const row = await db
+		.prepare(
+			`SELECT package_id FROM package_owner_redirects
+			 WHERE old_owner_id = ? AND old_slug = ?`,
+		)
+		.bind(input.userId, slug)
+		.first<{ package_id: string }>()
+	return row?.package_id ?? null
+}
+
 async function resolveSavedPackageRefRow(
 	db: D1Database,
 	input: SavedPackageRefLookup & { columns: string; joins: string },
@@ -635,7 +669,14 @@ async function resolveSavedPackageRefRow(
 		.first<Record<string, unknown>>()
 	if (live || !input.followRedirects) return live ?? null
 	const packageId = await findSavedPackageIdBySlugRedirect(db, input)
-	if (!packageId) return null
+	if (!packageId) {
+		const movedId = await findSavedPackageIdByOwnerRedirect(db, input)
+		if (!movedId) return null
+		return await db
+			.prepare(select('saved_packages.id = ?', 'saved_packages.id'))
+			.bind(movedId)
+			.first<Record<string, unknown>>()
+	}
 	const redirected = await db
 		.prepare(
 			select(

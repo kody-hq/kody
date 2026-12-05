@@ -29,6 +29,7 @@ import {
 	readOnlyStorageSqlDeniedMessage,
 	StorageRunner,
 	storageRunnerRpc,
+	storageRunnerTransferStub,
 	storageValueNotCloneableMessage,
 } from './storage-runner.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -195,6 +196,35 @@ test('storage runner exportStorage with maxBytes pages large values in bounded c
 	const unbounded = await runner.exportStorage({ pageSize: 250 })
 	expect(unbounded.entries.map((entry) => entry.key)).toEqual(seen)
 	expect(unbounded.truncated).toBe(false)
+})
+
+test('a frozen storage runner still exports and clears for the transfer but refuses package reads and clears', async () => {
+	await ensureStorageRunnerTestSchema()
+	const storageId = createExecuteStorageId()
+	const runner = runnerFor('user-frozen-transfer', storageId)
+	const transfer = storageRunnerTransferStub({
+		env,
+		userId: ownerIdFromStored('user-frozen-transfer'),
+		storageId,
+	})
+	await runner.setValue({ key: 'kept', value: 1 })
+	await transfer.freezeForTransfer({ ttlMs: 60_000 })
+	await expect(transfer.exportStorage({ pageSize: 10 })).resolves.toMatchObject(
+		{
+			entries: [{ key: 'kept', value: 1 }],
+		},
+	)
+	await expect(runner.listValues({ pageSize: 10 })).rejects.toThrow(
+		/storage_moving/,
+	)
+	await expect(runner.clearStorage()).rejects.toThrow(/storage_moving/)
+	await expect(transfer.clearStorageForTransfer()).resolves.toEqual({
+		ok: true,
+	})
+	await transfer.unfreezeForTransfer()
+	await expect(runner.listValues({ pageSize: 10 })).resolves.toMatchObject({
+		entries: [],
+	})
 })
 
 test('storage runner write tools enforce storage byte entitlements for planned users', async () => {

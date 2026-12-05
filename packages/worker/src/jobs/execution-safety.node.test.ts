@@ -173,6 +173,10 @@ test('transient platform failures are classified for same-occurrence backoff', (
 			'Unable to verify the storage byte entitlement because the bucket estimate for storageId "package:1" could not be read after 4 attempts.',
 			true,
 		],
+		[
+			'storage_moving: this package storage is moving to another org; retry shortly.',
+			true,
+		],
 		['user code failed', false],
 	] as const) {
 		expect(isTransientJobExecutionError(new Error(message))).toBe(transient)

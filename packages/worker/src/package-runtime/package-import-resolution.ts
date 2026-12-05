@@ -1,5 +1,10 @@
 import { getOrgById } from '#worker/orgs/repo.ts'
-import { getSavedPackageByName } from '#worker/package-registry/repo.ts'
+import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
+import {
+	findSavedPackageIdByOwnerRedirect,
+	getSavedPackageById,
+	getSavedPackageByName,
+} from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
 	checkPermission,
@@ -50,6 +55,40 @@ export type KodyPackageSpecifier = {
  */
 export type ResolvedPackageImport = {
 	row: SavedPackageRecord
+	/** Set when the specifier resolved through a package-transfer redirect. */
+	deprecation?: string
+}
+
+/**
+ * A package moved to the caller's org from another org still resolves under
+ * its old `@old-org/name`, with a deprecation naming the new specifier. Only
+ * callers in the package's new org follow it: imports never cross orgs.
+ */
+async function resolveTransferredPackageImport(input: {
+	db: D1Database
+	userId: string
+	packageName: string
+}): Promise<ResolvedPackageImport | null> {
+	const scope = input.packageName.slice(1).split('/')[0] ?? ''
+	if (!scope) return null
+	const oldOwner = await findPublicOwnerIdentityByHandle({
+		db: input.db,
+		handle: scope,
+	})
+	if (!oldOwner || oldOwner.ownerId === input.userId) return null
+	const packageId = await findSavedPackageIdByOwnerRedirect(input.db, {
+		userId: oldOwner.ownerId,
+		ref: input.packageName,
+	})
+	if (!packageId) return null
+	const row = await getSavedPackageById(input.db, {
+		userId: input.userId,
+		packageId,
+	})
+	if (!row) return null
+	const deprecation = `kody:${input.packageName} moved to kody:${row.name}; update the import (the old name stops resolving if @${scope} creates a package with that name).`
+	console.warn('package-import-redirect', { deprecation })
+	return { row, deprecation }
 }
 
 function unsupportedSpecifierError(specifier: string) {
@@ -101,16 +140,29 @@ export async function resolveSavedPackageImport(input: {
 		userId: input.userId,
 		name: parsed.packageName,
 	})
-	if (!own) return null
+	const transferred = own
+		? null
+		: await resolveTransferredPackageImport({
+				db: input.db,
+				userId: input.userId,
+				packageName: parsed.packageName,
+			})
+	const resolved = own ?? transferred?.row
+	if (!resolved) return null
+	const result: ResolvedPackageImport = transferred ?? { row: resolved }
 	const access = getRequestPermissions()
 	// Outside a request binding (jobs, apps, nested runtimes) → allow.
-	if (!access) return { row: own }
+	if (!access) return result
 	const decision = checkPermission(
 		access,
 		'package:execute',
-		packageResource({ id: own.id, userId: own.userId, label: own.name }),
+		packageResource({
+			id: resolved.id,
+			userId: resolved.userId,
+			label: resolved.name,
+		}),
 	)
-	if (decision.allowed) return { row: own }
+	if (decision.allowed) return result
 	// A package under another org's storage stays "not found". A credential
 	// scope denial must name the missing scope (CLI package-graph needs it).
 	if (decision.error.code === 'wrong_org') return null

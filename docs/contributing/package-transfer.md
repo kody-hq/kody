@@ -1,0 +1,116 @@
+# Package transfer
+
+`adminPackageTransfer` moves selected packages from one org to another. It
+shares the [org resource transfer](./org-resource-transfer.md) engine (write
+leases, R2 backup, storage copy, job hand-off, one D1 batch, audit, post-commit
+refresh) and narrows it to the packages you name. The acting admin must own both
+orgs.
+
+```ts
+await kody.adminPackageTransfer({
+	fromOrgId: 'org_source',
+	toOrgId: 'org_target',
+	packageIds: ['package-id-1', 'package-id-2'],
+	mode: 'dry-run', // then 'apply'
+	// On apply: the fingerprint of the dry-run you reviewed.
+	expectedFingerprint: undefined,
+})
+```
+
+The package-specific parts live in `packages/worker/src/package-transfer/`.
+
+## What moves and what stays
+
+The package id stays the same. The package becomes `@<target>/<kody_id>`.
+
+Moves with the package: code and git history, published versions and artifacts,
+package storage, package jobs, webhooks, subscriptions and other enablements,
+the community listing (same id, ratings, forks), follows, and grants on the
+package, its app, and its jobs.
+
+Stays in the source org, listed in the dry run with a set or connect link in the
+target:
+
+- package-scoped secrets and credential mappings
+- repos, integrations, BYO OAuth apps, MCP servers, and org-wide secrets
+- team and member access
+
+Webhook URLs and signing keep working: each endpoint's sealed URL and
+verification secrets are resealed in place for the target owner.
+
+## Old names
+
+The transfer writes one `package_owner_redirects` row per old slug, keyed by the
+source org. Like a GitHub repo transfer:
+
+- Old URLs keep serving: webhook ingress (in place), app hosts (in place),
+  package and listing pages (redirect to the new pair).
+- Old `kody:@<source>/<name>` imports keep resolving with a deprecation warning,
+  but only for callers in the target org. Imports never cross orgs.
+- The redirect lasts until a package with that slug is created in, renamed to,
+  or moved into the source org. That drops the row and the new package wins.
+  `packageSave` warns the creator with a follower count, never who follows.
+- Moving the package back restores its old name and drops the redirect.
+
+## Dry-run blockers
+
+- `old_org_importer`: a package that stays imports a moved one. Move both.
+- `old_org_source_reference` (warning): code in a package that stays names a
+  moved package's `kody:` specifier, including a dynamic `import()`. The scan
+  reads published code, so it cannot catch specifiers built at runtime.
+- `event_edge_broken`: a subscriber and its emitter would end up in different
+  orgs, or a platform-topic subscriber would leave a first-party org for one
+  that is not. Move emitters with their subscribers.
+- `webhook_signing_secret_missing`: a webhook verifies with a secret that has no
+  sealed snapshot and is not set in the target.
+- `package_not_in_source`: an id is not a live package of the source org.
+
+Warnings list package secrets and credentials to set again, redirects a move
+ends, the new app host (add it to any OAuth provider redirect URIs), packages
+that turn private until re-reviewed, and the manifest scope to update on the
+next publish.
+
+## Apply
+
+Apply refuses on any clash, blocker, or fingerprint drift. Each package and job
+StorageRunner is frozen for the copy and commit. Storage calls in that window
+fail with `storage_moving`, which is a retryable infrastructure code: ack
+webhook deliveries go back to `queued` and retry, sync webhooks answer 503 so
+the sender retries, and job runs back off and retry the same occurrence. Then
+ownership switches in one D1 batch with the redirect rows, a `package_transfers`
+record, and `org.packages_transferred_out` / `org.packages_transferred_in` audit
+events on both orgs.
+
+## First-party orgs
+
+Create the org with the normal `orgCreate`. Site admins skip the name policy
+there, so a reserved `kody-*` handle works and the skip is audit-logged (see
+[security](./security.md)). Comp the new org with the same manual plan as the
+`kody` org (`pro`, from `adminOrgGet({ org: 'kody' })`):
+
+```ts
+await kody.adminOrgPlanSet({
+	org: 'kody-ops',
+	plan: 'pro',
+	reason: 'First-party org, comped like kody',
+})
+```
+
+Then add the org id to `FIRST_PARTY_ORG_IDS` in `packages/worker/wrangler.jsonc`
+before moving any platform-topic subscriber into it.
+
+## Runbook
+
+1. Dry-run with the package set. Add packages until no `old_org_importer` or
+   `event_edge_broken` blockers remain.
+2. Set the listed secrets and connect the listed credentials in the target.
+3. Apply with `expectedFingerprint` from the reviewed dry-run. Record
+   `backup_key`.
+4. Watch each moved job's next real run and send a test delivery to each
+   webhook.
+5. Update package manifests and imports to the new scope on their next publish.
+
+## Related
+
+- [Org resource transfer](./org-resource-transfer.md)
+- [Package subscriptions](../guides/package-subscriptions.md)

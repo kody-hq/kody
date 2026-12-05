@@ -1,0 +1,156 @@
+import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
+import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
+import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { runPackageTransfer } from '#worker/package-transfer/run.ts'
+import {
+	adminMutationCapabilityAccess,
+	auditAdminCapabilityInvocation,
+	resolveActingAdminPerson,
+} from './admin-shared.ts'
+import {
+	orgTransferOutputSchema,
+	orgTransferResultOutput,
+} from './admin-org-resource-transfer.ts'
+
+const redirectSchema = z.object({
+	old_owner_id: z.string(),
+	old_slug: z.string(),
+	package_id: z.string(),
+})
+
+const packageTransferDetailsSchema = z.object({
+	transfer: z.literal('packages'),
+	package_ids: z.array(z.string()),
+	redirects_added: z.array(redirectSchema),
+	redirects_restored: z.array(redirectSchema),
+	redirects_ended: z.array(redirectSchema),
+	package_secrets: z.array(
+		z.object({ package: z.string(), name: z.string(), set_url: z.string() }),
+	),
+	credentials: z.array(
+		z.object({
+			package: z.string(),
+			need: z.string(),
+			connect_url: z.string(),
+		}),
+	),
+	app_hosts: z.array(
+		z.object({
+			package: z.string(),
+			old_label: z.string(),
+			new_label: z.string(),
+		}),
+	),
+	follows: z.array(z.object({ package: z.string(), count: z.number() })),
+	forks: z.number(),
+	webhooks_kept: z.array(
+		z.object({
+			package: z.string(),
+			name: z.string(),
+			old_path_prefix: z.string(),
+		}),
+	),
+})
+
+async function ownsOrg(db: D1Database, orgId: string, userId: string) {
+	const row = await db
+		.prepare(
+			`SELECT 1 AS ok FROM org_memberships
+			 WHERE org_id = ? AND user_id = ? AND role = 'owner' AND deleted_at IS NULL`,
+		)
+		.bind(orgId, userId)
+		.first<{ ok: number }>()
+	return row !== null
+}
+
+export const adminPackageTransferCapability = defineDomainCapability(
+	capabilityDomainNames.admin,
+	{
+		...adminMutationCapabilityAccess,
+		name: 'adminPackageTransfer',
+		contextRuns: 'deny',
+		description:
+			'Admin-only: move selected packages (by package id) from one org to another; the acting admin must own both orgs. Package ids stay the same; each package becomes @<target>/<kody_id>. Moves code, git history, published versions, package storage (copied under a short StorageRunner freeze; callers retry), package jobs, webhooks (URLs and signing secrets keep working; the sealed verification secret is resealed in place), subscriptions, the community listing (same id, ratings, forks) and follows. Credentials, package secrets, repos, integrations, OAuth apps, MCP servers, team and member access do not move: dry-run lists each with a set or connect link in the target. Old @<source>/<name> URLs (webhooks, git, package and listing pages, app hosts) keep serving and old kody: imports keep resolving for callers in the target org with a deprecation warning, until a package with that name is created in or moved into the source org (that ends the redirect, like GitHub). Moving a package back restores its old name. dry-run returns the plan, coded clashes, blockers (old-org importers, broken event edges, missing webhook signing secrets) and warnings, the redirects it adds, restores and ends, and a plan fingerprint. apply refuses on any clash or blocker or a fingerprint drift, holds both orgs\u2019 write leases, writes an R2 backup, switches ownership in one D1 batch with the redirect rows and a package_transfers record, and writes org audit events on both orgs. Audited.',
+		keywords: [
+			'admin',
+			'package',
+			'transfer',
+			'move package',
+			'org',
+			'redirect',
+		],
+		destructive: true,
+		inputSchema: z.object({
+			fromOrgId: z.string().min(1).describe('Source org id (orgs.id).'),
+			toOrgId: z.string().min(1).describe('Target org id (orgs.id).'),
+			packageIds: z
+				.array(z.string().min(1))
+				.min(1)
+				.max(100)
+				.describe('Saved package ids (saved_packages.id) to move together.'),
+			mode: z
+				.enum(['dry-run', 'apply'])
+				.describe('dry-run writes nothing; apply moves.'),
+			expectedFingerprint: z
+				.string()
+				.min(1)
+				.optional()
+				.describe(
+					'The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since.',
+				),
+		}),
+		outputSchema: orgTransferOutputSchema.extend({
+			scope: packageTransferDetailsSchema,
+		}),
+		async handler(args, ctx) {
+			const admin = await resolveActingAdminPerson(ctx)
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminPackageTransfer',
+				async () => {
+					if (args.fromOrgId === args.toOrgId) {
+						throw new McpCallerError('fromOrgId and toOrgId must differ.')
+					}
+					const [ownsFrom, ownsTo] = await Promise.all([
+						ownsOrg(ctx.env.APP_DB, args.fromOrgId, admin.stableUserId),
+						ownsOrg(ctx.env.APP_DB, args.toOrgId, admin.stableUserId),
+					])
+					if (!ownsFrom || !ownsTo) {
+						throw new McpCallerError(
+							'adminPackageTransfer needs you to own both orgs.',
+						)
+					}
+					const baseUrl = getAppBaseUrl({
+						env: ctx.env,
+						requestUrl: ctx.callerContext.baseUrl,
+					})
+					const result = await runPackageTransfer({
+						env: ctx.env,
+						baseUrl,
+						actor: { userId: admin.stableUserId, username: admin.username },
+						fromOrgId: args.fromOrgId,
+						toOrgId: args.toOrgId,
+						packageIds: [...new Set(args.packageIds)],
+						mode: args.mode,
+						expectedFingerprint: args.expectedFingerprint,
+					})
+					const output = orgTransferResultOutput(result)
+					return {
+						...output,
+						scope: packageTransferDetailsSchema.parse(output.scope),
+					}
+				},
+				{
+					resultOf: (result) =>
+						result.outcome === 'refused' || result.outcome === 'failed'
+							? 'failure'
+							: 'success',
+					successReason: (result) =>
+						`mode=${result.mode};outcome=${result.outcome};${result.failure ? `failed_step=${result.failure.failed_step};` : ''}fingerprint=${result.fingerprint};from=${result.from.id};to=${result.to.id};packages=${result.scope.package_ids.join(',')};redirects_added=${result.scope.redirects_added.length};redirects_restored=${result.scope.redirects_restored.length};redirects_ended=${result.scope.redirects_ended.length};blockers=${result.blockers.length};refusals=${result.refusals.map((finding) => finding.code).join(',')};backup=${result.backup_key ?? 'none'}`,
+				},
+			)
+		},
+	},
+)

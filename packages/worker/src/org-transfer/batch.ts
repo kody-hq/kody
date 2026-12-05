@@ -139,6 +139,10 @@ export function buildOrgTransferStatements(input: {
 	auditStatements: Array<D1PreparedStatement>
 	/** Deletes of members' connections pinned to the moving apps. */
 	pinnedWipeStatements?: Array<D1PreparedStatement>
+	/** Selected-package transfer keeps each package's internet visibility. */
+	keepInternetVisibility?: boolean
+	/** Scope rows (package redirects, transfer record), before the audit rows. */
+	scopeStatements?: Array<D1PreparedStatement>
 }): Array<D1PreparedStatement> {
 	const { db, plan, sealed, now } = input
 	const fromId = plan.from.id
@@ -194,7 +198,7 @@ export function buildOrgTransferStatements(input: {
 			db
 				.prepare(
 					`UPDATE saved_packages
-					 SET user_id = ?, name = ?, is_internet_visible = 0, updated_at = ?
+					 SET user_id = ?, name = ?, is_internet_visible = ${input.keepInternetVisibility ? 'is_internet_visible' : '0'}, updated_at = ?
 					 WHERE rowid = ? AND user_id = ?`,
 				)
 				.bind(toId, packageName, now, row.__rowid, fromId),
@@ -363,6 +367,7 @@ export function buildOrgTransferStatements(input: {
 	statements.push(bumpAccessEpochStatement(db, fromId))
 	statements.push(bumpAccessEpochStatement(db, toId))
 	statements.push(...(input.pinnedWipeStatements ?? []))
+	statements.push(...(input.scopeStatements ?? []))
 	statements.push(...input.auditStatements)
 	return statements
 }

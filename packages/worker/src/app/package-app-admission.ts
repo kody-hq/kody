@@ -38,6 +38,11 @@ const sourceJsonFields = Object.keys(entitySourceRowSchema.shape)
 	.map((column) => `'${column}', source.${column}`)
 	.join(', ')
 
+// A package moved to another org keeps serving on its old host until the old
+// org claims the slug, which deletes the redirect row.
+const packageOwnerRedirectTargetSql = `SELECT package_id FROM package_owner_redirects
+	WHERE old_owner_id = owner.id AND old_slug = ?2`
+
 export async function readPackageAppAdmission(input: {
 	db: D1Database
 	handle: string
@@ -64,13 +69,15 @@ export async function readPackageAppAdmission(input: {
 						 WHERE saved_packages.user_id = owner.id
 						   AND ${savedPackageSlugSql} = ?2${andLiveDeletedAtSql('saved_packages')}
 						 ORDER BY saved_packages.id LIMIT 1),
-						(${packageAppSlugRedirectTargetSql('owner.id', '?2')})
+						(${packageAppSlugRedirectTargetSql('owner.id', '?2')}),
+						(${packageOwnerRedirectTargetSql})
 					) AS package_id
 					FROM owner
 				), package AS (
 					SELECT saved_packages.* FROM target
 					JOIN saved_packages ON saved_packages.id = target.package_id
-						AND saved_packages.user_id = target.id${andLiveDeletedAtSql('saved_packages')}
+						AND (saved_packages.user_id = target.id
+							OR saved_packages.id = (${packageOwnerRedirectTargetSql.replaceAll('owner.id', 'target.id')}))${andLiveDeletedAtSql('saved_packages')}
 				), approved AS (
 					SELECT approval.published_commit FROM package
 					JOIN entity_sources source ON source.id = package.source_id

@@ -221,6 +221,6 @@ export async function clearOwnerStorage(input: {
 			label: 'storage_runner_transfer.clear_storage',
 			timeoutMs: outboundTimeoutMs.durableObject,
 		},
-		() => storageRunnerTransferStub(input).clearStorage(),
+		() => storageRunnerTransferStub(input).clearStorageForTransfer(),
 	)
 }

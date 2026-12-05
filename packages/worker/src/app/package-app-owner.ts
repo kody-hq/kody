@@ -14,6 +14,7 @@ import {
 	invokeContractFreshnessCacheLimit,
 	invokeContractFreshnessTtlMs,
 } from '#worker/package-invocations/invoke-contract-cache.ts'
+import { getPackageNameScope } from '#worker/package-registry/package-name.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import { memoizePerRequest } from '#worker/request-context.ts'
 import {
@@ -91,6 +92,27 @@ const packageAppOrgOwnerCache = new PromiseLruCache<PackageAppOrgOwner | null>({
 	ttlMs: invokeContractFreshnessTtlMs,
 	limit: invokeContractFreshnessCacheLimit,
 })
+
+/**
+ * The org a package found under `hostOrg` runs as. A package moved to another
+ * org keeps serving on its old host through the owner redirect, but always as
+ * its current owner; null when that owner no longer resolves.
+ */
+export async function resolveCurrentPackageAppOwner(input: {
+	env: Env
+	hostOrg: PackageAppOrgOwner
+	savedPackage: { userId: string; name: string } | null | undefined
+}): Promise<PackageAppOrgOwner | null> {
+	const ownerId = input.savedPackage?.userId
+	if (!input.savedPackage || !ownerId || ownerId === input.hostOrg.userId) {
+		return input.hostOrg
+	}
+	const handle = getPackageNameScope(input.savedPackage.name)
+	const current = handle
+		? await resolvePackageAppOrgOwnerByHandle({ env: input.env, handle })
+		: null
+	return current?.userId === ownerId ? current : null
+}
 
 export async function resolvePackageAppOrgOwnerByHandle(input: {
 	env: Env

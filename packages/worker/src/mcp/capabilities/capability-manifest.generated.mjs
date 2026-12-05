@@ -36011,12 +36011,23 @@ export const capabilityManifest = {
 												"grant_names_source_subjects",
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
+												"package_not_in_source",
+												"old_org_importer",
+												"old_org_source_reference",
+												"event_edge_broken",
+												"webhook_signing_secret_missing",
 												"orphans_present",
 												"plan_drifted",
 												"package_source_missing",
 												"job_source_missing",
 												"creator_grant_dropped",
 												"profile_grant_dropped",
+												"credential_reconnect_needed",
+												"package_secret_not_moved",
+												"redirect_ended",
+												"package_app_host_changed",
+												"internet_visibility_cleared",
+												"package_manifest_scope_stale",
 												"post_commit_step_failed"
 											]
 										},
@@ -36057,12 +36068,23 @@ export const capabilityManifest = {
 												"grant_names_source_subjects",
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
+												"package_not_in_source",
+												"old_org_importer",
+												"old_org_source_reference",
+												"event_edge_broken",
+												"webhook_signing_secret_missing",
 												"orphans_present",
 												"plan_drifted",
 												"package_source_missing",
 												"job_source_missing",
 												"creator_grant_dropped",
 												"profile_grant_dropped",
+												"credential_reconnect_needed",
+												"package_secret_not_moved",
+												"redirect_ended",
+												"package_app_host_changed",
+												"internet_visibility_cleared",
+												"package_manifest_scope_stale",
 												"post_commit_step_failed"
 											]
 										},
@@ -36103,12 +36125,23 @@ export const capabilityManifest = {
 												"grant_names_source_subjects",
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
+												"package_not_in_source",
+												"old_org_importer",
+												"old_org_source_reference",
+												"event_edge_broken",
+												"webhook_signing_secret_missing",
 												"orphans_present",
 												"plan_drifted",
 												"package_source_missing",
 												"job_source_missing",
 												"creator_grant_dropped",
 												"profile_grant_dropped",
+												"credential_reconnect_needed",
+												"package_secret_not_moved",
+												"redirect_ended",
+												"package_app_host_changed",
+												"internet_visibility_cleared",
+												"package_manifest_scope_stale",
 												"post_commit_step_failed"
 											]
 										},
@@ -36177,12 +36210,23 @@ export const capabilityManifest = {
 												"grant_names_source_subjects",
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
+												"package_not_in_source",
+												"old_org_importer",
+												"old_org_source_reference",
+												"event_edge_broken",
+												"webhook_signing_secret_missing",
 												"orphans_present",
 												"plan_drifted",
 												"package_source_missing",
 												"job_source_missing",
 												"creator_grant_dropped",
 												"profile_grant_dropped",
+												"credential_reconnect_needed",
+												"package_secret_not_moved",
+												"redirect_ended",
+												"package_app_host_changed",
+												"internet_visibility_cleared",
+												"package_manifest_scope_stale",
 												"post_commit_step_failed"
 											]
 										},
@@ -36317,12 +36361,23 @@ export const capabilityManifest = {
 												"grant_names_source_subjects",
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
+												"package_not_in_source",
+												"old_org_importer",
+												"old_org_source_reference",
+												"event_edge_broken",
+												"webhook_signing_secret_missing",
 												"orphans_present",
 												"plan_drifted",
 												"package_source_missing",
 												"job_source_missing",
 												"creator_grant_dropped",
 												"profile_grant_dropped",
+												"credential_reconnect_needed",
+												"package_secret_not_moved",
+												"redirect_ended",
+												"package_app_host_changed",
+												"internet_visibility_cleared",
+												"package_manifest_scope_stale",
 												"post_commit_step_failed"
 											]
 										},
@@ -36419,7 +36474,1061 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminOrgResourceTransferInput = {\n\t/** Source org id (orgs.id). */\n\tfromOrgId: string\n\t/** Target org id (orgs.id). */\n\ttoOrgId: string\n\t/** dry-run writes nothing; apply moves. */\n\tmode: \"dry-run\" | \"apply\"\n\t/** Leave rows whose parent no longer exists out of the move and delete them. */\n\tskipOrphans?: boolean\n\t/** The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since. */\n\texpectedFingerprint?: string\n}",
-					"outputTypeDefinition": "type AdminOrgResourceTransferOutput = {\n\tmode: \"dry-run\" | \"apply\"\n\toutcome: \"planned\" | \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\tfrom: {\n\tid: string\n\tslug: string\n}\n\tto: {\n\tid: string\n\tslug: string\n}\n\tcounts: Record<string, number>\n\tpackages: Array<{\n\tid: string\n\tfrom_name: string\n\tto_name: string\n}>\n\trepos: Array<string>\n\tsecrets: Array<{\n\tscope: string\n\tbinding: string\n\tname: string\n}>\n\tintegrations: Array<string>\n\toauth_apps: Array<string>\n\tmcp_servers: Array<{\n\tid: string\n\tname: string\n}>\n\twebhooks: Array<{\n\tpackage: string\n\tname: string\n\turl_changed: true\n\told_path_prefix: string\n\tnew_path_prefix: string\n\tmanage_path: string\n}>\n\tenablements: Array<{\n\tpackage: string\n\ttrigger_kind: string\n\ttrigger_name: string\n\tstate: string\n\tenabler_user_id: string\n\tenabler_is_target_member: boolean\n}>\n\tjobs: Array<{\n\tid: string\n\tname: string\n\tpackage: string\n\tschedule: string\n}>\n\tstorages: Array<{\n\tstorage_id: string\n\tkind: string\n}>\n\torphans: Array<{\n\ttable: string\n\tkey: string\n\treason: string\n}>\n\tclashes: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\tblockers: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\twarnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\tkept: {\n\tmemories: {\n\tcount: number\n\tnote: \"Memories are personal and stay with their owner; they are not moved.\"\n}\n}\n\trefusals: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\tfailure: {\n\tcommitted: false\n\tfailed_step: \"reseal\" | \"backup\" | \"logo_copy\" | \"storage_copy\" | \"mcp_import\" | \"jobs_transfer\" | \"commit\"\n\tfailed_undo?: Array<string>\n\tbackup_key: string | null\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tstorage_copies: Array<{\n\tstorage_id: string\n\tkv_entries: number\n\tsql_rows: Record<string, number>\n}>\n\tleftovers: Record<string, number>\n\tpost_commit_warnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\tmcp_connections: Array<{\n\tid: string\n\tname: string\n\tsource_removed: boolean\n\tstate: string | null\n\tneeds_authorization: boolean\n\tauthorize_url: string | null\n}>\n}"
+					"outputTypeDefinition": "type AdminOrgResourceTransferOutput = {\n\tmode: \"dry-run\" | \"apply\"\n\toutcome: \"planned\" | \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\tfrom: {\n\tid: string\n\tslug: string\n}\n\tto: {\n\tid: string\n\tslug: string\n}\n\tcounts: Record<string, number>\n\tpackages: Array<{\n\tid: string\n\tfrom_name: string\n\tto_name: string\n}>\n\trepos: Array<string>\n\tsecrets: Array<{\n\tscope: string\n\tbinding: string\n\tname: string\n}>\n\tintegrations: Array<string>\n\toauth_apps: Array<string>\n\tmcp_servers: Array<{\n\tid: string\n\tname: string\n}>\n\twebhooks: Array<{\n\tpackage: string\n\tname: string\n\turl_changed: true\n\told_path_prefix: string\n\tnew_path_prefix: string\n\tmanage_path: string\n}>\n\tenablements: Array<{\n\tpackage: string\n\ttrigger_kind: string\n\ttrigger_name: string\n\tstate: string\n\tenabler_user_id: string\n\tenabler_is_target_member: boolean\n}>\n\tjobs: Array<{\n\tid: string\n\tname: string\n\tpackage: string\n\tschedule: string\n}>\n\tstorages: Array<{\n\tstorage_id: string\n\tkind: string\n}>\n\torphans: Array<{\n\ttable: string\n\tkey: string\n\treason: string\n}>\n\tclashes: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\tblockers: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\twarnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\tkept: {\n\tmemories: {\n\tcount: number\n\tnote: \"Memories are personal and stay with their owner; they are not moved.\"\n}\n}\n\trefusals: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\tfailure: {\n\tcommitted: false\n\tfailed_step: \"reseal\" | \"backup\" | \"logo_copy\" | \"storage_copy\" | \"mcp_import\" | \"jobs_transfer\" | \"commit\"\n\tfailed_undo?: Array<string>\n\tbackup_key: string | null\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tstorage_copies: Array<{\n\tstorage_id: string\n\tkv_entries: number\n\tsql_rows: Record<string, number>\n}>\n\tleftovers: Record<string, number>\n\tpost_commit_warnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\tmcp_connections: Array<{\n\tid: string\n\tname: string\n\tsource_removed: boolean\n\tstate: string | null\n\tneeds_authorization: boolean\n\tauthorize_url: string | null\n}>\n}"
+				},
+				{
+					"name": "adminPackageTransfer",
+					"domain": "admin",
+					"description": "Admin-only: move selected packages (by package id) from one org to another; the acting admin must own both orgs. Package ids stay the same; each package becomes @<target>/<kody_id>. Moves code, git history, published versions, package storage (copied under a short StorageRunner freeze; callers retry), package jobs, webhooks (URLs and signing secrets keep working; the sealed verification secret is resealed in place), subscriptions, the community listing (same id, ratings, forks) and follows. Credentials, package secrets, repos, integrations, OAuth apps, MCP servers, team and member access do not move: dry-run lists each with a set or connect link in the target. Old @<source>/<name> URLs (webhooks, git, package and listing pages, app hosts) keep serving and old kody: imports keep resolving for callers in the target org with a deprecation warning, until a package with that name is created in or moved into the source org (that ends the redirect, like GitHub). Moving a package back restores its old name. dry-run returns the plan, coded clashes, blockers (old-org importers, broken event edges, missing webhook signing secrets) and warnings, the redirects it adds, restores and ends, and a plan fingerprint. apply refuses on any clash or blocker or a fingerprint drift, holds both orgs’ write leases, writes an R2 backup, switches ownership in one D1 batch with the redirect rows and a package_transfers record, and writes org audit events on both orgs. Audited.",
+					"keywords": [
+						"admin",
+						"package",
+						"transfer",
+						"move package",
+						"org",
+						"redirect"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"fromOrgId": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Source org id (orgs.id)."
+							},
+							"toOrgId": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Target org id (orgs.id)."
+							},
+							"packageIds": {
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								},
+								"description": "Saved package ids (saved_packages.id) to move together."
+							},
+							"mode": {
+								"type": "string",
+								"enum": [
+									"dry-run",
+									"apply"
+								],
+								"description": "dry-run writes nothing; apply moves."
+							},
+							"expectedFingerprint": {
+								"description": "The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since.",
+								"type": "string",
+								"minLength": 1
+							}
+						},
+						"required": [
+							"fromOrgId",
+							"toOrgId",
+							"packageIds",
+							"mode"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"mode": {
+								"type": "string",
+								"enum": [
+									"dry-run",
+									"apply"
+								]
+							},
+							"outcome": {
+								"type": "string",
+								"enum": [
+									"planned",
+									"refused",
+									"failed",
+									"applied"
+								]
+							},
+							"applied": {
+								"type": "boolean"
+							},
+							"fingerprint": {
+								"type": "string"
+							},
+							"from": {
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string"
+									},
+									"slug": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"id",
+									"slug"
+								],
+								"additionalProperties": false
+							},
+							"to": {
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string"
+									},
+									"slug": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"id",
+									"slug"
+								],
+								"additionalProperties": false
+							},
+							"counts": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string"
+								},
+								"additionalProperties": {
+									"type": "number"
+								}
+							},
+							"packages": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string"
+										},
+										"from_name": {
+											"type": "string"
+										},
+										"to_name": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"id",
+										"from_name",
+										"to_name"
+									],
+									"additionalProperties": false
+								}
+							},
+							"repos": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"secrets": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"scope": {
+											"type": "string"
+										},
+										"binding": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"scope",
+										"binding",
+										"name"
+									],
+									"additionalProperties": false
+								}
+							},
+							"integrations": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"oauth_apps": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"mcp_servers": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"id",
+										"name"
+									],
+									"additionalProperties": false
+								}
+							},
+							"webhooks": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"package": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"url_changed": {
+											"type": "boolean",
+											"const": true
+										},
+										"old_path_prefix": {
+											"type": "string"
+										},
+										"new_path_prefix": {
+											"type": "string"
+										},
+										"manage_path": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"package",
+										"name",
+										"url_changed",
+										"old_path_prefix",
+										"new_path_prefix",
+										"manage_path"
+									],
+									"additionalProperties": false
+								}
+							},
+							"enablements": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"package": {
+											"type": "string"
+										},
+										"trigger_kind": {
+											"type": "string"
+										},
+										"trigger_name": {
+											"type": "string"
+										},
+										"state": {
+											"type": "string"
+										},
+										"enabler_user_id": {
+											"type": "string"
+										},
+										"enabler_is_target_member": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"package",
+										"trigger_kind",
+										"trigger_name",
+										"state",
+										"enabler_user_id",
+										"enabler_is_target_member"
+									],
+									"additionalProperties": false
+								}
+							},
+							"jobs": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"package": {
+											"type": "string"
+										},
+										"schedule": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"package",
+										"schedule"
+									],
+									"additionalProperties": false
+								}
+							},
+							"storages": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"storage_id": {
+											"type": "string"
+										},
+										"kind": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"storage_id",
+										"kind"
+									],
+									"additionalProperties": false
+								}
+							},
+							"orphans": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"table": {
+											"type": "string"
+										},
+										"key": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"table",
+										"key",
+										"reason"
+									],
+									"additionalProperties": false
+								}
+							},
+							"clashes": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"code": {
+											"type": "string",
+											"enum": [
+												"target_row_exists",
+												"target_bucket_deleted_not_purged",
+												"target_entry_exists",
+												"target_mcp_instructions_exist",
+												"target_hub_has_mcp_server",
+												"target_storage_not_empty",
+												"source_hub_missing_mcp_server",
+												"integration_oauth_app_not_live",
+												"enabler_not_target_member",
+												"grant_names_source_subjects",
+												"personal_credential_granted_to_org",
+												"package_app_host_label_too_long",
+												"package_not_in_source",
+												"old_org_importer",
+												"old_org_source_reference",
+												"event_edge_broken",
+												"webhook_signing_secret_missing",
+												"orphans_present",
+												"plan_drifted",
+												"package_source_missing",
+												"job_source_missing",
+												"creator_grant_dropped",
+												"profile_grant_dropped",
+												"credential_reconnect_needed",
+												"package_secret_not_moved",
+												"redirect_ended",
+												"package_app_host_changed",
+												"internet_visibility_cleared",
+												"package_manifest_scope_stale",
+												"post_commit_step_failed"
+											]
+										},
+										"message": {
+											"type": "string"
+										},
+										"table": {
+											"type": "string"
+										},
+										"subject": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"code",
+										"message"
+									],
+									"additionalProperties": false
+								}
+							},
+							"blockers": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"code": {
+											"type": "string",
+											"enum": [
+												"target_row_exists",
+												"target_bucket_deleted_not_purged",
+												"target_entry_exists",
+												"target_mcp_instructions_exist",
+												"target_hub_has_mcp_server",
+												"target_storage_not_empty",
+												"source_hub_missing_mcp_server",
+												"integration_oauth_app_not_live",
+												"enabler_not_target_member",
+												"grant_names_source_subjects",
+												"personal_credential_granted_to_org",
+												"package_app_host_label_too_long",
+												"package_not_in_source",
+												"old_org_importer",
+												"old_org_source_reference",
+												"event_edge_broken",
+												"webhook_signing_secret_missing",
+												"orphans_present",
+												"plan_drifted",
+												"package_source_missing",
+												"job_source_missing",
+												"creator_grant_dropped",
+												"profile_grant_dropped",
+												"credential_reconnect_needed",
+												"package_secret_not_moved",
+												"redirect_ended",
+												"package_app_host_changed",
+												"internet_visibility_cleared",
+												"package_manifest_scope_stale",
+												"post_commit_step_failed"
+											]
+										},
+										"message": {
+											"type": "string"
+										},
+										"table": {
+											"type": "string"
+										},
+										"subject": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"code",
+										"message"
+									],
+									"additionalProperties": false
+								}
+							},
+							"warnings": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"code": {
+											"type": "string",
+											"enum": [
+												"target_row_exists",
+												"target_bucket_deleted_not_purged",
+												"target_entry_exists",
+												"target_mcp_instructions_exist",
+												"target_hub_has_mcp_server",
+												"target_storage_not_empty",
+												"source_hub_missing_mcp_server",
+												"integration_oauth_app_not_live",
+												"enabler_not_target_member",
+												"grant_names_source_subjects",
+												"personal_credential_granted_to_org",
+												"package_app_host_label_too_long",
+												"package_not_in_source",
+												"old_org_importer",
+												"old_org_source_reference",
+												"event_edge_broken",
+												"webhook_signing_secret_missing",
+												"orphans_present",
+												"plan_drifted",
+												"package_source_missing",
+												"job_source_missing",
+												"creator_grant_dropped",
+												"profile_grant_dropped",
+												"credential_reconnect_needed",
+												"package_secret_not_moved",
+												"redirect_ended",
+												"package_app_host_changed",
+												"internet_visibility_cleared",
+												"package_manifest_scope_stale",
+												"post_commit_step_failed"
+											]
+										},
+										"message": {
+											"type": "string"
+										},
+										"table": {
+											"type": "string"
+										},
+										"subject": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"code",
+										"message"
+									],
+									"additionalProperties": false
+								}
+							},
+							"kept": {
+								"type": "object",
+								"properties": {
+									"memories": {
+										"type": "object",
+										"properties": {
+											"count": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"note": {
+												"type": "string",
+												"const": "Memories are personal and stay with their owner; they are not moved."
+											}
+										},
+										"required": [
+											"count",
+											"note"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"memories"
+								],
+								"additionalProperties": false
+							},
+							"refusals": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"code": {
+											"type": "string",
+											"enum": [
+												"target_row_exists",
+												"target_bucket_deleted_not_purged",
+												"target_entry_exists",
+												"target_mcp_instructions_exist",
+												"target_hub_has_mcp_server",
+												"target_storage_not_empty",
+												"source_hub_missing_mcp_server",
+												"integration_oauth_app_not_live",
+												"enabler_not_target_member",
+												"grant_names_source_subjects",
+												"personal_credential_granted_to_org",
+												"package_app_host_label_too_long",
+												"package_not_in_source",
+												"old_org_importer",
+												"old_org_source_reference",
+												"event_edge_broken",
+												"webhook_signing_secret_missing",
+												"orphans_present",
+												"plan_drifted",
+												"package_source_missing",
+												"job_source_missing",
+												"creator_grant_dropped",
+												"profile_grant_dropped",
+												"credential_reconnect_needed",
+												"package_secret_not_moved",
+												"redirect_ended",
+												"package_app_host_changed",
+												"internet_visibility_cleared",
+												"package_manifest_scope_stale",
+												"post_commit_step_failed"
+											]
+										},
+										"message": {
+											"type": "string"
+										},
+										"table": {
+											"type": "string"
+										},
+										"subject": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"code",
+										"message"
+									],
+									"additionalProperties": false
+								}
+							},
+							"failure": {
+								"anyOf": [
+									{
+										"type": "object",
+										"properties": {
+											"committed": {
+												"type": "boolean",
+												"const": false
+											},
+											"failed_step": {
+												"type": "string",
+												"enum": [
+													"reseal",
+													"backup",
+													"logo_copy",
+													"storage_copy",
+													"mcp_import",
+													"jobs_transfer",
+													"commit"
+												]
+											},
+											"failed_undo": {
+												"type": "array",
+												"items": {
+													"type": "string"
+												}
+											},
+											"backup_key": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"message": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"committed",
+											"failed_step",
+											"backup_key",
+											"message"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"backup_key": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"storage_copies": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"storage_id": {
+											"type": "string"
+										},
+										"kv_entries": {
+											"type": "number"
+										},
+										"sql_rows": {
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {
+												"type": "number"
+											}
+										}
+									},
+									"required": [
+										"storage_id",
+										"kv_entries",
+										"sql_rows"
+									],
+									"additionalProperties": false
+								}
+							},
+							"leftovers": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string"
+								},
+								"additionalProperties": {
+									"type": "number"
+								}
+							},
+							"post_commit_warnings": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"code": {
+											"type": "string",
+											"enum": [
+												"target_row_exists",
+												"target_bucket_deleted_not_purged",
+												"target_entry_exists",
+												"target_mcp_instructions_exist",
+												"target_hub_has_mcp_server",
+												"target_storage_not_empty",
+												"source_hub_missing_mcp_server",
+												"integration_oauth_app_not_live",
+												"enabler_not_target_member",
+												"grant_names_source_subjects",
+												"personal_credential_granted_to_org",
+												"package_app_host_label_too_long",
+												"package_not_in_source",
+												"old_org_importer",
+												"old_org_source_reference",
+												"event_edge_broken",
+												"webhook_signing_secret_missing",
+												"orphans_present",
+												"plan_drifted",
+												"package_source_missing",
+												"job_source_missing",
+												"creator_grant_dropped",
+												"profile_grant_dropped",
+												"credential_reconnect_needed",
+												"package_secret_not_moved",
+												"redirect_ended",
+												"package_app_host_changed",
+												"internet_visibility_cleared",
+												"package_manifest_scope_stale",
+												"post_commit_step_failed"
+											]
+										},
+										"message": {
+											"type": "string"
+										},
+										"table": {
+											"type": "string"
+										},
+										"subject": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"code",
+										"message"
+									],
+									"additionalProperties": false
+								}
+							},
+							"mcp_connections": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"source_removed": {
+											"type": "boolean"
+										},
+										"state": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"needs_authorization": {
+											"type": "boolean"
+										},
+										"authorize_url": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"source_removed",
+										"state",
+										"needs_authorization",
+										"authorize_url"
+									],
+									"additionalProperties": false
+								}
+							},
+							"scope": {
+								"type": "object",
+								"properties": {
+									"transfer": {
+										"type": "string",
+										"const": "packages"
+									},
+									"package_ids": {
+										"type": "array",
+										"items": {
+											"type": "string"
+										}
+									},
+									"redirects_added": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"old_owner_id": {
+													"type": "string"
+												},
+												"old_slug": {
+													"type": "string"
+												},
+												"package_id": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"old_owner_id",
+												"old_slug",
+												"package_id"
+											],
+											"additionalProperties": false
+										}
+									},
+									"redirects_restored": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"old_owner_id": {
+													"type": "string"
+												},
+												"old_slug": {
+													"type": "string"
+												},
+												"package_id": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"old_owner_id",
+												"old_slug",
+												"package_id"
+											],
+											"additionalProperties": false
+										}
+									},
+									"redirects_ended": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"old_owner_id": {
+													"type": "string"
+												},
+												"old_slug": {
+													"type": "string"
+												},
+												"package_id": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"old_owner_id",
+												"old_slug",
+												"package_id"
+											],
+											"additionalProperties": false
+										}
+									},
+									"package_secrets": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"package": {
+													"type": "string"
+												},
+												"name": {
+													"type": "string"
+												},
+												"set_url": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"package",
+												"name",
+												"set_url"
+											],
+											"additionalProperties": false
+										}
+									},
+									"credentials": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"package": {
+													"type": "string"
+												},
+												"need": {
+													"type": "string"
+												},
+												"connect_url": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"package",
+												"need",
+												"connect_url"
+											],
+											"additionalProperties": false
+										}
+									},
+									"app_hosts": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"package": {
+													"type": "string"
+												},
+												"old_label": {
+													"type": "string"
+												},
+												"new_label": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"package",
+												"old_label",
+												"new_label"
+											],
+											"additionalProperties": false
+										}
+									},
+									"follows": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"package": {
+													"type": "string"
+												},
+												"count": {
+													"type": "number"
+												}
+											},
+											"required": [
+												"package",
+												"count"
+											],
+											"additionalProperties": false
+										}
+									},
+									"forks": {
+										"type": "number"
+									},
+									"webhooks_kept": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"package": {
+													"type": "string"
+												},
+												"name": {
+													"type": "string"
+												},
+												"old_path_prefix": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"package",
+												"name",
+												"old_path_prefix"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"transfer",
+									"package_ids",
+									"redirects_added",
+									"redirects_restored",
+									"redirects_ended",
+									"package_secrets",
+									"credentials",
+									"app_hosts",
+									"follows",
+									"forks",
+									"webhooks_kept"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"mode",
+							"outcome",
+							"applied",
+							"fingerprint",
+							"from",
+							"to",
+							"counts",
+							"packages",
+							"repos",
+							"secrets",
+							"integrations",
+							"oauth_apps",
+							"mcp_servers",
+							"webhooks",
+							"enablements",
+							"jobs",
+							"storages",
+							"orphans",
+							"clashes",
+							"blockers",
+							"warnings",
+							"kept",
+							"refusals",
+							"failure",
+							"backup_key",
+							"storage_copies",
+							"leftovers",
+							"post_commit_warnings",
+							"mcp_connections",
+							"scope"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageTransferInput = {\n\t/** Source org id (orgs.id). */\n\tfromOrgId: string\n\t/** Target org id (orgs.id). */\n\ttoOrgId: string\n\t/** Saved package ids (saved_packages.id) to move together. */\n\tpackageIds: Array<string>\n\t/** dry-run writes nothing; apply moves. */\n\tmode: \"dry-run\" | \"apply\"\n\t/** The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since. */\n\texpectedFingerprint?: string\n}",
+					"outputTypeDefinition": "type AdminPackageTransferOutput = {\n\tmode: \"dry-run\" | \"apply\"\n\toutcome: \"planned\" | \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\tfrom: {\n\tid: string\n\tslug: string\n}\n\tto: {\n\tid: string\n\tslug: string\n}\n\tcounts: Record<string, number>\n\tpackages: Array<{\n\tid: string\n\tfrom_name: string\n\tto_name: string\n}>\n\trepos: Array<string>\n\tsecrets: Array<{\n\tscope: string\n\tbinding: string\n\tname: string\n}>\n\tintegrations: Array<string>\n\toauth_apps: Array<string>\n\tmcp_servers: Array<{\n\tid: string\n\tname: string\n}>\n\twebhooks: Array<{\n\tpackage: string\n\tname: string\n\turl_changed: true\n\told_path_prefix: string\n\tnew_path_prefix: string\n\tmanage_path: string\n}>\n\tenablements: Array<{\n\tpackage: string\n\ttrigger_kind: string\n\ttrigger_name: string\n\tstate: string\n\tenabler_user_id: string\n\tenabler_is_target_member: boolean\n}>\n\tjobs: Array<{\n\tid: string\n\tname: string\n\tpackage: string\n\tschedule: string\n}>\n\tstorages: Array<{\n\tstorage_id: string\n\tkind: string\n}>\n\torphans: Array<{\n\ttable: string\n\tkey: string\n\treason: string\n}>\n\tclashes: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\tblockers: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\twarnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\tkept: {\n\tmemories: {\n\tcount: number\n\tnote: \"Memories are personal and stay with their owner; they are not moved.\"\n}\n}\n\trefusals: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\tfailure: {\n\tcommitted: false\n\tfailed_step: \"reseal\" | \"backup\" | \"logo_copy\" | \"storage_copy\" | \"mcp_import\" | \"jobs_transfer\" | \"commit\"\n\tfailed_undo?: Array<string>\n\tbackup_key: string | null\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tstorage_copies: Array<{\n\tstorage_id: string\n\tkv_entries: number\n\tsql_rows: Record<string, number>\n}>\n\tleftovers: Record<string, number>\n\tpost_commit_warnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"orphans_present\" | \"plan_drifted\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n}>\n\tmcp_connections: Array<{\n\tid: string\n\tname: string\n\tsource_removed: boolean\n\tstate: string | null\n\tneeds_authorization: boolean\n\tauthorize_url: string | null\n}>\n\tscope: {\n\ttransfer: \"packages\"\n\tpackage_ids: Array<string>\n\tredirects_added: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tredirects_restored: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tredirects_ended: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tpackage_secrets: Array<{\n\tpackage: string\n\tname: string\n\tset_url: string\n}>\n\tcredentials: Array<{\n\tpackage: string\n\tneed: string\n\tconnect_url: string\n}>\n\tapp_hosts: Array<{\n\tpackage: string\n\told_label: string\n\tnew_label: string\n}>\n\tfollows: Array<{\n\tpackage: string\n\tcount: number\n}>\n\tforks: number\n\twebhooks_kept: Array<{\n\tpackage: string\n\tname: string\n\told_path_prefix: string\n}>\n}\n}"
 				},
 				{
 					"name": "adminOrgRestore",

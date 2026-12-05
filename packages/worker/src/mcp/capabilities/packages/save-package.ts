@@ -87,8 +87,15 @@ import {
 	pendingPackageSecretApprovalsSchema,
 } from './shared.ts'
 import { credentialPatternNoticeForFiles } from '#worker/repo/credential-pattern-check.ts'
+import {
+	packageOwnerRedirectEndedNotice,
+	type StoredPackageOwnerRedirect,
+	readPackageOwnerRedirect,
+	restorePackageOwnerRedirect,
+} from '#worker/community/package-url.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
 import { buildOidcWebhookPublishNotice } from '#worker/package-registry/oidc-webhook-publish.ts'
+import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	heldForApprovalStatusDescription,
 	heldForApprovalStatusShape,
@@ -168,9 +175,15 @@ async function rollBackNewPackageSave(input: {
 	userId: Parameters<typeof deleteSavedPackageProjection>[0]['userId']
 	actorUserId: string
 	packageId: string
+	/** The owner redirect the new package's insert ended. */
+	endedRedirect: StoredPackageOwnerRedirect | null
 }) {
+	const { endedRedirect, ...target } = input
 	try {
-		await deleteSavedPackageProjection({ ...input, audit: null })
+		await deleteSavedPackageProjection({ ...target, audit: null })
+		if (endedRedirect) {
+			await restorePackageOwnerRedirect(input.env.APP_DB, endedRedirect)
+		}
 	} catch (error) {
 		console.warn(
 			JSON.stringify({
@@ -189,6 +202,7 @@ export function buildPackageSaveNextSteps(input: {
 	credentialPatternsNotice?: string | null
 	allowedPackagesPublishNotice?: string | null
 	oidcWebhookPublishNotice?: string | null
+	redirectEndedNotice?: string | null
 }) {
 	const steps = [
 		'Coding agents with local filesystem/git access should use the git lane for further edits instead of re-sending full file sets:',
@@ -204,6 +218,7 @@ export function buildPackageSaveNextSteps(input: {
 		input.credentialPatternsNotice,
 		input.allowedPackagesPublishNotice,
 		input.oidcWebhookPublishNotice,
+		input.redirectEndedNotice,
 	].filter((notice): notice is string => Boolean(notice?.trim()))
 	const next = steps.join(' ')
 	const mergeRequestStep = input.mergeRequestUrl
@@ -546,6 +561,21 @@ export const savePackageCapability = defineDomainCapability(
 					throw error
 				}
 			}
+			// Read before the insert below, which ends the redirect it counts.
+			const [redirectEndedNotice, endedRedirect] = existing
+				? [null, null]
+				: await Promise.all([
+						packageOwnerRedirectEndedNotice({
+							db: ctx.env.APP_DB,
+							userId: owner.ownerUserId,
+							packageName: lookupManifest.name,
+						}),
+						readPackageOwnerRedirect({
+							db: ctx.env.APP_DB,
+							userId: owner.ownerUserId,
+							slug: getPackageNameLeaf(lookupManifest.name),
+						}),
+					])
 			if (!existing) {
 				const now = new Date().toISOString()
 				try {
@@ -636,6 +666,7 @@ export const savePackageCapability = defineDomainCapability(
 						userId: owner.ownerUserId,
 						actorUserId: owner.actorUserId,
 						packageId,
+						endedRedirect,
 					})
 				}
 				throw error
@@ -740,6 +771,7 @@ export const savePackageCapability = defineDomainCapability(
 						await credentialPatternNoticeForFiles(publishedFiles),
 					allowedPackagesPublishNotice,
 					oidcWebhookPublishNotice: buildOidcWebhookPublishNotice(manifest),
+					redirectEndedNotice,
 				}),
 			}
 		},
