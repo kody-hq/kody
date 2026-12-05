@@ -4,6 +4,7 @@ const form = document.querySelector('form[data-ops-notifications]')
 const proofField = document.querySelector('input[data-ops-proof]')
 const result = document.querySelector('[data-ops-result]')
 
+/** @param {PushSubscription} subscription @param {string} publicKey */
 function matchesApplicationServerKey(subscription, publicKey) {
 	const key = subscription.options.applicationServerKey
 	return (
