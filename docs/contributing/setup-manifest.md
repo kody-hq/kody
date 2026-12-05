@@ -395,7 +395,7 @@ manifest public-key, production-identity, and restore-baseline registries.
 ### Status page worker
 
 The public status page (`packages/status/`, served at `status.kody.build` via a
-wrangler custom domain on the `kody.codes` zone) is an independently deployed
+Wrangler custom domain on the `kody.build` zone) is an independently deployed
 Worker with a cron trigger and one `StatusStore` Durable Object (SQLite). It
 probes public endpoints on the origin worker (`/health`, `/health/components`)
 and package-runtime liveness on `kody.run` (`/__runtime/health`), and probes the
@@ -403,7 +403,8 @@ jobs worker over a service binding — never through the origin app and never vi
 a public jobs hostname. It does not probe `kody-platform` HTTP (`kody-platform`
 is health-only and not a public product surface). It never touches `APP_DB` (see
 decision record [0004](./decisions/0004-status-page-separate-worker.md)).
-Component probes do not use the status hostname.
+Component probes do not use the status hostname. The legacy `status.kody.codes`
+custom domain stays attached on the `kody.codes` zone for redirects.
 
 Code deploys are automated by the production deploy workflow
 (`.github/workflows/deploy.yml` job `deploy-status-worker`) when a `main` push
