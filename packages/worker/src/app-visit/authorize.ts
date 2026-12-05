@@ -125,6 +125,8 @@ export type AppVisitAuthorization =
 			app: SavedPackageRecord | null
 			/** True when the slug is a retired name for `app`. */
 			retiredSlug: boolean
+			/** True when `app` moved to `owner` from the org the handle named. */
+			movedFromHost: boolean
 			/** The person, with their role in the owning org and any profile. */
 			visitor: RuntimePackageAppVisitor
 			/** The org billed for this visit's metered work (ADR 0095). */
@@ -277,6 +279,7 @@ export async function authorizeAppVisit(input: {
 		owner,
 		app,
 		retiredSlug: lookup?.retired === true,
+		movedFromHost: owner !== hostOwner,
 		visitor,
 		billedOrgId: billing?.orgId ?? owner.userId,
 		needsRunConsent,

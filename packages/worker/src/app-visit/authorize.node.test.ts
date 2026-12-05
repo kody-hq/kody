@@ -246,6 +246,7 @@ test('an app moved to another org is visited on its old host as its current org'
 		kind: 'ok',
 		owner: { userId: betaId, username: 'beta' },
 		app: { id: 'pkg-moved', userId: betaId },
+		movedFromHost: true,
 		visitor: { userId: ownerId, role: 'owner' },
 	})
 	// Acme's member has no role in beta, so the move does not carry their access.
