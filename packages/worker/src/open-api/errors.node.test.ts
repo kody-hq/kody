@@ -1,6 +1,7 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { expect, test } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { buildRepoSessionInactiveMessage } from '#worker/repo/repo-session-caller-error.ts'
 import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import { ExecuteRateLimitedError } from '#mcp/execute-admission.ts'
 import { AccountDeletionWritersActiveError } from '#worker/account/deletion-state.ts'
@@ -318,6 +319,20 @@ test('toApiError maps missing published-snapshot McpCallerError to a clear clien
 	expect(apiError.message).not.toBe(
 		'Internal error. Retry later or report it if it persists.',
 	)
+})
+
+test('toApiError maps a published repo session refusal from Durable Object RPC to a 400 with its guidance', () => {
+	// RPC rebuilds the thrown McpCallerError as a plain Error that keeps its name.
+	const rpcError = Object.assign(
+		new Error(buildRepoSessionInactiveMessage('session-1', 'published')),
+		{ name: 'McpCallerError' },
+	)
+	const apiError = toApiError(rpcError, { operation: 'repoRunChecks' })
+	expect(apiError).toMatchObject({
+		status: 400,
+		code: 'invalid_request',
+		message: expect.stringContaining('Call repoOpenSession'),
+	})
 })
 
 test('toApiError maps McpCallerError wrapping retryable D1 to a retryable 503', () => {
