@@ -23,9 +23,9 @@ test('publishes and deletes a source snapshot larger than one KV value', async (
 		BUNDLE_ARTIFACTS_KV: {
 			...kv,
 			async get(key: string, type: 'json' | 'stream') {
-				if (!key.includes(':chunk:')) return await kv.get(key, type)
+				if (type === 'json') return await kv.get(key, 'json')
 				chunkReads.push(type)
-				expect(type).toBe('stream')
+				expect(key).toContain(':chunk:')
 				const raw = store.get(key)
 				return raw instanceof Uint8Array ? new Blob([raw]).stream() : null
 			},
