@@ -364,7 +364,7 @@ export async function ensureFreshCredentials(input: {
 	})
 	const credentials = loadCredentials(mcpUrl, input.backend, input.resolution, {
 		org: input.org,
-		allowUserOwnedFallback: true,
+		allowUserOwnedFallback: process.env.KODY_CREDENTIAL_SOURCE !== 'login',
 	})
 	if (!credentials) {
 		if (input.org) {

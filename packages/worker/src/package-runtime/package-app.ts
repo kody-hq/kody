@@ -5270,7 +5270,6 @@ export async function buildPackageAppWorker(input: {
 				orgId: input.userId,
 				packageId: input.savedPackage.id,
 			},
-			waitUntil: input.waitUntil,
 		})
 		const stub = loaderId
 			? input.env.APP_LOADER.get(loaderId, () => {

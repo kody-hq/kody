@@ -156,16 +156,20 @@ export async function loadPackageAppRunsAs(input: {
 export function prewarmPackageAppRunsAs(input: {
 	env: Pick<Env, 'APP_DB'>
 	scope: PackageAppAuthorityScope
-	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	if (!input.env.APP_DB) return
-	const promise = loadPackageAppRunsAs({
+	void loadPackageAppRunsAs({
 		env: input.env,
 		scope: input.scope,
-	}).catch(() => {
-		// Best-effort prewarm; real callers await loadPackageAppRunsAs and handle errors.
+	}).catch((error) => {
+		console.warn(
+			JSON.stringify({
+				event: 'package_app_runs_as_prewarm_failed',
+				packageId: input.scope.packageId,
+				error: error instanceof Error ? error.name : 'unknown',
+			}),
+		)
 	})
-	input.waitUntil?.(promise)
 }
 
 async function resolveRunsAs(
