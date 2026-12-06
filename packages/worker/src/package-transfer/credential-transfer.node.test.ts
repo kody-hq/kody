@@ -868,7 +868,7 @@ test('apply on a kentcdodds-sized org with production-slow reads uses the dry ru
 	expect(unscanned?.message).toContain(
 		'passing credential_use_scan.next_cursor back as credentialUseCursor until it is null',
 	)
-	expect(Number(unscanned?.subject.split(' ')[0])).toBeGreaterThan(0)
+	expect(Number(unscanned?.subject?.split(' ')[0])).toBeGreaterThan(0)
 
 	// The dry run's pages, driven to completion, fill the cache.
 	let cursor: string | null = null
