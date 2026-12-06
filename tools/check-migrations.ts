@@ -1248,9 +1248,40 @@ export function isBaseBranchCheckout(env: NodeJS.ProcessEnv) {
 	return Boolean(eventName) && !isPullRequestEventName(eventName ?? '')
 }
 
+/**
+ * Migration filenames on the mainline ref. The trusted base can predate main
+ * (an older `pull_request.base.sha`, or HEAD^1 when HEAD is main), and files
+ * main already ships are never this checkout's to renumber.
+ */
+export async function readMainlineMigrationFilenames(
+	options: TrustedMigrationBaseOptions & { migrationsDir?: string } = {},
+): Promise<Array<string>> {
+	const env = options.env ?? process.env
+	const git = options.git ?? gitOutput
+	const migrationRoot = (options.migrationsDir ?? defaultMigrationsDir)
+		.replaceAll(path.sep, '/')
+		.replace(/\/+$/, '')
+	const candidates = [
+		env.GITHUB_BASE_REF ? `origin/${env.GITHUB_BASE_REF}` : undefined,
+		'origin/main',
+		'main',
+	].filter((candidate): candidate is string => Boolean(candidate))
+	for (const ref of candidates) {
+		const output = await git([
+			'ls-tree',
+			'--name-only',
+			`${ref}:${migrationRoot}`,
+		])
+		if (output === null) continue
+		return output.split('\n').filter((name) => name.endsWith('.sql'))
+	}
+	return []
+}
+
 export async function main(
 	migrationsDir: string = defaultMigrationsDir,
 	env: NodeJS.ProcessEnv = process.env,
+	argv: ReadonlyArray<string> = process.argv.slice(2),
 ): Promise<void> {
 	const result = await checkMigrationsDirectory(migrationsDir)
 	const directoryEntries = await readdir(migrationsDir)
@@ -1261,17 +1292,24 @@ export async function main(
 	const currentPullNumber = baseBranchCheckout
 		? null
 		: resolveCurrentPullNumber(env, process.cwd())
+	// Pre-commit passes this when no staged path touches migrations.
+	const skipOpenPullRequests = argv.includes('--skip-open-pull-requests')
 	// Advisory only: missing GitHub auth or an API error must not fail the ledger check.
 	const advisory = formatOpenPullRequestMigrationAdvisory({
 		migrationsDir,
 		localFilenames,
-		trustedFilenames: result.trustedFilenames,
+		trustedFilenames: [
+			...result.trustedFilenames,
+			...(await readMainlineMigrationFilenames({ env, migrationsDir })),
+		],
 		localNextPrefix: result.nextPrefix,
-		scan: await scanOpenPullRequestMigrationPrefixes({
-			migrationsDir,
-			env,
-			currentPullNumber,
-		}),
+		scan: skipOpenPullRequests
+			? { status: 'ok', claims: [] }
+			: await scanOpenPullRequestMigrationPrefixes({
+					migrationsDir,
+					env,
+					currentPullNumber,
+				}),
 		currentPullNumber,
 		isBaseBranchCheckout: baseBranchCheckout,
 	})

@@ -19,6 +19,7 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as MemoryToolContext from './memory-tool-context.ts'
 import type * as OnboardingNotice from './search-onboarding-notice.ts'
 import {
+	maxChars,
 	SEARCH_DEADLINE_MS,
 	SEARCH_ONBOARDING_NOTICE_BUDGET_MS,
 	SEARCH_WAITING_ITEMS_BUDGET_MS,
@@ -1273,9 +1274,21 @@ test('search tool batch sends repeated guide metadata once so requested sections
 	const result = response.structuredContent.result as Array<
 		Record<string, unknown>
 	>
-	expect(result.map((entry) => entry['error'])).toEqual(
-		slugs.map(() => undefined),
-	)
+	const guides = (
+		response.structuredContent as { guides?: Record<string, unknown> }
+	).guides
+	const errors = result.map((entry) => entry['error'])
+	const guideMetadata = guides?.['guide:execution_contexts']
+	if (
+		errors.some((error) => error !== undefined) ||
+		(typeof guideMetadata === 'object' &&
+			guideMetadata !== null &&
+			'sectionsOmitted' in guideMetadata)
+	) {
+		throw new Error(
+			`docs/guides/execution-contexts.md: ${String(slugs.length)} requested sections must fit the ${String(maxChars)}-char search batch budget (structuredContent is ${String(JSON.stringify(response.structuredContent).length)} chars). Over budget, the batch drops the shared section list or whole entries; shorten those sections or move detail out of this guide. Entry errors: ${JSON.stringify(errors)}`,
+		)
+	}
 	expect(result).toEqual(
 		slugs.map((slug) =>
 			expect.objectContaining({
@@ -1292,9 +1305,6 @@ test('search tool batch sends repeated guide metadata once so requested sections
 		expect(entry).not.toHaveProperty('description')
 		expect(entry).not.toHaveProperty('sections')
 	}
-	const guides = (
-		response.structuredContent as { guides?: Record<string, unknown> }
-	).guides
 	expect(Object.keys(guides ?? {})).toEqual(['guide:execution_contexts'])
 	const metadata = guides?.['guide:execution_contexts'] as {
 		description: string
