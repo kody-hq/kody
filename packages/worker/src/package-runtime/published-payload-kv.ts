@@ -1,4 +1,3 @@
-import { sha256 } from '@noble/hashes/sha2'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
@@ -38,17 +37,40 @@ function chunkCount(manifest: ChunkManifest) {
 
 type PayloadChunks = () => Generator<Uint8Array>
 
+async function writeChunkGeneration(
+	kv: KVNamespace,
+	key: string,
+	byteLength: number,
+	write: (chunkKey: (index: number) => string, count: number) => Promise<void>,
+) {
+	const prefix = await chunkPrefix(key)
+	const hash = toHex(crypto.getRandomValues(new Uint8Array(32)))
+	const manifest: ChunkManifest = {
+		publishedPayloadChunks: 1,
+		hash,
+		byteLength,
+	}
+	const chunkKey = (index: number) => `${prefix}${hash}:${index}`
+	const count = chunkCount(manifest)
+	try {
+		await write(chunkKey, count)
+	} catch (error) {
+		await Promise.allSettled(
+			Array.from({ length: count }, (_, index) => kv.delete(chunkKey(index))),
+		)
+		throw error
+	}
+	// A failed pointer response does not prove that KV did not commit it.
+	await kv.put(key, JSON.stringify(manifest), { metadata: manifest })
+}
+
 async function putStreamedPayload(
 	kv: KVNamespace,
 	key: string,
 	chunks: PayloadChunks,
 ) {
 	let byteLength = 0
-	const digest = sha256.create()
-	for (const chunk of chunks()) {
-		byteLength += chunk.byteLength
-		digest.update(chunk)
-	}
+	for (const chunk of chunks()) byteLength += chunk.byteLength
 
 	const iterator = chunks()
 	let pending = iterator.next()
@@ -78,18 +100,15 @@ async function putStreamedPayload(
 		return
 	}
 
-	const prefix = await chunkPrefix(key)
-	const hash = toHex(digest.digest())
-	const manifest: ChunkManifest = {
-		publishedPayloadChunks: 1,
-		hash,
-		byteLength,
-	}
-	for (let index = 0; index < chunkCount(manifest); index += 1) {
-		const size = Math.min(kvChunkMaxBytes, byteLength - index * kvChunkMaxBytes)
-		await kv.put(`${prefix}${hash}:${index}`, stream(size))
-	}
-	await kv.put(key, JSON.stringify(manifest), { metadata: manifest })
+	await writeChunkGeneration(kv, key, byteLength, async (chunkKey, count) => {
+		for (let index = 0; index < count; index += 1) {
+			const size = Math.min(
+				kvChunkMaxBytes,
+				byteLength - index * kvChunkMaxBytes,
+			)
+			await kv.put(chunkKey(index), stream(size))
+		}
+	})
 }
 
 export async function putPublishedPayload(
@@ -115,21 +134,9 @@ export async function putPublishedPayload(
 		await kv.delete(key)
 		return
 	}
-	const hash = await sha256Hex(bytes)
-	const prefix = await chunkPrefix(key)
-	// Each pointer names an immutable generation. Readers with a cached pointer
-	// can still read its chunks until the logical payload is deleted.
-	const manifest: ChunkManifest = {
-		publishedPayloadChunks: 1,
-		hash,
-		byteLength: bytes.byteLength,
-	}
-	await putKvChunks({
-		kv,
-		bytes,
-		chunkKey: (index) => `${prefix}${hash}:${index}`,
-	})
-	await kv.put(key, JSON.stringify(manifest), { metadata: manifest })
+	await writeChunkGeneration(kv, key, bytes.byteLength, (chunkKey) =>
+		putKvChunks({ kv, bytes, chunkKey }),
+	)
 }
 
 async function openChunks(

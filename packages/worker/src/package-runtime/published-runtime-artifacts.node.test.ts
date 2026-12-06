@@ -19,6 +19,7 @@ test('publishes and deletes a source snapshot larger than one KV value', async (
 	const { kv, store } = createMemoryKvNamespace()
 	const metadata = new Map<string, unknown>()
 	const chunkReads: Array<string> = []
+	let failSecondChunk = false
 	const env = {
 		BUNDLE_ARTIFACTS_KV: {
 			...kv,
@@ -34,6 +35,9 @@ test('publishes and deletes a source snapshot larger than one KV value', async (
 				value: string | ArrayBuffer | ReadableStream,
 				options?: KVNamespacePutOptions,
 			) {
+				if (failSecondChunk && key.includes(':chunk:') && key.endsWith(':1')) {
+					throw new Error('KV temporarily unavailable')
+				}
 				const stored =
 					value instanceof ReadableStream
 						? await new Response(value).arrayBuffer()
@@ -85,6 +89,12 @@ test('publishes and deletes a source snapshot larger than one KV value', async (
 	expect(chunkReads).toEqual([])
 	expect(await new Response(stream).json()).toMatchObject({ files })
 	expect(chunkReads).toEqual(['stream', 'stream'])
+	const publishedKeys = [...store.keys()]
+	failSecondChunk = true
+	await expect(
+		writePublishedSourceSnapshot({ env, source, files }),
+	).rejects.toThrow('KV temporarily unavailable')
+	expect([...store.keys()]).toEqual(publishedKeys)
 	await deletePublishedSourceSnapshot(identity)
 	expect(store.size).toBe(0)
 })
