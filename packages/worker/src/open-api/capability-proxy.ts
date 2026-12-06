@@ -379,11 +379,6 @@ async function callKodyPath(input: {
 		typeof name === 'string' &&
 		packageHostToolNames.has(name)
 	) {
-		const executionContextRunId =
-			name === 'packageStorageSet' &&
-			ctx.principal.kind === 'execution-context-run'
-				? ctx.principal.runId
-				: undefined
 		const packageHostTools = await pushServerTiming(
 			ctx.serverTiming,
 			'pkg_host_tools',
@@ -392,8 +387,11 @@ async function callKodyPath(input: {
 					env: ctx.env,
 					callerContext: ctx.callerContext,
 					waitUntil: ctx.waitUntil,
-					executionContextRunId,
-					serverTiming: executionContextRunId ? ctx.serverTiming : undefined,
+					serverTiming:
+						name === 'packageStorageSet' &&
+						ctx.principal.kind === 'execution-context-run'
+							? ctx.serverTiming
+							: undefined,
 				}),
 		)
 		const tool = Object.hasOwn(packageHostTools, name)

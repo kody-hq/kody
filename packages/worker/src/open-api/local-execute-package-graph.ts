@@ -7,8 +7,6 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import { classifyTransientDurableObjectError } from '#worker/durable-object-reset-retry.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
-import { buildPackageStorageId } from '#worker/storage-ids.ts'
-import { storageRunnerDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { serveLocalExecutePackageGraph } from '#worker/package-runtime/isolated-local-execute-package-graph.ts'
 import {
 	LocalExecutePackageGraphError,
@@ -218,7 +216,6 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 			const code =
 				input.code ??
 				synthesizeLocalExecutePackageGraphEntry(input.imports ?? [])
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
 			try {
 				const { entryPackageIds, ...graph } = await runWithRequestPermissions(
 					{ env: ctx.env, request: ctx.callerContext.request },
@@ -226,7 +223,7 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 						serveLocalExecutePackageGraph({
 							env: ctx.env,
 							baseUrl: ctx.callerContext.baseUrl,
-							userId: ownerId,
+							userId: ownerIdFromCaller(ctx.callerContext),
 							actorUserId: ctx.callerContext.request?.actor?.userId ?? null,
 							code,
 							request: ctx.callerContext.request,
@@ -252,7 +249,7 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 				) {
 					// Before the response: the run cannot load a package Kody has not recorded.
 					const { ecid, runId } = ctx.principal
-					const recorded = await withDeadline(
+					await withDeadline(
 						{
 							label: 'execution_context.record_run_packages',
 							timeoutMs: outboundTimeoutMs.durableObject,
@@ -277,26 +274,6 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 							}
 						},
 					)
-					if (recorded?.prewarmPackageId && ownerId && ctx.waitUntil) {
-						const packageId = recorded.prewarmPackageId
-						ctx.waitUntil(
-							Promise.resolve()
-								.then(() => {
-									const storage = ctx.env.STORAGE_RUNNER
-									const id = storageRunnerDurableObjectName(
-										ownerId,
-										buildPackageStorageId(packageId),
-									)
-									return storage.get(storage.idFromName(id)).prewarm(runId)
-								})
-								.catch((error: unknown) => {
-									console.warn(
-										'execution-context-storage-prewarm-failed',
-										error,
-									)
-								}),
-						)
-					}
 				}
 				return graph
 			} catch (error) {

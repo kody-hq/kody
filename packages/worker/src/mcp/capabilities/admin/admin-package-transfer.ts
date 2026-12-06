@@ -92,10 +92,6 @@ const credentialTransferDetailsSchema = z.object({
 	paused_enablements: z.array(
 		z.object({ credential: z.string(), enablement_id: z.string() }),
 	),
-	source_usage_unknown: z.array(
-		z.object({ package: z.string(), reason: z.string() }),
-	),
-	source_usage_scanned: z.number(),
 })
 
 export const packageTransferDetailsSchema = z.object({
@@ -134,7 +130,7 @@ export const packageTransferDetailsSchema = z.object({
 		.array(credentialUseSchema)
 		.optional()
 		.describe(
-			'Credentials each moved package uses in the source: stored mappings, needs that auto-resolve, and {{secret:name}} in its own or any imported package code (the whole recorded import graph; `via` names the import). status unknown means it could not be read, not that it uses none.',
+			'dry-run only, outside the fingerprint: credentials each moved package uses in the source: stored mappings, needs that auto-resolve, and {{secret:name}} in its own or any imported package code (the whole recorded import graph; `via` names the import). status unknown means it could not be read, not that it uses none.',
 		),
 	credential_transfer: credentialTransferDetailsSchema
 		.optional()
@@ -252,8 +248,17 @@ export const adminPackageTransferCapability = defineDomainCapability(
 					const scan = result.sourceReferenceScan
 					return {
 						...output,
-						warnings: [...output.warnings, ...(scan?.warnings ?? [])],
-						scope: packageTransferDetailsSchema.parse(output.scope),
+						warnings: [
+							...output.warnings,
+							...(result.credentialUse?.warnings ?? []),
+							...(scan?.warnings ?? []),
+						],
+						scope: packageTransferDetailsSchema.parse({
+							...output.scope,
+							...(result.credentialUse
+								? { credential_use: result.credentialUse.uses }
+								: {}),
+						}),
 						source_reference_scan: scan && {
 							scanned: scan.scanned,
 							next_cursor: scan.next_cursor,

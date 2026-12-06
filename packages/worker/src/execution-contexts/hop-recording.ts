@@ -76,14 +76,8 @@ export function readHopRecordingChunk(
 	const samples: Array<EcpHopSample> = []
 	for (const item of value) {
 		if (!item || typeof item !== 'object') return null
-		const {
-			op,
-			atMs,
-			ms,
-			storageInventoryRegion,
-			storageInventoryPrimary,
-			storageWakeSeenBeforeWrite,
-		} = item as Record<string, unknown>
+		const { op, atMs, ms, storageInventoryRegion, storageInventoryPrimary } =
+			item as Record<string, unknown>
 		if (
 			typeof op !== 'string' ||
 			op.length > ecpHopOpMaxLength ||
@@ -105,9 +99,6 @@ export function readHopRecordingChunk(
 		}
 		if (typeof storageInventoryPrimary === 'boolean') {
 			sample.storageInventoryPrimary = storageInventoryPrimary
-		}
-		if (typeof storageWakeSeenBeforeWrite === 'boolean') {
-			sample.storageWakeSeenBeforeWrite = storageWakeSeenBeforeWrite
 		}
 		samples.push(sample)
 	}

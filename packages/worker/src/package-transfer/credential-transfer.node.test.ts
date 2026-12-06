@@ -10,7 +10,10 @@ import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import { buildPublishedCredentialNeedsKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
 import { packageTransferCredentialUseBudget } from '#worker/package-transfer/credential-use.ts'
+import { scanCredentialSourceUsage } from '#worker/package-transfer/credentials.ts'
 import {
+	credentialTransferApplyScanBudgetMs,
+	movedPackagesCredentialUse,
 	packageTransferDryRunBudgetMs,
 	packageTransferScope,
 } from '#worker/package-transfer/run.ts'
@@ -127,6 +130,7 @@ function insertArtifact(
 		code?: string
 		dependencies?: Array<Record<string, unknown>>
 		needs?: Array<unknown>
+		kind?: 'importable-module' | 'module'
 	},
 ) {
 	const sourceId = `src-${input.kodyId}`
@@ -139,12 +143,13 @@ function insertArtifact(
 			`INSERT INTO published_bundle_artifacts (
 				id, user_id, source_id, published_commit, artifact_kind, entry_point,
 				kv_key, dependencies_json, created_at, updated_at
-			) VALUES (?, ?, ?, 'commit-1', 'module', 'index.ts', ?, ?, ?, ?)`,
+			) VALUES (?, ?, ?, 'commit-1', ?, 'index.ts', ?, ?, ?, ?)`,
 		)
 		.run(
 			`artifact-${input.kodyId}`,
 			src,
 			sourceId,
+			input.kind ?? 'importable-module',
 			kvKey,
 			JSON.stringify(input.dependencies ?? []),
 			now,
@@ -203,6 +208,27 @@ async function transfer(input: {
 	})
 }
 
+function testEnv(db: D1Database) {
+	return { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv, ...cryptoEnv } as unknown as Env
+}
+
+async function scanUsage(input: {
+	db: D1Database
+	credentialIds: Array<string>
+	packageIds?: Array<string>
+	cursor?: string | null
+	budget?: Parameters<typeof scanCredentialSourceUsage>[0]['budget']
+}) {
+	return await scanCredentialSourceUsage({
+		env: testEnv(input.db),
+		from: { id: src, slug: 'bradhave' },
+		credentialIds: new Set(input.credentialIds),
+		packageIds: new Set(input.packageIds ?? []),
+		cursor: input.cursor ?? null,
+		budget: input.budget,
+	})
+}
+
 function scopeOf(result: { summary: { scope?: Record<string, unknown> } }) {
 	return result.summary.scope as PackageTransferDetails
 }
@@ -238,7 +264,9 @@ test('a personal secret moves to an org, keeps its id and limits, and never surf
 		local_reads: 'reset_off',
 		raw_signing: 'off',
 	})
-	expect(scopeOf(planned).credential_transfer!.source_usage_unknown).toEqual([])
+	expect(
+		(await scanUsage({ db, credentialIds: [credentialId] })).unknown,
+	).toEqual([])
 	expect(planned.summary.warnings.map((finding) => finding.code)).toContain(
 		'credential_setting_reset',
 	)
@@ -416,27 +444,79 @@ test('a source package that uses the secret through an imported package blocks t
 		credentialIds: [credentialId],
 		mode: 'dry-run',
 	})
-	expect(
-		scopeOf(planned)
-			.credential_transfer!.source_users.map((user) => user.subject)
-			.toSorted(),
-	).toEqual(['@bradhave/beta through @bradhave/gamma', '@bradhave/gamma'])
-	expect(planned.refusals.map((finding) => finding.code)).toContain(
+	// The scan is outside the plan, so the dry run itself has no refusal.
+	expect(planned.refusals).toEqual([])
+	const usage = await scanUsage({ db, credentialIds: [credentialId] })
+	expect(usage.next_cursor).toBeNull()
+	expect(usage.source_users.map((user) => user.subject).toSorted()).toEqual([
+		'@bradhave/beta through @bradhave/gamma',
+		'@bradhave/gamma',
+	])
+	expect(usage.blockers.map((finding) => finding.code)).toContain(
 		'credential_used_in_source',
 	)
-
-	// Moving the users in the same batch clears it.
-	const batch = await transfer({
+	const applied = await transfer({
 		db,
 		from: src,
 		to: dst,
 		credentialIds: [credentialId],
-		packageIds: [pkgB, pkgC],
-		mode: 'dry-run',
+		mode: 'apply',
+		expectedFingerprint: planned.fingerprint,
 	})
-	expect(
-		batch.refusals.filter((finding) => finding.code.startsWith('credential')),
-	).toEqual([])
+	expect(applied.applied).toBe(false)
+	expect(applied.refusals.map((finding) => finding.code)).toContain(
+		'credential_used_in_source',
+	)
+
+	// Moving the users in the same batch clears it.
+	const batchUsage = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		packageIds: [pkgB, pkgC],
+	})
+	expect(batchUsage.blockers).toEqual([])
+	expect(batchUsage.unknown).toEqual([])
+})
+
+test('an import pinned to a pruned dependency commit reads the dependency serving bundle', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	insertArtifact(sqlite, {
+		kodyId: 'gamma',
+		code: `const token = '{{secret:API_KEY}}'`,
+	})
+	// Retention dropped gamma's commit-0 artifact; beta still pins it.
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		dependencies: [{ ...gammaDependency, publishedCommit: 'commit-0' }],
+	})
+	const usage = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		packageIds: [pkgC],
+	})
+	expect(usage.unknown).toEqual([])
+	expect(usage.source_users.map((user) => user.subject)).toEqual([
+		'@bradhave/beta through @bradhave/gamma',
+	])
+})
+
+test('an import of a dependency published before importable-module artifacts reads its module bundle', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	insertArtifact(sqlite, {
+		kodyId: 'gamma',
+		code: `const token = '{{secret:API_KEY}}'`,
+		kind: 'module',
+	})
+	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
+	const usage = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		packageIds: [pkgC],
+	})
+	expect(usage.unknown).toEqual([])
+	expect(usage.source_users.map((user) => user.subject)).toEqual([
+		'@bradhave/beta through @bradhave/gamma',
+	])
 })
 
 test('a package dry run reports credentials used through imports, and unknown when unreadable', async () => {
@@ -452,15 +532,16 @@ test('a package dry run reports credentials used through imports, and unknown wh
 			publishedCommit: 'commit-1',
 		}),
 	)
-	const planned = await transfer({
-		db,
-		from: src,
-		to: dst,
-		credentialIds: [],
-		packageIds: [pkgA, pkgB],
-		mode: 'dry-run',
+	const { uses: use, warnings } = await movedPackagesCredentialUse({
+		env: testEnv(db),
+		fromOrgId: src,
+		fromSlug: 'bradhave',
+		toSlug: 'target',
+		baseUrl: 'https://kody.test',
+		packageIds: new Set([pkgA, pkgB]),
+		movedCredentialIds: new Set(),
+		budgetMs: packageTransferCredentialUseBudget.budgetMs,
 	})
-	const use = scopeOf(planned).credential_use!
 	expect(use.find((entry) => entry.package_id === pkgA)).toMatchObject({
 		status: 'resolved',
 		uses: [
@@ -476,7 +557,7 @@ test('a package dry run reports credentials used through imports, and unknown wh
 		status: 'unknown',
 		unknown_reason: 'no stored credential needs closure',
 	})
-	const codes = planned.summary.warnings.map((finding) => finding.code)
+	const codes = warnings.map((finding) => finding.code)
 	expect(codes).toContain('credential_stays_behind')
 	expect(codes).toContain('credential_use_unknown')
 })
@@ -602,7 +683,7 @@ test('name clashes, package-scoped Keys, unknown ids and drift are refused', asy
 	])
 })
 
-test('a credential dry run out of a large org scans every package that stays within budget', async () => {
+test('a credential dry run out of a kentcdodds-sized org is stable, pages to completion, and applies within budget', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const insertPackage = sqlite.prepare(
 		`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
@@ -612,8 +693,15 @@ test('a credential dry run out of a large org scans every package that stays wit
 		`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, created_at, updated_at)
 		 VALUES (?, ?, 'package', ?, ?, 'commit-1', ?, ?)`,
 	)
+	const bulk = (index: number) => ({
+		sourceId: `src-bulk-${index}`,
+		publishedCommit: 'commit-1',
+		kodyId: `bulk-${index}`,
+		packageName: `@bradhave/bulk-${index}`,
+	})
+	const packageCount = 230
 	sqlite.exec('BEGIN')
-	for (let index = 0; index < 400; index += 1) {
+	for (let index = 0; index < packageCount; index += 1) {
 		const kodyId = `bulk-${index}`
 		insertPackage.run(
 			crypto.randomUUID(),
@@ -623,13 +711,90 @@ test('a credential dry run out of a large org scans every package that stays wit
 			`src-${kodyId}`,
 		)
 		insertSource.run(`src-${kodyId}`, src, kodyId, `repo-${kodyId}`, now, now)
+		// Real imports: shared helpers, chains, and a pin to a dependency
+		// commit retention already pruned (the "no bundle" canary bug).
+		const dependencies: Array<Record<string, unknown>> = []
+		if (index % 3 === 0) {
+			dependencies.push({ ...gammaDependency, publishedCommit: 'commit-0' })
+		}
+		if (index > 0) dependencies.push(bulk(index - 1))
+		if (index > 10) dependencies.push(bulk(index % 10))
 		insertArtifact(sqlite, {
 			kodyId,
-			dependencies: index % 10 === 0 ? [gammaDependency] : [],
+			code: `export const run = () => fetch('https://example.com', { headers: { authorization: '{{secret:OTHER_KEY}}' } })`,
+			dependencies,
 		})
 	}
 	sqlite.exec('COMMIT')
+	const staying = packageCount + 3
+
 	const startedAt = performance.now()
+	const first = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const second = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	expect(second.fingerprint).toBe(first.fingerprint)
+	expect(first.refusals).toEqual([])
+
+	// A small page budget forces several pages; the cursor drives it home.
+	const pageBudget = { concurrency: 8, maxReads: 120, budgetMs: 25_000 }
+	let cursor: string | null = null
+	let pages = 0
+	let scanned = 0
+	do {
+		const page: Awaited<ReturnType<typeof scanUsage>> = await scanUsage({
+			db,
+			credentialIds: [credentialId],
+			cursor,
+			budget: pageBudget,
+		})
+		expect(page.next_cursor).not.toBe(cursor)
+		expect(page.unknown).toEqual([])
+		expect(page.blockers).toEqual([])
+		scanned += page.scanned
+		cursor = page.next_cursor
+		pages += 1
+	} while (cursor !== null)
+	expect(pages).toBeGreaterThan(1)
+	expect(scanned).toBe(staying)
+	expect(performance.now() - startedAt).toBeLessThan(
+		packageTransferDryRunBudgetMs,
+	)
+
+	const applyStartedAt = performance.now()
+	const applied = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'apply',
+		expectedFingerprint: first.fingerprint,
+	})
+	expect(applied.refusals).toEqual([])
+	expect(applied.applied).toBe(true)
+	expect(performance.now() - applyStartedAt).toBeLessThan(
+		credentialTransferApplyScanBudgetMs,
+	)
+})
+
+test('apply refuses while credential use in a source package is unknown', async () => {
+	const { db, credentialId } = await seedCredential()
+	kvValues.delete(
+		buildPublishedCredentialNeedsKvKey({
+			sourceId: 'src-beta',
+			publishedCommit: 'commit-1',
+		}),
+	)
 	const planned = await transfer({
 		db,
 		from: src,
@@ -637,18 +802,22 @@ test('a credential dry run out of a large org scans every package that stays wit
 		credentialIds: [credentialId],
 		mode: 'dry-run',
 	})
-	expect(performance.now() - startedAt).toBeLessThan(
-		packageTransferDryRunBudgetMs,
+	const usage = await scanUsage({ db, credentialIds: [credentialId] })
+	expect(usage.unknown.map((entry) => entry.package)).toEqual([
+		'@bradhave/beta',
+	])
+	const applied = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'apply',
+		expectedFingerprint: planned.fingerprint,
+	})
+	expect(applied.applied).toBe(false)
+	expect(applied.refusals.map((finding) => finding.code)).toContain(
+		'credential_use_unknown',
 	)
-	expect(planned.refusals).toEqual([])
-	const details = scopeOf(planned).credential_transfer!
-	expect(details.source_usage_scanned).toBe(403)
-	expect(details.source_usage_unknown).toEqual([])
-	// Every bundle and closure once, gamma's bundle shared by its importers.
-	expect(kvGets.length).toBeLessThanOrEqual(
-		packageTransferCredentialUseBudget.maxReads,
-	)
-	expect(new Set(kvGets).size).toBe(kvGets.length)
 })
 
 test('a second credential lands in the bucket the first transfer created', async () => {
@@ -746,14 +915,8 @@ test('a person-only mapping still leaves other runs auto-resolving the secret', 
 			 VALUES ('map-ann', ?, ?, 'example', 'mine', 'person-ann', '[]', ?, ?)`,
 		)
 		.run(src, pkgB, now, now)
-	const planned = await transfer({
-		db,
-		from: src,
-		to: dst,
-		credentialIds: [credentialId],
-		mode: 'dry-run',
-	})
-	expect(scopeOf(planned).credential_transfer!.source_users).toEqual([
+	const usage = await scanUsage({ db, credentialIds: [credentialId] })
+	expect(usage.source_users).toEqual([
 		{ credential: 'API_KEY', kind: 'code', subject: '@bradhave/beta' },
 	])
 })
@@ -777,15 +940,9 @@ test('a package Key shadows the org secret only for default-scope placeholders w
 			),
 		)
 	const users = async () =>
-		scopeOf(
-			await transfer({
-				db,
-				from: src,
-				to: dst,
-				credentialIds: [credentialId],
-				mode: 'dry-run',
-			}),
-		).credential_transfer!.source_users.map((user) => user.subject)
+		(await scanUsage({ db, credentialIds: [credentialId] })).source_users.map(
+			(user) => user.subject,
+		)
 	insertArtifact(sqlite, { kodyId: 'beta', code: `'{{secret:API_KEY}}'` })
 	expect(await users()).toEqual([])
 	insertArtifact(sqlite, {

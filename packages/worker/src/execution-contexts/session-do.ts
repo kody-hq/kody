@@ -3195,7 +3195,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		runId: string
 		entryPackageIds: Array<string>
 		packageIds: Array<string>
-	}): Promise<{ ok: boolean; prewarmPackageId?: string }> {
+	}): Promise<{ ok: boolean }> {
 		const run = this.#run(input.runId)
 		if (!run || run.state !== 'committed') return { ok: false }
 		const lease = JSON.parse(run.lease_json) as ExecutionContextLease
@@ -3205,9 +3205,6 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			JSON.stringify({ ...lease, packages }),
 			input.runId,
 		)
-		if (!lease.packages && !packages.truncated && packages.all.length === 1) {
-			return { ok: true, prewarmPackageId: packages.all[0] }
-		}
 		return { ok: true }
 	}
 
