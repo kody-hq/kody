@@ -39,11 +39,11 @@ export const orgTransferRepointedTables = [
 	'enablements',
 	'profiles',
 	'grants',
-	'package_app_authority',
 ] as const satisfies ReadonlyArray<OrgTransferMovedTable>
 
 /** Tables rewritten row by row (owner plus rewritten columns). */
 export const orgTransferRewrittenTables = [
+	'package_app_authority',
 	'saved_packages',
 	'community_listings',
 	'user_oauth_apps',
@@ -169,6 +169,38 @@ export function buildOrgTransferStatements(input: {
 					.bind(toId, fromId, JSON.stringify(ids)),
 			)
 		}
+	}
+
+	for (const ids of chunks(
+		rowids(plan.moves.package_app_authority),
+		rowidChunkSize,
+	)) {
+		statements.push(
+			db
+				.prepare(
+					`UPDATE package_app_authority
+				 SET owner_id = ?1, profile_grants_json = CASE
+					WHEN json_valid(profile_grants_json) THEN CASE
+						WHEN json_type(profile_grants_json) = 'array' THEN (
+							SELECT json_group_array(json(grant_json))
+							FROM (
+								SELECT CASE
+									WHEN g.type = 'object' THEN CASE
+										WHEN g.value ->> '$.resourceType' = 'org'
+										 AND g.value ->> '$.resourceId' = ?2
+										THEN json_set(g.value, '$.resourceId', ?1)
+										ELSE g.value END
+									ELSE profile_grants_json -> g.key END AS grant_json
+								FROM json_each(profile_grants_json) AS g
+								ORDER BY g.key
+							)
+						)
+						ELSE profile_grants_json END
+					ELSE profile_grants_json END
+				 WHERE owner_id = ?2 AND rowid IN (SELECT value FROM json_each(?3))`,
+				)
+				.bind(toId, fromId, JSON.stringify(ids)),
+		)
 	}
 
 	// The org's own connections follow its moving apps. Members' pinned
@@ -470,6 +502,7 @@ export async function countOrgTransferLeftovers(input: {
 	const leftovers: Record<string, number> = {}
 	for (const table of [
 		...orgTransferRepointedTables,
+		'package_app_authority',
 		'saved_packages',
 		'community_listings',
 		'user_oauth_apps',

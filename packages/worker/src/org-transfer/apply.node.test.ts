@@ -21,6 +21,12 @@ import {
 } from '#mcp/secrets/vault-item-config.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
+import {
+	loadPackageAppProfileGrantNeeds,
+	recordPackageAppProfileGrantNeeds,
+} from '#worker/package-runtime/package-app-profile.ts'
+import { applyApprovedPackageAppProfileGrants } from '#worker/package-runtime/package-app-profile-publish.ts'
+import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { buildLengthSafeVectorId } from '#worker/vectorize/vector-ids.ts'
 import { runOrgResourceTransfer } from './apply.ts'
 import { runOrgTransferPostCommit } from './post-commit.ts'
@@ -1498,6 +1504,22 @@ test('a moved app still runs as its publisher through its package profile', asyn
 			 VALUES (?, ?, 'person-brad', 'profile-app', ?)`,
 		)
 		.run(pkgA, src, now)
+	const commit = 'example-commit'
+	await recordPackageAppProfileGrantNeeds({
+		db,
+		orgId: src,
+		packageId: pkgA,
+		commit,
+		siteRole: null,
+		grants: [
+			{ resourceType: 'org', resourceId: src, permissions: ['org:read'] },
+			{
+				resourceType: 'package',
+				resourceId: pkgB,
+				permissions: ['package:read'],
+			},
+		],
+	})
 	for (const [id, resourceType, resourceId] of [
 		['grant-app-package', 'package', pkgB],
 		['grant-app-org', 'org', src],
@@ -1566,6 +1588,33 @@ test('a moved app still runs as its publisher through its package profile', asyn
 		status: 'ready',
 		request: { credential: { profileId: 'profile-app' } },
 	})
+	const allowedGrants = await loadPackageAppProfileGrantNeeds({
+		db,
+		orgId: dst,
+		packageId: pkgA,
+		commit,
+	})
+	const approved = await applyApprovedPackageAppProfileGrants({
+		env: { ...env, APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
+		orgId: dst,
+		packageId: pkgA,
+		commit,
+		approvedByUserId: 'person-brad',
+		allowedGrants: allowedGrants ?? [],
+	})
+	expect(approved.status).toBe('granted')
+	expect(
+		sqlite
+			.prepare(
+				`SELECT resource_type, resource_id FROM grants
+		 WHERE org_id = ? AND subject_id = 'profile-app' AND deleted_at IS NULL
+		 ORDER BY resource_type`,
+			)
+			.all(dst),
+	).toEqual([
+		{ resource_type: 'org', resource_id: dst },
+		{ resource_type: 'package', resource_id: pkgB },
+	])
 })
 
 test('a package app whose host label would exceed 63 characters blocks the transfer', async () => {

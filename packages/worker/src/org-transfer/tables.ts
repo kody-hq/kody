@@ -36,7 +36,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 		'Serving history is scoped to the package owner. The package ownership update clears it, so the destination starts with a fresh history.',
 	),
 	package_app_authority: move(
-		'Owner re-pointed with the app and its publisher profile.',
+		'Owner re-pointed with the app and its publisher profile; recorded org-wide grants re-keyed to the target.',
 	),
 	package_app_authority_rejections: keep(
 		'Call denials are observations scoped to the owner at the time of the call.',
