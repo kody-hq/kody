@@ -18,7 +18,10 @@ import {
 	buildPublishedSourceSnapshotKvKey,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
-import { packageTransferCredentialUseBudget } from '#worker/package-transfer/credential-use.ts'
+import {
+	credentialUseScannerVersion,
+	packageTransferCredentialUseBudget,
+} from '#worker/package-transfer/credential-use.ts'
 import {
 	credentialUseUnknownFinding,
 	driveCredentialSourceUsageScan,
@@ -703,6 +706,68 @@ test('a large bundle with no credential use does not block transfer apply', asyn
 	expect(applied.outcome).toBe('applied')
 })
 
+test('republishing an import invalidates a legacy importer cache and apply digest', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
+	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
+	kvValues.delete(buildPublishedCredentialNeedsKvKey(artifact))
+	kvValues.set(
+		buildPublishedSourceSnapshotKvKey(artifact),
+		JSON.stringify({
+			version: 1,
+			...artifact,
+			manifestPath: 'package.json',
+			sourceRoot: '',
+			files: {
+				'package.json': JSON.stringify({
+					name: '@bradhave/beta',
+					exports: { '.': './index.ts' },
+					kody: { description: 'Example package.' },
+				}),
+				'index.ts': "export { default } from 'kody:@bradhave/gamma'",
+			},
+		}),
+	)
+	const args = {
+		env: testEnv(db),
+		from: { id: src, slug: 'bradhave' },
+		credentialIds: new Set([credentialId]),
+		packageIds: new Set([pkgA, pkgC]),
+		cursor: null,
+	}
+	const before = await scanCredentialSourceUsage(args)
+	expect(before.unknown).toEqual([])
+	expect(before.source_users).toEqual([])
+	expect((await scanCredentialSourceUsage(args)).cached).toBe(1)
+	sqlite.exec(
+		"UPDATE entity_sources SET published_commit = 'commit-2' WHERE id = 'src-gamma'",
+	)
+	kvValues.set(
+		buildPublishedCredentialNeedsKvKey({
+			sourceId: 'src-gamma',
+			publishedCommit: 'commit-2',
+		}),
+		JSON.stringify([
+			{
+				key: 'example',
+				provider: 'example',
+				description: 'API.',
+				multiple: false,
+			},
+		]),
+	)
+	const digests = await scanCredentialSourceUsage({
+		...args,
+		digestsOnly: true,
+	})
+	expect(digests.digests).not.toEqual(before.digests)
+	const after = await scanCredentialSourceUsage(args)
+	expect(after.cached).toBe(0)
+	expect(after.blockers.map((finding) => finding.code)).toContain(
+		'credential_used_in_source',
+	)
+})
+
 test('a package moving with its credential keeps its mapping and needs no reconnect', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	declareExampleNeed(sqlite, 'alpha')
@@ -992,7 +1057,11 @@ test('apply on a kentcdodds-sized org with production-slow reads uses the dry ru
 	expect(pages).toBeGreaterThan(1)
 	const keys = [...cacheValues.keys()]
 	expect(keys.length).toBeGreaterThanOrEqual(staying)
-	expect(keys.every((key) => key.startsWith('credential-use:v3:'))).toBe(true)
+	expect(
+		keys.every((key) =>
+			key.startsWith(`credential-use:v${credentialUseScannerVersion}:`),
+		),
+	).toBe(true)
 	expect([...cacheValues.values()].every((entry) => entry.ttl === 86_400)).toBe(
 		true,
 	)
@@ -1810,7 +1879,7 @@ test('the apply workflow refuses when a staying package starts using the secret 
 	})
 	expect(result.applied).toBe(false)
 	expect(result.outcome).toBe('refused')
-	expect(result.scan.rechecked).toBe(1)
+	expect(result.scan.rechecked).toBe(24)
 	expect(result.refusals.map((finding) => finding.code)).toContain(
 		'credential_used_in_source',
 	)
