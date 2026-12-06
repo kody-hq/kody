@@ -41,6 +41,10 @@ works: run the whole loop there, and file friction on `@kody/kody-factory`.
   billing, data migrations, destructive changes, or anything hard to undo.
 - **Merge:** auto-merge low and medium once CI is green and valid reviewer
   feedback is handled. High waits for Kent unless he explicitly said to merge.
+  While main requires the
+  [merge queue](../../../docs/contributing/merge-queue.md), enqueue with GraphQL
+  `enqueuePullRequest` or **Merge when ready**, never with a direct ship-pr
+  `merge` call.
 - **Migrations:** right before merging a PR that adds files under
   `packages/worker/migrations/`, run
   `git fetch origin main && node tools/check-migration-prefix-against-main.ts`.
