@@ -15,6 +15,7 @@ import {
 	saveSecret,
 	setSecretAllowedHosts,
 } from '#mcp/secrets/service.ts'
+import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { buildCredentialStamp } from '#worker/credentials/credential-stamp.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
@@ -887,18 +888,23 @@ async function republishGrokBotV2(input: {
 		},
 	}
 	if (input.secretMounts) kody.secretMounts = input.secretMounts
+	const files = {
+		'package.json': manifest('@kentcdodds/grok-bot', kody, {
+			exports: { './wake': './src/wake.ts' },
+		}),
+		'src/wake.ts': credentialWakeSource,
+	}
 	await persistPublishedSourceSnapshot({
 		env,
 		userId: input.userId,
 		source,
-		snapshot: {
-			files: {
-				'package.json': manifest('@kentcdodds/grok-bot', kody, {
-					exports: { './wake': './src/wake.ts' },
-				}),
-				'src/wake.ts': credentialWakeSource,
-			},
-		},
+		snapshot: { files },
+	})
+	await storePublishedCredentialNeeds({
+		env,
+		source,
+		publishedCommit: commit,
+		files,
 	})
 	await writePublishedCredentialStamp({
 		env,

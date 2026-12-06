@@ -6,6 +6,7 @@ import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
 import { saveSecret, setSecretAllowedHosts } from '#mcp/secrets/service.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
+import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -150,6 +151,12 @@ async function publishApp(userId: string, appSource: string) {
 		userId,
 		source,
 		snapshot: { files: sourceFiles },
+	})
+	await storePublishedCredentialNeeds({
+		env,
+		source,
+		publishedCommit: savedPackage.publishedCommit,
+		files: sourceFiles,
 	})
 	return { savedPackage, source, sourceFiles }
 }
