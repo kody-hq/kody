@@ -190,7 +190,7 @@ test('a legacy importer is unknown when its dependency has only a manifest', asy
 	])
 })
 
-test('a legacy importer reads the serving dependency needs until approval advances it', async () => {
+test('a legacy importer scans serving and pending dependency needs and invalidates cached results', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const root = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
 	declareExampleNeed(sqlite, 'gamma')
@@ -244,6 +244,30 @@ test('a legacy importer reads the serving dependency needs until approval advanc
 	expect(approved.unknown).toEqual([])
 	expect(approved.cached).toBe(0)
 	expect(approved.source_users).toEqual([])
+	expect((await scanCredentialSourceUsage(args)).cached).toBe(1)
+	sqlite.exec(`UPDATE entity_sources SET published_commit = 'commit-3',
+		held_commit = 'commit-3' WHERE id = 'src-gamma'`)
+	const pending = { sourceId: 'src-gamma', publishedCommit: 'commit-3' }
+	kvValues.set(
+		buildPublishedCredentialNeedsKvKey(pending),
+		JSON.stringify([
+			{
+				key: 'newExample',
+				provider: 'example',
+				description: 'Example.',
+				multiple: false,
+			},
+		]),
+	)
+	const pendingOnly = await scanCredentialSourceUsage(args)
+	expect(pendingOnly.unknown).toEqual([])
+	expect(pendingOnly.cached).toBe(0)
+	expect(pendingOnly.source_users).toEqual(held.source_users)
+	sqlite.exec(`UPDATE entity_sources SET published_commit = 'commit-4',
+		held_commit = 'commit-4' WHERE id = 'src-gamma'`)
+	expect((await scanCredentialSourceUsage(args)).unknown).toEqual([
+		{ package: '@bradhave/beta', reason: 'needs closure read failed' },
+	])
 })
 
 test('a legacy importer does not require a serving bundle pin for an unresolved renamed import', async () => {

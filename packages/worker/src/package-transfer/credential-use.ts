@@ -154,7 +154,7 @@ async function rows<T>(
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 7
+export const credentialUseScannerVersion = 8
 export const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -263,10 +263,12 @@ export async function scanPackagesCredentialUse(input: {
 				name: string
 				source_id: string
 				published_commit: string | null
+				serving_commit: string | null
+				held_commit: string | null
 			}>(
 				db,
-				`SELECT p.name, p.source_id,
-					COALESCE(s.serving_commit, s.published_commit) AS published_commit
+				`SELECT p.name, p.source_id, s.published_commit,
+					s.serving_commit, s.held_commit
 			 FROM saved_packages p
 			 LEFT JOIN entity_sources s ON s.id = p.source_id AND s.user_id = p.user_id
 			   AND s.deleted_at IS NULL
