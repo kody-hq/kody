@@ -111,6 +111,8 @@ const movedTables: ReadonlyArray<OrgTransferMovedTable> = [
 	// Kept empty: requests for moved packages are orphan-deleted.
 	'package_approval_requests',
 	'package_merge_requests',
+	'package_app_authority',
+	'profiles',
 	'user_repos',
 	'entity_sources',
 	'published_bundle_artifacts',
@@ -227,6 +229,31 @@ export function planOrgTransfer(
 		packageById.get(packageId)
 			? text(packageById.get(packageId)!, 'kody_id')
 			: packageId
+	moves.package_app_authority = source.package_app_authority.filter((row) =>
+		packageIds.has(text(row, 'package_id')),
+	)
+	const authorityByPackage = new Map(
+		moves.package_app_authority.map((row) => [text(row, 'package_id'), row]),
+	)
+	moves.profiles = source.profiles.filter((row) => {
+		const authority = authorityByPackage.get(text(row, 'package_app_id'))
+		return (
+			authority &&
+			row['revoked_at'] == null &&
+			row['parent_profile_id'] == null &&
+			row['id'] === authority['profile_id'] &&
+			row['acting_user_id'] === authority['published_by_person_id']
+		)
+	})
+	clashIf(
+		'profiles',
+		moves.profiles,
+		['acting_user_id', 'name'],
+		(row) => text(row, 'name'),
+		{
+			targetFilter: (row) => row['parent_profile_id'] == null,
+		},
+	)
 	clashIf(
 		'saved_packages',
 		moves.saved_packages,
@@ -735,22 +762,63 @@ export function planOrgTransfer(
 			})
 		}
 	}
+	const movedProfileIds = new Set(moves.profiles.map((row) => text(row, 'id')))
+	const jobNames = new Map(jobs.map((job) => [job.id, job.record.name]))
+	const movedCredentialIds = new Set(
+		[
+			...moves.secret_entries,
+			...moves.user_integrations,
+			...moves.mcp_server_settings,
+		].map((row) => text(row, 'id')),
+	)
 	for (const row of source.grants.filter(isLiveRow)) {
-		if (text(row, 'resource_type') === 'org') continue
-		// Profiles stay in the source org (ADR 0092), so their grants on moved
-		// resources are dropped and kept in the transfer backup. Grants on
-		// resources that stay keep pointing at them.
+		const resourceType = text(row, 'resource_type')
+		const resourceId = text(row, 'resource_id')
 		if (text(row, 'subject_type') === 'profile') {
-			if (resourceTypesThatStay.has(text(row, 'resource_type'))) continue
+			const appMoves = movedProfileIds.has(text(row, 'subject_id'))
+			const resourceMoves =
+				resourceType === 'package' || resourceType === 'app'
+					? packageIds.has(resourceId)
+					: resourceType === 'job'
+						? jobNames.has(resourceId)
+						: resourceType === 'credential'
+							? movedCredentialIds.has(resourceId)
+							: false
+			if (appMoves && resourceMoves) {
+				moves.grants.push(row)
+				continue
+			}
+			if (
+				!appMoves &&
+				(resourceType === 'org' || resourceTypesThatStay.has(resourceType))
+			)
+				continue
 			droppedCreatorGrants.push(row)
 			warnings.push({
 				code: 'profile_grant_dropped',
-				message: `Profile grant ${text(row, 'id')} on ${text(row, 'resource_type')} ${text(row, 'resource_id')} is dropped: profiles stay in @${from.slug}.`,
+				message: `Profile grant ${text(row, 'id')} on ${resourceType} ${resourceId} is dropped: the profile and resource do not move together.`,
 				table: 'grants',
 				subject: text(row, 'id'),
+				details: {
+					profile_name: (row['profile_name'] as string | null) ?? null,
+					acting_person:
+						(row['profile_acting_person'] as string | null) ?? null,
+					app_profile: row['profile_package_app_id'] != null,
+					permissions: JSON.parse(
+						text(row, 'permissions_json') || '[]',
+					) as Array<string>,
+					expires_at: (row['expires_at'] as string | null) ?? null,
+					profile_expires_at:
+						(row['profile_expires_at'] as string | null) ?? null,
+					resource_name:
+						text(row, 'resource_name') ||
+						jobNames.get(resourceId) ||
+						resourceId,
+				},
 			})
 			continue
 		}
+		if (resourceType === 'org') continue
 		// A creator's own grant follows them into the target when they are a
 		// member there; otherwise the target's grants decide who reaches it.
 		if (row['origin'] === 'created' && text(row, 'subject_type') === 'user') {

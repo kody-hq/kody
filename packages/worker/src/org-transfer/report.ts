@@ -188,9 +188,11 @@ function canonicalJson(value: unknown): string {
 export async function fingerprintOrgTransferSummary(
 	summary: OrgTransferSummary,
 ) {
+	const { user_storage_buckets: _storageInventoryCount, ...counts } =
+		summary.counts
 	const digest = await crypto.subtle.digest(
 		'SHA-256',
-		new TextEncoder().encode(canonicalJson(summary)),
+		new TextEncoder().encode(canonicalJson({ ...summary, counts })),
 	)
 	return [...new Uint8Array(digest)]
 		.map((byte) => byte.toString(16).padStart(2, '0'))

@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
 import { accountUserDataTargets } from '#worker/account/data-targets.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
 	orgTransferRepointedTables,
 	orgTransferRewrittenTables,
@@ -24,6 +26,28 @@ test('every owner-keyed account table has an org transfer decision', () => {
 		missing,
 		'Classify new owner-keyed tables in org-transfer/tables.ts',
 	).toEqual([])
+})
+
+test('every org-scoped table in the migrated app schema has a transfer decision', () => {
+	const db = new DatabaseSync(':memory:')
+	try {
+		applyAllMigrations(db, new URL('../../migrations/', import.meta.url))
+		const tables = db
+			.prepare(
+				`SELECT DISTINCT t.name FROM sqlite_schema t JOIN pragma_table_info(t.name) c
+			 WHERE t.type = 'table' AND c.name IN ('org_id', 'owner_id', 'owner_user_id', 'user_id')
+			 ORDER BY t.name`,
+			)
+			.all() as Array<{ name: string }>
+		expect(
+			tables
+				.map(({ name }) => name)
+				.filter((name) => !Object.hasOwn(orgTransferTables, name)),
+			'Classify new org-scoped tables in org-transfer/tables.ts',
+		).toEqual([])
+	} finally {
+		db.close()
+	}
 })
 
 test('every moved table is read, written, and re-sealed where it holds ciphertext', () => {

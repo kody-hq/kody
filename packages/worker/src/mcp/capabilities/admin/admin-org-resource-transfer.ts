@@ -26,6 +26,17 @@ const findingSchema = z.object({
 	message: z.string(),
 	table: z.string().optional(),
 	subject: z.string().optional(),
+	details: z
+		.object({
+			profile_name: z.string().nullable(),
+			acting_person: z.string().nullable(),
+			app_profile: z.boolean(),
+			permissions: z.array(z.string()),
+			expires_at: z.string().nullable(),
+			profile_expires_at: z.string().nullable(),
+			resource_name: z.string(),
+		})
+		.optional(),
 })
 
 export const orgTransferOutputSchema = z.object({

@@ -115,6 +115,13 @@ function createEstimateEnv() {
 					databaseBytes: 64,
 					previousDatabaseBytes: 0,
 				}),
+				sqlBatchWithinLimit: async () => ({
+					withinLimit: true as const,
+					result: [],
+					databaseBytes: 64,
+					previousDatabaseBytes: 64,
+					rowsRead: 0,
+				}),
 				getValue: async ({ key }: { key: string }) => ({
 					key,
 					value: null,
@@ -145,6 +152,7 @@ function clearCalls() {
 	for (const mock of [
 		mockModule.getEstimatedBytes,
 		mockModule.listUserStorageBucketEstimates,
+		mockModule.registerStorageBucket,
 		mockModule.recordStorageBucketEstimate,
 		mockModule.maybeRefreshStorageBucketEstimate,
 		mockModule.sqlQuery,
@@ -261,6 +269,7 @@ test('writable storageSql skips read-only fan-out and enforces mutating entitlem
 	expect(mockModule.listUserStorageBucketEstimates).not.toHaveBeenCalled()
 	expect(mockModule.getEstimatedBytes).not.toHaveBeenCalled()
 	expect(mockModule.maybeRefreshStorageBucketEstimate).not.toHaveBeenCalled()
+	expect(mockModule.registerStorageBucket).not.toHaveBeenCalled()
 
 	await expect(
 		tools.storageSql({
@@ -270,6 +279,7 @@ test('writable storageSql skips read-only fan-out and enforces mutating entitlem
 		}),
 	).resolves.toMatchObject({ rowsWritten: 1 })
 	// Idempotent DDL adds only schema bytes, so it skips the baseline.
+	expect(mockModule.registerStorageBucket).toHaveBeenCalledOnce()
 	expect(mockModule.listUserStorageBucketEstimates).not.toHaveBeenCalled()
 	expect(mockModule.getEstimatedBytes).not.toHaveBeenCalled()
 	expect(mockModule.maybeRefreshStorageBucketEstimate).toHaveBeenCalledTimes(1)
@@ -417,6 +427,14 @@ test('a schema-only SQL batch refreshes the cached size used by writes to anothe
 	}))
 	await expect(writeWithinLimit({ cache, write })).resolves.toBe('written')
 	expect(write).toHaveBeenCalledWith(planLimits.free.maxStorageBytes - 128)
+})
+
+test('a read-only SQL batch does not register a storage bucket', async () => {
+	clearCalls()
+	const tools = storageTools(true)
+	await tools.storageSqlBatch!({ statements: [{ query: 'SELECT 1' }] })
+	expect(mockModule.registerStorageBucket).not.toHaveBeenCalled()
+	expect(mockModule.recordStorageBucketEstimate).not.toHaveBeenCalled()
 })
 
 test('in-write check rejects a rolled-back write with the entitlement error', async () => {

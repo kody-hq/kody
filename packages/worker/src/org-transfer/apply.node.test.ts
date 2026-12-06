@@ -20,6 +20,13 @@ import {
 	vaultItemRefContext,
 } from '#mcp/secrets/vault-item-config.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
+import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
+import {
+	loadPackageAppProfileGrantNeeds,
+	recordPackageAppProfileGrantNeeds,
+} from '#worker/package-runtime/package-app-profile.ts'
+import { applyApprovedPackageAppProfileGrants } from '#worker/package-runtime/package-app-profile-publish.ts'
+import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { buildLengthSafeVectorId } from '#worker/vectorize/vector-ids.ts'
 import { runOrgResourceTransfer } from './apply.ts'
 import { runOrgTransferPostCommit } from './post-commit.ts'
@@ -1198,6 +1205,47 @@ test('apply refuses with plan_drifted when the plan changed since the reviewed d
 	expect(applied.fingerprint).toBe(drifted.fingerprint)
 })
 
+test('a storage bucket registered after dry-run does not drift and is re-pointed', async () => {
+	const { sqlite, db } = await seed()
+	const storageId = `package:${pkgA}`
+	sqlite
+		.prepare('DELETE FROM user_storage_buckets WHERE storage_id = ?')
+		.run(storageId)
+	const base = {
+		db,
+		effects: createEffects({ db, calls: [], backups: [] }),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		skipOrphans: true,
+	}
+	const before = await runOrgResourceTransfer({ ...base, mode: 'dry-run' })
+	sqlite
+		.prepare(
+			`INSERT INTO user_storage_buckets (user_id, storage_id, kind, created_at, last_seen_at)
+		 VALUES (?, ?, 'package', ?, ?)`,
+		)
+		.run(src, storageId, now, now)
+	const after = await runOrgResourceTransfer({ ...base, mode: 'dry-run' })
+	expect(after.summary.counts.user_storage_buckets).toBe(1)
+	expect(after.summary.storages).toEqual(
+		expect.arrayContaining(before.summary.storages),
+	)
+	expect(after.fingerprint).toBe(before.fingerprint)
+	const applied = await runOrgResourceTransfer({
+		...base,
+		mode: 'apply',
+		expectedFingerprint: before.fingerprint,
+	})
+	expect(applied.outcome).toBe('applied')
+	expect(applied.refusals).toEqual([])
+	expect(
+		sqlite
+			.prepare('SELECT user_id FROM user_storage_buckets WHERE storage_id = ?')
+			.get(storageId),
+	).toEqual({ user_id: dst })
+})
+
 test('an enabler outside the target org blocks with a coded finding', async () => {
 	const { sqlite, db } = await seed()
 	insertEnablement(sqlite, { id: 'enablement-1', enabler: 'person-outsider' })
@@ -1367,6 +1415,12 @@ test('creator grants never block: kept for target members, dropped otherwise', a
 
 test('profile grants are dropped on moved resources and kept on ones that stay', async () => {
 	const { sqlite, db } = await seed()
+	sqlite
+		.prepare(
+			`INSERT INTO profiles (id, org_id, acting_user_id, name, depth, expires_at, created_by_user_id, created_at, updated_at)
+			 VALUES ('prf_agent', ?, 'person-brad', 'Agent profile', 1, '2099-01-01', 'person-brad', ?, ?)`,
+		)
+		.run(src, now, now)
 	insertGrant(sqlite, {
 		id: 'grant-profile-package',
 		resourceId: pkgA,
@@ -1374,6 +1428,11 @@ test('profile grants are dropped on moved resources and kept on ones that stay',
 		subjectType: 'profile',
 		origin: 'manual',
 	})
+	sqlite.exec(`
+		UPDATE grants SET expires_at = '2098-01-01' WHERE id = 'grant-profile-package';
+		INSERT INTO grant_permissions VALUES ('grant-profile-package', 'package:execute');
+		INSERT INTO grant_permissions VALUES ('grant-profile-package', 'package:read');
+	`)
 	insertGrant(sqlite, {
 		id: 'grant-profile-memory',
 		resourceId: 'mem_notes',
@@ -1392,6 +1451,21 @@ test('profile grants are dropped on moved resources and kept on ones that stay',
 		skipOrphans: true,
 	})
 	expect(result.outcome).toBe('applied')
+	expect(result.summary.warnings).toContainEqual(
+		expect.objectContaining({
+			code: 'profile_grant_dropped',
+			subject: 'grant-profile-package',
+			details: {
+				profile_name: 'Agent profile',
+				acting_person: 'person-brad',
+				app_profile: false,
+				permissions: ['package:execute', 'package:read'],
+				expires_at: '2098-01-01',
+				profile_expires_at: '2099-01-01',
+				resource_name: '@bradhave/alpha',
+			},
+		}),
+	)
 	const rows = sqlite
 		.prepare(
 			`SELECT id, org_id, deleted_at IS NOT NULL AS deleted FROM grants ORDER BY id`,
@@ -1400,6 +1474,146 @@ test('profile grants are dropped on moved resources and kept on ones that stay',
 	expect(rows).toEqual([
 		{ id: 'grant-profile-memory', org_id: src, deleted: 0 },
 		{ id: 'grant-profile-package', org_id: src, deleted: 1 },
+	])
+})
+
+test('a moved app still runs as its publisher through its package profile', async () => {
+	const { sqlite, db } = await seed()
+	sqlite
+		.prepare(
+			`INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
+			 VALUES ('publisher', 'publisher@example.com', 'x', 'person-brad', ?)`,
+		)
+		.run(src)
+	sqlite
+		.prepare(
+			`INSERT OR IGNORE INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, 'person-brad', 'owner', ?)`,
+		)
+		.run(src, now)
+	sqlite.prepare('UPDATE saved_packages SET has_app = 1 WHERE id = ?').run(pkgA)
+	sqlite
+		.prepare(
+			`INSERT INTO profiles (id, org_id, acting_user_id, name, depth, package_app_id, created_by_user_id, created_at, updated_at)
+			 VALUES ('profile-app', ?, 'person-brad', 'App profile', 1, ?, 'person-brad', ?, ?)`,
+		)
+		.run(src, pkgA, now, now)
+	sqlite
+		.prepare(
+			`INSERT INTO package_app_authority (package_id, owner_id, published_by_person_id, profile_id, updated_at)
+			 VALUES (?, ?, 'person-brad', 'profile-app', ?)`,
+		)
+		.run(pkgA, src, now)
+	const commit = 'example-commit'
+	await recordPackageAppProfileGrantNeeds({
+		db,
+		orgId: src,
+		packageId: pkgA,
+		commit,
+		siteRole: null,
+		grants: [
+			{ resourceType: 'org', resourceId: src, permissions: ['org:read'] },
+			{
+				resourceType: 'package',
+				resourceId: pkgB,
+				permissions: ['package:read'],
+			},
+		],
+	})
+	for (const [id, resourceType, resourceId] of [
+		['grant-app-package', 'package', pkgB],
+		['grant-app-org', 'org', src],
+		['grant-app-stays-behind', 'memory', 'memory-1'],
+	]) {
+		insertGrant(sqlite, {
+			id: id!,
+			resourceId: resourceId!,
+			resourceType: resourceType!,
+			subjectId: 'profile-app',
+			subjectType: 'profile',
+			origin: 'manual',
+		})
+	}
+	expect(
+		await loadPackageAppRunsAs({
+			env: { APP_DB: db },
+			scope: { orgId: src, packageId: pkgA },
+		}),
+	).toMatchObject({
+		status: 'ready',
+		request: { credential: { profileId: 'profile-app' } },
+	})
+
+	const result = await runOrgResourceTransfer({
+		db,
+		effects: createEffects({ db, calls: [], backups: [] }),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		mode: 'apply',
+		skipOrphans: true,
+	})
+	expect(result.outcome).toBe('applied')
+	expect(
+		result.summary.warnings.filter(
+			(warning) => warning.code === 'profile_grant_dropped',
+		),
+	).toEqual([
+		expect.objectContaining({
+			subject: 'grant-app-org',
+			details: expect.objectContaining({ app_profile: true }),
+		}),
+		expect.objectContaining({
+			subject: 'grant-app-stays-behind',
+			details: expect.objectContaining({
+				profile_name: 'App profile',
+				acting_person: 'publisher',
+				app_profile: true,
+			}),
+		}),
+	])
+	expect(
+		sqlite
+			.prepare(
+				'SELECT id, resource_id, org_id FROM grants WHERE deleted_at IS NULL ORDER BY id',
+			)
+			.all(),
+	).toEqual([{ id: 'grant-app-package', resource_id: pkgB, org_id: dst }])
+	expect(
+		await loadPackageAppRunsAs({
+			env: { APP_DB: db },
+			scope: { orgId: dst, packageId: pkgA },
+		}),
+	).toMatchObject({
+		status: 'ready',
+		request: { credential: { profileId: 'profile-app' } },
+	})
+	const allowedGrants = await loadPackageAppProfileGrantNeeds({
+		db,
+		orgId: dst,
+		packageId: pkgA,
+		commit,
+	})
+	const approved = await applyApprovedPackageAppProfileGrants({
+		env: { ...env, APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
+		orgId: dst,
+		packageId: pkgA,
+		commit,
+		approvedByUserId: 'person-brad',
+		allowedGrants: allowedGrants ?? [],
+	})
+	expect(approved.status).toBe('granted')
+	expect(
+		sqlite
+			.prepare(
+				`SELECT resource_type, resource_id FROM grants
+		 WHERE org_id = ? AND subject_id = 'profile-app' AND deleted_at IS NULL
+		 ORDER BY resource_type`,
+			)
+			.all(dst),
+	).toEqual([
+		{ resource_type: 'org', resource_id: dst },
+		{ resource_type: 'package', resource_id: pkgB },
 	])
 })
 

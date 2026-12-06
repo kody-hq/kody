@@ -1324,7 +1324,7 @@ export function storageRunnerRpc(input: {
 		}) => {
 			const mutating =
 				Boolean(payload.writable) && !isReadOnlyStorageSqlQuery(payload.query)
-			if (payload.writable) {
+			if (mutating) {
 				registerOwnedBucket()
 			}
 			const result = await withDeadline(
@@ -1344,7 +1344,8 @@ export function storageRunnerRpc(input: {
 			params?: Array<unknown>
 			maxDatabaseBytes: number
 		}): Promise<StorageWriteWithinLimitResult<StorageSqlReadResult>> => {
-			registerOwnedBucket()
+			const mutating = !isReadOnlyStorageSqlQuery(payload.query)
+			if (mutating) registerOwnedBucket()
 			const limited = await withDeadline(
 				{
 					label: 'runner.sql_query_within_limit',
@@ -1353,13 +1354,16 @@ export function storageRunnerRpc(input: {
 				() => runner.sqlQueryWithinLimit(payload),
 			)
 			if (!limited.withinLimit) return limited
-			recordMeasuredBucketEstimate(limited.databaseBytes)
+			if (mutating) recordMeasuredBucketEstimate(limited.databaseBytes)
 			return { ...limited, result: finishSqlQuery(limited.result) }
 		},
 		sqlBatchWithinLimit: async (
 			payload: StorageSqlBatchPayload,
 		): Promise<StorageWriteWithinLimitResult<Array<StorageSqlReadResult>>> => {
-			registerOwnedBucket()
+			const mutating = normalizeStorageSqlBatch(payload.statements).some(
+				({ query }) => !isReadOnlyStorageSqlQuery(query),
+			)
+			if (mutating) registerOwnedBucket()
 			const limited = await withDeadline(
 				{
 					label: 'runner.sql_batch_within_limit',
@@ -1375,7 +1379,7 @@ export function storageRunnerRpc(input: {
 				recordRowsRead(limited.rowsRead, 'error')
 				return limited
 			}
-			recordMeasuredBucketEstimate(limited.databaseBytes)
+			if (mutating) recordMeasuredBucketEstimate(limited.databaseBytes)
 			for (const result of limited.result) {
 				recordRowsRead(result.rowsRead)
 				if (result.warning) {

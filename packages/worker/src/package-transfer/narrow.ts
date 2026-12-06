@@ -72,6 +72,10 @@ export function narrowOrgTransferSnapshotToPackages(
 		package_app_cookie_warnings: source.package_app_cookie_warnings.filter(
 			inSet('package_id'),
 		),
+		package_app_authority: source.package_app_authority.filter(
+			inSet('package_id'),
+		),
+		profiles: source.profiles.filter(inSet('package_app_id')),
 		package_approval_requests: source.package_approval_requests.filter(
 			inSet('package_id'),
 		),
@@ -105,10 +109,13 @@ export function narrowOrgTransferSnapshotToPackages(
 			source.saved_package_search_index_debt.filter(inSet('package_id')),
 		enablements: source.enablements.filter(inSet('package_id')),
 		grants: source.grants.filter((row) => {
+			if (inSet('profile_package_app_id')(row)) return true
 			const type = text(row, 'resource_type')
 			const id = text(row, 'resource_id')
 			if (packageGrantResourceTypes.has(type)) return packageIds.has(id)
 			if (type === 'job') return jobIds.has(id)
+			if (type === 'credential')
+				return credentialIds.has(id) && text(row, 'subject_type') === 'profile'
 			return false
 		}),
 	}

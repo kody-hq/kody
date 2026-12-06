@@ -63,4 +63,13 @@ export type OrgTransferFinding = {
 	message: string
 	table?: string
 	subject?: string
+	details?: {
+		profile_name: string | null
+		acting_person: string | null
+		app_profile: boolean
+		permissions: Array<string>
+		expires_at: string | null
+		profile_expires_at: string | null
+		resource_name: string
+	}
 }

@@ -6,6 +6,7 @@ import { transferredPackageName } from '#worker/org-transfer/plan.ts'
 import {
 	orgTransferBucketEntryTables,
 	orgTransferOwnerTables,
+	readOrgTransferGrants,
 	type OrgTransferOrg,
 	type OrgTransferRow,
 	type OrgTransferSnapshot,
@@ -218,17 +219,11 @@ export async function loadPackageTransferSnapshot(input: {
 				vectorIdsJson,
 			),
 			byPackage('enablements', 'org_id'),
-			rows(
-				db,
-				`SELECT rowid AS __rowid, * FROM grants
-				 WHERE org_id = ?1 AND (
-					(resource_type IN ('package', 'app') AND ${inJson('resource_id', '?2')})
-					OR (resource_type = 'job' AND ${inJson('resource_id', '?3')})
-				 )`,
-				fromId,
+			readOrgTransferGrants(db, fromId, {
 				packageIdsJson,
 				jobIdsJson,
-			),
+				credentialIdsJson: json(credentialIds),
+			}),
 			rows(
 				db,
 				`SELECT rowid AS __rowid, * FROM secret_buckets
@@ -327,6 +322,30 @@ export async function loadPackageTransferSnapshot(input: {
 	target.community_listings = targetListings
 	target.user_storage_buckets = targetStorage
 	target.webhook_endpoints = targetWebhooks
+	const [authority, profiles, targetProfiles] = await Promise.all([
+		byPackage('package_app_authority', 'owner_id'),
+		rows(
+			db,
+			`SELECT rowid AS __rowid, * FROM profiles
+			 WHERE org_id = ?1 AND ${inJson('package_app_id', '?2')}`,
+			fromId,
+			packageIdsJson,
+		),
+		rows(
+			db,
+			`SELECT p.rowid AS __rowid, p.* FROM profiles p WHERE p.org_id = ?1
+			   AND (p.acting_user_id, p.name) IN (
+			     SELECT acting_user_id, name FROM profiles
+			     WHERE org_id = ?2 AND ${inJson('package_app_id', '?3')}
+			   )`,
+			toId,
+			fromId,
+			packageIdsJson,
+		),
+	])
+	source.package_app_authority = authority
+	source.profiles = profiles
+	target.profiles = targetProfiles
 	source.user_integrations = credentialRows.integrations
 	if (credentialRows.integrations.length > 0) {
 		const names = json(

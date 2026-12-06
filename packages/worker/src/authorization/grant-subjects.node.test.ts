@@ -82,6 +82,10 @@ const handWrittenSubjectMatches: Record<
 		reason:
 			"Profile subject identity (ADR 0092): checks the profile's own live creator grant.",
 	},
+	'org-transfer/snapshot.ts': {
+		count: 1,
+		reason: 'Joins profile metadata for transfer planning and reporting.',
+	},
 	'package-runtime/package-app-profile.ts': {
 		count: 1,
 		reason:
