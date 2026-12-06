@@ -22,6 +22,7 @@ import {
 import { recordOwnerFillPlacementOptIn } from '#worker/credentials/fill-placement-opt-ins.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { loadPinnedCredentialEditTarget } from '#worker/credentials/credential-edit-target.ts'
 import type { CredentialFillPlacementView } from '#universal/credential-fill-placement.ts'
 
 export type SetCredentialPlacementResponse = {
@@ -144,11 +145,16 @@ export async function setCredentialPlacement(input: {
 	const request = input.user.request
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	try {
-		const credential = await getOrgCredential(
-			input.env.APP_DB,
-			orgId,
-			credentialId,
-		)
+		const id = credentialId
+		const orgCredential = await getOrgCredential(input.env.APP_DB, orgId, id)
+		const pinned = orgCredential
+			? null
+			: await loadPinnedCredentialEditTarget({
+					env: input.env,
+					request,
+					credentialId: id,
+				})
+		const credential = orgCredential ?? pinned?.credential
 		if (!credential?.live) {
 			await authorize(
 				{ env: input.env, request },
@@ -196,7 +202,8 @@ export async function setCredentialPlacement(input: {
 		}
 		const updated = await updateCredentialFields({
 			db: input.env.APP_DB,
-			orgId,
+			orgId: pinned?.orgId ?? orgId,
+			pinnedOrgId: pinned?.pinnedOrgId,
 			credentialId: credential.id,
 			update: { placement: parsed.data },
 			audit: orgAuditWriterFromRequest(input.env, request),

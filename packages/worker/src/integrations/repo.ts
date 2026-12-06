@@ -647,16 +647,21 @@ export function integrationConnectionDeleteStatements(input: {
 	db: D1Database
 	userId: string
 	name: string
+	pinned?: { id: string; appOwnerId: string }
 }): Array<D1PreparedStatement> {
 	const liveRowSql = `FROM user_integrations
-			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`
+			WHERE user_id = ?${andLiveDeletedAtSql()}
+			AND ${input.pinned ? 'id = ? AND app_owner_id = ?' : 'name = ?'}`
+	const bindings = input.pinned
+		? [input.userId, input.pinned.id, input.pinned.appOwnerId]
+		: [input.userId, input.name]
 	return [
 		...credentialGrantCleanupStatements(input.db, {
 			ownerId: input.userId,
 			credentialIdSql: `SELECT id ${liveRowSql}`,
-			credentialIdBindings: [input.userId, input.name],
+			credentialIdBindings: bindings,
 		}),
-		input.db.prepare(`DELETE ${liveRowSql}`).bind(input.userId, input.name),
+		input.db.prepare(`DELETE ${liveRowSql}`).bind(...bindings),
 	]
 }
 
@@ -1035,6 +1040,7 @@ export async function updateIntegrationUsage(input: {
 	name: string
 	usageMode: IntegrationUsageMode
 	allowedPackageIds: Array<string>
+	pinned?: { id: string; appOwnerId: string }
 }): Promise<boolean> {
 	const now = new Date().toISOString()
 	const result = await input.db
@@ -1043,7 +1049,8 @@ export async function updateIntegrationUsage(input: {
 			SET usage_mode = ?,
 				allowed_packages_json = ?,
 				updated_at = ?
-			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`,
+			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
+			${input.pinned ? 'AND id = ? AND app_owner_id = ?' : ''}`,
 		)
 		.bind(
 			input.usageMode,
@@ -1051,6 +1058,7 @@ export async function updateIntegrationUsage(input: {
 			now,
 			input.userId,
 			input.name,
+			...(input.pinned ? [input.pinned.id, input.pinned.appOwnerId] : []),
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0

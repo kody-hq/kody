@@ -79,11 +79,13 @@ export async function assertCredentialManagedInOrg(
 	db: D1Database,
 	orgId: OwnerId,
 	credential: Pick<OrgCredential, 'kind' | 'id'>,
+	pinnedOrgId?: OwnerId,
 ) {
-	if (
-		credential.kind === 'integration' &&
-		(await loadPinnedOrgId(db, orgId, credential.id))
-	) {
+	const actualPin =
+		credential.kind === 'integration'
+			? await loadPinnedOrgId(db, orgId, credential.id)
+			: null
+	if (actualPin !== (pinnedOrgId ?? null)) {
 		throw new McpCallerError(
 			'Manage this connection in the team organization that owns its OAuth app.',
 		)

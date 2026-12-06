@@ -94,6 +94,7 @@ export type CredentialFillPlacementObservationView = {
 
 /** What the detail pane adds to a list row. Never a value. */
 export type AccountCredentialDetail = {
+	pinned?: { appSlug: string; canWrite: boolean }
 	id: string
 	canApproveRequestProfile?: boolean
 	/**

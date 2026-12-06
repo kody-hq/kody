@@ -44,6 +44,7 @@ import {
 	getPinnedConnectionName,
 } from './repo.ts'
 import type { UserOauthApp } from './types.ts'
+import { grantPinnedConnectionOwnerWrite } from './pinned-connection-grants.ts'
 
 /**
  * `/connect/oauth?org=&app=&mode=personal` for the caller's own connection
@@ -286,7 +287,7 @@ export async function savePinnedConnection(input: {
 		}
 	}
 	const allowedHosts = normalizeAllowedHosts([
-		...input.allowedHosts,
+		...(existing?.connection.requiredHosts ?? input.allowedHosts),
 		...[target.app.tokenUrl, target.app.apiBaseUrl]
 			.map((url) => (url ? safeParseHost(url) : null))
 			.filter((host): host is string => Boolean(host)),
@@ -349,6 +350,16 @@ export async function savePinnedConnection(input: {
 			orgId: target.orgId,
 			audit,
 		})
+		if (!existing) {
+			await grantPinnedConnectionOwnerWrite({
+				db,
+				orgId: target.orgId,
+				personId: target.personId,
+				ownerOrgId: target.personalOrgId,
+				credentialId,
+				audit,
+			})
+		}
 	} catch (error) {
 		// The binding ended mid-connect: nothing pinned outlives it.
 		const orphaned = await listPinnedConnectionsForOrg({

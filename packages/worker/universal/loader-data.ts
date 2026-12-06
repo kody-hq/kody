@@ -4035,6 +4035,8 @@ export type AccountConnectedAppsLoaderData = {
 /** A member's own connection through an org OAuth app (ADR 0068). */
 export type OrgAppMemberConnection = {
 	credentialId: string
+	hosts: Array<string>
+	name: string
 	memberUsername: string | null
 	memberDisplayName: string | null
 	accountLabel: string | null

@@ -507,6 +507,15 @@ test('MCP servers API lists, adds, reconnects, disables, and deletes with user s
 		allowedPackageIds: ['pkg-drafts'],
 	})
 	expect(usageResponse.status).toBe(200)
+	expect(mockModule.authorize).toHaveBeenCalledWith(
+		expect.anything(),
+		'integration:write',
+		expect.objectContaining({
+			type: 'credential',
+			id: 'server-1',
+			orgId: userScope.userId,
+		}),
+	)
 	expect(mockModule.setMcpServerUsage).toHaveBeenCalledWith(
 		expect.objectContaining({
 			...userScope,

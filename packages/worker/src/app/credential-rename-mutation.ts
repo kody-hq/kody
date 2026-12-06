@@ -14,6 +14,7 @@ import {
 import { renameOrgCredential } from '#worker/credentials/credential-rename.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { loadPinnedCredentialEditTarget } from '#worker/credentials/credential-edit-target.ts'
 
 /** Website rename of a credential by id; needs Write on it. */
 export async function renameCredentialFromWebsite(input: {
@@ -25,11 +26,16 @@ export async function renameCredentialFromWebsite(input: {
 	const { request } = input.user
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	try {
-		const credential = await getOrgCredential(
-			input.env.APP_DB,
-			orgId,
-			input.credentialId,
-		)
+		const id = input.credentialId
+		const orgCredential = await getOrgCredential(input.env.APP_DB, orgId, id)
+		const pinned = orgCredential
+			? null
+			: await loadPinnedCredentialEditTarget({
+					env: input.env,
+					request,
+					credentialId: id,
+				})
+		const credential = orgCredential ?? pinned?.credential
 		if (!credential?.live) {
 			await authorize(
 				{ env: input.env, request },
@@ -48,7 +54,8 @@ export async function renameCredentialFromWebsite(input: {
 		)
 		const renamed = await renameOrgCredential({
 			env: input.env,
-			orgId,
+			orgId: pinned?.orgId ?? orgId,
+			pinnedOrgId: pinned?.pinnedOrgId,
 			credential,
 			name: input.name,
 			audit: orgAuditWriterFromRequest(input.env, request),

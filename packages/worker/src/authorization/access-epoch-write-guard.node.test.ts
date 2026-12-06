@@ -46,6 +46,7 @@ const writers: Record<string, Invalidation> = {
 	'org-transfer/batch.ts': 'same-batch-bump',
 	'orgs/convert-personal-org.ts': 'same-batch-bump',
 	'credentials/credential-grant-cleanup.ts': 'same-batch-bump',
+	'integrations/pinned-connection-grants.ts': 'same-batch-bump',
 	'identity/permissions-db.ts': 'same-batch-bump',
 	'execution-contexts/service.ts': 'same-batch-bump',
 	'execution-contexts/machine-capabilities.ts': 'same-batch-bump',

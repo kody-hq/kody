@@ -330,6 +330,13 @@ async function handleSetUsageAction(input: {
 	request: Request
 }) {
 	const setting = await requireSetting(input)
+	const { request } = input.user
+	await authorize({ env: input.env, request }, 'integration:write', {
+		type: 'credential',
+		id: setting.id,
+		orgId: request.org.id,
+		label: setting.name,
+	})
 	const usageMode = input.usageMode.trim()
 	if (usageMode !== 'any' && usageMode !== 'packages') {
 		throw new Error('Usage must be any or packages.')

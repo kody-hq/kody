@@ -42,6 +42,8 @@ async function canManageMemberConnections(env: Env, user: WebsiteUser) {
 function toView(connection: PinnedConnection, ownOrgId: string) {
 	return {
 		credentialId: connection.credentialId,
+		hosts: connection.hosts,
+		name: connection.name,
 		memberUsername: connection.ownerUsername,
 		memberDisplayName: connection.ownerDisplayName,
 		accountLabel: connection.accountLabel,
