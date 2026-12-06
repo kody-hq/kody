@@ -1,13 +1,25 @@
 import { existsSync } from 'node:fs'
-import { defineConfig, devices } from '@playwright/test'
+import {
+	defineConfig,
+	devices,
+	type ReporterDescription,
+} from '@playwright/test'
 import { disposableE2ePersistPath } from './tools/check-stale-local-migrations.ts'
 import { parseCiShard } from './tools/ci-shard.ts'
+import { balancedE2eShardCount } from './tools/e2e-shard-reporter.ts'
 
 const hasExplicitBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL)
 const defaultPlaywrightPort = process.env.PLAYWRIGHT_PORT ?? '3847'
 const baseURL =
 	process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${defaultPlaywrightPort}`
 const webServerCommand = `npm run e2e:web-server -- --port ${defaultPlaywrightPort}`
+const shard = parseCiShard(process.env.E2E_SHARD)
+const reporters: Array<ReporterDescription> = process.env.CI
+	? [['blob', { outputDir: 'blob-report' }], ['github']]
+	: [['list']]
+if (shard?.total === balancedE2eShardCount) {
+	reporters.push(['./tools/e2e-shard-reporter.ts'])
+}
 
 export default defineConfig({
 	testDir: './e2e',
@@ -16,7 +28,7 @@ export default defineConfig({
 	// `npm run ui:verify` owns e2e/ui-verify (playwright.ui-verify.config.ts).
 	testIgnore: ['**/*.node.test.{ts,tsx}', '**/ui-verify/**'],
 	fullyParallel: true,
-	shard: parseCiShard(process.env.E2E_SHARD),
+	shard,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
 	// CI runs `validate`, which executes unit, MCP, and Playwright suites
@@ -30,9 +42,7 @@ export default defineConfig({
 	// CI shards upload blob reports; the Validate merge job runs
 	// `playwright merge-reports` into one HTML artifact. Keep `github` for
 	// per-shard annotations on the Actions UI.
-	reporter: process.env.CI
-		? [['blob', { outputDir: 'blob-report' }], ['github']]
-		: 'list',
+	reporter: reporters,
 	use: {
 		baseURL,
 		// Tests run with the Black Friday 2026 banner dismissed: it counts down

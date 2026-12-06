@@ -9,6 +9,8 @@ import type * as sourceSafetyPolicyModule from '#worker/repo/source-safety-polic
 import type * as packageRegistryRepoModule from '#worker/package-registry/repo.ts'
 import type * as sourceSyncModule from '#worker/repo/source-sync.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { publishComputeLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
+import { filterUserCodeErrorSentryEvent } from '#worker/sentry-options.ts'
 import {
 	isEntitlementLimitError,
 	JobIntervalFloorError,
@@ -834,6 +836,33 @@ test('packageSave maps failed publish checks to McpCallerError (live and DO RPC 
 	expect((platformError as Error).message).toContain(
 		'bundle artifact KV write failed',
 	)
+})
+
+test('packageSave classifies recognized publish limits but not platform resets', async () => {
+	const { save } = await setup({ plan: 'max' })
+	const reset = new Error(
+		"Durable Object's isolate exceeded its memory limit and was reset.",
+	)
+	const message = publishComputeLimitMessage('source-snapshot')
+	mockModule.syncArtifactSourceSnapshot.mockRejectedValueOnce(
+		new Error(`Error: ${message}`, { cause: reset }),
+	)
+	const error = await rejection(save({ files: buildPackageFiles('example') }))
+	expect(error).toBeInstanceOf(McpCallerError)
+	expect(error).toMatchObject({ message: expect.stringContaining(message) })
+	const event = { type: undefined }
+	expect(
+		filterUserCodeErrorSentryEvent(event, { originalException: error }),
+	).toBeNull()
+
+	mockModule.syncArtifactSourceSnapshot.mockRejectedValueOnce(reset)
+	const platformError = await rejection(
+		save({ files: buildPackageFiles('example') }),
+	)
+	expect(platformError).toBe(reset)
+	expect(
+		filterUserCodeErrorSentryEvent(event, { originalException: platformError }),
+	).toBe(event)
 })
 
 test('packageSave opens a merge request with the stored kody id during a rename', async () => {

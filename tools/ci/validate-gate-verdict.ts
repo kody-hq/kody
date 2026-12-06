@@ -27,7 +27,7 @@ export type JobVerdict = { job: string; verdict: Verdict; detail: string }
 const neverAssigned = 'abandoned'
 export const macosOnMainDetail =
 	'skipped on main; runs in macos-main.yml, outside the deploy gate'
-const workersShards = [1, 2]
+const workersShards = [1, 2, 3]
 const recoveryJobs = new Set([
 	'tested_tree',
 	'workers',
@@ -50,7 +50,7 @@ function plain(job: string, need: Need | undefined): JobVerdict {
 }
 
 function workersShard(needs: Needs, shard: number): JobVerdict {
-	const job = `workers ${shard}/2`
+	const job = `workers ${shard}/${workersShards.length}`
 	const first = needs.workers?.outputs?.[`outcome_${shard}`]
 	if (first === 'pass') return { job, verdict: 'pass', detail: 'passed' }
 	if (!first) {

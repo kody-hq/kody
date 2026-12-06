@@ -987,7 +987,10 @@ export async function authorizePackageCreate(ctx: {
 	await authorize(ctx, 'package:create')
 }
 
-const requestPermissionsStorage = new AsyncLocalStorage<EffectivePermissions>()
+const requestPermissionsStorage = new AsyncLocalStorage<{
+	access: EffectivePermissions
+	request?: RequestContext
+}>()
 
 /**
  * Bind the request's permissions for deep call sites that do not carry a
@@ -1002,7 +1005,10 @@ export async function runWithRequestPermissions<T>(
 		env: ctx.env,
 		request: ctx.request,
 	})
-	return await requestPermissionsStorage.run(access, run)
+	return await requestPermissionsStorage.run(
+		{ access, request: ctx.request },
+		run,
+	)
 }
 
 /**
@@ -1014,12 +1020,16 @@ export async function runWithBoundPermissions<T>(
 	run: () => Promise<T>,
 ): Promise<T> {
 	if (!access) return await run()
-	return await requestPermissionsStorage.run(access, run)
+	return await requestPermissionsStorage.run({ access }, run)
 }
 
 /** The permissions bound by `runWithRequestPermissions`, if any. */
 export function getRequestPermissions(): EffectivePermissions | undefined {
-	return requestPermissionsStorage.getStore()
+	return requestPermissionsStorage.getStore()?.access
+}
+
+export function getPermissionRequest(): RequestContext | undefined {
+	return requestPermissionsStorage.getStore()?.request
 }
 
 /**

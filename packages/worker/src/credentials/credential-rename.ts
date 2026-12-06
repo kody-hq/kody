@@ -21,6 +21,7 @@ import {
 	recordCredentialAudit,
 } from './credential-audit.ts'
 import type { OrgCredential } from './credential-ids.ts'
+import { assertCredentialManagedInOrg } from './personal-credentials.ts'
 import { bumpUsableCredentialsGeneration } from './credential-read-generation.ts'
 
 export const vaultBindingRenameRefusal =
@@ -44,12 +45,19 @@ export async function renameOrgCredential(input: {
 	orgId: OwnerId
 	credential: OrgCredential
 	name: string
+	pinnedOrgId?: OwnerId
 	audit: OrgAuditWriter | null
 }): Promise<CredentialRenameResult> {
 	const { credential } = input
 	const previousName = credential.name
 	const toName = input.name.trim()
 	if (!toName) throw new McpCallerError('Enter a new name.')
+	await assertCredentialManagedInOrg(
+		input.env.APP_DB,
+		input.orgId,
+		credential,
+		input.pinnedOrgId,
+	)
 	switch (credential.kind) {
 		case 'secret': {
 			const accountSecret = await findSecret({

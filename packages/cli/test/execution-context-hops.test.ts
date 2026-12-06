@@ -277,3 +277,49 @@ test('parseServerTimingDurations reads dur per name and keeps the first of a nam
 	)
 	assert.equal(parseServerTimingDurations(null).size, 0)
 })
+
+test('hop recordings attribute time outside the session and inside storage dispatch without double counting', async () => {
+	const { privateKeyJwk } = await generateContextKey()
+	const hopStats: RunHopStats = { count: 0, totalMs: 0, recording: [] }
+	const scoped = runScopedFetch({
+		apiUrl: 'https://api.example',
+		ecid: 'ec_test',
+		runId: 'run_detail',
+		privateKey: await importContextKey(privateKeyJwk),
+		hopStats,
+		fetchFn: async () =>
+			new Response('', {
+				headers: {
+					'Server-Timing':
+						'auth;dur=30, lease;dur=20, lease_session;dur=4, operation;dur=40, dispatch;dur=36, storage_authority;dur=5, storage_limit;dur=7, storage_usage;dur=8, storage_usage_meter;dur=5, storage_usage_inventory;dur=6, storage_usage_probe;dur=2, storage_set_rpc;dur=11, storage_set_setup;dur=1, storage_set_to_do_entry;dur=7, storage_set_sqlite;dur=0, storage_set_post_write;dur=1, storage_inventory_sql;dur=0.125, storage_inventory_region;dur=0;desc="WNAM", storage_inventory_primary;dur=0, storage_inventory_rows_read;dur=7, storage_inventory_d1_retries;dur=1, storage_inventory_retries;dur=2, storage_inventory_backoff;dur=450',
+				},
+			}),
+	})
+	await scoped('https://api.example/v1/capability-proxy/call', {
+		method: 'POST',
+		body: '{}',
+	})
+	const sample = hopStats.recording?.[0]
+	assert.equal(sample?.serverMs, 70)
+	assert.equal(sample?.leaseOutsideSessionMs, 16)
+	assert.equal(sample?.leaseSessionMs, 4)
+	assert.equal(sample?.dispatchMs, 36)
+	assert.equal(sample?.storageAuthorityMs, 5)
+	assert.equal(sample?.storageLimitMs, 7)
+	assert.equal(sample?.storageUsageMs, 8)
+	assert.equal(sample?.storageUsageMeterMs, 5)
+	assert.equal(sample?.storageUsageInventoryMs, 6)
+	assert.equal(sample?.storageUsageProbeMs, 2)
+	assert.equal(sample?.storageSetRpcMs, 11)
+	assert.equal(sample?.storageSetSetupMs, 1)
+	assert.equal(sample?.storageSetToDoEntryMs, 7)
+	assert.equal(sample?.storageSetSqliteMs, 0)
+	assert.equal(sample?.storageSetPostWriteMs, 1)
+	assert.equal(sample?.storageInventorySqlMs, 0.125)
+	assert.equal(sample?.storageInventoryRegion, 'WNAM')
+	assert.equal(sample?.storageInventoryPrimary, false)
+	assert.equal(sample?.storageInventoryRowsRead, 7)
+	assert.equal(sample?.storageInventoryD1RetryCount, 1)
+	assert.equal(sample?.storageInventoryRetryCount, 2)
+	assert.equal(sample?.storageInventoryBackoffMs, 450)
+})

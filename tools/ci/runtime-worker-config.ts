@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import {
 	dynamicCallableWorkflowName,
+	orgTransferWorkflowName,
 	listPackageAppHostnames,
 	packageAppApexRoutePattern,
 	packageAppCustomHostnameCatchAllRoutePattern,
@@ -467,6 +468,14 @@ export async function generate(options: CliOptions) {
 				(entry as JsonRecord).script_name === options.runtimeWorkerName
 			) {
 				;(entry as JsonRecord).name = workflowName
+			} else if (
+				entry &&
+				typeof entry === 'object' &&
+				(entry as JsonRecord).script_name === options.platformWorkerName
+			) {
+				;(entry as JsonRecord).name = orgTransferWorkflowName(
+					options.platformWorkerName,
+				)
 			}
 		}
 	}

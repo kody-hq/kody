@@ -761,6 +761,25 @@ export function dynamicCallableWorkflowName(runtimeWorkerName: string) {
 	return `${trimmed}${digestPart}${suffix}`
 }
 
+/** Per-platform-worker org transfer apply workflow name (64-char limit). */
+export function orgTransferWorkflowName(platformWorkerName: string) {
+	const suffix = '-org-transfer'
+	if (
+		platformWorkerName.length + suffix.length <=
+		cloudflareWorkflowNameMaxLength
+	) {
+		return `${platformWorkerName}${suffix}`
+	}
+	const digest = createHash('sha256')
+		.update(platformWorkerName)
+		.digest('hex')
+		.slice(0, dynamicCallableWorkflowNameDigestLength)
+	const maxBase =
+		cloudflareWorkflowNameMaxLength - digest.length - 1 - suffix.length
+	const trimmed = platformWorkerName.slice(0, maxBase).replace(/-+$/g, '')
+	return `${trimmed}-${digest}${suffix}`
+}
+
 export function listD1Databases(): Array<D1DatabaseListEntry> {
 	const result = runWrangler(['d1', 'list', '--json'], { quiet: true })
 	if (result.status !== 0) {
@@ -3187,6 +3206,7 @@ export async function writeGeneratedWranglerConfig({
 	jobsD1DatabaseId,
 	oauthKvId,
 	bundleArtifactsKvId,
+	credentialUseCacheKvId,
 	communityAssetsBucketName,
 	emailBlobsBucketName,
 	repoSessionBlobsBucketName,
@@ -3214,6 +3234,8 @@ export async function writeGeneratedWranglerConfig({
 	jobsD1DatabaseId?: string
 	oauthKvId: string
 	bundleArtifactsKvId: string
+	/** Injected when the target env binds CREDENTIAL_USE_CACHE_KV. */
+	credentialUseCacheKvId?: string
 	communityAssetsBucketName: string
 	emailBlobsBucketName: string
 	repoSessionBlobsBucketName: string
@@ -3375,6 +3397,28 @@ export async function writeGeneratedWranglerConfig({
 		...bundleArtifactsKvEntry,
 		id: bundleArtifactsKvId,
 		preview_id: bundleArtifactsKvId,
+	}
+
+	const credentialUseCacheKvEntryIndex = kvNamespaces.findIndex(
+		(entry) =>
+			!!entry &&
+			typeof entry === 'object' &&
+			(entry as Record<string, unknown>).binding === 'CREDENTIAL_USE_CACHE_KV',
+	)
+	if (credentialUseCacheKvEntryIndex >= 0) {
+		if (!credentialUseCacheKvId) {
+			fail(
+				`wrangler config "${baseConfigPath}" binds CREDENTIAL_USE_CACHE_KV in ${envName} but no namespace id was resolved for it.`,
+			)
+		}
+		kvNamespaces[credentialUseCacheKvEntryIndex] = {
+			...(kvNamespaces[credentialUseCacheKvEntryIndex] as Record<
+				string,
+				unknown
+			>),
+			id: credentialUseCacheKvId,
+			preview_id: credentialUseCacheKvId,
+		}
 	}
 
 	const r2Buckets = (targetEnv as Record<string, unknown>).r2_buckets

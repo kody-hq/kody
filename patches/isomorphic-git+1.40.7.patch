@@ -1,0 +1,500 @@
+diff --git a/node_modules/isomorphic-git/index.cjs b/node_modules/isomorphic-git/index.cjs
+--- a/node_modules/isomorphic-git/index.cjs
++++ b/node_modules/isomorphic-git/index.cjs
+@@ -966,7 +966,26 @@
+ // import Lock from '../utils.js'
+ 
+ // const lm = new LockManager()
+-let lock = null;
++const workspaceLockScope = Symbol.for('kody.isomorphic-git.lock-scope');
++
++// A queued callback runs in the context of the releasing request. Scope
++// locks to the underlying workspace so unrelated Durable Objects never share a queue.
++function scopedLock(options) {
++  const locks = new WeakMap();
++  const shared = new AsyncLock(options);
++  return fs => {
++    const scope = fs._original_unwrapped_fs[workspaceLockScope];
++    if (scope === undefined) return shared
++    let lock = locks.get(scope);
++    if (lock === undefined) {
++      lock = new AsyncLock(options);
++      locks.set(scope, lock);
++    }
++    return lock
++  }
++}
++
++const indexLock = scopedLock({ maxPending: Infinity });
+ 
+ const IndexCache = Symbol('IndexCache');
+ 
+@@ -1037,10 +1056,9 @@
+     }
+ 
+     const filepath = `${gitdir}/index`;
+-    if (lock === null) lock = new AsyncLock({ maxPending: Infinity });
+     let result;
+     let unmergedPaths = [];
+-    await lock.acquire(filepath, async () => {
++    await indexLock(fs).acquire(filepath, async () => {
+       // Acquire a file lock while we're reading the index
+       // to make sure other processes aren't writing to it
+       // simultaneously, which could result in a corrupted index.
+@@ -2030,11 +2048,10 @@
+   }
+ }
+ 
+-let lock$1;
+-
+-async function acquireLock(ref, callback) {
+-  if (lock$1 === undefined) lock$1 = new AsyncLock();
+-  return lock$1.acquire(ref, callback)
++const refLock = scopedLock();
++
++async function acquireLock(fs, ref, callback) {
++  return refLock(fs).acquire(ref, callback)
+ }
+ 
+ /**
+@@ -2180,7 +2197,7 @@
+     // are .git/refs/remotes/origin/refs/remotes/remote_mirror_3059
+     // and .git/refs/remotes/origin/refs/merge-requests
+     for (const [key, value] of actualRefsToWrite) {
+-      await acquireLock(key, async () =>
++      await acquireLock(fs, key, async () =>
+         fs.write(join(gitdir, key), `${value.trim()}\n`, 'utf8')
+       );
+     }
+@@ -2204,7 +2221,7 @@
+     if (!value.match(/[0-9a-f]{40}/)) {
+       throw new InvalidOidError(value)
+     }
+-    await acquireLock(ref, async () =>
++    await acquireLock(fs, ref, async () =>
+       fs.write(join(gitdir, ref), `${value.trim()}\n`, 'utf8')
+     );
+   }
+@@ -2221,7 +2238,7 @@
+    */
+   static async writeSymbolicRef({ fs, gitdir, ref, value }) {
+     assertWritableRef(ref);
+-    await acquireLock(ref, async () =>
++    await acquireLock(fs, ref, async () =>
+       fs.write(join(gitdir, ref), 'ref: ' + `${value.trim()}\n`, 'utf8')
+     );
+   }
+@@ -2254,7 +2271,7 @@
+     // Delete regular ref
+     await Promise.all(refs.map(ref => fs.rm(join(gitdir, ref))));
+     // Delete any packed ref
+-    let text = await acquireLock('packed-refs', async () =>
++    let text = await acquireLock(fs, 'packed-refs', async () =>
+       fs.read(`${gitdir}/packed-refs`, { encoding: 'utf8' })
+     );
+     const packed = GitPackedRefs.from(text);
+@@ -2266,7 +2283,7 @@
+     }
+     if (packed.refs.size < beforeSize) {
+       text = packed.toString();
+-      await acquireLock('packed-refs', async () =>
++      await acquireLock(fs, 'packed-refs', async () =>
+         fs.write(`${gitdir}/packed-refs`, text, { encoding: 'utf8' })
+       );
+     }
+@@ -2312,6 +2329,7 @@
+ 
+     for (const ref of allpaths) {
+       const sha = await acquireLock(
++        fs,
+         ref,
+         async () =>
+           (await fs.read(`${gitdir}/${ref}`, { encoding: 'utf8' })) ||
+@@ -2376,7 +2394,7 @@
+     // Look in all the proper paths, in this order
+     const allpaths = refpaths(ref).filter(p => !GIT_FILES.includes(p)); // exclude git system files (#709)
+     for (const ref of allpaths) {
+-      const refExists = await acquireLock(ref, async () =>
++      const refExists = await acquireLock(fs, ref, async () =>
+         fs.exists(`${gitdir}/${ref}`)
+       );
+       if (refExists) return ref
+@@ -2456,7 +2474,7 @@
+    * @returns {Promise<Map<string, string>>} - A map of packed refs.
+    */
+   static async packedRefs({ fs, gitdir }) {
+-    const text = await acquireLock('packed-refs', async () =>
++    const text = await acquireLock(fs, 'packed-refs', async () =>
+       fs.read(`${gitdir}/packed-refs`, { encoding: 'utf8' })
+     );
+     const packed = GitPackedRefs.from(text);
+@@ -5187,7 +5205,8 @@
+       }
+       return buffer
+     } catch (err) {
+-      return null
++      if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return null
++      throw err
+     }
+   }
+ 
+@@ -8298,10 +8317,9 @@
+   workdir: WORKDIR,
+ };
+ 
+-let lock$2;
+-async function acquireLock$1(ref, callback) {
+-  if (lock$2 === undefined) lock$2 = new AsyncLock();
+-  return lock$2.acquire(ref, callback)
++const worktreeLock = scopedLock();
++async function acquireLock$1(fs, ref, callback) {
++  return worktreeLock(fs).acquire(ref, callback)
+ }
+ 
+ // make sure filepath, blob type and blob object (from loose objects) plus oid are in sync and valid
+@@ -8320,7 +8338,7 @@
+     : undefined;
+   let retOid = objContent ? oid : undefined;
+   if (!objContent) {
+-    await acquireLock$1(currentFilepath, async () => {
++    await acquireLock$1(fs, currentFilepath, async () => {
+       const object = stats.isSymbolicLink()
+         ? await fs.readlink(currentFilepath).then(posixifyPathBuffer)
+         : await fs.read(currentFilepath);
+@@ -8535,7 +8553,7 @@
+   });
+ 
+   // apply the changes to work dir
+-  await acquireLock$1(gitdir, async () => {
++  await acquireLock$1(fs, gitdir, async () => {
+     for (const op of ops) {
+       const currentFilepath = join(dir, op.filepath);
+       switch (op.method) {
+@@ -9434,7 +9452,7 @@
+   }
+ }
+ 
+-let lock$3 = null;
++const shallowLock = scopedLock();
+ 
+ class GitShallowManager {
+   /**
+@@ -9446,10 +9464,9 @@
+    * @returns {Promise<Set<string>>} - A set of shallow object IDs.
+    */
+   static async read({ fs, gitdir }) {
+-    if (lock$3 === null) lock$3 = new AsyncLock();
+     const filepath = join(gitdir, 'shallow');
+     const oids = new Set();
+-    await lock$3.acquire(filepath, async function () {
++    await shallowLock(fs).acquire(filepath, async function () {
+       const text = await fs.read(filepath, { encoding: 'utf8' });
+       if (text === null) return oids // no file
+       if (text.trim() === '') return oids // empty file
+@@ -9472,18 +9489,17 @@
+    * @returns {Promise<void>}
+    */
+   static async write({ fs, gitdir, oids }) {
+-    if (lock$3 === null) lock$3 = new AsyncLock();
+     const filepath = join(gitdir, 'shallow');
+     if (oids.size > 0) {
+       const text = [...oids].join('\n') + '\n';
+-      await lock$3.acquire(filepath, async function () {
++      await shallowLock(fs).acquire(filepath, async function () {
+         await fs.write(filepath, text, {
+           encoding: 'utf8',
+         });
+       });
+     } else {
+       // No shallows
+-      await lock$3.acquire(filepath, async function () {
++      await shallowLock(fs).acquire(filepath, async function () {
+         await fs.rm(filepath);
+       });
+     }
+@@ -15938,7 +15954,7 @@
+     );
+     const filepath = this.refLogsStashPath;
+ 
+-    await acquireLock$1(filepath, async () => {
++    await acquireLock$1(this.fs, filepath, async () => {
+       const appendTo = (await this.fs.exists(filepath))
+         ? await this.fs.read(filepath, 'utf8')
+         : '';
+@@ -16132,7 +16148,7 @@
+   }
+   // remove stash ref first
+   const stashRefPath = stashMgr.refStashPath;
+-  await acquireLock$1(stashRefPath, async () => {
++  await acquireLock$1(fs, stashRefPath, async () => {
+     if (await fs.exists(stashRefPath)) {
+       await fs.rm(stashRefPath);
+     }
+@@ -16148,7 +16164,7 @@
+   reflogEntries.splice(refIdx, 1);
+ 
+   const stashReflogPath = stashMgr.refLogsStashPath;
+-  await acquireLock$1(stashReflogPath, async () => {
++  await acquireLock$1(fs, stashReflogPath, async () => {
+     if (reflogEntries.length) {
+       await fs.write(
+         stashReflogPath,
+@@ -16174,7 +16190,7 @@
+   const stashMgr = new GitStashManager({ fs, dir, gitdir });
+   const stashRefPath = [stashMgr.refStashPath, stashMgr.refLogsStashPath];
+ 
+-  await acquireLock$1(stashRefPath, async () => {
++  await acquireLock$1(fs, stashRefPath, async () => {
+     await Promise.all(
+       stashRefPath.map(async path => {
+         if (await fs.exists(path)) {
+diff --git a/node_modules/isomorphic-git/index.js b/node_modules/isomorphic-git/index.js
+--- a/node_modules/isomorphic-git/index.js
++++ b/node_modules/isomorphic-git/index.js
+@@ -959,7 +959,26 @@
+ // import Lock from '../utils.js'
+ 
+ // const lm = new LockManager()
+-let lock = null;
++const workspaceLockScope = Symbol.for('kody.isomorphic-git.lock-scope');
++
++// A queued callback runs in the context of the releasing request. Scope
++// locks to the underlying workspace so unrelated Durable Objects never share a queue.
++function scopedLock(options) {
++  const locks = new WeakMap();
++  const shared = new AsyncLock(options);
++  return fs => {
++    const scope = fs._original_unwrapped_fs[workspaceLockScope];
++    if (scope === undefined) return shared
++    let lock = locks.get(scope);
++    if (lock === undefined) {
++      lock = new AsyncLock(options);
++      locks.set(scope, lock);
++    }
++    return lock
++  }
++}
++
++const indexLock = scopedLock({ maxPending: Infinity });
+ 
+ const IndexCache = Symbol('IndexCache');
+ 
+@@ -1030,10 +1049,9 @@
+     }
+ 
+     const filepath = `${gitdir}/index`;
+-    if (lock === null) lock = new AsyncLock({ maxPending: Infinity });
+     let result;
+     let unmergedPaths = [];
+-    await lock.acquire(filepath, async () => {
++    await indexLock(fs).acquire(filepath, async () => {
+       // Acquire a file lock while we're reading the index
+       // to make sure other processes aren't writing to it
+       // simultaneously, which could result in a corrupted index.
+@@ -2023,11 +2041,10 @@
+   }
+ }
+ 
+-let lock$1;
+-
+-async function acquireLock(ref, callback) {
+-  if (lock$1 === undefined) lock$1 = new AsyncLock();
+-  return lock$1.acquire(ref, callback)
++const refLock = scopedLock();
++
++async function acquireLock(fs, ref, callback) {
++  return refLock(fs).acquire(ref, callback)
+ }
+ 
+ /**
+@@ -2173,7 +2190,7 @@
+     // are .git/refs/remotes/origin/refs/remotes/remote_mirror_3059
+     // and .git/refs/remotes/origin/refs/merge-requests
+     for (const [key, value] of actualRefsToWrite) {
+-      await acquireLock(key, async () =>
++      await acquireLock(fs, key, async () =>
+         fs.write(join(gitdir, key), `${value.trim()}\n`, 'utf8')
+       );
+     }
+@@ -2197,7 +2214,7 @@
+     if (!value.match(/[0-9a-f]{40}/)) {
+       throw new InvalidOidError(value)
+     }
+-    await acquireLock(ref, async () =>
++    await acquireLock(fs, ref, async () =>
+       fs.write(join(gitdir, ref), `${value.trim()}\n`, 'utf8')
+     );
+   }
+@@ -2214,7 +2231,7 @@
+    */
+   static async writeSymbolicRef({ fs, gitdir, ref, value }) {
+     assertWritableRef(ref);
+-    await acquireLock(ref, async () =>
++    await acquireLock(fs, ref, async () =>
+       fs.write(join(gitdir, ref), 'ref: ' + `${value.trim()}\n`, 'utf8')
+     );
+   }
+@@ -2247,7 +2264,7 @@
+     // Delete regular ref
+     await Promise.all(refs.map(ref => fs.rm(join(gitdir, ref))));
+     // Delete any packed ref
+-    let text = await acquireLock('packed-refs', async () =>
++    let text = await acquireLock(fs, 'packed-refs', async () =>
+       fs.read(`${gitdir}/packed-refs`, { encoding: 'utf8' })
+     );
+     const packed = GitPackedRefs.from(text);
+@@ -2259,7 +2276,7 @@
+     }
+     if (packed.refs.size < beforeSize) {
+       text = packed.toString();
+-      await acquireLock('packed-refs', async () =>
++      await acquireLock(fs, 'packed-refs', async () =>
+         fs.write(`${gitdir}/packed-refs`, text, { encoding: 'utf8' })
+       );
+     }
+@@ -2305,6 +2322,7 @@
+ 
+     for (const ref of allpaths) {
+       const sha = await acquireLock(
++        fs,
+         ref,
+         async () =>
+           (await fs.read(`${gitdir}/${ref}`, { encoding: 'utf8' })) ||
+@@ -2369,7 +2387,7 @@
+     // Look in all the proper paths, in this order
+     const allpaths = refpaths(ref).filter(p => !GIT_FILES.includes(p)); // exclude git system files (#709)
+     for (const ref of allpaths) {
+-      const refExists = await acquireLock(ref, async () =>
++      const refExists = await acquireLock(fs, ref, async () =>
+         fs.exists(`${gitdir}/${ref}`)
+       );
+       if (refExists) return ref
+@@ -2449,7 +2467,7 @@
+    * @returns {Promise<Map<string, string>>} - A map of packed refs.
+    */
+   static async packedRefs({ fs, gitdir }) {
+-    const text = await acquireLock('packed-refs', async () =>
++    const text = await acquireLock(fs, 'packed-refs', async () =>
+       fs.read(`${gitdir}/packed-refs`, { encoding: 'utf8' })
+     );
+     const packed = GitPackedRefs.from(text);
+@@ -5174,7 +5192,8 @@
+       }
+       return buffer
+     } catch (err) {
+-      return null
++      if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return null
++      throw err
+     }
+   }
+ 
+@@ -8285,10 +8304,9 @@
+   workdir: WORKDIR,
+ };
+ 
+-let lock$2;
+-async function acquireLock$1(ref, callback) {
+-  if (lock$2 === undefined) lock$2 = new AsyncLock();
+-  return lock$2.acquire(ref, callback)
++const worktreeLock = scopedLock();
++async function acquireLock$1(fs, ref, callback) {
++  return worktreeLock(fs).acquire(ref, callback)
+ }
+ 
+ // make sure filepath, blob type and blob object (from loose objects) plus oid are in sync and valid
+@@ -8307,7 +8325,7 @@
+     : undefined;
+   let retOid = objContent ? oid : undefined;
+   if (!objContent) {
+-    await acquireLock$1(currentFilepath, async () => {
++    await acquireLock$1(fs, currentFilepath, async () => {
+       const object = stats.isSymbolicLink()
+         ? await fs.readlink(currentFilepath).then(posixifyPathBuffer)
+         : await fs.read(currentFilepath);
+@@ -8522,7 +8540,7 @@
+   });
+ 
+   // apply the changes to work dir
+-  await acquireLock$1(gitdir, async () => {
++  await acquireLock$1(fs, gitdir, async () => {
+     for (const op of ops) {
+       const currentFilepath = join(dir, op.filepath);
+       switch (op.method) {
+@@ -9421,7 +9439,7 @@
+   }
+ }
+ 
+-let lock$3 = null;
++const shallowLock = scopedLock();
+ 
+ class GitShallowManager {
+   /**
+@@ -9433,10 +9451,9 @@
+    * @returns {Promise<Set<string>>} - A set of shallow object IDs.
+    */
+   static async read({ fs, gitdir }) {
+-    if (lock$3 === null) lock$3 = new AsyncLock();
+     const filepath = join(gitdir, 'shallow');
+     const oids = new Set();
+-    await lock$3.acquire(filepath, async function () {
++    await shallowLock(fs).acquire(filepath, async function () {
+       const text = await fs.read(filepath, { encoding: 'utf8' });
+       if (text === null) return oids // no file
+       if (text.trim() === '') return oids // empty file
+@@ -9459,18 +9476,17 @@
+    * @returns {Promise<void>}
+    */
+   static async write({ fs, gitdir, oids }) {
+-    if (lock$3 === null) lock$3 = new AsyncLock();
+     const filepath = join(gitdir, 'shallow');
+     if (oids.size > 0) {
+       const text = [...oids].join('\n') + '\n';
+-      await lock$3.acquire(filepath, async function () {
++      await shallowLock(fs).acquire(filepath, async function () {
+         await fs.write(filepath, text, {
+           encoding: 'utf8',
+         });
+       });
+     } else {
+       // No shallows
+-      await lock$3.acquire(filepath, async function () {
++      await shallowLock(fs).acquire(filepath, async function () {
+         await fs.rm(filepath);
+       });
+     }
+@@ -15925,7 +15941,7 @@
+     );
+     const filepath = this.refLogsStashPath;
+ 
+-    await acquireLock$1(filepath, async () => {
++    await acquireLock$1(this.fs, filepath, async () => {
+       const appendTo = (await this.fs.exists(filepath))
+         ? await this.fs.read(filepath, 'utf8')
+         : '';
+@@ -16119,7 +16135,7 @@
+   }
+   // remove stash ref first
+   const stashRefPath = stashMgr.refStashPath;
+-  await acquireLock$1(stashRefPath, async () => {
++  await acquireLock$1(fs, stashRefPath, async () => {
+     if (await fs.exists(stashRefPath)) {
+       await fs.rm(stashRefPath);
+     }
+@@ -16135,7 +16151,7 @@
+   reflogEntries.splice(refIdx, 1);
+ 
+   const stashReflogPath = stashMgr.refLogsStashPath;
+-  await acquireLock$1(stashReflogPath, async () => {
++  await acquireLock$1(fs, stashReflogPath, async () => {
+     if (reflogEntries.length) {
+       await fs.write(
+         stashReflogPath,
+@@ -16161,7 +16177,7 @@
+   const stashMgr = new GitStashManager({ fs, dir, gitdir });
+   const stashRefPath = [stashMgr.refStashPath, stashMgr.refLogsStashPath];
+ 
+-  await acquireLock$1(stashRefPath, async () => {
++  await acquireLock$1(fs, stashRefPath, async () => {
+     await Promise.all(
+       stashRefPath.map(async path => {
+         if (await fs.exists(path)) {

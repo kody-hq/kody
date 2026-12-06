@@ -301,6 +301,14 @@
 					"class_name": "DynamicCallableWorkflow",
 					"script_name": "kody-runtime",
 				},
+				// Hosted on kody-platform; origin binds it so CLI (api.kody.codes)
+				// calls of adminCredentialTransfer can start and poll it too.
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-platform-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
+					"script_name": "kody-platform",
+				},
 			],
 			// Package runtime Worker (ADR 0016): runtime-owned requests are
 			// forwarded wholesale over this service binding (see
@@ -430,6 +438,11 @@
 						"class_name": "PackageRealtimeSession",
 						"name": "PACKAGE_REALTIME_SESSION",
 						"script_name": "kody-runtime",
+					},
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+						"script_name": "kody-platform",
 					},
 				],
 			},
@@ -601,6 +614,9 @@
 				},
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
+				},
+				{
+					"binding": "CREDENTIAL_USE_CACHE_KV",
 				},
 			],
 			"r2_buckets": [
@@ -811,9 +827,10 @@
 				"FATHOM_SITE_ID": "WKKSDJGN",
 				// Public playlist whose latest Atom-feed videos may open in
 				// the site-wide `/?youtubeId=` overlay. Tests leave this unset.
-				// The kody org: its packages (newsletter consent ledger, factory
-				// cards for platform alerts) receive first-party admin events.
-				"FIRST_PARTY_ORG_IDS": "aa90d35a58288ab2f2335d601c7c171737ce161cc7ecb1676bd010e3b5a3c499",
+				// The kody and kody-ops orgs: their packages (newsletter consent
+				// ledger, factory cards for platform alerts) receive first-party
+				// admin events.
+				"FIRST_PARTY_ORG_IDS": "aa90d35a58288ab2f2335d601c7c171737ce161cc7ecb1676bd010e3b5a3c499,54cd0f1a2d423cf4db441b630fa8c82506d1a9ae372ec7979f29d2e25381ceb3",
 				"YOUTUBE_ALLOWED_PLAYLIST_IDS": "PLV5CVI1eNcJhP4nrJt85L7PxHjebFpDfY",
 				// Public (non-secret) Stripe Price ids for production
 				// subscriptions. Coupled to the live Stripe account: if a
@@ -1010,6 +1027,14 @@
 					"class_name": "DynamicCallableWorkflow",
 					"script_name": "kody-runtime",
 				},
+				// Hosted on kody-platform; origin binds it so CLI (api.kody.codes)
+				// calls of adminCredentialTransfer can start and poll it too.
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-platform-preview-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
+					"script_name": "kody-platform",
+				},
 			],
 			// Preview deploys generate per-PR worker names; the deploy config
 			// generator rewrites "kody-runtime" service/script references to the
@@ -1133,6 +1158,11 @@
 						"name": "PACKAGE_REALTIME_SESSION",
 						"script_name": "kody-runtime",
 					},
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+						"script_name": "kody-platform",
+					},
 				],
 			},
 			"d1_databases": [
@@ -1213,6 +1243,9 @@
 				},
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
+				},
+				{
+					"binding": "CREDENTIAL_USE_CACHE_KV",
 				},
 			],
 			"r2_buckets": [
@@ -1499,6 +1532,10 @@
 				},
 				{ "tag": "files-v1", "new_sqlite_classes": ["FileStore"] },
 				{ "tag": "file-rooms-v1", "new_sqlite_classes": ["FileRoom"] },
+				{
+					"tag": "app-rate-limits-v1",
+					"new_sqlite_classes": ["PackageAppRateLimitBucket"],
+				},
 			],
 			"worker_loaders": [
 				{
@@ -1513,6 +1550,11 @@
 					"binding": "DYNAMIC_CALLABLE_WORKFLOWS",
 					"name": "kody-test-dynamic-callable-workflows",
 					"class_name": "DynamicCallableWorkflow",
+				},
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-test-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
 				},
 			],
 			"assets": {
@@ -1594,6 +1636,10 @@
 						"class_name": "PackageRealtimeSession",
 						"name": "PACKAGE_REALTIME_SESSION",
 					},
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+					},
 				],
 			},
 			"d1_databases": [
@@ -1650,6 +1696,9 @@
 				},
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
+				},
+				{
+					"binding": "CREDENTIAL_USE_CACHE_KV",
 				},
 			],
 			// Like the D1 database above, the test env reuses the preview

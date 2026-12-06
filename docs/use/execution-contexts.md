@@ -114,6 +114,29 @@ newer and a latest version that is skipped because it failed to start here.
 - The desktop app: **This machine** (in the web account menu) > the **Automatic
   updates** toggle.
 - The context page shows the daemon's CLI version and whether auto-update is on.
+  While the daemon is online, its operator also sees the daemon's problems with
+  their fix: an auto-update that failed (with its error), a service file whose
+  program is gone, or a Node.js older than the CLI supports.
+
+### Node.js upgrades
+
+The service starts `node` by a path that survives upgrades when one resolves to
+the same binary: Homebrew's `opt` link (`/opt/homebrew/opt/node/bin/node`, or
+`opt/node@22` for a versioned formula), fnm's `default` alias, or mise's major
+folder. Otherwise it keeps the path `node` runs from (nvm, volta, and asdf keep
+each version until you remove it; the official installer and distribution
+packages already use a fixed path).
+
+When an upgrade removes the `node` a daemon runs on anyway, auto-update proves
+and runs the new version with the node that still exists (the stable alias, then
+`PATH`), rewrites the service file onto it the way `kody daemon install` does,
+and keeps running in place until the service manager reads the new file (next
+login or boot). Each step is logged. If no supported node is found, it stays on
+the old version and logs the fix. A stable alias can move to another Node.js
+major, so the daemon checks its Node.js against the CLI's supported range at
+start and before each update, and names the fix when it is too old.
+`kody daemon status` reports `program-missing`, `unit-reload-pending` (launchd
+still holds the old definition), and the fix for each: `kody daemon install`.
 
 Existing installs need nothing: a daemon started from a CLI that has auto-update
 turns it on at its next restart (or run `kody update` once).

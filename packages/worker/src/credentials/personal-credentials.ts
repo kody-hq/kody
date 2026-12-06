@@ -75,6 +75,23 @@ export async function loadPinnedOrgId(
 	return row ? ownerIdFromStored(row.app_owner_id) : null
 }
 
+export async function assertCredentialManagedInOrg(
+	db: D1Database,
+	orgId: OwnerId,
+	credential: Pick<OrgCredential, 'kind' | 'id'>,
+	pinnedOrgId?: OwnerId,
+) {
+	const actualPin =
+		credential.kind === 'integration'
+			? await loadPinnedOrgId(db, orgId, credential.id)
+			: null
+	if (actualPin !== (pinnedOrgId ?? null)) {
+		throw new McpCallerError(
+			'Manage this connection in the team organization that owns its OAuth app.',
+		)
+	}
+}
+
 const notFoundMessage =
 	'No personal credential with that id. Pass the credential_id of a secret, integration, or MCP server in your personal org.'
 

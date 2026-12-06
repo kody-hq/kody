@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
+	type OrgTransferResult,
 	orgTransferSteps,
 	runOrgResourceTransfer,
 } from '#worker/org-transfer/apply.ts'
@@ -26,6 +27,121 @@ const findingSchema = z.object({
 	table: z.string().optional(),
 	subject: z.string().optional(),
 })
+
+export const orgTransferOutputSchema = z.object({
+	mode: z.enum(['dry-run', 'apply']),
+	outcome: z.enum(['planned', 'started', 'refused', 'failed', 'applied']),
+	applied: z.boolean(),
+	fingerprint: z.string(),
+	from: orgSchema,
+	to: orgSchema,
+	counts: z.record(z.string(), z.number()),
+	packages: z.array(
+		z.object({
+			id: z.string(),
+			from_name: z.string(),
+			to_name: z.string(),
+		}),
+	),
+	repos: z.array(z.string()),
+	secrets: z.array(entryNameSchema),
+	integrations: z.array(z.string()),
+	oauth_apps: z.array(z.string()),
+	mcp_servers: z.array(z.object({ id: z.string(), name: z.string() })),
+	webhooks: z.array(
+		z.object({
+			package: z.string(),
+			name: z.string(),
+			url_changed: z.literal(true),
+			old_path_prefix: z.string(),
+			new_path_prefix: z.string(),
+			manage_path: z.string(),
+		}),
+	),
+	enablements: z.array(
+		z.object({
+			package: z.string(),
+			trigger_kind: z.string(),
+			trigger_name: z.string(),
+			state: z.string(),
+			enabler_user_id: z.string(),
+			enabler_is_target_member: z.boolean(),
+		}),
+	),
+	jobs: z.array(
+		z.object({
+			id: z.string(),
+			name: z.string(),
+			package: z.string(),
+			schedule: z.string(),
+		}),
+	),
+	storages: z.array(z.object({ storage_id: z.string(), kind: z.string() })),
+	orphans: z.array(
+		z.object({ table: z.string(), key: z.string(), reason: z.string() }),
+	),
+	clashes: z.array(findingSchema),
+	blockers: z.array(findingSchema),
+	warnings: z.array(findingSchema),
+	kept: z.object({
+		memories: z.object({
+			count: z.number().int().nonnegative(),
+			note: z.literal(orgTransferMemoriesStayNote),
+		}),
+	}),
+	refusals: z.array(findingSchema),
+	failure: z
+		.object({
+			committed: z.literal(false),
+			failed_step: z.enum(orgTransferSteps),
+			failed_undo: z.array(z.string()).optional(),
+			backup_key: z.string().nullable(),
+			message: z.string(),
+		})
+		.nullable(),
+	backup_key: z.string().nullable(),
+	storage_copies: z.array(
+		z.object({
+			storage_id: z.string(),
+			kv_entries: z.number(),
+			sql_rows: z.record(z.string(), z.number()),
+		}),
+	),
+	leftovers: z.record(z.string(), z.number()),
+	post_commit_warnings: z.array(findingSchema),
+	mcp_connections: z.array(
+		z.object({
+			id: z.string(),
+			name: z.string(),
+			source_removed: z.boolean(),
+			state: z.string().nullable(),
+			needs_authorization: z.boolean(),
+			authorize_url: z.string().nullable(),
+		}),
+	),
+})
+
+/** Capability output for a transfer result (org or selected packages). */
+export function orgTransferResultOutput(result: OrgTransferResult) {
+	return {
+		mode: result.mode,
+		outcome: result.outcome,
+		applied: result.applied,
+		fingerprint: result.fingerprint,
+		...result.summary,
+		refusals: result.refusals,
+		failure: result.failure,
+		backup_key: result.backupKey,
+		storage_copies: result.storage.map((copy) => ({
+			storage_id: copy.storageId,
+			kv_entries: copy.kvEntries,
+			sql_rows: copy.sqlRows,
+		})),
+		leftovers: result.leftovers,
+		post_commit_warnings: result.postCommitWarnings,
+		mcp_connections: result.mcpConnections,
+	}
+}
 
 export const adminOrgResourceTransferCapability = defineDomainCapability(
 	capabilityDomainNames.admin,
@@ -64,98 +180,7 @@ export const adminOrgResourceTransferCapability = defineDomainCapability(
 					'The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since.',
 				),
 		}),
-		outputSchema: z.object({
-			mode: z.enum(['dry-run', 'apply']),
-			outcome: z.enum(['planned', 'refused', 'failed', 'applied']),
-			applied: z.boolean(),
-			fingerprint: z.string(),
-			from: orgSchema,
-			to: orgSchema,
-			counts: z.record(z.string(), z.number()),
-			packages: z.array(
-				z.object({
-					id: z.string(),
-					from_name: z.string(),
-					to_name: z.string(),
-				}),
-			),
-			repos: z.array(z.string()),
-			secrets: z.array(entryNameSchema),
-			integrations: z.array(z.string()),
-			oauth_apps: z.array(z.string()),
-			mcp_servers: z.array(z.object({ id: z.string(), name: z.string() })),
-			webhooks: z.array(
-				z.object({
-					package: z.string(),
-					name: z.string(),
-					url_changed: z.literal(true),
-					old_path_prefix: z.string(),
-					new_path_prefix: z.string(),
-					manage_path: z.string(),
-				}),
-			),
-			enablements: z.array(
-				z.object({
-					package: z.string(),
-					trigger_kind: z.string(),
-					trigger_name: z.string(),
-					state: z.string(),
-					enabler_user_id: z.string(),
-					enabler_is_target_member: z.boolean(),
-				}),
-			),
-			jobs: z.array(
-				z.object({
-					id: z.string(),
-					name: z.string(),
-					package: z.string(),
-					schedule: z.string(),
-				}),
-			),
-			storages: z.array(z.object({ storage_id: z.string(), kind: z.string() })),
-			orphans: z.array(
-				z.object({ table: z.string(), key: z.string(), reason: z.string() }),
-			),
-			clashes: z.array(findingSchema),
-			blockers: z.array(findingSchema),
-			warnings: z.array(findingSchema),
-			kept: z.object({
-				memories: z.object({
-					count: z.number().int().nonnegative(),
-					note: z.literal(orgTransferMemoriesStayNote),
-				}),
-			}),
-			refusals: z.array(findingSchema),
-			failure: z
-				.object({
-					committed: z.literal(false),
-					failed_step: z.enum(orgTransferSteps),
-					failed_undo: z.array(z.string()).optional(),
-					backup_key: z.string().nullable(),
-					message: z.string(),
-				})
-				.nullable(),
-			backup_key: z.string().nullable(),
-			storage_copies: z.array(
-				z.object({
-					storage_id: z.string(),
-					kv_entries: z.number(),
-					sql_rows: z.record(z.string(), z.number()),
-				}),
-			),
-			leftovers: z.record(z.string(), z.number()),
-			post_commit_warnings: z.array(findingSchema),
-			mcp_connections: z.array(
-				z.object({
-					id: z.string(),
-					name: z.string(),
-					source_removed: z.boolean(),
-					state: z.string().nullable(),
-					needs_authorization: z.boolean(),
-					authorize_url: z.string().nullable(),
-				}),
-			),
-		}),
+		outputSchema: orgTransferOutputSchema,
 		async handler(args, ctx) {
 			return auditAdminCapabilityInvocation(
 				ctx,
@@ -184,24 +209,7 @@ export const adminOrgResourceTransferCapability = defineDomainCapability(
 						skipOrphans: args.skipOrphans ?? false,
 						expectedFingerprint: args.expectedFingerprint,
 					})
-					return {
-						mode: result.mode,
-						outcome: result.outcome,
-						applied: result.applied,
-						fingerprint: result.fingerprint,
-						...result.summary,
-						refusals: result.refusals,
-						failure: result.failure,
-						backup_key: result.backupKey,
-						storage_copies: result.storage.map((copy) => ({
-							storage_id: copy.storageId,
-							kv_entries: copy.kvEntries,
-							sql_rows: copy.sqlRows,
-						})),
-						leftovers: result.leftovers,
-						post_commit_warnings: result.postCommitWarnings,
-						mcp_connections: result.mcpConnections,
-					}
+					return orgTransferResultOutput(result)
 				},
 				{
 					resultOf: (result) =>

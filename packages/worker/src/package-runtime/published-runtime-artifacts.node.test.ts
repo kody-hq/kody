@@ -1,7 +1,11 @@
 import { expect, test } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { readPublishedPayloadStream } from './published-payload-kv.ts'
 import {
+	deletePublishedSourceSnapshot,
+	readPublishedSourceSnapshot,
 	type BundleArtifactKind,
 	type PublishedBundleArtifact,
 	readPackageAppWorkerTemplate,
@@ -10,6 +14,98 @@ import {
 	writePublishedBundleArtifact,
 	writePublishedSourceSnapshot,
 } from './published-runtime-artifacts.ts'
+
+test('publishes and deletes a source snapshot larger than one KV value', async () => {
+	const { kv, store } = createMemoryKvNamespace()
+	const metadata = new Map<string, unknown>()
+	const chunkReads: Array<string> = []
+	let failSecondChunk = false
+	let failFirstRollback = true
+	const env = {
+		BUNDLE_ARTIFACTS_KV: {
+			...kv,
+			async delete(key: string) {
+				if (failSecondChunk && failFirstRollback && key.endsWith(':0')) {
+					failFirstRollback = false
+					throw new Error('KV delete rate limited')
+				}
+				await kv.delete(key)
+			},
+			async get(key: string, type: 'json' | 'stream') {
+				if (type === 'json') return await kv.get(key, 'json')
+				chunkReads.push(type)
+				expect(key).toContain(':chunk:')
+				const raw = store.get(key)
+				return raw instanceof Uint8Array ? new Blob([raw]).stream() : null
+			},
+			async put(
+				key: string,
+				value: string | ArrayBuffer | ReadableStream,
+				options?: KVNamespacePutOptions,
+			) {
+				if (failSecondChunk && key.includes(':chunk:') && key.endsWith(':1')) {
+					throw new Error('KV temporarily unavailable')
+				}
+				const stored =
+					value instanceof ReadableStream
+						? await new Response(value).arrayBuffer()
+						: value
+				const bytes =
+					typeof stored === 'string'
+						? new TextEncoder().encode(stored).byteLength
+						: stored.byteLength
+				if (bytes > 25 * 1024 * 1024) throw new Error('KV PUT failed: 413')
+				await kv.put(key, stored)
+				metadata.set(key, options?.metadata ?? null)
+			},
+			async getWithMetadata(key: string, type: string) {
+				expect(type).toBe('stream')
+				const raw = await kv.get(key, 'arrayBuffer')
+				return {
+					value: raw ? new Response(raw).body : null,
+					metadata: metadata.get(key),
+				}
+			},
+		},
+	} as unknown as Env
+	const files = {
+		'package.json': '{"name":"demo"}',
+		'static/asset.bin': '\0'.repeat(4 * 1024 * 1024),
+		'notes/readme.txt': 'é'.repeat(1024 * 1024),
+	}
+	const source = {
+		id: 'source-1',
+		published_commit: 'commit-1',
+		manifest_path: 'package.json',
+		source_root: '/',
+		repo_id: 'repo-1',
+		entity_kind: 'package',
+		entity_id: 'pkg-1',
+	} as unknown as EntitySourceRow
+	const identity = {
+		env,
+		sourceId: source.id,
+		publishedCommit: source.published_commit,
+	}
+	const key = await writePublishedSourceSnapshot({ env, source, files })
+	expect(key).not.toBeNull()
+	expect(store.size).toBe(4)
+	const stored = await readPublishedSourceSnapshot(identity)
+	expect(stored?.files).toEqual(files)
+	chunkReads.length = 0
+	const stream = await readPublishedPayloadStream(env.BUNDLE_ARTIFACTS_KV, key!)
+	expect(chunkReads).toEqual([])
+	expect(await new Response(stream).json()).toMatchObject({ files })
+	expect(chunkReads).toEqual(['stream', 'stream'])
+	const publishedKeys = [...store.keys()]
+	failSecondChunk = true
+	await expect(
+		writePublishedSourceSnapshot({ env, source, files }),
+	).rejects.toThrow('KV temporarily unavailable')
+	expect([...store.keys()]).toEqual(publishedKeys)
+	await deletePublishedSourceSnapshot(identity)
+	expect(store.size).toBe(0)
+})
 
 // A bundle persisted before package `fetch` became lexical: no
 // `packageBindingRewrite` marker and a free `fetch`.

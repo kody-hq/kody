@@ -4,7 +4,7 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
-import { isDurableObjectOverloadedMessage } from '#worker/sentry-options.ts'
+import { classifyTransientDurableObjectError } from '#worker/durable-object-reset-retry.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadProfileChain } from '#worker/profiles/store.ts'
 import { profileStatus } from '#worker/profiles/rules.ts'
@@ -494,12 +494,14 @@ function leaseRejectionMessage(code: string) {
 	}
 }
 
-function classifyLeaseValidationError(error: unknown): {
+function classifyLeaseValidationError(
+	error: unknown,
+	transient: ReturnType<typeof classifyTransientDurableObjectError>,
+): {
 	reason: 'session_overloaded' | 'session_timeout' | 'session_error'
 	message: string
 } {
-	const rawMessage = error instanceof Error ? error.message : String(error)
-	if (isDurableObjectOverloadedMessage(rawMessage)) {
+	if (transient === 'overloaded') {
 		return {
 			reason: 'session_overloaded',
 			message:
@@ -628,15 +630,18 @@ async function authenticateWithExecutionContextLease(input: {
 			),
 		)
 	} catch (error) {
-		const classified = classifyLeaseValidationError(error)
-		reportExecutionContextHopLeaseRejection({
-			reason: classified.reason,
-			message: classified.message,
-			runId: input.runId,
-			ecid: signature.ec,
-			path: url.pathname,
-			cause: error,
-		})
+		const transient = classifyTransientDurableObjectError(error)
+		const classified = classifyLeaseValidationError(error, transient)
+		if (!transient) {
+			reportExecutionContextHopLeaseRejection({
+				reason: classified.reason,
+				message: classified.message,
+				runId: input.runId,
+				ecid: signature.ec,
+				path: url.pathname,
+				cause: error,
+			})
+		}
 		throw new ApiError({
 			status: 503,
 			code: 'execution_context_unavailable',

@@ -1,4 +1,7 @@
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -7,7 +10,12 @@ import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import type * as EntitlementsService from '#worker/entitlements/service.ts'
+import { listUserStorageBucketUsage } from '#worker/storage-buckets/service.ts'
 import type * as StorageBucketsService from '#worker/storage-buckets/service.ts'
+import {
+	formatServerTimingHeader,
+	type ServerTimingEntry,
+} from '#worker/server-timing.ts'
 import { createCapabilityProxyPackageHostTools } from './capability-proxy-package-grants.ts'
 
 // 22.9 MB already stored: over the Free 16 MiB limit, far under Pro.
@@ -22,7 +30,10 @@ vi.mock('#worker/storage-buckets/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof StorageBucketsService>()
 	return {
 		...actual,
-		listUserStorageBucketEstimates: async () => [],
+		listUserStorageBucketEstimates: vi.fn(async () => []),
+		listUserStorageBucketUsage: vi.fn<
+			typeof StorageBucketsService.listUserStorageBucketUsage
+		>(async () => []),
 		registerStorageBucket: async () => undefined,
 		recordStorageBucketEstimate: async () => undefined,
 		maybeRefreshStorageBucketEstimate: async () => undefined,
@@ -114,7 +125,10 @@ function memberInTeamOrg() {
 	})
 }
 
-async function setFromLocalRun(teamPlan: 'free' | 'pro') {
+async function setFromLocalRun(
+	teamPlan: 'free' | 'pro',
+	serverTiming?: Array<ServerTimingEntry>,
+) {
 	const db = createDb(teamPlan)
 	const { env, writeLimits } = createEnv(db)
 	const callerContext = memberInTeamOrg()
@@ -130,6 +144,7 @@ async function setFromLocalRun(teamPlan: 'free' | 'pro') {
 	const tools = await createCapabilityProxyPackageHostTools({
 		env,
 		callerContext,
+		serverTiming,
 	})
 	const result = tools.packageStorageSet?.({
 		packageId: binding,
@@ -144,6 +159,76 @@ test('a member running a Pro org package locally gets the org storage limit', as
 	await expect(result).resolves.toEqual({ ok: true })
 	expect(writeLimits).toHaveLength(1)
 	expect(writeLimits[0]).toBeGreaterThan(usedBytes)
+})
+
+test('storage set reports authority, live limit, usage and write RPC phases', async () => {
+	const timing: Array<ServerTimingEntry> = []
+	const { result } = await setFromLocalRun('pro', timing)
+	await expect(result).resolves.toEqual({ ok: true })
+	const names = timing.map(({ name }) => name)
+	expect(names.filter((name) => !name.startsWith('storage_usage_'))).toEqual([
+		'storage_authority',
+		'storage_limit',
+		'storage_usage',
+		'storage_set_setup',
+		'storage_set_post_write',
+		'storage_set_rpc',
+	])
+	expect(
+		names.filter((name) => name.startsWith('storage_usage_')).sort(),
+	).toEqual(['storage_usage_inventory', 'storage_usage_meter'])
+	expect(listUserStorageBucketUsage).toHaveBeenCalledWith(
+		expect.objectContaining({ serverTiming: timing }),
+	)
+})
+
+test('storage set reports a probe for an outside bucket without an estimate', async () => {
+	vi.mocked(listUserStorageBucketUsage).mockResolvedValueOnce([
+		{ storageId: 'package:other', kind: 'package', estimatedBytes: null },
+	])
+	const timing: Array<ServerTimingEntry> = []
+	const { result } = await setFromLocalRun('pro', timing)
+	await expect(result).resolves.toEqual({ ok: true })
+	expect(timing.map(({ name }) => name)).toContain('storage_usage_probe')
+})
+
+test('inventory timing keeps SQL metadata and distinguishes application and binding retries', async () => {
+	const service = await vi.importActual<typeof StorageBucketsService>(
+		'#worker/storage-buckets/service.ts',
+	)
+	const all = vi
+		.fn()
+		.mockRejectedValueOnce(new Error('D1_ERROR: SQLITE_BUSY'))
+		.mockResolvedValueOnce({
+			meta: {
+				duration: 2,
+				timings: { sql_duration_ms: 0.125 },
+				served_by_region: 'WNAM',
+				served_by_primary: false,
+				rows_read: 9,
+				total_attempts: 3,
+			},
+			results: [
+				{ storageId: 'package:one', kind: 'package', estimatedBytes: 4096 },
+			],
+		})
+	const env = {
+		APP_DB: { prepare: () => ({ bind: () => ({ all }) }) },
+	} as unknown as Env
+	const serverTiming: Array<ServerTimingEntry> = []
+	await expect(
+		service.listUserStorageBucketEstimates({
+			env,
+			userId: ownerIdFromStored(teamOrgId),
+			serverTiming,
+		}),
+	).resolves.toEqual([
+		{ storageId: 'package:one', kind: 'package', estimatedBytes: 4096 },
+	])
+	expect(all).toHaveBeenCalledTimes(2)
+	expect(formatServerTimingHeader(serverTiming)).toBe(
+		'storage_inventory_sql;dur=0.125, storage_inventory_region;dur=0;desc="WNAM", storage_inventory_primary;dur=0, storage_inventory_rows_read;dur=9, storage_inventory_d1_retries;dur=2, storage_inventory_retries;dur=1, storage_inventory_backoff;dur=150',
+	)
 })
 
 test('a member running a Free org package locally stays on the Free limit', async () => {

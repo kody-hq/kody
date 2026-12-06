@@ -25,7 +25,9 @@ import { exports as workerExports } from 'cloudflare:workers'
 import { loadNormalizeCode } from '#worker/codemode-normalize-load.ts'
 import {
 	isSandboxCpuLimitError,
+	isSandboxMemoryLimitError,
 	sandboxCpuLimitExecutionMessage,
+	sandboxMemoryLimitExecutionMessage,
 } from './sandbox-cpu-limit.ts'
 import {
 	dynamicWorkerUsageTailLoaderIdSuffix,
@@ -1034,12 +1036,17 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 							sideEffects,
 						)
 					}
-					if (isSandboxCpuLimitError(error)) {
+					const limitMessage = isSandboxCpuLimitError(error)
+						? sandboxCpuLimitExecutionMessage
+						: isSandboxMemoryLimitError(error)
+							? sandboxMemoryLimitExecutionMessage
+							: null
+					if (limitMessage) {
 						outcome = 'error'
 						return attachHostSideEffects(
 							{
 								result: undefined,
-								error: sandboxCpuLimitExecutionMessage,
+								error: limitMessage,
 								logs: [],
 							},
 							sideEffects,

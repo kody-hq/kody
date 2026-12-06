@@ -4,6 +4,7 @@ import { ecpDefaultGrant } from '@kody-internal/shared/execution-context-protoco
 import { expect, test, vi } from 'vitest'
 import type { EffectivePermissions } from '#worker/authorization/authorize.ts'
 import type { ApiInvocationContext } from '#worker/open-api/context.ts'
+import { durableObjectCodeUpdatedResetMessage } from '#worker/sentry-options.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
@@ -166,8 +167,34 @@ function setup(input: { commands?: boolean } = {}) {
 		envKeys: ['NODE_ENV'],
 		background: true,
 	}
-	return { sqlite, db, env, audits, grantUpdates, callerFor, runCtx, args }
+	return {
+		sqlite,
+		db,
+		env,
+		audits,
+		grantUpdates,
+		callerFor,
+		runCtx,
+		args,
+		session,
+	}
 }
+
+test('a transient session audit failure does not retry the write', async () => {
+	const s = setup({ commands: true })
+	const recordAudit = vi
+		.spyOn(s.session, 'recordAudit')
+		.mockRejectedValueOnce(new Error(durableObjectCodeUpdatedResetMessage))
+
+	await expect(
+		authorizeContextCommand(s.runCtx(operator), s.args),
+	).rejects.toMatchObject({
+		name: 'ApiError',
+		status: 503,
+		code: 'internal_error',
+	})
+	expect(recordAudit).toHaveBeenCalledTimes(1)
+})
 
 test('host commands are off on every new context', async () => {
 	const s = setup()

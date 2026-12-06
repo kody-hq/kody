@@ -11,6 +11,7 @@ import {
 import { join, relative, resolve } from 'node:path'
 import type { TestSpecification, Vitest } from 'vitest/node'
 import { isExecutedDirectly } from './node-runtime.ts'
+import { unitTestProjects } from './unit-test-projects.ts'
 import {
 	capPrePushTests,
 	mergeTestModuleMapShards,
@@ -213,7 +214,7 @@ async function main() {
 	const observed = map?.projects.get(project)
 	const { createVitest } = await import('vitest/node')
 	const options = {
-		project: [project],
+		project: unitTestProjects(project),
 		run: true,
 		watch: false,
 		passWithNoTests: true,
@@ -222,9 +223,7 @@ async function main() {
 	if (map && observed) {
 		const vitest = await createVitest('test', options)
 		try {
-			const specs = (await vitest.globTestSpecifications()).filter(
-				(spec) => spec.project.name === project,
-			)
+			const specs = await vitest.globTestSpecifications()
 			const byPath = new Map(
 				specs.map((spec) => [
 					relative(root, spec.moduleId).replaceAll('\\', '/'),
@@ -269,9 +268,7 @@ async function main() {
 	})
 	try {
 		const specs = touchesSetup
-			? (await vitest.globTestSpecifications()).filter(
-					(spec) => spec.project.name === project,
-				)
+			? await vitest.globTestSpecifications()
 			: await vitest.getRelevantTestSpecifications()
 		return await runCappedSpecs({ vitest, specs, root, project, pushed })
 	} finally {

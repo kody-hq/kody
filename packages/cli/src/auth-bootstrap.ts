@@ -83,6 +83,7 @@ export type BootstrapRedeemResponse = {
 	max_expires_at?: string | null
 	created_via?: string
 	login_org?: { slug: string } | null
+	org_binding?: 'org' | 'user'
 }
 
 type BootstrapRedeemRequestBody =
@@ -333,6 +334,7 @@ function saveRedeemedCredential(input: {
 	stored: StoredApiToken
 	mcpUrl?: string
 	org?: string
+	orgBinding?: 'org' | 'user'
 	backend?: SecretBackend
 	resolution?: StoreResolution
 }): { backend: SecretBackend } {
@@ -358,6 +360,7 @@ function saveRedeemedCredential(input: {
 			scopes: input.stored.scopes ?? [],
 			...(input.org ? { org: input.org } : {}),
 			apiUrl: input.stored.apiUrl,
+			...(input.orgBinding ? { orgBinding: input.orgBinding } : {}),
 		}),
 		input.backend,
 		input.resolution,
@@ -398,6 +401,7 @@ export async function authBootstrap(input: {
 		stored,
 		mcpUrl: input.mcpUrl,
 		org: redeemed.login_org?.slug,
+		orgBinding: redeemed.org_binding,
 		backend: input.backend,
 		resolution: input.resolution,
 	})
@@ -530,6 +534,7 @@ export async function authBootstrapWithScopes(input: {
 				input.backend,
 				input.resolution,
 			)?.org,
+		orgBinding: redeemed.org_binding,
 		backend: input.backend,
 		resolution: input.resolution,
 	})
@@ -591,6 +596,9 @@ function parseRedeemResponse(body: unknown): BootstrapRedeemResponse {
 			isRecord(body.login_org) && typeof body.login_org.slug === 'string'
 				? { slug: body.login_org.slug }
 				: null,
+		...(body.org_binding === 'user' || body.org_binding === 'org'
+			? { org_binding: body.org_binding }
+			: {}),
 	}
 }
 

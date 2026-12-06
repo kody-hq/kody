@@ -202,7 +202,7 @@ import { listPackageAppOrigins } from '#worker/app-base-url.ts'
 import { createPackageAppSetCookieScrubHostSource } from '#worker/package-runtime/package-app-set-cookie.ts'
 import { packageAppCookiePrefix } from '#worker/package-runtime/package-app-cookie-prefix.ts'
 import { checkPackageAppRateLimit } from '#worker/package-runtime/package-app-rate-limit.ts'
-import { packageAppSpendGet } from '#worker/package-runtime/package-app-spend.ts'
+import { loadPackageAppSpendCached } from '#worker/package-runtime/package-app-spend.ts'
 import {
 	resolveCanonicalPackageAppLocation,
 	resolvePackageAppRunLocation,
@@ -228,6 +228,7 @@ import {
 	createPackageAppCredentialAuthority,
 	createPackageAppVisitorCredentialRequest,
 	loadPackageAppRunsAs,
+	prewarmPackageAppRunsAs,
 	packageAppIdentityCapabilityName,
 	packageAppVisitorConsents,
 	packageAppVisitorNeedCallName,
@@ -3103,7 +3104,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		windowSeconds?: unknown
 	}) {
 		return await checkPackageAppRateLimit({
-			db: this.env.APP_DB,
+			buckets: this.env.PACKAGE_APP_RATE_LIMIT_BUCKET,
 			packageId: this.ctx.props.packageId,
 			key: input?.key,
 			limit: input?.limit,
@@ -3112,7 +3113,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	}
 
 	async appSpendGet() {
-		return await packageAppSpendGet({
+		return await loadPackageAppSpendCached({
 			db: this.env.APP_DB,
 			orgId: this.ctx.props.userId,
 			packageId: this.ctx.props.packageId,
@@ -5263,6 +5264,13 @@ export async function buildPackageAppWorker(input: {
 			warmLoaderId && kodyDevColdIsolates(input.env)
 				? `${warmLoaderId}-cold-${crypto.randomUUID()}`
 				: warmLoaderId
+		prewarmPackageAppRunsAs({
+			env: input.env,
+			scope: {
+				orgId: input.userId,
+				packageId: input.savedPackage.id,
+			},
+		})
 		const stub = loaderId
 			? input.env.APP_LOADER.get(loaderId, () => {
 					return materializePackageAppWorkerOptions(

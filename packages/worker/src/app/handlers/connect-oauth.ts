@@ -2,8 +2,8 @@ import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { oauthAppToSetupPrefill } from '#worker/integrations/service.ts'
 import {
 	listPinnedConnectableApps,
+	loadOwnPinnedConnection,
 	pinnedReconnectHref,
-	resolvePinnedConnectTarget,
 } from '#worker/integrations/pinned-connect.ts'
 import {
 	hasStoredConnectClientSecret,
@@ -14,31 +14,69 @@ import {
 import { loadConnectOauthChooser } from '#app/connect-oauth-chooser.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
-import { loadResourceListScope } from '#worker/authorization/authorize.ts'
+import {
+	AuthorizationError,
+	authorizeOrgWide,
+	loadResourceListScope,
+} from '#worker/authorization/authorize.ts'
 import { joinAppUrl } from '#worker/app-base-url.ts'
 import type { ConnectOauthLoaderData } from '#universal/loader-data.ts'
+import type { UserOauthApp } from '#worker/integrations/types.ts'
 
-/**
- * Every working visit to /connect/oauth carries at least one of these:
- * `provider` (agent-built setup URLs), `code` (the
- * provider's success redirect — config is restored from sessionStorage, so
- * the query has no provider), or `error` (the provider's denial redirect).
- * A visit with none of them is the signed-in provider chooser.
- */
 export function isBareConnectOauthVisit(url: URL): boolean {
 	const params = url.searchParams
-	return !params.get('provider') && !params.get('code') && !params.get('error')
+	return (
+		!params.get('provider') &&
+		!params.get('code') &&
+		!params.get('error') &&
+		params.get('mode') !== 'personal'
+	)
 }
 
-/**
- * SSR prefill embedded for every rendered visit so the page paints its final
- * layout server-side. `?provider=` visits carry the same record the
- * `/account/integrations.json?name=` endpoint serves (plus whether the
- * client-secret secret already exists), so a direct navigation renders the
- * ready connect card without a client fetch. Callback returns
- * (`code`/`error`) restore config from sessionStorage, so their query
- * carries no provider and only the redirect URI is embedded.
- */
+type ConnectIntent =
+	| { kind: 'normal' }
+	| { kind: 'pinned'; app: UserOauthApp }
+	| { kind: 'pinned-chooser'; apps: Array<UserOauthApp> }
+	| { kind: 'unavailable'; error: string }
+
+function decideConnectIntent(input: {
+	personal: boolean
+	canWriteShared: boolean
+	appSlug: string
+	provider: string
+	platformSlug: string
+	apps: Array<UserOauthApp> | null
+}): ConnectIntent {
+	const { personal, canWriteShared, appSlug, provider, platformSlug, apps } =
+		input
+	if (!personal && (canWriteShared || !apps || platformSlug)) {
+		return { kind: 'normal' }
+	}
+	if (!apps) {
+		return {
+			kind: 'unavailable',
+			error:
+				'Choose a team organization where you are a member to connect your own account.',
+		}
+	}
+	const exact = apps.find((app) => app.slug === (appSlug || provider))
+	if (exact) return { kind: 'pinned', app: exact }
+	const matches = appSlug
+		? []
+		: provider
+			? apps.filter((app) => app.provider === provider)
+			: apps
+	if (provider && matches.length === 1 && matches[0]) {
+		return { kind: 'pinned', app: matches[0] }
+	}
+	if (matches.length > 0) return { kind: 'pinned-chooser', apps: matches }
+	return {
+		kind: 'unavailable',
+		error:
+			'No matching OAuth app is ready to connect in this organization. Ask an Owner to set up an app or send you its Connect your own account link.',
+	}
+}
+
 export async function loadConnectOauthLoaderData(
 	env: Env,
 	request: Request,
@@ -60,64 +98,111 @@ export async function loadConnectOauthLoaderData(
 	})
 	const provider = input.provider?.trim()
 	const providerKey = provider ? normalizeProviderKey(provider) : ''
-	const pinnedAppSlug =
-		input.mode === 'personal' && input.appSlug?.trim()
-			? normalizeProviderKey(input.appSlug.trim())
-			: null
-	if (pinnedAppSlug && !input.code && !input.error) {
-		const user =
-			authenticatedUser ??
-			(await readAuthenticatedAppUser(request, env, {
-				prefetchFeatureFlags: true,
-			}))
-		if (!user) {
-			return { ok: true, provider: null, integration: null, redirectUri }
-		}
-		return loadPinnedConnectLoaderData({
-			env,
-			user,
-			appSlug: pinnedAppSlug,
-			displayName: providerKey || pinnedAppSlug,
-			redirectUri,
-		})
+	const base = {
+		ok: true,
+		provider: null,
+		integration: null,
+		redirectUri,
+	} as const
+	if (input.code || input.error) return base
+	const user =
+		authenticatedUser ??
+		(await readAuthenticatedAppUser(request, env, {
+			prefetchFeatureFlags: true,
+		}))
+	if (!user) {
+		return providerKey ? base : { ...base, chooser: { options: [] } }
 	}
-	if (!providerKey) {
-		if (input.provider || input.code || input.error) {
-			return { ok: true, provider: null, integration: null, redirectUri }
+	const appSlug = normalizeProviderKey(input.appSlug?.trim() ?? '')
+	const platformSlug = normalizeProviderKey(input.platformSlug?.trim() ?? '')
+	const personal = input.mode === 'personal'
+	const targetInput = { env, request: user.request, mcpUser: user.mcpUser }
+	const orgApps = input.orgSlug
+		? await listPinnedConnectableApps(targetInput)
+		: null
+	let canWriteShared = false
+	if (orgApps && !personal) {
+		try {
+			await authorizeOrgWide(targetInput, 'integration:write')
+			canWriteShared = true
+		} catch (error) {
+			if (!(error instanceof AuthorizationError)) throw error
 		}
-		const user =
-			authenticatedUser ??
-			(await readAuthenticatedAppUser(request, env, {
-				prefetchFeatureFlags: true,
-			}))
-		if (!user) {
+	}
+	const intent = decideConnectIntent({
+		personal,
+		canWriteShared,
+		appSlug,
+		provider: providerKey,
+		platformSlug,
+		apps: orgApps?.apps ?? null,
+	})
+	if (intent.kind === 'unavailable') {
+		return { ...base, pinnedConnectError: intent.error }
+	}
+	if (orgApps && intent.kind === 'pinned') {
+		const { app } = intent
+		if (app.flow === 'confidential' && !app.hasClientSecret) {
 			return {
-				ok: true,
-				provider: null,
-				integration: null,
-				redirectUri,
-				chooser: { options: [] },
+				...base,
+				pinnedConnectError:
+					'This OAuth app is missing its client secret. Ask an Owner to finish setting up the app, then try again.',
 			}
 		}
-		const [listScope, orgApps] = await Promise.all([
-			loadResourceListScope(
-				{ env, request: user.request },
-				'integration:read',
-				'credential',
-			),
-			input.orgSlug
-				? listPinnedConnectableApps({
-						env,
-						request: user.request,
-						mcpUser: user.mcpUser,
-					})
-				: undefined,
-		])
+		const existing = await loadOwnPinnedConnection({
+			env,
+			org: orgApps,
+			appSlug: app.slug,
+		})
+		const record = toAppOnlyIntegrationRecord(
+			oauthAppToSetupPrefill(app),
+			app.slug,
+		)
+		if (existing && record.authorization) {
+			record.authorization.scopes = existing.connection.scopes
+		}
 		return {
-			ok: true,
-			provider: null,
-			integration: null,
-			redirectUri,
+			...base,
+			provider: record.name,
+			integration: { ...record, pinnedAppSlug: app.slug },
+			hasStoredClientSecret: app.hasClientSecret,
+			pinnedConnect: {
+				orgSlug: orgApps.orgSlug,
+				appSlug: app.slug,
+				appLabel: app.label,
+				existing: existing
+					? {
+							credentialId: existing.connection.credentialId,
+							accountLabel: existing.connection.accountLabel,
+						}
+					: null,
+			},
+		}
+	}
+	if (orgApps && intent.kind === 'pinned-chooser') {
+		return {
+			...base,
+			chooser: {
+				...(await loadConnectOauthChooser({
+					env,
+					userId: orgApps.orgId,
+					orgSlug: orgApps.orgSlug,
+					orgApps: intent.apps,
+					pinnedOnly: true,
+				})),
+				pinnedOnly: true,
+			},
+		}
+	}
+	if (!providerKey) {
+		if (input.provider) return base
+		const listScope = await loadResourceListScope(
+			{ env, request: user.request },
+			'integration:read',
+			'credential',
+		)
+		return {
+			...base,
 			chooser: await loadConnectOauthChooser({
 				env,
 				userId: ownerIdFromCaller({
@@ -129,14 +214,6 @@ export async function loadConnectOauthLoaderData(
 				orgApps: orgApps?.apps,
 			}),
 		}
-	}
-	const user =
-		authenticatedUser ??
-		(await readAuthenticatedAppUser(request, env, {
-			prefetchFeatureFlags: true,
-		}))
-	if (!user) {
-		return { ok: true, provider: null, integration: null, redirectUri }
 	}
 	const pinnedReconnect = await pinnedReconnectHref({
 		env,
@@ -160,12 +237,8 @@ export async function loadConnectOauthLoaderData(
 		user,
 		providerKey,
 		{
-			appSlug: input.appSlug?.trim()
-				? (normalizeProviderKey(input.appSlug.trim()) ?? undefined)
-				: undefined,
-			platformSlug: input.platformSlug?.trim()
-				? (normalizeProviderKey(input.platformSlug.trim()) ?? undefined)
-				: undefined,
+			appSlug: appSlug || undefined,
+			platformSlug: platformSlug || undefined,
 		},
 	)
 	const [existingConnection, hasStoredClientSecret] = await Promise.all([
@@ -180,64 +253,5 @@ export async function loadConnectOauthLoaderData(
 		existingConnection,
 		hasStoredClientSecret,
 		redirectUri,
-	}
-}
-
-/**
- * `mode=personal&app=<slug>`: a member connects their own account through
- * the scoped org's app. The record carries the app's public client id and
- * endpoints only; the secret stays host-side, so the setup step is skipped.
- */
-async function loadPinnedConnectLoaderData({
-	env,
-	user,
-	appSlug,
-	displayName,
-	redirectUri,
-}: {
-	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
-	appSlug: string
-	/** The `provider` the page shows; the saved name is `connectionName`. */
-	displayName: string
-	redirectUri: string
-}): Promise<ConnectOauthLoaderData> {
-	const target = await resolvePinnedConnectTarget({
-		env,
-		request: user.request,
-		mcpUser: user.mcpUser,
-		appSlug,
-	})
-	if (!target.ok) {
-		return {
-			ok: true,
-			provider: null,
-			integration: null,
-			redirectUri,
-			pinnedConnectError: target.error,
-		}
-	}
-	const record = toAppOnlyIntegrationRecord(
-		oauthAppToSetupPrefill(target.app),
-		displayName,
-	)
-	return {
-		ok: true,
-		provider: record.name,
-		integration: {
-			...record,
-			hasClientSecret: true,
-			pinnedAppSlug: target.app.slug,
-		},
-		builtInAvailable: false,
-		existingConnection: null,
-		hasStoredClientSecret: true,
-		redirectUri,
-		pinnedConnect: {
-			orgSlug: target.orgSlug,
-			appSlug: target.app.slug,
-			appLabel: target.app.label,
-			connectionName: target.connectionName,
-		},
 	}
 }

@@ -37,14 +37,22 @@ import { routes } from '#universal/routes.ts'
 import {
 	cardCss,
 	cardTitleCss,
-	insetCardCss,
+	getCardCss,
+	getInsetCardCss,
 	pageDescriptionCss,
 	pageEyebrowCss,
 	pageHeaderCss,
 	pageTitleCss,
 	stackedPageCss,
+	type AccentEdge,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+
+const dangerAccentEdge: AccentEdge = {
+	side: 'left',
+	tone: 'danger',
+	width: 'lg',
+}
 const mutedCss = { margin: 0, color: colors.textMuted }
 const listCss = {
 	margin: 0,
@@ -78,10 +86,11 @@ function renderChange(
 			key={index}
 			data-testid={`approval-change-${index}`}
 			css={{
-				...insetCardCss,
+				...getInsetCardCss({
+					accentEdge: change.error ? dangerAccentEdge : null,
+				}),
 				display: 'grid',
 				gap: spacing.xs,
-				borderLeft: change.error ? `4px solid ${colors.danger}` : undefined,
 			}}
 		>
 			<div
@@ -186,10 +195,11 @@ function renderEnable(
 			key={`${entry.trigger.kind}:${entry.trigger.name}`}
 			data-testid={`approval-enable-${index}`}
 			css={{
-				...insetCardCss,
+				...getInsetCardCss({
+					accentEdge: entry.error ? dangerAccentEdge : null,
+				}),
 				display: 'grid',
 				gap: spacing.xs,
-				borderLeft: entry.error ? `4px solid ${colors.danger}` : undefined,
 			}}
 		>
 			<strong>{label}</strong>
@@ -351,8 +361,7 @@ export function PackageCredentialApprovalRoute({
 				<section
 					role="alert"
 					css={{
-						...cardCss,
-						borderLeft: `4px solid ${colors.danger}`,
+						...getCardCss({ accentEdge: dangerAccentEdge }),
 						justifyItems: 'start',
 					}}
 				>
@@ -378,7 +387,9 @@ export function PackageCredentialApprovalRoute({
 				<section
 					aria-label="Note from your agent"
 					data-testid="credential-approval-reason"
-					css={{ ...cardCss, borderLeft: `4px solid ${colors.border}` }}
+					css={getCardCss({
+						accentEdge: { side: 'left', tone: 'neutral', width: 'lg' },
+					})}
 				>
 					<p css={{ ...mutedCss, fontSize: typography.fontSize.sm }}>
 						Note from the agent that made this link (Kody did not write this):
@@ -391,7 +402,9 @@ export function PackageCredentialApprovalRoute({
 				<section
 					role="status"
 					data-testid="credential-approval-done"
-					css={{ ...cardCss, borderLeft: `4px solid ${colors.primary}` }}
+					css={getCardCss({
+						accentEdge: { side: 'left', tone: 'accent', width: 'lg' },
+					})}
 				>
 					<h2 css={cardTitleCss}>Approved</h2>
 					<p css={{ margin: 0 }}>
@@ -413,7 +426,7 @@ export function PackageCredentialApprovalRoute({
 				<section
 					role="alert"
 					data-testid="credential-approval-errors"
-					css={{ ...cardCss, borderLeft: `4px solid ${colors.danger}` }}
+					css={getCardCss({ accentEdge: dangerAccentEdge })}
 				>
 					<h2 css={cardTitleCss}>This link has problems</h2>
 					<ul css={{ margin: 0, paddingLeft: spacing.lg }}>

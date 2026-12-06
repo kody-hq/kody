@@ -1,15 +1,21 @@
-import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
+import {
+	applyD1Migrations,
+	runInDurableObject,
+	type D1Migration,
+} from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import {
 	personIdFromStored,
 	personalOrgId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import { buildKodyModuleBundle } from '#worker/package-runtime/module-graph.ts'
 import { getEntitySourceByEntity } from '#worker/repo/entity-sources.ts'
+import type { RepoSession } from '#worker/repo/repo-session-do.ts'
+import type { RepoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { createArtifactsMswHandlers } from '#worker/test-support/artifacts-msw-handlers.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { createMswWorkerServer } from '#worker/test-support/msw-worker-server.ts'
@@ -39,6 +45,135 @@ function paletteFiles(importPath: string) {
 		},
 	]
 }
+
+async function gitBootstrapSaveFixture() {
+	silenceIncidentalRuntimeWarnings()
+	const bindings = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+		TEST_AUDIT_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(env.APP_DB, bindings.TEST_MIGRATIONS)
+	await applyD1Migrations(env.AUDIT_DB, bindings.TEST_AUDIT_MIGRATIONS)
+	const email = `${username}@example.com`
+	const stableUserId = testStableUserIdFromEmail(email)
+	await seedAccount({ db: env.APP_DB, email, username, stableUserId })
+	const callerContext = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl,
+		user: {
+			userId: personIdFromStored(stableUserId),
+			email,
+			displayName: username,
+		},
+	})
+	const apiBaseUrl = 'https://artifacts.invalid'
+	const accountId = 'bootstrap-tests'
+	const testEnv = {
+		...env,
+		CLOUDFLARE_ACCOUNT_ID: accountId,
+		CLOUDFLARE_API_TOKEN: 'artifacts-test-token',
+		CLOUDFLARE_API_BASE_URL: apiBaseUrl,
+	}
+	return {
+		testEnv,
+		callerContext,
+		handlers: createArtifactsMswHandlers({ accountId, apiBaseUrl }),
+	}
+}
+
+test(
+	'packageSave reports a platform failure reading AGENTS.md during Git staging',
+	{ timeout: 120_000 },
+	async () => {
+		const { testEnv, callerContext, handlers } = await gitBootstrapSaveFixture()
+		using _artifacts = createMswWorkerServer(handlers)
+		const storageError = 'Workspace storage failed while reading AGENTS.md'
+		const faultingEnv = {
+			...testEnv,
+			REPO_SESSION: {
+				idFromName: (name: string) => env.REPO_SESSION.idFromName(name),
+				get(id: DurableObjectId) {
+					const stub = env.REPO_SESSION.get(id)
+					return {
+						bootstrapSource: (
+							input: Parameters<RepoSessionRpc['bootstrapSource']>[0],
+						) =>
+							runInDurableObject(
+								stub,
+								async (instance: InstanceType<typeof RepoSession>) => {
+									const read = instance.fileSystem.readFileBytes.bind(
+										instance.fileSystem,
+									)
+									const spy = vi
+										.spyOn(instance.fileSystem, 'readFileBytes')
+										.mockImplementation((path) => {
+											if (path === '/session/AGENTS.md')
+												throw new Error(storageError)
+											return read(path)
+										})
+									try {
+										return await instance.bootstrapSource(
+											input as Parameters<typeof instance.bootstrapSource>[0],
+										)
+									} finally {
+										spy.mockRestore()
+									}
+								},
+							),
+						discardSession: (
+							input: Parameters<RepoSessionRpc['discardSession']>[0],
+						) => (stub as unknown as RepoSessionRpc).discardSession(input),
+					}
+				},
+			} as Env['REPO_SESSION'],
+		}
+		const files = [
+			...paletteFiles('./colors.js'),
+			{ path: 'colors.js', content: "export const color = 'indigo'\n" },
+		]
+		const save = (files: ReturnType<typeof paletteFiles>) =>
+			savePackageCapability.handler(
+				{ files, package_id: crypto.randomUUID() },
+				{ env: faultingEnv, callerContext },
+			)
+		const error = await save(files).catch((error: unknown) => error)
+		expect(error).not.toBeInstanceOf(McpCallerError)
+		expect(error).toMatchObject({ message: storageError })
+
+		const missingDoc = save(files.filter(({ path }) => path !== 'AGENTS.md'))
+		await expect(missingDoc).rejects.toBeInstanceOf(McpCallerError)
+		await expect(missingDoc).rejects.toThrow('AGENTS.md is missing or empty')
+	},
+)
+
+test(
+	'concurrent package saves stage their own RepoSession files',
+	{ timeout: 120_000 },
+	async () => {
+		const { testEnv, callerContext, handlers } = await gitBootstrapSaveFixture()
+		using _artifacts = createMswWorkerServer(handlers)
+		const outcomes = await Promise.allSettled(
+			Array.from({ length: 8 }, (_, i) =>
+				savePackageCapability.handler(
+					{
+						files: paletteFiles(`./missing-${i}.js`),
+						package_id: crypto.randomUUID(),
+					},
+					{ env: testEnv, callerContext },
+				),
+			),
+		)
+		expect(outcomes).toEqual(
+			Array.from({ length: 8 }, (_, i) => ({
+				status: 'rejected',
+				reason: expect.objectContaining({
+					name: 'McpCallerError',
+					message: expect.stringContaining(`./missing-${i}.js`),
+				}),
+			})),
+		)
+	},
+)
 
 test(
 	'packageSave refuses dangling imports without moving either publish pointer',

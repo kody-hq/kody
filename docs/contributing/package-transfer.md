@@ -1,0 +1,269 @@
+# Package transfer
+
+`adminPackageTransfer` moves selected packages from one org to another. It
+shares the [org resource transfer](./org-resource-transfer.md) engine (write
+leases, R2 backup, storage copy, job hand-off, one D1 batch, audit, post-commit
+refresh) and narrows it to the packages you name. The acting admin must own both
+orgs.
+
+```ts
+await kody.adminPackageTransfer({
+	fromOrgId: 'org_source',
+	toOrgId: 'org_target',
+	packageIds: ['package-id-1', 'package-id-2'],
+	mode: 'dry-run', // then 'apply'
+	// On apply: the fingerprint of the dry-run you reviewed.
+	expectedFingerprint: undefined,
+})
+```
+
+The package-specific parts live in `packages/worker/src/package-transfer/`.
+
+## What moves and what stays
+
+The package id stays the same. The package becomes `@<target>/<kody_id>`.
+
+Moves with the package: code and git history, published versions and artifacts,
+package storage, package jobs, webhooks, subscriptions and other enablements,
+the community listing (same id, ratings, forks), follows, and grants on the
+package, its app, and its jobs.
+
+Stays in the source org, listed in the dry run with a set or connect link in the
+target:
+
+- package-scoped secrets, and credentials and mappings not moved in the same
+  batch (see [Moving credentials](#moving-credentials))
+- repos, integrations, BYO OAuth apps, MCP servers, and org-wide secrets
+- team and member access
+
+Webhook URLs and signing keep working: each endpoint's sealed URL and
+verification secrets are resealed in place for the target owner.
+
+## Old names
+
+The transfer writes one `package_owner_redirects` row per old slug, keyed by the
+source org. Like a GitHub repo transfer:
+
+- Old URLs keep serving: webhook ingress (in place), app hosts (in place),
+  package and listing pages (redirect to the new pair).
+- Old `kody:@<source>/<name>` imports keep resolving with a deprecation warning,
+  but only for callers in the target org. Imports never cross orgs.
+- The redirect lasts until a package with that slug is created in, renamed to,
+  or moved into the source org. That drops the row and the new package wins.
+  `packageSave` warns the creator with a follower count, never who follows.
+- Moving the package back restores its old name and drops the redirect.
+
+## Dry-run blockers
+
+- `old_org_importer`: a package that stays imports a moved one. Move both.
+- `old_org_source_reference` (warning): code in a package that stays names a
+  moved package's `kody:` specifier, including a dynamic `import()`. The scan
+  reads published code, so it cannot catch specifiers built at runtime. It is
+  paged (`packageTransferSourceScanBudget`): each dry run reads at most one
+  bounded batch of old-org bundles and returns
+  `source_reference_scan.next_cursor`. Pass it back as `sourceReferenceCursor`
+  to scan the next batch. The scan is advisory and not part of the fingerprint.
+- `event_edge_broken`: a subscriber and its emitter would end up in different
+  orgs, or a platform-topic subscriber would leave a first-party org for one
+  that is not. Move emitters with their subscribers.
+- `webhook_signing_secret_missing`: a webhook verifies with a secret that has no
+  sealed snapshot and is not set in the target.
+- `package_not_in_source`: an id is not a live package of the source org.
+
+Warnings list package secrets and credentials to set again, redirects a move
+ends, the new app host (add it to any OAuth provider redirect URIs), packages
+that turn private until re-reviewed, and the manifest scope to update on the
+next publish.
+
+## Scale
+
+The dry run and apply read only the moved packages, the rows they own, the
+target rows they could clash with, and the old-org importer and subscriber edges
+that touch them (`package-transfer/snapshot.ts`), never the whole source org.
+The fingerprint covers that scoped plan, so unrelated changes in either org do
+not drift it. Post-commit cache cleanup is per moved package too. A test with
+hundreds of packages in each org holds the dry run under
+`packageTransferDryRunBudgetMs`.
+
+## Credentials the packages use
+
+The dry run's `scope.credential_use` lists, per moved package, the credentials
+it reaches in the source org and how. It is budget-bound, so it is advisory and
+outside the fingerprint:
+
+- `mapping`: a stored `credential_mappings` row names the credential.
+- `auto`: a need in the published needs closure (its own or one inherited from
+  an import) auto-resolves to it.
+- `name`: a `{{secret:name}}` placeholder in its bundle, or in the bundle of any
+  package it imports. The whole recorded import graph counts, transitive imports
+  included, and `via` names the import.
+- `literal`: the credential's name appears as a string in that code. This is
+  weaker evidence and only listed.
+
+A package whose bundle, import graph, or needs closure cannot be read is
+`status: 'unknown'` with a reason, and the dry run warns
+`credential_use_unknown`. Unknown means unknown, not none. Each use of a
+credential that is not in the batch warns `credential_stays_behind`. Names built
+at runtime stay invisible.
+
+## Moving credentials
+
+`adminCredentialTransfer` moves chosen secrets, alone or with `packageIds` in
+the same atomic batch, on the same engine and with the same dry-run, then
+apply-with-`expectedFingerprint` shape:
+
+```ts
+await kody.adminCredentialTransfer({
+	fromOrgId: 'org_source', // a personal org, or an org
+	toOrgId: 'org_target',
+	credentialIds: ['credential-id'],
+	packageIds: [], // optional: packages that use it, moved together
+	mode: 'dry-run', // then 'apply' with expectedFingerprint
+})
+```
+
+- The acting admin must be Owner of both orgs. The owner of a personal org owns
+  its personal credentials.
+- A personal credential becomes org-owned in the target. Org to org works too.
+  Moving it back into the personal org is the reverse.
+- The value never leaves Kody. Apply re-seals it for the target inside the
+  worker (`resealOrgTransferSecrets`) and proves the new ciphertext opens before
+  commit. No response, log, error, or audit event carries it.
+- The entry keeps its id, kind, provider, host approvals (`allowed_hosts`),
+  allowed packages, and fill placement (`placement_json`, the placement opt-in)
+  exactly. The dry run lists them, and a change after the dry run is plan drift.
+  Local reads and raw signing reset to off (`credential_setting_reset`).
+- It lands in the target's org-level (user-scope) bucket. The batch creates that
+  bucket if the target has none. A same-named secret there is a
+  `target_entry_exists` clash.
+- `credential_mappings` rows of packages in the batch that name a moved
+  credential move with them, so those packages and their jobs keep resolving it
+  with no reconnect.
+
+The move refuses (`credential_used_in_source`) while anything left in the source
+still uses a moved credential. The dry run lists each in
+`credential_transfer.source_users`, or in `credential_use_scan.source_users` for
+code:
+
+- mappings of packages that stay
+- member and team grants on the credential
+- personal grants to other orgs. A grant to the target stays dormant on the row
+  and is live again after a reverse.
+- app consent grants that map it
+- webhooks that verify with it
+- secret providers it opens
+- code of packages that stay that fills it by name or auto-resolves it, through
+  any import (the same scan as `credential_use`)
+
+The code scan is bounded by `packageTransferCredentialUseBudget`, so it runs
+outside the fingerprint and pages in package id order. Each dry run returns one
+page in `credential_use_scan`. When `next_cursor` is set, dry-run again with
+`credentialUseCursor` until it is null. Uses are blockers in that page, and
+packages that cannot be read are listed in `unknown`.
+
+Apply does not rescan inside the request. It checks the plan against
+`expectedFingerprint` (refusing `plan_drifted` right away), then starts an
+`OrgTransferApplyWorkflow` instance on `kody-platform`
+(`ORG_TRANSFER_WORKFLOWS`; the origin worker binds it cross-script, so CLI calls
+through `api.kody.codes` start and poll it too) and returns `outcome: started`
+with `workflow.instance_id`. Poll `adminOrgTransferApplyStatus({ instanceId })`
+until `status` is `complete` or `errored`. The workflow runs:
+
+1. `plan`: the same plan and fingerprint check.
+2. `scan page N`: one durable step per page of the scan, following
+   `next_cursor`, so the whole scan has no time limit. Each page returns only
+   ids, findings, each package's input digest, how many came from the cache, and
+   the package the page stopped at. Dry runs and the workflow page with the same
+   scanner (`scanCredentialSourceUsage`) and the workflow drives it with
+   `driveCredentialSourceUsageScan`, the same loop synchronous apply uses. A
+   page's first package reads past the page budget (up to `leadBudgetMs` and
+   `maxReads`), so one large package always moves the cursor; a package that
+   still does not fit is `unknown` with a `too large to scan` reason that names
+   it. A page that makes no progress anyway refuses with the package, cursor and
+   reason, and says to report it rather than apply again, since a retry would
+   stall the same way.
+3. `apply`: under both write leases, recomputes every staying package's digest
+   from D1 and rescans only the ones that changed (or appeared) since their
+   page, rechecks that the admin who started it is still a site admin and Owner
+   of both orgs (`actor_not_authorized`), then moves in one D1 batch. The batch
+   writes a `package_transfers` row keyed by the instance id, even for a
+   credential-only move, so a replayed step returns that row's backup key
+   instead of mistaking someone else's move for its own.
+
+It ends refused on any use (`credential_used_in_source`), unknown package
+(`credential_use_unknown`), or unfinished scan (`credential_use_unscanned`),
+unless those packages move in the same batch, and on drift. Scan steps retry
+transient failures 3 times; the `apply` step never retries, and an errored
+instance never re-runs on its own. Workflow payloads, step outputs and results
+hold ids, cursors and digests only, never credential values.
+
+Each package's result is cached in `CREDENTIAL_USE_CACHE_KV` for
+`credentialUseCacheTtlSeconds` (24h), keyed by a digest of every D1 input the
+scan reads: the serving commit, its artifact rows and their stamps, the resolved
+dependency bundles, the package's mappings and Keys, the org's credential ids,
+names and expiry, and `credentialUseScannerVersion` (bump it when the scanner
+changes). Only resolved results are cached; unknowns are rescanned every time.
+Entries hold results only, never values. The cache only skips work inside the
+workflow's steps; a miss rescans the bundles. `kody-platform`, where the
+workflow runs, binds the same namespace as the origin worker, so pages a dry run
+cached are hits in the workflow (`scan.cached` in the status result).
+
+Package-only transfers (`adminPackageTransfer`) have no whole-source scan in
+apply, so they stay synchronous.
+
+An import pinned to a dependency commit whose artifact row retention has pruned
+reads the dependency's serving bundle. Static imports are bundled into the
+importer, so its own bundle already covers that code.
+
+Not moved: OAuth connections and MCP servers (reconnect them in the target),
+package-scoped Keys, and vault-backed secrets (`credential_not_movable`).
+
+Audit: `org.credentials_transferred_out` / `org.credentials_transferred_in` on
+both orgs (`org.packages_*` when packages move in the batch), plus the admin
+capability audit.
+
+## Apply
+
+Apply refuses on any clash, blocker, or fingerprint drift. Each package and job
+StorageRunner is frozen for the copy and commit. Storage calls in that window
+fail with `storage_moving`, which is a retryable infrastructure code: ack
+webhook deliveries go back to `queued` and retry, sync webhooks answer 503 so
+the sender retries, and job runs back off and retry the same occurrence. Then
+ownership switches in one D1 batch with the redirect rows, a `package_transfers`
+record, and `org.packages_transferred_out` / `org.packages_transferred_in` audit
+events on both orgs.
+
+## First-party orgs
+
+Create the org with the normal `orgCreate`. Site admins skip the name policy
+there, so a reserved `kody-*` handle works and the skip is audit-logged (see
+[security](./security.md)). Comp the new org with the same manual plan as the
+`kody` org (`pro`, from `adminOrgGet({ org: 'kody' })`):
+
+```ts
+await kody.adminOrgPlanSet({
+	org: 'kody-ops',
+	plan: 'pro',
+	reason: 'First-party org, comped like kody',
+})
+```
+
+Then add the org id to `FIRST_PARTY_ORG_IDS` in `packages/worker/wrangler.jsonc`
+before moving any platform-topic subscriber into it.
+
+## Runbook
+
+1. Dry-run with the package set. Add packages until no `old_org_importer` or
+   `event_edge_broken` blockers remain.
+2. Add the credentials the packages use (`credential_use`) to the batch with
+   `adminCredentialTransfer`, or set them and connect the rest in the target.
+3. Apply with `expectedFingerprint` from the reviewed dry-run. Record
+   `backup_key`.
+4. Watch each moved job's next real run and send a test delivery to each
+   webhook.
+5. Update package manifests and imports to the new scope on their next publish.
+
+## Related
+
+- [Org resource transfer](./org-resource-transfer.md)
+- [Package subscriptions](../guides/package-subscriptions.md)

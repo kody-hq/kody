@@ -1,4 +1,8 @@
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import {
+	AuthorizationError,
+	authorizeOrgWide,
+} from '#worker/authorization/authorize.ts'
 import type {
 	AccountIntegrationListItem,
 	AccountOauthAppListItem,
@@ -17,7 +21,7 @@ import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integra
 import {
 	findOauthAppForProviderSetup,
 	getAvailablePlatformApp,
-	getJoinedIntegration,
+	getManagedJoinedIntegration,
 	getOauthApp,
 	listJoinedIntegrations,
 	listOauthApps,
@@ -343,6 +347,7 @@ export async function loadAccountIntegrationsData(
 	ok: true
 	email: string
 	username: string
+	canWriteShared: boolean
 	integrations: Array<AccountIntegrationRecord>
 	apps: Array<AccountOauthAppRecord>
 	savedPackages: Array<{ id: string; kodyId: string }>
@@ -365,7 +370,7 @@ export async function loadAccountIntegrationsData(
 	}
 	const approvalName = options?.approvalName?.trim() ?? ''
 	const approvalPackageId = options?.approvalPackageId?.trim() ?? ''
-	const [joined, apps, savedPackages, marks, platformCatalog] =
+	const [joined, apps, savedPackages, marks, platformCatalog, canWriteShared] =
 		await Promise.all([
 			reads.joined,
 			listOauthApps({ env, userId }),
@@ -378,6 +383,12 @@ export async function loadAccountIntegrationsData(
 			options?.includePlatformCatalog === false
 				? []
 				: loadPlatformIntegrationCatalog({ env, userId, reads }),
+			authorizeOrgWide({ env, request: user.request }, 'integration:write')
+				.then(() => true)
+				.catch((error: unknown) => {
+					if (error instanceof AuthorizationError) return false
+					throw error
+				}),
 		])
 	const integrations = joined
 		.map((entry) =>
@@ -427,6 +438,7 @@ export async function loadAccountIntegrationsData(
 		ok: true,
 		email: user.email,
 		username: user.username,
+		canWriteShared,
 		integrations,
 		apps: buildOauthAppRecords(apps, joined).map((app) =>
 			attachCatalogLogoPath(app, marks),
@@ -504,7 +516,7 @@ async function resolveAccountIntegrationByName(
 	// discoverable; draft or disabled built-ins reconnect bring-your-own.
 	// This runs before `platform=` so a built-in link never silently converts
 	// a bring-your-own connection that already holds the name.
-	const joined = await getJoinedIntegration({
+	const joined = await getManagedJoinedIntegration({
 		env,
 		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 		name,
@@ -588,7 +600,7 @@ export async function loadExistingConnectionSummary(
 	user: AuthenticatedUser,
 	name: string,
 ): Promise<ConnectOauthExistingConnection | null> {
-	const joined = await getJoinedIntegration({
+	const joined = await getManagedJoinedIntegration({
 		env,
 		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 		name,

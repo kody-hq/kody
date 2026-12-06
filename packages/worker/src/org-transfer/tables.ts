@@ -47,9 +47,6 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	package_app_custom_hostnames: keep(
 		'App-level rows bind by package_id (unchanged on transfer), so the hostname follows the moved package. Org-level rows bind by org_id and stay with the source org. created_by_user_id is attribution only.',
 	),
-	package_app_rate_limits: keep(
-		'Rate-limit buckets bind to package ids, which do not change on org transfer.',
-	),
 	package_app_run_consents: keep(
 		'Approval belongs to the consenting person and the stable package id.',
 	),
@@ -127,6 +124,12 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	),
 	package_kody_id_redirects: move('user_id re-pointed for moved packages.'),
 	package_slug_redirects: move('user_id re-pointed for moved packages.'),
+	package_owner_redirects: keep(
+		'Cross-org forwards are keyed by the org that gave up the name; the whole-org transfer leaves them (forwards of an org that moved its packages out still point at the package ids).',
+	),
+	package_transfers: keep(
+		'Selected-package transfer audit records name both orgs and the acting admin; they stay as history.',
+	),
 	saved_package_search_index_debt: move(
 		'Rows for moved packages deleted; the reindex under the target writes fresh debt.',
 	),

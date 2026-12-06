@@ -234,6 +234,7 @@ that server needs reconnecting.
 
 ## Related
 
+- [Package transfer](./package-transfer.md) moves selected packages
 - [Package codemods](./package-codemods.md)
 - [Data storage](./architecture/data-storage.md)
 - [Disaster recovery](./disaster-recovery.md)

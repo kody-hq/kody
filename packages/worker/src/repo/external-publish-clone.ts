@@ -27,9 +27,16 @@ import {
 	type TrackedFileSize,
 } from './publish-clone-pack-scan.ts'
 import { formatBytes, formatHintList } from './publish-size-hints.ts'
+import { publishSourceSizeLimitBuildAdvice } from './isolated-runner-limit-message.ts'
 import type { RepoPublishWorkspace } from './external-publish.ts'
 import type { PublishGitNoteFileSystem } from './publish-git-notes.ts'
 import { unknownRequestedCommitError } from './requested-commit-error.ts'
+import {
+	buildPinnedCommitUploadPackRequest,
+	createPinnedPackReader,
+	packChecksumHex,
+	PinnedFetchUnsupportedError,
+} from './publish-clone-pinned-fetch.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -105,17 +112,17 @@ export function buildExternalPublishSnapshotTooLargeMessage(input: {
 	fileCount: number
 	largest?: Array<TrackedFileSize>
 }) {
-	const totalMiB = (input.totalBytes / (1024 * 1024)).toFixed(1)
-	const limitMiB = (input.limitBytes / (1024 * 1024)).toFixed(0)
+	const limitMiB = input.limitBytes / (1024 * 1024)
 	const largest = input.largest?.length
 		? ` The largest files in it: ${formatHintList(input.largest)}.`
 		: ''
 	return (
 		`packagePublishExternalPush refused to materialize this package tip: ` +
-		`the checked-out tree is ${totalMiB} MiB across ${input.fileCount} file(s), ` +
+		`the checked-out tree reached ${formatBytes(input.totalBytes)} (${input.totalBytes} bytes) after ${input.fileCount} file(s), ` +
 		`over the ${limitMiB} MiB publish snapshot limit (same ceiling as Artifacts ` +
 		`packs).${largest} List files publish does not need in \`.kodyignore\` ` +
-		`next to package.json, or remove them from git, then push and publish again.`
+		`next to package.json, or remove them from git, then push and publish again. ` +
+		publishSourceSizeLimitBuildAdvice
 	)
 }
 
@@ -132,7 +139,7 @@ export function buildExternalPublishCloneTooLargeMessage(input: {
 	return (
 		`packagePublishExternalPush stopped cloning ${input.branch} for commit ` +
 		`${input.commit.slice(0, 7)}: the tracked files at the tip of ${input.branch} ` +
-		`download as more than ${formatBytes(input.responseBytes)}, ` +
+		`download as at least ${input.responseBytes} bytes, ` +
 		`${publishCloneLimitPhrase} of ${formatBytes(input.limitBytes)}. The clone ` +
 		`downloads every file git tracks at the branch tip, and \`.kodyignore\` applies ` +
 		`only after the clone, so remove large files from git to shrink it.${largest} ` +
@@ -140,7 +147,8 @@ export function buildExternalPublishCloneTooLargeMessage(input: {
 		`\`git ls-tree -r -l ${shellQuote(input.branch)} | sort -k4 -n | tail\`. ` +
 		`Run \`git rm --cached <path>\` for files the package does not need, add them ` +
 		`to \`.gitignore\`, and host large media outside the repo, then push and ` +
-		`publish again.`
+		`publish again. ` +
+		publishSourceSizeLimitBuildAdvice
 	)
 }
 
@@ -347,6 +355,133 @@ function buildPublishWorkspaceFromCheckout(input: {
 	}
 }
 
+type LoadedIsomorphicGit = Awaited<ReturnType<typeof loadIsomorphicGit>>
+
+/**
+ * Fetches only `commit` at depth 1 (`want <sha>`) and indexes the pack in
+ * place, instead of cloning the branch tip and deepening until the commit
+ * shows up. The pack bytes are read as one stream into the workspace; the
+ * branch clone path buffers the request and response packs again inside
+ * isomorphic-git. Returns the advertised branch tip.
+ *
+ * Throws `PinnedFetchUnsupportedError` when the remote cannot serve this
+ * (no shallow support, rejected want, unexpected response), so the caller
+ * falls back to the branch clone.
+ */
+async function fetchPinnedCommitIntoWorkspace(input: {
+	git: LoadedIsomorphicGit['git']
+	http: LoadedIsomorphicGit['http']
+	fs: ReturnType<typeof createEphemeralGitWorkspace>['fs']
+	filesystem: ReturnType<typeof createEphemeralGitWorkspace>['filesystem']
+	dir: string
+	authenticatedRemote: string
+	auth: { username: string; password: string }
+	branch: string
+	commit: string
+	readBody: (body: AsyncIterable<Uint8Array>) => AsyncIterable<Uint8Array>
+}) {
+	const { git } = input
+	if (!/^[0-9a-f]{40}$/.test(input.commit)) {
+		throw new PinnedFetchUnsupportedError('commit is not a full object id')
+	}
+	const info = await git.getRemoteInfo2({
+		http: input.http,
+		url: input.authenticatedRemote,
+		protocolVersion: 1,
+		onAuth() {
+			return input.auth
+		},
+	})
+	const tip = info.refs?.find(
+		(ref) => ref.ref === `refs/heads/${input.branch}`,
+	)?.oid
+	if (info.protocolVersion !== 1 || !tip) {
+		throw new PinnedFetchUnsupportedError('branch is not advertised')
+	}
+	if (!info.capabilities['shallow'] || !info.capabilities['side-band-64k']) {
+		throw new PinnedFetchUnsupportedError('shallow side-band fetch')
+	}
+	const capabilities = ['side-band-64k', 'ofs-delta', 'no-progress'].filter(
+		(name) => info.capabilities[name],
+	)
+	capabilities.push(`agent=git/isomorphic-git@${git.version()}`)
+	const uploadPackUrl = new URL(input.authenticatedRemote)
+	uploadPackUrl.username = ''
+	uploadPackUrl.password = ''
+	const response = await input.http.request({
+		url: `${uploadPackUrl.toString().replace(/\/$/, '')}/git-upload-pack`,
+		method: 'POST',
+		headers: {
+			authorization: `Basic ${btoa(`${input.auth.username}:${input.auth.password}`)}`,
+			'content-type': 'application/x-git-upload-pack-request',
+			accept: 'application/x-git-upload-pack-result',
+			'user-agent': `git/isomorphic-git@${git.version()}`,
+		},
+		body: (async function* () {
+			yield buildPinnedCommitUploadPackRequest({
+				commit: input.commit,
+				capabilities,
+			})
+		})(),
+	})
+	if (response.statusCode !== 200) {
+		// Auth, rate limit, and server errors keep their HTTP status so retry
+		// and messages match the clone path. Other 4xx mean the want was refused.
+		if (
+			[401, 403, 408, 429].includes(response.statusCode) ||
+			response.statusCode >= 500
+		) {
+			throw new git.Errors.HttpError(
+				response.statusCode,
+				response.statusMessage,
+				'',
+			)
+		}
+		throw new PinnedFetchUnsupportedError(`HTTP ${response.statusCode}`)
+	}
+	if (!response.body) {
+		throw new PinnedFetchUnsupportedError('response carried no pack')
+	}
+	const reader = createPinnedPackReader()
+	try {
+		for await (const chunk of input.readBody(response.body)) reader.push(chunk)
+	} catch (error) {
+		// The branch clone caps only the tip download and deepens without a
+		// cap, so an older commit over the limit can still publish that way.
+		if (error instanceof McpCallerError && input.commit !== tip) {
+			throw new PinnedFetchUnsupportedError('older commit over clone limit')
+		}
+		throw error
+	}
+	const { pack, shallows } = reader.finish()
+
+	await git.init({ fs: input.fs, dir: input.dir, defaultBranch: input.branch })
+	// Later deepening fetches the branch through the `origin` refspec.
+	await git.addRemote({
+		fs: input.fs,
+		dir: input.dir,
+		remote: 'origin',
+		url: input.authenticatedRemote,
+	})
+	const packPath = `.git/objects/pack/pack-${packChecksumHex(pack)}.pack`
+	// The ephemeral FS only stats directories it has an entry for, and
+	// `git.init` creates leaf folders without their parents.
+	for (const folder of ['objects/pack', 'refs/heads', 'refs/tags']) {
+		await input.filesystem.mkdir(`${input.dir}/.git/${folder}`, {
+			recursive: true,
+		})
+	}
+	await input.filesystem.writeFileBytes(`${input.dir}/${packPath}`, pack)
+	await git.indexPack({ fs: input.fs, dir: input.dir, filepath: packPath })
+	if (shallows.length > 0) {
+		await input.filesystem.writeFile(
+			`${input.dir}/.git/shallow`,
+			`${shallows.join('\n')}\n`,
+		)
+	}
+	return tip
+}
+
 /** Clone and check out a publish commit in an ephemeral, in-memory workspace. */
 export async function cloneExternalPublishWorkspace(input: {
 	remote: string
@@ -362,82 +497,145 @@ export async function cloneExternalPublishWorkspace(input: {
 	const dir = externalPublishWorkspaceDir
 	const { git, http, Inflate } = await loadIsomorphicGit()
 
-	let workspace: ReturnType<typeof createEphemeralGitWorkspace>
+	let workspace: ReturnType<typeof createEphemeralGitWorkspace> | null = null
 	let cloneRefusal: McpCallerError | null = null
 	let trackedFileSizes: Array<TrackedFileSize> = []
+	let headCommit: string | null = null
+	/**
+	 * One pass over the upload-pack body: on Workers it is the response
+	 * ReadableStream, and a second `for await` asks it for another reader
+	 * while the first still holds the lock. Chunks past the clone limit are
+	 * only scanned (for largest-file hints), never forwarded.
+	 */
+	const scanUploadPackBody = (
+		scanner: ReturnType<typeof createUploadPackScanner>,
+		body: AsyncIterable<Uint8Array>,
+	) =>
+		(async function* () {
+			for await (const chunk of body) {
+				scanner.push(chunk)
+				if (scanner.responseBytes > cloneSizeScanMaxBytes) break
+				if (scanner.responseBytes <= externalPublishCloneMaxResponseBytes) {
+					yield chunk
+				}
+			}
+			if (scanner.responseBytes > externalPublishCloneMaxResponseBytes) {
+				cloneRefusal = new McpCallerError(
+					buildExternalPublishCloneTooLargeMessage({
+						branch: input.branch,
+						commit: input.checkoutCommit,
+						responseBytes: scanner.responseBytes,
+						limitBytes: externalPublishCloneMaxResponseBytes,
+						largest: scanner.largestFiles(largestFileHintCount),
+					}),
+				)
+				throw cloneRefusal
+			}
+		})()
+
 	try {
-		workspace = await runArtifactsGitWithRetry(async () => {
+		const pinned = await runArtifactsGitWithRetry(async () => {
 			const next = createEphemeralGitWorkspace()
 			const scanner = createUploadPackScanner({ Inflate })
-			const scanningHttp: typeof http = {
-				async request(request) {
-					const response = await http.request(request)
-					const body = response.body
-					if (
-						!body ||
-						!new URL(request.url).pathname.endsWith('/git-upload-pack')
-					) {
-						return response
-					}
-					// One pass over the body: on Workers it is the response
-					// ReadableStream, and a second `for await` asks it for another
-					// reader while the first still holds the lock.
-					response.body = (async function* () {
-						for await (const chunk of body) {
-							scanner.push(chunk)
-							if (scanner.responseBytes > cloneSizeScanMaxBytes) break
-							if (
-								scanner.responseBytes <= externalPublishCloneMaxResponseBytes
-							) {
-								yield chunk
-							}
-						}
-						if (scanner.responseBytes > externalPublishCloneMaxResponseBytes) {
-							cloneRefusal = new McpCallerError(
-								buildExternalPublishCloneTooLargeMessage({
-									branch: input.branch,
-									commit: input.checkoutCommit,
-									responseBytes: externalPublishCloneMaxResponseBytes,
-									limitBytes: externalPublishCloneMaxResponseBytes,
-									largest: scanner.largestFiles(largestFileHintCount),
-								}),
-							)
-							throw cloneRefusal
-						}
-					})()
-					return response
-				},
-			}
-			await git.clone({
+			const tip = await fetchPinnedCommitIntoWorkspace({
+				git,
+				http,
 				fs: next.fs,
-				http: scanningHttp,
+				filesystem: next.filesystem,
 				dir,
-				url: authenticatedRemote,
-				ref: input.branch,
-				singleBranch: true,
-				// Only the tip's tree is published. History is fetched on demand
-				// (see `deepen`) so memory does not grow with the repo's age.
-				depth: 1,
-				onAuth() {
-					return auth
-				},
+				authenticatedRemote,
+				auth,
+				branch: input.branch,
+				commit: input.checkoutCommit,
+				readBody: (body) => scanUploadPackBody(scanner, body),
 			})
 			trackedFileSizes = scanner.largestFiles(Number.POSITIVE_INFINITY)
-			return next
+			return { workspace: next, tip }
 		})
+		workspace = pinned.workspace
+		headCommit = pinned.tip
 	} catch (error) {
-		if (cloneRefusal) throw cloneRefusal
-		throw wrapArtifactsGitHttpError({
-			operation: 'git clone',
-			remote: input.remote,
-			error,
-		})
+		if (error instanceof PinnedFetchUnsupportedError) {
+			// The branch clone fallback can fetch more history and hold more
+			// pack bytes at once than the pinned fetch.
+			reportHandledError('publish-clone-pinned-fetch-fallback', error)
+			cloneRefusal = null
+		} else {
+			if (cloneRefusal) throw cloneRefusal
+			throw wrapArtifactsGitHttpError({
+				operation: 'git clone',
+				remote: input.remote,
+				error,
+			})
+		}
 	}
+
+	if (!workspace) {
+		try {
+			workspace = await runArtifactsGitWithRetry(async () => {
+				const next = createEphemeralGitWorkspace()
+				const scanner = createUploadPackScanner({ Inflate })
+				const scanningHttp: typeof http = {
+					async request(request) {
+						const response = await http.request(request)
+						const body = response.body
+						if (
+							!body ||
+							!new URL(request.url).pathname.endsWith('/git-upload-pack')
+						) {
+							return response
+						}
+						response.body = scanUploadPackBody(scanner, body)
+						return response
+					},
+				}
+				await git.clone({
+					fs: next.fs,
+					http: scanningHttp,
+					dir,
+					url: authenticatedRemote,
+					ref: input.branch,
+					singleBranch: true,
+					// Only the tip's tree is published. History is fetched on demand
+					// (see `deepen`) so memory does not grow with the repo's age.
+					depth: 1,
+					onAuth() {
+						return auth
+					},
+				})
+				trackedFileSizes = scanner.largestFiles(Number.POSITIVE_INFINITY)
+				return next
+			})
+		} catch (error) {
+			if (cloneRefusal) throw cloneRefusal
+			throw wrapArtifactsGitHttpError({
+				operation: 'git clone',
+				remote: input.remote,
+				error,
+			})
+		}
+		try {
+			const log = await git.log({
+				fs: workspace.fs,
+				dir,
+				depth: 1,
+			})
+			headCommit = log[0]?.oid ?? null
+		} catch (error) {
+			throw new Error(
+				`Failed to resolve cloned HEAD after Artifacts clone: ${getErrorMessage(error)}`,
+				{ cause: error },
+			)
+		}
+	}
+	const clonedWorkspace = workspace
 
 	const shallowFile = `${dir}/.git/shallow`
 	const isShallow = async () => {
 		try {
-			return (await workspace.filesystem.readFile(shallowFile)).trim() !== ''
+			return (
+				(await clonedWorkspace.filesystem.readFile(shallowFile)).trim() !== ''
+			)
 		} catch (error) {
 			if (!isMissingFileError(error)) {
 				reportHandledError(
@@ -469,7 +667,7 @@ export async function cloneExternalPublishWorkspace(input: {
 						{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
 						() =>
 							git.fetch({
-								fs: workspace.fs,
+								fs: clonedWorkspace.fs,
 								http,
 								dir,
 								url: authenticatedRemote,
@@ -493,7 +691,7 @@ export async function cloneExternalPublishWorkspace(input: {
 	}
 	const hasCommit = async (oid: string) => {
 		try {
-			await git.readCommit({ fs: workspace.fs, dir, oid })
+			await git.readCommit({ fs: clonedWorkspace.fs, dir, oid })
 			return true
 		} catch (error) {
 			if (!isGitObjectNotFoundError(error)) {
@@ -506,21 +704,6 @@ export async function cloneExternalPublishWorkspace(input: {
 		}
 	}
 
-	let headCommit: string | null = null
-	try {
-		const log = await git.log({
-			fs: workspace.fs,
-			dir,
-			depth: 1,
-		})
-		headCommit = log[0]?.oid ?? null
-	} catch (error) {
-		throw new Error(
-			`Failed to resolve cloned HEAD after Artifacts clone: ${getErrorMessage(error)}`,
-			{ cause: error },
-		)
-	}
-
 	if (input.checkoutCommit !== headCommit) {
 		while (!(await hasCommit(input.checkoutCommit)) && (await deepen())) {
 			// Deepen until the requested commit arrives or history runs out.
@@ -529,7 +712,7 @@ export async function cloneExternalPublishWorkspace(input: {
 
 	try {
 		await git.checkout({
-			fs: workspace.fs,
+			fs: clonedWorkspace.fs,
 			dir,
 			ref: input.checkoutCommit,
 			force: true,
@@ -556,14 +739,14 @@ export async function cloneExternalPublishWorkspace(input: {
 	const listFiles = async () => {
 		if (cachedRelativeFiles !== null) return cachedRelativeFiles
 		cachedRelativeFiles = await git.listFiles({
-			fs: workspace.fs,
+			fs: clonedWorkspace.fs,
 			dir,
 		})
 		return cachedRelativeFiles
 	}
 	const publishWorkspace = buildPublishWorkspaceFromCheckout({
 		dir,
-		filesystem: workspace.filesystem,
+		filesystem: clonedWorkspace.filesystem,
 		listFiles,
 	})
 
@@ -571,10 +754,10 @@ export async function cloneExternalPublishWorkspace(input: {
 		workspace: publishWorkspace,
 		headCommit,
 		dir,
-		filesystem: workspace.filesystem,
+		filesystem: clonedWorkspace.filesystem,
 		collectFiles: async (options) =>
 			await collectPublishWorkspaceFiles({
-				filesystem: workspace.filesystem,
+				filesystem: clonedWorkspace.filesystem,
 				dir,
 				listFiles,
 				trackedFileSizes,
@@ -587,7 +770,7 @@ export async function cloneExternalPublishWorkspace(input: {
 			// keep working for publish checks after pack memory is freed.
 			await listFiles()
 			try {
-				await workspace.filesystem.rm(`${dir}/.git`, { recursive: true })
+				await clonedWorkspace.filesystem.rm(`${dir}/.git`, { recursive: true })
 			} catch (error) {
 				// Best effort: missing `.git` after a prior release is fine.
 				if (!isMissingFileError(error)) {
@@ -602,7 +785,7 @@ export async function cloneExternalPublishWorkspace(input: {
 			// A shallow walk stops at the boundary, so deepen and walk again.
 			for (;;) {
 				const found = await git.isDescendent({
-					fs: workspace.fs,
+					fs: clonedWorkspace.fs,
 					dir,
 					oid: descendant,
 					ancestor,

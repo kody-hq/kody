@@ -217,21 +217,21 @@ test('runRepoChecks fails when the source root exceeds publish file-count, total
 	})
 	for (const files of [tooManyFiles, tooManyBytes]) {
 		const { result } = await runChecks(files)
-		expect(result.ok).toBe(false)
-		expect(result.sourceFiles).toEqual({})
+		expect([result.ok, result.sourceFiles]).toEqual([false, {}])
 		expect(result.results).toEqual([
 			expect.objectContaining({ kind: 'manifest', ok: true }),
 			expect.objectContaining({ kind: 'bundle', ok: false }),
 		])
+		expect(findCheck(result, 'bundle')?.message).toMatch(
+			/\.kodyignore.*--build local.*execution context.*https:\/\/kody\.codes\/docs\/publish-large-packages/,
+		)
 	}
-
 	const { result } = await runChecks(
 		packageFiles(manifest('one-large-file'), {
 			'assets/dataset.csv': 'x'.repeat(maxRepoSourceFileBytes + 1),
 		}),
 	)
-	expect(result.ok).toBe(false)
-	expect(result.sourceFiles).toEqual({})
+	expect([result.ok, result.sourceFiles]).toEqual([false, {}])
 	const bundleCheck = findCheck(result, 'bundle')
 	expect(bundleCheck?.ok).toBe(false)
 	expect(bundleCheck?.message).toContain('"assets/dataset.csv"')
@@ -1672,6 +1672,31 @@ test('runRepoChecks warns when a fetch body is not opted out of secret resolutio
 	expect(findCheck(optedOut.result, 'credentials')?.message).not.toContain(
 		'WARNING:',
 	)
+})
+
+test('runRepoChecks warns only about the unverifiable spread and Headers cases', async () => {
+	const { result } = await runChecks(
+		packageFiles(manifest('forwarded-body-headers'), {
+			'src/index.ts': `export const ready = true
+				export async function post(url, body, init = {}) {
+					await fetch(url, { body, headers: { ...init.headers, 'x-kody-secret-resolution': 'headers-only' } })
+					await fetch(url, { body, headers: { 'x-kody-secret-resolution': 'headers-only', ...init.headers } })
+					const headers = new Headers(init.headers)
+					headers.set('x-kody-secret-resolution', 'headers-only')
+					return fetch(url, { body, headers })
+				}`,
+		}),
+	)
+	expect(result.ok).toBe(true)
+	const check = findCheck(result, 'credentials')
+	expect(check?.message).toContain(
+		'Kody could not verify that x-kody-secret-resolution opts this fetch out of body resolution.',
+	)
+	expect(check?.message).toContain(
+		'after the last spread in a headers object literal',
+	)
+	expect(check?.message).toContain('- src/index.ts:4\n- src/index.ts:7')
+	expect(check?.message).not.toContain('- src/index.ts:3')
 })
 
 test('runRepoChecks fails publish on credential placeholders in a fetch body', async () => {

@@ -6,8 +6,9 @@
  * size round-trips and readers never need a second format.
  */
 
-/** Below the 25 MiB KV value limit, with headroom. */
-export const stagingChunkMaxBytes = 20 * 1024 * 1024
+import { kvChunkMaxBytes, putKvChunks } from '#worker/chunked-kv.ts'
+
+export const stagingChunkMaxBytes = kvChunkMaxBytes
 
 type StagedValueManifest = {
 	version: 2
@@ -39,15 +40,12 @@ async function putChunks(input: {
 		1,
 		Math.ceil(input.bytes.byteLength / stagingChunkMaxBytes),
 	)
-	for (let index = 0; index < chunkCount; index += 1) {
-		const chunk = input.bytes.slice(
-			index * stagingChunkMaxBytes,
-			(index + 1) * stagingChunkMaxBytes,
-		)
-		await input.kv.put(stagingChunkKey(input.key, index), chunk.buffer, {
-			expirationTtl: input.expirationTtl,
-		})
-	}
+	await putKvChunks({
+		kv: input.kv,
+		bytes: input.bytes,
+		chunkKey: (index) => stagingChunkKey(input.key, index),
+		options: { expirationTtl: input.expirationTtl },
+	})
 	const manifest: StagedValueManifest = {
 		version: 2,
 		chunkCount,

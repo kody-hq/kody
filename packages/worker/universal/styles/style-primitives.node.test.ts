@@ -1,5 +1,14 @@
 import { expect, test } from 'vitest'
 import {
+	accentEdgeToneColors,
+	cardCss,
+	getAccentCalloutCss,
+	getCardCss,
+	getInsetCardCss,
+	getSurfaceCardCss,
+	insetCardCss,
+	type AccentEdgeSide,
+	type AccentEdgeTone,
 	getButtonCss,
 	getFieldControlCss,
 	renderButtonStylesheet,
@@ -59,4 +68,61 @@ test('dense containers retune fields through the control variables', () => {
 		'var(--control-padding-y, 0.375rem) var(--control-padding-x, 0.625rem)',
 	)
 	expect(css.minHeight).toBe('var(--control-min-height, auto)')
+})
+
+const accentEdgeSides: Array<AccentEdgeSide> = [
+	'left',
+	'right',
+	'top',
+	'bottom',
+]
+const accentEdgeTones: Array<AccentEdgeTone> = [
+	'neutral',
+	'muted',
+	'accent',
+	'warning',
+	'danger',
+]
+const squaredCorners: Record<AccentEdgeSide, Array<string>> = {
+	left: ['borderTopLeftRadius', 'borderBottomLeftRadius'],
+	right: ['borderTopRightRadius', 'borderBottomRightRadius'],
+	top: ['borderTopLeftRadius', 'borderTopRightRadius'],
+	bottom: ['borderBottomLeftRadius', 'borderBottomRightRadius'],
+}
+
+test('an accent edge squares exactly the two corners on its side', () => {
+	for (const side of accentEdgeSides) {
+		for (const tone of accentEdgeTones) {
+			const css = getCardCss({ accentEdge: { side, tone } })
+			const border = `border${side[0]!.toUpperCase()}${side.slice(1)}`
+			expect(css[border]).toBe(`3px solid ${accentEdgeToneColors[tone]}`)
+			expect(css.borderRadius).toBe(cardCss.borderRadius)
+			const zeroed = Object.keys(css).filter(
+				(key) => /^border\w+Radius$/.test(key) && css[key] === 0,
+			)
+			expect(zeroed.sort()).toEqual([...squaredCorners[side]].sort())
+		}
+	}
+})
+
+test('accent edge corners come after the surface radius so they win', () => {
+	for (const css of [
+		getCardCss({ accentEdge: { side: 'left', tone: 'danger', width: 'lg' } }),
+		getInsetCardCss({ accentEdge: { side: 'top', tone: 'accent' } }),
+		getSurfaceCardCss({ accentEdge: { side: 'right', tone: 'warning' } }),
+		getAccentCalloutCss(),
+	]) {
+		const keys = Object.keys(css)
+		const radiusIndex = keys.indexOf('borderRadius')
+		expect(radiusIndex).toBeGreaterThanOrEqual(0)
+		for (const key of keys.filter((key) => /^border\w+Radius$/.test(key))) {
+			expect(keys.indexOf(key)).toBeGreaterThan(radiusIndex)
+		}
+	}
+	expect(
+		getCardCss({ accentEdge: { side: 'left', tone: 'danger', width: 'lg' } })
+			.borderLeft,
+	).toBe(`4px solid ${accentEdgeToneColors.danger}`)
+	expect(getCardCss({ accentEdge: null })).toBe(cardCss)
+	expect(getInsetCardCss()).toBe(insetCardCss)
 })

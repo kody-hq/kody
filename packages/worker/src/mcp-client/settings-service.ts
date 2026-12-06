@@ -618,7 +618,7 @@ export async function setMcpServerUsage(input: {
 /**
  * Agent-facing package lock. See `planPackageLock`: the first lock applies,
  * widening an existing lock returns `approval_required` and changes nothing.
- * Owners add packages on the website through `setMcpServerUsage`.
+ * The website usage action requires `integration:write` on the server.
  */
 export async function lockMcpServerToPackage(input: {
 	env: Pick<Env, 'APP_DB'>

@@ -250,13 +250,16 @@ export function createTestDb(
 								return { results: results as Array<T>, meta: { changes: 0 } }
 							}
 							const kvMatch = lower.match(
-								/^select kv_key from (\w+) where user_id = \?/,
+								/^select kv_key(?:, source_id)? from (\w+) where user_id = \?/,
 							)
 							if (kvMatch) {
 								const table = kvMatch[1] as string
 								results = (rows[table] ?? [])
 									.filter((row) => row['user_id'] === userId)
-									.map((row) => ({ kv_key: row['kv_key'] }))
+									.map((row) => ({
+										kv_key: row['kv_key'],
+										source_id: row['source_id'],
+									}))
 								return { results: results as Array<T>, meta: { changes: 0 } }
 							}
 							if (lower === 'select avatar_key from users where id = ?') {

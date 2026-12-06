@@ -54,6 +54,11 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		const row = mocks.packages.get(input.name)
 		return row && row.userId === input.userId ? row : null
 	},
+	findSavedPackageIdByOwnerRedirect: async () => null,
+}))
+
+vi.mock('#worker/identity/user-lookup.ts', () => ({
+	findPublicOwnerIdentityByHandle: async () => null,
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({

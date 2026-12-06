@@ -23,6 +23,9 @@ import { adminOrgSeatQuantityReportCapability } from './admin-org-seat-quantity-
 import { adminClientVersionReportCapability } from './admin-client-version-report.ts'
 import { adminRecapRollupReportCapability } from './admin-recap-rollup-report.ts'
 import { adminOrgResourceTransferCapability } from './admin-org-resource-transfer.ts'
+import { adminPackageTransferCapability } from './admin-package-transfer.ts'
+import { adminCredentialTransferCapability } from './admin-credential-transfer.ts'
+import { adminOrgTransferApplyStatusCapability } from './admin-org-transfer-apply-status.ts'
 import { adminOrgRestoreCapability } from './admin-org-restore.ts'
 import { adminPackageAppCustomHostnameRemoveCapability } from './admin-package-app-custom-hostname-remove.ts'
 import { adminCommunityListingLicenseBackfillCapability } from './admin-community-listing-license-backfill.ts'
@@ -360,6 +363,9 @@ export const adminDomain = defineDomain({
 		adminCommunityListingLicenseBackfillCapability,
 		adminOrphanPackageStorageCleanupCapability,
 		adminOrgResourceTransferCapability,
+		adminPackageTransferCapability,
+		adminCredentialTransferCapability,
+		adminOrgTransferApplyStatusCapability,
 		adminOrgRestoreCapability,
 		adminPackageAppCustomHostnameRemoveCapability,
 		adminPreviewWorkerLogsQueryCapability,

@@ -34,6 +34,8 @@ export type StoredCredentials = {
 	scope?: string
 	/** API origin a saved `kody_at_…` was minted for (`auth bootstrap --api-url`). */
 	apiUrl?: string
+	/** Token org binding (`user` covers any org the user belongs to via `?org=`). */
+	orgBinding?: 'org' | 'user'
 }
 
 /** On-disk / keychain envelope for one or more org logins (same MCP origin). */
@@ -66,6 +68,7 @@ type OrgCredentialRecord = {
 	tokenType: string
 	expiresAt?: number
 	scope?: string
+	orgBinding?: 'org' | 'user'
 }
 
 export type SecretBackend = {
@@ -235,6 +238,9 @@ function recordToCredentials(
 		tokenType: record.tokenType,
 		...(record.expiresAt !== undefined ? { expiresAt: record.expiresAt } : {}),
 		...(record.scope !== undefined ? { scope: record.scope } : {}),
+		...(record.orgBinding !== undefined
+			? { orgBinding: record.orgBinding }
+			: {}),
 	})
 }
 
@@ -258,6 +264,9 @@ function credentialsToRecord(
 			? { expiresAt: credentials.expiresAt }
 			: {}),
 		...(credentials.scope !== undefined ? { scope: credentials.scope } : {}),
+		...(credentials.orgBinding !== undefined
+			? { orgBinding: credentials.orgBinding }
+			: {}),
 	}
 }
 
@@ -294,6 +303,9 @@ function parseOrgRecord(value: unknown): OrgCredentialRecord | null {
 			? { expiresAt: value.expiresAt }
 			: {}),
 		...(typeof value.scope === 'string' ? { scope: value.scope } : {}),
+		...(value.orgBinding === 'user' || value.orgBinding === 'org'
+			? { orgBinding: value.orgBinding }
+			: {}),
 	}
 }
 
@@ -466,11 +478,23 @@ export function loadCredentials(
 	mcpUrl: string = defaultMcpUrl,
 	backend?: SecretBackend,
 	resolution?: StoreResolution,
-	options?: { org?: string },
+	options?: { org?: string; allowUserOwnedFallback?: boolean },
 ): StoredCredentials | null {
 	const snapshot = loadCredentialStore(mcpUrl, backend, resolution)
 	if (!snapshot) return null
-	return pickCredentialsFromStore(snapshot, options?.org)
+	const direct = pickCredentialsFromStore(snapshot, options?.org)
+	if (direct || !options?.org || !options?.allowUserOwnedFallback) {
+		return direct
+	}
+	const fallback = pickCredentialsFromStore(snapshot)
+	if (
+		fallback &&
+		fallback.orgBinding === 'user' &&
+		fallback.accessToken.startsWith('kody_at_')
+	) {
+		return fallback
+	}
+	return null
 }
 
 /**

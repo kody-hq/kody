@@ -64,6 +64,8 @@ type ResolvedProductionBindings = {
 	oauthKvConfiguredId: string
 	bundleArtifactsKvTitle: string
 	bundleArtifactsKvConfiguredId: string
+	credentialUseCacheKvTitle: string
+	credentialUseCacheKvConfiguredId: string
 	communityAssetsBucketName: string
 	emailBlobsBucketName: string
 	repoSessionBlobsBucketName: string
@@ -164,6 +166,10 @@ export function defaultOauthKvTitle(workerName: string) {
 
 function defaultBundleArtifactsKvTitle(workerName: string) {
 	return truncateWithSuffix(workerName, '-bundle-artifacts', 63)
+}
+
+function defaultCredentialUseCacheKvTitle(workerName: string) {
+	return truncateWithSuffix(workerName, '-credential-use-cache', 63)
 }
 
 function resolveEmailSendingDomain(input: {
@@ -481,6 +487,26 @@ async function resolveProductionBindings({
 		bundleArtifactsKvTitleFromConfig ||
 		defaultBundleArtifactsKvTitle(workerName)
 
+	const credentialUseCacheKvEntry = kvNamespaces.find((entry) => {
+		if (!entry || typeof entry !== 'object') return false
+		return (
+			(entry as Record<string, unknown>).binding === 'CREDENTIAL_USE_CACHE_KV'
+		)
+	}) as Record<string, unknown> | undefined
+	if (!credentialUseCacheKvEntry) {
+		fail(
+			`wrangler config "${wranglerConfigPath}" has no production KV binding for "CREDENTIAL_USE_CACHE_KV".`,
+		)
+	}
+	const credentialUseCacheKvConfiguredId =
+		typeof credentialUseCacheKvEntry.id === 'string'
+			? credentialUseCacheKvEntry.id
+			: ''
+	const credentialUseCacheKvTitle =
+		(typeof credentialUseCacheKvEntry.title === 'string' &&
+			credentialUseCacheKvEntry.title) ||
+		defaultCredentialUseCacheKvTitle(workerName)
+
 	const r2Buckets = (productionEnv as Record<string, unknown>).r2_buckets
 	if (!Array.isArray(r2Buckets)) {
 		fail(
@@ -641,6 +667,8 @@ async function resolveProductionBindings({
 		oauthKvConfiguredId,
 		bundleArtifactsKvTitle,
 		bundleArtifactsKvConfiguredId,
+		credentialUseCacheKvTitle,
+		credentialUseCacheKvConfiguredId,
 		communityAssetsBucketName,
 		emailBlobsBucketName,
 		repoSessionBlobsBucketName,
@@ -695,6 +723,11 @@ async function ensureProductionResources(options: CliOptions) {
 	const bundleArtifactsKv = ensureKvNamespace({
 		title: bindings.bundleArtifactsKvTitle,
 		configuredId: bindings.bundleArtifactsKvConfiguredId,
+		dryRun: options.dryRun,
+	})
+	const credentialUseCacheKv = ensureKvNamespace({
+		title: bindings.credentialUseCacheKvTitle,
+		configuredId: bindings.credentialUseCacheKvConfiguredId,
 		dryRun: options.dryRun,
 	})
 	const emailBlobs = await ensureR2Bucket({
@@ -967,6 +1000,7 @@ async function ensureProductionResources(options: CliOptions) {
 			: {}),
 		oauthKvId: oauthKv.id,
 		bundleArtifactsKvId: bundleArtifactsKv.id,
+		credentialUseCacheKvId: credentialUseCacheKv.id,
 		communityAssetsBucketName: communityAssets.name,
 		emailBlobsBucketName: emailBlobs.name,
 		repoSessionBlobsBucketName: repoSessionBlobs.name,
@@ -1087,6 +1121,8 @@ async function ensureProductionResources(options: CliOptions) {
 	console.log(`oauth_kv_id=${oauthKv.id}`)
 	console.log(`bundle_artifacts_kv_title=${bundleArtifactsKv.title}`)
 	console.log(`bundle_artifacts_kv_id=${bundleArtifactsKv.id}`)
+	console.log(`credential_use_cache_kv_title=${credentialUseCacheKv.title}`)
+	console.log(`credential_use_cache_kv_id=${credentialUseCacheKv.id}`)
 	console.log(`community_assets_bucket_name=${communityAssets.name}`)
 	console.log(`email_blobs_bucket_name=${emailBlobs.name}`)
 	console.log(`repo_session_blobs_bucket_name=${repoSessionBlobs.name}`)

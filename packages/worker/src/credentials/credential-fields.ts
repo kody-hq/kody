@@ -17,6 +17,7 @@ import {
 	runAppDbBatchWithOrgAudit,
 } from '#worker/orgs/org-audit.ts'
 import { getOrgCredential, type OrgCredential } from './credential-ids.ts'
+import { assertCredentialManagedInOrg } from './personal-credentials.ts'
 import { bodyPlacementSchema } from './body-placement.ts'
 import { pathPlacementSchema } from './path-placement.ts'
 import { credentialCompositionSchema } from './credential-composition.ts'
@@ -298,6 +299,7 @@ export async function updateCredentialFields(input: {
 	db: D1Database
 	orgId: OwnerId
 	credentialId: string
+	pinnedOrgId?: OwnerId
 	update: CredentialFieldsUpdate
 	audit: OrgAuditWriter
 	/**
@@ -320,6 +322,12 @@ export async function updateCredentialFields(input: {
 	if (!credential?.live) {
 		throw new McpCallerError('No credential with that id in this org.')
 	}
+	await assertCredentialManagedInOrg(
+		input.db,
+		input.orgId,
+		credential,
+		input.pinnedOrgId,
+	)
 	const touchesProviderOrInject =
 		input.update.provider !== undefined || input.update.inject !== undefined
 	const touchesPlacement = input.update.placement !== undefined

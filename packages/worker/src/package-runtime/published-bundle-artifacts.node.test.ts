@@ -116,6 +116,7 @@ const mockModule = vi.hoisted(() => ({
 		},
 	),
 	writePublishedBundleArtifact: vi.fn(),
+	deletePublishedBundleArtifact: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -174,6 +175,8 @@ vi.mock('./published-runtime-artifacts.ts', async () => {
 			mockModule.readPublishedSourceSnapshot(...args),
 		writePublishedBundleArtifact: (...args: Array<unknown>) =>
 			mockModule.writePublishedBundleArtifact(...args),
+		deletePublishedBundleArtifact: (...args: Array<unknown>) =>
+			mockModule.deletePublishedBundleArtifact(...args),
 	}
 })
 
@@ -448,11 +451,21 @@ test('isPublishedPackageArtifactBuiltForCommit requires matching row and KV arti
 test('rebuildPublishedPackageArtifacts bundles declared subscription handlers', async () => {
 	stubFreshRebuildPersistence()
 	const buildAppBundle = vi.fn()
-	const buildModuleBundle = makeBuilder(
+	let buildsStarted = 0
+	const makeTrackedBuilder = (prefix: string, body: string) => {
+		const build = makeBuilder(prefix, body)
+		return vi.fn(async (...args: Parameters<typeof build>) => {
+			if (++buildsStarted > 2) {
+				expect(mockModule.writePublishedBundleArtifact).toHaveBeenCalled()
+			}
+			return await build(...args)
+		})
+	}
+	const buildModuleBundle = makeTrackedBuilder(
 		'',
 		'export default async function run() { return "ok" }',
 	)
-	const buildImportableModuleBundle = makeBuilder(
+	const buildImportableModuleBundle = makeTrackedBuilder(
 		'importable_',
 		'export default async function run(input) { return input }',
 	)
@@ -727,6 +740,9 @@ test('reusePublishedPackageArtifactIfUnchanged copies clean targets and rebuilds
 			kvKey: 'bundle-artifact:v1:source-1:commit-2:module:.:src/a.ts',
 		}),
 	)
+	mockModule.updatePublishedBundleArtifactRow.mockResolvedValueOnce(false)
+	expect(await reuse({ entry: 'a', snapshotCache })).toBe(false)
+	expect(mockModule.deletePublishedBundleArtifact).not.toHaveBeenCalled()
 	expect(await reuse({ entry: 'b', snapshotCache })).toBe(false)
 
 	// A changed local import dirties only the importing target.

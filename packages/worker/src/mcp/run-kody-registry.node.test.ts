@@ -1385,6 +1385,7 @@ export default async function main() { return z.string().parse('ok') }`,
 	)
 
 	expect(result.error).toBe(executeBundleResourceLimitMessage)
+	expect(result.error).toContain('https://kody.codes/docs/local-execute')
 	expect(result.runId).toBe('run-bundle-limit')
 	expect(executor.spy).not.toHaveBeenCalled()
 	const recorded = finishSpy.mock.calls[0]?.[0].error

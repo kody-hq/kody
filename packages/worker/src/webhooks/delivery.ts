@@ -1,3 +1,5 @@
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { planEnablementRuns } from '#worker/enablements/run-gate.ts'
@@ -514,4 +516,24 @@ async function invokeWebhookExport(
 			? {}
 			: { executorTimeoutMs: input.executorTimeoutMs }),
 	})
+}
+
+/**
+ * A delivery queued before a package transfer still names the old owner; run
+ * and record it under the endpoint's current owner so results stay in its org.
+ */
+export async function withCurrentEndpointOwner<
+	T extends { endpoint: WebhookInvocationInput['endpoint'] },
+>(message: T, env: Env): Promise<T> {
+	const row = await env.APP_DB.prepare(
+		`SELECT user_id FROM webhook_endpoints
+		 WHERE id = ? ${andLiveDeletedAtSql()} LIMIT 1`,
+	)
+		.bind(message.endpoint.id)
+		.first<{ user_id: string }>()
+	if (!row || row.user_id === message.endpoint.userId) return message
+	return {
+		...message,
+		endpoint: { ...message.endpoint, userId: ownerIdFromStored(row.user_id) },
+	}
 }

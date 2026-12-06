@@ -29,6 +29,7 @@ import {
 	readOnlyStorageSqlDeniedMessage,
 	StorageRunner,
 	storageRunnerRpc,
+	storageRunnerTransferStub,
 	storageValueNotCloneableMessage,
 } from './storage-runner.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -197,6 +198,35 @@ test('storage runner exportStorage with maxBytes pages large values in bounded c
 	expect(unbounded.truncated).toBe(false)
 })
 
+test('a frozen storage runner still exports and clears for the transfer but refuses package reads and clears', async () => {
+	await ensureStorageRunnerTestSchema()
+	const storageId = createExecuteStorageId()
+	const runner = runnerFor('user-frozen-transfer', storageId)
+	const transfer = storageRunnerTransferStub({
+		env,
+		userId: ownerIdFromStored('user-frozen-transfer'),
+		storageId,
+	})
+	await runner.setValue({ key: 'kept', value: 1 })
+	await transfer.freezeForTransfer({ ttlMs: 60_000 })
+	await expect(transfer.exportStorage({ pageSize: 10 })).resolves.toMatchObject(
+		{
+			entries: [{ key: 'kept', value: 1 }],
+		},
+	)
+	await expect(runner.listValues({ pageSize: 10 })).rejects.toThrow(
+		/storage_moving/,
+	)
+	await expect(runner.clearStorage()).rejects.toThrow(/storage_moving/)
+	await expect(transfer.clearStorageForTransfer()).resolves.toEqual({
+		ok: true,
+	})
+	await transfer.unfreezeForTransfer()
+	await expect(runner.listValues({ pageSize: 10 })).resolves.toMatchObject({
+		entries: [],
+	})
+})
+
 test('storage runner write tools enforce storage byte entitlements for planned users', async () => {
 	const limit = proStorageLimit()
 	const pro = await seedPlannedStorageUser('storage-planned', 'pro', limit)
@@ -286,6 +316,30 @@ test('in-write storage check rolls back key/value writes that exceed the limit',
 	await expect(tools.storageDelete({ key: 'small' })).resolves.toMatchObject({
 		ok: true,
 		deleted: true,
+	})
+})
+
+test('limited set times the real StorageRunner RPC without changing the write result', async () => {
+	await ensureStorageRunnerTestSchema()
+	const runner = runnerFor('user-timed-limited-set')
+	const timing: Array<{ name: string; durationMs: number }> = []
+	const payload = { key: 'key', value: 'value', maxDatabaseBytes: 1_000_000 }
+	const timed = await runner.setValueWithinLimit(payload, timing)
+	expect(timed).toMatchObject({
+		withinLimit: true,
+		result: { ok: true, key: 'key' },
+	})
+	expect(timing).toEqual([
+		{ name: 'storage_set_setup', durationMs: expect.any(Number) },
+		{ name: 'storage_set_post_write', durationMs: expect.any(Number) },
+		{ name: 'storage_set_to_do_entry', durationMs: expect.any(Number) },
+		{ name: 'storage_set_sqlite', durationMs: expect.any(Number) },
+	])
+	const untimed = await runner.setValueWithinLimit(payload)
+	expect(untimed).not.toHaveProperty('writeTiming')
+	expect(untimed).toMatchObject({
+		withinLimit: true,
+		result: { ok: true, key: 'key' },
 	})
 })
 

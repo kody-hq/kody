@@ -1,5 +1,9 @@
 import { getSecretAuthorityScope } from '#mcp/secrets/secret-authority.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	pushServerTiming,
+	type ServerTimingEntry,
+} from '#worker/server-timing.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { DurableObject } from 'cloudflare:workers'
@@ -16,11 +20,13 @@ import { EntitlementLimitError } from '#worker/entitlements/errors.ts'
 import {
 	formatStorageBucketKindSummary,
 	listUserStorageBucketEstimates,
+	listUserStorageBucketUsage,
 	maybeRefreshStorageBucketEstimate,
 	recordStorageBucketEstimate,
 	repoSessionIdFromStorageBucketId,
 	registerStorageBucket,
 	type StorageBucketKind,
+	type StorageBucketUsage,
 	storageBucketKindFromStorageId,
 } from '#worker/storage-buckets/service.ts'
 import {
@@ -135,10 +141,7 @@ export type StorageBytesEntitlementRunCache = {
 
 type StorageEntitlementUsageSnapshot = {
 	meterBytes: number
-	buckets: ReadonlyMap<
-		string,
-		{ kind: StorageBucketKind; estimatedBytes: number | null }
-	>
+	buckets: ReadonlyMap<string, StorageBucketUsage>
 }
 
 export function createStorageBytesEntitlementRunCache(): StorageBytesEntitlementRunCache {
@@ -169,6 +172,14 @@ export type StorageWriteWithinLimitResult<T> =
 	  }
 
 type StorageSqlBatchPayload = { statements: unknown; maxDatabaseBytes: number }
+type LimitedSetPayload = {
+	key: string
+	value: unknown
+	maxDatabaseBytes: number
+}
+type LimitedSetResult = StorageWriteWithinLimitResult<StorageSetResult> & {
+	writeTiming?: { enteredAt: number; sqliteMs: number }
+}
 type StorageSqlBatchOutcome = (
 	| StorageWriteWithinLimitResult<Array<StorageSqlReadResult>>
 	| { statementError: string }
@@ -551,7 +562,42 @@ async function withStorageEstimateReadTimeout<T>(
 	}
 }
 
+/**
+ * Thrown while a selected-package transfer copies this storage to another
+ * owner. Callers already retry (webhook queue retry, job retry, sync
+ * webhook 503), so a write during the copy is retried after commit instead
+ * of landing in the source copy and being lost.
+ */
+export const storageMovingErrorMessage =
+	'storage_moving: this package storage is moving to another org; retry shortly.'
+
+export const storageTransferFreezeMaxMs = 5 * 60_000
+
 class StorageRunnerBase extends DurableObject<Env> {
+	#transferFreezeUntilMs = 0
+
+	#assertNotFrozenForTransfer() {
+		if (Date.now() < this.#transferFreezeUntilMs) {
+			throw new Error(storageMovingErrorMessage)
+		}
+	}
+
+	/**
+	 * Refuse package reads and writes until unfrozen or `ttlMs` passes, while
+	 * the operator export and clear paths keep working. In memory only: the
+	 * copy keeps the object busy, and the ttl bounds a stuck freeze.
+	 */
+	async freezeForTransfer(input: { ttlMs: number }): Promise<{ ok: true }> {
+		const ttlMs = Math.min(Math.max(input.ttlMs, 1), storageTransferFreezeMaxMs)
+		this.#transferFreezeUntilMs = Date.now() + ttlMs
+		return { ok: true }
+	}
+
+	async unfreezeForTransfer(): Promise<{ ok: true }> {
+		this.#transferFreezeUntilMs = 0
+		return { ok: true }
+	}
+
 	async getRecoveryBookmark(input: {
 		timestampMs: number
 	}): Promise<{ bookmark: string }> {
@@ -581,6 +627,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		key: string
 		value: unknown
 	}): Promise<StorageSetResult> {
+		this.#assertNotFrozenForTransfer()
 		const key = normalizeStorageKey(input.key)
 		assertCloneableStorageValue(input.value)
 		try {
@@ -591,14 +638,15 @@ class StorageRunnerBase extends DurableObject<Env> {
 		return { ok: true, key }
 	}
 
-	async setValueWithinLimit(input: {
-		key: string
-		value: unknown
-		maxDatabaseBytes: number
-	}): Promise<StorageWriteWithinLimitResult<StorageSetResult>> {
+	async setValueWithinLimit(
+		input: LimitedSetPayload & { recordWriteTiming?: boolean },
+	): Promise<LimitedSetResult> {
+		const enteredAt = input.recordWriteTiming ? Date.now() : undefined
+		this.#assertNotFrozenForTransfer()
 		const key = normalizeStorageKey(input.key)
 		assertCloneableStorageValue(input.value)
-		return runWithinDatabaseLimit(
+		const sqliteStartedAt = enteredAt === undefined ? undefined : Date.now()
+		const result = runWithinDatabaseLimit(
 			this.ctx.storage,
 			input.maxDatabaseBytes,
 			() => {
@@ -610,9 +658,17 @@ class StorageRunnerBase extends DurableObject<Env> {
 				return { ok: true as const, key }
 			},
 		)
+		if (enteredAt !== undefined && sqliteStartedAt !== undefined) {
+			return {
+				...result,
+				writeTiming: { enteredAt, sqliteMs: Date.now() - sqliteStartedAt },
+			}
+		}
+		return result
 	}
 
 	async deleteValue(input: { key: string }): Promise<StorageDeleteResult> {
+		this.#assertNotFrozenForTransfer()
 		const key = normalizeStorageKey(input.key)
 		const deleted = await this.ctx.storage.delete(key)
 		return {
@@ -623,6 +679,12 @@ class StorageRunnerBase extends DurableObject<Env> {
 	}
 
 	async clearStorage(): Promise<StorageClearResult> {
+		this.#assertNotFrozenForTransfer()
+		return await this.clearStorageForTransfer()
+	}
+
+	/** Operator clear for a transfer; works while the storage is frozen. */
+	async clearStorageForTransfer(): Promise<StorageClearResult> {
 		await this.ctx.storage.deleteAll()
 		return { ok: true }
 	}
@@ -632,6 +694,15 @@ class StorageRunnerBase extends DurableObject<Env> {
 	}
 
 	async listValues(input: {
+		prefix?: string | null
+		pageSize?: number
+		startAfter?: string | null
+	}): Promise<StorageListResult> {
+		this.#assertNotFrozenForTransfer()
+		return this.#listEntries(input)
+	}
+
+	async #listEntries(input: {
 		prefix?: string | null
 		pageSize?: number
 		startAfter?: string | null
@@ -680,7 +751,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 			typeof input.maxBytes !== 'number' ||
 			!Number.isFinite(input.maxBytes)
 		) {
-			return await this.listValues({
+			return await this.#listEntries({
 				pageSize: input.pageSize,
 				startAfter: input.startAfter,
 			})
@@ -798,6 +869,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		params?: Array<unknown>
 		writable?: boolean
 	}): Promise<StorageSqlReadCollection> {
+		this.#assertNotFrozenForTransfer()
 		return execStorageSqlQuery(this.ctx.storage, input)
 	}
 
@@ -806,6 +878,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		params?: Array<unknown>
 		maxDatabaseBytes: number
 	}): Promise<StorageWriteWithinLimitResult<StorageSqlReadCollection>> {
+		this.#assertNotFrozenForTransfer()
 		return runWithinDatabaseLimit(
 			this.ctx.storage,
 			input.maxDatabaseBytes,
@@ -821,6 +894,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 	async sqlBatchWithinLimit(
 		input: StorageSqlBatchPayload,
 	): Promise<StorageSqlBatchOutcome> {
+		this.#assertNotFrozenForTransfer()
 		const statements = normalizeStorageSqlBatch(input.statements)
 		let rowsRead = 0
 		try {
@@ -889,6 +963,9 @@ export type StorageRunnerTransferStub = {
 		rows: Array<Array<DumpSqlValue>>
 	}) => Promise<{ written: number }>
 	countSqlRows: () => Promise<Record<string, number>>
+	freezeForTransfer: (payload: { ttlMs: number }) => Promise<{ ok: true }>
+	unfreezeForTransfer: () => Promise<{ ok: true }>
+	clearStorageForTransfer: () => Promise<StorageClearResult>
 }
 
 /**
@@ -943,11 +1020,9 @@ export function storageRunnerRpc(input: {
 				key: string
 				value: unknown
 			}) => Promise<StorageSetResult>
-			setValueWithinLimit: (payload: {
-				key: string
-				value: unknown
-				maxDatabaseBytes: number
-			}) => Promise<StorageWriteWithinLimitResult<StorageSetResult>>
+			setValueWithinLimit: (
+				payload: LimitedSetPayload & { recordWriteTiming?: boolean },
+			) => Promise<LimitedSetResult>
 			deleteValue: (payload: { key: string }) => Promise<StorageDeleteResult>
 			clearStorage: () => Promise<StorageClearResult>
 			getEstimatedBytes: () => Promise<StorageEstimateResult>
@@ -1117,21 +1192,52 @@ export function storageRunnerRpc(input: {
 			refreshOwnedBucketEstimate()
 			return result
 		},
-		setValueWithinLimit: async (payload: {
-			key: string
-			value: unknown
-			maxDatabaseBytes: number
-		}) => {
+		setValueWithinLimit: async (
+			payload: LimitedSetPayload,
+			timing?: Array<ServerTimingEntry>,
+		) => {
+			const startedAt = timing ? Date.now() : 0
 			assertCloneableStorageValue(payload.value)
 			registerOwnedBucket()
+			const dispatchedAt = timing ? Date.now() : 0
+			timing?.push({
+				name: 'storage_set_setup',
+				durationMs: dispatchedAt - startedAt,
+			})
 			const result = await withDeadline(
 				{
 					label: 'runner.set_value_within_limit',
 					timeoutMs: outboundTimeoutMs.durableObject,
 				},
-				() => runner.setValueWithinLimit(payload),
+				() =>
+					runner.setValueWithinLimit(
+						timing ? { ...payload, recordWriteTiming: true } : payload,
+					),
 			)
+			const receivedAt = timing ? Date.now() : 0
 			if (result.withinLimit) recordMeasuredBucketEstimate(result.databaseBytes)
+			if (timing) {
+				timing.push({
+					name: 'storage_set_post_write',
+					durationMs: Date.now() - receivedAt,
+				})
+				const detail = result.writeTiming
+				if (detail) {
+					if (
+						detail.enteredAt >= dispatchedAt &&
+						detail.enteredAt <= receivedAt
+					) {
+						timing.push({
+							name: 'storage_set_to_do_entry',
+							durationMs: detail.enteredAt - dispatchedAt,
+						})
+					}
+					timing.push({
+						name: 'storage_set_sqlite',
+						durationMs: detail.sqliteMs,
+					})
+				}
+			}
 			return result
 		},
 		deleteValue: async (payload: { key: string }) => {
@@ -1727,26 +1833,29 @@ export async function assertStorageRunnerWriteWithinEntitlement(input: {
 async function readStorageEntitlementUsageSnapshot(input: {
 	env: Env
 	userId: OwnerId
+	serverTiming?: Array<ServerTimingEntry>
 }): Promise<StorageEntitlementUsageSnapshot> {
 	const [meterBytes, bucketEstimates] = await Promise.all([
-		readStorageBytesFromUserMeter({
-			db: input.env.APP_DB,
-			env: input.env,
-			userId: input.userId,
-			now: new Date(),
-		}),
-		listUserStorageBucketEstimates({
-			env: input.env,
-			userId: input.userId,
-		}),
+		pushServerTiming(input.serverTiming, 'storage_usage_meter', () =>
+			readStorageBytesFromUserMeter({
+				db: input.env.APP_DB,
+				env: input.env,
+				userId: input.userId,
+				now: new Date(),
+			}),
+		),
+		pushServerTiming(input.serverTiming, 'storage_usage_inventory', () =>
+			listUserStorageBucketUsage({
+				env: input.env,
+				userId: input.userId,
+				serverTiming: input.serverTiming,
+			}),
+		),
 	])
 	return {
 		meterBytes,
 		buckets: new Map(
-			bucketEstimates.map((bucket) => [
-				bucket.storageId,
-				{ kind: bucket.kind, estimatedBytes: bucket.estimatedBytes },
-			]),
+			bucketEstimates.map(({ storageId, ...bucket }) => [storageId, bucket]),
 		),
 	}
 }
@@ -1762,6 +1871,7 @@ async function readStorageBytesOutsideBucket(input: {
 	userId: OwnerId
 	storageId: string
 	cache: StorageBytesEntitlementRunCache
+	serverTiming?: Array<ServerTimingEntry>
 }): Promise<number> {
 	const cache = input.cache
 	if (!cache.usage) {
@@ -1784,32 +1894,40 @@ async function readStorageBytesOutsideBucket(input: {
 			bucketsToProbe.push({ storageId, kind: bucket.kind })
 		}
 	}
-	for (
-		let offset = 0;
-		offset < bucketsToProbe.length;
-		offset += maxConcurrentStorageEstimateReads
-	) {
-		const chunk = bucketsToProbe.slice(
-			offset,
-			offset + maxConcurrentStorageEstimateReads,
+	if (bucketsToProbe.length > 0) {
+		await pushServerTiming(
+			input.serverTiming,
+			'storage_usage_probe',
+			async () => {
+				for (
+					let offset = 0;
+					offset < bucketsToProbe.length;
+					offset += maxConcurrentStorageEstimateReads
+				) {
+					const chunk = bucketsToProbe.slice(
+						offset,
+						offset + maxConcurrentStorageEstimateReads,
+					)
+					const estimates = await readStorageEstimateChunkWithRetry({
+						env: input.env,
+						userId: input.userId,
+						buckets: chunk,
+						reportOperation: 'storage_entitlement_baseline',
+					})
+					for (const [index, estimate] of estimates.entries()) {
+						const storageId = chunk[index]?.storageId
+						if (!storageId) continue
+						cache.bucketBytes.set(storageId, estimate.estimatedBytes)
+						recordStorageBucketEstimate({
+							env: input.env,
+							userId: input.userId,
+							storageId,
+							estimatedBytes: estimate.estimatedBytes,
+						})
+					}
+				}
+			},
 		)
-		const estimates = await readStorageEstimateChunkWithRetry({
-			env: input.env,
-			userId: input.userId,
-			buckets: chunk,
-			reportOperation: 'storage_entitlement_baseline',
-		})
-		for (const [index, estimate] of estimates.entries()) {
-			const storageId = chunk[index]?.storageId
-			if (!storageId) continue
-			cache.bucketBytes.set(storageId, estimate.estimatedBytes)
-			recordStorageBucketEstimate({
-				env: input.env,
-				userId: input.userId,
-				storageId,
-				estimatedBytes: estimate.estimatedBytes,
-			})
-		}
 	}
 	let bytes = usage.meterBytes
 	for (const [storageId, bucket] of usage.buckets) {
@@ -1858,24 +1976,33 @@ export async function writeStorageWithinEntitlement<T>(input: {
 	email: string | null | undefined
 	storageId: string
 	cache?: StorageBytesEntitlementRunCache | null
+	serverTiming?: Array<ServerTimingEntry>
 	method: 'setValueWithinLimit' | 'sqlQueryWithinLimit' | 'sqlBatchWithinLimit'
 	write: (maxDatabaseBytes: number) => Promise<StorageWriteWithinLimitResult<T>>
 	legacyRequested?: () => Promise<number> | number
 	legacyWrite?: () => Promise<T>
 }): Promise<T> {
 	const cache = input.cache ?? createStorageBytesEntitlementRunCache()
-	const limit = await readStorageBytesEntitlementLimit({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		email: input.email,
-	})
-	const outsideBytes = Number.isFinite(limit)
-		? await readStorageBytesOutsideBucket({
-				env: input.env,
+	const limit = await pushServerTiming(
+		input.serverTiming,
+		'storage_limit',
+		() =>
+			readStorageBytesEntitlementLimit({
+				db: input.env.APP_DB,
 				userId: input.userId,
-				storageId: input.storageId,
-				cache,
-			})
+				email: input.email,
+			}),
+	)
+	const outsideBytes = Number.isFinite(limit)
+		? await pushServerTiming(input.serverTiming, 'storage_usage', () =>
+				readStorageBytesOutsideBucket({
+					env: input.env,
+					userId: input.userId,
+					storageId: input.storageId,
+					cache,
+					serverTiming: input.serverTiming,
+				}),
+			)
 		: 0
 	const maxDatabaseBytes = Number.isFinite(limit)
 		? limit - outsideBytes
@@ -1986,6 +2113,7 @@ export function createStorageKodyTools(input: {
 	 * mutating SQL/set calls do not rescan every inventoried bucket.
 	 */
 	entitlementCache?: StorageBytesEntitlementRunCache | null
+	serverTiming?: Array<ServerTimingEntry>
 }) {
 	const runner = storageRunnerRpc({
 		env: input.env,
@@ -1995,7 +2123,7 @@ export function createStorageKodyTools(input: {
 	const writeWithinEntitlement = <T>(
 		write: Pick<
 			Parameters<typeof writeStorageWithinEntitlement<T>>[0],
-			'method' | 'write' | 'legacyRequested' | 'legacyWrite'
+			'method' | 'write' | 'legacyRequested' | 'legacyWrite' | 'serverTiming'
 		>,
 	) =>
 		writeStorageWithinEntitlement<T>({
@@ -2128,18 +2256,20 @@ export function createStorageKodyTools(input: {
 						const key = typeof payload.key === 'string' ? payload.key : ''
 						return await writeWithinEntitlement({
 							method: 'setValueWithinLimit',
+							serverTiming: input.serverTiming,
 							write: (maxDatabaseBytes) =>
-								withDeadline(
-									{
-										label: 'runner.set_value_within_limit',
-										timeoutMs: outboundTimeoutMs.durableObject,
-									},
-									() =>
-										runner.setValueWithinLimit({
-											key,
-											value: payload.value,
-											maxDatabaseBytes,
-										}),
+								pushServerTiming(input.serverTiming, 'storage_set_rpc', () =>
+									withDeadline(
+										{
+											label: 'runner.set_value_within_limit',
+											timeoutMs: outboundTimeoutMs.durableObject,
+										},
+										() =>
+											runner.setValueWithinLimit(
+												{ key, value: payload.value, maxDatabaseBytes },
+												input.serverTiming,
+											),
+									),
 								),
 							legacyRequested: async () => {
 								const existing = await withDeadline(
@@ -2264,6 +2394,7 @@ export function createPackageStorageKodyTools(input: {
 	userId: OwnerId
 	email?: string | null
 	grantedPackageIds: ReadonlySet<string>
+	serverTiming?: Array<ServerTimingEntry>
 	/**
 	 * The run's own package (null for ad hoc execute). Calls through the
 	 * generic dispatcher act as this package; calls through a trusted
@@ -2292,6 +2423,7 @@ export function createPackageStorageKodyTools(input: {
 			storageId: buildPackageStorageId(packageId),
 			writable: true,
 			entitlementCache,
+			serverTiming: input.serverTiming,
 		})
 		if (!storageSet || !storageDelete || !storageClear || !storageSqlBatch) {
 			// createStorageKodyTools only omits these when writable is false.

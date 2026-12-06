@@ -49,6 +49,18 @@ async function ensureSchema(db: D1Database) {
 		}
 	}
 	await db
+		.prepare(
+			`CREATE TABLE IF NOT EXISTS package_owner_redirects (
+				old_owner_id TEXT NOT NULL,
+				old_slug TEXT NOT NULL,
+				package_id TEXT NOT NULL,
+				transfer_id TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				PRIMARY KEY (old_owner_id, old_slug)
+			)`,
+		)
+		.run()
+	await db
 		.prepare(`DELETE FROM saved_packages WHERE user_id IN (?, ?)`)
 		.bind(userId, otherUserId)
 		.run()

@@ -154,6 +154,10 @@
 		},
 		{ "tag": "files-v1", "new_sqlite_classes": ["FileStore"] },
 		{ "tag": "file-rooms-v1", "new_sqlite_classes": ["FileRoom"] },
+		{
+			"tag": "app-rate-limits-v1",
+			"new_sqlite_classes": ["PackageAppRateLimitBucket"],
+		},
 	],
 	"observability": {
 		"enabled": true,
@@ -197,6 +201,11 @@
 					"class_name": "DynamicCallableWorkflow",
 					"script_name": "kody-runtime",
 				},
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-platform-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
+				},
 			],
 			"durable_objects": {
 				"bindings": [
@@ -230,6 +239,10 @@
 						"name": "FILE_STORE",
 					},
 					{ "class_name": "FileRoom", "name": "FILE_ROOM" },
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+					},
 					{
 						"class_name": "StripePlanRefresh",
 						"name": "STRIPE_PLAN_REFRESH",
@@ -285,6 +298,10 @@
 				},
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
+				},
+				{
+					// Credential-use scan results for org transfer apply workflows.
+					"binding": "CREDENTIAL_USE_CACHE_KV",
 				},
 			],
 			"r2_buckets": [
@@ -501,6 +518,10 @@
 				},
 				{ "tag": "files-v1", "new_sqlite_classes": ["FileStore"] },
 				{ "tag": "file-rooms-v1", "new_sqlite_classes": ["FileRoom"] },
+				{
+					"tag": "app-rate-limits-v1",
+					"new_sqlite_classes": ["PackageAppRateLimitBucket"],
+				},
 			],
 			"worker_loaders": [
 				{
@@ -516,6 +537,11 @@
 					"name": "kody-runtime-preview-dynamic-callable-workflows",
 					"class_name": "DynamicCallableWorkflow",
 					"script_name": "kody-runtime",
+				},
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-platform-preview-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
 				},
 			],
 			"durable_objects": {
@@ -549,6 +575,10 @@
 						"name": "FILE_STORE",
 					},
 					{ "class_name": "FileRoom", "name": "FILE_ROOM" },
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+					},
 					{
 						"class_name": "StripePlanRefresh",
 						"name": "STRIPE_PLAN_REFRESH",
@@ -603,6 +633,10 @@
 				},
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
+				},
+				{
+					// Credential-use scan results for org transfer apply workflows.
+					"binding": "CREDENTIAL_USE_CACHE_KV",
 				},
 			],
 			"r2_buckets": [

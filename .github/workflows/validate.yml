@@ -196,6 +196,21 @@ jobs:
         with:
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
+      - &resolve-validation-base
+        name: Resolve validation base
+        env:
+          EVENT_BASE:
+            ${{ github.event.merge_group.base_sha || github.event.before || ''
+            }}
+        run: |
+          set -euo pipefail
+          base="$EVENT_BASE"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # Use the base of the checked-out merge tree, not the event payload.
+            base="$(git rev-parse 'HEAD^1')"
+          fi
+          echo "MIGRATION_VALIDATION_BASE=$base" >> "$GITHUB_ENV"
+
       # Keep running sibling static checks after a failure (same as local
       # `npm run validate`), unless the job was cancelled.
       - name: ✨ Format
@@ -273,13 +288,9 @@ jobs:
 
       - name: Check both Worker bundle skew directions
         if: steps.worker_bundles.outcome == 'success'
-        env:
-          SKEW_BASE:
-            ${{ github.event.pull_request.base.sha ||
-            github.event.merge_group.base_sha || github.event.before || '' }}
         run: |
           set -euo pipefail
-          base="$SKEW_BASE"
+          base="${MIGRATION_VALIDATION_BASE:-}"
           if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
             base="$(git rev-parse HEAD^)"
           fi
@@ -333,21 +344,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run migrations:check
         env:
-          # PRs and merge groups trust the fetched base SHA; main pushes trust the pre-push SHA.
-          # The validator rejects this value if it resolves to HEAD.
-          MIGRATION_VALIDATION_BASE: >-
-            ${{ github.event.pull_request.base.sha ||
-            github.event.merge_group.base_sha || github.event.before || '' }}
           # Advisory open-PR migration prefix scan. Missing auth skips it and
           # does not fail this step.
           GH_TOKEN: ${{ github.token }}
 
       - name: Check migration expand and contract
         if: ${{ !cancelled() }}
-        env:
-          MIGRATION_VALIDATION_BASE: >-
-            ${{ github.event.pull_request.base.sha ||
-            github.event.merge_group.base_sha || github.event.before || '' }}
         run: node tools/ci/migration-contract.ts
 
       - name: 📚 Docs
@@ -413,13 +415,13 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🧪 Node (${{ matrix.shard }}/2)
+    name: 🧪 Node (${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
-      NODE_TEST_SHARD: ${{ matrix.shard }}/2
+      NODE_TEST_SHARD: ${{ matrix.shard }}/3
     timeout-minutes: 15
     needs: tested_tree
     if: >-
@@ -452,14 +454,13 @@ jobs:
           worker-env: 'true'
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
+      - *resolve-validation-base
+
       - name: 🧪 Node unit tests
         run: npm run test:node
         env:
           KODY_TEST_MODULE_MAP_OUT:
             ${{ github.workspace }}/.tmp/test-module-map/node-unit.json
-          MIGRATION_VALIDATION_BASE: >-
-            ${{ github.event.pull_request.base.sha ||
-            github.event.merge_group.base_sha || github.event.before || '' }}
 
       # Pre-push picks related tests from which modules each test loaded here
       # (tools/test-module-map.ts).
@@ -490,7 +491,7 @@ jobs:
           dur=$((end - start))
           {
             echo "### Job wall-clock"
-            echo "- job: node-${{ matrix.shard }}/2"
+            echo "- job: node-${{ matrix.shard }}/3"
             echo "- runner: \`${RUNNER_NAME:-unknown}\`"
             echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
             echo "- duration_seconds: **${dur}**"
@@ -500,21 +501,22 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: ☁️ Workers (${{ matrix.shard }}/2)
+    name: ☁️ Workers (${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
-      WORKERS_TEST_SHARD: ${{ matrix.shard }}/2
+      WORKERS_TEST_SHARD: ${{ matrix.shard }}/3
     # Room for one ≤780s attempt + setup. A budget timeout retries on a fresh
     # runner in workers_retry, with its own budget (#3763).
     timeout-minutes: 20
     # One output per shard: matrix legs merge distinct output names. The gate
-    # reads both and fails closed when one is missing.
+    # reads all three and fails closed when one is missing.
     outputs:
       outcome_1: ${{ steps.attempt.outputs.outcome_1 }}
       outcome_2: ${{ steps.attempt.outputs.outcome_2 }}
+      outcome_3: ${{ steps.attempt.outputs.outcome_3 }}
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
@@ -578,7 +580,7 @@ jobs:
           dur=$((end - start))
           {
             echo "### Job wall-clock"
-            echo "- job: workers-${{ matrix.shard }}/2"
+            echo "- job: workers-${{ matrix.shard }}/3"
             echo "- runner: \`${RUNNER_NAME:-unknown}\`"
             echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
             echo "- duration_seconds: **${dur}**"
@@ -591,13 +593,13 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: ☁️ Workers retry (${{ matrix.shard }}/2)
+    name: ☁️ Workers retry (${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
-      WORKERS_TEST_SHARD: ${{ matrix.shard }}/2
+      WORKERS_TEST_SHARD: ${{ matrix.shard }}/3
       WORKERS_ATTEMPT: '2'
       RETRY:
         ${{ needs.workers.outputs[format('outcome_{0}', matrix.shard)] ==
@@ -606,12 +608,14 @@ jobs:
     outputs:
       outcome_1: ${{ steps.attempt.outputs.outcome_1 }}
       outcome_2: ${{ steps.attempt.outputs.outcome_2 }}
+      outcome_3: ${{ steps.attempt.outputs.outcome_3 }}
     needs: [tested_tree, workers]
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
       (github.event_name != 'pull_request' || github.event.pull_request.draft ==
       false) && (needs.workers.outputs.outcome_1 == 'timeout' ||
-      needs.workers.outputs.outcome_2 == 'timeout')
+      needs.workers.outputs.outcome_2 == 'timeout' ||
+      needs.workers.outputs.outcome_3 == 'timeout')
     steps:
       # Self-driving attempt budget (tools/ci/enforce-unit-job-budget.ts):
       # each Workers suite attempt soft-caps at the hard ceiling (780s);
@@ -675,7 +679,7 @@ jobs:
           dur=$((end - start))
           {
             echo "### Job wall-clock"
-            echo "- job: workers-retry-${{ matrix.shard }}/2"
+            echo "- job: workers-retry-${{ matrix.shard }}/3"
             echo "- runner: \`${RUNNER_NAME:-unknown}\`"
             echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
             echo "- duration_seconds: **${dur}**"
@@ -728,16 +732,16 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🎭 E2E (${{ matrix.shard }}/2)
+    name: 🎭 E2E (${{ matrix.shard }}/6)
     # Each shard owns its own runner (and D1 file), so shards never share
     # SQLITE_BUSY. Keep workers: 1 inside a shard (playwright.config.ts).
-    # Two shards split ~420s of pruned tests with ~35s setup per runner.
+    # The Playwright reporter assigns whole specs using measured runtimes.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
-      E2E_SHARD: ${{ matrix.shard }}/2
+      E2E_SHARD: ${{ matrix.shard }}/6
     # Room for one shard plus one permitted workerd-crash
     # retry.
     timeout-minutes: 25
@@ -840,7 +844,7 @@ jobs:
           dur=$((end - start))
           {
             echo "### Job wall-clock"
-            echo "- job: e2e-${{ matrix.shard }}/2"
+            echo "- job: e2e-${{ matrix.shard }}/6"
             echo "- runner: \`${RUNNER_NAME:-unknown}\`"
             echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
             echo "- duration_seconds: **${dur}**"
@@ -854,7 +858,11 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🖼️ UI verify
+    name: 🖼️ UI verify (${{ matrix.shard }}/2)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     timeout-minutes: 25
     needs: tested_tree
     if: >-
@@ -882,9 +890,11 @@ jobs:
       # Same workerd / Vite webServer crash retry as the E2E shards; real
       # check failures never retry.
       - name: 🖼️ npm run ui:verify
+        env:
+          UI_VERIFY_SHARD: ${{ matrix.shard }}/2
         run: |
           set -u
-          npm run ui:verify 2>&1 | tee ui-verify-attempt-1.log
+          npm run ui:verify -- --fully-parallel --shard="$UI_VERIFY_SHARD" 2>&1 | tee ui-verify-attempt-1.log
           status=${PIPESTATUS[0]}
           if [ "$status" -eq 0 ]; then
             exit 0
@@ -893,7 +903,7 @@ jobs:
             exit "$status"
           fi
           echo "::warning::Playwright webServer died on start or mid-run; retrying ui:verify once with a fresh server."
-          npm run ui:verify
+          npm run ui:verify -- --fully-parallel --shard="$UI_VERIFY_SHARD"
 
       - name: 📝 Report summary
         if: ${{ !cancelled() }}
@@ -908,7 +918,7 @@ jobs:
         timeout-minutes: 3
         uses: actions/upload-artifact@v6
         with:
-          name: ui-verify
+          name: ui-verify-${{ matrix.shard }}
           path: .tmp/ui-verify
           if-no-files-found: ignore
           retention-days: 14
@@ -916,6 +926,7 @@ jobs:
   e2e_report:
     runs-on: ubuntu-latest
     name: 🎭 E2E Report
+    continue-on-error: true
     timeout-minutes: 10
     needs:
       - e2e
@@ -1219,7 +1230,6 @@ jobs:
       - workers
       - mcp
       - e2e
-      - e2e_report
       - ui_verify
       - cli
       - cli_windows
@@ -1288,7 +1298,7 @@ jobs:
           def main():
               payload = json.loads(os.environ["JOBS_JSON"])
               jobs = payload.get("jobs", [])
-              # Sharded E2E jobs are named "🎭 E2E (1/2)" … "🎭 E2E (2/2)" (or
+              # Sharded E2E jobs are named "🎭 E2E (1/6)" … "🎭 E2E (6/6)" (or
               # nested under validate-bench). Match any job whose leaf starts
               # with "🎭 E2E (" so timings stay accurate after the split.
               e2e_prefix = "🎭 E2E ("
@@ -1411,8 +1421,9 @@ jobs:
                       append_job_row(leaf, job)
               else:
                   append_job_row("🎭 E2E", None)
-              for name in ("🎭 E2E Report", "🧰 CLI"):
-                  append_job_row(name, find_job(name))
+              for job in find_sharded_jobs("🖼️ UI verify ("):
+                  append_job_row((job.get("name") or "").split(" / ")[-1], job)
+              append_job_row("🧰 CLI", find_job("🧰 CLI"))
               wall = (
                   int((latest - earliest).total_seconds())
                   if earliest and latest

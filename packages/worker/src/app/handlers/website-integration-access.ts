@@ -39,6 +39,7 @@ export async function requireWebsiteIntegrationPermission(input: {
 	action: string
 	/** Check one connection (grants count); omit for org-wide app config. */
 	connectionName?: string
+	denialHint?: string
 }) {
 	const request = input.user.request
 	try {
@@ -71,7 +72,7 @@ export async function requireWebsiteIntegrationPermission(input: {
 			? `the ${request.org.slug} organization`
 			: 'this organization'
 		throw new PermissionDeniedError(
-			`You can't ${input.action} in ${org}. That needs ${input.permission}; ask an org Owner to grant it, or pick an organization where you have it.`,
+			`You can't ${input.action} in ${org}. That needs ${input.permission}. ${input.denialHint ?? 'Ask an org Owner to grant it, or pick an organization where you have it.'}`,
 			{ permission: input.permission, cause: error },
 		)
 	}
@@ -88,6 +89,8 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 	config: OauthAppConfigInput
 	clientSecret?: string | null
 }) {
+	const denialHint =
+		'To use your own account, choose Connect your own account on the organization’s OAuth app. If there is no app yet, ask an Owner to set one up.'
 	if (!input.clientSecret?.trim()) {
 		const reused = await findOauthAppReusedByConfig({
 			env: input.env,
@@ -122,6 +125,7 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 				permission: 'integration:write',
 				action: 'replace this connection',
 				connectionName,
+				denialHint,
 			})
 			return
 		}
@@ -131,6 +135,7 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 		user: input.user,
 		permission: 'integration:write',
 		action: 'add or change OAuth apps',
+		denialHint,
 	})
 }
 

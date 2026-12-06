@@ -34,6 +34,8 @@ import {
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import type { ServerTimingEntry } from '#worker/server-timing.ts'
+import { ecpStorageInventoryRegionPattern } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -507,30 +509,14 @@ export async function listUserStorageBucketIds(input: {
 export async function listUserStorageBucketEstimates(input: {
 	env: Env
 	userId: OwnerId
-}): Promise<
-	Array<{
+	serverTiming?: Array<ServerTimingEntry>
+}) {
+	const rows = await readStorageInventoryRows<{
 		storageId: string
-		kind: StorageBucketKind
+		kind: string
 		estimatedBytes: number | null
-	}>
-> {
-	// Read on every entitlement baseline: retry D1 blips (lock, export,
-	// overload) instead of failing the write on the first one.
-	const result = await runD1WithRetry(() =>
-		input.env.APP_DB.prepare(
-			`SELECT storage_id AS storageId, kind, estimated_bytes AS estimatedBytes
-		FROM user_storage_buckets
-		WHERE user_id = ?${andLiveDeletedAtSql()}
-		ORDER BY storage_id ASC`,
-		)
-			.bind(input.userId)
-			.all<{
-				storageId: string
-				kind: string
-				estimatedBytes: number | null
-			}>(),
-	)
-	return (result.results ?? []).map((row) => ({
+	}>(input, 'storage_id AS storageId, kind, estimated_bytes AS estimatedBytes')
+	return rows.map((row) => ({
 		storageId: row.storageId,
 		kind: normalizeInventoriedStorageBucketKind(row.kind),
 		estimatedBytes:
@@ -538,6 +524,123 @@ export async function listUserStorageBucketEstimates(input: {
 				? row.estimatedBytes
 				: null,
 	}))
+}
+
+export type StorageBucketUsage =
+	| { estimatedBytes: number }
+	| { estimatedBytes: null; kind: StorageBucketKind }
+
+/** Known estimates need only a byte count; only live probes need a kind. */
+export async function listUserStorageBucketUsage(input: {
+	env: Env
+	userId: OwnerId
+	serverTiming?: Array<ServerTimingEntry>
+}): Promise<Array<{ storageId: string } & StorageBucketUsage>> {
+	const rows = await readStorageInventoryRows<{
+		id: string
+		v: string | number
+	}>(
+		input,
+		`storage_id AS id, CASE
+			WHEN typeof(estimated_bytes) IN ('integer', 'real') AND estimated_bytes >= 0
+			THEN estimated_bytes ELSE kind END AS v`,
+	)
+	return rows.map(({ id, v }) =>
+		typeof v === 'number'
+			? { storageId: id, estimatedBytes: v }
+			: {
+					storageId: id,
+					estimatedBytes: null,
+					kind: normalizeInventoriedStorageBucketKind(v),
+				},
+	)
+}
+
+async function readStorageInventoryRows<T>(
+	input: {
+		env: Env
+		userId: OwnerId
+		serverTiming?: Array<ServerTimingEntry>
+	},
+	projection: string,
+): Promise<Array<T>> {
+	// Read on every entitlement baseline: retry D1 blips (lock, export,
+	// overload) instead of failing the write on the first one.
+	const timing = input.serverTiming
+	let retries = 0
+	let backoffMs = 0
+	const result = await runD1WithRetry(
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT ${projection}
+		FROM user_storage_buckets
+		WHERE user_id = ?${andLiveDeletedAtSql()}
+		ORDER BY storage_id ASC`,
+			)
+				.bind(input.userId)
+				.all<T>(),
+		timing
+			? {
+					onRetry(delayMs) {
+						retries++
+						backoffMs += delayMs
+					},
+				}
+			: undefined,
+	)
+	if (timing) {
+		const meta = result.meta
+		const sqlMs = meta?.timings?.sql_duration_ms ?? meta?.duration
+		const region = meta?.served_by_region
+		const primary = meta?.served_by_primary
+		const rowsRead = meta?.rows_read
+		if (typeof sqlMs === 'number' && Number.isFinite(sqlMs) && sqlMs >= 0) {
+			timing.push({
+				name: 'storage_inventory_sql',
+				durationMs: sqlMs,
+				precision: 3,
+			})
+		}
+		if (
+			typeof region === 'string' &&
+			ecpStorageInventoryRegionPattern.test(region)
+		) {
+			timing.push({
+				name: 'storage_inventory_region',
+				durationMs: 0,
+				desc: region,
+			})
+		}
+		if (typeof primary === 'boolean') {
+			timing.push({
+				name: 'storage_inventory_primary',
+				durationMs: Number(primary),
+			})
+		}
+		if (
+			typeof rowsRead === 'number' &&
+			Number.isSafeInteger(rowsRead) &&
+			rowsRead >= 0
+		) {
+			timing.push({ name: 'storage_inventory_rows_read', durationMs: rowsRead })
+		}
+		const attempts = meta?.total_attempts
+		if (
+			typeof attempts === 'number' &&
+			Number.isSafeInteger(attempts) &&
+			attempts > 0
+		) {
+			timing.push({
+				name: 'storage_inventory_d1_retries',
+				durationMs: attempts - 1,
+			})
+		}
+		timing.push(
+			{ name: 'storage_inventory_retries', durationMs: retries },
+			{ name: 'storage_inventory_backoff', durationMs: backoffMs },
+		)
+	}
+	return result.results ?? []
 }
 
 /** Human labels for inventoried bucket kinds (no raw storage ids). */

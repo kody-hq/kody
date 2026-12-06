@@ -1,4 +1,5 @@
 import type { JobRecord } from '@kody-internal/shared/jobs/types.ts'
+import { readPublishedPayloadText } from '#worker/package-runtime/published-payload-kv.ts'
 import {
 	formatWasmExport,
 	formatWasmImport,
@@ -374,7 +375,7 @@ async function inspectPayload(input: {
 	if (!input.kv) return emptyEvidence({ ...base, status: 'kv_unavailable' })
 	let raw: string | null
 	try {
-		raw = await input.kv.get(input.kvKey, 'text')
+		raw = await readPublishedPayloadText(input.kv, input.kvKey)
 	} catch (error) {
 		reportHandledError('inspect-payload-kv-read', error)
 		return emptyEvidence({ ...base, status: 'kv_unavailable' })

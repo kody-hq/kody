@@ -102,6 +102,24 @@ function parseLocalKodyCookieDropped(
  * Everything else stays in `runtime.log` only. A block ends at the next unindented line, or once
  * `idleMs` passes without more output.
  */
+/**
+ * Wrangler's local ProxyWorker can log a transient `Network connection lost`
+ * error for `POST /v1/capability-proxy/call` during startup/publish while
+ * `local-kody.ts` retries the poll and succeeds. Wrangler prints it as one
+ * `Error inside ProxyWorker ...: <method> <url> ...: <cause>` header line.
+ * Keep it in `runtime.log`, not as a user-facing app error. Only the header
+ * counts, so an app error that mentions these strings in its details still
+ * surfaces.
+ */
+function isTransientLocalCapabilityProxyDisconnect(message: string): boolean {
+	const header = message.split('\n', 1)[0] ?? ''
+	return (
+		header.startsWith('Error inside ProxyWorker') &&
+		header.includes('/v1/capability-proxy/call') &&
+		header.includes('Network connection lost')
+	)
+}
+
 export function createLocalKodyLogParser(
 	onEvent: (event: LocalKodyLogEvent) => void,
 	options: { idleMs?: number } = {},
@@ -122,17 +140,19 @@ export function createLocalKodyLogParser(
 				.filter((line) => line.trim())
 				.map((line) => /^\s*/.exec(line)?.[0].length ?? 0),
 		)
+		const message = [
+			lines[0],
+			...lines
+				.slice(1)
+				.map((line) => (line.trim() ? line.slice(indent) : ''))
+				.filter((line, index) => index > 0 || line),
+		].join('\n')
+		if (isTransientLocalCapabilityProxyDisconnect(message)) return
 		onEvent({
 			type: 'log',
 			source: 'workerd',
 			level: 'error',
-			message: [
-				lines[0],
-				...lines
-					.slice(1)
-					.map((line) => (line.trim() ? line.slice(indent) : ''))
-					.filter((line, index) => index > 0 || line),
-			].join('\n'),
+			message,
 			request: null,
 		})
 	}

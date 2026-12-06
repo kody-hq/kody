@@ -1095,6 +1095,9 @@ test.each([
 			atMs,
 			ms: 10,
 			writeLeaseMs: 8,
+			storageSetToDoEntryMs: 2,
+			storageInventoryPrimary: false,
+			storageInventoryRegion: 'WNAM',
 			payload: 'discarded',
 		}))
 		for (

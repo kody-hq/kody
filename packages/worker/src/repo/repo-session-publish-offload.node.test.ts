@@ -23,6 +23,7 @@ import type * as PublishedBundleArtifactsModule from '#worker/package-runtime/pu
 import type * as SavedPackageRepo from '#worker/package-registry/repo.ts'
 import type * as CredentialNeedsApproval from '#worker/credentials/credential-needs-approval.ts'
 import type * as StorageBuckets from '#worker/storage-buckets/service.ts'
+import { loadStagedPublishWorkFiles } from './publish-work.ts'
 import {
 	repoSessionMockModule as mockModule,
 	publishedBundleArtifactsRepoSessionMocks,
@@ -568,7 +569,11 @@ function largestStagedChunkBytes(kv: ReturnType<typeof createFakeKv>) {
 		0,
 		...kv.put.mock.calls
 			.filter(([key]) => String(key).includes(':chunk:'))
-			.map(([, value]) => (value as ArrayBuffer).byteLength),
+			.map(([, value]) =>
+				typeof value === 'string'
+					? Buffer.byteLength(value)
+					: (value as ArrayBuffer).byteLength,
+			),
 	)
 }
 
@@ -775,24 +780,23 @@ test('repoRunChecks stages only what .kodyignore keeps, while the tree hash stil
 
 	expect(result.ok).toBe(true)
 	expect(result.treeHash).toBe(await workspaceTreeHash(files))
-	const stagedChunks = new Map<string, Array<Uint8Array>>()
+	const stagedKv = createFakeKv()
+	const stagingKeys = new Set<string>()
 	for (const [key, value] of kv.put.mock.calls) {
-		const [base] = String(key).split(':chunk:')
-		if (base === key) continue
-		stagedChunks.set(base!, [
-			...(stagedChunks.get(base!) ?? []),
-			new Uint8Array(value as ArrayBuffer),
-		])
+		if (typeof key !== 'string' || !key.startsWith('repo-checks-staging:'))
+			continue
+		stagedKv.store.set(key, value)
+		if (!key.includes(':chunk:')) stagingKeys.add(key)
 	}
-	const stagedTrees = [...stagedChunks.values()]
-		.map(
-			(chunks) =>
-				JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))) as {
-					files?: Record<string, string>
-				},
-		)
-		.filter((value) => value.files)
-	expect(stagedTrees.map((tree) => Object.keys(tree.files!).sort())).toEqual([
+	const stagedTrees = await Promise.all(
+		[...stagingKeys].map((stagingKey) =>
+			loadStagedPublishWorkFiles({
+				kv: stagedKv as unknown as KVNamespace,
+				stagingKey,
+			}),
+		),
+	)
+	expect(stagedTrees.map((tree) => Object.keys(tree!.files).sort())).toEqual([
 		Object.keys(kept).sort(),
 	])
 	const checksInput = mockModule.runRepoChecks.mock.calls.at(-1)?.[0] as {

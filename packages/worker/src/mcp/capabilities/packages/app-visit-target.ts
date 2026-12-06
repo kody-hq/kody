@@ -144,8 +144,10 @@ export async function resolveAppVisitTarget(
 	const { owner } = visit
 
 	// A custom domain the caller named stays the app's host, so links
-	// the app builds from the request point back at that domain.
-	const customMount = visit.retiredSlug ? null : requested.customMount
+	// the app builds from the request point back at that domain. A moved app is served on its current org's host, never the old org's
+	// shared custom domain.
+	const customMount =
+		visit.retiredSlug || visit.movedFromHost ? null : requested.customMount
 	const packageAppOrigin = getPackageAppBaseUrl({ env: ctx.env })
 	const hosted = resolveHostedPackageAppLocation({
 		packageAppBaseUrl: packageAppOrigin,

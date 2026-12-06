@@ -6,6 +6,10 @@ import {
 } from '@kody-internal/shared/chunk.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import {
+	deletePublishedSourceSnapshotsForSource,
+	deleteUnreferencedPublishedBundlesForSource,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
 	repoSessionIndexNamespace,
 	type RepoSessionIndexEnv,
 } from './repo-session-index-client.ts'
@@ -644,12 +648,35 @@ export async function listEntitySourcesForExternalReconcile(
 }
 
 export async function deleteEntitySource(
-	env: { APP_DB: D1Database } & Partial<RepoSessionIndexEnv>,
+	env: {
+		APP_DB: D1Database
+		BUNDLE_ARTIFACTS_KV?: KVNamespace
+	} & Partial<RepoSessionIndexEnv>,
 	input: {
 		id: string
 		userId: OwnerId
 	},
 ): Promise<boolean> {
+	const kv = env.BUNDLE_ARTIFACTS_KV
+	if (kv && typeof kv.list === 'function') {
+		const owned = await env.APP_DB.prepare(
+			`SELECT 1 FROM entity_sources WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+		)
+			.bind(input.id, input.userId)
+			.first()
+		if (!owned) return false
+		await deletePublishedSourceSnapshotsForSource(kv, input.id)
+		const { results } = await env.APP_DB.prepare(
+			`SELECT kv_key FROM published_bundle_artifacts WHERE source_id = ?`,
+		)
+			.bind(input.id)
+			.all<{ kv_key: string }>()
+		await deleteUnreferencedPublishedBundlesForSource({
+			kv,
+			sourceId: input.id,
+			referencedKeys: (results ?? []).map((row) => row.kv_key),
+		})
+	}
 	if (repoSessionIndexNamespace(env as RepoSessionIndexEnv)) {
 		await deleteRepoSessionsBySourceForUser(env as RepoSessionIndexEnv, {
 			userId: input.userId,

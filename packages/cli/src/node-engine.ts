@@ -19,6 +19,20 @@ export function assertNodeEngine(
 	)
 }
 
+/**
+ * Why the `node` at `nodePath` cannot run this CLI, with the fix, or null when
+ * it can. A stable Node.js alias can move to another major after an upgrade.
+ */
+export function unsupportedNodeMessage(input: {
+	version: string
+	nodePath: string
+	cliVersion: string
+}) {
+	const parsed = parseNodeVersion(input.version)
+	if (parsed && compareVersions(parsed, minimumNodeVersion) >= 0) return null
+	return `kody ${input.cliVersion} needs Node.js ${minimumNodeLabel} or newer, but ${input.nodePath} is v${input.version.trim() || 'unknown'}. Install Node.js ${minimumNodeLabel} or newer, then run: kody daemon install`
+}
+
 export const localExecuteNodeEngine = {
 	command: 'execute --local',
 	reason: 'Local execute runs your module in workerd.',

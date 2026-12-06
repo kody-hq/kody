@@ -34,6 +34,11 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		mockModule.resolveSavedPackageRef(...args),
 	getSavedPackageByName: (...args: Array<unknown>) =>
 		mockModule.getSavedPackageByName(...args),
+	findSavedPackageIdByOwnerRedirect: async () => null,
+}))
+
+vi.mock('#worker/identity/user-lookup.ts', () => ({
+	findPublicOwnerIdentityByHandle: async () => null,
 }))
 
 vi.mock('#worker/orgs/repo.ts', () => ({

@@ -569,7 +569,7 @@ export function renderCredentialDetail(input: {
 				? renderField(
 						'Fill placement',
 						<div css={{ display: 'grid', gap: spacing.xs }}>
-							{credential.scope === 'org' ? (
+							{credential.scope === 'org' || detail?.pinned?.canWrite ? (
 								<>
 									<CredentialFillPlacementEditor
 										key={`${credential.id}:placement`}
@@ -628,6 +628,7 @@ export function renderCredentialDetail(input: {
 				editOrgSlug={input.editOrgSlug}
 				packages={accessPackages}
 				packagesById={packagesById}
+				editPinnedOAuth={detail?.pinned?.canWrite}
 			/>
 
 			{credential.scope === 'personal' || !input.teamOrg
@@ -741,7 +742,9 @@ export function renderCredentialDetail(input: {
 
 			<p css={mutedCss}>Values never appear here.</p>
 
-			{credential.kind === 'oauth' || credential.kind === 'mcp' ? (
+			{(credential.kind === 'oauth' || credential.kind === 'mcp') &&
+			(!detail?.pinned || detail.pinned.canWrite) &&
+			!detail?.renameUnavailable ? (
 				<CredentialRenameEditor
 					key={`rename-${credential.id}`}
 					credentialId={credential.id}
@@ -757,7 +760,7 @@ export function renderCredentialDetail(input: {
 				editOrgSlug={input.editOrgSlug}
 				manageHref={input.manageHref}
 				listHref={input.listHref}
-				label={editLabel(credential.kind)}
+				label={detail?.pinned ? 'View OAuth app' : editLabel(credential.kind)}
 			/>
 		</section>
 	)

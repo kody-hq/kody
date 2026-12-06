@@ -232,6 +232,7 @@ export function renderConnectStep(input: {
 	/** Explicit `?org=` target, carried into the copied scope prompt. */
 	orgSlug?: string | null
 	onEditCredentials?: () => void
+	connectLabel?: string
 }) {
 	return (
 		<section css={cardCss}>
@@ -262,9 +263,10 @@ export function renderConnectStep(input: {
 						input.onConnect()
 					}}
 				>
-					{input.config.flow === 'device'
-						? 'Start device authorization'
-						: `Continue to ${input.config.provider}`}
+					{input.connectLabel ??
+						(input.config.flow === 'device'
+							? 'Start device authorization'
+							: `Continue to ${input.config.provider}`)}
 				</Button>
 			)}
 			{input.onEditCredentials ? (

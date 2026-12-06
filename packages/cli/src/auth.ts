@@ -157,8 +157,10 @@ function deviceCredentials(input: {
 	scopes: Array<string>
 	previous?: StoredCredentials
 	org?: string
+	orgBinding?: 'org' | 'user'
 }): StoredCredentials {
 	const org = input.org ?? input.previous?.org
+	const orgBinding = input.orgBinding ?? input.previous?.orgBinding
 	return {
 		version: 1,
 		mcpUrl: input.mcpUrl,
@@ -173,6 +175,7 @@ function deviceCredentials(input: {
 		tokenType: 'bearer',
 		expiresAt: input.expiresAt,
 		scope: input.scopes.join(' '),
+		...(orgBinding ? { orgBinding } : {}),
 	}
 }
 
@@ -186,6 +189,7 @@ async function mintDeviceToken(input: {
 	expiresAt?: number
 	scopes: Array<string>
 	loginOrg?: string
+	orgBinding?: 'org' | 'user'
 }> {
 	const minted = await openApiRequest({
 		token: input.oauthAccessToken,
@@ -203,6 +207,7 @@ async function mintDeviceToken(input: {
 		expires_at?: unknown
 		scopes?: unknown
 		login_org?: { slug?: unknown } | null
+		org_binding?: unknown
 	}
 	if (
 		typeof record.token !== 'string' ||
@@ -223,16 +228,22 @@ async function mintDeviceToken(input: {
 		typeof record.login_org?.slug === 'string' && record.login_org.slug.trim()
 			? record.login_org.slug.trim()
 			: undefined
+	const orgBinding =
+		record.org_binding === 'user' || record.org_binding === 'org'
+			? record.org_binding
+			: undefined
 	return {
 		token: record.token,
 		...(Number.isFinite(expiresAt) ? { expiresAt } : {}),
 		scopes,
 		...(loginOrg ? { loginOrg } : {}),
+		...(orgBinding ? { orgBinding } : {}),
 	}
 }
 
 export async function refreshStoredCredentials(input: {
 	credentials: StoredCredentials
+	org?: string
 	backend?: SecretBackend
 	resolution?: StoreResolution
 	now?: number
@@ -271,6 +282,7 @@ export async function refreshStoredCredentials(input: {
 		scopes: device.scopes,
 		previous: credentials,
 		org: credentials.org ?? device.loginOrg,
+		orgBinding: device.orgBinding,
 	})
 	saveCredentials(next, input.backend, input.resolution, { activate: false })
 	return next
@@ -331,6 +343,7 @@ export async function ensureFreshCredentials(input: {
 	mcpUrl?: string
 	apiUrl?: string
 	org?: string
+	allowUserOwnedFallback?: boolean
 	backend?: SecretBackend
 	resolution?: StoreResolution
 	now?: number
@@ -353,11 +366,14 @@ export async function ensureFreshCredentials(input: {
 	})
 	const credentials = loadCredentials(mcpUrl, input.backend, input.resolution, {
 		org: input.org,
+		allowUserOwnedFallback:
+			input.allowUserOwnedFallback ??
+			process.env.KODY_CREDENTIAL_SOURCE !== 'login',
 	})
 	if (!credentials) {
 		if (input.org) {
 			throw new Error(
-				`No login stored for org "${input.org}". Run \`kody login --org ${input.org}\` (or \`kody org use ${input.org}\` after logging in).`,
+				`No login stored for org "${input.org}". Run \`kody login --org ${input.org}\` (or \`kody auth bootstrap --code …\` / \`kody org use ${input.org}\` after logging in).`,
 			)
 		}
 		throw new Error(notAuthenticatedMessage())
@@ -367,6 +383,7 @@ export async function ensureFreshCredentials(input: {
 	}
 	return await refreshStoredCredentials({
 		credentials,
+		org: input.org,
 		backend: input.backend,
 		resolution: input.resolution,
 		now: input.now,
@@ -398,6 +415,7 @@ export async function ensureOpenApiCredentials(
 
 async function adoptSlidingDeviceExpiry(input: {
 	credentials: StoredCredentials
+	org?: string
 	backend?: SecretBackend
 	resolution?: StoreResolution
 	now?: number
@@ -405,36 +423,49 @@ async function adoptSlidingDeviceExpiry(input: {
 	apiUrl?: string
 }): Promise<StoredCredentials | null> {
 	const { credentials } = input
-	try {
-		const current = await openApiGet({
-			token: credentials.accessToken,
-			apiUrl: input.apiUrl ?? defaultApiUrl,
-			path: 'v1/tokens/current',
-			fetchFn: input.fetchFn,
-			...(credentials.org ? { org: credentials.org } : {}),
-		})
-		if (!current || typeof current !== 'object' || Array.isArray(current)) {
-			return null
-		}
-		const expiresAt = Date.parse(
-			typeof (current as { expires_at?: unknown }).expires_at === 'string'
-				? (current as { expires_at: string }).expires_at
-				: '',
-		)
-		const now = input.now ?? Date.now()
-		if (!Number.isFinite(expiresAt) || expiresAt <= now) return null
-		const next = { ...credentials, expiresAt }
-		saveCredentials(next, input.backend, input.resolution, { activate: false })
-		return next
-	} catch (error) {
-		if (
-			error instanceof OpenApiError &&
-			(error.status === 401 || error.status === 403)
-		) {
-			return null
-		}
-		throw error
+	const probeOrgs: Array<string | undefined> = []
+	if (input.org) probeOrgs.push(input.org)
+	if (credentials.org && credentials.org !== input.org) {
+		probeOrgs.push(credentials.org)
 	}
+	if (probeOrgs.length === 0) probeOrgs.push(undefined)
+	for (let i = 0; i < probeOrgs.length; i += 1) {
+		const probeOrg = probeOrgs[i]
+		try {
+			const current = await openApiGet({
+				token: credentials.accessToken,
+				apiUrl: input.apiUrl ?? defaultApiUrl,
+				path: 'v1/tokens/current',
+				fetchFn: input.fetchFn,
+				...(probeOrg ? { org: probeOrg } : {}),
+			})
+			if (!current || typeof current !== 'object' || Array.isArray(current)) {
+				return null
+			}
+			const expiresAt = Date.parse(
+				typeof (current as { expires_at?: unknown }).expires_at === 'string'
+					? (current as { expires_at: string }).expires_at
+					: '',
+			)
+			const now = input.now ?? Date.now()
+			if (!Number.isFinite(expiresAt) || expiresAt <= now) return null
+			const next = { ...credentials, expiresAt }
+			saveCredentials(next, input.backend, input.resolution, {
+				activate: false,
+			})
+			return next
+		} catch (error) {
+			if (
+				error instanceof OpenApiError &&
+				(error.status === 401 || error.status === 403)
+			) {
+				if (i + 1 < probeOrgs.length) continue
+				return null
+			}
+			throw error
+		}
+	}
+	return null
 }
 
 function startCallbackServer(redirectUri: URL): Promise<Server> {
@@ -647,6 +678,7 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 		expiresAt: device.expiresAt,
 		scopes: device.scopes,
 		org,
+		orgBinding: device.orgBinding,
 	})
 	let saved: ReturnType<typeof saveCredentials>
 	try {

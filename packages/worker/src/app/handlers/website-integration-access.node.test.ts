@@ -1,6 +1,13 @@
 import { DatabaseSync } from 'node:sqlite'
+import { readFileSync } from 'node:fs'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { loadAccountIntegrationByName } from '#app/account-integrations-data.ts'
+import { loadAccountCredentialsData } from '#app/account-credentials-data.ts'
+import * as pinnedEditTarget from '#worker/credentials/credential-edit-target.ts'
+import {
+	loadAccountIntegrationByName,
+	loadAccountIntegrationsData,
+	loadExistingConnectionSummary,
+} from '#app/account-integrations-data.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { findOauthAppForProviderSetup } from '#worker/integrations/service.ts'
@@ -26,6 +33,7 @@ import {
 	deleteAccountOauthApp,
 	disconnectAccountIntegration,
 	rotateAccountOauthAppCredentials,
+	setAccountIntegrationUsage,
 } from './account-integrations.ts'
 import {
 	loadDevicePendingSession,
@@ -34,6 +42,18 @@ import {
 import { resolveTokenEndpointClientSecret } from '#worker/integrations/connect-oauth-persist.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
+import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
+import { authorizePersonalCredentialUse } from '#worker/credentials/personal-credentials.ts'
+import { getIntegrationCredentialCiphertexts } from '#worker/integrations/repo.ts'
+import { loadConnectOauthLoaderData } from './connect-oauth.ts'
+import { setCredentialHosts } from '#app/credential-host-mutation.ts'
+import { setCredentialPlacement } from '#app/credential-placement-mutation.ts'
+import { renameCredentialFromWebsite } from '#app/credential-rename-mutation.ts'
+import { authorizeGrantTarget } from '#mcp/capabilities/access/shared.ts'
+import {
+	loadOrgAppMemberConnections,
+	revokeOrgAppMemberConnection,
+} from './org-member-connections.ts'
 import {
 	connectAccountOAuth,
 	pollAccountDeviceConnect,
@@ -81,6 +101,8 @@ async function setup() {
 	const people = {
 		owner: testStableUserIdFromEmail('team-owner@example.com'),
 		member: testStableUserIdFromEmail('team-member@example.com'),
+		other: testStableUserIdFromEmail('other-member@example.com'),
+		admin: testStableUserIdFromEmail('team-admin@example.com'),
 	}
 	for (const [username, stableUserId] of Object.entries(people)) {
 		await provisionPersonalOrg(db, {
@@ -112,6 +134,17 @@ async function setup() {
 		)
 		.bind(teamId, people.member, now)
 		.run()
+	for (const [person, role] of [
+		['other', 'member'],
+		['admin', 'admin'],
+	] as const) {
+		await db
+			.prepare(
+				`INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, ?, ?)`,
+			)
+			.bind(teamId, people[person], role, now)
+			.run()
+	}
 
 	const userFor = (
 		person: keyof typeof people,
@@ -140,9 +173,12 @@ async function setup() {
 	return {
 		env,
 		db,
+		sqlite,
 		teamId,
 		teamOwner: userFor('owner', { id: teamId, role: 'owner' }),
 		teamMember: userFor('member', { id: teamId, role: 'member' }),
+		otherMember: userFor('other', { id: teamId, role: 'member' }),
+		teamAdmin: userFor('admin', { id: teamId, role: 'admin' }),
 		memberPersonal: userFor('member', null),
 		userFor,
 	}
@@ -270,6 +306,372 @@ test('team members can connect through an existing org OAuth app but not create 
 	expect(connected.data).toMatchObject({ ok: true, integrationName: 'github' })
 
 	await expectDenied(connect({}), 'integration:write')
+})
+
+test('a Member manages only their own credential through the team OAuth app', async () => {
+	const {
+		env,
+		db,
+		teamId,
+		teamOwner,
+		teamMember,
+		memberPersonal,
+		otherMember,
+		teamAdmin,
+		userFor,
+	} = await setup()
+	const request = new Request('https://kody.local/connect/oauth')
+	const connect = (
+		user: WebsiteUser,
+		fields: Parameters<typeof connectAccountOAuth>[0]['fields'],
+	) => connectAccountOAuth({ env, user, request, refresh: {} as never, fields })
+	const sharedFields = {
+		...githubApp,
+		scopes: ['repo'],
+		allowedHosts: ['api.github.com'],
+		tokenPayload: { access_token: 'fixture-shared-token' },
+	}
+	expect((await connect(teamOwner, sharedFields)).status).toBe(200)
+	const readShared = () =>
+		getIntegrationCredentialCiphertexts({
+			db,
+			userId: teamId,
+			name: 'github',
+		})
+	const shared = await readShared()
+	expect(shared?.accessTokenEncrypted).toBeTruthy()
+	const visit = (
+		user: WebsiteUser,
+		query: { provider?: string; appSlug?: string; mode?: string },
+	) =>
+		loadConnectOauthLoaderData(
+			env,
+			request,
+			{ orgSlug: teamSlug, ...query },
+			user,
+		)
+	const plain = { provider: 'github' }
+	expect(await visit(teamOwner, plain)).toMatchObject({
+		existingConnection: { connected: true, appSlug: 'github' },
+	})
+	expect((await visit(teamOwner, plain)).pinnedConnect).toBeUndefined()
+	const pinned = {
+		orgSlug: teamSlug,
+		appSlug: 'github',
+		existing: null,
+	}
+	for (const query of [
+		plain,
+		{ mode: 'personal', appSlug: 'github' },
+		{ mode: 'personal', provider: 'github' },
+	]) {
+		const loaded = await visit(teamMember, query)
+		expect(loaded).toMatchObject({
+			pinnedConnect: pinned,
+			integration: { pinnedAppSlug: 'github' },
+		})
+		expect(loaded.existingConnection).toBeUndefined()
+		expect(JSON.stringify(loaded)).not.toContain(githubApp.clientSecret)
+	}
+	expect(await visit(teamMember, { mode: 'personal' })).toMatchObject({
+		chooser: {
+			pinnedOnly: true,
+			options: [{ kind: 'org-app', providerKey: 'github' }],
+		},
+	})
+	expect(
+		(await visit(teamMember, { provider: 'unknown' })).pinnedConnectError,
+	).toContain('Ask an Owner')
+	expect(
+		(await visit(teamMember, { mode: 'personal', provider: 'unknown' }))
+			.integration,
+	).toBeNull()
+
+	const { clientSecret: _secret, ...withoutSecret } = sharedFields
+	await expect(connect(teamMember, withoutSecret)).rejects.toThrow(
+		'Connect your own account',
+	)
+	const ownFields = {
+		provider: 'github',
+		pinnedAppSlug: 'github',
+		scopes: ['read:user'],
+		tokenPayload: { access_token: 'fixture-member-token' },
+	}
+	expect((await connect(memberPersonal, ownFields)).status).toBe(400)
+	const { data } = await connect(teamMember, ownFields)
+	expect(data).toMatchObject({ ok: true })
+	if (!data.ok || !data.integrationName)
+		throw new Error('Expected a connected credential')
+	const name = data.integrationName
+	const existing = (await visit(teamMember, plain)).pinnedConnect?.existing
+	expect(existing?.credentialId).toBeTruthy()
+	const credentialId = existing!.credentialId
+	const ownUser = () => userFor('member', { id: teamId, role: 'member' })
+	const pinnedLookup = vi.spyOn(
+		pinnedEditTarget,
+		'loadPinnedCredentialEditTarget',
+	)
+	try {
+		pinnedLookup.mockRejectedValueOnce(new Error('Pinned lookup unavailable'))
+		const page = await loadAccountCredentialsData({
+			env,
+			user: ownUser(),
+			selectedId: credentialId,
+		})
+		expect(pinnedLookup).toHaveBeenCalledOnce()
+		expect(page.credentials.map((item) => item.id)).toContain(credentialId)
+		expect(page.selected).toMatchObject({
+			id: credentialId,
+			grantsUnavailable: true,
+			hostSettings: null,
+			renameUnavailable: true,
+		})
+	} finally {
+		pinnedLookup.mockRestore()
+	}
+	expect(
+		await db
+			.prepare(`SELECT p.permission FROM grant_permissions p JOIN grants g ON p.grant_id = g.id
+		WHERE g.org_id = ? AND g.resource_id = ? AND g.deleted_at IS NULL`)
+			.bind(teamId, credentialId)
+			.all()
+			.then((result) => result.results),
+	).toEqual([{ permission: 'integration:write' }])
+	await expect(
+		authorizeGrantTarget(
+			{
+				env,
+				callerContext: { user: teamOwner.mcpUser, request: teamOwner.request },
+			},
+			'credential',
+			credentialId,
+		),
+	).rejects.toThrow('Credential was not found in this organization')
+	const editHosts = (user: WebsiteUser) =>
+		setCredentialHosts({
+			env,
+			user,
+			body: { credentialId, hosts: ['uploads.github.com'] },
+		})
+	expect(await editHosts(memberPersonal)).toMatchObject({
+		status: 400,
+		data: {
+			error:
+				'Manage this connection in the team organization that owns its OAuth app.',
+		},
+	})
+	expect(await editHosts(otherMember)).toMatchObject({ status: 403 })
+	expect(await editHosts(teamAdmin)).toMatchObject({ status: 404 })
+	expect(await editHosts(ownUser())).toMatchObject({
+		status: 200,
+		data: { hosts: ['uploads.github.com'] },
+	})
+	expect((await connect(teamMember, ownFields)).status).toBe(200)
+	const afterReconnect = await visit(teamMember, plain)
+	expect(afterReconnect.pinnedConnect?.existing).toEqual(existing)
+	expect(afterReconnect.integration?.authorization?.scopes).toEqual([
+		'read:user',
+	])
+	expect(
+		await setCredentialPlacement({
+			env,
+			user: ownUser(),
+			body: { credentialId, placement: { headers: ['Authorization'] } },
+		}),
+	).toMatchObject({
+		status: 200,
+		data: { placement: { headers: ['Authorization'] } },
+	})
+	expect(
+		await setAccountIntegrationUsage({
+			env,
+			user: ownUser(),
+			name,
+			pinnedCredentialId: credentialId,
+			usageMode: 'packages',
+			allowedPackageIds: ['test-package'],
+		}),
+	).toMatchObject({
+		status: 200,
+		data: { allowedPackageIds: ['test-package'] },
+	})
+	expect(
+		await renameCredentialFromWebsite({
+			env,
+			user: ownUser(),
+			credentialId,
+			name: 'my-github',
+		}),
+	).toMatchObject({ status: 200, data: { name: 'my-github' } })
+	for (const user of [teamOwner, teamAdmin]) {
+		const metadata = await loadOrgAppMemberConnections({
+			env,
+			user,
+			appSlug: 'github',
+		})
+		expect(metadata.connections).toEqual([
+			expect.objectContaining({
+				credentialId,
+				name: 'my-github',
+				hosts: expect.arrayContaining(['uploads.github.com']),
+			}),
+		])
+		expect(metadata.connections[0]?.yours).toBe(false)
+		expect(JSON.stringify(metadata)).not.toContain('fixture-member-token')
+		await expect(
+			authorizePersonalCredentialUse({
+				db,
+				actorPersonId: user.mcpUser.userId,
+				orgId: teamId,
+				credentialId,
+			}),
+		).rejects.toThrow('Only its owner can')
+	}
+	const loadIntegrations = (user: WebsiteUser) =>
+		loadAccountIntegrationsData(env, user, {
+			includeSavedPackages: false,
+			includePlatformCatalog: false,
+		})
+	expect((await loadIntegrations(teamOwner)).canWriteShared).toBe(true)
+	expect((await loadIntegrations(teamMember)).canWriteShared).toBe(false)
+
+	const home = await loadIntegrations(memberPersonal)
+	expect(home.integrations).toEqual([])
+	expect(
+		await listCredentialsForViewer({ env, request: memberPersonal.request! }),
+	).toEqual([])
+	expect(
+		await loadExistingConnectionSummary(env, memberPersonal, name),
+	).toBeNull()
+	expect(
+		(await disconnectAccountIntegration({ env, user: memberPersonal, name }))
+			.status,
+	).toBe(404)
+	expect((await visit(teamMember, plain)).pinnedConnect?.existing).toEqual(
+		existing,
+	)
+
+	using _provider = vi
+		.spyOn(globalThis, 'fetch')
+		.mockResolvedValue(new Response(null, { status: 204 }))
+	expect(
+		(
+			await revokeOrgAppMemberConnection({
+				env,
+				user: teamMember,
+				credentialId: existing!.credentialId,
+			})
+		).data,
+	).toMatchObject({ ok: true, revoked: true })
+	expect((await visit(teamMember, plain)).pinnedConnect?.existing).toBeNull()
+	expect(
+		await db
+			.prepare(
+				`SELECT deleted_at FROM grants WHERE org_id = ? AND resource_id = ?`,
+			)
+			.bind(teamId, credentialId)
+			.first(),
+	).toEqual({ deleted_at: expect.any(String) })
+	expect(await readShared()).toEqual(shared)
+})
+
+test('the pinned Write migration fills missing grants once and preserves manual grants and revocations', async () => {
+	const {
+		env,
+		sqlite,
+		teamId,
+		teamOwner,
+		teamMember,
+		otherMember,
+		teamAdmin,
+		userFor,
+	} = await setup()
+	const request = new Request('https://kody.local/connect/oauth')
+	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	const credentials = []
+	for (const user of [
+		teamMember,
+		otherMember,
+		teamAdmin,
+		userFor('owner', { id: teamId, role: 'owner' }),
+	]) {
+		sqlite
+			.prepare(`INSERT INTO users (username, email, password_hash, stable_user_id, created_at, updated_at)
+			VALUES (?, ?, 'fixture', ?, ?, ?)`)
+			.run(
+				user.mcpUser.username!,
+				user.mcpUser.email,
+				user.mcpUser.userId,
+				now,
+				now,
+			)
+		const connected = await connectAccountOAuth({
+			env,
+			user,
+			request,
+			refresh: {} as never,
+			fields: {
+				provider: 'github',
+				pinnedAppSlug: 'github',
+				scopes: [],
+				tokenPayload: { access_token: 'test-token' },
+			},
+		})
+		expect(connected.status).toBe(200)
+		const { own } = await loadOrgAppMemberConnections({
+			env,
+			user,
+			appSlug: 'github',
+		})
+		credentials.push(own!.credentialId)
+	}
+	const [missing, manual, revoked, expired] = credentials
+	sqlite
+		.prepare(
+			`DELETE FROM grant_permissions WHERE grant_id IN (SELECT id FROM grants WHERE resource_id = ?)`,
+		)
+		.run(missing!)
+	sqlite.prepare(`DELETE FROM grants WHERE resource_id = ?`).run(missing!)
+	sqlite
+		.prepare(`UPDATE grants SET origin = 'manual' WHERE resource_id = ?`)
+		.run(manual!)
+	sqlite
+		.prepare(`UPDATE grants SET deleted_at = ? WHERE resource_id = ?`)
+		.run(now, revoked!)
+	sqlite
+		.prepare(`UPDATE grants SET expires_at = ? WHERE resource_id = ?`)
+		.run(now, expired!)
+	const readGrants = () =>
+		sqlite
+			.prepare(`
+		SELECT g.*, p.permission FROM grants g JOIN grant_permissions p ON p.grant_id = g.id
+		WHERE g.org_id = ? AND resource_type = 'credential' ORDER BY g.resource_id
+	`)
+			.all(teamId)
+	const before = readGrants()
+	const sql = readFileSync(
+		new URL(
+			'../../../migrations/0374-pinned-credential-owner-write.sql',
+			import.meta.url,
+		),
+		'utf8',
+	)
+	sqlite.exec(sql)
+	const after = readGrants()
+	expect(after).toHaveLength(4)
+	expect(after.filter((row) => row.resource_id !== missing)).toEqual(before)
+	expect(after.find((row) => row.resource_id === missing)).toMatchObject({
+		origin: 'created',
+		preset: null,
+		permission: 'integration:write',
+		subject_id: teamMember.mcpUser.userId,
+	})
+	const epoch = () =>
+		sqlite.prepare('SELECT access_epoch FROM orgs WHERE id = ?').get(teamId)
+	const afterEpoch = epoch()
+	sqlite.exec(sql)
+	expect(readGrants()).toEqual(after)
+	expect(epoch()).toEqual(afterEpoch)
 })
 
 test('an OAuth app saved in one org is never prefilled or returned for another org', async () => {

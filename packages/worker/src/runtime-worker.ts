@@ -24,9 +24,11 @@ import {
 	isPackageAppRequestPath,
 } from '#app/handlers/package-app.ts'
 import {
+	createVerifiedCustomHostnameResolver,
 	handlePackageAppOriginRequest,
-	resolveVerifiedCustomHostnameIfEnabled,
+	type ResolveVerifiedCustomHostname,
 } from '#app/package-app-origin.ts'
+import { withPackageHostHttps } from '#app/package-host-https.ts'
 import {
 	isAllowedRequestHost,
 	refuseNonCanonicalProductionHost,
@@ -73,18 +75,7 @@ class RuntimeWorkerServiceEntrypoint
 	implements RuntimeWorkerServiceContract
 {
 	async fetch(request: Request): Promise<Response> {
-		const receivedAt = Date.now()
-		return respondToRuntimeStorageUnavailable(() =>
-			runWithDynamicWorkerEvaluationBudget(
-				async () =>
-					await fetchRuntimeWorkerRequest(
-						request,
-						this.env,
-						this.ctx,
-						receivedAt,
-					),
-			),
-		)
+		return fetchRuntimeWorkerRequest(request, this.env, this.ctx)
 	}
 
 	async servePackageApp(input: RuntimePackageAppServeInput): Promise<Response> {
@@ -118,21 +109,46 @@ export type RuntimeWorkerService = RuntimeWorkerServiceEntrypoint
 
 const runtimeWorkerHandler = {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		const receivedAt = Date.now()
-		return respondToRuntimeStorageUnavailable(() =>
-			runWithDynamicWorkerEvaluationBudget(
-				async () =>
-					await fetchRuntimeWorkerRequest(request, env, ctx, receivedAt),
-			),
-		)
+		return fetchRuntimeWorkerRequest(request, env, ctx)
 	},
 } satisfies ExportedHandler<Env>
 
-async function fetchRuntimeWorkerRequest(
+function fetchRuntimeWorkerRequest(
 	request: Request,
 	env: Env,
 	ctx: Pick<ExecutionContext, 'waitUntil'>,
-	receivedAt?: number,
+) {
+	const receivedAt = Date.now()
+	const resolveCustomHostname = createVerifiedCustomHostnameResolver(
+		request,
+		env,
+	)
+	return withPackageHostHttps({
+		request,
+		env,
+		isVerifiedCustomHostname: async () =>
+			Boolean(await resolveCustomHostname()),
+		run: (serve) =>
+			respondToRuntimeStorageUnavailable(() =>
+				runWithDynamicWorkerEvaluationBudget(serve),
+			),
+		serve: () =>
+			dispatchRuntimeWorkerRequest(
+				request,
+				env,
+				ctx,
+				receivedAt,
+				resolveCustomHostname,
+			),
+	})
+}
+
+async function dispatchRuntimeWorkerRequest(
+	request: Request,
+	env: Env,
+	ctx: Pick<ExecutionContext, 'waitUntil'>,
+	receivedAt: number,
+	resolveCustomHostname: ResolveVerifiedCustomHostname,
 ) {
 	const url = new URL(request.url)
 
@@ -160,10 +176,7 @@ async function fetchRuntimeWorkerRequest(
 	if (nonCanonicalHost) {
 		// Customer custom hostnames are not in the sync allowlist. Let a
 		// verified app binding through; everything else keeps the 404.
-		const customHostname = await resolveVerifiedCustomHostnameIfEnabled(
-			request,
-			env,
-		)
+		const customHostname = await resolveCustomHostname()
 		if (!customHostname) return nonCanonicalHost
 	}
 
@@ -171,7 +184,7 @@ async function fetchRuntimeWorkerRequest(
 		request,
 		env,
 		ctx,
-		receivedAt === undefined ? undefined : { receivedAt },
+		{ receivedAt, resolveCustomHostname },
 	)
 	if (packageAppOriginResponse) return packageAppOriginResponse
 

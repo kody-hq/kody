@@ -8,7 +8,11 @@ import {
 	isAuthorizationUnavailableError,
 } from '#worker/authorization/authorization-unavailable.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
-import { durableObjectResetInvocationErrorCode } from './infrastructure-codes.ts'
+import {
+	durableObjectResetInvocationErrorCode,
+	isStorageMovingError,
+	storageMovingInvocationErrorCode,
+} from './infrastructure-codes.ts'
 import type { PackageInvocationStoredResponse } from './repo.ts'
 
 export function buildExecutionSuccessResponse(input: {
@@ -72,8 +76,15 @@ export function buildExecutionErrorResponse(input: {
 	const authorizationUnavailable = isAuthorizationUnavailableError(input.error)
 	const durableObjectReset =
 		!authorizationUnavailable && isTransientDurableObjectResetError(input.error)
+	const storageMoving =
+		!authorizationUnavailable &&
+		!durableObjectReset &&
+		isStorageMovingError(input.error)
 	return {
-		status: authorizationUnavailable || durableObjectReset ? 503 : 500,
+		status:
+			authorizationUnavailable || durableObjectReset || storageMoving
+				? 503
+				: 500,
 		body: {
 			ok: false,
 			package: {
@@ -96,7 +107,9 @@ export function buildExecutionErrorResponse(input: {
 					? authorizationUnavailableErrorCode
 					: durableObjectReset
 						? durableObjectResetInvocationErrorCode
-						: 'execution_failed',
+						: storageMoving
+							? storageMovingInvocationErrorCode
+							: 'execution_failed',
 				message,
 				details: toJsonSafeValue(getExecutionErrorDetails(input.error)),
 			},

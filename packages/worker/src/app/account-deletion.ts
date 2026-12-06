@@ -195,6 +195,7 @@ type UserDeletionInventory = {
 	vectorIds: Array<string>
 	storageIds: Array<string>
 	bundleKvKeys: Array<string>
+	artifactSourceIds: Array<string>
 	r2Objects: Array<AccountR2ObjectRef>
 	sourceSnapshots: Array<UserSourceSnapshot>
 	savedPackages: Array<UserSavedPackageSnapshot>
@@ -413,18 +414,18 @@ async function listUserMcpServers(env: Env, userId: OwnerId) {
 	return (rows.results ?? []).map((row) => ({ id: row.id }))
 }
 
-async function listUserBundleKvKeys(input: {
+async function listUserBundleKvInventory(input: {
 	env: Env
 	userId: OwnerId
 	sourceSnapshots: ReadonlyArray<UserSourceSnapshot>
 	communityListings: ReadonlyArray<AccountCommunityListingSnapshot>
 }) {
 	const published = await input.env.APP_DB.prepare(
-		`SELECT kv_key FROM published_bundle_artifacts WHERE user_id = ?`,
+		`SELECT kv_key, source_id FROM published_bundle_artifacts WHERE user_id = ?`,
 	)
 		.bind(input.userId)
-		.all<{ kv_key: string }>()
-	return uniqueStrings([
+		.all<{ kv_key: string; source_id: string }>()
+	const bundleKvKeys = uniqueStrings([
 		...(published.results ?? []).map((row) => row.kv_key),
 		...input.sourceSnapshots.flatMap((source) =>
 			source.publishedCommit
@@ -457,6 +458,26 @@ async function listUserBundleKvKeys(input: {
 					commit: listing.iconCommit,
 				}),
 		]),
+	])
+	return {
+		bundleKvKeys,
+		artifactSourceIds: uniqueStrings(
+			(published.results ?? []).map((row) => row.source_id),
+		),
+	}
+}
+
+function publishedPayloadPrefixes(inventory: UserDeletionInventory) {
+	return uniqueStrings([
+		...inventory.sourceSnapshots.map((source) => source.sourceId),
+		...inventory.artifactSourceIds,
+	]).flatMap((sourceId) => [
+		`source-snapshot:v1:${sourceId}:`,
+		`source-manifest-snapshot:v1:${sourceId}:`,
+		`bundle-artifact:v1:${sourceId}:`,
+		linkedArtifactSourceKvPrefix(sourceId),
+		`credential-needs:v1:${sourceId}:`,
+		`credential-stamp:v1:${sourceId}:`,
 	])
 }
 
@@ -529,14 +550,14 @@ async function collectUserDeletionInventory(input: {
 			},
 		),
 	])
-	const bundleKvKeys = await listUserBundleKvKeys({
+	const bundleInventory = await listUserBundleKvInventory({
 		env: input.env,
 		userId: input.userId,
 		sourceSnapshots,
 		communityListings: r2Inventory.communityListings,
 	}).catch((error) => {
 		recordInventoryError('bundle KV keys', error)
-		return [] as Array<string>
+		return { bundleKvKeys: [], artifactSourceIds: [] }
 	})
 	if (inventoryErrors.length > 0) {
 		throw new AccountDeletionInventoryError(inventoryErrors)
@@ -546,7 +567,7 @@ async function collectUserDeletionInventory(input: {
 		email: billingIdentity.email,
 		vectorIds,
 		storageIds,
-		bundleKvKeys,
+		...bundleInventory,
 		r2Objects: r2Inventory.objects,
 		sourceSnapshots,
 		savedPackages,
@@ -1641,13 +1662,7 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 		const sourceSnapshotKeys = await listKvKeysByPrefix({
 			kv: input.env.BUNDLE_ARTIFACTS_KV,
 			prefixes: [
-				...inventory.sourceSnapshots.flatMap((source) => [
-					`source-snapshot:v1:${source.sourceId}:`,
-					`source-manifest-snapshot:v1:${source.sourceId}:`,
-					linkedArtifactSourceKvPrefix(source.sourceId),
-					`credential-needs:v1:${source.sourceId}:`,
-					`credential-stamp:v1:${source.sourceId}:`,
-				]),
+				...publishedPayloadPrefixes(inventory),
 				...inventory.communityListings.flatMap((listing) =>
 					communityIconKvListingPrefixes(listing.id),
 				),
@@ -2012,13 +2027,7 @@ export async function deleteUserAccount(input: {
 		const sourceSnapshotKeys = await listKvKeysByPrefix({
 			kv: input.env.BUNDLE_ARTIFACTS_KV,
 			prefixes: [
-				...inventory.sourceSnapshots.flatMap((source) => [
-					`source-snapshot:v1:${source.sourceId}:`,
-					`source-manifest-snapshot:v1:${source.sourceId}:`,
-					linkedArtifactSourceKvPrefix(source.sourceId),
-					`credential-needs:v1:${source.sourceId}:`,
-					`credential-stamp:v1:${source.sourceId}:`,
-				]),
+				...publishedPayloadPrefixes(inventory),
 				...inventory.communityListings.flatMap((listing) =>
 					communityIconKvListingPrefixes(listing.id),
 				),

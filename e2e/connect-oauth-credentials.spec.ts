@@ -1,4 +1,6 @@
 import { readE2eCloudflareMockState } from '../tools/e2e-cloudflare-mock-state.ts'
+import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
+import { executeE2eD1Command } from './d1-utils.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 // Only the provider's authorization page is simulated in the browser. The
@@ -91,6 +93,71 @@ test('OAuth callback exchanges and persists a connection with its required hosts
 		page.getByRole('heading', { name: provider, exact: true }),
 	).toBeVisible()
 	expect(hydrationErrors).toEqual([])
+})
+
+test('a team Member connects through the org app and edits their allowed hosts', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(process.env.CI ? 90_000 : 60_000)
+	const id = crypto.randomUUID().slice(0, 8)
+	const org = `oauth-team-${id}`
+	const provider = `rehearsal-${id}`
+	const owner = await seedE2eUser({
+		email: `oauth-owner-${id}@example.com`,
+		username: `oauth-owner-${id}`,
+	})
+	const member = await seedE2eUser({
+		email: `oauth-member-${id}@example.com`,
+		username: `oauth-member-${id}`,
+	})
+	const ownerId = seedStableUserIdFromEmail(owner.email)
+	const memberId = seedStableUserIdFromEmail(member.email)
+	const mock = readE2eCloudflareMockState()
+	const authorizeUrl = `${mock.origin}/__mocks/rehearsal/oauth/authorize`
+	const tokenUrl = `${mock.origin}/__mocks/rehearsal/oauth/token`
+	executeE2eD1Command(`
+		INSERT INTO orgs (id, slug, display_name, created_by_user_id, created_at, updated_at)
+		VALUES ('${org}', '${org}', 'OAuth Test Team', '${ownerId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+		INSERT INTO org_memberships (org_id, user_id, role, created_at)
+		VALUES ('${org}', '${ownerId}', 'owner', CURRENT_TIMESTAMP), ('${org}', '${memberId}', 'member', CURRENT_TIMESTAMP);
+		INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, authorize_url, flow)
+		VALUES ('${org}', '${provider}', '${provider}', 'rehearsal-client', '${tokenUrl}', '${authorizeUrl}', 'pkce');
+	`)
+	await login({ ...member, mode: 'login' })
+	await page.route(`${authorizeUrl}?**`, async (route) => {
+		const authorization = new URL(route.request().url())
+		const callback = new URL(authorization.searchParams.get('redirect_uri')!)
+		callback.searchParams.set('code', `rehearsal-code-${id}`)
+		callback.searchParams.set('state', authorization.searchParams.get('state')!)
+		await route.fulfill({ status: 302, headers: { location: callback.href } })
+	})
+	await page.goto(`/connect/oauth?org=${org}&provider=${provider}`)
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: `Continue to ${provider}` }).click()
+	await expect(
+		page.getByText("You're connected.", { exact: true }),
+	).toBeVisible({ timeout: 20_000 })
+
+	await page.goto(`/@${org}/-/credentials?kind=oauth`)
+	const row = page.getByRole('row').filter({ hasText: provider })
+	await row.getByRole('link').click()
+	await waitForClientHydration(page)
+	await expect(
+		page.getByRole('link', { name: 'View OAuth app' }),
+	).toHaveAttribute('href', `/@${org}/-/integrations/apps/${provider}`)
+	await page.getByRole('button', { name: 'Edit hosts' }).click()
+	await page
+		.getByRole('textbox', { name: 'Host to allow' })
+		.fill('uploads.example.com')
+	await page.getByRole('button', { name: 'Add host' }).click()
+	await page.getByRole('button', { name: 'Save hosts' }).click()
+	await expect(page.getByText('Hosts saved.', { exact: true })).toBeVisible()
+	await page.reload()
+	await expect(
+		page.getByText('uploads.example.com', { exact: true }),
+	).toBeVisible()
 })
 
 test('connect page names the destination org and asks multi-org users to pick one', async ({

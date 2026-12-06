@@ -77,6 +77,18 @@ test('shared with says unavailable instead of "not granted" when grants failed',
 	expect(empty).not.toContain('shared-with-unavailable')
 })
 
+test('rename stays hidden when the pane could not tell whether a connection is pinned', async () => {
+	const oauth = { ...credential, kind: 'oauth' as const }
+	const degraded = await render({
+		credential: oauth,
+		detail: detail({ grantsUnavailable: true, renameUnavailable: true }),
+	})
+	expect(degraded).not.toContain('<summary>Rename</summary>')
+
+	const loaded = await render({ credential: oauth, detail: detail() })
+	expect(loaded).toContain('<summary>Rename</summary>')
+})
+
 test('local reads show unavailable only for the credential whose load failed', async () => {
 	const failed = await render({
 		detail: detail(),

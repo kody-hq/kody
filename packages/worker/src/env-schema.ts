@@ -230,6 +230,9 @@ export const EnvSchema = object({
 	PACKAGE_REALTIME_SESSION: requiredDurableObjectNamespaceSchema(
 		'Missing PACKAGE_REALTIME_SESSION binding for package realtime websocket sessions.',
 	),
+	PACKAGE_APP_RATE_LIMIT_BUCKET: requiredDurableObjectNamespaceSchema(
+		'Missing PACKAGE_APP_RATE_LIMIT_BUCKET binding for kody.appRateLimit counters.',
+	),
 	MCP_CLIENT_HUB: requiredDurableObjectNamespaceSchema(
 		'Missing MCP_CLIENT_HUB binding for user-added MCP server connections.',
 	),
