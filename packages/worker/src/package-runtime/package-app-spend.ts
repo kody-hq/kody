@@ -3,13 +3,70 @@ import {
 	creditDebitCostMicroUsd,
 	type CreditDebitMeter,
 } from '#universal/credits.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 
-export async function packageAppSpendGet(input: {
+export type PackageAppSpendResult = {
+	month: string
+	creditsMicroUsd: number
+	days: Array<{
+		day: string
+		creditsMicroUsd: number
+		meters: Array<{
+			meter: CreditDebitMeter
+			units: number
+			creditsMicroUsd: number
+		}>
+	}>
+}
+
+/**
+ * `usage_attribution_daily` is recomputed hourly, so a 60s in-isolate cache
+ * avoids per-request D1 round trips on hot package apps without serving
+ * noticeably stale totals.
+ */
+export const packageAppSpendCacheTtlMs = 60_000
+
+const packageAppSpendCache = new PromiseLruCache<PackageAppSpendResult>({
+	ttlMs: packageAppSpendCacheTtlMs,
+	limit: 500,
+})
+
+export function clearPackageAppSpendCache() {
+	packageAppSpendCache.clear()
+}
+
+export async function loadPackageAppSpendCached(input: {
 	db: D1Database
 	orgId: string
 	packageId: string
 	now?: Date
-}) {
+}): Promise<PackageAppSpendResult> {
+	const now = input.now ?? new Date()
+	const month = utcMonthKey(now)
+	const cacheKey = JSON.stringify([input.orgId, input.packageId, month])
+	return await packageAppSpendCache.getOrCreate({
+		cacheKey,
+		create: () => {
+			const readDb: Pick<D1Database, 'prepare'> =
+				typeof input.db.withSession === 'function'
+					? input.db.withSession('first-unconstrained')
+					: input.db
+			return packageAppSpendGet({
+				db: readDb,
+				orgId: input.orgId,
+				packageId: input.packageId,
+				now,
+			})
+		},
+	})
+}
+
+export async function packageAppSpendGet(input: {
+	db: Pick<D1Database, 'prepare'>
+	orgId: string
+	packageId: string
+	now?: Date
+}): Promise<PackageAppSpendResult> {
 	const now = input.now ?? new Date()
 	const month = utcMonthKey(now)
 	const nextMonth = utcMonthKey(

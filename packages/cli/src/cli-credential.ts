@@ -76,15 +76,16 @@ function loadCandidate(
 			return { candidate: value ? { source, token: value } : null }
 		}
 		const mcpUrl = input.mcpUrl || defaultMcpUrl
-		const login = input.loadLogin
-			? input.loadLogin(mcpUrl, input.org)
-			: loadCredentials(mcpUrl, input.loginBackend, undefined, {
-					org: input.org,
-				})
 		// Desktop (`KODY_CREDENTIAL_SOURCE=login`) never touches the old slot,
 		// and an old-slot token has no org, so `--org` never adopts it.
 		const desktop =
 			(input.env ?? process.env).KODY_CREDENTIAL_SOURCE === 'login'
+		const login = input.loadLogin
+			? input.loadLogin(mcpUrl, input.org)
+			: loadCredentials(mcpUrl, input.loginBackend, undefined, {
+					org: input.org,
+					allowUserOwnedFallback: !desktop,
+				})
 		const saved =
 			login ??
 			(desktop || input.org ? null : adoptLegacyStoredApiToken(input, mcpUrl))
@@ -138,6 +139,7 @@ export function storedCredentialsFromApiToken(input: {
 	scopes: ReadonlyArray<string>
 	org?: string
 	apiUrl?: string
+	orgBinding?: 'org' | 'user'
 }): StoredCredentials {
 	const issuer = new URL(input.mcpUrl).origin
 	return {
@@ -154,6 +156,7 @@ export function storedCredentialsFromApiToken(input: {
 			: {}),
 		scope: input.scopes.join(' '),
 		...(input.apiUrl ? { apiUrl: new URL(input.apiUrl).origin } : {}),
+		...(input.orgBinding ? { orgBinding: input.orgBinding } : {}),
 	}
 }
 

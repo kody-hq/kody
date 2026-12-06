@@ -157,8 +157,10 @@ function deviceCredentials(input: {
 	scopes: Array<string>
 	previous?: StoredCredentials
 	org?: string
+	orgBinding?: 'org' | 'user'
 }): StoredCredentials {
 	const org = input.org ?? input.previous?.org
+	const orgBinding = input.orgBinding ?? input.previous?.orgBinding
 	return {
 		version: 1,
 		mcpUrl: input.mcpUrl,
@@ -173,6 +175,7 @@ function deviceCredentials(input: {
 		tokenType: 'bearer',
 		expiresAt: input.expiresAt,
 		scope: input.scopes.join(' '),
+		...(orgBinding ? { orgBinding } : {}),
 	}
 }
 
@@ -186,6 +189,7 @@ async function mintDeviceToken(input: {
 	expiresAt?: number
 	scopes: Array<string>
 	loginOrg?: string
+	orgBinding?: 'org' | 'user'
 }> {
 	const minted = await openApiRequest({
 		token: input.oauthAccessToken,
@@ -203,6 +207,7 @@ async function mintDeviceToken(input: {
 		expires_at?: unknown
 		scopes?: unknown
 		login_org?: { slug?: unknown } | null
+		org_binding?: unknown
 	}
 	if (
 		typeof record.token !== 'string' ||
@@ -223,11 +228,16 @@ async function mintDeviceToken(input: {
 		typeof record.login_org?.slug === 'string' && record.login_org.slug.trim()
 			? record.login_org.slug.trim()
 			: undefined
+	const orgBinding =
+		record.org_binding === 'user' || record.org_binding === 'org'
+			? record.org_binding
+			: undefined
 	return {
 		token: record.token,
 		...(Number.isFinite(expiresAt) ? { expiresAt } : {}),
 		scopes,
 		...(loginOrg ? { loginOrg } : {}),
+		...(orgBinding ? { orgBinding } : {}),
 	}
 }
 
@@ -271,6 +281,7 @@ export async function refreshStoredCredentials(input: {
 		scopes: device.scopes,
 		previous: credentials,
 		org: credentials.org ?? device.loginOrg,
+		orgBinding: device.orgBinding,
 	})
 	saveCredentials(next, input.backend, input.resolution, { activate: false })
 	return next
@@ -353,11 +364,12 @@ export async function ensureFreshCredentials(input: {
 	})
 	const credentials = loadCredentials(mcpUrl, input.backend, input.resolution, {
 		org: input.org,
+		allowUserOwnedFallback: true,
 	})
 	if (!credentials) {
 		if (input.org) {
 			throw new Error(
-				`No login stored for org "${input.org}". Run \`kody login --org ${input.org}\` (or \`kody org use ${input.org}\` after logging in).`,
+				`No login stored for org "${input.org}". Run \`kody login --org ${input.org}\` (or \`kody auth bootstrap --code …\` / \`kody org use ${input.org}\` after logging in).`,
 			)
 		}
 		throw new Error(notAuthenticatedMessage())
@@ -647,6 +659,7 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 		expiresAt: device.expiresAt,
 		scopes: device.scopes,
 		org,
+		orgBinding: device.orgBinding,
 	})
 	let saved: ReturnType<typeof saveCredentials>
 	try {
