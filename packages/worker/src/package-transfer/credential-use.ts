@@ -130,16 +130,20 @@ function escapeRegExp(value: string) {
 
 /** Secret names a bundle's placeholders fill, plus names it holds as literals. */
 function namesInCode(code: string, literalPattern: RegExp | null) {
+	// Default-scope names, which a live package Key of the same name shadows,
+	// and names pinned to the org secret with `|scope=user`.
 	const placeholders = new Set<string>()
+	const userScoped = new Set<string>()
+	const addName = (name: string, scope: string | null) => {
+		if (scope === 'user') userScoped.add(name)
+		else if (scope !== 'session' && scope !== 'package') placeholders.add(name)
+	}
 	for (const secret of parseSecretPlaceholders(code)) {
-		if (secret.scope !== 'session' && secret.scope !== 'package') {
-			placeholders.add(secret.name)
-		}
+		addName(secret.name, secret.scope)
 	}
 	for (const basic of parseBasicAuthSecretPlaceholders(code)) {
-		if (basic.scope === 'session' || basic.scope === 'package') continue
-		placeholders.add(basic.username.name)
-		placeholders.add(basic.password.name)
+		addName(basic.username.name, basic.scope)
+		addName(basic.password.name, basic.scope)
 	}
 	const literals = new Set<string>()
 	if (literalPattern) {
@@ -147,7 +151,7 @@ function namesInCode(code: string, literalPattern: RegExp | null) {
 			if (match[2]) literals.add(match[2])
 		}
 	}
-	return { placeholders, literals }
+	return { placeholders, userScoped, literals }
 }
 
 async function rows<T>(
@@ -496,17 +500,25 @@ export async function scanPackagesCredentialUse(input: {
 					)
 					continue
 				}
-				for (const [how, set] of [
-					['name', names.placeholders],
-					['literal', names.literals],
+				for (const [how, set, pinned] of [
+					['name', names.placeholders, false],
+					['name', names.userScoped, true],
+					['literal', names.literals, false],
 				] as const) {
 					for (const name of set) {
-						// A package Key of that name shadows the org's secret.
-						const shadow = ownKeys.filter((key) => key.name === name)
+						// A live package Key of that name shadows the org's secret,
+						// unless the placeholder pins `|scope=user`.
+						const shadow = pinned
+							? []
+							: ownKeys.filter((key) => key.name === name && !key.expired)
 						for (const credential of shadow.length > 0
 							? shadow
 							: (byName.get(name) ?? [])) {
-							if (how === 'literal' && names.placeholders.has(name)) continue
+							if (
+								how === 'literal' &&
+								(names.placeholders.has(name) || names.userScoped.has(name))
+							)
+								continue
 							add({
 								credential_id: credential.id,
 								credential: credential.name,

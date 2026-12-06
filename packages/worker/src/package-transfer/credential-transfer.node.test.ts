@@ -757,3 +757,47 @@ test('a person-only mapping still leaves other runs auto-resolving the secret', 
 		{ credential: 'API_KEY', kind: 'code', subject: '@bradhave/beta' },
 	])
 })
+
+test('a package Key shadows the org secret only for default-scope placeholders while live', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	sqlite
+		.prepare(
+			`INSERT INTO secret_buckets (id, user_id, scope, binding_key) VALUES ('bucket-pkg-b', ?, 'package', ?)`,
+		)
+		.run(src, pkgB)
+	sqlite
+		.prepare(
+			`INSERT INTO secret_entries (bucket_id, name, encrypted_value) VALUES ('bucket-pkg-b', 'API_KEY', ?)`,
+		)
+		.run(
+			await encryptSecretValue(
+				cryptoEnv,
+				'pkg-b-value',
+				userSecretContext(src),
+			),
+		)
+	const users = async () =>
+		scopeOf(
+			await transfer({
+				db,
+				from: src,
+				to: dst,
+				credentialIds: [credentialId],
+				mode: 'dry-run',
+			}),
+		).credential_transfer!.source_users.map((user) => user.subject)
+	insertArtifact(sqlite, { kodyId: 'beta', code: `'{{secret:API_KEY}}'` })
+	expect(await users()).toEqual([])
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		code: `'{{secret:API_KEY|scope=user}}'`,
+	})
+	expect(await users()).toEqual(['@bradhave/beta'])
+	insertArtifact(sqlite, { kodyId: 'beta', code: `'{{secret:API_KEY}}'` })
+	sqlite
+		.prepare(
+			`UPDATE secret_buckets SET expires_at = '2020-01-01T00:00:00.000Z' WHERE id = 'bucket-pkg-b'`,
+		)
+		.run()
+	expect(await users()).toEqual(['@bradhave/beta'])
+})
