@@ -17,6 +17,7 @@ test.each([
 	'tools/ci/reconcile-inputs.ts',
 	'tools/ci/preview-resources.ts',
 	'tools/deploy.ts',
+	'tools/node-runtime.ts',
 	'tools/origin-worker-config.ts',
 	'tools/check-worker-startup-bundles.ts',
 	'wrangler-env.ts',
@@ -99,6 +100,8 @@ test('validate.yml gates deploy-path PRs on isolated rehearsal without prod secr
 
 	expect(rehearsalJob).toContain('group: worker-release-rehearsal')
 	expect(rehearsalJob).toContain('cancel-in-progress: false')
+	expect(rehearsalJob).toContain('queue: max')
+	expect(rehearsalJob).toContain("needs.static.result == 'success'")
 	expect(rehearsalJob).toContain(
 		"needs.static.outputs.deploy_rehearsal_required == 'true'",
 	)

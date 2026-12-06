@@ -266,7 +266,7 @@ jobs:
             echo "reason=non-PR event ($GITHUB_EVENT_NAME)" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git diff --no-renames --name-only "$MIGRATION_VALIDATION_BASE" HEAD \
+          git diff --no-renames --name-only -z "$MIGRATION_VALIDATION_BASE" HEAD \
             | node tools/ci/pr-deploy-rehearsal-filter.ts \
             | tee -a "$GITHUB_OUTPUT"
 
@@ -1301,10 +1301,12 @@ jobs:
     concurrency:
       group: worker-release-rehearsal
       cancel-in-progress: false
+      queue: max
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
       (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && needs.static.outputs.deploy_rehearsal_required == 'true' &&
+      'skipped') && needs.static.result == 'success' &&
+      needs.static.outputs.deploy_rehearsal_required == 'true' &&
       github.repository == 'kody-hq/kody' && github.event_name == 'pull_request'
       && github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&

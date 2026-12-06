@@ -19,6 +19,7 @@ const deployScriptPrefixes = ['tools/ci/', 'patches/wrangler+'] as const
 const deployScriptExactPaths = new Set([
 	'wrangler-env.ts',
 	'tools/deploy.ts',
+	'tools/node-runtime.ts',
 	'tools/origin-worker-config.ts',
 	'tools/check-worker-startup-bundles.ts',
 	'tools/check-deploy-guardrails.ts',
@@ -127,11 +128,15 @@ export function formatGitHubRehearsalOutputs(
 
 async function readStdinPaths(): Promise<Array<string>> {
 	const chunks: Array<string> = []
+	process.stdin.setEncoding('utf8')
 	for await (const chunk of process.stdin) {
 		chunks.push(String(chunk))
 	}
-	return chunks
-		.join('')
+	const raw = chunks.join('')
+	if (raw.includes('\0')) {
+		return raw.split('\0').filter((path) => path.length > 0)
+	}
+	return raw
 		.split('\n')
 		.map((line) => line.trim())
 		.filter((line) => line.length > 0)
