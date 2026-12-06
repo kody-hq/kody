@@ -25,7 +25,7 @@ export const runtimeOwnedClassNames = [
 ] as const
 
 /** Origin binds kody-platform's org transfer apply workflow cross-script. */
-export const orgTransferWorkflowBinding = 'ORG_TRANSFER_WORKFLOWS'
+const orgTransferWorkflowBinding = 'ORG_TRANSFER_WORKFLOWS'
 
 export const productionOriginBootstrapWorkflowName = `${productionOriginScriptName}-bootstrap-dynamic-callable-workflows`
 
