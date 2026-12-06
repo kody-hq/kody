@@ -223,6 +223,11 @@ test('runRepoChecks fails when the source root exceeds publish file-count, total
 			expect.objectContaining({ kind: 'manifest', ok: true }),
 			expect.objectContaining({ kind: 'bundle', ok: false }),
 		])
+		const message = findCheck(result, 'bundle')?.message
+		expect(message).toContain('.kodyignore')
+		expect(message).toContain('--build local')
+		expect(message).toContain('execution context')
+		expect(message).toContain('https://kody.codes/docs/publish-large-packages')
 	}
 
 	const { result } = await runChecks(

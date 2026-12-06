@@ -19,6 +19,7 @@ import {
 	MaintenanceFailureError,
 } from '#worker/maintenance-handler.ts'
 import { buildPublishedSourceSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { putPublishedPayload } from '#worker/package-runtime/published-payload-kv.ts'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import {
 	createDrBackupS3Client,
@@ -449,7 +450,8 @@ async function restoreArtifactsPhase(input: {
 			sourceId: entry.sourceId,
 			publishedCommit: entry.publishedCommit,
 		})
-		await input.env.BUNDLE_ARTIFACTS_KV.put(
+		await putPublishedPayload(
+			input.env.BUNDLE_ARTIFACTS_KV,
 			kvKey,
 			new TextDecoder().decode(bytes),
 		)

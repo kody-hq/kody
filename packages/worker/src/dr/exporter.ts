@@ -36,6 +36,10 @@ import {
 import { mailboxRpc } from '#worker/email/mailbox-client.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { buildPublishedSourceSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	readPublishedPayloadBytes,
+	readPublishedPayloadStream,
+} from '#worker/package-runtime/published-payload-kv.ts'
 import { runLogRpc } from '#worker/run-records/service.ts'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import {
@@ -1545,7 +1549,10 @@ async function probeArtifactSnapshot(input: {
 	s3: DrBackupS3Client
 	kvKey: string
 }) {
-	const stream = await input.env.BUNDLE_ARTIFACTS_KV.get(input.kvKey, 'stream')
+	const stream = await readPublishedPayloadStream(
+		input.env.BUNDLE_ARTIFACTS_KV,
+		input.kvKey,
+	)
 	if (stream === null) return null
 	const sha256 = await sha256HexOfStream(stream)
 	const head = await input.s3.head(backupBlobKey(sha256))
@@ -1592,7 +1599,10 @@ async function exportArtifactsPhase(input: {
 				// Raw bytes, one snapshot at a time: a text read plus re-encode
 				// held the snapshot twice and pushed the shared JobsHost isolate
 				// past its memory limit on large snapshots.
-				const snapshot = await env.BUNDLE_ARTIFACTS_KV.get(kvKey, 'arrayBuffer')
+				const snapshot = await readPublishedPayloadBytes(
+					env.BUNDLE_ARTIFACTS_KV,
+					kvKey,
+				)
 				if (snapshot === null) {
 					snapshotSha256 = null
 				} else {

@@ -34,6 +34,7 @@ import {
 	parseSecretPlaceholders,
 } from '#mcp/secrets/placeholders.ts'
 import { readPublishedCredentialNeeds } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { readPublishedPayloadText } from '#worker/package-runtime/published-payload-kv.ts'
 
 /** Reads one call makes at most (bundles plus closures), and its time cap. */
 export const packageTransferCredentialUseBudget = {
@@ -429,7 +430,7 @@ export async function scanPackagesCredentialUse(input: {
 		try {
 			const code = await withDeadline(
 				{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
-				() => kv.get(kvKey, 'text'),
+				() => readPublishedPayloadText(kv, kvKey),
 			)
 			const result = code ? namesInCode(code, literalPattern) : 'missing'
 			codeNames.set(kvKey, result)

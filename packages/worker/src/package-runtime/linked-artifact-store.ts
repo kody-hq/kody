@@ -4,6 +4,10 @@ import { linkedPackageImportPrefix } from './module-graph-paths.ts'
 import { sharedNpmModulePrefix } from './shared-npm-modules.ts'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import {
+	putPublishedPayload,
+	readPublishedPayloadJson,
+} from './published-payload-kv.ts'
 
 /**
  * A build uploaded from outside Kody cloud carries each `kody:@` dependency's
@@ -100,14 +104,14 @@ async function putOnce(kv: KVNamespace, key: string, value: string) {
 		cacheKey: key,
 		create: async () => {
 			try {
-				await kv.put(key, value)
+				await putPublishedPayload(kv, key, value)
 			} catch (error) {
 				// Another isolate of this publish may have put the same group (the
 				// key is content-addressed, so its value is the same) a moment ago.
 				await new Promise((resolve) => setTimeout(resolve, sameKeyWriteRetryMs))
 				if ((await kv.get(key)) !== null) return
 				console.warn('Retrying a linked artifact group write', key, error)
-				await kv.put(key, value)
+				await putPublishedPayload(kv, key, value)
 			}
 		},
 	})
@@ -197,7 +201,7 @@ export async function restoreLinkedArtifactGroups(input: {
 	const keyPrefix = linkedArtifactCommitKvPrefix({ sourceId, publishedCommit })
 	const groups = await Promise.all(
 		references.map((reference) =>
-			input.kv.get(`${keyPrefix}${reference.sha256}`, 'json'),
+			readPublishedPayloadJson(input.kv, `${keyPrefix}${reference.sha256}`),
 		),
 	)
 	const restored: StoredModules = { ...(modules as StoredModules) }

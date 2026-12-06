@@ -15,6 +15,10 @@ const heavyWorkOffloadGuideId = 'heavy_work_offload'
 export const publishLargePackagesDocsUrl =
 	'https://kody.codes/docs/publish-large-packages'
 
+export const publishSourceSizeLimitBuildAdvice =
+	'For cloud build limits, use `--build local` or build on an execution context. ' +
+	`Those options do not bypass source limits. See ${publishLargePackagesDocsUrl}.`
+
 /**
  * How to publish when Kody cloud runs out of room: build on this machine or
  * on an execution context you operate. Not flag-gated: the docs page says

@@ -18,6 +18,7 @@ import {
 } from '#worker/credentials/raw-signing-store.ts'
 import { attributionLogReportDaysMax } from '#worker/credentials/attribution-log-report.ts'
 import { agentPackagePopularityMaxAgeDays } from '#worker/usage/agent-package-conversation-uses.ts'
+import { deletePublishedPayload } from '#worker/package-runtime/published-payload-kv.ts'
 import {
 	buildPublishedSourceManifestSnapshotKvKey,
 	buildPublishedCredentialNeedsKvKey,
@@ -519,7 +520,7 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 			publishedCommit: row.published_commit,
 		})
 		try {
-			await input.env.BUNDLE_ARTIFACTS_KV.delete(row.kv_key)
+			await deletePublishedPayload(input.env.BUNDLE_ARTIFACTS_KV, row.kv_key)
 			deletedKvKeys += 1
 		} catch (error) {
 			kvDeleteErrors += 1
@@ -567,7 +568,7 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 			buildPublishedCredentialStampKvKey(pair),
 		]) {
 			try {
-				await input.env.BUNDLE_ARTIFACTS_KV.delete(kvKey)
+				await deletePublishedPayload(input.env.BUNDLE_ARTIFACTS_KV, kvKey)
 				deletedSnapshotKvKeys += 1
 			} catch (error) {
 				kvDeleteErrors += 1

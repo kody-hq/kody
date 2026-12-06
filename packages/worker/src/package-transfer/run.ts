@@ -1,3 +1,4 @@
+import { readPublishedPayloadText } from '#worker/package-runtime/published-payload-kv.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -785,7 +786,11 @@ export async function scanPackageTransferSourceReferences(input: {
 			async (artifact) => {
 				const code = await withDeadline(
 					{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
-					() => input.env.BUNDLE_ARTIFACTS_KV.get(artifact.kv_key, 'text'),
+					() =>
+						readPublishedPayloadText(
+							input.env.BUNDLE_ARTIFACTS_KV,
+							artifact.kv_key,
+						),
 				)
 				if (!code) return []
 				return patterns.filter(({ pattern }) => pattern.test(code))

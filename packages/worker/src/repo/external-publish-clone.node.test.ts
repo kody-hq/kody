@@ -232,7 +232,16 @@ test('collectFiles refuses trees over the publish snapshot ceiling', async () =>
 	const failure = await cloned.collectFiles().catch((error: unknown) => error)
 	expect(failure).toBeInstanceOf(McpCallerError)
 	expect(getErrorMessage(failure)).toMatch(
-		/^packagePublishExternalPush refused to materialize this package tip: .* over the 32 MiB publish snapshot limit .* then push and publish again\.$/,
+		/^packagePublishExternalPush refused to materialize this package tip: .* over the 32 MiB publish snapshot limit .* then push and publish again\./,
+	)
+	expect(getErrorMessage(failure)).toContain(
+		`${externalPublishSnapshotMaxTotalBytes + 1} bytes`,
+	)
+	expect(getErrorMessage(failure)).toContain('.kodyignore')
+	expect(getErrorMessage(failure)).toContain('--build local')
+	expect(getErrorMessage(failure)).toContain('execution context')
+	expect(getErrorMessage(failure)).toContain(
+		'https://kody.codes/docs/publish-large-packages',
 	)
 })
 
@@ -502,8 +511,9 @@ test('clone stops past the clone limit and names the largest tracked files', asy
 	}).catch((error: unknown) => error)
 	expect(failure).toBeInstanceOf(McpCallerError)
 	expect(getErrorMessage(failure)).toMatch(
-		/^packagePublishExternalPush stopped cloning main for commit abcdef0: the tracked files at the tip of main download as more than 20\.0 MiB, over the publish clone limit of 20\.0 MiB\. .*`\.kodyignore` applies only after the clone.*`git ls-tree -r -l 'main' \| sort -k4 -n \| tail`/,
+		/^packagePublishExternalPush stopped cloning main for commit abcdef0: the tracked files at the tip of main download as at least .* bytes\), over the publish clone limit of 20\.0 MiB\. .*`\.kodyignore` applies only after the clone.*`git ls-tree -r -l 'main' \| sort -k4 -n \| tail`/,
 	)
+	expect(getErrorMessage(failure)).toContain('--build local')
 })
 
 test('a pinned fetch of the tip past the clone limit is the same caller error as the clone', async () => {

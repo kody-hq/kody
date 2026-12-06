@@ -1,7 +1,11 @@
 import { expect, test } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { readPublishedPayloadStream } from './published-payload-kv.ts'
 import {
+	deletePublishedSourceSnapshot,
+	readPublishedSourceSnapshot,
 	type BundleArtifactKind,
 	type PublishedBundleArtifact,
 	readPackageAppWorkerTemplate,
@@ -10,6 +14,65 @@ import {
 	writePublishedBundleArtifact,
 	writePublishedSourceSnapshot,
 } from './published-runtime-artifacts.ts'
+
+test('publishes and deletes a source snapshot larger than one KV value', async () => {
+	const { kv, store } = createMemoryKvNamespace()
+	const metadata = new Map<string, unknown>()
+	const env = {
+		BUNDLE_ARTIFACTS_KV: {
+			...kv,
+			async put(
+				key: string,
+				value: string | ArrayBuffer,
+				options?: KVNamespacePutOptions,
+			) {
+				const bytes =
+					typeof value === 'string'
+						? new TextEncoder().encode(value).byteLength
+						: value.byteLength
+				if (bytes > 25 * 1024 * 1024) throw new Error('KV PUT failed: 413')
+				await kv.put(key, value)
+				metadata.set(key, options?.metadata ?? null)
+			},
+			async getWithMetadata(key: string, type: string) {
+				expect(type).toBe('stream')
+				const raw = await kv.get(key, 'arrayBuffer')
+				return {
+					value: raw ? new Response(raw).body : null,
+					metadata: metadata.get(key),
+				}
+			},
+		},
+	} as unknown as Env
+	const files = {
+		'package.json': '{"name":"demo"}',
+		'static/asset.bin': '\0'.repeat(4 * 1024 * 1024),
+		'notes/readme.txt': 'é'.repeat(1024 * 1024),
+	}
+	const source = {
+		id: 'source-1',
+		published_commit: 'commit-1',
+		manifest_path: 'package.json',
+		source_root: '/',
+		repo_id: 'repo-1',
+		entity_kind: 'package',
+		entity_id: 'pkg-1',
+	} as unknown as EntitySourceRow
+	const identity = {
+		env,
+		sourceId: source.id,
+		publishedCommit: source.published_commit,
+	}
+	const key = await writePublishedSourceSnapshot({ env, source, files })
+	expect(key).not.toBeNull()
+	expect(store.size).toBe(4)
+	const stored = await readPublishedSourceSnapshot(identity)
+	expect(stored?.files).toEqual(files)
+	const stream = await readPublishedPayloadStream(env.BUNDLE_ARTIFACTS_KV, key!)
+	expect(await new Response(stream).json()).toMatchObject({ files })
+	await deletePublishedSourceSnapshot(identity)
+	expect(store.size).toBe(0)
+})
 
 // A bundle persisted before package `fetch` became lexical: no
 // `packageBindingRewrite` marker and a free `fetch`.

@@ -1644,6 +1644,7 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 				...inventory.sourceSnapshots.flatMap((source) => [
 					`source-snapshot:v1:${source.sourceId}:`,
 					`source-manifest-snapshot:v1:${source.sourceId}:`,
+					`bundle-artifact:v1:${source.sourceId}:`,
 					linkedArtifactSourceKvPrefix(source.sourceId),
 					`credential-needs:v1:${source.sourceId}:`,
 					`credential-stamp:v1:${source.sourceId}:`,
@@ -2015,6 +2016,7 @@ export async function deleteUserAccount(input: {
 				...inventory.sourceSnapshots.flatMap((source) => [
 					`source-snapshot:v1:${source.sourceId}:`,
 					`source-manifest-snapshot:v1:${source.sourceId}:`,
+					`bundle-artifact:v1:${source.sourceId}:`,
 					linkedArtifactSourceKvPrefix(source.sourceId),
 					`credential-needs:v1:${source.sourceId}:`,
 					`credential-stamp:v1:${source.sourceId}:`,
