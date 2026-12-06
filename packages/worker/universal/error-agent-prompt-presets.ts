@@ -151,6 +151,7 @@ export type PackageAppFailureKindForPrompt =
 	| 'realtime-connect'
 	| 'include-used-up'
 	| 'runtime-bundle-pending'
+	| 'credential-needs-missing'
 	| 'not-published'
 	| 'publish-pending'
 
@@ -171,6 +172,7 @@ export function buildPackageAppErrorAgentPrompt(input: {
 		'realtime-connect': 'Package realtime connection failed',
 		'include-used-up': 'Monthly include used up',
 		'runtime-bundle-pending': 'Package app is still preparing',
+		'credential-needs-missing': 'Package app credential needs are missing',
 		'not-published': 'Package app not published yet',
 		'publish-pending': 'Package app has unpublished changes',
 	}
@@ -183,6 +185,8 @@ export function buildPackageAppErrorAgentPrompt(input: {
 			'This month’s included Pro usage is used up and there are no credits left.',
 		'runtime-bundle-pending':
 			'Published bundle not ready, often while npm dependencies install after publish.',
+		'credential-needs-missing':
+			'Kody could not verify the credential needs for this published package app.',
 		'not-published':
 			'Code was pushed to the package repo, but no commit has been published yet.',
 		'publish-pending':
@@ -209,6 +213,9 @@ export function buildPackageAppErrorAgentPrompt(input: {
 		'runtime-bundle-pending': [
 			'Retry shortly while the post-publish runtime bundle rebuild finishes.',
 			'If it persists, ask the owner to republish to rebuild artifacts.',
+		],
+		'credential-needs-missing': [
+			'Ask the package owner to republish the package, then reload.',
 		],
 		'not-published': [
 			'Publish the package (`kody package publish <name>` or the package page Publish action).',

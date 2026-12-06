@@ -96,7 +96,10 @@ import {
 } from '#worker/package-registry/manifest.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { newRunCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
-import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
+import {
+	loadPublishedCredentialNeeds,
+	PublishedCredentialNeedsMissingError,
+} from '#worker/credentials/credential-needs-closure.ts'
 import { savedCredentialNeeds } from '#worker/credentials/credential-needs.ts'
 import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import {
@@ -512,6 +515,16 @@ function resolveExpectedPackageAppHostSetupFailure(input: {
 			runtimeRunId: runtimeRunIdFromError(input.error),
 		})
 	}
+	if (input.error instanceof PublishedCredentialNeedsMissingError) {
+		return createPackageAppErrorResponse({
+			request: input.request,
+			kind: 'credential-needs-missing',
+			kodyId: input.kodyId,
+			packageName: input.packageName,
+			synthetic: input.synthetic,
+			cause: input.error.message,
+		})
+	}
 	return null
 }
 
@@ -521,6 +534,7 @@ type PackageAppFailureKind =
 	| 'realtime-connect'
 	| 'include-used-up'
 	| 'runtime-bundle-pending'
+	| 'credential-needs-missing'
 	| 'not-published'
 	| 'publish-pending'
 
@@ -536,6 +550,7 @@ function packageAppFailureStatus(kind: PackageAppFailureKind) {
 		case 'include-used-up':
 			return 429
 		case 'runtime-bundle-pending':
+		case 'credential-needs-missing':
 		case 'not-published':
 			return 503
 		case 'publish-pending':
@@ -698,6 +713,12 @@ function createPackageAppErrorResponse(input: {
 			summary:
 				'Code has been pushed to this package, but no version has been published, so there is nothing to serve yet.',
 			nextStep: `If you own this package, publish it with \`kody package publish ${input.packageName}\` or from the package page on Kody, then reload.`,
+		},
+		'credential-needs-missing': {
+			title: 'Package app credential needs are missing',
+			summary:
+				'Kody could not verify the credential needs for this published package app.',
+			nextStep: 'Ask the package owner to republish the package, then reload.',
 		},
 		'publish-pending': {
 			title: 'Package app has unpublished changes',

@@ -1,6 +1,7 @@
 import type * as PackageAppCookieHttponlyModule from '#worker/package-runtime/package-app-cookie-httponly.ts'
 import type * as PackageAppOauthGrantsModule from '#app/package-app-oauth-grants.ts'
 import type * as CredentialClientModule from '#worker/credentials/credential-client.ts'
+import type * as CredentialNeedsClosureModule from '#worker/credentials/credential-needs-closure.ts'
 import type * as PackageAppAuthorityModule from '#worker/package-runtime/package-app-authority.ts'
 import {
 	ownerIdFromStored,
@@ -9,6 +10,7 @@ import {
 import { kodyDevErrorHeader } from '@kody-internal/shared/kody-dev-error.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PackageSourceModule from '#worker/package-registry/source.ts'
+import { PublishedCredentialNeedsMissingError } from '#worker/credentials/credential-needs-closure.ts'
 import type * as CredentialSuppliersFlag from '#worker/credentials/credential-suppliers-flag.ts'
 import {
 	consoleError,
@@ -139,10 +141,14 @@ vi.mock('#worker/package-runtime/realtime-session.ts', () => ({
 	}),
 }))
 
-vi.mock('#worker/credentials/credential-needs-closure.ts', () => ({
-	loadPublishedCredentialNeeds: (...args: Array<unknown>) =>
-		mockModule.loadPublishedCredentialNeeds(...args),
-}))
+vi.mock(
+	'#worker/credentials/credential-needs-closure.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<typeof CredentialNeedsClosureModule>()),
+		loadPublishedCredentialNeeds: (...args: Array<unknown>) =>
+			mockModule.loadPublishedCredentialNeeds(...args),
+	}),
+)
 
 vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
 	isPackageCredentialSuppliersEnabled: (
@@ -1714,6 +1720,34 @@ test('author 200 responses that set the runtime-error header stay successful', a
 	expect(consoleError).not.toHaveBeenCalledWith(
 		'package-app-http-error',
 		expect.anything(),
+	)
+})
+
+test('missing stored credential needs block the app with a republish message', async () => {
+	consoleError.mockImplementation(() => {})
+	seedFixture({ kodyId: 'needs-republish-app' })
+	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
+	mockModule.loadPublishedCredentialNeeds.mockRejectedValue(
+		new PublishedCredentialNeedsMissingError(),
+	)
+	const html = await serveHelloWorld({ kodyId: 'needs-republish-app' })
+	expect(html.status).toBe(503)
+	expect(await html.text()).toContain(
+		'Ask the package owner to republish the package, then reload.',
+	)
+	const json = await serveHelloWorld({
+		kodyId: 'needs-republish-app',
+		dispatch: { synthetic: true },
+	})
+	expect(json.status).toBe(503)
+	await expect(json.json()).resolves.toMatchObject({
+		error: 'Package app credential needs are missing',
+		next_step: 'Ask the package owner to republish the package, then reload.',
+	})
+	expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
+	expect(consoleError).toHaveBeenCalledWith(
+		'package-app-http-error',
+		expect.objectContaining({ phase: 'credential-needs-missing', status: 503 }),
 	)
 })
 
