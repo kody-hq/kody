@@ -165,6 +165,17 @@ source within `credentialTransferApplyScanBudgetMs`, and refuses on any use
 unfinished scan (`credential_use_unscanned`), unless those packages move in the
 same batch.
 
+Each package's result is cached in `CREDENTIAL_USE_CACHE_KV` for
+`credentialUseCacheTtlSeconds` (24h), keyed by a digest of every D1 input the
+scan reads: the serving commit, its artifact rows and their stamps, the resolved
+dependency bundles, the package's mappings and Keys, the org's credential ids
+and names, and `credentialUseScannerVersion` (bump it when the scanner changes).
+Entries hold results only, never values. Apply recomputes the digests from D1
+and rescans only the misses, so on a large org (reads in production take seconds
+per page) run the dry-run pages to completion first. When the misses don't fit,
+`credential_use_unscanned` says how many packages were left and to do exactly
+that.
+
 An import pinned to a dependency commit whose artifact row retention has pruned
 reads the dependency's serving bundle. Static imports are bundled into the
 importer, so its own bundle already covers that code.

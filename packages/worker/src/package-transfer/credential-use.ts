@@ -76,6 +76,8 @@ type ArtifactRow = {
 	published_commit: string
 	kv_key: string
 	dependencies_json: string
+	bundle_sha256: string | null
+	updated_at: string | null
 }
 
 type Dependency = {
@@ -173,6 +175,23 @@ async function rows<T>(
  * against the owner-org credentials in `credentials`. Bounded by `budget`:
  * packages it cannot finish are `unknown`.
  */
+/**
+ * Bump when the scanner's logic changes: every cached result keyed under the
+ * old version stops matching.
+ */
+export const credentialUseScannerVersion = 1
+export const credentialUseCacheTtlSeconds = 86_400
+
+async function sha256Hex(text: string) {
+	const digest = await crypto.subtle.digest(
+		'SHA-256',
+		new TextEncoder().encode(text),
+	)
+	return [...new Uint8Array(digest)]
+		.map((byte) => byte.toString(16).padStart(2, '0'))
+		.join('')
+}
+
 export async function scanPackagesCredentialUse(input: {
 	env: Env
 	ownerId: string
@@ -191,6 +210,10 @@ export async function scanPackagesCredentialUse(input: {
 	const db = input.env.APP_DB
 	const kv = (input.env as Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace })
 		.BUNDLE_ARTIFACTS_KV
+	// Results only (ids, names, refs), never values, keyed by a digest of
+	// every D1 input the scan reads, so apply can trust a dry run's pages.
+	const cache = (input.env as Env & { CREDENTIAL_USE_CACHE_KV?: KVNamespace })
+		.CREDENTIAL_USE_CACHE_KV
 	if (input.packages.length === 0) return []
 	const sourceIdsJson = JSON.stringify(input.packages.map((p) => p.sourceId))
 	const packageIdsJson = JSON.stringify(input.packages.map((p) => p.id))
@@ -199,9 +222,10 @@ export async function scanPackagesCredentialUse(input: {
 			id: string
 			published_commit: string | null
 			serving_commit: string | null
+			updated_at: string | null
 		}>(
 			db,
-			`SELECT id, published_commit, serving_commit FROM entity_sources
+			`SELECT id, published_commit, serving_commit, updated_at FROM entity_sources
 			 WHERE user_id = ?1 AND entity_kind = 'package'
 			   AND id IN (SELECT value FROM json_each(?2))`,
 			input.ownerId,
@@ -209,7 +233,8 @@ export async function scanPackagesCredentialUse(input: {
 		),
 		rows<ArtifactRow>(
 			db,
-			`SELECT a.source_id, a.published_commit, a.kv_key, a.dependencies_json
+			`SELECT a.source_id, a.published_commit, a.kv_key, a.dependencies_json,
+			   a.bundle_sha256, a.updated_at
 			 FROM published_bundle_artifacts a
 			 JOIN entity_sources s ON s.id = a.source_id AND s.user_id = a.user_id
 			 WHERE a.user_id = ?1
@@ -312,7 +337,7 @@ export async function scanPackagesCredentialUse(input: {
 			: await rows<ArtifactRow & { artifact_kind: string }>(
 					db,
 					`SELECT source_id, published_commit, kv_key, dependencies_json,
-					   artifact_kind
+					   artifact_kind, bundle_sha256, updated_at
 					 FROM published_bundle_artifacts
 					 WHERE source_id IN (SELECT value FROM json_each(?1))
 					   AND artifact_kind IN ('importable-module', 'module')
@@ -416,10 +441,100 @@ export async function scanPackagesCredentialUse(input: {
 		}
 	}
 
+	// A bundle or needs closure rewritten in place moves these stamps.
+	const sourceStamp = new Map(sources.map((row) => [row.id, row.updated_at]))
+	const artifactStamp = new Map(
+		[...artifacts, ...dependencyArtifacts].map((row) => [
+			row.kv_key,
+			[row.bundle_sha256, row.updated_at],
+		]),
+	)
+	const credentialsDigest = input.credentials
+		.map((c) => [c.id, c.name, c.kind, c.provider, c.hosts, c.scope])
+		.toSorted((a, b) => String(a[0]).localeCompare(String(b[0])))
+	const cacheKeyFor = async (pkg: CredentialUsePackage) => {
+		const dependencies = dependenciesBySource.get(pkg.sourceId)
+		return `credential-use:v${credentialUseScannerVersion}:${await sha256Hex(
+			JSON.stringify({
+				owner: input.ownerId,
+				package: [pkg.id, pkg.name, pkg.sourceId],
+				commit: servingCommit.get(pkg.sourceId) ?? null,
+				source: sourceStamp.get(pkg.sourceId) ?? null,
+				artifacts: (artifactsBySource.get(pkg.sourceId) ?? []).map((row) => [
+					row.kv_key,
+					row.dependencies_json,
+					row.bundle_sha256,
+					row.updated_at,
+				]),
+				dependencies:
+					dependencies === null || dependencies === undefined
+						? null
+						: dependencies.map((dependency) => [
+								dependency.name,
+								dependency.sourceId,
+								dependency.publishedCommit,
+								(
+									dependencyKvKeys.get(
+										`${dependency.sourceId}\u0000${dependency.publishedCommit}`,
+									) ?? servingKvKeys.get(dependency.sourceId)
+								)?.map((kvKey) => [kvKey, artifactStamp.get(kvKey) ?? null]) ??
+									null,
+							]),
+				mappings: mappings
+					.filter((row) => row.package_id === pkg.id)
+					.map((row) => [row.need_key, row.target, row.credential_ids_json]),
+				keys: (packageKeys.get(pkg.id) ?? []).map((key) => [
+					key.id,
+					key.name,
+					key.kind,
+					key.provider,
+					key.hosts,
+					key.expired,
+				]),
+				credentials: credentialsDigest,
+			}),
+		)}`
+	}
+	const readCached = async (
+		key: string,
+		pkg: CredentialUsePackage,
+	): Promise<PackageCredentialUse | null> => {
+		if (!cache) return null
+		try {
+			const cached = await withDeadline(
+				{ label: 'credential_use_cache.get', timeoutMs: outboundTimeoutMs.kv },
+				() => cache.get<PackageCredentialUse>(key, 'json'),
+			)
+			return cached && cached.package_id === pkg.id && !cached.deferred
+				? cached
+				: null
+		} catch (error) {
+			reportHandledError('package-transfer-credential-use-cache', error)
+			return null
+		}
+	}
+	const storeCached = async (key: string, result: PackageCredentialUse) => {
+		if (!cache) return
+		try {
+			await withDeadline(
+				{ label: 'credential_use_cache.put', timeoutMs: outboundTimeoutMs.kv },
+				() =>
+					cache.put(key, JSON.stringify(result), {
+						expirationTtl: credentialUseCacheTtlSeconds,
+					}),
+			)
+		} catch (error) {
+			reportHandledError('package-transfer-credential-use-cache', error)
+		}
+	}
+
 	return await mapWithConcurrency(
 		input.packages,
 		budget.concurrency,
 		async (pkg): Promise<PackageCredentialUse> => {
+			const cacheKey = cache ? await cacheKeyFor(pkg) : null
+			const cached = cacheKey ? await readCached(cacheKey, pkg) : null
+			if (cached) return cached
 			if (overBudget()) {
 				return {
 					package_id: pkg.id,
@@ -432,6 +547,7 @@ export async function scanPackagesCredentialUse(input: {
 			}
 			const uses = new Map<string, PackageCredentialUseEntry>()
 			let budgetHit = false
+			let transient = false
 			const add = (entry: PackageCredentialUseEntry) => {
 				const key = [
 					entry.credential_id,
@@ -490,8 +606,11 @@ export async function scanPackagesCredentialUse(input: {
 				} catch (error) {
 					reportHandledError('package-transfer-credential-use-needs', error)
 					needs = null
+					transient = true
 				}
-				if (!needs) {
+				if (transient) {
+					unknown.push('needs closure read failed')
+				} else if (!needs) {
 					unknown.push('no stored credential needs closure')
 				} else {
 					for (const need of needs) {
@@ -590,7 +709,7 @@ export async function scanPackagesCredentialUse(input: {
 			const reasons = [...new Set(unknown)].toSorted()
 			const onlyBudget =
 				budgetHit && reasons.every((reason) => reason.endsWith('(scan budget)'))
-			return {
+			const result: PackageCredentialUse = {
 				package_id: pkg.id,
 				package: pkg.name,
 				status: reasons.length > 0 ? 'unknown' : 'resolved',
@@ -604,6 +723,13 @@ export async function scanPackagesCredentialUse(input: {
 						a.ref.localeCompare(b.ref),
 				),
 			}
+			if (
+				cacheKey &&
+				!transient &&
+				!reasons.some((reason) => reason.endsWith('(scan budget)'))
+			)
+				await storeCached(cacheKey, result)
+			return result
 		},
 	)
 }

@@ -607,6 +607,9 @@
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
 				},
+				{
+					"binding": "CREDENTIAL_USE_CACHE_KV",
+				},
 			],
 			"r2_buckets": [
 				{
@@ -1225,6 +1228,9 @@
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
 				},
+				{
+					"binding": "CREDENTIAL_USE_CACHE_KV",
+				},
 			],
 			"r2_buckets": [
 				{
@@ -1669,6 +1675,9 @@
 				},
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
+				},
+				{
+					"binding": "CREDENTIAL_USE_CACHE_KV",
 				},
 			],
 			// Like the D1 database above, the test env reuses the preview
