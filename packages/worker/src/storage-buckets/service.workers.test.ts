@@ -9,6 +9,7 @@ import {
 	listPlatformStorageBuckets,
 	listUserStorageBucketEstimates,
 	listUserStorageBucketIds,
+	listUserStorageBucketUsage,
 	maybeRefreshStorageBucketEstimate,
 	recordStorageBucketEstimate,
 	registerMissingRepoSessionStorageBuckets,
@@ -103,6 +104,50 @@ test('registerStorageBucket upserts and list helpers scope correctly on real D1'
 		userId: userA,
 		storageId: sessionBucket,
 	})
+})
+
+test('compact entitlement inventory preserves estimates and ordered probe candidates', async () => {
+	await ensureUserStorageBucketsTestSchema(env.APP_DB)
+	const userId = ownerIdFromStored(`usb-compact-${crypto.randomUUID()}`)
+	const otherUser = ownerIdFromStored(`usb-compact-${crypto.randomUUID()}`)
+	const insert = env.APP_DB.prepare(
+		`INSERT INTO user_storage_buckets (
+			user_id, storage_id, kind, estimated_bytes, deleted_at, created_at, last_seen_at
+		) VALUES (?, ?, ?, ?, ?, '2026-01-01', '2026-01-01')`,
+	)
+	for (const [owner, id, kind, estimated, deleted] of [
+		[userId, 'package:zero', 'package', 0, null],
+		[userId, 'package:unknown', 'package', null, null],
+		[userId, 'job:invalid', 'job', -1, null],
+		[userId, 'repo-session:non-numeric', 'repo_session', 'invalid', null],
+		[userId, 'exec:real', 'execute', 7.5, null],
+		[userId, 'package:known', 'package', 13, null],
+		[userId, 'package:deleted-probe', 'package', null, '2026-01-02'],
+		[userId, 'package:deleted-estimate', 'package', 100, '2026-01-02'],
+		[otherUser, 'package:unknown', 'package', 200, null],
+		[otherUser, 'job:other-probe', 'job', null, null],
+	] as const) {
+		await insert.bind(owner, id, kind, estimated, deleted).run()
+	}
+	const full = await listUserStorageBucketEstimates({ env, userId })
+	const compact = await listUserStorageBucketUsage({ env, userId })
+	expect(compact.map((row) => row.storageId)).toEqual([
+		'exec:real',
+		'job:invalid',
+		'package:known',
+		'package:unknown',
+		'package:zero',
+		'repo-session:non-numeric',
+	])
+	expect(compact.map((row) => row.estimatedBytes)).toEqual(
+		full.map((row) => row.estimatedBytes),
+	)
+	expect(compact.filter((row) => row.estimatedBytes === null)).toEqual(
+		full.filter((row) => row.estimatedBytes === null),
+	)
+	expect(compact.reduce((sum, row) => sum + (row.estimatedBytes ?? 0), 0)).toBe(
+		20.5,
+	)
 })
 
 test('missing repo-session inventory reconciliation registers only active sessions', async () => {
