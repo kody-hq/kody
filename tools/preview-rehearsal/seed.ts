@@ -2,6 +2,7 @@ import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { apiTokenScopes } from '#worker/api-tokens/scopes.ts'
 import { buildSecretHostApprovalUrl } from '#mcp/secrets/host-approval.ts'
+import { chromium } from 'playwright'
 import { buildSeedUserSql } from '../seed-sql.ts'
 import {
 	queryD1,
@@ -262,6 +263,37 @@ async function sessionFor(
 			cookieHeader: options.cookieHeader,
 		},
 	)
+}
+
+export async function completePasswordSetup(input: {
+	origin: string
+	setupLink: string
+	password: string
+}) {
+	const url = new URL(input.setupLink, input.origin)
+	if (
+		url.origin !== new URL(input.origin).origin ||
+		url.pathname !== '/reset-password' ||
+		!url.searchParams.get('token')
+	) {
+		throw new Error('Expected a password setup link on the rehearsal preview.')
+	}
+	const browser = await chromium.launch()
+	try {
+		const page = await browser.newPage()
+		await page.goto(url.toString())
+		await page.getByLabel('New password').fill(input.password)
+		await page.getByRole('button', { name: 'Update password' }).click()
+		await page
+			.getByText('Password updated. You can sign in.', { exact: true })
+			.waitFor()
+	} catch {
+		throw new Error(
+			'The rehearsal password setup form did not confirm the new password.',
+		)
+	} finally {
+		await browser.close()
+	}
 }
 
 async function approveSecretHost(
@@ -670,22 +702,15 @@ export async function seedRehearsal(
 			'carol',
 			readStringAt(created, ['createdUser', 'stableUserId'], 'adminUserCreate'),
 		)
-		const setupToken = new URL(
-			readStringAt(created, ['createdUser', 'setupLink'], 'adminUserCreate'),
-		).searchParams.get('token')
-		if (!setupToken) {
-			throw new Error('adminUserCreate setupLink has no token parameter.')
-		}
-		const confirmed = await postJson(
-			`${input.origins.app}/password-reset/confirm`,
-			{
-				token: setupToken,
-				password: passwords.get('carol'),
-			},
-		)
-		if (confirmed.status >= 300) {
-			throw new Error(describeFailure('/password-reset/confirm', confirmed))
-		}
+		await completePasswordSetup({
+			origin: input.origins.app,
+			setupLink: readStringAt(
+				created,
+				['createdUser', 'setupLink'],
+				'adminUserCreate',
+			),
+			password: passwords.get('carol') ?? '',
+		})
 
 		log('Creating dave through /auth signup + adminUserVerify...')
 		const dave = rehearsalUser('dave')

@@ -1,7 +1,9 @@
-import { expect, test } from 'vitest'
+import { chromium, type Browser } from 'playwright'
+import { expect, test, vi } from 'vitest'
 import {
 	assertNotSeeded,
 	classifyRehearsalSeed,
+	completePasswordSetup,
 	rehearsalSeedEmails,
 	rehearsalSeedStatus,
 } from './seed.ts'
@@ -58,6 +60,60 @@ function fakeSeedStatusApi(input: {
 }
 
 const worker = 'kody-branch-teams-rehearsal'
+
+test('completePasswordSetup submits the website form and waits for confirmation', async () => {
+	const fill = vi.fn()
+	const click = vi.fn()
+	const waitFor = vi.fn()
+	const page = {
+		goto: vi.fn(),
+		getByLabel: vi.fn(() => ({ fill })),
+		getByRole: vi.fn(() => ({ click })),
+		getByText: vi.fn(() => ({ waitFor })),
+	}
+	const browser = { newPage: vi.fn(() => page), close: vi.fn() }
+	const launch = vi
+		.spyOn(chromium, 'launch')
+		.mockResolvedValue(browser as unknown as Browser)
+	const origin = 'https://preview.example.com'
+	const input = {
+		origin,
+		setupLink: `${origin}/reset-password?token=synthetic`,
+		password: 'synthetic-password',
+	}
+	try {
+		await expect(
+			completePasswordSetup({
+				...input,
+				setupLink: 'https://other.example.com/reset-password?token=synthetic',
+			}),
+		).rejects.toThrow(
+			'Expected a password setup link on the rehearsal preview.',
+		)
+		expect(launch).not.toHaveBeenCalled()
+		await completePasswordSetup(input)
+		expect(page.goto).toHaveBeenCalledWith(input.setupLink)
+		expect(page.getByLabel).toHaveBeenCalledWith('New password')
+		expect(fill).toHaveBeenCalledWith(input.password)
+		expect(page.getByRole).toHaveBeenCalledWith('button', {
+			name: 'Update password',
+		})
+		expect(click).toHaveBeenCalledOnce()
+		expect(page.getByText).toHaveBeenCalledWith(
+			'Password updated. You can sign in.',
+			{ exact: true },
+		)
+		expect(waitFor).toHaveBeenCalledOnce()
+		expect(browser.close).toHaveBeenCalledOnce()
+		waitFor.mockRejectedValueOnce(new Error(input.setupLink))
+		await expect(completePasswordSetup(input)).rejects.toThrow(
+			'The rehearsal password setup form did not confirm the new password.',
+		)
+		expect(browser.close).toHaveBeenCalledTimes(2)
+	} finally {
+		launch.mockRestore()
+	}
+})
 
 test('classifyRehearsalSeed requires the carol auto-refill write for complete', () => {
 	expect(classifyRehearsalSeed({ count: 0, carolAutoRefill: false })).toBe(
