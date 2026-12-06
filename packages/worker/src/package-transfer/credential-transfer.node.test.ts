@@ -550,7 +550,7 @@ test('a package dry run reports credentials used through imports, and unknown wh
 	expect(codes).toContain('credential_use_unknown')
 })
 
-test('a legacy publish can auto-resolve a moved credential from its snapshot and cache the result', async () => {
+test('a legacy publish resolves and caches its snapshot needs even with an unbundled test import', async () => {
 	const { db, credentialId } = await seedCredential()
 	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
 	kvValues.delete(buildPublishedCredentialNeedsKvKey(artifact))
@@ -572,6 +572,8 @@ test('a legacy publish can auto-resolve a moved credential from its snapshot and
 					},
 				}),
 				'apps/beta/index.ts': 'export default () => 1',
+				'apps/beta/index.test.ts':
+					"import helper from 'kody:@bradhave/test-helper'; helper()",
 			},
 		}),
 	)
