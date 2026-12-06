@@ -190,6 +190,62 @@ test('a legacy importer is unknown when its dependency has only a manifest', asy
 	])
 })
 
+test('a legacy importer reads the serving dependency needs until approval advances it', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const root = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
+	declareExampleNeed(sqlite, 'gamma')
+	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
+	kvValues.delete(buildPublishedCredentialNeedsKvKey(root))
+	kvValues.set(
+		buildPublishedSourceSnapshotKvKey(root),
+		JSON.stringify({
+			version: 1,
+			...root,
+			manifestPath: 'package.json',
+			sourceRoot: '',
+			files: {
+				'package.json': JSON.stringify({
+					name: '@bradhave/beta',
+					exports: { '.': './index.ts' },
+					kody: { description: 'Example package.' },
+				}),
+				'index.ts': "export { default } from 'kody:@bradhave/gamma'",
+			},
+		}),
+	)
+	sqlite.exec(`UPDATE entity_sources SET published_commit = 'commit-2',
+		held_commit = 'commit-2', serving_commit = 'commit-1' WHERE id = 'src-gamma'`)
+	kvValues.set(
+		buildPublishedCredentialNeedsKvKey({
+			sourceId: 'src-gamma',
+			publishedCommit: 'commit-2',
+		}),
+		'[]',
+	)
+	const args = {
+		env: testEnv(db),
+		from: { id: src, slug: 'bradhave' },
+		credentialIds: new Set([credentialId]),
+		packageIds: new Set([pkgA, pkgC]),
+		cursor: null,
+	}
+	const held = await scanCredentialSourceUsage(args)
+	expect(held.unknown).toEqual([])
+	expect(held.source_users).toEqual([
+		{
+			kind: 'code',
+			credential: 'API_KEY',
+			subject: '@bradhave/beta through @bradhave/gamma',
+		},
+	])
+	sqlite.exec(`UPDATE entity_sources SET serving_commit = 'commit-2',
+		held_commit = NULL WHERE id = 'src-gamma'`)
+	const approved = await scanCredentialSourceUsage(args)
+	expect(approved.unknown).toEqual([])
+	expect(approved.cached).toBe(0)
+	expect(approved.source_users).toEqual([])
+})
+
 test('a legacy importer does not require a serving bundle pin for an unresolved renamed import', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }

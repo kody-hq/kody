@@ -265,7 +265,8 @@ export async function scanPackagesCredentialUse(input: {
 				published_commit: string | null
 			}>(
 				db,
-				`SELECT p.name, p.source_id, s.published_commit
+				`SELECT p.name, p.source_id,
+					COALESCE(s.serving_commit, s.published_commit) AS published_commit
 			 FROM saved_packages p
 			 LEFT JOIN entity_sources s ON s.id = p.source_id AND s.user_id = p.user_id
 			   AND s.deleted_at IS NULL

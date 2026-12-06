@@ -21,6 +21,7 @@ import {
 } from '#worker/repo/entity-sources.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import { loadPublishedEntityManifest } from '#worker/repo/published-source.ts'
+import { toServingSourceView } from '#worker/repo/serving-commit.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { isPackageCredentialSuppliersEnabled } from './credential-suppliers-flag.ts'
 import {
@@ -237,11 +238,15 @@ async function loadDependencyCredentialNeeds(input: {
 	const sourcesById = new Map(sourceRows.map((row) => [row.id, row]))
 	const dependencies = await Promise.all(
 		found.map(async ({ packageName, resolution }) => {
+			const source = sourcesById.get(resolution.row.sourceId)
 			const needs = await loadPublishedCredentialNeeds({
 				env: input.env,
 				userId: resolution.row.userId,
 				sourceId: resolution.row.sourceId,
-				source: sourcesById.get(resolution.row.sourceId) ?? null,
+				source:
+					source && input.readOnly
+						? toServingSourceView(source)
+						: (source ?? null),
 				visiting: input.visiting,
 				supplierSemanticsEnabled: input.supplierSemanticsEnabled,
 				request: input.request,
