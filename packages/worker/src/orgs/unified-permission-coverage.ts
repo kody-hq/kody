@@ -90,11 +90,12 @@ export async function activateVerifiedUnifiedPermissionCoverage(input: {
 				AND o.access_epoch = verified_epoch
 				${andActiveOrgSql('o')}
 				AND NOT (${credentialPreflightBlockerSql})
-			)`,
+			)
+			RETURNING org_id`,
 		)
 		.bind(now, input.orgId ?? null)
-		.run()
-	return { activated: result.meta.changes ?? 0 }
+		.all<{ org_id: string }>()
+	return { activated: result.results.length }
 }
 
 export async function readUnifiedPermissionCoverage(input: {
