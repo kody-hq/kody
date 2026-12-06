@@ -98,6 +98,12 @@ If the main handoff fails, stop and read its logs. Do not direct-push or deploy
 an unverified tree. Once the queue change is on main, turning off the merge
 queue without rolling back the code strands new Deploys.
 
+An admin-bypass direct merge (for example, a ship-pr `merge` call) skips the
+queue. Main Validate fails at **Resolve the passing queue stamp**, and nothing
+deploys. To recover, enqueue the next PR with GraphQL `enqueuePullRequest` or
+**Merge when ready**. Its `merge_group` run stamps a tree containing the stuck
+commits. Never merge directly while the queue is required.
+
 ## Merge freeze
 
 The flag is **the existence of** `refs/heads/deploy-state/merge-freeze`. Deploy
