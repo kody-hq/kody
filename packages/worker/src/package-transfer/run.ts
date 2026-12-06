@@ -33,9 +33,10 @@ import {
 } from './credential-use.ts'
 import {
 	buildCredentialTransferStatements,
+	credentialSourceUsagePage,
+	driveCredentialSourceUsageScan,
 	reviewCredentialTransfer,
 	scanCredentialSourceUsage,
-	type CredentialSourceUsageScan,
 } from './credentials.ts'
 import {
 	reviewPackageTransfer,
@@ -519,6 +520,12 @@ export async function runPackageTransfer(input: {
 							packageTransferCredentialUseBudget.budgetMs,
 							remainingMs() / 2,
 						),
+						// The page's first package may run on past that, leaving
+						// the source reference scan room inside the route limit.
+						leadBudgetMs: Math.min(
+							packageTransferCredentialUseBudget.leadBudgetMs,
+							remainingMs() - 20_000,
+						),
 					},
 				})
 			: null
@@ -560,12 +567,11 @@ async function credentialSourceUsageGate(input: {
 }): Promise<Array<OrgTransferFinding>> {
 	const nowMs = input.nowMs ?? Date.now
 	const startedAt = nowMs()
-	const findings: Array<OrgTransferFinding> = []
-	const unknown: Array<string> = []
-	let cursor: string | null = null
-	do {
-		const left = credentialTransferApplyScanBudgetMs - (nowMs() - startedAt)
-		if (left <= 0) {
+	const scanned = await driveCredentialSourceUsageScan({
+		from: input.from,
+		stop: async (cursor) => {
+			const left = credentialTransferApplyScanBudgetMs - (nowMs() - startedAt)
+			if (left > 0) return null
 			const counts = await input.env.APP_DB.prepare(
 				`SELECT COUNT(*) AS total, COALESCE(SUM(id >= ?3), 0) AS remaining
 				 FROM saved_packages
@@ -579,45 +585,33 @@ async function credentialSourceUsageGate(input: {
 				)
 				.first<{ total: number; remaining: number }>()
 			const remaining = counts?.remaining ?? 0
-			findings.push({
+			return {
 				code: 'credential_use_unscanned',
 				message: `Apply could not finish the credential-use scan of @${input.from.slug} within ${credentialTransferApplyScanBudgetMs / 1000}s: ${remaining} of ${counts?.total ?? 0} package(s) staying there had no cached scan result. Run the dry run to completion first, passing credential_use_scan.next_cursor back as credentialUseCursor until it is null (results stay cached for 24h, until a package changes), then apply again with the same expectedFingerprint.`,
 				table: 'saved_packages',
 				subject: `${remaining} package(s) unscanned`,
-			})
-			break
-		}
-		const page: CredentialSourceUsageScan = await scanCredentialSourceUsage({
-			...input,
-			cursor,
-			budget: {
-				...packageTransferCredentialUseBudget,
-				budgetMs: Math.min(packageTransferCredentialUseBudget.budgetMs, left),
-			},
-			nowMs,
-		})
-		findings.push(...page.blockers)
-		unknown.push(...page.unknown.map((entry) => entry.package))
-		if (page.next_cursor !== null && page.next_cursor === cursor) {
-			findings.push({
-				code: 'credential_use_unscanned',
-				message: `The credential source-usage scan of @${input.from.slug} made no progress at ${cursor}; retry.`,
-				table: 'saved_packages',
-				subject: cursor,
-			})
-			break
-		}
-		cursor = page.next_cursor
-	} while (cursor !== null)
-	if (unknown.length > 0) {
-		findings.push({
-			code: 'credential_use_unknown',
-			message: `Credential use is unknown for ${unknown.length} package(s) that stay in @${input.from.slug}; apply refuses until it resolves or they move in the same batch.`,
-			table: 'saved_packages',
-			subject: `${unknown.length} package(s)`,
-		})
-	}
-	return findings
+			}
+		},
+		runPage: async (cursor) => {
+			const left = credentialTransferApplyScanBudgetMs - (nowMs() - startedAt)
+			return credentialSourceUsagePage(
+				await scanCredentialSourceUsage({
+					...input,
+					cursor,
+					budget: {
+						...packageTransferCredentialUseBudget,
+						budgetMs: Math.min(
+							packageTransferCredentialUseBudget.budgetMs,
+							left,
+						),
+						leadBudgetMs: Math.max(left, 1),
+					},
+					nowMs,
+				}),
+			)
+		},
+	})
+	return scanned.refusals
 }
 
 /**

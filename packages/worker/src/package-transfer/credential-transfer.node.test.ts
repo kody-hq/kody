@@ -10,7 +10,11 @@ import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import { buildPublishedCredentialNeedsKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
 import { packageTransferCredentialUseBudget } from '#worker/package-transfer/credential-use.ts'
-import { scanCredentialSourceUsage } from '#worker/package-transfer/credentials.ts'
+import {
+	credentialUseUnknownFinding,
+	driveCredentialSourceUsageScan,
+	scanCredentialSourceUsage,
+} from '#worker/package-transfer/credentials.ts'
 import {
 	orgTransferApplyMaxScanPages,
 	runOrgTransferApply,
@@ -1211,9 +1215,10 @@ async function startWorkflow(input: {
 	nowMs?: () => number
 	transfer?: never
 	instanceId?: string
+	env?: Env
 }) {
 	return await runOrgTransferApply({
-		env: testEnv(input.db),
+		env: input.env ?? testEnv(input.db),
 		instanceId: input.instanceId ?? 'org-transfer-test',
 		payload: {
 			actor: { userId: 'person-brad', username: 'bradhave' },
@@ -1290,6 +1295,164 @@ test('the apply workflow scans a cold kentcdodds-sized org in durable pages past
 	expect(Math.max(...outputs.map((output) => output.length))).toBeLessThan(
 		1024 * 1024,
 	)
+})
+
+/** Shaped like @kentcdodds/kody-factory: one package serving 313 bundles. */
+function addFactorySizedPackage(sqlite: DatabaseSync, bundles = 313) {
+	const kodyId = 'factory'
+	const id = 'ce2cd200-866b-4b89-809c-92eb0ee7f7b0'
+	sqlite
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+			 VALUES (?, ?, ?, ?, 'desc', ?)`,
+		)
+		.run(id, src, `@bradhave/${kodyId}`, kodyId, `src-${kodyId}`)
+	sqlite
+		.prepare(
+			`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, created_at, updated_at)
+			 VALUES (?, ?, 'package', ?, ?, 'commit-1', ?, ?)`,
+		)
+		.run(`src-${kodyId}`, src, kodyId, `repo-${kodyId}`, now, now)
+	insertArtifact(sqlite, { kodyId })
+	const insert = sqlite.prepare(
+		`INSERT INTO published_bundle_artifacts (
+			id, user_id, source_id, published_commit, artifact_kind, entry_point,
+			kv_key, dependencies_json, created_at, updated_at
+		) VALUES (?, ?, ?, 'commit-1', 'module', ?, ?, '[]', ?, ?)`,
+	)
+	for (let index = 1; index < bundles; index += 1) {
+		const kvKey = `kv-${kodyId}-${index}`
+		insert.run(
+			`artifact-${kodyId}-${index}`,
+			src,
+			`src-${kodyId}`,
+			`src/exports/e${index}.ts`,
+			kvKey,
+			now,
+			now,
+		)
+		kvValues.set(kvKey, `export const e${index} = () => '{{secret:OTHER_KEY}}'`)
+	}
+	return id
+}
+
+test('the apply workflow scans past one package too large for a page, with or without the scan cache', async () => {
+	for (const cache of [true, false]) {
+		const { sqlite, db, credentialId } = await seedCredential()
+		const staying = seedLargeOrg(sqlite, 60) + 1
+		const factory = addFactorySizedPackage(sqlite)
+		const env = {
+			...testEnv(db),
+			...(cache ? {} : { CREDENTIAL_USE_CACHE_KV: undefined }),
+		} as Env
+		const planned = await transfer({
+			db,
+			from: src,
+			to: dst,
+			credentialIds: [credentialId],
+			mode: 'dry-run',
+		})
+		expect(planned.refusals).toEqual([])
+		// Cold, at production read speed: the factory's bundles alone take
+		// longer than a page's time budget.
+		cacheValues.clear()
+		clockMs = 0
+		msPerRead = 150
+		expect(313 * msPerRead).toBeGreaterThan(
+			packageTransferCredentialUseBudget.budgetMs,
+		)
+		const { outputs, step } = fakeStep()
+		const result = await startWorkflow({
+			db,
+			credentialId,
+			expectedFingerprint: planned.fingerprint,
+			step,
+			nowMs: slowClock,
+			env,
+		})
+		expect(result.refusals).toEqual([])
+		expect(result.outcome).toBe('applied')
+		expect(result.scan.scanned).toBe(staying)
+		expect(outputs.join('\n')).toContain(factory)
+		msPerRead = 0
+	}
+})
+
+test('dry run pages move past a package too large for a page, and one past any read cap is unknown by name', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const staying = seedLargeOrg(sqlite, 60) + 1
+	const factory = addFactorySizedPackage(sqlite)
+	msPerRead = 150
+	let cursor: string | null = null
+	let scanned = 0
+	do {
+		const page: Awaited<ReturnType<typeof scanUsage>> = await scanUsage({
+			db,
+			credentialIds: [credentialId],
+			cursor,
+			nowMs: slowClock,
+		})
+		expect(page.next_cursor).not.toBe(cursor)
+		expect(page.unknown).toEqual([])
+		scanned += page.scanned
+		cursor = page.next_cursor
+	} while (cursor !== null)
+	expect(scanned).toBe(staying)
+
+	// Past its own read cap the package is unknown, naming why, and the
+	// cursor still moves on instead of stalling on it.
+	cacheValues.clear()
+	const capped = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		cursor: factory,
+		budget: { concurrency: 8, maxReads: 100, budgetMs: 25_000 },
+		nowMs: slowClock,
+	})
+	expect(capped.next_cursor).not.toBe(factory)
+	expect(capped.stopped_at?.package_id).not.toBe(factory)
+	const unknown = capped.unknown.find(
+		(entry) => entry.package === '@bradhave/factory',
+	)
+	expect(unknown?.reason).toMatch(/too large to scan: read \d+ of 313 bundles/)
+	const finding = credentialUseUnknownFinding(capped.unknown, 'bradhave')
+	expect(finding.message).toContain('@bradhave/factory: too large to scan')
+})
+
+test('a scan page that makes no progress names the package and cursor and says not to retry', async () => {
+	const cursor = 'ce2cd200-866b-4b89-809c-92eb0ee7f7b0'
+	let pages = 0
+	const result = await driveCredentialSourceUsageScan({
+		from: { slug: 'bradhave' },
+		runPage: async (from) => {
+			pages += 1
+			return {
+				next_cursor: cursor,
+				scanned: from === null ? 190 : 0,
+				blockers: [],
+				unknown: [],
+				digests: [],
+				cached: 0,
+				cache_bound: false,
+				stopped_at: {
+					package_id: cursor,
+					package: '@bradhave/factory',
+					reason: 'bundle not read (scan budget)',
+				},
+			}
+		},
+	})
+	expect(pages).toBe(2)
+	expect(result.progress).toMatchObject({ pages: 2, scanned: 190 })
+	const [stalled] = result.refusals
+	expect(stalled?.code).toBe('credential_use_unscanned')
+	expect(stalled?.subject).toBe(`@bradhave/factory @ ${cursor}`)
+	expect(stalled?.message).toContain(`@bradhave/factory (${cursor})`)
+	expect(stalled?.message).toContain(`at cursor ${cursor}`)
+	expect(stalled?.message).toContain('bundle not read (scan budget)')
+	expect(stalled?.message).toContain('scan cache not bound')
+	expect(stalled?.message).toContain('report this package and cursor')
+	expect(stalled?.message).not.toMatch(/apply again/i)
 })
 
 test('the apply workflow uses cached pages as an accelerator and rechecks only packages that changed', async () => {

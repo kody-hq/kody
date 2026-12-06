@@ -8,7 +8,13 @@ import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { packageTransferCredentialUseBudget } from './credential-use.ts'
-import { scanCredentialSourceUsage } from './credentials.ts'
+import {
+	credentialSourceUsagePage,
+	credentialUseUnknownFinding,
+	driveCredentialSourceUsageScan,
+	orgTransferApplyMaxScanPages,
+	scanCredentialSourceUsage,
+} from './credentials.ts'
 import { runPackageTransfer } from './run.ts'
 
 /** Ids only: the workflow never holds a credential value. */
@@ -29,11 +35,11 @@ export type OrgTransferApplyOutput = {
 	refusals: Array<OrgTransferFinding>
 	failure: { failed_step: string; message: string } | null
 	backup_key: string | null
-	scan: { pages: number; scanned: number; rechecked: number }
+	/** `cached`: packages read from the scan cache instead of scanned. */
+	scan: { pages: number; scanned: number; cached: number; rechecked: number }
 }
 
-/** Far under Workflows' 10,000-step limit; a page covers hundreds of packages. */
-export const orgTransferApplyMaxScanPages = 500
+export { orgTransferApplyMaxScanPages }
 
 const scanStepConfig = {
 	retries: { limit: 3, delay: '5 seconds', backoff: 'exponential' },
@@ -61,14 +67,6 @@ export function orgTransferWorkflows(env: Env) {
 
 export function orgTransferApplyInstanceId() {
 	return `org-transfer-${crypto.randomUUID()}`
-}
-
-type ScanPage = {
-	next_cursor: string | null
-	scanned: number
-	blockers: Array<OrgTransferFinding>
-	unknown: Array<string>
-	digests: Array<[string, string]>
 }
 
 /**
@@ -121,79 +119,33 @@ export async function runOrgTransferApply(input: {
 			from: { id: result.summary.from.id, slug: result.summary.from.slug },
 		}
 	})
-	const scan = { pages: 0, scanned: 0, rechecked: 0 }
+	const scan = { pages: 0, scanned: 0, cached: 0, rechecked: 0 }
 	if (planned.refusals.length > 0) {
 		return refused(planned.refusals, planned.fingerprint, scan)
 	}
-	const digests = new Map<string, string>()
-	const blockers: Array<OrgTransferFinding> = []
-	const unknown: Array<string> = []
-	let cursor: string | null = null
-	do {
-		if (scan.pages >= orgTransferApplyMaxScanPages) {
-			return refused(
-				[
-					{
-						code: 'credential_use_unscanned',
-						message: `The credential-use scan of @${planned.from.slug} did not finish in ${orgTransferApplyMaxScanPages} pages; nothing moved.`,
-						table: 'saved_packages',
-						subject: cursor ?? undefined,
-					},
-				],
-				planned.fingerprint,
-				scan,
-			)
-		}
-		const from: string | null = cursor
-		const page: ScanPage = await step.do(
-			`scan page ${scan.pages + 1}`,
-			scanStepConfig,
-			async () => {
-				const result = await scanCredentialSourceUsage({
-					env,
-					from: planned.from,
-					credentialIds,
-					packageIds,
-					cursor: from,
-					budget: packageTransferCredentialUseBudget,
-					nowMs: input.nowMs,
-				})
-				return {
-					next_cursor: result.next_cursor,
-					scanned: result.scanned,
-					blockers: result.blockers,
-					unknown: result.unknown.map((entry) => entry.package),
-					digests: result.digests,
-				}
-			},
-		)
-		scan.pages += 1
-		scan.scanned += page.scanned
-		blockers.push(...page.blockers)
-		unknown.push(...page.unknown)
-		for (const [id, digest] of page.digests) digests.set(id, digest)
-		if (page.next_cursor !== null && page.next_cursor === from) {
-			return refused(
-				[
-					{
-						code: 'credential_use_unscanned',
-						message: `The credential-use scan of @${planned.from.slug} made no progress at ${from}; nothing moved. Apply again.`,
-						table: 'saved_packages',
-						subject: from ?? undefined,
-					},
-				],
-				planned.fingerprint,
-				scan,
-			)
-		}
-		cursor = page.next_cursor
-	} while (cursor !== null)
-	const scanRefusals = [
-		...blockers,
-		...(unknown.length > 0 ? [unknownFinding(unknown, planned.from.slug)] : []),
-	]
-	if (scanRefusals.length > 0) {
-		return refused(scanRefusals, planned.fingerprint, scan)
+	const scanned = await driveCredentialSourceUsageScan({
+		from: planned.from,
+		runPage: async (from, index) =>
+			await step.do(`scan page ${index + 1}`, scanStepConfig, async () =>
+				credentialSourceUsagePage(
+					await scanCredentialSourceUsage({
+						env,
+						from: planned.from,
+						credentialIds,
+						packageIds,
+						cursor: from,
+						budget: packageTransferCredentialUseBudget,
+						nowMs: input.nowMs,
+					}),
+				),
+			),
+	})
+	const digests = scanned.digests
+	scan.pages = scanned.progress.pages
+	scan.scanned = scanned.progress.scanned
+	scan.cached = scanned.progress.cached
+	if (scanned.refusals.length > 0) {
+		return refused(scanned.refusals, planned.fingerprint, scan)
 	}
 	return await step.do('apply', applyStepConfig, async () => {
 		// Steps run at least once: a replay after this instance's commit
@@ -255,12 +207,7 @@ export async function runOrgTransferApply(input: {
 				return [
 					...recheck.blockers,
 					...(recheck.unknown.length > 0
-						? [
-								unknownFinding(
-									recheck.unknown.map((entry) => entry.package),
-									planned.from.slug,
-								),
-							]
+						? [credentialUseUnknownFinding(recheck.unknown, planned.from.slug)]
 						: []),
 					...(recheck.next_cursor !== null
 						? [
@@ -327,18 +274,6 @@ async function actorDenied(
 			'The admin who started this transfer is no longer a site admin and Owner of both orgs; nothing moved.',
 		table: 'org_memberships',
 		subject: payload.actor.userId,
-	}
-}
-
-function unknownFinding(
-	packages: Array<string>,
-	slug: string,
-): OrgTransferFinding {
-	return {
-		code: 'credential_use_unknown',
-		message: `Credential use is unknown for ${packages.length} package(s) that stay in @${slug} (${packages.slice(0, 20).join(', ')}${packages.length > 20 ? ', …' : ''}); apply refuses until it resolves or they move in the same batch.`,
-		table: 'saved_packages',
-		subject: `${packages.length} package(s)`,
 	}
 }
 
