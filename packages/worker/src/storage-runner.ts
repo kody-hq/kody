@@ -576,6 +576,8 @@ export const storageTransferFreezeMaxMs = 5 * 60_000
 class StorageRunnerBase extends DurableObject<Env> {
 	#transferFreezeUntilMs = 0
 
+	async prewarm(): Promise<void> {}
+
 	#assertNotFrozenForTransfer() {
 		if (Date.now() < this.#transferFreezeUntilMs) {
 			throw new Error(storageMovingErrorMessage)

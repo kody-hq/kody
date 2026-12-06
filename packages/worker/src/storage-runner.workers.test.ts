@@ -42,6 +42,20 @@ import {
 } from '@kody-internal/shared/storage-sql-parity.fixture.ts'
 import { runStorageKvContract } from '@kody-internal/shared/storage-kv-contract.fixture.ts'
 
+test('prewarming a storage runner twice leaves its SQLite schema empty', async () => {
+	const stub = env.STORAGE_RUNNER.get(
+		env.STORAGE_RUNNER.idFromName(crypto.randomUUID()),
+	)
+	await stub.prewarm()
+	await stub.prewarm()
+	const schema = await runInDurableObject(stub, (_instance, state) =>
+		state.storage.sql
+			.exec("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
+			.toArray(),
+	)
+	expect(schema).toEqual([])
+})
+
 async function ensureStorageRunnerTestSchema() {
 	await ensureUserStorageBucketsTestSchema(env.APP_DB)
 	await ensureUsageRollupsTestSchema(env.APP_DB)
