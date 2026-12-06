@@ -128,6 +128,21 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 					return {
 						...output,
 						blockers: [...output.blockers, ...(usage?.blockers ?? [])],
+						// Apply refuses on these too (its gate rescans the source).
+						refusals: [
+							...output.refusals,
+							...(usage?.blockers ?? []),
+							...(usage && usage.unknown.length > 0
+								? [
+										{
+											code: 'credential_use_unknown' as const,
+											message: `Credential use is unknown for ${usage.unknown.length} package(s) that stay in the source (credential_use_scan.unknown); apply refuses until it resolves or they move in the same batch.`,
+											table: 'saved_packages',
+											subject: `${usage.unknown.length} package(s)`,
+										},
+									]
+								: []),
+						],
 						warnings: [
 							...output.warnings,
 							...(result.credentialUse?.warnings ?? []),
