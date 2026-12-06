@@ -873,41 +873,41 @@ export async function rebuildPublishedPackageArtifacts(
 		return
 	}
 
-	// Overlap esbuild (cap 2), batch D1 identity upserts, then write KV only
-	// for accepted rows. Build failures are isolated so successful siblings
-	// still land (same as the prior per-target persist loop).
-	const pending: Array<PreparedPublishedBundleArtifactPersist> = []
+	// Persist each concurrent build batch before starting the next so the
+	// projection never holds every compiled artifact at once.
 	const failures: Array<unknown> = []
-	await mapWithConcurrency(
+	for (const batch of chunkArray(
 		targetsNeedingPersist,
 		publishedPackageArtifactRebuildConcurrency,
-		async (target) => {
-			try {
-				const bundle = await buildPublishedPackageArtifactTargetBundle({
-					target,
-					buildAppBundle: input.buildAppBundle,
-					buildAppClientBundle: input.buildAppClientBundle,
-					buildModuleBundle: input.buildModuleBundle,
-					buildImportableModuleBundle: input.buildImportableModuleBundle,
-				})
-				const prepared = await preparePublishedBundleArtifactPersist(
-					toPersistPublishedPackageArtifactInput({
-						env: input.env,
-						userId: input.userId,
-						source: input.source,
-						savedPackage: input.savedPackage,
+	)) {
+		const pending: Array<PreparedPublishedBundleArtifactPersist> = []
+		await Promise.all(
+			batch.map(async (target) => {
+				try {
+					const bundle = await buildPublishedPackageArtifactTargetBundle({
 						target,
-						bundle,
-					}),
-				)
-				if (!prepared) return
-				pending.push(prepared)
-			} catch (error) {
-				failures.push(error)
-			}
-		},
-	)
-	if (pending.length > 0) {
+						buildAppBundle: input.buildAppBundle,
+						buildAppClientBundle: input.buildAppClientBundle,
+						buildModuleBundle: input.buildModuleBundle,
+						buildImportableModuleBundle: input.buildImportableModuleBundle,
+					})
+					const prepared = await preparePublishedBundleArtifactPersist(
+						toPersistPublishedPackageArtifactInput({
+							env: input.env,
+							userId: input.userId,
+							source: input.source,
+							savedPackage: input.savedPackage,
+							target,
+							bundle,
+						}),
+					)
+					if (prepared) pending.push(prepared)
+				} catch (error) {
+					failures.push(error)
+				}
+			}),
+		)
+		if (pending.length === 0) continue
 		try {
 			const written = pending.map((prepared) => ({
 				env: prepared.env,
