@@ -139,7 +139,7 @@ export function buildExternalPublishCloneTooLargeMessage(input: {
 	return (
 		`packagePublishExternalPush stopped cloning ${input.branch} for commit ` +
 		`${input.commit.slice(0, 7)}: the tracked files at the tip of ${input.branch} ` +
-		`download as at least ${formatBytes(input.responseBytes)} (${input.responseBytes} bytes), ` +
+		`download as at least ${input.responseBytes} bytes, ` +
 		`${publishCloneLimitPhrase} of ${formatBytes(input.limitBytes)}. The clone ` +
 		`downloads every file git tracks at the branch tip, and \`.kodyignore\` applies ` +
 		`only after the clone, so remove large files from git to shrink it.${largest} ` +

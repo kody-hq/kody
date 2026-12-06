@@ -511,7 +511,7 @@ test('clone stops past the clone limit and names the largest tracked files', asy
 	}).catch((error: unknown) => error)
 	expect(failure).toBeInstanceOf(McpCallerError)
 	expect(getErrorMessage(failure)).toMatch(
-		/^packagePublishExternalPush stopped cloning main for commit abcdef0: the tracked files at the tip of main download as at least .* bytes\), over the publish clone limit of 20\.0 MiB\. .*`\.kodyignore` applies only after the clone.*`git ls-tree -r -l 'main' \| sort -k4 -n \| tail`/,
+		/^packagePublishExternalPush stopped cloning main for commit abcdef0: the tracked files at the tip of main download as at least 26214400 bytes, over the publish clone limit of 20\.0 MiB\. .*`\.kodyignore` applies only after the clone.*`git ls-tree -r -l 'main' \| sort -k4 -n \| tail`/,
 	)
 	expect(getErrorMessage(failure)).toContain('--build local')
 })
