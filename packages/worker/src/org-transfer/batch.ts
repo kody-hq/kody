@@ -141,6 +141,7 @@ export function buildOrgTransferStatements(input: {
 	pinnedWipeStatements?: Array<D1PreparedStatement>
 	/** Selected-package transfer keeps each package's internet visibility. */
 	keepInternetVisibility?: boolean
+	fenceIntegrationRefresh?: boolean
 	/** Scope rows (package redirects, transfer record), before the audit rows. */
 	scopeStatements?: Array<D1PreparedStatement>
 }): Array<D1PreparedStatement> {
@@ -256,7 +257,47 @@ export function buildOrgTransferStatements(input: {
 		'webhook_endpoints',
 	] as const) {
 		for (const row of plan.moves[table]) {
+			if (table === 'user_integrations' && input.fenceIntegrationRefresh) {
+				// A refresh can rotate the grant without taking the org write lease.
+				// Abort the whole batch if it holds the row lease or changed either
+				// ciphertext after the snapshot. The guard and update are atomic.
+				statements.push(
+					db
+						.prepare(
+							`SELECT CASE WHEN NOT EXISTS (
+							SELECT 1 FROM user_integrations
+							WHERE rowid = ? AND user_id = ? AND id = ? AND name = ?
+								AND deleted_at IS NULL AND deleting_at IS NULL
+								AND platform_app_slug IS ? AND app_slug IS NULL
+								AND auth_failed_at IS NULL
+								AND access_token_encrypted IS ? AND refresh_token_encrypted IS ?
+								AND (token_refresh_lease_expires_at IS NULL OR
+									token_refresh_lease_expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+						) THEN json('connection refresh conflict') END`,
+						)
+						.bind(
+							row.__rowid,
+							fromId,
+							row['id'],
+							row['name'],
+							row['platform_app_slug'],
+							row['access_token_encrypted'] ?? null,
+							row['refresh_token_encrypted'] ?? null,
+						),
+				)
+			}
 			const assignments: Record<string, string> = { ...sealedFor(table, row) }
+			if (table === 'user_integrations' && input.fenceIntegrationRefresh) {
+				statements.push(
+					db
+						.prepare(
+							`UPDATE user_integrations
+					 SET token_refresh_lease_id = NULL, token_refresh_lease_expires_at = NULL
+					 WHERE rowid = ? AND user_id = ?`,
+						)
+						.bind(row.__rowid, fromId),
+				)
+			}
 			const logoKey = logoKeys.get(`${table}:${row.__rowid}`)
 			if (logoKey) assignments.logo_key = logoKey
 			const columns = Object.keys(assignments)

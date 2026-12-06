@@ -60,7 +60,8 @@ const credentialTransferDetailsSchema = z.object({
 				.nullable(),
 			local_reads: z.enum(['off', 'reset_off']),
 			raw_signing: z.enum(['off', 'reset_off']),
-			updated_at: z.string(),
+			updated_at: z.string().optional(),
+			platform_app_slug: z.string().optional(),
 		}),
 	),
 	mappings_moved: z.array(
