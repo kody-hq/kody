@@ -19,7 +19,7 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
-	computeCredentialNeedsClosure,
+	computeCredentialNeedsForPublishOrBackfill,
 	packageSourceFiles,
 	UnrecoverableDependencyClosureError,
 	ConflictingDependencyCredentialNeedsError,
@@ -124,7 +124,7 @@ function computeBackfillClosure(
 	files: Record<string, string>,
 ) {
 	return runWithoutRequestPermissions(() =>
-		computeCredentialNeedsClosure({
+		computeCredentialNeedsForPublishOrBackfill({
 			env,
 			userId: row.user_id,
 			manifest,

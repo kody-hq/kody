@@ -8,7 +8,7 @@ import type * as WentPublicApproval from './went-public-approval.ts'
 const mockModule = vi.hoisted(() => ({
 	getEntitySourceById: vi.fn(),
 	loadPublishedEntityManifest: vi.fn(),
-	loadPublishedCredentialNeeds: vi.fn(),
+	computePublishedSourceCredentialNeedsForPublish: vi.fn(),
 	approvePackageCapabilitySet: vi.fn(),
 	enqueueWentPublicApproval: vi.fn(),
 	setSelfPublishMark: vi.fn(),
@@ -30,8 +30,8 @@ vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
 	isPackageCredentialSuppliersEnabled: async () => true,
 }))
 vi.mock('#worker/credentials/credential-needs-closure.ts', () => ({
-	loadPublishedCredentialNeeds: (...args: Array<unknown>) =>
-		mockModule.loadPublishedCredentialNeeds(...args),
+	computePublishedSourceCredentialNeedsForPublish: (...args: Array<unknown>) =>
+		mockModule.computePublishedSourceCredentialNeedsForPublish(...args),
 }))
 vi.mock('./capability-approval-service.ts', () => ({
 	approvePackageCapabilitySet: (...args: Array<unknown>) =>
@@ -149,7 +149,9 @@ const markedRequest = { id: 'request-1', details: { selfPublish: true } }
 
 beforeEach(() => {
 	for (const mock of Object.values(mockModule)) mock.mockReset()
-	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([])
+	mockModule.computePublishedSourceCredentialNeedsForPublish.mockResolvedValue(
+		[],
+	)
 	mockModule.logOrgAuditEvent.mockResolvedValue(undefined)
 	mockModule.loadCurrentPackageSecurityAudit.mockResolvedValue({
 		verdict: 'pass',
@@ -170,12 +172,12 @@ test('a tree that declares nothing is eligible, checked per package owner with t
 			summary: summary(['source-dep']),
 		}),
 	).resolves.toEqual({ eligible: true })
-	const [rootCall, depCall] = mockModule.loadPublishedCredentialNeeds.mock.calls
+	const [rootCall, depCall] =
+		mockModule.computePublishedSourceCredentialNeedsForPublish.mock.calls
 	expect(rootCall).toEqual([
 		expect.objectContaining({
 			userId: 'owner-of-source-root',
 			sourceId: 'source-root',
-			fresh: true,
 			request: expect.any(Object),
 		}),
 	])
@@ -183,7 +185,6 @@ test('a tree that declares nothing is eligible, checked per package owner with t
 		expect.objectContaining({
 			userId: 'owner-of-source-dep',
 			sourceId: 'source-dep',
-			fresh: true,
 			request: expect.any(Object),
 		}),
 	])
@@ -296,7 +297,7 @@ test('self-publish is blocked when the capability set has entries or the tree de
 	).toContain('1 credential need(s) (resend) in its published closure')
 
 	publishTree({ 'source-root': {}, 'source-dep': {} })
-	mockModule.loadPublishedCredentialNeeds.mockImplementation(
+	mockModule.computePublishedSourceCredentialNeedsForPublish.mockImplementation(
 		async (input: { sourceId: string }) =>
 			input.sourceId === 'source-dep'
 				? [{ key: 'resend', provider: 'resend' }]
@@ -308,7 +309,7 @@ test('self-publish is blocked when the capability set has entries or the tree de
 			blocker: 'declares_credentials',
 		}),
 	)
-	mockModule.loadPublishedCredentialNeeds.mockImplementation(
+	mockModule.computePublishedSourceCredentialNeedsForPublish.mockImplementation(
 		async (input: { sourceId: string }) =>
 			input.sourceId === 'source-dep'
 				? [{ key: 'github', provider: 'github', supplier: 'executor' }]
@@ -336,7 +337,9 @@ test('self-publish is blocked when the capability set has entries or the tree de
 			reasons: executorOnly.eligible ? [] : executorOnly.reasons,
 		}).message,
 	).toContain('executor-supplied credential need(s)')
-	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([])
+	mockModule.computePublishedSourceCredentialNeedsForPublish.mockResolvedValue(
+		[],
+	)
 
 	for (const kody of [
 		{ secretMounts: { token: { name: 'TOKEN' } } },

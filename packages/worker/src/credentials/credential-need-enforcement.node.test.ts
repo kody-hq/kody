@@ -221,9 +221,12 @@ function stamp(present: boolean) {
 }
 
 function declare(stored: Array<CredentialNeed>, fresh = stored) {
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
+		stored,
+	)
 	return vi
-		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
-		.mockImplementation(async (input) => (input.fresh ? fresh : stored))
+		.spyOn(needsClosure, 'recomputeCredentialNeedsForEnforcementRetry')
+		.mockResolvedValue(fresh)
 }
 
 test('with the flag off a team package fills any placeholder, as today', async () => {
@@ -457,10 +460,25 @@ test('a dependency need declared after the package published counts through the 
 	await expect(
 		t.fill({ orgId: t.acmeId, packageId, header: 'Bearer {{secret:RESEND}}' }),
 	).resolves.toBe(`Bearer ${keyValue}`)
-	expect(closure.mock.calls.map(([input]) => input.fresh)).toEqual([
-		false,
-		true,
-	])
+	expect(closure).toHaveBeenCalledOnce()
+})
+
+test('enforcement does not run the dependency retry when the stored closure is missing', async () => {
+	const t = await setup()
+	await t.storeSecret(t.acmeId, 'RESEND')
+	const packageId = await t.savePackage({
+		ownerId: t.acmeId,
+		name: '@acme/mailer',
+	})
+	enforcement(true)
+	const retry = declare([], [need('RESEND')])
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockRejectedValue(
+		new needsClosure.PublishedCredentialNeedsMissingError(),
+	)
+	await expect(
+		t.fill({ orgId: t.acmeId, packageId, header: 'Bearer {{secret:RESEND}}' }),
+	).rejects.toThrow('Ask the package owner to republish the package.')
+	expect(retry).not.toHaveBeenCalled()
 })
 
 test("the author's own personal package is exempt until it goes internet-visible", async () => {
@@ -938,6 +956,10 @@ test("a commit held for approval does not widen the running code's declarations"
 	enforcement(false)
 	stamp(true)
 	heldSource(t.acmeId)
+	vi.spyOn(
+		needsClosure,
+		'recomputeCredentialNeedsForEnforcementRetry',
+	).mockResolvedValue([])
 	const loadNeeds = vi
 		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
 		.mockImplementation(async (input) =>

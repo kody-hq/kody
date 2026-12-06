@@ -21,7 +21,7 @@ import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
-	computeCredentialNeedsClosure,
+	computeCredentialNeedsForPublishOrBackfill,
 	loadPublishedCredentialNeeds,
 	packageSourceFiles,
 } from './credential-needs-closure.ts'
@@ -254,7 +254,7 @@ async function computeNeeds(input: {
 			userId: input.source.user_id,
 			sourceId: input.source.id,
 		}),
-		computeCredentialNeedsClosure({
+		computeCredentialNeedsForPublishOrBackfill({
 			env: input.env,
 			userId: input.source.user_id,
 			manifest,

@@ -4,19 +4,17 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
-	computeCredentialNeedsClosure,
-	type loadPublishedCredentialNeeds,
 	packageSourceFiles,
+	PublishedCredentialNeedsMissingError,
+	readStoredPublishedCredentialNeeds,
 } from '#worker/credentials/credential-needs-closure.ts'
 import {
-	implicitWebhookCredentialNeeds,
-	readStoredCredentialNeeds,
 	savedCredentialNeeds,
+	type CredentialNeed,
 } from '#worker/credentials/credential-needs.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
-	readPublishedCredentialNeeds,
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -64,7 +62,7 @@ export async function readCredentialNeedsForPrune(input: {
 			const { env } = input
 			const visited = new Set<string>()
 			const dependencyVersions = new Map<string, PruneDependencyVersion>()
-			const needs: Awaited<ReturnType<typeof loadPublishedCredentialNeeds>> = []
+			const needs: Array<CredentialNeed> = []
 			async function readVersion(
 				ownerId: string,
 				sourceId: string,
@@ -138,57 +136,36 @@ export async function readCredentialNeedsForPrune(input: {
 
 async function readNeeds(input: {
 	env: Env
-	ownerId?: string
 	sourceId: string
 	publishedCommit: string
 	authoritativeOnly?: boolean
-}): Promise<Awaited<ReturnType<typeof loadPublishedCredentialNeeds>> | null> {
-	const { env, ownerId, sourceId, publishedCommit } = input
+}): Promise<Array<CredentialNeed> | null> {
+	const { env, sourceId, publishedCommit } = input
 	const artifact = { env, sourceId, publishedCommit }
-	const stored = readStoredCredentialNeeds(
-		await readPublishedCredentialNeeds(artifact),
-		{ supplierSemanticsEnabled: true },
-	)
-	if (stored) {
-		const manifestSnapshot = await readPublishedSourceManifestSnapshot(artifact)
-		const manifestContent =
-			manifestSnapshot?.manifestContent ??
-			getSnapshotFiles(await readPublishedSourceSnapshot(artifact))
-				?.manifestContent
-		if (manifestContent == null) return input.authoritativeOnly ? null : stored
-		const manifest = parseAuthoredPackageJson({
-			content: manifestContent,
-			mode: 'published',
+	try {
+		const { needs, hasManifest } = await readStoredPublishedCredentialNeeds({
+			...artifact,
+			supplierSemanticsEnabled: true,
+			loadManifest: async () => {
+				const manifestSnapshot =
+					await readPublishedSourceManifestSnapshot(artifact)
+				const manifestContent =
+					manifestSnapshot?.manifestContent ??
+					getSnapshotFiles(await readPublishedSourceSnapshot(artifact))
+						?.manifestContent
+				return manifestContent == null
+					? null
+					: parseAuthoredPackageJson({
+							content: manifestContent,
+							mode: 'published',
+						})
+			},
 		})
-		const byKey = new Map(stored.map((need) => [need.key, need]))
-		for (const need of implicitWebhookCredentialNeeds(manifest)) {
-			if (!byKey.has(need.key) || byKey.get(need.key)?.from)
-				byKey.set(need.key, need)
-		}
-		return [...byKey.values()].sort((left, right) =>
-			left.key.localeCompare(right.key),
-		)
+		return input.authoritativeOnly && !hasManifest ? null : needs
+	} catch (error) {
+		if (error instanceof PublishedCredentialNeedsMissingError) return null
+		throw error
 	}
-
-	if (input.authoritativeOnly || ownerId === undefined) return null
-	const snapshot = getSnapshotFiles(await readPublishedSourceSnapshot(artifact))
-	if (!snapshot) return null
-	const { files, manifestContent } = snapshot
-	if (manifestContent === null)
-		throw new Error('Published source snapshot has no package manifest.')
-	const { needs } = await computeCredentialNeedsClosure({
-		env,
-		userId: ownerId,
-		manifest: parseAuthoredPackageJson({
-			content: manifestContent,
-			mode: 'published',
-		}),
-		files,
-		visiting: new Set([sourceId]),
-		supplierSemanticsEnabled: true,
-		readOnly: true,
-	})
-	return needs
 }
 
 function getSnapshotFiles(

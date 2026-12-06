@@ -7,7 +7,7 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
-	computeCredentialNeedsClosure,
+	computeCredentialNeedsForPublishOrBackfill,
 	packageSourceFiles,
 } from '#worker/credentials/credential-needs-closure.ts'
 import {
@@ -262,7 +262,7 @@ export async function reconcilePackageAppProfile(input: {
 	const rootCredentialNeeds =
 		typeof own.manifestContent === 'string'
 			? (
-					await computeCredentialNeedsClosure({
+					await computeCredentialNeedsForPublishOrBackfill({
 						env,
 						userId: orgId,
 						manifest: parseAuthoredPackageJson({
