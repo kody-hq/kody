@@ -1,0 +1,139 @@
+# Main merge queue
+
+The required check is still `✅ Validate`. The queue reuses passing same-repo PR
+verification only for the exact tree, base tree, and CI inputs. Otherwise it
+runs the full suite. PRs always run UI Verify. Windows x64 and dev runtime are
+path-conditioned on PRs, but not on a full queue run or the nightly.
+
+The queue gate stamps the tested tree and checks the merge freeze last. On main,
+Validate only verifies that stamp, retains the matching release archive for
+Deploy, and runs the dependency audit in report mode. There is no full suite
+fallback on main pushes or direct Validate dispatches on main. Nightly and bench
+use dedicated reusable-workflow inputs. Do not bypass the queue: without a
+passing queue stamp and its artifact, main's Validate fails closed. The E2E
+report and affected-test shadow never gate a merge.
+
+## Enable and protect the queue
+
+Pause other merges and direct writes to main during cutover. Use
+`kody:@kody/github/request` in org `kody` with the GitHub credential
+`github-kody-bot`. The credential must have repository Administration write. Do
+not apply these settings from CI.
+
+### Before merging the queue change
+
+GET `/repos/kody-hq/kody/rulesets/25737416` and verify the active
+`main: require Validate` ruleset matches the required check below. Preserve any
+rules or bypass changes made since this runbook was written. Save the current
+writable fields as the rollback payload. PUT the following body to the same
+endpoint. Use `dryRun: true` with the Kody export to preview the request, then
+`confirm: true` to apply it.
+
+```json
+{
+	"name": "main: require Validate",
+	"target": "branch",
+	"enforcement": "active",
+	"bypass_actors": [],
+	"conditions": {
+		"ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] }
+	},
+	"rules": [
+		{
+			"type": "required_status_checks",
+			"parameters": {
+				"do_not_enforce_on_create": true,
+				"required_status_checks": [
+					{ "context": "✅ Validate", "integration_id": 15368 }
+				],
+				"strict_required_status_checks_policy": false
+			}
+		},
+		{
+			"type": "merge_queue",
+			"parameters": {
+				"check_response_timeout_minutes": 60,
+				"grouping_strategy": "ALLGREEN",
+				"max_entries_to_build": 5,
+				"max_entries_to_merge": 1,
+				"merge_method": "SQUASH",
+				"min_entries_to_merge": 1,
+				"min_entries_to_merge_wait_minutes": 0
+			}
+		}
+	]
+}
+```
+
+The existing Validate workflow already listens for `merge_group`. Enqueue only
+the queue change first. Inspect the new queue run: it must show **Stamp merge
+queue tree** and **Check the repository merge freeze** in the required gate. If
+the run uses the old workflow, do not proceed with an unstamped cutover. Pause
+the queue and restore the previous ruleset if the queue cannot run the required
+check.
+
+### After the queued merge and its main handoff succeed
+
+PUT to `/repos/kody-hq/kody/rulesets/25737416` again with the same body and this
+additional object at the end of `rules`. This blocks direct pushes without
+restricting the queue's own updates. Do not add bypass actors or a blanket
+`update` restriction. Verify with GET that all three rules are active, then
+resume normal queue use.
+
+```json
+{
+	"type": "pull_request",
+	"parameters": {
+		"allowed_merge_methods": ["squash"],
+		"dismiss_stale_reviews_on_push": false,
+		"require_code_owner_review": false,
+		"require_last_push_approval": false,
+		"required_approving_review_count": 0,
+		"required_review_thread_resolution": false
+	}
+}
+```
+
+If the main handoff fails, stop and read its logs. Do not direct-push or deploy
+an unverified tree. Once the queue change is on main, turning off the merge
+queue without rolling back the code strands new Deploys.
+
+## Merge freeze
+
+The flag is **the existence of** `refs/heads/deploy-state/merge-freeze`. Deploy
+may set it during automatic re-promotion and Nightly Validate sets it on
+failure. For a manual freeze, an approved operator can push the existing main
+tip to that ref with
+`git push origin origin/main:refs/heads/deploy-state/merge-freeze`. Clear the
+ref only after reviewing the failure and verifying production. A green nightly
+does not clear it. Re-enqueue affected PRs to get a fresh check.
+
+The queue checks the live ref immediately before reporting success; a read error
+also fails the check. This is not an atomic hook in GitHub's merge transaction.
+During an incident, also pause or dequeue entries with an already-green queue
+check before relying on the freeze.
+
+## Cutover test plan
+
+- On PR Validate, compare a docs-only change with CLI, dev-runtime, and
+  shared-input changes. Check Windows x64 and dev-runtime selection, confirm UI
+  Verify gates every PR, and confirm all four E2E shards upload their blob
+  reports. The merged E2E report should not delay the required check.
+- Queue an unchanged-base same-repo PR and a moved-base PR. Confirm the first
+  reuses only matching verification and the second runs the full suite. Check
+  that the moved-base shadow and full verdict are visible separately, and that a
+  shared-input change uses the full fallback. Gather two weeks of comparisons
+  before considering any change in what gates merges.
+- In a test repository or an approved window, set the freeze and show the
+  required check rejects an entry. Clear it and re-enqueue. Verify an unreadable
+  flag blocks the check as well.
+- Verify the queued main push uses the matching archive from the queue and does
+  not run the full suite. Exercise the missing-push watchdog and the
+  missing-stamp failure in a test repository; neither should rebuild bundles
+  after merge. Confirm Deploy still promotes and probes through its usual gate.
+- Verify Nightly Validate runs the full suite including UI, macOS, Windows x64
+  and Arm, and dev runtime. In a test repository hooked to `@kody/ci-cards` with
+  the nightly repository check adapted for that repository, fail the nightly and
+  confirm the GitHub completion event creates or updates one factory card per
+  workflow and branch, and the freeze is set. Confirm that a green run resolves
+  the CI card but leaves the freeze for an operator.

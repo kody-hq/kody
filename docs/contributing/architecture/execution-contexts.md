@@ -178,10 +178,9 @@ sequenceDiagram
 Tests: `packages/cli/test/host-commands.test.ts`,
 `packages/cli/test/execution-context.test.ts` (real daemon and workerd against a
 fake ECP server), `execution-contexts/commands.node.test.ts`. PR Validate runs
-the CLI tests on Linux, macOS and Windows x64 (`host-commands` jobs). On main,
-macOS runs in `macos-main.yml` and Windows on Arm in `windows-arm-main.yml`,
-both outside the deploy gate; failures open "main: macOS host commands failing"
-or a factory card.
+the host-command tests on Linux and macOS, plus Windows x64 when the PR touches
+platform inputs. The full queue suite runs all three. Nightly Validate also runs
+the Windows Arm suite and routes failures to the factory.
 
 ### Machine access data model
 

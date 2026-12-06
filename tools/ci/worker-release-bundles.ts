@@ -18,6 +18,7 @@ import {
 	runPackageProbes,
 } from './deploy-package-probe.ts'
 import { cloudflareApiRequest, parseJsonc } from './resource-utils.ts'
+import { freezeProductionMerges } from './production-merge-freeze.ts'
 import {
 	promoteWorkerVersion,
 	readLiveWorkerVersion,
@@ -369,8 +370,6 @@ async function deployReleaseBundles(root: string) {
 			outputs.push(`${worker}_changed=true`)
 		},
 		async freeze() {
-			const { freezeProductionMerges } =
-				await import('./production-worker-ledger.ts')
 			freezeProductionMerges()
 		},
 	})
