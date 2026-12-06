@@ -36,6 +36,10 @@ on:
         type: boolean
         default: true
   workflow_call:
+    outputs:
+      gate_outcome:
+        description: Outcome of the final Validate verdict, including retries.
+        value: ${{ jobs.validate.outputs.gate_outcome }}
     inputs:
       nightly:
         description: Run the scheduled full suite instead of the main handoff.
@@ -1328,6 +1332,8 @@ jobs:
     name: ✅ Validate
     # Checkout + Node setup for the verdict script.
     timeout-minutes: 5
+    outputs:
+      gate_outcome: ${{ steps.passed.outcome }}
     needs:
       - tested_tree
       - static

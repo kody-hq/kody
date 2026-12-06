@@ -204,8 +204,11 @@ test('Windows on Arm runs in Nightly Validate, not on PRs or main pushes', () =>
 	expect(nightly).toContain('nightly: true')
 	expect(nightly).toContain('uses: ./.github/workflows/windows-arm-main.yml')
 	expect(nightly.replace(/\s+/g, ' ')).toContain(
-		"needs.suite.result == 'failure' || needs.windows_arm.result == 'failure'",
+		"needs.suite.outputs.gate_outcome != 'success' || needs.windows_arm.result == 'failure'",
 	)
+	expect(nightly).not.toContain('needs.suite.result')
+	expect(workflow).toContain('gate_outcome: ${{ steps.passed.outcome }}')
+	expect(workflow).toContain('value: ${{ jobs.validate.outputs.gate_outcome }}')
 	expect(nightly).toContain('node tools/ci/production-merge-freeze.ts set')
 })
 
