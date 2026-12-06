@@ -18,9 +18,17 @@ import {
 test('publishes and deletes a source snapshot larger than one KV value', async () => {
 	const { kv, store } = createMemoryKvNamespace()
 	const metadata = new Map<string, unknown>()
+	const chunkReads: Array<string> = []
 	const env = {
 		BUNDLE_ARTIFACTS_KV: {
 			...kv,
+			async get(key: string, type: 'json' | 'stream') {
+				if (!key.includes(':chunk:')) return await kv.get(key, type)
+				chunkReads.push(type)
+				expect(type).toBe('stream')
+				const raw = store.get(key)
+				return raw instanceof Uint8Array ? new Blob([raw]).stream() : null
+			},
 			async put(
 				key: string,
 				value: string | ArrayBuffer | ReadableStream,
@@ -72,8 +80,11 @@ test('publishes and deletes a source snapshot larger than one KV value', async (
 	expect(store.size).toBe(4)
 	const stored = await readPublishedSourceSnapshot(identity)
 	expect(stored?.files).toEqual(files)
+	chunkReads.length = 0
 	const stream = await readPublishedPayloadStream(env.BUNDLE_ARTIFACTS_KV, key!)
+	expect(chunkReads).toEqual([])
 	expect(await new Response(stream).json()).toMatchObject({ files })
+	expect(chunkReads).toEqual(['stream', 'stream'])
 	await deletePublishedSourceSnapshot(identity)
 	expect(store.size).toBe(0)
 })

@@ -140,27 +140,59 @@ async function openChunks(
 	const prefix = await chunkPrefix(key)
 	const count = chunkCount(manifest)
 	let index = 0
-	return new ReadableStream<Uint8Array>({
-		async pull(controller) {
-			const chunk = await kv.get(
-				`${prefix}${manifest.hash}:${index}`,
-				'arrayBuffer',
-			)
-			const expected = Math.min(
-				kvChunkMaxBytes,
-				manifest.byteLength - index * kvChunkMaxBytes,
-			)
-			if (!chunk || chunk.byteLength !== expected) {
-				controller.error(
-					new Error('Published payload chunk is missing or incomplete.'),
-				)
-				return
-			}
-			controller.enqueue(new Uint8Array(chunk))
-			index += 1
-			if (index === count) controller.close()
+	let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+	let remaining = 0
+	let cancelled = false
+	return new ReadableStream<Uint8Array>(
+		{
+			async pull(controller) {
+				while (!cancelled && index < count) {
+					if (!reader) {
+						const chunk = await kv.get(
+							`${prefix}${manifest.hash}:${index}`,
+							'stream',
+						)
+						if (cancelled) {
+							await chunk?.cancel()
+							return
+						}
+						if (!chunk) break
+						reader = chunk.getReader()
+						remaining = Math.min(
+							kvChunkMaxBytes,
+							manifest.byteLength - index * kvChunkMaxBytes,
+						)
+					}
+					const part = await reader.read()
+					if (cancelled) return
+					if (part.done) {
+						reader.releaseLock()
+						reader = undefined
+						if (remaining !== 0) break
+						index += 1
+						continue
+					}
+					remaining -= part.value.byteLength
+					if (remaining < 0) {
+						await reader.cancel()
+						break
+					}
+					controller.enqueue(part.value)
+					return
+				}
+				if (index === count) controller.close()
+				else
+					controller.error(
+						new Error('Published payload chunk is missing or incomplete.'),
+					)
+			},
+			async cancel(reason) {
+				cancelled = true
+				await reader?.cancel(reason)
+			},
 		},
-	})
+		{ highWaterMark: 0 },
+	)
 }
 
 export async function readPublishedPayloadJson<T = unknown>(
@@ -188,7 +220,9 @@ export async function readPublishedPayloadStream(kv: KVNamespace, key: string) {
 		return await kv.get(key, 'stream')
 	const { value, metadata } = await kv.getWithMetadata(key, 'stream')
 	const manifest = chunkManifest(metadata)
-	return manifest ? await openChunks(kv, key, manifest) : value
+	if (!manifest) return value
+	await value?.cancel()
+	return await openChunks(kv, key, manifest)
 }
 
 export async function readPublishedPayloadBytes(kv: KVNamespace, key: string) {
