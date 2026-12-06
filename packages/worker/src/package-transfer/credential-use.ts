@@ -188,10 +188,14 @@ export async function scanPackagesCredentialUse(input: {
 	if (input.packages.length === 0) return []
 	const sourceIdsJson = JSON.stringify(input.packages.map((p) => p.sourceId))
 	const packageIdsJson = JSON.stringify(input.packages.map((p) => p.id))
-	const [sources, artifacts, mappings] = await Promise.all([
-		rows<{ id: string; published_commit: string | null }>(
+	const [sources, artifacts, mappings, packageKeyRows] = await Promise.all([
+		rows<{
+			id: string
+			published_commit: string | null
+			serving_commit: string | null
+		}>(
 			db,
-			`SELECT id, published_commit FROM entity_sources
+			`SELECT id, published_commit, serving_commit FROM entity_sources
 			 WHERE user_id = ?1 AND entity_kind = 'package'
 			   AND id IN (SELECT value FROM json_each(?2))`,
 			input.ownerId,
@@ -218,10 +222,55 @@ export async function scanPackagesCredentialUse(input: {
 			input.ownerId,
 			packageIdsJson,
 		),
+		// Keys bound to each package take part in its auto-resolve and shadow
+		// an org secret of the same name, as in a run.
+		rows<{
+			id: string
+			name: string
+			kind: string
+			provider: string | null
+			allowed_hosts: string
+			package_id: string
+			expires_at: string | null
+			bucket_expires_at: string | null
+		}>(
+			db,
+			`SELECT e.id, e.name, e.kind, e.provider, e.allowed_hosts,
+				b.binding_key AS package_id, e.expires_at, b.expires_at AS bucket_expires_at
+			 FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
+			 WHERE b.user_id = ?1 AND b.scope = 'package'
+			   AND b.binding_key IN (SELECT value FROM json_each(?2))
+			   AND e.deleted_at IS NULL AND b.deleted_at IS NULL
+			   AND e.id IS NOT NULL
+			   AND e.encrypted_value IS NOT NULL AND e.encrypted_value != ''
+			 ORDER BY b.binding_key, e.name`,
+			input.ownerId,
+			packageIdsJson,
+		),
 	])
-	const publishedCommit = new Map(
-		sources.map((row) => [row.id, row.published_commit]),
+	// Needs are read at the commit runtime serves (`servingCommitForSource`).
+	const servingCommit = new Map(
+		sources.map((row) => [row.id, row.serving_commit ?? row.published_commit]),
 	)
+	const nowIso = new Date(nowMs()).toISOString()
+	const packageKeys = new Map<string, Array<UsableCredential>>()
+	for (const row of packageKeyRows) {
+		const list = packageKeys.get(row.package_id) ?? []
+		const expiresAt = [row.expires_at, row.bucket_expires_at]
+			.filter((value): value is string => Boolean(value))
+			.toSorted()[0]
+		list.push({
+			id: row.id,
+			name: row.name,
+			kind: row.kind as UsableCredential['kind'],
+			provider: row.provider,
+			hosts: parseIds(row.allowed_hosts),
+			scope: 'org',
+			packageId: row.package_id,
+			expired: expiresAt !== undefined && expiresAt <= nowIso,
+		})
+		packageKeys.set(row.package_id, list)
+	}
 	const artifactsBySource = new Map<string, Array<ArtifactRow>>()
 	for (const row of artifacts) {
 		const list = artifactsBySource.get(row.source_id) ?? []
@@ -348,7 +397,9 @@ export async function scanPackagesCredentialUse(input: {
 				}
 			}
 
-			const commit = publishedCommit.get(pkg.sourceId)
+			const commit = servingCommit.get(pkg.sourceId)
+			const ownKeys = packageKeys.get(pkg.id) ?? []
+			const usable = [...input.credentials, ...ownKeys]
 			if (!commit) {
 				unknown.push('not published')
 			} else if (!kv || overBudget()) {
@@ -385,15 +436,17 @@ export async function scanPackagesCredentialUse(input: {
 				} else {
 					for (const need of needs) {
 						if (need.supplier === 'executor') continue
-						const mapped = ownMappings.filter(
-							(row) => row.need_key === need.key,
+						// An org default decides every run; person and trigger
+						// mappings cover only their own runs, the rest auto-resolve.
+						const orgDefault = ownMappings.some(
+							(row) => row.need_key === need.key && row.target === 'org',
 						)
-						if (mapped.length > 0) continue
+						if (orgDefault) continue
 						const resolution = resolveNeedCandidates(
 							need,
 							need.supplier === 'publisher'
-								? input.credentials.filter((c) => c.scope === 'org')
-								: input.credentials,
+								? usable.filter((c) => c.scope === 'org')
+								: usable,
 						)
 						if (!resolution.autoPick) continue
 						add({
@@ -448,7 +501,11 @@ export async function scanPackagesCredentialUse(input: {
 					['literal', names.literals],
 				] as const) {
 					for (const name of set) {
-						for (const credential of byName.get(name) ?? []) {
+						// A package Key of that name shadows the org's secret.
+						const shadow = ownKeys.filter((key) => key.name === name)
+						for (const credential of shadow.length > 0
+							? shadow
+							: (byName.get(name) ?? [])) {
 							if (how === 'literal' && names.placeholders.has(name)) continue
 							add({
 								credential_id: credential.id,
