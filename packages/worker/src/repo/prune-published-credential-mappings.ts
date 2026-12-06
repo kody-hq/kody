@@ -9,7 +9,7 @@ import {
 	type OrgAuditWriter,
 } from '#worker/orgs/org-audit.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { readCredentialNeedsForScan } from '#worker/package-transfer/credential-needs-for-scan.ts'
+import { readCredentialNeedsForPrune } from '#worker/package-transfer/credential-needs-for-scan.ts'
 
 const currentPackageSql = `
 	SELECT 1 FROM entity_sources s
@@ -49,12 +49,10 @@ export async function prunePublishedCredentialMappings(input: {
 		}>()
 	if (mappings.length === 0) return { stale: 0, deleted: 0, unreadable: false }
 
-	const needs = await readCredentialNeedsForScan({
+	const needs = await readCredentialNeedsForPrune({
 		env,
-		ownerId,
 		sourceId,
 		publishedCommit,
-		requireManifest: true,
 	}).catch((error: unknown) => {
 		reportHandledError('prune-published-credential-mapping-needs', error)
 		return null

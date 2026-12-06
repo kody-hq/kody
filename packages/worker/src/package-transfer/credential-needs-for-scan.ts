@@ -27,7 +27,6 @@ export async function readCredentialNeedsForScan(input: {
 	ownerId: string
 	sourceId: string
 	publishedCommit: string
-	requireManifest?: boolean
 }) {
 	return withDeadline(
 		{ label: 'credential_needs.get', timeoutMs: outboundTimeoutMs.kv },
@@ -35,12 +34,23 @@ export async function readCredentialNeedsForScan(input: {
 	)
 }
 
-async function readNeeds(input: {
+export async function readCredentialNeedsForPrune(input: {
 	env: Env
-	ownerId: string
 	sourceId: string
 	publishedCommit: string
-	requireManifest?: boolean
+}) {
+	return withDeadline(
+		{ label: 'credential_needs.get', timeoutMs: outboundTimeoutMs.kv },
+		() => readNeeds({ ...input, authoritativeOnly: true }),
+	)
+}
+
+async function readNeeds(input: {
+	env: Env
+	ownerId?: string
+	sourceId: string
+	publishedCommit: string
+	authoritativeOnly?: boolean
 	visiting?: ReadonlySet<string>
 }): Promise<Awaited<ReturnType<typeof loadPublishedCredentialNeeds>> | null> {
 	const { env, ownerId, sourceId, publishedCommit } = input
@@ -56,7 +66,7 @@ async function readNeeds(input: {
 			manifestSnapshot?.manifestContent ??
 			getSnapshotFiles(await readPublishedSourceSnapshot(artifact))
 				?.manifestContent
-		if (manifestContent == null) return input.requireManifest ? null : stored
+		if (manifestContent == null) return input.authoritativeOnly ? null : stored
 		const manifest = parseAuthoredPackageJson({
 			content: manifestContent,
 			mode: 'published',
@@ -71,6 +81,7 @@ async function readNeeds(input: {
 		)
 	}
 
+	if (input.authoritativeOnly || ownerId === undefined) return null
 	const snapshot = getSnapshotFiles(await readPublishedSourceSnapshot(artifact))
 	if (!snapshot) return null
 	const { files, manifestContent } = snapshot

@@ -267,7 +267,7 @@ test('cleanup keeps a live need pinned through a renamed legacy dependency', asy
 	expect(await prunePublishedCredentialMappings(input)).toEqual({
 		stale: 0,
 		deleted: 0,
-		unreadable: false,
+		unreadable: true,
 	})
 	sqlite.exec(
 		"UPDATE published_bundle_artifacts SET dependencies_json = '[]' WHERE source_id = 'src-gamma'",
