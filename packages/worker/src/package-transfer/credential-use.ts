@@ -34,7 +34,7 @@ import {
 	parseSecretPlaceholders,
 } from '#mcp/secrets/placeholders.ts'
 import { readPublishedCredentialNeeds } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { readPublishedPayloadText } from '#worker/package-runtime/published-payload-kv.ts'
+import { readPublishedPayloadStream } from '#worker/package-runtime/published-payload-kv.ts'
 
 /** Reads one call makes at most (bundles plus closures), and its time cap. */
 export const packageTransferCredentialUseBudget = {
@@ -131,6 +131,31 @@ function parseIds(json: string): Array<string> {
 
 function escapeRegExp(value: string) {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+const credentialScanMaxBundleBytes = 4 * 1024 * 1024
+
+async function readCredentialScanBundle(kv: KVNamespace, key: string) {
+	const stream = await readPublishedPayloadStream(kv, key)
+	if (!stream) return { code: null }
+	const reader = stream.getReader()
+	const decoder = new TextDecoder()
+	let bytes = 0
+	let code = ''
+	try {
+		while (true) {
+			const part = await reader.read()
+			if (part.done) return { code: code + decoder.decode() }
+			bytes += part.value.byteLength
+			if (bytes > credentialScanMaxBundleBytes) {
+				await reader.cancel()
+				return { oversized: true }
+			}
+			code += decoder.decode(part.value, { stream: true })
+		}
+	} finally {
+		reader.releaseLock()
+	}
 }
 
 /** Secret names a bundle's placeholders fill, plus names it holds as literals. */
@@ -418,7 +443,10 @@ export async function scanPackagesCredentialUse(input: {
 	const overBudget = () =>
 		reads >= budget.maxReads || nowMs() - startedAt >= budget.budgetMs
 	type CodeNames = ReturnType<typeof namesInCode>
-	const codeNames = new Map<string, CodeNames | 'missing' | 'skipped'>()
+	const codeNames = new Map<
+		string,
+		CodeNames | 'missing' | 'skipped' | 'oversized'
+	>()
 	const readCode = async (kvKey: string) => {
 		const known = codeNames.get(kvKey)
 		if (known && known !== 'skipped') return known
@@ -428,11 +456,15 @@ export async function scanPackagesCredentialUse(input: {
 		}
 		reads += 1
 		try {
-			const code = await withDeadline(
+			const bundle = await withDeadline(
 				{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
-				() => readPublishedPayloadText(kv, kvKey),
+				() => readCredentialScanBundle(kv, kvKey),
 			)
-			const result = code ? namesInCode(code, literalPattern) : 'missing'
+			const result = bundle.oversized
+				? 'oversized'
+				: bundle.code
+					? namesInCode(bundle.code, literalPattern)
+					: 'missing'
 			codeNames.set(kvKey, result)
 			return result
 		} catch (error) {
@@ -662,6 +694,14 @@ export async function scanPackagesCredentialUse(input: {
 			}
 			for (const bundle of bundles) {
 				const names = await readCode(bundle.kvKey)
+				if (names === 'oversized') {
+					unknown.push(
+						bundle.via
+							? `bundle of ${bundle.via} exceeds scan size limit`
+							: 'bundle exceeds scan size limit',
+					)
+					continue
+				}
 				if (names === 'skipped') {
 					budgetHit = true
 					unknown.push(

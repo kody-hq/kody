@@ -69,6 +69,7 @@ const kv = {
 		kvGets.push(key)
 		clockMs += msPerRead
 		const value = kvValues.get(key) ?? null
+		if (value !== null && type === 'stream') return new Blob([value]).stream()
 		return value !== null && type === 'json' ? JSON.parse(value) : value
 	},
 } as unknown as KVNamespace
@@ -603,6 +604,28 @@ test('a package dry run reports credentials used through imports, and unknown wh
 	const codes = warnings.map((finding) => finding.code)
 	expect(codes).toContain('credential_stays_behind')
 	expect(codes).toContain('credential_use_unknown')
+})
+
+test('a bundle over the credential scan byte limit is reported as unknown', async () => {
+	const { sqlite, db } = await seedCredential()
+	insertArtifact(sqlite, {
+		kodyId: 'alpha',
+		code: 'x'.repeat(4 * 1024 * 1024 + 1),
+	})
+	const { uses } = await movedPackagesCredentialUse({
+		env: testEnv(db),
+		fromOrgId: src,
+		fromSlug: 'bradhave',
+		toSlug: 'target',
+		baseUrl: 'https://kody.test',
+		packageIds: new Set([pkgA]),
+		movedCredentialIds: new Set(),
+		budgetMs: packageTransferCredentialUseBudget.budgetMs,
+	})
+	expect(uses.find((entry) => entry.package_id === pkgA)).toMatchObject({
+		status: 'unknown',
+		unknown_reason: 'bundle exceeds scan size limit',
+	})
 })
 
 test('a package moving with its credential keeps its mapping and needs no reconnect', async () => {
