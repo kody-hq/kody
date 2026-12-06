@@ -158,7 +158,7 @@ async function rows<T>(
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 9
+export const credentialUseScannerVersion = 10
 export const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -673,26 +673,38 @@ export async function scanPackagesCredentialUse(input: {
 								trigger: parseCredentialMappingIds(row.credential_ids_json),
 							})),
 						]) {
-							const resolution = resolveDeclaredCredentialNeed(need, usable, {
-								org,
-								...scope,
-							})
-							const credentials =
-								resolution.mapping?.status === 'ready'
-									? resolution.mapping.credentials
-									: resolution.auto?.autoPick
-										? [resolution.auto.autoPick]
-										: []
-							for (const credential of credentials) {
-								if (!resolution.mapping && resolvedUses.has(credential.id))
-									continue
-								resolvedUses.set(credential.id, {
-									credential_id: credential.id,
-									credential: credential.name,
-									via: need.from ?? null,
-									how: resolution.mapping ? 'mapping' : 'auto',
-									ref: need.key,
-								})
+							const mappings = { org, ...scope }
+							const resolve = (candidates: ReadonlyArray<UsableCredential>) => {
+								const resolution = resolveDeclaredCredentialNeed(
+									need,
+									candidates,
+									mappings,
+								)
+								const credentials =
+									resolution.mapping?.status === 'ready'
+										? resolution.mapping.credentials
+										: resolution.auto?.autoPick
+											? [resolution.auto.autoPick]
+											: []
+								for (const credential of credentials) {
+									if (!resolution.mapping && resolvedUses.has(credential.id))
+										continue
+									resolvedUses.set(credential.id, {
+										credential_id: credential.id,
+										credential: credential.name,
+										via: need.from ?? null,
+										how: resolution.mapping ? 'mapping' : 'auto',
+										ref: need.key,
+									})
+								}
+								return resolution
+							}
+							const full = resolve(usable)
+							// A caller may see only one credential. This can break a tie or
+							// fall through a mapping whose credentials that caller can't use.
+							// Trigger overrides require all their picks and never fall through.
+							if (usable.length > 1 && full.mapping?.source !== 'trigger') {
+								for (const credential of usable) resolve([credential])
 							}
 						}
 						for (const use of resolvedUses.values()) add(use)

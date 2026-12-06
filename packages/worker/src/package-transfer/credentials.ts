@@ -1012,7 +1012,7 @@ export async function scanCredentialSourceUsage(input: {
 					subject: `${usage.package}${via}`,
 				},
 				use.how === 'auto'
-					? `${usage.package} stays in @${from.slug} and its need ${use.ref}${via} auto-resolves to ${use.credential}; move it in the same batch or map the need to another credential first.`
+					? `${usage.package} stays in @${from.slug} and its need ${use.ref}${via} can auto-resolve to ${use.credential}; move it in the same batch or map the need to another credential first.`
 					: use.how === 'mapping'
 						? `${usage.package} stays in @${from.slug} and its need ${use.ref}${via} resolves to ${use.credential} through a stored mapping; move it in the same batch or remap the need first.`
 						: `${usage.package} stays in @${from.slug} and its code${via} fills {{secret:${use.ref}}} from ${use.credential}; move it in the same batch or change the code first.`,

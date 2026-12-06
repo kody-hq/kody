@@ -147,6 +147,62 @@ test.each([
 	},
 )
 
+test('the scan counts provider picks that differ by caller scope', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	declareExampleNeed(sqlite, 'beta')
+	sqlite.exec(`
+		INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
+		VALUES ('fixture-member', 'member@example.test', 'x', 'person-fixture', '${dst}');
+		INSERT INTO org_memberships (org_id, user_id, role, created_at)
+		VALUES ('${src}', 'person-fixture', 'member', '${now}');
+		INSERT INTO secret_buckets (id, user_id, scope, binding_key)
+		VALUES ('fixture-personal', '${dst}', 'user', '');
+		INSERT INTO secret_entries (bucket_id, name, encrypted_value, provider)
+		VALUES ('fixture-personal', 'PERSONAL_KEY', 'fixture-value', 'example');
+		INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at)
+		SELECT id, 'person-fixture', '${src}', '${now}' FROM secret_entries
+		WHERE name = 'PERSONAL_KEY';
+	`)
+	const env = testEnv(db)
+	const openAs = (userId: string, role: 'owner' | 'member') =>
+		openCredentialClient(
+			{
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'session' },
+					baseUrl: 'https://kody.test',
+					orgBinding: { org: { id: src, slug: 'source-fixture' }, role },
+					user: {
+						userId: personIdFromStored(userId),
+						username: 'fixture',
+						email: 'fixture@example.test',
+						displayName: 'Fixture',
+						roles: [],
+					},
+				}),
+				binding: 'run:fixture',
+				packageId: pkgB,
+			},
+			{ key: 'example' },
+		)
+	await expect(openAs('person-brad', 'owner')).resolves.toMatchObject({
+		name: 'API_KEY',
+	})
+	await expect(openAs('person-fixture', 'member')).resolves.toMatchObject({
+		name: 'PERSONAL_KEY',
+	})
+	const scan = await scanCredentialSourceUsage({
+		env,
+		from: { id: src, slug: 'source-fixture' },
+		credentialIds: new Set([credentialId]),
+		packageIds: new Set([pkgA, pkgC]),
+		cursor: null,
+	})
+	expect(scan.source_users).toEqual([
+		{ credential: 'API_KEY', kind: 'code', subject: '@bradhave/beta' },
+	])
+})
+
 test('a legacy importer resolves a republished dependency without its old nested pins', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
