@@ -212,7 +212,11 @@ async function loadDependencyCredentialNeeds(input: {
 				userId: input.userId,
 				specifier: { packageName, exportName: '.' },
 			})
-			if (!resolution) return null
+			if (!resolution) {
+				if (input.readDependencyNeeds)
+					throw new Error('Published dependency could not be resolved.')
+				return null
+			}
 			return { packageName, resolution }
 		}),
 	)

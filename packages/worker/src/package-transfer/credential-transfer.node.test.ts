@@ -1,4 +1,7 @@
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	personIdFromStored,
+	type OwnerId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
 import {
@@ -12,6 +15,8 @@ import {
 	userSecretContext,
 } from '#mcp/secrets/crypto.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
+import { adminStaleCredentialMappingsCleanupCapability } from '#mcp/capabilities/admin/admin-stale-credential-mappings-cleanup.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
 	buildPublishedSourceManifestSnapshotKvKey,
@@ -1414,6 +1419,88 @@ test('an older stored closure does not hide a live webhook mapping from transfer
 	).toEqual({ stale: 0, deleted: 0, unreadable: true })
 })
 
+test('stale mapping cleanup preserves an unreadable importer and returns the next page', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const putManifest = (kodyId: string, imports?: string) => {
+		const identity = { sourceId: `src-${kodyId}`, publishedCommit: 'commit-1' }
+		const manifestContent = JSON.stringify({
+			name: `@bradhave/${kodyId}`,
+			exports: { '.': './index.ts' },
+			kody: { description: 'Example package.' },
+		})
+		if (imports) {
+			kvValues.delete(buildPublishedCredentialNeedsKvKey(identity))
+			kvValues.set(
+				buildPublishedSourceSnapshotKvKey(identity),
+				JSON.stringify({
+					version: 1,
+					...identity,
+					manifestPath: 'package.json',
+					sourceRoot: '',
+					files: { 'package.json': manifestContent, 'index.ts': imports },
+				}),
+			)
+		} else {
+			kvValues.set(
+				buildPublishedSourceManifestSnapshotKvKey(identity),
+				JSON.stringify({
+					version: 1,
+					...identity,
+					manifestContent,
+				}),
+			)
+		}
+	}
+	putManifest('beta', "export { default } from 'kody:@bradhave/gamma'")
+	kvValues.delete(
+		buildPublishedCredentialNeedsKvKey({
+			sourceId: 'src-gamma',
+			publishedCommit: 'commit-1',
+		}),
+	)
+	const map =
+		sqlite.prepare(`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+		VALUES (?, ?, ?, 'removed', 'org', ?, ?, ?)`)
+	map.run('map-beta', src, pkgB, JSON.stringify([credentialId]), now, now)
+	for (let index = 0; index < 20; index += 1) {
+		const kodyId = `cleanup-${index}`
+		const id = addPackage(sqlite, kodyId, 'export default () => 1')
+		sqlite
+			.prepare('UPDATE entity_sources SET entity_id = ? WHERE id = ?')
+			.run(id, `src-${kodyId}`)
+		putManifest(kodyId)
+		map.run(`map-${kodyId}`, src, id, JSON.stringify([credentialId]), now, now)
+	}
+	const ctx = {
+		env: { ...testEnv(db), AUDIT_DB: createAuditTestDb() },
+		callerContext: createMcpCallerContext({
+			source: { kind: 'session' },
+			baseUrl: 'https://kody.test',
+			user: {
+				userId: personIdFromStored('person-brad'),
+				username: 'fixture',
+				email: 'fixture@example.test',
+				displayName: 'Fixture',
+				roles: ['admin'],
+			},
+		}),
+	}
+	const apply = (cursor?: string) =>
+		adminStaleCredentialMappingsCleanupCapability.handler(
+			{ org_id: src, apply: true, cursor },
+			ctx,
+		)
+	const first = await apply()
+	expect(first.next_cursor).not.toBeNull()
+	const second = await apply(first.next_cursor!)
+	expect(second.next_cursor).toBeNull()
+	expect(first.packages_unreadable + second.packages_unreadable).toBe(1)
+	expect(first.deleted_count + second.deleted_count).toBe(20)
+	expect(sqlite.prepare('SELECT id FROM credential_mappings').all()).toEqual([
+		{ id: 'map-beta' },
+	])
+})
+
 test('a person-only mapping still leaves other runs auto-resolving the secret', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const need = {
@@ -1753,7 +1840,7 @@ test('dry run pages move past a package too large for a page, and one past any r
 		db,
 		credentialIds: [credentialId],
 		cursor: factory,
-		budget: { concurrency: 8, maxReads: 100, budgetMs: 25_000 },
+		budget: { concurrency: 1, maxReads: 100, budgetMs: 25_000 },
 		nowMs: slowClock,
 	})
 	expect(capped.next_cursor).not.toBe(factory)
