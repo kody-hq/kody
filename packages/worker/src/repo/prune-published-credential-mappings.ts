@@ -54,6 +54,7 @@ export async function prunePublishedCredentialMappings(input: {
 		ownerId,
 		sourceId,
 		publishedCommit,
+		requireManifest: true,
 	})
 	if (!needs) return { stale: 0, deleted: 0, unreadable: true }
 	const keys = new Set(savedCredentialNeeds(needs).map((need) => need.key))

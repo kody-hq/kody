@@ -14,6 +14,7 @@ import {
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
+	buildPublishedSourceManifestSnapshotKvKey,
 	buildPublishedSourceSnapshotKvKey,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
@@ -1200,6 +1201,22 @@ test('publish prunes only undeclared mappings, at the serving commit, and audits
 	const auditDb = createAuditTestDb()
 	const env = { ...testEnv(db), AUDIT_DB: auditDb }
 	const publishedCommit = 'commit-1'
+	kvValues.set(
+		buildPublishedSourceManifestSnapshotKvKey({
+			sourceId: 'src-beta',
+			publishedCommit,
+		}),
+		JSON.stringify({
+			version: 1,
+			sourceId: 'src-beta',
+			publishedCommit,
+			manifestContent: JSON.stringify({
+				name: '@bradhave/beta',
+				exports: { '.': './index.ts' },
+				kody: { description: 'Example package.' },
+			}),
+		}),
+	)
 	const source = {
 		id: 'src-beta',
 		user_id: src,
@@ -1253,6 +1270,79 @@ test('publish prunes only undeclared mappings, at the serving commit, and audits
 	expect(audit.results).toEqual([
 		{ action: 'credential.mapping.pruned', actor_user_id: 'person-brad' },
 	])
+})
+
+test('an older stored closure does not hide a live webhook mapping from transfer or pruning', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
+	kvValues.set(
+		buildPublishedSourceSnapshotKvKey(artifact),
+		JSON.stringify({
+			version: 1,
+			...artifact,
+			manifestPath: 'package.json',
+			sourceRoot: '',
+			files: {
+				'package.json': JSON.stringify({
+					name: '@bradhave/beta',
+					exports: { '.': './index.ts', './hook': './hook.ts' },
+					kody: {
+						description: 'Example package.',
+						webhooks: [
+							{
+								name: 'hook',
+								export: './hook',
+								verification: {
+									type: 'hmac-sha256',
+									header: 'x-signature',
+									secretName: 'example',
+									encoding: 'hex',
+								},
+							},
+						],
+					},
+				}),
+			},
+		}),
+	)
+	sqlite
+		.prepare(
+			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+		 VALUES ('map-hook', ?, ?, 'example', 'org', ?, ?, ?)`,
+		)
+		.run(src, pkgB, JSON.stringify([credentialId]), now, now)
+	expect(
+		(
+			await transfer({
+				db,
+				from: src,
+				to: dst,
+				mode: 'dry-run',
+				credentialIds: [credentialId],
+			})
+		).refusals.map((finding) => finding.code),
+	).toContain('credential_used_in_source')
+	expect(
+		await prunePublishedCredentialMappings({
+			env: testEnv(db),
+			ownerId: src,
+			packageId: pkgB,
+			...artifact,
+			apply: false,
+			audit: null,
+		}),
+	).toEqual({ stale: 0, deleted: 0, unreadable: false })
+	kvValues.delete(buildPublishedSourceSnapshotKvKey(artifact))
+	expect(
+		await prunePublishedCredentialMappings({
+			env: testEnv(db),
+			ownerId: src,
+			packageId: pkgB,
+			...artifact,
+			apply: false,
+			audit: null,
+		}),
+	).toEqual({ stale: 0, deleted: 0, unreadable: true })
 })
 
 test('a person-only mapping still leaves other runs auto-resolving the secret', async () => {

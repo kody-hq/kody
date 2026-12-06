@@ -9,6 +9,7 @@ import {
 	packageSourceFiles,
 } from '#worker/credentials/credential-needs-closure.ts'
 import {
+	implicitWebhookCredentialNeeds,
 	readStoredCredentialNeeds,
 	savedCredentialNeeds,
 } from '#worker/credentials/credential-needs.ts'
@@ -16,6 +17,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
 	readPublishedCredentialNeeds,
+	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 
@@ -24,6 +26,7 @@ export async function readCredentialNeedsForScan(input: {
 	ownerId: string
 	sourceId: string
 	publishedCommit: string
+	requireManifest?: boolean
 }) {
 	return withDeadline(
 		{ label: 'credential_needs.get', timeoutMs: outboundTimeoutMs.kv },
@@ -36,6 +39,7 @@ async function readNeeds(input: {
 	ownerId: string
 	sourceId: string
 	publishedCommit: string
+	requireManifest?: boolean
 	visiting?: ReadonlySet<string>
 }): Promise<Awaited<ReturnType<typeof loadPublishedCredentialNeeds>> | null> {
 	const { env, ownerId, sourceId, publishedCommit } = input
@@ -45,17 +49,30 @@ async function readNeeds(input: {
 		await readPublishedCredentialNeeds(artifact),
 		{ supplierSemanticsEnabled: true },
 	)
-	if (stored) return stored
+	if (stored) {
+		const manifestSnapshot = await readPublishedSourceManifestSnapshot(artifact)
+		const manifestContent =
+			manifestSnapshot?.manifestContent ??
+			getSnapshotFiles(await readPublishedSourceSnapshot(artifact))
+				?.manifestContent
+		if (manifestContent == null) return input.requireManifest ? null : stored
+		const manifest = parseAuthoredPackageJson({
+			content: manifestContent,
+			mode: 'published',
+		})
+		const byKey = new Map(stored.map((need) => [need.key, need]))
+		for (const need of implicitWebhookCredentialNeeds(manifest)) {
+			if (!byKey.has(need.key) || byKey.get(need.key)?.from)
+				byKey.set(need.key, need)
+		}
+		return [...byKey.values()].sort((left, right) =>
+			left.key.localeCompare(right.key),
+		)
+	}
 
-	const snapshot = await readPublishedSourceSnapshot(artifact)
+	const snapshot = getSnapshotFiles(await readPublishedSourceSnapshot(artifact))
 	if (!snapshot) return null
-	const { files, manifestContent } = packageSourceFiles({
-		source: {
-			manifest_path: snapshot.manifestPath,
-			source_root: snapshot.sourceRoot,
-		},
-		files: snapshot.files,
-	})
+	const { files, manifestContent } = snapshot
 	if (manifestContent === null)
 		throw new Error('Published source snapshot has no package manifest.')
 	const { needs } = await computeCredentialNeedsClosure({
@@ -77,6 +94,7 @@ async function readNeeds(input: {
 				ownerId: userId,
 				sourceId,
 				publishedCommit: source.published_commit,
+				requireManifest: input.requireManifest,
 				visiting,
 			})
 			if (!needs)
@@ -87,6 +105,19 @@ async function readNeeds(input: {
 		},
 	})
 	return needs
+}
+
+function getSnapshotFiles(
+	snapshot: Awaited<ReturnType<typeof readPublishedSourceSnapshot>>,
+) {
+	if (!snapshot) return null
+	return packageSourceFiles({
+		source: {
+			manifest_path: snapshot.manifestPath,
+			source_root: snapshot.sourceRoot,
+		},
+		files: snapshot.files,
+	})
 }
 
 export type ScanMappingRow = {
