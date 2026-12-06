@@ -20,11 +20,13 @@ import { EntitlementLimitError } from '#worker/entitlements/errors.ts'
 import {
 	formatStorageBucketKindSummary,
 	listUserStorageBucketEstimates,
+	listUserStorageBucketUsage,
 	maybeRefreshStorageBucketEstimate,
 	recordStorageBucketEstimate,
 	repoSessionIdFromStorageBucketId,
 	registerStorageBucket,
 	type StorageBucketKind,
+	type StorageBucketUsage,
 	storageBucketKindFromStorageId,
 } from '#worker/storage-buckets/service.ts'
 import {
@@ -139,10 +141,7 @@ export type StorageBytesEntitlementRunCache = {
 
 type StorageEntitlementUsageSnapshot = {
 	meterBytes: number
-	buckets: ReadonlyMap<
-		string,
-		{ kind: StorageBucketKind; estimatedBytes: number | null }
-	>
+	buckets: ReadonlyMap<string, StorageBucketUsage>
 }
 
 export function createStorageBytesEntitlementRunCache(): StorageBytesEntitlementRunCache {
@@ -1846,7 +1845,7 @@ async function readStorageEntitlementUsageSnapshot(input: {
 			}),
 		),
 		pushServerTiming(input.serverTiming, 'storage_usage_inventory', () =>
-			listUserStorageBucketEstimates({
+			listUserStorageBucketUsage({
 				env: input.env,
 				userId: input.userId,
 				serverTiming: input.serverTiming,
@@ -1856,10 +1855,7 @@ async function readStorageEntitlementUsageSnapshot(input: {
 	return {
 		meterBytes,
 		buckets: new Map(
-			bucketEstimates.map((bucket) => [
-				bucket.storageId,
-				{ kind: bucket.kind, estimatedBytes: bucket.estimatedBytes },
-			]),
+			bucketEstimates.map(({ storageId, ...bucket }) => [storageId, bucket]),
 		),
 	}
 }
