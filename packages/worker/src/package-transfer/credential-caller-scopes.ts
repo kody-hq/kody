@@ -13,6 +13,7 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
+	listUsableCredentials,
 	listUsableCredentialsByPackage,
 	liveUsableCredentials,
 	type UsableCredential,
@@ -32,12 +33,14 @@ type CallerPool = {
 	personId: string
 	enablementId: string | null
 	credentials: Array<UsableCredential>
+	keysByPackage: Array<[string, Array<UsableCredential>]>
 }
 
 export async function readCredentialCallerScopes(input: {
 	env: Env
 	ownerId: string
 	packageIds: ReadonlyArray<string>
+	keyPackageIds: ReadonlyArray<string>
 	concurrency: number
 	timeoutMs: number
 }): Promise<Map<string, Array<CallerPool>> | null> {
@@ -61,6 +64,7 @@ async function loadScopes(
 		env,
 		ownerId,
 		packageIds,
+		keyPackageIds,
 		concurrency,
 	}: Parameters<typeof readCredentialCallerScopes>[0],
 	signal: AbortSignal,
@@ -216,7 +220,18 @@ async function loadScopes(
 			const byPackage = await listUsableCredentialsByPackage({
 				env,
 				request,
-				packageIds: runnable,
+				packageIds: keyPackageIds,
+			})
+			const credentials = liveUsableCredentials(
+				await listUsableCredentials({ env, request }),
+			)
+			const keysByPackage = [...byPackage].flatMap(([id, usable]) => {
+				const keys = liveUsableCredentials(
+					usable.filter((credential) => credential.packageId === id),
+				)
+				return keys.length
+					? [[id, keys] satisfies CallerPool['keysByPackage'][number]]
+					: []
 			})
 			return runnable.map(
 				(id) =>
@@ -225,7 +240,8 @@ async function loadScopes(
 						{
 							personId,
 							enablementId,
-							credentials: liveUsableCredentials(byPackage.get(id)!),
+							credentials,
+							keysByPackage,
 						},
 					] as const,
 			)

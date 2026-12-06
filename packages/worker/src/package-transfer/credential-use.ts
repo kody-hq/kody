@@ -156,7 +156,7 @@ async function rows<T>(
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 11
+export const credentialUseScannerVersion = 12
 export const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -251,17 +251,16 @@ export async function scanPackagesCredentialUse(input: {
 				b.binding_key AS package_id, e.expires_at, b.expires_at AS bucket_expires_at
 			 FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
 			 WHERE b.user_id = ?1 AND b.scope = 'package'
-			   AND b.binding_key IN (SELECT value FROM json_each(?2))
 			   AND e.deleted_at IS NULL AND b.deleted_at IS NULL
 			   AND e.id IS NOT NULL
 			   AND e.encrypted_value IS NOT NULL AND e.encrypted_value != ''
 			 ORDER BY b.binding_key, e.name`,
 				input.ownerId,
-				packageIdsJson,
 			),
 			// Permanent: snapshot closure reconstruction follows current imports,
 			// including transitive imports absent from recorded bundle metadata.
 			rows<{
+				id: string
 				name: string
 				source_id: string
 				published_commit: string | null
@@ -269,7 +268,7 @@ export async function scanPackagesCredentialUse(input: {
 				held_commit: string | null
 			}>(
 				db,
-				`SELECT p.name, p.source_id, s.published_commit,
+				`SELECT p.id, p.name, p.source_id, s.published_commit,
 					s.serving_commit, s.held_commit
 			 FROM saved_packages p
 			 LEFT JOIN entity_sources s ON s.id = p.source_id AND s.user_id = p.user_id
@@ -479,10 +478,17 @@ export async function scanPackagesCredentialUse(input: {
 	const publishedSourcesDigest = await sha256Hex(
 		JSON.stringify(publishedSources),
 	)
+	const packageIdByName = new Map(
+		publishedSources.map((pkg) => [pkg.name, pkg.id]),
+	)
+	const packageIdBySource = new Map(
+		publishedSources.map((pkg) => [pkg.source_id, pkg.id]),
+	)
 	const callerScopes = await readCredentialCallerScopes({
 		env: input.env,
 		ownerId: input.ownerId,
 		packageIds: input.packages.map((pkg) => pkg.id),
+		keyPackageIds: [...packageKeys.keys()],
 		concurrency: budget.concurrency,
 		timeoutMs: budget.budgetMs,
 	})
@@ -654,6 +660,24 @@ export async function scanPackagesCredentialUse(input: {
 							unknown.push('credential caller scopes could not be enumerated')
 							break
 						}
+						const needPackageIds = need.from
+							? new Set(
+									[
+										packageIdByName.get(need.from),
+										...(dependenciesBySource.get(pkg.sourceId) ?? [])
+											.filter((dependency) => dependency.name === need.from)
+											.map((dependency) =>
+												packageIdBySource.get(dependency.sourceId),
+											),
+									].filter((id) => id !== undefined),
+								)
+							: new Set([pkg.id])
+						if (needPackageIds.size === 0) {
+							unknown.push(
+								`could not identify the credential need's declaring package: ${need.from}`,
+							)
+							continue
+						}
 						const layers = ownMappings.filter(
 							(row) => row.need_key === need.key,
 						)
@@ -679,35 +703,38 @@ export async function scanPackagesCredentialUse(input: {
 						)
 						const resolvedUses = new Map<string, PackageCredentialUseEntry>()
 						for (const scope of callerScopes.get(pkg.id) ?? []) {
-							const resolution = resolveDeclaredCredentialNeed(
-								need,
-								scope.credentials,
-								{
-									org,
-									mine: personDefaults.get(scope.personId),
-									trigger: scope.enablementId
-										? overrides.get(scope.enablementId)
-										: null,
-								},
-							)
-							const credentials =
-								resolution.mapping?.status === 'ready'
-									? resolution.mapping.credentials
-									: resolution.auto?.status === 'ambiguous'
-										? resolution.auto.candidates
-										: resolution.auto?.autoPick
-											? [resolution.auto.autoPick]
-											: []
-							for (const credential of credentials) {
-								if (!resolution.mapping && resolvedUses.has(credential.id))
-									continue
-								resolvedUses.set(credential.id, {
-									credential_id: credential.id,
-									credential: credential.name,
-									via: need.from ?? null,
-									how: resolution.mapping ? 'mapping' : 'auto',
-									ref: need.key,
-								})
+							const keys = new Map(scope.keysByPackage)
+							for (const needPackageId of needPackageIds) {
+								const resolution = resolveDeclaredCredentialNeed(
+									need,
+									[...scope.credentials, ...(keys.get(needPackageId) ?? [])],
+									{
+										org,
+										mine: personDefaults.get(scope.personId),
+										trigger: scope.enablementId
+											? overrides.get(scope.enablementId)
+											: null,
+									},
+								)
+								const credentials =
+									resolution.mapping?.status === 'ready'
+										? resolution.mapping.credentials
+										: resolution.auto?.status === 'ambiguous'
+											? resolution.auto.candidates
+											: resolution.auto?.autoPick
+												? [resolution.auto.autoPick]
+												: []
+								for (const credential of credentials) {
+									if (!resolution.mapping && resolvedUses.has(credential.id))
+										continue
+									resolvedUses.set(credential.id, {
+										credential_id: credential.id,
+										credential: credential.name,
+										via: need.from ?? null,
+										how: resolution.mapping ? 'mapping' : 'auto',
+										ref: need.key,
+									})
+								}
 							}
 						}
 						for (const use of resolvedUses.values()) add(use)
