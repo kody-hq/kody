@@ -156,7 +156,7 @@ async function rows<T>(
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 12
+export const credentialUseScannerVersion = 13
 export const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -676,8 +676,8 @@ export async function scanPackagesCredentialUse(input: {
 							unknown.push(
 								`could not identify the credential need's declaring package: ${need.from}`,
 							)
-							continue
 						}
+						needPackageIds.add(pkg.id)
 						const layers = ownMappings.filter(
 							(row) => row.need_key === need.key,
 						)
