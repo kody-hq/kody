@@ -535,6 +535,57 @@ export function hasPublishedRuntimeArtifacts(env: Env) {
 	)
 }
 
+const snapshotChunkChars = 64 * 1024
+
+function* snapshotJsonChunks(
+	snapshot: Omit<PublishedSourceSnapshot, 'files'>,
+	files: Record<string, string>,
+) {
+	yield JSON.stringify(snapshot).slice(0, -1) + ',"files":{'
+	let separator = ''
+	for (const path of Object.keys(files)) {
+		yield separator + JSON.stringify(path) + ':"'
+		separator = ','
+		const content = files[path]!
+		for (let start = 0; start < content.length;) {
+			let end = Math.min(start + snapshotChunkChars, content.length)
+			const last = content.charCodeAt(end - 1)
+			if (end < content.length && last >= 0xd800 && last <= 0xdbff) end--
+			yield JSON.stringify(content.slice(start, end)).slice(1, -1)
+			start = end
+		}
+		yield '"'
+	}
+	yield '}}'
+}
+
+function snapshotKvValue(snapshot: PublishedSourceSnapshot) {
+	let chars = 0
+	for (const path of Object.keys(snapshot.files)) {
+		chars += path.length + snapshot.files[path]!.length + 6
+		if (chars <= 4 * snapshotChunkChars) continue
+		const { files, ...metadata } = snapshot
+		const chunks = snapshotJsonChunks(metadata, files)
+		const encoder = new TextEncoder()
+		return new ReadableStream<Uint8Array>({
+			pull(controller) {
+				let text = ''
+				while (text.length < snapshotChunkChars) {
+					const chunk = chunks.next()
+					if (chunk.done) {
+						if (text) controller.enqueue(encoder.encode(text))
+						controller.close()
+						return
+					}
+					text += chunk.value
+				}
+				controller.enqueue(encoder.encode(text))
+			},
+		})
+	}
+	return JSON.stringify(snapshot)
+}
+
 export async function writePublishedSourceSnapshot(input: {
 	env: Env
 	source: EntitySourceRow
@@ -594,7 +645,7 @@ export async function writePublishedSourceSnapshot(input: {
 		publishedCommit: input.source.published_commit,
 	}
 	await Promise.all([
-		getBundleArtifactsKv(input.env).put(key, JSON.stringify(snapshot)),
+		getBundleArtifactsKv(input.env).put(key, snapshotKvValue(snapshot)),
 		getBundleArtifactsKv(input.env).put(
 			manifestKey,
 			JSON.stringify(manifestSnapshot),

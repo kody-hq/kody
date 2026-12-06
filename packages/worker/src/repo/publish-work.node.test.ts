@@ -50,9 +50,11 @@ test('publish work staging round-trips a tree larger than one KV value, binary b
 	const png = String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x00, 0xff)
 	const files = {
 		'package.json': '{"name":"@user/demo"}',
-		// Past the 20 MiB chunk size, so staging must split it.
+		// Past one staging batch, so staging must split a single file.
 		'src/big.ts': `export const big = '${'é'.repeat(11 * 1024 * 1024)}'\n`,
 		'assets/logo.png': png,
+		'empty.txt': '',
+		'utf16.txt': `${'x'.repeat(64 * 1024 - 1)}😀\ud800`,
 	}
 	const stagingKey = await stagePublishWorkFiles({
 		kv: kv as unknown as KVNamespace,
@@ -65,8 +67,8 @@ test('publish work staging round-trips a tree larger than one KV value, binary b
 	)
 	expect(chunkPuts.length).toBeGreaterThan(1)
 	for (const [, value] of chunkPuts) {
-		expect((value as ArrayBuffer).byteLength).toBeLessThanOrEqual(
-			20 * 1024 * 1024,
+		expect(Buffer.byteLength(String(value))).toBeLessThanOrEqual(
+			4 * 1024 * 1024,
 		)
 	}
 	await expect(
@@ -367,7 +369,7 @@ test('a step that still hits the CPU limit on its own fails with a compute-limit
 function stagedBytes(kv: ReturnType<typeof createFakeKv>) {
 	return [...kv.store.entries()]
 		.filter(([key]) => key.includes(':chunk:'))
-		.reduce((total, [, value]) => total + (value as ArrayBuffer).byteLength, 0)
+		.reduce((total, [, value]) => total + Buffer.byteLength(String(value)), 0)
 }
 
 test('.kodyignore drops ignored files before staging, so they never count toward staged bytes', async () => {
@@ -395,9 +397,7 @@ test('.kodyignore drops ignored files before staging, so they never count toward
 		userId,
 		tree,
 	})
-	expect(stagedBytes(kv)).toBe(
-		new TextEncoder().encode(JSON.stringify(tree)).byteLength,
-	)
+	expect(stagedBytes(kv)).toBeLessThan(1024)
 	await expect(
 		loadStagedPublishWorkFiles({
 			kv: kv as unknown as KVNamespace,

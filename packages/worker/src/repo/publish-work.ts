@@ -26,11 +26,7 @@ import type {
 	PackageCredentialSlot,
 } from '#worker/package-registry/types.ts'
 import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
-import {
-	deleteStagedValue,
-	getStagedJson,
-	putStagedJson,
-} from './chunked-kv-staging.ts'
+import { deleteStagedValue, getStagedJson } from './chunked-kv-staging.ts'
 import {
 	runRepoChecks,
 	scanPublishedCredentialStampInIsolation,
@@ -81,6 +77,23 @@ import {
  */
 
 const stagingTtlSeconds = 15 * 60
+const stagedFileChunkChars = 64 * 1024
+const stagedBatchMaxBytes = 4 * 1024 * 1024
+
+type PublishWorkStagingManifest = {
+	version: 'publish-files-v1'
+	chunkCount: number
+	kodyIgnoredDeclarationFiles: Array<string>
+}
+
+function publishWorkChunkKey(stagingKey: string, index: number) {
+	return `${stagingKey}:chunk:${index}`
+}
+
+async function readPublishWorkStagingManifest(kv: KVNamespace, key: string) {
+	const manifest = await kv.get<PublishWorkStagingManifest>(key, 'json')
+	return manifest?.version === 'publish-files-v1' ? manifest : null
+}
 
 /**
  * The tree every publish work step reads: `.kodyignore` already applied, so
@@ -129,12 +142,52 @@ export async function stagePublishWorkFiles(input: {
 	tree: PublishWorkTree
 }) {
 	const stagingKey = isolatedCheckStagingKeyForUser(input.userId)
-	await putStagedJson({
-		kv: input.kv,
-		key: stagingKey,
-		value: input.tree,
-		expirationTtl: stagingTtlSeconds,
-	})
+	const options = { expirationTtl: stagingTtlSeconds }
+	const encoder = new TextEncoder()
+	let chunkCount = 0
+	let batch: Array<string> = []
+	let batchBytes = 2
+	const flush = async () => {
+		await input.kv.put(
+			publishWorkChunkKey(stagingKey, chunkCount),
+			`[${batch.join(',')}]`,
+			options,
+		)
+		chunkCount++
+		batch = []
+		batchBytes = 2
+	}
+	for (const path of Object.keys(input.tree.files)) {
+		const content = input.tree.files[path]!
+		for (
+			let start = 0;
+			start < Math.max(content.length, 1);
+			start += stagedFileChunkChars
+		) {
+			const end = start + stagedFileChunkChars
+			const entry = JSON.stringify([
+				path,
+				content.slice(start, end),
+				end >= content.length,
+			])
+			const entryBytes = encoder.encode(entry).byteLength + 1
+			if (batchBytes + entryBytes > stagedBatchMaxBytes && batch.length) {
+				await flush()
+			}
+			batch.push(entry)
+			batchBytes += entryBytes
+		}
+	}
+	if (batch.length) await flush()
+	await input.kv.put(
+		stagingKey,
+		JSON.stringify({
+			version: 'publish-files-v1',
+			chunkCount,
+			kodyIgnoredDeclarationFiles: input.tree.kodyIgnoredDeclarationFiles,
+		} satisfies PublishWorkStagingManifest),
+		options,
+	)
 	return stagingKey
 }
 
@@ -142,6 +195,34 @@ export async function loadStagedPublishWorkFiles(input: {
 	kv: KVNamespace
 	stagingKey: string
 }): Promise<PublishWorkTree | null> {
+	const manifest = await readPublishWorkStagingManifest(
+		input.kv,
+		input.stagingKey,
+	)
+	if (manifest) {
+		const files: Record<string, string> = Object.create(null)
+		let parts: Array<string> = []
+		for (let index = 0; index < manifest.chunkCount; index++) {
+			const chunk = await input.kv.get<Array<[string, string, boolean]>>(
+				publishWorkChunkKey(input.stagingKey, index),
+				'json',
+			)
+			if (!chunk) return null
+			for (const [path, part, last] of chunk) {
+				parts.push(part)
+				if (last) {
+					files[path] = parts.join('')
+					parts = []
+				}
+			}
+		}
+		return parts.length
+			? null
+			: {
+					files,
+					kodyIgnoredDeclarationFiles: manifest.kodyIgnoredDeclarationFiles,
+				}
+	}
 	const tree = await getStagedJson<Partial<PublishWorkTree>>({
 		kv: input.kv,
 		key: input.stagingKey,
@@ -158,7 +239,18 @@ async function discardStagedPublishWorkFiles(input: {
 	stagingKey: string
 }) {
 	try {
-		await deleteStagedValue({ kv: input.kv, key: input.stagingKey })
+		const manifest = await readPublishWorkStagingManifest(
+			input.kv,
+			input.stagingKey,
+		)
+		if (!manifest) {
+			await deleteStagedValue({ kv: input.kv, key: input.stagingKey })
+			return
+		}
+		await input.kv.delete(input.stagingKey)
+		for (let index = 0; index < manifest.chunkCount; index++) {
+			await input.kv.delete(publishWorkChunkKey(input.stagingKey, index))
+		}
 	} catch (error) {
 		// Best effort: staging entries expire via their TTL anyway.
 		reportHandledError('discard-staged-publish-work-files-delete', error)
@@ -629,11 +721,11 @@ const publishWorkOpSteps: Record<PublishWorkOp, RepoCheckStep | null> = {
 	checks: null,
 	notices: 'credentials',
 	approval: 'package-checks',
-	'write-snapshot': 'finalize',
+	'write-snapshot': 'source-snapshot',
 	'store-credential-needs': 'package-checks',
 	'store-credential-stamp': 'credentials',
 	'refresh-projection': 'finalize',
-	'refresh-already-published-snapshot': 'finalize',
+	'refresh-already-published-snapshot': 'source-snapshot',
 	'package-app-profile-scan': 'app-profile-scan',
 	'package-app-profile-grants': 'app-profile-grants',
 }
@@ -874,10 +966,10 @@ export function createIsolatedPublishWorkRunner(
 					(await readLastCheckStep(stubFor(stubId))) ??
 					publishWorkOpSteps[request.op] ??
 					'staging'
-				const sizeHints = await stagedPublishSizeHints({
-					kv,
-					request,
-				})
+				const sizeHints =
+					step === 'staging' || step === 'source-snapshot'
+						? null
+						: await stagedPublishSizeHints({ kv, request })
 				if (request.op === 'checks') {
 					return {
 						ok: false,
