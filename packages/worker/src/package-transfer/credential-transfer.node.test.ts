@@ -130,6 +130,7 @@ function insertArtifact(
 		code?: string
 		dependencies?: Array<Record<string, unknown>>
 		needs?: Array<unknown>
+		kind?: 'importable-module' | 'module'
 	},
 ) {
 	const sourceId = `src-${input.kodyId}`
@@ -142,12 +143,13 @@ function insertArtifact(
 			`INSERT INTO published_bundle_artifacts (
 				id, user_id, source_id, published_commit, artifact_kind, entry_point,
 				kv_key, dependencies_json, created_at, updated_at
-			) VALUES (?, ?, ?, 'commit-1', 'importable-module', 'index.ts', ?, ?, ?, ?)`,
+			) VALUES (?, ?, ?, 'commit-1', ?, 'index.ts', ?, ?, ?, ?)`,
 		)
 		.run(
 			`artifact-${input.kodyId}`,
 			src,
 			sourceId,
+			input.kind ?? 'importable-module',
 			kvKey,
 			JSON.stringify(input.dependencies ?? []),
 			now,
@@ -487,6 +489,25 @@ test('an import pinned to a pruned dependency commit reads the dependency servin
 		kodyId: 'beta',
 		dependencies: [{ ...gammaDependency, publishedCommit: 'commit-0' }],
 	})
+	const usage = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		packageIds: [pkgC],
+	})
+	expect(usage.unknown).toEqual([])
+	expect(usage.source_users.map((user) => user.subject)).toEqual([
+		'@bradhave/beta through @bradhave/gamma',
+	])
+})
+
+test('an import of a dependency published before importable-module artifacts reads its module bundle', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	insertArtifact(sqlite, {
+		kodyId: 'gamma',
+		code: `const token = '{{secret:API_KEY}}'`,
+		kind: 'module',
+	})
+	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
 	const usage = await scanUsage({
 		db,
 		credentialIds: [credentialId],

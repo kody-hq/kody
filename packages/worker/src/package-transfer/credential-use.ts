@@ -309,12 +309,13 @@ export async function scanPackagesCredentialUse(input: {
 	const dependencyArtifacts =
 		dependencyKeys.size === 0
 			? []
-			: await rows<ArtifactRow>(
+			: await rows<ArtifactRow & { artifact_kind: string }>(
 					db,
-					`SELECT source_id, published_commit, kv_key, dependencies_json
+					`SELECT source_id, published_commit, kv_key, dependencies_json,
+					   artifact_kind
 					 FROM published_bundle_artifacts
 					 WHERE source_id IN (SELECT value FROM json_each(?1))
-					   AND artifact_kind = 'importable-module'
+					   AND artifact_kind IN ('importable-module', 'module')
 					 ORDER BY source_id, kv_key`,
 					JSON.stringify([
 						...new Set([...dependencyKeys.values()].map((d) => d.sourceId)),
@@ -345,15 +346,24 @@ export async function scanPackagesCredentialUse(input: {
 			row.serving_commit ?? row.published_commit,
 		]),
 	)
+	// Exports publish an importable-module artifact next to their module one;
+	// older publishes only have the module artifact, so it stands in there.
+	const importable = new Set(
+		dependencyArtifacts
+			.filter((row) => row.artifact_kind === 'importable-module')
+			.map((row) => `${row.source_id}\u0000${row.published_commit}`),
+	)
 	const dependencyKvKeys = new Map<string, Array<string>>()
 	const servingKvKeys = new Map<string, Array<string>>()
 	for (const row of dependencyArtifacts) {
+		const key = `${row.source_id}\u0000${row.published_commit}`
+		if (row.artifact_kind !== 'importable-module' && importable.has(key))
+			continue
 		if (dependencyServing.get(row.source_id) === row.published_commit) {
 			const list = servingKvKeys.get(row.source_id) ?? []
 			list.push(row.kv_key)
 			servingKvKeys.set(row.source_id, list)
 		}
-		const key = `${row.source_id}\u0000${row.published_commit}`
 		if (!dependencyKeys.has(key)) continue
 		const list = dependencyKvKeys.get(key) ?? []
 		list.push(row.kv_key)
