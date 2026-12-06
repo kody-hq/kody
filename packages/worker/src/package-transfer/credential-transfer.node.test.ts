@@ -606,26 +606,24 @@ test('a package dry run reports credentials used through imports, and unknown wh
 	expect(codes).toContain('credential_use_unknown')
 })
 
-test('a bundle over the credential scan byte limit is reported as unknown', async () => {
-	const { sqlite, db } = await seedCredential()
+test('a large bundle with no credential use does not block transfer apply', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
 	insertArtifact(sqlite, {
 		kodyId: 'alpha',
 		code: 'x'.repeat(4 * 1024 * 1024 + 1),
 	})
-	const { uses } = await movedPackagesCredentialUse({
-		env: testEnv(db),
-		fromOrgId: src,
-		fromSlug: 'bradhave',
-		toSlug: 'target',
-		baseUrl: 'https://kody.test',
-		packageIds: new Set([pkgA]),
-		movedCredentialIds: new Set(),
-		budgetMs: packageTransferCredentialUseBudget.budgetMs,
+	const scan = await scanUsage({ db, credentialIds: [credentialId] })
+	expect(scan.unknown).toEqual([])
+	expect(scan.blockers).toEqual([])
+	const options = { db, from: src, to: dst, credentialIds: [credentialId] }
+	const planned = await transfer({ ...options, mode: 'dry-run' })
+	const applied = await transfer({
+		...options,
+		mode: 'apply',
+		expectedFingerprint: planned.fingerprint,
 	})
-	expect(uses.find((entry) => entry.package_id === pkgA)).toMatchObject({
-		status: 'unknown',
-		unknown_reason: 'bundle exceeds scan size limit',
-	})
+	expect(applied.failure).toBeNull()
+	expect(applied.outcome).toBe('applied')
 })
 
 test('a package moving with its credential keeps its mapping and needs no reconnect', async () => {
@@ -916,7 +914,7 @@ test('apply on a kentcdodds-sized org with production-slow reads uses the dry ru
 	expect(pages).toBeGreaterThan(1)
 	const keys = [...cacheValues.keys()]
 	expect(keys.length).toBeGreaterThanOrEqual(staying)
-	expect(keys.every((key) => key.startsWith('credential-use:v1:'))).toBe(true)
+	expect(keys.every((key) => key.startsWith('credential-use:v2:'))).toBe(true)
 	expect([...cacheValues.values()].every((entry) => entry.ttl === 86_400)).toBe(
 		true,
 	)
