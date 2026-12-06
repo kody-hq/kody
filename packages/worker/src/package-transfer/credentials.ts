@@ -767,6 +767,12 @@ export type CredentialSourceUsageScan = {
 	warnings: Array<OrgTransferFinding>
 	/** [package id, input digest] for every package this page covered. */
 	digests: Array<[string, string]>
+	/** Packages this page read from the scan cache instead of scanning. */
+	cached: number
+	/** False when this worker has no CREDENTIAL_USE_CACHE_KV binding. */
+	cache_bound: boolean
+	/** The package at `next_cursor` and why the page stopped there. */
+	stopped_at: { package_id: string; package: string; reason: string } | null
 }
 
 /**
@@ -812,6 +818,10 @@ export async function scanCredentialSourceUsage(input: {
 	const sourcePackages = only
 		? listedPackages.filter((pkg) => only.has(pkg.id))
 		: listedPackages
+	const cacheBound = Boolean(
+		(input.env as Env & { CREDENTIAL_USE_CACHE_KV?: KVNamespace })
+			.CREDENTIAL_USE_CACHE_KV,
+	)
 	if (input.credentialIds.size === 0 || sourcePackages.length === 0) {
 		return {
 			scanned: 0,
@@ -821,6 +831,9 @@ export async function scanCredentialSourceUsage(input: {
 			blockers: [],
 			warnings: [],
 			digests: [],
+			cached: 0,
+			cache_bound: cacheBound,
+			stopped_at: null,
 		}
 	}
 	const credentials = await listOrgReachableCredentials({
@@ -898,5 +911,153 @@ export async function scanCredentialSourceUsage(input: {
 		blockers,
 		warnings,
 		digests: sourceUsage.map((usage) => [usage.package_id, usage.digest ?? '']),
+		cached: sourceUsage.filter((usage) => usage.cached).length,
+		cache_bound: cacheBound,
+		stopped_at: firstDeferred
+			? {
+					package_id: firstDeferred.package_id,
+					package: firstDeferred.package,
+					reason: firstDeferred.unknown_reason ?? 'not scanned (scan budget)',
+				}
+			: null,
+	}
+}
+
+/** Far under Workflows' 10,000-step limit; a page covers hundreds of packages. */
+export const orgTransferApplyMaxScanPages = 500
+
+/** What a credential-use scan page keeps: ids, names, cursors and digests. */
+export type CredentialSourceUsagePage = Pick<
+	CredentialSourceUsageScan,
+	| 'next_cursor'
+	| 'scanned'
+	| 'blockers'
+	| 'unknown'
+	| 'digests'
+	| 'cached'
+	| 'cache_bound'
+	| 'stopped_at'
+>
+
+export function credentialSourceUsagePage(
+	scan: CredentialSourceUsageScan,
+): CredentialSourceUsagePage {
+	return {
+		next_cursor: scan.next_cursor,
+		scanned: scan.scanned,
+		blockers: scan.blockers,
+		unknown: scan.unknown,
+		digests: scan.digests,
+		cached: scan.cached,
+		cache_bound: scan.cache_bound,
+		stopped_at: scan.stopped_at,
+	}
+}
+
+export type CredentialSourceUsageProgress = {
+	pages: number
+	scanned: number
+	cached: number
+	cache_bound: boolean
+}
+
+/**
+ * Drives `scanCredentialSourceUsage` pages from the start to the end of the
+ * source, for every apply path: `runPage` runs one page (a durable workflow
+ * step, or a direct call). Refuses on any use, any unknown, a page that
+ * made no progress, or `stop` (a caller's own limit) before the next page.
+ */
+export async function driveCredentialSourceUsageScan(input: {
+	from: { slug: string }
+	runPage: (
+		cursor: string | null,
+		page: number,
+	) => Promise<CredentialSourceUsagePage>
+	stop?: (
+		cursor: string | null,
+		progress: CredentialSourceUsageProgress,
+	) => Promise<OrgTransferFinding | null>
+	onPage?: (page: CredentialSourceUsagePage) => void
+}): Promise<{
+	refusals: Array<OrgTransferFinding>
+	progress: CredentialSourceUsageProgress
+	digests: Map<string, string>
+}> {
+	const progress: CredentialSourceUsageProgress = {
+		pages: 0,
+		scanned: 0,
+		cached: 0,
+		cache_bound: true,
+	}
+	const digests = new Map<string, string>()
+	const blockers: Array<OrgTransferFinding> = []
+	const unknown: CredentialSourceUsageScan['unknown'] = []
+	const done = (stopped: Array<OrgTransferFinding>) => ({
+		refusals: [
+			...stopped,
+			...blockers,
+			...(unknown.length > 0
+				? [credentialUseUnknownFinding(unknown, input.from.slug)]
+				: []),
+		],
+		progress,
+		digests,
+	})
+	let cursor: string | null = null
+	do {
+		if (progress.pages >= orgTransferApplyMaxScanPages) {
+			return done([
+				{
+					code: 'credential_use_unscanned',
+					message: `The credential-use scan of @${input.from.slug} did not finish in ${orgTransferApplyMaxScanPages} pages (stopped at cursor ${cursor}); nothing moved. Applying again would stop at the same place, so report the cursor to the Kody team instead of retrying.`,
+					table: 'saved_packages',
+					subject: cursor ?? undefined,
+				},
+			])
+		}
+		const stopped = await input.stop?.(cursor, progress)
+		if (stopped) return done([stopped])
+		const from: string | null = cursor
+		const page = await input.runPage(from, progress.pages)
+		progress.pages += 1
+		progress.scanned += page.scanned
+		progress.cached += page.cached
+		progress.cache_bound &&= page.cache_bound
+		blockers.push(...page.blockers)
+		unknown.push(...page.unknown)
+		for (const [id, digest] of page.digests) digests.set(id, digest)
+		input.onPage?.(page)
+		if (page.next_cursor !== null && page.next_cursor === from) {
+			// A caller's own cap running out explains the stall better.
+			const capped = await input.stop?.(page.next_cursor, progress)
+			if (capped) return done([capped])
+			const at = page.stopped_at
+			return done([
+				{
+					code: 'credential_use_unscanned',
+					message: `The credential-use scan of @${input.from.slug} made no progress on page ${progress.pages}: it stopped at ${at ? `${at.package} (${at.package_id})` : 'the package'} at cursor ${from} (${at?.reason ?? 'unknown reason'}; ${progress.scanned} package(s) scanned, ${progress.cached} from cache${progress.cache_bound ? '' : ', scan cache not bound'}). Nothing moved. Applying again would stall the same way: report this package and cursor to the Kody team, or move the package in the same batch.`,
+					table: 'saved_packages',
+					subject: at ? `${at.package} @ ${from}` : (from ?? undefined),
+				},
+			])
+		}
+		cursor = page.next_cursor
+	} while (cursor !== null)
+	return done([])
+}
+
+export function credentialUseUnknownFinding(
+	unknown: CredentialSourceUsageScan['unknown'],
+	slug: string,
+): OrgTransferFinding {
+	const listed = unknown
+		.slice(0, 20)
+		.map((entry) => `${entry.package}: ${entry.reason}`)
+		.join('; ')
+	return {
+		code: 'credential_use_unknown',
+		message: `Credential use is unknown for ${unknown.length} package(s) that stay in @${slug} (${listed}${unknown.length > 20 ? '; …' : ''}); apply refuses until it resolves or they move in the same batch.`,
+		table: 'saved_packages',
+		subject: `${unknown.length} package(s)`,
 	}
 }

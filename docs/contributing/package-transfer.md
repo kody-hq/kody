@@ -172,7 +172,16 @@ until `status` is `complete` or `errored`. The workflow runs:
 1. `plan`: the same plan and fingerprint check.
 2. `scan page N`: one durable step per page of the scan, following
    `next_cursor`, so the whole scan has no time limit. Each page returns only
-   ids, findings and each package's input digest.
+   ids, findings, each package's input digest, how many came from the cache, and
+   the package the page stopped at. Dry runs and the workflow page with the same
+   scanner (`scanCredentialSourceUsage`) and the workflow drives it with
+   `driveCredentialSourceUsageScan`, the same loop synchronous apply uses. A
+   page's first package reads past the page budget (up to `leadBudgetMs` and
+   `maxReads`), so one large package always moves the cursor; a package that
+   still does not fit is `unknown` with a `too large to scan` reason that names
+   it. A page that makes no progress anyway refuses with the package, cursor and
+   reason, and says to report it rather than apply again, since a retry would
+   stall the same way.
 3. `apply`: under both write leases, recomputes every staying package's digest
    from D1 and rescans only the ones that changed (or appeared) since their
    page, rechecks that the admin who started it is still a site admin and Owner
@@ -195,7 +204,9 @@ dependency bundles, the package's mappings and Keys, the org's credential ids,
 names and expiry, and `credentialUseScannerVersion` (bump it when the scanner
 changes). Only resolved results are cached; unknowns are rescanned every time.
 Entries hold results only, never values. The cache only skips work inside the
-workflow's steps; a miss rescans the bundles.
+workflow's steps; a miss rescans the bundles. `kody-platform`, where the
+workflow runs, binds the same namespace as the origin worker, so pages a dry run
+cached are hits in the workflow (`scan.cached` in the status result).
 
 Package-only transfers (`adminPackageTransfer`) have no whole-source scan in
 apply, so they stay synchronous.

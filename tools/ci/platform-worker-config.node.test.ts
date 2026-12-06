@@ -15,6 +15,7 @@ type EnvConfig = {
 	workers_dev?: boolean
 	durable_objects?: { bindings?: Array<Entry> }
 	d1_databases?: Array<Entry>
+	kv_namespaces?: Array<Entry>
 	analytics_engine_datasets?: Array<Entry>
 	queues?: { producers?: Array<Entry> }
 	services?: Array<Entry>
@@ -123,6 +124,7 @@ function buildMainGeneratedConfig(envName: string) {
 		kv_namespaces: [
 			{ binding: 'OAUTH_KV', id: 'kv-oauth-id' },
 			{ binding: 'BUNDLE_ARTIFACTS_KV', id: 'kv-bundle-id' },
+			{ binding: 'CREDENTIAL_USE_CACHE_KV', id: 'kv-credential-use-id' },
 		],
 		r2_buckets: [
 			'COMMUNITY_ASSETS',
@@ -220,6 +222,23 @@ async function generatePlatform(input: {
 		await rm(tempDir, { force: true, recursive: true })
 	}
 }
+
+test('platform worker binds the KV namespaces the org transfer workflow scans with', async () => {
+	const config = parseJsonc<WorkerConfig>(
+		await readFile(platformBaseConfigPath, 'utf8'),
+	)
+	for (const envName of ['production', 'preview']) {
+		const bindings = (config.env?.[envName]?.kv_namespaces ?? []).map(
+			(entry) => entry.binding,
+		)
+		expect(bindings).toEqual(
+			expect.arrayContaining([
+				'BUNDLE_ARTIFACTS_KV',
+				'CREDENTIAL_USE_CACHE_KV',
+			]),
+		)
+	}
+})
 
 test('generate rewrites worker names, copies resource ids, and writes a bootstrap config', async () => {
 	const { platform, patchedMain, bootstrap } = await generatePlatform({

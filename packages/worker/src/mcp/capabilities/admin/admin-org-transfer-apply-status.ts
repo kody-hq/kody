@@ -43,6 +43,8 @@ export const adminOrgTransferApplyStatusCapability = defineDomainCapability(
 					scan: z.object({
 						pages: z.number().int().nonnegative(),
 						scanned: z.number().int().nonnegative(),
+						// Absent on instances that finished before it was reported.
+						cached: z.number().int().nonnegative().optional(),
 						rechecked: z.number().int().nonnegative(),
 					}),
 				})

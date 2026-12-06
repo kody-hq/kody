@@ -299,6 +299,10 @@
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
 				},
+				{
+					// Credential-use scan results for org transfer apply workflows.
+					"binding": "CREDENTIAL_USE_CACHE_KV",
+				},
 			],
 			"r2_buckets": [
 				{
@@ -629,6 +633,10 @@
 				},
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
+				},
+				{
+					// Credential-use scan results for org transfer apply workflows.
+					"binding": "CREDENTIAL_USE_CACHE_KV",
 				},
 			],
 			"r2_buckets": [

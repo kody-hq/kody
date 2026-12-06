@@ -37,6 +37,11 @@ export const packageTransferCredentialUseBudget = {
 	concurrency: 8,
 	maxReads: 3_000,
 	budgetMs: 25_000,
+	/**
+	 * A page's first package is read to the end past `budgetMs`, up to this
+	 * long and `maxReads`, so one large package always progresses a page.
+	 */
+	leadBudgetMs: 90_000,
 } as const
 
 export type PackageCredentialUseHow = 'mapping' | 'auto' | 'name' | 'literal'
@@ -59,6 +64,8 @@ export type PackageCredentialUse = {
 	unknown_reason?: string
 	/** Unknown only because the scan budget ran out; a later page retries it. */
 	deferred?: true
+	/** Read from the scan cache rather than scanned. */
+	cached?: true
 	uses: Array<PackageCredentialUseEntry>
 	/** Digest of every D1 input the result depends on (the cache key). */
 	digest?: string
@@ -170,6 +177,7 @@ export async function scanPackagesCredentialUse(input: {
 		concurrency: number
 		maxReads: number
 		budgetMs: number
+		leadBudgetMs?: number
 	}
 	nowMs?: () => number
 	/** Only compute each package's input digest from D1; read no bundles. */
@@ -380,20 +388,39 @@ export async function scanPackagesCredentialUse(input: {
 		literalNames: [...byName.keys()],
 	})
 
-	// Reads, bounded: each bundle and closure at most once.
+	// Reads, bounded: each bundle and closure at most once. The first
+	// package (a page's cursor) runs to the end on its own, longer bound, so
+	// a package too large for a page still moves the cursor past it.
 	let reads = 0
-	const overBudget = () =>
-		reads >= budget.maxReads || nowMs() - startedAt >= budget.budgetMs
+	let leadReads = 0
+	const leadId = input.packages[0]?.id
+	const leadBudgetMs = Math.max(
+		budget.budgetMs,
+		budget.leadBudgetMs ?? budget.budgetMs,
+	)
+	// Only a full lead allowance (the apply workflow's) or the read cap rules
+	// a package too large; a shorter one defers it like any other package.
+	const leadIsFinal =
+		leadBudgetMs >= packageTransferCredentialUseBudget.leadBudgetMs
+	const overBudget = (lead: boolean) =>
+		lead
+			? leadReads >= budget.maxReads || nowMs() - startedAt >= leadBudgetMs
+			: reads >= budget.maxReads || nowMs() - startedAt >= budget.budgetMs
+	const countRead = (lead: boolean) => {
+		reads += 1
+		if (lead) leadReads += 1
+	}
 	type CodeNames = Awaited<ReturnType<typeof readBundle>>
 	const codeNames = new Map<string, CodeNames | 'skipped'>()
-	const readCode = async (kvKey: string) => {
+	const readCode = async (kvKey: string, lead: boolean) => {
 		const known = codeNames.get(kvKey)
 		if (known && known !== 'skipped') return known
-		if (!kv || overBudget()) {
+		if (!kv) return 'unbound' as const
+		if (overBudget(lead)) {
 			codeNames.set(kvKey, 'skipped')
 			return 'skipped' as const
 		}
-		reads += 1
+		countRead(lead)
 		try {
 			const result = await withDeadline(
 				{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
@@ -510,11 +537,12 @@ export async function scanPackagesCredentialUse(input: {
 		input.packages,
 		budget.concurrency,
 		async (pkg): Promise<PackageCredentialUse> => {
+			const lead = pkg.id === leadId
 			const digest = await cacheKeyFor(pkg)
 			const cacheKey = cache ? digest : null
 			const cached = cacheKey ? await readCached(cacheKey, pkg) : null
-			if (cached) return { ...cached, digest }
-			if (overBudget()) {
+			if (cached) return { ...cached, cached: true, digest }
+			if (overBudget(lead)) {
 				return {
 					package_id: pkg.id,
 					package: pkg.name,
@@ -557,11 +585,13 @@ export async function scanPackagesCredentialUse(input: {
 			const usable = [...input.credentials, ...ownKeys]
 			if (!commit) {
 				unknown.push('not published')
-			} else if (!kv || overBudget()) {
+			} else if (!kv) {
+				unknown.push('bundle store not bound')
+			} else if (overBudget(lead)) {
 				budgetHit = true
 				unknown.push('needs closure not read (scan budget)')
 			} else {
-				reads += 1
+				countRead(lead)
 				let needs: Array<SavedCredentialNeed> | null = null
 				try {
 					const stored = await withDeadline(
@@ -639,8 +669,13 @@ export async function scanPackagesCredentialUse(input: {
 					bundles.push({ kvKey, via: dependency.name })
 				}
 			}
+			let bundlesRead = 0
 			for (const bundle of bundles) {
-				const names = await readCode(bundle.kvKey)
+				const names = await readCode(bundle.kvKey, lead)
+				if (names === 'unbound') {
+					unknown.push('bundle store not bound')
+					continue
+				}
 				if (names === 'skipped') {
 					budgetHit = true
 					unknown.push(
@@ -650,6 +685,7 @@ export async function scanPackagesCredentialUse(input: {
 					)
 					continue
 				}
+				bundlesRead += 1
 				if (names === 'missing') {
 					unknown.push(
 						bundle.via ? `bundle of ${bundle.via} missing` : 'bundle missing',
@@ -686,9 +722,26 @@ export async function scanPackagesCredentialUse(input: {
 					}
 				}
 			}
-			const reasons = [...new Set(unknown)].toSorted()
+			// The lead read past the page budget and still ran out: another
+			// page would stop at the same place, so it is unknown, not deferred.
+			const tooLarge =
+				lead && budgetHit && (leadIsFinal || leadReads >= budget.maxReads)
+			const reasons = [
+				...new Set(
+					tooLarge
+						? [
+								...unknown.filter(
+									(reason) => !reason.endsWith('(scan budget)'),
+								),
+								`too large to scan: read ${bundlesRead} of ${bundles.length} bundles within ${leadBudgetMs / 1000}s and ${budget.maxReads} reads`,
+							]
+						: unknown,
+				),
+			].toSorted()
 			const onlyBudget =
-				budgetHit && reasons.every((reason) => reason.endsWith('(scan budget)'))
+				!tooLarge &&
+				budgetHit &&
+				reasons.every((reason) => reason.endsWith('(scan budget)'))
 			const result: PackageCredentialUse = {
 				package_id: pkg.id,
 				package: pkg.name,
