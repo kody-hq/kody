@@ -8,6 +8,8 @@ import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { adminStaleCredentialMappingsCleanupCapability } from '#mcp/capabilities/admin/admin-stale-credential-mappings-cleanup.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { openCredentialClient } from '#worker/credentials/credential-client.ts'
+import { verifyCredentialClientHandle } from '#worker/credentials/credential-client-handle.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
 	buildPublishedSourceManifestSnapshotKvKey,
@@ -57,6 +59,93 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 		listServerIdsForTransfer: async () => [],
 	}),
 }))
+
+test.each([
+	{ target: 'org', ids: 'moved', directKind: 'mapping' },
+	{ target: 'mine', ids: 'moved', directKind: 'mapping' },
+	{ target: 'enablement', ids: 'moved', directKind: 'mapping' },
+	{ target: 'org', ids: 'missing', directKind: 'code' },
+	{ target: 'org', ids: 'none', directKind: null },
+	{ target: null, ids: 'none', directKind: 'code' },
+])(
+	'scan reports direct need resolution for $target/$ids',
+	async ({ target, ids, directKind }) => {
+		const { sqlite, db, credentialId } = await seedCredential()
+		declareExampleNeed(sqlite, 'beta')
+		if (target) {
+			sqlite
+				.prepare(
+					`INSERT INTO credential_mappings (
+					id, org_id, package_id, need_key, target, person_user_id,
+					enablement_id, credential_ids_json, created_at, updated_at
+				) VALUES ('fixture-mapping', ?, ?, 'example', ?, ?, ?, ?, ?, ?)`,
+				)
+				.run(
+					src,
+					pkgB,
+					target,
+					target === 'org' ? '' : 'person-fixture',
+					target === 'enablement' ? 'enablement-fixture' : '',
+					JSON.stringify(
+						ids === 'none' ? [] : [ids === 'moved' ? credentialId : 'missing'],
+					),
+					now,
+					now,
+				)
+		}
+		const { source_users, unknown } = await scanCredentialSourceUsage({
+			env: testEnv(db),
+			from: { id: src, slug: 'source-fixture' },
+			credentialIds: new Set([credentialId]),
+			packageIds: new Set([pkgA, pkgC]),
+			cursor: null,
+		})
+		expect(unknown).toEqual([])
+		expect(source_users).toEqual(
+			directKind
+				? [
+						{
+							credential: 'API_KEY',
+							kind: directKind,
+							subject: expect.stringMatching(/\/beta$/),
+						},
+					]
+				: [],
+		)
+		if (target === 'enablement') return
+		const env = testEnv(db)
+		const callerContext = createMcpCallerContext({
+			source: { kind: 'session' },
+			baseUrl: 'https://kody.test',
+			orgBinding: { org: { id: src, slug: 'source-fixture' }, role: 'owner' },
+			user: {
+				userId: personIdFromStored('person-brad'),
+				username: 'fixture',
+				email: 'fixture@example.test',
+				displayName: 'Fixture',
+				roles: [],
+			},
+		})
+		const binding = 'run:fixture'
+		const runtime = openCredentialClient(
+			{ env, callerContext, binding, packageId: pkgB },
+			{ key: 'example' },
+		)
+		if (!directKind) {
+			await expect(runtime).rejects.toThrow('credential_unbound')
+			return
+		}
+		const opened = await runtime
+		const handle = await verifyCredentialClientHandle({
+			env,
+			token: opened.handle,
+			request: callerContext.request,
+			binding,
+		})
+		expect(handle.id).toBe(credentialId)
+		expect(source_users[0]?.credential).toBe(opened.name)
+	},
+)
 
 test('a legacy importer resolves a republished dependency without its old nested pins', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()

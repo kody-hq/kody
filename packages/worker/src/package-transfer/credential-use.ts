@@ -3,7 +3,7 @@
  * packages it imports (the whole recorded import graph), for transfer dry
  * runs. Three ways a package reaches a credential:
  *
- * - `mapping`: a stored `credential_mappings` row names its id.
+ * - `mapping`: a published need resolves through a stored mapping.
  * - `auto`: a need in the published needs closure (own and inherited) that
  *   auto-resolves to it with no mapping.
  * - `name`: a `{{secret:name}}` placeholder in its bundle or a dependency's
@@ -21,13 +21,15 @@ import {
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
-	resolveNeedCandidates,
+	liveUsableCredentials,
 	type UsableCredential,
 } from '#worker/credentials/credential-candidates.ts'
 import {
 	savedCredentialNeeds,
 	type SavedCredentialNeed,
 } from '#worker/credentials/credential-needs.ts'
+import { parseCredentialMappingIds } from '#worker/credentials/credential-mappings.ts'
+import { resolveDeclaredCredentialNeed } from '#worker/credentials/resolve-declared-credential-need.ts'
 import { createCredentialBundleScanner } from './credential-bundle-scan.ts'
 import { readCredentialNeedsForScan } from './credential-needs-for-scan.ts'
 
@@ -95,6 +97,8 @@ type MappingRow = {
 	package_id: string
 	need_key: string
 	target: string
+	person_user_id: string
+	enablement_id: string
 	credential_ids_json: string
 }
 
@@ -154,7 +158,7 @@ async function rows<T>(
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 8
+export const credentialUseScannerVersion = 9
 export const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -225,10 +229,10 @@ export async function scanPackagesCredentialUse(input: {
 			),
 			rows<MappingRow>(
 				db,
-				`SELECT package_id, need_key, target, credential_ids_json
+				`SELECT package_id, need_key, target, person_user_id, enablement_id, credential_ids_json
 			 FROM credential_mappings
 			 WHERE org_id = ?1 AND package_id IN (SELECT value FROM json_each(?2))
-			 ORDER BY package_id, need_key, target`,
+			 ORDER BY package_id, need_key, target, person_user_id, enablement_id`,
 				input.ownerId,
 				packageIdsJson,
 			),
@@ -508,7 +512,13 @@ export async function scanPackagesCredentialUse(input: {
 							]),
 				mappings: mappings
 					.filter((row) => row.package_id === pkg.id)
-					.map((row) => [row.need_key, row.target, row.credential_ids_json]),
+					.map((row) => [
+						row.need_key,
+						row.target,
+						row.person_user_id,
+						row.enablement_id,
+						row.credential_ids_json,
+					]),
 				keys: (packageKeys.get(pkg.id) ?? []).map((key) => [
 					key.id,
 					key.name,
@@ -602,7 +612,7 @@ export async function scanPackagesCredentialUse(input: {
 
 			const commit = servingCommit.get(pkg.sourceId)
 			const ownKeys = packageKeys.get(pkg.id) ?? []
-			const usable = [...input.credentials, ...ownKeys]
+			const usable = liveUsableCredentials([...input.credentials, ...ownKeys])
 			let needs: Array<SavedCredentialNeed> | null = null
 			if (!commit) {
 				unknown.push('not published')
@@ -635,41 +645,58 @@ export async function scanPackagesCredentialUse(input: {
 				} else {
 					for (const need of needs) {
 						if (need.supplier === 'executor') continue
-						// An org default decides every run; person and trigger
-						// mappings cover only their own runs, the rest auto-resolve.
-						const orgDefault = ownMappings.some(
-							(row) => row.need_key === need.key && row.target === 'org',
+						const layers = ownMappings.filter(
+							(row) => row.need_key === need.key,
 						)
-						if (orgDefault) continue
-						const resolution = resolveNeedCandidates(
-							need,
-							need.supplier === 'publisher'
-								? usable.filter((c) => c.scope === 'org')
-								: usable,
+						const org = parseCredentialMappingIds(
+							layers.find((row) => row.target === 'org')?.credential_ids_json ??
+								'',
 						)
-						if (!resolution.autoPick) continue
-						add({
-							credential_id: resolution.autoPick.id,
-							credential: resolution.autoPick.name,
-							via: need.from ?? null,
-							how: 'auto',
-							ref: need.key,
-						})
+						const personDefaults = new Map(
+							layers
+								.filter((row) => row.target === 'mine')
+								.map((row) => [
+									row.person_user_id,
+									parseCredentialMappingIds(row.credential_ids_json),
+								]),
+						)
+						const overrides = layers.filter(
+							(row) => row.target === 'enablement',
+						)
+						// Scan the default run and the runs covered by each scoped override.
+						const resolvedUses = new Map<string, PackageCredentialUseEntry>()
+						for (const scope of [
+							{},
+							...[...personDefaults.values()].map((mine) => ({ mine })),
+							...overrides.map((row) => ({
+								mine: personDefaults.get(row.person_user_id),
+								trigger: parseCredentialMappingIds(row.credential_ids_json),
+							})),
+						]) {
+							const resolution = resolveDeclaredCredentialNeed(need, usable, {
+								org,
+								...scope,
+							})
+							const credentials =
+								resolution.mapping?.status === 'ready'
+									? resolution.mapping.credentials
+									: resolution.auto?.autoPick
+										? [resolution.auto.autoPick]
+										: []
+							for (const credential of credentials) {
+								if (!resolution.mapping && resolvedUses.has(credential.id))
+									continue
+								resolvedUses.set(credential.id, {
+									credential_id: credential.id,
+									credential: credential.name,
+									via: need.from ?? null,
+									how: resolution.mapping ? 'mapping' : 'auto',
+									ref: need.key,
+								})
+							}
+						}
+						for (const use of resolvedUses.values()) add(use)
 					}
-				}
-			}
-			const needKeys = needs && new Set(needs.map((need) => need.key))
-			for (const row of ownMappings) {
-				if (needKeys && !needKeys.has(row.need_key)) continue
-				for (const id of parseIds(row.credential_ids_json)) {
-					const credential = input.credentials.find((c) => c.id === id)
-					add({
-						credential_id: id,
-						credential: credential?.name ?? id,
-						via: null,
-						how: 'mapping',
-						ref: row.need_key,
-					})
 				}
 			}
 

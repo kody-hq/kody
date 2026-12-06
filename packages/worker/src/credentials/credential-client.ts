@@ -48,7 +48,6 @@ import {
 	findCredentialById,
 	listUsableCredentials,
 	liveUsableCredentials,
-	resolveNeedCandidates,
 	type UsableCredential,
 } from './credential-candidates.ts'
 import type {
@@ -59,8 +58,11 @@ import type {
 import {
 	type CredentialMappingRowTarget,
 	loadCredentialMappings,
-	resolveStoredMapping,
 } from './credential-mappings.ts'
+import {
+	resolveDeclaredCredentialNeed,
+	type CredentialNeedMappingLayers,
+} from './resolve-declared-credential-need.ts'
 import {
 	loadPackageNeeds,
 	mappedCredentialFits,
@@ -490,27 +492,19 @@ function pickOne(input: {
 }
 
 /**
- * A package need's stored mapping (trigger override, then the actor's own
- * default, then the org default), or null to auto-resolve. Interactive runs
- * have no trigger override; a trigger run acts as its enabler.
+ * A package need's stored layers. Interactive runs have no trigger override;
+ * a trigger run acts as its enabler.
  *
  * Concurrent opens share one mappings read via the microtask batcher
  * (KODY-AZ). Sequential opens on the same request reuse a request-scoped
  * unfiltered scope load (KODY-BF / queue consumers).
  */
-async function resolveMappedNeed(
+async function loadNeedMappingLayers(
 	ctx: CredentialClientContext,
-	input: {
-		request: RequestContext
-		key: string
-		target: NeedTarget
-		usable: ReadonlyArray<UsableCredential>
-		createUrl: () => Promise<string>
-		supplier?: SavedCredentialNeed['supplier']
-	},
-): Promise<Array<UsableCredential> | null> {
+	input: { request: RequestContext; key: string },
+): Promise<CredentialNeedMappingLayers> {
 	const packageId = await mappingPackageIdFor(ctx, input.key)
-	if (!packageId) return null
+	if (!packageId) return {}
 	const enablementId = enablementIdOf(input.request)
 	const rows = await loadCredentialMappings({
 		db: ctx.env.APP_DB,
@@ -523,14 +517,19 @@ async function resolveMappedNeed(
 	})
 	const layer = (target: CredentialMappingRowTarget['target']) =>
 		rows.find((row) => row.target.target === target)?.credentialIds ?? null
-	const resolved = resolveStoredMapping({
+	return {
 		trigger: layer('enablement'),
 		mine: layer('mine'),
-		org: input.supplier === 'executor' ? null : layer('org'),
-		usable: input.usable,
-		accepts: (credential) => mappedCredentialFits(credential, input.target),
-	})
-	if (!resolved) return null
+		org: layer('org'),
+	}
+}
+
+async function readMappedNeed(
+	resolved: NonNullable<
+		ReturnType<typeof resolveDeclaredCredentialNeed>['mapping']
+	>,
+	input: { key: string; createUrl: () => Promise<string> },
+): Promise<Array<UsableCredential>> {
 	const where =
 		resolved.source === 'trigger'
 			? 'this trigger'
@@ -769,18 +768,22 @@ async function resolveKey(
 	const picks = ctx.callMap?.get(key)
 	if (!picks) {
 		// Mappings belong to declared needs; a row left by a removed need is ignored.
-		const mapped = need
-			? await resolveMappedNeed(ctx, {
-					request: requireActorRequest(ctx),
-					key,
-					target,
+		const resolution = need
+			? resolveDeclaredCredentialNeed(
+					need,
 					usable,
-					createUrl: () =>
-						createUrlForNeed(ctx, { key, provider: target.provider, need }),
-					supplier: need?.supplier,
-				})
+					await loadNeedMappingLayers(ctx, {
+						request: requireActorRequest(ctx),
+						key,
+					}),
+				)
 			: null
-		if (mapped) {
+		if (resolution?.mapping) {
+			const mapped = await readMappedNeed(resolution.mapping, {
+				key,
+				createUrl: () =>
+					createUrlForNeed(ctx, { key, provider: target.provider, need }),
+			})
 			return withPackageAppIssue(
 				(mode === 'one' ? mapped.slice(0, 1) : mapped).map((credential) => ({
 					credential,
@@ -788,23 +791,15 @@ async function resolveKey(
 				})),
 			)
 		}
-		const needUsable =
-			need?.supplier === 'publisher'
-				? usable.filter((credential) => credential.scope === 'org')
-				: usable
-		const resolution = need
-			? resolveNeedCandidates(need, needUsable)
-			: {
-					autoPick: null as UsableCredential | null,
-					candidates: usable.filter(
-						(candidate) => candidate.provider === target.provider,
-					),
-					possibleMatches: [] as Array<UsableCredential>,
-				}
-		if (resolution.autoPick) {
-			return withPackageAppIssue([
-				{ credential: resolution.autoPick, hint: null },
-			])
+		const auto = resolution?.auto ?? {
+			autoPick: null as UsableCredential | null,
+			candidates: usable.filter(
+				(candidate) => candidate.provider === target.provider,
+			),
+			possibleMatches: [] as Array<UsableCredential>,
+		}
+		if (auto.autoPick) {
+			return withPackageAppIssue([{ credential: auto.autoPick, hint: null }])
 		}
 		const createUrl = await createUrlForNeed(ctx, {
 			key,
@@ -813,9 +808,11 @@ async function resolveKey(
 		})
 		const credential = pickOne({
 			key,
-			candidates: resolution.candidates,
-			possibleMatches: resolution.possibleMatches,
-			nearMisses: need ? findNeedNearMisses(need, needUsable) : [],
+			candidates: auto.candidates,
+			possibleMatches: auto.possibleMatches,
+			nearMisses: need
+				? findNeedNearMisses(need, resolution?.usable ?? usable)
+				: [],
 			describe: target.describe,
 			createUrl,
 		})

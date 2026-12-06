@@ -14,10 +14,9 @@ import {
 } from './credential-candidates.ts'
 import {
 	loadCredentialMappings,
-	resolveStoredMapping,
 	type CredentialMappingRow,
 } from './credential-mappings.ts'
-import { mappedCredentialFitsNeed } from './credential-need-fit.ts'
+import { resolveDeclaredCredentialNeed } from './resolve-declared-credential-need.ts'
 import { loadPublishedCredentialNeeds } from './credential-needs-closure.ts'
 import { findNeedNearMisses } from './need-near-misses.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
@@ -53,13 +52,11 @@ function resolveNeedForCaller(
 	const layer = (target: 'mine' | 'org') =>
 		rows.find((row) => row.needKey === need.key && row.target.target === target)
 			?.credentialIds ?? null
-	const stored = resolveStoredMapping({
-		trigger: null,
+	const resolution = resolveDeclaredCredentialNeed(need, usable, {
 		mine: layer('mine'),
 		org: layer('org'),
-		usable,
-		accepts: (credential) => mappedCredentialFitsNeed(credential, need),
 	})
+	const stored = resolution.mapping
 	if (stored?.status === 'ready') {
 		const [first] = stored.credentials
 		return {
@@ -70,22 +67,16 @@ function resolveNeedForCaller(
 			source: stored.source === 'mine' ? 'mine' : 'org',
 		}
 	}
-	if (stored?.status === 'none') {
+	if (stored) {
 		return {
 			status: 'unbound',
 			autoPick: null,
 			source: stored.source === 'mine' ? 'mine' : 'org',
 		}
 	}
-	const resolution = resolveNeedCandidates(
-		need,
-		need.supplier === 'publisher'
-			? usable.filter((credential) => credential.scope === 'org')
-			: usable,
-	)
 	return {
-		status: resolution.status,
-		autoPick: resolution.autoPick?.name ?? null,
+		status: resolution.auto.status,
+		autoPick: resolution.auto.autoPick?.name ?? null,
 		source: 'auto',
 	}
 }

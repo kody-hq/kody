@@ -995,7 +995,6 @@ export async function scanCredentialSourceUsage(input: {
 	for (const usage of sourceUsage) {
 		for (const use of usage.uses) {
 			if (!input.credentialIds.has(use.credential_id)) continue
-			if (use.how === 'mapping') continue
 			const via = use.via ? ` through ${use.via}` : ''
 			if (use.how === 'literal') {
 				warnings.push({
@@ -1009,12 +1008,14 @@ export async function scanCredentialSourceUsage(input: {
 			used(
 				{
 					credential: use.credential,
-					kind: 'code',
+					kind: use.how === 'mapping' ? 'mapping' : 'code',
 					subject: `${usage.package}${via}`,
 				},
 				use.how === 'auto'
 					? `${usage.package} stays in @${from.slug} and its need ${use.ref}${via} auto-resolves to ${use.credential}; move it in the same batch or map the need to another credential first.`
-					: `${usage.package} stays in @${from.slug} and its code${via} fills {{secret:${use.ref}}} from ${use.credential}; move it in the same batch or change the code first.`,
+					: use.how === 'mapping'
+						? `${usage.package} stays in @${from.slug} and its need ${use.ref}${via} resolves to ${use.credential} through a stored mapping; move it in the same batch or remap the need first.`
+						: `${usage.package} stays in @${from.slug} and its code${via} fills {{secret:${use.ref}}} from ${use.credential}; move it in the same batch or change the code first.`,
 			)
 		}
 		if (usage.status === 'unknown') {
