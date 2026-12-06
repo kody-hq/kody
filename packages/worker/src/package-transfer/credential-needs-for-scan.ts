@@ -20,6 +20,17 @@ import {
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
+import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
+import { z } from 'zod'
+
+const pinnedDependenciesSchema = z.array(
+	z.object({
+		sourceId: z.string().min(1),
+		publishedCommit: z.string().min(1),
+	}),
+)
 
 export async function readCredentialNeedsForScan(input: {
 	env: Env
@@ -35,12 +46,71 @@ export async function readCredentialNeedsForScan(input: {
 
 export async function readCredentialNeedsForPrune(input: {
 	env: Env
+	ownerId: string
 	sourceId: string
 	publishedCommit: string
 }) {
 	return withDeadline(
 		{ label: 'credential_needs.get', timeoutMs: outboundTimeoutMs.kv },
-		() => readNeeds({ ...input, authoritativeOnly: true }),
+		async () => {
+			const { env } = input
+			const visited = new Set<string>()
+			const needs: Awaited<ReturnType<typeof loadPublishedCredentialNeeds>> = []
+			async function readVersion(
+				ownerId: string,
+				sourceId: string,
+				publishedCommit: string,
+			): Promise<boolean> {
+				const key = JSON.stringify([sourceId, publishedCommit])
+				if (visited.has(key)) return true
+				visited.add(key)
+				const declared = await readNeeds({
+					env,
+					sourceId,
+					publishedCommit,
+					authoritativeOnly: true,
+				})
+				if (!declared) return false
+				needs.push(...declared)
+				const artifacts = (
+					await listPublishedBundleArtifactsBySourceId(
+						env.APP_DB,
+						ownerId,
+						sourceId,
+					)
+				).filter((row) => row.publishedCommit === publishedCommit)
+				if (artifacts.length === 0) return false
+				for (const artifact of artifacts) {
+					const dependencies = pinnedDependenciesSchema.parse(
+						JSON.parse(artifact.dependenciesJson),
+					)
+					for (const dep of dependencies) {
+						const source = await getEntitySourceById(env.APP_DB, dep.sourceId)
+						if (!source) return false
+						for (const commit of new Set([
+							dep.publishedCommit,
+							servingCommitForSource(source),
+							source.published_commit,
+							source.held_commit,
+						])) {
+							if (
+								commit &&
+								!(await readVersion(source.user_id, source.id, commit))
+							)
+								return false
+						}
+					}
+				}
+				return true
+			}
+			return (await readVersion(
+				input.ownerId,
+				input.sourceId,
+				input.publishedCommit,
+			))
+				? needs
+				: null
+		},
 	)
 }
 

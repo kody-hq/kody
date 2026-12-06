@@ -512,6 +512,91 @@ test('publish prunes only undeclared mappings, at the serving commit, and audits
 	])
 })
 
+test('pruning keeps mappings declared by nested pinned or pending dependencies', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	declareExampleNeed(sqlite, 'alpha')
+	insertArtifact(sqlite, {
+		kodyId: 'gamma',
+		dependencies: [{ sourceId: 'src-alpha', publishedCommit: 'commit-1' }],
+	})
+	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
+	sqlite.exec(`
+		UPDATE entity_sources SET serving_commit = 'commit-1', published_commit = 'commit-2',
+			held_commit = 'commit-2' WHERE id = 'src-gamma';
+		INSERT INTO published_bundle_artifacts (
+			id, user_id, source_id, published_commit, artifact_kind, entry_point,
+			kv_key, dependencies_json, created_at, updated_at
+		)
+		SELECT 'pending-gamma', user_id, source_id, 'commit-2', artifact_kind, 'pending.ts',
+			'kv-pending-gamma', dependencies_json, created_at, updated_at
+		FROM published_bundle_artifacts WHERE source_id = 'src-gamma';
+	`)
+	const pending = { sourceId: 'src-gamma', publishedCommit: 'commit-2' }
+	kvValues.set(
+		buildPublishedCredentialNeedsKvKey(pending),
+		JSON.stringify([
+			{
+				key: 'pending',
+				provider: 'example',
+				description: 'Example.',
+				multiple: false,
+			},
+		]),
+	)
+	for (const [sourceId, publishedCommit, name] of [
+		['src-beta', 'commit-1', 'beta'],
+		['src-gamma', 'commit-1', 'gamma'],
+		['src-gamma', 'commit-2', 'gamma'],
+		['src-alpha', 'commit-1', 'alpha'],
+	]) {
+		kvValues.set(
+			buildPublishedSourceManifestSnapshotKvKey({ sourceId, publishedCommit }),
+			JSON.stringify({
+				version: 1,
+				sourceId,
+				publishedCommit,
+				manifestContent: JSON.stringify({
+					name: `@bradhave/${name}`,
+					exports: { '.': './index.ts' },
+					kody: { description: 'Example package.' },
+				}),
+			}),
+		)
+	}
+	const map = sqlite.prepare(`INSERT INTO credential_mappings (
+		id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at
+	) VALUES (?, ?, ?, ?, 'org', ?, ?, ?)`)
+	for (const key of ['example', 'pending', 'removed'])
+		map.run(key, src, pkgB, key, JSON.stringify([credentialId]), now, now)
+	const input = {
+		env: { ...testEnv(db), AUDIT_DB: createAuditTestDb() },
+		ownerId: src,
+		packageId: pkgB,
+		sourceId: 'src-beta',
+		publishedCommit: 'commit-1',
+	}
+	expect(
+		await prunePublishedCredentialMappings({
+			...input,
+			apply: true,
+			audit: optionalOrgAuditWriter(input.env, { userId: 'person-brad' }),
+		}),
+	).toEqual({ stale: 1, deleted: 1, unreadable: false })
+	expect(
+		sqlite
+			.prepare('SELECT need_key FROM credential_mappings ORDER BY need_key')
+			.all(),
+	).toEqual([{ need_key: 'example' }, { need_key: 'pending' }])
+	kvValues.delete(buildPublishedCredentialNeedsKvKey(pending))
+	expect(
+		await prunePublishedCredentialMappings({
+			...input,
+			apply: false,
+			audit: null,
+		}),
+	).toEqual({ stale: 0, deleted: 0, unreadable: true })
+})
+
 test('an older stored closure does not hide a live webhook mapping from transfer or pruning', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }

@@ -51,6 +51,7 @@ export async function prunePublishedCredentialMappings(input: {
 
 	const needs = await readCredentialNeedsForPrune({
 		env,
+		ownerId,
 		sourceId,
 		publishedCommit,
 	}).catch((error: unknown) => {
