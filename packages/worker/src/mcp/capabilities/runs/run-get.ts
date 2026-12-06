@@ -69,7 +69,6 @@ const outputSchema = z.object({
 				op: z.string(),
 				storageInventoryRegion: z.string().optional(),
 				storageInventoryPrimary: z.boolean().optional(),
-				storageWakeSeenBeforeWrite: z.boolean().optional(),
 				atMs: z.number(),
 				ms: z.number(),
 			}),

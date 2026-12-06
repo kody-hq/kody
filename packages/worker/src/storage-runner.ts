@@ -177,16 +177,8 @@ type LimitedSetPayload = {
 	value: unknown
 	maxDatabaseBytes: number
 }
-type LimitedSetRpcPayload = LimitedSetPayload & {
-	recordWriteTiming?: boolean
-	executionContextRunId?: string
-}
 type LimitedSetResult = StorageWriteWithinLimitResult<StorageSetResult> & {
-	writeTiming?: {
-		enteredAt: number
-		sqliteMs: number
-		wakeToWriteMs?: number | null
-	}
+	writeTiming?: { enteredAt: number; sqliteMs: number }
 }
 type StorageSqlBatchOutcome = (
 	| StorageWriteWithinLimitResult<Array<StorageSqlReadResult>>
@@ -580,20 +572,9 @@ export const storageMovingErrorMessage =
 	'storage_moving: this package storage is moving to another org; retry shortly.'
 
 export const storageTransferFreezeMaxMs = 5 * 60_000
-const maxRecordedStorageWakes = 128
 
 class StorageRunnerBase extends DurableObject<Env> {
 	#transferFreezeUntilMs = 0
-	#storageWakes = new Map<string, number>()
-
-	async prewarm(runId: string): Promise<void> {
-		if (!runId || this.#storageWakes.has(runId)) return
-		this.#storageWakes.set(runId, Date.now())
-		if (this.#storageWakes.size > maxRecordedStorageWakes) {
-			const oldest = this.#storageWakes.keys().next()
-			if (!oldest.done) this.#storageWakes.delete(oldest.value)
-		}
-	}
 
 	#assertNotFrozenForTransfer() {
 		if (Date.now() < this.#transferFreezeUntilMs) {
@@ -658,13 +639,9 @@ class StorageRunnerBase extends DurableObject<Env> {
 	}
 
 	async setValueWithinLimit(
-		input: LimitedSetRpcPayload,
+		input: LimitedSetPayload & { recordWriteTiming?: boolean },
 	): Promise<LimitedSetResult> {
 		const enteredAt = input.recordWriteTiming ? Date.now() : undefined
-		const wakeAt =
-			enteredAt !== undefined && input.executionContextRunId
-				? this.#storageWakes.get(input.executionContextRunId)
-				: undefined
 		this.#assertNotFrozenForTransfer()
 		const key = normalizeStorageKey(input.key)
 		assertCloneableStorageValue(input.value)
@@ -684,15 +661,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		if (enteredAt !== undefined && sqliteStartedAt !== undefined) {
 			return {
 				...result,
-				writeTiming: {
-					enteredAt,
-					sqliteMs: Date.now() - sqliteStartedAt,
-					wakeToWriteMs: input.executionContextRunId
-						? wakeAt === undefined
-							? null
-							: Math.max(0, enteredAt - wakeAt)
-						: undefined,
-				},
+				writeTiming: { enteredAt, sqliteMs: Date.now() - sqliteStartedAt },
 			}
 		}
 		return result
@@ -1052,7 +1021,7 @@ export function storageRunnerRpc(input: {
 				value: unknown
 			}) => Promise<StorageSetResult>
 			setValueWithinLimit: (
-				payload: LimitedSetRpcPayload,
+				payload: LimitedSetPayload & { recordWriteTiming?: boolean },
 			) => Promise<LimitedSetResult>
 			deleteValue: (payload: { key: string }) => Promise<StorageDeleteResult>
 			clearStorage: () => Promise<StorageClearResult>
@@ -1226,7 +1195,6 @@ export function storageRunnerRpc(input: {
 		setValueWithinLimit: async (
 			payload: LimitedSetPayload,
 			timing?: Array<ServerTimingEntry>,
-			executionContextRunId?: string,
 		) => {
 			const startedAt = timing ? Date.now() : 0
 			assertCloneableStorageValue(payload.value)
@@ -1243,9 +1211,7 @@ export function storageRunnerRpc(input: {
 				},
 				() =>
 					runner.setValueWithinLimit(
-						timing
-							? { ...payload, recordWriteTiming: true, executionContextRunId }
-							: payload,
+						timing ? { ...payload, recordWriteTiming: true } : payload,
 					),
 			)
 			const receivedAt = timing ? Date.now() : 0
@@ -1270,18 +1236,6 @@ export function storageRunnerRpc(input: {
 						name: 'storage_set_sqlite',
 						durationMs: detail.sqliteMs,
 					})
-					if (detail.wakeToWriteMs !== undefined) {
-						timing.push({
-							name: 'storage_wake_seen',
-							durationMs: detail.wakeToWriteMs === null ? 0 : 1,
-						})
-						if (detail.wakeToWriteMs !== null) {
-							timing.push({
-								name: 'storage_wake_to_write',
-								durationMs: detail.wakeToWriteMs,
-							})
-						}
-					}
 				}
 			}
 			return result
@@ -2160,7 +2114,6 @@ export function createStorageKodyTools(input: {
 	 */
 	entitlementCache?: StorageBytesEntitlementRunCache | null
 	serverTiming?: Array<ServerTimingEntry>
-	executionContextRunId?: string
 }) {
 	const runner = storageRunnerRpc({
 		env: input.env,
@@ -2315,7 +2268,6 @@ export function createStorageKodyTools(input: {
 											runner.setValueWithinLimit(
 												{ key, value: payload.value, maxDatabaseBytes },
 												input.serverTiming,
-												input.executionContextRunId,
 											),
 									),
 								),
@@ -2443,7 +2395,6 @@ export function createPackageStorageKodyTools(input: {
 	email?: string | null
 	grantedPackageIds: ReadonlySet<string>
 	serverTiming?: Array<ServerTimingEntry>
-	executionContextRunId?: string
 	/**
 	 * The run's own package (null for ad hoc execute). Calls through the
 	 * generic dispatcher act as this package; calls through a trusted
@@ -2473,7 +2424,6 @@ export function createPackageStorageKodyTools(input: {
 			writable: true,
 			entitlementCache,
 			serverTiming: input.serverTiming,
-			executionContextRunId: input.executionContextRunId,
 		})
 		if (!storageSet || !storageDelete || !storageClear || !storageSqlBatch) {
 			// createStorageKodyTools only omits these when writable is false.
