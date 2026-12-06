@@ -594,6 +594,12 @@ test('a package dry run reports credentials used through imports, and unknown wh
 		status: 'unknown',
 		unknown_reason: 'no stored credential needs closure',
 	})
+	// An unknown is rescanned next time instead of cached for the TTL.
+	const cachedStatuses = [...cacheValues.values()].map(
+		(entry) => (JSON.parse(entry.value) as { status: string }).status,
+	)
+	expect(cachedStatuses).toContain('resolved')
+	expect(cachedStatuses).not.toContain('unknown')
 	const codes = warnings.map((finding) => finding.code)
 	expect(codes).toContain('credential_stays_behind')
 	expect(codes).toContain('credential_use_unknown')

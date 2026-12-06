@@ -168,8 +168,9 @@ same batch.
 Each package's result is cached in `CREDENTIAL_USE_CACHE_KV` for
 `credentialUseCacheTtlSeconds` (24h), keyed by a digest of every D1 input the
 scan reads: the serving commit, its artifact rows and their stamps, the resolved
-dependency bundles, the package's mappings and Keys, the org's credential ids
-and names, and `credentialUseScannerVersion` (bump it when the scanner changes).
+dependency bundles, the package's mappings and Keys, the org's credential ids,
+names and expiry, and `credentialUseScannerVersion` (bump it when the scanner
+changes). Only resolved results are cached; unknowns are rescanned every time.
 Entries hold results only, never values. Apply recomputes the digests from D1
 and rescans only the misses, so on a large org (reads in production take seconds
 per page) run the dry-run pages to completion first. When the misses don't fit,

@@ -450,7 +450,7 @@ export async function scanPackagesCredentialUse(input: {
 		]),
 	)
 	const credentialsDigest = input.credentials
-		.map((c) => [c.id, c.name, c.kind, c.provider, c.hosts, c.scope])
+		.map((c) => [c.id, c.name, c.kind, c.provider, c.hosts, c.scope, c.expired])
 		.toSorted((a, b) => String(a[0]).localeCompare(String(b[0])))
 	const cacheKeyFor = async (pkg: CredentialUsePackage) => {
 		const dependencies = dependenciesBySource.get(pkg.sourceId)
@@ -723,11 +723,9 @@ export async function scanPackagesCredentialUse(input: {
 						a.ref.localeCompare(b.ref),
 				),
 			}
-			if (
-				cacheKey &&
-				!transient &&
-				!reasons.some((reason) => reason.endsWith('(scan budget)'))
-			)
+			// Unknowns are rescanned: a bundle or closure KV has not exposed yet
+			// would otherwise stay unknown for the whole TTL.
+			if (cacheKey && !transient && result.status === 'resolved')
 				await storeCached(cacheKey, result)
 			return result
 		},
