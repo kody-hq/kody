@@ -128,11 +128,14 @@ function git(args: Array<string>, input?: string, allowFailure = false) {
 				'41898282+github-actions[bot]@users.noreply.github.com',
 		},
 	})
-	if (!allowFailure && result.status !== 0)
+	if (result.status !== 0 && !(allowFailure && result.status === 2)) {
+		if (result.stdout) process.stdout.write(result.stdout)
+		if (allowFailure) return result
 		throw new Error(
 			`Could not update production reconcile state (git ${args[0]}).`,
 			result.error ? { cause: result.error } : undefined,
 		)
+	}
 	return result
 }
 

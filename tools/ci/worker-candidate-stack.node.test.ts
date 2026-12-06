@@ -13,6 +13,8 @@ import {
 	candidateArtifactsToken,
 	candidateStack,
 	candidateWorkerName,
+	needsAdditiveRehearsalMigration,
+	prepareCandidateStack,
 	rehearsalProbeStack,
 	rehearsalStack,
 	runCandidateCommand,
@@ -153,4 +155,61 @@ test('rejects a Workflow binding to a production script', () => {
 			rehearsalStack,
 		),
 	).toThrow('non-candidate script')
+})
+
+test('only additive tags after the applied tag can use the rehearsal migration path', () => {
+	const migrations = [
+		{ tag: 'retired-class', deleted_classes: ['AlreadyRetired'] },
+		{ tag: 'file-rooms-v1', new_sqlite_classes: ['FileRoom'] },
+		{
+			tag: 'app-rate-limits-v1',
+			new_sqlite_classes: ['PackageAppRateLimitBucket'],
+		},
+	]
+	expect(needsAdditiveRehearsalMigration(migrations, 'file-rooms-v1')).toBe(
+		true,
+	)
+	expect(
+		needsAdditiveRehearsalMigration(migrations, 'app-rate-limits-v1'),
+	).toBe(false)
+	for (const unknown of [undefined, 'different-history']) {
+		expect(() => needsAdditiveRehearsalMigration(migrations, unknown)).toThrow(
+			'Cannot establish the installed rehearsal migration history',
+		)
+	}
+})
+
+test.each([
+	{ renamed_classes: [{ from: 'Old', to: 'New' }] },
+	{ deleted_classes: ['Old'] },
+	{
+		transferred_classes: [
+			{ from: 'Old', from_script: 'old-worker', to: 'New' },
+		],
+	},
+])(
+	'rejects pending non-additive changes even when the tag adds a class (%j)',
+	(change) => {
+		expect(() =>
+			needsAdditiveRehearsalMigration(
+				[
+					{ tag: 'v1', new_sqlite_classes: ['Existing'] },
+					{ tag: 'v2', new_sqlite_classes: ['Added'], ...change },
+				],
+				'v1',
+			),
+		).toThrow('Refusing non-additive rehearsal migration: v2.')
+	},
+)
+
+test('does not allow automatic migrations for the Deploy candidate stack', async () => {
+	await expect(
+		prepareCandidateStack({
+			stack: candidateStack,
+			root: '.',
+			tree: '',
+			commit: '',
+			migrateRehearsal: true,
+		}),
+	).rejects.toThrow('Automatic migrations are only allowed for rehearsals')
 })
