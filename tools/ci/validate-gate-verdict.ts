@@ -7,9 +7,8 @@
  * - `host_commands_macos` that GitHub never assigned a runner (`abandoned`)
  *   passes when `host_commands_macos_fallback` (macos-15-intel) passes.
  *
- * On `push` (main) both macOS jobs are skipped: they run in
- * `.github/workflows/macos-main.yml` instead, so a macOS runner shortage
- * cannot hold a production deploy. PR Validate still requires them.
+ * Non-nightly manual main runs do not require macOS; PRs, full queue runs,
+ * and nightly verification do.
  *
  * A job that never got a runner is `infra`, not a code failure: it gets its own
  * annotation, and the gate still fails so an unverified tree is never stamped.
@@ -25,8 +24,7 @@ export type Verdict = 'pass' | 'infra' | 'fail'
 export type JobVerdict = { job: string; verdict: Verdict; detail: string }
 
 const neverAssigned = 'abandoned'
-export const macosOnMainDetail =
-	'skipped on main; runs in macos-main.yml, outside the deploy gate'
+export const macosOnMainDetail = 'skipped on main; covered by Nightly Validate'
 export const deployRehearsalNotRequiredDetail =
 	'skipped (no deploy-path changes)'
 export const deployRehearsalForkPrDetail =
@@ -123,9 +121,10 @@ export function classifyMacosNeeds(needs: Needs): JobVerdict {
 
 function macos(
 	needs: Needs,
-	options: { event?: string; ref?: string },
+	options: { event?: string; ref?: string; nightly?: boolean },
 ): JobVerdict {
 	const skippedOnMain =
+		!options.nightly &&
 		(options.event === 'push' || options.ref === 'refs/heads/main') &&
 		needs.host_commands_macos?.result === 'skipped' &&
 		needs.host_commands_macos_fallback?.result === 'skipped'
@@ -177,13 +176,34 @@ function deployRehearsal(
 
 export function classifyValidateNeeds(
 	needs: Needs,
-	options: { event?: string; ref?: string; isForkPr?: boolean } = {},
+	options: {
+		event?: string
+		ref?: string
+		nightly?: boolean
+		isForkPr?: boolean
+	} = {},
 ) {
 	const rehearsal = deployRehearsal(needs, options)
 	const jobs: Array<JobVerdict> = [
 		...Object.keys(needs)
 			.filter((job) => !recoveryJobs.has(job))
-			.map((job) => plain(job, needs[job])),
+			.map((job) => {
+				const pathLane =
+					job === 'cli_windows' ? 'windows' : job === 'dev_runtime' ? job : null
+				if (
+					options.event === 'pull_request' &&
+					pathLane &&
+					needs[job]?.result === 'skipped' &&
+					needs.tested_tree?.result === 'success' &&
+					needs.tested_tree.outputs?.[pathLane] === 'false'
+				)
+					return {
+						job,
+						verdict: 'pass' as const,
+						detail: 'not affected by PR paths',
+					}
+				return plain(job, needs[job])
+			}),
 		...workersShards.map((shard) => workersShard(needs, shard)),
 		macos(needs, options),
 		...(rehearsal ? [rehearsal] : []),
@@ -250,6 +270,7 @@ if (isExecutedDirectly(import.meta.url)) {
 		event: process.env.GITHUB_EVENT_NAME,
 		ref: process.env.GITHUB_REF,
 		isForkPr: process.env.GITHUB_PR_IS_FORK === 'true',
+		nightly: process.env.VALIDATE_NIGHTLY === 'true',
 	})
 	const { annotations, summary } = renderVerdict(result)
 	for (const line of annotations) console.log(line)

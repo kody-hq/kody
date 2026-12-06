@@ -146,6 +146,33 @@ test('skipped is never a pass outside the reused-tree path', () => {
 	).toBe('fail')
 })
 
+test('allows expected platform skips only on PRs, not queue or nightly runs', () => {
+	const skipped = needs({
+		tested_tree: {
+			result: 'success',
+			outputs: { windows: 'false', dev_runtime: 'false' },
+		},
+		cli_windows: { result: 'skipped' },
+		dev_runtime: { result: 'skipped' },
+	})
+	expect(
+		classifyValidateNeeds(skipped, { event: 'pull_request' }).verdict,
+	).toBe('pass')
+	expect(classifyValidateNeeds(skipped, { event: 'merge_group' }).verdict).toBe(
+		'fail',
+	)
+	expect(
+		classifyValidateNeeds(skipped, { event: 'schedule', nightly: true })
+			.verdict,
+	).toBe('fail')
+	expect(
+		classifyValidateNeeds(
+			{ ...skipped, tested_tree: { result: 'failure' } },
+			{ event: 'pull_request' },
+		).verdict,
+	).toBe('fail')
+})
+
 test('an abandoned job elsewhere is infra, but a real failure still wins', () => {
 	expect(
 		classifyValidateNeeds(needs({ host_commands: { result: 'abandoned' } }))

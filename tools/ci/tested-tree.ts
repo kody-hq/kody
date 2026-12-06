@@ -1,22 +1,16 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
+import { setTimeout } from 'node:timers/promises'
 import { isExecutedDirectly } from '../node-runtime.ts'
 
 /**
- * Reuse a passing PR Validate run for the identical tree on `main`.
- *
- * `stamp` (PR gate, same-repo PRs only): records the tested merge-ref tree,
- * its base tree, and CI inputs that live outside the tree as a commit status
- * on the PR head. `lookup` (main push): recomputes that key for the pushed
- * commit and its parent and reports `skip=true` only when a stamp created by
- * github-actions[bot] points at a successful pull_request Validate run of
- * that same-repo PR head. Commit SHAs never appear in the key because the
- * squash commit differs from the tested merge commit. Every unexpected state
- * reports `skip=false`, so main runs the full suite.
+ * The queue can reuse same-repo PR verification for the identical tree and
+ * base. Main accepts only an exact tree stamped by a passing queue gate.
  */
 
 export const stampContext = 'kody/tested-tree'
+export const queueStampContext = 'kody/queue-tested-tree'
 const stampCreator = 'github-actions[bot]'
 const validateWorkflowPath = '.github/workflows/validate.yml'
 const validateGateJob = '✅ Validate'
@@ -46,8 +40,6 @@ export function treeStampDescription(key: TreeKey) {
 type PullRequest = {
 	number: number
 	html_url: string
-	merged_at: string | null
-	merge_commit_sha: string | null
 	base: { ref: string }
 	head: { sha: string; repo: { full_name: string } | null }
 }
@@ -63,8 +55,8 @@ type CommitStatus = {
 type WorkflowRun = {
 	path: string
 	event: string
-	status: string
 	head_sha: string
+	head_branch?: string
 	head_repository: { full_name: string } | null
 }
 
@@ -89,31 +81,15 @@ async function gatePassed(
 export async function findTestedTreeStamp(input: {
 	repository: string
 	serverUrl: string
-	sha: string
-	parents: Array<string>
-	before: string
 	description: string
 	tree: string
+	queuePull: number
 	api: <T>(path: string) => Promise<T>
 }): Promise<LookupResult> {
-	const { repository, sha, api } = input
-	if (input.parents.length !== 1 || input.parents[0] !== input.before) {
-		return {
-			skip: false,
-			reason: `push is not a single squash commit on top of ${input.before}.`,
-		}
-	}
-	const pulls = await api<Array<PullRequest>>(
-		`/repos/${repository}/commits/${sha}/pulls`,
-	)
-	const pr = pulls.find(
-		(pull) =>
-			pull.merged_at &&
-			pull.merge_commit_sha === sha &&
-			pull.base.ref === 'main',
-	)
-	if (!pr)
-		return { skip: false, reason: `no merged PR has merge commit ${sha}.` }
+	const { repository, queuePull, api } = input
+	const pr = await api<PullRequest>(`/repos/${repository}/pulls/${queuePull}`)
+	if (pr.base.ref !== 'main')
+		return { skip: false, reason: `PR #${queuePull} does not target main.` }
 	if (pr.head.repo?.full_name !== repository) {
 		return { skip: false, reason: `PR #${pr.number} comes from a fork.` }
 	}
@@ -140,9 +116,8 @@ export async function findTestedTreeStamp(input: {
 			`/repos/${repository}/actions/runs/${runId}`,
 		)
 		if (
-			run.path === validateWorkflowPath &&
+			run.path.split('@')[0] === validateWorkflowPath &&
 			run.event === 'pull_request' &&
-			run.status === 'completed' &&
 			run.head_sha === pr.head.sha &&
 			run.head_repository?.full_name === repository &&
 			(await gatePassed(api, `/repos/${repository}/actions/runs/${runId}`))
@@ -183,13 +158,67 @@ function git(...args: Array<string>) {
 	return result.stdout.trim()
 }
 
-function readTreeKey(): TreeKey {
+function readTreeKey(base: string): TreeKey {
 	return {
 		tree: git('rev-parse', 'HEAD^{tree}'),
-		baseTree: git('rev-parse', 'HEAD^1^{tree}'),
+		baseTree: base ? git('rev-parse', `${base}^{tree}`) : '',
 		githubTree: git('rev-parse', 'HEAD:.github'),
 		ciRunner: requireEnv('VALIDATE_RUNNER'),
 		nodeVersion: process.version,
+	}
+}
+
+const queueBranch = /^(?:refs\/heads\/)?gh-readonly-queue\/main\/pr-(\d+)-/
+
+export async function findQueueStamp(input: {
+	repository: string
+	serverUrl: string
+	key: TreeKey
+	api: <T>(path: string) => Promise<T>
+}) {
+	const { repository, key, api } = input
+	const path = `/repos/${repository}`
+	const name = `worker-release-${key.tree}`
+	const description = treeStampDescription({ ...key, baseTree: '' })
+	for (let page = 1; ; page++) {
+		const { artifacts } = await api<{
+			artifacts: Array<{
+				name: string
+				expired: boolean
+				workflow_run?: { id: number; head_sha: string }
+			}>
+		}>(`${path}/actions/artifacts?name=${name}&per_page=100&page=${page}`)
+		for (const artifact of artifacts) {
+			const source = artifact.workflow_run
+			if (artifact.expired || artifact.name !== name || !source) continue
+			const runPath = `${path}/actions/runs/${source.id}`
+			const run = await api<WorkflowRun>(runPath)
+			if (
+				run.path.split('@')[0] !== validateWorkflowPath ||
+				run.event !== 'merge_group' ||
+				run.head_sha !== source.head_sha ||
+				run.head_repository?.full_name !== repository ||
+				!queueBranch.test(run.head_branch ?? '')
+			)
+				continue
+			const runUrl = `${input.serverUrl}/${repository}/actions/runs/${source.id}`
+			const statuses = await api<Array<CommitStatus>>(
+				`${path}/commits/${run.head_sha}/statuses?per_page=100`,
+			)
+			if (
+				statuses.some(
+					(status) =>
+						status.context === queueStampContext &&
+						status.state === 'success' &&
+						status.creator?.login === stampCreator &&
+						status.description === description &&
+						status.target_url === runUrl,
+				) &&
+				(await gatePassed(api, runPath))
+			)
+				return runUrl
+		}
+		if (artifacts.length < 100) return null
 	}
 }
 
@@ -234,20 +263,20 @@ function writeSummary(markdown: string) {
 	if (summaryPath) appendFileSync(summaryPath, `${markdown}\n`)
 }
 
-async function lookup() {
+async function lookupPr() {
 	const repository = requireEnv('GITHUB_REPOSITORY')
 	const sha = git('rev-parse', 'HEAD')
 	let result: LookupResult
 	try {
-		const key = readTreeKey()
+		const queuePull = Number(queueBranch.exec(requireEnv('GITHUB_REF'))?.[1])
+		if (!queuePull) throw new Error('Missing PR in the queue ref.')
+		const key = readTreeKey(requireEnv('EVENT_BASE'))
 		result = await findTestedTreeStamp({
 			repository,
 			serverUrl: requireEnv('GITHUB_SERVER_URL'),
-			sha,
-			parents: git('rev-list', '--parents', '-n1', 'HEAD').split(' ').slice(1),
-			before: requireEnv('EVENT_BEFORE'),
 			description: treeStampDescription(key),
 			tree: key.tree,
+			queuePull,
 			api: githubApi(requireEnv('GH_TOKEN')),
 		})
 	} catch (error) {
@@ -275,21 +304,44 @@ async function lookup() {
 	writeSummary(`### 🌳 Running full Validate\n\n${result.reason}`)
 }
 
-async function stamp() {
-	const repository = requireEnv('GITHUB_REPOSITORY')
-	const headSha = requireEnv('PR_HEAD_SHA')
-	const testedHead = git('rev-parse', 'HEAD^2')
-	if (testedHead !== headSha) {
-		throw new Error(`Checkout HEAD^2 ${testedHead} is not PR head ${headSha}.`)
+async function lookupQueue() {
+	const key = readTreeKey('')
+	const input = {
+		repository: requireEnv('GITHUB_REPOSITORY'),
+		serverUrl: requireEnv('GITHUB_SERVER_URL'),
+		key,
+		api: githubApi(requireEnv('GH_TOKEN')),
 	}
-	const description = treeStampDescription(readTreeKey())
+	let runUrl = await findQueueStamp(input)
+	for (let retry = 0; !runUrl && retry < 3; retry++) {
+		await setTimeout(5_000)
+		runUrl = await findQueueStamp(input)
+	}
+	if (!runUrl)
+		throw new Error(`No passing merge queue stamp for tree ${key.tree}.`)
+	writeOutputs({ stamp_run_url: runUrl })
+	writeSummary(
+		`### Reusing merge queue verification\n\nTree \`${key.tree}\` passed [Validate](${runUrl}).`,
+	)
+}
+
+async function stamp(queue: boolean) {
+	const repository = requireEnv('GITHUB_REPOSITORY')
+	const headSha = requireEnv(queue ? 'QUEUE_HEAD_SHA' : 'PR_HEAD_SHA')
+	const testedHead = git('rev-parse', queue ? 'HEAD' : 'HEAD^2')
+	if (testedHead !== headSha) {
+		throw new Error(
+			`Checkout tested head ${testedHead} does not match ${headSha}.`,
+		)
+	}
+	const description = treeStampDescription(readTreeKey(queue ? '' : 'HEAD^1'))
 	await githubApi(requireEnv('GH_TOKEN'))(
 		`/repos/${repository}/statuses/${headSha}`,
 		{
 			method: 'POST',
 			body: JSON.stringify({
 				state: 'success',
-				context: stampContext,
+				context: queue ? queueStampContext : stampContext,
 				description,
 				target_url: requireEnv('RUN_URL'),
 			}),
@@ -300,7 +352,10 @@ async function stamp() {
 
 if (isExecutedDirectly(import.meta.url)) {
 	const command = process.argv[2]
-	if (command === 'lookup') await lookup()
-	else if (command === 'stamp') await stamp()
-	else throw new Error('Usage: node tools/ci/tested-tree.ts lookup|stamp')
+	if (command === 'lookup-pr') await lookupPr()
+	else if (command === 'lookup-queue') await lookupQueue()
+	else if (command === 'stamp') await stamp(false)
+	else if (command === 'stamp-queue') await stamp(true)
+	else
+		throw new Error('Expected lookup-pr, lookup-queue, stamp, or stamp-queue.')
 }
