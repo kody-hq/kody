@@ -1,4 +1,10 @@
 import { expect, test, vi } from 'vitest'
+import { persistIntegrationTokens } from '#worker/integrations/credentials.ts'
+import {
+	claimIntegrationTokenRefreshLease,
+	releaseIntegrationTokenRefreshLease,
+	updatePlatformIntegrationRequestedScopes,
+} from '#worker/integrations/repo.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import type * as PackageSourceModule from '#worker/package-registry/source.ts'
 import { packageTransferScope } from './run.ts'
@@ -10,6 +16,8 @@ import {
 	expectNoSecretMaterial,
 	insertPlatformConnection,
 	pkgA,
+	plaintexts,
+	privateConnectionName,
 	seed,
 	src,
 } from '#worker/test-support/org-transfer.ts'
@@ -72,6 +80,65 @@ async function transfer(input: {
 		},
 	})
 }
+
+test.each([
+	'requested scopes',
+	'provider account',
+	'granted scopes',
+	'grant',
+] as const)(
+	'apply refuses if the connection changes its %s after review',
+	async (state) => {
+		const { db, sqlite } = await seedPlatformConnection()
+		const replacementAccess = 'fixture-replacement-access'
+		const args = { db, from: src, to: dst, credentialIds: [connectionId] }
+		const planned = await transfer({ ...args, mode: 'dry-run' })
+		expect(planned.refusals).toEqual([])
+		if (state === 'requested scopes') {
+			expect(
+				await updatePlatformIntegrationRequestedScopes({
+					db,
+					userId: src,
+					name: privateConnectionName,
+					scopes: ['read'],
+				}),
+			).toBe(true)
+		} else if (state === 'provider account') {
+			sqlite
+				.prepare('UPDATE user_integrations SET account_label = ? WHERE id = ?')
+				.run('another account', connectionId)
+		} else if (state === 'granted scopes') {
+			sqlite
+				.prepare(
+					'UPDATE user_integrations SET granted_scopes_json = ? WHERE id = ?',
+				)
+				.run('["read","write"]', connectionId)
+		} else {
+			await persistIntegrationTokens({
+				env: { APP_DB: db, ...cryptoEnv },
+				userId: src,
+				name: privateConnectionName,
+				accessToken: replacementAccess,
+				refreshToken: plaintexts.refreshToken,
+				refreshPolicy: 'required',
+				audit: null,
+			})
+		}
+		const refused = await transfer({
+			...args,
+			mode: 'apply',
+			expectedFingerprint: planned.fingerprint,
+		})
+		expect(refused.refusals).toMatchObject([{ code: 'plan_drifted' }])
+		expect(
+			sqlite
+				.prepare('SELECT user_id FROM user_integrations WHERE id = ?')
+				.get(connectionId),
+		).toEqual({ user_id: src })
+		expectNoSecretMaterial(JSON.stringify(refused), sqlite)
+		expect(JSON.stringify(refused).includes(replacementAccess)).toBe(false)
+	},
+)
 
 test('another admin cannot discover a private connection or Key by its id', async () => {
 	const { db, sqlite, credentialId } = await seedPlatformConnection()
@@ -149,50 +216,120 @@ test('BYO and pinned connections refuse; a platform connection refuses during re
 	])
 })
 
-test('an OAuth refresh that races the apply guard rolls back the ownership batch', async () => {
+test('an expired refresh holder can still save its grant while apply refuses', async () => {
 	const { db, sqlite } = await seedPlatformConnection()
 	const args = {
 		db,
 		from: src,
 		to: dst,
 		credentialIds: [connectionId],
-		packageIds: [pkgA],
+		applyGate: async () => [],
 	}
 	const planned = await transfer({ ...args, mode: 'dry-run' })
-	const info = vi.spyOn(console, 'info').mockImplementation(() => {})
-	try {
-		const result = await transfer({
-			...args,
-			mode: 'apply',
-			expectedFingerprint: planned.fingerprint,
-			applyGate: async () => {
-				sqlite
-					.prepare(
-						`UPDATE user_integrations SET token_refresh_lease_expires_at = '2099-01-01T00:00:00.000Z' WHERE id = ?`,
-					)
-					.run(connectionId)
-				return []
-			},
-		})
-		expect(result.failure).toMatchObject({
-			committed: false,
-			failed_step: 'commit',
-		})
-		expect(
-			sqlite
-				.prepare('SELECT user_id FROM user_integrations WHERE id = ?')
-				.get(connectionId),
-		).toEqual({ user_id: src })
-		expect(
-			sqlite
-				.prepare('SELECT user_id FROM saved_packages WHERE id = ?')
-				.get(pkgA),
-		).toEqual({ user_id: src })
-		expectNoSecretMaterial(
-			JSON.stringify({ result, log: info.mock.calls }),
-			sqlite,
-		)
-	} finally {
-		info.mockRestore()
+	const lease = {
+		db,
+		userId: src,
+		name: privateConnectionName,
+		leaseId: 'holder',
 	}
+	expect(
+		await claimIntegrationTokenRefreshLease({
+			...lease,
+			expectedTokenRefreshedAt: null,
+			now: new Date('2000-01-01T00:00:00.000Z'),
+			leaseMs: 60_000,
+		}),
+	).toEqual({ status: 'claimed' })
+	const refused = await transfer({
+		...args,
+		mode: 'apply',
+		expectedFingerprint: planned.fingerprint,
+	})
+	expect(refused.refusals).toMatchObject([
+		{
+			code: 'connection_refresh_in_progress',
+			message: expect.stringContaining('expired refresh lease'),
+		},
+	])
+	await persistIntegrationTokens({
+		env: { APP_DB: db, ...cryptoEnv },
+		userId: src,
+		name: privateConnectionName,
+		accessToken: plaintexts.accessToken,
+		refreshToken: plaintexts.refreshToken,
+		refreshPolicy: 'required',
+		refreshLeaseId: lease.leaseId,
+		audit: null,
+	})
+	await releaseIntegrationTokenRefreshLease(lease)
+	const refreshed = await transfer({ ...args, mode: 'dry-run' })
+	expect(refreshed.fingerprint).not.toBe(planned.fingerprint)
+	const applied = await transfer({
+		...args,
+		mode: 'apply',
+		expectedFingerprint: refreshed.fingerprint,
+	})
+	expect(
+		applied.outcome,
+		applied.refusals.map(({ code }) => code).join(', '),
+	).toBe('applied')
+	expect(
+		sqlite
+			.prepare('SELECT user_id FROM user_integrations WHERE id = ?')
+			.get(connectionId),
+	).toEqual({ user_id: dst })
 })
+
+test.each([
+	['active', '2099-01-01T00:00:00.000Z'],
+	['expired', '2000-01-01T00:00:00.000Z'],
+])(
+	'an %s OAuth refresh lease that races the apply guard rolls back the ownership batch',
+	async (_state, expiresAt) => {
+		const { db, sqlite } = await seedPlatformConnection()
+		const args = {
+			db,
+			from: src,
+			to: dst,
+			credentialIds: [connectionId],
+			packageIds: [pkgA],
+		}
+		const planned = await transfer({ ...args, mode: 'dry-run' })
+		const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+		try {
+			const result = await transfer({
+				...args,
+				mode: 'apply',
+				expectedFingerprint: planned.fingerprint,
+				applyGate: async () => {
+					sqlite
+						.prepare(
+							`UPDATE user_integrations SET token_refresh_lease_id = 'lease', token_refresh_lease_expires_at = ? WHERE id = ?`,
+						)
+						.run(expiresAt, connectionId)
+					return []
+				},
+			})
+			expect(result.failure).toMatchObject({
+				committed: false,
+				failed_step: 'commit',
+			})
+			expect(
+				sqlite
+					.prepare('SELECT user_id FROM user_integrations WHERE id = ?')
+					.get(connectionId),
+			).toEqual({ user_id: src })
+			expect(
+				sqlite
+					.prepare('SELECT user_id FROM saved_packages WHERE id = ?')
+					.get(pkgA),
+			).toEqual({ user_id: src })
+			expectNoSecretMaterial(
+				JSON.stringify({ result, log: info.mock.calls }),
+				sqlite,
+			)
+		} finally {
+			info.mockRestore()
+		}
+	},
+)

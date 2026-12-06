@@ -259,8 +259,8 @@ export function buildOrgTransferStatements(input: {
 		for (const row of plan.moves[table]) {
 			if (table === 'user_integrations' && input.fenceIntegrationRefresh) {
 				// A refresh can rotate the grant without taking the org write lease.
-				// Abort the whole batch if it holds the row lease or changed either
-				// ciphertext after the snapshot. The guard and update are atomic.
+				// Abort if the grant changed after review or a refresh holder can
+				// still save it. Even an expired lease can authorize a token write.
 				statements.push(
 					db
 						.prepare(
@@ -270,9 +270,9 @@ export function buildOrgTransferStatements(input: {
 								AND deleted_at IS NULL AND deleting_at IS NULL
 								AND platform_app_slug IS ? AND app_slug IS NULL
 								AND auth_failed_at IS NULL
+								AND account_label IS ? AND scopes_json IS ? AND granted_scopes_json IS ?
 								AND access_token_encrypted IS ? AND refresh_token_encrypted IS ?
-								AND (token_refresh_lease_expires_at IS NULL OR
-									token_refresh_lease_expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+								AND token_refresh_lease_id IS NULL
 						) THEN json('connection refresh conflict') END`,
 						)
 						.bind(
@@ -281,23 +281,15 @@ export function buildOrgTransferStatements(input: {
 							row['id'],
 							row['name'],
 							row['platform_app_slug'],
+							row['account_label'] ?? null,
+							row['scopes_json'] ?? null,
+							row['granted_scopes_json'] ?? null,
 							row['access_token_encrypted'] ?? null,
 							row['refresh_token_encrypted'] ?? null,
 						),
 				)
 			}
 			const assignments: Record<string, string> = { ...sealedFor(table, row) }
-			if (table === 'user_integrations' && input.fenceIntegrationRefresh) {
-				statements.push(
-					db
-						.prepare(
-							`UPDATE user_integrations
-					 SET token_refresh_lease_id = NULL, token_refresh_lease_expires_at = NULL
-					 WHERE rowid = ? AND user_id = ?`,
-						)
-						.bind(row.__rowid, fromId),
-				)
-			}
 			const logoKey = logoKeys.get(`${table}:${row.__rowid}`)
 			if (logoKey) assignments.logo_key = logoKey
 			const columns = Object.keys(assignments)

@@ -142,11 +142,13 @@ await kody.adminCredentialTransfer({
   with no reconnect.
 - A platform OAuth connection keeps its credential id, provider account, scopes
   and OAuth grant. Apply re-seals its access and refresh tokens and checks the
-  connection's refresh lease. If a refresh is active, apply refuses with
-  `connection_refresh_in_progress`; retry once it finishes. If a refresh races
-  the commit or changes the sealed grant after the plan reads it, the batch
-  aborts without moving anything. A same-named connection or MCP server in the
-  target clashes.
+  connection's refresh lease. Apply refuses with
+  `connection_refresh_in_progress` while any holder remains, even after the
+  lease expires. Retry after it finishes. If the lease was abandoned, refresh or
+  reconnect in the source org and review a fresh dry run. If a refresh races the
+  commit or changes the sealed grant after the plan reads it, the batch aborts
+  without moving anything. A same-named connection or MCP server in the target
+  clashes.
 
 The move refuses (`credential_used_in_source`) while anything left in the source
 still uses a moved credential. The dry run lists each in

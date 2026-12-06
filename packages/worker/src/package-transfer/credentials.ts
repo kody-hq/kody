@@ -13,6 +13,7 @@
  * keep their grant and id; BYO OAuth connections and MCP servers stay.
  */
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
 import { listKnownSecretNameReferences } from '#mcp/secrets/secret-name-references.ts'
 import { readVaultItemConfig } from '#mcp/secrets/vault-item-config.ts'
@@ -248,6 +249,10 @@ export type CredentialTransferCredential = {
 	/** The entry's last write, so a change after the dry run is plan drift. */
 	updated_at?: string
 	platform_app_slug?: string
+	account_label?: string | null
+	requested_scopes?: Array<string>
+	granted_scopes?: Array<string> | null
+	grant_revision?: string
 }
 
 export type CredentialTransferSourceUser = {
@@ -772,7 +777,22 @@ export async function reviewCredentialTransfer(input: {
 			local_reads: localReads,
 			raw_signing: rawSigning,
 			...(platformAppSlug
-				? { platform_app_slug: platformAppSlug }
+				? {
+						platform_app_slug: platformAppSlug,
+						account_label:
+							row['account_label'] == null ? null : text(row, 'account_label'),
+						requested_scopes: stringList(row['scopes_json']),
+						granted_scopes:
+							row['granted_scopes_json'] == null
+								? null
+								: stringList(row['granted_scopes_json']),
+						grant_revision: await sha256Hex(
+							JSON.stringify([
+								row['access_token_encrypted'] ?? null,
+								row['refresh_token_encrypted'] ?? null,
+							]),
+						),
+					}
 				: { updated_at: text(row, 'updated_at') }),
 		})
 	}

@@ -282,13 +282,15 @@ export function packageTransferScope(input: {
 				: async ({ plan }) => {
 						const now = new Date((input.nowMs ?? Date.now)()).toISOString()
 						const refreshing = plan.moves.user_integrations.filter(
-							(row) =>
-								String(row['token_refresh_lease_expires_at'] ?? '') > now,
+							(row) => row['token_refresh_lease_id'] != null,
 						)
 						if (refreshing.length > 0) {
 							return refreshing.map((row) => ({
 								code: 'connection_refresh_in_progress',
-								message: `OAuth connection ${String(row['name'])} is refreshing. Try apply again after it finishes.`,
+								message:
+									String(row['token_refresh_lease_expires_at'] ?? '') > now
+										? `OAuth connection ${String(row['name'])} is refreshing. Try apply again after it finishes.`
+										: `OAuth connection ${String(row['name'])} still has an expired refresh lease. Let the refresh finish, or refresh or reconnect in the source org if the lease was abandoned, then dry-run again.`,
 								table: 'user_integrations',
 								subject: String(row['name']),
 							}))

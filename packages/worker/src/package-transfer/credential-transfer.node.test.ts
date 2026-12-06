@@ -328,6 +328,10 @@ test('the workflow moves a platform grant and its package mapping intact, with p
 			id: connectionId,
 			kind: 'oauth',
 			platform_app_slug: 'example',
+			account_label: 'example account',
+			requested_scopes: ['read', 'write'],
+			granted_scopes: ['read'],
+			grant_revision: expect.stringMatching(/^[0-9a-f]{64}$/),
 			from_owner: 'personal',
 		},
 	])
