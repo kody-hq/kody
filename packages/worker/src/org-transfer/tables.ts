@@ -35,6 +35,32 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	package_app_served_commits: keep(
 		'Serving history is scoped to the package owner. The package ownership update clears it, so the destination starts with a fresh history.',
 	),
+	package_app_authority: move(
+		'Owner re-pointed with the app and its publisher profile.',
+	),
+	package_app_authority_rejections: keep(
+		'Call denials are observations scoped to the owner at the time of the call.',
+	),
+	package_app_publish_requests: keep(
+		'Publish requests and their authorization belong to the issuing owner.',
+	),
+	package_git_write_minters: keep(
+		'Git write minting authority belongs to the issuing owner.',
+	),
+	community_fork_claims: keep(
+		'Fork claims are issuance history scoped to the claiming owner.',
+	),
+	credential_allowed_packages_would_block: keep(
+		'Credential enforcement observations belong to the original owner.',
+	),
+	credential_attribution_log: keep(
+		'Credential attribution history belongs to the owner at the time of use.',
+	),
+	feature_flag_org_overrides: keep(orgMembershipShape),
+	file_storage_quota_overrides: keep(usageHistory),
+	org_audit_outbox: keep('Audit events belong to the org where they occurred.'),
+	unified_permission_backfill_progress: keep(orgMembershipShape),
+	unified_permission_backfill_snapshots: keep(orgMembershipShape),
 	package_capability_approvals: keep(
 		'Internet-visible capability approvals are owner attestations. Rows for moved packages are deleted so the destination owner must re-approve; is_internet_visible is cleared on transfer.',
 	),
@@ -139,7 +165,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	enablements: move('org_id re-pointed for triggers of moved packages.'),
 
 	grants: move(
-		"Creator grants (origin 'created') re-pointed when their person is a target member, else soft-deleted; any other resource grant names source-org subjects, so transfer refuses while one exists.",
+		'Eligible creator grants and grants between moved app profiles and moved resources re-pointed. Other grants either stay, are dropped, or refuse transfer.',
 	),
 	access_cache: keep('Compiled access; both orgs bump access_epoch.'),
 	account_write_lease_repairs: keep(personOwned),
@@ -206,8 +232,8 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	publish_builds: keep(
 		'Publish builds are short-lived upload jobs for one commit; they expire on their own and are not resources a transfer moves.',
 	),
-	profiles: keep(
-		'Profiles are identities a person acts as in one org; they stay in that org and their grants on moved resources are dropped with the other grants.',
+	profiles: move(
+		'Only hidden profiles tied to moved package apps are re-pointed. Personal profiles stay in their original org.',
 	),
 	execution_context_org_attachments: keep(
 		'Attachments link a context to an org by its operator; they are not resources of the transferred packages.',

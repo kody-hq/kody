@@ -495,7 +495,9 @@ export async function reviewCredentialTransfer(input: {
 		}
 	}
 
+	const movedGrantIds = new Set(plan.moves.grants.map((row) => text(row, 'id')))
 	for (const row of grants) {
+		if (movedGrantIds.has(text(row, 'id'))) continue
 		const id = text(row, 'resource_id')
 		used(
 			{

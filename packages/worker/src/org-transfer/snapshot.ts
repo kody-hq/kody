@@ -25,6 +25,8 @@ export const orgTransferOwnerTables = {
 	package_capability_approvals: 'owner_user_id',
 	package_security_audits: 'owner_user_id',
 	package_app_cookie_warnings: 'owner_user_id',
+	package_app_authority: 'owner_id',
+	profiles: 'org_id',
 	package_approval_requests: 'owner_user_id',
 	package_merge_requests: 'owner_user_id',
 	user_repos: 'user_id',
@@ -94,11 +96,71 @@ async function readOwnerRows(input: {
 	ownerColumn: string
 	ownerId: string
 }) {
+	if (input.table === 'grants') {
+		return readOrgTransferGrants(input.db, input.ownerId)
+	}
 	const { results } = await input.db
 		.prepare(
 			`SELECT rowid AS __rowid, * FROM ${input.table} WHERE ${input.ownerColumn} = ?`,
 		)
 		.bind(input.ownerId)
+		.all<OrgTransferRow>()
+	return results ?? []
+}
+
+export async function readOrgTransferGrants(
+	db: D1Database,
+	ownerId: string,
+	selected?: {
+		packageIdsJson: string
+		jobIdsJson: string
+		credentialIdsJson: string
+	},
+) {
+	const restrictions = selected
+		? `AND (
+			(g.resource_type IN ('package', 'app') AND g.resource_id IN (SELECT value FROM json_each(?2)))
+			OR (g.resource_type = 'job' AND g.resource_id IN (SELECT value FROM json_each(?3)))
+			OR (g.resource_type = 'credential' AND g.resource_id IN (SELECT value FROM json_each(?4)))
+			OR p.package_app_id IN (SELECT value FROM json_each(?2))
+		)`
+		: ''
+	const { results } = await db
+		.prepare(
+			`SELECT g.rowid AS __rowid, g.*, p.name AS profile_name,
+			        p.package_app_id AS profile_package_app_id,
+			        COALESCE(u.username, p.acting_user_id) AS profile_acting_person,
+			        p.expires_at AS profile_expires_at,
+			        COALESCE(sp.name, CASE WHEN sb.id IS NOT NULL THEN se.name END, ui.name, ms.name,
+			          o.slug, m.subject, ei.name, ec.name, mc.name) AS resource_name,
+			        (SELECT json_group_array(permission) FROM (
+			          SELECT permission FROM grant_permissions WHERE grant_id = g.id ORDER BY permission
+			        )) AS permissions_json
+			 FROM grants g
+			 LEFT JOIN profiles p ON g.subject_type = 'profile' AND p.id = g.subject_id AND p.org_id = g.org_id
+			 LEFT JOIN users u ON u.stable_user_id = p.acting_user_id AND u.deleted_at IS NULL
+			 LEFT JOIN saved_packages sp ON g.resource_type IN ('package', 'app') AND sp.id = g.resource_id AND sp.user_id = g.org_id
+			 LEFT JOIN secret_entries se ON g.resource_type = 'credential' AND se.id = g.resource_id
+			 LEFT JOIN secret_buckets sb ON sb.id = se.bucket_id AND sb.user_id = g.org_id
+			 LEFT JOIN user_integrations ui ON g.resource_type = 'credential' AND ui.id = g.resource_id AND ui.user_id = g.org_id
+			 LEFT JOIN mcp_server_settings ms ON g.resource_type = 'credential' AND ms.id = g.resource_id AND ms.user_id = g.org_id
+			 LEFT JOIN orgs o ON g.resource_type = 'org' AND o.id = g.resource_id AND o.id = g.org_id
+			 LEFT JOIN mcp_memories m ON g.resource_type = 'memory' AND m.id = g.resource_id AND m.user_id = g.org_id
+			 LEFT JOIN email_inboxes ei ON g.resource_type = 'email' AND ei.id = g.resource_id AND ei.user_id = g.org_id
+			 LEFT JOIN execution_contexts ec ON g.resource_type = 'execution_context' AND ec.id = g.resource_id AND ec.org_id = g.org_id
+			 LEFT JOIN machine_capabilities mc ON g.resource_type = 'machine_capability' AND mc.id = g.resource_id AND mc.org_id = g.org_id
+			 WHERE g.org_id = ?1 ${restrictions}`,
+		)
+		.bind(
+			ownerId,
+			...(selected
+				? [
+						selected.packageIdsJson,
+						selected.jobIdsJson,
+						selected.credentialIdsJson,
+					]
+				: []),
+		)
 		.all<OrgTransferRow>()
 	return results ?? []
 }

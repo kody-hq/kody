@@ -37,8 +37,9 @@ export const orgTransferRepointedTables = [
 	'package_kody_id_redirects',
 	'package_slug_redirects',
 	'enablements',
-	// Only creator grants whose person is a target member (plan.ts).
+	'profiles',
 	'grants',
+	'package_app_authority',
 ] as const satisfies ReadonlyArray<OrgTransferMovedTable>
 
 /** Tables rewritten row by row (owner plus rewritten columns). */
