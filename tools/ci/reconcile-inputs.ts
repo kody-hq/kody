@@ -118,6 +118,7 @@ function git(args: Array<string>, input?: string, allowFailure = false) {
 	const result = spawnSync('git', args, {
 		input,
 		encoding: 'utf8',
+		stdio: ['pipe', 'pipe', 'inherit'],
 		env: {
 			...process.env,
 			GIT_AUTHOR_NAME: 'Kody Deploy',
@@ -128,7 +129,10 @@ function git(args: Array<string>, input?: string, allowFailure = false) {
 		},
 	})
 	if (!allowFailure && result.status !== 0)
-		throw new Error('Could not update production reconcile state.')
+		throw new Error(
+			`Could not update production reconcile state (git ${args[0]}).`,
+			result.error ? { cause: result.error } : undefined,
+		)
 	return result
 }
 
