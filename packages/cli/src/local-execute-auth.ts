@@ -90,6 +90,8 @@ export async function resolveLocalExecuteBearer(
 		const credentials = await ensure({
 			mcpUrl: input.mcpUrl,
 			org: input.org,
+			allowUserOwnedFallback:
+				(input.env ?? process.env).KODY_CREDENTIAL_SOURCE !== 'login',
 			backend: input.backend,
 			fetchFn: input.fetchFn,
 			now: input.now,

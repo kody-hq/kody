@@ -346,13 +346,19 @@ export async function releaseCliPair({
 				await run(['dist-tag', 'add', `${name}@${version}`, 'latest'])
 				break
 			} catch (error) {
-				if (attempt >= maxAttempts) throw error
-				if (readVersion(name, 'latest')?.version === version) {
+				let promoted = false
+				try {
+					promoted = readVersion(name, 'latest')?.version === version
+				} catch {
+					// Transient registry read failure during reconciliation; keep retrying promotion.
+				}
+				if (promoted) {
 					log(
 						`Promotion succeeded despite error: ${name}@latest is now ${version}.`,
 					)
 					break
 				}
+				if (attempt >= maxAttempts) throw error
 				log(
 					`Promotion attempt ${attempt}/${maxAttempts} for ${name}@${version} failed (${error instanceof Error ? error.message : String(error)}); retrying in ${promoteRetryDelayMs}ms with a fresh npm OIDC exchange.`,
 				)

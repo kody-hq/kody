@@ -110,6 +110,7 @@ function parseLocalKodyCookieDropped(
  */
 function isTransientLocalCapabilityProxyDisconnect(message: string): boolean {
 	return (
+		message.includes('ProxyWorker') &&
 		message.includes('/v1/capability-proxy/call') &&
 		message.includes('Network connection lost')
 	)

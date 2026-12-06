@@ -214,7 +214,7 @@ async function resolveRunsAs(
 			message: packageAppRunsAsUnavailableMessages['person-unavailable'],
 		}
 	}
-	const [binding, profile] = await Promise.all([
+	const [bindingResult, profileResult] = await Promise.allSettled([
 		loadOrgBindingForOrg(db, row.stable_user_id, scope.orgId),
 		loadPackageAppProfile({
 			db,
@@ -223,6 +223,10 @@ async function resolveRunsAs(
 			publisherId: row.stable_user_id,
 		}),
 	])
+	if (bindingResult.status === 'rejected') {
+		throw bindingResult.reason
+	}
+	const binding = bindingResult.value
 	if (!binding?.role) {
 		return {
 			status: 'unavailable',
@@ -230,6 +234,10 @@ async function resolveRunsAs(
 			message: packageAppRunsAsUnavailableMessages['person-unavailable'],
 		}
 	}
+	if (profileResult.status === 'rejected') {
+		throw profileResult.reason
+	}
+	const profile = profileResult.value
 	const personId = personIdFromStored(row.stable_user_id)
 	const username = row.username ?? ''
 	if (profile.status !== 'ready') {

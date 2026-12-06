@@ -243,6 +243,7 @@ async function mintDeviceToken(input: {
 
 export async function refreshStoredCredentials(input: {
 	credentials: StoredCredentials
+	org?: string
 	backend?: SecretBackend
 	resolution?: StoreResolution
 	now?: number
@@ -342,6 +343,7 @@ export async function ensureFreshCredentials(input: {
 	mcpUrl?: string
 	apiUrl?: string
 	org?: string
+	allowUserOwnedFallback?: boolean
 	backend?: SecretBackend
 	resolution?: StoreResolution
 	now?: number
@@ -364,7 +366,9 @@ export async function ensureFreshCredentials(input: {
 	})
 	const credentials = loadCredentials(mcpUrl, input.backend, input.resolution, {
 		org: input.org,
-		allowUserOwnedFallback: process.env.KODY_CREDENTIAL_SOURCE !== 'login',
+		allowUserOwnedFallback:
+			input.allowUserOwnedFallback ??
+			process.env.KODY_CREDENTIAL_SOURCE !== 'login',
 	})
 	if (!credentials) {
 		if (input.org) {
@@ -379,6 +383,7 @@ export async function ensureFreshCredentials(input: {
 	}
 	return await refreshStoredCredentials({
 		credentials,
+		org: input.org,
 		backend: input.backend,
 		resolution: input.resolution,
 		now: input.now,
@@ -410,6 +415,7 @@ export async function ensureOpenApiCredentials(
 
 async function adoptSlidingDeviceExpiry(input: {
 	credentials: StoredCredentials
+	org?: string
 	backend?: SecretBackend
 	resolution?: StoreResolution
 	now?: number
@@ -417,13 +423,14 @@ async function adoptSlidingDeviceExpiry(input: {
 	apiUrl?: string
 }): Promise<StoredCredentials | null> {
 	const { credentials } = input
+	const probeOrg = input.org ?? credentials.org
 	try {
 		const current = await openApiGet({
 			token: credentials.accessToken,
 			apiUrl: input.apiUrl ?? defaultApiUrl,
 			path: 'v1/tokens/current',
 			fetchFn: input.fetchFn,
-			...(credentials.org ? { org: credentials.org } : {}),
+			...(probeOrg ? { org: probeOrg } : {}),
 		})
 		if (!current || typeof current !== 'object' || Array.isArray(current)) {
 			return null
