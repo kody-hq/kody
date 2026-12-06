@@ -1478,7 +1478,7 @@ test('a replayed apply step after the commit reports applied instead of drift', 
 		mode: 'dry-run',
 	})
 	const step = {
-		do: async (name: string, config: unknown, fn: () => Promise<unknown>) => {
+		do: async (name: string, _config: unknown, fn: () => Promise<unknown>) => {
 			const first = JSON.parse(JSON.stringify(await fn()))
 			return name === 'apply' ? JSON.parse(JSON.stringify(await fn())) : first
 		},

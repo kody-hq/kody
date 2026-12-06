@@ -291,13 +291,14 @@ async function alreadyMoved(env: Env, payload: OrgTransferApplyPayload) {
 		env.APP_DB.prepare(
 			`SELECT b.user_id AS owner FROM secret_entries e
 			 JOIN secret_buckets b ON b.id = e.bucket_id
-			 WHERE e.id IN (SELECT value FROM json_each(?1))`,
+			 WHERE e.id IN (SELECT value FROM json_each(?1))
+			   AND e.deleted_at IS NULL AND b.deleted_at IS NULL`,
 		)
 			.bind(JSON.stringify(payload.credentialIds))
 			.all<{ owner: string }>(),
 		env.APP_DB.prepare(
 			`SELECT user_id AS owner FROM saved_packages
-			 WHERE id IN (SELECT value FROM json_each(?1))`,
+			 WHERE id IN (SELECT value FROM json_each(?1)) AND deleted_at IS NULL`,
 		)
 			.bind(JSON.stringify(payload.packageIds))
 			.all<{ owner: string }>(),
