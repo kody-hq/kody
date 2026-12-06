@@ -1,16 +1,8 @@
 name: 🪟 Windows arm64 (main)
 
-# Windows on Arm host commands and CLI tests run on main pushes only. PR
-# Validate covers the same steps on windows-latest (plus ubuntu-24.04 and
-# macos-15 for host commands), so arm64 adds post-merge signal for its own
-# runtime (x64 workerd under emulation, arm64 Node) without holding every PR.
-# This sits outside the deploy gate (deploy.yml only listens to ✅ Validate). A
-# failure on main becomes a factory card through @kody/ci-cards, which watches
-# every workflow on the default branch.
+# Nightly Validate exercises arm64 Node and x64 workerd under emulation.
 on:
-  push:
-    branches:
-      - main
+  workflow_call:
   workflow_dispatch:
 
 permissions:
