@@ -119,6 +119,58 @@ test('republishing an import invalidates a legacy importer cache and apply diges
 	)
 })
 
+test('a legacy importer reads the serving bundle pin after its dependency is renamed', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
+	declareExampleNeed(sqlite, 'gamma')
+	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
+	kvValues.delete(buildPublishedCredentialNeedsKvKey(artifact))
+	kvValues.set(
+		buildPublishedSourceSnapshotKvKey(artifact),
+		JSON.stringify({
+			version: 1,
+			...artifact,
+			manifestPath: 'package.json',
+			sourceRoot: '',
+			files: {
+				'package.json': JSON.stringify({
+					name: '@bradhave/beta',
+					exports: { '.': './index.ts' },
+					kody: { description: 'Example package.' },
+				}),
+				'index.ts': "export { default } from 'kody:@bradhave/gamma'",
+			},
+		}),
+	)
+	sqlite.exec(`
+		UPDATE saved_packages SET name = '@bradhave/renamed', kody_id = 'renamed'
+		 WHERE source_id = 'src-gamma';
+		UPDATE entity_sources SET published_commit = 'commit-2' WHERE id = 'src-gamma';
+	`)
+	kvValues.set(
+		buildPublishedCredentialNeedsKvKey({
+			sourceId: 'src-gamma',
+			publishedCommit: 'commit-2',
+		}),
+		'[]',
+	)
+	const result = await scanCredentialSourceUsage({
+		env: testEnv(db),
+		from: { id: src, slug: 'bradhave' },
+		credentialIds: new Set([credentialId]),
+		packageIds: new Set([pkgA, pkgC]),
+		cursor: null,
+	})
+	expect(result.unknown).toEqual([])
+	expect(result.source_users).toEqual([
+		{
+			kind: 'code',
+			credential: 'API_KEY',
+			subject: '@bradhave/beta through @bradhave/gamma',
+		},
+	])
+})
+
 test('publish prunes only undeclared mappings, at the serving commit, and audits once', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	declareExampleNeed(sqlite, 'beta')
