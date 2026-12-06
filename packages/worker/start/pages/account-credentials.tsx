@@ -402,7 +402,7 @@ export function AccountCredentialsRoute({
 									? orgResourcePath(
 											orgSlug,
 											'integrations',
-											encodeURIComponent(selectedDetail.pinned.appSlug),
+											`apps/${encodeURIComponent(selectedDetail.pinned.appSlug)}`,
 										)
 									: credentialManageHref(selectedItem, {
 											orgSlug,

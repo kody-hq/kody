@@ -95,32 +95,36 @@ export async function loadAccountCredentialsData(input: {
 	const selectedItem = input.selectedId
 		? listed.find((item) => item.id === input.selectedId)
 		: undefined
-	const pinnedContext = { env: input.env, request: input.user.request }
-	const pinned =
-		selectedItem?.kind === 'oauth' && selectedItem.scope === 'personal'
-			? await loadPinnedCredentialEditTarget({
-					...pinnedContext,
-					credentialId: selectedItem.id,
-				})
-			: null
 	const selected = selectedItem
-		? await loadCredentialDetail({
-				env: input.env,
-				request: input.user.request,
-				orgId,
-				ownedByViewer: !teamOrg || selectedItem.scope === 'personal',
-				credential: selectedItem,
-				packages,
-				...(pinned
-					? {
-							pinned: {
-								appSlug: pinned.appSlug,
-								ownerOrgId: pinned.orgId,
-								canWrite: await canWritePinnedCredential(pinnedContext, pinned),
-							},
-						}
-					: {}),
-			})
+		? await (async () => {
+				const pinnedContext = { env: input.env, request: input.user.request }
+				const pinned =
+					selectedItem.kind === 'oauth' && selectedItem.scope === 'personal'
+						? await loadPinnedCredentialEditTarget({
+								...pinnedContext,
+								credentialId: selectedItem.id,
+							})
+						: null
+				return loadCredentialDetail({
+					...pinnedContext,
+					orgId,
+					ownedByViewer: !teamOrg || selectedItem.scope === 'personal',
+					credential: selectedItem,
+					packages,
+					...(pinned
+						? {
+								pinned: {
+									appSlug: pinned.appSlug,
+									ownerOrgId: pinned.orgId,
+									canWrite: await canWritePinnedCredential(
+										pinnedContext,
+										pinned,
+									),
+								},
+							}
+						: {}),
+				})
+			})()
 				.then((detail) =>
 					detail &&
 					selectedItem.kind === 'secret' &&

@@ -1,6 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
+import { loadAccountCredentialsData } from '#app/account-credentials-data.ts'
+import * as pinnedEditTarget from '#worker/credentials/credential-edit-target.ts'
 import {
 	loadAccountIntegrationByName,
 	loadAccountIntegrationsData,
@@ -405,6 +407,27 @@ test('a Member manages only their own credential through the team OAuth app', as
 	expect(existing?.credentialId).toBeTruthy()
 	const credentialId = existing!.credentialId
 	const ownUser = () => userFor('member', { id: teamId, role: 'member' })
+	const pinnedLookup = vi.spyOn(
+		pinnedEditTarget,
+		'loadPinnedCredentialEditTarget',
+	)
+	try {
+		pinnedLookup.mockRejectedValueOnce(new Error('Pinned lookup unavailable'))
+		const page = await loadAccountCredentialsData({
+			env,
+			user: ownUser(),
+			selectedId: credentialId,
+		})
+		expect(pinnedLookup).toHaveBeenCalledOnce()
+		expect(page.credentials.map((item) => item.id)).toContain(credentialId)
+		expect(page.selected).toMatchObject({
+			id: credentialId,
+			grantsUnavailable: true,
+			hostSettings: null,
+		})
+	} finally {
+		pinnedLookup.mockRestore()
+	}
 	expect(
 		await db
 			.prepare(`SELECT p.permission FROM grant_permissions p JOIN grants g ON p.grant_id = g.id

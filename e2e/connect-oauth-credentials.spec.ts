@@ -144,6 +144,9 @@ test('a team Member connects through the org app and edits their allowed hosts',
 	const row = page.getByRole('row').filter({ hasText: provider })
 	await row.getByRole('link').click()
 	await waitForClientHydration(page)
+	await expect(
+		page.getByRole('link', { name: 'View OAuth app' }),
+	).toHaveAttribute('href', `/@${org}/-/integrations/apps/${provider}`)
 	await page.getByRole('button', { name: 'Edit hosts' }).click()
 	await page
 		.getByRole('textbox', { name: 'Host to allow' })
