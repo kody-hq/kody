@@ -298,19 +298,28 @@ export function packageTransferScope(input: {
 			const packageDetails = details as PackageTransferDetails
 			const credentialDetails = packageDetails.credential_transfer
 			return [
-				...(packageIds.size > 0
-					? buildPackageTransferStatements({
-							db,
-							transferId: input.transferId,
-							fromOrgId: plan.from.id,
-							toOrgId: plan.to.id,
-							actorUserId,
-							fingerprint,
-							backupKey,
-							details: packageDetails,
-							now,
-						})
-					: []),
+				// A credential-only batch still writes its package_transfers
+				// record: the apply workflow's replay check reads it.
+				...buildPackageTransferStatements({
+					db,
+					transferId: input.transferId,
+					fromOrgId: plan.from.id,
+					toOrgId: plan.to.id,
+					actorUserId,
+					fingerprint,
+					backupKey,
+					details:
+						packageIds.size > 0
+							? packageDetails
+							: {
+									...packageDetails,
+									package_ids: [],
+									redirects_added: [],
+									redirects_restored: [],
+									redirects_ended: [],
+								},
+					now,
+				}),
 				...(credentialDetails
 					? buildCredentialTransferStatements({
 							db,
@@ -445,8 +454,10 @@ export async function runPackageTransfer(input: {
 	/** Plan and fingerprint only: skip the advisory dry-run scans. */
 	skipScans?: boolean
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	/** The package_transfers record id; the apply workflow passes its instance id. */
+	transferId?: string
 }) {
-	const transferId = crypto.randomUUID()
+	const transferId = input.transferId ?? crypto.randomUUID()
 	const startedAt = Date.now()
 	const result = await runOrgResourceTransfer({
 		db: input.env.APP_DB,

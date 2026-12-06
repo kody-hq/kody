@@ -78,6 +78,7 @@ type ScanPage = {
  */
 export async function runOrgTransferApply(input: {
 	env: Env
+	instanceId: string
 	payload: OrgTransferApplyPayload
 	step: Pick<WorkflowStep, 'do'>
 	nowMs?: () => number
@@ -194,15 +195,17 @@ export async function runOrgTransferApply(input: {
 		return refused(scanRefusals, planned.fingerprint, scan)
 	}
 	return await step.do('apply', applyStepConfig, async () => {
-		// Steps run at least once: a replay after the commit reports it.
-		if (await alreadyMoved(env, payload)) {
+		// Steps run at least once: a replay after this instance's commit
+		// finds the package_transfers record the commit batch wrote.
+		const committed = await committedTransfer(env, input.instanceId)
+		if (committed) {
 			return {
 				outcome: 'applied',
 				applied: true,
 				fingerprint: planned.fingerprint,
 				refusals: [],
 				failure: null,
-				backup_key: null,
+				backup_key: committed.backup_key,
 				scan,
 			} satisfies OrgTransferApplyOutput
 		}
@@ -217,6 +220,7 @@ export async function runOrgTransferApply(input: {
 			credentialIds: payload.credentialIds,
 			mode: 'apply',
 			expectedFingerprint: payload.expectedFingerprint,
+			transferId: input.instanceId,
 			applyGate: async () => {
 				const now = await scanCredentialSourceUsage({
 					env,
@@ -286,30 +290,12 @@ export async function runOrgTransferApply(input: {
 	})
 }
 
-async function alreadyMoved(env: Env, payload: OrgTransferApplyPayload) {
-	const [credentials, packages] = await Promise.all([
-		env.APP_DB.prepare(
-			`SELECT b.user_id AS owner FROM secret_entries e
-			 JOIN secret_buckets b ON b.id = e.bucket_id
-			 WHERE e.id IN (SELECT value FROM json_each(?1))
-			   AND e.deleted_at IS NULL AND b.deleted_at IS NULL`,
-		)
-			.bind(JSON.stringify(payload.credentialIds))
-			.all<{ owner: string }>(),
-		env.APP_DB.prepare(
-			`SELECT user_id AS owner FROM saved_packages
-			 WHERE id IN (SELECT value FROM json_each(?1)) AND deleted_at IS NULL`,
-		)
-			.bind(JSON.stringify(payload.packageIds))
-			.all<{ owner: string }>(),
-	])
-	return (
-		credentials.results.length === payload.credentialIds.length &&
-		packages.results.length === payload.packageIds.length &&
-		[...credentials.results, ...packages.results].every(
-			(row) => row.owner === payload.toOrgId,
-		)
+async function committedTransfer(env: Env, instanceId: string) {
+	return await env.APP_DB.prepare(
+		`SELECT backup_key FROM package_transfers WHERE id = ?1`,
 	)
+		.bind(instanceId)
+		.first<{ backup_key: string | null }>()
 }
 
 function unknownFinding(
@@ -334,6 +320,7 @@ class OrgTransferApplyWorkflowBase extends WorkflowEntrypoint<
 	) {
 		return await runOrgTransferApply({
 			env: this.env,
+			instanceId: event.instanceId,
 			payload: event.payload,
 			step,
 		})

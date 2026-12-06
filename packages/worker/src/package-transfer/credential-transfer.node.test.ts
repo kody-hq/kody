@@ -234,7 +234,7 @@ async function transfer(input: {
 				baseUrl: 'https://kody.test',
 				packageIds: input.packageIds ?? [],
 				credentialIds: input.credentialIds,
-				transferId: `transfer-${input.from}`,
+				transferId: `transfer-${crypto.randomUUID()}`,
 				nowMs: input.nowMs,
 			}),
 			freezeStorage: undefined,
@@ -1111,7 +1111,9 @@ test('a package Key shadows the org secret only for default-scope placeholders w
 type StepConfig = { retries?: { limit: number } }
 /** Runs steps like Workflows: JSON round-trip outputs, bounded retries. */
 function fakeStep(
-	hooks: { before?: (name: string, attempt: number) => void } = {},
+	hooks: {
+		before?: (name: string, attempt: number) => void | Promise<void>
+	} = {},
 ) {
 	const names: Array<string> = []
 	const outputs: Array<string> = []
@@ -1127,7 +1129,7 @@ function fakeStep(
 			for (let attempt = 1; ; attempt += 1) {
 				names.push(name)
 				try {
-					hooks.before?.(name, attempt)
+					await hooks.before?.(name, attempt)
 					const output = JSON.stringify((await fn()) ?? null)
 					outputs.push(output)
 					return JSON.parse(output)
@@ -1149,6 +1151,7 @@ function workflowTransfer(db: D1Database, nowMs?: () => number) {
 		mode: 'dry-run' | 'apply'
 		expectedFingerprint?: string
 		applyGate?: () => Promise<Array<never>>
+		transferId?: string
 	}) =>
 		await runOrgResourceTransfer({
 			db,
@@ -1165,7 +1168,7 @@ function workflowTransfer(db: D1Database, nowMs?: () => number) {
 					baseUrl: 'https://kody.test',
 					packageIds: input.packageIds,
 					credentialIds: input.credentialIds,
-					transferId: `transfer-${input.fromOrgId}`,
+					transferId: input.transferId ?? `transfer-${crypto.randomUUID()}`,
 					nowMs,
 					applyGate: input.applyGate,
 				}),
@@ -1181,9 +1184,11 @@ async function startWorkflow(input: {
 	step: ReturnType<typeof fakeStep>['step']
 	nowMs?: () => number
 	transfer?: never
+	instanceId?: string
 }) {
 	return await runOrgTransferApply({
 		env: testEnv(input.db),
+		instanceId: input.instanceId ?? 'org-transfer-test',
 		payload: {
 			actor: { userId: 'person-brad', username: 'bradhave' },
 			baseUrl: 'https://kody.test',
@@ -1444,6 +1449,7 @@ test('apply workflow steps retry transient failures a bounded number of times an
 	await expect(
 		runOrgTransferApply({
 			env: testEnv(db),
+			instanceId: 'org-transfer-reverse',
 			payload: {
 				actor: { userId: 'person-brad', username: 'bradhave' },
 				baseUrl: 'https://kody.test',
@@ -1491,4 +1497,32 @@ test('a replayed apply step after the commit reports applied instead of drift', 
 	})
 	expect(result.refusals).toEqual([])
 	expect(result.outcome).toBe('applied')
+})
+
+test('a committed move by another transfer is not this instance applying', async () => {
+	const { db, credentialId } = await seedCredential()
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const first = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step: fakeStep().step,
+		instanceId: 'org-transfer-first',
+	})
+	expect(first.outcome).toBe('applied')
+	const second = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step: fakeStep().step,
+		instanceId: 'org-transfer-second',
+	})
+	expect(second.applied).toBe(false)
+	expect(second.outcome).toBe('refused')
 })
