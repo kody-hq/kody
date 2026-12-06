@@ -60,6 +60,8 @@ export type PackageCredentialUse = {
 	status: 'resolved' | 'unknown'
 	/** Why the use is unknown. Uses listed with it are still real. */
 	unknown_reason?: string
+	/** Unknown only because the scan budget ran out; a later page retries it. */
+	deferred?: true
 	uses: Array<PackageCredentialUseEntry>
 }
 
@@ -317,8 +319,39 @@ export async function scanPackagesCredentialUse(input: {
 						...new Set([...dependencyKeys.values()].map((d) => d.sourceId)),
 					]),
 				)
+	// Retention drops artifact rows of commits a dependency no longer
+	// publishes or serves, while importers still pin them. Static imports are
+	// bundled into the importer, so its own bundle covers that code; dynamic
+	// imports load the dependency's serving commit, which stands in here.
+	const dependencySources =
+		dependencyKeys.size === 0
+			? []
+			: await rows<{
+					id: string
+					published_commit: string | null
+					serving_commit: string | null
+				}>(
+					db,
+					`SELECT id, published_commit, serving_commit FROM entity_sources
+					 WHERE id IN (SELECT value FROM json_each(?1))`,
+					JSON.stringify([
+						...new Set([...dependencyKeys.values()].map((d) => d.sourceId)),
+					]),
+				)
+	const dependencyServing = new Map(
+		dependencySources.map((row) => [
+			row.id,
+			row.serving_commit ?? row.published_commit,
+		]),
+	)
 	const dependencyKvKeys = new Map<string, Array<string>>()
+	const servingKvKeys = new Map<string, Array<string>>()
 	for (const row of dependencyArtifacts) {
+		if (dependencyServing.get(row.source_id) === row.published_commit) {
+			const list = servingKvKeys.get(row.source_id) ?? []
+			list.push(row.kv_key)
+			servingKvKeys.set(row.source_id, list)
+		}
 		const key = `${row.source_id}\u0000${row.published_commit}`
 		if (!dependencyKeys.has(key)) continue
 		const list = dependencyKvKeys.get(key) ?? []
@@ -376,7 +409,18 @@ export async function scanPackagesCredentialUse(input: {
 		input.packages,
 		budget.concurrency,
 		async (pkg): Promise<PackageCredentialUse> => {
+			if (overBudget()) {
+				return {
+					package_id: pkg.id,
+					package: pkg.name,
+					status: 'unknown',
+					unknown_reason: 'not scanned (scan budget)',
+					deferred: true,
+					uses: [],
+				}
+			}
 			const uses = new Map<string, PackageCredentialUseEntry>()
+			let budgetHit = false
 			const add = (entry: PackageCredentialUseEntry) => {
 				const key = [
 					entry.credential_id,
@@ -407,6 +451,7 @@ export async function scanPackagesCredentialUse(input: {
 			if (!commit) {
 				unknown.push('not published')
 			} else if (!kv || overBudget()) {
+				budgetHit = true
 				unknown.push('needs closure not read (scan budget)')
 			} else {
 				reads += 1
@@ -473,9 +518,10 @@ export async function scanPackagesCredentialUse(input: {
 			const bundles: Array<{ kvKey: string; via: string | null }> =
 				ownArtifacts.map((row) => ({ kvKey: row.kv_key, via: null }))
 			for (const dependency of dependencies ?? []) {
-				const kvKeys = dependencyKvKeys.get(
-					`${dependency.sourceId}\u0000${dependency.publishedCommit}`,
-				)
+				const kvKeys =
+					dependencyKvKeys.get(
+						`${dependency.sourceId}\u0000${dependency.publishedCommit}`,
+					) ?? servingKvKeys.get(dependency.sourceId)
 				if (!kvKeys || kvKeys.length === 0) {
 					unknown.push(`no bundle for ${dependency.name}`)
 					continue
@@ -487,6 +533,7 @@ export async function scanPackagesCredentialUse(input: {
 			for (const bundle of bundles) {
 				const names = await readCode(bundle.kvKey)
 				if (names === 'skipped') {
+					budgetHit = true
 					unknown.push(
 						bundle.via
 							? `bundle of ${bundle.via} not read (scan budget)`
@@ -531,11 +578,14 @@ export async function scanPackagesCredentialUse(input: {
 				}
 			}
 			const reasons = [...new Set(unknown)].toSorted()
+			const onlyBudget =
+				budgetHit && reasons.every((reason) => reason.endsWith('(scan budget)'))
 			return {
 				package_id: pkg.id,
 				package: pkg.name,
 				status: reasons.length > 0 ? 'unknown' : 'resolved',
 				...(reasons.length > 0 ? { unknown_reason: reasons.join('; ') } : {}),
+				...(onlyBudget ? { deferred: true as const } : {}),
 				uses: [...uses.values()].toSorted(
 					(a, b) =>
 						a.credential.localeCompare(b.credential) ||
