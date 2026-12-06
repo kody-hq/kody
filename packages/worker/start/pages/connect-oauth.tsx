@@ -89,6 +89,7 @@ import {
 	readConnectOauthOrgSlug,
 	useConnectOauthOperations,
 	connectOauthCallbackHref,
+	connectOauthDataWithChooserOrg,
 	withConnectOauthChooserOrg,
 	buildConnectOauthAuthorizeUrl,
 	connectOauthHeaderCss,
@@ -187,7 +188,7 @@ function initialOauthState(
 	}
 
 	const apply = () => {
-		let url = new URL(href, 'https://kody.local')
+		const url = new URL(href, 'https://kody.local')
 		ssrRedirectUri = routeData.redirectUri ?? null
 		existingConnection = routeData.existingConnection ?? null
 		chooserOptions = routeData.chooser?.options ?? []
@@ -195,18 +196,17 @@ function initialOauthState(
 			return
 		}
 		if (routeData.pinnedConnectError || routeData.chooser?.pinnedOnly) return
-		if (routeData.pinnedConnect && routeData.provider) {
-			url = new URL(url.pathname, url.origin)
-			url.searchParams.set('provider', routeData.provider)
-		}
+		const pinnedProvider = routeData.pinnedConnect ? routeData.provider : null
 		requestedProvider =
-			url.searchParams.get('provider')?.trim() || routeData.provider
+			pinnedProvider ||
+			url.searchParams.get('provider')?.trim() ||
+			routeData.provider
 		if (!requestedProvider) {
 			statusMessage = 'Choose a service to connect.'
 			statusTone = 'info'
 			return
 		}
-		const parsed = readConnectOauthQueryConfig(url)
+		const parsed = readConnectOauthQueryConfig(url, pinnedProvider)
 		if (!parsed.ok) {
 			hasConfigError = true
 			statusMessage = parsed.error
@@ -320,17 +320,7 @@ export function ConnectOauthRoute({
 	const [initialFlow] = useState(() =>
 		toConnectOauthUi(
 			initialOauthState(
-				{
-					...initialData,
-					chooser: initialData.chooser
-						? {
-								options: withConnectOauthChooserOrg(
-									initialData.chooser.options,
-									flowOrg,
-								),
-							}
-						: undefined,
-				},
+				connectOauthDataWithChooserOrg(initialData, flowOrg),
 				currentHref,
 			),
 		),

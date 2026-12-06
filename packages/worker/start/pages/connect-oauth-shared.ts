@@ -317,15 +317,35 @@ export function withConnectOauthChooserOrg(
 	})
 }
 
+export function connectOauthDataWithChooserOrg(
+	data: ConnectOauthLoaderData,
+	orgSlug: string | null,
+): ConnectOauthLoaderData {
+	if (!data.chooser) return data
+	return {
+		...data,
+		chooser: {
+			...data.chooser,
+			options: withConnectOauthChooserOrg(data.chooser.options, orgSlug),
+		},
+	}
+}
+
 export function readConnectOauthQueryConfig(
 	url: URL,
+	pinnedProvider: string | null = null,
 ): ConnectOauthQueryConfigResult {
+	const params = pinnedProvider
+		? new URLSearchParams({ provider: pinnedProvider })
+		: url.searchParams
+	const scopesParam = url.searchParams.get('scopes')
+	if (pinnedProvider && scopesParam !== null) params.set('scopes', scopesParam)
 	const readRequired = (key: string) => {
-		const value = url.searchParams.get(key)
+		const value = params.get(key)
 		return value && value.trim() ? value.trim() : null
 	}
 	const readOptional = (key: string) => {
-		const value = url.searchParams.get(key)
+		const value = params.get(key)
 		return value && value.trim() ? value.trim() : null
 	}
 	const provider = readRequired('provider')

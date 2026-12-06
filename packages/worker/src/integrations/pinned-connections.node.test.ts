@@ -53,7 +53,7 @@ import {
 	planPinnedConnectionWipes,
 	wipePinnedConnectionsForMember,
 } from './pinned-connections.ts'
-import { getIntegrationCredentialCiphertexts, upsertOauthApp } from './repo.ts'
+import { upsertOauthApp } from './repo.ts'
 import { deleteOauthAppWithConnections } from './service.ts'
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
@@ -483,14 +483,18 @@ test('offboarding a Member deletes the connection and its stored tokens', async 
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
 	const readCiphertexts = () =>
-		getIntegrationCredentialCiphertexts({
-			db: t.db,
-			userId: t.personalOf('ann'),
-			name: saved.integrationName,
-		})
+		t.db
+			.prepare(
+				'SELECT access_token_encrypted, refresh_token_encrypted FROM user_integrations WHERE id = ?',
+			)
+			.bind(saved.credentialId)
+			.first<{
+				access_token_encrypted: string | null
+				refresh_token_encrypted: string | null
+			}>()
 	const before = await readCiphertexts()
-	expect(before?.accessTokenEncrypted).toBeTruthy()
-	expect(before?.refreshTokenEncrypted).toBeTruthy()
+	expect(before?.access_token_encrypted).toBeTruthy()
+	expect(before?.refresh_token_encrypted).toBeTruthy()
 	const fetchMock = stubUpstream(204)
 	await offboardOrgMember({
 		appDb: t.db,

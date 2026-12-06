@@ -5,6 +5,7 @@ import {
 } from '../client/routes/connect-oauth-config.ts'
 import {
 	buildConnectOauthAuthorizeUrl,
+	connectOauthDataWithChooserOrg,
 	readConnectOauthQueryConfig,
 } from './pages/connect-oauth-shared.ts'
 
@@ -77,6 +78,38 @@ const googlePersonalStored: StoredIntegrationConfig = {
 		},
 	},
 }
+
+test('a pinned connect link can select scopes but not override the team app', () => {
+	const url = new URL(
+		'/connect/oauth?provider=other&authorizeUrl=https://other.example/authorize&tokenUrl=https://other.example/token&scopes=email%20profile',
+		'https://kody.codes',
+	)
+	const parsed = readConnectOauthQueryConfig(url, 'google-personal')
+	if (!parsed.ok) throw new Error(parsed.error)
+	const config = mergeConnectOauthConfig({
+		queryConfig: parsed.value,
+		storedIntegration: googlePersonalStored,
+	})
+	expect(config).toMatchObject({
+		providerKey: 'google-personal',
+		authorizeUrl: googlePersonalStored.authorization?.authorizeUrl,
+		tokenUrl: googlePersonalStored.tokenUrl,
+		scopes: ['email', 'profile'],
+	})
+})
+
+test('binding a provider chooser to its org preserves pinned-only mode', () => {
+	const data = connectOauthDataWithChooserOrg(
+		{
+			ok: true,
+			provider: 'google',
+			integration: null,
+			chooser: { options: [], pinnedOnly: true },
+		},
+		'test-team',
+	)
+	expect(data.chooser?.pinnedOnly).toBe(true)
+})
 
 test('BYO Google connect with empty stored scopes fills openid defaults before authorize', async () => {
 	using _browser = installBrowserSession()
