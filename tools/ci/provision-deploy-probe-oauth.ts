@@ -204,24 +204,28 @@ const production = {
 export async function provisionProductionProbe(
 	input: {
 		packageImport?: string
+		replaceOAuth?: boolean
 		skipOAuth: boolean
 		startMeasurement: boolean
 	},
 	ops = production,
 ) {
+	if (input.skipOAuth && input.replaceOAuth)
+		throw new Error('Use either --skip-oauth or --replace-oauth, not both.')
 	const has = (name: string, kind: 'secret' | 'variable' = 'secret') => {
 		const exists = ops.exists(name, kind)
 		if (exists) ops.report(`Skipped existing production ${kind} ${name}.`)
 		return exists
 	}
-	const oauthStored = oauthNames.map((name) => has(name))
-	if (
-		!oauthStored.every(Boolean) &&
-		(input.skipOAuth || oauthStored.some(Boolean))
-	)
-		throw new Error(
-			'The production MCP OAuth secret set is incomplete. Provision all three together; do not mix OAuth grants.',
-		)
+	let needsConsent = true
+	if (!input.replaceOAuth) {
+		const oauthStored = oauthNames.map((name) => has(name))
+		needsConsent = !oauthStored.every(Boolean)
+		if (needsConsent && (input.skipOAuth || oauthStored.some(Boolean)))
+			throw new Error(
+				'The production MCP OAuth secret set is incomplete. Use --replace-oauth to replace all three together; do not mix OAuth grants.',
+			)
+	}
 	const hasImporter = has(importName)
 	const packageImport = input.packageImport
 	if (
@@ -255,7 +259,7 @@ export async function provisionProductionProbe(
 			}),
 		)
 	if (!hasImporter && packageImport) await store(importName, packageImport)
-	if (!oauthStored.every(Boolean)) {
+	if (needsConsent) {
 		const values = await ops.consent()
 		for (const [index, name] of oauthNames.entries())
 			await store(name, values[index]!)
@@ -274,6 +278,7 @@ if (isExecutedDirectly(import.meta.url)) {
 		const { values } = parseArgs({
 			options: {
 				'package-import': { type: 'string' },
+				'replace-oauth': { type: 'boolean', default: false },
 				'skip-oauth': { type: 'boolean', default: false },
 				'start-measurement': { type: 'boolean', default: false },
 			},
@@ -286,6 +291,7 @@ if (isExecutedDirectly(import.meta.url)) {
 			...(values['package-import']
 				? { packageImport: values['package-import'] }
 				: {}),
+			replaceOAuth: values['replace-oauth'],
 			skipOAuth: values['skip-oauth'],
 			startMeasurement: values['start-measurement'],
 		})

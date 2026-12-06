@@ -453,11 +453,10 @@ machine. Sign in as publishtest, confirm **release-probe-7c25** under
 **Organization**, and select **Approve connection**. Wait for the terminal to
 confirm storage. Do not paste the URL, callback, or any credentials into chat or
 the PR. If only some OAuth secrets exist, the helper stops rather than mixing
-grants. Clear the incomplete set before provisioning it again. It writes
-`DEPLOY_PROBE_MCP_CLIENT_ID`, `DEPLOY_PROBE_MCP_CLIENT_SECRET`, and
-`DEPLOY_PROBE_MCP_REFRESH_TOKEN`. Every write uses `kody:@kody/github/request`
-as `github-kody-bot` (dry run, then confirmation); the helper seals secret
-values locally and never prints them.
+grants. The helper writes `DEPLOY_PROBE_MCP_CLIENT_ID`,
+`DEPLOY_PROBE_MCP_CLIENT_SECRET`, and `DEPLOY_PROBE_MCP_REFRESH_TOKEN`. Every
+write uses `kody:@kody/github/request` as `github-kody-bot` (dry run, then
+confirmation); the helper seals secret values locally and never prints them.
 
 The production measurement workflow runs from `main` only. It does not expose
 production credentials to pull request code or promote Workers.
@@ -467,8 +466,14 @@ any rotated refresh token through the same bot, using the existing production
 `DEPLOY_KODY_API_TOKEN`. The workflows share the production queue so two jobs
 cannot consume and overwrite the grant concurrently. Missing credentials fail
 with the secret name; no static MCP bearer is accepted. If rotation storage
-fails, restore bot access before retrying. If Kody rejects the stored grant, run
-the consent helper again.
+fails, restore bot access before retrying. If Kody rejects the stored grant or
+the secret set is incomplete, run
+`node tools/ci/provision-deploy-probe-oauth.ts --replace-oauth` with the same
+logins and consent steps. This replaces all three OAuth secrets and cannot be
+combined with `--skip-oauth`. Make sure no production deployment or measurement
+is queued or running during replacement: GitHub updates the three secrets
+individually. If a write fails partway through, repeat replacement before
+resuming those workflows.
 
 On two consecutive live probe failures, Deploy sets
 `refs/heads/deploy-state/merge-freeze` and re-promotes the changed workers to

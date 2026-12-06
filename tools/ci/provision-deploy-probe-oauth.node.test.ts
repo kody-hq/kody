@@ -95,6 +95,39 @@ test.each([{ stored: [] }, { stored: oauthSecrets.slice(0, 1) }])(
 	},
 )
 
+test.each([{ stored: oauthSecrets }, { stored: oauthSecrets.slice(0, 1) }])(
+	'explicit replacement requests consent and stores all three OAuth secrets (%j)',
+	async ({ stored }) => {
+		const ops = fixture([
+			...stored,
+			'DEPLOY_KODY_API_TOKEN',
+			'DEPLOY_PROBE_API_TOKEN',
+			'DEPLOY_PROBE_PACKAGE_IMPORT',
+		])
+		await provisionProductionProbe(
+			{ replaceOAuth: true, skipOAuth: false, startMeasurement: false },
+			ops,
+		)
+		expect(ops.consent).toHaveBeenCalledTimes(1)
+		expect(ops.storeSecret.mock.calls).toEqual([
+			[oauthSecrets[0], 'id'],
+			[oauthSecrets[1], 'secret'],
+			[oauthSecrets[2], 'grant'],
+		])
+		expect(ops.mintOrgToken).not.toHaveBeenCalled()
+	},
+)
+
+test('replacement and skip-consent are mutually exclusive before accessing production', async () => {
+	const ops = fixture(oauthSecrets)
+	await expect(
+		provisionProductionProbe({ ...input, replaceOAuth: true }, ops),
+	).rejects.toThrow('Use either --skip-oauth or --replace-oauth, not both.')
+	expect(ops.exists).not.toHaveBeenCalled()
+	expect(ops.consent).not.toHaveBeenCalled()
+	expect(ops.storeSecret).not.toHaveBeenCalled()
+})
+
 test('initial setup consents once, stores the complete grant, and leaves measurement optional', async () => {
 	const ops = fixture([
 		'DEPLOY_KODY_API_TOKEN',
