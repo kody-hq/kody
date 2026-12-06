@@ -55,12 +55,16 @@ function releaseFixture(options?: {
 	failReadiness?: string
 	failPromotion?: string
 	failPromotionTimes?: number
+	/** The failing promotion call (1-based) that moves `latest` before it rejects. */
+	failingPromotionMovesLatestOn?: number
 	wrongHead?: string
 	dryRun?: boolean
 }) {
 	const events: Array<string> = []
 	let promotionFailuresRemaining =
 		options?.failPromotionTimes ?? Number.POSITIVE_INFINITY
+	let promotionFailures = 0
+	const latest = new Set(options?.latest)
 	const run = () =>
 		releaseCliPair({
 			version,
@@ -68,7 +72,7 @@ function releaseFixture(options?: {
 			dryRun: options?.dryRun ?? false,
 			async sleep() {},
 			readVersion(name, requested) {
-				if (requested === 'latest' && options?.latest?.includes(name)) {
+				if (requested === 'latest' && latest.has(name)) {
 					return { version, gitHead }
 				}
 				if (requested === version && options?.staged?.includes(name)) {
@@ -95,6 +99,10 @@ function releaseFixture(options?: {
 					promotionFailuresRemaining > 0
 				) {
 					promotionFailuresRemaining -= 1
+					promotionFailures += 1
+					if (promotionFailures === options?.failingPromotionMovesLatestOn) {
+						latest.add(args[2]!.slice(0, args[2]!.lastIndexOf('@')))
+					}
 					throw new Error('Promotion failed')
 				}
 			},
@@ -161,6 +169,21 @@ test('retries a transient promotion failure before succeeding', async () => {
 	})
 	await run()
 	expect(events.filter((event) => event.startsWith('npm '))).toEqual([
+		runtimePromotion,
+		runtimePromotion,
+		cliPromotion,
+	])
+})
+
+test('continues to the CLI when the final runtime promotion moves latest and then rejects', async () => {
+	const { events, run } = releaseFixture({
+		staged: [runtime, cliPackageName],
+		failPromotion: runtimePromotion,
+		failingPromotionMovesLatestOn: 3,
+	})
+	await run()
+	expect(events.filter((event) => event.startsWith('npm '))).toEqual([
+		runtimePromotion,
 		runtimePromotion,
 		runtimePromotion,
 		cliPromotion,

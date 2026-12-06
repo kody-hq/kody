@@ -302,23 +302,22 @@ test('local Kody log parser suppresses transient capability-proxy disconnect noi
 	const events: Array<DevEvent> = []
 	const parser = createLocalKodyLogParser((event) => events.push(event))
 	for (const line of [
-		'\u2718 [ERROR] ProxyWorker failed to forward POST /v1/capability-proxy/call',
-		'    Error: Network connection lost.',
+		'\u2718 [ERROR] Error inside ProxyWorker (the affected request failed; the dev server continues): POST http://127.0.0.1:8787/v1/capability-proxy/call (failed after 1 attempt): Network connection lost.',
 		'\u2718 [ERROR] real app error: Network connection lost',
 		'    at fetch (/app/index.ts:4:1)',
+		'\u2718 [ERROR] app error: upstream failed',
+		'    Error inside ProxyWorker: POST /v1/capability-proxy/call: Network connection lost.',
 	]) {
 		parser.push(line)
 	}
 	parser.flush()
-	assert.equal(events.length, 1)
-	assert.deepEqual(events[0], {
-		type: 'log',
-		source: 'workerd',
-		level: 'error',
-		message:
+	assert.deepEqual(
+		events.map((event) => (event.type === 'log' ? event.message : null)),
+		[
 			'real app error: Network connection lost\nat fetch (/app/index.ts:4:1)',
-		request: null,
-	})
+			'app error: upstream failed\nError inside ProxyWorker: POST /v1/capability-proxy/call: Network connection lost.',
+		],
+	)
 })
 
 test('parseWorkerdStdoutLine reads the dev entry cookie-drop report', () => {
