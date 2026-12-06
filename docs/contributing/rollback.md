@@ -411,32 +411,59 @@ final segment is the typed approval. The normal run records its Validate run ID
 so the label fits GitHub's 50-character limit. The label verifies the normal
 run's checked-out tree even if the PR has advanced.
 
-The saved package must import a second saved package and return
-`kody-deploy-probe-import-ok`. The production synthetic org is
-`release-probe-7c25`. Its production environment needs `DEPLOY_PROBE_API_TOKEN`
-(a separate org-bound token with `org:execute` and the package read/execute
-scopes) and `DEPLOY_PROBE_PACKAGE_IMPORT`. Set the UTC start in
-`DEPLOY_PROBE_MEASUREMENT_START` to collect hourly results for one week.
-
-To provision MCP, run `npm ci` on the PR branch and sign into the `kody` org
-with the Kody CLI using an account authorized to invoke `github-kody-bot`. Then
-run locally:
+The saved importer must import a second saved package and return
+`kody-deploy-probe-import-ok`. Run the following from the PR branch. For the
+first login, use a `kody` org account granted Execute on `@kody/github` and Use
+on the `github-kody-bot` OAuth credential, which must have GitHub access to
+manage `kody-hq/kody` production Actions settings. For the second login, use
+**publishtest**, Owner of `release-probe-7c25`. Use the appropriate browser
+account for each login; these are separate saved workspaces.
 
 ```sh
-node tools/ci/provision-deploy-probe-oauth.ts
+npm ci
+unset KODY_API_TOKEN DEPLOY_KODY_API_TOKEN
+node --import tsx packages/cli/src/bin.ts login --org kody --lifetime long
+node --import tsx packages/cli/src/bin.ts login --org release-probe-7c25 --lifetime long
+node tools/ci/provision-deploy-probe-oauth.ts --skip-oauth \
+  --package-import kody:@release-probe-7c25/probe-importer
 ```
 
-The helper dynamically registers **Kody production deployment probe** for
-`https://kody.codes/mcp`, with a callback at
+The helper mints separate org-bound tokens via `POST /v1/tokens?org=…`:
+
+- `DEPLOY_PROBE_API_TOKEN`: the synthetic org Owner's token, with `org:execute`,
+  `package:read`, and `package:execute`.
+- `DEPLOY_KODY_API_TOKEN`: the `kody` org operator's token, with `org:execute`,
+  `package:execute`, and `integration:use`. The helper tests that it can read
+  the production environment's GitHub secret public key through
+  `github-kody-bot` before storing it.
+
+The tokens are minted with the long lifetime, bounded by the issuing
+credential's expiry. Replace them before they expire. The helper stores the
+import as `DEPLOY_PROBE_PACKAGE_IMPORT` and skips existing settings without
+overwriting them. Add `--start-measurement` to set
+`DEPLOY_PROBE_MEASUREMENT_START` to the current UTC time for one week of hourly
+sampling. It is not required for the one-off probe.
+
+For initial OAuth provisioning, omit `--skip-oauth`. If none of the OAuth
+secrets are present, the helper dynamically registers **Kody production
+deployment probe** for `https://kody.codes/mcp`, with a callback at
 `http://127.0.0.1:<local-port>/oauth/callback`. Open the one-time
 `https://kody.codes/oauth/authorize` URL printed by the helper on the same
-machine. Sign in as Kent, confirm **release-probe-7c25** under **Organization**,
-and select **Approve connection**. Wait for the terminal to confirm storage. Do
-not paste the URL, callback, or any credentials into chat or the PR. The helper
-seals the client ID, client secret, and refresh token locally and writes
+machine. Sign in as publishtest, confirm **release-probe-7c25** under
+**Organization**, and select **Approve connection**. Wait for the terminal to
+confirm storage. Do not paste the URL, callback, or any credentials into chat or
+the PR. If only some OAuth secrets exist, the helper stops rather than mixing
+grants. Clear the incomplete set before provisioning it again. It writes
 `DEPLOY_PROBE_MCP_CLIENT_ID`, `DEPLOY_PROBE_MCP_CLIENT_SECRET`, and
-`DEPLOY_PROBE_MCP_REFRESH_TOKEN` to the production environment through
-`kody:@kody/github/request` as `github-kody-bot` (dry run, then confirmation).
+`DEPLOY_PROBE_MCP_REFRESH_TOKEN`. Every write uses `kody:@kody/github/request`
+as `github-kody-bot` (dry run, then confirmation); the helper seals secret
+values locally and never prints them.
+
+For a pre-merge smoke check, a repository maintainer or admin can add the
+`production-package-probe` label to PR #5914 after reviewing its head. The label
+runs both package lanes against current production, not a deployment. It does
+not promote Workers or modify production settings other than persisting a
+rotated OAuth refresh grant. This is not the post-promotion gate.
 
 Deploy and scheduled measurements exchange the grant once per run and persist
 any rotated refresh token through the same bot, using the existing production

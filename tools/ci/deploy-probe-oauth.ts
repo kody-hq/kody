@@ -2,7 +2,9 @@ import { spawnSync } from 'node:child_process'
 import { sealToRecipientPublicKey } from '../../packages/worker/src/credentials/sealed-box.ts'
 
 const secretPrefix = 'DEPLOY_PROBE_MCP_'
-const secretsPath = '/repos/kody-hq/kody/environments/production/secrets'
+const productionPath = '/repos/kody-hq/kody/environments/production'
+const secretsPath = `${productionPath}/secrets`
+const variablesPath = `${productionPath}/variables`
 const oauthTimeout = 15_000
 
 type ProbeOAuthClient = { client_id: string; client_secret: string }
@@ -57,7 +59,7 @@ export async function exchangeProbeOAuth(
 	}
 }
 
-function githubBot(code: string, params: unknown) {
+function githubBot(code: string, params: unknown, token?: string) {
 	const result = spawnSync(
 		process.execPath,
 		[
@@ -67,6 +69,10 @@ function githubBot(code: string, params: unknown) {
 			'execute',
 			'--org',
 			'kody',
+			'--mcp-url',
+			'https://kody.codes/mcp',
+			'--api-url',
+			'https://api.kody.codes',
 			'--credential',
 			'github=github-kody-bot',
 			'--json',
@@ -79,8 +85,8 @@ function githubBot(code: string, params: unknown) {
 			input: JSON.stringify(params),
 			env: {
 				...process.env,
-				...(process.env.DEPLOY_KODY_API_TOKEN
-					? { KODY_API_TOKEN: process.env.DEPLOY_KODY_API_TOKEN }
+				...(token || process.env.DEPLOY_KODY_API_TOKEN
+					? { KODY_API_TOKEN: token || process.env.DEPLOY_KODY_API_TOKEN }
 					: {}),
 			},
 			encoding: 'utf8',
@@ -101,9 +107,7 @@ function githubBot(code: string, params: unknown) {
 	return payload.structuredContent?.result
 }
 
-export async function storeProductionProbeSecret(name: string, value: string) {
-	if (!/^DEPLOY_PROBE_[A-Z_]+$/.test(name))
-		throw new Error('Only production probe secrets may be written.')
+function readProductionPublicKey(token?: string) {
 	const key = githubBot(
 		`import request from "kody:@kody/github/request";
 		export default async ({path}) => {
@@ -111,11 +115,59 @@ export async function storeProductionProbeSecret(name: string, value: string) {
 			return status === 200 ? {key: data.key, key_id: data.key_id} : null;
 		};`,
 		{ path: `${secretsPath}/public-key` },
+		token,
 	) as { key?: string; key_id?: string } | null
 	if (!key?.key || !key.key_id)
 		throw new Error(
 			'Could not read the production environment secret public key.',
 		)
+	return { key: key.key, keyId: key.key_id }
+}
+
+export function checkProductionProbeBot(token: string) {
+	readProductionPublicKey(token)
+}
+
+export function productionProbeSettingExists(
+	name: string,
+	kind: 'secret' | 'variable',
+) {
+	const root = kind === 'secret' ? secretsPath : variablesPath
+	const status = githubBot(
+		`import request from "kody:@kody/github/request";
+		export default async ({path}) => (await request({method: "GET", path})).status;`,
+		{ path: `${root}/${name}` },
+	)
+	if (status !== 200 && status !== 404)
+		throw new Error(
+			`Could not check production ${kind} ${name} via github-kody-bot.`,
+		)
+	return status === 200
+}
+
+export function startProductionProbeMeasurement(value: string) {
+	const status = githubBot(
+		`import request from "kody:@kody/github/request";
+		export default async ({path, body}) => {
+			const dryRun = await request({method: "POST", path, body, dryRun: true});
+			if (dryRun.status !== 0 || !dryRun.dryRun) return null;
+			return (await request({method: "POST", path, body, confirm: true})).status;
+		};`,
+		{
+			path: variablesPath,
+			body: { name: 'DEPLOY_PROBE_MEASUREMENT_START', value },
+		},
+	)
+	if (status !== 201)
+		throw new Error(
+			'Could not store production variable DEPLOY_PROBE_MEASUREMENT_START via github-kody-bot.',
+		)
+}
+
+export async function storeProductionProbeSecret(name: string, value: string) {
+	if (name !== 'DEPLOY_KODY_API_TOKEN' && !/^DEPLOY_PROBE_[A-Z_]+$/.test(name))
+		throw new Error('Only production probe secrets may be written.')
+	const key = readProductionPublicKey()
 	const sealed = sealToRecipientPublicKey(value, key.key)
 	const status = githubBot(
 		`import request from "kody:@kody/github/request";
@@ -128,7 +180,7 @@ export async function storeProductionProbeSecret(name: string, value: string) {
 		{
 			path: `${secretsPath}/${name}`,
 			body: {
-				key_id: key.key_id,
+				key_id: key.keyId,
 				encrypted_value: sealed,
 			},
 		},
@@ -159,7 +211,9 @@ export async function refreshProductionProbeAccessToken(
 		{ grant_type: 'refresh_token', refresh_token },
 		fetcher,
 	)
-	if (tokens.refreshToken && tokens.refreshToken !== refresh_token)
+	if (tokens.refreshToken && tokens.refreshToken !== refresh_token) {
 		await persist(name, tokens.refreshToken)
+		console.error('Production MCP OAuth refresh grant rotated and stored.')
+	}
 	return tokens.accessToken
 }

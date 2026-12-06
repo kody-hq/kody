@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
 	deployPackageProbeConfigFromEnv,
 	measurePackageProbe,
@@ -43,6 +44,7 @@ test.each([
 })
 
 test('refreshes the access token and persists a rotated grant before probing', async () => {
+	consoleError.mockImplementation(() => {})
 	const fetcher = vi.fn<typeof fetch>(async (input, init) => {
 		expect(String(input)).toBe(`${config.mcpOrigin}/oauth/token`)
 		expect(init?.redirect).toBe('error')
@@ -69,6 +71,9 @@ test('refreshes the access token and persists a rotated grant before probing', a
 		'rotated-grant',
 	)
 	expect(live).toEqual(config)
+	expect(consoleError).toHaveBeenCalledExactlyOnceWith(
+		'Production MCP OAuth refresh grant rotated and stored.',
+	)
 })
 
 test.each([
