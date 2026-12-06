@@ -16,6 +16,8 @@ import { loadConnectOauthChooser } from '#app/connect-oauth-chooser.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
+	AuthorizationError,
+	authorize,
 	listScopeIncludes,
 	loadResourceListScope,
 } from '#worker/authorization/authorize.ts'
@@ -88,6 +90,7 @@ export async function loadConnectOauthLoaderData(
 		appSlug?: string
 		platformSlug?: string
 		mode?: string
+		search?: Array<[string, string]>
 	},
 	authenticatedUser?: Awaited<ReturnType<typeof readAuthenticatedAppUser>>,
 ): Promise<ConnectOauthLoaderData> {
@@ -142,6 +145,23 @@ export async function loadConnectOauthLoaderData(
 			(connectionId != null
 				? listScopeIncludes(writeScope, connectionId)
 				: app != null && listScopeIncludes(writeScope, app.credentialId))
+		if (
+			!canWriteShared &&
+			!connectionId &&
+			!appSlug &&
+			providerKey &&
+			!orgApps.apps.some(
+				(app) => app.slug === providerKey || app.provider === providerKey,
+			) &&
+			new URLSearchParams(input.search).get('tokenUrl')?.trim()
+		) {
+			try {
+				await authorize(targetInput, 'integration:create')
+				canWriteShared = true
+			} catch (error) {
+				if (!(error instanceof AuthorizationError)) throw error
+			}
+		}
 	}
 	const intent = decideConnectIntent({
 		personal,

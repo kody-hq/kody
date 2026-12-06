@@ -331,7 +331,7 @@ test('a Member manages only their own credential through the team OAuth app', as
 	})
 	const visit = (
 		user: WebsiteUser,
-		query: { provider?: string; appSlug?: string; mode?: string },
+		query: Parameters<typeof loadConnectOauthLoaderData>[2],
 	) =>
 		loadConnectOauthLoaderData(
 			env,
@@ -371,6 +371,15 @@ test('a Member manages only their own credential through the team OAuth app', as
 	expect(
 		(await visit(teamMember, { provider: 'unknown' })).pinnedConnectError,
 	).toContain('Ask an Owner')
+	const setupSearch: Array<[string, string]> = [
+		['tokenUrl', githubApp.tokenUrl],
+	]
+	expect(
+		await visit(teamMember, { provider: 'new-app', search: setupSearch }),
+	).toMatchObject({ provider: 'new-app' })
+	expect(
+		await visit(teamMember, { provider: 'github', search: setupSearch }),
+	).toMatchObject({ pinnedConnect: pinned })
 	expect(
 		(await visit(teamMember, { mode: 'personal', provider: 'unknown' }))
 			.integration,
