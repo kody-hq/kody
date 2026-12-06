@@ -14,6 +14,7 @@
  */
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
+import { listKnownSecretNameReferences } from '#mcp/secrets/secret-name-references.ts'
 import { readVaultItemConfig } from '#mcp/secrets/vault-item-config.ts'
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import { isLiveRow, type OrgTransferPlan } from '#worker/org-transfer/plan.ts'
@@ -331,7 +332,8 @@ export async function reviewCredentialTransfer(input: {
 	] = await Promise.all([
 		rows(
 			db,
-			`SELECT m.id, m.package_id, m.need_key, m.target, m.credential_ids_json,
+			`SELECT m.id, m.package_id, m.need_key, m.target, m.person_user_id,
+				m.enablement_id, m.credential_ids_json,
 				p.name AS package_name
 			 FROM credential_mappings m
 			 LEFT JOIN saved_packages p ON p.id = m.package_id AND p.user_id = m.org_id
@@ -451,6 +453,20 @@ export async function reviewCredentialTransfer(input: {
 			input.credentialIds.has(id),
 		)
 		if (input.packageIds.has(packageId)) {
+			// A trigger mapping fails whole when one id is missing, so a
+			// mapping moves only with every credential it names.
+			const left = stringList(row['credential_ids_json']).filter(
+				(id) => !input.credentialIds.has(id),
+			)
+			if (left.length > 0) {
+				blockers.push({
+					code: 'credential_mapping_partial',
+					message: `${packageName} maps ${text(row, 'need_key')} to ${hits.map(nameOf).join(', ')} and ${left.length} credential(s) that stay in @${from.slug}; add them to credentialIds or remap the need first.`,
+					table: 'credential_mappings',
+					subject: `${packageName} ${text(row, 'need_key')}`,
+				})
+				continue
+			}
 			mappingsMoved.push({
 				id: text(row, 'id'),
 				package: movedPackageNames.get(packageId) ?? packageName,
@@ -470,22 +486,27 @@ export async function reviewCredentialTransfer(input: {
 			)
 		}
 	}
-	const targetMappingKeys = new Set(
-		targetMappings.map((row) => text(row, 'package_id')),
-	)
-	for (const mapping of mappingsMoved) {
-		const packageId = text(
-			mappings.find((row) => text(row, 'id') === mapping.id) ?? {},
-			'package_id',
+	// The unique key of a mapping row; only an exact match collides.
+	const mappingKey = (row: Record<string, unknown>) =>
+		JSON.stringify(
+			[
+				'package_id',
+				'need_key',
+				'target',
+				'person_user_id',
+				'enablement_id',
+			].map((column) => text(row, column)),
 		)
-		if (targetMappingKeys.has(packageId)) {
+	const targetMappingKeys = new Set(targetMappings.map(mappingKey))
+	for (const mapping of mappingsMoved) {
+		const row = mappings.find((entry) => text(entry, 'id') === mapping.id)
+		if (row && targetMappingKeys.has(mappingKey(row))) {
 			clashes.push({
 				code: 'credential_mapping_exists',
-				message: `@${to.slug} already holds credential mappings for ${mapping.package}; clear them before moving.`,
+				message: `@${to.slug} already holds a ${mapping.target} credential mapping for ${mapping.package} ${mapping.need}; clear it before moving.`,
 				table: 'credential_mappings',
-				subject: mapping.package,
+				subject: `${mapping.package} ${mapping.need}`,
 			})
-			targetMappingKeys.delete(packageId)
 		}
 	}
 
@@ -569,6 +590,35 @@ export async function reviewCredentialTransfer(input: {
 				`Webhook ${label} stays in @${from.slug} and verifies with ${nameOf(id)}; move its package in the same batch or rotate its signing secret first.`,
 			)
 		}
+	}
+
+	// Older webhooks and secret providers name the secret instead of its id.
+	const nameReferences = (
+		await Promise.all(
+			[...moved.values()].map(async (row) =>
+				(
+					await listKnownSecretNameReferences({
+						db,
+						orgId: from.id,
+						name: text(row, 'name'),
+					})
+				).map((reference) => ({ reference, name: text(row, 'name') })),
+			),
+		)
+	).flat()
+	for (const { reference, name } of nameReferences) {
+		if (input.packageIds.has(reference.package_id)) continue
+		used(
+			{
+				credential: name,
+				kind:
+					reference.kind === 'webhook-verification'
+						? 'webhook'
+						: 'secret_provider',
+				subject: reference.label,
+			},
+			`${reference.label} in @${from.slug} looks ${name} up by name; move its package in the same batch or point it at another secret first.`,
+		)
 	}
 
 	for (const row of providerBindings) {
@@ -740,8 +790,11 @@ export function buildCredentialTransferStatements(input: {
 	) {
 		statements.push(
 			db
+				// Ignored when an earlier transfer created it. A user bucket
+				// created since planning leaves the entry's bucket missing, so
+				// the deferred foreign key fails the batch instead.
 				.prepare(
-					`INSERT INTO secret_buckets (id, user_id, scope, binding_key, created_at, updated_at)
+					`INSERT OR IGNORE INTO secret_buckets (id, user_id, scope, binding_key, created_at, updated_at)
 					 VALUES (?, ?, 'user', '', ?, ?)`,
 				)
 				.bind(virtualId, plan.to.id, now, now),

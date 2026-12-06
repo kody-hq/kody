@@ -650,3 +650,110 @@ test('a credential dry run out of a large org scans every package that stays wit
 	)
 	expect(new Set(kvGets).size).toBe(kvGets.length)
 })
+
+test('a second credential lands in the bucket the first transfer created', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const move = async (id: string) => {
+		const planned = await transfer({
+			db,
+			from: src,
+			to: dst,
+			credentialIds: [id],
+			mode: 'dry-run',
+		})
+		expect(planned.refusals).toEqual([])
+		return await transfer({
+			db,
+			from: src,
+			to: dst,
+			credentialIds: [id],
+			mode: 'apply',
+			expectedFingerprint: planned.fingerprint,
+		})
+	}
+	expect((await move(credentialId)).outcome).toBe('applied')
+	sqlite
+		.prepare(
+			`INSERT INTO secret_entries (bucket_id, name, encrypted_value) VALUES ('bucket-user', 'SECOND_KEY', ?)`,
+		)
+		.run(
+			await encryptSecretValue(
+				cryptoEnv,
+				'second-value',
+				userSecretContext(src),
+			),
+		)
+	const second = await move(idOf(sqlite, 'SECOND_KEY'))
+	expect(second.failure).toBeNull()
+	expect(second.outcome).toBe('applied')
+	expect(
+		sqlite
+			.prepare(
+				`SELECT DISTINCT bucket_id FROM secret_entries WHERE name IN ('API_KEY', 'SECOND_KEY')`,
+			)
+			.all(),
+	).toHaveLength(1)
+})
+
+test('a partial trigger mapping and a webhook that names the secret block the move', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	sqlite
+		.prepare(
+			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+			 VALUES ('map-alpha', ?, ?, 'example', 'org', ?, ?, ?)`,
+		)
+		.run(
+			src,
+			pkgA,
+			JSON.stringify([credentialId, 'credential-staying']),
+			now,
+			now,
+		)
+	sqlite
+		.prepare(
+			`INSERT INTO webhook_endpoints (id, user_id, package_id, webhook_name, url_secret_hash, created_at, rotated_at, hmac_secret_name)
+			 VALUES ('hook-beta', ?, ?, 'events', 'hash-beta', ?, ?, 'API_KEY')`,
+		)
+		.run(src, pkgB, now, now)
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		packageIds: [pkgA],
+		mode: 'dry-run',
+	})
+	const codes = planned.refusals.map((finding) => finding.code)
+	expect(codes).toContain('credential_mapping_partial')
+	expect(
+		scopeOf(planned).credential_transfer!.source_users.map((user) => user.kind),
+	).toEqual(['webhook'])
+	expect(scopeOf(planned).credential_transfer!.mappings_moved).toEqual([])
+})
+
+test('a person-only mapping still leaves other runs auto-resolving the secret', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const need = {
+		key: 'example',
+		provider: 'example',
+		description: '',
+		multiple: false,
+	}
+	insertArtifact(sqlite, { kodyId: 'beta', needs: [need] })
+	sqlite
+		.prepare(
+			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, person_user_id, credential_ids_json, created_at, updated_at)
+			 VALUES ('map-ann', ?, ?, 'example', 'mine', 'person-ann', '[]', ?, ?)`,
+		)
+		.run(src, pkgB, now, now)
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	expect(scopeOf(planned).credential_transfer!.source_users).toEqual([
+		{ credential: 'API_KEY', kind: 'code', subject: '@bradhave/beta' },
+	])
+})
