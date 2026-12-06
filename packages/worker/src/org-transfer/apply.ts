@@ -35,6 +35,7 @@ export type OrgTransferAuditEvent = {
 	orgId: string
 	action: string
 	details: Record<string, unknown>
+	credentialId?: string
 }
 
 /**
@@ -128,6 +129,7 @@ export type OrgTransferScope = {
 	loadSnapshot?(input: {
 		from: OrgTransferOrg
 		to: OrgTransferOrg
+		actorUserId: string
 	}): Promise<OrgTransferSnapshot>
 	narrow(snapshot: OrgTransferSnapshot): OrgTransferSnapshot
 	/** Extra findings plus details folded into the fingerprinted summary. */
@@ -154,6 +156,7 @@ export type OrgTransferScope = {
 		now: string
 	}): Array<D1PreparedStatement>
 	auditActions: { out: string; in: string }
+	fenceIntegrationRefresh?: boolean
 	/**
 	 * Apply-only checks outside the fingerprint (budget-bound scans). Any
 	 * finding refuses the apply under the write lease.
@@ -273,13 +276,14 @@ async function planWithFingerprint(input: {
 	effects: OrgTransferEffects
 	from: OrgTransferOrg
 	to: OrgTransferOrg
+	actorUserId: string
 	skipOrphans: boolean
 	expectedFingerprint: string | undefined
 	scope?: OrgTransferScope
 }) {
 	const snapshot = await (
 		input.scope?.loadSnapshot ?? input.effects.loadSnapshot
-	)({ from: input.from, to: input.to })
+	)({ from: input.from, to: input.to, actorUserId: input.actorUserId })
 	const plan = await addStorageClashes(
 		input.effects,
 		planOrgTransfer(input.scope ? input.scope.narrow(snapshot) : snapshot),
@@ -390,6 +394,7 @@ export async function runOrgResourceTransfer(input: {
 			effects,
 			from,
 			to,
+			actorUserId: input.actorUserId,
 			skipOrphans: input.skipOrphans,
 			expectedFingerprint: input.expectedFingerprint,
 			scope: input.scope,
@@ -435,6 +440,7 @@ async function applyUnderLease(input: {
 		effects,
 		from,
 		to,
+		actorUserId: input.actorUserId,
 		skipOrphans: input.skipOrphans,
 		expectedFingerprint: input.expectedFingerprint,
 		scope,
@@ -602,6 +608,26 @@ async function applyUnderLease(input: {
 		const audit = effects.planAudit([
 			{ orgId: from.id, action: auditActions.out, details: auditDetails },
 			{ orgId: to.id, action: auditActions.in, details: auditDetails },
+			...(scope?.fenceIntegrationRefresh
+				? plan.moves.user_integrations.flatMap((row) => {
+						const credentialId = String(row['id'])
+						const connection = { from_org_id: from.id, to_org_id: to.id }
+						return [
+							{
+								orgId: from.id,
+								action: 'credential.transferred_out',
+								credentialId,
+								details: connection,
+							},
+							{
+								orgId: to.id,
+								action: 'credential.transferred_in',
+								credentialId,
+								details: connection,
+							},
+						]
+					})
+				: []),
 		])
 		await db.batch(
 			buildOrgTransferStatements({
@@ -611,6 +637,7 @@ async function applyUnderLease(input: {
 				cleanupOrphans,
 				now: input.now().toISOString(),
 				keepInternetVisibility: scope?.keepInternetVisibility === true,
+				fenceIntegrationRefresh: scope?.fenceIntegrationRefresh === true,
 				auditStatements: audit.statements,
 				pinnedWipeStatements: pinnedWipes.statements,
 				scopeStatements: scope?.statements({

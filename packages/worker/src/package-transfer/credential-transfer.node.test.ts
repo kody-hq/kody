@@ -3,9 +3,17 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
 import {
 	decryptSecretValue,
+	decryptUserOauthAccessToken,
+	decryptUserOauthRefreshToken,
 	encryptSecretValue,
+	userIntegrationCredentialContext,
 	userSecretContext,
 } from '#mcp/secrets/crypto.ts'
+import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
+import {
+	loadCredentialMappings,
+	resolveStoredMapping,
+} from '#worker/credentials/credential-mappings.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import { buildPublishedCredentialNeedsKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
@@ -26,15 +34,18 @@ import {
 	packageTransferScope,
 } from '#worker/package-transfer/run.ts'
 import {
+	connectionId,
 	createEffects,
 	dst,
 	env as cryptoEnv,
 	expectNoSecretMaterial,
+	insertPlatformConnection,
 	now,
 	pkgA,
 	pkgB,
 	pkgC,
 	plaintexts,
+	privateConnectionName,
 	seed,
 	src,
 } from '#worker/test-support/org-transfer.ts'
@@ -283,6 +294,114 @@ async function scanUsage(input: {
 function scopeOf(result: { summary: { scope?: Record<string, unknown> } }) {
 	return result.summary.scope as PackageTransferDetails
 }
+
+test('the workflow moves a platform grant and its package mapping intact, with per-connection audits', async () => {
+	const { db, sqlite } = await seedCredential()
+	await insertPlatformConnection(sqlite)
+	sqlite
+		.prepare(`INSERT INTO credential_mappings (
+		id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at
+	) VALUES ('connection-mapping', ?, ?, 'account', 'org', ?, ?, ?)`)
+		.run(src, pkgA, JSON.stringify([connectionId]), now, now)
+	const args = {
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [connectionId],
+		mode: 'dry-run' as const,
+	}
+	const blocked = await transfer(args)
+	expect(scopeOf(blocked).credential_transfer?.source_users).toEqual([
+		{
+			credential: privateConnectionName,
+			kind: 'mapping',
+			subject: '@bradhave/alpha account',
+		},
+	])
+	expect(blocked.refusals).toMatchObject([
+		{ code: 'credential_used_in_source' },
+	])
+	const planned = await transfer({ ...args, packageIds: [pkgA] })
+	expect(planned.refusals).toEqual([])
+	expect(scopeOf(planned).credential_transfer?.credentials).toMatchObject([
+		{
+			id: connectionId,
+			kind: 'oauth',
+			platform_app_slug: 'example',
+			account_label: 'example account',
+			requested_scopes: ['read', 'write'],
+			granted_scopes: ['read'],
+			grant_revision: expect.stringMatching(/^[0-9a-f]{64}$/),
+			from_owner: 'personal',
+		},
+	])
+	expectNoSecretMaterial(JSON.stringify(planned), sqlite)
+	const { step, outputs } = fakeStep()
+	const applied = await startWorkflow({
+		db,
+		credentialId: connectionId,
+		packageIds: [pkgA],
+		expectedFingerprint: planned.fingerprint,
+		step,
+	})
+	expect(applied.outcome).toBe('applied')
+	const stored = sqlite
+		.prepare('SELECT * FROM user_integrations WHERE id = ?')
+		.get(connectionId)!
+	expect(stored).toMatchObject({
+		user_id: dst,
+		account_label: 'example account',
+		scopes_json: '["read", "write"]',
+		granted_scopes_json: '["read"]',
+	})
+	const context = userIntegrationCredentialContext(dst, privateConnectionName)
+	expect(
+		await decryptUserOauthAccessToken(
+			cryptoEnv,
+			String(stored['access_token_encrypted']),
+			context,
+		),
+	).toBe(plaintexts.accessToken)
+	expect(
+		await decryptUserOauthRefreshToken(
+			cryptoEnv,
+			String(stored['refresh_token_encrypted']),
+			context,
+		),
+	).toBe(plaintexts.refreshToken)
+	const [mapping] = await loadCredentialMappings({
+		db,
+		orgId: dst,
+		packageId: pkgA,
+		personId: null,
+	})
+	const usable = await listOrgReachableCredentials({ db, orgId: dst })
+	expect(
+		resolveStoredMapping({
+			trigger: null,
+			mine: null,
+			org: mapping?.credentialIds ?? null,
+			usable,
+			accepts: (credential) =>
+				credential.kind === 'oauth' && credential.provider === 'example',
+		}),
+	).toMatchObject({ status: 'ready', credentials: [{ id: connectionId }] })
+	expect(
+		await loadCredentialMappings({
+			db,
+			orgId: src,
+			packageId: pkgA,
+			personId: null,
+		}),
+	).toEqual([])
+	const audit = JSON.stringify(
+		sqlite.prepare('SELECT * FROM org_audit_outbox').all(),
+	)
+	expect(audit).toContain('credential.transferred_out')
+	expect(audit).toContain('credential.transferred_in')
+	expect(audit).toContain(connectionId)
+	expectNoSecretMaterial(JSON.stringify({ applied, outputs, audit }), sqlite)
+})
 
 test('a personal secret moves to an org, keeps its id and limits, and never surfaces its value', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
@@ -584,6 +703,7 @@ test('a package dry run reports credentials used through imports, and unknown wh
 		}),
 	)
 	const { uses: use, warnings } = await movedPackagesCredentialUse({
+		actorUserId: 'person-brad',
 		env: testEnv(db),
 		fromOrgId: src,
 		fromSlug: 'bradhave',
@@ -1210,6 +1330,7 @@ function workflowTransfer(db: D1Database, nowMs?: () => number) {
 async function startWorkflow(input: {
 	db: D1Database
 	credentialId: string
+	packageIds?: Array<string>
 	expectedFingerprint: string
 	step: ReturnType<typeof fakeStep>['step']
 	nowMs?: () => number
@@ -1225,7 +1346,7 @@ async function startWorkflow(input: {
 			baseUrl: 'https://kody.test',
 			fromOrgId: src,
 			toOrgId: dst,
-			packageIds: [],
+			packageIds: input.packageIds ?? [],
 			credentialIds: [input.credentialId],
 			expectedFingerprint: input.expectedFingerprint,
 		},

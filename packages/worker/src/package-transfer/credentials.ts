@@ -9,10 +9,11 @@
  *
  * The entry row moves as is, so its id, kind, provider, host approvals,
  * capabilities, allowed packages and fill placement carry over exactly.
- * Local reads and raw signing reset to off. OAuth connections and MCP
- * servers do not move (reconnect them in the target).
+ * Local reads and raw signing reset to off. Platform OAuth connections
+ * keep their grant and id; BYO OAuth connections and MCP servers stay.
  */
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
 import { listKnownSecretNameReferences } from '#mcp/secrets/secret-name-references.ts'
 import { readVaultItemConfig } from '#mcp/secrets/vault-item-config.ts'
@@ -77,16 +78,42 @@ export async function loadCredentialTransferSourceRows(input: {
 	db: D1Database
 	fromOrgId: string
 	credentialIds: ReadonlySet<string>
+	actorUserId?: string
 }) {
 	const idsJson = JSON.stringify([...input.credentialIds])
-	const entries = await rows(
+	const canReadSource = await canReadCredentialTransferSource(
 		input.db,
-		`SELECT e.rowid AS __rowid, e.* FROM secret_entries e
-		 JOIN secret_buckets b ON b.id = e.bucket_id
-		 WHERE b.user_id = ?1 AND ${inJson('e.id', '?2')}`,
 		input.fromOrgId,
-		idsJson,
+		input.actorUserId,
 	)
+	const [integrations, entries] = await Promise.all([
+		rows(
+			input.db,
+			`SELECT i.rowid AS __rowid, i.* FROM user_integrations i
+			 WHERE ${inJson('i.id', '?2')} AND (
+			   (i.user_id = ?1 AND ?3 = 1) OR (
+			     i.app_owner_id = ?1 AND i.user_id <> ?1 AND i.user_id = (
+			       SELECT COALESCE(NULLIF(TRIM(personal_org_id), ''), stable_user_id)
+			       FROM users WHERE stable_user_id = ?4 AND deleted_at IS NULL
+			     )
+			   )
+			 )`,
+			input.fromOrgId,
+			idsJson,
+			Number(canReadSource),
+			input.actorUserId ?? null,
+		),
+		canReadSource
+			? rows(
+					input.db,
+					`SELECT e.rowid AS __rowid, e.* FROM secret_entries e
+					 JOIN secret_buckets b ON b.id = e.bucket_id
+					 WHERE b.user_id = ?1 AND ${inJson('e.id', '?2')}`,
+					input.fromOrgId,
+					idsJson,
+				)
+			: [],
+	])
 	const buckets = await rows(
 		input.db,
 		`SELECT rowid AS __rowid, * FROM secret_buckets
@@ -94,7 +121,7 @@ export async function loadCredentialTransferSourceRows(input: {
 		input.fromOrgId,
 		JSON.stringify([...new Set(entries.map((row) => text(row, 'bucket_id')))]),
 	)
-	return { entries, buckets }
+	return { entries, buckets, integrations }
 }
 
 /** A row that stands for the bucket the batch creates. */
@@ -139,6 +166,33 @@ function notMovableReason(
 	return null
 }
 
+function integrationNotMovableReason(row: OrgTransferRow): string | null {
+	if (!isLiveRow(row)) {
+		return 'it is deleted or being deleted'
+	}
+	if (row['app_slug'] != null) {
+		const reason =
+			row['app_owner_id'] != null && row['app_owner_id'] !== row['user_id']
+				? 'it is pinned to an external OAuth app'
+				: 'it uses a bring-your-own OAuth app'
+		return `${reason}; move the OAuth app via full org transfer or reconnect in the target (full org transfer does not carry pinned member grants)`
+	}
+	if (!text(row, 'platform_app_slug'))
+		return 'it does not use a platform OAuth app'
+	if (
+		!row['connected_at'] ||
+		!text(row, 'access_token_encrypted') ||
+		row['auth_failed_at'] != null
+	) {
+		return 'it does not have a usable grant; reconnect it first'
+	}
+	return null
+}
+
+export function movedCredentialRows(plan: OrgTransferPlan) {
+	return [...plan.moves.secret_entries, ...plan.moves.user_integrations]
+}
+
 /** Keeps the movable selected entries and their buckets for the planner. */
 export function narrowCredentialTransferRows(
 	snapshot: OrgTransferSnapshot,
@@ -157,6 +211,12 @@ export function narrowCredentialTransferRows(
 		secret_entries: entries,
 		secret_buckets: [...buckets.values()].filter((row) =>
 			bucketIds.has(text(row, 'id')),
+		),
+		user_integrations: snapshot.source.user_integrations.filter(
+			(row) =>
+				credentialIds.has(text(row, 'id')) &&
+				text(row, 'user_id') === snapshot.from.id &&
+				integrationNotMovableReason(row) === null,
 		),
 	}
 }
@@ -187,7 +247,12 @@ export type CredentialTransferCredential = {
 	local_reads: 'off' | 'reset_off'
 	raw_signing: 'off' | 'reset_off'
 	/** The entry's last write, so a change after the dry run is plan drift. */
-	updated_at: string
+	updated_at?: string
+	platform_app_slug?: string
+	account_label?: string | null
+	requested_scopes?: Array<string>
+	granted_scopes?: Array<string> | null
+	grant_revision?: string
 }
 
 export type CredentialTransferSourceUser = {
@@ -238,6 +303,15 @@ async function personalOrgPersons(db: D1Database, orgIds: Array<string>) {
 	return new Map(found.map((row) => [row.org_id, row.person]))
 }
 
+export async function canReadCredentialTransferSource(
+	db: D1Database,
+	fromOrgId: string,
+	actorUserId: string | undefined,
+) {
+	const fromPerson = (await personalOrgPersons(db, [fromOrgId])).get(fromOrgId)
+	return !fromPerson || fromPerson === actorUserId
+}
+
 export async function reviewCredentialTransfer(input: {
 	env: Env
 	plan: OrgTransferPlan
@@ -258,7 +332,6 @@ export async function reviewCredentialTransfer(input: {
 	const blockers: Array<OrgTransferFinding> = []
 	const warnings: Array<OrgTransferFinding> = []
 	const ids = [...input.credentialIds].toSorted()
-	const idsJson = JSON.stringify(ids)
 	const packageIdsJson = JSON.stringify([...input.packageIds])
 
 	const buckets = new Map(
@@ -269,31 +342,51 @@ export async function reviewCredentialTransfer(input: {
 			.filter((row) => input.credentialIds.has(text(row, 'id')))
 			.map((row) => [text(row, 'id'), row]),
 	)
-	const moved = new Map(
-		plan.moves.secret_entries.map((row) => [text(row, 'id'), row]),
+	const integrationById = new Map(
+		snapshot.source.user_integrations.map((row) => [text(row, 'id'), row]),
 	)
-	const nameOf = (id: string) => text(entryById.get(id) ?? {}, 'name') || id
+	const moved = new Map(
+		movedCredentialRows(plan).map((row) => [text(row, 'id'), row]),
+	)
+	const movedIds = new Set(moved.keys())
+	const idsJson = JSON.stringify([...movedIds])
+	const nameOf = (id: string) => text(moved.get(id) ?? {}, 'name') || id
 	for (const id of ids) {
 		const entry = entryById.get(id)
-		if (!entry) {
+		const integration = integrationById.get(id)
+		if (!entry && !integration) {
 			blockers.push({
 				code: 'credential_not_in_source',
-				message: `Credential ${id} is not a secret of @${from.slug}. OAuth connections and MCP servers do not move; reconnect them in @${to.slug}.`,
-				table: 'secret_entries',
+				message: `Credential ${id} is not a selectable secret or OAuth connection of @${from.slug}. Only its owner can select a personal credential; MCP servers must reconnect in @${to.slug}.`,
 				subject: id,
 			})
 			continue
 		}
-		const reason = notMovableReason(
-			entry,
-			buckets.get(text(entry, 'bucket_id')),
-		)
+		const reason = integration
+			? integrationNotMovableReason(integration)
+			: entry && notMovableReason(entry, buckets.get(text(entry, 'bucket_id')))
 		if (reason) {
+			const name = text((integration ?? entry)!, 'name')
 			blockers.push({
 				code: 'credential_not_movable',
-				message: `Credential ${nameOf(id)} cannot move: ${reason}.`,
-				table: 'secret_entries',
-				subject: nameOf(id),
+				message: `Credential ${name} cannot move: ${reason}.`,
+				table: integration ? 'user_integrations' : 'secret_entries',
+				subject: name,
+			})
+		}
+	}
+	for (const row of plan.moves.user_integrations) {
+		const name = text(row, 'name')
+		if (
+			snapshot.target.mcp_server_settings.some(
+				(server) => text(server, 'name') === name && isLiveRow(server),
+			)
+		) {
+			clashes.push({
+				code: 'target_row_exists',
+				message: `@${to.slug} already has an MCP server named ${name}. Rename it or the connection before moving.`,
+				table: 'mcp_server_settings',
+				subject: name,
 			})
 		}
 	}
@@ -435,13 +528,13 @@ export async function reviewCredentialTransfer(input: {
 		const packageId = text(row, 'package_id')
 		const packageName = text(row, 'package_name') || packageId
 		const hits = stringList(row['credential_ids_json']).filter((id) =>
-			input.credentialIds.has(id),
+			movedIds.has(id),
 		)
 		if (input.packageIds.has(packageId)) {
 			// A trigger mapping fails whole when one id is missing, so a
 			// mapping moves only with every credential it names.
 			const left = stringList(row['credential_ids_json']).filter(
-				(id) => !input.credentialIds.has(id),
+				(id) => !movedIds.has(id),
 			)
 			if (left.length > 0) {
 				blockers.push({
@@ -548,7 +641,7 @@ export async function reviewCredentialTransfer(input: {
 		}
 		const app = `@${text(row, 'org_username')}/${text(row, 'kody_id')}`
 		for (const id of stringList(row['credential_ids_json']).filter((id) =>
-			input.credentialIds.has(id),
+			movedIds.has(id),
 		)) {
 			used(
 				{
@@ -569,7 +662,7 @@ export async function reviewCredentialTransfer(input: {
 			'previous_hmac_credential_id',
 		]) {
 			const id = text(row, column)
-			if (!input.credentialIds.has(id)) continue
+			if (!movedIds.has(id)) continue
 			used(
 				{ credential: nameOf(id), kind: 'webhook', subject: label },
 				`Webhook ${label} stays in @${from.slug} and verifies with ${nameOf(id)}; move its package in the same batch or rotate its signing secret first.`,
@@ -580,7 +673,7 @@ export async function reviewCredentialTransfer(input: {
 	// Older webhooks and secret providers name the secret instead of its id.
 	const nameReferences = (
 		await Promise.all(
-			[...moved.values()].map(async (row) =>
+			plan.moves.secret_entries.map(async (row) =>
 				(
 					await listKnownSecretNameReferences({
 						db,
@@ -639,6 +732,7 @@ export async function reviewCredentialTransfer(input: {
 	for (const [id, row] of [...moved].toSorted(([a], [b]) =>
 		a.localeCompare(b),
 	)) {
+		const platformAppSlug = text(row, 'platform_app_slug')
 		const optIn = placementOptIns.find(
 			(entry) => text(entry, 'credential_id') === id,
 		)
@@ -659,12 +753,16 @@ export async function reviewCredentialTransfer(input: {
 		credentials.push({
 			id,
 			name: text(row, 'name'),
-			kind: text(row, 'kind') || 'secret',
+			kind: platformAppSlug ? 'oauth' : text(row, 'kind') || 'secret',
 			provider: row['provider'] == null ? null : text(row, 'provider'),
 			from_owner: fromPerson !== null ? 'personal' : 'org',
 			to_owner: toPerson !== null ? 'personal' : 'org',
-			allowed_hosts: stringList(row['allowed_hosts']),
-			allowed_packages: stringList(row['allowed_packages']),
+			allowed_hosts: stringList(
+				row[platformAppSlug ? 'required_hosts_json' : 'allowed_hosts'],
+			),
+			allowed_packages: stringList(
+				row[platformAppSlug ? 'allowed_packages_json' : 'allowed_packages'],
+			),
 			placement: parseJson(row['placement_json']),
 			placement_origin:
 				row['placement_origin'] == null ? null : text(row, 'placement_origin'),
@@ -678,7 +776,24 @@ export async function reviewCredentialTransfer(input: {
 				: null,
 			local_reads: localReads,
 			raw_signing: rawSigning,
-			updated_at: text(row, 'updated_at'),
+			...(platformAppSlug
+				? {
+						platform_app_slug: platformAppSlug,
+						account_label:
+							row['account_label'] == null ? null : text(row, 'account_label'),
+						requested_scopes: stringList(row['scopes_json']),
+						granted_scopes:
+							row['granted_scopes_json'] == null
+								? null
+								: stringList(row['granted_scopes_json']),
+						grant_revision: await sha256Hex(
+							JSON.stringify([
+								row['access_token_encrypted'] ?? null,
+								row['refresh_token_encrypted'] ?? null,
+							]),
+						),
+					}
+				: { updated_at: text(row, 'updated_at') }),
 		})
 	}
 
@@ -706,7 +821,7 @@ export function buildCredentialTransferStatements(input: {
 }): Array<D1PreparedStatement> {
 	const { db, plan, details, now } = input
 	const statements: Array<D1PreparedStatement> = []
-	const movedIds = plan.moves.secret_entries.map((row) => text(row, 'id'))
+	const movedIds = movedCredentialRows(plan).map((row) => text(row, 'id'))
 	if (movedIds.length === 0) return statements
 	const virtualId = credentialTransferTargetBucketId(plan.to.id)
 	if (

@@ -141,6 +141,7 @@ export function buildOrgTransferStatements(input: {
 	pinnedWipeStatements?: Array<D1PreparedStatement>
 	/** Selected-package transfer keeps each package's internet visibility. */
 	keepInternetVisibility?: boolean
+	fenceIntegrationRefresh?: boolean
 	/** Scope rows (package redirects, transfer record), before the audit rows. */
 	scopeStatements?: Array<D1PreparedStatement>
 }): Array<D1PreparedStatement> {
@@ -256,6 +257,38 @@ export function buildOrgTransferStatements(input: {
 		'webhook_endpoints',
 	] as const) {
 		for (const row of plan.moves[table]) {
+			if (table === 'user_integrations' && input.fenceIntegrationRefresh) {
+				// A refresh can rotate the grant without taking the org write lease.
+				// Abort if the grant changed after review or a refresh holder can
+				// still save it. Even an expired lease can authorize a token write.
+				statements.push(
+					db
+						.prepare(
+							`SELECT CASE WHEN NOT EXISTS (
+							SELECT 1 FROM user_integrations
+							WHERE rowid = ? AND user_id = ? AND id = ? AND name = ?
+								AND deleted_at IS NULL AND deleting_at IS NULL
+								AND platform_app_slug IS ? AND app_slug IS NULL
+								AND auth_failed_at IS NULL
+								AND account_label IS ? AND scopes_json IS ? AND granted_scopes_json IS ?
+								AND access_token_encrypted IS ? AND refresh_token_encrypted IS ?
+								AND token_refresh_lease_id IS NULL
+						) THEN json('connection refresh conflict') END`,
+						)
+						.bind(
+							row.__rowid,
+							fromId,
+							row['id'],
+							row['name'],
+							row['platform_app_slug'],
+							row['account_label'] ?? null,
+							row['scopes_json'] ?? null,
+							row['granted_scopes_json'] ?? null,
+							row['access_token_encrypted'] ?? null,
+							row['refresh_token_encrypted'] ?? null,
+						),
+				)
+			}
 			const assignments: Record<string, string> = { ...sealedFor(table, row) }
 			const logoKey = logoKeys.get(`${table}:${row.__rowid}`)
 			if (logoKey) assignments.logo_key = logoKey
