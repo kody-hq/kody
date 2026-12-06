@@ -18,6 +18,8 @@ import {
 	buildPublishedSourceSnapshotKvKey,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { scanCredentialSourceUsage } from '#worker/package-transfer/credentials.ts'
+import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	dst,
 	now,
@@ -314,6 +316,74 @@ test.each([
 		])
 	},
 )
+
+test('a republished importer matches a redirected need to the recorded dependency', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	consoleWarn.mockImplementation(() => {})
+	const oldName = '@haveman/gamma'
+	sqlite.exec(`
+		INSERT INTO package_owner_redirects
+			(old_owner_id, old_slug, package_id, transfer_id, created_at)
+		VALUES ('${dst}', 'gamma', '${pkgC}', 'fixture-transfer', '${now}');
+		INSERT INTO secret_buckets (id, user_id, scope, binding_key)
+		VALUES ('importer-key', '${src}', 'package', '${pkgB}');
+		INSERT INTO secret_entries (bucket_id, name, encrypted_value, provider)
+		VALUES ('importer-key', 'example', 'fixture-value', 'example');
+	`)
+	await expect(
+		resolveSavedPackageImport({
+			db,
+			userId: src,
+			specifier: `kody:${oldName}`,
+		}),
+	).resolves.toMatchObject({
+		row: { id: pkgC, name: gammaDependency.packageName },
+	})
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'package-import-redirect',
+		expect.objectContaining({ deprecation: expect.stringContaining(oldName) }),
+	)
+	const need = {
+		key: 'example',
+		provider: 'example',
+		description: 'Example.',
+		multiple: false,
+	}
+	insertArtifact(sqlite, { kodyId: 'gamma', needs: [need] })
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		dependencies: [gammaDependency],
+		needs: [{ ...need, from: oldName }],
+	})
+	const args = {
+		env: testEnv(db),
+		from: { id: src, slug: 'source-fixture' },
+		credentialIds: new Set([credentialId]),
+		packageIds: new Set([pkgA, pkgC]),
+		cursor: null,
+	}
+	const { source_users, unknown, digests } =
+		await scanCredentialSourceUsage(args)
+	expect(unknown).toEqual([])
+	expect(source_users).toEqual([
+		{
+			credential: 'API_KEY',
+			kind: 'code',
+			subject: `@bradhave/beta through ${oldName}`,
+		},
+	])
+	sqlite.exec(
+		`DELETE FROM package_owner_redirects WHERE transfer_id = 'fixture-transfer'`,
+	)
+	const rescanned = await scanCredentialSourceUsage(args)
+	expect(rescanned.digests).not.toEqual(digests)
+	expect(rescanned.unknown).toEqual([
+		{
+			package: '@bradhave/beta',
+			reason: `could not identify the credential need's declaring package: ${oldName}`,
+		},
+	])
+})
 
 test('a legacy importer resolves a republished dependency without its old nested pins', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()

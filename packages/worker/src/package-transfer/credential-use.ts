@@ -89,6 +89,7 @@ type Dependency = {
 	sourceId: string
 	publishedCommit: string
 	name: string
+	packageId: string | null
 }
 
 type MappingRow = {
@@ -117,7 +118,15 @@ function parseDependencies(json: string): Array<Dependency> | null {
 					: typeof record['kodyId'] === 'string'
 						? record['kodyId']
 						: sourceId
-			return [{ sourceId, publishedCommit, name }]
+			const packageId = record['packageId']
+			return [
+				{
+					sourceId,
+					publishedCommit,
+					name,
+					packageId: typeof packageId === 'string' ? packageId : null,
+				},
+			]
 		})
 	} catch {
 		return null
@@ -156,7 +165,7 @@ async function rows<T>(
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 13
+export const credentialUseScannerVersion = 14
 export const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -197,24 +206,30 @@ export async function scanPackagesCredentialUse(input: {
 	if (input.packages.length === 0) return []
 	const sourceIdsJson = JSON.stringify(input.packages.map((p) => p.sourceId))
 	const packageIdsJson = JSON.stringify(input.packages.map((p) => p.id))
-	const [sources, artifacts, mappings, packageKeyRows, publishedSources] =
-		await Promise.all([
-			rows<{
-				id: string
-				published_commit: string | null
-				serving_commit: string | null
-				updated_at: string | null
-			}>(
-				db,
-				`SELECT id, published_commit, serving_commit, updated_at FROM entity_sources
+	const [
+		sources,
+		artifacts,
+		mappings,
+		packageKeyRows,
+		publishedSources,
+		redirects,
+	] = await Promise.all([
+		rows<{
+			id: string
+			published_commit: string | null
+			serving_commit: string | null
+			updated_at: string | null
+		}>(
+			db,
+			`SELECT id, published_commit, serving_commit, updated_at FROM entity_sources
 			 WHERE user_id = ?1 AND entity_kind = 'package'
 			   AND id IN (SELECT value FROM json_each(?2))`,
-				input.ownerId,
-				sourceIdsJson,
-			),
-			rows<ArtifactRow>(
-				db,
-				`SELECT a.source_id, a.published_commit, a.kv_key, a.dependencies_json,
+			input.ownerId,
+			sourceIdsJson,
+		),
+		rows<ArtifactRow>(
+			db,
+			`SELECT a.source_id, a.published_commit, a.kv_key, a.dependencies_json,
 			   a.bundle_sha256, a.updated_at
 			 FROM published_bundle_artifacts a
 			 JOIN entity_sources s ON s.id = a.source_id AND s.user_id = a.user_id
@@ -222,32 +237,32 @@ export async function scanPackagesCredentialUse(input: {
 			   AND a.source_id IN (SELECT value FROM json_each(?2))
 			   AND (s.serving_commit IS NULL OR a.published_commit = s.serving_commit)
 			 ORDER BY a.source_id, a.kv_key`,
-				input.ownerId,
-				sourceIdsJson,
-			),
-			rows<MappingRow>(
-				db,
-				`SELECT package_id, need_key, target, person_user_id, enablement_id, credential_ids_json
+			input.ownerId,
+			sourceIdsJson,
+		),
+		rows<MappingRow>(
+			db,
+			`SELECT package_id, need_key, target, person_user_id, enablement_id, credential_ids_json
 			 FROM credential_mappings
 			 WHERE org_id = ?1 AND package_id IN (SELECT value FROM json_each(?2))
 			 ORDER BY package_id, need_key, target, person_user_id, enablement_id`,
-				input.ownerId,
-				packageIdsJson,
-			),
-			// Keys bound to each package take part in its auto-resolve and shadow
-			// an org secret of the same name, as in a run.
-			rows<{
-				id: string
-				name: string
-				kind: string
-				provider: string | null
-				allowed_hosts: string
-				package_id: string
-				expires_at: string | null
-				bucket_expires_at: string | null
-			}>(
-				db,
-				`SELECT e.id, e.name, e.kind, e.provider, e.allowed_hosts,
+			input.ownerId,
+			packageIdsJson,
+		),
+		// Keys bound to each package take part in its auto-resolve and shadow
+		// an org secret of the same name, as in a run.
+		rows<{
+			id: string
+			name: string
+			kind: string
+			provider: string | null
+			allowed_hosts: string
+			package_id: string
+			expires_at: string | null
+			bucket_expires_at: string | null
+		}>(
+			db,
+			`SELECT e.id, e.name, e.kind, e.provider, e.allowed_hosts,
 				b.binding_key AS package_id, e.expires_at, b.expires_at AS bucket_expires_at
 			 FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
 			 WHERE b.user_id = ?1 AND b.scope = 'package'
@@ -255,29 +270,49 @@ export async function scanPackagesCredentialUse(input: {
 			   AND e.id IS NOT NULL
 			   AND e.encrypted_value IS NOT NULL AND e.encrypted_value != ''
 			 ORDER BY b.binding_key, e.name`,
-				input.ownerId,
-			),
-			// Permanent: snapshot closure reconstruction follows current imports,
-			// including transitive imports absent from recorded bundle metadata.
-			rows<{
-				id: string
-				name: string
-				source_id: string
-				published_commit: string | null
-				serving_commit: string | null
-				held_commit: string | null
-			}>(
-				db,
-				`SELECT p.id, p.name, p.source_id, s.published_commit,
+			input.ownerId,
+		),
+		// Permanent: snapshot closure reconstruction follows current imports,
+		// including transitive imports absent from recorded bundle metadata.
+		rows<{
+			id: string
+			name: string
+			source_id: string
+			published_commit: string | null
+			serving_commit: string | null
+			held_commit: string | null
+		}>(
+			db,
+			`SELECT p.id, p.name, p.source_id, s.published_commit,
 					s.serving_commit, s.held_commit
 			 FROM saved_packages p
 			 LEFT JOIN entity_sources s ON s.id = p.source_id AND s.user_id = p.user_id
 			   AND s.deleted_at IS NULL
 			 WHERE p.user_id = ?1 AND p.deleted_at IS NULL
-			 ORDER BY p.name, p.source_id`,
-				input.ownerId,
-			),
-		])
+				ORDER BY p.name, p.source_id`,
+			input.ownerId,
+		),
+		rows<{ name: string; package_id: string }>(
+			db,
+			`WITH active_orgs AS (
+					SELECT id, slug FROM orgs WHERE deleted_at IS NULL AND suspended_at IS NULL
+				), claimed_handles AS (
+					SELECT h.handle, h.org_id FROM handles h JOIN active_orgs o ON o.id = h.org_id
+				), owner_names AS (
+					SELECT handle, org_id FROM claimed_handles
+					UNION ALL
+					SELECT slug, id FROM active_orgs
+					WHERE slug NOT IN (SELECT handle FROM claimed_handles)
+				)
+				SELECT '@' || n.handle || '/' || r.old_slug AS name, r.package_id
+				FROM saved_packages p
+				JOIN package_owner_redirects r ON r.package_id = p.id
+				JOIN owner_names n ON n.org_id = r.old_owner_id
+				WHERE p.user_id = ?1 AND p.deleted_at IS NULL AND r.old_owner_id != ?1
+				ORDER BY name, r.package_id`,
+			input.ownerId,
+		),
+	])
 	// Needs are read at the commit runtime serves (`servingCommitForSource`).
 	const servingCommit = new Map(
 		sources.map((row) => [row.id, row.serving_commit ?? row.published_commit]),
@@ -476,13 +511,16 @@ export async function scanPackagesCredentialUse(input: {
 		.map((c) => [c.id, c.name, c.kind, c.provider, c.hosts, c.scope, c.expired])
 		.toSorted((a, b) => String(a[0]).localeCompare(String(b[0])))
 	const publishedSourcesDigest = await sha256Hex(
-		JSON.stringify(publishedSources),
+		JSON.stringify([publishedSources, redirects]),
 	)
 	const packageIdByName = new Map(
 		publishedSources.map((pkg) => [pkg.name, pkg.id]),
 	)
 	const packageIdBySource = new Map(
 		publishedSources.map((pkg) => [pkg.source_id, pkg.id]),
+	)
+	const redirectedPackageIdByName = new Map(
+		redirects.map((redirect) => [redirect.name, redirect.package_id]),
 	)
 	const callerScopes = await readCredentialCallerScopes({
 		env: input.env,
@@ -660,24 +698,38 @@ export async function scanPackagesCredentialUse(input: {
 							unknown.push('credential caller scopes could not be enumerated')
 							break
 						}
-						const needPackageIds = need.from
-							? new Set(
-									[
-										packageIdByName.get(need.from),
-										...(dependenciesBySource.get(pkg.sourceId) ?? [])
-											.filter((dependency) => dependency.name === need.from)
-											.map((dependency) =>
-												packageIdBySource.get(dependency.sourceId),
-											),
-									].filter((id) => id !== undefined),
-								)
-							: new Set([pkg.id])
-						if (needPackageIds.size === 0) {
-							unknown.push(
-								`could not identify the credential need's declaring package: ${need.from}`,
+						const needPackageIds = new Set([pkg.id])
+						if (need.from) {
+							const currentId = packageIdByName.get(need.from)
+							const redirectedId = redirectedPackageIdByName.get(
+								need.from.toLowerCase(),
 							)
+							let found = false
+							for (const dependency of dependenciesBySource.get(pkg.sourceId) ??
+								[]) {
+								const id =
+									dependency.packageId ??
+									packageIdBySource.get(dependency.sourceId)
+								if (
+									id &&
+									(dependency.name === need.from ||
+										id === currentId ||
+										id === redirectedId)
+								) {
+									needPackageIds.add(id)
+									found = true
+								}
+							}
+							if (currentId) {
+								needPackageIds.add(currentId)
+								found = true
+							}
+							if (!found) {
+								unknown.push(
+									`could not identify the credential need's declaring package: ${need.from}`,
+								)
+							}
 						}
-						needPackageIds.add(pkg.id)
 						const layers = ownMappings.filter(
 							(row) => row.need_key === need.key,
 						)
