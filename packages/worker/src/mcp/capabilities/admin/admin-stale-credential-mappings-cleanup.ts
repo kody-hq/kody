@@ -1,14 +1,44 @@
 import { z } from 'zod'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
+import { parseCredentialMappingIds } from '#worker/credentials/credential-mappings.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
-import { prunePublishedCredentialMappings } from '#worker/repo/prune-published-credential-mappings.ts'
+import {
+	applyPublishedCredentialMappingPrune,
+	planPublishedCredentialMappingPrune,
+} from '#worker/repo/prune-published-credential-mappings.ts'
 import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
 
 const pageSize = 20
+
+async function credentialNames(
+	db: D1Database,
+	orgId: string,
+	ids: ReadonlyArray<string>,
+) {
+	if (!ids.length) return new Map<string, string>()
+	const { results } = await db
+		.prepare(
+			`WITH wanted AS (SELECT value FROM json_each(?2))
+			 SELECT e.id, e.name FROM secret_entries e
+			 JOIN secret_buckets b ON b.id = e.bucket_id
+			 WHERE b.user_id = ?1 AND e.id IN wanted AND e.deleted_at IS NULL AND b.deleted_at IS NULL
+			 UNION ALL
+			 SELECT id, name FROM user_integrations
+			 WHERE user_id = ?1 AND id IN wanted AND deleted_at IS NULL
+			 UNION ALL
+			 SELECT id, name FROM mcp_server_settings
+			 WHERE user_id = ?1 AND id IN wanted AND deleted_at IS NULL`,
+		)
+		.bind(orgId, JSON.stringify(ids))
+		.all<{ id: string; name: string }>()
+	return new Map(results.map((row) => [row.id, row.name]))
+}
 
 export const adminStaleCredentialMappingsCleanupCapability =
 	defineDomainCapability(capabilityDomainNames.admin, {
@@ -30,6 +60,13 @@ export const adminStaleCredentialMappingsCleanupCapability =
 				.boolean()
 				.optional()
 				.describe('Delete stale rows when true. Defaults to preview.'),
+			expectedFingerprint: z
+				.string()
+				.min(1)
+				.optional()
+				.describe(
+					'On apply, require the fingerprint from a preview of this org and cursor.',
+				),
 		}),
 		outputSchema: z.object({
 			applied: z.boolean(),
@@ -37,6 +74,28 @@ export const adminStaleCredentialMappingsCleanupCapability =
 			packages_unreadable: z.number().int().nonnegative(),
 			stale_count: z.number().int().nonnegative(),
 			deleted_count: z.number().int().nonnegative(),
+			fingerprint: z
+				.string()
+				.describe('Fingerprint of this page before any deletes.'),
+			stale_mappings: z
+				.array(
+					z.object({
+						package: z.string(),
+						need: z.string(),
+						credentials: z.array(
+							z.object({ id: z.string(), name: z.string().nullable() }),
+						),
+						mapping_id: z.string(),
+						target: z.string(),
+						reason: z.string(),
+					}),
+				)
+				.describe(
+					'Stale rows in preview, or only successfully deleted rows on apply.',
+				),
+			unreadable_packages: z.array(
+				z.object({ package: z.string(), reason: z.string() }),
+			),
 			next_cursor: z.string().nullable(),
 		}),
 		async handler(args, ctx) {
@@ -53,7 +112,7 @@ export const adminStaleCredentialMappingsCleanupCapability =
 							? orgAuditWriterFromRequest(ctx.env, request)
 							: null
 					const { results } = await ctx.env.APP_DB.prepare(
-						`SELECT p.id, s.id AS source_id, s.published_commit
+						`SELECT p.id, p.name, s.id AS source_id, s.published_commit
 							 FROM saved_packages p
 							 JOIN entity_sources s ON s.id = p.source_id AND s.user_id = p.user_id
 							 WHERE p.user_id = ?1 AND p.id > ?2
@@ -66,31 +125,91 @@ export const adminStaleCredentialMappingsCleanupCapability =
 							 ORDER BY p.id LIMIT ?3`,
 					)
 						.bind(args.org_id, args.cursor ?? '', pageSize + 1)
-						.all<{ id: string; source_id: string; published_commit: string }>()
+						.all<{
+							id: string
+							name: string
+							source_id: string
+							published_commit: string
+						}>()
 					const packages = results.slice(0, pageSize)
-					let deleted = 0
-					let stale = 0
-					let unreadable = 0
+					const plans = []
+					const unreadable_packages = []
 					for (const pkg of packages) {
-						const result = await prunePublishedCredentialMappings({
+						const scope = {
 							env: ctx.env,
 							ownerId: args.org_id,
 							packageId: pkg.id,
 							sourceId: pkg.source_id,
 							publishedCommit: pkg.published_commit,
-							audit,
-							apply,
-						})
-						deleted += result.deleted
-						stale += result.stale
-						unreadable += Number(result.unreadable)
+						}
+						const plan = await planPublishedCredentialMappingPrune(scope)
+						if (plan.unreadableReason)
+							unreadable_packages.push({
+								package: pkg.name,
+								reason: plan.unreadableReason,
+							})
+						if (plan.rows.length) plans.push({ pkg, scope, rows: plan.rows })
+					}
+					const candidates = plans.flatMap(({ pkg, rows }) =>
+						rows.map((row) => ({ pkg, row })),
+					)
+					const fingerprint = await sha256Hex(
+						JSON.stringify({
+							org: args.org_id,
+							cursor: args.cursor ?? '',
+							rows: candidates.toSorted((a, b) =>
+								a.row.id.localeCompare(b.row.id),
+							),
+						}),
+					)
+					if (
+						apply &&
+						args.expectedFingerprint !== undefined &&
+						args.expectedFingerprint !== fingerprint
+					) {
+						throw new McpCallerError(
+							'Stale credential mappings changed since preview. Run a new preview before applying. No mappings were deleted.',
+						)
+					}
+					const names = await credentialNames(ctx.env.APP_DB, args.org_id, [
+						...new Set(
+							candidates.flatMap(
+								({ row }) =>
+									parseCredentialMappingIds(row.credential_ids_json) ?? [],
+							),
+						),
+					])
+					const deletedIds = new Set<string>()
+					if (audit) {
+						for (const plan of plans) {
+							const deleted = await applyPublishedCredentialMappingPrune(
+								{ ...plan.scope, audit },
+								plan.rows,
+							)
+							for (const row of deleted) deletedIds.add(row.id)
+						}
 					}
 					return {
 						applied: apply,
 						packages_scanned: packages.length,
-						packages_unreadable: unreadable,
-						stale_count: stale,
-						deleted_count: deleted,
+						packages_unreadable: unreadable_packages.length,
+						stale_count: candidates.length,
+						deleted_count: deletedIds.size,
+						fingerprint,
+						stale_mappings: candidates
+							.filter(({ row }) => !apply || deletedIds.has(row.id))
+							.map(({ pkg, row }) => ({
+								package: pkg.name,
+								need: row.need_key,
+								credentials: (
+									parseCredentialMappingIds(row.credential_ids_json) ?? []
+								).map((id) => ({ id, name: names.get(id) ?? null })),
+								mapping_id: row.id,
+								target: row.target,
+								reason:
+									'The need is no longer declared by the published package or its dependencies.',
+							})),
+						unreadable_packages,
 						next_cursor: results.length > pageSize ? packages.at(-1)!.id : null,
 					}
 				},

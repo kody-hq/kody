@@ -825,17 +825,70 @@ test('stale mapping cleanup preserves an unreadable importer and returns the nex
 			},
 		}),
 	}
-	const apply = (cursor?: string) =>
+	const cleanup = adminStaleCredentialMappingsCleanupCapability.handler
+	const preview = await cleanup({ org_id: src, apply: false }, ctx)
+	expect(preview).toMatchObject({ applied: false, deleted_count: 0 })
+	expect(preview.fingerprint).toMatch(/^[a-f0-9]{64}$/)
+	expect(await cleanup({ org_id: src }, ctx)).toEqual(preview)
+	expect(preview.stale_mappings).toHaveLength(preview.stale_count)
+	expect(preview.stale_mappings[0]).toEqual({
+		package: expect.stringMatching(/\/cleanup-\d+$/),
+		need: 'removed',
+		credentials: [{ id: credentialId, name: 'API_KEY' }],
+		mapping_id: expect.stringMatching(/^map-cleanup-\d+$/),
+		target: 'org',
+		reason:
+			'The need is no longer declared by the published package or its dependencies.',
+	})
+	const changedId = preview.stale_mappings[0]!.mapping_id
+	sqlite
+		.prepare(
+			'UPDATE credential_mappings SET credential_ids_json = ? WHERE id = ?',
+		)
+		.run(JSON.stringify([credentialId, 'missing-fixture-key']), changedId)
+	await expect(
+		cleanup(
+			{ org_id: src, apply: true, expectedFingerprint: preview.fingerprint },
+			ctx,
+		),
+	).rejects.toThrow(
+		'Stale credential mappings changed since preview. Run a new preview before applying. No mappings were deleted.',
+	)
+	expect(
+		sqlite.prepare('SELECT COUNT(*) AS count FROM credential_mappings').get(),
+	).toEqual({ count: 21 })
+	const fresh = await cleanup({ org_id: src }, ctx)
+	expect(fresh.fingerprint).not.toBe(preview.fingerprint)
+	expect(
+		fresh.stale_mappings.find((row) => row.mapping_id === changedId)
+			?.credentials,
+	).toEqual([
+		{ id: credentialId, name: 'API_KEY' },
+		{ id: 'missing-fixture-key', name: null },
+	])
+	const apply = (cursor?: string, expectedFingerprint?: string) =>
 		adminStaleCredentialMappingsCleanupCapability.handler(
-			{ org_id: src, apply: true, cursor },
+			{ org_id: src, apply: true, cursor, expectedFingerprint },
 			ctx,
 		)
-	const first = await apply()
+	const first = await apply(undefined, fresh.fingerprint)
+	expect(first.fingerprint).toBe(fresh.fingerprint)
+	expect(first.stale_mappings).toEqual(fresh.stale_mappings)
 	expect(first.next_cursor).not.toBeNull()
 	const second = await apply(first.next_cursor!)
 	expect(second.next_cursor).toBeNull()
 	expect(first.packages_unreadable + second.packages_unreadable).toBe(1)
+	expect([...first.unreadable_packages, ...second.unreadable_packages]).toEqual(
+		[
+			{
+				package: expect.stringMatching(/\/beta$/),
+				reason:
+					'Published credential needs or dependency needs could not be fully determined.',
+			},
+		],
+	)
 	expect(first.deleted_count + second.deleted_count).toBe(20)
+	expect(first.stale_mappings.length + second.stale_mappings.length).toBe(20)
 	expect(sqlite.prepare('SELECT id FROM credential_mappings').all()).toEqual([
 		{ id: 'map-beta' },
 	])

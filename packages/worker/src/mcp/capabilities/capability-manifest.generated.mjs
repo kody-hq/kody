@@ -40459,6 +40459,11 @@ export const capabilityManifest = {
 							"apply": {
 								"description": "Delete stale rows when true. Defaults to preview.",
 								"type": "boolean"
+							},
+							"expectedFingerprint": {
+								"description": "On apply, require the fingerprint from a preview of this org and cursor.",
+								"type": "string",
+								"minLength": 1
 							}
 						},
 						"required": [
@@ -40493,6 +40498,84 @@ export const capabilityManifest = {
 								"minimum": 0,
 								"maximum": 9007199254740991
 							},
+							"fingerprint": {
+								"type": "string",
+								"description": "Fingerprint of this page before any deletes."
+							},
+							"stale_mappings": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"package": {
+											"type": "string"
+										},
+										"need": {
+											"type": "string"
+										},
+										"credentials": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string"
+													},
+													"name": {
+														"type": [
+															"string",
+															"null"
+														]
+													}
+												},
+												"required": [
+													"id",
+													"name"
+												],
+												"additionalProperties": false
+											}
+										},
+										"mapping_id": {
+											"type": "string"
+										},
+										"target": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"package",
+										"need",
+										"credentials",
+										"mapping_id",
+										"target",
+										"reason"
+									],
+									"additionalProperties": false
+								},
+								"description": "Stale rows in preview, or only successfully deleted rows on apply."
+							},
+							"unreadable_packages": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"package": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"package",
+										"reason"
+									],
+									"additionalProperties": false
+								}
+							},
 							"next_cursor": {
 								"type": [
 									"string",
@@ -40506,12 +40589,15 @@ export const capabilityManifest = {
 							"packages_unreadable",
 							"stale_count",
 							"deleted_count",
+							"fingerprint",
+							"stale_mappings",
+							"unreadable_packages",
 							"next_cursor"
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminStaleCredentialMappingsCleanupInput = {\n\t/** The owner org ID to examine. */\n\torg_id: string\n\t/** The next_cursor from the previous page. */\n\tcursor?: string\n\t/** Delete stale rows when true. Defaults to preview. */\n\tapply?: boolean\n}",
-					"outputTypeDefinition": "type AdminStaleCredentialMappingsCleanupOutput = {\n\tapplied: boolean\n\tpackages_scanned: number\n\tpackages_unreadable: number\n\tstale_count: number\n\tdeleted_count: number\n\tnext_cursor: string | null\n}"
+					"inputTypeDefinition": "type AdminStaleCredentialMappingsCleanupInput = {\n\t/** The owner org ID to examine. */\n\torg_id: string\n\t/** The next_cursor from the previous page. */\n\tcursor?: string\n\t/** Delete stale rows when true. Defaults to preview. */\n\tapply?: boolean\n\t/** On apply, require the fingerprint from a preview of this org and cursor. */\n\texpectedFingerprint?: string\n}",
+					"outputTypeDefinition": "type AdminStaleCredentialMappingsCleanupOutput = {\n\tapplied: boolean\n\tpackages_scanned: number\n\tpackages_unreadable: number\n\tstale_count: number\n\tdeleted_count: number\n\t/** Fingerprint of this page before any deletes. */\n\tfingerprint: string\n\t/** Stale rows in preview, or only successfully deleted rows on apply. */\n\tstale_mappings: Array<{\n\tpackage: string\n\tneed: string\n\tcredentials: Array<{\n\tid: string\n\tname: string | null\n}>\n\tmapping_id: string\n\ttarget: string\n\treason: string\n}>\n\tunreadable_packages: Array<{\n\tpackage: string\n\treason: string\n}>\n\tnext_cursor: string | null\n}"
 				},
 				{
 					"name": "adminOrgTransferApplyStatus",
