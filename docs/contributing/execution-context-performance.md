@@ -107,6 +107,23 @@ Use `runList` and read `metadata.executionContext.timing`:
   `storageUsageProbeMs` covers live estimate reads and retries, and appears only
   when buckets need probing. These optional slices are nested and do not add to
   server totals.
+- Within `storageSetRpcMs`, `storageSetSetupMs` covers validation and
+  registration dispatch (not completion of the asynchronous D1 upsert);
+  `storageSetToDoEntryMs` estimates dispatch to StorageRunner method entry using
+  the two workers' wall clocks and is omitted if they disagree with the caller's
+  RPC interval. `storageSetSqliteMs` brackets the synchronous SQLite transaction
+  and size checks; the Workers clock can stay frozen during synchronous work, so
+  zero does not establish that SQLite was free. `storageSetPostWriteMs` covers
+  caller bookkeeping after RPC resolution, not completion of the asynchronous
+  inventory update. Unattributed time can include DO validation, durable write
+  confirmation and response transport.
+- Within `storageUsageInventoryMs`, `storageInventorySqlMs`,
+  `storageInventoryRegion`, `storageInventoryPrimary`, and
+  `storageInventoryRowsRead` describe the last successful D1 result when
+  supplied by D1. `storageInventoryRetryCount` and `storageInventoryBackoffMs`
+  count the app retries and their scheduled delays.
+  `storageInventoryD1RetryCount` is D1's automatic retries for the successful
+  binding call, if reported; it excludes failed binding calls.
 - `hopOps` ranks up to 20 operation keys by total sampled time, plus `other`.
   `hopSlowest` keeps up to ten slow hops with run-relative start offsets.
   Together these lists occupy at most 8 KiB. Operation keys contain no arguments

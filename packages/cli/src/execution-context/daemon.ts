@@ -27,12 +27,14 @@ import {
 	ecpHopRecordingChunkSize,
 	ecpHopOperationLimit,
 	ecpSlowHopLimit,
+	ecpStorageInventoryRegionPattern,
 	boundHopAttribution,
 	publishedKeyJwk,
 	signFrame,
 	verifyFrame,
 	type EcpFramePayload,
 	type EcpGrant,
+	type EcpHopSample,
 	type EcpPublishedKey,
 	type EcpRunRequestBody,
 	type EcpRunTiming,
@@ -85,31 +87,10 @@ export type RunHopStats = {
 }
 
 /** One CapabilityProxy hop: client wall time, connection use, and Kody's Server-Timing phases. */
-export type HopSample = {
-	op: string
-	atMs: number
-	ms: number
+export type HopSample = EcpHopSample & {
 	failed: boolean
 	/** Absent when the hop failed before a response arrived. */
 	newConnection?: boolean
-	connectMs?: number
-	/** Sum of Kody's top-level Server-Timing phases; absent when none were sent. */
-	serverMs?: number
-	leaseMs?: number
-	leaseSessionMs?: number
-	leaseOutsideSessionMs?: number
-	accessMs?: number
-	accountStateMs?: number
-	writeLeaseMs?: number
-	operationMs?: number
-	dispatchMs?: number
-	storageAuthorityMs?: number
-	storageLimitMs?: number
-	storageUsageMs?: number
-	storageUsageMeterMs?: number
-	storageUsageInventoryMs?: number
-	storageUsageProbeMs?: number
-	storageSetRpcMs?: number
 }
 
 const maxHopSamples = 2000
@@ -156,7 +137,8 @@ function hopSample(
 	timingHeader: string,
 ): HopSample {
 	const transport = readHopTransportTiming(response)
-	const timing = parseServerTimingDurations(response.headers.get(timingHeader))
+	const header = response.headers.get(timingHeader)
+	const timing = parseServerTimingDurations(header)
 	const sample: HopSample = {
 		...base,
 		failed: !response.ok,
@@ -185,12 +167,31 @@ function hopSample(
 		storageUsageMs: 'storage_usage',
 		storageUsageMeterMs: 'storage_usage_meter',
 		storageUsageInventoryMs: 'storage_usage_inventory',
+		storageInventorySqlMs: 'storage_inventory_sql',
+		storageInventoryRowsRead: 'storage_inventory_rows_read',
+		storageInventoryRetryCount: 'storage_inventory_retries',
+		storageInventoryD1RetryCount: 'storage_inventory_d1_retries',
+		storageInventoryBackoffMs: 'storage_inventory_backoff',
 		storageUsageProbeMs: 'storage_usage_probe',
 		storageSetRpcMs: 'storage_set_rpc',
+		storageSetSetupMs: 'storage_set_setup',
+		storageSetToDoEntryMs: 'storage_set_to_do_entry',
+		storageSetSqliteMs: 'storage_set_sqlite',
+		storageSetPostWriteMs: 'storage_set_post_write',
 	} as const
 	for (const [key, name] of Object.entries(named)) {
 		const value = timing.get(name)
 		if (value !== undefined) sample[key as keyof typeof named] = value
+	}
+	const region = header?.match(
+		/(?:^|,)\s*storage_inventory_region;dur=0;desc="([^"]+)"/,
+	)?.[1]
+	if (region && ecpStorageInventoryRegionPattern.test(region)) {
+		sample.storageInventoryRegion = region
+	}
+	const primary = timing.get('storage_inventory_primary')
+	if (primary === 0 || primary === 1) {
+		sample.storageInventoryPrimary = primary === 1
 	}
 	if (sample.leaseMs !== undefined && sample.leaseSessionMs !== undefined) {
 		sample.leaseOutsideSessionMs = Math.max(
