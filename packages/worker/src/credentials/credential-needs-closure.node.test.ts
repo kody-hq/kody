@@ -78,9 +78,11 @@ vi.mock('#worker/repo/published-source.ts', () => ({
 }))
 
 const {
-	computeCredentialNeedsClosure,
+	computeCredentialNeedsForPublishOrBackfill,
+	computePublishedSourceCredentialNeedsForPublish,
 	loadPublishedCredentialNeeds,
 	packageSourceFiles,
+	recomputeCredentialNeedsForEnforcementRetry,
 	storePublishedCredentialNeeds,
 } = await import('./credential-needs-closure.ts')
 
@@ -166,7 +168,7 @@ test('a stored pre-migration closure includes verification and challenge needs w
 			},
 		},
 	]
-	const computed = await computeCredentialNeedsClosure({
+	const computed = await computeCredentialNeedsForPublishOrBackfill({
 		env,
 		userId: 'org-1',
 		manifest: app,
@@ -401,7 +403,7 @@ test('published visitor needs cannot reference publisher-supplied credentials', 
 			},
 		},
 	} as unknown as AuthoredPackageJson
-	const closure = await computeCredentialNeedsClosure({
+	const closure = await computeCredentialNeedsForPublishOrBackfill({
 		env,
 		userId: 'org-1',
 		manifest: packageManifest,
@@ -419,7 +421,7 @@ test('a dependency that declares the same key with another kind is a conflict', 
 		commit: 'c1',
 		credentials: { github: { kind: 'secret', description: 'PAT.' } },
 	})
-	const { conflicts } = await computeCredentialNeedsClosure({
+	const { conflicts } = await computeCredentialNeedsForPublishOrBackfill({
 		env,
 		userId: 'org-1',
 		manifest: manifest('@acme/app', {
@@ -444,7 +446,7 @@ test('supplierSemanticsEnabled is reused through dependency recursion (KODY-BT)'
 		commit: 'c1',
 		files: { 'index.ts': "import leaf from 'kody:@acme/leaf'" },
 	})
-	await computeCredentialNeedsClosure({
+	await computeCredentialNeedsForPublishOrBackfill({
 		env,
 		userId: 'org-1',
 		manifest: manifest('@acme/root', undefined),
@@ -454,7 +456,7 @@ test('supplierSemanticsEnabled is reused through dependency recursion (KODY-BT)'
 	expect(mocks.supplierFlag).not.toHaveBeenCalled()
 })
 
-test('a publish that stored no closure is computed from its published source', async () => {
+test('a published reader requires a stored closure even when source is available', async () => {
 	addPackage({
 		name: '@acme/connector',
 		sourceId: 'src-connector',
@@ -467,13 +469,12 @@ test('a publish that stored no closure is computed from its published source', a
 		commit: 'c2',
 		files: { 'index.ts': "import c from 'kody:@acme/connector'" },
 	})
-	expect(
-		await loadPublishedCredentialNeeds({
-			env,
-			userId: 'org-1',
-			sourceId: 'src-bridge',
-		}),
-	).toEqual([
+	const input = { env, userId: 'org-1', sourceId: 'src-bridge' }
+	await expect(loadPublishedCredentialNeeds(input)).rejects.toThrow(
+		'Ask the package owner to republish the package.',
+	)
+	const computed = await computePublishedSourceCredentialNeedsForPublish(input)
+	expect(computed).toEqual([
 		{
 			key: 'github',
 			kind: 'oauth',
@@ -483,6 +484,45 @@ test('a publish that stored no closure is computed from its published source', a
 			from: '@acme/connector',
 		},
 	])
+	mocks.kv.set('src-bridge:c2', computed)
+	await expect(loadPublishedCredentialNeeds(input)).resolves.toEqual(computed)
+})
+
+test('the enforcement retry reads dependencies from their current stored closures', async () => {
+	addPackage({
+		name: '@fixture/root',
+		sourceId: 'root',
+		commit: 'c1',
+		storedNeeds: [],
+		files: { 'index.ts': "import dep from 'kody:@fixture/dep'" },
+	})
+	addPackage({
+		name: '@fixture/dep',
+		sourceId: 'dep',
+		commit: 'c2',
+		credentials: { calendar: { kind: 'secret', description: 'Calendar.' } },
+		files: { 'index.ts': 'export default {}' },
+	})
+	const input = { env, userId: 'org-1', sourceId: 'root' }
+	await expect(loadPublishedCredentialNeeds(input)).resolves.toEqual([])
+	await expect(
+		recomputeCredentialNeedsForEnforcementRetry(input),
+	).rejects.toThrow('Ask the package owner to republish the package.')
+	mocks.kv.set('dep:c2', [
+		{
+			key: 'calendar',
+			kind: 'secret',
+			provider: 'calendar',
+			description: 'Calendar.',
+			multiple: false,
+		},
+	])
+	await expect(
+		recomputeCredentialNeedsForEnforcementRetry(input),
+	).resolves.toEqual([
+		expect.objectContaining({ key: 'calendar', from: '@fixture/dep' }),
+	])
+	await expect(loadPublishedCredentialNeeds(input)).resolves.toEqual([])
 })
 
 test('an import cycle between unstored closures ends', async () => {
@@ -500,7 +540,7 @@ test('an import cycle between unstored closures ends', async () => {
 		files: { 'index.ts': "import a from 'kody:@acme/a'" },
 	})
 	expect(
-		await loadPublishedCredentialNeeds({
+		await computePublishedSourceCredentialNeedsForPublish({
 			env,
 			userId: 'org-1',
 			sourceId: 'src-a',
@@ -598,7 +638,7 @@ test('a dependency lookup failure throws instead of yielding a partial closure',
 	})
 	mocks.manifests.delete('src-connector')
 	await expect(
-		computeCredentialNeedsClosure({
+		computeCredentialNeedsForPublishOrBackfill({
 			env,
 			userId: 'org-1',
 			manifest: manifest('@acme/app', undefined),

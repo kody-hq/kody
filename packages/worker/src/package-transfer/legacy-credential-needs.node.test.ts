@@ -58,7 +58,7 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 	}),
 }))
 
-test('a legacy importer resolves a republished dependency without its old nested pins', async () => {
+test('a legacy importer stays unknown after its dependency republishes', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
 	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
@@ -88,9 +88,14 @@ test('a legacy importer resolves a republished dependency without its old nested
 		cursor: null,
 	}
 	const before = await scanCredentialSourceUsage(args)
-	expect(before.unknown).toEqual([])
+	expect(before.unknown).toEqual([
+		{
+			package: '@bradhave/beta',
+			reason: 'no stored needs closure; ask the package owner to republish',
+		},
+	])
 	expect(before.source_users).toEqual([])
-	expect((await scanCredentialSourceUsage(args)).cached).toBe(1)
+	expect((await scanCredentialSourceUsage(args)).cached).toBe(0)
 	declareExampleNeed(sqlite, 'alpha')
 	sqlite.exec(
 		"UPDATE entity_sources SET published_commit = 'commit-2' WHERE id = 'src-gamma'",
@@ -136,13 +141,16 @@ test('a legacy importer resolves a republished dependency without its old nested
 	expect(digests.digests).not.toEqual(before.digests)
 	const after = await scanCredentialSourceUsage(args)
 	expect(after.cached).toBe(0)
-	expect(after.unknown).toEqual([])
-	expect(after.blockers.map((finding) => finding.code)).toContain(
-		'credential_used_in_source',
-	)
+	expect(after.unknown).toEqual([
+		{
+			package: '@bradhave/beta',
+			reason: 'no stored needs closure; ask the package owner to republish',
+		},
+	])
+	expect(after.source_users).toEqual([])
 })
 
-test('a legacy importer is unknown when its dependency has only a manifest', async () => {
+test('a manifest-only dependency does not make a legacy importer readable', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const root = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
 	const dependency = { sourceId: 'src-gamma', publishedCommit: 'commit-1' }
@@ -186,11 +194,14 @@ test('a legacy importer is unknown when its dependency has only a manifest', asy
 		cursor: null,
 	})
 	expect(result.unknown).toEqual([
-		{ package: '@bradhave/beta', reason: 'needs closure read failed' },
+		{
+			package: '@bradhave/beta',
+			reason: 'no stored needs closure; ask the package owner to republish',
+		},
 	])
 })
 
-test('a legacy importer scans serving and pending dependency needs and invalidates cached results', async () => {
+test('a legacy importer stays unknown across serving and pending dependency changes', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const root = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
 	declareExampleNeed(sqlite, 'gamma')
@@ -230,21 +241,25 @@ test('a legacy importer scans serving and pending dependency needs and invalidat
 		cursor: null,
 	}
 	const held = await scanCredentialSourceUsage(args)
-	expect(held.unknown).toEqual([])
-	expect(held.source_users).toEqual([
+	expect(held.unknown).toEqual([
 		{
-			kind: 'code',
-			credential: 'API_KEY',
-			subject: '@bradhave/beta through @bradhave/gamma',
+			package: '@bradhave/beta',
+			reason: 'no stored needs closure; ask the package owner to republish',
 		},
 	])
+	expect(held.source_users).toEqual([])
 	sqlite.exec(`UPDATE entity_sources SET serving_commit = 'commit-2',
 		held_commit = NULL WHERE id = 'src-gamma'`)
 	const approved = await scanCredentialSourceUsage(args)
-	expect(approved.unknown).toEqual([])
+	expect(approved.unknown).toEqual([
+		{
+			package: '@bradhave/beta',
+			reason: 'no stored needs closure; ask the package owner to republish',
+		},
+	])
 	expect(approved.cached).toBe(0)
 	expect(approved.source_users).toEqual([])
-	expect((await scanCredentialSourceUsage(args)).cached).toBe(1)
+	expect((await scanCredentialSourceUsage(args)).cached).toBe(0)
 	sqlite.exec(`UPDATE entity_sources SET published_commit = 'commit-3',
 		held_commit = 'commit-3' WHERE id = 'src-gamma'`)
 	const pending = { sourceId: 'src-gamma', publishedCommit: 'commit-3' }
@@ -260,17 +275,25 @@ test('a legacy importer scans serving and pending dependency needs and invalidat
 		]),
 	)
 	const pendingOnly = await scanCredentialSourceUsage(args)
-	expect(pendingOnly.unknown).toEqual([])
+	expect(pendingOnly.unknown).toEqual([
+		{
+			package: '@bradhave/beta',
+			reason: 'no stored needs closure; ask the package owner to republish',
+		},
+	])
 	expect(pendingOnly.cached).toBe(0)
 	expect(pendingOnly.source_users).toEqual(held.source_users)
 	sqlite.exec(`UPDATE entity_sources SET published_commit = 'commit-4',
 		held_commit = 'commit-4' WHERE id = 'src-gamma'`)
 	expect((await scanCredentialSourceUsage(args)).unknown).toEqual([
-		{ package: '@bradhave/beta', reason: 'needs closure read failed' },
+		{
+			package: '@bradhave/beta',
+			reason: 'no stored needs closure; ask the package owner to republish',
+		},
 	])
 })
 
-test('a legacy importer does not require a serving bundle pin for an unresolved renamed import', async () => {
+test('a renamed dependency does not make a legacy importer readable', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
 	declareExampleNeed(sqlite, 'gamma')
@@ -312,7 +335,12 @@ test('a legacy importer does not require a serving bundle pin for an unresolved 
 		packageIds: new Set([pkgA, pkgC]),
 		cursor: null,
 	})
-	expect(result.unknown).toEqual([])
+	expect(result.unknown).toEqual([
+		{
+			package: '@bradhave/beta',
+			reason: 'no stored needs closure; ask the package owner to republish',
+		},
+	])
 	expect(result.source_users).toEqual([])
 })
 

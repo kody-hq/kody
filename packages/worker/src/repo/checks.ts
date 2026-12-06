@@ -145,7 +145,7 @@ import {
 	credentialNeedKeyNotes,
 	implicitWebhookCredentialNeeds,
 } from '#worker/credentials/credential-needs.ts'
-import { computeCredentialNeedsClosure } from '#worker/credentials/credential-needs-closure.ts'
+import { computeCredentialNeedsForPublishOrBackfill } from '#worker/credentials/credential-needs-closure.ts'
 import { republishedNeedsNote } from '#worker/enablements/republish-needs-note.ts'
 import { createSavedPackageClosureLoader } from '#worker/package-codemods/package-app-capability-closure.ts'
 import {
@@ -1696,7 +1696,7 @@ async function buildCredentialNeedsCheck(input: {
 	let conflicts: Array<string> = []
 	if (input.env && input.userId) {
 		try {
-			const closure = await computeCredentialNeedsClosure({
+			const closure = await computeCredentialNeedsForPublishOrBackfill({
 				env: input.env,
 				userId: input.userId,
 				manifest: input.manifest,

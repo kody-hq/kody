@@ -537,7 +537,8 @@ test('a package dry run reports credentials used through imports, and unknown wh
 	})
 	expect(use.find((entry) => entry.package_id === pkgB)).toMatchObject({
 		status: 'unknown',
-		unknown_reason: 'no stored needs closure and no published source snapshot',
+		unknown_reason:
+			'no stored needs closure; ask the package owner to republish',
 	})
 	// An unknown is rescanned next time instead of cached for the TTL.
 	const cachedStatuses = [...cacheValues.values()].map(
@@ -550,7 +551,7 @@ test('a package dry run reports credentials used through imports, and unknown wh
 	expect(codes).toContain('credential_use_unknown')
 })
 
-test('a legacy publish resolves and caches its snapshot needs even with an unbundled test import', async () => {
+test('a legacy publish needs a stored closure before the transfer scanner reads its manifest', async () => {
 	const { db, credentialId } = await seedCredential()
 	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
 	kvValues.delete(buildPublishedCredentialNeedsKvKey(artifact))
@@ -578,6 +579,27 @@ test('a legacy publish resolves and caches its snapshot needs even with an unbun
 		}),
 	)
 	const input = { db, credentialIds: [credentialId], packageIds: [pkgA, pkgC] }
+	const missing = await scanUsage(input)
+	expect(missing.unknown).toEqual([
+		{
+			package: '@bradhave/beta',
+			reason: 'no stored needs closure; ask the package owner to republish',
+		},
+	])
+	expect(kvGets.filter((key) => key === snapshotKey)).toHaveLength(0)
+	expect(kvValues.has(buildPublishedCredentialNeedsKvKey(artifact))).toBe(false)
+	kvValues.set(
+		buildPublishedCredentialNeedsKvKey(artifact),
+		JSON.stringify([
+			{
+				key: 'example',
+				kind: 'secret',
+				provider: 'example',
+				description: 'API.',
+				multiple: false,
+			},
+		]),
+	)
 	const usage = await scanUsage(input)
 	expect(usage.unknown).toEqual([])
 	expect(usage.source_users).toEqual([
@@ -587,7 +609,6 @@ test('a legacy publish resolves and caches its snapshot needs even with an unbun
 		'credential_used_in_source',
 	])
 	expect(kvGets.filter((key) => key === snapshotKey)).toHaveLength(1)
-	expect(kvValues.has(buildPublishedCredentialNeedsKvKey(artifact))).toBe(false)
 	expect((await scanUsage(input)).source_users).toEqual(usage.source_users)
 	expect(kvGets.filter((key) => key === snapshotKey)).toHaveLength(1)
 })

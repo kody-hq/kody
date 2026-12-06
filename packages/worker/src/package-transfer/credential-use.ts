@@ -154,7 +154,7 @@ async function rows<T>(
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 8
+export const credentialUseScannerVersion = 9
 export const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -630,7 +630,7 @@ export async function scanPackagesCredentialUse(input: {
 					unknown.push('needs closure read failed')
 				} else if (!needs) {
 					unknown.push(
-						'no stored needs closure and no published source snapshot',
+						'no stored needs closure; ask the package owner to republish',
 					)
 				} else {
 					for (const need of needs) {

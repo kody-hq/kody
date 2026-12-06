@@ -7,6 +7,7 @@ import { env } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runWithBoundPermissions } from '#worker/authorization/authorize.ts'
+import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
 	buildPublishedSourceSnapshotKvKey,
@@ -222,6 +223,15 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 	readArtifactSourceSnapshot.mockResolvedValue({
 		files: files('@example/dependency', 'current_dependency'),
 	})
+	const legacyRead = {
+		env,
+		userId: root.user_id,
+		sourceId: root.id,
+		source: { ...root, published_commit: 'a-old' },
+	}
+	await expect(loadPublishedCredentialNeeds(legacyRead)).rejects.toThrow(
+		'Published credential needs are missing. Ask the package owner to republish the package.',
+	)
 
 	const before = await publishedState()
 	const admin = context(['admin'])
@@ -288,6 +298,13 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 	expect(
 		await readPublishedCredentialNeeds(identity(root.id, 'a-old')),
 	).toEqual([
+		expect.objectContaining({
+			key: 'current_dependency',
+			from: '@example/dependency',
+		}),
+		expect.objectContaining({ key: 'root' }),
+	])
+	await expect(loadPublishedCredentialNeeds(legacyRead)).resolves.toEqual([
 		expect.objectContaining({
 			key: 'current_dependency',
 			from: '@example/dependency',

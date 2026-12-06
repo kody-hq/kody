@@ -40,7 +40,7 @@ vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
 	isPackageCredentialSuppliersEnabled: async () => false,
 }))
 
-const { computeCredentialNeedsClosure } =
+const { computeCredentialNeedsForPublishOrBackfill } =
 	await import('./credential-needs-closure.ts')
 
 function createTables(sqlite: DatabaseSync) {
@@ -154,7 +154,7 @@ test('credential-needs dependency walk issues one entity_sources IN query', asyn
 	const db = createD1FromSqlite(sqlite, { queries })
 	const env = { APP_DB: db } as Env
 
-	const { needs } = await computeCredentialNeedsClosure({
+	const { needs } = await computeCredentialNeedsForPublishOrBackfill({
 		env,
 		userId,
 		manifest: {
@@ -204,7 +204,7 @@ test('credential-needs dependency walk keeps a lone source as id = ?', async () 
 	const db = createD1FromSqlite(sqlite, { queries })
 	const env = { APP_DB: db } as Env
 
-	await computeCredentialNeedsClosure({
+	await computeCredentialNeedsForPublishOrBackfill({
 		env,
 		userId,
 		manifest: {

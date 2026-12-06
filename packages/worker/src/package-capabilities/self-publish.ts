@@ -20,7 +20,7 @@ import {
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { approveWentPublicRequest } from '#app/account-package-approval-requests.ts'
-import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
+import { computePublishedSourceCredentialNeedsForPublish } from '#worker/credentials/credential-needs-closure.ts'
 import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -175,11 +175,10 @@ async function evaluateTreePackage(
 			})),
 		}
 	}
-	const needs = await loadPublishedCredentialNeeds({
+	const needs = await computePublishedSourceCredentialNeedsForPublish({
 		env,
 		userId: source.user_id,
 		sourceId,
-		fresh: true,
 		request: flagMemo,
 	})
 	if (needs.length > 0) {

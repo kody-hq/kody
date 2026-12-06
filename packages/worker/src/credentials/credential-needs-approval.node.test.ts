@@ -35,7 +35,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./credential-needs-closure.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof NeedsClosure>()),
 	loadPublishedCredentialNeeds: async () => mocks.before,
-	computeCredentialNeedsClosure: async () => {
+	computeCredentialNeedsForPublishOrBackfill: async () => {
 		if (mocks.computeError) throw mocks.computeError
 		return { needs: mocks.after, conflicts: [] }
 	},

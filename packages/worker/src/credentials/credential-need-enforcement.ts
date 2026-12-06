@@ -30,7 +30,10 @@ import {
 	credentialSlotPrefixCoversName,
 	type SavedPackageRecord,
 } from '#worker/package-registry/types.ts'
-import { loadPublishedCredentialNeeds } from './credential-needs-closure.ts'
+import {
+	loadPublishedCredentialNeeds,
+	recomputeCredentialNeedsForEnforcementRetry,
+} from './credential-needs-closure.ts'
 import {
 	isSecretProviderNeed,
 	normalizeSecretProviderNeedId,
@@ -87,7 +90,7 @@ type EnforcedPackage =
 			stamped: boolean
 			saved: SavedPackageRecord | null
 			stored: () => Promise<Declarations>
-			fresh: () => Promise<Declarations>
+			dependencyRetry: () => Promise<Declarations>
 	  }
 
 const enforcementByRequest = new WeakMap<
@@ -304,7 +307,7 @@ async function loadEnforcedPackage(input: {
 			stamped,
 			saved: null,
 			stored: empty,
-			fresh: empty,
+			dependencyRetry: empty,
 		}
 	}
 	// Author exemption is the legacy flag path. A stamp replaces it.
@@ -317,14 +320,13 @@ async function loadEnforcedPackage(input: {
 		const row = await getEntitySourceById(input.env.APP_DB, saved.sourceId)
 		return row ? toUnheldSourceView(row) : null
 	})
-	const declarations = (fresh: boolean) =>
+	const declarations = (load: typeof loadPublishedCredentialNeeds) =>
 		memo(async () =>
-			loadPublishedCredentialNeeds({
+			load({
 				env: input.env,
 				userId: saved.userId,
 				sourceId: saved.sourceId,
 				source: await source(),
-				fresh,
 				request: input.request,
 			}),
 		)
@@ -332,8 +334,9 @@ async function loadEnforcedPackage(input: {
 		kind: 'enforced',
 		stamped,
 		saved,
-		stored: declarations(false),
-		fresh: declarations(true),
+		stored: declarations(loadPublishedCredentialNeeds),
+		// A dependency can declare a new need after this package published.
+		dependencyRetry: declarations(recomputeCredentialNeedsForEnforcementRetry),
 	}
 }
 
@@ -498,7 +501,7 @@ export async function assertCredentialUsesDeclared(input: {
 	const stored = await enforced.stored()
 	const missing = references.filter((reference) => !record(reference, stored))
 	if (missing.length === 0) return declared
-	const fresh = await enforced.fresh()
+	const fresh = await enforced.dependencyRetry()
 	const undeclared = missing.find((reference) => !record(reference, fresh))
 	if (undeclared) {
 		const approvalUrl = await pendingCredentialApprovalUrl({
