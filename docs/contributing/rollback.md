@@ -442,7 +442,7 @@ credential's expiry. Replace them before they expire. The helper stores the
 import as `DEPLOY_PROBE_PACKAGE_IMPORT` and skips existing settings without
 overwriting them. Add `--start-measurement` to set
 `DEPLOY_PROBE_MEASUREMENT_START` to the current UTC time for one week of hourly
-sampling. It is not required for the one-off probe.
+sampling. It is not required for deployment.
 
 For initial OAuth provisioning, omit `--skip-oauth`. If none of the OAuth
 secrets are present, the helper dynamically registers **Kody production
@@ -459,11 +459,8 @@ grants. Clear the incomplete set before provisioning it again. It writes
 as `github-kody-bot` (dry run, then confirmation); the helper seals secret
 values locally and never prints them.
 
-For a pre-merge smoke check, a repository maintainer or admin can add the
-`production-package-probe` label to PR #5914 after reviewing its head. The label
-runs both package lanes against current production, not a deployment. It does
-not promote Workers or modify production settings other than persisting a
-rotated OAuth refresh grant. This is not the post-promotion gate.
+The production measurement workflow runs from `main` only. It does not expose
+production credentials to pull request code or promote Workers.
 
 Deploy and scheduled measurements exchange the grant once per run and persist
 any rotated refresh token through the same bot, using the existing production

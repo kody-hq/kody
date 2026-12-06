@@ -4,15 +4,13 @@ on:
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
-  pull_request:
-    types: [labeled]
 
 permissions:
   contents: read
 
 jobs:
   probe:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     environment: production
     timeout-minutes: 5
@@ -84,66 +82,3 @@ jobs:
           path: package-probe-outcome.txt
           if-no-files-found: ignore
           retention-days: 14
-
-  authorize_premerge_probe:
-    if: >-
-      github.event_name == 'pull_request' && github.repository == 'kody-hq/kody'
-      && github.event.pull_request.number == 5914 &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref ==
-      'devin/1796431023-ship-speed-pr2-deploy-safety' && github.event.label.name
-      == 'production-package-probe'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Authorize pre-merge production probe
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          for actor in "$GITHUB_ACTOR" "$GITHUB_TRIGGERING_ACTOR"; do
-            encoded_actor="$(jq -rn --arg login "$actor" '$login | @uri')"
-            curl --silent --show-error --fail --max-time 20 \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H 'Accept: application/vnd.github+json' \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/collaborators/$encoded_actor/permission" |
-              jq -e '.role_name == "maintain" or .role_name == "admin"' >/dev/null ||
-              { echo "::error::The production probe requires repository maintain or admin permission."; exit 1; }
-          done
-
-  premerge_probe:
-    needs: authorize_premerge_probe
-    runs-on: ubuntu-latest
-    environment: production
-    timeout-minutes: 10
-    concurrency:
-      group: deploy-production
-      cancel-in-progress: false
-      queue: max
-    steps:
-      - uses: actions/checkout@v6.0.2
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 26
-
-      - run: npm ci --ignore-scripts
-
-      - name: Probe current production without deploying
-        env:
-          DEPLOY_PROBE_MCP_ORIGIN: https://kody.codes
-          DEPLOY_PROBE_API_ORIGIN: https://api.kody.codes
-          DEPLOY_KODY_API_TOKEN: ${{ secrets.DEPLOY_KODY_API_TOKEN }}
-          DEPLOY_PROBE_MCP_CLIENT_ID: ${{ secrets.DEPLOY_PROBE_MCP_CLIENT_ID }}
-          DEPLOY_PROBE_MCP_CLIENT_SECRET:
-            ${{ secrets.DEPLOY_PROBE_MCP_CLIENT_SECRET }}
-          DEPLOY_PROBE_MCP_REFRESH_TOKEN:
-            ${{ secrets.DEPLOY_PROBE_MCP_REFRESH_TOKEN }}
-          DEPLOY_PROBE_API_TOKEN: ${{ secrets.DEPLOY_PROBE_API_TOKEN }}
-          DEPLOY_PROBE_PACKAGE_IMPORT:
-            ${{ secrets.DEPLOY_PROBE_PACKAGE_IMPORT }}
-        run: node tools/ci/deploy-package-probe.ts

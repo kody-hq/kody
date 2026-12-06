@@ -50,7 +50,7 @@ test('manual recovery and rehearsal ignore the ref suffix on the Validate workfl
 	}
 })
 
-test('the pre-merge production probe is isolated from the deployment and measurement paths', () => {
+test('production probe measurements run only from main, never a pull request', () => {
 	const probe = readFileSync(
 		new URL(
 			'../../.github/workflows/deploy-package-probe.yml',
@@ -58,29 +58,16 @@ test('the pre-merge production probe is isolated from the deployment and measure
 		),
 		'utf8',
 	)
-	const premerge = probe.slice(probe.indexOf('  premerge_probe:'))
-	expect(probe).toContain(
-		"github.event_name != 'pull_request' && github.ref == 'refs/heads/main'",
-	)
-	expect(probe).toContain('github.event.pull_request.number == 5914')
-	expect(probe).toContain(
-		'github.event.pull_request.head.repo.full_name == github.repository',
+	expect(probe).toMatch(
+		/\non:\n  schedule:\n    - cron: .*\n  workflow_dispatch:\n\n/,
 	)
 	expect(probe).toMatch(
-		/github\.event\.label\.name\s+==\s+'production-package-probe'/,
+		/\njobs:\n  probe:\n    if: github\.ref == 'refs\/heads\/main'\n/,
 	)
-	expect(probe).toContain(
-		'for actor in "$GITHUB_ACTOR" "$GITHUB_TRIGGERING_ACTOR"',
-	)
-	expect(probe).toContain('.role_name == "maintain" or .role_name == "admin"')
-	expect(premerge).toContain('needs: authorize_premerge_probe')
-	expect(premerge).toContain('environment: production')
-	expect(premerge).toContain('group: deploy-production')
-	expect(premerge).toContain('ref: ${{ github.event.pull_request.head.sha }}')
-	expect(premerge).toContain('run: node tools/ci/deploy-package-probe.ts\n')
-	expect(premerge).not.toMatch(
-		/MEASUREMENT_START|--measure|CLOUDFLARE|wrangler/,
-	)
+	expect(probe.match(/environment: production/g)).toHaveLength(1)
+	expect(probe).toContain('group: deploy-production')
+	expect(probe).toContain('node tools/ci/deploy-package-probe.ts --measure')
+	expect(probe).not.toMatch(/pull_request|premerge_probe|CLOUDFLARE|wrangler/)
 })
 
 test('deploy run name and summary show the SHA the run deploys', () => {
