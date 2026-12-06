@@ -158,6 +158,10 @@ export async function loadPublishedCredentialNeeds(input: {
 		publishedCommit: source.published_commit,
 	})
 	if (!snapshot) {
+		if (input.readOnly)
+			throw new Error(
+				'Published credential needs source snapshot is unavailable.',
+			)
 		return ownManifestCredentialNeeds(manifest, {
 			supplierSemanticsEnabled,
 		})

@@ -142,6 +142,54 @@ test('a legacy importer resolves a republished dependency without its old nested
 	)
 })
 
+test('a legacy importer is unknown when its dependency has only a manifest', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const root = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
+	const dependency = { sourceId: 'src-gamma', publishedCommit: 'commit-1' }
+	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
+	kvValues.delete(buildPublishedCredentialNeedsKvKey(root))
+	kvValues.delete(buildPublishedCredentialNeedsKvKey(dependency))
+	kvValues.set(
+		buildPublishedSourceSnapshotKvKey(root),
+		JSON.stringify({
+			version: 1,
+			...root,
+			manifestPath: 'package.json',
+			sourceRoot: '',
+			files: {
+				'package.json': JSON.stringify({
+					name: '@bradhave/beta',
+					exports: { '.': './index.ts' },
+					kody: { description: 'Example package.' },
+				}),
+				'index.ts': "export { default } from 'kody:@bradhave/gamma'",
+			},
+		}),
+	)
+	kvValues.set(
+		buildPublishedSourceManifestSnapshotKvKey(dependency),
+		JSON.stringify({
+			version: 1,
+			...dependency,
+			manifestContent: JSON.stringify({
+				name: '@bradhave/gamma',
+				exports: { '.': './index.ts' },
+				kody: { description: 'Example package.' },
+			}),
+		}),
+	)
+	const result = await scanCredentialSourceUsage({
+		env: testEnv(db),
+		from: { id: src, slug: 'bradhave' },
+		credentialIds: new Set([credentialId]),
+		packageIds: new Set([pkgA, pkgC]),
+		cursor: null,
+	})
+	expect(result.unknown).toEqual([
+		{ package: '@bradhave/beta', reason: 'needs closure read failed' },
+	])
+})
+
 test('a legacy importer does not require a serving bundle pin for an unresolved renamed import', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
