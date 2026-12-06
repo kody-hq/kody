@@ -44,6 +44,11 @@ vi.mock('#worker/storage-buckets/service.ts', async (importOriginal) => {
 				typeof StorageBucketsService.listUserStorageBucketEstimates
 			>
 		) => mockModule.listUserStorageBucketEstimates(...args),
+		listUserStorageBucketUsage: (
+			...args: Parameters<
+				typeof StorageBucketsService.listUserStorageBucketUsage
+			>
+		) => mockModule.listUserStorageBucketEstimates(...args),
 		registerStorageBucket: (...args: Array<unknown>) =>
 			mockModule.registerStorageBucket(...args),
 		recordStorageBucketEstimate: (...args: Array<unknown>) =>

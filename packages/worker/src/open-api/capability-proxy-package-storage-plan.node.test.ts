@@ -10,7 +10,7 @@ import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import type * as EntitlementsService from '#worker/entitlements/service.ts'
-import { listUserStorageBucketEstimates } from '#worker/storage-buckets/service.ts'
+import { listUserStorageBucketUsage } from '#worker/storage-buckets/service.ts'
 import type * as StorageBucketsService from '#worker/storage-buckets/service.ts'
 import {
 	formatServerTimingHeader,
@@ -31,6 +31,9 @@ vi.mock('#worker/storage-buckets/service.ts', async (importOriginal) => {
 	return {
 		...actual,
 		listUserStorageBucketEstimates: vi.fn(async () => []),
+		listUserStorageBucketUsage: vi.fn<
+			typeof StorageBucketsService.listUserStorageBucketUsage
+		>(async () => []),
 		registerStorageBucket: async () => undefined,
 		recordStorageBucketEstimate: async () => undefined,
 		maybeRefreshStorageBucketEstimate: async () => undefined,
@@ -174,13 +177,13 @@ test('storage set reports authority, live limit, usage and write RPC phases', as
 	expect(
 		names.filter((name) => name.startsWith('storage_usage_')).sort(),
 	).toEqual(['storage_usage_inventory', 'storage_usage_meter'])
-	expect(listUserStorageBucketEstimates).toHaveBeenCalledWith(
+	expect(listUserStorageBucketUsage).toHaveBeenCalledWith(
 		expect.objectContaining({ serverTiming: timing }),
 	)
 })
 
 test('storage set reports a probe for an outside bucket without an estimate', async () => {
-	vi.mocked(listUserStorageBucketEstimates).mockResolvedValueOnce([
+	vi.mocked(listUserStorageBucketUsage).mockResolvedValueOnce([
 		{ storageId: 'package:other', kind: 'package', estimatedBytes: null },
 	])
 	const timing: Array<ServerTimingEntry> = []

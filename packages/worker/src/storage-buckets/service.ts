@@ -510,13 +510,60 @@ export async function listUserStorageBucketEstimates(input: {
 	env: Env
 	userId: OwnerId
 	serverTiming?: Array<ServerTimingEntry>
-}): Promise<
-	Array<{
+}) {
+	const rows = await readStorageInventoryRows<{
 		storageId: string
-		kind: StorageBucketKind
+		kind: string
 		estimatedBytes: number | null
-	}>
-> {
+	}>(input, 'storage_id AS storageId, kind, estimated_bytes AS estimatedBytes')
+	return rows.map((row) => ({
+		storageId: row.storageId,
+		kind: normalizeInventoriedStorageBucketKind(row.kind),
+		estimatedBytes:
+			typeof row.estimatedBytes === 'number' && row.estimatedBytes >= 0
+				? row.estimatedBytes
+				: null,
+	}))
+}
+
+export type StorageBucketUsage =
+	| { estimatedBytes: number }
+	| { estimatedBytes: null; kind: StorageBucketKind }
+
+/** Known estimates need only a byte count; only live probes need a kind. */
+export async function listUserStorageBucketUsage(input: {
+	env: Env
+	userId: OwnerId
+	serverTiming?: Array<ServerTimingEntry>
+}): Promise<Array<{ storageId: string } & StorageBucketUsage>> {
+	const rows = await readStorageInventoryRows<{
+		id: string
+		v: string | number
+	}>(
+		input,
+		`storage_id AS id, CASE
+			WHEN typeof(estimated_bytes) IN ('integer', 'real') AND estimated_bytes >= 0
+			THEN estimated_bytes ELSE kind END AS v`,
+	)
+	return rows.map(({ id, v }) =>
+		typeof v === 'number'
+			? { storageId: id, estimatedBytes: v }
+			: {
+					storageId: id,
+					estimatedBytes: null,
+					kind: normalizeInventoriedStorageBucketKind(v),
+				},
+	)
+}
+
+async function readStorageInventoryRows<T>(
+	input: {
+		env: Env
+		userId: OwnerId
+		serverTiming?: Array<ServerTimingEntry>
+	},
+	projection: string,
+): Promise<Array<T>> {
 	// Read on every entitlement baseline: retry D1 blips (lock, export,
 	// overload) instead of failing the write on the first one.
 	const timing = input.serverTiming
@@ -525,17 +572,13 @@ export async function listUserStorageBucketEstimates(input: {
 	const result = await runD1WithRetry(
 		() =>
 			input.env.APP_DB.prepare(
-				`SELECT storage_id AS storageId, kind, estimated_bytes AS estimatedBytes
+				`SELECT ${projection}
 		FROM user_storage_buckets
 		WHERE user_id = ?${andLiveDeletedAtSql()}
 		ORDER BY storage_id ASC`,
 			)
 				.bind(input.userId)
-				.all<{
-					storageId: string
-					kind: string
-					estimatedBytes: number | null
-				}>(),
+				.all<T>(),
 		timing
 			? {
 					onRetry(delayMs) {
@@ -597,14 +640,7 @@ export async function listUserStorageBucketEstimates(input: {
 			{ name: 'storage_inventory_backoff', durationMs: backoffMs },
 		)
 	}
-	return (result.results ?? []).map((row) => ({
-		storageId: row.storageId,
-		kind: normalizeInventoriedStorageBucketKind(row.kind),
-		estimatedBytes:
-			typeof row.estimatedBytes === 'number' && row.estimatedBytes >= 0
-				? row.estimatedBytes
-				: null,
-	}))
+	return result.results ?? []
 }
 
 /** Human labels for inventoried bucket kinds (no raw storage ids). */
