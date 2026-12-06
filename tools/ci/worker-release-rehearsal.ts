@@ -160,7 +160,7 @@ async function run(mode: string, root: string) {
 		commit,
 		migrateRehearsal: isNormalDeploy,
 	})
-	let gate = await seedCandidateProbe({ ...gateTarget, broken: false })
+	let gate = await seedCandidateProbe({ ...gateTarget, broken: mode === 'pr' })
 	if (mode === 'broken-package') {
 		await runPackageProbes(gate)
 		gate = await seedCandidateProbe({ ...gateTarget, broken: true })
