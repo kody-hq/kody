@@ -192,6 +192,7 @@ async function loadDependencyCredentialNeeds(input: {
 	supplierSemanticsEnabled: boolean
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
+	readDependencyNeeds?: typeof loadPublishedCredentialNeeds
 }): Promise<Array<DependencyCredentialNeeds>> {
 	const names = [
 		...new Set(
@@ -230,7 +231,9 @@ async function loadDependencyCredentialNeeds(input: {
 	const sourcesById = new Map(sourceRows.map((row) => [row.id, row]))
 	const dependencies = await Promise.all(
 		found.map(async ({ packageName, resolution }) => {
-			const needs = await loadPublishedCredentialNeeds({
+			const needs = await (
+				input.readDependencyNeeds ?? loadPublishedCredentialNeeds
+			)({
 				env: input.env,
 				userId: resolution.row.userId,
 				sourceId: resolution.row.sourceId,
@@ -255,6 +258,7 @@ export async function computeCredentialNeedsClosure(input: {
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
+	readDependencyNeeds?: typeof loadPublishedCredentialNeeds
 }) {
 	const supplierSemanticsEnabled =
 		input.supplierSemanticsEnabled ??

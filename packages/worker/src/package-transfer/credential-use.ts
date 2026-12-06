@@ -25,12 +25,11 @@ import {
 	type UsableCredential,
 } from '#worker/credentials/credential-candidates.ts'
 import {
-	readStoredCredentialNeeds,
 	savedCredentialNeeds,
 	type SavedCredentialNeed,
 } from '#worker/credentials/credential-needs.ts'
-import { readPublishedCredentialNeeds } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { createCredentialBundleScanner } from './credential-bundle-scan.ts'
+import { readCredentialNeedsForScan } from './credential-needs-for-scan.ts'
 
 /** Reads one call makes at most (bundles plus closures), and its time cap. */
 export const packageTransferCredentialUseBudget = {
@@ -155,7 +154,7 @@ async function rows<T>(
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 2
+export const credentialUseScannerVersion = 3
 export const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -576,22 +575,11 @@ export async function scanPackagesCredentialUse(input: {
 			}
 			const unknown: Array<string> = []
 			const ownMappings = mappings.filter((row) => row.package_id === pkg.id)
-			for (const row of ownMappings) {
-				for (const id of parseIds(row.credential_ids_json)) {
-					const credential = input.credentials.find((c) => c.id === id)
-					add({
-						credential_id: id,
-						credential: credential?.name ?? id,
-						via: null,
-						how: 'mapping',
-						ref: row.need_key,
-					})
-				}
-			}
 
 			const commit = servingCommit.get(pkg.sourceId)
 			const ownKeys = packageKeys.get(pkg.id) ?? []
 			const usable = [...input.credentials, ...ownKeys]
+			let needs: Array<SavedCredentialNeed> | null = null
 			if (!commit) {
 				unknown.push('not published')
 			} else if (!kv) {
@@ -601,26 +589,13 @@ export async function scanPackagesCredentialUse(input: {
 				unknown.push('needs closure not read (scan budget)')
 			} else {
 				countRead(lead)
-				let needs: Array<SavedCredentialNeed> | null = null
 				try {
-					const stored = await withDeadline(
-						{
-							label: 'credential_needs.get',
-							timeoutMs: outboundTimeoutMs.kv,
-						},
-						() =>
-							readPublishedCredentialNeeds({
-								env: input.env,
-								sourceId: pkg.sourceId,
-								publishedCommit: commit,
-							}),
-					)
-					const parsed =
-						stored == null
-							? null
-							: readStoredCredentialNeeds(stored, {
-									supplierSemanticsEnabled: true,
-								})
+					const parsed = await readCredentialNeedsForScan({
+						env: input.env,
+						ownerId: input.ownerId,
+						sourceId: pkg.sourceId,
+						publishedCommit: commit,
+					})
 					needs = parsed ? savedCredentialNeeds(parsed) : null
 				} catch (error) {
 					reportHandledError('package-transfer-credential-use-needs', error)
@@ -630,7 +605,9 @@ export async function scanPackagesCredentialUse(input: {
 				if (transient) {
 					unknown.push('needs closure read failed')
 				} else if (!needs) {
-					unknown.push('no stored credential needs closure')
+					unknown.push(
+						'no stored needs closure and no published source snapshot',
+					)
 				} else {
 					for (const need of needs) {
 						if (need.supplier === 'executor') continue
@@ -655,6 +632,20 @@ export async function scanPackagesCredentialUse(input: {
 							ref: need.key,
 						})
 					}
+				}
+			}
+			const needKeys = needs && new Set(needs.map((need) => need.key))
+			for (const row of ownMappings) {
+				if (needKeys && !needKeys.has(row.need_key)) continue
+				for (const id of parseIds(row.credential_ids_json)) {
+					const credential = input.credentials.find((c) => c.id === id)
+					add({
+						credential_id: id,
+						credential: credential?.name ?? id,
+						via: null,
+						how: 'mapping',
+						ref: row.need_key,
+					})
 				}
 			}
 

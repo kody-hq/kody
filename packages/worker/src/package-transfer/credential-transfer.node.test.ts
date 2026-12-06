@@ -2,12 +2,20 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
 import {
+	pruneCredentialMappingsAfterPublish,
+	prunePublishedCredentialMappings,
+} from '#worker/repo/prune-published-credential-mappings.ts'
+import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import {
 	decryptSecretValue,
 	encryptSecretValue,
 	userSecretContext,
 } from '#mcp/secrets/crypto.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
-import { buildPublishedCredentialNeedsKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	buildPublishedCredentialNeedsKvKey,
+	buildPublishedSourceSnapshotKvKey,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
 import { packageTransferCredentialUseBudget } from '#worker/package-transfer/credential-use.ts'
 import {
@@ -212,6 +220,20 @@ const gammaDependency = {
 	kodyId: 'gamma',
 	packageName: '@bradhave/gamma',
 	packageId: pkgC,
+}
+
+function declareExampleNeed(sqlite: DatabaseSync, kodyId: string) {
+	insertArtifact(sqlite, {
+		kodyId,
+		needs: [
+			{
+				key: 'example',
+				provider: 'example',
+				description: 'API.',
+				multiple: false,
+			},
+		],
+	})
 }
 
 async function transfer(input: {
@@ -428,6 +450,7 @@ test('a personal secret moves to an org, keeps its id and limits, and never surf
 
 test('a credential that something left in the source still uses is refused', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
+	declareExampleNeed(sqlite, 'beta')
 	sqlite
 		.prepare(
 			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
@@ -606,7 +629,7 @@ test('a package dry run reports credentials used through imports, and unknown wh
 	})
 	expect(use.find((entry) => entry.package_id === pkgB)).toMatchObject({
 		status: 'unknown',
-		unknown_reason: 'no stored credential needs closure',
+		unknown_reason: 'no stored needs closure and no published source snapshot',
 	})
 	// An unknown is rescanned next time instead of cached for the TTL.
 	const cachedStatuses = [...cacheValues.values()].map(
@@ -617,6 +640,46 @@ test('a package dry run reports credentials used through imports, and unknown wh
 	const codes = warnings.map((finding) => finding.code)
 	expect(codes).toContain('credential_stays_behind')
 	expect(codes).toContain('credential_use_unknown')
+})
+
+test('a legacy publish can auto-resolve a moved credential from its snapshot and cache the result', async () => {
+	const { db, credentialId } = await seedCredential()
+	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
+	kvValues.delete(buildPublishedCredentialNeedsKvKey(artifact))
+	const snapshotKey = buildPublishedSourceSnapshotKvKey(artifact)
+	kvValues.set(
+		snapshotKey,
+		JSON.stringify({
+			version: 1,
+			...artifact,
+			manifestPath: 'apps/beta/package.json',
+			sourceRoot: 'apps/beta',
+			files: {
+				'apps/beta/package.json': JSON.stringify({
+					name: '@bradhave/beta',
+					exports: { '.': './index.ts' },
+					kody: {
+						description: 'Example package.',
+						credentials: { example: { kind: 'secret', description: 'API.' } },
+					},
+				}),
+				'apps/beta/index.ts': 'export default () => 1',
+			},
+		}),
+	)
+	const input = { db, credentialIds: [credentialId], packageIds: [pkgA, pkgC] }
+	const usage = await scanUsage(input)
+	expect(usage.unknown).toEqual([])
+	expect(usage.source_users).toEqual([
+		expect.objectContaining({ subject: '@bradhave/beta', kind: 'code' }),
+	])
+	expect(usage.blockers.map((finding) => finding.code)).toEqual([
+		'credential_used_in_source',
+	])
+	expect(kvGets.filter((key) => key === snapshotKey)).toHaveLength(1)
+	expect(kvValues.has(buildPublishedCredentialNeedsKvKey(artifact))).toBe(false)
+	expect((await scanUsage(input)).source_users).toEqual(usage.source_users)
+	expect(kvGets.filter((key) => key === snapshotKey)).toHaveLength(1)
 })
 
 test('a large bundle with no credential use does not block transfer apply', async () => {
@@ -641,6 +704,7 @@ test('a large bundle with no credential use does not block transfer apply', asyn
 
 test('a package moving with its credential keeps its mapping and needs no reconnect', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
+	declareExampleNeed(sqlite, 'alpha')
 	sqlite
 		.prepare(
 			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
@@ -927,7 +991,7 @@ test('apply on a kentcdodds-sized org with production-slow reads uses the dry ru
 	expect(pages).toBeGreaterThan(1)
 	const keys = [...cacheValues.keys()]
 	expect(keys.length).toBeGreaterThanOrEqual(staying)
-	expect(keys.every((key) => key.startsWith('credential-use:v2:'))).toBe(true)
+	expect(keys.every((key) => key.startsWith('credential-use:v3:'))).toBe(true)
 	expect([...cacheValues.values()].every((entry) => entry.ttl === 86_400)).toBe(
 		true,
 	)
@@ -1045,6 +1109,7 @@ test('a second credential lands in the bucket the first transfer created', async
 
 test('a partial trigger mapping and a webhook that names the secret block the move', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
+	declareExampleNeed(sqlite, 'alpha')
 	sqlite
 		.prepare(
 			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
@@ -1077,6 +1142,117 @@ test('a partial trigger mapping and a webhook that names the secret block the mo
 		scopeOf(planned).credential_transfer!.source_users.map((user) => user.kind),
 	).toEqual(['webhook'])
 	expect(scopeOf(planned).credential_transfer!.mappings_moved).toEqual([])
+})
+
+test('an undeclared mapping neither blocks a credential transfer nor follows a moved package', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	sqlite
+		.prepare(
+			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+			 VALUES ('map-stale', ?, ?, 'removed', 'org', ?, ?, ?)`,
+		)
+		.run(src, pkgB, JSON.stringify([credentialId]), now, now)
+	for (const packageIds of [[], [pkgB]]) {
+		const plan = await transfer({
+			db,
+			from: src,
+			to: dst,
+			credentialIds: [credentialId],
+			packageIds,
+			mode: 'dry-run',
+		})
+		expect(plan.refusals).toEqual([])
+		expect(scopeOf(plan).credential_transfer).toMatchObject({
+			source_users: [],
+			mappings_moved: [],
+		})
+	}
+	const plan = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [],
+		packageIds: [pkgB],
+		mode: 'dry-run',
+	})
+	expect(scopeOf(plan).credentials).toEqual([])
+})
+
+test('publish prunes only undeclared mappings, at the serving commit, and audits once', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	declareExampleNeed(sqlite, 'beta')
+	for (const key of ['example', 'removed']) {
+		sqlite
+			.prepare(
+				`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, 'org', ?, ?, ?)`,
+			)
+			.run(
+				`map-${key}`,
+				src,
+				pkgB,
+				key,
+				JSON.stringify([credentialId]),
+				now,
+				now,
+			)
+	}
+	const auditDb = createAuditTestDb()
+	const env = { ...testEnv(db), AUDIT_DB: auditDb }
+	const publishedCommit = 'commit-1'
+	const source = {
+		id: 'src-beta',
+		user_id: src,
+		entity_id: pkgB,
+		entity_kind: 'package',
+	}
+	const readMappings = () =>
+		sqlite
+			.prepare('SELECT need_key FROM credential_mappings ORDER BY need_key')
+			.all()
+	expect(
+		await prunePublishedCredentialMappings({
+			env,
+			ownerId: src,
+			packageId: pkgB,
+			sourceId: source.id,
+			publishedCommit,
+			apply: false,
+			audit: null,
+		}),
+	).toEqual({ stale: 1, deleted: 0, unreadable: false })
+	sqlite
+		.prepare(
+			"UPDATE entity_sources SET serving_commit = 'old-commit' WHERE id = ?",
+		)
+		.run(source.id)
+	await pruneCredentialMappingsAfterPublish({
+		env,
+		source,
+		publishedCommit,
+		actorUserId: 'person-brad',
+	})
+	expect(readMappings()).toEqual([
+		{ need_key: 'example' },
+		{ need_key: 'removed' },
+	])
+	sqlite
+		.prepare('UPDATE entity_sources SET serving_commit = ? WHERE id = ?')
+		.run(publishedCommit, source.id)
+	for (let attempt = 0; attempt < 2; attempt += 1)
+		await pruneCredentialMappingsAfterPublish({
+			env,
+			source,
+			publishedCommit,
+			actorUserId: 'person-brad',
+		})
+	expect(readMappings()).toEqual([{ need_key: 'example' }])
+	const audit = await auditDb
+		.prepare('SELECT action, actor_user_id FROM org_audit_events')
+		.all()
+	expect(audit.results).toEqual([
+		{ action: 'credential.mapping.pruned', actor_user_id: 'person-brad' },
+	])
 })
 
 test('a person-only mapping still leaves other runs auto-resolving the secret', async () => {

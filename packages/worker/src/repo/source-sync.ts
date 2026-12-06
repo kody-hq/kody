@@ -18,6 +18,7 @@ import {
 	moveEntitySourcePublishedCommit,
 } from './entity-sources.ts'
 import { PublishSupersededError } from './publish-superseded-error.ts'
+import { pruneCredentialMappingsAfterPublish } from './prune-published-credential-mappings.ts'
 import {
 	buildRepoLargeFileMessage,
 	findOversizedRepoSourceFile,
@@ -338,6 +339,12 @@ export async function syncArtifactSourceSnapshot(
 				source,
 				publishedCommit: snapshot.published_commit,
 				files: input.files,
+			})
+			await pruneCredentialMappingsAfterPublish({
+				env: input.env,
+				source,
+				publishedCommit: snapshot.published_commit,
+				actorUserId: input.requestedByUserId,
 			})
 			return snapshot.published_commit
 		})

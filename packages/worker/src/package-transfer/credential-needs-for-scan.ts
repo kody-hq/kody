@@ -1,0 +1,131 @@
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
+import {
+	computeCredentialNeedsClosure,
+	type loadPublishedCredentialNeeds,
+	packageSourceFiles,
+} from '#worker/credentials/credential-needs-closure.ts'
+import {
+	readStoredCredentialNeeds,
+	savedCredentialNeeds,
+} from '#worker/credentials/credential-needs.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import {
+	readPublishedCredentialNeeds,
+	readPublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+
+export async function readCredentialNeedsForScan(input: {
+	env: Env
+	ownerId: string
+	sourceId: string
+	publishedCommit: string
+}) {
+	return withDeadline(
+		{ label: 'credential_needs.get', timeoutMs: outboundTimeoutMs.kv },
+		() => readNeeds(input),
+	)
+}
+
+async function readNeeds(input: {
+	env: Env
+	ownerId: string
+	sourceId: string
+	publishedCommit: string
+	visiting?: ReadonlySet<string>
+}): Promise<Awaited<ReturnType<typeof loadPublishedCredentialNeeds>> | null> {
+	const { env, ownerId, sourceId, publishedCommit } = input
+	if (input.visiting?.has(sourceId)) return []
+	const artifact = { env, sourceId, publishedCommit }
+	const stored = readStoredCredentialNeeds(
+		await readPublishedCredentialNeeds(artifact),
+		{ supplierSemanticsEnabled: true },
+	)
+	if (stored) return stored
+
+	const snapshot = await readPublishedSourceSnapshot(artifact)
+	if (!snapshot) return null
+	const { files, manifestContent } = packageSourceFiles({
+		source: {
+			manifest_path: snapshot.manifestPath,
+			source_root: snapshot.sourceRoot,
+		},
+		files: snapshot.files,
+	})
+	if (manifestContent === null)
+		throw new Error('Published source snapshot has no package manifest.')
+	const { needs } = await computeCredentialNeedsClosure({
+		env,
+		userId: ownerId,
+		manifest: parseAuthoredPackageJson({
+			content: manifestContent,
+			mode: 'published',
+		}),
+		files,
+		visiting: new Set([...(input.visiting ?? []), sourceId]),
+		supplierSemanticsEnabled: true,
+		async readDependencyNeeds({ env, userId, sourceId, source, visiting }) {
+			if (visiting?.has(sourceId)) return []
+			if (!source?.published_commit || source.user_id !== userId)
+				throw new Error('Published dependency is unavailable.')
+			const needs = await readNeeds({
+				env,
+				ownerId: userId,
+				sourceId,
+				publishedCommit: source.published_commit,
+				visiting,
+			})
+			if (!needs)
+				throw new Error(
+					'Published dependency credential needs are unavailable.',
+				)
+			return needs
+		},
+	})
+	return needs
+}
+
+export type ScanMappingRow = {
+	package_id: string
+	need_key: string
+	source_id: string | null
+	needs_commit: string | null
+}
+
+export async function filterTransferMappings<
+	Row extends ScanMappingRow,
+>(input: {
+	env: Env
+	ownerId: string
+	mappings: Array<Row>
+}): Promise<Array<Row>> {
+	const packages = new Map(input.mappings.map((row) => [row.package_id, row]))
+	const needsByPackage = new Map(
+		await mapWithConcurrency([...packages.values()], 8, async (row) => {
+			if (!row.source_id || !row.needs_commit)
+				return [row.package_id, null] as const
+			try {
+				const needs = await readCredentialNeedsForScan({
+					env: input.env,
+					ownerId: input.ownerId,
+					sourceId: row.source_id,
+					publishedCommit: row.needs_commit,
+				})
+				return [
+					row.package_id,
+					needs && new Set(savedCredentialNeeds(needs).map((need) => need.key)),
+				] as const
+			} catch (error) {
+				reportHandledError('package-transfer-credential-use-needs', error)
+				return [row.package_id, null] as const
+			}
+		}),
+	)
+	return input.mappings.filter(
+		(row) => needsByPackage.get(row.package_id)?.has(row.need_key) ?? true,
+	)
+}

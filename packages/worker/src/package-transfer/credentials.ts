@@ -23,6 +23,10 @@ import type {
 	OrgTransferSnapshot,
 } from '#worker/org-transfer/snapshot.ts'
 import { scanPackagesCredentialUse } from './credential-use.ts'
+import {
+	filterTransferMappings,
+	type ScanMappingRow,
+} from './credential-needs-for-scan.ts'
 
 const inJson = (column: string, param: string) =>
 	`${column} IN (SELECT value FROM json_each(${param}))`
@@ -324,13 +328,15 @@ export async function reviewCredentialTransfer(input: {
 		rawSigningRows,
 		placementOptIns,
 	] = await Promise.all([
-		rows(
+		rows<OrgTransferRow & ScanMappingRow>(
 			db,
 			`SELECT m.id, m.package_id, m.need_key, m.target, m.person_user_id,
 				m.enablement_id, m.credential_ids_json,
-				p.name AS package_name
+				p.name AS package_name, s.id AS source_id,
+				COALESCE(s.serving_commit, s.published_commit) AS needs_commit
 			 FROM credential_mappings m
 			 LEFT JOIN saved_packages p ON p.id = m.package_id AND p.user_id = m.org_id
+			 LEFT JOIN entity_sources s ON s.id = p.source_id AND s.user_id = m.org_id
 			 WHERE m.org_id = ?1 AND ${jsonArrayHits('m.credential_ids_json', '?2')}
 			 ORDER BY m.package_id, m.need_key, m.target, m.id`,
 			from.id,
@@ -431,7 +437,12 @@ export async function reviewCredentialTransfer(input: {
 	}
 
 	const mappingsMoved: CredentialTransferDetails['mappings_moved'] = []
-	for (const row of mappings) {
+	const declaredMappings = await filterTransferMappings({
+		env: input.env,
+		ownerId: from.id,
+		mappings,
+	})
+	for (const row of declaredMappings) {
 		const packageId = text(row, 'package_id')
 		const packageName = text(row, 'package_name') || packageId
 		const hits = stringList(row['credential_ids_json']).filter((id) =>
@@ -484,7 +495,9 @@ export async function reviewCredentialTransfer(input: {
 		)
 	const targetMappingKeys = new Set(targetMappings.map(mappingKey))
 	for (const mapping of mappingsMoved) {
-		const row = mappings.find((entry) => text(entry, 'id') === mapping.id)
+		const row = declaredMappings.find(
+			(entry) => text(entry, 'id') === mapping.id,
+		)
 		if (row && targetMappingKeys.has(mappingKey(row))) {
 			clashes.push({
 				code: 'credential_mapping_exists',
