@@ -20,7 +20,6 @@ import {
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 
 export async function readCredentialNeedsForScan(input: {
 	env: Env
@@ -51,10 +50,8 @@ async function readNeeds(input: {
 	sourceId: string
 	publishedCommit: string
 	authoritativeOnly?: boolean
-	visiting?: ReadonlySet<string>
 }): Promise<Awaited<ReturnType<typeof loadPublishedCredentialNeeds>> | null> {
 	const { env, ownerId, sourceId, publishedCommit } = input
-	if (input.visiting?.has(sourceId)) return []
 	const artifact = { env, sourceId, publishedCommit }
 	const stored = readStoredCredentialNeeds(
 		await readPublishedCredentialNeeds(artifact),
@@ -87,7 +84,6 @@ async function readNeeds(input: {
 	const { files, manifestContent } = snapshot
 	if (manifestContent === null)
 		throw new Error('Published source snapshot has no package manifest.')
-	const visiting = new Set([...(input.visiting ?? []), sourceId])
 	const { needs } = await computeCredentialNeedsClosure({
 		env,
 		userId: ownerId,
@@ -96,43 +92,9 @@ async function readNeeds(input: {
 			mode: 'published',
 		}),
 		files,
-		visiting,
+		visiting: new Set([sourceId]),
 		supplierSemanticsEnabled: true,
-		async readDependencyNeeds(packageName) {
-			const { results } = await env.APP_DB.prepare(
-				`SELECT DISTINCT dependency.value ->> '$.sourceId' AS source_id,
-					dependency.value ->> '$.publishedCommit' AS published_commit
-				 FROM published_bundle_artifacts artifact,
-					json_each(CASE WHEN json_valid(artifact.dependencies_json)
-						THEN artifact.dependencies_json ELSE '[]' END) dependency
-				 WHERE artifact.user_id = ?1 AND artifact.source_id = ?2
-				   AND artifact.published_commit = ?3 AND dependency.type = 'object'
-				   AND json_type(dependency.value, '$.transitive') IS NOT 'true'
-				   AND dependency.value ->> '$.packageName' = ?4
-				   AND json_type(dependency.value, '$.sourceId') = 'text'
-				   AND json_type(dependency.value, '$.publishedCommit') = 'text'
-				 LIMIT 2`,
-			)
-				.bind(ownerId, sourceId, publishedCommit, packageName)
-				.all<{ source_id: string; published_commit: string }>()
-			const [pin] = results
-			if (!pin || results.length !== 1)
-				throw new Error('Published dependency could not be resolved.')
-			const source = await getEntitySourceById(env.APP_DB, pin.source_id)
-			if (source?.user_id !== ownerId)
-				throw new Error('Published dependency is unavailable.')
-			const needs = await readNeeds({
-				...input,
-				sourceId: pin.source_id,
-				publishedCommit: pin.published_commit,
-				visiting,
-			})
-			if (!needs)
-				throw new Error(
-					'Published dependency credential needs are unavailable.',
-				)
-			return needs
-		},
+		readOnly: true,
 	})
 	return needs
 }

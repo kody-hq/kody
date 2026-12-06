@@ -58,7 +58,7 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 	}),
 }))
 
-test('republishing an import rechecks a legacy importer without changing its serving pin', async () => {
+test('a legacy importer resolves a republished dependency without its old nested pins', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
 	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
@@ -91,22 +91,43 @@ test('republishing an import rechecks a legacy importer without changing its ser
 	expect(before.unknown).toEqual([])
 	expect(before.source_users).toEqual([])
 	expect((await scanCredentialSourceUsage(args)).cached).toBe(1)
+	declareExampleNeed(sqlite, 'alpha')
 	sqlite.exec(
 		"UPDATE entity_sources SET published_commit = 'commit-2' WHERE id = 'src-gamma'",
 	)
+	const nested = { sourceId: 'src-gamma', publishedCommit: 'commit-2' }
 	kvValues.set(
-		buildPublishedCredentialNeedsKvKey({
-			sourceId: 'src-gamma',
-			publishedCommit: 'commit-2',
-		}),
-		JSON.stringify([
-			{
-				key: 'example',
-				provider: 'example',
-				description: 'API.',
-				multiple: false,
+		buildPublishedSourceSnapshotKvKey(nested),
+		JSON.stringify({
+			version: 1,
+			...nested,
+			manifestPath: 'package.json',
+			sourceRoot: '',
+			files: {
+				'package.json': JSON.stringify({
+					name: '@bradhave/gamma',
+					exports: { '.': './index.ts' },
+					kody: { description: 'Example package.' },
+				}),
+				'index.ts': "export { default } from 'kody:@bradhave/alpha'",
 			},
-		]),
+		}),
+	)
+	kvValues.set(
+		buildPublishedSourceManifestSnapshotKvKey(nested),
+		JSON.stringify({
+			version: 1,
+			...nested,
+			manifestContent: JSON.stringify({
+				name: '@bradhave/gamma',
+				exports: { '.': './index.ts' },
+				kody: { description: 'Example package.' },
+			}),
+		}),
+	)
+	kvValues.delete(buildPublishedCredentialNeedsKvKey(gammaDependency))
+	sqlite.exec(
+		"UPDATE published_bundle_artifacts SET published_commit = 'commit-2' WHERE source_id = 'src-gamma'",
 	)
 	const digests = await scanCredentialSourceUsage({
 		...args,
@@ -116,20 +137,12 @@ test('republishing an import rechecks a legacy importer without changing its ser
 	const after = await scanCredentialSourceUsage(args)
 	expect(after.cached).toBe(0)
 	expect(after.unknown).toEqual([])
-	expect(after.source_users).toEqual([])
-	insertArtifact(sqlite, {
-		kodyId: 'beta',
-		dependencies: [{ ...gammaDependency, publishedCommit: 'commit-2' }],
-	})
-	kvValues.delete(buildPublishedCredentialNeedsKvKey(artifact))
-	const rebuilt = await scanCredentialSourceUsage(args)
-	expect(rebuilt.cached).toBe(0)
-	expect(rebuilt.blockers.map((finding) => finding.code)).toContain(
+	expect(after.blockers.map((finding) => finding.code)).toContain(
 		'credential_used_in_source',
 	)
 })
 
-test('a legacy importer reads the serving bundle pin after its dependency is renamed', async () => {
+test('a legacy importer does not require a serving bundle pin for an unresolved renamed import', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
 	declareExampleNeed(sqlite, 'gamma')
@@ -172,13 +185,7 @@ test('a legacy importer reads the serving bundle pin after its dependency is ren
 		cursor: null,
 	})
 	expect(result.unknown).toEqual([])
-	expect(result.source_users).toEqual([
-		{
-			kind: 'code',
-			credential: 'API_KEY',
-			subject: '@bradhave/beta through @bradhave/gamma',
-		},
-	])
+	expect(result.source_users).toEqual([])
 })
 
 test('cleanup keeps a live need pinned through a renamed legacy dependency', async () => {

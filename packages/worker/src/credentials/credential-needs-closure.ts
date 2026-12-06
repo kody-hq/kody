@@ -94,6 +94,7 @@ export async function loadPublishedCredentialNeeds(input: {
 	source?: EntitySourceRow | null
 	visiting?: ReadonlySet<string>
 	fresh?: boolean
+	readOnly?: boolean
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
 }): Promise<Array<CredentialNeed>> {
@@ -133,6 +134,7 @@ export async function loadPublishedCredentialNeeds(input: {
 		userId: input.userId,
 		sourceId: source.id,
 		source,
+		readOnly: input.readOnly,
 	}).catch((error: unknown) => {
 		if (stored) return { manifest: null }
 		throw error
@@ -168,6 +170,7 @@ export async function loadPublishedCredentialNeeds(input: {
 		visiting: new Set([...visiting, source.id]),
 		supplierSemanticsEnabled,
 		request: input.request,
+		readOnly: input.readOnly,
 	})
 	return needs
 }
@@ -192,7 +195,7 @@ async function loadDependencyCredentialNeeds(input: {
 	supplierSemanticsEnabled: boolean
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
-	readDependencyNeeds?: (packageName: string) => Promise<Array<CredentialNeed>>
+	readOnly?: boolean
 }): Promise<Array<DependencyCredentialNeeds>> {
 	const names = [
 		...new Set(
@@ -205,15 +208,6 @@ async function loadDependencyCredentialNeeds(input: {
 				.filter((name) => name !== input.manifest.name),
 		),
 	].sort()
-	const readDependencyNeeds = input.readDependencyNeeds
-	if (readDependencyNeeds) {
-		return await Promise.all(
-			names.map(async (packageName) => ({
-				packageName,
-				needs: await readDependencyNeeds(packageName),
-			})),
-		)
-	}
 	const resolutions = await Promise.all(
 		names.map(async (packageName) => {
 			const resolution = await resolveSavedPackageImport({
@@ -247,6 +241,7 @@ async function loadDependencyCredentialNeeds(input: {
 				visiting: input.visiting,
 				supplierSemanticsEnabled: input.supplierSemanticsEnabled,
 				request: input.request,
+				readOnly: input.readOnly,
 			})
 			return { packageName, needs }
 		}),
@@ -264,7 +259,7 @@ export async function computeCredentialNeedsClosure(input: {
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
-	readDependencyNeeds?: (packageName: string) => Promise<Array<CredentialNeed>>
+	readOnly?: boolean
 }) {
 	const supplierSemanticsEnabled =
 		input.supplierSemanticsEnabled ??

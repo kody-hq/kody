@@ -191,6 +191,7 @@ export async function loadPublishedEntityManifest(input: {
 	userId: string
 	sourceId: string
 	source?: NonNullable<PublishedEntityManifest['source']>
+	readOnly?: boolean
 }): Promise<PublishedEntityManifest> {
 	const source =
 		input.source ??
@@ -203,8 +204,9 @@ export async function loadPublishedEntityManifest(input: {
 	}
 	assertPublishedCommit(source)
 	const content = await memoizeReadPerRequest({
-		key: `published-entity-manifest:${JSON.stringify([input.userId, source.id, source.published_commit])}`,
-		load: () => loadPublishedEntityManifestContent(input.env, source),
+		key: `published-entity-manifest:${JSON.stringify([input.userId, source.id, source.published_commit, input.readOnly === true])}`,
+		load: () =>
+			loadPublishedEntityManifestContent(input.env, source, input.readOnly),
 	})
 	return {
 		source,
@@ -216,6 +218,7 @@ export async function loadPublishedEntityManifest(input: {
 async function loadPublishedEntityManifestContent(
 	env: Env,
 	source: NonNullable<PublishedEntityManifest['source']>,
+	readOnly?: boolean,
 ) {
 	const storedManifest = await loadPublishedSourceManifestSnapshot({
 		env,
@@ -227,6 +230,7 @@ async function loadPublishedEntityManifestContent(
 		env,
 		source,
 	})
+	if (readOnly) return recovered.content
 	await persistPublishedSourceManifestSnapshot({
 		env,
 		userId: source.user_id,
