@@ -154,7 +154,7 @@ async function rows<T>(
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 4
+export const credentialUseScannerVersion = 5
 export const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {

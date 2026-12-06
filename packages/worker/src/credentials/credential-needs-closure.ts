@@ -192,10 +192,7 @@ async function loadDependencyCredentialNeeds(input: {
 	supplierSemanticsEnabled: boolean
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
-	readDependencyNeeds?: typeof loadPublishedCredentialNeeds
-	readUnresolvedDependencyNeeds?: (
-		packageName: string,
-	) => Promise<Array<CredentialNeed>>
+	readDependencyNeeds?: (packageName: string) => Promise<Array<CredentialNeed>>
 }): Promise<Array<DependencyCredentialNeeds>> {
 	const names = [
 		...new Set(
@@ -208,6 +205,15 @@ async function loadDependencyCredentialNeeds(input: {
 				.filter((name) => name !== input.manifest.name),
 		),
 	].sort()
+	const readDependencyNeeds = input.readDependencyNeeds
+	if (readDependencyNeeds) {
+		return await Promise.all(
+			names.map(async (packageName) => ({
+				packageName,
+				needs: await readDependencyNeeds(packageName),
+			})),
+		)
+	}
 	const resolutions = await Promise.all(
 		names.map(async (packageName) => {
 			const resolution = await resolveSavedPackageImport({
@@ -215,45 +221,25 @@ async function loadDependencyCredentialNeeds(input: {
 				userId: input.userId,
 				specifier: { packageName, exportName: '.' },
 			})
-			if (!resolution) {
-				if (input.readUnresolvedDependencyNeeds)
-					return {
-						packageName,
-						resolution: null,
-						needs: await input.readUnresolvedDependencyNeeds(packageName),
-					}
-				if (input.readDependencyNeeds)
-					throw new Error('Published dependency could not be resolved.')
-				return null
-			}
-			return { packageName, resolution }
+			return resolution ? { packageName, resolution } : null
 		}),
 	)
 	const found = resolutions.filter(
 		(entry): entry is NonNullable<typeof entry> => entry !== null,
 	)
 	if (found.length === 0) return []
-	const sourceIds = found.flatMap(({ resolution }) =>
-		resolution ? [resolution.row.sourceId] : [],
-	)
+	const sourceIds = found.map(({ resolution }) => resolution.row.sourceId)
 	const [singleId] = sourceIds
 	const sourceRows =
 		sourceIds.length === 1 && singleId
 			? await getEntitySourceById(input.env.APP_DB, singleId).then((row) =>
 					row ? [row] : [],
 				)
-			: sourceIds.length > 0
-				? await listEntitySourcesByIds(input.env.APP_DB, sourceIds)
-				: []
+			: await listEntitySourcesByIds(input.env.APP_DB, sourceIds)
 	const sourcesById = new Map(sourceRows.map((row) => [row.id, row]))
 	const dependencies = await Promise.all(
-		found.map(async (entry) => {
-			if (entry.resolution === null)
-				return { packageName: entry.packageName, needs: entry.needs }
-			const { packageName, resolution } = entry
-			const needs = await (
-				input.readDependencyNeeds ?? loadPublishedCredentialNeeds
-			)({
+		found.map(async ({ packageName, resolution }) => {
+			const needs = await loadPublishedCredentialNeeds({
 				env: input.env,
 				userId: resolution.row.userId,
 				sourceId: resolution.row.sourceId,
@@ -278,10 +264,7 @@ export async function computeCredentialNeedsClosure(input: {
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
-	readDependencyNeeds?: typeof loadPublishedCredentialNeeds
-	readUnresolvedDependencyNeeds?: (
-		packageName: string,
-	) => Promise<Array<CredentialNeed>>
+	readDependencyNeeds?: (packageName: string) => Promise<Array<CredentialNeed>>
 }) {
 	const supplierSemanticsEnabled =
 		input.supplierSemanticsEnabled ??

@@ -87,25 +87,7 @@ async function readNeeds(input: {
 		files,
 		visiting,
 		supplierSemanticsEnabled: true,
-		async readDependencyNeeds({ env, userId, sourceId, source, visiting }) {
-			if (visiting?.has(sourceId)) return []
-			if (!source?.published_commit || source.user_id !== userId)
-				throw new Error('Published dependency is unavailable.')
-			const needs = await readNeeds({
-				env,
-				ownerId: userId,
-				sourceId,
-				publishedCommit: source.published_commit,
-				requireManifest: input.requireManifest,
-				visiting,
-			})
-			if (!needs)
-				throw new Error(
-					'Published dependency credential needs are unavailable.',
-				)
-			return needs
-		},
-		async readUnresolvedDependencyNeeds(packageName) {
+		async readDependencyNeeds(packageName) {
 			const { results } = await env.APP_DB.prepare(
 				`SELECT DISTINCT dependency.value ->> '$.sourceId' AS source_id,
 					dependency.value ->> '$.publishedCommit' AS published_commit

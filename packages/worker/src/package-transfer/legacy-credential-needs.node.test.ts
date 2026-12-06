@@ -5,6 +5,7 @@ import {
 	prunePublishedCredentialMappings,
 } from '#worker/repo/prune-published-credential-mappings.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { adminStaleCredentialMappingsCleanupCapability } from '#mcp/capabilities/admin/admin-stale-credential-mappings-cleanup.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
@@ -57,7 +58,7 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 	}),
 }))
 
-test('republishing an import invalidates a legacy importer cache and apply digest', async () => {
+test('republishing an import rechecks a legacy importer without changing its serving pin', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
 	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
@@ -114,7 +115,16 @@ test('republishing an import invalidates a legacy importer cache and apply diges
 	expect(digests.digests).not.toEqual(before.digests)
 	const after = await scanCredentialSourceUsage(args)
 	expect(after.cached).toBe(0)
-	expect(after.blockers.map((finding) => finding.code)).toContain(
+	expect(after.unknown).toEqual([])
+	expect(after.source_users).toEqual([])
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		dependencies: [{ ...gammaDependency, publishedCommit: 'commit-2' }],
+	})
+	kvValues.delete(buildPublishedCredentialNeedsKvKey(artifact))
+	const rebuilt = await scanCredentialSourceUsage(args)
+	expect(rebuilt.cached).toBe(0)
+	expect(rebuilt.blockers.map((finding) => finding.code)).toContain(
 		'credential_used_in_source',
 	)
 })
@@ -169,6 +179,109 @@ test('a legacy importer reads the serving bundle pin after its dependency is ren
 			subject: '@bradhave/beta through @bradhave/gamma',
 		},
 	])
+})
+
+test('cleanup keeps a live need pinned through a renamed legacy dependency', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const env = { ...testEnv(db), AUDIT_DB: createAuditTestDb() }
+	const alphaPin = {
+		sourceId: 'src-alpha',
+		publishedCommit: 'commit-1',
+		kodyId: 'alpha',
+		packageName: '@bradhave/alpha',
+		packageId: pkgA,
+	}
+	declareExampleNeed(sqlite, 'alpha')
+	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
+	insertArtifact(sqlite, { kodyId: 'gamma', dependencies: [alphaPin] })
+	for (const [name, imported] of [
+		['beta', 'gamma'],
+		['gamma', 'alpha'],
+		['alpha', null],
+	] as const) {
+		const identity = { sourceId: `src-${name}`, publishedCommit: 'commit-1' }
+		const manifestContent = JSON.stringify({
+			name: `@bradhave/${name}`,
+			exports: { '.': './index.ts' },
+			kody: { description: 'Example package.' },
+		})
+		if (imported) {
+			kvValues.delete(buildPublishedCredentialNeedsKvKey(identity))
+			kvValues.set(
+				buildPublishedSourceSnapshotKvKey(identity),
+				JSON.stringify({
+					version: 1,
+					...identity,
+					manifestPath: 'package.json',
+					sourceRoot: '',
+					files: {
+						'package.json': manifestContent,
+						'index.ts': `export { default } from 'kody:@bradhave/${imported}'`,
+					},
+				}),
+			)
+		} else {
+			kvValues.set(
+				buildPublishedSourceManifestSnapshotKvKey(identity),
+				JSON.stringify({
+					version: 1,
+					...identity,
+					manifestContent,
+				}),
+			)
+		}
+	}
+	sqlite.exec(`
+		UPDATE saved_packages SET name = '@bradhave/renamed', kody_id = 'renamed'
+		 WHERE source_id = 'src-gamma';
+		UPDATE entity_sources SET published_commit = 'commit-2' WHERE id = 'src-alpha';
+	`)
+	const latest = { sourceId: 'src-alpha', publishedCommit: 'commit-2' }
+	kvValues.set(buildPublishedCredentialNeedsKvKey(latest), '[]')
+	kvValues.set(
+		buildPublishedSourceManifestSnapshotKvKey(latest),
+		JSON.stringify({
+			version: 1,
+			...latest,
+			manifestContent: JSON.stringify({
+				name: '@bradhave/alpha',
+				exports: { '.': './index.ts' },
+				kody: { description: 'Example package.' },
+			}),
+		}),
+	)
+	sqlite
+		.prepare(`INSERT INTO credential_mappings (
+		id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at
+	) VALUES ('live-mapping', ?, ?, 'example', 'org', ?, ?, ?)`)
+		.run(src, pkgB, JSON.stringify([credentialId]), now, now)
+	const input = {
+		env,
+		ownerId: src,
+		packageId: pkgB,
+		sourceId: 'src-beta',
+		publishedCommit: 'commit-1',
+		apply: true,
+		audit: optionalOrgAuditWriter(env, { userId: 'person-brad' }),
+	}
+	expect(await prunePublishedCredentialMappings(input)).toEqual({
+		stale: 0,
+		deleted: 0,
+		unreadable: false,
+	})
+	sqlite.exec(
+		"UPDATE published_bundle_artifacts SET dependencies_json = '[]' WHERE source_id = 'src-gamma'",
+	)
+	expect(await prunePublishedCredentialMappings(input)).toEqual({
+		stale: 0,
+		deleted: 0,
+		unreadable: true,
+	})
+	expect(
+		sqlite
+			.prepare("SELECT id FROM credential_mappings WHERE id = 'live-mapping'")
+			.get(),
+	).toEqual({ id: 'live-mapping' })
 })
 
 test('publish prunes only undeclared mappings, at the serving commit, and audits once', async () => {
